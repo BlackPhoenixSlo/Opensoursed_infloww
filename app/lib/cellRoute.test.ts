@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  ACCOUNT_PATH_RES, CELL_PATHS, CONTROL_PATHS, CONTROL_READS, CONTROL_WRITES, RELAY_PATHS, accountOf, routeOf,
+  ACCOUNT_PATH_RES, CELL_PATHS, CONTROL_PATHS, CONTROL_READS, CONTROL_WRITES, INTAKE_PATHS, RELAY_PATHS, accountOf, routeOf,
 } from "@/lib/cellRoute";
 
 const FLEET = readFileSync(resolve(__dirname, "../../deploy/fleet/fleet.py"), "utf8");
@@ -19,6 +19,7 @@ describe("mirror of the Front door in fleet.py", () => {
     expect([...CONTROL_PATHS]).toEqual(pyTuple("CONTROL_PATHS"));
     expect([...RELAY_PATHS]).toEqual(pyTuple("RELAY_PATHS"));
     expect([...CELL_PATHS]).toEqual(pyTuple("CELL_PATHS"));
+    expect([...INTAKE_PATHS]).toEqual(pyTuple("INTAKE_PATHS"));
   });
   it("matches fleet control reads and writes by method and path", () => {
     const { routes } = JSON.parse(readFileSync(resolve(__dirname, "../../service/cell_scope.json"), "utf8"));
@@ -81,6 +82,10 @@ describe("routeOf", () => {
     ["/api/of/v2/users/me", {}, null],
     ["/img", {}, null],
     ["/admin/view-lease", {}, null],
+    ["/admin/login/remote/start", {}, "cell"],
+    ["/admin/login/remote/job1/cancel", {}, "cell"],
+    ["/admin/session/bootstrap", {}, "cell"],
+    ["/admin/session/bootstrapx", {}, null],
   ] as const)("%s %j → %s", (url, headers, want) => {
     expect(routeOf(url, h(headers))).toBe(want);
   });

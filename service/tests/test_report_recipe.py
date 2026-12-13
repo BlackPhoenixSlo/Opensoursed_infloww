@@ -273,7 +273,9 @@ def case_sales_history_gap_is_a_note():
     async def gapped(*a, **k):
         cells, _ = await real(*a, **k)
         return cells, 3
+    import read_cache
     of_stats_daily.earnings_window = gapped
+    read_cache.invalidate_all()
     try:
         recipe = {"dataset": "sales", "window": WEEK, "metrics": ["gross"]}
         notes = _run(A, recipe)["notes"]
@@ -283,6 +285,7 @@ def case_sales_history_gap_is_a_note():
         assert b"# 3 Creator-days" in sheet
     finally:
         of_stats_daily.earnings_window = real
+        read_cache.invalidate_all()
     assert [n for n in _run(A, {"dataset": "sales", "window": WEEK})["notes"] if "Creator-day" in n], "real gaps"
     assert _run(A, {"dataset": "chat_activity", "window": WEEK})["notes"] == []
 

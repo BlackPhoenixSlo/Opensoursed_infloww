@@ -23,6 +23,7 @@ const STATUS_TEXT = {
 const OLDEST_EDGE_PX = 24;
 const MIN_SLOT_PX = 60;
 const MIN_PER_PAGE = 3;
+const lastPerPage = { full: PPV_PER_PAGE, compact: PPV_PER_PAGE };
 
 function countsText(c: MediaCounts): string {
   return ([["Photo", c.photo], ["Video", c.video], ["Audio", c.audio], ["GIF", c.gif]] as const)
@@ -49,13 +50,17 @@ export function PpvTimelineChart({
   const fromRight = useRef(0);
   const drag = useRef<{ x: number; left: number } | null>(null);
   const moved = useRef(false);
-  const [perPage, setPerPage] = useState(PPV_PER_PAGE);
+  const [perPage, setPerPage] = useState(() => (compact ? lastPerPage.compact : lastPerPage.full));
   const empty = points.length === 0;
   useEffect(() => {
     const el = scroller.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const fit = (w: number) => {
-      if (w > 0) setPerPage(Math.max(MIN_PER_PAGE, Math.min(PPV_PER_PAGE, Math.floor(w / MIN_SLOT_PX))));
+      if (w > 0) {
+        const next = Math.max(MIN_PER_PAGE, Math.min(PPV_PER_PAGE, Math.floor(w / MIN_SLOT_PX)));
+        lastPerPage[compact ? "compact" : "full"] = next;
+        setPerPage(next);
+      }
     };
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect?.width ?? 0;
@@ -63,7 +68,7 @@ export function PpvTimelineChart({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [empty]);
+  }, [empty, compact]);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || points.length <= perPage) return;

@@ -24,4 +24,9 @@ export const stateText = (site: string): Record<string, string> => ({
   otp: `${site} is asking for the 2FA code. Enter it within about 4 minutes, below or in the live view.`,
   capturing: "Signed in. Saving the session…",
 });
+export const RETRY_AFTER_MS = 10_000;
+export const RETRY_LABEL: Partial<Record<RemoteLoginState, string>> = {
+  typing: "Fill login again",
+  challenge: "Check if signed in",
+};
 export const jobPath = (id: string) => `/admin/login/remote/${encodeURIComponent(id)}`;

@@ -78,11 +78,16 @@ function flushMoneySeeds(): void {
   pendingMoneySeeds.clear();
   for (const [qc, byKey] of batches) {
     for (const { key, rows } of byKey.values()) {
-      const prev = qc.getQueryData<NotificationItem[]>(key);
-      if (!prev) continue;
-      const merged: NotificationItem[] = [];
-      for (let i = rows.length - 1; i >= 0; i--) merged.push(rows[i]);
-      qc.setQueryData(key, [...merged, ...prev].slice(0, MONEY_ROWS_CAP));
+      try {
+        const prev = qc.getQueryData<NotificationItem[]>(key);
+        if (!prev) continue;
+        const merged: NotificationItem[] = [];
+        for (let i = rows.length - 1; i >= 0; i--) merged.push(rows[i]);
+        qc.setQueryData(key, [...merged, ...prev].slice(0, MONEY_ROWS_CAP));
+      } catch (err) {
+        console.error("[notif-delta] flush money seed failed", err);
+        void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+      }
     }
   }
 }

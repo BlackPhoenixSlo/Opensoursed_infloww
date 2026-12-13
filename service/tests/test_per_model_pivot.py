@@ -254,11 +254,14 @@ def case_a_patch_on_stats_of_top_ups_reaches_per_model():
     async def fake(s, cells, dims):
         calls.append(dims)
         return [{"account_id": D, "kind": "tip", "gross_cents": 4321, "net_cents": 1234}]
+    import read_cache
     stats._of_top_ups = fake
+    read_cache.invalidate_all()
     try:
         pm = asyncio.run(stats.per_model(from_="2026-06-10", to="2026-06-10", account_id=D, engagement=False))
     finally:
         stats._of_top_ups = real
+        read_cache.invalidate_all()
     assert calls == [("account_id",)], calls
     (row,) = pm["per_model"]
     assert (row["total_revenue_cents"], row["total_net_revenue_cents"]) == (4321, 1234), row

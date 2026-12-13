@@ -9,7 +9,7 @@ import { relay, RelayError } from "@/lib/relay";
 import { EditorFooter } from "@/components/ui/ifModal";
 import { IfButton, IfHelp, IfInput, IfLabel } from "@/components/ui/infloww";
 import {
-  jobPath, stateText, TERMINAL, type RemoteLoginStatus,
+  jobPath, RETRY_AFTER_MS, RETRY_LABEL, stateText, TERMINAL, type RemoteLoginStatus,
 } from "@/components/setup/remoteLogin";
 import { OtpCodeForm } from "@/components/setup/RemoteLoginOtp";
 import { useReportBusy } from "@/components/setup/useReportBusy";
@@ -156,6 +156,21 @@ function LoginCard({
     if (liveUrl) liveRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   }, [liveUrl]);
 
+  const retryLabel = running && status ? RETRY_LABEL[status.state] : undefined;
+  const slowKey = retryLabel ? `${status?.state}|${status?.message}` : null;
+  const [slowSince, setSlowSince] = useState<string | null>(null);
+  const retryM = useMutation<RemoteLoginStatus, RelayError, void>({
+    mutationFn: () => relay.post<RemoteLoginStatus>(`${jobPath(jobId!)}/retry`, undefined, { cellAccountId }),
+    onSuccess: (job) => qc.setQueryData(["remote-login", job.id], job),
+  });
+  const resetRetry = retryM.reset;
+  useEffect(() => {
+    if (!slowKey) return;
+    const t = setTimeout(() => { resetRetry(); setSlowSince(slowKey); }, RETRY_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [slowKey, resetRetry]);
+  const slow = slowKey !== null && slowSince === slowKey;
+
   const resume = () => { failingSinceRef.current = null; void statusQ.refetch(); };
   const cancel = () => {
     if (!jobId) return;
@@ -227,6 +242,14 @@ function LoginCard({
                   : `Couldn't read this login's status (${readErr}). Still trying…`}
               </p>
               {stalled && <IfButton onClick={resume}>Try again</IfButton>}
+            </div>
+          )}
+          {retryLabel && slow && (
+            <div className="space-y-1">
+              <IfButton className="w-full md:w-auto" onClick={() => retryM.mutate()} disabled={retryM.isPending}>
+                {retryM.isPending ? "Working…" : retryLabel}
+              </IfButton>
+              {retryM.isError && <p role="alert" className="text-err text-xs">{retryM.error.message}</p>}
             </div>
           )}
           {status?.state === "otp" && <OtpCodeForm jobId={status.id} message={status.message} inputId={`${ids}-otp`} site={site} cellAccountId={cellAccountId} />}

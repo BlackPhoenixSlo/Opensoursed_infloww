@@ -10,6 +10,10 @@ vi.mock("@/lib/relay", async (orig) => {
   return { ...real, relay: { get: vi.fn(), post: vi.fn() } };
 });
 
+vi.mock("@/components/setup/remoteLogin", async (orig) => ({
+  ...(await orig<typeof import("@/components/setup/remoteLogin")>()), RETRY_AFTER_MS: 30,
+}));
+
 import BrowserbaseLoginCard, { POLL_GIVE_UP_MS, type RemoteLoginStatus } from "@/components/setup/BrowserbaseLoginCard";
 import { relay, RelayError } from "@/lib/relay";
 import * as platform from "@/lib/platform";
@@ -89,6 +93,30 @@ describe("BrowserbaseLoginCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop login" }));
     expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/cancel", undefined, cell);
   });
+
+  it("a slow or stuck login offers one button that fills again, then checks sign-in, on the Creator's Cell", async () => {
+    current = job({ state: "typing", message: "waiting for OnlyFans" });
+    render(<BrowserbaseLoginCard cellAccountId="of-7" />, { wrapper });
+    fireEvent.change(screen.getByLabelText("OnlyFans email"), { target: { value: "a@b.c" } });
+    fireEvent.change(screen.getByLabelText("OnlyFans password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start browser login" }));
+    await screen.findByRole("button", { name: "Stop login" });
+    expect(screen.queryByRole("button", { name: "Fill login again" })).toBeNull();
+    relayPost.mockImplementation(() => Promise.resolve(job({ state: "typing", message: "filling the OnlyFans login again" })));
+    fireEvent.click(await screen.findByRole("button", { name: "Fill login again" }));
+    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/retry", undefined, { cellAccountId: "of-7" }));
+    current = job({ state: "typing", message: "filling the OnlyFans login again" });
+    relayPost.mockImplementation(() => Promise.reject(new RelayError(409, {}, "nothing to fill or check right now (state: otp)")));
+    fireEvent.click(await screen.findByRole("button", { name: "Fill login again" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("nothing to fill or check right now");
+    current = job({ state: "challenge", message: "human verification required" });
+    expect(await screen.findByRole("button", { name: "Check if signed in" }, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.queryByText(/nothing to fill or check/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Fill login again" })).toBeNull();
+    current = job({ state: "otp", message: "OnlyFans asks for the 2FA code" });
+    await screen.findByLabelText("2FA code", undefined, { timeout: 4000 });
+    expect(screen.queryByRole("button", { name: "Check if signed in" })).toBeNull();
+  }, 15_000);
 
   it("Start browser login is enabled once email and password are in", () => {
     render(<BrowserbaseLoginCard />, { wrapper });

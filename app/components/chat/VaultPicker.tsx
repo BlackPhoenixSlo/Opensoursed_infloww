@@ -16,7 +16,7 @@ import { revalidateVaultLists, revalidateVaultMediaFirstPage, useChatterFolderAc
 import { useThumbAutoRefresh } from "@/hooks/useThumbAutoRefresh";
 import { SUMMARY_WAIT_MS, useOfRefresh, vaultPickerSource } from "@/hooks/vaultRefresh";
 import { useMirrorItems, useOfSearch, useVaultCacheSummary } from "@/hooks/useVaultCacheRead";
-import { useFanHistorySyncBlocking, useFanVaultHistory } from "@/hooks/useFanVaultHistory";
+import { useFanHistorySyncBlocking, useFanVaultHistory, type FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import { useVaultMediaStats } from "@/hooks/useVaultMediaStats";
 import { useWallMedia } from "@/hooks/useWallMedia";
 import { useVaultUsedMedia } from "@/hooks/useVaultUsedMedia";
@@ -54,6 +54,12 @@ const preloadPreview = () => preloadQuietly(vaultVideoPreviewMod);
 export { progressiveVideoSrc, gifClipSrc, videoPosterFrames, isDrmVideo, isDrmOnlyVideo } from "@/lib/vaultVideoSrc";
 export { evenFrameIndex } from "./vaultTilePreview";
 export { aiCaptionFor, VaultAiCaptionOverlay, useCaptionOverlay, type CaptionSurface } from "./vaultAiCaption";
+
+const EMPTY_HISTORY: Record<string, FanVaultEntry> = {};
+
+function sameFanIds(a: readonly FanId[], b: readonly FanId[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
 
 const TYPE_CHIPS: Array<{ value: MediaType; label: string }> = [
   { value: "all",   label: "All"    },
@@ -108,13 +114,14 @@ export function VaultPicker(props: VaultPickerProps) {
   const { type, listId, sort, hideSeen, lengthRange, queryInput, query } = filters;
   const ofSort = fetchSort(sort);
   useEffect(() => {
+    if (queryInput.trim() === query) return;
     const t = setTimeout(() => dispatch({ type: "commitQuery", value: queryInput }), 300);
     return () => clearTimeout(t);
-  }, [queryInput]);
+  }, [queryInput, query]);
   const [folderMru, setFolderMru] = useState<FanId[]>(() => (open ? loadFanMru(accountId, fanId) : []));
   const [picked, pick] = useReducer(pickedReducer, initialSelectedIds, pickedInit);
   const selectedIds = picked.ids;
-  const [revalidation, revalidate] = useReducer(revalidateReducer, revalidateInit);
+  const revalidationRef = useRef(revalidateInit);
 
   const listsQ = useVaultLists(accountId, open);
   const folderAccessQ = useChatterFolderAccess(accountId, open);
@@ -144,7 +151,7 @@ export function VaultPicker(props: VaultPickerProps) {
   const vaultShown = useLocalVault ? vaultMirror : vaultLive;
   const vault = pickerSource === "pending" ? { ...vaultShown, isLoading: true } : vaultShown;
 
-  const thumbs = useThumbAutoRefresh(open ? accountId : null, source);
+  const thumbs = useThumbAutoRefresh(accountId, source);
 
   const ofRefresh = useOfRefresh(open ? accountId : null, thumbs);
 
@@ -164,22 +171,19 @@ export function VaultPicker(props: VaultPickerProps) {
     [restricted, allowedFolders, listsQ.data],
   );
 
-  const [cosmeticReady, setCosmeticReady] = useState(false);
+  const cosmeticScope = `${accountId ?? ""}:${fanId ?? ""}`;
+  const [cosmeticReadyFor, setCosmeticReadyFor] = useState<string | null>(null);
+  const cosmeticReady = open && cosmeticReadyFor === cosmeticScope;
   useEffect(() => {
-    if (!open) {
-      setCosmeticReady(false);
-      return;
-    }
-    if (cosmeticReady) return;
-    if (vault.isLoading) return;
-    setCosmeticReady(true);
-  }, [open, vault.isLoading, cosmeticReady]);
-  const historyQ = useFanVaultHistory(accountId, fanId ?? null, open && cosmeticReady);
+    if (!open || cosmeticReady || vault.isLoading) return;
+    setCosmeticReadyFor(cosmeticScope);
+  }, [open, vault.isLoading, cosmeticReady, cosmeticScope]);
+  const historyQ = useFanVaultHistory(accountId, fanId ?? null, cosmeticReady);
   const { blocking: historySyncing, checking: historyChecking } = useFanHistorySyncBlocking(accountId, fanId ?? null, open);
-  const historyMap = historyQ.data?.by_media ?? {};
+  const historyMap = historyQ.data?.by_media ?? EMPTY_HISTORY;
   const statsQ = useVaultMediaStats(accountId, open && (cosmeticReady || isStatsSort(sort)));
   const statsMap = statsQ.data?.by_media;
-  const wall = useWallMedia(accountId, open && cosmeticReady);
+  const wall = useWallMedia(accountId, cosmeticReady);
   const freshFlag = useVaultFreshFilter(accountId);
   const usedQ = useVaultUsedMedia(accountId, open && freshFlag && fanId == null && hideSeen);
   const usedMap = usedQ.data;
@@ -244,21 +248,53 @@ export function VaultPicker(props: VaultPickerProps) {
   const renderCap = capState.key === capKey ? capState.cap : defaultCap;
   const renderCapRef = useRef(renderCap);
   renderCapRef.current = renderCap;
+  const renderSeqRef = useRef(0);
+  renderSeqRef.current += 1;
+  const savedStateRef = useRef<{ key: string; listId: FanId | null; sort: Sort; type: MediaType; scrollTop: number } | null>(
+    open
+      ? {
+          key: `${accountId ?? ""}:${fanId ?? ""}`,
+          listId: initialSaved?.listId ?? null,
+          sort: initialSaved?.sort ?? "newest",
+          type: initialSaved?.type ?? "all",
+          scrollTop: initialSavedScroll,
+        }
+      : null,
+  );
+  const hydrateSkipRenderRef = useRef(-1);
   const persistStateRef = useRef({ accountId, fanId, listId, sort, type });
   persistStateRef.current = { accountId, fanId, listId, sort, type };
+  const persistFanState = useCallback((
+    p: { accountId: string | null; fanId: FanId | null; listId: FanId | null; sort: Sort; type: MediaType },
+    scrollTop: number,
+  ) => {
+    const key = `${p.accountId ?? ""}:${p.fanId ?? ""}`;
+    const prev = savedStateRef.current;
+    if (
+      prev !== null
+      && prev.key === key
+      && prev.listId === p.listId
+      && prev.sort === p.sort
+      && prev.type === p.type
+      && prev.scrollTop === scrollTop
+    ) {
+      return;
+    }
+    savedStateRef.current = { key, listId: p.listId, sort: p.sort, type: p.type, scrollTop };
+    saveFanState(p.accountId, p.fanId, {
+      listId: p.listId,
+      sort: p.sort,
+      type: p.type,
+      ...(scrollTop > 0 ? { scrollTop } : {}),
+    });
+  }, []);
   const flushScrollState = useCallback(() => {
     if (scrollSaveTimerRef.current != null) {
       clearTimeout(scrollSaveTimerRef.current);
       scrollSaveTimerRef.current = null;
     }
-    const p = persistStateRef.current;
-    saveFanState(p.accountId, p.fanId, {
-      listId: p.listId,
-      sort: p.sort,
-      type: p.type,
-      ...(lastScrollTopRef.current > 0 ? { scrollTop: lastScrollTopRef.current } : {}),
-    });
-  }, []);
+    persistFanState(persistStateRef.current, lastScrollTopRef.current);
+  }, [persistFanState]);
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       const id = perfOpId("vault.open");
@@ -267,23 +303,32 @@ export function VaultPicker(props: VaultPickerProps) {
       readRef.current = null;
       perfLog(id, "vault.open", "requested", { accountId, fanId }, openedAt ?? nowMs());
       pick({ type: "reset", ids: initialSelectedIds });
-      revalidate({ type: "open" });
+      revalidationRef.current = revalidateReducer(revalidationRef.current, { type: "open" });
       if (mountedHydratedRef.current) {
         mountedHydratedRef.current = false;
       } else {
         const saved = loadFanState(accountId, fanId);
         const savedScroll = saved?.scrollTop ?? 0;
+        const target = {
+          key: `${accountId ?? ""}:${fanId ?? ""}`,
+          listId: saved?.listId ?? null,
+          sort: saved?.sort ?? "newest",
+          type: saved?.type ?? "all",
+          scrollTop: savedScroll,
+        };
+        savedStateRef.current = target;
+        const willHydrate =
+          listId !== target.listId || sort !== target.sort || type !== target.type || query !== "";
+        hydrateSkipRenderRef.current = willHydrate ? renderSeqRef.current : -1;
         pendingScrollRef.current = savedScroll;
         savedOpenScrollRef.current = savedScroll;
         lastScrollTopRef.current = savedScroll;
-        hydratedFilterKeyRef.current = `${saved?.listId ?? ""}|${saved?.sort ?? "newest"}|${saved?.type ?? "all"}||any|false`;
+        hydratedFilterKeyRef.current = `${target.listId ?? ""}|${target.sort}|${target.type}||any|false`;
         dispatch({ type: "hydrate", saved });
-        setFolderMru(loadFanMru(accountId, fanId));
+        const mru = loadFanMru(accountId, fanId);
+        setFolderMru((prev) => (sameFanIds(prev, mru) ? prev : mru));
         if (savedScroll > 0) {
-          const nextListId = saved?.listId ?? null;
-          const nextSort = saved?.sort ?? "newest";
-          const nextType = saved?.type ?? "all";
-          const nextCapKey = `true|${accountId}|${nextListId}|${nextType}|${nextSort}||any|false`;
+          const nextCapKey = `true|${accountId}|${target.listId}|${target.type}|${target.sort}||any|false`;
           const nextCap = initialCapForScroll(savedScroll, TILE_RENDER_STEP);
           setCapState((prev) => (prev.key === nextCapKey && prev.cap >= nextCap ? prev : { key: nextCapKey, cap: nextCap }));
           if (scrollerRef.current && visibleLenRef.current > 0) {
@@ -305,6 +350,9 @@ export function VaultPicker(props: VaultPickerProps) {
       markFirstTilePainted();
     } else if (!open && wasOpenRef.current) {
       flushScrollState();
+      openOpIdRef.current = null;
+      hydrateSkipRenderRef.current = -1;
+      revalidationRef.current = revalidateInit;
     }
     wasOpenRef.current = open;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -346,18 +394,18 @@ export function VaultPicker(props: VaultPickerProps) {
     painted: !vaultLive.isLoading && !vaultLive.isFetching && !vaultLive.isPlaceholderData && !vaultLive.error,
   });
   useEffect(() => {
-    if (!open || !accountId) return;
-    for (const target of revalidateDue(revalidation, { lists: listsPainted, media: mediaPainted })) {
-      revalidate({ type: "sent", target });
+    if (!open || !accountId || hydrateSkipRenderRef.current === renderSeqRef.current) return;
+    for (const target of revalidateDue(revalidationRef.current, { lists: listsPainted, media: mediaPainted })) {
+      revalidationRef.current = revalidateReducer(revalidationRef.current, { type: "sent", target });
       const read = target === "lists"
         ? revalidateVaultLists(qc, accountId)
         : revalidateVaultMediaFirstPage(qc, { accountId, type, listId, sort: ofSort, query });
       read.catch(() => {});
     }
-  }, [open, accountId, revalidation, listsPainted, mediaPainted, qc, type, listId, ofSort, query]);
+  }, [open, accountId, listsPainted, mediaPainted, qc, type, listId, sort, ofSort, query]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || hydrateSkipRenderRef.current === renderSeqRef.current) return;
     if (hydratedFilterKeyRef.current !== null && hydratedFilterKeyRef.current !== filterKey) {
       hydratedFilterKeyRef.current = null;
       savedOpenScrollRef.current = 0;
@@ -365,13 +413,8 @@ export function VaultPicker(props: VaultPickerProps) {
       lastScrollTopRef.current = 0;
       if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
     }
-    saveFanState(accountId, fanId, {
-      listId,
-      sort,
-      type,
-      ...(lastScrollTopRef.current > 0 ? { scrollTop: lastScrollTopRef.current } : {}),
-    });
-  }, [open, filterKey, listId, sort, type, accountId, fanId]);
+    persistFanState({ accountId, fanId, listId, sort, type }, lastScrollTopRef.current);
+  }, [open, filterKey, listId, sort, type, accountId, fanId, persistFanState]);
 
   useEffect(() => {
     if (!open || listId == null) return;
@@ -427,13 +470,7 @@ export function VaultPicker(props: VaultPickerProps) {
       if (scrollSaveTimerRef.current != null) clearTimeout(scrollSaveTimerRef.current);
       scrollSaveTimerRef.current = setTimeout(() => {
         scrollSaveTimerRef.current = null;
-        const p = persistStateRef.current;
-        saveFanState(p.accountId, p.fanId, {
-          listId: p.listId,
-          sort: p.sort,
-          type: p.type,
-          ...(lastScrollTopRef.current > 0 ? { scrollTop: lastScrollTopRef.current } : {}),
-        });
+        persistFanState(persistStateRef.current, lastScrollTopRef.current);
       }, 200);
     }
     if (s.scrollHeight - s.scrollTop - s.clientHeight >= 480) return;
@@ -442,7 +479,7 @@ export function VaultPicker(props: VaultPickerProps) {
     } else if (vault.hasMore && !vault.isFetchingNextPage) {
       loadMoreRef.current();
     }
-  }, [closePhoto, bumpRenderCap, vault.hasMore, vault.isFetchingNextPage]);
+  }, [closePhoto, bumpRenderCap, vault.hasMore, vault.isFetchingNextPage, persistFanState]);
   useEffect(() => () => {
     if (wasOpenRef.current) flushScrollState();
   }, [flushScrollState]);
@@ -569,7 +606,7 @@ export function VaultPicker(props: VaultPickerProps) {
         aria-label="Close vault picker"
         className="absolute inset-0 bg-black/70 cursor-default"
       />
-      <div className={cn("relative bg-panel border-border flex flex-col shadow-2xl", sheet ? cn(VAULT_SHEET.panel, sheet.panel) : "ml-auto w-full max-w-3xl border-l")}>
+      <div className={cn("relative bg-panel border-border flex flex-col shadow-2xl [contain:layout_style]", sheet ? cn(VAULT_SHEET.panel, sheet.panel) : "ml-auto w-full max-w-3xl border-l")}>
         <header className={cn("flex items-center justify-between px-6 py-4 border-b border-border", sheet?.pickerHead)}>
           <div>
             <h2 className={cn("text-[16px] font-semibold inline-flex items-center gap-1.5", sheet?.pickerTitle)}>
@@ -766,7 +803,7 @@ export function VaultPicker(props: VaultPickerProps) {
           </div>
         )}
 
-        <div ref={scrollerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-3" onScroll={onGridScroll}>
+        <div ref={scrollerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-3 [contain:layout_paint_style]" onScroll={onGridScroll}>
           {vault.isLoading && vault.items.length === 0 && (
             <div className="text-sm text-fg-dim text-center py-12">Loading vault…</div>
           )}

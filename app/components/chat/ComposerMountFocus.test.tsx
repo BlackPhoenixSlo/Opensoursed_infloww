@@ -49,4 +49,10 @@ describe("Composer mount focus: desktop vs phone", () => {
     await renderComposer({ fanId: 603 });
     expect(document.activeElement).not.toBe(textbox());
   });
+
+  it("focuses the message input on mount in a narrow desktop window with a fine pointer", async () => {
+    stubMatchMedia([PHONE, "(pointer: fine)"]);
+    await renderComposer({ fanId: 604 });
+    expect(document.activeElement).toBe(textbox());
+  });
 });

@@ -79,7 +79,17 @@ _DML_TARGET = re.compile(
     r"\s+(?:main\.)?[\"`\[]?([A-Za-z_][A-Za-z0-9_]*)[\"`\]]?",
     re.IGNORECASE,
 )
-_WITH_DML = re.compile(r"\b(?:INSERT|UPDATE|DELETE|REPLACE)\s", re.IGNORECASE)
+_SQL_NOISE = re.compile(
+    r'"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\n]*|/\*.*?\*/|\'(?:\'\'|[^\'])*\'',
+    re.DOTALL,
+)
+
+
+def _strip_sql_noise(sql: str) -> str:
+    return _SQL_NOISE.sub(lambda m: m.group(0) if m.group(0)[0] in ('"', "`", "[") else " ", sql)
+_WITH_DML = re.compile(r"\b(?:INSERT|UPDATE|DELETE|REPLACE\s+INTO)\b", re.IGNORECASE)
+_WITH_DEL = re.compile(r"\bDELETE\s+FROM\b", re.IGNORECASE)
+_WITH_MUT = re.compile(r"\b(?:UPDATE|REPLACE\s+INTO)\b", re.IGNORECASE)
 _INSERT_COLS_RE = re.compile(
     r"^INSERT(?:\s+OR\s+\w+)?\s+INTO\s+(?:main\.)?[\"`\[]?[A-Za-z_][A-Za-z0-9_]*[\"`\]]?\s*\(([^)]+)\)\s*VALUES\s*",
     re.IGNORECASE,
@@ -603,22 +613,24 @@ def _on_sql(
         return
     if not head.startswith(("INSERT", "UPDATE", "DELETE", "REPLACE", "WITH")):
         return
-    if head.startswith("WITH") and _WITH_DML.search(s) is None:
+    is_with = head.startswith("WITH")
+    cleaned = _strip_sql_noise(s) if is_with else s
+    if is_with and _WITH_DML.search(cleaned) is None:
         return
     if info is None:
         info = _cinfo(conn)
-    upper = s.upper()
-    is_del = head.startswith("DELETE") or (head.startswith("WITH") and "DELETE FROM" in upper)
+    upper = cleaned.upper()
+    is_del = head.startswith("DELETE") or (is_with and _WITH_DEL.search(cleaned) is not None)
     is_ignore = head.startswith("INSERT") and (
         ("ON CONFLICT" in upper and "DO NOTHING" in upper) or "OR IGNORE" in upper[:24]
     )
     is_mut = (
         is_del
         or head.startswith(("UPDATE", "REPLACE"))
-        or (head.startswith("WITH") and ("UPDATE " in upper or "REPLACE INTO" in upper))
+        or (is_with and _WITH_MUT.search(cleaned) is not None)
         or (head.startswith("INSERT") and "ON CONFLICT" in upper and "DO UPDATE" in upper)
     )
-    targets = [parsed_target] if parsed_target is not None else _DML_TARGET.findall(s)
+    targets = [parsed_target] if parsed_target is not None else _DML_TARGET.findall(cleaned)
     if targets:
         scopes = None
         if len(targets) == 1 and targets[0].lower() in _SCOPED_TABLES and head.startswith("INSERT"):

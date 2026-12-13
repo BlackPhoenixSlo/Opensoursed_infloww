@@ -1,4 +1,4 @@
-{"openapi_sha1": "e4360a5721280c87ddd38d3ba89b92b1709e7fb0",
+{"openapi_sha1": "377045dd64d2b37716c629305e8526324bf905d1",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -341,6 +341,7 @@
   ["POST", "/admin/login/remote/queue/{queue_id}/cancel", "remote_login_queue_cancel"],
   ["GET", "/admin/login/remote/{job_id}", "remote_login_status"],
   ["POST", "/admin/login/remote/{job_id}/cancel", "remote_login_cancel"],
+  ["POST", "/admin/login/remote/{job_id}/retry", "remote_login_retry"],
   ["POST", "/admin/login/remote/{job_id}/otp", "remote_login_otp"],
   ["POST", "/admin/fanvue/link/start", "fanvue_link_start"],
   ["GET", "/admin/fanvue/oauth/callback", "fanvue_oauth_callback"],

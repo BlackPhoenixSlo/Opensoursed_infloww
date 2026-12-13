@@ -64,6 +64,10 @@ FILL_ATTEMPTS = 3
 OTP_CODE_RE = re.compile(r"\d{6,8}")
 OTP_STEP_TIMEOUT_MS = 2_000
 OTP_CHECKING = "checking the 2FA code"
+RETRY_NAV_MS = 20_000
+RETRY_PEEK_S = 2
+RETRY_FORM_WAIT_S = 10
+RETRY_STATES = (STATE_TYPING, decide.STATE_CHALLENGE)
 
 
 class LoginDriver(Protocol):
@@ -95,6 +99,10 @@ class RemoteLoginExpired(LookupError):
 
 
 class _Cancelled(Exception):
+    pass
+
+
+class _Retry(Exception):
     pass
 
 
@@ -130,6 +138,7 @@ class RemoteLoginJob:
     live_view_url: str | None = None
     finished_at: float | None = None
     _cancel: threading.Event = field(default_factory=threading.Event)
+    _retry: threading.Event = field(default_factory=threading.Event)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     # Request threads only write the code (submit_otp); only the worker touches the page.
     _otp_code: str | None = field(default=None, repr=False)
@@ -179,6 +188,17 @@ class RemoteLoginJob:
             self._otp_seen.add(code)
             self.message = OTP_CHECKING
 
+    def ask_retry(self) -> None:
+        with self._lock:
+            if self.state not in RETRY_STATES:
+                raise RemoteLoginConflict(f"nothing to fill or check right now (state: {self.state})")
+            self._retry.set()
+
+    def take_retry(self) -> bool:
+        asked = self._retry.is_set()
+        self._retry.clear()
+        return asked
+
     def otp_retry(self, message: str) -> None:
         with self._lock:
             if self.state in _TERMINAL:
@@ -221,6 +241,8 @@ class RemoteLoginJob:
                 "expires_at": self.expires_at,
             }
 
+
+_CURRENT: contextvars.ContextVar[RemoteLoginJob | None] = contextvars.ContextVar("remote_login_job", default=None)
 
 _jobs: dict[str, RemoteLoginJob] = {}
 _jobs_lock = threading.Lock()
@@ -345,8 +367,11 @@ def cancel(job: RemoteLoginJob) -> None:
 def _run_login(job: RemoteLoginJob, password: str) -> None:
     def _body(page, context) -> None:
         job.set_state(STATE_TYPING, "entering credentials")
-        _type_credentials(page, job.email, password, job.login)
-        _drive_until_logged_in(job, page, context)
+        try:
+            _type_credentials(page, job.email, password, job.login)
+        except _Retry:
+            _retry(job, page, context, password)
+        _drive_until_logged_in(job, page, context, retry=lambda: _retry(job, page, context, password))
         _capture_and_persist(job, page, context)
 
     _serve(job, secrets=(password,), body=_body)
@@ -361,6 +386,7 @@ class LoginFailure(RuntimeError):
 def _serve(job: RemoteLoginJob, *, secrets: tuple[str | None, ...],
            body: Callable[[Any, Any], None]) -> None:
     log.info("remote login %s started platform=%s", job.id, job.platform)
+    _CURRENT.set(job)
     try:
         with _browserbase_backend(job) as (context, page):
             body(page, context)
@@ -540,8 +566,19 @@ def _possessive(site: str) -> str:
     return f"{site}'" if site.endswith("s") else f"{site}'s"
 
 
+def interrupt_point() -> None:
+    job = _CURRENT.get()
+    if job is None:
+        return
+    if job._cancel.is_set():
+        raise _Cancelled()
+    if job._retry.is_set():
+        raise _Retry()
+
+
 def fill_verified(field, value: str, what: str, site: str) -> None:
     for attempt in range(FILL_ATTEMPTS):
+        interrupt_point()
         try:
             if attempt == 0:
                 field.fill(value, timeout=FIELD_TIMEOUT_MS)
@@ -663,7 +700,37 @@ def _enter_otp(job: RemoteLoginJob, page, code: str) -> bool:
     return True
 
 
-def _drive_until_logged_in(job: RemoteLoginJob, page, context) -> str:
+def _retry(job: RemoteLoginJob, page, context, password: str) -> None:
+    login = job.login
+    while job.take_retry():
+        if job.state != STATE_TYPING or login.logged_in(page, context) or _detect_otp(page, login):
+            return
+        check(job, CAPTURE_RESERVE_S)
+        job.set_state(STATE_TYPING, f"filling the {login.SITE} login again")
+        try:
+            _refill(job, page, password)
+        except _Retry:
+            continue
+
+
+def _refill(job: RemoteLoginJob, page, password: str) -> None:
+    login = job.login
+    for wait_s in (RETRY_PEEK_S, RETRY_FORM_WAIT_S):
+        if wait_s == RETRY_FORM_WAIT_S:
+            if _detect_otp(page, login):
+                return
+            goto(page, login.HOME, timeout_ms=RETRY_NAV_MS)
+        try:
+            login.fill_login_form(page, job.email, password, wait_s=wait_s)
+        except LoginFormError as e:
+            log.info("remote login %s retry: no form to fill (%s)", job.id, e.kind)
+            continue
+        login.submit_login_form(page)
+        return
+
+
+def _drive_until_logged_in(job: RemoteLoginJob, page, context,
+                           retry: Callable[[], None] | None = None) -> str:
     site = job.login.SITE
     state = decide.Drive()
     while True:
@@ -683,6 +750,9 @@ def _drive_until_logged_in(job: RemoteLoginJob, page, context) -> str:
             job.set_state(eff.state, eff.message)
         elif isinstance(eff, decide.AskAgain):
             job.otp_retry(eff.message)
+        if retry is not None and job._retry.is_set():
+            retry()
+            continue
         wait(page, POLL_S)
 
 
@@ -734,6 +804,15 @@ def _capture_and_persist(job: RemoteLoginJob, page, context) -> None:
     uid, captured = login.capture(job, page, context)
     if job.expected_account_id is not None and uid != job.expected_account_id:
         raise LoginFormError(f"{login.SITE} signed in as account {uid}; expected account {job.expected_account_id}")
+    import creator_takeover
+    token = creator_takeover.proven_login.set(True)
+    try:
+        _persist(job, login, uid, captured)
+    finally:
+        creator_takeover.proven_login.reset(token)
+
+
+def _persist(job: RemoteLoginJob, login, uid: str, captured) -> None:
     claimed = login.claim(captured)
     reserve_proven(uid, job)
     check(job)

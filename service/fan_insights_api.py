@@ -39,6 +39,7 @@ class _SpendEntry:
     since: datetime
     max_id: int
     non_rev: int
+    mut_gen: tuple
     hist: dict[int, int]
 
 
@@ -116,8 +117,16 @@ async def _tx_version(s) -> tuple[int, int]:
 
 
 async def _apply_spend_delta(
-    s, entry: _SpendEntry, cur_max_id: int, actor: frozenset[str] | None, org: tuple, cents
-) -> None:
+    s,
+    entry: _SpendEntry,
+    cur_max_id: int,
+    actor: frozenset[str] | None,
+    org: tuple,
+    cents,
+    *,
+    cur_mut_gen: tuple | None = None,
+) -> bool:
+    import read_cache
     base = entry.max_id
     new_rows = (await s.execute(
         select(
@@ -162,21 +171,27 @@ async def _apply_spend_delta(
             .group_by(Transaction.fan_id)
         )).all()
     if entry.max_id != base:
-        return
+        return entry.max_id >= cur_max_id
+    if cur_mut_gen is not None and read_cache.stamp(("transactions.core",), mutation_only=True) != cur_mut_gen:
+        return False
     if deltas:
         prior = {int(fid): int(c or 0) for fid, c in prior_rows}
-        hist = entry.hist
+        hist = dict(entry.hist)
         for fid_i, add in deltas.items():
             old = prior.get(fid_i, 0)
             if old > 0:
                 rem = hist.get(old, 0) - 1
-                if rem <= 0:
+                if rem < 0:
+                    return False
+                if rem == 0:
                     hist.pop(old, None)
                 else:
                     hist[old] = rem
             new_tot = old + add
             hist[new_tot] = hist.get(new_tot, 0) + 1
+        entry.hist = hist
     entry.max_id = cur_max_id
+    return True
 
 
 async def _spending_power(s, fan_id: int, actor: frozenset[str] | None, currency: str | None) -> dict[str, Any]:
@@ -184,32 +199,38 @@ async def _spending_power(s, fan_id: int, actor: frozenset[str] | None, currency
     has_history = True
     org = _org_filter(actor)
     if currency == tx_rollup.USD:
+        import read_cache
         ledger_ids = _ledger_ids(actor)
         cents = func.sum(case((Transaction.account_id.in_(ledger_ids), refund_adjusted_cents()),
                               else_=Transaction.amount_cents) if ledger_ids else Transaction.amount_cents)
-        since = datetime.utcnow() - _SPEND_WINDOW
-        # refund_pending is still spend here: pending sales always count.
-        spend_where = (*org, Transaction.fan_id.is_not(None), Transaction.amount_cents > 0,
-                       Transaction.currency == tx_rollup.USD, Transaction.status.notin_(_NON_REVENUE),
-                       Transaction.occurred_at >= since)
-        mine = int((await s.execute(select(cents).where(*spend_where, Transaction.fan_id == fan_id))).scalar() or 0)
         key = (None if actor is None else tuple(sorted(actor)), tuple(sorted(ledger_ids)))
+        cur_mut_gen = read_cache.stamp(("transactions.core",), mutation_only=True)
         cur_max_id, cur_non_rev = await _tx_version(s)
         entry = _SPEND_CACHE.get(key)
+        need_rebuild = True
         if (
             entry is not None
+            and entry.mut_gen == cur_mut_gen
             and entry.non_rev == cur_non_rev
             and cur_max_id == entry.max_id
         ):
-            pass
+            need_rebuild = False
         elif (
             entry is not None
             and not ledger_ids
+            and entry.mut_gen == cur_mut_gen
             and entry.non_rev == cur_non_rev
             and entry.max_id < cur_max_id <= entry.max_id + _DELTA_MAX_ROWS
         ):
-            await _apply_spend_delta(s, entry, cur_max_id, actor, org, cents)
-        else:
+            need_rebuild = not await _apply_spend_delta(
+                s, entry, cur_max_id, actor, org, cents, cur_mut_gen=cur_mut_gen,
+            )
+        if need_rebuild:
+            since = datetime.utcnow() - _SPEND_WINDOW
+            # refund_pending is still spend here: pending sales always count.
+            spend_where = (*org, Transaction.fan_id.is_not(None), Transaction.amount_cents > 0,
+                           Transaction.currency == tx_rollup.USD, Transaction.status.notin_(_NON_REVENUE),
+                           Transaction.occurred_at >= since, Transaction.id <= cur_max_id)
             per_fan = (
                 select(cents.label("s"))
                 .where(*spend_where)
@@ -225,11 +246,20 @@ async def _spending_power(s, fan_id: int, actor: frozenset[str] | None, currency
                 since=since,
                 max_id=cur_max_id,
                 non_rev=cur_non_rev,
+                mut_gen=cur_mut_gen,
                 hist=hist,
             )
-            _SPEND_CACHE.put(key, entry)
-        population = sum(entry.hist.values())
-        above = sum(cnt for total, cnt in entry.hist.items() if total > mine)
+            if read_cache.stamp(("transactions.core",), mutation_only=True) == cur_mut_gen:
+                _SPEND_CACHE.put(key, entry)
+        hist_ref = entry.hist
+        since_ref = entry.since
+        max_id_ref = entry.max_id
+        mine_where = (*org, Transaction.fan_id == fan_id, Transaction.amount_cents > 0,
+                      Transaction.currency == tx_rollup.USD, Transaction.status.notin_(_NON_REVENUE),
+                      Transaction.occurred_at >= since_ref, Transaction.id <= max_id_ref)
+        mine = int((await s.execute(select(cents).where(*mine_where))).scalar() or 0)
+        population = sum(hist_ref.values())
+        above = sum(cnt for total, cnt in hist_ref.items() if total > mine)
         has_history = mine > 0 or (await s.execute(
             select(Transaction.id)
             .where(*org, Transaction.fan_id == fan_id, Transaction.amount_cents > 0,

@@ -8,7 +8,7 @@ import { PLATFORM_NAME, accountPlatform } from "@/lib/platform";
 import type { AccountMeta } from "@/lib/relayTypes";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
 import { notificationHref } from "@/lib/notificationLink";
-import type { NotifSettings, NotifTypeKey } from "@/lib/notifSettings";
+import { proOn, readNotifSettings, type NotifSettings, type NotifTypeKey } from "@/lib/notifSettings";
 import { isMoney } from "@/lib/notifText";
 
 export const SEEN_MAX = 500;
@@ -184,11 +184,12 @@ export function arbitrateMsgNotif(delivery: Delivery): boolean {
   }
   if (delivery.kind === "stream") {
     const { arrival, settings } = delivery;
-    if (!owns) pingNotification(settings, arrival);
+    if (!owns || !proOn(settings, arrival.typeKey)) pingNotification(settings, arrival);
     else if (deliverDecision(settings, arrival)) pingOsNotification(settings, arrival);
     return true;
   }
   const { arrival: n, creator } = delivery;
+  if (!proOn(readNotifSettings(), n.typeKey)) return true;
   const now = Date.now();
   const prev = state.live[n.aid];
   if (prev && !hasToast(n.aid, prev.toastId)) state = msgNotifReducer(state, { type: "gone", accountId: n.aid });
@@ -226,6 +227,7 @@ export function eventCards(): (a: Arrival, at: unknown, generic?: boolean) => bo
     const screen = screens[screens.length - 1];
     const creator = screen?.creatorOf.get(a.accountId);
     if (since !== epoch || creator == null || !screen.platformAllowed.has(a.accountId) || !msgNotifVisible()) return false;
+    if (!proOn(readNotifSettings(), a.typeKey)) return false;
     if (!(isMoney(a.typeKey) ? saleSoundFresh(at) : alertFresh(at))) return false;
     state = msgNotifReducer(state, { type: "event", accountId: a.accountId, id: a.id, ids: idsOf(a), generic });
     const { out } = state;

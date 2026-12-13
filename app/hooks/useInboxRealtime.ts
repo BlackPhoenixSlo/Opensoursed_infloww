@@ -111,11 +111,17 @@ function invalidateFanSpecificRevenue(qc: QueryClient, accountId: string, fanId:
   void refreshFanSent(qc, accountId, fanId);
 }
 
-function invalidateAccountSpendRevenue(qc: QueryClient, accountId: string, fanIds: ReadonlySet<string>) {
-  void qc.invalidateQueries({ queryKey: ["last-purchases", accountId] });
+function invalidateAccountSpendRevenue(
+  qc: QueryClient,
+  accountId: string,
+  fanIds: ReadonlySet<string>,
+  refetchType: "active" | "none" = "active",
+) {
+  void qc.invalidateQueries({ queryKey: ["last-purchases", accountId], refetchType });
   void qc.invalidateQueries({
     queryKey: ["fan-spend", accountId],
     predicate: (q) => String(q.queryKey[2] ?? "").split(",").some((id) => fanIds.has(id)),
+    refetchType,
   });
 }
 
@@ -210,35 +216,62 @@ export function useInboxRealtime() {
     const pendingThreads = new Map<string, { key: readonly unknown[]; data: OFMessage[] }>();
     const pendingSeeds = new Map<string, { key: readonly unknown[]; data: { list: OFChatItem[]; [k: string]: unknown } }>();
     const lastSharedTxAt = new Map<string, number>();
-    const pendingSharedTx = new Map<string, Set<string>>();
+    const pendingSharedTx = new Map<string, { fans: Set<string>; dueAt: number }>();
     let sharedTxTimer: ReturnType<typeof setTimeout> | undefined;
 
     const flushPendingWrites = () => {
       if (pendingThreads.size) {
         const entries = [...pendingThreads.values()];
         pendingThreads.clear();
-        for (const { key, data } of entries) patchQueryData<OFMessage[]>(qc, key, () => data);
+        for (const { key, data } of entries) {
+          try { patchQueryData<OFMessage[]>(qc, key, () => data); }
+          catch (err) {
+            console.error("[inbox-rt] flush thread failed", err);
+            void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+          }
+        }
       }
       if (pendingSeeds.size) {
         const entries = [...pendingSeeds.values()];
         pendingSeeds.clear();
-        for (const { key, data } of entries) qc.setQueryData(key, data);
+        for (const { key, data } of entries) {
+          try { qc.setQueryData(key, data); }
+          catch (err) {
+            console.error("[inbox-rt] flush seed failed", err);
+            void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+          }
+        }
       }
     };
     const offBatch = eventBus.onBatchEnd?.(flushPendingWrites);
+
+    const scheduleSharedTx = () => {
+      if (sharedTxTimer !== undefined) { clearTimeout(sharedTxTimer); sharedTxTimer = undefined; }
+      if (!pendingSharedTx.size) return;
+      let minDue = Infinity;
+      for (const entry of pendingSharedTx.values()) if (entry.dueAt < minDue) minDue = entry.dueAt;
+      sharedTxTimer = setTimeout(flushSharedTx, Math.max(16, minDue - Date.now()));
+    };
 
     const flushSharedTx = () => {
       sharedTxTimer = undefined;
       if (!pendingSharedTx.size) return;
       const now = Date.now();
-      const batch = [...pendingSharedTx.entries()];
-      pendingSharedTx.clear();
-      notifyManager.batch(() => {
-        for (const [aid, fans] of batch) {
-          lastSharedTxAt.set(aid, now);
-          invalidateAccountSpendRevenue(qc, aid, fans);
-        }
-      });
+      const due: [string, Set<string>][] = [];
+      for (const [aid, entry] of pendingSharedTx) {
+        if (entry.dueAt > now) continue;
+        pendingSharedTx.delete(aid);
+        due.push([aid, entry.fans]);
+      }
+      if (due.length) {
+        notifyManager.batch(() => {
+          for (const [aid, fans] of due) {
+            lastSharedTxAt.set(aid, now);
+            invalidateAccountSpendRevenue(qc, aid, fans);
+          }
+        });
+      }
+      scheduleSharedTx();
     };
 
     const invalidateFanRevenue = (accountId: string, fanId: FanId, extra?: () => void) => {
@@ -246,18 +279,19 @@ export function useInboxRealtime() {
         invalidateFanSpecificRevenue(qc, accountId, fanId);
         extra?.();
         const now = Date.now();
-        const elapsed = now - (lastSharedTxAt.get(accountId) ?? -Infinity);
+        const last = lastSharedTxAt.get(accountId) ?? -Infinity;
+        const elapsed = now - last;
         if (elapsed >= TX_COALESCE_MS) {
           lastSharedTxAt.set(accountId, now);
           invalidateAccountSpendRevenue(qc, accountId, new Set([String(fanId)]));
         } else {
-          let fans = pendingSharedTx.get(accountId);
-          if (!fans) {
-            fans = new Set();
-            pendingSharedTx.set(accountId, fans);
+          let entry = pendingSharedTx.get(accountId);
+          if (!entry) {
+            entry = { fans: new Set(), dueAt: last + TX_COALESCE_MS };
+            pendingSharedTx.set(accountId, entry);
+            scheduleSharedTx();
           }
-          fans.add(String(fanId));
-          sharedTxTimer ??= setTimeout(flushSharedTx, Math.max(16, TX_COALESCE_MS - elapsed));
+          entry.fans.add(String(fanId));
         }
       });
     };
@@ -460,6 +494,11 @@ export function useInboxRealtime() {
       badgeTimers.forEach((timer) => clearTimeout(timer));
       clearTimeout(relistTimer);
       clearTimeout(sharedTxTimer);
+      if (pendingSharedTx.size) {
+        const stale = [...pendingSharedTx.entries()];
+        pendingSharedTx.clear();
+        for (const [aid, { fans }] of stale) invalidateAccountSpendRevenue(qc, aid, fans, "none");
+      }
       offBatch?.();
       offRead(); offMsg(); offReply(); offTx(); offVault(); offDeleted();
     };

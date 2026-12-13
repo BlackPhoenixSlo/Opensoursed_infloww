@@ -26,6 +26,44 @@ def read_placement() -> dict:
         return json.load(fh)
 
 
+_placed_cache: tuple[tuple[int, int], dict] | None = None
+
+
+def _cached_placement() -> dict:
+    global _placed_cache
+    path = os.environ.get("OI_CELL_MAP", "")
+    if not path:
+        return {}
+    try:
+        st = os.stat(path)
+        stamp = (st.st_mtime_ns, st.st_ino)
+        if _placed_cache is None or _placed_cache[0] != stamp:
+            _placed_cache = (stamp, read_placement())
+        return _placed_cache[1]
+    except (OSError, ValueError):
+        return {}
+
+
+def is_intake() -> bool:
+    cell = os.environ.get("OI_CELL_ID", "")
+    return bool(cell) and _cached_placement().get("intake") == cell
+
+
+def _intake_extra() -> dict[str, str]:
+    if not is_intake():
+        return {}
+    import accounts
+    placed = {k.partition(":")[2] for k in (_cached_placement().get("accounts") or {})}
+    mine = {a.strip().partition(":")[2] for a in os.environ.get("OI_ACCOUNTS", "").split(",") if ":" in a}
+    out = {}
+    for aid in accounts.account_ids() - placed - mine:
+        try:
+            out[aid] = accounts.get_platform(aid)
+        except Exception:
+            continue
+    return out
+
+
 def boot_check() -> None:
     path = os.environ.get("OI_CELL_MAP", "")
     try:
@@ -132,7 +170,10 @@ def runs_job(name: str) -> bool:
 
 
 def owned(platform: str, account_id: str) -> bool:
-    return f"{platform}:{account_id}" in {a.strip() for a in os.environ.get("OI_ACCOUNTS", "").split(",")}
+    key = f"{platform}:{account_id}"
+    if key in {a.strip() for a in os.environ.get("OI_ACCOUNTS", "").split(",")}:
+        return True
+    return is_intake() and key not in (_cached_placement().get("accounts") or {})
 
 
 def owned_platform(account_id: str) -> str | None:
@@ -144,7 +185,8 @@ _data_gen: int | None = None
 
 
 def owned_ids() -> frozenset[str]:
-    return frozenset(a.strip().partition(":")[2] for a in os.environ.get("OI_ACCOUNTS", "").split(",") if ":" in a)
+    ids = frozenset(a.strip().partition(":")[2] for a in os.environ.get("OI_ACCOUNTS", "").split(",") if ":" in a)
+    return ids | frozenset(_intake_extra())
 
 
 def owned_only(account_ids):
@@ -315,7 +357,7 @@ def _owned_platforms() -> dict[str, str]:
         platform, sep, aid = a.strip().partition(":")
         if sep:
             out[aid] = platform
-    return out
+    return {**_intake_extra(), **out}
 
 
 class _Tagger:

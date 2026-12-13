@@ -99,4 +99,56 @@ describe("PpvTimelineChart avoids synchronous forced layout on commit (NRU)", ()
 
     expect(setScrollLeft).toHaveBeenCalledWith(400);
   });
+
+  it("remembers the measured perPage across remounts so warm fan switches align on first commit", () => {
+    let roCb: ResizeObserverCallback | null = null;
+    class FakeRO {
+      constructor(cb: ResizeObserverCallback) { roCb = cb; }
+      observe = vi.fn();
+      disconnect = vi.fn();
+    }
+    vi.stubGlobal("ResizeObserver", FakeRO);
+
+    const points2 = ppvTimeline(makeItems(2), [], [], 2);
+    const first = render(
+      <PpvTimelineChart
+        points={points2}
+        currency="USD"
+        accountId="a1"
+        loading={false}
+        failed={false}
+        onRetry={vi.fn()}
+        hasOlder={false}
+        fetching={false}
+        onOlder={vi.fn()}
+        onOpenMedia={vi.fn()}
+      />,
+    );
+    act(() => {
+      roCb?.([{ contentRect: { width: 180 } } as ResizeObserverEntry], {} as ResizeObserver);
+    });
+    first.unmount();
+
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(180);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(360);
+    const setScrollLeft = vi.spyOn(HTMLElement.prototype, "scrollLeft", "set");
+
+    const points5 = ppvTimeline(makeItems(5), [], [], 5);
+    render(
+      <PpvTimelineChart
+        points={points5}
+        currency="USD"
+        accountId="a1"
+        loading={false}
+        failed={false}
+        onRetry={vi.fn()}
+        hasOlder={false}
+        fetching={false}
+        onOlder={vi.fn()}
+        onOpenMedia={vi.fn()}
+      />,
+    );
+
+    expect(setScrollLeft).toHaveBeenCalledWith(180);
+  });
 });

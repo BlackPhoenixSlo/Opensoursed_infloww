@@ -455,7 +455,12 @@ function flushPendingChatBatches(): void {
     if (!pending) continue;
     pendingChatBatches.delete(qc);
     for (const { key, data } of pending.values()) {
-      patchQueryData<ChatPages>(qc, key, () => data);
+      try {
+        patchQueryData<ChatPages>(qc, key, () => data);
+      } catch (err) {
+        console.error("[chatsCache] flush failed", err);
+        void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+      }
     }
   }
 }

@@ -47,22 +47,6 @@
     "class": "feature", "feature": "Connect a Creator (sessions)",
     "why": "a new Creator has no Cell yet (tickets 131, 141)"
   },
-  "components/setup/LoginQueueCard.tsx get /admin/login/remote/queue": {
-    "class": "feature", "feature": "Bulk login queue",
-    "why": "a pasted login list names new Creators, who have no Cell yet (ticket 141)"
-  },
-  "components/setup/LoginQueueCard.tsx get /admin/login/remote/queue/1": {
-    "class": "feature", "feature": "Bulk login queue",
-    "why": "a pasted login list names new Creators, who have no Cell yet (ticket 141)"
-  },
-  "components/setup/LoginQueueCard.tsx post /admin/login/remote/queue": {
-    "class": "feature", "feature": "Bulk login queue",
-    "why": "a pasted login list names new Creators, who have no Cell yet (ticket 141)"
-  },
-  "components/setup/LoginQueueCard.tsx post /admin/login/remote/queue/1/cancel": {
-    "class": "feature", "feature": "Bulk login queue",
-    "why": "a pasted login list names new Creators, who have no Cell yet (ticket 141)"
-  },
   "components/setup/ProxiesTable.tsx delete /admin/proxies/1": {
     "class": "feature", "feature": "Proxies",
     "why": "fanin write: the proxy sits in one Relay's proxies.json"

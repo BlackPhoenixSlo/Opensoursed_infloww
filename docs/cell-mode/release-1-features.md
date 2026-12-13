@@ -14,8 +14,6 @@ Uploads that need a temporary feed post are refused until posts have send ids. U
 **Bulk login queue**
 Pasting many logins at once is off: the list names new Creators, who have no Cell yet (ticket 141).
 
-4 app call sites wait on this.
-
 **Fanvue Creator link**
 Connect with Fanvue is refused on Cells: Fanvue Creators link on a single-box Relay only.
 
@@ -115,7 +113,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `49470287b38a11e8`).
+(short form: `d91284da0eb52f85`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -233,12 +231,13 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Remote login (partial; 4 routes)</summary>
+<details><summary>Remote login (partial; 5 routes)</summary>
 
 - `GET /admin/login/remote/{job_id}`
 - `POST /admin/login/remote/start`
 - `POST /admin/login/remote/{job_id}/cancel`
 - `POST /admin/login/remote/{job_id}/otp`
+- `POST /admin/login/remote/{job_id}/retry`
 
 </details>
 
@@ -339,7 +338,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Connect a Creator (sessions) (partial; 15 routes, 4 jobs)</summary>
+<details><summary>Connect a Creator (sessions) (partial; 16 routes, 4 jobs)</summary>
 
 - `DELETE /admin/accounts/{account_id}`
 - `DELETE /api/of/v2/sessions`
@@ -356,6 +355,7 @@ Generated from `service/cell_features.json` by
 - `POST /api/of/live-window/session`
 - `POST /fleet/accounts/left`
 - `POST /fleet/reservations`
+- `POST /fleet/reservations/takeover`
 - `account-purge-resume`
 - `creator-leave-resend`
 - `pump-supervisor`

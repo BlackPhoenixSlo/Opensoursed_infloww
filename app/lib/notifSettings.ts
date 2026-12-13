@@ -28,10 +28,15 @@ export const NOTIF_TYPES: { key: NotifTypeKey; label: string; icon: string }[] =
   { key: "favorited",  label: "Likes",        icon: "♡" },
 ];
 
+export const PRO_KEYS = ["message", "purchases", "tip", "subscribed"] as const;
+export type ProKey = (typeof PRO_KEYS)[number];
+const isProKey = (k: NotifTypeKey | null): k is ProKey => (PRO_KEYS as readonly string[]).includes(k ?? "");
+
 export interface NotifSettings {
   enabled: boolean;
   toast: Record<NotifTypeKey, boolean>;
   bubble: Record<NotifTypeKey, boolean>;
+  pro: Record<ProKey, boolean>;
   osPing: boolean;
   platforms: Record<Platform, boolean>;
   sounds: Record<AlertKind, SoundPref>;
@@ -69,6 +74,7 @@ export const DEFAULT_NOTIF_SETTINGS: NotifSettings = {
     commented: false,
     favorited: false,
   },
+  pro: { message: false, purchases: true, tip: true, subscribed: false },
   osPing: true,
   platforms: { onlyfans: true, fansly: true, fanvue: true, privacy: true },
   sounds: {
@@ -83,6 +89,10 @@ function readSoundPref(raw: unknown, def: SoundPref): SoundPref {
     on: typeof p.on === "boolean" ? p.on : def.on,
     sound: isAlertSoundId(p.sound) ? p.sound : def.sound,
   };
+}
+
+export function proOn(s: Pick<NotifSettings, "pro">, key: NotifTypeKey | null): boolean {
+  return !isProKey(key) || s.pro[key];
 }
 
 export function platformOn(s: Pick<NotifSettings, "platforms">, account: Pick<AccountMeta, "platform"> | undefined): boolean {
@@ -109,6 +119,7 @@ export function readNotifSettings(): NotifSettings {
     enabled: round < 2 ? true : (parsed.enabled ?? DEFAULT_NOTIF_SETTINGS.enabled),
     toast: { ...DEFAULT_NOTIF_SETTINGS.toast, ...(parsed.toast ?? {}), ...(stale ? coreDefaults(DEFAULT_NOTIF_SETTINGS.toast) : {}) },
     bubble: { ...DEFAULT_NOTIF_SETTINGS.bubble, ...(parsed.bubble ?? {}), ...(stale ? coreDefaults(DEFAULT_NOTIF_SETTINGS.bubble) : {}) },
+    pro: { ...DEFAULT_NOTIF_SETTINGS.pro, ...(parsed.pro ?? {}) },
     osPing: parsed.osPing ?? DEFAULT_NOTIF_SETTINGS.osPing,
     platforms: { ...DEFAULT_NOTIF_SETTINGS.platforms, ...(parsed.platforms ?? {}) },
     sounds: {
@@ -245,22 +256,36 @@ export function appendNotifHistory(n: CachedNotification): void {
   const ts = tsOf(n);
   const cutoff = Date.now() - HISTORY_TTL_MS;
   if (!(ts >= cutoff)) return;
-  const list = trimExpired(history.get(n.accountId) ?? [], cutoff);
+  const raw = history.get(n.accountId) ?? [];
+  const list = trimExpired(raw, cutoff);
+  let droppedMoney = list.length < raw.length
+    && raw.slice(list.length).some((x) => isMoneyHistoryType(x.typeKey));
   const nIds = historyIds(n);
   const j = list.findIndex((x) => historyIds(x).some((id) => nIds.includes(id)));
   const money = isMoneyHistoryType(n.typeKey);
   if (j >= 0) {
     const alsoIds = [...new Set([...(list[j].alsoIds ?? []), ...nIds])].filter((id) => id !== list[j].id);
-    if (alsoIds.length === (list[j].alsoIds?.length ?? 0)) return;
+    if (alsoIds.length === (list[j].alsoIds?.length ?? 0)) {
+      if (droppedMoney) {
+        history.set(n.accountId, list);
+        notifyNotifHistoryChanged(true);
+      }
+      return;
+    }
     history.set(n.accountId, list.map((x, k) => (k === j ? { ...x, alsoIds } : x)));
-    notifyNotifHistoryChanged(money || isMoneyHistoryType(list[j].typeKey));
+    notifyNotifHistoryChanged(money || droppedMoney || isMoneyHistoryType(list[j].typeKey));
     return;
   }
   let i = 0;
   while (i < list.length && tsOf(list[i]) >= ts) i++;
   const next = [...list.slice(0, i), n, ...list.slice(i)];
-  history.set(n.accountId, next.length > HISTORY_MAX_PER_ACCOUNT ? next.slice(0, HISTORY_MAX_PER_ACCOUNT) : next);
-  notifyNotifHistoryChanged(money);
+  if (next.length > HISTORY_MAX_PER_ACCOUNT) {
+    if (next.slice(HISTORY_MAX_PER_ACCOUNT).some((x) => isMoneyHistoryType(x.typeKey))) droppedMoney = true;
+    history.set(n.accountId, next.slice(0, HISTORY_MAX_PER_ACCOUNT));
+  } else {
+    history.set(n.accountId, next);
+  }
+  notifyNotifHistoryChanged(money || droppedMoney);
 }
 
 export function patchNotifHistoryUser(

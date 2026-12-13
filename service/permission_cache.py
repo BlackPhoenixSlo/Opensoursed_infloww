@@ -25,6 +25,15 @@ TABLES = frozenset({
     "chatter_account_access",
 })
 _LEAD_SQL = re.compile(r"^(?:--[^\n]*\n|/\*.*?\*/|\s)*", re.DOTALL)
+_SQL_NOISE = re.compile(
+    r'"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\n]*|/\*.*?\*/|\'(?:\'\'|[^\'])*\'',
+    re.DOTALL,
+)
+
+
+def _strip_sql_noise(sql: str) -> str:
+    return _SQL_NOISE.sub(lambda m: m.group(0) if m.group(0)[0] in ('"', "`", "[") else " ", sql)
+_WITH_DML_RE = re.compile(r"\b(?:INSERT|UPDATE|DELETE|REPLACE\s+INTO)\b", re.IGNORECASE)
 _WRITE_TABLE_RE = re.compile(
     r"^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(?:main\.)?[\"`\[]?(\w+)",
     re.IGNORECASE,
@@ -201,11 +210,20 @@ def _do_orm_execute(state) -> None:
         return
     stmt = state.statement
     if isinstance(stmt, TextClause):
-        sql = stmt.text.lstrip().lower()
-        if sql.startswith(("insert", "update", "delete", "replace")):
-            hit = {t for t in _watched_tables if t in sql}
+        sql = _LEAD_SQL.sub("", stmt.text, count=1)
+        low_head = sql[:8].lower()
+        if low_head.startswith(("insert", "update", "delete", "replace")):
+            low = sql.lower()
+            hit = {t for t in _watched_tables if t in low}
             if hit:
                 _mark(state.session, hit)
+        elif low_head.startswith("with"):
+            cleaned = _strip_sql_noise(sql)
+            if _WITH_DML_RE.search(cleaned) is not None:
+                low = cleaned.lower()
+                hit = {t for t in _watched_tables if t in low}
+                if hit:
+                    _mark(state.session, hit)
     elif (t := getattr(getattr(stmt, "table", None), "name", None)) in _watched_tables:
         _mark(state.session, {t})
     for obs in _observers:
@@ -249,8 +267,9 @@ def _before_cursor_execute(conn, _cursor, statement: str, params, _ctx, many) ->
         for obs in _observers:
             obs.on_before_write_sql(conn, s, target, params, many)
     elif c0 in ("W", "w"):
-        low = s.lower()
-        if any(k in low for k in ("insert ", "update ", "delete ", "replace ")):
+        cleaned = _strip_sql_noise(s)
+        if _WITH_DML_RE.search(cleaned) is not None:
+            low = cleaned.lower()
             hit = {t for t in _watched_tables if t in low}
             if hit:
                 _mark_conn(conn, hit)

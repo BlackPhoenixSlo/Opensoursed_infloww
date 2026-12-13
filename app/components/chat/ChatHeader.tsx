@@ -5,13 +5,15 @@ import {
   ArrowLeft, BadgeCheck, Bell, BellOff, EllipsisVertical, FileText, Image as ImageIcon, Info, Pencil, Pin, RotateCw, Search, Star,
   type LucideIcon,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { useAccountLabel } from "@/hooks/useAccounts";
 import { useAccountPlatform, useCan, useCapability } from "@/hooks/useCan";
 import { useCachedOFUser } from "@/hooks/useOFUser";
+import { useOnlineFanMembership } from "@/hooks/useOnlineSubscribers";
+import * as ageClock from "@/lib/ageClock";
 import { relay, type OFChatItem, type OFUserMini } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";
 import { useFanTyping } from "@/lib/fanTyping";
@@ -27,8 +29,7 @@ import { chatActionsMenuMod, fanAvatarMenuMod } from "./chatSurfaceChunks";
 import { patchCachedChat } from "./useMarkChatRead";
 import { ICON_BUTTON } from "./MenuParts";
 import { OpenInNewTabButton } from "./FanTabs";
-import { newestSeen, type Seen } from "./isFanOnline";
-import { useFanOnline } from "./OnlineDot";
+import { isFanOnline, newestSeen, type Seen } from "./isFanOnline";
 import { NotWiredButton, NotWiredNote, useGreyTap, type NotWiredKey } from "./NotWired";
 import { useMenuDismiss } from "./useMenuDismiss";
 
@@ -86,7 +87,6 @@ export const ChatHeader = memo(function ChatHeader({
   // (OF's `isVerified`, on the cached user or the chat row, as the Clone reads
   // it, messages.js:1458-1462).
   const profile = useCachedOFUser<Seen & Pick<OFUserMini, "isVerified">>(accountId, fanId);
-  const presence = presenceOf(useFanOnline(accountId, fanId, chat, profile), chat, profile);
   const typing = useFanTyping(accountId, fanId);
   const verified = !!(chat.withUser.isVerified || profile?.isVerified);
   const editNameSlot = cn(MP.chatHeader.editName, verified ? MP.chatHeader.editNameAfterBadge : MP.chatHeader.editNameSlot, "flex-none");
@@ -133,10 +133,7 @@ export const ChatHeader = memo(function ChatHeader({
                 )}
                 <span aria-hidden className={editNameSlot} />
               </span>
-              <span className={cn(MP.chatHeader.status, "col-start-1 row-start-2 flex items-center min-w-0 whitespace-nowrap text-[var(--inf-presence-text,var(--color-fg-dim))]")}>
-                <span aria-hidden className={cn(MP.chatHeader.statusDot, "flex-none", presence.online ? "bg-[var(--inf-presence-online,var(--color-ok))]" : "bg-[var(--inf-offline,var(--color-fg-dim))]")} />
-                <span className="min-w-0 truncate">{typing ? "is typing…" : presence.text}</span>
-              </span>
+              <PresenceStatus accountId={accountId} fanId={fanId} chat={chat} profile={profile} typing={typing} />
             </button>
             {avatarOpen && avatarMenu && <avatarMenu.FanAvatarMenu id={avatarMenuId} accountId={accountId} fanId={fanId} />}
           </div>
@@ -298,10 +295,34 @@ export const ChatHeader = memo(function ChatHeader({
   );
 });
 
-function presenceOf(online: boolean, chat: OFChatItem, profile: Seen | undefined) {
-  if (online) return { online: true, text: "Available now" };
-  const ago = fmtAgo(newestSeen(chat, profile));
-  return { online: false, text: ago ? `Last seen ${ago}` : "Offline" };
+const noopSubscribe = () => () => {};
+
+function presenceKey(online: boolean, seenAt: string | null): string {
+  if (online) return "1:Available now";
+  const ago = fmtAgo(seenAt);
+  return ago ? `0:Last seen ${ago}` : "0:Offline";
+}
+
+function PresenceStatus({ accountId, fanId, chat, profile, typing }: {
+  accountId: string;
+  fanId: FanId;
+  chat: OFChatItem;
+  profile: Seen | undefined;
+  typing: boolean;
+}) {
+  const onRoster = useOnlineFanMembership(accountId, String(fanId));
+  const seenAt = newestSeen(chat, profile);
+  const pinnedOnline = !!(chat.isOnline || onRoster);
+  const snap = () => presenceKey(pinnedOnline || isFanOnline(chat, profile, onRoster), seenAt);
+  const key = useSyncExternalStore(pinnedOnline || !seenAt ? noopSubscribe : ageClock.subscribe, snap, snap);
+  const online = key[0] === "1";
+  const text = key.slice(2);
+  return (
+    <span className={cn(MP.chatHeader.status, "col-start-1 row-start-2 flex items-center min-w-0 whitespace-nowrap text-[var(--inf-presence-text,var(--color-fg-dim))]")}>
+      <span aria-hidden className={cn(MP.chatHeader.statusDot, "flex-none", online ? "bg-[var(--inf-presence-online,var(--color-ok))]" : "bg-[var(--inf-offline,var(--color-fg-dim))]")} />
+      <span className="min-w-0 truncate">{typing ? "is typing…" : text}</span>
+    </span>
+  );
 }
 
 export const CHAT_MUTE = "chat-mute";

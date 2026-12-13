@@ -119,22 +119,23 @@ async def mark_queue_copies_unsent(
         else:
             stmt = select(*cols).where(
                 *base,
-                Message.created_at >= now - timedelta(days=7),
+                Message.created_at >= datetime(1970, 1, 1),
                 queue_pred,
             )
         rows = (await s.execute(stmt)).all()
         proof = await queue_proof(s, account_id, int(queue_id), sent_at, body) if require_unique else None
         hits = unsent_targets(int(queue_id), rows, body=body, sent_at=sent_at, proof=proof)
         if hits:
-            res = await s.execute(
-                update(Message)
-                .where(
-                    Message.account_id == str(account_id),
-                    tuple_(Message.fan_id, Message.message_id).in_(hits),
+            for i in range(0, len(hits), 400):
+                res = await s.execute(
+                    update(Message)
+                    .where(
+                        Message.account_id == str(account_id),
+                        tuple_(Message.fan_id, Message.message_id).in_(hits[i:i + 400]),
+                    )
+                    .values(is_unsent=True, unsent_reason=reason, unsent_at=now)
                 )
-                .values(is_unsent=True, unsent_reason=reason, unsent_at=now)
-            )
-            flipped = res.rowcount or 0
+                flipped += res.rowcount or 0
         stamped = (await s.execute(
             update(MassRun)
             .where(

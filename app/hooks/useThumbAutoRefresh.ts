@@ -57,6 +57,7 @@ export function thumbRefreshReducer(s: ThumbRefreshState, a: ThumbRefreshAction)
       return { ...s, pending: [], nonces, nonce, failed: {} };
     }
     case "reset":
+      if (s.scope === a.scope && s.pending.length === 0 && s.nonce === 0 && Object.keys(s.failed).length === 0) return s;
       return { ...INITIAL_THUMB_REFRESH, scope: a.scope };
   }
 }

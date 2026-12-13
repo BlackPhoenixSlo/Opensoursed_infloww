@@ -55,7 +55,7 @@ import { PinnedBar, PinnedPopover } from "./PinnedPanel";
 import { quoteFromMessage, type QuotedReply } from "./ReplyStrip";
 import { useUnsendChoice } from "./UnsendChoice";
 import { chatDrawerReducer, initialChatDrawer } from "./chatDrawer";
-import { findLiveChat, sameChatSurfaceRow } from "./chatSurfaceLive";
+import { chatsKeyCoversAccount, findLiveChat, sameChatSurfaceRow } from "./chatSurfaceLive";
 import type { PickedTemplate } from "./pickedTemplate";
 import { newBackfillKeys } from "./jumpAnchor";
 import { backfillMemo, chatKey, recordBackfilled } from "./chatOpenDedupe";
@@ -328,25 +328,51 @@ export function ChatSurface({
 
   const needPreviewRef = useRef(handle.isLoading && realMessages.length === 0);
   needPreviewRef.current = handle.isLoading && realMessages.length === 0;
-  const [liveChat, setLiveChat] = useState<OFChatItem | null>(() => findLiveChat(qc, accountId, fanId));
+  const [liveState, setLiveState] = useState<{ accountId: string; fanId: FanId; row: OFChatItem | null }>(
+    () => ({ accountId, fanId, row: findLiveChat(qc, accountId, fanId) }),
+  );
+  const liveMatches = liveState.accountId === accountId && sameUserId(liveState.fanId, fanId);
+  const liveChat = liveMatches ? liveState.row : findLiveChat(qc, accountId, fanId);
   const liveChatRef = useRef(liveChat);
   liveChatRef.current = liveChat;
+  const liveMatchesRef = useRef(liveMatches);
+  liveMatchesRef.current = liveMatches;
   useEffect(() => {
+    let alive = true;
+    let queued = false;
     const sync = () => {
       const next = findLiveChat(qc, accountId, fanId);
-      if (sameChatSurfaceRow(liveChatRef.current, next, needPreviewRef.current)) return;
+      if (!next && liveMatchesRef.current && liveChatRef.current) return;
+      if (liveMatchesRef.current && sameChatSurfaceRow(liveChatRef.current, next, needPreviewRef.current)) return;
       liveChatRef.current = next;
-      // Deferred: observerAdded fires mid-render of ChatList; setState here trips React's warning.
-      queueMicrotask(() => setLiveChat((prev) => (sameChatSurfaceRow(prev, next, needPreviewRef.current) ? prev : next)));
+      liveMatchesRef.current = true;
+      setLiveState((prev) => (
+        prev.accountId === accountId
+        && sameUserId(prev.fanId, fanId)
+        && sameChatSurfaceRow(prev.row, next, needPreviewRef.current)
+          ? prev
+          : { accountId, fanId, row: next }
+      ));
     };
-    sync();
+    const scheduleSync = () => {
+      if (queued) return;
+      queued = true;
+      // Deferred: observerAdded fires mid-render of ChatList; setState here trips React's warning.
+      queueMicrotask(() => {
+        queued = false;
+        if (alive) sync();
+      });
+    };
+    scheduleSync();
     const unsubscribe = qc.getQueryCache().subscribe((event) => {
-      if (event.type !== "added" && event.type !== "updated") return;
+      if (event.type !== "added" && event.type !== "updated" && event.type !== "removed") return;
       if (event.type === "updated" && event.action.type !== "success" && event.action.type !== "setState") return;
-      const key = event.query.queryKey;
-      if (Array.isArray(key) && key[0] === "chats") sync();
+      if (chatsKeyCoversAccount(event.query.queryKey, accountId)) scheduleSync();
     });
-    return unsubscribe;
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
   }, [qc, accountId, fanId]);
 
   const preview = useMemo(() => chatPreview(liveChat?.lastMessage ? liveChat : chat), [liveChat, chat]);
@@ -437,20 +463,25 @@ export function ChatSurface({
   const onToggleLikeMsg = useStableHandler((msg: OFMessage) => liker.toggle(msg));
   const onTogglePinMsg = useStableHandler((msg: OFMessage) => pinner.toggle(msg));
   const onUnsendMsg = useStableHandler((msg: OFMessage) => unsend.onUnsend?.(msg));
-  const onComposerSend = useStableHandler(async (args: Parameters<ComposerProps["onSend"]>[0]) => {
+  const onComposerSend = useStableHandler(async (
+    args: Parameters<ComposerProps["onSend"]>[0],
+    opts?: Parameters<ComposerProps["onSend"]>[1],
+  ) => {
     // Before the OF call so the panel closes even if the send errors.
     setPinnedOpen(false);
-    const replyMsgId = quoted?.messageId;
-    const replySnapshot = quoted
+    const hasExplicitQuote = !!opts && "quote" in opts;
+    const activeQuote = hasExplicitQuote ? opts.quote ?? null : quoted;
+    const replyMsgId = activeQuote?.messageId;
+    const replySnapshot = activeQuote
       ? (() => {
           const orig = realMessages.find(
-            (m) => sameUserId(m.id, quoted.messageId),
+            (m) => sameUserId(m.id, activeQuote.messageId),
           );
           if (!orig) {
             return {
-              id: quoted.messageId,
-              text: quoted.preview,
-              fromUser: { id: -1, name: quoted.authorName },
+              id: activeQuote.messageId,
+              text: activeQuote.preview,
+              fromUser: { id: -1, name: activeQuote.authorName },
             };
           }
           return {
@@ -462,7 +493,9 @@ export function ChatSurface({
           };
         })()
       : null;
-    setQuoted(null);
+    if (activeQuote && (!hasExplicitQuote || sameUserId(quoted?.messageId, activeQuote.messageId))) {
+      setQuoted(null);
+    }
     return sender.send({
       text: args.text,
       price: args.price,

@@ -1310,4 +1310,121 @@ def case_job_start_and_failure_log_lines():
                    and rl.TIMED_OUT in line for line in tap.lines), tap.lines
 
 
+class _NoCookies:
+    def cookies(self, _urls=None):
+        return []
+
+
+class _ReloadPage(_FormPage):
+
+    def __init__(self, *, form_until_reload=True):
+        super().__init__(appears=form_until_reload)
+        self.gotos = []
+
+    def goto(self, url, **_k):
+        self.gotos.append(url)
+        self.fields[ofl._EMAIL_FIELD].appears = True
+
+
+def _retrying(state=rl.STATE_TYPING):
+    job = _job(state=state)
+    job._retry.set()
+    return job
+
+
+def case_retry_refills_without_reload_when_form_is_up():
+    page, job = _ReloadPage(), _retrying()
+    rl._retry(job, page, _NoCookies(), OF_PW)
+    assert page.gotos == [], page.gotos
+    assert page.fields[ofl._PASSWORD_FIELD].value == OF_PW
+    assert page.log[-1] == ("click", "submit"), page.log
+    assert job.state == rl.STATE_TYPING and not job._retry.is_set()
+    assert OF_PW not in job.message
+
+
+def case_retry_reloads_when_form_is_gone():
+    page, job = _ReloadPage(form_until_reload=False), _retrying()
+    rl._retry(job, page, _NoCookies(), OF_PW)
+    assert page.gotos == [ofl.HOME], page.gotos
+    waits = [e[2] for e in page.log if e[0] == "wait"]
+    assert waits == [rl.RETRY_PEEK_S * 1000, rl.RETRY_FORM_WAIT_S * 1000], page.log
+    assert page.fields[ofl._EMAIL_FIELD].value == "e@x.com" and page.log[-1] == ("click", "submit"), page.log
+
+
+def case_retry_signed_in_check_or_2fa_up_touches_nothing():
+    for ctx, state, otp_up in ((_Ctx(), rl.STATE_TYPING, False), (_NoCookies(), rl.STATE_OTP, False),
+                               (_NoCookies(), STATE_CHALLENGE, False), (_NoCookies(), rl.STATE_TYPING, True)):
+        page, job = _ReloadPage(), _retrying(state)
+        if otp_up:
+            page.fields[ofl.OTP_FIELD] = _Field(page.log, "otp")
+        rl._retry(job, page, ctx, OF_PW)
+        assert page.log == [] and page.gotos == [], (state, otp_up, page.log)
+        assert job.state == state and not job._retry.is_set()
+
+
+def case_retry_never_reloads_over_a_2fa_prompt():
+    page, job = _ReloadPage(form_until_reload=False), _retrying()
+    otp = _Field(page.log, "otp", visible=False)
+    page.fields[ofl.OTP_FIELD] = otp
+    orig = ofl.fill_login_form
+
+    def fill(*a, **k):
+        otp.visible = True
+        return orig(*a, **k)
+    ofl.fill_login_form = fill
+    try:
+        rl._retry(job, page, _NoCookies(), OF_PW)
+    finally:
+        ofl.fill_login_form = orig
+    assert page.gotos == [], page.gotos
+
+
+def case_retry_and_stop_cut_a_slow_fill_short():
+    for flag, exc in (("_retry", rl._Retry), ("_cancel", rl._Cancelled)):
+        job = _job()
+        getattr(job, flag).set()
+        token = rl._CURRENT.set(job)
+        try:
+            _raises(exc, ofl.fill_login_form, _FormPage(swallow=99), "a@b.com", OF_PW)
+        finally:
+            rl._CURRENT.reset(token)
+    page = _FormPage()
+    ofl.fill_login_form(page, "a@b.com", OF_PW)
+    assert page.fields[ofl._PASSWORD_FIELD].value == OF_PW
+
+
+def case_drive_loop_runs_an_asked_retry_on_a_fresh_poll():
+    job, calls = _retrying(STATE_CHALLENGE), []
+    orig = rl._poll, rl.wait
+    polls = iter([rl.decide.Poll(1, challenge=True), rl.decide.Poll(2, uid="777")])
+
+    def poll(*_):
+        calls.append("poll")
+        return next(polls)
+    rl._poll = poll
+    rl.wait = lambda *_: calls.append("wait")
+    try:
+        uid = rl._drive_until_logged_in(job, None, None, retry=lambda: calls.append(("retry", job.state, job.take_retry())))
+    finally:
+        rl._poll, rl.wait = orig
+    assert uid == "777" and calls == ["poll", ("retry", STATE_CHALLENGE, True), "poll"], calls
+
+
+def case_api_retry():
+    j = _job(principal="someone-else", state=rl.STATE_TYPING)
+    mine = _job(principal=None, state=rl.STATE_TYPING)
+    otp = _job(principal=None, state=rl.STATE_OTP)
+    for x in (j, mine, otp):
+        rl._jobs[x.id] = x
+    try:
+        assert client.post("/admin/login/remote/nope/retry").status_code == 404
+        assert client.post(f"/admin/login/remote/{j.id}/retry").status_code == 403 and not j._retry.is_set()
+        r = client.post(f"/admin/login/remote/{mine.id}/retry")
+        assert r.status_code == 200 and r.json()["id"] == mine.id and mine._retry.is_set(), r.text
+        r = client.post(f"/admin/login/remote/{otp.id}/retry")
+        assert r.status_code == 409 and not otp._retry.is_set(), r.text
+    finally:
+        rl._jobs.clear()
+
+
 _harness.run()

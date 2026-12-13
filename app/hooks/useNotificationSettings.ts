@@ -8,6 +8,7 @@ import {
   writeNotifSettings,
   type NotifSettings,
   type NotifTypeKey,
+  type ProKey,
 } from "@/lib/notifSettings";
 
 export function useNotificationSettings() {
@@ -45,5 +46,11 @@ export function useNotificationSettings() {
     writeNotifSettings(next);
   }, [settings]);
 
-  return { settings, update, setToast, setBubble };
+  const setPro = useCallback((key: ProKey, on: boolean) => {
+    const next = { ...settings, pro: { ...settings.pro, [key]: on } };
+    setSettings(next);
+    writeNotifSettings(next);
+  }, [settings]);
+
+  return { settings, update, setToast, setBubble, setPro };
 }

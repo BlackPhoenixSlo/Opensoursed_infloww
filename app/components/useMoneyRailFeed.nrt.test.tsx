@@ -11,6 +11,7 @@ const relayGet = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("@/lib/relay", () => ({ relay: { get: relayGet } }));
 
 import { appendNotifHistory, clearNotifHistory } from "@/lib/notifSettings";
+import { patchQueryData } from "@/lib/cacheWrite";
 import { useMoneyRailFeed } from "./useMoneyRailFeed";
 
 const SETTINGS = { smallRows: 2, bigRows: 6, accounts: null, surfaces: null };
@@ -113,5 +114,135 @@ describe("useMoneyRailFeed scoped subscriptions (NRT)", () => {
       await Promise.resolve();
     });
     await waitFor(() => expect(result.current.replyStates.get("a0:10")?.text).toBe("just replied"));
+  });
+
+  it("updates replyStates and re-enables detail fetch when a >60s cached row is patched or dropped from chats", async () => {
+    const payerRow = {
+      __accountId: "a0",
+      withUser: { id: 10, name: "Payer" },
+      lastMessage: { id: 100, text: "old msg", createdAt: "2026-12-10T10:00:00.000Z", fromUser: { id: 10 } },
+    };
+    readMoneyList.mockImplementation(async (aid: string, type: string) =>
+      aid === "a0" && type === "tip"
+        ? [{ id: "tip-1", type: "tip", text: "Tipped $20", createdAt: "2026-12-10T10:00:00.000Z", user: { id: 10, name: "Payer" } }]
+        : []);
+    relayGet.mockClear();
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["chats", "a0"], { pages: [{ rows: [payerRow] }] });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: qc }, children);
+
+    const { result } = renderHook(
+      () => useMoneyRailFeed({ settings: SETTINGS, activeAccounts: ACCOUNTS, open: false }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.replyStates.get("a0:10")?.text).toBe("old msg"));
+    const chatsQ = qc.getQueryCache().find({ queryKey: ["chats", "a0"] })!;
+    chatsQ.state.dataUpdatedAt = Date.now() - 120_000;
+
+    await act(async () => {
+      patchQueryData(qc, ["chats", "a0"], () => ({
+        pages: [{
+          rows: [{
+            ...payerRow,
+            lastMessage: { id: 200, text: "aged patch reply", createdAt: "2026-12-10T10:05:00.000Z", fromUser: { id: "a0" } },
+          }],
+        }],
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(result.current.replyStates.get("a0:10")?.text).toBe("aged patch reply"));
+    expect(relayGet).toHaveBeenCalledWith(
+      "/api/of/v2/chats/10",
+      expect.objectContaining({ accountId: "a0" }),
+    );
+
+    qc.setQueryData(["chats", "a0"], { pages: [{ rows: [payerRow] }] });
+    await waitFor(() => expect(result.current.replyStates.get("a0:10")?.text).toBe("old msg"));
+
+    await act(async () => {
+      qc.setQueryData(["chats", "a0"], { pages: [{ rows: [] }] });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(result.current.replyStates.get("a0:10")?.text).not.toBe("old msg"));
+  });
+
+  it("emits money=true when a non-money append evicts a money history row", async () => {
+    const events: boolean[] = [];
+    const onEv = (e: Event) => { events.push(Boolean((e as CustomEvent<{ money?: boolean }>).detail?.money)); };
+    window.addEventListener("chatterly:notif-history", onEv);
+    try {
+      const now = Date.now();
+      appendNotifHistory({
+        id: "old-tip",
+        accountId: "a0",
+        type: "tip",
+        typeKey: "tip",
+        user: { id: 10, name: "Payer" },
+        text: "Tipped $10",
+        createdAt: new Date(now - 60_000).toISOString(),
+      });
+      await Promise.resolve();
+      events.length = 0;
+
+      for (let i = 0; i < 100; i++) {
+        appendNotifHistory({
+          id: `dm-${i}`,
+          accountId: "a0",
+          type: "message",
+          typeKey: "message",
+          user: { id: 500 + i, name: `Fan ${i}` },
+          text: `hi ${i}`,
+          createdAt: new Date(now + i).toISOString(),
+        });
+      }
+      await Promise.resolve();
+      expect(events).toEqual([true]);
+    } finally {
+      window.removeEventListener("chatterly:notif-history", onEv);
+    }
+  });
+
+  it("wakes and enables chat-detail once a quiet payer row ages past 60 s", async () => {
+    vi.useFakeTimers();
+    try {
+      const payerRow = {
+        __accountId: "a0",
+        withUser: { id: 10, name: "Payer" },
+        lastMessage: { id: 100, text: "quiet", createdAt: "2026-12-10T10:00:00.000Z", fromUser: { id: 10 } },
+      };
+      readMoneyList.mockImplementation(async (aid: string, type: string) =>
+        aid === "a0" && type === "tip"
+          ? [{ id: "tip-1", type: "tip", text: "Tipped $20", createdAt: "2026-12-10T10:00:00.000Z", user: { id: 10, name: "Payer" } }]
+          : []);
+      relayGet.mockClear();
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(["chats", "a0"], { pages: [{ rows: [payerRow] }] });
+      const wrapper = ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client: qc }, children);
+
+      renderHook(
+        () => useMoneyRailFeed({ settings: SETTINGS, activeAccounts: ACCOUNTS, open: false }),
+        { wrapper },
+      );
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(relayGet).not.toHaveBeenCalledWith("/api/of/v2/chats/10", expect.anything());
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_500); });
+      expect(relayGet).toHaveBeenCalledWith(
+        "/api/of/v2/chats/10",
+        expect.objectContaining({ accountId: "a0" }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

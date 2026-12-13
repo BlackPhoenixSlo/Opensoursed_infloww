@@ -6,6 +6,7 @@ export const CONTROL_PATHS = [
   "/admin/clock", "/admin/clock/*", "/admin/impersonate", "/admin/support/*",
 ] as const;
 export const CELL_PATHS = ["/health"] as const;
+export const INTAKE_PATHS = ["/admin/login/remote/*", "/admin/session/bootstrap"] as const;
 export const RELAY_PATHS = ["/api/of/*", "/img", "/img/*", "/events", "/auth/*", "/chatter/*", "/livez"] as const;
 export const ACCOUNT_PATH_RES = [
   String.raw`^/admin/(?:accounts|copilot|fans|messages|of-consent|ofm-writes|roster`
@@ -239,6 +240,6 @@ export function routeOf(url: string, headers: Headers, method = "GET"): Route {
   }
   if (!relayBound(u.pathname)) return "app";
   if (accountOf(url, headers)) return "account";
-  if (cell) return "cell";
+  if (cell || INTAKE_PATHS.some((p) => matches(u.pathname, p))) return "cell";
   return null;
 }

@@ -198,4 +198,41 @@ describe("VaultPicker render cost", () => {
     expect(counts.tiles.get(VIDEOS[0].id)).toBeGreaterThan(0);
     expect(others).toBe(0);
   });
+
+  it("NKP guard: warm reopen writes zero localStorage, focuses with preventScroll, and avoids multi-pass tile renders", async () => {
+    mediaRoute = () => ({ list: VIDEOS, hasMore: false });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(null))));
+    const client = makeTestQueryClient();
+    const { rerender } = renderWithProviders(
+      <VaultPicker open onClose={() => {}} accountId="acct-1" fanId={42} initialSelectedIds={[]} onConfirm={() => {}} />,
+      client,
+    );
+    await waitFor(() => expect(tiles()).toHaveLength(30));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+
+    rerender(<VaultPicker open={false} onClose={() => {}} accountId="acct-1" fanId={42} initialSelectedIds={[]} onConfirm={() => {}} />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+    counts.tiles.clear();
+    counts.grid = 0;
+    const lsSet = vi.spyOn(Storage.prototype, "setItem");
+    const focusSpy = vi.spyOn(HTMLElement.prototype, "focus");
+
+    rerender(<VaultPicker open onClose={() => {}} accountId="acct-1" fanId={42} initialSelectedIds={[]} onConfirm={() => {}} />);
+    expect(counts.grid).toBeLessThanOrEqual(2);
+    await waitFor(() => expect(tiles()).toHaveLength(30));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+
+    expect(lsSet).not.toHaveBeenCalled();
+    expect(focusSpy.mock.calls.length).toBeGreaterThan(0);
+    for (const [opts] of focusSpy.mock.calls) {
+      expect(opts).toEqual({ preventScroll: true });
+    }
+    expect(counts.tiles.get(VIDEOS[0].id)).toBe(1);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Photos" }));
+    await waitFor(() => expect(lsSet).toHaveBeenCalled());
+    lsSet.mockRestore();
+    focusSpy.mockRestore();
+  });
 });

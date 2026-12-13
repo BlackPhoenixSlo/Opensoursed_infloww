@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { DEFAULT_TRANSLATE_TARGET, useEffectiveTranslateMode, useTranslateTarget } from "@/hooks/useTranslateMode";
 import { useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
@@ -13,6 +13,26 @@ import { resolveSide } from "./messageListParts";
 import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
 
 export type ThreadTranslations = Record<"left" | "right", Map<string, BubbleTranslation | null>>;
+
+function entriesUnchanged(
+  list: string[],
+  map: Map<string, BubbleTranslation | null>,
+  snap: Map<string, BubbleTranslation | null | undefined>,
+): boolean {
+  for (const t of list) {
+    if (!snap.has(t) || snap.get(t) !== map.get(t)) return false;
+  }
+  return true;
+}
+
+function snapshotEntries(
+  list: string[],
+  map: Map<string, BubbleTranslation | null>,
+): Map<string, BubbleTranslation | null | undefined> {
+  const snap = new Map<string, BubbleTranslation | null | undefined>();
+  for (const t of list) snap.set(t, map.get(t));
+  return snap;
+}
 
 export function useThreadTranslations(
   messages: OFMessage[], ownerUserId: number | string | null, enabled: boolean,
@@ -29,7 +49,38 @@ export function useThreadTranslations(
   }, [enabled, hint, messages, ownerUserId]);
   const left = useTranslations(texts.left, enabled, accountId, translationHintForSide("left", hint), fanId, target);
   const right = useTranslations(texts.right, enabled && !!hint, accountId, translationHintForSide("right", hint), fanId, target);
-  return useMemo(() => ({ left, right: hint ? right : left }), [left, right, hint]);
+  const committedRef = useRef<{
+    enabled: boolean;
+    left: Map<string, BubbleTranslation | null>;
+    right: Map<string, BubbleTranslation | null>;
+    hint: string | null;
+    leftSnap: Map<string, BubbleTranslation | null | undefined>;
+    rightSnap: Map<string, BubbleTranslation | null | undefined>;
+    value: ThreadTranslations;
+  } | null>(null);
+  const prev = committedRef.current;
+  const unchanged = prev !== null
+    && prev.enabled === enabled
+    && prev.left === left
+    && prev.right === right
+    && prev.hint === hint
+    && entriesUnchanged(texts.left, left, prev.leftSnap)
+    && (!hint || entriesUnchanged(texts.right, right, prev.rightSnap));
+  const nextEntry = unchanged
+    ? null
+    : {
+        enabled,
+        left,
+        right,
+        hint,
+        leftSnap: snapshotEntries(texts.left, left),
+        rightSnap: hint ? snapshotEntries(texts.right, right) : new Map<string, BubbleTranslation | null | undefined>(),
+        value: { left, right: hint ? right : left },
+      };
+  useLayoutEffect(() => {
+    if (nextEntry) committedRef.current = nextEntry;
+  });
+  return nextEntry ? nextEntry.value : prev!.value;
 }
 
 export function useDetectedFanLanguage(

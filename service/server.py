@@ -2002,7 +2002,9 @@ def _on_main_loop(make_coro, name: str) -> None:
 
 
 def _sync_and_link_after_bootstrap(account_id: str) -> None:
+    import creator_takeover
     user = _get_request_user()
+    proven = creator_takeover.proven_login.get()
 
     async def _run() -> None:
         import left_creators
@@ -2010,7 +2012,12 @@ def _sync_and_link_after_bootstrap(account_id: str) -> None:
         await _sync_db_from_disk()
         data_cell = _CELLS and cell_mode.role() == "data"
         if user is not None and not data_cell:
+            take = proven and account_id not in user.account_ids
             await ensure_user_account_link(user.id, account_id)
+            if take:
+                from agency_copy import db_path
+                from db.engine import sync_database_url
+                await asyncio.to_thread(creator_takeover.drop_others, db_path(sync_database_url()), account_id, user.id)
             user.account_ids = frozenset(user.account_ids | {account_id})  # type: ignore[misc]
         await asyncio.to_thread(left_creators.linked, account_id, account_registry.get_platform(account_id))
 
@@ -2956,51 +2963,74 @@ async def admin_chats_recent(
         if scope is not None:
             scope_expr, sig = scope
 
-    def _build_stmt(aids: list[str] | set[str] | frozenset[str] | None):
-        if aids is not None and 1 < len(aids) <= 64:
-            chat_cols = (
-                _Chat.account_id, _Chat.fan_id, _Chat.last_message_id, _Chat.last_message_at,
-                _Chat.last_message_preview, _Chat.unread_count,
-            )
-            branches = []
-            for aid in sorted(aids):
-                branch = select(*chat_cols).where(_Chat.hidden_locally == False, _Chat.account_id == aid)  # noqa: E712
-                if scope_expr is not None:
-                    branch = branch.where(scope_expr)
-                branches.append(
-                    select(branch.order_by(_Chat.last_message_at.desc().nullslast()).limit(limit).subquery())
-                )
-            merged = union_all(*branches).subquery()
-            top = (
-                select(merged)
-                .order_by(merged.c.last_message_at.desc().nullslast())
-                .limit(limit)
-                .subquery()
-            )
-            return (
-                select(top.c.account_id, top.c.fan_id, top.c.last_message_id, top.c.last_message_at,
-                       top.c.last_message_preview, top.c.unread_count, _Fan.of_display_name, _Fan.of_username,
+    def _branch_scope(aid: str) -> tuple[Any, int]:
+        if scope_expr is None or chatter_id is None:
+            return None, 2
+        one = split_inbox.sql_scope(chatter_id, (aid,), _Chat.account_id, _Chat.fan_id)
+        if one is None:
+            return None, 2
+        cfg = split_inbox._configs.get(aid) or {}
+        assigns = cfg.get("assignments") or {}
+        groups = len(set(assigns.values())) if assigns else 0
+        return one[0], len(assigns) + groups * 6 + 16
+
+    def _build_chunk_stmt(chunk: list[tuple[str, Any]]):
+        if len(chunk) == 1:
+            aid, b_scope = chunk[0]
+            stmt = (
+                select(_Chat.account_id, _Chat.fan_id, _Chat.last_message_id, _Chat.last_message_at,
+                       _Chat.last_message_preview, _Chat.unread_count, _Fan.of_display_name, _Fan.of_username,
                        _Fan.avatar_url, _Fan.is_muted)
-                .join(_Fan, (_Fan.account_id == top.c.account_id) & (_Fan.fan_id == top.c.fan_id), isouter=True)
-                .order_by(top.c.last_message_at.desc().nullslast())
+                .join(_Fan, (_Fan.account_id == _Chat.account_id) & (_Fan.fan_id == _Chat.fan_id), isouter=True)
+                .where(_Chat.hidden_locally == False, _Chat.account_id == aid)  # noqa: E712
+                .order_by(_Chat.last_message_at.desc().nullslast())
+                .limit(limit)
             )
-        stmt = (
-            select(_Chat.account_id, _Chat.fan_id, _Chat.last_message_id, _Chat.last_message_at,
-                   _Chat.last_message_preview, _Chat.unread_count, _Fan.of_display_name, _Fan.of_username,
-                   _Fan.avatar_url, _Fan.is_muted)
-            .join(_Fan, (_Fan.account_id == _Chat.account_id) & (_Fan.fan_id == _Chat.fan_id), isouter=True)
-            .where(_Chat.hidden_locally == False)  # noqa: E712
-            .order_by(_Chat.last_message_at.desc().nullslast())
-            .limit(limit)
+            if b_scope is not None:
+                stmt = stmt.where(b_scope)
+            return stmt
+        chat_cols = (
+            _Chat.account_id, _Chat.fan_id, _Chat.last_message_id, _Chat.last_message_at,
+            _Chat.last_message_preview, _Chat.unread_count,
         )
-        if aids is not None:
-            if len(aids) == 1:
-                stmt = stmt.where(_Chat.account_id == next(iter(aids)))
-            else:
-                stmt = stmt.where(_Chat.account_id.in_(aids))
-            if scope_expr is not None:
-                stmt = stmt.where(scope_expr)
-        return stmt
+        branches = []
+        for aid, b_scope in chunk:
+            branch = select(*chat_cols).where(_Chat.hidden_locally == False, _Chat.account_id == aid)  # noqa: E712
+            if b_scope is not None:
+                branch = branch.where(b_scope)
+            branches.append(
+                select(branch.order_by(_Chat.last_message_at.desc().nullslast()).limit(limit).subquery())
+            )
+        merged = union_all(*branches).subquery()
+        top = (
+            select(merged)
+            .order_by(merged.c.last_message_at.desc().nullslast())
+            .limit(limit)
+            .subquery()
+        )
+        return (
+            select(top.c.account_id, top.c.fan_id, top.c.last_message_id, top.c.last_message_at,
+                   top.c.last_message_preview, top.c.unread_count, _Fan.of_display_name, _Fan.of_username,
+                   _Fan.avatar_url, _Fan.is_muted)
+            .join(_Fan, (_Fan.account_id == top.c.account_id) & (_Fan.fan_id == top.c.fan_id), isouter=True)
+            .order_by(top.c.last_message_at.desc().nullslast())
+        )
+
+    def _chunk_accounts(aids: list[str] | set[str] | frozenset[str]) -> list[list[tuple[str, Any]]]:
+        chunks: list[list[tuple[str, Any]]] = []
+        cur: list[tuple[str, Any]] = []
+        binds = 0
+        for aid in sorted(aids):
+            b_scope, est = _branch_scope(aid)
+            if cur and (len(cur) >= 64 or binds + est > 700):
+                chunks.append(cur)
+                cur = []
+                binds = 0
+            cur.append((aid, b_scope))
+            binds += est
+        if cur:
+            chunks.append(cur)
+        return chunks
 
     async def _read() -> list[dict[str, Any]]:
         async with get_session() as s:
@@ -3009,7 +3039,17 @@ async def admin_chats_recent(
                 aids = list((await s.execute(select(_Account.id))).scalars().all())
                 if not aids:
                     return []
-            rows = (await s.execute(_build_stmt(aids))).all()
+            chunks = _chunk_accounts(aids)
+            if len(chunks) == 1:
+                rows = (await s.execute(_build_chunk_stmt(chunks[0]))).all()
+            else:
+                rows = []
+                for chunk in chunks:
+                    rows.extend((await s.execute(_build_chunk_stmt(chunk))).all())
+                dated = [r for r in rows if r.last_message_at is not None]
+                dated.sort(key=lambda r: r.last_message_at, reverse=True)
+                undated = [r for r in rows if r.last_message_at is None]
+                rows = (dated + undated)[:limit]
         return [{
             "__accountId": r.account_id,
             "withUser": {"id": js_safe_id(r.fan_id), "name": r.of_display_name,

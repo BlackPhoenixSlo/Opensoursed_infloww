@@ -26,7 +26,7 @@ _NOTES_MAX = 200
 _COOLDOWN = timedelta(hours=24)
 _DEFAULT_LIMIT = 500
 _CHUNK = 500
-_WRITE_BATCH = 100
+_WRITE_BATCH = 35
 _STOP_AFTER_FAILED = 3
 
 _OF_PUSH_SUPPORTED = True
@@ -425,18 +425,20 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     stopped = True
                     break
         if pending_writes:
-            try:
-                await _apply_batch(account_id, pending_writes, now)
-                applied += len(pending_writes)
-            except Exception:
-                for fan_id, t_nick, t_notes, nk, nt in pending_writes:
-                    try:
-                        await _apply(account_id, fan_id, t_nick, t_notes, now, nick=nk, note=nt)
-                        applied += 1
-                    except Exception:
-                        errors += 1
-                        log.warning("apply_profiles_apply_failed account=%s fan=%s",
-                                    account_id, fan_id, exc_info=True)
+            for start in range(0, len(pending_writes), _WRITE_BATCH):
+                chunk = pending_writes[start:start + _WRITE_BATCH]
+                try:
+                    await _apply_batch(account_id, chunk, now)
+                    applied += len(chunk)
+                except Exception:
+                    for fan_id, t_nick, t_notes, nk, nt in chunk:
+                        try:
+                            await _apply(account_id, fan_id, t_nick, t_notes, now, nick=nk, note=nt)
+                            applied += 1
+                        except Exception:
+                            errors += 1
+                            log.warning("apply_profiles_apply_failed account=%s fan=%s",
+                                        account_id, fan_id, exc_info=True)
         if len(page) < want:
             break
     if stopped and taken < limit:

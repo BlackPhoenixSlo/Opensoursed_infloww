@@ -77,13 +77,13 @@ export function useModalFocus<T extends HTMLElement>(ref: RefObject<T | null>, o
     const top = topOf(survivors);
     const gone = (n: Node) => [...leaving].some((b) => b.contains(n));
     if (wasTop && opener?.isConnected && !gone(opener) && (!top || elOf(top).contains(opener))) {
-      opener.focus();
+      opener.focus({ preventScroll: true });
       return;
     }
     if (!top) return;
-    if (wasTop) { elOf(top).focus(); return; }
+    if (wasTop) { elOf(top).focus({ preventScroll: true }); return; }
     const at = document.activeElement;
-    if (!at || gone(at) || !survivors.some((l) => elOf(l).contains(at))) elOf(top).focus();
+    if (!at || gone(at) || !survivors.some((l) => elOf(l).contains(at))) elOf(top).focus({ preventScroll: true });
   });
   useEffect(() => {
     escapeRef.current = onEscape;
@@ -94,7 +94,7 @@ export function useModalFocus<T extends HTMLElement>(ref: RefObject<T | null>, o
     if (!openerRef.current?.isConnected && was instanceof HTMLElement && was !== document.body && !box?.contains(was)) {
       openerRef.current = was;
     }
-    if (box && !box.contains(document.activeElement)) box.focus();
+    if (box && !box.contains(document.activeElement)) box.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       if (!box || !isTop()) return;
       const at = document.activeElement;

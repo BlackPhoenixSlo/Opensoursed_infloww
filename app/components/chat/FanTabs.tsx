@@ -15,6 +15,7 @@ import { fanDeepLinkHref } from "@/lib/popoutRoute";
 import type { OFChatItem } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
+import { chatsKeyCoversAnyAccount } from "./chatSurfaceLive";
 import { preloadChatSurface } from "./LazyChatSurface";
 import { UnreadMiniBadge } from "./UnreadMiniBadge";
 import { ROW_BADGE_LABEL, type RowBadge, rowBadges } from "./fanRowBadges";
@@ -38,8 +39,7 @@ function tabFactsFrom(qc: QueryClient, tabs: FanTab[]): Map<string, TabFacts> {
   const tabAccounts = new Set(tabs.map((t) => t.accountId));
   const rows = new Map<string, OFChatItem>();
   for (const q of freshestFirst(qc, ["chats"])) {
-    const qk = q.queryKey;
-    if (qk[1] === "model" && typeof qk[2] === "string" && !tabAccounts.has(qk[2])) continue;
+    if (!chatsKeyCoversAnyAccount(q.queryKey, tabAccounts)) continue;
     for (const p of (q.state.data as { pages?: { rows?: OFChatItem[] }[] } | undefined)?.pages ?? []) {
       for (const c of p.rows ?? []) {
         const key = fanTabKey(c.__accountId ?? "", c.withUser.id);
@@ -115,8 +115,8 @@ function factQueryRelevant(key: readonly unknown[], tabAccounts: Set<string>, ta
   if (head === "fan-spend" || head === "last-purchases") {
     return tabAccounts.has(String(key[1] ?? ""));
   }
-  if (head === "chats" && key[1] === "model" && typeof key[2] === "string") {
-    return tabAccounts.has(key[2]);
+  if (head === "chats") {
+    return chatsKeyCoversAnyAccount(key, tabAccounts);
   }
   return true;
 }
@@ -173,35 +173,35 @@ function useTabFacts(tabs: FanTab[]): Map<string, TabFacts> {
     : state.tabs === tabs
       ? state.facts
       : tabFactsFrom(qc, tabs);
-  const latestRef = useRef(current);
-  latestRef.current = current;
   useEffect(() => {
     if (tabs.length === 0) {
-      latestRef.current = EMPTY_FACTS;
       setState((prev) => (prev.tabs === tabs && prev.facts.size === 0 ? prev : { tabs, facts: EMPTY_FACTS }));
       return;
     }
     const tabAccounts = new Set(tabs.map((t) => t.accountId));
     const tabKeys = new Set(tabs.map((t) => fanTabKey(t.accountId, t.fanId)));
     const seenByQuery = new WeakMap<object, Set<string>>();
-    for (const q of qc.getQueryCache().findAll({ queryKey: ["chats"] })) {
-      seenByQuery.set(q, queryTabKeys(q.state.data, tabKeys));
-    }
+    let lastFacts = EMPTY_FACTS;
     let alive = true;
     let queued = false;
     const sync = () => {
       const next = tabFactsFrom(qc, tabs);
-      latestRef.current = next;
+      lastFacts = next;
       setState((prev) => (prev.tabs === tabs && sameTabFacts(prev.facts, next) ? prev : { tabs, facts: next }));
     };
-    setState((prev) => (prev.tabs === tabs && sameTabFacts(prev.facts, latestRef.current)
-      ? prev
-      : { tabs, facts: latestRef.current }));
     const unsub = qc.getQueryCache().subscribe((e) => {
-      if (e.type !== "added" && e.type !== "updated") return;
-      if (e.type === "updated" && e.action.type !== "success") return;
+      if (e.type !== "added" && e.type !== "updated" && e.type !== "removed") return;
+      if (e.type === "updated" && e.action.type !== "success" && e.action.type !== "setState") return;
       if (!factQueryRelevant(e.query.queryKey, tabAccounts, tabKeys)) return;
-      if (e.query.queryKey[0] === "chats" && !chatsEventTouchesTab(e.query, e.query.state.data, tabKeys, latestRef.current, seenByQuery)) return;
+      if (e.query.queryKey[0] === "chats") {
+        if (e.type === "removed") {
+          const had = seenByQuery.get(e.query);
+          seenByQuery.delete(e.query);
+          if (!had || had.size === 0) return;
+        } else if (!chatsEventTouchesTab(e.query, e.query.state.data, tabKeys, lastFacts, seenByQuery)) {
+          return;
+        }
+      }
       if (queued) return;
       queued = true;
       queueMicrotask(() => {
@@ -209,6 +209,12 @@ function useTabFacts(tabs: FanTab[]): Map<string, TabFacts> {
         if (alive) sync();
       });
     });
+    for (const q of qc.getQueryCache().findAll({ queryKey: ["chats"] })) {
+      if (chatsKeyCoversAnyAccount(q.queryKey, tabAccounts)) {
+        seenByQuery.set(q, queryTabKeys(q.state.data, tabKeys));
+      }
+    }
+    sync();
     return () => {
       alive = false;
       unsub();

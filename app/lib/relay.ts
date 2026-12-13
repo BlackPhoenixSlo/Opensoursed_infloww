@@ -130,8 +130,19 @@ function buildHeaders(cells: boolean, init?: RequestInit, ctx?: RelayContext, ba
   return headers;
 }
 
-async function parseResponse<T>(r: Response): Promise<T> {
+async function parseResponse<T>(
+  r: Response,
+  opts?: { sizeOut?: { bytes: number }; abortIf?: () => void },
+): Promise<T> {
   const text = await r.text();
+  opts?.abortIf?.();
+  if (opts?.sizeOut) {
+    opts.sizeOut.bytes = text.length > MAX_ETAG_BODY_BYTES
+      ? text.length
+      : text.length * 3 <= MAX_ETAG_BODY_BYTES
+        ? text.length * 3
+        : new TextEncoder().encode(text).byteLength;
+  }
   let body: unknown = text;
   if (text) {
     try { body = JSON.parse(text); } catch { }
@@ -278,31 +289,37 @@ const fenced = new Map<string, RelayError>();
 
 const MAX_ETAG_ENTRIES = 256;
 const MAX_ETAG_BODY_BYTES = 512 * 1024;
-const etagCache = new Map<string, { etag: string; value: unknown }>();
+type EtagEntry = { etag: string | null; value: unknown; seq: number };
+const etagCache = new Map<string, EtagEntry>();
 let etagGen = 0;
+let identityGen = 0;
+let etagReqSeq = 0;
 
 export function resetEtagCache(): void {
   etagCache.clear();
   etagGen += 1;
 }
-registerIdentityReset(resetEtagCache);
+registerIdentityReset(() => {
+  identityGen += 1;
+  resetEtagCache();
+});
 
 function etagCacheKey(url: string, headers: Headers): string | null {
   if (url.startsWith("/auth/") || url.startsWith("/chatter/") || headers.has("If-None-Match")) return null;
   return `${url}\0${headers.get("X-Account-Id") ?? ""}\0${headers.get("X-Employee-Id") ?? ""}\0${headers.get("X-Cell-Id") ?? ""}`;
 }
 
-function etagGet(key: string): { etag: string; value: unknown } | undefined {
+function etagGet(key: string): (EtagEntry & { etag: string }) | undefined {
   const hit = etagCache.get(key);
-  if (!hit) return undefined;
+  if (!hit || hit.etag === null) return undefined;
   etagCache.delete(key);
   etagCache.set(key, hit);
-  return hit;
+  return hit as EtagEntry & { etag: string };
 }
 
-function etagSet(key: string, etag: string, value: unknown): void {
+function etagSet(key: string, etag: string | null, value: unknown, seq: number): void {
   etagCache.delete(key);
-  etagCache.set(key, { etag, value });
+  etagCache.set(key, { etag, value, seq });
   if (etagCache.size > MAX_ETAG_ENTRIES) {
     const oldest = etagCache.keys().next().value;
     if (oldest !== undefined) etagCache.delete(oldest);
@@ -347,10 +364,12 @@ async function cellAware<T>(
   r: Response,
   cells: boolean,
   readFence?: RelayError,
+  opts?: { sizeOut?: { bytes: number }; abortIf?: () => void },
 ): Promise<T> {
+  opts?.abortIf?.();
   if (!cells) learnCellGen(account, r, cells);
   try {
-    const value = await parseResponse<T>(r);
+    const value = await parseResponse<T>(r, opts);
     if (cells) learnCellGen(account, r, cells);
     if (account && readFence && fenced.get(account) === readFence) fenced.delete(account);
     return value;
@@ -444,6 +463,12 @@ export async function request<T = unknown>(
   opts?: { refresh?: boolean },
 ): Promise<T> {
   const method = (init?.method ?? "GET").toUpperCase();
+  const idGenAtStart = identityGen;
+  const abortIfIdentityChanged = () => {
+    if (method === "GET" && idGenAtStart !== identityGen) {
+      throw new DOMException("Identity changed", "AbortError");
+    }
+  };
   const background = relayPriority(ctx, method) === "background";
   const url = buildUrl(path, ctx, opts);
   const cells = cellMode();
@@ -457,6 +482,7 @@ export async function request<T = unknown>(
   const read = local && !readFence && ctx?.intent !== "explicit" ? cellJoinable(screenRead(url, ctx?.accountId ?? null), cells) : null;
   if (read) {
     const o = await screenJoin(read, (p, ms) => bundleGet(p, ms, ctx?.caller, ctx?.up), init?.signal);
+    abortIfIdentityChanged();
     if (o.kind === "body") return o.body as T;
     if (o.kind === "error") {
       return parseResponse<T>(new Response(JSON.stringify({ detail: o.detail }), { status: o.status }));
@@ -464,47 +490,63 @@ export async function request<T = unknown>(
   }
   const inline = local && !scoped ? takeInline(url) : null;
   const answered = inline && await abortable(inline, init?.signal);
-  if (answered) return parseResponse<T>(answered);
+  abortIfIdentityChanged();
+  if (answered) return parseResponse<T>(answered, { abortIf: abortIfIdentityChanged });
   const bgRead = background && !ctx?.unqueued && url.startsWith("/api/of/") && method === "GET";
-  if (bgRead) await screenSettled(init?.signal);
+  if (bgRead) {
+    await screenSettled(init?.signal);
+    abortIfIdentityChanged();
+  }
   const release = bgRead ? await admitBackground(ctx?.accountId ?? null, init?.signal, read != null) : null;
   const write = method !== "GET" && method !== "HEAD";
   if (write) writesInFlight += 1;
   try {
+    abortIfIdentityChanged();
     const priority = FETCH_PRIORITY ? { priority: background ? "low" : "high" } as RequestInit : undefined;
     const eKey = method === "GET" ? etagCacheKey(url, headers) : null;
-    const genAtSend = etagGen;
+    let genAtSend = etagGen;
+    let sendSeq = ++etagReqSeq;
     const cached = eKey ? etagGet(eKey) : undefined;
     if (cached) headers.set("If-None-Match", cached.etag);
     const reqInit: RequestInit = { cache, ...priority, ...init, headers, credentials: "same-origin" };
     const send = () => (cells ? fetchRenewing(url, reqInit, waitKeys(ctx?.cellId, account)) : fetch(url, reqInit));
     let res = await send();
+    abortIfIdentityChanged();
     if (res.status === 304 && cached) {
-      if (genAtSend === etagGen) {
+      const cur = eKey ? etagCache.get(eKey) : undefined;
+      if (genAtSend === etagGen && cur && (cur === cached || cur.etag === cached.etag)) {
         const rid = res.headers?.get("x-request-id") ?? undefined;
         if (ctx && "rid" in ctx) ctx.rid = rid;
         noteUpstream(ctx?.up, res.headers?.get("server-timing"), rid);
         learnCellGen(account, res, cells);
         if (account && readFence && fenced.get(account) === readFence) fenced.delete(account);
         const tag = res.headers?.get("etag");
-        if (eKey && tag) etagSet(eKey, tag, cached.value);
+        if (eKey && tag) etagSet(eKey, tag, cached.value, Math.max(sendSeq, cached.seq, cur.seq));
         relayAnswered();
         return cached.value as T;
       }
       headers.delete("If-None-Match");
+      genAtSend = etagGen;
+      sendSeq = ++etagReqSeq;
       res = await send();
+      abortIfIdentityChanged();
     }
     const rid = res.headers?.get("x-request-id") ?? undefined;
     if (ctx && "rid" in ctx) ctx.rid = rid;
     if (ctx && "ordered" in ctx) ctx.ordered = res.headers?.get("x-after-op") != null;
     noteUpstream(ctx?.up, res.headers?.get("server-timing"), rid);
-    const value = await cellAware<T>(url, account, res, cells, readFence);
+    const sizeOut = { bytes: Infinity };
+    const value = await cellAware<T>(url, account, res, cells, readFence, {
+      sizeOut,
+      abortIf: abortIfIdentityChanged,
+    });
     if (eKey && genAtSend === etagGen && res.status === 200) {
       const tag = res.headers?.get("etag");
-      const clRaw = res.headers?.get("content-length");
-      const cl = clRaw == null ? NaN : Number(clRaw);
-      if (tag && (!Number.isFinite(cl) || cl <= MAX_ETAG_BODY_BYTES)) etagSet(eKey, tag, value);
-      else if (!tag) etagCache.delete(eKey);
+      const cur = etagCache.get(eKey);
+      if (!cur || sendSeq >= cur.seq) {
+        if (tag && sizeOut.bytes <= MAX_ETAG_BODY_BYTES) etagSet(eKey, tag, value, sendSeq);
+        else if (cur) etagSet(eKey, null, undefined, sendSeq);
+      }
     }
     relayAnswered();
     return value;

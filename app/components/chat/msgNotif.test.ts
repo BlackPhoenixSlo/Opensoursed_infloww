@@ -119,6 +119,70 @@ describe("eventCards: true when this event's content lands on screen", () => {
   });
 });
 
+describe("Pro column picks which PopNotif cards show", () => {
+  beforeEach(() => { vi.resetModules(); window.localStorage.clear(); });
+  const save = (pro: Record<string, boolean>) => window.localStorage.setItem(
+    "chatterly:notif-settings:v1", JSON.stringify({ pro, defaultsRound: 4 }),
+  );
+  const screen = { creatorOf: new Map([["a", "Ava"]]), platformAllowed: new Set(["a"]) };
+
+  it.each<[string, Record<string, boolean>, string, boolean]>([
+    ["nothing saved → purchases pop", {}, "purchases", true],
+    ["nothing saved → tips pop", {}, "tip", true],
+    ["nothing saved → subscribers stay quiet", {}, "subscribed", false],
+    ["subscribers on → card", { subscribed: true }, "subscribed", true],
+    ["purchases off → no card", { purchases: false }, "purchases", false],
+    ["purchases off, tips still pop", { purchases: false }, "tip", true],
+    ["subscribers off → no card", { subscribed: false }, "subscribed", false],
+  ])("%s", async (_n, pro, typeKey, want) => {
+    save(pro);
+    const m = await import("./msgNotif");
+    const off = m.ownMsgNotifScreen(screen);
+    const got = m.eventCards()({
+      id: "1", accountId: "a", typeKey, rawType: typeKey, user: { id: 7 }, text: "x", createdMs: Date.now(), href: null,
+    } as Parameters<ReturnType<typeof m.eventCards>>[0], Date.now());
+    off();
+    expect(got).toBe(want);
+  });
+
+  it.each<[Record<string, boolean>, boolean]>([[{ message: true }, true], [{ message: false }, false], [{}, false]])("text %j → red DM card shown=%s", async (pro, want) => {
+    save(pro);
+    const m = await import("./msgNotif");
+    const ts = await import("@/components/toastStore");
+    const off = m.ownMsgNotifScreen(screen);
+    m.arbitrateMsgNotif({ kind: "red", creator: "Ava", arrival: {
+      aid: "a", messageId: "55", fanId: 7, user: { id: 7 }, text: "hi", typeKey: "message", hasText: true,
+    } });
+    off();
+    expect(ts.hasToast("a", ts.chatMessageNotifId("55"))).toBe(want);
+  });
+
+  it("delivers the ordinary DM toast when Pro Messages is off and Toast Messages is on", async () => {
+    save({ message: false });
+    const m = await import("./msgNotif");
+    const ts = await import("@/components/toastStore");
+    const { readNotifSettings } = await import("@/lib/notifSettings");
+    const off = m.ownMsgNotifScreen(screen);
+    const settings = { ...readNotifSettings(), enabled: true, toast: { ...readNotifSettings().toast, message: true } };
+    m.arbitrateMsgNotif({
+      kind: "stream",
+      settings,
+      arrival: {
+        id: "dm-77",
+        accountId: "a",
+        typeKey: "message",
+        rawType: "message",
+        user: { id: 7, name: "Fan" },
+        text: "hello",
+        createdMs: Date.now(),
+        href: null,
+      },
+    });
+    off();
+    expect(ts.hasToast("a", "dm-77")).toBe(true);
+  });
+});
+
 describe("canPop", () => {
   const base = { visible: true, chatOpen: false };
   it.each<[string, Partial<typeof base>, boolean]>([

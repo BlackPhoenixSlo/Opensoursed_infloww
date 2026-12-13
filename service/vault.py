@@ -43,48 +43,59 @@ async def vault_media_stats(account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
     # A restricted chatter gets media in its folders only; a media the mirror has no row for is out too.
     allowed = await allowed_folder_ids_for_chatter(account_id)
+    if allowed is not None and not allowed:
+        return {"by_media": {}}
     import read_cache
-    tables = ("vault_sends", "messages", "vault_items") if allowed is not None else ("vault_sends", "messages")
-    key = ("vault_media_stats", account_id, None if allowed is None else tuple(sorted(allowed)))
+    tables = ("vault_sends", "messages")
+    key = ("vault_media_stats", account_id)
     hit, cached = read_cache.get(tables, key, account_id=account_id)
     if hit:
-        return {"by_media": {k: dict(v) for k, v in cached.items()}}
-    st = read_cache.stamp(tables, account_id=account_id)
-    fan = VaultSend.fan_id
-    stmt = (select(
-                VaultSend.media_id,
-                func.count(func.distinct(fan)),
-                func.count(func.distinct(case((VaultSend.price_cents > 0, fan)))),
-                func.count(func.distinct(case((VaultSend.was_purchased.is_(True), fan)))),
-                func.max(VaultSend.sent_at),
-            )
-            .outerjoin(
-                Message,
-                (Message.account_id == VaultSend.account_id)
-                & (Message.fan_id == VaultSend.fan_id)
-                & (Message.message_id == VaultSend.message_id)
-                & Message.mass_run_id.is_not(None),
-            )
-            .where(VaultSend.account_id == account_id,
-                   Message.message_id.is_(None),
-                   or_(VaultSend.message_id.is_not(None), VaultSend.was_purchased.is_not(True))))
-    if allowed is not None:
-        stmt = stmt.where(select(VaultItem.media_id).where(
-            VaultItem.account_id == VaultSend.account_id, VaultItem.media_id == VaultSend.media_id,
-            in_of_folders(allowed)).exists())
-    async with get_session() as s:
-        rows = (await s.execute(stmt.group_by(VaultSend.media_id))).all()
-    by_media = {
-        str(mid): {
-            "sent": int(sent),
-            "priced": int(priced),
-            "unlocks": int(unlocks),
-            "unlock_rate": round(unlocks / priced, 4) if priced else None,
-            "last_sent_at": last.isoformat() if last else None,
+        by_media = {k: dict(v) for k, v in cached.items()}
+    else:
+        st = read_cache.stamp(tables, account_id=account_id)
+        fan = VaultSend.fan_id
+        stmt = (select(
+                    VaultSend.media_id,
+                    func.count(func.distinct(fan)),
+                    func.count(func.distinct(case((VaultSend.price_cents > 0, fan)))),
+                    func.count(func.distinct(case((VaultSend.was_purchased.is_(True), fan)))),
+                    func.max(VaultSend.sent_at),
+                )
+                .outerjoin(
+                    Message,
+                    (Message.account_id == VaultSend.account_id)
+                    & (Message.fan_id == VaultSend.fan_id)
+                    & (Message.message_id == VaultSend.message_id)
+                    & Message.mass_run_id.is_not(None),
+                )
+                .where(VaultSend.account_id == account_id,
+                       Message.message_id.is_(None),
+                       or_(VaultSend.message_id.is_not(None), VaultSend.was_purchased.is_not(True))))
+        async with get_session() as s:
+            rows = (await s.execute(stmt.group_by(VaultSend.media_id))).all()
+        by_media = {
+            str(mid): {
+                "sent": int(sent),
+                "priced": int(priced),
+                "unlocks": int(unlocks),
+                "unlock_rate": round(unlocks / priced, 4) if priced else None,
+                "last_sent_at": last.isoformat() if last else None,
+            }
+            for mid, sent, priced, unlocks, last in rows
         }
-        for mid, sent, priced, unlocks, last in rows
-    }
-    read_cache.store(tables, key, {k: dict(v) for k, v in by_media.items()}, st, account_id=account_id)
+        read_cache.store(tables, key, {k: dict(v) for k, v in by_media.items()}, st, account_id=account_id)
+    if allowed is not None:
+        if not by_media:
+            return {"by_media": {}}
+        async with get_session() as s:
+            vis = (await s.execute(
+                select(VaultItem.media_id).where(
+                    VaultItem.account_id == account_id,
+                    in_of_folders(allowed),
+                )
+            )).scalars().all()
+        vis_ids = {str(mid) for mid in vis}
+        by_media = {k: v for k, v in by_media.items() if k in vis_ids}
     return {"by_media": by_media}
 
 

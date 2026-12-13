@@ -117,9 +117,12 @@ export function useChatMessages({
   const [sseConnected, setSseConnected] = useState(() => eventBus.isConnected(accountId ?? undefined));
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let initial = true;
     const off = eventBus.onStateChange((up) => {
+      const first = initial;
+      initial = false;
       clearTimeout(timer);
-      if (up) setSseConnected(true);
+      if (up || first) setSseConnected(up);
       else timer = setTimeout(() => setSseConnected(false), SSE_DROP_GRACE_MS);
     }, accountId ?? undefined);
     return () => { clearTimeout(timer); off(); };

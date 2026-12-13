@@ -121,10 +121,11 @@ def remote_login_start(request: Request, body: _StartBody = Body(...)) -> dict[s
         if expected and named and expected != named:
             raise cell_mode.refusal(400, "account_conflict", accounts=sorted({expected, named}))
         expected = expected or named
-        if not expected:
-            raise cell_mode.refusal(400, "account_required", why="new Creators join a Cell through ticket 141")
-        _require_account_grant(expected, in_cells=True, platform=platform)
-        creator_reservations.admit(expected, platform)
+        if expected:
+            _require_account_grant(expected, in_cells=True, platform=platform)
+            creator_reservations.admit(expected, platform)
+        elif not cell_mode.is_intake():
+            raise cell_mode.refusal(400, "account_required", why="a new Creator signs in on the intake Cell")
     else:
         _require_account_grant(expected, in_cells=False)
     if body.backend == remote_login.BACKEND_BROWSERBASE:
@@ -232,6 +233,16 @@ def remote_login_status(job_id: str) -> dict[str, Any]:
 def remote_login_cancel(job_id: str) -> dict[str, Any]:
     remote_login.cancel(_require_job(job_id))
     return {"ok": True}
+
+
+@router.post("/admin/login/remote/{job_id}/retry")
+def remote_login_retry(job_id: str) -> dict[str, Any]:
+    job = _require_job(job_id)
+    try:
+        job.ask_retry()
+    except remote_login.RemoteLoginConflict as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return job.public()
 
 
 @router.post("/admin/login/remote/{job_id}/otp")

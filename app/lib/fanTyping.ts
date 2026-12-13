@@ -32,12 +32,13 @@ function armTimer(key: string, ms: number): void {
 function pruneUntil(now: number): void {
   if (until.size <= MAX_UNTIL_ENTRIES) return;
   for (const [k, exp] of until) {
-    if (exp <= now) until.delete(k);
+    if (exp <= now && !listeners.get(k)?.size) until.delete(k);
   }
-  while (until.size > MAX_UNTIL_ENTRIES) {
-    const oldest = until.keys().next().value;
-    if (oldest === undefined) break;
-    until.delete(oldest);
+  if (until.size <= MAX_UNTIL_ENTRIES) return;
+  for (const k of until.keys()) {
+    if (listeners.get(k)?.size) continue;
+    until.delete(k);
+    if (until.size <= MAX_UNTIL_ENTRIES) break;
   }
 }
 

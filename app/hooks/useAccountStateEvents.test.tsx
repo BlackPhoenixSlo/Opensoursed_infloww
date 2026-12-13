@@ -513,6 +513,41 @@ describe("useAccountStateEvents", () => {
       act(() => { vi.advanceTimersByTime(DROP_GRACE_MS); });
       expect(hit(qc, spy)).toEqual([["scheduled-sends", "20"]]);
     });
+
+    it("cancels grace timer per account when placement narrows on recovery and refreshes roster-counts after a sustained Cell drop", () => {
+      const qc = seeded();
+      const { keys } = mount(qc);
+      act(() => { for (const fn of streamListeners) fn({ connected: true, accounts: ["10", "20"] }); });
+      emit("chat_bumped", { chat_bumped: { fan_id: "1", message_id: "m1" }, __account_id: "10" });
+      emit("chat_bumped", { chat_bumped: { fan_id: "2", message_id: "m2" }, __account_id: "20" });
+
+      act(() => { for (const fn of streamListeners) fn({ connected: false, accounts: ["10", "20"] }); });
+      act(() => { vi.advanceTimersByTime(2_000); });
+      act(() => { for (const fn of streamListeners) fn({ connected: true, accounts: ["10"] }); });
+      emit("chat_bumped", { chat_bumped: { fan_id: "3", message_id: "m3" }, __account_id: "10" });
+
+      act(() => { vi.advanceTimersByTime(DROP_GRACE_MS); });
+      const bumps = qc.getQueryData<RosterBumps>(ROSTER_BUMPS_KEY);
+      expect(pendingCount(bumps, "10")).toBe(2);
+      expect(pendingCount(bumps, "20")).toBe(0);
+
+      const beforeRecovery = keys().length;
+      act(() => { for (const fn of streamListeners) fn({ connected: true, accounts: ["20"] }); });
+      expect(keys().slice(beforeRecovery)).toContainEqual(["roster-counts"]);
+    });
+
+    it("invalidates agency reads on a sustained empty Control stream drop and refreshes roster-counts on recovery", () => {
+      const qc = seeded();
+      const { spy, keys } = mount(qc);
+      act(() => { for (const fn of streamListeners) fn({ connected: true, accounts: [] }); });
+      act(() => { for (const fn of streamListeners) fn({ connected: false, accounts: [] }); });
+      act(() => { vi.advanceTimersByTime(DROP_GRACE_MS); });
+      expect(hit(qc, spy)).toEqual([["roster-counts"], ["scheduled-sends"]]);
+
+      const beforeRecovery = keys().length;
+      act(() => { for (const fn of streamListeners) fn({ connected: true, accounts: [] }); });
+      expect(keys().slice(beforeRecovery)).toContainEqual(["roster-counts"]);
+    });
   });
 
   it("chat_read_changed flips the fan's row in every cached list holding the Creator, All Models included; no read", () => {

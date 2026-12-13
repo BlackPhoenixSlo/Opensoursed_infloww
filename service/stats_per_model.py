@@ -365,9 +365,6 @@ async def per_model(
         ("exact", end) if to else ("default", bucket),
         bool(engagement),
         now.date(),
-        id(stats._of_top_ups),
-        id(of_stats_daily.window_figures),
-        id(of_stats_daily.earnings_window),
     )
     hit, cached = read_cache.get(_PER_MODEL_TABLES, cache_key, account_id=scope_aid, ttl_s=ttl_s)
     if hit:

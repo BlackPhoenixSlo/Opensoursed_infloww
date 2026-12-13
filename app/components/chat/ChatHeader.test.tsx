@@ -1231,4 +1231,28 @@ describe("ChatActionsMenu names the Creator's Platform (ticket 71)", () => {
       "Unblock this Fan on the Creator's platform?",
     ]);
   });
+
+  it("NKP: presence label advances from Available now to Last seen and ticks without prop updates", () => {
+    vi.useFakeTimers();
+    try {
+      const base = new Date(2026, 11, 13, 12, 0, 0).getTime();
+      vi.setSystemTime(base);
+      const seenIso = new Date(base - 4 * 60_000 - 45_000).toISOString();
+      const chat = {
+        ...CHAT,
+        isOnline: false,
+        withUser: { ...CHAT.withUser, lastSeen: seenIso },
+      } as unknown as OFChatItem;
+      renderHeader({ chat });
+      expect(screen.getByText("Available now")).toBeInTheDocument();
+
+      act(() => { vi.advanceTimersByTime(30_000); });
+      expect(screen.getByText("Last seen 5 min ago")).toBeInTheDocument();
+
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(screen.getByText("Last seen 6 min ago")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

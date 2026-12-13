@@ -86,7 +86,7 @@ export interface ComposerProps {
   fanId: FanId;
   fanSpokeLastAt?: string | null;
   fanName?: string | null;
-  onSend: (args: SendArgs & { script?: ScriptSendStep }) => void | Promise<SendOutcome | undefined | void>;
+  onSend: (args: SendArgs & { script?: ScriptSendStep }, opts?: { quote?: QuotedReply | null }) => void | Promise<SendOutcome | undefined | void>;
   disabled?: boolean;
   inflight?: number;
   placeholder?: string;
@@ -291,6 +291,7 @@ export const Composer = memo(function Composer({
   async function planSend(opts?: SubmitOpts, preview?: { kind: "preview"; text: string }, inputTs?: number) {
     if (translating) return false;
     const clickedAt = nowMs();
+    const submitQuote = quoted ?? null;
     const { intent, fullDraft: { text: curText }, sendCtx } = readLive();
     const body = (preview?.text ?? curText).trim();
     if (!preview && !opts?.english && outSend.kind === "failed" && outSend.draft === body &&
@@ -349,7 +350,7 @@ export const Composer = memo(function Composer({
         }
         if (!stillDrafted(curText)) return void dispatchAwaySends({ type: "ended", id: awayId });
         args.text = translated;
-        return deliver(args, opts, awayId, curText);
+        return deliver(args, opts, awayId, curText, { quote: submitQuote });
       }
       dispatchAwaySends({ type: "ended", id: awayId });
       if (!sameIntent(live.intent, intent)) {
@@ -374,7 +375,13 @@ export const Composer = memo(function Composer({
     await deliver(args, opts, undefined, curText);
   }
 
-  async function deliver(args: SendArgs, opts?: SubmitOpts, awayId?: number, sentText = draftChannel.get()) {
+  async function deliver(
+    args: SendArgs,
+    opts?: SubmitOpts,
+    awayId?: number,
+    sentText = draftChannel.get(),
+    sendOpts?: { quote?: QuotedReply | null },
+  ) {
     const away = awayId !== undefined;
     const script = draft.script ?? undefined;
     const block = scriptSendBlock(accountId, fanId, script);
@@ -391,7 +398,8 @@ export const Composer = memo(function Composer({
       const pending = uploads.handOff();
       if (pending.length > 0) args.uploads = pending;
     }
-    const sending = (async () => onSend(script ? { ...args, script } : args))();
+    const payload = script ? { ...args, script } : args;
+    const sending = (async () => (sendOpts ? onSend(payload, sendOpts) : onSend(payload)))();
     const release = holdStaleReload();
     void sending.then((s) => s?.settled).catch(() => {}).finally(release);
     if (away) {
@@ -435,7 +443,7 @@ export const Composer = memo(function Composer({
     const sendGifs = async () => {
       const release = holdStaleReload();
       try {
-        for (const g of trailingGifs) await onSend({ text: "", giphyId: g.id });
+        for (const g of trailingGifs) await onSend({ text: "", giphyId: g.id }, { quote: null });
       } finally {
         release();
       }
@@ -448,8 +456,10 @@ export const Composer = memo(function Composer({
   }
 
   useEffect(() => {
-    const skipAutoFocus = typeof window !== "undefined"
-      && (!!window.matchMedia?.(PHONE)?.matches || !!window.matchMedia?.("(pointer: coarse)")?.matches);
+    const coarse = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
+    const fine = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: fine)")?.matches;
+    const phone = typeof window !== "undefined" && !!window.matchMedia?.(PHONE)?.matches;
+    const skipAutoFocus = coarse || (phone && !fine);
     if (!skipAutoFocus) focusInput();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount
   }, []);

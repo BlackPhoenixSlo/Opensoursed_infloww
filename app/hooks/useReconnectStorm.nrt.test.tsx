@@ -135,4 +135,20 @@ describe("reconnect storm calm guard (NRT)", () => {
     act(() => { vi.advanceTimersByTime(6_100); });
     expect(pendingCount(qc.getQueryData<RosterBumps>(ROSTER_BUMPS_KEY), "100")).toBe(0);
   });
+
+  it("applies the initial offline state immediately when switching useChatMessages to an already-offline account", () => {
+    qc.setQueryData(["messages", "100", 500], []);
+    qc.setQueryData(["messages", "200", 600], []);
+    const { rerender } = renderHook(
+      ({ accountId, fanId }: { accountId: string; fanId: number }) =>
+        useChatMessages({ accountId, fanId, enabled: true, prefetchWindowMs: 120_000 }),
+      { wrapper, initialProps: { accountId: "100", fanId: 500 } },
+    );
+
+    const refetched = vi.spyOn(qc.getQueryCache().find({ queryKey: ["messages", "200", 600] })!, "fetch");
+    connected = false;
+    act(() => { rerender({ accountId: "200", fanId: 600 }); });
+    act(() => { vi.advanceTimersByTime(31_000); });
+    expect(refetched).toHaveBeenCalled();
+  });
 });

@@ -5,11 +5,11 @@ import { Fragment, type ReactNode } from "react";
 
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { ALERT_SOUNDS, isAlertSoundId, playAlertSound } from "@/lib/alertSounds";
-import { ALERT_KINDS, NOTIF_TYPES, type SoundPref } from "@/lib/notifSettings";
+import { ALERT_KINDS, NOTIF_TYPES, PRO_KEYS, type ProKey, type SoundPref } from "@/lib/notifSettings";
 import { OsPingSettings } from "./OsPingSettings";
 
 export function NotifSettingsPane({ agency }: { agency?: ReactNode }) {
-  const { settings, setToast, setBubble, update } = useNotificationSettings();
+  const { settings, setToast, setBubble, setPro, update } = useNotificationSettings();
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="border-b border-border p-2.5 bg-bg-elev-1/30">
@@ -27,10 +27,11 @@ export function NotifSettingsPane({ agency }: { agency?: ReactNode }) {
             Enabled
           </label>
         </div>
-        <div className="grid grid-cols-[1fr_auto_auto] gap-x-2 gap-y-1 text-[11px]">
+        <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-2 gap-y-1 text-[11px]">
           <span className="text-fg-dim">Type</span>
           <span className="text-fg-dim text-center w-12" title="Show toast">Toast</span>
           <span className="text-fg-dim text-center w-12" title="Bubble emphasis">Bubble</span>
+          <span className="text-fg-dim text-center w-12" title="Red-bordered PopNotif card on Messages Pro (PopNotif switch on)">Pro</span>
           {NOTIF_TYPES.map((t) => (
             <Fragment key={t.key}>
               <span className="text-fg">{t.icon} {t.label}</span>
@@ -51,6 +52,15 @@ export function NotifSettingsPane({ agency }: { agency?: ReactNode }) {
                 disabled={!settings.enabled || !settings.toast[t.key]}
                 title="Larger sticker + coloured ring"
               />
+              {(PRO_KEYS as readonly string[]).includes(t.key) ? (
+                <input
+                  type="checkbox"
+                  className="justify-self-center"
+                  aria-label={`${t.label} pro`}
+                  checked={settings.pro[t.key as ProKey]}
+                  onChange={(e) => setPro(t.key as ProKey, e.target.checked)}
+                />
+              ) : <span />}
             </Fragment>
           ))}
         </div>

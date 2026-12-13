@@ -258,4 +258,132 @@ describe("NRT burst coalescing & phantom write guard", () => {
     expect(commits).toBe(1);
     expect(qc.getQueryData<OFMessage[]>(MSG_KEY)).toHaveLength(11);
   });
+
+  it("reads staged pendingChatPages when flipCachedReadState marks a fan unread in the same SSE batch", async () => {
+    vi.resetModules();
+    const { eventBus } = await import("@/lib/events");
+    const { patchChatCaches } = await import("@/lib/chatsCache");
+    const { flipCachedReadState } = await import("@/hooks/useAccountStateEvents");
+
+    const allKey = ["chats", "model", AID, null, null, null, 25] as const;
+    const unreadKey = ["chats", "model", AID, "unread", null, null, 25] as const;
+    const oldRow = {
+      __accountId: AID,
+      withUser: { id: 777, name: "Fan 777" },
+      hasUnread: false,
+      unreadMessagesCount: 0,
+      lastMessage: { id: 10, text: "old preview", createdAt: "2026-12-01T00:00:00.000Z", fromUser: { id: 777 } },
+    } as unknown as OFChatItem;
+    const stagedRow = {
+      ...oldRow,
+      lastMessage: { id: 20, text: "fresh staged preview", createdAt: "2026-12-01T00:05:00.000Z", fromUser: { id: AID } },
+    } as unknown as OFChatItem;
+
+    qc.setQueryData(allKey, { pages: [{ rows: [oldRow], hasMore: false }], pageParams: [0] });
+    qc.setQueryData(unreadKey, { pages: [{ rows: [], hasMore: false }], pageParams: [0] });
+
+    eventBus.runBatch(() => {
+      patchChatCaches(qc, AID, (data, { key }) =>
+        key[3] === "unread" ? data : { ...data, pages: [{ ...data.pages[0], rows: [stagedRow] }] },
+      );
+      flipCachedReadState(qc, AID, { fanId: 777, unread: true, at: Date.now() });
+    });
+
+    const unreadRows = (qc.getQueryData(unreadKey) as { pages: { rows: OFChatItem[] }[] }).pages[0].rows;
+    expect(unreadRows).toHaveLength(1);
+    expect(unreadRows[0].lastMessage?.text).toBe("fresh staged preview");
+  });
+
+  it("marks queued trailing spend invalidations stale on unmount", async () => {
+    vi.resetModules();
+    const { eventBus } = await import("@/lib/events");
+    const { useInboxRealtime: useLive } = await import("@/hooks/useInboxRealtime");
+
+    const spendA = ["fan-spend", AID, "1"] as const;
+    const spendB = ["fan-spend", AID, "2"] as const;
+    qc.setQueryData(spendA, { spend: {} });
+    qc.setQueryData(spendB, { spend: {} });
+
+    const { unmount } = renderHook(() => useLive(), { wrapper });
+    eventBus.setScope("all");
+    vi.advanceTimersByTime(60);
+    const es = FakeES.all[FakeES.all.length - 1];
+    es.onopen?.();
+
+    act(() => {
+      es.emit("transaction_recorded", "tx.1", JSON.stringify({ __account_id: AID, transaction_recorded: { fan_id: 1 } }));
+      es.emit("transaction_recorded", "tx.2", JSON.stringify({ __account_id: AID, transaction_recorded: { fan_id: 2 } }));
+    });
+    expect(qc.getQueryState(spendA)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(spendB)?.isInvalidated).toBe(false);
+
+    unmount();
+    expect(qc.getQueryState(spendB)?.isInvalidated).toBe(true);
+  });
+
+  it("keeps subscribed open-chat typing entries when off-screen typing exceeds MAX_UNTIL_ENTRIES", () => {
+    const onChange = vi.fn();
+    applyTypingEvent({ __account_id: AID, chat_typing: { fan_id: 1 } }, "chat_typing");
+    const off = subscribeFanTyping(AID, 1, onChange);
+
+    for (let i = 0; i < 140; i++) {
+      applyTypingEvent({ __account_id: AID, chat_typing: { fan_id: 10_000 + i } }, "chat_typing");
+    }
+    applyTypingEvent({ __account_id: AID, api2_chat_message: { fromUser: { id: 1 } } }, "api2_chat_message");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("unregisters nameMapStore batch flusher when last subscriber unmounts", async () => {
+    vi.resetModules();
+    const { eventBus } = await import("@/lib/events");
+    const { useOFUserNameMap } = await import("@/hooks/useOFUser");
+    const onBatchEndSpy = vi.spyOn(eventBus, "onBatchEnd");
+    const cleanupSpies: ReturnType<typeof vi.fn>[] = [];
+    onBatchEndSpy.mockImplementation((fn) => {
+      const origOff = Object.getPrototypeOf(eventBus).onBatchEnd.call(eventBus, fn);
+      const off = vi.fn(() => { origOff(); });
+      cleanupSpies.push(off);
+      return off;
+    });
+
+    const { unmount } = renderHook(() => useOFUserNameMap(), { wrapper });
+    expect(cleanupSpies.length).toBeGreaterThanOrEqual(1);
+    unmount();
+    expect(cleanupSpies.every((fn) => fn.mock.calls.length === 1)).toBe(true);
+  });
+
+  it("flushes staggered multi-creator sale timers per account without firing another creator early", async () => {
+    vi.resetModules();
+    const { eventBus } = await import("@/lib/events");
+    const { useInboxRealtime: useLive } = await import("@/hooks/useInboxRealtime");
+
+    qc.setQueryData(["last-purchases", "100"], {});
+    qc.setQueryData(["last-purchases", "200"], {});
+    const invSpy = vi.spyOn(qc, "invalidateQueries");
+    renderHook(() => useLive(), { wrapper });
+    eventBus.setScope("all");
+    vi.advanceTimersByTime(60);
+    const es = FakeES.all[FakeES.all.length - 1];
+    es.onopen?.();
+    invSpy.mockClear();
+
+    act(() => {
+      es.emit("transaction_recorded", "m1", JSON.stringify({ __account_id: "100", transaction_recorded: { fan_id: 1 } }));
+      es.emit("transaction_recorded", "m2", JSON.stringify({ __account_id: "100", transaction_recorded: { fan_id: 2 } }));
+      vi.advanceTimersByTime(60);
+      vi.advanceTimersByTime(390);
+      es.emit("transaction_recorded", "m3", JSON.stringify({ __account_id: "200", transaction_recorded: { fan_id: 3 } }));
+      vi.advanceTimersByTime(40);
+      es.emit("transaction_recorded", "m4", JSON.stringify({ __account_id: "200", transaction_recorded: { fan_id: 4 } }));
+      vi.advanceTimersByTime(100);
+    });
+
+    const bCallsAt510 = invSpy.mock.calls.filter(([f]) => Array.isArray(f?.queryKey) && f.queryKey[0] === "last-purchases" && f.queryKey[1] === "200");
+    expect(bCallsAt510).toHaveLength(1);
+
+    act(() => { vi.advanceTimersByTime(500); });
+    const bCallsAfter = invSpy.mock.calls.filter(([f]) => Array.isArray(f?.queryKey) && f.queryKey[0] === "last-purchases" && f.queryKey[1] === "200");
+    expect(bCallsAfter).toHaveLength(2);
+  });
 });

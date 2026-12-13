@@ -332,12 +332,14 @@ export function useMoneyRailFeed({
 
   const qc = useQueryClient();
   const [chatsCacheTick, setChatsCacheTick] = useState(0);
-  const cachedChatsRef = useRef<{ rows: Map<string, OFChatItem>; freshKeys: Set<string> }>({
+  const cachedChatsRef = useRef<{ rows: Map<string, OFChatItem>; freshKeys: Set<string>; nextExpiryAt: number }>({
     rows: new Map(),
     freshKeys: new Set(),
+    nextExpiryAt: Infinity,
   });
   const chatsTickQueuedRef = useRef(false);
   const chatsDirtyWhileEmptyRef = useRef(false);
+  const queryTargetsRef = useRef(new Map<string, Map<string, { row: OFChatItem; live: boolean }>>());
   useEffect(() => qc.getQueryCache().subscribe((e) => {
     if (e.query.queryKey?.[0] !== "chats" || e.type !== "updated") return;
     const targets = detailTargetKeysRef.current;
@@ -345,10 +347,12 @@ export function useMoneyRailFeed({
       chatsDirtyWhileEmptyRef.current = true;
       return;
     }
-    const data = e.query.state.data as { pages?: { rows?: OFChatItem[] }[] } | undefined;
-    const prev = cachedChatsRef.current;
-    const fresh = Date.now() - e.query.state.dataUpdatedAt < CACHED_ROW_FRESH_MS;
+    const qh = e.query.queryHash;
+    const prevByQuery = queryTargetsRef.current.get(qh);
     let changed = false;
+    const data = e.query.state.data as { pages?: { rows?: OFChatItem[] }[] } | undefined;
+    const fresh = Date.now() - e.query.state.dataUpdatedAt < CACHED_ROW_FRESH_MS;
+    const seen = new Map<string, { row: OFChatItem; live: boolean }>();
     for (const p of data?.pages ?? []) {
       for (const c of p.rows ?? []) {
         const aid = c.__accountId ?? "";
@@ -356,15 +360,24 @@ export function useMoneyRailFeed({
         const key = `${aid}:${c.withUser.id}`;
         if (!targets.has(key)) continue;
         const live = fresh && !!c.lastMessage;
-        const prevFresh = prev.freshKeys.has(key);
-        if (!live && prevFresh) continue;
-        if (prev.rows.get(key) !== c || prevFresh !== live) {
-          changed = true;
-          break;
-        }
+        const cur = seen.get(key);
+        if (!cur || live || !cur.live) seen.set(key, { row: c, live });
       }
-      if (changed) break;
     }
+    for (const [k, entry] of seen) {
+      const old = prevByQuery?.get(k);
+      if (!old || old.row !== entry.row || old.live !== entry.live) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed && prevByQuery) {
+      for (const k of prevByQuery.keys()) {
+        if (targets.has(k) && !seen.has(k)) { changed = true; break; }
+      }
+    }
+    if (seen.size > 0) queryTargetsRef.current.set(qh, seen);
+    else queryTargetsRef.current.delete(qh);
     if (!changed) return;
     if (!focusManager.isFocused()) { missedWhileHiddenRef.current = true; return; }
     if (chatsTickQueuedRef.current) return;
@@ -392,12 +405,16 @@ export function useMoneyRailFeed({
     type Infinite = { pages?: Page[] };
     const map = new Map<string, OFChatItem>();
     const freshKeys = new Set<string>();
+    const freshExpiryByKey = new Map<string, number>();
+    const nextByQuery = new Map<string, Map<string, { row: OFChatItem; live: boolean }>>();
     const now = Date.now();
     const filterByTargets = detailTargetKeys.size > 0;
     for (const q of chatsQueries) {
       const data = q.state.data as Infinite | undefined;
       // ["chats"] is restored from IDB: a row from an old session must not stand in for the live detail read.
-      const fresh = now - q.state.dataUpdatedAt < CACHED_ROW_FRESH_MS;
+      const expiresAt = q.state.dataUpdatedAt + CACHED_ROW_FRESH_MS;
+      const fresh = now < expiresAt;
+      const seen = new Map<string, { row: OFChatItem; live: boolean }>();
       for (const p of data?.pages ?? []) {
         for (const c of p.rows ?? []) {
           const aid = c.__accountId ?? "";
@@ -405,26 +422,47 @@ export function useMoneyRailFeed({
           const key = `${aid}:${c.withUser.id}`;
           if (filterByTargets && !detailTargetKeys.has(key)) continue;
           const live = fresh && !!c.lastMessage;
+          const cur = seen.get(key);
+          if (!cur || live || !cur.live) seen.set(key, { row: c, live });
+          if (live) {
+            const prevExp = freshExpiryByKey.get(key) ?? 0;
+            if (expiresAt > prevExp) freshExpiryByKey.set(key, expiresAt);
+          }
           if (!live && freshKeys.has(key)) continue;
           map.set(key, c);
           if (live) freshKeys.add(key);
         }
       }
+      if (seen.size > 0) nextByQuery.set(q.queryHash, seen);
     }
+    queryTargetsRef.current = nextByQuery;
+    let nextExpiryAt = Infinity;
+    for (const exp of freshExpiryByKey.values()) if (exp < nextExpiryAt) nextExpiryAt = exp;
     const prev = cachedChatsRef.current;
     if (
       map.size === prev.rows.size
       && freshKeys.size === prev.freshKeys.size
+      && nextExpiryAt === prev.nextExpiryAt
       && [...map].every(([k, v]) => prev.rows.get(k) === v)
       && [...freshKeys].every((k) => prev.freshKeys.has(k))
     ) {
       return prev;
     }
-    const next = { rows: map, freshKeys };
+    const next = { rows: map, freshKeys, nextExpiryAt };
     cachedChatsRef.current = next;
     return next;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qc, chatsCacheTick, detailTargetKeys]);
+
+  useEffect(() => {
+    if (!Number.isFinite(cachedChats.nextExpiryAt)) return;
+    const ms = Math.max(0, cachedChats.nextExpiryAt - Date.now()) + 1;
+    const timer = setTimeout(() => {
+      if (focusManager.isFocused()) setChatsCacheTick((t) => t + 1);
+      else missedWhileHiddenRef.current = true;
+    }, ms);
+    return () => clearTimeout(timer);
+  }, [cachedChats.nextExpiryAt]);
 
   const chatQueries = useQueries({
     queries: detailTargets.map(({ aid, fanId }) => ({

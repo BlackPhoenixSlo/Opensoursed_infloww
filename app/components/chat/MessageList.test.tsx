@@ -1154,3 +1154,26 @@ describe("a Fanvue Creator's load error names Fanvue", () => {
     expect(container.textContent).toContain("This fan's OnlyFans account no longer exists.");
   });
 });
+
+describe("NKP: live Today day divider", () => {
+  it("flips Today to the calendar date after crossing midnight without prop updates", () => {
+    vi.useFakeTimers();
+    try {
+      const beforeMidnight = new Date(2026, 11, 13, 23, 59, 0);
+      vi.setSystemTime(beforeMidnight);
+      const createdAt = new Date(2026, 11, 13, 20, 0, 0).toISOString();
+      const { getByRole, queryByRole } = renderWithProviders(
+        <MessageList {...baseProps} headSettled messages={[msg({ id: 1, text: "hi", createdAt })]} ownerUserId={555} />,
+      );
+      act(() => { vi.advanceTimersByTime(45_000); });
+      expect(getByRole("separator", { name: "Today" })).toBeInTheDocument();
+
+      act(() => { vi.advanceTimersByTime(30_000); });
+      expect(queryByRole("separator", { name: "Today" })).toBeNull();
+      const want = dateDividerLabel(createdAt, new Date(2026, 11, 14, 0, 0, 15));
+      expect(getByRole("separator", { name: want })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

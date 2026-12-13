@@ -191,4 +191,115 @@ describe("FanTabs cache storm isolation (NRU)", () => {
 
     expect(container.textContent).not.toContain("5");
   });
+
+  it("shows and updates unread badges from Cell-mode model keys with scope suffixes", async () => {
+    window.localStorage.setItem("chatterly:fan-tabs:v1:emp:1", JSON.stringify([
+      { accountId: "acc-1", fanId: "101", name: "Cell Fan" },
+    ]));
+    const cellKey1 = ["chats", "model", "acc-1,@u:1:2", null, null, null, 20];
+    const cellKey2 = ["chats", "model", "acc-2,@u:1:2", null, null, null, 20];
+    qc.setQueryData(cellKey1, {
+      pages: [{ rows: [makeChat("acc-1", 101, 3)], hasMore: false }],
+      pageParams: [0],
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <FanTabs activeKey="acc-1:101" onActivate={vi.fn()} onClosed={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(container.textContent).toContain("3");
+
+    await act(async () => {
+      qc.setQueryData(cellKey2, {
+        pages: [{ rows: [makeChat("acc-2", 999, 9)], hasMore: false }],
+        pageParams: [0],
+      });
+      qc.setQueryData(cellKey1, {
+        pages: [{ rows: [makeChat("acc-1", 101, 6)], hasMore: false }],
+        pageParams: [0],
+      });
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("6");
+    expect(container.textContent).not.toContain("9");
+  });
+
+  it("clears a stale badge when its chats query is removed and handles setState cache restoration", async () => {
+    window.localStorage.setItem("chatterly:fan-tabs:v1:emp:1", JSON.stringify([
+      { accountId: "acc-1", fanId: "101", name: "Open Fan" },
+    ]));
+    const key = ["chats", "model", "acc-1", null, null, null, 20];
+    qc.setQueryData(key, {
+      pages: [{ rows: [makeChat("acc-1", 101, 5)], hasMore: false }],
+      pageParams: [0],
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <FanTabs activeKey="acc-1:101" onActivate={vi.fn()} onClosed={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await act(async () => { await Promise.resolve(); });
+    expect(container.textContent).toContain("5");
+
+    await act(async () => {
+      qc.removeQueries({ queryKey: key, exact: true });
+      await Promise.resolve();
+    });
+    expect(container.textContent).not.toContain("5");
+
+    qc.setQueryData(key, { pages: [{ rows: [], hasMore: false }], pageParams: [0] });
+    await act(async () => { await Promise.resolve(); });
+    const query = qc.getQueryCache().find({ queryKey: key, exact: true });
+    expect(query).toBeDefined();
+    await act(async () => {
+      query!.setState({
+        data: { pages: [{ rows: [makeChat("acc-1", 101, 8)], hasMore: false }], pageParams: [0] },
+        dataUpdatedAt: Date.now(),
+        status: "success",
+      });
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("8");
+  });
+
+  it("keeps the chats fast path intact after an invisible row change followed by an unrelated re-render", async () => {
+    window.localStorage.setItem("chatterly:fan-tabs:v1:emp:1", JSON.stringify([
+      { accountId: "acc-1", fanId: "101", name: "Open Fan" },
+    ]));
+    const key = ["chats", "model", "acc-1", null, null, null, 20];
+    const row1 = makeChat("acc-1", 101, 2);
+    qc.setQueryData(key, { pages: [{ rows: [row1], hasMore: false }], pageParams: [0] });
+
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <FanTabs activeKey="acc-1:101" onActivate={vi.fn()} onClosed={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await act(async () => { await Promise.resolve(); });
+
+    const row2: OFChatItem = { ...row1, lastMessage: { ...row1.lastMessage!, id: 9999, text: "same unread" } };
+    await act(async () => {
+      qc.setQueryData(key, { pages: [{ rows: [row2], hasMore: false }], pageParams: [0] });
+      await Promise.resolve();
+    });
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <FanTabs activeKey={null} onActivate={vi.fn()} onClosed={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const findAllSpy = vi.spyOn(qc.getQueryCache(), "findAll");
+    await act(async () => {
+      qc.setQueryData(key, {
+        pages: [{ rows: [row2, makeChat("acc-1", 555, 1)], hasMore: false }],
+        pageParams: [0],
+      });
+      await Promise.resolve();
+    });
+
+    expect(findAllSpy).not.toHaveBeenCalled();
+  });
 });

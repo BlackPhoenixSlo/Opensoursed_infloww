@@ -20,8 +20,12 @@ function flushPendingBumps(): void {
     const next = pendingBumps.get(qc);
     pendingBumps.delete(qc);
     if (!next) continue;
-    qc.getQueryCache().build(qc, qc.defaultQueryOptions({ queryKey: ROSTER_BUMPS_KEY, gcTime: Infinity }));
-    qc.setQueryData(ROSTER_BUMPS_KEY, next);
+    try {
+      qc.getQueryCache().build(qc, qc.defaultQueryOptions({ queryKey: ROSTER_BUMPS_KEY, gcTime: Infinity }));
+      qc.setQueryData(ROSTER_BUMPS_KEY, next);
+    } catch (err) {
+      console.error("[roster-bumps] flush failed", err);
+    }
   }
 }
 

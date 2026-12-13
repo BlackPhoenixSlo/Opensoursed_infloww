@@ -192,9 +192,22 @@ export function useThreadPin({
       if (d.release) releasePin();
     };
     c.addEventListener("scroll", onScroll, { passive: true });
+    let lastHeight: number | null = null;
+    const ro = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver((entries) => {
+          const h = entries[0]?.contentRect?.height;
+          if (h == null) return;
+          if (lastHeight !== null && h !== lastHeight) {
+            atBottomRef.current = atBottom(distanceFromBottom(c));
+          }
+          lastHeight = h;
+        })
+      : null;
+    ro?.observe(c);
     return () => {
       if (repinRafRef.current != null) cancelAnimationFrame(repinRafRef.current);
       repinRafRef.current = null;
+      ro?.disconnect();
       for (const ev of MEDIA_SETTLED) c.removeEventListener(ev, onMediaSettled, true);
       c.removeEventListener("wheel", release);
       c.removeEventListener("touchstart", onTouchStart);

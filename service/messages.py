@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlalchemy import and_, false, func, literal, or_, select, text, update
+from sqlalchemy import and_, false, func, literal, or_, select, text, union_all, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1218,20 +1218,22 @@ async def local_mass_sales(
     if since is not None:
         base.append(Message.created_at >= since)
 
+    branches = []
     if runs:
         run_ids = list(runs)
         for i in range(0, len(run_ids), 400):
-            stmt1 = select(Message.fan_id, Message.price_cents, Message.mass_run_id).where(
-                *base,
-                Message.mass_run_id.is_not(None),
-                Message.mass_run_id.in_(run_ids[i:i + 400]),
+            branches.append(
+                select(
+                    Message.fan_id,
+                    Message.price_cents,
+                    Message.mass_run_id,
+                    literal(None).label("raw_json"),
+                ).where(
+                    *base,
+                    Message.mass_run_id.is_not(None),
+                    Message.mass_run_id.in_(run_ids[i:i + 400]),
+                )
             )
-            for fan_id, price_cents, mass_run_id in (await s.execute(stmt1)).all():
-                key = runs.get(int(mass_run_id))
-                if key is None:
-                    continue
-                fans = per.setdefault(key, {})
-                fans[int(fan_id)] = max(fans.get(int(fan_id), 0), int(price_cents or 0))
 
     if queues:
         is_sqlite = s.get_bind().dialect.name == "sqlite"
@@ -1240,17 +1242,31 @@ async def local_mass_sales(
             if is_sqlite
             else Message.raw_json.like("%queueId%")
         )
-        stmt2 = select(Message.fan_id, Message.price_cents, Message.raw_json).where(
-            *base,
-            Message.mass_run_id.is_(None),
-            queue_pred,
+        branches.append(
+            select(
+                Message.fan_id,
+                Message.price_cents,
+                literal(None).label("mass_run_id"),
+                Message.raw_json,
+            ).where(
+                *base,
+                Message.mass_run_id.is_(None),
+                queue_pred,
+            )
         )
-        for fan_id, price_cents, raw_json in (await s.execute(stmt2)).all():
+
+    if not branches:
+        return {}
+    stmt = branches[0] if len(branches) == 1 else union_all(*branches)
+    for fan_id, price_cents, mass_run_id, raw_json in (await s.execute(stmt)).all():
+        if mass_run_id is not None:
+            key = runs.get(int(mass_run_id))
+        else:
             qid = _queue_id_of(raw_json)
             key = queues.get(qid) if qid is not None else None
-            if key is None:
-                continue
-            fans = per.setdefault(key, {})
-            fans[int(fan_id)] = max(fans.get(int(fan_id), 0), int(price_cents or 0))
+        if key is None:
+            continue
+        fans = per.setdefault(key, {})
+        fans[int(fan_id)] = max(fans.get(int(fan_id), 0), int(price_cents or 0))
 
     return {key: (len(fans), sum(fans.values())) for key, fans in per.items()}

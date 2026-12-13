@@ -538,18 +538,19 @@ async def _tracked_fans(mass_run_id: int) -> set[int]:
     return {int(r[0]) for r in rows}
 
 
-async def _tracked_fans_batch(run_ids: list[int]) -> dict[int, set[int]]:
+async def _tracked_fans_batch(run_ids: list[int], only_fan: int | None = None) -> dict[int, set[int]]:
     out: dict[int, set[int]] = {int(rid): set() for rid in run_ids}
     if not out:
         return out
     ids = list(out)
     async with get_session() as s:
         for i in range(0, len(ids), 400):
-            rows = (await s.execute(
-                select(FunnelState.mass_run_id, FunnelState.fan_id).where(
-                    FunnelState.mass_run_id.in_(ids[i:i + 400])
-                )
-            )).all()
+            q = select(FunnelState.mass_run_id, FunnelState.fan_id).where(
+                FunnelState.mass_run_id.in_(ids[i:i + 400])
+            )
+            if only_fan is not None:
+                q = q.where(FunnelState.fan_id == int(only_fan))
+            rows = (await s.execute(q)).all()
             for mr_id, fan_id in rows:
                 out[int(mr_id)].add(int(fan_id))
     return out
@@ -1465,7 +1466,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     client = await asyncio.to_thread(ax._make_client, account_id)
     # Include-only audience: one policy read for the whole tick (_audience_allows).
     audience_pol = await _audiences.automation_audience(account_id)
-    tracked_by_run = await _tracked_fans_batch([a.mass_run_id for a in runs if a.discovery_open])
+    tracked_by_run = await _tracked_fans_batch([a.mass_run_id for a in runs if a.discovery_open], k.only_fan)
     due_by_run = await _due_states_batch([a.mass_run_id for a in runs], now, k.only_fan)
     t = _Tick(account_id=account_id, k=k, now=now, model=model, typing_wpm=typing_wpm,
               typing_indicator=typing_indicator, strip_emoji_on=strip_emoji_on,

@@ -198,11 +198,12 @@ function nameMapStore(qc: QueryClient): NameMapStore {
   const changed = new Map<string, Query>();
   let notifyQueued = false;
   let batchDirty = false;
-  const offBatch = eventBus?.onBatchEnd?.(() => {
+  let offBatch: (() => void) | null = null;
+  const flushBatch = () => {
     if (!batchDirty) return;
     batchDirty = false;
     listeners.forEach((l) => l());
-  });
+  };
   cache.subscribe((e) => {
     if (!isNameKey(e.query.queryKey)) return;
     const relevant =
@@ -215,7 +216,7 @@ function nameMapStore(qc: QueryClient): NameMapStore {
       return;
     }
     if (snapshot) changed.set(nameMapKey(e.query.queryKey), e.query);
-    if (eventBus?.inBatch?.() && typeof offBatch === "function") {
+    if (eventBus?.inBatch?.() && offBatch) {
       batchDirty = true;
       return;
     }
@@ -230,7 +231,15 @@ function nameMapStore(qc: QueryClient): NameMapStore {
   const store: NameMapStore = {
     subscribe(cb) {
       listeners.add(cb);
-      return () => { listeners.delete(cb); };
+      if (!offBatch && eventBus?.onBatchEnd) offBatch = eventBus.onBatchEnd(flushBatch);
+      return () => {
+        listeners.delete(cb);
+        if (listeners.size === 0) {
+          offBatch?.();
+          offBatch = null;
+          batchDirty = false;
+        }
+      };
     },
     get() {
       if (!snapshot) {

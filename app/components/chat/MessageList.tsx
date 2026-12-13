@@ -1,7 +1,9 @@
 "use client";
 
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useSyncExternalStore, type ReactNode } from "react";
+
+import * as ageClock from "@/lib/ageClock";
 
 import { describeLoadError, isRateLimited, type OFMessage } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
@@ -99,6 +101,19 @@ export interface MessageListProps {
   controlMarks?: ThreadControlMarks;
   translations?: ThreadTranslations;
   preview?: OFMessage | null;
+}
+
+const noopSubscribe = () => () => {};
+
+function LiveDateSeparator({ iso }: { iso: string }) {
+  const snap = () => dateDividerLabel(iso, new Date());
+  const label = useSyncExternalStore(snap() === "Today" ? ageClock.subscribe : noopSubscribe, snap, snap);
+  return <DateSeparator label={label} />;
+}
+
+function renderDateSep(key: string, iso: string, now: Date) {
+  const label = dateDividerLabel(iso, now);
+  return label === "Today" ? <LiveDateSeparator key={key} iso={iso} /> : <DateSeparator key={key} label={label} />;
 }
 
 export const MessageList = memo(function MessageList(props: MessageListProps) {
@@ -258,11 +273,12 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
       {w.auto ? "Message withdrawn automatically" : "Message withdrawn"}
     </div>
   );
+  const now = new Date();
   const withdrawnAt = (before: number, above: string | null | undefined) => {
     const nodes: ReactNode[] = [];
     for (const w of withdrawn.filter((x) => x.before === before)) {
       if (w.createdAt && (!above || localDateKey(above) !== localDateKey(w.createdAt))) {
-        nodes.push(<DateSeparator key={`sep-w${w.id}`} label={dateDividerLabel(w.createdAt, now)} />);
+        nodes.push(renderDateSep(`sep-w${w.id}`, w.createdAt, now));
       }
       if (w.createdAt) above = w.createdAt;
       nodes.push(withdrawnLine(w));
@@ -271,7 +287,6 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
   };
   const runFirst = new Set(runs.map((run) => run[0]));
   const runLast = new Set(runs.map((run) => run[run.length - 1]));
-  const now = new Date();
 
   return (
     <div className="flex-1 min-h-0 min-w-0 relative">
@@ -393,10 +408,7 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
         if (!showDateSep) return [...lines.nodes, bubble];
         return [
           ...lines.nodes,
-          <DateSeparator
-            key={`sep-${m.id}`}
-            label={dateDividerLabel(m.createdAt!, now)}
-          />,
+          renderDateSep(`sep-${m.id}`, m.createdAt!, now),
           bubble,
         ];
       })}

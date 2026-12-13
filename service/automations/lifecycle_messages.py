@@ -177,7 +177,7 @@ async def renew_off_fan_ids(account_id, fan_ids, now: datetime) -> set[int]:
     if crawl is None or now - crawl > RENEW_SNAPSHOT_MAX_AGE:
         return set()
     sorted_ids = tuple(sorted(ids))
-    key = ("renew_off_fans", aid, sorted_ids)
+    key = ("renew_off_fans", aid, crawl, sorted_ids)
     hit, pairs = read_cache.get(tables, key, ttl_s=permission_cache.SEND_GATE_TTL_S)
     if not hit:
         st = read_cache.stamp(tables)

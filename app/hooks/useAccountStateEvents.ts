@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { useQueryClient, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import {
   applyReadFlip, applyRestrictFlip, decodeChatsKey, freshestFanRow, isUnreadList, keyHoldsAccount, parseReadFlip,
-  parseRestrictFlip, patchChatCaches, type ChatPages, type ReadFlip, type RestrictFlip,
+  parseRestrictFlip, patchChatCaches, pendingChatPages, type ChatPages, type ReadFlip, type RestrictFlip,
 } from "@/lib/chatsCache";
 import { relayNow } from "@/lib/ageClock";
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
@@ -126,7 +126,7 @@ export function fanFlipCountForTests(qc: QueryClient, accountId: string): number
 function cachedFanRow(qc: QueryClient, accountId: string, fanId: FanId) {
   return freshestFanRow(qc.getQueryCache().findAll({ queryKey: ["chats"] })
     .filter((q) => keyHoldsAccount(decodeChatsKey(q.queryKey), accountId))
-    .map((q) => q.state.data as ChatPages | undefined), accountId, fanId);
+    .map((q) => pendingChatPages(qc, q.queryHash) ?? (q.state.data as ChatPages | undefined)), accountId, fanId);
 }
 
 export function flipCachedReadState(
@@ -378,39 +378,105 @@ export function useAccountStateEvents(): void {
       () => void qc.invalidateQueries({ predicate: (q) => refetchedOnSale(q.queryKey) }), SALES_MIN_MS);
     offs.push(eventBus.on("transaction_recorded", sale.call), sale.cancel);
 
-    const was = new Map<string, boolean>();
-    const streamDropTimers = new Map<string, ReturnType<typeof setTimeout>>();
-    const resetTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const CONTROL_EMPTY_KEY = "\0control";
+    const wasAccount = new Map<string, boolean>();
+    const dropDeadlines = new Map<string, number>();
+    const cellDropped = new Set<string>();
+    const resetDeadlines = new Map<string, number>();
+    let streamDropTimer: ReturnType<typeof setTimeout> | null = null;
+    let resetTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const earliest = (m: Map<string, number>) => {
+      let min = Infinity;
+      for (const at of m.values()) if (at < min) min = at;
+      return min;
+    };
+
+    const scheduleReset = () => {
+      if (resetTimer) { clearTimeout(resetTimer); resetTimer = null; }
+      if (!resetDeadlines.size) return;
+      resetTimer = setTimeout(() => {
+        resetTimer = null;
+        const now = Date.now();
+        let resetAll = false;
+        const due: string[] = [];
+        for (const [k, at] of resetDeadlines) {
+          if (at > now) continue;
+          resetDeadlines.delete(k);
+          if (k === "") resetAll = true;
+          else due.push(k);
+        }
+        if (resetAll) dispatchRosterBumps(qc, { type: "reset", accountIds: null });
+        if (due.length) dispatchRosterBumps(qc, { type: "reset", accountIds: due });
+        scheduleReset();
+      }, Math.max(0, earliest(resetDeadlines) - Date.now()));
+    };
+
+    const scheduleStreamDrop = () => {
+      if (streamDropTimer) { clearTimeout(streamDropTimer); streamDropTimer = null; }
+      if (!dropDeadlines.size) return;
+      streamDropTimer = setTimeout(() => {
+        streamDropTimer = null;
+        const now = Date.now();
+        let dueControl = false;
+        const dueAids: string[] = [];
+        for (const [key, at] of dropDeadlines) {
+          if (at > now) continue;
+          dropDeadlines.delete(key);
+          cellDropped.add(key);
+          if (key === CONTROL_EMPTY_KEY) dueControl = true;
+          else dueAids.push(key);
+        }
+        if (dueControl || dueAids.length) {
+          const placed = placedAccounts();
+          const mine = (roots: QueryKey[], named: ReadonlySet<string>) => (q: Query) =>
+            roots.some((r) => r.every((p, i) => q.queryKey[i] === p))
+            && resyncAction(q.queryKey, named, placed) === "invalidate";
+          if (dueControl) resyncInvalidate(qc, { predicate: mine(SSE_POLLED, new Set()) });
+          if (dueAids.length) resyncInvalidate(qc, { predicate: mine(SSE_POLLED, new Set(dueAids)) });
+        }
+        scheduleStreamDrop();
+      }, Math.max(0, earliest(dropDeadlines) - Date.now()));
+    };
+
     offs.push(eventBus.onStreamState(({ connected, accounts }) => {
-      const rid = accounts?.join(",") ?? "";
+      const resetKeys = accounts === null ? [""] : accounts;
       if (connected) {
-        clearTimeout(resetTimers.get(rid));
-        resetTimers.delete(rid);
-      } else if (!resetTimers.has(rid)) {
-        resetTimers.set(rid, setTimeout(() => {
-          resetTimers.delete(rid);
-          dispatchRosterBumps(qc, { type: "reset", accountIds: accounts });
-        }, DROP_GRACE_MS));
+        let changed = false;
+        for (const k of resetKeys) if (resetDeadlines.delete(k)) changed = true;
+        if (changed) scheduleReset();
+      } else {
+        const at = Date.now() + DROP_GRACE_MS;
+        let armed = false;
+        for (const k of resetKeys) {
+          if (!resetDeadlines.has(k)) { resetDeadlines.set(k, at); armed = true; }
+        }
+        if (armed) scheduleReset();
       }
       if (accounts === null) return;
-      const id = accounts.join(",");
+      const dropKeys = accounts.length > 0 ? accounts : [CONTROL_EMPTY_KEY];
       if (connected) {
-        const pendingDrop = streamDropTimers.get(id);
-        if (pendingDrop) {
-          clearTimeout(pendingDrop);
-          streamDropTimers.delete(id);
+        let changed = false;
+        let recoveredSustained = false;
+        for (const key of dropKeys) {
+          if (dropDeadlines.delete(key)) changed = true;
+          if (cellDropped.delete(key)) recoveredSustained = true;
+          wasAccount.set(key, true);
         }
-      } else if (was.get(id) && !eventBus.isPaused() && !streamDropTimers.has(id)) {
-        const placed = placedAccounts();
-        const named = new Set(accounts);
-        const mine = (roots: QueryKey[]) => (q: Query) => roots.some((r) => r.every((p, i) => q.queryKey[i] === p))
-          && resyncAction(q.queryKey, named, placed) === "invalidate";
-        streamDropTimers.set(id, setTimeout(() => {
-          streamDropTimers.delete(id);
-          resyncInvalidate(qc, { predicate: mine(SSE_POLLED) });
-        }, DROP_GRACE_MS));
+        if (changed) scheduleStreamDrop();
+        if (recoveredSustained) invalidate([["roster-counts"]]);
+      } else {
+        const at = Date.now() + DROP_GRACE_MS;
+        let armed = false;
+        for (const key of dropKeys) {
+          if (wasAccount.get(key) && !eventBus.isPaused() && !dropDeadlines.has(key)) {
+            dropDeadlines.set(key, at);
+            armed = true;
+          }
+          wasAccount.set(key, false);
+        }
+        if (armed) scheduleStreamDrop();
       }
-      was.set(id, connected);
     }));
 
     let wasConnected = false;
@@ -445,8 +511,8 @@ export function useAccountStateEvents(): void {
       if (flushTimer) clearTimeout(flushTimer);
       if (warmTimer) clearTimeout(warmTimer);
       if (dropTimer) clearTimeout(dropTimer);
-      for (const t of streamDropTimers.values()) clearTimeout(t);
-      for (const t of resetTimers.values()) clearTimeout(t);
+      if (streamDropTimer) clearTimeout(streamDropTimer);
+      if (resetTimer) clearTimeout(resetTimer);
     };
   }, [qc, roster]);
 }

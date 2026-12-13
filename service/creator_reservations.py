@@ -18,6 +18,7 @@ from pydantic import BaseModel, StrictInt, StrictStr
 from sqlalchemy import text
 
 import creator_links
+import creator_takeover
 import left_creators
 from agency_copy import caller, db_path, matching_digest
 from cell_mode import refusal, read_placement
@@ -199,6 +200,7 @@ class _Claim(BaseModel):
     state: Literal["pending", "active"]
     link_gen: creator_links.LinkGen | None = None
     by_user_id: StrictStr | None = None
+    proven: bool = False
 
 
 @router.post("/fleet/reservations")
@@ -215,14 +217,94 @@ def take(body: _Claim, authorization: Annotated[str | None, Header()] = None):
         assigned = read_placement()["accounts"].get(f"{body.platform}:{body.creator_id}")
     except (KeyError, OSError, ValueError, AttributeError, TypeError):
         return JSONResponse({"detail": {"error": "placement_unavailable"}}, status_code=503)
-    if assigned != cell:
+    intake = assigned is None and _intake_cell() == cell
+    if assigned != cell and not intake:
         return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
     from db.engine import sync_database_url
-    status, out = reserve(db_path(sync_database_url()), cell, body.platform, body.creator_id,
+    path = db_path(sync_database_url())
+    if intake and body.state == "active" and not _grant_intake(path, body.creator_id, body.by_user_id, body.proven):
+        return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
+    status, out = reserve(path, cell, body.platform, body.creator_id,
                           body.state, link_gen=body.link_gen, by_user_id=body.by_user_id)
     if status != 200:
         log.warning("Cells: reservation %s:%s for %s refused: %s", body.platform, body.creator_id, cell, out)
     return JSONResponse(out if status == 200 else {"detail": out}, status_code=status)
+
+
+class _Takeover(BaseModel):
+    creator_id: StrictStr
+    platform: StrictStr
+    by_user_id: StrictStr
+
+
+@router.post("/fleet/reservations/takeover")
+def take_over(body: _Takeover, authorization: Annotated[str | None, Header()] = None):
+    cell = caller(authorization)
+    if cell is None or cell != _intake_cell():
+        return JSONResponse({"detail": "forbidden"}, status_code=403)
+    try:
+        home = read_placement()["accounts"].get(f"{body.platform}:{body.creator_id}")
+    except (KeyError, OSError, ValueError, AttributeError, TypeError):
+        return JSONResponse({"detail": {"error": "placement_unavailable"}}, status_code=503)
+    if home is None or home == cell:
+        return JSONResponse({"detail": {"error": "not_placed"}}, status_code=409)
+    from db.engine import sync_database_url
+    with _immediate(db_path(sync_database_url())) as db:
+        outcome = creator_takeover.transfer(db, body.creator_id, body.by_user_id, take_held=True)
+        if outcome == "moved":
+            db.execute("COMMIT")
+    if outcome == "refused":
+        return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
+    if outcome == "moved":
+        creator_takeover.changed()
+    log.warning("Cells: %s:%s %s by user %s (lives on Cell %s)", body.platform, body.creator_id, outcome,
+                body.by_user_id, home)
+    return {"outcome": outcome, "cell": home}
+
+
+class CreatorMoved(RuntimeError):
+    pass
+
+
+def take_over_on_control(platform: str, account_id: str) -> None:
+    import httpx
+
+    import auth
+    url = os.environ.get("OI_CELL_CONTROL_URL", "").rstrip("/")
+    user = auth.get_request_user()
+    if not url or user is None:
+        raise refusal(409, "not_owner", account_id=account_id)
+    try:
+        r = httpx.post(f"{url}/fleet/reservations/takeover", timeout=CALL_TIMEOUT_S,
+                       json={"creator_id": account_id, "platform": platform, "by_user_id": user.id},
+                       headers={"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"})
+    except httpx.HTTPError as e:
+        log.error("Cells: control unreachable for the takeover of %s: %s", account_id, e)
+        raise refusal(503, "control_unreachable", account_id=account_id) from None
+    if r.status_code != 200:
+        raise refusal(409, "not_owner", account_id=account_id)
+    if r.json().get("outcome") == "moved":
+        raise CreatorMoved("This creator is now in your agency and was removed from the other one."
+                           " Tap Re-link on its row in Creators to finish signing in.")
+    raise CreatorMoved("This creator is already in your agency. Tap Re-link on its row in Creators to sign in again.")
+
+
+def _intake_cell() -> str | None:
+    try:
+        cell = read_placement().get("intake")
+    except (KeyError, OSError, ValueError, AttributeError):
+        return None
+    return cell if isinstance(cell, str) and cell else None
+
+
+def _grant_intake(path: str, account_id: str, user_id: str | None, proven: bool) -> bool:
+    with _immediate(path) as db:
+        outcome = creator_takeover.transfer(db, account_id, user_id, take_held=proven)
+        if outcome == "moved":
+            db.execute("COMMIT")
+    if outcome == "moved":
+        creator_takeover.changed()
+    return outcome != "refused"
 
 
 def claim_on_control(platform: str, account_id: str, state: str) -> dict:
@@ -235,7 +317,7 @@ def claim_on_control(platform: str, account_id: str, state: str) -> dict:
         raise refusal(503, "control_unreachable", account_id=account_id, why="OI_CELL_CONTROL_URL unset")
     user = auth.get_request_user()
     body = {"creator_id": account_id, "platform": platform, "state": state, "link_gen": creator_links.get(account_id),
-            "by_user_id": user.id if user is not None else None}
+            "by_user_id": user.id if user is not None else None, "proven": creator_takeover.proven_login.get()}
     try:
         r = httpx.post(f"{url}/fleet/reservations", timeout=CALL_TIMEOUT_S, json=body,
                        headers={"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"})
@@ -271,6 +353,8 @@ def admit(account_id: str, platform: str) -> None:
     if platform not in ADMITTED_PLATFORMS:
         raise refusal(409, "platform_not_admitted", platform=platform, account_id=aid)
     if not cell_mode.owned(platform, aid):
+        if cell_mode.is_intake() and creator_takeover.proven_login.get():
+            take_over_on_control(platform, aid)
         raise refusal(409, "not_owner", account_id=aid)
     claim_on_control(platform, aid, "pending")
 
