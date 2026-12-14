@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.requests import ClientDisconnect
 
 import client_addr
 import proxies as proxy_registry
@@ -139,7 +140,6 @@ async def admin_errors_create(request: Request) -> Any:
     (`owned_attribution`). Never raises — if we can't write we still 200 so the
     reporter loop doesn't error-on-error."""
     import audit_log
-    from starlette.requests import ClientDisconnect
     from db.engine import get_session
     from db.models import AppError
     # The Master reads every row: no pool proxy secrets in it.
@@ -520,7 +520,11 @@ async def admin_perflog_ingest(request: Request) -> Any:
     from chatters import current_actor
 
     too_big = {"ok": False, "maxEvents": _PERFLOG_BATCH_MAX, "maxBytes": _PERFLOG_MAX_BYTES}
-    raw = await _perflog_body(request)
+    try:
+        raw = await _perflog_body(request)
+    except ClientDisconnect:
+        request.state.client_gone = True
+        return _perflog_reply(499, {"ok": False})
     if raw is None:
         return _perflog_reply(413, too_big)
     try:

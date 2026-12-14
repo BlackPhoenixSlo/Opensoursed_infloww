@@ -70,7 +70,7 @@ def case_materialize_due_rules_bulk_queries_and_no_write_when_nothing_due():
         "send_followup", "send_welcome", "nudge_online", "promo_reactivate",
     ]
 
-    async def _seed():
+    async def _seed_configs():
         async with get_session() as s:
             for aid in (AID_A, AID_B):
                 s.add(AccountAiConfig(
@@ -81,13 +81,24 @@ def case_materialize_due_rules_bulk_queries_and_no_write_when_nothing_due():
                     style_config_json=json.dumps({"autoreply": True}),
                     full_ai_config_json=json.dumps({"enabled": True, "mode": "live"}),
                 ))
+
+    async def _local_hour():
+        off = await ax._account_clock(AID_A, {}, now)
+        return ((now.hour * 60 + now.minute + int(off or 0)) // 60) % 24
+
+    async def _seed():
+        await _seed_configs()
+        h = await _local_hour()
+        band = json.dumps([(h + 2) % 24, (h + 3) % 24])
+        async with get_session() as s:
+            for aid in (AID_A, AID_B):
                 for idx, kind in enumerate(kinds):
                     trig = {"every_seconds": 600}
                     if idx % 4 == 0:
                         trig["max_runs"] = 50
                     if kind == "full_ai_chat":
                         trig["mode"] = "live"
-                    qh = json.dumps([3, 4]) if idx % 3 == 0 else None
+                    qh = band if idx % 3 == 0 else None
                     s.add(AutomationRule(
                         account_id=aid, name=f"r-{aid}-{kind}", kind=kind,
                         trigger_json=json.dumps(trig), steps_json="{}",

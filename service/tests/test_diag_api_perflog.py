@@ -386,5 +386,16 @@ def case_num_is_bounded_below_two_to_53():
             if fits("num", v, frozenset())] == []
 
 
+def case_client_gone_mid_body_is_499_not_server_error():
+    from starlette.requests import Request
+
+    async def receive():
+        return {"type": "http.disconnect"}
+    req = Request({"type": "http", "method": "POST", "path": "/admin/perflog/ingest", "headers": [],
+                   "query_string": b"", "state": {}}, receive)
+    resp = asyncio.run(diag_api.admin_perflog_ingest(req))
+    assert resp.status_code == 499 and req.state.client_gone is True
+
+
 if __name__ == "__main__":
     _harness.run()

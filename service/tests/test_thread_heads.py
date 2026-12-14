@@ -92,7 +92,7 @@ async def case_load_is_one_query_newest_first_capped_per_chat():
 async def case_with_heads_adds_top_unread_heads_on_a_copy():
     await _reset(*(_msg(fan, fan * 10 + i, i) for fan in range(1, 20) for i in range(5)))
     page = {"list": [_row(f, unread=int(f != 2), minute=f) for f in range(1, 20)], "hasMore": True}
-    out = await thread_heads.with_heads(AID, page)
+    out = await thread_heads.with_heads(AID, page, wait_s=30)
     assert "threadHeads" not in page and out["list"] is page["list"] and out["hasMore"] is True
     fans = [h["fan_id"] for h in out["threadHeads"]]
     assert fans == list(range(19, 4, -1)), fans
