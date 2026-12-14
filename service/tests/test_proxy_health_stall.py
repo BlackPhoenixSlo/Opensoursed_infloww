@@ -15,7 +15,7 @@ import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
 from of_client import OFClient, RetryPolicy  # noqa: E402
 from _of_wire import fake_wire  # noqa: E402
-from _proxy_health_fixtures import _CLOCK, _Events, _Lines, _Watch, _advance, _on, _pool, _registry  # noqa: E402
+from _proxy_health_fixtures import _CLOCK, _Events, _Lines, _Watch, _advance, _on, _pool, _registry, legacy_shared_proxies  # noqa: E402
 from _stall_timelines import BLACKHOLE, EVERY_CLEAN_PROXY_STALL_ON_ONE, OK_EVERY_S  # noqa: E402
 
 
@@ -592,4 +592,5 @@ def case_spread_stalls_during_repeated_herds_never_trip_afterwards():
 
 
 if __name__ == "__main__":
-    _harness.run()
+    with legacy_shared_proxies():
+        _harness.run()

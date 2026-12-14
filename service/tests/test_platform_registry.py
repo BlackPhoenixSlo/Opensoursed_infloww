@@ -116,7 +116,7 @@ def case_free_follow_only_on_fansly():
 
 _SERVICE = Path(__file__).resolve().parents[1]
 ALLOWED = {
-    "platforms.py", "accounts.py", "fansly_backend.py", "fanvue_backend.py", "fanvue_webhook_api.py", "fansly_revenue.py", "remote_login_fansly.py",
+    "platform_metadata.py", "platforms.py", "accounts.py", "fansly_backend.py", "fanvue_backend.py", "fanvue_webhook_api.py", "fansly_revenue.py", "remote_login_fansly.py",
     "privacy_backend.py", "privacy_revenue.py", "remote_login_privacy.py",
     "accounts_admin_api.py",
     "automations/_outbound_guard.py",

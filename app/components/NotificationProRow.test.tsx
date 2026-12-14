@@ -69,10 +69,10 @@ describe("ProRow", () => {
     expect(screen.getByRole("button", { name: "Send reply to Ann" })).toBeEnabled();
   });
 
-  it("a Privacy DM offers Open Chat without loading Quick Reply", () => {
+  it("a Privacy DM offers Quick Reply and Open Chat without reading the thread", () => {
     const onOpenFan = vi.fn();
     renderRow(<ProRow n={{ ...tip, type: "message" }} accountId="a1" accountLabel={null} onOpenFan={onOpenFan} />, "privacy");
-    expect(screen.queryByLabelText("Reply to Ann")).toBeNull();
+    expect(screen.getByLabelText("Reply to Ann")).toBeInTheDocument();
     expect(chatReads).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Open chat with Ann" }));
     expect(onOpenFan).toHaveBeenCalledWith({ accountId: "a1", fanId: 7, name: "Ann" });

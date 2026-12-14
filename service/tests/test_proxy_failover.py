@@ -15,6 +15,7 @@ import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
 import proxy_probe  # noqa: E402
 from _proxy_health_fixtures import (  # noqa: E402
+    legacy_shared_proxies,
     DOWN_PROBES, _Events, _Lines, _Watch, _advance, _bad, _fail, _herd_guard, _on, _pool, _recently_bad,
     _spread_refusals)
 
@@ -899,4 +900,5 @@ def case_session_sync_does_not_bind_a_creator_back_to_its_failed_proxy():
 
 
 if __name__ == "__main__":
-    _harness.run()
+    with legacy_shared_proxies():
+        _harness.run()

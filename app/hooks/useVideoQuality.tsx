@@ -31,7 +31,7 @@ export function useVideoQuality(): VideoQuality {
   return useSyncExternalStore(subscribe, readVideoQuality, () => DEFAULT);
 }
 
-export function useQualityVideo(renditions: readonly VideoRendition[]) {
+export function useQualityVideo(renditions: readonly VideoRendition[], opts?: { autoPlay?: boolean }) {
   const preferred = useVideoQuality();
   const [failures, setFailures] = useState<string[]>([]);
   const available = renditions.filter(({ src }) => !failures.includes(src));
@@ -46,7 +46,7 @@ export function useQualityVideo(renditions: readonly VideoRendition[]) {
   const srcRef = useRef(src);
   srcRef.current = src;
   const pausedByHide = useRef(false);
-  const resume = useRef<{ t: number; play: boolean } | null>(null);
+  const resume = useRef<{ t: number; play: boolean } | null>(opts?.autoPlay ? { t: 0, play: true } : null);
   const ref = useCallback((el: HTMLVideoElement | null) => {
     video.current = el;
     if (el) lastVideo.current = el;
@@ -54,7 +54,8 @@ export function useQualityVideo(renditions: readonly VideoRendition[]) {
     // Ref cleanup runs before React swaps the source, while the old playhead is still readable.
     return () => {
       const t = el.currentTime;
-      const play = !el.paused;
+      const play = !el.paused || pausedByHide.current;
+      pausedByHide.current = false;
       if (el.readyState >= 1) resume.current = { t, play };
       else if (t > 0 || play) resume.current ??= { t, play };
       video.current = null;
@@ -92,9 +93,15 @@ export function useQualityVideo(renditions: readonly VideoRendition[]) {
     if (!el) return;
     if (el.videoWidth > 0 && el.videoHeight > 0) setAspect(el.videoWidth / el.videoHeight);
     if (!saved) return;
-    el.currentTime = Number.isFinite(el.duration) ? Math.min(saved.t, el.duration) : saved.t;
-    if (saved.play) el.play().catch(() => {});
-    else el.pause();
+    if (saved.t > 0) el.currentTime = Number.isFinite(el.duration) ? Math.min(saved.t, el.duration) : saved.t;
+    if (saved.play) {
+      if (document.hidden) {
+        pausedByHide.current = true;
+        el.pause();
+      } else {
+        el.play().catch(() => {});
+      }
+    } else el.pause();
   };
   const onError = () => {
     if (src) setFailures((urls) => [...urls, src]);

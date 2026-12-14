@@ -1,6 +1,6 @@
 import { BRAND_NAME } from "@/lib/brand";
 import { cellMode } from "@/lib/cellFlag";
-import { eachCell } from "@/lib/cellMap";
+import { cellIsQuiet, cellScopeToken, eachCellSettled } from "@/lib/cellMap";
 import { mergeProxies } from "@/lib/cellMerges";
 import { relay, type AccountMeta, type PoolSlot, type ProxyMeta, type ProxyPool, type RelayContext } from "@/lib/relay";
 
@@ -24,18 +24,45 @@ export const POOL_LABEL = `${BRAND_NAME} pool`;
 
 export const slotLabel = ({ cell, slot }: Pick<PoolSlot, "cell" | "slot">) => cell ? `${cell} slot ${slot}` : `slot ${slot}`;
 
-export function readProxies<T extends { proxies: CellProxy[]; accounts?: Pick<CellAccount, "id" | "cell">[]; pool?: ProxyPool }>(
-  opts?: { exclude?: boolean },
-): Promise<T> {
+export interface ProxiesCellCache<T> {
+  scope: string;
+  answers: Record<string, T>;
+}
+
+export async function readProxies<T extends { proxies: CellProxy[]; accounts?: Pick<CellAccount, "id" | "cell">[]; pool?: ProxyPool }>(
+  opts?: { exclude?: boolean; prior?: T & { cellProxies?: ProxiesCellCache<T> } },
+): Promise<T & { excludedCells?: string[]; cellProxies?: ProxiesCellCache<T> }> {
   if (!cellMode()) return relay.get<T>("/admin/proxies", undefined);
-  return eachCell(async (cell, signal) => {
+  const settled = await eachCellSettled(async (cell, signal) => {
     const list = await relay.get<T>("/admin/proxies", { cellId: cell }, signal);
     return {
       ...list, proxies: list.proxies.map((p) => ({ ...p, cell })),
       ...(list.accounts ? { accounts: list.accounts.map((a) => ({ ...a, cell })) } : {}),
       ...(list.pool?.proxies ? { pool: { ...list.pool, proxies: list.pool.proxies.map((r) => ({ ...r, cell })) } } : {}),
     };
-  }, opts).then(mergeProxies<T>);
+  }, opts);
+  const scope = cellScopeToken() ?? "";
+  const prior = opts?.prior?.cellProxies?.scope === scope ? opts.prior.cellProxies.answers : {};
+  const failed = settled.filter((s) => !s.ok);
+  const hard = failed.find((s) => !opts?.exclude || (!s.down && !s.late));
+  const answers: Record<string, T> = {};
+  const excludedCells: string[] = [];
+  for (const s of settled) {
+    if (s.ok) answers[s.cell] = s.value;
+    else if (prior[s.cell] && cellIsQuiet(s.cell)) answers[s.cell] = prior[s.cell];
+    else excludedCells.push(s.cell);
+  }
+  const parts = Object.values(answers);
+  if (hard) throw hard.error;
+  if (failed.length && !parts.length) {
+    if (opts?.exclude && failed.every((s) => cellIsQuiet(s.cell))) {
+      return { proxies: [], accounts: [], excludedCells, cellProxies: { scope, answers } } as unknown as T & {
+        excludedCells?: string[]; cellProxies?: ProxiesCellCache<T>;
+      };
+    }
+    throw failed[0].error;
+  }
+  return { ...mergeProxies<T>(parts), excludedCells, cellProxies: { scope, answers } };
 }
 
 export interface ProxyList {

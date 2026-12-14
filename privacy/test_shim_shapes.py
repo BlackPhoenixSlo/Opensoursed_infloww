@@ -71,7 +71,16 @@ class HistoryHttp(FakeHttp):
 
 
 def client(http: FakeHttp) -> shim.PrivacyShimClient:
-    return shim.PrivacyShimClient(PrivacySession({"token": TOKEN}), http=http)
+    return shim.PrivacyShimClient(PrivacySession({"token": TOKEN}), http=http, check_send_route=lambda: None)
+
+
+def send_route_check_is_required(fails):
+    try:
+        shim.PrivacyShimClient(PrivacySession({"token": TOKEN}), http=server())
+    except TypeError as e:
+        check("check_send_route" in str(e), f"missing route check: {e}", fails)
+    else:
+        fails.append("constructing the shim without a send route check must fail")
 
 
 def keys(obj) -> set[str]:
@@ -382,13 +391,16 @@ def refusal_reasons_follow_recipes(fails):
         else:
             fails.append(f"{name}: must raise PrivacyUnsupported")
         check(http.calls == [], f"{name}: zero requests", fails)
-    for name in ("block_user", "unblock_user", "search_users", "send_message", "send_mass_message"):
+    for name in ("send_message", "send_mass_message"):
+        check(classify(shim.PrivacyShimClient, name) == ("built", None),
+              f"{name} is fixture-proven on the socket", fails)
+    for name in ("block_user", "unblock_user", "search_users"):
         verdict, reason = classify(shim.PrivacyShimClient, name)
         check(verdict == "blocked" and "proven, not wired" in (reason or ""),
               f"{name}: RECIPES proves it: Blocked 'proven, not wired', got {verdict} {reason!r}", fails)
     stale = sorted(n for n in {**shim.UNBUILT, **shim.UNSUPPORTED}
                    if n in ("create_list", "rename_list", "delete_list", "follow_user", "block_user",
-                            "unblock_user", "search_users", "send_message", "send_mass_message")
+                            "unblock_user", "search_users", "send_mass_message")
                    and "not recorded" in classify(shim.PrivacyShimClient, n)[1])
     check(not stale, f"RECIPES-recorded methods still say 'not recorded': {stale}", fails)
 
@@ -536,7 +548,7 @@ def unproven_list_filters_refuse(fails):
 def every_marked_method_refuses_without_requests(fails):
     from side_effect_gate import classify
     check(len(shim.UNBUILT) > 200, f"UNBUILT covers the OnlyFans surface, has {len(shim.UNBUILT)}", fails)
-    for name in ("send_message", "unblock_user", "block_user", "mark_chat_read", "transactions"):
+    for name in ("unblock_user", "block_user", "mark_chat_read", "transactions"):
         check(classify(shim.PrivacyShimClient, name)[0] == "blocked", f"{name}: Blocked", fails)
     for name in sorted({**shim.UNBUILT, **shim.UNSUPPORTED}):
         verdict, reason = classify(shim.PrivacyShimClient, name)
@@ -594,7 +606,8 @@ def a_full_page_of_notices_reads_on(fails):
 def main() -> int:
     logging.disable(logging.WARNING)
     fails: list[str] = []
-    for case in (me_is_string_id_without_pii, account_id_needs_no_request, list_chats_is_onlyfans_shape,
+    for case in (send_route_check_is_required, me_is_string_id_without_pii, account_id_needs_no_request,
+                 list_chats_is_onlyfans_shape,
                  get_messages_newest_first_then_older_page, get_messages_resolves_room_without_list,
                  peek_is_refused_before_any_request, unknown_chat_is_404, ids_are_strings_and_mapping_is_stable, unproven_list_filters_refuse,
                  every_marked_method_refuses_without_requests, send_refusals_follow_fansly_shape,

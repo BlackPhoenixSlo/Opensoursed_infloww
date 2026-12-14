@@ -134,9 +134,9 @@ def test_takeover_endpoint_moves_creator_placed_on_another_cell():
             assert cr.take_over(body, "s03").status_code == 403
             assert cr.take_over(cr._Takeover(creator_id=NEW, platform="onlyfans", by_user_id="other"),
                                 "s02").status_code == 409
-            assert cr.take_over(body, "s02") == {"outcome": "moved", "cell": "s03"}
+            assert cr.take_over(body, "s02") == {"outcome": "moved", "cell": "s03", "synced": True}
             assert _holders(path, PLACED) == [("other",)]
-            assert cr.take_over(body, "s02") == {"outcome": "held", "cell": "s03"}
+            assert cr.take_over(body, "s02") == {"outcome": "held", "cell": "s03", "synced": True}
             admin = cr._Takeover(creator_id=PLACED, platform="onlyfans", by_user_id="admin")
             assert cr.take_over(admin, "s02").status_code == 403
             from db import account_purge
@@ -158,7 +158,7 @@ def test_intake_admit_of_creator_on_another_cell_takes_it_over():
         calls.append((platform, aid))
         raise cr.CreatorMoved("moved", aid)
     cr.take_over_on_control = fake
-    token = cr.creator_takeover.proven_login.set(True)
+    token = cr.creator_takeover.set_proven("onlyfans", PLACED)
     try:
         with _cell("s02", "s02"):
             try:
@@ -166,13 +166,19 @@ def test_intake_admit_of_creator_on_another_cell_takes_it_over():
                 raise AssertionError("admit should raise")
             except cr.CreatorMoved:
                 pass
-            cr.creator_takeover.proven_login.set(False)
+            cr.creator_takeover.set_proven("onlyfans", NEW)
+            try:
+                cr.admit(PLACED, "onlyfans")
+                raise AssertionError("proof for another Creator must not take over")
+            except Exception as e:  # noqa: BLE001
+                assert "not_owner" in str(getattr(e, "detail", e))
+            cr.creator_takeover.proven_login.set(None)
             try:
                 cr.admit(PLACED, "onlyfans")
                 raise AssertionError("a pasted session must not take over")
             except Exception as e:  # noqa: BLE001
                 assert "not_owner" in str(getattr(e, "detail", e))
-            cr.creator_takeover.proven_login.set(True)
+            cr.creator_takeover.set_proven("onlyfans", PLACED)
         with _cell("s03", "s02"):
             try:
                 cr.admit(PLACED, "onlyfans")
@@ -326,7 +332,7 @@ def test_unnamed_intake_login_refuses_unadmitted_platform_before_browser():
     from starlette.requests import Request
     req = Request({"type": "http", "method": "POST", "path": "/admin/login/remote/start", "headers": []})
     body = remote_login_api._StartBody(email="a@b.c", password="pw", platform="fansly")
-    with _cell("s02", "s02"):
+    with _cell("s02", "s02"), patch.object(remote_login_api, "ADMITTED_PLATFORMS", frozenset({"onlyfans"})):
         try:
             remote_login_api.remote_login_start(req, body)
             raise AssertionError("fansly unnamed intake login must be refused")
@@ -361,6 +367,122 @@ def test_control_ownership_helpers_include_active_intake_reservations():
     asyncio.run(_run())
 
 
+def test_takeover_checks_platform_reservation_sync_and_error_mapping():
+    import agency_copy
+    import httpx
+    import threading
+    with tempfile.TemporaryDirectory() as d, _cell("s02", "s02"):
+        path = str(Path(d) / "c.db")
+        _db(path)
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE agency_copy_version (epoch INTEGER, version INTEGER, grant_gen INTEGER)")
+            db.execute("INSERT INTO agency_copy_version VALUES (1, 5, 5)")
+            db.execute("INSERT INTO user_accounts VALUES ('owner', ?, '')", (PLACED,))
+            db.execute("INSERT INTO creator_reservations (account_id, platform, cell, state) VALUES (?, 'onlyfans', 's99', 'active')", (PLACED,))
+            db.commit()
+        old_caller, old_path = cr.caller, cr.db_path
+        cr.caller, cr.db_path = (lambda a: a), (lambda url: path)
+        try:
+            bad_plat = cr._Takeover(creator_id=PLACED, platform="fansly", by_user_id="other")
+            with patch.object(cr, "ADMITTED_PLATFORMS", frozenset({"onlyfans"})):
+                assert cr.take_over(bad_plat, "s02").status_code == 403
+            body = cr._Takeover(creator_id=PLACED, platform="onlyfans", by_user_id="other")
+            assert cr.take_over(body, "s02").status_code == 409
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                db.execute("UPDATE creator_reservations SET cell = 's03' WHERE account_id = ?", (PLACED,))
+                db.commit()
+            agency_copy._note_cell_seen("s03", (1, 4))
+            def _confirm():
+                import time
+                time.sleep(0.05)
+                agency_copy._note_cell_seen("s03", (1, 5))
+            t = threading.Thread(target=_confirm, daemon=True)
+            t.start()
+            res = cr.take_over(body, "s02")
+            t.join(timeout=2)
+            assert res == {"outcome": "moved", "cell": "s03", "synced": True}, res
+        finally:
+            cr.caller, cr.db_path = old_caller, old_path
+            with agency_copy._cell_seen_cond:
+                agency_copy._cell_seen.pop("s03", None)
+
+    for status, payload, want_err in (
+        (503, {"detail": {"error": "placement_unavailable"}}, "control_unreachable"),
+        (409, {"detail": {"error": "purge_running"}}, "purge_running"),
+        (409, {"detail": {"error": "left", "message": "left msg"}}, "left"),
+    ):
+        resp = httpx.Response(status, json=payload)
+        with patch.dict(os.environ, {"OI_CELL_CONTROL_URL": "http://control.test"}), \
+                patch("auth.get_request_user", return_value=type("U", (), {"id": "other"})()), \
+                patch.object(httpx, "post", return_value=resp):
+            try:
+                cr.take_over_on_control("onlyfans", PLACED)
+                raise AssertionError("expected refusal")
+            except HTTPException as e:
+                assert e.detail["error"] == want_err, (status, payload, e.detail)
+
+
+    with patch.dict(os.environ, {"OI_CELL_CONTROL_URL": "http://control.test"}), \
+            patch("auth.get_request_user", return_value=type("U", (), {"id": "other"})()), \
+            patch.object(httpx, "post", return_value=httpx.Response(200, json={"outcome": "moved", "cell": "s03", "synced": False})):
+        try:
+            cr.take_over_on_control("onlyfans", PLACED)
+            raise AssertionError("expected CreatorMoved")
+        except cr.CreatorMoved as e:
+            assert e.account_id == PLACED and e.ready is False, (e.account_id, e.ready)
+
+
+def test_release_intake_claim_prevents_restart_takeover_and_require_confirm_raises():
+    with tempfile.TemporaryDirectory() as d, _cell("s02", "s02"):
+        path = str(Path(d) / "c.db")
+        _db(path)
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute("INSERT INTO user_accounts VALUES ('owner', ?, '')", (NEW,))
+            db.execute("INSERT INTO creator_reservations (account_id, platform, cell, state) VALUES (?, 'onlyfans', 's02', 'active')", (NEW,))
+            db.commit()
+        old_caller, old_path = cr.caller, cr.db_path
+        cr.caller, cr.db_path = (lambda a: a), (lambda url: path)
+        try:
+            assert cr.take(cr._Claim(creator_id=NEW, platform="onlyfans", state="pending",
+                                     by_user_id="other", proven=True), "s02").status_code == 200
+            assert cr.take(cr._Claim(creator_id=NEW, platform="onlyfans", state="release",
+                                     by_user_id="other"), "s02").status_code == 200
+            assert cr.take(cr._Claim(creator_id=NEW, platform="onlyfans", state="active",
+                                     by_user_id=None), "s02").status_code == 200
+            assert _holders(path, NEW) == [("owner",)]
+        finally:
+            cr.caller, cr.db_path = old_caller, old_path
+
+    with _cell("s02", "s02"), patch.object(
+            cr, "claim_on_control", side_effect=cell_mode.refusal(503, "control_unreachable", account_id=NEW)):
+        try:
+            cr.activate(NEW, require_confirm=True)
+            raise AssertionError("proven activate must raise on transient control failure")
+        except HTTPException as e:
+            assert e.status_code == 503 and e.detail["error"] == "control_unreachable"
+        assert ("onlyfans", NEW) not in cr._pending_activation
+
+
+def test_placed_home_cell_proven_relink_drops_co_owners_and_absent_home_refused():
+    with tempfile.TemporaryDirectory() as d, _cell("s03", "s02", extra_accounts={f"onlyfans:{COLLIDE}": "s_missing"}):
+        path = str(Path(d) / "c.db")
+        _db(path)
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute("INSERT INTO user_accounts VALUES ('owner', ?, ''), ('other', ?, '')", (PLACED, PLACED))
+            db.commit()
+        old_caller, old_path = cr.caller, cr.db_path
+        cr.caller, cr.db_path = (lambda a: a), (lambda url: path)
+        try:
+            r = cr.take(cr._Claim(creator_id=PLACED, platform="onlyfans", state="active",
+                                  by_user_id="other", proven=True), "s03")
+            assert r.status_code == 200 and json.loads(r.body)["moved"] is True, r.body
+            assert _holders(path, PLACED) == [("other",)]
+            r_miss = cr.take_over(cr._Takeover(creator_id=COLLIDE, platform="onlyfans", by_user_id="other"), "s02")
+            assert r_miss.status_code == 409
+        finally:
+            cr.caller, cr.db_path = old_caller, old_path
+
+
 if __name__ == "__main__":
     _harness.run(
         test_intake_owns_unplaced_only,
@@ -375,4 +497,7 @@ if __name__ == "__main__":
         test_terminal_activation_refusal_not_requeued_and_raises_for_sync_activate,
         test_unnamed_intake_login_refuses_unadmitted_platform_before_browser,
         test_control_ownership_helpers_include_active_intake_reservations,
+        test_takeover_checks_platform_reservation_sync_and_error_mapping,
+        test_release_intake_claim_prevents_restart_takeover_and_require_confirm_raises,
+        test_placed_home_cell_proven_relink_drops_co_owners_and_absent_home_refused,
     )

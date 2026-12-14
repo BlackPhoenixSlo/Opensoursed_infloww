@@ -27,13 +27,54 @@ export function unionSseScopes(scopes: readonly Scope[]): Scope {
   return picked ?? "all";
 }
 
+const ANY_SCOPE_TYPES: ReadonlySet<string> = new Set([
+  "creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
+  "chat_responded", "transaction_recorded", "purchase_notified", "toasts", "chat_bumped",
+]);
+const MONEY_TOAST_TYPES: ReadonlySet<string> = new Set([
+  "tip", "tips", "purchase", "purchases", "paided_message",
+]);
+const SUB_TOAST_TYPES: ReadonlySet<string> = new Set([
+  "subscribed", "subscriber", "subscription",
+]);
+const NEW_SUB_TYPES: ReadonlySet<string> = new Set([
+  "new_subscriber", "new_subscriber_trial",
+]);
+
+function isAnyScopeToast(t: unknown): boolean {
+  if (!t || typeof t !== "object") return false;
+  const obj = t as { type?: unknown; subType?: unknown };
+  const kind = String(obj.type ?? "").toLowerCase();
+  if (MONEY_TOAST_TYPES.has(kind)) return true;
+  return SUB_TOAST_TYPES.has(kind) && typeof obj.subType === "string" && NEW_SUB_TYPES.has(obj.subType);
+}
+
+function isAnyScopeEvent(type: string, e: EventEnvelope): boolean {
+  if (!ANY_SCOPE_TYPES.has(type)) return false;
+  if (type !== "toasts") return true;
+  return Array.isArray(e.toasts) && e.toasts.some(isAnyScopeToast);
+}
+
+function projectForScope(scope: Scope | null, q: Queued): Queued {
+  if (scope === "badges" && q[0] === "chat_responded") {
+    const body = q[1].chat_responded;
+    if (body && typeof body === "object" && "message" in (body as Record<string, unknown>)) {
+      const { message: _drop, ...rest } = body as Record<string, unknown>;
+      return [q[0], { ...q[1], chat_responded: rest }];
+    }
+  }
+  return q;
+}
+
 export function matchesSseScope(scope: Scope | null, type: string, e: EventEnvelope): boolean {
   if (!scope || scope === "all") return true;
+  if (type === "resync" || type === "ping" || type === "__error") return true;
   if (scope === "money") return idleMoney([type, e]) !== null;
-  if (scope === "badges") return type === "resync" || type === "ping" || e.__account_id == null;
+  if (e.__agency != null || e.__relay_notice != null || e.__account_id == null) return true;
+  if (scope === "badges") return isAnyScopeEvent(type, e);
   if (scope.startsWith("model:")) {
-    if (e.__account_id == null) return true;
-    return String(e.__account_id) === scope.slice("model:".length);
+    if (String(e.__account_id) === scope.slice("model:".length)) return true;
+    return isAnyScopeEvent(type, e);
   }
   return true;
 }
@@ -41,13 +82,13 @@ export function matchesSseScope(scope: Scope | null, type: string, e: EventEnvel
 export function filterSseEvents(events: readonly Queued[], scope: Scope | null, idle: boolean): Queued[] {
   const out: Queued[] = [];
   for (const q of events) {
-    if (!matchesSseScope(scope, q[0], q[1])) continue;
     if (idle) {
       const m = idleMoney(q);
       if (m) out.push(m);
-    } else {
-      out.push(q);
+      continue;
     }
+    if (!matchesSseScope(scope, q[0], q[1])) continue;
+    out.push(projectForScope(scope, q));
   }
   return out;
 }
@@ -63,17 +104,17 @@ interface PeerInfo {
 }
 
 type ShareMsg =
-  | { type: "claim"; from: string; visible: boolean; lastEventId: string }
+  | { type: "claim"; from: string; term: number; visible: boolean; lastEventId: string }
   | { type: "hello"; id: string; scope: Scope | null; idle: boolean; types: string[]; lastEventId: string }
   | { type: "peer"; id: string; scope: Scope | null; idle: boolean }
   | { type: "sub"; id: string; eventType: string }
   | { type: "bye"; id: string }
-  | { type: "hb"; from: string; visible: boolean; lastEventId: string; replyTo?: number }
-  | { type: "probe"; from: string; nonce: number }
-  | { type: "cursor"; from: string; lastEventId: string }
-  | { type: "events"; from: string; events: Queued[]; lastEventId: string }
-  | { type: "state"; from: string; connected: boolean; visible: boolean; lastEventId: string }
-  | { type: "clock"; from: string; offsetMs: number };
+  | { type: "hb"; from: string; term: number; visible: boolean; lastEventId: string; replyTo?: string }
+  | { type: "probe"; from: string; nonce: string }
+  | { type: "cursor"; from: string; term: number; lastEventId: string }
+  | { type: "events"; from: string; term: number; events: Queued[]; lastEventId: string }
+  | { type: "state"; from: string; term: number; connected: boolean; visible: boolean; lastEventId: string; resync?: boolean; to?: string }
+  | { type: "clock"; from: string; term: number; offsetMs: number };
 
 const PEERS_MAX = 32;
 const TYPES_MAX = 64;
@@ -81,10 +122,12 @@ const TYPES_MAX = 64;
 export interface SseShareCallbacks {
   onLead: (scope: Scope | null, allIdle: boolean, cursor: string, takeover: boolean) => void;
   onDemote: () => void;
+  onFallback?: () => void;
   onDemandChange: (scope: Scope | null, allIdle: boolean) => void;
   onPeerType: (eventType: string) => void;
   onRemoteEvents: (events: Queued[], lastEventId: string) => void;
   onRemoteState: (connected: boolean, lastEventId: string) => void;
+  onRemoteResync?: () => void;
   onRemoteCursor: (lastEventId: string) => void;
   onRemoteClock: (offsetMs: number) => void;
   readConnected: () => boolean;
@@ -101,6 +144,9 @@ export class SseSharePeer {
   private leader = false;
   private disposed = false;
   private lockEpoch = 0;
+  private term = 0;
+  private leaderId: string | null = null;
+  private leaderTerm = 0;
   private releaseLock: (() => void) | null = null;
   private waitAbort: AbortController | null = null;
   private localScope: Scope | null = null;
@@ -115,23 +161,26 @@ export class SseSharePeer {
   private stealTimer: ReturnType<typeof setTimeout> | null = null;
   private probeTimer: ReturnType<typeof setTimeout> | null = null;
   private probeSeq = 0;
-  private pendingProbe: number | null = null;
+  private pendingProbe: string | null = null;
   private peers = new Map<string, PeerInfo>();
   private extraTypes = new Set<string>();
   private listenersOff: (() => void) | null = null;
 
   constructor(channelKey: string, private cb: SseShareCallbacks) {
     this.channelKey = channelKey;
-    this.lockName = `chatterly-sse-leader:${channelKey}`;
+    this.lockName = `chatterly-sse-leader-v2:${channelKey}`;
     try {
-      const ch = new BroadcastChannel(`chatterly-sse-v1:${channelKey}`);
+      const ch = new BroadcastChannel(`chatterly-sse-v2:${channelKey}`);
       ch.onmessage = (ev: MessageEvent) => this.onMessage(ev.data as ShareMsg);
       this.ch = ch;
     } catch {
       this.ch = null;
     }
     if (typeof window !== "undefined") {
-      const onHide = () => this.dispose();
+      const onHide = () => {
+        if (this.leader) this.cb.onDemote();
+        this.dispose();
+      };
       const onVis = () => this.onVisibilityChange();
       window.addEventListener("pagehide", onHide);
       if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
@@ -141,8 +190,18 @@ export class SseSharePeer {
         this.listenersOff = null;
       };
     }
+  }
+
+  start(): boolean {
+    if (this.disposed || !this.ch) {
+      this.dispose();
+      this.cb.onFallback?.();
+      return false;
+    }
     this.acquireLock(false);
+    if (this.disposed) return false;
     this.armFollowerWatchdog();
+    return true;
   }
 
   isLeader(): boolean {
@@ -199,27 +258,38 @@ export class SseSharePeer {
   }
 
   broadcastSub(eventType: string): void {
+    if (eventType && !this.localTypes.includes(eventType)) {
+      this.localTypes = [...this.localTypes, eventType];
+    }
     if (!this.leader) this.post({ type: "sub", id: this.id, eventType });
   }
 
   broadcastEvents(events: Queued[], lastEventId: string): void {
     if (!this.leader || !events.length || this.peers.size === 0) return;
-    this.post({ type: "events", from: this.id, events, lastEventId });
+    this.post({ type: "events", from: this.id, term: this.term, events, lastEventId });
   }
 
-  broadcastState(connected: boolean, lastEventId: string): void {
+  broadcastState(connected: boolean, lastEventId: string, resync = false): void {
     if (!this.leader) return;
-    this.post({ type: "state", from: this.id, connected, visible: docVisible(), lastEventId });
+    this.post({
+      type: "state",
+      from: this.id,
+      term: this.term,
+      connected,
+      visible: docVisible(),
+      lastEventId,
+      ...(resync ? { resync: true } : {}),
+    });
   }
 
   broadcastCursor(lastEventId: string): void {
     if (!this.leader || this.peers.size === 0) return;
-    this.post({ type: "cursor", from: this.id, lastEventId });
+    this.post({ type: "cursor", from: this.id, term: this.term, lastEventId });
   }
 
   broadcastClock(offsetMs: number): void {
     if (!this.leader || this.peers.size === 0) return;
-    this.post({ type: "clock", from: this.id, offsetMs });
+    this.post({ type: "clock", from: this.id, term: this.term, offsetMs });
   }
 
   dispose(): void {
@@ -257,12 +327,15 @@ export class SseSharePeer {
       this.clearProbeTimer();
       this.clearFollowerWatchdog();
       this.leader = true;
+      this.term = Math.max(this.term + 1, this.leaderTerm + 1, Date.now());
+      this.leaderTerm = this.term;
+      this.leaderId = this.id;
       const takeover = this.sawRemoteLeader;
       this.cb.onLead(this.effectiveScope(), this.effectiveIdle(), this.remoteCursor, takeover);
       const cursor = this.cb.readLastEventId();
       const visible = docVisible();
-      this.post({ type: "claim", from: this.id, visible, lastEventId: cursor });
-      this.post({ type: "state", from: this.id, connected: this.cb.readConnected(), visible, lastEventId: cursor });
+      this.post({ type: "claim", from: this.id, term: this.term, visible, lastEventId: cursor });
+      this.post({ type: "state", from: this.id, term: this.term, connected: this.cb.readConnected(), visible, lastEventId: cursor });
       this.syncHeartbeat();
       await new Promise<void>((resolve) => {
         if (this.disposed || epoch !== this.lockEpoch) return resolve();
@@ -282,20 +355,28 @@ export class SseSharePeer {
           : navigator.locks.request(this.lockName, onGrant);
       }
     } catch {
+      this.dispose();
+      this.cb.onFallback?.();
       return;
     }
 
-    void req.catch(() => {
+    void req.catch((err) => {
       if (this.disposed || epoch !== this.lockEpoch) return;
       if (this.leader) {
         this.demoteAndRequeue();
+        return;
       }
+      const name = (err as { name?: string } | null)?.name;
+      if (name === "AbortError") return;
+      this.dispose();
+      this.cb.onFallback?.();
     });
   }
 
   private demoteAndRequeue(): void {
     if (this.disposed) return;
     this.leader = false;
+    this.leaderId = null;
     this.sawRemoteLeader = true;
     this.leaderVisible = true;
     this.lastLeaderSeenAt = Date.now();
@@ -329,7 +410,7 @@ export class SseSharePeer {
 
   private probeLeader(): void {
     if (this.disposed || this.leader || !docVisible() || this.probeTimer || !this.ch) return;
-    const nonce = ++this.probeSeq;
+    const nonce = `${this.id}:${++this.probeSeq}`;
     this.pendingProbe = nonce;
     this.post({ type: "probe", from: this.id, nonce });
     this.probeTimer = setTimeout(() => {
@@ -375,7 +456,7 @@ export class SseSharePeer {
     const tick = () => {
       this.hbTimer = null;
       if (this.disposed || !this.leader || this.peers.size === 0) return;
-      this.post({ type: "hb", from: this.id, visible: docVisible(), lastEventId: this.cb.readLastEventId() });
+      this.post({ type: "hb", from: this.id, term: this.term, visible: docVisible(), lastEventId: this.cb.readLastEventId() });
       this.hbTimer = setTimeout(tick, LEADER_HEARTBEAT_MS);
     };
     this.hbTimer = setTimeout(tick, LEADER_HEARTBEAT_MS);
@@ -416,7 +497,7 @@ export class SseSharePeer {
     if (this.disposed) return;
     if (this.leader) {
       if (this.peers.size > 0) {
-        this.post({ type: "hb", from: this.id, visible: docVisible(), lastEventId: this.cb.readLastEventId() });
+        this.post({ type: "hb", from: this.id, term: this.term, visible: docVisible(), lastEventId: this.cb.readLastEventId() });
       }
       return;
     }
@@ -454,6 +535,21 @@ export class SseSharePeer {
     }
   }
 
+  private acceptLeaderMsg(from: string, term: number | undefined, isClaim = false): boolean {
+    if (from === this.id) return false;
+    const t = typeof term === "number" ? term : 0;
+    if (t < this.leaderTerm) return false;
+    if (t === this.leaderTerm && this.leaderId !== null && this.leaderId !== from) {
+      if (!isClaim || from <= this.leaderId) return false;
+    }
+    if (t > this.leaderTerm || this.leaderId === null || (isClaim && t === this.leaderTerm && from > this.leaderId)) {
+      this.leaderTerm = t;
+      this.leaderId = from;
+      if (t > this.term) this.term = t;
+    }
+    return true;
+  }
+
   private onMessage(msg: ShareMsg | null): void {
     if (this.disposed || !msg || typeof msg !== "object") return;
     if (msg.type === "probe") {
@@ -461,6 +557,7 @@ export class SseSharePeer {
         this.post({
           type: "hb",
           from: this.id,
+          term: this.term,
           visible: docVisible(),
           lastEventId: this.cb.readLastEventId(),
           replyTo: msg.nonce,
@@ -470,10 +567,12 @@ export class SseSharePeer {
     }
     if (msg.type === "claim") {
       if (msg.from === this.id || this.leader) return;
+      if (!this.acceptLeaderMsg(msg.from, msg.term, true)) return;
+      const prevCursor = this.cb.readLastEventId();
       this.clearProbeTimer();
       this.noteLeader(msg.visible, msg.lastEventId);
       if (msg.lastEventId) this.cb.onRemoteCursor(msg.lastEventId);
-      this.post({ type: "hello", id: this.id, scope: this.localScope, idle: this.localIdle, types: this.localTypes, lastEventId: this.cb.readLastEventId() });
+      this.post({ type: "hello", id: this.id, scope: this.localScope, idle: this.localIdle, types: this.localTypes, lastEventId: prevCursor });
       return;
     }
     if (msg.type === "hello" || msg.type === "peer") {
@@ -490,7 +589,17 @@ export class SseSharePeer {
       if (msg.type === "hello") {
         for (const t of msg.types) this.addPeerType(t);
         if (this.leader) {
-          this.post({ type: "state", from: this.id, connected: this.cb.readConnected(), visible: docVisible(), lastEventId: this.cb.readLastEventId() });
+          const cur = this.cb.readLastEventId();
+          const behind = Boolean(msg.lastEventId && cur && msg.lastEventId !== cur);
+          this.post({
+            type: "state",
+            from: this.id,
+            term: this.term,
+            connected: this.cb.readConnected(),
+            visible: docVisible(),
+            lastEventId: cur,
+            ...(behind ? { resync: true, to: msg.id } : {}),
+          });
         }
       }
       if (this.leader) {
@@ -506,6 +615,7 @@ export class SseSharePeer {
     }
     if (msg.type === "bye") {
       if (msg.id === this.id) return;
+      if (this.leaderId === msg.id) this.leaderId = null;
       if (this.peers.delete(msg.id) && this.leader) {
         this.syncHeartbeat();
         this.cb.onDemandChange(this.effectiveScope(), this.effectiveIdle());
@@ -513,12 +623,14 @@ export class SseSharePeer {
       return;
     }
     if (this.leader) return;
+    if (!this.acceptLeaderMsg(msg.from, msg.term)) return;
     if (msg.type === "events") {
       this.noteLeader(undefined, msg.lastEventId);
       this.cb.onRemoteEvents(msg.events, msg.lastEventId);
     } else if (msg.type === "state") {
       this.noteLeader(msg.visible, msg.lastEventId);
       this.cb.onRemoteState(msg.connected, msg.lastEventId);
+      if (msg.resync && (!msg.to || msg.to === this.id)) this.cb.onRemoteResync?.();
     } else if (msg.type === "hb") {
       const answeredProbe = msg.replyTo !== undefined && msg.replyTo === this.pendingProbe;
       this.noteLeader(msg.visible, msg.lastEventId, answeredProbe);

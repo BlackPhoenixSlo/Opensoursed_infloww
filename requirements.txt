@@ -44,7 +44,7 @@ Pillow==12.2.0
 # fansly_backend, so a missing requests means the relay does not boot. It used
 # to arrive only as a transitive dep of the google-* packages (removed with
 # push_to_sheets, cleanup R3); pinned to the version those images carried.
-requests==2.34.2
+requests[socks]==2.34.2
 # The served Browserbase login: Playwright connect_over_cdp, no local browser.
 playwright==1.63.0
 # TypeSafe's SDK for Jev (service/vault_jev.py; brings its own httpx2, not httpx).

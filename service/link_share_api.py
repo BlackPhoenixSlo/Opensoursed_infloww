@@ -66,6 +66,33 @@ def public_row(kind: str, r: dict, include_earnings: bool) -> dict[str, Any]:
     return out
 
 
+async def _issuer_holds_account(s, account_id: str, created_by: str | None) -> bool:
+    if not created_by:
+        return True
+    from db.models import User, UserAccount
+    holders = set((await s.execute(
+        select(UserAccount.user_id).where(UserAccount.account_id == account_id)
+    )).scalars().all())
+    if not holders or created_by in holders:
+        return True
+    is_admin = (await s.execute(select(User.is_admin).where(User.id == created_by))).scalar_one_or_none()
+    return bool(is_admin)
+
+
+async def revoke_unheld_shares() -> int:
+    now = _now()
+    revoked = 0
+    async with get_session() as s:
+        shares = (await s.execute(
+            select(LinkShare).where(LinkShare.revoked_at.is_(None), LinkShare.expires_at > now)
+        )).scalars().all()
+        for sh in shares:
+            if not await _issuer_holds_account(s, sh.account_id, sh.created_by):
+                sh.revoked_at = now
+                revoked += 1
+    return revoked
+
+
 # Never raises: the owner's read must not fail on a share.
 async def refresh_shares(account_id: str, kind: str, rows: dict[int, dict]) -> None:
     try:
@@ -75,6 +102,9 @@ async def refresh_shares(account_id: str, kind: str, rows: dict[int, dict]) -> N
                 LinkShare.account_id == account_id, LinkShare.kind == kind,
                 LinkShare.revoked_at.is_(None), LinkShare.expires_at > now))).scalars().all()
             for sh in shares:
+                if not await _issuer_holds_account(s, account_id, sh.created_by):
+                    sh.revoked_at = now
+                    continue
                 ids = json.loads(sh.of_ids_json)
                 old = json.loads(sh.rows_json)
                 if not any(o in rows for o in ids):
@@ -199,6 +229,9 @@ async def share_data(key: str, request: Request, response: Response) -> Response
             row = await s.get(LinkShare, int(sid))
             if row is None or not secrets.compare_digest(row.secret.encode(), secret.encode()):
                 return None
+            if row.revoked_at is None and not await _issuer_holds_account(s, row.account_id, row.created_by):
+                s.expunge(row)
+                row.revoked_at = _now()
             return row
 
     async def serve(row: LinkShare) -> dict[str, Any]:

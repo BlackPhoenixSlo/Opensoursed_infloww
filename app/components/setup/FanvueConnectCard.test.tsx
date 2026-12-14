@@ -64,7 +64,8 @@ describe("FanvueConnectCard", () => {
     fireEvent.click(button());
     expect(open).toHaveBeenCalledWith("about:blank", "_blank");
     expect(popup.opener).toBeNull();
-    expect(relayPost).toHaveBeenCalledWith(START_PATH, { expected_account_id: "00000000-0000-4000-8000-000000000001" }, undefined, expect.anything());
+    const accountId = "00000000-0000-4000-8000-000000000001";
+    expect(relayPost).toHaveBeenCalledWith(START_PATH, { expected_account_id: accountId }, { cellAccountId: accountId }, expect.anything());
     expect(popup.location.href).toBe("about:blank");
 
     await act(async () => { resolve({ link_id: "L1", authorize_url: AUTH }); });

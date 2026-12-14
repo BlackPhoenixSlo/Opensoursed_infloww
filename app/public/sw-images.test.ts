@@ -31,15 +31,15 @@ function load(network: (req: Request) => Promise<Response>) {
   const fetch = vi.fn(network);
   const caches = { open: async () => cache, keys: async () => [], delete: async () => true };
   vm.runInContext(SRC, vm.createContext({ self, importScripts: () => {}, fetch, caches, Request, Response, Headers, URL, console }));
-  const request = (path: string): Promise<Response> | undefined => {
+  const request = (path: string, init?: RequestInit): Promise<Response> | undefined => {
     let out: Promise<Response> | undefined;
-    onFetch({ request: new Request(ORIGIN + path), respondWith: (p: Promise<Response>) => { out = p; } });
+    onFetch({ request: new Request(ORIGIN + path, init), respondWith: (p: Promise<Response>) => { out = p; } });
     return out;
   };
   return { cache, fetch, request };
 }
 
-const keyFor = (h: string) => `${ORIGIN}/img-cache-key/h/${h}/A`;
+const keyFor = (h: string, extra = "") => `${ORIGIN}/img-cache-key?k=h&id=${encodeURIComponent(h)}&a=A${extra}`;
 const stamped = (body: string, ageMs: number) =>
   new Response(body, { status: 200, headers: { "x-cached-at": new Date(Date.now() - ageMs).toUTCString() } });
 const settle = () => new Promise((r) => setTimeout(r, 10));
@@ -132,11 +132,26 @@ describe("sw-images", () => {
     expect(sw.fetch).toHaveBeenCalledTimes(2);
 
     const swStale = load(async () => new Response("orig-fallback", { status: 200, headers: { "cache-control": "no-store" } }));
-    swStale.cache.entries.set(keyFor("st") + "/240-cover", stamped("stale-webp", 8 * DAY));
+    swStale.cache.entries.set(keyFor("st", "&w=240&fit=cover"), stamped("stale-webp", 8 * DAY));
     expect(await (await swStale.request("/img/by-hash/st?account_id=A&w=240&fit=cover"))!.text()).toBe("stale-webp");
     await settle();
     expect(swStale.fetch).toHaveBeenCalledTimes(1);
     expect(swStale.cache.put).not.toHaveBeenCalled();
-    expect(await swStale.cache.entries.get(keyFor("st") + "/240-cover")!.clone().text()).toBe("stale-webp");
+    expect(await swStale.cache.entries.get(keyFor("st", "&w=240&fit=cover"))!.clone().text()).toBe("stale-webp");
+  });
+
+  it("NMP guard: isolates cache keys against path traversal in w, fit, and account_id", async () => {
+    const sw = load(async (req) => new Response(`net:${new URL(req.url).searchParams.get("account_id")}`, { status: 200 }));
+    await sw.cache.put(new Request(keyFor("secret")), stamped("acct-a-secret", 1000));
+    sw.cache.put.mockClear();
+
+    expect(await (await sw.request("/img/by-hash/secret?account_id=B&w=../A"))!.text()).toBe("net:B");
+    expect(await (await sw.request("/img/by-hash/secret?account_id=B&w=240&fit=../../A"))!.text()).toBe("net:B");
+    expect(await (await sw.request("/img/by-hash/secret?account_id=B/../A"))!.text()).toBe("net:B/../A");
+    expect(await (await sw.request("/img/by-hash/secret?account_id=A&fit=cover"))!.text()).toBe("net:A");
+    expect(await (await sw.request("/img/by-hash/secret?account_id=A&account_id=B"))!.text()).toBe("net:A");
+    expect(await (await sw.request("/img/by-hash/secret?account_id=A", { headers: { "x-account-id": "B" } }))!.text()).toBe("net:A");
+    expect(await (await sw.request("/img/by-hash/secret"))!.text()).toBe("net:null");
+    expect(sw.fetch).toHaveBeenCalledTimes(7);
   });
 });

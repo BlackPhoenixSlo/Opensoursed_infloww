@@ -258,7 +258,13 @@ function recordMiss(key: string, now: number): void {
   }
 }
 
-registerIdentityReset(() => missedAt.clear());
+let lookupGen = 0;
+
+registerIdentityReset(() => {
+  lookupGen += 1;
+  missedAt.clear();
+  inflightLookups.clear();
+});
 
 export async function resolveUsernameId(
   accountId: string,
@@ -272,6 +278,7 @@ export async function resolveUsernameId(
   const inflight = inflightLookups.get(key);
   if (inflight) return inflight;
 
+  const gen = lookupGen;
   const p = (async () => {
     try {
       const u = await relay.get<{
@@ -283,6 +290,7 @@ export async function resolveUsernameId(
         `/api/of/v2/users/${encodeURIComponent(username)}`,
         { accountId },
       );
+      if (gen !== lookupGen) return null;
       // Keep the id as sent: Number() truncated a Fansly snowflake and keyed the cache off an id nothing else looks up.
       const id = u?.id;
       if (!isValidFanId(id)) {
@@ -292,10 +300,10 @@ export async function resolveUsernameId(
       seedName(qc, accountId, id, { ...u, username: u.username || username });
       return id;
     } catch {
-      recordMiss(key, Date.now());
+      if (gen === lookupGen) recordMiss(key, Date.now());
       return null;
     } finally {
-      inflightLookups.delete(key);
+      if (gen === lookupGen) inflightLookups.delete(key);
     }
   })();
   inflightLookups.set(key, p);

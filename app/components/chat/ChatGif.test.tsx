@@ -1,13 +1,15 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ChatGif, giphyDisplayUrl } from "./ChatGif";
 
 const watchers = new Map<Element, (e: { isIntersecting: boolean; target: Element }[]) => void>();
 let ioCount = 0;
+let ioOptions: IntersectionObserverInit | undefined;
 class IOMock {
-  constructor(private cb: (e: { isIntersecting: boolean; target: Element }[]) => void) {
+  constructor(private cb: (e: { isIntersecting: boolean; target: Element }[]) => void, opts?: IntersectionObserverInit) {
     ioCount += 1;
+    ioOptions = opts;
   }
   observe(el: Element) {
     watchers.set(el, this.cb);
@@ -28,6 +30,7 @@ const see = (el: Element, on: boolean) => act(() => watchers.get(el)!([{ isInter
 beforeEach(() => {
   watchers.clear();
   ioCount = 0;
+  ioOptions = undefined;
   vi.stubGlobal("IntersectionObserver", IOMock);
 });
 
@@ -67,6 +70,29 @@ describe("ChatGif", () => {
     const docAdd = vi.spyOn(document, "addEventListener");
     render(<>{Array.from({ length: 8 }, (_, i) => <ChatGif key={i} giphyId={`g${i}`} />)}</>);
     expect(ioCount).toBe(1);
+    expect(ioOptions?.rootMargin).toBe("200px");
     expect(docAdd.mock.calls.filter(([t]) => t === "visibilitychange")).toHaveLength(1);
+  });
+
+  it("retains minHeight while active image loads and preserves measured height on re-entry", () => {
+    const { container } = render(<ChatGif giphyId="tall1" />);
+    const host = container.querySelector<HTMLElement>("[data-gif-active]")!;
+    expect(host.style.minHeight).toBe("120px");
+
+    see(host, true);
+    const img = container.querySelector("img")!;
+    expect(host.style.minHeight).toBe("120px");
+
+    Object.defineProperty(img, "offsetHeight", { configurable: true, value: 184 });
+    fireEvent.load(img);
+    expect(host.style.minHeight).toBe("");
+
+    see(host, false);
+    expect(host.style.minHeight).toBe("184px");
+
+    see(host, true);
+    expect(host.style.minHeight).toBe("184px");
+    fireEvent.load(container.querySelector("img")!);
+    expect(host.style.minHeight).toBe("");
   });
 });

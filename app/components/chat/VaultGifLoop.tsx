@@ -48,9 +48,14 @@ function hoverOnlyLoop(): boolean {
   return nav?.connection?.saveData === true;
 }
 
-function visibleThumbsPending(el: HTMLElement): boolean {
-  const root = el.closest('[role="dialog"]') ?? el.parentElement?.parentElement;
-  if (!root) return false;
+type ThumbWaiter = { deadline: number; ready: () => void };
+const rootPolls = new Map<Element, { waiters: Set<ThumbWaiter>; timer: number | null }>();
+
+function thumbRootFor(el: HTMLElement): Element | null {
+  return el.closest('[role="dialog"]') ?? el.parentElement?.parentElement ?? null;
+}
+
+function visibleThumbsPendingInRoot(root: Element): boolean {
   const vh = typeof window !== "undefined" ? window.innerHeight : 0;
   const vw = typeof window !== "undefined" ? window.innerWidth : 0;
   const imgs = root.querySelectorAll("img");
@@ -70,6 +75,53 @@ function visibleThumbsPending(el: HTMLElement): boolean {
     return true;
   }
   return false;
+}
+
+function scheduleRootPoll(root: Element): void {
+  const entry = rootPolls.get(root);
+  if (!entry || entry.timer != null || entry.waiters.size === 0) return;
+  entry.timer = window.setTimeout(() => {
+    entry.timer = null;
+    const now = Date.now();
+    const pending = visibleThumbsPendingInRoot(root);
+    const due: ThumbWaiter[] = [];
+    for (const w of entry.waiters) {
+      if (!pending || now >= w.deadline) due.push(w);
+    }
+    for (const w of due) entry.waiters.delete(w);
+    if (entry.waiters.size === 0) rootPolls.delete(root);
+    else scheduleRootPoll(root);
+    for (const w of due) w.ready();
+  }, THUMB_POLL_MS);
+}
+
+function waitThumbsSettled(el: HTMLElement, deadline: number, ready: () => void): () => void {
+  const root = thumbRootFor(el);
+  if (!root || Date.now() >= deadline) {
+    ready();
+    return () => {};
+  }
+  let entry = rootPolls.get(root);
+  if (!entry) {
+    if (!visibleThumbsPendingInRoot(root)) {
+      ready();
+      return () => {};
+    }
+    entry = { waiters: new Set(), timer: null };
+    rootPolls.set(root, entry);
+  }
+  const waiter: ThumbWaiter = { deadline, ready };
+  entry.waiters.add(waiter);
+  scheduleRootPoll(root);
+  return () => {
+    const cur = rootPolls.get(root);
+    if (!cur) return;
+    cur.waiters.delete(waiter);
+    if (cur.waiters.size === 0) {
+      if (cur.timer != null) window.clearTimeout(cur.timer);
+      rootPolls.delete(root);
+    }
+  };
 }
 
 // load() after dropping src makes the browser free the decoder and buffers.
@@ -103,10 +155,15 @@ export function VaultGifLoop({ src, className }: { src: string; className?: stri
     if (!el) return;
     const me = {};
     let delayTimer: number | null = null;
+    let stopThumbWait: (() => void) | null = null;
     const clearDelay = () => {
       if (delayTimer != null) {
         window.clearTimeout(delayTimer);
         delayTimer = null;
+      }
+      if (stopThumbWait) {
+        stopThumbWait();
+        stopThumbWait = null;
       }
     };
     const grant = () => {
@@ -122,20 +179,20 @@ export function VaultGifLoop({ src, className }: { src: string; className?: stri
       dispatch({ type: "detach" });
     };
     const hoverOnly = hoverOnlyLoop();
-    const acquireWhenReady = (deadline: number) => {
-      delayTimer = null;
-      if (!hoverOnly && Date.now() < deadline && visibleThumbsPending(el)) {
-        delayTimer = window.setTimeout(() => acquireWhenReady(deadline), THUMB_POLL_MS);
-        return;
-      }
+    const acquireSlot = () => {
+      stopThumbWait = null;
       if (slots.acquire(me, grant)) grant();
     };
     const set = (on: boolean) => {
       if (!on) {
         leave();
-      } else if (!want.current && delayTimer == null) {
+      } else if (!want.current && delayTimer == null && !stopThumbWait) {
         const deadline = Date.now() + GIF_THUMBS_WAIT_CAP_MS;
-        delayTimer = window.setTimeout(() => acquireWhenReady(deadline), GIF_ATTACH_DELAY_MS);
+        delayTimer = window.setTimeout(() => {
+          delayTimer = null;
+          if (hoverOnly) acquireSlot();
+          else stopThumbWait = waitThumbsSettled(el, deadline, acquireSlot);
+        }, GIF_ATTACH_DELAY_MS);
       }
     };
     const offVis = subscribeVis(sync);

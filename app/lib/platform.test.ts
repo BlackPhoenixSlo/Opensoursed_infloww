@@ -20,7 +20,7 @@ describe("can", () => {
     ...CAPABILITIES.map((c) => ["onlyfans", c, true] as [Platform, Capability, boolean]),
     ...CAPABILITIES.map((c) => ["fansly", c, FANSLY_CAN.includes(c)] as [Platform, Capability, boolean]),
     ...CAPABILITIES.map((c) => ["fanvue", c, FANVUE_CAN.includes(c)] as [Platform, Capability, boolean]),
-    ...CAPABILITIES.map((c) => ["privacy", c, false] as [Platform, Capability, boolean]),
+    ...CAPABILITIES.map((c) => ["privacy", c, c === "send"] as [Platform, Capability, boolean]),
     ...CAPABILITIES.map((c) => [null, c, false] as [null, Capability, boolean]),
   ];
   it.each(rows)("%s can %s → %s", (p, cap, want) => {
@@ -29,7 +29,7 @@ describe("can", () => {
 
   it("lists the expected capability and refusal totals", () => {
     expect(CAPABILITIES).toHaveLength(37);
-    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 27], ["fanvue", 29], ["privacy", 37]]);
+    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 27], ["fanvue", 29], ["privacy", 36]]);
   });
 
   it("every row's Unproven capabilities are a subset of its lacks", () => {
@@ -48,7 +48,7 @@ describe("can", () => {
       "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",
       "scheduled_mass", "mass_history", "discount", "native_templates", "notifications_read", "subscriber_chart",
       "fan_activity", "native_welcome", "like_message", "delete_chat", "gif_search", "ready_made_mass", "posts", "stories",
-      "notifications", "mark_read", "fan_profile", "send",
+      "notifications", "mark_read", "fan_profile",
     ]],
   ])("%s Unproven capabilities", (key, want) => {
     expect([...platformRow(key).unproven]).toEqual(want);

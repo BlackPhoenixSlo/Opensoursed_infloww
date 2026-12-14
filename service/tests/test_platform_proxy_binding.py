@@ -1,0 +1,420 @@
+from __future__ import annotations
+
+import json
+
+import _harness
+import pytest
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import accounts
+import proxy_failover
+import proxies
+import proxies_admin_api
+
+
+def test_assignment_route_preserves_winner_and_rejects_alias(tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "ACCOUNTS_DIR", tmp_path / "accounts")
+    monkeypatch.setattr(proxies, "REGISTRY_PATH", tmp_path / "proxies.json")
+    monkeypatch.setattr(proxies_admin_api, "_get_request_user", lambda: None)
+    monkeypatch.setattr(proxies_admin_api, "assert_account_owned", lambda _: None)
+    monkeypatch.setattr(proxies_admin_api, "_invalidate_client", lambda: None)
+    monkeypatch.setattr(proxies_admin_api, "_kick_db_sync", lambda _: None)
+    app = FastAPI()
+    app.include_router(proxies_admin_api.router)
+    for label, host in [("primary", "proxy.invalid"), ("alias", "PROXY.invalid.")]:
+        proxies.upsert({"host": host, "port": 8000, "label": label, "password": "fixture-secret"})
+    client = TestClient(app)
+    for aid, platform in [("1", "onlyfans"), ("2", "fansly"), ("3", "fanvue"), ("4", "privacy"),
+                          ("5", "onlyfans")]:
+        accounts.upsert_account(aid, platform=platform)
+    for aid in ("1", "2", "3", "4", "1"):
+        assert client.post("/admin/proxies/assign", json={"label": "primary", "account_id": aid}).status_code == 200
+    before = proxies.REGISTRY_PATH.read_text()
+    response = client.post("/admin/proxies/assign", json={"label": "alias", "account_id": "5"})
+    assert response.status_code == 409
+    assert "fixture-secret" not in response.text
+    assert json.loads(before)["proxies"][0]["assigned_account_ids"] == ["1", "2", "3", "4"]
+    assert proxies.REGISTRY_PATH.read_text() == before
+
+
+def test_control_route_serializes_cross_cell_claims(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from hashlib import sha256
+    import sqlite3
+    from threading import Barrier
+
+    from importlib import import_module
+    import proxy_binding_control as control
+
+    path = str(tmp_path / "control.db")
+    monkeypatch.setattr(import_module("db.engine"), "sync_database_url", lambda: f"sqlite:///{path}")
+    control.install(path)
+    monkeypatch.setenv("OI_CELL_COPY_KEYS", ",".join(
+        f"{cell}:{sha256(cell.encode()).hexdigest()}" for cell in ("s01", "s02")
+    ))
+    monkeypatch.setattr(control, "read_placement", lambda: {
+        "generation": 1, "cells": {"s01": {"role": "data"}, "s02": {"role": "data"}},
+        "accounts": {"onlyfans:1": "s01", "onlyfans:2": "s02"},
+    })
+    app = FastAPI()
+    app.include_router(control.router)
+    identity = proxies.proxy_identity({"host": "proxy.invalid", "port": 8000})
+
+    def post(cell, phase, rows=(), additions=(), revision=None):
+        with TestClient(app) as client:
+            return client.post("/fleet/proxy-bindings", headers={"Authorization": f"Bearer {cell}"},
+                               json={"phase": phase, "current": rows, "added": additions, "revision": revision})
+
+    for cell in ("s01", "s02"):
+        revision = post(cell, "prepare").json()["revision"]
+        assert post(cell, "commit", revision=revision).status_code == 200
+    barrier = Barrier(2)
+
+    def contender(n):
+        cell = f"s0{n}"
+        claim = (identity, "onlyfans", str(n))
+        barrier.wait()
+        return cell, claim, post(cell, "prepare", additions=[claim])
+
+    with ThreadPoolExecutor(2) as pool:
+        first, second = sorted(pool.map(contender, (1, 2)), key=lambda row: row[2].status_code)
+    winner, claim, response = first
+    assert response.status_code == 200
+    assert second[2].status_code == 409
+    loser, losing_claim, _ = second
+    assert post(loser, "commit", revision=response.json()["revision"]).status_code == 409
+    assert post(loser, "prepare", additions=[claim]).status_code == 403
+    assert post(winner, "commit", [claim], revision=response.json()["revision"]).status_code == 200
+    repeat = post(winner, "prepare", [claim], [claim])
+    assert repeat.status_code == 200
+    assert post(winner, "commit", [claim], revision=repeat.json()["revision"]).status_code == 200
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT identity, platform, account_id, cell FROM proxy_binding_inventory").fetchall() == [
+            (*claim, winner)
+        ]
+    assert losing_claim != claim
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["retired", "legacy"])
+def test_control_releases_old_binding_after_cell_retires_and_creator_rebinds(tmp_path, monkeypatch, legacy):
+    from hashlib import sha256
+    from importlib import import_module
+    import sqlite3
+
+    import proxy_binding_control as control
+
+    path = str(tmp_path / "control.db")
+    source, destination, peer = "s01", "s02", "s03"
+    placement = {"generation": 1, "cells": {cell: {"role": "data"} for cell in (source, destination, peer)},
+                 "accounts": {"onlyfans:1": source, "onlyfans:2": peer, "onlyfans:3": source}}
+    monkeypatch.setattr(control, "read_placement", lambda: placement)
+    monkeypatch.setattr(import_module("db.engine"), "sync_database_url", lambda: f"sqlite:///{path}")
+    monkeypatch.setenv("OI_CELL_COPY_KEYS", ",".join(
+        f"{cell}:{sha256(cell.encode()).hexdigest()}" for cell in (source, destination, peer)
+    ))
+    control.install(path)
+    app = FastAPI()
+    app.include_router(control.router)
+    client = TestClient(app)
+
+    def post(cell, phase, current=(), added=(), revision=None):
+        return client.post("/fleet/proxy-bindings", headers={"Authorization": f"Bearer {cell}"},
+                           json={"phase": phase, "current": current, "added": added, "revision": revision})
+
+    def sync(cell, current=()):
+        prepared = post(cell, "prepare", current)
+        assert prepared.status_code == 200
+        assert post(cell, "commit", current, revision=prepared.json()["revision"]).status_code == 200
+
+    old_binding = ("a" * 64, "onlyfans", "1")
+    new_binding = ("b" * 64, "onlyfans", "1")
+    source_binding = ("c" * 64, "onlyfans", "3")
+    reclaimed = (old_binding[0], "onlyfans", "2")
+    sync(source, [old_binding, source_binding])
+    sync(destination)
+    sync(peer)
+
+    placement["generation"] += 1
+    placement["accounts"]["onlyfans:1"] = destination
+    if legacy:
+        placement["cells"][source]["legacy"] = True
+    else:
+        del placement["cells"][source]
+        del placement["accounts"]["onlyfans:3"]
+    assert post(source, "prepare").status_code == 403
+    sync(peer)
+    assert post(peer, "prepare", added=[reclaimed]).status_code == 503
+    sync(destination, [old_binding])
+    assert post(peer, "prepare", added=[reclaimed]).status_code == 409
+
+    prepared = post(destination, "prepare", [old_binding], [new_binding])
+    assert prepared.status_code == 200
+    assert post(peer, "prepare", added=[(new_binding[0], "onlyfans", "2")]).status_code == 409
+    assert post(destination, "commit", [new_binding], revision=prepared.json()["revision"]).status_code == 200
+    if legacy:
+        assert post(peer, "prepare", added=[(source_binding[0], "onlyfans", "2")]).status_code == 409
+    prepared = post(peer, "prepare", added=[reclaimed])
+    assert prepared.status_code == 200, prepared.text
+    assert post(peer, "commit", [reclaimed], revision=prepared.json()["revision"]).status_code == 200
+    with sqlite3.connect(path) as db:
+        assert set(db.execute("SELECT identity, platform, account_id, cell FROM proxy_binding_inventory"
+                              " WHERE cell IN (?, ?)", (destination, peer))) == {
+            (*new_binding, destination), (*reclaimed, peer),
+        }
+
+
+def test_fanvue_official_http_uses_binding_and_fails_closed(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    import pytest
+    import requests
+
+    from fanvue_backend import CreatorHTTP
+    import fanvue_client
+
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append((self.server.server_port, self.path, self.headers["Authorization"]))
+            if self.server.drop:
+                self.connection.shutdown(2)
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"uuid":"fixture"}')
+
+        def log_message(self, *_):
+            pass
+
+    with ExitStack() as stack:
+        def serve():
+            server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+            server.drop = False
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            stack.callback(thread.join)
+            stack.callback(server.shutdown)
+            return server
+
+        target, proxy = serve(), serve()
+        url = f"http://127.0.0.1:{target.server_port}/v1/users/me"
+        monkeypatch.setattr(accounts, "ACCOUNTS_DIR", tmp_path / "accounts")
+        monkeypatch.setattr(proxies, "REGISTRY_PATH", tmp_path / "proxies.json")
+        accounts.upsert_account("8", platform="fanvue")
+        headers = {"Authorization": "Bearer synthetic"}
+        session = stack.enter_context(CreatorHTTP("8"))
+        monkeypatch.setattr(fanvue_client, "API_BASE", f"http://127.0.0.1:{target.server_port}")
+        api = fanvue_client.FanvueClient(fanvue_client.StaticGrant("synthetic", "client"), session, creator="8")
+        assert api.request("GET", "/v1/users/me") == {"uuid": "fixture"}
+        proxies.upsert({"host": "127.0.0.1", "port": proxy.server_port, "label": "loopback"})
+        proxies.assign_account("loopback", "8")
+        assert api.request("GET", "/v1/users/me") == {"uuid": "fixture"}
+        proxy.drop = True
+        with pytest.raises(requests.ConnectionError, match="Fanvue egress request failed"):
+            session.get(url, headers=headers, timeout=1)
+        assert hits == [(target.server_port, "/v1/users/me", "Bearer synthetic"),
+                        (proxy.server_port, url, "Bearer synthetic"),
+                        (proxy.server_port, url, "Bearer synthetic")]
+
+
+def test_required_egress_refuses_missing_binding():
+    for platform in ("onlyfans", "fansly", "privacy"):
+        assert isinstance(proxies.egress(proxies.Ok({"proxies": []}), "1", platform=platform), proxies.Refuse)
+    assert isinstance(proxies.egress(proxies.Ok({"proxies": []}), "1", platform="fanvue"), proxies.Direct)
+
+
+def test_pool_and_failover_refuse_occupied_platform_without_overwriting(tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "ACCOUNTS_DIR", tmp_path / "accounts")
+    monkeypatch.setattr(proxies, "REGISTRY_PATH", tmp_path / "proxies.json")
+    source = {"label": "source", "host": "source.invalid", "port": 8000, "pool": True}
+    target = {"label": "target", "host": "target.invalid", "port": 8000, "pool": True}
+    proxies.upsert(source)
+    proxies.upsert(target)
+    proxies.assign_account("source", "1")
+    proxies.assign_account("target", "2")
+    before = proxies.REGISTRY_PATH.read_text()
+    with pytest.raises(LookupError):
+        proxies.assign_pool("3", bad=set(), dead=set(), due=set(), geo=lambda _: None,
+                            verify=lambda _: pytest.fail("occupied proxy was probed"), deactivated=frozenset())
+    assert proxies.commit_failover(source, {"1": "target"}, {"target": target},
+                                   hold=lambda: False, keep=lambda *_: True) == {}
+    assert proxies.REGISTRY_PATH.read_text() == before
+
+
+@pytest.fixture
+def proxy_registry(tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "ACCOUNTS_DIR", tmp_path / "accounts")
+    monkeypatch.setattr(proxies, "REGISTRY_PATH", tmp_path / "proxies.json")
+    monkeypatch.setattr(proxies, "CELLS", False)
+    accounts.upsert_account("3", platform="fansly")
+    return proxies.REGISTRY_PATH
+
+
+def _pool_entry(label, *, host=None, tier=0, ids=()):
+    return {"label": label, "host": host or f"{label}.invalid", "port": 8000, "pool": True,
+            "tier": tier, "assigned_account_ids": list(ids)}
+
+
+def _loads_on_disk(path):
+    return {p["host"]: proxies.ids_on(p) for p in json.loads(path.read_text())["proxies"]}
+
+
+def _failover(verify):
+    return proxy_failover.failover_pool("source", bad=set(), geo=lambda _: None, verify=verify,
+                                        deactivated=frozenset())
+
+
+def test_failover_skips_occupied_platform_and_reserves_across_aliases(proxy_registry):
+    proxy_registry.write_text(json.dumps({"proxies": [
+        _pool_entry("source", ids=("1", "2", "3")),
+        _pool_entry("occupied", ids=("4",)),
+        _pool_entry("first", tier=1),
+        _pool_entry("alias", host="FIRST.invalid.", tier=2),
+        _pool_entry("second", tier=3),
+    ]}))
+    probes = []
+    assert _failover(lambda p: probes.append(p["label"]) or True) == {
+        "1": "first", "2": "second", "3": "occupied",
+    }
+    assert probes == ["first", "second", "occupied"]
+    assert _loads_on_disk(proxy_registry) == {
+        "source.invalid": [], "occupied.invalid": ["4", "3"], "first.invalid": ["1"],
+        "FIRST.invalid.": [], "second.invalid": ["2"],
+    }
+
+
+def test_failover_keeps_working_after_mover_runs_out_of_capacity(proxy_registry):
+    proxy_registry.write_text(json.dumps({"proxies": [
+        _pool_entry("source", ids=("1", "2", "3")), _pool_entry("target"),
+    ]}))
+    assert _failover(lambda _: True) == {"1": "target", "3": "target"}
+    assert _loads_on_disk(proxy_registry) == {"source.invalid": ["2"], "target.invalid": ["1", "3"]}
+
+
+def test_failover_rechecks_a_stale_claim_and_commits_other_move(proxy_registry):
+    proxy_registry.write_text(json.dumps({"proxies": [
+        _pool_entry("source", ids=("1", "3")), _pool_entry("target"), _pool_entry("spare", tier=1),
+    ]}))
+
+    def verify(p):
+        assert p["label"] == "target"
+        proxies.assign_account("target", "4")
+        return True
+
+    assert _failover(verify) == {"3": "target"}
+    assert _loads_on_disk(proxy_registry) == {"source.invalid": ["1"], "target.invalid": ["4", "3"],
+                                             "spare.invalid": []}
+
+
+def test_pool_sync_updates_inventory_even_when_an_orphan_has_no_slot(proxy_registry):
+    previous = "gone.invalid:8000,occupied.invalid:8000"
+    proxies.sync_pool(previous)
+    gone, occupied = [p["label"] for p in proxies.pool_entries()]
+    for aid in ("1", "3"):
+        proxies.assign_account(gone, aid)
+    proxies.assign_account(occupied, "4")
+
+    wanted = "occupied.invalid:8000,|,OCCUPIED.invalid.:8000"
+    result = proxies.sync_pool(wanted)
+    assert (result["size"], result["rebound"], result["dropped"], result["changed"]) == (2, 1, 1, True)
+    assert _loads_on_disk(proxy_registry) == {"occupied.invalid": ["4"], "OCCUPIED.invalid.": ["3"]}
+    assert proxies.get_for_account("1") is None
+    assert proxies.sync_pool(wanted)["changed"] is False
+
+
+@pytest.mark.parametrize("operation", ["failover", "sync"])
+def test_bulk_moves_preserve_another_cells_claim(proxy_registry, monkeypatch, tmp_path, operation):
+    from importlib import import_module
+    import sqlite3
+    import httpx
+    import proxy_binding_control as control
+
+    path = str(tmp_path / "control.db")
+    control.install(path)
+    owner, peer = "s02", "s03"
+    placement = {"generation": 1, "cells": {cell: {"role": "data"} for cell in (owner, peer)},
+                 "accounts": {"onlyfans:1": owner, "fansly:3": owner, "onlyfans:4": peer}}
+    proxies.sync_pool("source.invalid:8000,target.invalid:8000")
+    source, target = proxies.pool_entries()
+    for aid in ("1", "3"):
+        proxies.assign_account(source["label"], aid)
+    target_id = proxies.proxy_identity(target)
+    source_id = proxies.proxy_identity(source)
+    winner = (target_id, "onlyfans", "4")
+    app = FastAPI()
+    app.include_router(control.router)
+    client = TestClient(app)
+    monkeypatch.setattr(import_module("db.engine"), "sync_database_url", lambda: f"sqlite:///{path}")
+    monkeypatch.setattr(control, "read_placement", lambda: placement)
+    monkeypatch.setattr(control, "caller", lambda header: header.removeprefix("Bearer "))
+    monkeypatch.setenv("OI_CELL_CONTROL_URL", "http://testserver")
+    monkeypatch.setenv("OI_CELL_COPY_KEY", owner)
+    monkeypatch.setattr(httpx, "post", client.post)
+    revision = control.update(path, peer, control.Update(phase="prepare", current=set()))
+    control.update(path, peer, control.Update(phase="commit", current=set(), **revision))
+    current = {(source_id, "onlyfans", "1"), (source_id, "fansly", "3")}
+    revision = control.send("prepare", current)["revision"]
+    control.send("commit", current, revision=revision)
+
+    def claim_target(_=None):
+        revision = control.update(path, peer, control.Update(phase="prepare", current=set(), added={winner}))
+        control.update(path, peer, control.Update(phase="commit", current={winner}, **revision))
+        return True
+
+    monkeypatch.setattr(proxies, "CELLS", True)
+    monkeypatch.setenv("OI_ACCOUNTS", "onlyfans:1,fansly:3")
+    if operation == "failover":
+        assert proxy_failover.failover_pool(source["label"], bad=set(), geo=lambda _: None, verify=claim_target,
+                                            deactivated=frozenset()) == {"3": target["label"]}
+        assert _loads_on_disk(proxy_registry) == {"source.invalid": ["1"], "target.invalid": ["3"]}
+        expected = {(source_id, "onlyfans", "1", owner)}
+    else:
+        claim_target()
+        result = proxies.sync_pool("target.invalid:8000")
+        assert (result["rebound"], result["dropped"], result["changed"]) == (1, 1, True)
+        assert _loads_on_disk(proxy_registry) == {"target.invalid": ["3"]}
+        expected = set()
+    with sqlite3.connect(path) as db:
+        assert set(db.execute("SELECT identity, platform, account_id, cell FROM proxy_binding_inventory")) == {
+            (*winner, peer), (target_id, "fansly", "3", owner), *expected,
+        }
+
+
+def test_existing_binding_collisions_are_preserved(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(accounts, "ACCOUNTS_DIR", tmp_path / "accounts")
+    monkeypatch.setattr(proxies, "REGISTRY_PATH", tmp_path / "proxies.json")
+    fixture = {"label": "legacy", "host": "proxy.invalid", "port": 8000, "assigned_account_ids": ["1", "2"]}
+    proxies.REGISTRY_PATH.write_text(json.dumps({"proxies": [fixture]}))
+    before = proxies.REGISTRY_PATH.read_text()
+    with pytest.raises(proxies.BindingConflict, match="proxy_binding_conflict"):
+        proxies.assign_account("legacy", "3")
+    assert proxies.REGISTRY_PATH.read_text() == before
+    for aid in ("1", "2"):
+        assert proxies.get_for_account(aid) == fixture
+
+
+def test_legacy_session_binding_survives_another_platform_joining(tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "ACCOUNTS_DIR", tmp_path / "accounts")
+    monkeypatch.setattr(proxies, "REGISTRY_PATH", tmp_path / "proxies.json")
+    accounts.upsert_account("1", platform="onlyfans")
+    accounts.upsert_account("2", platform="fanvue")
+    session = accounts.account_dir("1") / "session_fixture.json"
+    session.write_text("{}")
+    accounts.record_session("1", session)
+    legacy = {"label": "legacy", "host": "proxy.invalid", "port": 8000, "assigned_session": session.name}
+    proxies.REGISTRY_PATH.write_text(json.dumps({"proxies": [legacy]}))
+    proxies.assign_account("legacy", "2")
+    assert proxies.get_for_account("1")["label"] == "legacy"
+    assert proxies.get_for_account("2")["label"] == "legacy"
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

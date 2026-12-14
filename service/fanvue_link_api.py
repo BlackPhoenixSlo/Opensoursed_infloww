@@ -8,6 +8,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 from urllib.parse import urlencode
 
@@ -20,11 +21,14 @@ from sqlalchemy import select
 
 import accounts as account_registry
 import auth
+import cell_mode
+import creator_reservations
 import fanvue_backend
 from db.engine import get_session
 from db.models import UserAccount
 from audit_log import credential_write
 from fanvue_client import AUTHORIZE_URL, SCOPES, SYSTEM_SCOPES, FanvueAPIError, expires_in, token_post, token_shaped
+from platform_metadata import FANVUE as _FANVUE
 from relay_host import post_bootstrap_hooks
 from toolbox_decide import public_base
 
@@ -174,6 +178,16 @@ def _expected_fence(account_id: str | None) -> object:
         return fanvue_backend.ANY_FENCE
 
 
+def _cell_prefix() -> str:
+    return os.environ["OI_CELL_ID"] + "." if os.environ.get("OI_CELL_MAP") or os.environ.get("OI_LEGACY_CELL") else ""
+
+
+def _placed_here(account_id: str | None) -> bool:
+    if os.environ.get("OI_LEGACY_CELL"):
+        return account_id is not None and cell_mode.live_legacy_owner(_FANVUE.key, account_id)
+    return cell_mode.live_owner(_FANVUE.key, account_id) if account_id is not None else cell_mode.live_intake()
+
+
 @router.post("/admin/fanvue/link/start")
 def fanvue_link_start(request: Request, body: _StartBody = Body(default_factory=_StartBody)) -> dict[str, Any]:
     keys = fanvue_backend.app_keys()
@@ -181,16 +195,27 @@ def fanvue_link_start(request: Request, body: _StartBody = Body(default_factory=
         raise HTTPException(status_code=503, detail={
             "error": "fanvue_app_not_configured", "state": NOT_CONFIGURED,
             "message": "Fanvue app not configured: set its client ID and secret in Setup → Keys"})
-    if (body.expected_account_id is not None and (u := auth.get_request_user()) is not None
-            and body.expected_account_id not in u.account_ids):
+    expected = body.expected_account_id
+    prefix = _cell_prefix()
+    if prefix:
+        if (named := request.headers.get("x-account-id")) and named != expected:
+            raise cell_mode.refusal(400, "account_conflict")
+        if not _placed_here(expected):
+            raise cell_mode.refusal(409, "not_owner")
+    elif cell_mode.front():
+        raise cell_mode.refusal(409, "not_owner")
+    u = auth.get_request_user()
+    if os.environ.get("OI_LEGACY_CELL") and u is None:
+        raise HTTPException(status_code=401, detail={"error": "sign_in_required"})
+    if expected is not None and u is not None and expected not in u.account_ids:
         raise HTTPException(status_code=403, detail={
             "error": "not_your_creator", "message": "Only the agency that owns this creator can relink it"})
     redirect_uri = _redirect_uri(request)
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    link = _Link(link_id=secrets.token_urlsafe(16), state=secrets.token_urlsafe(32), verifier=verifier,
-                 redirect_uri=redirect_uri, principal=_principal(), expected=body.expected_account_id, at=clock(),
-                 fence=_expected_fence(body.expected_account_id))
+    link = _Link(link_id=prefix + secrets.token_urlsafe(16), state=prefix + secrets.token_urlsafe(32), verifier=verifier,
+                 redirect_uri=redirect_uri, principal=_principal(), expected=expected, at=clock(),
+                 fence=_expected_fence(expected))
     with _lock:
         _purge(link.at)
         _by_state[link.state] = link
@@ -233,6 +258,13 @@ class _Refused(Exception):
 
 
 def _complete(link: _Link, code: str) -> tuple[str, str | None]:
+    in_cells = bool(_cell_prefix())
+    if in_cells and not _placed_here(link.expected):
+        raise _Refused("not_owner", 409)
+    if os.environ.get("OI_LEGACY_CELL"):
+        u = auth.get_request_user()
+        if u is None or link.expected not in u.account_ids:
+            raise _Refused("not_your_creator", 403)
     keys = fanvue_backend.app_keys()
     if keys is None:
         raise _Refused(NOT_CONFIGURED)
@@ -245,17 +277,39 @@ def _complete(link: _Link, code: str) -> tuple[str, str | None]:
         raise _Refused("prove_failed") from e
     if link.expected is not None and me["uuid"] != link.expected:
         raise _Refused("account_mismatch")
-    with _creator_lock(me["uuid"]):
-        _ownership(link, me["uuid"])
+    account_id = me["uuid"]
+    with _creator_lock(account_id), cell_mode.track_writes():
+        _ownership(link, account_id)
+        if os.environ.get("OI_CELL_MAP") and cell_mode.role() == "data":
+            _check_grant_placement(link, account_id)
+            try:
+                creator_reservations.admit(account_id, _FANVUE.key)
+            except HTTPException as e:
+                raise _Refused(e.detail["error"], e.status_code) from e
+            except account_registry.PlatformCollision as e:
+                raise _Refused("platform_collision", 409) from e
+        check_owner = partial(_check_grant_placement, link, account_id) if in_cells else None
         try:
-            fanvue_backend.save(tokens, me, client_id=keys[0], expect=link.fence)
+            fanvue_backend.save(tokens, me, client_id=keys[0], expect=link.fence, check_owner=check_owner)
         except fanvue_backend.RelinkRaced as e:
             raise _Refused("relink_raced") from e
-        return me["uuid"], _after_save(link, me["uuid"])
+        return account_id, _after_save(link, account_id)
+
+
+def _check_grant_placement(link: _Link, account_id: str) -> None:
+    if clock() - link.at > LINK_TTL_S:
+        raise _Refused("expired")
+    if not _placed_here(link.expected) or not _placed_here(account_id):
+        raise _Refused("not_owner", 409)
+    if cell_mode.writes_paused():
+        raise _Refused("cell_held", 409)
 
 
 @router.get(CALLBACK_PATH, include_in_schema=False)
 def fanvue_oauth_callback(state: str = "", code: str = "", error: str = "") -> RedirectResponse:
+    prefix = _cell_prefix()
+    if (cell_mode.front() and not prefix) or not state.startswith(prefix):
+        return _back(None, "expired")
     with _lock:
         _purge(clock())
         link = _by_state.pop(state, None) if state else None
@@ -289,7 +343,8 @@ def fanvue_link_status(link_id: str) -> dict[str, Any]:
     with _lock:
         _purge(clock())
         link = _by_id.get(link_id)
-    if link is None:
+    prefix = _cell_prefix()
+    if link is None or not link_id.startswith(prefix) or (cell_mode.front() and not prefix):
         raise HTTPException(status_code=404, detail="no such Fanvue link (expired?)")
     if link.principal != _principal():
         raise HTTPException(status_code=403, detail="not your Fanvue link")

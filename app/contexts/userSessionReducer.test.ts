@@ -453,7 +453,26 @@ describe("the banner: the sign-in form at once over an unsettled boot", () => {
       { ...stamped, revalidating: true },
       { type: "revalidateStart", hidden: false, now: 101_000, force: true },
     );
-    expect(inFlightForce.effects).toEqual([]);
+    expect(inFlightForce.effects).toEqual([{ type: "dropProbes" }, { type: "fetchMe", phase: "revalidate" }]);
     expect(inFlightForce.state.checkedAt).toBeNull();
+    expect(inFlightForce.state.revalidating).toBe(true);
+
+    const hiddenInFlightForce = decideUserSession(
+      { ...stamped, revalidating: true },
+      { type: "revalidateStart", hidden: true, now: 101_000, force: true },
+    );
+    expect(hiddenInFlightForce.effects).toEqual([{ type: "dropProbes" }]);
+    expect(hiddenInFlightForce.state.checkedAt).toBeNull();
+    expect(hiddenInFlightForce.state.revalidating).toBe(false);
+
+    const bootForce = decideUserSession(bootedWith(ALICE), { type: "revalidateStart", hidden: false, now: 101_000, force: true });
+    expect(bootForce.effects).toEqual([DROP, { type: "dropProbes" }, { type: "fetchMe", phase: "boot" }]);
+
+    const hiddenBootForce = decideUserSession(bootedWith(ALICE), { type: "revalidateStart", hidden: true, now: 101_000, force: true });
+    expect(hiddenBootForce.effects).toEqual([DROP, { type: "dropProbes" }]);
+    expect(hiddenBootForce.state.bootStale).toBe(true);
+    const wakeBoot = decideUserSession(hiddenBootForce.state, { type: "revalidateStart", hidden: false, now: 102_000 });
+    expect(wakeBoot.effects).toEqual([DROP, { type: "dropProbes" }, { type: "fetchMe", phase: "boot" }]);
+    expect(wakeBoot.state.bootStale).toBeUndefined();
   });
 });

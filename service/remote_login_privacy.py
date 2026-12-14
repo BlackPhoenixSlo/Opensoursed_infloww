@@ -187,4 +187,5 @@ def claim(captured: tuple[rl.RemoteLoginJob, dict[str, str]]) -> tuple[dict, dic
 
 def save(job: rl.RemoteLoginJob, claimed: tuple[dict, dict]) -> Path:
     me, session = claimed
-    return privacy_backend.save(session, me, nickname=job.nickname, make_active=job.make_active)
+    return privacy_backend.save(session, me, nickname=job.nickname,
+                                make_active=job.make_active and not job.needs_intake_binding)

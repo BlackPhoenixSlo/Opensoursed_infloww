@@ -622,15 +622,16 @@ describe("cell mode", () => {
     expect(sent).toEqual([null, "3", null, null]);
   });
 
-  it("keeps the generation of the read that supplied mutation ids", async () => {
+  it.each(["42", "12345678-9abc-def0-1234-56789abcdef0"])("keeps the generation of the read for Creator %s", async (id) => {
     meta();
+    const path = `/admin/fans/${id}/9`;
     vi.stubGlobal("fetch", answer("1"));
-    await relay.get("/admin/accounts/42");
+    await relay.get(path);
     vi.stubGlobal("fetch", answer("2"));
-    await relay.get("/admin/accounts/42");
+    await relay.get(path);
     const write = answer("2");
     vi.stubGlobal("fetch", write);
-    await relay.post("/admin/accounts/42/x", {});
+    await relay.post(`/admin/accounts/${id}/active`, {});
     expect(new Headers(relayCalls(write)[0][1].headers).get("X-Cell-Gen")).toBe("1");
   });
 
@@ -662,12 +663,12 @@ describe("cell mode", () => {
     expect(new Headers(relayCalls(f).at(-1)![1].headers).get("X-Cell-Gen")).toBe("2");
   });
 
-  it("cellAccountId names the Creator only in cell mode", async () => {
+  it.each(["/admin/session/fansly", "/admin/session/privacy"])("cellAccountId becomes a header only in cell mode for %s", async (path) => {
     const f = answer(null);
     vi.stubGlobal("fetch", f);
-    await relay.post("/admin/promotions/7", {}, { cellAccountId: "900539700124344321" });
+    await relay.post(path, { accountId: "900539700124344321" }, { cellAccountId: "900539700124344321" });
     meta();
-    await relay.post("/admin/promotions/7", {}, { cellAccountId: "900539700124344321" });
+    await relay.post(path, { accountId: "900539700124344321" }, { cellAccountId: "900539700124344321" });
     expect(relayCalls(f).map((c) => new Headers(c[1].headers).get("X-Account-Id"))).toEqual([null, "900539700124344321"]);
   });
 

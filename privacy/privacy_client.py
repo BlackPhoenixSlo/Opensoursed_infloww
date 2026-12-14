@@ -58,6 +58,8 @@ class PrivacySession:
             raise PrivacyAPIError("session has no token")
         self.token = token.strip()
         self.account_id = _jwt_uid(self.token)
+        self._refresh_lock = threading.Lock()
+        self._refresh_tried_at: float | None = None
 
     @classmethod
     def load(cls, path: Path) -> "PrivacySession":
@@ -69,19 +71,30 @@ class PrivacySession:
 
 
 class PrivacyClient:
+    proxy_label: str | None = None
+    proxy_url: str | None = None
+
     def __init__(self, session: PrivacySession, *, http: Any = None, timeout: float = DEFAULT_TIMEOUT_S,
+                 proxies: dict[str, str] | None = None, proxy_label: str | None = None,
                  on_refresh: Callable[[str], Any] | None = None, now: Callable[[], float] = time.time) -> None:
         self.session = session
         self.timeout = timeout
+        self.proxy_label = proxy_label
+        self.proxy_url = (proxies or {}).get("https")
         self._on_refresh = on_refresh
         self._now = now
-        self._refresh_lock = threading.Lock()
-        self._refresh_tried_at: float | None = None
         if http is None:
-            from curl_cffi import requests
+            from curl_cffi import CurlOpt, requests
             from of_origin import IMPERSONATE
-            http = requests.Session(impersonate=IMPERSONATE)
+            http = requests.Session(impersonate=IMPERSONATE, proxies=proxies,
+                                    curl_options={CurlOpt.NOPROXY: ""} if proxies else None)
         self.http = http
+
+    def retire_http(self) -> None:
+        from curl_cffi.requests import Session
+
+        if isinstance(self.http, Session):
+            self.http.close()
 
     def _refresh_due(self) -> bool:
         try:
@@ -92,7 +105,8 @@ class PrivacyClient:
         now = self._now()
         if not iat + (exp - iat) / 2 <= now < exp:
             return False
-        return self._refresh_tried_at is None or now - self._refresh_tried_at >= REFRESH_RETRY_S
+        tried = self.session._refresh_tried_at
+        return tried is None or now - tried >= REFRESH_RETRY_S
 
     def _fetch_refreshed(self) -> PrivacySession | None:
         try:
@@ -120,26 +134,24 @@ class PrivacyClient:
     def refresh_if_due(self) -> None:
         if not self._refresh_due():
             return
-        with self._refresh_lock:
+        with self.session._refresh_lock:
             if not self._refresh_due():
                 return
-            fresh = None
             try:
                 fresh = self._fetch_refreshed()
-                if fresh is not None:
-                    self.session.token = fresh.token
+                if fresh is None:
+                    return
+                if self._on_refresh is not None:
+                    try:
+                        self._on_refresh(fresh.token)
+                    except Exception as e:
+                        log.warning("privacy token refresh hook failed: %s", type(e).__name__)
+                self.session.token = fresh.token
+                log.info("privacy token refreshed")
             except Exception as e:
                 log.warning("privacy token refresh crashed: %s, keeping the current token", type(e).__name__)
             finally:
-                self._refresh_tried_at = self._now()
-            if fresh is None:
-                return
-            log.info("privacy token refreshed")
-            if self._on_refresh is not None:
-                try:
-                    self._on_refresh(fresh.token)
-                except Exception as e:
-                    log.warning("privacy token refresh hook failed: %s", type(e).__name__)
+                self.session._refresh_tried_at = self._now()
 
     def _request(self, method: str, path: str, params: Any = None, *, exact: bool = False) -> Any:
         self.refresh_if_due()

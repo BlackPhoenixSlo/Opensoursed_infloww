@@ -43,7 +43,7 @@ function hasId(prev: OFMessage[], msg: OFMessage): boolean {
 }
 
 const awaitingEcho = (m: OFMessage) =>
-  m._tempId != null && String(m.id) === String(m._tempId) && (m._failed ? !!m._failedUncertain : !!m._pending);
+  m._tempId != null && String(m.id) === String(m._tempId) && !m._queued && (m._failed ? !!m._failedUncertain : !!m._pending);
 
 const sameSend = (a: OFMessage, b: OFMessage) =>
   ofPreviewText(a.text ?? "") === ofPreviewText(b.text ?? "")
@@ -107,6 +107,16 @@ export function failMsg(prev: OFMessage[], tempId: number, failure?: SendFailure
     return insertMsg(prev.map((m) => (m === taken ? ours : m)), taken._echo);
   }
   return prev.map((m) => (m._tempId === tempId && !settled(m, tempId) ? failed(m, failure) : m));
+}
+
+export function setMsgQueued(prev: OFMessage[], tempId: number, queued: boolean): OFMessage[] {
+  let changed = false;
+  const next = prev.map((m) => {
+    if (m._tempId !== tempId || String(m.id) !== String(tempId) || !!m._queued === queued) return m;
+    changed = true;
+    return { ...m, _queued: queued || undefined };
+  });
+  return changed ? next : prev;
 }
 
 export function dropMsg(prev: OFMessage[], tempId: number): OFMessage[] {

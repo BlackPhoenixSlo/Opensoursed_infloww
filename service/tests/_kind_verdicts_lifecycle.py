@@ -42,7 +42,7 @@ VERDICTS = {
                                 "forced": "gated:platform_lacks:return_detection",
                                 "dry": "gated:platform_lacks:return_detection"},
     },
-    "privacy": {"birthday_message": {"run": "gated:platform_lacks:send_message"},
+    "privacy": {"birthday_message": {"run": "same"},
                 "expired_message": {"run": "gated:platform_lacks:lapse_detection",
                                     "forced": "gated:platform_lacks:lapse_detection",
                                     "dry": "gated:platform_lacks:lapse_detection"},
@@ -82,6 +82,7 @@ ONE_SEND = {"fansly": _effects("POST /message", *_SENT), "onlyfans": _SENT_OF,
 SAME_EFFECTS = {
     "fansly": {"birthday_message": {"run": ONE_SEND["fansly"]}},
     "fanvue": {"birthday_message": {"run": ONE_SEND["fanvue"]}},
+    "privacy": {"birthday_message": {"run": _effects("socket message", *_SENT, "table:send_ops")}},
     "onlyfans": {
         "birthday_message": {"run": _SENT_OF},
         "expired_message": {"run": _effects(*_SENT_OF, *_FOLLOWED, *_CRAWLED),

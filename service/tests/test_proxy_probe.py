@@ -11,7 +11,7 @@ import proxies  # noqa: E402
 import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
 import proxy_probe  # noqa: E402
-from _proxy_health_fixtures import _registry  # noqa: E402
+from _proxy_health_fixtures import _registry, legacy_shared_proxies  # noqa: E402
 
 
 _TRACE = "fl=1\nh=1.1.1.1\nip=203.0.113.7\nts=1\nvisit_scheme=https\nloc=HU\ncolo=BUD\nhttp=http/2\n"
@@ -171,4 +171,5 @@ def case_probe_and_trace_keep_their_own_slots():
 
 
 if __name__ == "__main__":
-    _harness.run()
+    with legacy_shared_proxies():
+        _harness.run()

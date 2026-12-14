@@ -7,6 +7,8 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
+  useState,
 } from "react";
 import {
   keepPreviousData,
@@ -17,10 +19,11 @@ import {
 import { clearIdentityMemory, wipeIdentityStorage } from "@/contexts/UserContext";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import type { Freshness } from "@/lib/creatorFreshness";
-import { takeInline } from "@/lib/inlineBoot";
+import { clearInline, takeInline } from "@/lib/inlineBoot";
 import { CHATTER_ME_PATH } from "@/lib/bootPaths";
 import { forgetPush } from "@/lib/webPush";
-import { setPerfIdentity } from "@/lib/perfIdentity";
+import { AUTH_SNAPSHOT_KEY, broadcastAuthChange, onAuthChange } from "@/lib/authSnapshot";
+import { setPerfIdentity, suspendSseIdentity } from "@/lib/perfIdentity";
 import { isTwoFactorChallenge, postAuthJSON, TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
 import { hardNavFor } from "@/lib/reloadCause";
 
@@ -80,48 +83,60 @@ interface ChatterContextValue {
 
 const ChatterContext = createContext<ChatterContextValue | null>(null);
 
-function wipeNonChatterCaches(queryClient: ReturnType<typeof useQueryClient>) {
+function isChatterSelfKey(key: readonly unknown[]): boolean {
+  return key.length === 2 && key[0] === "chatter" && key[1] === "self";
+}
+
+function wipeNonChatterMemory(queryClient: ReturnType<typeof useQueryClient>) {
+  clearIdentityMemory();
   // Cancel in-flight queries so stale payloads don't re-seed after the clear; the sync setQueryData seed survives.
   try {
     queryClient.cancelQueries({
-      predicate: (q) => {
-        const head = q.queryKey[0];
-        return !(typeof head === "string" && head === "chatter");
-      },
+      predicate: (q) => !isChatterSelfKey(q.queryKey),
     });
   } catch { }
   // Keep the chatter family: login() seeds it first and removing it would null it, flashing Landing before the next notification.
   try {
     queryClient.removeQueries({
-      predicate: (q) => {
-        const head = q.queryKey[0];
-        return !(typeof head === "string" && head === "chatter");
-      },
+      predicate: (q) => !isChatterSelfKey(q.queryKey),
     });
   } catch { }
-  clearIdentityMemory();
+}
+
+function wipeNonChatterCaches(queryClient: ReturnType<typeof useQueryClient>) {
+  wipeNonChatterMemory(queryClient);
   void wipeIdentityStorage();
 }
 
 export function ChatterProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
+  const authGenRef = useRef(0);
+  const [liveConfirmed, setLiveConfirmed] = useState(false);
 
   const meQ = useQuery<ChatterMeDTO | null>({
     queryKey: ["chatter", "self"],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      const gen = authGenRef.current;
       const inline = takeInline(CHATTER_ME_PATH);
       const r = (inline && await inline) ?? await fetch(CHATTER_ME_PATH, {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
+        signal,
       });
-      if (r.status === 401) return null;
+      if (gen !== authGenRef.current) throw new DOMException("Stale auth probe", "AbortError");
+      if (r.status === 401) {
+        setLiveConfirmed(true);
+        return null;
+      }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const body = (await r.json()) as ChatterMeDTO | null;
+      if (gen !== authGenRef.current) throw new DOMException("Stale auth probe", "AbortError");
+      setLiveConfirmed(true);
       return body && body.chatter_id ? body : null;
     },
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
-    refetchOnMount: true,
+    refetchOnMount: "always",
   });
 
   const accountsQ = useQuery({
@@ -131,11 +146,42 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
     enabled: !!meQ.data,
   });
 
-  const accounts = accountsQ.data ?? [];
   const chatter = meQ.data ?? null;
+  const accounts = chatter ? (accountsQ.data ?? []) : [];
   const groupedAccounts = chatter?.owners ?? [];
   const chatterId = chatter?.chatter_id ?? null;
-  useEffect(() => { setPerfIdentity("chatter", chatterId); }, [chatterId]);
+  const prevChatterIdRef = useRef<string | null>(null);
+  const chatterConfirmed = liveConfirmed && !meQ.isPlaceholderData;
+  useEffect(() => {
+    if (chatterConfirmed) {
+      if (prevChatterIdRef.current && prevChatterIdRef.current !== chatterId) {
+        wipeNonChatterMemory(queryClient);
+      }
+      prevChatterIdRef.current = chatterId;
+    }
+    setPerfIdentity("chatter", chatterId, null, chatterConfirmed);
+  }, [chatterId, chatterConfirmed, queryClient]);
+
+  useEffect(() => {
+    const refresh = () => {
+      clearInline();
+      authGenRef.current += 1;
+      suspendSseIdentity();
+      setLiveConfirmed(false);
+      void queryClient.cancelQueries({ queryKey: ["chatter", "self"], exact: true }).then(() =>
+        queryClient.invalidateQueries({ queryKey: ["chatter", "self"], exact: true, refetchType: "active" }),
+      );
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === AUTH_SNAPSHOT_KEY || e.key === null) refresh();
+    };
+    const offAuth = onAuthChange(refresh);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      offAuth();
+    };
+  }, [queryClient]);
 
   const reprobe = useCallback(() => {
     void queryClient.resetQueries({ queryKey: ["chatter", "self"], exact: true });
@@ -145,8 +191,13 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
     const dto = await postAuthJSON<ChatterMeDTO | TwoFactorChallenge>("/chatter/login", { username, password });
     if (isTwoFactorChallenge(dto)) throw new TwoFactorRequired(dto);
     // Seed BEFORE wiping the rest; the reverse order needed a manual refresh.
+    authGenRef.current += 1;
     queryClient.setQueryData(["chatter", "self"], dto);
+    prevChatterIdRef.current = dto.chatter_id;
     wipeNonChatterCaches(queryClient);
+    setLiveConfirmed(true);
+    setPerfIdentity("chatter", dto.chatter_id, null, true);
+    broadcastAuthChange();
     return dto;
   }, [queryClient]);
 
@@ -157,8 +208,13 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
         username, password, display_name: displayName,
       });
       if (isTwoFactorChallenge(dto)) throw new TwoFactorRequired(dto);
+      authGenRef.current += 1;
       queryClient.setQueryData(["chatter", "self"], dto);
+      prevChatterIdRef.current = dto.chatter_id;
       wipeNonChatterCaches(queryClient);
+      setLiveConfirmed(true);
+      setPerfIdentity("chatter", dto.chatter_id, null, true);
+      broadcastAuthChange();
       return dto;
     },
     [queryClient],
@@ -167,11 +223,16 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     await forgetPush();
     try { await postAuthJSON<unknown>("/chatter/logout", {}); } catch { }
+    authGenRef.current += 1;
+    clearIdentityMemory();
     try { queryClient.cancelQueries(); } catch { }
     try { queryClient.clear(); } catch { }
     queryClient.setQueryData(["chatter", "self"], null);
     queryClient.setQueryData(chatterAccountsQuery.queryKey, []);
-    clearIdentityMemory();
+    prevChatterIdRef.current = null;
+    setLiveConfirmed(false);
+    setPerfIdentity("chatter", null, null, false);
+    broadcastAuthChange();
     // The snapshot delete must commit before the navigation tears the page down.
     await wipeIdentityStorage();
     // Hard navigate via replace(): a setState-only path lost a race with meQ's refetch, which resurfaced the previous chatter.

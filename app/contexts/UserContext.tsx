@@ -12,7 +12,9 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { AUTH_SNAPSHOT_KEY, readAuthSnapshotRecord, writeAuthSnapshot } from "@/lib/authSnapshot";
+import {
+  AUTH_SNAPSHOT_KEY, broadcastAuthChange, onAuthChange, readAuthSnapshotRecord, writeAuthSnapshot,
+} from "@/lib/authSnapshot";
 import { runIdentityResets } from "@/lib/identityReset";
 import { dropStoredCaches } from "@/lib/storageSync";
 import { clearInline, takeInline } from "@/lib/inlineBoot";
@@ -24,7 +26,7 @@ import { keptStorage } from "@/lib/chatSlots";
 import { forgetScope } from "@/lib/screenEntry";
 import { clearPersistedCache } from "@/lib/rqPersister";
 import { forgetPush } from "@/lib/webPush";
-import { setPerfIdentity } from "@/lib/perfIdentity";
+import { setPerfIdentity, suspendSseIdentity } from "@/lib/perfIdentity";
 import { isTwoFactorChallenge, postAuthJSON, TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
 
 import {
@@ -107,11 +109,15 @@ export function wipeIdentityStorage(): Promise<void> {
   return clearPersistedCache();
 }
 
-function wipeIdentityCaches(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
+function clearTabIdentityMemory(queryClient: ReturnType<typeof useQueryClient>): void {
+  clearIdentityMemory();
   // Cancel first so in-flight onSuccess cannot re-seed the cache with the previous identity.
   try { queryClient.cancelQueries(); } catch { }
   try { queryClient.clear(); } catch { }
-  clearIdentityMemory();
+}
+
+function wipeIdentityCaches(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
+  clearTabIdentityMemory(queryClient);
   const wiped = wipeIdentityStorage();
   try {
     if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
@@ -123,6 +129,11 @@ function wipeIdentityCaches(queryClient: ReturnType<typeof useQueryClient>): Pro
     }
   } catch { }
   return wiped;
+}
+
+function identityKey(u: AuthedUserDTO | null): string | null {
+  if (!u?.user_id) return null;
+  return u.impersonating?.real_user_id ? `${u.user_id}:${u.impersonating.real_user_id}` : u.user_id;
 }
 
 const ME_TIMEOUT_MS = 15_000;
@@ -156,6 +167,13 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     const prev = sessionRef.current;
     const { state, effects } = decideUserSession(prev, action);
     sessionRef.current = state;
+    if (action.type === "revalidateStart" && action.force) suspendSseIdentity();
+    const hadWipe = effects.some((fx) => fx.type === "wipeCaches");
+    const prevKey = identityKey(prev.user);
+    const nextKey = identityKey(state.user);
+    if (!hadWipe && prevKey && prevKey !== nextKey && (action.type === "revalidateOk" || action.type === "revalidateAuthErr")) {
+      clearTabIdentityMemory(queryClient);
+    }
     for (const fx of effects) {
       switch (fx.type) {
         case "wipeCaches": void wipeIdentityCaches(queryClient); break;
@@ -179,6 +197,18 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         }
       }
     }
+    if (
+      action.type === "bootOk"
+      || action.type === "bootAuthErr"
+      || action.type === "revalidateOk"
+      || action.type === "revalidateAuthErr"
+      || action.type === "confirmed"
+      || action.type === "logout"
+    ) {
+      setPerfIdentity("user", state.user?.user_id ?? null, state.user?.impersonating?.real_user_id ?? null, true);
+    } else if (action.type === "bootStart" || action.type === "unconfirmed") {
+      setPerfIdentity("user", state.user?.user_id ?? null, state.user?.impersonating?.real_user_id ?? null, false);
+    }
     if (state !== prev) setSession(state);
   }, [queryClient]);
 
@@ -197,6 +227,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     const onStorage = (e: StorageEvent) => {
       if (e.key === AUTH_SNAPSHOT_KEY || e.key === null) revalidate(true);
     };
+    const offAuth = onAuthChange(() => revalidate(true));
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("storage", onStorage);
@@ -204,6 +235,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("storage", onStorage);
+      offAuth();
     };
   }, [send]);
 
@@ -219,18 +251,21 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     if (isTwoFactorChallenge(dto)) throw new TwoFactorRequired(dto);
     void wipeIdentityCaches(queryClient);
     send({ type: "confirmed", user: dto, at: Date.now() });
+    broadcastAuthChange();
     return dto;
   }, [queryClient, send]);
 
   const clearUserLocally = useCallback(() => {
     void wipeIdentityCaches(queryClient);
     send({ type: "logout", at: Date.now() });
+    broadcastAuthChange();
   }, [queryClient, send]);
 
   const register = useCallback(async (username: string, password: string) => {
     const dto = await postAuthJSON<AuthedUserDTO>("/auth/register", { username, password });
     void wipeIdentityCaches(queryClient);
     send({ type: "confirmed", user: dto, at: Date.now() });
+    broadcastAuthChange();
     return dto;
   }, [queryClient, send]);
 
@@ -239,6 +274,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     try { await postAuthJSON<unknown>("/auth/logout", {}); } catch { }
     const wiped = wipeIdentityCaches(queryClient);
     send({ type: "logout", at: Date.now() });
+    broadcastAuthChange();
     await wiped;
     if (typeof window !== "undefined") {
       // replace, not assign: back must not return to the signed-in URL.
@@ -252,9 +288,13 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         "/admin/impersonate",
         { user_id: userId, admin_password: adminPassword },
       );
+      broadcastAuthChange();
       void wipeIdentityCaches(queryClient);
       const me = await readMe();
-      if (me.type === "netError") throw me.error;
+      if (me.type === "netError") {
+        send({ type: "revalidateStart", hidden: false, now: Date.now(), force: true });
+        throw me.error;
+      }
       if (me.type === "answered") {
         adoptAnswer(me.user);
       } else {
@@ -280,12 +320,11 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     void wipeIdentityCaches(queryClient);
     const me = await readMe();
     if (me.type === "answered") adoptAnswer(me.user);
-  }, [queryClient, adoptAnswer]);
+    else send({ type: "revalidateStart", hidden: false, now: Date.now(), force: true });
+    broadcastAuthChange();
+  }, [queryClient, adoptAnswer, send]);
 
   const { user, boot, banner, formUp } = session;
-  const userId = user?.user_id ?? null;
-  const realUserId = user?.impersonating?.real_user_id ?? null;
-  useEffect(() => { setPerfIdentity("user", userId, realUserId); }, [userId, realUserId]);
   const value = useMemo<UserContextValue>(
     () => ({
       user, boot, banner, formUp, loading: boot === "probing" && !user, retry,

@@ -4,6 +4,7 @@ import logging
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import events
 import proxies
@@ -11,6 +12,10 @@ import proxy_health
 import proxy_health_decide
 import proxy_probe
 import proxy_quality
+
+
+def legacy_shared_proxies():
+    return patch.object(proxies, "ADMITTED_PLATFORMS", frozenset())
 
 
 def _registry() -> None:

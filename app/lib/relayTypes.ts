@@ -209,6 +209,7 @@ export interface OFMessage {
   isFromQueue?: boolean;
   canUnsendQueue?: boolean;
   _pending?: boolean;
+  _queued?: boolean;
   _uploading?: boolean;
   _failed?: boolean;
   _failedReason?: string;
@@ -242,6 +243,7 @@ export interface OFChatItem {
     isOpened?: boolean;
     _tempId?: number;
     _sendState?: "pending" | "failed" | "uncertain";
+    _queued?: boolean;
   };
   hasUnread?: boolean;
   unreadMessagesCount?: number;

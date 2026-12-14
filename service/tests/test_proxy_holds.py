@@ -25,7 +25,7 @@ import proxies  # noqa: E402
 import proxy_health  # noqa: E402
 import proxy_holds  # noqa: E402
 import proxy_quality  # noqa: E402
-from _proxy_health_fixtures import _CLOCK, _Lines, _Speed, _Watch, _advance, _bad, _clock, _on, _pool  # noqa: E402
+from _proxy_health_fixtures import _CLOCK, _Lines, _Speed, _Watch, _advance, _bad, _clock, _on, _pool, legacy_shared_proxies  # noqa: E402
 
 proxy_health.log.setLevel(logging.INFO)
 
@@ -528,7 +528,7 @@ def case_rebalance_loop_tick_publishes_a_legacy_session_only_change_the_switch_m
     a, b, c = _pool()
     for aid in _on(b):
         proxies.unbind_account(b, aid)
-    proxies.assign(b, "legacy.session")
+    proxies.upsert({**proxies.get_by_label(b), "assigned_session": "legacy.session"})
     proxies.seed_external()
     all3, no_b = sorted(_pool_key(i) for i in range(3)), sorted([_pool_key(0), _pool_key(2)])
     seen = []
@@ -601,4 +601,5 @@ def case_a_late_wake_keeps_holds_and_pass_on_one_grid_and_since_is_the_wake_time
 
 
 if __name__ == "__main__":
-    _harness.run()
+    with legacy_shared_proxies():
+        _harness.run()

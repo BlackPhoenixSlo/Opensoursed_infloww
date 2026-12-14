@@ -9,7 +9,7 @@ import { type ThumbRetry } from "@/hooks/useThumbAutoRefresh";
 import { type VaultMediaStat } from "@/hooks/useVaultMediaStats";
 import { type FanId } from "@/lib/fanId";
 import { fmtDuration } from "@/lib/format";
-import { mirrorPosterSrc, proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
+import { VAULT_TILE_CSS_PX, mirrorPosterSrc, proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { notWiredTitle } from "./NotWired";
@@ -118,7 +118,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
   });
   // Never pass the held url as `u=`: it made a render endpoint fetch any client-named host and saved nothing.
   const useCachedPoster = drmOnly && !!accountId;
-  const posterW = thumbWidth(180);
+  const posterW = thumbWidth(VAULT_TILE_CSS_PX);
   const posterSrcFor = (u: string, idx: number) =>
     useCachedPoster
       ? mirrorPosterSrc(accountId!, m.id, idx, posterW, "cover")

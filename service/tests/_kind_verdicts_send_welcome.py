@@ -27,12 +27,12 @@ VERDICTS = {
     "fanvue": {"send_welcome": {"run": "same", "follow": "same", "both": "same", "partial": "same",
                                 "toggle": "gated:platform_lacks:my_settings",
                                 "paid": "gated:platform_lacks:tagged_users"}},
-    "privacy": {"send_welcome": {"run": "gated:platform_lacks:send_message",
-                                 "follow": "gated:platform_lacks:send_message",
-                                 "both": "gated:platform_lacks:send_message",
-                                 "partial": "gated:platform_lacks:send_message",
-                                 "toggle": "gated:platform_lacks:send_message",
-                                 "paid": "gated:platform_lacks:send_message"}},
+    "privacy": {"send_welcome": {"run": "gated:platform_lacks:notifications",
+                                 "follow": "gated:platform_lacks:notifications",
+                                 "both": "gated:platform_lacks:notifications",
+                                 "partial": "gated:platform_lacks:notifications",
+                                 "toggle": "gated:platform_lacks:my_settings",
+                                 "paid": "gated:platform_lacks:price"}},
 }
 
 _WELCOME = {"message": ["welcome babe"], "with_image": False}

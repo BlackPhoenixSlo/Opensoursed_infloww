@@ -19,10 +19,7 @@ VERDICTS = {
                              "gone_folder": "gated:platform_lacks:list_users_in:unknown_list", "leak": "same"}},
     "onlyfans": {"autoreply": {"run": "same", "folder": "same", "gone_folder": "same", "leak": "same"}},
     "fanvue": {"autoreply": {"run": "same", "folder": "same", "gone_folder": "noop:folder_unreadable", "leak": "same"}},
-    "privacy": {"autoreply": {"run": "gated:platform_lacks:send_message",
-                              "folder": "gated:platform_lacks:send_message",
-                              "gone_folder": "gated:platform_lacks:send_message",
-                              "leak": "gated:platform_lacks:send_message"}},
+    "privacy": {"autoreply": {"run": "same", "folder": "same", "gone_folder": "same", "leak": "same"}},
 }
 
 PAYLOADS = {"autoreply": {"run": {}, "folder": {}, "gone_folder": {}, "leak": {}}}
@@ -39,6 +36,11 @@ SAME_EFFECTS = {
         "POST /v1/chats/{uuid}/message×2", "table:autoreply_state", "table:chats", "table:fans", "table:messages")),
         "leak": ("POST /v1/chats/{uuid}/message", "table:autoreply_state", "table:chats", "table:fans",
                  "table:messages")}},
+    "privacy": {"autoreply": {"run": ("socket message×2", "table:autoreply_state", "table:chats",
+                                      "table:fans", "table:messages", "table:send_ops"),
+                               "folder": (), "gone_folder": (),
+                               "leak": ("socket message", "table:autoreply_state", "table:chats",
+                                        "table:fans", "table:messages", "table:send_ops")}},
 }
 
 

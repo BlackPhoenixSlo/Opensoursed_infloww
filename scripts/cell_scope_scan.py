@@ -48,13 +48,18 @@ PUBLIC = {
     "/share/{key}/data": ("public", "share", "share link; the Front door sends it to Control, which proxies to the Cell "
                                             "holding the key"),
     "/img/by-hash/{h}": ("cell_local", "none", "content-addressed image cache on this Relay"),
-    "/webhooks/fanvue": ("closed", "none", "Fanvue webhook deliveries land on a single-box Relay only; the signed "
-                                           "body names its Creator by uuid, with no Cell routing yet"),
+    "/webhooks/fanvue": ("cell_local", "none", "Control verifies Fanvue signatures and forwards the raw body to "
+                                               "the owning Cell with a signed Control call"),
 }
 EXPLICIT_TARGET = {
     "DELETE /admin/proxies/{label}": "removes a proxy from the explicitly selected Relay",
 }
 NAMED = {
+    "POST /admin/session/fansly": ("model", "body", "names one Creator in accountId; owner or intake"),
+    "POST /admin/session/privacy": ("model", "body", "names one Creator in accountId; owner or intake"),
+    "POST /admin/fanvue/link/start": ("cell_local", "header", "starts consent on the named Creator's Cell or intake"),
+    "GET /admin/fanvue/oauth/callback": ("cell_local", "query", "state routes consent to its initiating Cell"),
+    "GET /admin/fanvue/link/{link_id}": ("cell_local", "path", "link ID routes status to its initiating Cell"),
     "GET /img": ("model", "query", "names its Creator in ?account_id (proxyImage always sends it); fetches through that "
                                    "Creator's client, whose IP the CDN url is signed for"),
     "POST /admin/translate": ("model", "header", "names its Creator in X-Account-Id (require_translation_allowed); "
@@ -117,11 +122,12 @@ JOBS = {
     "shared-refresher": ("model", "db", "per-Creator shared fetch refresher"),
     "badge-reads": ("model", "registry", "per-Creator unread badge"),
     "full-ai-catchup-boot": ("model", "db", "per-Creator Full AI catch-up after boot"),
-    "fanvue-webhook-replay": ("model", "db", "per-Creator Fanvue webhook replay after boot; single-box Relay only"),
+    "fanvue-webhook-replay": ("model", "db", "per-Creator Fanvue webhook replay after boot on the owning Cell"),
     "vault-collect": ("model", "registry", "per-Creator vault collect"),
     "link-figures-prewarm": ("model", "registry", "per-Creator link figures"),
     "proxy-health-probe": ("cell_local", "none", "probes this Relay's proxies"),
     "proxy-rebalance": ("cell_local", "none", "moves this Relay's Creators between its proxies"),
+    "proxy-binding-inventory": ("cell_local", "none", "publishes the data Cell proxy bindings to Control"),
     "proxy-external-poll": ("cell_local", "none", "swaps this Relay's routes live when another process edits its proxies.json"),
     "clock-in-missed": ("agency", "db", "agency shifts and clock events; control Cell only"),
     "leak-watch-sync": ("agency", "db", "pushes each Agency's Leak watches to the removal service; runs on the "

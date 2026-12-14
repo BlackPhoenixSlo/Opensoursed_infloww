@@ -82,6 +82,11 @@ def _keyring() -> dict[str, bytes]:
     return {**dict(reversed(_file_keys())), **previous, **dict([primary] if primary else [])}
 
 
+def token_key_configured() -> bool:
+    primary, _ = _env_keys()
+    return primary is not None or bool(_file_keys())
+
+
 @dataclass(frozen=True)
 class Tokens:
     access_token: str = field(repr=False)
@@ -277,12 +282,14 @@ _PENDING: dict[str, Grant] = {}
 class GrantStore:
     def __init__(self, path: Path | str, *, clock: Callable[[], float] = time.time, transport: Any = None,
                  app_keys: Callable[[], tuple[str, str] | None] | None = None,
+                 refresh_scope: Callable[[], contextlib.AbstractContextManager[Callable[[], None] | None]] = contextlib.nullcontext,
                  sleep: Callable[[float], None] = time.sleep) -> None:
         self.path = Path(path)
         self._key = os.path.abspath(self.path)
         self._lock_dir = Path(self._key).parent.parent
         self._clock, self._sleep = clock, sleep
         self._transport, self._app_keys = transport, app_keys
+        self._refresh_scope = refresh_scope
         self._lock = threading.Lock()
         self._seen: tuple[int, int, int] | None = None
         self._grant: Grant | None = None
@@ -354,7 +361,7 @@ class GrantStore:
 
     def _current(self) -> Grant:
         if self._key in _PENDING:
-            with self._locked():
+            with self._locked(), self._refresh_scope():
                 return self._settle()
         grant = self.load()
         if grant.dead_at is not None:
@@ -381,7 +388,7 @@ class GrantStore:
         return grant
 
     def _renew(self, used: Lease, *, forced: bool) -> Lease:
-        with self._locked():
+        with self._locked(), self._refresh_scope() as check_owner:
             grant = self._settle()
             if (forced and _ident(grant) != _ident(used)) or (not forced and self._fresh(grant)):
                 return grant.lease()
@@ -396,7 +403,7 @@ class GrantStore:
             if env is None:
                 raise self._auth_dead("no_grant")
             sent = self._presented(env, grant)
-            return self._present(grant, env, keys, sent)
+            return self._present(grant, env, keys, sent, check_owner)
 
     def _presented(self, env: dict[str, Any], grant: Grant) -> int:
         mark = env.get("inflight")
@@ -422,13 +429,16 @@ class GrantStore:
             env.pop("inflight", None)
         _write_atomic(self.path, json.dumps(env).encode(), mkdir=False)
 
-    def _present(self, grant: Grant, env: dict[str, Any], keys: tuple[str, str], sent: int) -> Lease:
+    def _present(self, grant: Grant, env: dict[str, Any], keys: tuple[str, str], sent: int,
+                 check_owner: Callable[[], None] | None) -> Lease:
         data = {"grant_type": "refresh_token", "refresh_token": grant.tokens.refresh_token}
         for again in (False, True):
             if again:
                 log.warning("Fanvue refresh reply for %s lost: presenting the same refresh token once more",
                             self.path.parent.name)
                 self._sleep(RESEND_PAUSE_S)
+            if check_owner is not None:
+                check_owner()
             try:
                 self._mark(env, grant, sent + 1, due=self._clock() + _step(sent + 1))
             except OSError as e:
@@ -559,6 +569,8 @@ class GrantStore:
             raise ValueError("FANVUE_TOKEN_PREVIOUS_KEYS is set without FANVUE_TOKEN_KEY: no key to write grants with")
         if keys := _file_keys():
             return keys[0]
+        if os.environ.get("OI_CELL_MAP"):
+            raise TokenKeyLost("a shared Fanvue token key is required in a Placement Cell")
         path = key_path()
         with _file_lock(path, path.with_name(path.name + ".lock")):
             if keys := _file_keys():

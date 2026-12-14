@@ -6,6 +6,7 @@ import type { Scope } from "@/contexts/ScopeContext";
 import { RelayError, type AccountMeta, type OFChatItem } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { FOLLOW_UP_MS } from "@/lib/cellInbox";
+import { CELL_QUIET_MS } from "@/lib/cellUpdating";
 import { forgetCellMap, setStreamGrey, useGreyAccounts, setCellQuietMsForTests } from "@/lib/cellMap";
 import { renderWithProviders } from "@/test-utils";
 import { observerStub, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
@@ -360,5 +361,42 @@ it.each([
     expect(await screen.findByText("Cell s03: Cell down", undefined, { timeout: 4_000 })).toBeInTheDocument();
     await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
     expect(empty()).toBe(false);
+  }
+}, 15_000);
+
+it("All inbox during the 37 s quiet window: no 'Not loaded', no grey row, no Cell chip until 37 s", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  setCellQuietMsForTests(CELL_QUIET_MS);
+  try {
+    s03Down = true;
+    vi.stubGlobal("fetch", livez((cell) => cell !== "s03"));
+    const orange = everShown(/Not loaded right now/);
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(CELL_QUIET_MS - 1_000); });
+    expect(orange()).toBe(false);
+    expect(screen.queryByText(/Not loaded right now|Cell down/)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+    expect(await screen.findByText("Cell s03: Cell down", undefined, { timeout: 4_000 })).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+}, 15_000);
+
+it("single Creator view during the 37 s quiet window: suppresses raw HTTP 502 and hides Cell chip until 37 s", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  setCellQuietMsForTests(CELL_QUIET_MS);
+  try {
+    vi.stubGlobal("fetch", livez(() => false));
+    routeRelay("/api/of/v2/chats?", () => Promise.reject(new RelayError(502, "", "HTTP 502")));
+    scope = { kind: "model", accountId: DOWN.id };
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.queryByText(/HTTP 502|Couldn't refresh|Cell down/)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(CELL_QUIET_MS - 4_000); });
+    expect(await screen.findByText("Cell s03: Cell down", undefined, { timeout: 4_000 })).toBeInTheDocument();
+    expect(screen.queryByText(/HTTP 502|Couldn't refresh/)).toBeNull();
+  } finally {
+    vi.useRealTimers();
   }
 }, 15_000);

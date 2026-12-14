@@ -83,7 +83,7 @@ def case_deleted_account_binding_does_not_count() -> None:
 def case_signed_in_user_counts_only_own_creators() -> None:
     _reset(owner="u1")
     account_registry.upsert_account("mine", nickname="Mine")
-    account_registry.upsert_account("theirs", nickname="Theirs")
+    account_registry.upsert_account("theirs", nickname="Theirs", platform="fansly")
     proxy_registry.assign_account("hu-1", "mine")
     proxy_registry.assign_account("hu-1", "theirs")
     e = _refused(_U("u1", ["mine"]), "hu-1")

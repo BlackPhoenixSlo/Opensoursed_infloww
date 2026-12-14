@@ -42,7 +42,7 @@ import { waitCauses } from "@/lib/perfSpans";
 import { directIds, markDirect, markUnknown, seenNow, unknownIds, useUnknownAccounts, type Seen } from "@/lib/unknownAccounts";
 import { useAccounts, usePlatformAccounts } from "./useAccounts";
 import { useAccountPlatform } from "./useCan";
-import { useRosterRef, type RosterSourceLike } from "./useAccountRow";
+import { cachedAccountRow, useRosterRef, type RosterSourceLike } from "./useAccountRow";
 import { enrichWithUsers } from "./fanNames";
 import { seedThreadHeads, type ThreadHead } from "./useChatMessagesLocal";
 import {
@@ -211,12 +211,14 @@ async function fetchPage(
 
   if (scope.kind === "model") {
     const [accountId] = readFrom;
+    const accountRow = cellMode() ? cachedAccountRow(qc, typeof roster === "function" ? roster() : roster, accountId) : null;
+    const platform = accountRow ? accountPlatform(accountRow) : null;
     const watch = cellMode() ? controlWatch([accountWaitKey(accountId)]) : null;
     try {
       const resp = await relay.get<ScannedChatsResponse>(
         path, { accountId, priority, ...tag }, signal, { refresh },
       );
-      noteAccountRead(accountId);
+      noteAccountRead(accountId, undefined, false, platform);
       const page = readChatPage(resp, accountId, qc, roster);
       const { rows, hasMore, scanned, splitVersion } = page;
       perfDelivered(opId, "chat.list", { count: rows.length, hasMore });
@@ -227,7 +229,7 @@ async function fetchPage(
     } catch (err) {
       perfError(opId, "chat.list", listErrorMeta(err));
       markIfUnknown(accountId, err, seen);
-      noteAccountRead(accountId, err, watch?.waited());
+      noteAccountRead(accountId, err, watch?.waited(), platform);
       throw err;
     } finally {
       watch?.end();
@@ -941,7 +943,7 @@ export function useChatList(params: ChatListParams = {}) {
         const offset = typeof param === "object" ? param.offset : param ?? index * limit;
         const pending = cellStatus.inbox ? loadingAccounts(cellStatus.inbox, offset) : undefined;
         const clean = cellStatus.inbox ? answeredAccounts(cellStatus.inbox, offset) : undefined;
-        for (const id of page.missing) if (!pending?.has(id) && !clean?.has(id)) grey.add(id);
+        for (const id of page.missing) if (!pending?.has(id) && !clean?.has(id) && !cellStatus.quiet.has(id)) grey.add(id);
       });
     }
     const shown = readFromKey || scope.kind === "model" ? new Set(readFromKey ? readFromKey.split(",") : []) : null;

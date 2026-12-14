@@ -3,7 +3,7 @@ import { cleanup, render, waitFor } from "@testing-library/react";
 
 import { MEDIA_HASH_CAP, MediaTile, mediaHashCount, rememberMediaHash } from "@/components/chat/MediaTile";
 import { runIdentityResets } from "@/lib/identityReset";
-import { resetImgBlobs } from "@/lib/imgBlobs";
+import { cachedImg, imgIdentity, resetImgBlobs } from "@/lib/imgBlobs";
 
 class IOStub {
   observe() {}
@@ -144,6 +144,35 @@ describe("MediaTile skeleton", () => {
     third.unmount();
   });
 
+  it("NMP guard: concurrent tiles share one in-flight no-store fallback without refetching", async () => {
+    const origBlob = new Blob(["orig"], { type: "image/jpeg" });
+    let resolveFetch!: (v: unknown) => void;
+    const fetchSpy = vi.fn(() => new Promise((r) => { resolveFetch = r; }));
+    vi.stubGlobal("fetch", fetchSpy);
+    let seq = 0;
+    (URL as unknown as { createObjectURL: () => string }).createObjectURL = () => `blob:cns-${++seq}`;
+    (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => {};
+
+    const url = "/img?u=https%3A%2F%2Fcdn.test%2Fbusy2.jpg%3FPolicy%3D1&account_id=A&w=320&fit=contain";
+    const view = render(
+      <>
+        <MediaTile mediaId={51} proxiedUrl={url} eager />
+        <MediaTile mediaId={51} proxiedUrl={url} eager />
+      </>,
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    resolveFetch({
+      ok: true,
+      status: 200,
+      headers: { get: (k: string) => (k.toLowerCase() === "cache-control" ? "no-store" : null) },
+      blob: async () => origBlob,
+    });
+    await waitFor(() => expect(view.container.querySelectorAll("img")).toHaveLength(2));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(cachedImg(imgIdentity(url)!)).toBeUndefined();
+    view.unmount();
+  });
+
   it("NMP guard: keeps gallery cover and chat contain variants separate in imgBlobs while deduplicating re-signs", async () => {
     const fetchSpy = vi.fn(async (u: string) => ({
       ok: true,
@@ -180,6 +209,33 @@ describe("MediaTile skeleton", () => {
     expect(seen.get(v4.container.querySelector("img")!.getAttribute("src")!)).toBe(
       seen.get(v2.container.querySelector("img")!.getAttribute("src")!),
     );
+  });
+
+  it("recovers from failed B back to previously loaded A without staying stuck failed", async () => {
+    const urlA = "/img?u=https%3A%2F%2Fcdn.test%2Fa.jpg%3FPolicy%3D1&account_id=A";
+    const urlB = "/img?u=https%3A%2F%2Fcdn.test%2Fb.jpg%3FPolicy%3D1&account_id=A";
+    const fetchSpy = vi.fn(async (u: string) => (
+      u.includes("a.jpg")
+        ? { ok: true, status: 200, headers: { get: () => null }, blob: async () => new Blob(["a"], { type: "image/webp" }) }
+        : { ok: false, status: 500, headers: { get: () => null }, blob: async () => new Blob() }
+    ));
+    vi.stubGlobal("fetch", fetchSpy);
+    let seq = 0;
+    const revoked: string[] = [];
+    (URL as unknown as { createObjectURL: () => string }).createObjectURL = () => `blob:rec-${++seq}`;
+    (URL as unknown as { revokeObjectURL: (u: string) => void }).revokeObjectURL = (u) => { revoked.push(u); };
+
+    const { container, rerender, unmount } = render(<MediaTile mediaId={1} proxiedUrl={urlA} eager />);
+    await waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:rec-1"));
+
+    rerender(<MediaTile mediaId={2} proxiedUrl={urlB} eager />);
+    await waitFor(() => expect(container.querySelector("img")).toBeNull());
+
+    rerender(<MediaTile mediaId={1} proxiedUrl={urlA} eager />);
+    await waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:rec-1"));
+
+    unmount();
+    expect(revoked).toContain("blob:rec-1");
   });
 });
 

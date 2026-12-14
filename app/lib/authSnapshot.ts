@@ -42,3 +42,31 @@ export function clearAuthSnapshot(): void {
     }
   } catch { }
 }
+
+const AUTH_CHANGE_CHANNEL = "chatterly-auth-v1";
+const AUTH_TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+export function broadcastAuthChange(from: string = AUTH_TAB_ID): void {
+  if (typeof window === "undefined" || typeof BroadcastChannel !== "function") return;
+  try {
+    const ch = new BroadcastChannel(AUTH_CHANGE_CHANNEL);
+    ch.postMessage({ type: "auth-changed", from });
+    ch.close();
+  } catch { }
+}
+
+export function onAuthChange(cb: () => void): () => void {
+  if (typeof window === "undefined" || typeof BroadcastChannel !== "function") return () => {};
+  try {
+    const ch = new BroadcastChannel(AUTH_CHANGE_CHANNEL);
+    ch.onmessage = (ev: MessageEvent) => {
+      const msg = ev.data as { type?: unknown; from?: unknown } | null;
+      if (msg?.type === "auth-changed" && msg.from !== AUTH_TAB_ID) cb();
+    };
+    return () => {
+      try { ch.close(); } catch { }
+    };
+  } catch {
+    return () => {};
+  }
+}

@@ -87,13 +87,13 @@ describe("NLW sw-images cache open & trim guards", () => {
 
     const cache = sw.getCache();
     for (let i = 0; i < MAX_ENTRIES; i++) {
-      cache.entries.set(`${ORIGIN}/img-cache-key/h/seed${i}/A`, new Response("x", { status: 200 }));
+      cache.entries.set(`${ORIGIN}/img-cache-key?k=h&id=seed${i}&a=A`, new Response("x", { status: 200 }));
     }
     cache.keys.mockClear();
     await sw.clearCache();
     const fresh = sw.getCache();
     for (let i = 0; i < MAX_ENTRIES; i++) {
-      fresh.entries.set(`${ORIGIN}/img-cache-key/h/seed${i}/A`, new Response("x", { status: 200 }));
+      fresh.entries.set(`${ORIGIN}/img-cache-key?k=h&id=seed${i}&a=A`, new Response("x", { status: 200 }));
     }
     for (let i = 0; i < 64; i++) {
       await sw.request(`/img/by-hash/over${i}?account_id=A`);

@@ -17,6 +17,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from service.db.engine import DATABASE_URL
 from service.db.models import Account, Proxy, Session as SessionRow
+from service.platform_metadata import ONLYFANS
 
 
 SESSIONS_DIR = SERVICE_ROOT / "sessions"
@@ -102,7 +103,7 @@ def import_accounts_and_sessions(session: Session, dry_run: bool) -> tuple[int, 
         account_id = adir.name
         meta_path = adir / "meta.json"
         meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-        latest_path = adir / "latest.json"
+        latest_path = adir / ONLYFANS.session_file
         latest_name = None
         if latest_path.exists():
             try:

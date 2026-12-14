@@ -39,14 +39,6 @@
     "class": "ctx",
     "why": "proxyTarget() requires a Creator or Cell in Cell mode; this call only runs with Cells off"
   },
-  "components/setup/FanslyPasteSessionCard.tsx post /admin/session/fansly": {
-    "class": "feature", "feature": "Connect a Creator (sessions)",
-    "why": "a new Creator has no Cell yet (tickets 131, 141)"
-  },
-  "components/setup/PrivacyPasteSessionCard.tsx post /admin/session/privacy": {
-    "class": "feature", "feature": "Connect a Creator (sessions)",
-    "why": "a new Creator has no Cell yet (tickets 131, 141)"
-  },
   "components/setup/ProxiesTable.tsx delete /admin/proxies/1": {
     "class": "feature", "feature": "Proxies",
     "why": "fanin write: the proxy sits in one Relay's proxies.json"
@@ -200,11 +192,7 @@
     "why": "env-unset branch only; cell mode posts once per Creator with { accountId }"
   },
   "components/setup/FanvueConnectCard.tsx get /admin/fanvue/link/1": {
-    "class": "feature", "feature": "Fanvue Creator link",
-    "why": "Fanvue link runs on a single-box Relay only; Cells refuse it"
-  },
-  "components/setup/FanvueConnectCard.tsx post /admin/fanvue/link/start": {
-    "class": "feature", "feature": "Fanvue Creator link",
-    "why": "Fanvue link runs on a single-box Relay only; Cells refuse it"
+    "class": "dynamic",
+    "why": "The issued link ID embeds the initiating Cell; the scanner substitutes 1 for the ID"
   }
 }

@@ -175,7 +175,7 @@ async def heal_stranded_runs(s, owned: frozenset[str] | None) -> list[tuple[str,
     return healed
 
 
-async def _repair_replayed_run(receipt: object, account_id: str, text: str, op_kind: str, op_anchor: str,
+async def _repair_replayed_run(receipt: object, account_id: str, text: str | None, op_kind: str, op_anchor: str,
                                body: object) -> None:
     if not isinstance(receipt, dict):
         return
@@ -187,14 +187,21 @@ async def _repair_replayed_run(receipt: object, account_id: str, text: str, op_k
             _record_receipt(run, receipt, _receipt_time(receipt, datetime.utcnow()))
 
 
-async def close_run_if_unsent(mass_run_id: int | None, e: BaseException) -> None:
-    # Only a surely-unsent failure closes the run; one OF may have taken stays running for the boot heal.
-    if not mass_run_id or not send_ops.surely_unsent(e):
+async def close_failed_run(mass_run_id: int | None, e: BaseException, *, track_uncertain: bool = False) -> None:
+    if not mass_run_id:
+        return
+    if track_uncertain and send_ops.is_uncertain(e):
+        status = MASS_RUN_INTERRUPTED
+    elif send_ops.surely_unsent(e):
+        refused = proxy_refused(e) or (track_uncertain and isinstance(e, send_ops.SendRefused))
+        status = MASS_RUN_REFUSED if refused else MASS_RUN_FAILED
+    else:
+        # Only a surely-unsent failure closes the run; one OF may have taken stays running for the boot heal.
         return
     async with get_session() as s:
         mr = await s.get(MassRun, mass_run_id)
         if mr is not None and mr.status == MASS_RUN_RUNNING:
-            mr.status = MASS_RUN_REFUSED if proxy_refused(e) else MASS_RUN_FAILED
+            mr.status = status
             mr.completed_at = datetime.utcnow()
 
 
@@ -241,16 +248,25 @@ def mass_audience_refusal(args: dict, policy: AudiencePolicy, allowed: frozenset
 
 async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
     import audience_include as _audiences
+    fan_ids = platforms.for_account(account_id).mass_fan_ids
+    ledger = side_effect_gate.broadcast_gated(account_id)
+    dry = smd.is_dry_run(payload)
+    attr_kind = _attr_kind(payload)
+    attr_ref = payload.get("automation_ref")
+    op_kind, op_anchor = _op_kind_anchor(attr_kind, attr_ref, payload)
+    if fan_ids and op_anchor and not dry:
+        replay = await asyncio.to_thread(send_ops.completed_automated, account_id, op_kind, "mass",
+                                         op_anchor, body=payload)
+        if replay is not None:
+            await _repair_replayed_run(replay.result, account_id, None, op_kind, op_anchor, payload)
+            return {"replayed": True, "result": replay.result}
     if refused := await mass_gate(account_id, payload):
         return refused
-    fansly = side_effect_gate.broadcast_gated(account_id)
+    fansly = ledger and not fan_ids
     if fansly:
         audience_pol = await _audiences.automation_audience(account_id)
         if refused := mass_audience_refusal(payload, audience_pol, side_effect_gate.broadcast_allowed(account_id)):
             return refused
-    attr_kind = _attr_kind(payload)
-    attr_ref = payload.get("automation_ref")
-
     list_ids, exclude_list_ids = smd.list_ids_of(payload)
     async with get_session() as s:
         funnel_row = await _resolve_funnel(s, payload)
@@ -275,7 +291,6 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
         payload.get("exclude_replied_hours"), BROADCAST_DEFAULT_OUTBOUND_H)
     in_h = resolve_window_hours(
         payload.get("exclude_inbound_hours"), BROADCAST_DEFAULT_INBOUND_H)
-    dry = smd.is_dry_run(payload)
     if dry:
         excluded = [*excluded, *sorted(await _pending_send_ids_but_dry(account_id))]
 
@@ -419,7 +434,6 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
         audience_filter = smd.audience_filter(p, ref=attr_ref, fence=fence_attached,
                                               auto_exclude=auto_lid)
         mass_run_id = 0
-        op_kind, op_anchor = _op_kind_anchor(attr_kind, attr_ref, payload)
 
         # Minted right before the POST: a run row means handed to OF, never still waiting on the write gap.
         async def _mint(s, body: str | None = None) -> MassRun:
@@ -461,10 +475,10 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
             return client.send_mass_message(text=text, user_lists=list(p.user_lists), price=p.price,
                                             media_files=p.media_files, previews=p.previews, filters=p.filters,
                                             online_only=p.online_only, **audience)
-        body = wire or {"text": text, "price": p.price, "media_files": p.media_files}
+        body = payload if fan_ids else wire or {"text": text, "price": p.price, "media_files": p.media_files}
         claim = None
         write, paced = (lambda: send_ops.automated_sync(account_id, op_kind, "mass", op_anchor, _send, body=body)), {}
-        if fansly:
+        if ledger:
             try:
                 claim = await asyncio.to_thread(send_ops.automated_begin, account_id, op_kind, "mass", op_anchor,
                                                 body=body, ledger=True)
@@ -492,7 +506,7 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
         except Exception as e:
             if claim is not None:
                 claim.abort()
-            await close_run_if_unsent(mass_run_id, e)
+            await close_failed_run(mass_run_id, e, track_uncertain=fan_ids)
             if fansly and (reason := lacks_reason(e)):
                 return {"status": "skipped", "reason": reason}
             raise

@@ -273,6 +273,7 @@ async def case_purge_clears_on_disk_state_outside_the_account_dir():
     os.environ["BIO_FILES_DIR"] = str(tmp / "bio")
     try:
         proxy_registry.upsert({"label": "shared", "host": "h", "port": 1})
+        account_registry.upsert_account(other, platform="fansly")
         proxy_registry.assign_account("shared", other)
         proxy_registry.assign_account("shared", aid)
         stills = [d / aid / "1.jpg" for d in (vault_stills.THUMB_DIR, vault_stills.POSTER_DIR, vault_stills.IMAGE_DIR)]

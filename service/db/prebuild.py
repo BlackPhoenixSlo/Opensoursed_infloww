@@ -2,12 +2,24 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import sqlite3
 import sys
 import time
 from pathlib import Path
 
 log = logging.getLogger("of-relay.prebuild")
+DEFAULT_STMT_TIMEOUT_S = 15.0
+
+
+def _env_nonneg(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    val = float(raw)
+    if val < 0:
+        raise ValueError(f"{name} must be >= 0, got {val}")
+    return val
 
 
 def main(argv: list[str]) -> int:
@@ -15,6 +27,10 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: python -m db.prebuild <db path>", file=sys.stderr)
         return 2
+    stmt_s = _env_nonneg("OI_PREBUILD_STMT_S", DEFAULT_STMT_TIMEOUT_S)
+    total_s = _env_nonneg("OI_PREBUILD_TOTAL_S", 0.0)
+    with contextlib.suppress(OSError):
+        os.nice(10)
     path = Path(argv[0]).resolve()
     if not path.is_file():
         log.info("prebuild: %s missing, nothing to do", path)
@@ -28,7 +44,8 @@ def main(argv: list[str]) -> int:
         log.info("prebuild: fresh DB, left to first boot")
         return 0
 
-    sync_engine = schema_sync_engine(path)
+    busy_ms = min(30000, max(1000, int(stmt_s * 1000))) if stmt_s > 0 else 30000
+    sync_engine = schema_sync_engine(path, busy_timeout_ms=busy_ms)
     built: list[str] = []
     failed: list[str] = []
 
@@ -42,7 +59,14 @@ def main(argv: list[str]) -> int:
 
     t0 = time.monotonic()
     try:
-        catch_up_schema(sync_engine, perf=True, report=report)
+        catch_up_schema(
+            sync_engine,
+            perf=True,
+            report=report,
+            prebuild=True,
+            stmt_timeout_s=stmt_s or None,
+            deadline_at=(t0 + total_s) if total_s > 0 else None,
+        )
     finally:
         sync_engine.dispose()
     secs = time.monotonic() - t0

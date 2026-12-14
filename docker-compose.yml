@@ -225,6 +225,7 @@ services:
       # app's redirect URIs, comma-separated; unset = every link start is refused.
       FANVUE_CLIENT_ID: "${FANVUE_CLIENT_ID:-}"
       FANVUE_CLIENT_SECRET: "${FANVUE_CLIENT_SECRET:-}"
+      FANVUE_WEBHOOK_SECRET: "${FANVUE_WEBHOOK_SECRET:-}"
       FANVUE_REDIRECT_URIS: "${FANVUE_REDIRECT_URIS:-}"
       # Setup › "Try Browserbase login" (service/remote_login.py). Unset = the
       # card's start call fails with "BROWSERBASE_API_KEY is not set".

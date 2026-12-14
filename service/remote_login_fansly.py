@@ -70,6 +70,7 @@ def _pass_gates(page) -> None:
 def _open_login(page, wait_s: float) -> None:
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
+        rl.interrupt_point()
         _pass_gates(page)
         if any(rl.visible(page, lambda p: p.get_by_text(gate).filter(visible=True)) for gate in _GATES):
             rl.wait(page, rl.POLL_S)
@@ -171,4 +172,5 @@ def claim(session: dict[str, Any]) -> tuple[dict, dict]:
 
 def save(job: rl.RemoteLoginJob, claimed: tuple[dict, dict]) -> Path:
     me, session = claimed
-    return fansly_backend.save(session, me, nickname=job.nickname, make_active=job.make_active)
+    return fansly_backend.save(session, me, nickname=job.nickname,
+                               make_active=job.make_active and not job.needs_intake_binding)

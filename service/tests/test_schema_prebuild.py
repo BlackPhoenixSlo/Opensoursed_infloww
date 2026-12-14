@@ -52,9 +52,9 @@ def _strip() -> None:
         _sql(f"ALTER TABLE relay_events DROP COLUMN {_COL}")
 
 
-def _cli(path: Path) -> subprocess.CompletedProcess:
+def _cli(path: Path, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     other = Path(tempfile.gettempdir()) / f"prebuild_other_{uuid.uuid4().hex}.db"
-    env = {**os.environ, "DATABASE_URL": f"sqlite+aiosqlite:///{other}"}
+    env = {**os.environ, "DATABASE_URL": f"sqlite+aiosqlite:///{other}", **(extra_env or {})}
     out = subprocess.run([sys.executable, "-m", "db.prebuild", str(path)], cwd=SERVICE, env=env,
                          capture_output=True, text=True, timeout=120)
     assert not list(other.parent.glob(f"{other.stem}*")), "CLI touched the env's DB, not its argument"
@@ -227,6 +227,61 @@ def test_startup_after_prebuild_creates_no_index() -> None:
         log.removeHandler(cap)
         log.setLevel(level)
     assert not [m for m in cap.lines if "created missing index" in m], cap.lines
+
+
+def test_prebuild_preserves_offer_attempt_backfill_and_skips_destructive_steps() -> None:
+    _sql(
+        "DELETE FROM data_migrations WHERE name = '20261122_full_ai_offer_attempt'",
+        "DELETE FROM ai_decisions",
+        "ALTER TABLE ai_decisions DROP COLUMN offer_attempt_at",
+        "INSERT INTO ai_decisions (account_id, fan_id, mode, trigger_kind, trigger_key, route, heat, route_row, "
+        "question_version, status, offer_price_cents, created_at) "
+        "VALUES ('a1', 1001, 'live', 'fan_msg', 'tk1', 'offer', 5, 'r1', 'v1', 'sending', 1500, '2026-11-20 10:00:00')",
+        "CREATE INDEX IF NOT EXISTS ix_messages_account_fan_time ON messages (account_id, fan_id, created_at)",
+    )
+    try:
+        out = _cli(_harness.DB_PATH)
+        assert out.returncode == 0, out.stdout + out.stderr
+        c = sqlite3.connect(f"file:{_harness.DB_PATH}?mode=ro", uri=True)
+        try:
+            cols = {r[1] for r in c.execute("pragma table_info(ai_decisions)")}
+            ixs = {r[1] for r in c.execute("pragma index_list(messages)")}
+        finally:
+            c.close()
+        assert "offer_attempt_at" not in cols, "prebuild must leave offer_attempt_at to startup backfill"
+        assert "ix_messages_account_fan_time" in ixs, "prebuild must not drop retired indexes beside old relay"
+        asyncio.run(init_db())
+        c = sqlite3.connect(f"file:{_harness.DB_PATH}?mode=ro", uri=True)
+        try:
+            row = c.execute("SELECT offer_attempt_at, created_at FROM ai_decisions WHERE account_id='a1'").fetchone()
+            ixs_after = {r[1] for r in c.execute("pragma index_list(messages)")}
+        finally:
+            c.close()
+        assert row is not None and row[0] == row[1], row
+        assert "ix_messages_account_fan_time" not in ixs_after, "startup must still drop retired indexes"
+    finally:
+        _sql("DELETE FROM ai_decisions WHERE account_id = 'a1'")
+
+
+def test_prebuild_interrupts_over_budget_index_build() -> None:
+    _sql("DELETE FROM relay_events")
+    c = sqlite3.connect(str(_harness.DB_PATH), timeout=30)
+    try:
+        c.executemany("INSERT INTO relay_events (at, kind) VALUES (?, 'notice')",
+                      ((f"2026-01-01 00:00:{i % 60:02d}",) for i in range(150_000)))
+        c.commit()
+    finally:
+        c.close()
+    _sql(f"DROP INDEX IF EXISTS {_IX}")
+    try:
+        out = _cli(_harness.DB_PATH, extra_env={"OI_PREBUILD_STMT_S": "0.0001"})
+        log = out.stdout + out.stderr
+        assert out.returncode == 1, log
+        assert f"failed index {_IX}" in log, log
+        assert _IX not in _schema()[0]
+    finally:
+        _sql("DELETE FROM relay_events")
+        assert _cli(_harness.DB_PATH).returncode == 0
 
 
 def main() -> int:

@@ -16,9 +16,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
+from urllib.parse import urlparse
 
+import accounts
 from brand import BRAND_NAME
 import platforms
+import proxies as proxy_registry
 import remote_login_decide as decide
 from relay_host import live_server
 from remote_login_decide import OTP_VERIFY_S, STATE_OTP, STATE_TYPING
@@ -131,6 +134,7 @@ class RemoteLoginJob:
     expected_account_id: str | None = None
     proven_id: str | None = None
     moved_account_id: str | None = None
+    moved_ready: bool = True
     state: str = STATE_STARTING
     message: str = ""
     error: str | None = None
@@ -140,6 +144,7 @@ class RemoteLoginJob:
     finished_at: float | None = None
     _cancel: threading.Event = field(default_factory=threading.Event)
     _retry: threading.Event = field(default_factory=threading.Event)
+    _retry_mode: str | None = field(default=None, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     # Request threads only write the code (submit_otp); only the worker touches the page.
     _otp_code: str | None = field(default=None, repr=False)
@@ -150,6 +155,10 @@ class RemoteLoginJob:
 
     def __post_init__(self) -> None:
         self.login = driver(self.platform)
+
+    @property
+    def needs_intake_binding(self) -> bool:
+        return self.expected_account_id is None and platforms.get(self.platform).needs_bound_proxy_after_login
 
     def set_state(self, state: str, message: str = "") -> None:
         with self._lock:
@@ -189,16 +198,30 @@ class RemoteLoginJob:
             self._otp_seen.add(code)
             self.message = OTP_CHECKING
 
-    def ask_retry(self) -> None:
+    def ask_retry(self, mode: str | None = None) -> None:
+        if mode is not None and mode not in ("fill", "check"):
+            raise ValueError("retry mode must be 'fill' or 'check'")
         with self._lock:
             if self.state not in RETRY_STATES:
                 raise RemoteLoginConflict(f"nothing to fill or check right now (state: {self.state})")
+            self._retry_mode = "check" if self.state == decide.STATE_CHALLENGE else (mode or "fill")
             self._retry.set()
 
     def take_retry(self) -> bool:
-        asked = self._retry.is_set()
-        self._retry.clear()
-        return asked
+        with self._lock:
+            asked = self._retry.is_set()
+            self._retry.clear()
+            self._retry_mode = None
+            return asked
+
+    def take_retry_mode(self) -> str | None:
+        with self._lock:
+            if not self._retry.is_set():
+                return None
+            mode = self._retry_mode or ("fill" if self.state == STATE_TYPING else "check")
+            self._retry.clear()
+            self._retry_mode = None
+            return mode
 
     def otp_retry(self, message: str) -> None:
         with self._lock:
@@ -236,6 +259,7 @@ class RemoteLoginJob:
                 "error": self.error,
                 "account_id": self.account_id,
                 "moved_account_id": self.moved_account_id,
+                "moved_ready": self.moved_ready,
                 "session_file": self.session_file,
                 "proxy": self.proxy,
                 "proxy_label": self.proxy_label,
@@ -373,8 +397,13 @@ def _run_login(job: RemoteLoginJob, password: str) -> None:
             _type_credentials(page, job.email, password, job.login)
         except _Retry:
             _retry(job, page, context, password)
-        _drive_until_logged_in(job, page, context, retry=lambda: _retry(job, page, context, password))
-        _capture_and_persist(job, page, context)
+        except LoginFormError:
+            if job._retry.is_set():
+                _retry(job, page, context, password)
+            else:
+                raise
+        signed_uid = _drive_until_logged_in(job, page, context, retry=lambda: _retry(job, page, context, password))
+        _capture_and_persist(job, page, context, signed_uid=signed_uid)
 
     _serve(job, secrets=(password,), body=_body)
 
@@ -388,7 +417,7 @@ class LoginFailure(RuntimeError):
 def _serve(job: RemoteLoginJob, *, secrets: tuple[str | None, ...],
            body: Callable[[Any, Any], None]) -> None:
     log.info("remote login %s started platform=%s", job.id, job.platform)
-    _CURRENT.set(job)
+    cur_token = _CURRENT.set(job)
     try:
         with _browserbase_backend(job) as (context, page):
             body(page, context)
@@ -400,10 +429,12 @@ def _serve(job: RemoteLoginJob, *, secrets: tuple[str | None, ...],
         if isinstance(e, LoginFailure):
             kind = e.kind
         log.warning("remote login %s failed platform=%s kind=%s: %s", job.id, job.platform, kind, msg)
-        from creator_reservations import CreatorMoved
+        from creator_takeover import CreatorMoved
         job.moved_account_id = e.account_id if isinstance(e, CreatorMoved) else None
+        job.moved_ready = e.ready if isinstance(e, CreatorMoved) else True
         job.fail(msg)
     finally:
+        _CURRENT.reset(cur_token)
         if not job.is_terminal():
             job.fail("login ended without capturing a session")
         job.forget_secrets()
@@ -547,8 +578,27 @@ class LoginFormError(LoginFailure):
     pass
 
 
+def trusted_origin(page, login: LoginDriver) -> bool:
+    url = getattr(page, "url", None)
+    if not isinstance(url, str):
+        return True
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    home_host = (urlparse(login.HOME).hostname or "").lower()
+    if parsed.scheme != "https" or not host or not home_host:
+        return False
+    return host == home_host or host == f"www.{home_host}"
+
+
+def require_trusted_origin(page, login: LoginDriver) -> None:
+    if not trusted_origin(page, login):
+        raise LoginFormError(f"refused to enter credentials outside {login.SITE}", kind="untrusted_origin")
+
+
 def _type_credentials(page, email: str, password: str, login: LoginDriver) -> None:
+    require_trusted_origin(page, login)
     login.fill_login_form(page, email, password)
+    require_trusted_origin(page, login)
     login.submit_login_form(page)
 
 
@@ -560,10 +610,26 @@ def form_missing(page, site: str, wait_s: float) -> LoginFormError:
 
 
 def await_form(page, field, site: str, wait_s: float) -> None:
-    try:
-        field.wait_for(state="visible", timeout=int(wait_s * 1000))
-    except Exception:  # noqa: BLE001
-        raise form_missing(page, site, wait_s) from None
+    interrupt_point()
+    if _CURRENT.get() is None or wait_s <= POLL_S:
+        try:
+            field.wait_for(state="visible", timeout=int(wait_s * 1000))
+            return
+        except Exception:  # noqa: BLE001
+            raise form_missing(page, site, wait_s) from None
+    remaining = float(wait_s)
+    while remaining > 0:
+        interrupt_point()
+        slice_s = min(POLL_S, remaining)
+        t0 = time.monotonic()
+        try:
+            field.wait_for(state="visible", timeout=int(slice_s * 1000))
+            return
+        except Exception:  # noqa: BLE001
+            elapsed = time.monotonic() - t0
+            remaining -= max(elapsed, slice_s)
+    interrupt_point()
+    raise form_missing(page, site, wait_s)
 
 
 def _possessive(site: str) -> str:
@@ -583,6 +649,10 @@ def interrupt_point() -> None:
 def fill_verified(field, value: str, what: str, site: str) -> None:
     for attempt in range(FILL_ATTEMPTS):
         interrupt_point()
+        job = _CURRENT.get()
+        page = getattr(field, "page", None)
+        if job is not None and page is not None:
+            require_trusted_origin(page, job.login)
         try:
             if attempt == 0:
                 field.fill(value, timeout=FIELD_TIMEOUT_MS)
@@ -706,8 +776,8 @@ def _enter_otp(job: RemoteLoginJob, page, code: str) -> bool:
 
 def _retry(job: RemoteLoginJob, page, context, password: str) -> None:
     login = job.login
-    while job.take_retry():
-        if job.state != STATE_TYPING or login.logged_in(page, context) or _detect_otp(page, login):
+    while (mode := job.take_retry_mode()) is not None:
+        if mode == "check" or job.state != STATE_TYPING or login.logged_in(page, context) or _detect_otp(page, login):
             return
         check(job, CAPTURE_RESERVE_S)
         job.set_state(STATE_TYPING, f"filling the {login.SITE} login again")
@@ -720,12 +790,16 @@ def _retry(job: RemoteLoginJob, page, context, password: str) -> None:
 def _refill(job: RemoteLoginJob, page, password: str) -> None:
     login = job.login
     for wait_s in (RETRY_PEEK_S, RETRY_FORM_WAIT_S):
+        if wait_s == RETRY_PEEK_S and not trusted_origin(page, login):
+            continue
         if wait_s == RETRY_FORM_WAIT_S:
             if _detect_otp(page, login):
                 return
             goto(page, login.HOME, timeout_ms=RETRY_NAV_MS)
         try:
+            require_trusted_origin(page, login)
             login.fill_login_form(page, job.email, password, wait_s=wait_s)
+            require_trusted_origin(page, login)
         except LoginFormError as e:
             log.info("remote login %s retry: no form to fill (%s)", job.id, e.kind)
             continue
@@ -779,7 +853,6 @@ def _poll(job: RemoteLoginJob, page, context) -> decide.Poll:
 
 
 def bind_proxy(job: RemoteLoginJob, account_id: str) -> None:
-    import proxies as proxy_registry
     import proxy_health
 
     if job.proxy_defaulted and job.proxy in (PROXY_INFLOWWW, PROXY_NONE):
@@ -802,14 +875,17 @@ def proxy_text(job: RemoteLoginJob) -> str:
     return "no proxy (server IP)"
 
 
-def _capture_and_persist(job: RemoteLoginJob, page, context) -> None:
+def _capture_and_persist(job: RemoteLoginJob, page, context, *, signed_uid: str | None = None) -> None:
     login = job.login
     job.set_state(STATE_CAPTURING, "capturing session")
     uid, captured = login.capture(job, page, context)
+    if signed_uid is not None and signed_uid != getattr(login, "_SIGNED_IN", None) and str(signed_uid) != str(uid):
+        raise LoginFormError(
+            f"{login.SITE} signed in as account {signed_uid}, but captured account {uid}")
     if job.expected_account_id is not None and uid != job.expected_account_id:
         raise LoginFormError(f"{login.SITE} signed in as account {uid}; expected account {job.expected_account_id}")
     import creator_takeover
-    token = creator_takeover.proven_login.set(True)
+    token = creator_takeover.set_proven(job.platform, uid)
     try:
         _persist(job, login, uid, captured)
     finally:
@@ -817,21 +893,47 @@ def _capture_and_persist(job: RemoteLoginJob, page, context) -> None:
 
 
 def _persist(job: RemoteLoginJob, login, uid: str, captured) -> None:
-    claimed = login.claim(captured)
-    reserve_proven(uid, job)
     check(job)
-    if job.proxy_defaulted or job.proxy != PROXY_NONE:
-        try:
-            bind_proxy(job, uid)
-        except Exception as e:  # noqa: BLE001
-            import proxies as proxy_registry
-            why = proxy_registry.scrub_pool_secrets(str(e))
-            raise RuntimeError(
-                f"binding {proxy_text(job)} failed ({why}); nothing was saved (one egress)") from e
-
-    path = login.save(job, claimed)
+    saved = False
+    try:
+        spec = platforms.get(job.platform)
+        if job.needs_intake_binding:
+            reserve_proven(uid, job)
+            check(job)
+            with (
+                accounts.platform_admission(uid, job.platform),
+                proxy_registry.provisional_binding(uid, job.platform),
+            ):
+                _bind_for_persist(job, uid, intake=True)
+                check(job)
+                claimed = login.claim(captured)
+                check(job)
+                with proxy_registry.hold_intake_binding(uid) as bound:
+                    path = login.save(job, claimed)
+                    saved = True
+            if job.make_active:
+                accounts.set_active_account_id(path.parent.name)
+        else:
+            claimed = login.claim(captured)
+            reserve_proven(uid, job)
+            check(job)
+            if spec.bind_login_proxy and (job.proxy_defaulted or job.proxy != PROXY_NONE):
+                _bind_for_persist(job, uid)
+            path = login.save(job, claimed)
+            saved = True
+            bound = proxy_registry.get_for_account(path.parent.name) if spec.needs_bound_proxy_after_login else None
+    except BaseException as e:
+        if not saved and os.environ.get("OI_CELL_MAP"):
+            import creator_takeover
+            if not isinstance(e, creator_takeover.CreatorMoved):
+                import creator_reservations
+                creator_reservations.release_on_control(job.platform, uid)
+        raise
     aid = path.parent.name
     with job._lock:
+        if bound is not None:
+            job.proxy = PROXY_INFLOWWW if proxy_registry.is_pool(bound) else PROXY_CUSTOM
+            job.proxy_label = bound.get("label", "") if job.proxy == PROXY_CUSTOM else ""
         job.account_id = aid
         job.session_file = path.name
 
@@ -841,3 +943,14 @@ def _persist(job: RemoteLoginJob, login, uid: str, captured) -> None:
     else:
         message = f"session captured; {proxy_text(job)} attached for all later traffic"
     job.set_state(STATE_DONE, message)
+
+
+def _bind_for_persist(job: RemoteLoginJob, uid: str, *, intake: bool = False) -> None:
+    try:
+        if intake:
+            with proxy_registry.check_intake_binding(uid):
+                bind_proxy(job, uid)
+        else:
+            bind_proxy(job, uid)
+    except Exception:
+        raise RuntimeError("proxy binding failed; the session was not saved") from None

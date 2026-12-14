@@ -9,11 +9,14 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Mapping
+from typing import Any, AsyncIterator, Callable, Iterator, Mapping
 
 import requests
 
 import accounts as account_registry
+import cell_mode
+from platform_metadata import FANVUE
+import proxies
 import secrets_store
 from revenue_tick import TickResult
 from side_effect_gate import PLATFORM_LACKS_PREFIX, WRITE_REFUSED_STATUS
@@ -25,13 +28,13 @@ if str(_FANVUE_PKG) not in sys.path:
 
 from fanvue_client import FanvueAPIError as APIError  # noqa: E402,F401
 from fanvue_client import (P0, P1, P3, FanvueAppConfigError, FanvueAuthDead, FanvueBlocked, FanvueConflict,  # noqa: E402,F401
-                           FanvueCursorLost, FanvueClient, FanvueInProgress, FanvueNotFound, FanvueNoteConflict,
+                           FanvueCursorLost, FanvueClient, FanvueGrantBusy, FanvueInProgress, FanvueNotFound, FanvueNoteConflict,
                            FanvueRateLimited,
                            FanvueRefused, FanvueUnavailable, FanvueUnreachable, StaticGrant, retry_after, safe_code)
 import fanvue_ids  # noqa: E402
 from fanvue_ids import UnknownAlias  # noqa: E402
 from fanvue_promos import promo_body  # noqa: E402
-from fanvue_grant import GrantStore, fence, grant_lock, superseded  # noqa: E402,F401
+from fanvue_grant import GrantStore, fence, grant_lock, superseded, token_key_configured  # noqa: E402,F401
 from fanvue_poll import CURSOR_FILENAME, FanvuePoller  # noqa: E402
 from fanvue_dm import FanvueMediaNotReady  # noqa: E402,F401
 from fanvue_shim import FanvueShimClient  # noqa: E402,F401
@@ -39,7 +42,7 @@ from fanvue_subscribers import renewal_withheld, shown_subscribers  # noqa: E402
 
 Shim = FanvueShimClient
 
-SESSION_FILENAME = "fanvue_session.json"
+SESSION_FILENAME = FANVUE.session_file
 
 transport: Any = None
 cdn: Any = None
@@ -60,8 +63,27 @@ def session_path(account_id: str) -> Path:
 
 
 def app_keys() -> tuple[str, str] | None:
+    if os.environ.get("OI_CELL_MAP") and not token_key_configured():
+        return None
     cid, secret = secrets_store.get("FANVUE_CLIENT_ID"), secrets_store.get("FANVUE_CLIENT_SECRET")
     return (cid, secret) if cid and secret else None
+
+
+@contextlib.contextmanager
+def _refresh_scope(account_id: str) -> Iterator[Callable[[], None] | None]:
+    if not cell_mode.cells_on() and not os.environ.get("OI_LEGACY_CELL"):
+        yield None
+        return
+
+    def check_owner() -> None:
+        if not cell_mode.live_owner(FANVUE.key, account_id):
+            raise FanvueGrantBusy("POST", "/oauth2/token", None, "not_owner")
+        if cell_mode.writes_paused():
+            raise FanvueGrantBusy("POST", "/oauth2/token", None, "cell_held")
+
+    with cell_mode.track_writes():
+        check_owner()
+        yield check_owner
 
 
 def get_client(account_id: str) -> FanvueShimClient:
@@ -71,14 +93,33 @@ def get_client(account_id: str) -> FanvueShimClient:
             return cached
         if not session_path(account_id).exists():
             raise FanvueAuthDead("load", "grant", None, "no_grant")
-        store = GrantStore(session_path(account_id), transport=http(), app_keys=app_keys)
-        client = FanvueShimClient(account_id, transport=transport, grant_store=store, http=cdn, clock=clock,
+        route = transport if transport is not None else CreatorHTTP(account_id)
+        store = GrantStore(session_path(account_id), transport=route, app_keys=app_keys,
+                           refresh_scope=lambda: _refresh_scope(account_id))
+        client = FanvueShimClient(account_id, transport=route, grant_store=store, http=cdn, clock=clock,
                                   sleep=sleep, priority=PRIORITY.get)
         _pool[account_id] = client
         return client
 
 
 _session: requests.Session | None = None
+
+
+class CreatorHTTP(requests.Session):
+    def __init__(self, account_id: str):
+        super().__init__()
+        self.trust_env = False
+        self.account_id = account_id
+
+    def request(self, method, url, **kwargs):
+        route = proxies.egress(proxies.registry(), self.account_id, platform=FANVUE.key)
+        if isinstance(route, proxies.Refuse):
+            raise requests.ConnectionError("Fanvue egress unavailable")
+        kwargs["proxies"] = proxies.proxies_dict_for_requests(route.entry) if isinstance(route, proxies.Proxy) else {}
+        try:
+            return super().request(method, url, **kwargs)
+        except requests.RequestException:
+            raise requests.ConnectionError("Fanvue egress request failed") from None
 
 
 def http() -> Any:
@@ -116,11 +157,13 @@ ANY_FENCE = object()
 
 
 def save(tokens: Mapping[str, Any], me: Mapping[str, str], *, client_id: str, make_active: bool = True,
-         expect: object = ANY_FENCE) -> Path:
+         expect: object = ANY_FENCE, check_owner: Callable[[], None] | None = None) -> Path:
     account_id = me["uuid"]
     path = session_path(account_id)
     adir = account_registry.account_dir(account_id)
     with grant_lock(path):
+        if check_owner is not None:
+            check_owner()
         if expect is not ANY_FENCE and grant_fence(account_id) != expect:
             raise RelinkRaced("the creator was relinked or deleted while this consent was open")
         new_dir = not adir.exists()

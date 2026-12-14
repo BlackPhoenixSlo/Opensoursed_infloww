@@ -333,7 +333,7 @@ Leaves: `evidence/D-4-tools-*.txt`; sqlite3, restic and caddy on box A; `oi-buck
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
 FLEET legacy-env | keep D-5-legacy-env
-echo "on box A add those 5 lines as 'KEY: \"value\"' (AE's override uses the map form) under the relay service's environment: in $CK/docker-compose.override.yml, then press enter"; read -r _ </dev/tty
+echo "on box A add those 5 lines as 'KEY: \"value\"' under the relay service's environment in $CK/docker-compose.override.yml. For legacy Fanvue relinks, add '/opt/oi/placement:/oi/cell:ro' under that relay service's volumes. Then press enter"; read -r _ </dev/tty
 ssh -n "$BOX" "set -eu; cd '$CK'
   svc=\$(docker inspect -f '{{index .Config.Labels \"com.docker.compose.service\"}}' '$RELAY_C')
   case \"\$svc\" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*) echo 'invalid relay service label' >&2; exit 1;; esac
@@ -345,6 +345,8 @@ curl -sS -o /dev/null -w 'site=%{http_code}\n' https://agency.example/ | keep D-
 
 Expect: `OI_LEGACY_CELL=<agency>`, `OI_CELL_ID=s00`, `OI_EPOCH=1`, then `site=200`. `legacy-env` reads the wave-1 map, so `OI_ACCOUNTS` already leaves out the canaries. Until C-2 nothing sends the old relay the front door's `X-Cell-Expect` header, so AE behaves exactly as before; the entry cut's fence restarts the container with this env kept. The relay refuses to start on a half-set env (log names the missing key): remove the lines and `docker compose up -d` again to undo. Post-cut's `legacy` line reads this env.
 Leaves: `evidence/D-5-legacy-*.txt`; the 5 `OI_*` lines in AE's override.
+
+Legacy Fanvue relinks read live Placement through the managed legacy relay's read-only `/opt/oi/placement:/oi/cell` Compose mount. The mapped legacy Cell must still own the Creator when OAuth starts and when the grant is saved.
 
 **D-6. Pin the cut's images.** (OWNER RUNS, 1 min, after H-1. Box A's cron runs `docker image prune -af --filter until=24h` at a random time 00:00–06:00; an image no container uses is deleted)
 

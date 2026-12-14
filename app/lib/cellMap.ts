@@ -47,6 +47,7 @@ let sharedGrey: ReadonlySet<string> = new Set();
 let upd: CellUpdating = CELLS_OK;
 let shownUpd: CellUpdating = CELLS_OK;
 let quiet: ReadonlySet<string> = new Set();
+let anyDownAccounts: ReadonlySet<string> = new Set();
 let downCells: readonly DownCell[] = [];
 let mapGrey: readonly string[] = [];
 let streamGrey: ReadonlySet<string> = new Set();
@@ -83,18 +84,21 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
     if (flight !== pending) return m;
     if (!Array.isArray(m.accounts) || !Array.isArray(m.cells)) throw new Error("Invalid Cell map");
     if (!map || cellToken(map) !== cellToken(m)) {
+      const sameActor = map?.actor === m.actor;
+      const nextCells = new Set(m.accounts.map((a) => a.cell));
       sources = { ...initialSources };
       inboxQueries.clear();
       hold = { ...INITIAL_HOLD, downSince: hold.downSince };
-      upd = cellUpdatingReducer(CELLS_OK, { type: "cells", cells: m.accounts.map((a) => a.cell) });
-      for (const t of probes.values()) clearTimeout(t);
-      probes.clear();
-      outages.clear();
-      clearQuiet();
-      probeGaps.clear();
+      upd = cellUpdatingReducer(sameActor ? upd : CELLS_OK, { type: "cells", cells: m.accounts.map((a) => a.cell) });
+      for (const [cell, t] of [...probes]) if (!sameActor || !nextCells.has(cell)) { clearTimeout(t); probes.delete(cell); }
+      for (const cell of [...outages.keys()]) if (!sameActor || !nextCells.has(cell)) outages.delete(cell);
+      for (const [cell, t] of [...quietTimers]) if (!sameActor || !nextCells.has(cell)) { clearTimeout(t); quietTimers.delete(cell); }
+      for (const cell of [...downAt.keys()]) if (!sameActor || !nextCells.has(cell)) downAt.delete(cell);
+      for (const cell of [...probeGaps.keys()]) if (!sameActor || !nextCells.has(cell)) probeGaps.delete(cell);
       doubts.clear();
       map = m;
       armFollowUps();
+      wakeQuietWaiters();
     }
     mapGrey = [];
     mapFreshUntil = Date.now() + REFRESH_INTERVAL_MS;
@@ -146,6 +150,7 @@ export function forgetCellMap(): void {
   downCells = [];
   shownUpd = CELLS_OK;
   quiet = new Set();
+  anyDownAccounts = new Set();
   grey = new Set();
   sharedGrey = new Set();
   loading = new Set();
@@ -207,10 +212,15 @@ function regrey(): boolean {
   const fallback = (select: (s: CellsState) => ReadonlySet<string>) =>
     [...select(sources.roster), ...select(sources.seed)].filter((id) => !answered.has(id));
   const now = Date.now();
-  shownUpd = shownDown(upd, loudCells);
+  shownUpd = shownDown(upd);
   const down = chipAccounts(shownUpd, map?.accounts ?? []);
-  const onDownCell = new Set(chipAccounts(upd, map?.accounts ?? []).flatMap((d) => d.accounts.map((a) => a.account_id)));
-  const q = new Set([...onDownCell].filter((id) => !down.some((d) => d.accounts.some((a) => a.account_id === id))));
+  const allDown = chipAccounts(upd, map?.accounts ?? []);
+  const allDownKeys = new Set(allDown.flatMap((d) => d.accounts.map((a) => downKey(a.platform, a.account_id))));
+  const anyDownChanged = !sameAccounts(allDownKeys, anyDownAccounts);
+  if (anyDownChanged) anyDownAccounts = allDownKeys;
+  const loudIds = new Set(down.flatMap((d) => d.accounts.map((a) => a.account_id)));
+  const onDownCell = new Set(allDown.flatMap((d) => d.accounts.map((a) => a.account_id)));
+  const q = new Set(allDown.flatMap((d) => d.accounts).filter((a) => !loudIds.has(a.account_id)).map((a) => a.account_id));
   const quietChanged = !sameAccounts(q, quiet);
   if (quietChanged) quiet = q;
   const loud = (ids: Iterable<string>) => [...ids].filter((id) => !q.has(id));
@@ -219,7 +229,11 @@ function regrey(): boolean {
   const sharedChanged = !sameAccounts(shared, sharedGrey);
   if (sharedChanged) sharedGrey = shared;
   const g = new Set([...shared, ...loud([...inboxQueries.values()].flatMap((s) => [...greyAccounts(s)]))]);
-  const downSame = down.length === downCells.length && down.every((d, i) => d.cell === downCells[i].cell);
+  const downSame = down.length === downCells.length && down.every((d, i) =>
+    d.cell === downCells[i].cell
+    && d.accounts.length === downCells[i].accounts.length
+    && d.accounts.every((a, j) =>
+      a.account_id === downCells[i].accounts[j].account_id && a.platform === downCells[i].accounts[j].platform));
   if (!downSame) downCells = down;
   const sharedPending = new Set(loud([...loadingAccounts(sources.inbox), ...fallback(loadingAccounts)]).filter((id) => !shared.has(id)));
   const pending = new Set(loud([...sharedPending, ...[...inboxQueries.values()].flatMap((s) => [...loadingAccounts(s)])])
@@ -239,7 +253,7 @@ function regrey(): boolean {
   const shown = new Set([...held].filter((id) => !g.has(id) && !pending.has(id)));
   const heldChanged = !sameAccounts(shown, reconnecting);
   if (heldChanged) reconnecting = shown;
-  return quietChanged || heldChanged || !downSame || sharedChanged || greyChanged || sharedLoadingChanged || loadingChanged || causesChanged || rereadingChanged;
+  return anyDownChanged || quietChanged || heldChanged || !downSame || sharedChanged || greyChanged || sharedLoadingChanged || loadingChanged || causesChanged || rereadingChanged;
 }
 
 const upListeners = new Set<(cell: string) => void>();
@@ -252,29 +266,65 @@ const probeGaps = new Map<string, number>();
 const PROBE_MAX_MS = 10_000;
 const downAt = new Map<string, number>();
 const quietTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const loudCells = new Set<string>();
+const quietWaiters = new Set<() => void>();
 let quietMs = CELL_QUIET_MS;
 
 export function setCellQuietMsForTests(ms: number): void {
   quietMs = ms;
 }
 
+function wakeQuietWaiters(): void {
+  for (const fn of [...quietWaiters]) fn();
+}
+
 function clearQuiet(): void {
   for (const t of quietTimers.values()) clearTimeout(t);
   quietTimers.clear();
   downAt.clear();
-  loudCells.clear();
+  wakeQuietWaiters();
 }
 
-export function cellQuietWait(accountId: string): Promise<void> {
-  const cell = map?.accounts.find((a) => a.account_id === accountId)?.cell;
+function cellForAccount(accountId: string, platform?: string | null): string | undefined {
+  if (!map) return undefined;
+  if (platform) {
+    const key = downKey(platform, accountId);
+    return map.accounts.find((a) => downKey(a.platform, a.account_id) === key)?.cell;
+  }
+  const hits = map.accounts.filter((a) => a.account_id === accountId);
+  if (hits.length === 0) return undefined;
+  const cells = new Set(hits.map((a) => a.cell));
+  return cells.size === 1 ? hits[0].cell : undefined;
+}
+
+export function cellIsQuiet(cell: string): boolean {
+  return upd.down.includes(cell) && !upd.loud.includes(cell);
+}
+
+export function cellQuietLeftMs(accountId: string, platform?: string | null): number {
+  const cell = cellForAccount(accountId, platform);
   const since = cell === undefined ? undefined : downAt.get(cell);
-  const left = since === undefined ? 0 : since + quietMs - Date.now();
-  if (left <= 0) return Promise.resolve();
+  return since === undefined ? 0 : Math.max(0, since + quietMs - Date.now());
+}
+
+export function cellQuietWait(accountId: string, platform?: string | null, maxDeadline?: number): Promise<void> {
+  const deadline = maxDeadline ?? Date.now() + quietMs;
+  const remaining = () => Math.min(cellQuietLeftMs(accountId, platform), Math.max(0, deadline - Date.now()));
+  if (remaining() <= 0) return Promise.resolve();
   return new Promise((resolve) => {
-    const done = () => { clearTimeout(t); off(); resolve(); };
-    const t = setTimeout(done, left);
-    const off = onCellsUp((up) => { if (up === cell) done(); });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      clearTimeout(timer);
+      quietWaiters.delete(check);
+      resolve();
+    };
+    const check = () => {
+      clearTimeout(timer);
+      const left = remaining();
+      if (left <= 0) return stop();
+      timer = setTimeout(check, left);
+    };
+    quietWaiters.add(check);
+    check();
   });
 }
 let outageSeq = 0;
@@ -287,19 +337,25 @@ export function onCellsUp(fn: (cell: string) => void): () => void {
 function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): boolean {
   if (!map || scope !== cellToken(map)) return false;
   if (!down) doubts.delete(cell);
-  const next = cellUpdatingReducer(upd, down ? { type: "down", cell } : { type: "ready", cell });
+  const next = cellUpdatingReducer(upd, down ? { type: "down", cell, loud: quietMs <= 0 } : { type: "ready", cell });
   if (next === upd) return false;
   upd = next;
   if (down) {
     outages.set(cell, ++outageSeq);
     downAt.set(cell, Date.now());
-    if (quietMs <= 0) loudCells.add(cell);
-    else quietTimers.set(cell, setTimeout(() => { loudCells.add(cell); if (regrey()) emit(); }, quietMs));
+    clearTimeout(quietTimers.get(cell));
+    if (quietMs > 0) {
+      quietTimers.set(cell, setTimeout(() => {
+        quietTimers.delete(cell);
+        const loud = cellUpdatingReducer(upd, { type: "loud", cell });
+        if (loud !== upd) { upd = loud; if (regrey()) emit(); }
+        wakeQuietWaiters();
+      }, quietMs));
+    }
     probeLater(cell);
   } else {
     outages.delete(cell);
     downAt.delete(cell);
-    loudCells.delete(cell);
     clearTimeout(quietTimers.get(cell));
     quietTimers.delete(cell);
     probeGaps.delete(cell);
@@ -309,7 +365,10 @@ function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): boo
     for (const query of [...inboxQueries.keys()]) dispatch({ type: "up", scope: cellToken(map), cell }, "inbox", query);
   }
   if (regrey()) emit();
-  if (!down) for (const fn of upListeners) fn(cell);
+  if (!down) {
+    wakeQuietWaiters();
+    for (const fn of upListeners) fn(cell);
+  }
   return true;
 }
 
@@ -338,8 +397,8 @@ function noteVerdict(cell: string, verdict: CellVerdict, scope = cellScopeToken(
   return false;
 }
 
-export function noteAccountRead(accountId: string, error?: unknown, controlWait = false): void {
-  const cell = map?.accounts.find((a) => a.account_id === accountId)?.cell;
+export function noteAccountRead(accountId: string, error?: unknown, controlWait = false, platform?: string | null): void {
+  const cell = cellForAccount(accountId, platform);
   if (!cell) return;
   const prev = hold;
   reduceHold(error === undefined ? { type: "read", ok: [accountId], failed: [] } : { type: "read", ok: [], failed: [accountId] });
@@ -469,7 +528,7 @@ export function useLoadingAccounts(): ReadonlySet<string> {
 }
 
 export function useInboxCellStatus(query: Query | undefined): {
-  grey: ReadonlySet<string>; loading: ReadonlySet<string>; rereading: ReadonlySet<string>; inbox?: CellsState; causes: ReadonlyMap<string, WaitCause>;
+  grey: ReadonlySet<string>; loading: ReadonlySet<string>; rereading: ReadonlySet<string>; quiet: ReadonlySet<string>; inbox?: CellsState; causes: ReadonlyMap<string, WaitCause>;
 } {
   const snapshot = () => query ? sharedGrey : grey;
   const pendingSnapshot = () => query ? sharedLoading : loading;
@@ -483,6 +542,7 @@ export function useInboxCellStatus(query: Query | undefined): {
     grey: inbox ? new Set([...shared, ...[...greyAccounts(inbox)].filter((id) => !hush.has(id))]) : shared,
     loading: inbox ? new Set([...pending, ...[...loadingAccounts(inbox)].filter((id) => !hush.has(id))]) : pending,
     rereading: inbox ? new Set([...sharedReread, ...rereadingAccounts(inbox)]) : sharedReread,
+    quiet: hush,
     inbox,
     causes: inbox ? queryCauses(why, inboxCauses(inbox)) : why,
   }), [shared, pending, inbox, why, sharedReread, hush]);
@@ -504,6 +564,10 @@ export const downKey = (platform: string | null | undefined, accountId: string) 
 export function useDownAccounts(): ReadonlySet<string> {
   const down = useDownCells();
   return useMemo(() => new Set(down.flatMap((d) => d.accounts.map((a) => downKey(a.platform, a.account_id)))), [down]);
+}
+
+export function useAnyDownAccounts(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribe, () => anyDownAccounts, () => anyDownAccounts);
 }
 
 export function cellIsDown(e: unknown): boolean {

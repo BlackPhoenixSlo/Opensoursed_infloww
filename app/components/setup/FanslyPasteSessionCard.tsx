@@ -37,7 +37,7 @@ export default function FanslyPasteSessionCard({ onLinked, initialNickname = "",
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const connectM = useMutation<FanslySessionResponse, RelayError, FanslySessionBody>({
-    mutationFn: (body) => relay.post<FanslySessionResponse>("/admin/session/fansly", body),
+    mutationFn: (body) => relay.post<FanslySessionResponse>("/admin/session/fansly", body, { cellAccountId: body.accountId }),
   });
 
   async function submit() {

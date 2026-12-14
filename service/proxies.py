@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import contextvars
+import fcntl
 import hashlib
 import json
 import logging
@@ -8,12 +12,14 @@ import random
 import re
 import statistics
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import AbstractSet, Any, Callable, Mapping
+from urllib.parse import quote
 
 from brand import BRAND_NAME
+from platform_metadata import ADMITTED_PLATFORMS, proxy_account_ids, proxy_conflicts, proxy_identity, requires_proxy
 from proxy_group import failover_group, is_pool
 from speed_probe import QUALITY_KINDS
 
@@ -22,6 +28,13 @@ REGISTRY_PATH = HERE / "proxies.json"
 
 _lock = threading.Lock()
 log = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def lock_registry():
+    with REGISTRY_PATH.with_name(f"{REGISTRY_PATH.name}.lock").open("a") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        yield
 
 
 def _empty() -> dict[str, Any]:
@@ -112,14 +125,103 @@ class EgressRefused(RegistryUnreadable):
     pass
 
 
-def egress(reg: Registry, account_id: str, session_filename: str | None = None) -> Proxy | Direct | Refuse:
+class BindingConflict(ValueError):
+    pass
+
+
+_binding_owner: contextvars.ContextVar[str | None] = contextvars.ContextVar("proxy_binding_owner", default=None)
+
+
+@dataclass(frozen=True)
+class _PendingBinding:
+    platform: str
+    checked: bool = False
+    rollback: bool = False
+    previous: dict[str, Any] | None = None
+    previous_platform: str | None = None
+    target: dict[str, Any] | None = None
+
+
+_pending_bindings: dict[str, _PendingBinding] = {}
+
+
+@contextlib.contextmanager
+def check_intake_binding(aid: str):
+    token = _binding_owner.set(aid)
+    try:
+        yield
+        with _lock:
+            if not _pending_bindings[aid].checked:
+                with lock_registry():
+                    _save_checked(_load_for_write(), assignment=aid)
+    finally:
+        _binding_owner.reset(token)
+
+
+@contextlib.contextmanager
+def provisional_binding(aid: str, platform: str):
+    with _lock:
+        if aid in _pending_bindings:
+            raise BindingConflict("proxy binding already pending")
+        _pending_bindings[aid] = _PendingBinding(platform)
+    rollback = True
+    try:
+        yield
+        rollback = False
+    finally:
+        try:
+            with _lock, lock_registry():
+                pending = _pending_bindings[aid]
+                if rollback:
+                    _pending_bindings[aid] = replace(pending, rollback=True)
+                _finish_provisional_binding(aid)
+            if pending.previous is not None or (rollback and pending.target is not None):
+                _sync_bindings()
+        except Exception as exc:
+            log.warning("proxy_binding_cleanup_failed rollback=%s (%s)", rollback, type(exc).__name__)
+
+
+@contextlib.contextmanager
+def hold_intake_binding(aid: str):
+    with _lock, lock_registry():
+        bound = _account_entry(_load_for_write(), aid)
+        if bound is None or not _same_binding(bound, _pending_bindings[aid].target):
+            raise BindingConflict("proxy binding changed during login; retry")
+        yield bound
+
+
+def _same_binding(a: dict | None, b: dict | None) -> bool:
+    return a is b or (a is not None and b is not None and a["label"] == b["label"] and same_endpoint(a, b))
+
+
+def _finish_provisional_binding(aid: str) -> None:
+    pending = _pending_bindings[aid]
+    if pending.rollback and pending.target is not None and not _same_binding(pending.previous, pending.target):
+        data = _load_for_write()
+        target = _account_entry(data, aid)
+        if target is not None and _same_binding(target, pending.target):
+            previous = pending.previous
+            available = by_label(data, previous["label"]) if previous is not None else None
+            if available is not None and _same_binding(previous, available):
+                _bind(data, available["label"], aid)
+            else:
+                target["assigned_account_ids"] = [other for other in ids_on(target) if other != aid]
+                _sync_legacy_singular(target)
+            save(data)
+    _pending_bindings.pop(aid)
+
+
+def egress(reg: Registry, account_id: str, session_filename: str | None = None, *,
+           platform: str | None = None) -> Proxy | Direct | Refuse:
     # No good read and no way to tell if the account is proxied: Refuse, since going direct would show OF the host IP for a proxied Creator.
     data = _known(reg)
     if data is None:
         return Refuse("proxies.json is unreadable and was never read whole: egress unknown")
     p = _account_entry(data, account_id) or _session_entry(data, session_filename)
     if p is not None:
-        return Proxy(p)
+        return Proxy(p) if proxy_identity(p) is not None else Refuse("bound proxy endpoint is invalid")
+    if requires_proxy(platform):
+        return Refuse("Creator has no bound proxy")
     return Direct()
 
 
@@ -138,9 +240,137 @@ def no_proxy(account_id: str, where: str) -> NoProxyRefused:
     return NoProxyRefused(account_id, where)
 
 
-def require_proxy(account_id: str, where: str, session_filename: str | None = None) -> None:
-    if not isinstance(egress(registry(), str(account_id), session_filename), Proxy):
+def require_proxy(account_id: str, where: str, session_filename: str | None = None) -> dict[str, Any]:
+    route = egress(registry(), str(account_id), session_filename)
+    if not isinstance(route, Proxy):
         raise no_proxy(account_id, where)
+    return route.entry
+
+
+def _legacy_session_accounts(entries: list[dict[str, Any]]) -> dict[str, set[str]]:
+    import accounts
+
+    filenames = {str(p["assigned_session"]) for p in entries if p.get("assigned_session")}
+    legacy: dict[str, set[str]] = {}
+    if filenames:
+        for aid in accounts.account_ids():
+            path = accounts.latest_session_path(aid)
+            if path is not None and path.name in filenames:
+                legacy.setdefault(path.name, set()).add(aid)
+    return legacy
+
+
+def _platform_for_binding(aid: str, placed: Mapping[str, str], pending: Mapping[str, _PendingBinding]) -> str:
+    import accounts
+
+    binding = pending.get(aid)
+    if binding is not None and binding.checked:
+        return binding.platform
+    return placed.get(aid) or accounts.get_platform(aid)
+
+
+def _binding_rows(data: dict[str, Any], pending: Mapping[str, _PendingBinding] | None = None) -> set[tuple[str, str, str]]:
+    import cell_mode
+
+    if pending is None:
+        pending = _pending_bindings.copy()
+    placed = cell_mode._owned_platforms() if CELLS else {}
+    entries = data["proxies"]
+    legacy = _legacy_session_accounts(entries)
+    rows = set()
+    for p in entries:
+        identity = proxy_identity(p)
+        if identity is None:
+            continue
+        for aid in set(ids_on(p)) | legacy.get(str(p.get("assigned_session")), set()):
+            platform = _platform_for_binding(aid, placed, pending)
+            if platform in ADMITTED_PLATFORMS:
+                rows.add((identity, platform, aid))
+    # Keep the old slot reserved until proof succeeds so rollback can restore it.
+    for aid, binding in pending.items():
+        previous = binding.previous
+        if (binding.previous_platform in ADMITTED_PLATFORMS and previous is not None
+                and (identity := proxy_identity(previous)) is not None
+                and _same_binding(_account_entry(data, aid), binding.target)
+                and _same_binding(by_label(data, previous["label"]), previous)):
+            rows.add((identity, binding.previous_platform, aid))
+    return rows
+
+
+def _sync_bindings() -> None:
+    from proxy_binding_control import send
+
+    with _lock, lock_registry():
+        for aid, binding in _pending_bindings.copy().items():
+            if binding.rollback:
+                _finish_provisional_binding(aid)
+        current = _binding_rows(_load_for_write())
+        revision = send("prepare", current)["revision"]
+        send("commit", current, revision=revision)
+
+
+async def sync_bindings_forever() -> None:
+    retry = 1
+    while True:
+        try:
+            await asyncio.to_thread(_sync_bindings)
+        except Exception as exc:
+            log.warning("proxy_binding_inventory_sync_failed (%s)", type(exc).__name__)
+            await asyncio.sleep(retry)
+            retry = min(retry * 2, 30)
+        else:
+            retry = 1
+            await asyncio.sleep(30)
+
+
+def _save_checked(data: dict[str, Any], *, unavailable: set[tuple[str, str]] | None = None,
+                  assignment: str | None = None) -> bool:
+    import cell_mode
+
+    before = _load_for_write()
+    current = _binding_rows(before)
+    pending = _pending_bindings.copy()
+    for aid, binding in pending.items():
+        target = _account_entry(data, aid)
+        if aid == assignment and aid == _binding_owner.get() and not binding.checked:
+            if target is None:
+                raise BindingConflict("no proxy available for intake")
+            identity = proxy_identity(target)
+            if identity is None:
+                raise BindingConflict("proxy endpoint is invalid")
+            current.discard((identity, binding.platform, aid))
+            placed = cell_mode._owned_platforms() if CELLS else {}
+            previous = _account_entry(before, aid)
+            previous_platform = _platform_for_binding(aid, placed, pending)
+            pending[aid] = replace(binding, checked=True, previous=previous,
+                                   previous_platform=previous_platform, target=target.copy())
+        elif binding.target is not None and (aid == assignment or not _same_binding(target, binding.target)):
+            pending[aid] = replace(binding, previous=None, previous_platform=None, target=None)
+    wanted = _binding_rows(data, pending)
+    added = wanted - current
+    conflicts = proxy_conflicts(current | added) & {(identity, platform) for identity, platform, _ in added}
+    revision = None
+    if not conflicts and CELLS and current != wanted:
+        from proxy_binding_control import send
+        options = {"report_conflicts": True} if unavailable is not None else {}
+        prepared = send("prepare", current, added, **options)
+        if rejected := prepared.get("conflicts"):
+            conflicts = {tuple(key) for key in rejected}
+        else:
+            revision = prepared["revision"]
+    if conflicts:
+        if unavailable is None or conflicts <= unavailable:
+            raise BindingConflict("proxy_binding_conflict")
+        unavailable.update(conflicts)
+        return False
+    save(data)
+    _pending_bindings.update(pending)
+    if revision is not None:
+        try:
+            send("commit", wanted, revision=revision)
+        except Exception as exc:
+            log.warning("proxy_binding_inventory_commit_failed (%s)", type(exc).__name__)
+    return True
 
 
 def save(data: dict[str, Any]) -> None:
@@ -256,11 +486,7 @@ def _session_entry(data: dict[str, Any], session_filename: str | None) -> dict[s
 
 
 def ids_on(p: dict[str, Any]) -> list[str]:
-    ids = p.get("assigned_account_ids")
-    if isinstance(ids, list) and ids:
-        return [str(x) for x in ids]
-    legacy = p.get("assigned_account_id")
-    return [str(legacy)] if legacy else []
+    return proxy_account_ids(p)
 
 
 
@@ -280,7 +506,7 @@ def proxy_url(p: dict[str, Any]) -> str:
     host, port = p["host"], p["port"]
     user, pw = p.get("username"), p.get("password")
     if user and pw:
-        return f"{scheme}://{user}:{pw}@{host}:{port}"
+        return f"{scheme}://{quote(str(user), safe='')}:{quote(str(pw), safe='')}@{host}:{port}"
     return f"{scheme}://{host}:{port}"
 
 
@@ -291,6 +517,21 @@ def same_endpoint(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
 def proxies_dict_for_requests(p: dict[str, Any]) -> dict[str, str]:
     u = proxy_url(p)
     return {"http": u, "https": u}
+
+
+def provider_client_proxy(account_id: str, where: str) -> dict[str, Any]:
+    import cell_mode
+
+    if cell_mode.cells_on():
+        entry = require_proxy(account_id, where)
+    else:
+        route = egress(registry(), account_id)
+        if isinstance(route, Refuse):
+            raise EgressRefused(route.reason)
+        if isinstance(route, Direct):
+            return {}
+        entry = route.entry
+    return {"proxies": proxies_dict_for_requests(entry), "proxy_label": entry.get("label")}
 
 
 def upsert(entry: dict[str, Any]) -> dict[str, Any]:
@@ -314,7 +555,7 @@ def _upsert(entry: dict[str, Any], keep: tuple[str, ...] = (),
                  "verified_geo": None}.items():
         entry.setdefault(k, v)
 
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         p = by_label(data, label)
         check(p)
@@ -322,7 +563,7 @@ def _upsert(entry: dict[str, Any], keep: tuple[str, ...] = (),
             if is_reserved_label(label):
                 raise ValueError(f"label {label!r} is reserved for the {BRAND_NAME} proxy pool")
             data["proxies"].append(entry)
-            save(data)
+            _save_checked(data)
             return entry, True, False
         merged = {**p, **{k: v for k, v in entry.items() if v is not None or k in _EXPLICIT}}
         merged.update({k: p[k] for k in keep if k in p})
@@ -331,7 +572,7 @@ def _upsert(entry: dict[str, Any], keep: tuple[str, ...] = (),
             merged = {k: v for k, v in merged.items() if k not in ("quality", "quality_since")}
             merged.update(verified_ip=None, verified_geo=None, verified_at=None)
         data["proxies"][data["proxies"].index(p)] = merged
-        save(data)
+        _save_checked(data)
     return merged, False, moved
 
 
@@ -442,7 +683,7 @@ def parse_owned_line(line: str, default_scheme: str = "http", owner: str | None 
 
 
 def remove(label: str, seen: list[str] | None = None, check: Callable[[dict], None] = lambda _p: None) -> bool:
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         p = by_label(data, label)
         if p is None:
@@ -451,23 +692,21 @@ def remove(label: str, seen: list[str] | None = None, check: Callable[[dict], No
         if seen is not None and set(ids_on(p)) - set(seen):
             raise ValueError("a Creator was bound to this proxy meanwhile")
         data["proxies"] = [x for x in data["proxies"] if x.get("label") != label]
-        save(data)
+        _save_checked(data)
         return True
 
 
 def assign(label: str, session_filename: str | None) -> dict[str, Any]:
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
-        target = None
-        for p in data["proxies"]:
-            if p.get("label") == label:
-                target = p
-            elif session_filename and p.get("assigned_session") == session_filename:
-                p["assigned_session"] = None
-        if target is None:
-            raise KeyError(f"no proxy with label {label!r}")
-        target["assigned_session"] = session_filename
-        save(data)
+        if session_filename:
+            target = _bind(data, label, session_account(session_filename))
+        else:
+            target = by_label(data, label)
+            if target is None:
+                raise KeyError("proxy label not found")
+            target["assigned_session"] = None
+        _save_checked(data)
         return target
 
 
@@ -477,43 +716,58 @@ def _sync_legacy_singular(p: dict[str, Any]) -> None:
 
 
 def assign_account(label: str, account_id: str | None) -> dict[str, Any]:
-    # Each account belongs to at most one proxy (OF can correlate same-IP accounts); binding moves it.
     if account_id is None:
         p = get_by_label(label)
         if p is not None:
             return p
-        raise KeyError(f"no proxy with label {label!r}")
+        raise KeyError("proxy label not found")
 
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         target = _bind(data, label, str(account_id))
-        save(data)
+        _save_checked(data, assignment=str(account_id))
         return target
 
 
 def _bind(data: dict[str, Any], label: str, aid: str) -> dict[str, Any]:
-    target = None
+    target = by_label(data, label)
+    if target is None:
+        raise KeyError("proxy label not found")
+    if proxy_identity(target) is None:
+        raise BindingConflict("proxy endpoint is invalid")
+    legacy = _legacy_session_accounts(data["proxies"])
     for p in data["proxies"]:
-        # Lift the legacy singular binding into the list first so a second account does not drop it.
         ids = ids_on(p)
-        if p.get("label") == label:
-            target = p
+        session = p.get("assigned_session")
+        previous = legacy.get(str(session), set())
+        if p is target:
+            if session and len(previous) != 1:
+                raise BindingConflict("legacy session binding must resolve to one Creator")
+            ids = list(dict.fromkeys([*ids, *previous]))
             if aid not in ids:
                 ids.append(aid)
+            p["assigned_session"] = None
         else:
-            # Account moves: drop it from every other proxy (one proxy per account).
+            if aid in previous:
+                if len(previous) != 1:
+                    raise BindingConflict("legacy session binding must resolve to one Creator")
+                p["assigned_session"] = None
             ids = [x for x in ids if x != aid]
         p["assigned_account_ids"] = ids
         _sync_legacy_singular(p)
-    if target is None:
-        raise KeyError(f"no proxy with label {label!r}")
-    target["assigned_session"] = None
     return target
+
+
+def session_account(session_filename: str) -> str:
+    matching = _legacy_session_accounts([{"assigned_session": session_filename}]).get(session_filename, set())
+    if len(matching) != 1:
+        raise BindingConflict("assign proxies by Creator account ID")
+    return next(iter(matching))
 
 
 def unbind_account(label: str, account_id: str) -> dict[str, Any]:
     aid = str(account_id)
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         target = by_label(data, label)
         if target is None:
@@ -521,12 +775,12 @@ def unbind_account(label: str, account_id: str) -> dict[str, Any]:
         ids = ids_on(target)
         target["assigned_account_ids"] = [x for x in ids if x != aid]
         _sync_legacy_singular(target)
-        save(data)
+        _save_checked(data)
         return target
 
 
 def unbind_all_for_account(account_id: str) -> None:
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         changed = False
         for proxy in data["proxies"]:
@@ -536,12 +790,12 @@ def unbind_all_for_account(account_id: str) -> None:
                 _sync_legacy_singular(proxy)
                 changed = True
         if changed:
-            save(data)
+            _save_checked(data)
 
 
 def migrate_legacy_assignments(filename_to_account: dict[str, str]) -> int:
     rebound = 0
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         for p in data["proxies"]:
             ids = list(p.get("assigned_account_ids") or [])
@@ -559,12 +813,12 @@ def migrate_legacy_assignments(filename_to_account: dict[str, str]) -> int:
                 _sync_legacy_singular(p)
                 rebound += 1
         if rebound:
-            save(data)
+            _save_checked(data)
     return rebound
 
 
 def record_verification(label: str, *, ip: str | None, geo: str | None, ok: bool, expected: dict | None = None) -> None:
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         p = by_label(data, label)
         if p is None or (expected is not None and not same_endpoint(p, expected)):
@@ -576,7 +830,7 @@ def record_verification(label: str, *, ip: str | None, geo: str | None, ok: bool
             p.update(verified_at=stamp)
         else:
             p.update(verified_at=stamp, verified_ip=None)
-        save(data)
+        _save_checked(data)
 
 
 def quality_marks(data: dict[str, Any] | None = None) -> dict[str, str]:
@@ -587,7 +841,7 @@ def quality_marks(data: dict[str, Any] | None = None) -> dict[str, str]:
 
 def set_quality_marks(changes: Mapping[str, str | None],
                       probed: Mapping[str, dict[str, Any]] | None = None) -> dict[str, str | None]:
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         applied: dict[str, str | None] = {}
@@ -608,7 +862,7 @@ def set_quality_marks(changes: Mapping[str, str | None],
                 p.pop("quality_since", None)
                 applied[label] = None
         if applied:
-            save(data)
+            _save_checked(data)
         return applied
 
 
@@ -670,7 +924,7 @@ def sync_pool(text: str | None, rng: random.Random | None = None) -> dict[str, A
     wanted, errors = ([], []) if clear else parse_pool(text)
     result: dict[str, Any] = {"size": 0, "errors": errors, "rebound": 0,
                               "dropped": 0, "changed": False, "skipped": None}
-    with _lock:
+    with _lock, lock_registry():
         try:
             data = _load_for_write()
         except RegistryUnreadable:
@@ -710,27 +964,36 @@ def sync_pool(text: str | None, rng: random.Random | None = None) -> dict[str, A
                 kept.append({**e, "pool": True, "user_id": None, "notes": "", "assigned_session": None,
                              "assigned_account_id": None, "assigned_account_ids": [],
                              "verified_ip": None, "verified_at": None, "verified_geo": None})
-        pool = [p for p in kept if is_pool(p)]
-        rebound = 0
-        if pool and orphans:
-            for aid, gone in orphans:
-                if any(aid in ids_on(p) for p in kept):
-                    continue
-                data_for_pick = {"proxies": kept}
-                key, used = _loads(data_for_pick, frozenset(), skip=aid)
-                tiers = _tiers(pool, tier(gone))
-                idle = next((free for rank in tiers if (free := [p for p in rank if not used.get(key(p))])), None)
-                target = _pick_pool(idle or tiers[0], data_for_pick, aid, rng,
-                                    like=gone, geo=lambda _: None, deactivated=frozenset())
-                target["assigned_account_ids"] = ids_on(target) + [aid]
-                _sync_legacy_singular(target)
-                rebound += 1
-        data["proxies"] = kept
-        changed = json.dumps(data, sort_keys=True) != before
-        if changed:
-            save(data)
-    result.update(size=len(pool), rebound=rebound, dropped=len(orphans) - rebound, changed=changed)
-    return result
+        unavailable: set[tuple[str, str]] = set()
+        while True:
+            data["proxies"] = [p.copy() for p in kept]
+            pool = [p for p in data["proxies"] if is_pool(p)]
+            rebound = _rebind_orphans(data, pool, orphans, rng, unavailable)
+            changed = json.dumps(data, sort_keys=True) != before
+            if not changed or _save_checked(data, unavailable=unavailable):
+                result.update(size=len(pool), rebound=rebound, dropped=len(orphans) - rebound, changed=changed)
+                return result
+
+
+def _rebind_orphans(data: dict[str, Any], pool: list[dict[str, Any]], orphans: list[tuple[str, dict[str, Any]]],
+                    rng: random.Random, unavailable: AbstractSet[tuple[str, str]]) -> int:
+    if not pool:
+        return 0
+    rebound = 0
+    for aid, gone in orphans:
+        if _account_entry(data, aid):
+            continue
+        candidates = available_targets(data, pool, aid, unavailable=unavailable)
+        if not candidates:
+            continue
+        key, used = _loads(data, frozenset(), skip=aid)
+        tiers = _tiers(candidates, tier(gone))
+        idle = next((free for rank in tiers if (free := [p for p in rank if not used.get(key(p))])), None)
+        target = _pick_pool(idle or tiers[0], data, aid, rng, like=gone, geo=lambda _: None, deactivated=frozenset())
+        target["assigned_account_ids"] = ids_on(target) + [aid]
+        _sync_legacy_singular(target)
+        rebound += 1
+    return rebound
 
 
 def _endpoint(p: dict[str, Any]) -> str:
@@ -856,6 +1119,23 @@ def _pool_entry_of(data: dict[str, Any], aid: str) -> dict[str, Any] | None:
     return next((p for p in data["proxies"] if is_pool(p) and aid in ids_on(p)), None)
 
 
+def available_targets(data: dict[str, Any], candidates: list[dict[str, Any]], aid: str, *,
+                      unavailable: AbstractSet[tuple[str, str]] = frozenset()) -> list[dict[str, Any]]:
+    import cell_mode
+
+    pending = _pending_bindings.copy()
+    binding = pending.get(aid) if aid == _binding_owner.get() else None
+    placed = cell_mode._owned_platforms() if CELLS else {}
+    platform = binding.platform if binding else _platform_for_binding(aid, placed, pending)
+    held = {identity for identity, key, other in _binding_rows(data, pending) if key == platform and other != aid}
+    return [p for p in candidates if (identity := proxy_identity(p)) and identity not in held
+            and (identity, platform) not in unavailable]
+
+
+def _available_pool(data: dict[str, Any], aid: str) -> list[dict[str, Any]]:
+    return available_targets(data, [p for p in data["proxies"] if is_pool(p)], aid)
+
+
 def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str], geo: Geo, verify: Verify,
                 deactivated: frozenset[str], held: AbstractSet[str] = frozenset(),
                 hold: Callable[[str], bool] = lambda _label: False, braked: frozenset[str] = frozenset(),
@@ -868,9 +1148,11 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
     cur = current.get("label") if current else None
     if current and (cur not in due or (cur not in dead and aid in braked)):
         return current, True
-    pool = [p for p in data["proxies"] if is_pool(p)]
+    pool = _available_pool(data, aid)
     if not pool:
-        raise LookupError(f"no {BRAND_NAME} proxies are set up on this relay")
+        if current:
+            return current, True
+        raise LookupError(f"no {BRAND_NAME} proxies available for this Platform")
     candidates = [p for p in pool if p.get("label") not in bad and p.get("label") != cur]
     checked: dict[str, bool] = {}
     pick = pick_answering(candidates, data, aid, rng, avoid=avoid, like=current, geo=geo, verify=verify, checked=checked,
@@ -884,13 +1166,13 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
         usable = [p for p in alive if p.get("label") not in held]
         pick = _pick_pool(_tiers(untried or candidates or usable or alive or pool)[0], data, aid, rng,
                           like=None, geo=geo, deactivated=deactivated, speed=speed)
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         now = _pool_entry_of(data, aid)
         if now is not None and (now.get("label") != cur or hold(cur)):
             return now, True
         target = _bind(data, pick["label"], aid)
-        save(data)
+        _save_checked(data, assignment=aid)
     return target, False
 
 
@@ -899,21 +1181,20 @@ def park_pool(account_id: str, *, slow: AbstractSet[str], bad: AbstractSet[str],
               rng: random.Random | None = None) -> tuple[dict[str, Any] | None, bool]:
     aid = str(account_id)
     rng = rng or random
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         if keep_custom and any(aid in ids_on(p) and not is_pool(p) for p in data["proxies"]):
             return None, True
         current = _pool_entry_of(data, aid)
         if current is not None and current.get("label") in slow and current.get("label") not in bad:
             return current, True
-        spots = [p for p in data["proxies"]
-                 if is_pool(p) and p.get("label") in slow and p.get("label") not in bad]
+        spots = [p for p in _available_pool(data, aid) if p.get("label") in slow and p.get("label") not in bad]
         if not spots:
             if current is None:
                 return None, True
             current["assigned_account_ids"] = [x for x in ids_on(current) if x != aid]
             _sync_legacy_singular(current)
-            save(data)
+            _save_checked(data, assignment=aid)
             return None, False
         key, used = _loads(data, frozenset(), skip=aid)
 
@@ -921,7 +1202,7 @@ def park_pool(account_id: str, *, slow: AbstractSet[str], bad: AbstractSet[str],
             return p.get("label") in foreign, used.get(key(p), 0)
         least = min(map(rank, spots))
         target = _bind(data, rng.choice([p for p in spots if rank(p) == least])["label"], aid)
-        save(data)
+        _save_checked(data, assignment=aid)
         return target, False
 
 
@@ -955,7 +1236,7 @@ def rebalance_step(*, bad: set[str], due: set[str], geo: Geo, verify: Verify, de
         if target is None or not _near(target, want_geo, geo):
             continue
         src, dst = source["label"], target["label"]
-        with _lock:
+        with _lock, lock_registry():
             data = _load_for_write()
             key, used = _loads(data, deactivated)
             now_src, now_dst = by_label(data, src), by_label(data, dst)
@@ -964,26 +1245,31 @@ def rebalance_step(*, bad: set[str], due: set[str], geo: Geo, verify: Verify, de
                     and not used.get(key(now_dst), 0)):
                 return None
             _bind(data, dst, mover)
-            save(data)
+            _save_checked(data)
         return mover, src, dst
     return None
 
 
 def commit_failover(source: dict[str, Any], plan: Mapping[str, str], probed: Mapping[str, dict[str, Any]], *,
                     hold: Callable[[], bool], keep: Callable[[str, str], bool]) -> dict[str, str] | None:
-    with _lock:
+    with _lock, lock_registry():
         data = _load_for_write()
         now = by_label(data, source["label"])
         if not same_endpoint(now, source) or hold():
             return None
         group = {p.get("label") for p in failover_group(data, now) if same_endpoint(p, probed.get(p.get("label")))}
-        moved = {aid: plan[aid] for aid in ids_on(now) if aid in plan and plan[aid] in group and keep(aid, plan[aid])}
-        if not moved:
-            return {}
-        for aid, to in moved.items():
-            _bind(data, to, aid)
-        save(data)
-    return moved
+        eligible = {aid: plan[aid] for aid in ids_on(now) if aid in plan and plan[aid] in group and keep(aid, plan[aid])}
+        unavailable: set[tuple[str, str]] = set()
+        while True:
+            wanted = {**data, "proxies": [p.copy() for p in data["proxies"]]}
+            moved = {}
+            for aid, to in eligible.items():
+                target = by_label(wanted, to)
+                if target and available_targets(wanted, [target], aid, unavailable=unavailable):
+                    _bind(wanted, to, aid)
+                    moved[aid] = to
+            if not moved or _save_checked(wanted, unavailable=unavailable):
+                return moved
 
 
 POOL_PLACEHOLDER = "[inflowwww-proxy]"

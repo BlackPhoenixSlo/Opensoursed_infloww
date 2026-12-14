@@ -20,6 +20,7 @@ import sys  # noqa: E402
 import tempfile  # noqa: E402
 from collections.abc import Callable  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
+from functools import partial  # noqa: E402
 from itertools import count  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -68,7 +69,7 @@ from _kind_verdicts_send_welcome import OTHER_FAN, LostReply  # noqa: E402
 from _kind_verdicts_reply_mass_funnel import _walking  # noqa: E402
 from _kind_verdicts_s4s_check import EMPTY_POST, IDLESS_POST, POST_ERROR, answers_post  # noqa: E402
 from _kind_verdicts_priority_mass import priority_run  # noqa: E402
-from automations import _voice, customs_watch, full_ai_test, full_ai_turn, lifecycle_messages, purchase_followup, send_welcome  # noqa: E402
+from automations import _voice, autoreply, customs_watch, full_ai_test, full_ai_turn, lifecycle_messages, purchase_followup, send_welcome  # noqa: E402
 from of_client import OFAPIError, OFClient  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
@@ -79,6 +80,7 @@ from db.models import (  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fansly"))
 from stateful_fake import StatefulFansly  # noqa: E402
 from privacy_client import API_BASE as PRIVACY_API, PrivacySession  # noqa: E402
+from test_ws import FakeConnect, HANDSHAKE, PrivacyWebSocket, echo_from_wire  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fanvue"))
 import fanvue_ids  # noqa: E402
@@ -121,16 +123,14 @@ KIND_VERDICTS = {
         "welcome_chatter_for_info": {"run": "same", "spanish": "same"},
     },
     "privacy": {"auto_stories": {"story": "gated:platform_lacks:post_story_from_url"},
-                "scheduled_send": {"text": "gated:platform_lacks:send_message",
-                                   "tags": "gated:platform_lacks:send_message",
-                                   "locked": "gated:platform_lacks:send_message"},
+                "scheduled_send": {"text": "same", "tags": "gated:platform_lacks:tagged_users",
+                                   "locked": "gated:platform_lacks:price"},
                 "scrape_chats": {"sweep": "same"},
                 "scrape_fan": {"run": "same"},
                 "unsend_messages": {"mass": "gated:platform_lacks:unsend_mass_message",
                                     "chat": "gated:platform_lacks:unsend_message",
                                     "granted": "gated:platform_lacks:unsend_message"},
-                "welcome_chatter_for_info": {"run": "gated:platform_lacks:send_message",
-                                             "spanish": "gated:platform_lacks:send_message"}},
+                "welcome_chatter_for_info": {"run": "same", "spanish": "same"}},
 }
 
 PAYLOADS = {
@@ -183,8 +183,13 @@ SAME_EFFECTS = {
             "PATCH /v1/chats/{uuid}", "POST /v1/chats/{uuid}/message×2", "table:chats", "table:fans",
             "table:messages")),
     },
-    "privacy": {"scrape_chats": {"sweep": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
-                "scrape_fan": {"run": ("table:scrape_history",)}},
+    "privacy": {
+        "scheduled_send": {"text": ("socket message", "table:chats", "table:fans", "table:messages", "table:send_ops")},
+        "scrape_chats": {"sweep": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
+        "scrape_fan": {"run": ("table:scrape_history",)},
+        "welcome_chatter_for_info": dict.fromkeys(("run", "spanish"), (
+            "socket message×2", "table:chats", "table:fans", "table:messages", "table:send_ops")),
+    },
 }
 
 OWNER_RUNS: dict[str, dict] = {}
@@ -408,10 +413,16 @@ class PrivacyStandIn:
         self.account_id = aid
         self.calls: list[tuple[str, str]] = []
         self.unmodelled: list[str] = []
+        self.socket = FakeConnect([])
+
+    def connect(self, url, **kwargs):
+        self.socket.sessions.append(HANDSHAKE + [lambda: echo_from_wire(self.socket)])
+        return self.socket(url, **kwargs)
 
     def client(self) -> privacy_backend.Shim:
         claims = base64.urlsafe_b64encode(json.dumps({"uid": int(self.account_id)}).encode()).decode().rstrip("=")
-        return privacy_backend.Shim(PrivacySession({"token": f"e30.{claims}.synthetic"}), http=self)
+        return privacy_backend.Shim(PrivacySession({"token": f"e30.{claims}.synthetic"}), http=self,
+                                    check_send_route=lambda: None)
 
     def request(self, method, url, headers=None, timeout=None, **_kw):
         path, _, query = url.removeprefix(PRIVACY_API).partition("?")
@@ -432,7 +443,13 @@ class _PrivacyAnswer(NamedTuple):
 
 
 def _privacy_effects(fake: PrivacyStandIn, _aid: str) -> tuple[set[str], str, list[str]]:
-    return {f"{m} {p}" for m, p in fake.calls if m != "GET"}, "POST /chat/messages", []
+    writes = {f"{m} {p}" for m, p in fake.calls if m != "GET"}
+    recipients = [str(json.loads(raw[2:])[1]["usersId"][1]) for direction, raw in fake.socket.log
+                  if direction == "out" and raw.startswith('42["message",')]
+    effect = "socket message"
+    if recipients:
+        writes.add(effect)
+    return writes, effect, recipients
 
 
 def _of_effects(fake: OFStandIn, _aid: str) -> tuple[set[str], str, list[str]]:
@@ -510,7 +527,9 @@ async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None 
         return await _REAL_GUARD(a)
     ax._make_client, ax.of_write_paced, ax._outbound_guard = factory, _unpaced, word_list
     try:
-        with patch.object(llm_client, "_fire", canned_llm()), \
+        with (patch("privacy_ws.PrivacyWebSocket", partial(PrivacyWebSocket, connect=fake.connect))
+              if platform == "privacy" else contextlib.nullcontext()), \
+                patch.object(llm_client, "_fire", canned_llm()), \
                 patch.object(OFClient, "from_account", session_for(platform, fake)), \
                 patch.dict("os.environ", {promo_create_guard.HOST_ENV: HOST}), \
                 patch.object(tenant_keys, "typesafe_key_for", no_key), \
@@ -610,13 +629,15 @@ async def case_every_observed_row_matches_its_run():
 
 async def case_legacy_alias_is_driven_through_get_automation():
     assert automation_registry.LEGACY_KINDS == {"of_ai_chat": "welcome_chatter_for_info"}
-    for legacy, live in automation_registry.LEGACY_KINDS.items():
-        assert automation_registry.get_automation(legacy) is automation_registry.get_automation(live)
-        for platform in KIND_VERDICTS:
-            branch = next(iter(PAYLOADS[live]))
-            got = await observe(platform, live, branch, job_kind=legacy)
-            want = await observe(platform, live, branch)
-            assert got == want, (platform, legacy, got, want)
+    with patch.object(send_ops, "_path", None):
+        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        for legacy, live in automation_registry.LEGACY_KINDS.items():
+            assert automation_registry.get_automation(legacy) is automation_registry.get_automation(live)
+            for platform in KIND_VERDICTS:
+                branch = next(iter(PAYLOADS[live]))
+                got = await observe(platform, live, branch, job_kind=legacy)
+                want = await observe(platform, live, branch)
+                assert got == want, (platform, legacy, got, want)
 
 
 async def _observed_with_rows(platform: str, kind: str, branch: str) -> tuple[tuple, list, dict, dict, dict]:
@@ -1927,6 +1948,28 @@ def _typing_spies():
 
 def _message_posts(fake) -> list:
     return [c for c in fake.calls if (c[0], c[1]) == ("POST", "/message")]
+
+
+async def case_privacy_model_text_uses_the_reply_chain_before_the_socket():
+    seen = []
+
+    def trace(name, fn):
+        def traced(*args, **kwargs):
+            seen.append(name)
+            return fn(*args, **kwargs)
+        return traced
+
+    with patch.object(send_ops, "_path", None), \
+            patch.object(autoreply, "load_typo_flags", _typos_on), \
+            patch.object(autoreply, "finalize_draft", trace("finalize_draft", autoreply.finalize_draft)), \
+            patch.object(autoreply._reply_shape, "shape_parts", trace("shape_parts", autoreply._reply_shape.shape_parts)), \
+            patch.object(autoreply, "apply_typo_throttle", trace("apply_typo_throttle", autoreply.apply_typo_throttle)), \
+            patch.object(autoreply, "hold_with_typing", trace("hold_with_typing", autoreply.hold_with_typing)), \
+            patch.object(PrivacyStandIn, "connect", trace("socket", PrivacyStandIn.connect)):
+        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        got, _, _ = await _drive("privacy", "autoreply", "leak")
+    assert got == expected_run("privacy", "autoreply", "leak"), got
+    assert seen == ["finalize_draft", "shape_parts", "apply_typo_throttle", "hold_with_typing", "socket"], seen
 
 
 def _unexpected_calls(kind: str, fake) -> set:

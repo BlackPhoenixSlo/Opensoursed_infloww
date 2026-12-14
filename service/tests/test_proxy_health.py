@@ -20,6 +20,7 @@ import proxy_quality  # noqa: E402
 from of_client import OFClient, RetryPolicy  # noqa: E402
 from _of_wire import fake_wire  # noqa: E402
 from _proxy_health_fixtures import (  # noqa: E402
+    legacy_shared_proxies,
     DOWN_PROBES, _CLOCK, _Events, _Watch, _advance, _fail, _on, _pool, _registry, _spread_refusals, _then)
 
 
@@ -539,8 +540,8 @@ def case_periodic_probe_is_on_by_default():
 
 def _probe_registry() -> None:
     _registry()
-    proxies.upsert({"label": "legacy", "scheme": "http", "host": "198.51.100.3", "port": 8080})
-    proxies.assign("legacy", "old.json")
+    proxies.upsert({"label": "legacy", "scheme": "http", "host": "198.51.100.3", "port": 8080,
+                    "assigned_session": "old.json"})
     proxies.sync_pool("socks5://pool-0.invalid:9000,socks5://pool-1.invalid:9001")
     proxies.assign_account(proxies.pool_entries()[0]["label"], "301")
 
@@ -605,6 +606,7 @@ def case_a_dead_proxy_nobody_is_on_is_marked_bad_without_a_watcher():
         w.dead.discard("spare")
         proxy_health.probe_all()
         assert proxy_health.bad_reasons() == {"legacy": "down"}, "an answer brings it back"
+        proxies.assign("legacy", None)
         proxies.assign_account("legacy", "201")
         proxy_health.record("legacy", False, "boom")
         assert spawned == ["proxy-watch-legacy"], "someone bound to it: its next error starts the watcher"
@@ -1152,4 +1154,5 @@ def case_a_late_result_never_recreates_a_forgotten_proxy():
 
 
 if __name__ == "__main__":
-    _harness.run()
+    with legacy_shared_proxies():
+        _harness.run()

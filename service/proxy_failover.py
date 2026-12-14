@@ -27,11 +27,12 @@ def failover_pool(label: str, *, bad: set[str], geo: proxies.Geo, verify: proxie
     plan: dict[str, str] = {}
     probed: dict[str, dict] = {}
     for aid in movers:
-        target = proxies.pick_answering(healthy, data, aid, rng, avoid=avoid, like=source, geo=geo, verify=verify,
+        candidates = proxies.available_targets(data, healthy, aid)
+        target = proxies.pick_answering(candidates, data, aid, rng, avoid=avoid, like=source, geo=geo, verify=verify,
                                         checked=checked, deactivated=deactivated, first_tier=proxies.tier(source),
                                         speed=speed)
         if target is None:
-            break
+            continue
         plan[aid] = target["label"]
         probed[target["label"]] = target
         target["assigned_account_ids"] = proxies.ids_on(target) + [aid]

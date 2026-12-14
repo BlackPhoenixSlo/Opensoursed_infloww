@@ -2,13 +2,14 @@ export const CELL_PROBE_MS = 2_000;
 export const CELL_QUIET_MS = 37_000;
 export const CHIP_TEXT = "updating, sends wait";
 
-export interface CellUpdating { cells: readonly string[]; down: readonly string[] }
+export interface CellUpdating { cells: readonly string[]; down: readonly string[]; loud: readonly string[] }
 export type CellUpdatingAction =
   | { type: "cells"; cells: readonly string[] }
-  | { type: "down"; cell: string }
+  | { type: "down"; cell: string; loud?: boolean }
+  | { type: "loud"; cell: string }
   | { type: "ready"; cell: string };
 
-export const CELLS_OK: CellUpdating = { cells: [], down: [] };
+export const CELLS_OK: CellUpdating = { cells: [], down: [], loud: [] };
 
 const sorted = (xs: Iterable<string>) => [...new Set(xs)].sort((a, b) => a.localeCompare(b));
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -18,12 +19,25 @@ export function cellUpdatingReducer(s: CellUpdating, a: CellUpdatingAction): Cel
     case "cells": {
       const cells = sorted(a.cells);
       if (same(cells, s.cells)) return s;
-      return { cells, down: s.down.filter((c) => cells.includes(c)) };
+      const down = s.down.filter((c) => cells.includes(c));
+      return { cells, down, loud: s.loud.filter((c) => down.includes(c)) };
     }
-    case "down":
-      return s.down.includes(a.cell) ? s : { ...s, down: sorted([...s.down, a.cell]) };
+    case "down": {
+      const alreadyDown = s.down.includes(a.cell);
+      const wantLoud = !!a.loud && !s.loud.includes(a.cell);
+      if (alreadyDown && !wantLoud) return s;
+      return {
+        ...s,
+        down: alreadyDown ? s.down : sorted([...s.down, a.cell]),
+        loud: wantLoud ? sorted([...s.loud, a.cell]) : s.loud,
+      };
+    }
+    case "loud":
+      return !s.down.includes(a.cell) || s.loud.includes(a.cell) ? s : { ...s, loud: sorted([...s.loud, a.cell]) };
     case "ready":
-      return s.down.includes(a.cell) ? { ...s, down: s.down.filter((c) => c !== a.cell) } : s;
+      return s.down.includes(a.cell) || s.loud.includes(a.cell)
+        ? { ...s, down: s.down.filter((c) => c !== a.cell), loud: s.loud.filter((c) => c !== a.cell) }
+        : s;
   }
 }
 
@@ -35,10 +49,8 @@ export function cellVerdict(f: { down: boolean; timedOut: boolean; controlWait: 
   return f.controlWait ? null : "check";
 }
 
-export const shownDown = (s: CellUpdating, loud: ReadonlySet<string>): CellUpdating => {
-  const down = s.down.filter((c) => loud.has(c));
-  return down.length === s.down.length ? s : { ...s, down };
-};
+export const shownDown = (s: CellUpdating): CellUpdating =>
+  s.loud.length === s.down.length ? s : { ...s, down: s.loud };
 
 export const bannerOn = (s: CellUpdating): boolean => s.cells.length > 0 && s.cells.every((c) => s.down.includes(c));
 

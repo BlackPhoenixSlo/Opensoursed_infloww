@@ -9,10 +9,12 @@ import { onPerfIdentity, perfPrincipal } from "@/lib/perfIdentity";
 
 const drafts = new Map<string, string>();
 const riches = new Map<string, ChatRich>();
+const orphanRiches = new Set<string>();
 const listeners = new Map<string, Set<() => void>>();
 const owners = new Map<string, { who: string | null; at: number }>();
 const held = new Map<string, Stored>();
 const stored = new Set<string>();
+let clearVersion = 0;
 
 const DRAFT_PREFIX = "mp:draft:";
 const KEEP = 50;
@@ -24,10 +26,11 @@ export function chatRichCount(): number {
 }
 
 function evictOrphanRiches(): void {
-  if (riches.size <= DRAFT_RAM_MAX) return;
-  for (const key of riches.keys()) {
-    if (riches.size <= DRAFT_RAM_MAX) break;
-    if (!drafts.has(key)) riches.delete(key);
+  while (orphanRiches.size > DRAFT_RAM_MAX) {
+    const oldest = orphanRiches.values().next().value;
+    if (oldest === undefined) break;
+    orphanRiches.delete(oldest);
+    if (!drafts.has(oldest)) riches.delete(oldest);
   }
 }
 
@@ -115,10 +118,12 @@ export function writeChatDraft(accountId: string, fanId: FanId, text: string): v
   if ((drafts.get(key) ?? "") === next) return;
   if (next) {
     drafts.set(key, next);
+    orphanRiches.delete(key);
     owners.set(key, { who: perfPrincipal(), at: Date.now() });
   } else {
     drafts.delete(key);
     riches.delete(key);
+    orphanRiches.delete(key);
     owners.delete(key);
     if (stored.has(key)) drop(tabStore(), key);
   }
@@ -137,8 +142,10 @@ export function subscribeChatDraft(accountId: string, fanId: FanId, fn: () => vo
 }
 
 export function clearChatDrafts(): void {
+  clearVersion += 1;
   drafts.clear();
   riches.clear();
+  orphanRiches.clear();
   owners.clear();
   held.clear();
   flushChatDrafts();
@@ -161,9 +168,16 @@ export function writeChatRich(accountId: string | null, fanId: FanId | null, ric
   if (rich) {
     riches.delete(key);
     riches.set(key, rich);
-    evictOrphanRiches();
+    if (drafts.has(key)) {
+      orphanRiches.delete(key);
+    } else {
+      orphanRiches.delete(key);
+      orphanRiches.add(key);
+      evictOrphanRiches();
+    }
   } else {
     riches.delete(key);
+    orphanRiches.delete(key);
   }
   const o = owners.get(key);
   if (o) o.at = Date.now();
@@ -176,9 +190,17 @@ export function useChatDraft(accountId: string | null, fanId: FanId | null): [st
   if (draft.key !== key) setDraft({ key, text });
   const textRef = useRef(text);
   textRef.current = text;
+  const clearVerRef = useRef(clearVersion);
   useEffect(() => {
     if (!accountId || fanId == null) return;
     return subscribeChatDraft(accountId, fanId, () => {
+      if (clearVerRef.current !== clearVersion) {
+        clearVerRef.current = clearVersion;
+        const next = readChatDraft(accountId, fanId);
+        textRef.current = next;
+        setDraft({ key, text: next });
+        return;
+      }
       const adopted = readChatDraft(accountId, fanId);
       if (adopted) setDraft((d) => (d.key === key && !d.text ? { key, text: adopted } : d));
     });

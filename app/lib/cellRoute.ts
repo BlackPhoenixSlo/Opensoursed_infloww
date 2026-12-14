@@ -1,17 +1,22 @@
 // Must equal the Front door in deploy/fleet/fleet.py; cellRoute.test.ts fails on drift.
 export const CONTROL_PATHS = [
-  "/auth/*", "/chatter/*", "/livez", "/fleet/*", "/admin/chatters", "/admin/chatters/*",
+  "/auth/*", "/chatter/*", "/livez", "/fleet/*", "/webhooks/fanvue", "/admin/chatters", "/admin/chatters/*",
   "/admin/employees", "/admin/employees/*", "/admin/employee-groups", "/admin/employee-groups/*",
   "/admin/agency-notifications", "/admin/agency-notifications/*", "/admin/shifts", "/admin/shifts/*",
   "/admin/clock", "/admin/clock/*", "/admin/impersonate", "/admin/support/*",
 ] as const;
 export const CELL_PATHS = ["/health"] as const;
-export const INTAKE_PATHS = ["/admin/login/remote/*", "/admin/session/bootstrap"] as const;
+export const INTAKE_PATHS = [
+  "/admin/login/remote/*", "/admin/session/bootstrap", "/admin/fanvue/link/start",
+  "/admin/session/fansly", "/admin/session/privacy",
+] as const;
 export const RELAY_PATHS = ["/api/of/*", "/img", "/img/*", "/events", "/auth/*", "/chatter/*", "/livez"] as const;
 export const ACCOUNT_PATH_RES = [
   String.raw`^/admin/(?:accounts|copilot|fans|messages|of-consent|ofm-writes|roster`
-    + String.raw`|funnels/[^/]+/media|s4s/profiles)/([0-9]+)(?:/|$)`,
-  String.raw`^/admin/ingest/transactions/([0-9]+)/(?:pause|resume|run)(?:/|$)`,
+    + String.raw`|funnels/[^/]+/media|s4s/profiles)`
+    + String.raw`/([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:/|$)`,
+  String.raw`^/admin/ingest/transactions/([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`
+    + String.raw`/(?:pause|resume|run)(?:/|$)`,
 ] as const;
 
 export const CONTROL_WRITES = [
@@ -110,9 +115,11 @@ export const CONTROL_WRITES = [
   "POST /fleet/accounts/left",
   "POST /fleet/leak-watches/drop",
   "POST /fleet/notices",
+  "POST /fleet/proxy-bindings",
   "POST /fleet/public-keys",
   "POST /fleet/public-keys/release",
   "POST /fleet/reservations",
+  "POST /fleet/reservations/takeover",
   "POST /fleet/s4s/claim",
   "POST /fleet/s4s/sync",
   "POST /push/test",
@@ -207,6 +214,7 @@ const controlRoutes = [...CONTROL_READS, ...CONTROL_WRITES].map((key) => {
 });
 
 const ACCOUNT_RES = ACCOUNT_PATH_RES.map((r) => new RegExp(r));
+const FANVUE_LINK_POLL = /^\/admin\/fanvue\/link\/s\d{2,}\.[A-Za-z0-9_-]{22}$/;
 
 function matches(path: string, pattern: string): boolean {
   return pattern.endsWith("/*") ? path.startsWith(pattern.slice(0, -1)) : path === pattern;
@@ -239,6 +247,7 @@ export function routeOf(url: string, headers: Headers, method = "GET"): Route {
     return cell && fanIn ? "cell" : "app";
   }
   if (!relayBound(u.pathname)) return "app";
+  if (method === "GET" && FANVUE_LINK_POLL.test(u.pathname)) return "cell";
   if (accountOf(url, headers)) return "account";
   if (cell || INTAKE_PATHS.some((p) => matches(u.pathname, p))) return "cell";
   return null;

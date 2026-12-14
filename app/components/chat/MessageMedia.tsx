@@ -4,11 +4,11 @@
 import { useEffect, useMemo, useState } from "react";
 
 import type { OFMedia, OFMessage } from "@/lib/relay";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import { proxyImage } from "@/lib/mediaUrl";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
-import { thumbUrl } from "@/lib/ofMedia";
+import { CHAT_THUMB_COMPACT_PX, CHAT_THUMB_NORMAL_PX, chatThumbUrl, thumbUrl } from "@/lib/ofMedia";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { useCompactMedia } from "@/hooks/useCompactMedia";
 import { useFanVaultHistory, type FanVaultEntry } from "@/hooks/useFanVaultHistory";
@@ -93,7 +93,7 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
           const isVideo = isVideoMedia(m);
           const rawThumb = thumbUrl(m);
           const box = mediaTileBox(compactMedia, m.width, m.height);
-          const thumb = proxyImage(rawThumb, accountId, null, thumbWidth(box.w), "cover");
+          const thumb = chatThumbUrl(rawThumb, accountId, compactMedia);
           const clip = isVideo ? clipUrl(m) : null;
           const fullRaw = clip || m.files?.source?.url || rawThumb;
           const full = proxyImage(fullRaw, accountId);
@@ -256,15 +256,12 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
   );
 }
 
-const COMPACT_TILE_PX = 64;
-const NORMAL_TILE_PX = 155;
-
 export function mediaTileBox(
   compact: boolean,
   _width?: number | null,
   _height?: number | null,
 ): { w: number; h: number } {
   // Fixed square: OF dims arrive late, so any dim-derived box would resize on load.
-  const side = compact ? COMPACT_TILE_PX : NORMAL_TILE_PX;
+  const side = compact ? CHAT_THUMB_COMPACT_PX : CHAT_THUMB_NORMAL_PX;
   return { w: side, h: side };
 }

@@ -75,8 +75,57 @@ def test_transfer_unlinks_chatter_whose_last_restricted_creator_moved():
         assert _rows(path, "SELECT chatter_id, folder_id FROM chatter_folder_access") == [("dual", 20)]
 
 
+def test_proven_login_drops_co_owners_preserves_incoming_employees_shifts_and_revokes_old_shares():
+    with tempfile.TemporaryDirectory() as d:
+        path = str(Path(d) / "c.db")
+        _db(path)
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.executescript(
+                "CREATE TABLE employees (id INTEGER PRIMARY KEY, user_id TEXT);"
+                "CREATE TABLE shifts (id INTEGER PRIMARY KEY, agency_user_id TEXT);"
+                "CREATE TABLE shift_assignments (shift_id INTEGER, employee_id INTEGER, account_id TEXT);"
+                "CREATE TABLE link_shares (id INTEGER PRIMARY KEY, account_id TEXT, created_by TEXT, revoked_at TEXT);"
+                "INSERT INTO user_accounts VALUES ('b', '91', '');"
+                "INSERT INTO employees VALUES (1, 'a'), (2, 'b');"
+                "DELETE FROM employee_account_access;"
+                "INSERT INTO employee_account_access VALUES (1, '91'), (2, '91');"
+                "INSERT INTO shifts VALUES (10, 'a'), (20, 'b');"
+                "INSERT INTO shift_assignments VALUES (10, 1, '91'), (20, 2, '91');"
+                "INSERT INTO link_shares VALUES (1, '91', 'a', NULL), (2, '91', 'b', NULL);"
+            )
+            db.commit()
+        outcome, displaced, newly_linked = ct.link_or_takeover(path, "91", "b", proven=True)
+        assert (outcome, displaced, newly_linked) == ("moved", ["a"], False)
+        assert _rows(path, "SELECT user_id FROM user_accounts WHERE account_id = '91'") == [("b",)]
+        assert [str(r[0]) for r in _rows(path, "SELECT employee_id FROM employee_account_access WHERE account_id = '91'")] == ["2"]
+        assert _rows(path, "SELECT shift_id FROM shift_assignments WHERE account_id = '91'") == [(20,)]
+        shares = dict(_rows(path, "SELECT id, revoked_at IS NOT NULL FROM link_shares WHERE account_id = '91'"))
+        assert shares == {1: 1, 2: 0}, shares
+        assert not ct.can_paste(path, "91", "a")
+        assert ct.can_paste(path, "91", "b")
+        assert ct.can_paste(path, "91", "admin")
+        assert ct.can_paste(path, "unheld", "a")
+
+
+def test_changed_publishes_revocation_for_displaced_agencies():
+    import events
+    seen = []
+    orig = events.publish_state
+    events.publish_state = lambda kind, **kw: seen.append((kind, kw))
+    try:
+        ct.changed(displaced=["a", "c"], linked_user="b")
+    finally:
+        events.publish_state = orig
+    assert ("assignment_changed", {"agency": "a"}) in seen
+    assert ("permissions_changed", {"agency": "a"}) in seen
+    assert ("assignment_changed", {"agency": "c"}) in seen
+    assert ("assignment_changed", {"agency": "b"}) in seen
+
+
 if __name__ == "__main__":
     _harness.run(
         test_single_box_link_drops_the_other_agency,
         test_transfer_unlinks_chatter_whose_last_restricted_creator_moved,
+        test_proven_login_drops_co_owners_preserves_incoming_employees_shifts_and_revokes_old_shares,
+        test_changed_publishes_revocation_for_displaced_agencies,
     )

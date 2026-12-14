@@ -6,11 +6,13 @@ import dataclasses
 import hashlib
 import json
 import os
+import sqlite3
 import stat
 import sys
 import tempfile
 import threading
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 _TMP = tempfile.TemporaryDirectory(prefix="fanvue_consent_link_")
@@ -485,6 +487,93 @@ def case_http_reuses_one_session() -> None:
         assert fanvue_backend.http() is fanvue_backend.http()
     finally:
         fanvue_backend.transport = saved
+
+
+def case_cell_move_and_restore_fence_rotating_refresh() -> None:
+    import cell_hold
+    import pytest
+    from fanvue_client import FanvueAuthDead, FanvueGrantBusy
+
+    creator = "00000000-0000-4000-8000-0000000000ff"
+    FAKE.add_creator(creator, "cell_fixture", "Cell Fixture", "cell@example.invalid")
+    _keys()
+    link_id, query = _begin()
+    _callback(state=query["state"], code=_consent(query, creator))
+    linked = _poll(link_id).json()
+    assert (linked["state"], linked["account_id"]) == ("linked", creator), linked
+    assert account_registry.get_platform(creator) == "fanvue"
+    path = fanvue_backend.session_path(creator)
+    original = path.read_bytes()
+    aid = f"fanvue:{creator}"
+    placement = Path(_TMP.name) / "fanvue-placement.json"
+    cells = {"s01": {"role": "data", "state": "live", "epoch": 1, "box": "b1"},
+             "s02": {"role": "data", "state": "live", "epoch": 2, "box": "b2"}}
+
+    def place(sid):
+        placement.write_text(json.dumps({"schema": 1, "accounts": {aid: sid}, "cells": cells}))
+
+    def calls():
+        return [body["refresh_token"] for _, route, body, _ in FAKE.calls
+                if route == "/oauth2/token" and body["grant_type"] == "refresh_token"]
+
+    def me():
+        return fanvue_backend.get_client(creator).api.request("GET", "/v1/users/me")
+
+    db_path = Path(_TMP.name) / "fanvue-restored.db"
+    with sqlite3.connect(db_path) as db:
+        db.execute(cell_hold.DDL)
+        db.execute("INSERT INTO cell_holds (scope, platform, account, why, blocks, set_by, set_at)"
+                   " VALUES ('creator', 'fanvue', ?, 'restore', 'automations', 'boot', 'now')", (creator,))
+    token = GrantStore(path).load().tokens.refresh_token
+    before = len(calls())
+    first_key = os.environ["FANVUE_TOKEN_KEY"]
+    source_keyring = Path(_TMP.name) / "source-keyring"
+    source_keyring.write_text(f"{first_key}\n")
+    restored_keyring = Path(_TMP.name) / "restored-keyring"
+    next_key = "test-k2:" + base64.urlsafe_b64encode(b"z" * 32).decode()
+    restored_keyring.write_text(f"{next_key}\n{first_key}\n")
+    place("s01")
+    secrets_store.set_many({"FANVUE_CLIENT_ID": "local-fixture-app", "FANVUE_WEBHOOK_SECRET": "local-fixture-hook"})
+    try:
+        with patch.dict(os.environ, {"OI_CELL_MAP": str(placement), "OI_CELL_ID": "s01", "OI_CELL_ROLE": "data",
+                                     "OI_ACCOUNTS": aid, "OI_EPOCH": "1", "OI_CELL_INSTANCE": "b1:1",
+                                     "FANVUE_CLIENT_ID": FAKE.client_id, "FANVUE_CLIENT_SECRET": FAKE.client_secret,
+                                     "FANVUE_WEBHOOK_SECRET": "shared-fixture-hook", "FANVUE_TOKEN_KEY": "",
+                                     "FANVUE_TOKEN_PREVIOUS_KEYS": "", "FANVUE_TOKEN_KEY_FILE": str(source_keyring)}):
+            assert secrets_store.get("FANVUE_WEBHOOK_SECRET") == "shared-fixture-hook"
+            assert secrets_store.status()["FANVUE_CLIENT_ID"]["source"] == "env"
+            FAKE.fail(401, {"error": "unauthorized"}, path="/v1/users/me")
+            assert me()["uuid"] == creator
+            assert calls()[before:] == [token]
+            assert GrantStore(path).load().tokens.refresh_token != token
+
+            cells["s01"].update(box="b2", epoch=2)
+            for sid in ("s01", "s02"):
+                place(sid)
+                FAKE.fail(401, {"error": "unauthorized"}, path="/v1/users/me")
+                with pytest.raises(FanvueGrantBusy, match="not_owner"):
+                    me()
+            assert calls()[before:] == [token]
+
+            path.write_bytes(original)
+            fanvue_backend.drop(creator)
+            with patch.dict(os.environ, {"OI_CELL_ID": "s02", "OI_EPOCH": "2", "OI_CELL_INSTANCE": "b2:1",
+                                         "FANVUE_TOKEN_KEY_FILE": str(restored_keyring)}), \
+                    patch.object(cell_hold, "_path", str(db_path)):
+                assert GrantStore(path).load().tokens.refresh_token == token
+                FAKE.fail(401, {"error": "unauthorized"}, path="/v1/users/me")
+                with pytest.raises(FanvueAuthDead, match="invalid_grant"):
+                    me()
+                with pytest.raises(FanvueAuthDead, match="grant_dead"):
+                    me()
+                assert calls()[before:] == [token, token]
+                assert GrantStore(path).load().dead_at is not None
+                assert cell_hold.restore_holds("fanvue", creator)
+    finally:
+        fanvue_backend.drop(creator)
+        path.write_bytes(original)
+        _keys()
+        secrets_store.set_many({"FANVUE_WEBHOOK_SECRET": None})
 
 
 if __name__ == "__main__":

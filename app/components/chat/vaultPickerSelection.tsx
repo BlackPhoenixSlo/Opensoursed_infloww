@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import type { VaultMedia } from "@/lib/relay";
-import { proxyImage, proxyMediaThumb, thumbWidth } from "@/lib/mediaUrl";
+import { VAULT_TILE_CSS_PX, proxyImage, proxyMediaThumb, thumbWidth, withThumbParams } from "@/lib/mediaUrl";
 import { HOVER_DELAY_MS } from "@/hooks/useHoverPreview";
 
 export const KEYBOARD_HINT = "Shift-click for a range · arrows to move";
@@ -120,7 +120,8 @@ export function useGridSelection<T extends WithId>(opts: {
 }
 
 function photoHoverThumb(m: VaultMedia, accountId: string | null): string {
-  return m._thumb || proxyMediaThumb(m, accountId, m.id);
+  if (m._thumb) return withThumbParams(m._thumb, thumbWidth(VAULT_TILE_CSS_PX), "cover");
+  return proxyMediaThumb(m, accountId, m.id, VAULT_TILE_CSS_PX, "cover");
 }
 
 export function photoPreviewSrc(m: VaultMedia, accountId: string | null): string {

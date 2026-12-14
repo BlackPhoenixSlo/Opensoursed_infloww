@@ -315,10 +315,16 @@ def admin_proxies_assign(body: _AssignBody = Body(...)) -> dict[str, Any]:
         # An explicit null account_id is a "please unassign" signal.
         if body.account_id is not None or "account_id" in body.model_fields_set:
             entry = proxy_registry.assign_account(body.label, body.account_id)
+        elif body.session_file:
+            account_id = proxy_registry.session_account(body.session_file)
+            assert_account_owned(account_id)
+            entry = proxy_registry.assign_account(body.label, account_id)
         else:
-            entry = proxy_registry.assign(body.label, body.session_file)
+            entry = proxy_registry.assign(body.label, None)
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except proxy_registry.BindingConflict as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
     _invalidate_client()
     _kick_db_sync(f"proxy-assign-{body.label}")
     return {"ok": True, "proxy": entry}
@@ -341,7 +347,7 @@ def admin_proxies_pool_assign(body: _PoolBody = Body(...)) -> dict[str, Any]:
     assert_account_owned(body.account_id)
     try:
         target, kept = proxy_health.assign_pool(body.account_id)
-    except LookupError as e:
+    except (LookupError, proxy_registry.BindingConflict) as e:
         raise HTTPException(status_code=409, detail=str(e))
     if not kept:
         _invalidate_client()

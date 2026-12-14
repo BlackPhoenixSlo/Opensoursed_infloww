@@ -67,8 +67,30 @@ export function reminderKey(accountId: string | null, fanId: FanId | null): stri
   return accountId && fanId != null ? `${REMINDER_PREFIX}${accountId}:${fanId}` : null;
 }
 
+function parseStoredReminder(raw: string | null): Reminder | null {
+  if (!raw) return null;
+  if (raw.endsWith(":due")) {
+    const fireAt = Number(raw.slice(0, -4));
+    return Number.isFinite(fireAt) && fireAt > 0 ? { fireAt, due: true } : null;
+  }
+  const fireAt = Number(raw);
+  return Number.isFinite(fireAt) && fireAt > 0 ? { fireAt, due: false } : null;
+}
+
 function fire(key: string, fireAt: number) {
   timers.delete(key);
+  try {
+    if (typeof window !== "undefined") {
+      const stored = parseStoredReminder(window.localStorage.getItem(key));
+      if (stored && !stored.due && stored.fireAt !== fireAt) {
+        arm(key, stored.fireAt);
+        return;
+      }
+      if (stored) {
+        window.localStorage.setItem(key, `${fireAt}:due`);
+      }
+    }
+  } catch { }
   reminders.set(key, { fireAt, due: true });
   publish();
   const settings = readNotifSettings();
@@ -105,8 +127,8 @@ export function startReminder(key: string, minutes: number) {
     window.localStorage.setItem(key, String(fireAt));
     trimStoragePrefix(REMINDER_PREFIX, key, TIMED_REMINDER_CAP, window.localStorage, {
       canEvict: (k, storage) => {
-        const saved = Number(storage.getItem(k));
-        return !(Number.isFinite(saved) && saved > now);
+        const parsed = parseStoredReminder(storage.getItem(k));
+        return !parsed || parsed.due;
       },
     });
   } catch { }
@@ -123,9 +145,16 @@ export function clearReminder(key: string) {
 
 function restoreReminder(key: string) {
   if (reminders.has(key)) return;
-  let fireAt = 0;
-  try { fireAt = Number(window.localStorage.getItem(key)); } catch { }
-  if (fireAt > 0) arm(key, fireAt);
+  let parsed: Reminder | null = null;
+  try { parsed = parseStoredReminder(window.localStorage.getItem(key)); } catch { }
+  if (!parsed) return;
+  if (parsed.due) {
+    reminders.set(key, parsed);
+    evictReminderOverflow(key);
+    publish();
+    return;
+  }
+  arm(key, parsed.fireAt);
 }
 
 export function useReminder(key: string | null): Reminder | undefined {

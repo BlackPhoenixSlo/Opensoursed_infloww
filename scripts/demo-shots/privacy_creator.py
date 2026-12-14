@@ -61,7 +61,10 @@ class ReplayHttp:
 
 
 def shim(process: str) -> PrivacyShimClient:
-    return PrivacyShimClient(PrivacySession(dict(SESSION)), http=ReplayHttp(process))
+    def refuse_send() -> None:
+        raise PrivacyAPIError("demo-shots: privacy.com.br stub refused", status_code=503)
+
+    return PrivacyShimClient(PrivacySession(dict(SESSION)), http=ReplayHttp(process), check_send_route=refuse_send)
 
 
 def add(d: Dataset) -> None:

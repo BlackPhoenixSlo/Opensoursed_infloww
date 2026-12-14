@@ -675,7 +675,6 @@
       "mass_message": {
         "kind": "unproven",
         "relay": [
-          "platform_lacks:send_mass_message",
           "platform_lacks:mass_message_history",
           "platform_lacks:unsend_mass_message"
         ]
@@ -751,10 +750,8 @@
         ]
       },
       "send": {
-        "kind": "unproven",
-        "relay": [
-          "platform_lacks:send_message"
-        ]
+        "kind": "can",
+        "relay": []
       },
       "stories": {
         "kind": "unproven",

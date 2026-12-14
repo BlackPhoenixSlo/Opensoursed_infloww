@@ -150,6 +150,31 @@ describe("VaultGifLoop", () => {
     expect(v2.getAttribute("src")).toBe("/img?u=g2.mp4");
   });
 
+  it("NMP guard: multiple intersecting GIF tiles share one root thumb-settle poll per tick", () => {
+    const { container } = render(
+      <div role="dialog">
+        <div>
+          <img src="/pending.webp" alt="" />
+          {Array.from({ length: 8 }, (_, i) => <VaultGifLoop key={i} src={`/img?u=p${i}.mp4`} />)}
+        </div>
+      </div>,
+    );
+    const dialog = container.querySelector('[role="dialog"]')!;
+    const img = container.querySelector("img")!;
+    let done = false;
+    Object.defineProperty(img, "complete", { configurable: true, get: () => done });
+    const qsa = vi.spyOn(dialog, "querySelectorAll");
+    const vs = [...container.querySelectorAll("video")];
+    vs.forEach((v) => see(v, true));
+    settle();
+    expect(qsa).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(240); });
+    expect(qsa.mock.calls.length).toBeLessThanOrEqual(4);
+    done = true;
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(withSrc(vs)).toBe(MAX_GIF_LOOPS);
+  });
+
   it("NMP guard: navigator.connection.saveData switches GIF loops to hover-only", () => {
     Object.defineProperty(navigator, "connection", { configurable: true, value: { saveData: true } });
     try {

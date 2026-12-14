@@ -1,12 +1,15 @@
 import type { Query, QueryClient } from "@tanstack/react-query";
 
+import { forgetThreadHead } from "@/hooks/useChatMessages";
 import { shouldPersistKey } from "@/lib/persistPolicy";
+import type { OFMessage } from "@/lib/relay";
+import { sendStash } from "@/lib/sendStash";
 
 export const DEFAULT_INACTIVE_CAP = 24;
 
 export const INACTIVE_FAMILY_CAPS: Readonly<Record<string, number>> = {
   messages: 100,
-  "messages-local-seed": 100,
+  "messages-local-seed": 240,
   "of-user": 100,
   "fan-chat-media": 50,
   "chat-pinned": 50,
@@ -32,11 +35,28 @@ function familyOf(queryKey: readonly unknown[]): string {
   return typeof head === "string" && head ? head : "_other";
 }
 
+function hasUnresolvedSend(q: Query): boolean {
+  if (q.queryKey[0] !== "messages" || !Array.isArray(q.state.data)) return false;
+  for (const m of q.state.data as OFMessage[]) {
+    if (!m || typeof m !== "object") continue;
+    if (m._pending || m._failed || (typeof m._tempId === "number" && sendStash.get(m._tempId) !== undefined)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isProtected(q: Query): boolean {
-  if (q.getObserversCount() > 0 || q.state.fetchStatus === "fetching") return true;
+  if (q.getObserversCount() > 0 || q.state.fetchStatus !== "idle") return true;
   if (shouldPersistKey(q.queryKey)) return true;
   const head = q.queryKey[0];
   return typeof head === "string" && PROTECTED_HEADS.has(head);
+}
+
+function maybeForgetHead(q: Query): void {
+  if (q.queryKey[0] !== "messages" || typeof q.queryKey[1] !== "string") return;
+  const fanId = q.queryKey[2];
+  if (typeof fanId === "string" || typeof fanId === "number") forgetThreadHead(q.queryKey[1], fanId);
 }
 
 export function pickInactiveEvictions(
@@ -60,9 +80,11 @@ export function pickInactiveEvictions(
   for (const [fam, list] of byFamily) {
     const cap = caps[fam] ?? defaultCap;
     if (list.length <= cap) continue;
-    list.sort((a, b) => usedAt(a) - usedAt(b));
-    const drop = list.length - cap;
-    for (let i = 0; i < drop; i++) evict.push(list[i]);
+    const eligible = fam === "messages" ? list.filter((q) => !hasUnresolvedSend(q)) : list;
+    if (eligible.length <= cap) continue;
+    eligible.sort((a, b) => usedAt(a) - usedAt(b));
+    const drop = eligible.length - cap;
+    for (let i = 0; i < drop; i++) evict.push(eligible[i]);
   }
   return evict;
 }
@@ -73,7 +95,10 @@ export function trimInactiveQueries(
 ): number {
   const cache = qc.getQueryCache();
   const victims = pickInactiveEvictions(cache.getAll(), usedAt);
-  for (const q of victims) cache.remove(q);
+  for (const q of victims) {
+    cache.remove(q);
+    maybeForgetHead(q);
+  }
   return victims.length;
 }
 
@@ -98,6 +123,10 @@ export function attachRqBounds(
   };
 
   const unsub = cache.subscribe((event) => {
+    if (event.type === "removed") {
+      maybeForgetHead(event.query);
+      return;
+    }
     if (trimming || queued) return;
     if (event.type !== "observerRemoved" && event.type !== "added" && event.type !== "updated") return;
     queued = true;

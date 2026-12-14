@@ -8,12 +8,17 @@ import logging
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
+
+import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "service"))
 
 import privacy_shim as shim  # noqa: E402
+import privacy_ws  # noqa: E402
+import send_tripwire  # noqa: E402
 from of_ws import SessionDead  # noqa: E402
 from of_ws_decide import DEAD_RETRIES  # noqa: E402
 from privacy_client import REFRESH_RETRY_S, PrivacySession  # noqa: E402
@@ -73,6 +78,7 @@ class FakeWs:
     def __init__(self, script: list, log: list):
         self.script = list(script)
         self.log = log
+        self.state = State.OPEN
 
     async def send(self, raw: str) -> None:
         self.log.append(("out", raw))
@@ -124,6 +130,107 @@ class FakeConnect:
         return _Ctx()
 
 
+def echo_from_wire(conn, *, message_id=None, room_id=None):
+    _, raw = next(item for item in reversed(conn.log) if item[0] == "out" and item[1].startswith('42["message",'))
+    _, data = json.loads(raw[2:])
+    echo = copy.deepcopy(ECHO_BODY)
+    echo.update(roomId=room_id or data["roomId"], usersId=data["usersId"])
+    echo["message"].update(data["message"], type="default", sentAt="2026-12-02T09:34:07Z")
+    if message_id is not None:
+        echo["message"]["_id"] = message_id
+    return frame("message", echo)
+
+
+@pytest.mark.parametrize("outcome", ["echo", "timeout", "closed_before_send", "closed_after_send"])
+def test_text_dm_wire(monkeypatch, outcome):
+    scripted = [lambda: echo_from_wire(conn, message_id=oid(42))]
+    if outcome in {"echo", "closed_before_send"}:
+        scripted.append(lambda: echo_from_wire(conn))
+    if outcome == "closed_after_send":
+        scripted.append(ConnectionError("fixture disconnected after emit"))
+    sessions = [HANDSHAKE + scripted]
+    if outcome == "closed_before_send":
+        sessions.insert(0, [OPEN, ACK, '41'])
+    conn = FakeConnect(sessions)
+    monkeypatch.delenv("OI_CELL_MAP", raising=False)
+    monkeypatch.setattr(privacy_ws, "PrivacyWebSocket", partial(PrivacyWebSocket, connect=conn))
+    monkeypatch.setattr(privacy_ws, "SEND_ECHO_TIMEOUT_S", .05, raising=False)
+    c = client([rooms(room(FAN, 1, sender=FAN))])
+    route_checks = []
+    c.check_send_route = lambda: route_checks.append((list(c._room_of), len(conn.urls)))
+    budget = send_tripwire.Budget("fixture", lambda: None)
+    token = send_tripwire.claim.set(budget)
+    try:
+        if outcome in {"timeout", "closed_after_send"}:
+            with pytest.raises(Exception, match="delivery unconfirmed"):
+                c.send_message(FAN, "olá")
+            assert budget.last == "unknown"
+            with pytest.raises(send_tripwire.SendBudgetSpent):
+                c.send_message(FAN, "olá")
+        else:
+            result = c.send_message(FAN, "olá")
+            assert result["text"] == "olá"
+            assert result["fromUser"] == {"id": CREATOR}
+    finally:
+        send_tripwire.claim.reset(token)
+    emitted, = [json.loads(raw[2:])[1] for kind, raw in conn.log
+                if kind == "out" and raw.startswith('42["message",')]
+    ref = next(f["data"] for f in _FRAMES if f["event"] == "message" and f["dir"] == "out")
+    assert emitted.keys() == ref.keys()
+    assert emitted["message"].keys() == ref["message"].keys()
+    sent = emitted["message"]
+    assert emitted["usersId"] == [int(CREATOR), int(FAN)]
+    assert emitted["roomId"] == c._room(FAN)[0]
+    assert emitted["currencyCode"] == JOINED_BODY["currencyCode"]
+    assert sent["price"] is None and sent["files"] == [] and sent["replyMessage"] is None
+    assert sent["senderId"] == int(CREATOR) and sent["content"] == "olá"
+    assert len(sent["_id"]) == 24 and int(sent["_id"], 16) > 0
+    if outcome in {"echo", "closed_before_send"}:
+        assert result["id"] == wid(sent["_id"])
+    assert budget.sent == 1
+    assert len(conn.urls) == (2 if outcome == "closed_before_send" else 1)
+    assert route_checks == [([], 0), ([FAN], len(conn.urls))]
+
+
+def test_text_dm_unclaimed_refuses_before_room_or_socket(monkeypatch):
+    conn = FakeConnect([HANDSHAKE + [lambda: echo_from_wire(conn)]])
+    monkeypatch.delenv("OI_CELL_MAP", raising=False)
+    monkeypatch.setattr(privacy_ws, "PrivacyWebSocket", partial(PrivacyWebSocket, connect=conn))
+    c = client([rooms(room(FAN, 1, sender=FAN))])
+    with pytest.raises(send_tripwire.UnclaimedSend) as exc:
+        c.send_message(FAN, "olá")
+    assert exc.value.detail == {"error": "unclaimed_send", "method": "send_message"}
+    assert conn.urls == [] and c.http.calls == []
+
+
+def test_text_mass_unclaimed_refuses_before_room_or_socket(monkeypatch):
+    conn = FakeConnect([AssertionError("unclaimed send opened a socket")])
+    monkeypatch.delenv("OI_CELL_MAP", raising=False)
+    monkeypatch.setattr(privacy_ws, "PrivacyWebSocket", partial(PrivacyWebSocket, connect=conn))
+    c = client()
+    with pytest.raises(send_tripwire.UnclaimedSend) as exc:
+        c.send_mass_message(text="olá", included_users=[int(FAN)])
+    assert exc.value.detail == {"error": "unclaimed_send", "method": "send_mass_message"}
+    assert conn.urls == [] and c.http.calls == []
+
+
+def test_text_dm_pre_send_close_has_one_retry(monkeypatch):
+    conn = FakeConnect([[OPEN, ACK, "41"], [OPEN, ACK, "41"], HANDSHAKE])
+    monkeypatch.delenv("OI_CELL_MAP", raising=False)
+    monkeypatch.setattr(privacy_ws, "PrivacyWebSocket", partial(PrivacyWebSocket, connect=conn))
+    c = client([rooms(room(FAN, 1, sender=FAN))])
+    budget = send_tripwire.Budget("fixture", lambda: None)
+    token = send_tripwire.claim.set(budget)
+    try:
+        with pytest.raises(privacy_ws.PrivacySendRefused, match="socket closed before send"):
+            c.send_message(FAN, "olá")
+    finally:
+        send_tripwire.claim.reset(token)
+    assert len(conn.urls) == 2
+    assert budget.sent == 0
+    assert not any(kind == "out" and raw.startswith('42["message",') for kind, raw in conn.log)
+
+
 class Client(shim.PrivacyShimClient):
     gate: threading.Event | None = None
 
@@ -142,7 +249,7 @@ def client(rooms: list | None = None) -> Client:
         responses[ROOMS_1].append(body)
         if isinstance(body, dict):
             responses[ROOMS_2].append({"rooms": []})
-    return Client(PrivacySession({"token": TOKEN}), http=FakeHttp(responses))
+    return Client(PrivacySession({"token": TOKEN}), http=FakeHttp(responses), check_send_route=lambda: None)
 
 
 def room(fan: str, n: int, *, sender: str, unread: int = 0, sent_n: int | None = None) -> dict:
@@ -318,6 +425,22 @@ def non_message_events_are_ignored(fails):
     check([body(e)["id"] for e in events] == [wid(oid(4))], f"only the message event: {events}", fails)
     sent = [raw for d, raw in conn.log if d == "out"]
     check(not any("message-read" in s or "typing" in s for s in sent), f"never sends read/typing: {sent}", fails)
+
+
+def test_payloadless_message_skips_translation(monkeypatch):
+    payload = fan_msg(4, "real")
+    ws, _, _, _ = make([HANDSHAKE + ['42["message"]', frame("message", payload)]])
+    translate = ws._translate_message
+    translated = []
+
+    def track(data):
+        translated.append(data)
+        return translate(data)
+
+    monkeypatch.setattr(ws, "_translate_message", track)
+    events = asyncio.run(collect(ws, 1))
+    assert [body(event)["id"] for event in events] == [wid(oid(4))]
+    assert translated == [payload]
 
 
 def send_typing_is_false_and_stop_ends(fails):
@@ -648,7 +771,8 @@ def logs_hold_no_content_or_token(fails):
 def refreshing_client(refresh: list, *, t: float, rooms_seq: list) -> tuple[Client, Clock]:
     clock = Clock(t)
     responses: dict = {ROOMS_1: list(rooms_seq), ROOMS_2: [{"rooms": []}] * len(rooms_seq), REFRESH: refresh}
-    return Client(PrivacySession({"token": OLD}), http=FakeHttp(responses), now=clock), clock
+    return Client(PrivacySession({"token": OLD}), http=FakeHttp(responses), now=clock,
+                  check_send_route=lambda: None), clock
 
 
 def token_frames(conn: FakeConnect) -> list[str]:
@@ -719,7 +843,7 @@ class CrashingRefresh(Client):
 
 
 def refresh_timer_crash_reconnects(fails):
-    c = CrashingRefresh(PrivacySession({"token": TOKEN}),
+    c = CrashingRefresh(PrivacySession({"token": TOKEN}), check_send_route=lambda: None,
                         http=FakeHttp({ROOMS_1: [rooms(), rooms()], ROOMS_2: [{"rooms": []}] * 2}))
     ws, conn, _c, sleeper = make([HANDSHAKE, HANDSHAKE], c=c)
     sleeper.tick_actions = [lambda _d: setattr(c, "crash", True)]
@@ -732,7 +856,7 @@ def refresh_timer_crash_reconnects(fails):
 
 
 def pre_connect_refresh_crash_reconnects(fails):
-    c = CrashingRefresh(PrivacySession({"token": TOKEN}),
+    c = CrashingRefresh(PrivacySession({"token": TOKEN}), check_send_route=lambda: None,
                         http=FakeHttp({ROOMS_1: [rooms()], ROOMS_2: [{"rooms": []}]}))
     c.crash = True
     ws, conn, _c, sleeper = make([HANDSHAKE + [frame("message", fan_msg(1, "one"))]], c=c)
@@ -750,7 +874,7 @@ class StoppingRefresh(Client):
 
 
 def stop_during_pre_connect_refresh_never_connects(fails):
-    c = StoppingRefresh(PrivacySession({"token": TOKEN}), http=FakeHttp({}))
+    c = StoppingRefresh(PrivacySession({"token": TOKEN}), http=FakeHttp({}), check_send_route=lambda: None)
     ws, conn, _c, _s = make([HANDSHAKE], c=c)
     c.ws = ws
     _out, err = asyncio.run(drain(ws, timeout=0.5))

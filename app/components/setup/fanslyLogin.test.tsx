@@ -50,7 +50,7 @@ describe("Add creator, Fansly sign-in", () => {
 
     fireEvent.change(within(dialog()).getAllByRole("textbox")[0], { target: { value: BLOB } });
     fireEvent.click(btn("Done"));
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/session/fansly", expect.objectContaining({ token: "tok", accountId: "fy-1", user_agent: "UA" })));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/session/fansly", expect.objectContaining({ token: "tok", accountId: "fy-1", user_agent: "UA" }), { cellAccountId: "fy-1" }));
 
     expect(await within(dialog()).findByText("fansly.com/fiona")).toBeInTheDocument();
     expect(within(dialog()).getByText("Fiona")).toBeInTheDocument();
@@ -175,14 +175,14 @@ describe("Fansly card", () => {
     relayPost.mockResolvedValue({ ok: true, account_id: "fy-1", platform: "fansly", name: "Fiona" });
     renderWithProviders(<FanslyPasteSessionCard expectedAccountId="fy-1" />);
     paste(BLOB);
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/session/fansly", expect.objectContaining({ accountId: "fy-1", token: "tok" })));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/session/fansly", expect.objectContaining({ accountId: "fy-1", token: "tok" }), { cellAccountId: "fy-1" }));
   });
 
   it("an 18-digit expected id matches the blob's exact id", async () => {
     relayPost.mockResolvedValue({ ok: true, account_id: "900539700124344320", platform: "fansly", name: null });
     renderWithProviders(<FanslyPasteSessionCard expectedAccountId="900539700124344320" />);
     paste('{"token":"tok","accountId":900539700124344320,"user_agent":"UA"}');
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/session/fansly", expect.objectContaining({ accountId: "900539700124344320" })));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/session/fansly", expect.objectContaining({ accountId: "900539700124344320" }), { cellAccountId: "900539700124344320" }));
   });
 
   it("a Fansly row's relink opens the modal whose card refuses another account's blob", async () => {

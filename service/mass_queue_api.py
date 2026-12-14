@@ -33,7 +33,7 @@ router = APIRouter()
 # Send key held 10 min after a possible OF POST so a retry/twin of an unclear send is a 409; in memory, a restart forgets it.
 _MAY_HAVE_SENT_S = 600.0
 _send_keys: dict[tuple[str, str], float | None] = {}
-_fansly_sends: set[asyncio.Task] = set()
+_ledgered_sends: set[asyncio.Task] = set()
 
 
 def _send_key(account_id: str, body: BaseModel) -> tuple[str, str]:
@@ -69,6 +69,8 @@ async def _open_mass_run(
     online_only: bool = False,
     filters: dict | None = None,
     auto_exclude: int | None = None,
+    claim: send_ops.Claim | None = None,
+    text: str | None = None,
 ) -> tuple[str, int | None, int | None]:
     account_id = _resolve_account_id(request)
     from employees import resolve_outbound_employee_id
@@ -85,6 +87,7 @@ async def _open_mass_run(
         async with get_session() as s:
             run = MassRun(
                 account_id=str(account_id),
+                body=text,
                 funnel_id=int(funnel_id) if funnel_id is not None else None,
                 started_by_employee_id=employee_id,
                 audience_filter=audience_filter,
@@ -93,8 +96,12 @@ async def _open_mass_run(
             )
             s.add(run)
             await s.flush()
+            if claim is not None:
+                await claim.bind_run(s, run.id, job_id=None, automation_run_id=None)
             mass_run_id = int(run.id)
     except Exception:
+        if claim is not None:
+            raise
         log.exception("mass_runs mint failed (account=%s)", account_id)
     return account_id, employee_id, mass_run_id
 
@@ -280,7 +287,7 @@ def _mass_drops(aid: str, body: _MassScheduleBody) -> list[str]:
     return list(body.excluded_user_lists) if "exclude_lists" in side_effect_gate.broadcast_allowed(aid) else []
 
 
-async def _fansly_broadcast_gate(aid: str, body: _MassScheduleBody, method: str) -> dict:
+async def _list_broadcast_gate(aid: str, body: _MassScheduleBody, method: str) -> dict:
     from audiences import AudienceRefusal
 
     resolved = await _resolve_audience(aid, body)
@@ -314,14 +321,17 @@ async def of_send_or_schedule_mass(
     OF response for per-fan ids and write attribution rows. This is the
     path the Next UI broadcast composer actually hits."""
     aid = _resolve_account_id(request)
-    fansly = side_effect_gate.broadcast_gated(aid)
-    fansly_audience = None
-    scheduled = body.is_later() or (fansly and body.scheduled_date is not None)
+    fan_ids = platforms.for_account(aid).mass_fan_ids
+    ledger = side_effect_gate.broadcast_gated(aid)
+    list_broadcast = ledger and not fan_ids
+    list_audience = None
+    scheduled = body.is_later() or (list_broadcast and body.scheduled_date is not None)
     method = "schedule_mass_message" if scheduled else "send_mass_message"
-    if fansly:
+    if ledger:
         if reason := (side_effect_gate.broadcast_refusal(aid, body.model_dump(), None, method=method)
                       or side_effect_gate.live_check_ungranted(aid, method)):
-            raise HTTPException(status_code=501, detail=reason)
+            status = 503 if fan_ids and reason == side_effect_gate.broadcast_cell_refusal(method) else 501
+            raise HTTPException(status_code=status, detail=reason)
     elif body.is_later():
         refuse_if_platform_lacks(aid, "schedule_mass_message", "scheduled mass message")
     else:
@@ -332,7 +342,7 @@ async def of_send_or_schedule_mass(
     claim = None
     key = _send_key(aid, body)
     kind = "manual_mass_schedule" if body.is_later() else "manual_mass_send"
-    anchor = send_ops.anchor(request, kind, ledger=fansly)
+    anchor = send_ops.anchor(request, kind, ledger=ledger)
     try:
         wire = (side_effect_gate.bound_mass_body(aid, body.text, body.user_lists,
                                                  excluded_user_lists=_mass_drops(aid, body), price=body.price,
@@ -340,19 +350,19 @@ async def of_send_or_schedule_mass(
                 if method == "send_mass_message" else None)
     except side_effect_gate.WireRefused as e:
         raise HTTPException(status_code=501, detail=e.reason) from e
-    if wire is not None and not anchor:
+    if (fan_ids or wire is not None) and not (anchor or "").strip():
         raise send_ops.SendRefused(409, "no_anchor", kind=kind)
     send_ops.check_admission()
-    if anchor or fansly:
+    if anchor or ledger:
         import accounts
         platform = accounts.get_platform(aid)
         op = send_ops.op_id(platform, aid, kind, "mass", anchor or uuid4().hex, send_ops.part(request.headers))
         dig = send_ops.digest(body.model_dump() if wire is None else wire)
-        if fansly:
+        if list_broadcast:
             if anchor and (replay := send_ops.completed(aid, op, dig)):
                 return send_ops.manual_json(replay.result)
-            fansly_audience = await _fansly_broadcast_gate(aid, body, method)
-        claim = send_ops.begin(platform, aid, op, kind, "mass", dig, ledger=fansly)
+            list_audience = await _list_broadcast_gate(aid, body, method)
+        claim = send_ops.begin(platform, aid, op, kind, "mass", dig, ledger=ledger)
         if isinstance(claim, send_ops.Sent):
             return send_ops.manual_json(claim.result)
     try:
@@ -361,19 +371,19 @@ async def of_send_or_schedule_mass(
         if claim is not None:
             claim.abort()
         raise
-    send = _send_or_schedule_mass(request, body, key, claim, fansly_audience=fansly_audience, method=method)
+    send = _send_or_schedule_mass(request, body, key, claim, list_audience=list_audience, method=method, ledger=ledger)
     completion = _complete_mass_send(send, key, claim)
-    if not fansly:
+    if not ledger:
         return await completion
 
     pending = asyncio.create_task(completion)
-    _fansly_sends.add(pending)
+    _ledgered_sends.add(pending)
     pending.add_done_callback(_mass_send_finished)
     return await asyncio.shield(pending)
 
 
 def _mass_send_finished(task: asyncio.Task) -> None:
-    _fansly_sends.discard(task)
+    _ledgered_sends.discard(task)
     if not task.cancelled():
         task.exception()
 
@@ -395,7 +405,7 @@ async def _complete_mass_send(send: Awaitable[Any], key: tuple[str, str], claim:
 
 async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
                                  _key: tuple[str, str], claim: send_ops.Claim | None = None,
-                                 *, fansly_audience: dict | None = None, method: str):
+                                 *, list_audience: dict | None, method: str, ledger: bool):
     _asked_ids = len(dict.fromkeys(body.user_ids))
     _thresholds = body.has_thresholds()
     _online_now = bool(body.online_only or (body.filters or {}).get("online"))
@@ -407,9 +417,11 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
     from audiences import THRESHOLD_IDS_MAX, AudienceUnknown
     _aid = _resolve_account_id(request)
     # Even plain blasts need MASSDMEXCLUDE and dedup against explicit recipients in pending local send jobs.
-    resolved = fansly_audience if fansly_audience is not None else await _resolve_audience(_aid, body)
+    list_broadcast = list_audience is not None
+    track_uncertain = ledger and not list_broadcast
+    resolved = list_audience if list_broadcast else await _resolve_audience(_aid, body)
     raw_body = body
-    if fansly_audience is not None:
+    if list_broadcast:
         body = body.model_copy()
     body.user_ids = resolved["included_users"]
     body.excluded_users = resolved["excluded_users"]
@@ -426,6 +438,8 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
     _answered_total = int(resolved.get("funnel_responders_total") or 0)
     # Excluded ids must leave user_ids: of_client subtracts them from wire userIds, else recipient_count and optimistic rows are phantom.
     body.user_ids = mass_queue_decide.strip_excluded(body.user_ids, body.excluded_users)
+    if ledger:
+        body.user_ids = list(dict.fromkeys(body.user_ids))
     _listed_out = 0
     if (not _thresholds and body.user_ids and body.excluded_user_lists
             and not (body.user_lists or body.online_only or body.filters)):
@@ -443,18 +457,17 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
         raise HTTPException(422, mass_queue_decide.nobody_left_refusal(_asked_ids, _listed_out))
     # OF has no excludedUsers field (silently dropped): mirror ids into the Auto_Exclude list, synced under broadcast_lock held through the POST.
     _later = body.is_later()
-    _held = (_exclude_list_held(_aid, body.excluded_users, claim) if fansly_audience is None and mass_queue_decide.needs_exclude_list(
+    _held = (_exclude_list_held(_aid, body.excluded_users, claim) if not list_broadcast and mass_queue_decide.needs_exclude_list(
         body.excluded_users, body.user_lists, body.online_only, body.filters) else contextlib.nullcontext())
-    fansly = fansly_audience is not None
-    drops = _mass_drops(_aid, raw_body) if fansly else []
+    drops = _mass_drops(_aid, raw_body) if list_broadcast else []
 
     async with _held as auto_lid:
         if auto_lid is not None and auto_lid not in (body.excluded_user_lists or []):
             body.excluded_user_lists = [*(body.excluded_user_lists or []), auto_lid]
         client = _get_client()
-        if fansly and (reason := await asyncio.to_thread(side_effect_gate.broadcast_reread, client, _aid,
-                                                         body.user_lists[0], body.excluded_users, method=method,
-                                                         require_recipients=False, excluded_lists=drops)):
+        if list_broadcast and (reason := await asyncio.to_thread(
+                side_effect_gate.broadcast_reread, client, _aid, body.user_lists[0], body.excluded_users,
+                method=method, require_recipients=False, excluded_lists=drops)):
             raise HTTPException(status_code=501, detail=reason)
         account_id, employee_id, mass_run_id = await _open_mass_run(
             request,
@@ -466,6 +479,8 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
             online_only=body.online_only,
             filters=body.filters,
             auto_exclude=auto_lid,
+            claim=claim if track_uncertain else None,
+            text=body.text if track_uncertain else None,
         )
         # OF 400s a broadcast within ~10s of another ("Please allow 10 seconds"): retry once only on that refusal, nothing was created.
         from automation_executor import of_write_with_retry
@@ -484,7 +499,7 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
             online_only=body.online_only,
         )
         post = client.schedule_mass_message if _later else client.send_mass_message
-        if fansly:
+        if list_broadcast:
             del shared["excluded_users"], shared["excluded_user_lists"]
             before_broadcast = side_effect_gate.before_broadcast(
                 client, _aid, body.user_lists[0], lambda: _resolve_audience(_aid, raw_body),
@@ -501,15 +516,15 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
         try:
             def wire():
                 return of_write_with_retry(lambda: _proxy(lambda: post(**shared, **extra), client=client),
-                                           tries=1 if fansly else 2)
+                                           tries=1 if ledger else 2)
             result = await (claim.awire(wire) if claim is not None else wire())
         except Exception as e:
             from audiences import lacks_reason
-            from automations.send_mass_message import close_run_if_unsent
-            await close_run_if_unsent(mass_run_id, e)
+            from automations.send_mass_message import close_failed_run
+            await close_failed_run(mass_run_id, e, track_uncertain=track_uncertain)
             if send_ops.surely_unsent(e):
                 _send_keys.pop(_key, None)
-            if fansly and (reason := lacks_reason(e)):
+            if list_broadcast and (reason := lacks_reason(e)):
                 raise HTTPException(status_code=501, detail=reason) from e
             raise
     # Best-effort: a funnel send without the reply-walker sends the opener and never checks replies; must not block the broadcast.
@@ -545,7 +560,7 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
             if isinstance(result, dict):
                 result["_auto_unsend_at"] = run_at.isoformat() + "Z"
                 result["_auto_unsend_job_id"] = job_id
-    elif fansly and mass_run_id is not None:
+    elif list_broadcast and mass_run_id is not None:
         await _hold_scheduled_id(account_id, mass_run_id, result["id"])
     if mass_run_id is not None and isinstance(result, dict):
         result.setdefault("_mass_run_id", mass_run_id)

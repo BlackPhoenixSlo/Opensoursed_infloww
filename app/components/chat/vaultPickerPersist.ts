@@ -1,4 +1,4 @@
-import { trimStoragePrefix } from "@/lib/boundedStoragePrefix";
+import { noteStorageRead, trimStoragePrefix } from "@/lib/boundedStoragePrefix";
 import type { FanId } from "@/lib/fanId";
 import { isStatsSort } from "./vaultPickerStats";
 import type { PickerFanState } from "./vaultPickerFilters";
@@ -38,6 +38,7 @@ export function loadFanState(accountId: string | null, fanId: FanId | null): Pic
   try {
     const raw = window.localStorage.getItem(k);
     if (!raw) return null;
+    noteStorageRead(VAULT_STATE_PREFIX, k);
     const parsed = JSON.parse(raw) as Partial<PickerFanState>;
     const scrollTop = typeof parsed.scrollTop === "number" && Number.isFinite(parsed.scrollTop) && parsed.scrollTop > 0
       ? Math.round(parsed.scrollTop)
@@ -75,6 +76,7 @@ export function loadFanMru(accountId: string | null, fanId: FanId | null): FanId
   try {
     const raw = window.localStorage.getItem(k);
     if (!raw) return [];
+    noteStorageRead(VAULT_MRU_PREFIX, k);
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((n): n is number => typeof n === "number").slice(0, MRU_CAP);
@@ -100,6 +102,7 @@ export function loadAccountCounts(accountId: string | null): Record<string, numb
   try {
     const raw = window.localStorage.getItem(k);
     if (!raw) return {};
+    noteStorageRead(VAULT_COUNTS_PREFIX, k);
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === "object" ? parsed as Record<string, number> : {};
   } catch { return {}; }

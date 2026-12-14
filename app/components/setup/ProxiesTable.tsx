@@ -6,7 +6,8 @@ import { Loader2, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { cellMode } from "@/lib/cellFlag";
-import { PROXY_TARGET_REQUIRED, cellRowKey, proxyTarget, readProxies, type CellAccount, type CellProxy } from "./proxyApi";
+import { useDownCells } from "@/lib/cellMap";
+import { PROXY_TARGET_REQUIRED, cellRowKey, proxyTarget, readProxies, type CellAccount, type CellProxy, type ProxiesCellCache } from "./proxyApi";
 import { relay, type ProxyHealth, type ProxyMeta, type ProxyPool } from "@/lib/relay";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { EmptyState, IfButton, IfModal, InflowwPageHeader } from "@/components/ui/infloww";
@@ -29,6 +30,8 @@ interface ProxiesResp {
   >;
   accounts: CellAccount[];
   pool?: ProxyPool;
+  excludedCells?: string[];
+  cellProxies?: ProxiesCellCache<ProxiesResp>;
 }
 
 const PAGE_SIZES = [10, 20, 50, 100] as const;
@@ -50,10 +53,12 @@ export default function ProxiesTable() {
 
   const proxiesQ = useQuery<ProxiesResp>({
     queryKey: ["proxies"],
-    queryFn: () => readProxies<ProxiesResp>({ exclude: true }),
+    queryFn: (ctx) => readProxies<ProxiesResp>({ exclude: true, prior: ctx.client.getQueryData<ProxiesResp>(ctx.queryKey) }),
     staleTime: 60_000,
     retry: (n, err) => !isRefused(err) && n < 3,
   });
+  const downCells = useDownCells();
+  const pendingProxies = cellMode() && downCells.length === 0 && (proxiesQ.data?.excludedCells?.length ?? 0) > 0;
   const refused = isRefused(proxiesQ.error);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
@@ -169,6 +174,11 @@ export default function ProxiesTable() {
       />
 
       <CellDownNote totals className="mx-4 mt-4 md:mx-10" />
+      {pendingProxies && (
+        <p role="status" data-proxies-loading className="mx-4 mt-4 text-xs text-fg-dim md:mx-10">
+          Loading remaining proxies…
+        </p>
+      )}
       <div className="my-6 mx-4 md:mx-10 overflow-auto">
         <table className="w-full text-sm">
           <thead>

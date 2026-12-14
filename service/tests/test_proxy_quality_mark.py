@@ -18,6 +18,7 @@ import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
 import proxy_quality  # noqa: E402
 from _proxy_health_fixtures import (  # noqa: E402
+    legacy_shared_proxies,
     CLEAN, _CLOCK, _Lines, _clock, _recently_bad, _Speed, _Watch, _advance, _bad, _on, _pool, _restart)
 import proxy_probe  # noqa: E402
 
@@ -1190,4 +1191,5 @@ def case_custom_failover_retries_only_for_dead_marks_in_its_own_group():
 
 
 if __name__ == "__main__":
-    _harness.run()
+    with legacy_shared_proxies():
+        _harness.run()

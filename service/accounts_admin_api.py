@@ -7,7 +7,7 @@ import os
 import time as _time_mod
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -101,7 +101,7 @@ class _BootstrapBody(BaseModel):
 
 
 @router.post("/admin/session/bootstrap")
-def bootstrap_session(body: _BootstrapBody = Body(...)) -> dict[str, Any]:
+def bootstrap_session(request: Request, body: _BootstrapBody = Body(...)) -> dict[str, Any]:
     """Set up an OF session. Mode:
 
     - **paste-curl**: paste a `curl ...` command copied from DevTools
@@ -117,8 +117,16 @@ def bootstrap_session(body: _BootstrapBody = Body(...)) -> dict[str, Any]:
         if body.mode == "paste-curl":
             if not body.curl:
                 raise HTTPException(status_code=400, detail="curl text required for paste-curl")
-            path = session_bootstrap.from_curl(
-                body.curl,
+            parsed = session_bootstrap.parse_curl(body.curl)
+            parsed_uid = parsed["headers"].get("user-id")
+            named = request.headers.get("x-account-id")
+            if parsed_uid and named and str(parsed_uid) != str(named):
+                raise HTTPException(status_code=403, detail="not your account")
+            if parsed_uid and body.account_id and str(parsed_uid) != str(body.account_id):
+                raise HTTPException(status_code=400, detail="curl account_id does not match requested account_id")
+            _assert_paste_allowed(parsed_uid, platform="onlyfans")
+            path = session_bootstrap.from_request(
+                parsed,
                 static_param_override=body.static_param_override,
                 account_id=body.account_id, nickname=body.nickname,
                 make_active=body.make_active,
@@ -129,7 +137,7 @@ def bootstrap_session(body: _BootstrapBody = Body(...)) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"curl parse error: {e}")
     except account_registry.AccountConflict as e:
         raise HTTPException(status_code=409, detail=str(e))
-    except (HTTPException, account_purge.AccountWriteConflict):
+    except (HTTPException, account_purge.AccountWriteConflict, proxy_registry.NoProxyRefused):
         raise
     except Exception as e:
         log.exception("bootstrap failed")
@@ -182,10 +190,38 @@ def bootstrap_fansly_session(body: _FanslySessionBody = Body(...)) -> dict[str, 
                         nickname=body.nickname, make_active=body.make_active)
 
 
+def _assert_paste_allowed(account_id: str | None, *, platform: str = "onlyfans") -> None:
+    if not account_id:
+        return
+    import auth
+    user = auth.get_request_user()
+    if user is None or user.is_admin:
+        return
+    aid = str(account_id)
+    import creator_takeover
+    from agency_copy import db_path
+    from db.engine import sync_database_url
+    db_file = db_path(sync_database_url())
+    if os.environ.get("OI_CELL_MAP"):
+        if aid in user.account_ids:
+            return
+        import left_creators
+        if left_creators.readding(aid, platform, user.id):
+            return
+        if creator_takeover.holders_of(db_file, aid):
+            raise HTTPException(status_code=403, detail="not your account")
+        return
+    if not creator_takeover.can_paste(db_file, aid, user.id):
+        raise HTTPException(status_code=403, detail="not your account")
+
+
 def _link_pasted(platform_key: str, backend, session: dict, account_id: str, *, nickname: str | None,
                  make_active: bool) -> dict[str, Any]:
     import remote_login
 
+    _assert_paste_allowed(account_id, platform=platform_key)
+    if cell_mode.cells_on():
+        proxy_registry.require_proxy(account_id, "session ingest")
     try:
         me, session = backend.prove(session)
         with remote_login.hold_proven(account_id):

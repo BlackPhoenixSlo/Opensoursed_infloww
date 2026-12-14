@@ -14,7 +14,10 @@ from fastapi.responses import JSONResponse
 from starlette.requests import HTTPConnection, Request
 from starlette.routing import Match
 
+from platform_metadata import PASTED_SESSION_PLATFORMS
+
 CELL_PROTO = 2
+LEGACY_PLACEMENT_PATH = Path("/oi/cell/placement.json")
 
 
 def _refuse(msg: str) -> None:
@@ -188,7 +191,7 @@ def runs_job(name: str) -> bool:
 
 def owned(platform: str, account_id: str) -> bool:
     key = f"{platform}:{account_id}"
-    if key in {a.strip() for a in os.environ.get("OI_ACCOUNTS", "").split(",")}:
+    if _assigned_here(key):
         return True
     if not is_intake():
         return False
@@ -196,6 +199,67 @@ def owned(platform: str, account_id: str) -> bool:
     if key in placed:
         return placed[key] == os.environ.get("OI_CELL_ID", "")
     return all(k.partition(":")[2] != account_id for k in placed)
+
+
+def _assigned_here(key: str) -> bool:
+    return key in {a.strip() for a in os.environ.get("OI_ACCOUNTS", "").split(",")}
+
+
+def placement_owner(placement: dict, key: str) -> tuple[str | None, bool]:
+    assigned = placement["accounts"]
+    if placement["schema"] != 1 or not isinstance(assigned, dict) or not isinstance(placement["cells"], dict):
+        raise ValueError("incomplete placement")
+    intake = key not in assigned
+    if intake and "intake" not in placement:
+        return None, False
+    target = placement["intake"] if intake else assigned[key]
+    if not isinstance(target, str) or not target:
+        raise ValueError("invalid placement owner")
+    return target, intake
+
+
+def live_owner(platform: str, account_id: str, *, intake: bool | None = None) -> bool:
+    if not os.environ.get("OI_CELL_MAP"):
+        return intake is not True and (owned(platform, account_id) if cells_on() or os.environ.get("OI_LEGACY_CELL") else True)
+    placement = _cached_placement()
+    sid = os.environ.get("OI_CELL_ID")
+    key = f"{platform}:{account_id}"
+    try:
+        target, via_intake = placement_owner(placement, key)
+        return bool(sid and sid == target and (intake is None or via_intake == intake)
+                    and placement["cells"][sid]["role"] == "data" and _cell_is_live(placement, sid)
+                    and (via_intake or _assigned_here(key)))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def live_intake() -> bool:
+    placement = _cached_placement()
+    sid = os.environ.get("OI_CELL_ID")
+    return bool(sid and sid == placement.get("intake") and _cell_is_live(placement, sid))
+
+
+def live_legacy_owner(platform: str, account_id: str) -> bool:
+    agency = os.environ.get("OI_LEGACY_CELL")
+    sid = os.environ.get("OI_CELL_ID")
+    if not agency or not sid or not owned(platform, account_id):
+        return False
+    try:
+        placement = json.loads(LEGACY_PLACEMENT_PATH.read_bytes())
+        cell = placement["cells"][sid]
+        return (placement["schema"] == 1 and placement["agency"] == agency
+                and placement["accounts"].get(f"{platform}:{account_id}") == sid
+                and cell["legacy"] is True and cell["role"] == "data" and cell["state"] == "live"
+                and str(cell["epoch"]) == os.environ.get("OI_EPOCH"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _cell_is_live(placement: dict, sid: str) -> bool:
+    cell = placement.get("cells", {}).get(sid, {})
+    box = os.environ.get("OI_CELL_INSTANCE", "").partition(":")[0]
+    return (cell.get("state") == "live" and str(cell.get("epoch")) == os.environ.get("OI_EPOCH")
+            and cell.get("box") == box)
 
 
 def owned_platform(account_id: str) -> str | None:
@@ -251,6 +315,22 @@ def refusal(status_code: int, error: str, **extra) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"error": error, **extra})
 
 
+def track_writes():
+    if not (cells_on() or os.environ.get("OI_LEGACY_CELL")):
+        return contextlib.nullcontext()
+    from cell_hold import writing
+
+    return writing()
+
+
+def writes_paused() -> bool:
+    if not (cells_on() or os.environ.get("OI_LEGACY_CELL")):
+        return False
+    from cell_hold import writes_held
+
+    return writes_held() is not None
+
+
 def assert_owned_here(account_ids) -> None:
     if cells_on() and (stray := sorted({str(a) for a in account_ids} - owned_ids())):
         raise refusal(409, "not_owner", accounts=stray)
@@ -265,12 +345,33 @@ async def _body_account(conn: HTTPConnection) -> str | None:
         body = json.loads(await conn.body() or b"null")
     except ValueError:
         return None
-    v = body.get("account_id") if isinstance(body, dict) else None
+    field = "accountId" if _route_key(conn) in PASTED_SESSION_PLATFORMS else "account_id"
+    v = body.get(field) if isinstance(body, dict) else None
     return str(v) if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v) else None
 
 
 _SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
 _CAPPED_BODY_ROUTES = frozenset({"POST /admin/perflog/ingest"})
+
+
+def _assert_paste_owner(platform: str, account_id: str) -> None:
+    import accounts
+    from auth import assert_account_owned
+
+    assigned = _cached_placement().get("accounts", {})
+    target = f"{platform}:{account_id}"
+    if any(key != target and key.partition(":")[2] == account_id for key in assigned):
+        assert_account_owned(account_id)
+        raise refusal(409, "platform_collision")
+    if not (live_legacy_owner(platform, account_id) if front() else live_owner(platform, account_id)):
+        raise refusal(409, "not_owner")
+    local = accounts.is_account(account_id)
+    if target in assigned or local or front():
+        assert_account_owned(account_id)
+    if local:
+        stored_platform = accounts.get_platform(account_id, strict=True)
+        if stored_platform != platform:
+            raise refusal(409, "platform_collision")
 
 
 def _route_key(conn: HTTPConnection) -> str | None:
@@ -313,6 +414,8 @@ async def route_guard(conn: HTTPConnection) -> None:
     if not cells_on():
         return
     key, row, scope = _scope_check(conn)
+    if key == "POST /webhooks/fanvue":
+        return
     if conn.scope["type"] == "http" and conn.scope["method"] not in _SAFE and os.environ.get("OI_CELL_MAP"):
         import cell_hold
         from starlette.concurrency import run_in_threadpool
@@ -339,7 +442,10 @@ async def route_guard(conn: HTTPConnection) -> None:
     named.update(a.strip() for a in q.get("accounts", "").split(",") if a.strip())
     if not named:
         return
-    if scope != "agency" or not is_control():
+    if (platform := PASTED_SESSION_PLATFORMS.get(key)) and body_account:
+        _assert_paste_owner(platform, body_account)
+        named.discard(body_account)
+    if named and (scope != "agency" or not is_control()):
         if stray := sorted(named - owned_ids()):
             raise refusal(409, "not_owner", accounts=stray)
     conn.scope.setdefault("state", {})[_STATE_KEY] = _data_gen

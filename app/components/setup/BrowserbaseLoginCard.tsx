@@ -3,7 +3,7 @@
 
 import { accountSessionCaptured } from "@/lib/accountSession";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef } from "react";
 
 import { relay, RelayError } from "@/lib/relay";
 import { cellMode } from "@/lib/cellFlag";
@@ -11,8 +11,11 @@ import { refreshCellMap } from "@/lib/cellMap";
 import { EditorFooter } from "@/components/ui/ifModal";
 import { IfButton, IfHelp, IfInput, IfLabel } from "@/components/ui/infloww";
 import {
-  jobPath, RETRY_AFTER_MS, RETRY_LABEL, stateText, TERMINAL, type RemoteLoginStatus,
+  jobPath, RETRY_AFTER_MS, RETRY_LABEL, RETRY_MODE, stateText, TERMINAL, type RemoteLoginStatus, type RetryMode,
 } from "@/components/setup/remoteLogin";
+import {
+  buildStartRequest, canStartLogin, computeSlowKey, INITIAL_LOGIN_CARD, isCardBusy, loginCardReducer,
+} from "@/components/setup/remoteLoginCard";
 import { OtpCodeForm } from "@/components/setup/RemoteLoginOtp";
 import { useReportBusy } from "@/components/setup/useReportBusy";
 import { BRAND_NAME } from "@/lib/brand";
@@ -70,49 +73,49 @@ function LoginCard({
   const ids = isDefault ? "bb" : `bb-${platform}`;
   const formId = isDefault ? BB_FORM_ID : `${BB_FORM_ID}-${platform}`;
   const qc = useQueryClient();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [card, dispatch] = useReducer(loginCardReducer, INITIAL_LOGIN_CARD);
   const linkedRef = useRef<string | null>(null);
   const liveRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(false);
-  const runningJobRef = useRef<string | null>(null);
+  const runningAttemptRef = useRef<{ jobId: string; cellAccountId: string | undefined } | null>(null);
   const failingSinceRef = useRef<number | null>(null);
-  const [route, setRoute] = useState(cellAccountId);
-  const cellRef = useRef(cellAccountId);
   const passRef = useRef("");
-  const movedRef = useRef<string | null>(null);
-  const [movingTo, setMovingTo] = useState<string | null>(null);
+  const handoffJobRef = useRef<string | null>(null);
 
-  const startM = useMutation<RemoteLoginStatus, RelayError, string | void>({
+  const attempt = card.attempt;
+  const jobId = attempt?.jobId ?? null;
+  const route = attempt?.cellAccountId ?? card.movedTarget ?? cellAccountId;
+
+  const startM = useMutation<{ job: RemoteLoginStatus; cellAccountId: string | undefined }, RelayError, string | void>({
     mutationFn: async (moved) => {
-      const expected = moved || expectedAccountId;
-      const cell = moved || cellAccountId;
-      if (!moved) passRef.current = password;
-      const job = await relay.post<RemoteLoginStatus>("/admin/login/remote/start", {
-        email: email.trim(), password: passRef.current, backend: "browserbase",
-        platform: isDefault ? undefined : platform,
-        ...(expected === undefined ? {} : { expected_account_id: expected }),
-        proxy: keepProxy ? "none" : undefined,
-        nickname: initialNickname.trim() || undefined,
-      }, { cellAccountId: cell });
-      if (moved) passRef.current = "";
-      if (!mountedRef.current) relay.post(`${jobPath(job.id)}/cancel`, undefined, { cellAccountId: cell }).catch(() => {});
-      else runningJobRef.current = job.id;
-      cellRef.current = cell;
-      setRoute(cell);
-      return job;
+      const secret = moved ? passRef.current : card.password;
+      const retainForIntake = cellMode() && !moved && !card.movedTarget && !cellAccountId && !expectedAccountId;
+      passRef.current = retainForIntake ? secret : "";
+      const req = buildStartRequest(card, {
+        moved: moved || undefined,
+        password: secret,
+        defaultPlatform: isDefault,
+        platform,
+        expectedAccountId,
+        cellAccountId,
+        keepProxy,
+        initialNickname,
+      });
+      const job = await relay.post<RemoteLoginStatus>("/admin/login/remote/start", req.body, { cellAccountId: req.cellAccountId });
+      if (!mountedRef.current) {
+        relay.post(`${jobPath(job.id)}/cancel`, undefined, { cellAccountId: req.cellAccountId }).catch(() => {});
+      } else {
+        runningAttemptRef.current = { jobId: job.id, cellAccountId: req.cellAccountId };
+      }
+      return { job, cellAccountId: req.cellAccountId };
     },
-    onSuccess: (job) => {
-      setErr(null);
-      setPassword("");
+    onSuccess: ({ job, cellAccountId: cell }) => {
       failingSinceRef.current = null;
-      setJobId(job.id);
+      dispatch({ type: "started", jobId: job.id, cellAccountId: cell });
     },
     onError: (e) => {
-      setMovingTo(null);
-      setErr(`Couldn't start the login: ${e.message}`);
+      passRef.current = "";
+      dispatch({ type: "startFailed", message: e.message });
       onBusy?.(false);
     },
   });
@@ -142,50 +145,92 @@ function LoginCard({
   const running = !!jobId && !lost && !(status && TERMINAL.has(status.state));
 
   useEffect(() => {
-    runningJobRef.current = running ? jobId : null;
-  }, [running, jobId]);
-  useReportBusy(startM.isPending || running, onBusy);
+    runningAttemptRef.current = running && attempt ? attempt : null;
+  }, [running, attempt]);
+  useReportBusy(isCardBusy(card, { startPending: startM.isPending, running }), onBusy);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      passRef.current = "";
       // Nothing else could stop a job still running here; it would still link and bind an account.
-      const id = runningJobRef.current;
-      if (id) relay.post(`${jobPath(id)}/cancel`, undefined, { cellAccountId: cellRef.current }).catch(() => {});
+      const activeAttempt = runningAttemptRef.current;
+      if (activeAttempt) {
+        relay.post(`${jobPath(activeAttempt.jobId)}/cancel`, undefined, { cellAccountId: activeAttempt.cellAccountId }).catch(() => {});
+      }
     };
   }, []);
 
   const movedTo = status?.state === "error" ? status.moved_account_id ?? null : null;
-  const moving = !!movedTo && movingTo === movedTo;
+  const movedReady = status?.moved_ready !== false;
+  const moving = card.handoffTo !== null;
   const restartM = startM.mutate;
   useEffect(() => {
-    if (!movedTo || !passRef.current || movedRef.current === movedTo) return;
-    movedRef.current = movedTo;
-    setMovingTo(movedTo);
+    if (!movedTo || !jobId || handoffJobRef.current === jobId) return;
+    handoffJobRef.current = jobId;
+    if (!movedReady) {
+      passRef.current = "";
+      dispatch({
+        type: "handoffPaused",
+        accountId: movedTo,
+        message: "This creator is now in your agency, but its server is still updating access. Wait a few seconds, enter the password again, and click Try again.",
+      });
+      return;
+    }
+    if (!passRef.current) {
+      dispatch({
+        type: "handoffPaused",
+        accountId: movedTo,
+        message: "This creator is now in your agency. Enter the password again and click Try again to sign in on its server.",
+      });
+      return;
+    }
+    dispatch({ type: "handoffStarted", accountId: movedTo });
     const restart = () => { if (mountedRef.current) restartM(movedTo); };
     if (cellMode()) void refreshCellMap().then(restart, restart);
     else restart();
-  }, [movedTo, restartM]);
+  }, [movedTo, movedReady, jobId, restartM]);
 
   useEffect(() => {
-    if (status && TERMINAL.has(status.state) && !movedTo) passRef.current = "";
-  }, [status, movedTo]);
+    if (lost || (status && TERMINAL.has(status.state) && !movedTo)) passRef.current = "";
+  }, [lost, status, movedTo]);
 
-  const done = status?.state === "done" && !!status.account_id;
+  const finishLinked = (aid: string) => {
+    for (const key of ["accounts", "proxies", "health-all"]) qc.invalidateQueries({ queryKey: [key] });
+    onLinked?.(aid);
+  };
+
+  const activateM = useMutation<unknown, RelayError, string>({
+    mutationFn: (aid) => relay.post(`/admin/accounts/${encodeURIComponent(aid)}/active`, { active: true }, { cellAccountId: aid }),
+    onMutate: (aid) => dispatch({ type: "activationStarted", accountId: aid }),
+    onSuccess: (_data, aid) => {
+      dispatch({ type: "activationSucceeded", accountId: aid });
+      finishLinked(aid);
+    },
+    onError: (e, aid) => {
+      dispatch({ type: "activationFailed", accountId: aid, message: e.message });
+    },
+  });
+  const activateMutate = activateM.mutate;
+
+  const jobDone = status?.state === "done" && !!status.account_id;
+  const needsActivation = jobDone && card.movedTarget === status!.account_id;
+  const activating = needsActivation && card.activation.kind === "pending";
+  const activationFailed = needsActivation && card.activation.kind === "failed" ? card.activation : null;
+  const done = jobDone && (!needsActivation || card.activation.kind === "done");
+
   useEffect(() => {
-    if (!done || linkedRef.current === status!.id) return;
+    if (!jobDone || linkedRef.current === status!.id) return;
     linkedRef.current = status!.id;
     const aid = status!.account_id!;
     accountSessionCaptured(aid);
-    const finish = () => {
+    if (card.movedTarget === aid) {
+      activateMutate(aid);
+    } else {
       for (const key of ["accounts", "proxies", "health-all"]) qc.invalidateQueries({ queryKey: [key] });
       onLinked?.(aid);
-    };
-    if (movedRef.current === aid) {
-      void relay.post(`/admin/accounts/${encodeURIComponent(aid)}/active`, { active: true }, { cellAccountId: aid })
-        .catch(() => {}).then(finish);
-    } else finish();
-  }, [done, status, qc, onLinked]);
+    }
+  }, [jobDone, status, card.movedTarget, activateMutate, qc, onLinked]);
 
   const liveUrl = running ? status?.live_view_url ?? null : null;
   useEffect(() => {
@@ -193,30 +238,32 @@ function LoginCard({
   }, [liveUrl]);
 
   const retryLabel = running && status ? RETRY_LABEL[status.state] : undefined;
-  const slowKey = retryLabel ? `${status?.state}|${status?.message}` : null;
-  const [slowSince, setSlowSince] = useState<string | null>(null);
-  const retryM = useMutation<RemoteLoginStatus, RelayError, void>({
-    mutationFn: () => relay.post<RemoteLoginStatus>(`${jobPath(jobId!)}/retry`, undefined, { cellAccountId: route }),
+  const retryMode = running && status ? RETRY_MODE[status.state] : undefined;
+  const slowKey = computeSlowKey(attempt, status, running);
+  const retryM = useMutation<RemoteLoginStatus, RelayError, RetryMode>({
+    mutationFn: (mode) => relay.post<RemoteLoginStatus>(`${jobPath(jobId!)}/retry`, { mode }, { cellAccountId: route }),
     onSuccess: (job) => qc.setQueryData(["remote-login", job.id], job),
   });
   const resetRetry = retryM.reset;
   useEffect(() => {
+    resetRetry();
     if (!slowKey) return;
-    const t = setTimeout(() => { resetRetry(); setSlowSince(slowKey); }, RETRY_AFTER_MS);
+    const t = setTimeout(() => { resetRetry(); dispatch({ type: "slowElapsed", key: slowKey }); }, RETRY_AFTER_MS);
     return () => clearTimeout(t);
   }, [slowKey, resetRetry]);
-  const slow = slowKey !== null && slowSince === slowKey;
+  const slow = slowKey !== null && card.slowKey === slowKey;
 
   const resume = () => { failingSinceRef.current = null; void statusQ.refetch(); };
   const cancel = () => {
+    passRef.current = "";
     if (!jobId) return;
     const stop = relay.post(`${jobPath(jobId)}/cancel`, undefined, { cellAccountId: route }).catch(() => {});
     if (stalled) void stop.then(resume);
   };
 
-  const canStart = email.trim() !== "" && password !== "" && !startM.isPending && !running;
-
-  const startLabel = startM.isPending ? "Starting browser…" : lost || (status && TERMINAL.has(status.state)) ? "Try again" : "Start browser login";
+  const canStart = canStartLogin(card, { startPending: startM.isPending, running });
+  const startLabel = startM.isPending ? "Starting browser…" : lost || (status && TERMINAL.has(status.state)) || card.movedTarget !== null ? "Try again" : "Start browser login";
+  const showForm = !running && !done && !moving && !activating && !activationFailed;
 
   return (
     <div className="space-y-4">
@@ -225,34 +272,56 @@ function LoginCard({
       </IfHelp>
 
       {moving && <p role="status" className="text-fg text-sm">This creator is now in your agency. Signing in again on its own server…</p>}
+      {activating && <p role="status" className="text-fg text-sm">Signed in. Switching the creator on…</p>}
+      {activationFailed && (
+        <div role="alert" className="space-y-2 text-err text-sm">
+          <p className="whitespace-pre-wrap">
+            Account {activationFailed.accountId} was linked, but couldn&apos;t be switched on ({activationFailed.error}). Try switching it on again.
+          </p>
+          <IfButton onClick={() => activateM.mutate(activationFailed.accountId)} disabled={activateM.isPending}>
+            {activateM.isPending ? "Switching on…" : "Switch on creator"}
+          </IfButton>
+        </div>
+      )}
 
-      {!running && !done && !moving && (
+      {showForm && (
         <form
           id={formId} className="space-y-4"
-          onSubmit={(e) => { e.preventDefault(); if (active && canStart) { onBusy?.(true); startM.mutate(); } }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (active && canStart) {
+              dispatch({ type: "startSubmitted" });
+              onBusy?.(true);
+              startM.mutate();
+            }
+          }}
         >
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
               <IfLabel htmlFor={`${ids}-email`}>{`${site} ${loginId.label}`}</IfLabel>
               <IfInput
                 id={`${ids}-email`} type={loginId.type} inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" placeholder="creator@example.com"
+                value={card.email} onChange={(e) => dispatch({ type: "setEmail", value: e.target.value })} autoComplete="off" placeholder="creator@example.com"
                 className="w-full"
               />
             </div>
             <div>
               <IfLabel htmlFor={`${ids}-password`}>{site} password</IfLabel>
               <IfInput
-                id={`${ids}-password`} type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+                id={`${ids}-password`} type="password" value={card.password} onChange={(e) => dispatch({ type: "setPassword", value: e.target.value })}
                 autoComplete="new-password" className="w-full"
               />
             </div>
-            <IfHelp className="-mt-2 md:col-span-2">The password is sent once to start the login and is never stored.</IfHelp>
+            <IfHelp className="-mt-2 md:col-span-2">
+              {cellMode()
+                ? "The password is used only for this login (and once more if the creator moves to its own server) and is never stored."
+                : "The password is sent once to start the login and is never stored."}
+            </IfHelp>
           </div>
 
-          {err && <div role="alert" className="text-err text-sm whitespace-pre-wrap">{err}</div>}
+          {card.startError && <div role="alert" className="text-err text-sm whitespace-pre-wrap">{card.startError}</div>}
           {lost ? <div role="alert" className="text-err text-sm whitespace-pre-wrap">Login failed: {LOST}</div> : <>
-            {status?.state === "error" && <div role="alert" className="text-err text-sm whitespace-pre-wrap">Login failed: {status.error}</div>}
+            {status?.state === "error" && !status.moved_account_id && <div role="alert" className="text-err text-sm whitespace-pre-wrap">Login failed: {status.error}</div>}
             {status?.state === "cancelled" && <div className="text-muted text-sm">Login cancelled.</div>}
           </>}
 
@@ -282,9 +351,9 @@ function LoginCard({
               {stalled && <IfButton onClick={resume}>Try again</IfButton>}
             </div>
           )}
-          {retryLabel && slow && (
+          {retryLabel && retryMode && slow && (
             <div className="space-y-1">
-              <IfButton className="w-full md:w-auto" onClick={() => retryM.mutate()} disabled={retryM.isPending}>
+              <IfButton className="w-full md:w-auto" onClick={() => retryM.mutate(retryMode)} disabled={retryM.isPending}>
                 {retryM.isPending ? "Working…" : retryLabel}
               </IfButton>
               {retryM.isError && <p role="alert" className="text-err text-xs">{retryM.error.message}</p>}

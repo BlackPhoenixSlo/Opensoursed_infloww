@@ -679,8 +679,7 @@ async def case_rebind_preserves_legacy_session_proxy() -> None:
         ):
             path = _session_file(td)
             path.with_name("latest.json").write_text(json.dumps({"session": path.name}))
-            proxies.upsert({"label": "mine", "host": "custom.invalid", "port": 9000})
-            proxies.assign("mine", path.name)
+            proxies.upsert({"label": "mine", "host": "custom.invalid", "port": 9000, "assigned_session": path.name})
             with patch.object(account_registry, "ACCOUNTS_DIR", Path(td)):
                 assert account_registry.latest_session_path(OFF) == path
                 await server._park_deactivated_proxies(account_health.write_gate_snapshot())
@@ -691,10 +690,15 @@ async def case_rebind_preserves_legacy_session_proxy() -> None:
         await account_health.activate(OFF)
 
 
+def _mixed_platform(aid: str) -> str:
+    return {ON: "privacy", FOREIGN: "fansly"}.get(aid, "onlyfans")
+
+
 async def case_attach_ignores_deactivated_pool_occupancy() -> None:
     await account_health.deactivate(OFF)
     try:
-        with _proxy_registry(2) as (p1, p2), patch.object(proxy_health, "verify_pick", return_value=True):
+        with (_proxy_registry(2) as (p1, p2), patch.object(proxy_health, "verify_pick", return_value=True),
+              patch.object(account_registry, "get_platform", side_effect=_mixed_platform)):
             proxies.assign_account(p1, OFF)
             proxies.assign_account(p2, ON)
             proxy_health.assign_pool(FOREIGN, rng=random.Random(0))
@@ -707,7 +711,8 @@ async def case_attach_ignores_deactivated_pool_occupancy() -> None:
 async def case_failover_ignores_deactivated_pool_occupancy() -> None:
     await account_health.deactivate(OFF)
     try:
-        with _proxy_registry(3) as (p1, p2, source), patch.object(proxy_health, "verify_pick", return_value=True):
+        with (_proxy_registry(3) as (p1, p2, source), patch.object(proxy_health, "verify_pick", return_value=True),
+              patch.object(account_registry, "get_platform", side_effect=_mixed_platform)):
             proxies.assign_account(p1, OFF)
             proxies.assign_account(p2, ON)
             proxies.assign_account(source, FOREIGN)

@@ -407,14 +407,14 @@ def case_capture_binds_before_persist():
         proxy_registry.assign_account = _bad_bind
         job = _job(proxy=rl.PROXY_CUSTOM, proxy_label="gone")
         e = _raises(RuntimeError, rl._capture_and_persist, job, _Page(), _Ctx())
-        assert "one egress" in str(e)
+        assert str(e) == "proxy binding failed; the session was not saved", e
 
         def _no_pool(aid):
             raise LookupError("no Inflowwww proxies are set up on this relay")
 
         proxy_health.assign_pool = _no_pool
         e = _raises(RuntimeError, rl._capture_and_persist, _job(), _Page(), _Ctx())
-        assert "Inflowwww proxy" in str(e) and "one egress" in str(e), e
+        assert str(e) == "proxy binding failed; the session was not saved", e
         assert order == [], "nothing may be persisted when the bind fails"
     finally:
         restore()
@@ -681,7 +681,10 @@ def case_api_relink_requires_account_grant():
     import remote_login_api
 
     user = SimpleNamespace(id="u-me", account_ids=frozenset({"123456"}))
-    body = {"email": "a@b.c", "password": OF_PW, "backend": "browserbase", "proxy": "none"}
+    label = "relink-proxy"
+    proxy_registry.upsert({"label": label, "host": "relink.invalid", "port": 12323, "user_id": user.id})
+    proxy_registry.assign_account(label, "123456")
+    body = {"email": "a@b.c", "password": OF_PW, "backend": "browserbase", "proxy_label": label}
     registry = _TMP / "relink"
     for aid in ("123456", "654321"):
         (registry / aid).mkdir(parents=True)
@@ -701,7 +704,20 @@ def case_api_relink_requires_account_grant():
                 assert r.status_code == 403 and not reserve.called and not start.called
             r = client.post("/admin/login/remote/start", json={**body, "expected_account_id": "123456"})
             assert r.status_code == 200 and start.call_args.kwargs["expected_account_id"] == "123456", r.text
+            assert start.call_args.kwargs["proxy_label"] == label
             assert reserve.call_count == int(bool(mode))
+            if mode:
+                r = client.post("/admin/login/remote/start", json={
+                    **body, "expected_account_id": "123456", "proxy": "none", "proxy_label": "",
+                })
+                assert r.status_code == 409 and r.json()["detail"] == "proxy_binding_required", r.text
+                assert start.call_count == 1
+            else:
+                r = client.post("/admin/login/remote/start", json={
+                    **body, "expected_account_id": "123456", "proxy": "none", "proxy_label": "",
+                })
+                assert r.status_code == 200 and start.call_args.kwargs["proxy"] == rl.PROXY_NONE, r.text
+                assert reserve.call_count == 0
 
 
 def _relink_header_without_grant(mode, existing):
@@ -1428,18 +1444,85 @@ def case_drive_loop_runs_an_asked_retry_on_a_fresh_poll():
 def case_api_retry():
     j = _job(principal="someone-else", state=rl.STATE_TYPING)
     mine = _job(principal=None, state=rl.STATE_TYPING)
+    chal = _job(principal=None, state=STATE_CHALLENGE)
     otp = _job(principal=None, state=rl.STATE_OTP)
-    for x in (j, mine, otp):
+    for x in (j, mine, chal, otp):
         rl._jobs[x.id] = x
     try:
         assert client.post("/admin/login/remote/nope/retry").status_code == 404
         assert client.post(f"/admin/login/remote/{j.id}/retry").status_code == 403 and not j._retry.is_set()
-        r = client.post(f"/admin/login/remote/{mine.id}/retry")
-        assert r.status_code == 200 and r.json()["id"] == mine.id and mine._retry.is_set(), r.text
+        r = client.post(f"/admin/login/remote/{mine.id}/retry", json={"mode": "fill"})
+        assert r.status_code == 200 and r.json()["id"] == mine.id and mine.take_retry_mode() == "fill", r.text
+        r = client.post(f"/admin/login/remote/{chal.id}/retry", json={"mode": "check"})
+        assert r.status_code == 200 and chal.take_retry_mode() == "check", r.text
+        r = client.post(f"/admin/login/remote/{mine.id}/retry", json={"mode": "bogus"})
+        assert r.status_code == 400, r.text
         r = client.post(f"/admin/login/remote/{otp.id}/retry")
         assert r.status_code == 409 and not otp._retry.is_set(), r.text
     finally:
         rl._jobs.clear()
+
+
+def case_retry_check_mode_never_refills_even_after_state_becomes_typing():
+    page = _ReloadPage()
+    job = _job(state=STATE_CHALLENGE)
+    job.ask_retry("check")
+    job.set_state(rl.STATE_TYPING, "waiting for OnlyFans")
+    rl._retry(job, page, _NoCookies(), OF_PW)
+    assert page.log == [] and page.gotos == [], (page.log, page.gotos)
+
+
+def case_retry_refuses_untrusted_origin_and_reloads_home():
+    class _OriginPage(_ReloadPage):
+        def __init__(self):
+            super().__init__(form_until_reload=True)
+            self.url = "https://phish.example/login"
+
+        def goto(self, url, **_k):
+            super().goto(url, **_k)
+            self.url = url
+
+    page, job = _OriginPage(), _retrying()
+    rl._retry(job, page, _NoCookies(), OF_PW)
+    assert page.gotos == [ofl.HOME], page.gotos
+    assert page.url == ofl.HOME
+    assert page.fields[ofl._PASSWORD_FIELD].value == OF_PW
+
+
+def case_capture_rejects_mismatched_auth_id_cookie():
+    class _WrongCookieCtx:
+        def cookies(self, _urls=None):
+            return [{"name": "auth_id", "value": "999", "domain": ".onlyfans.com", "path": "/"}]
+
+    job = _job()
+    _raises(rl.LoginFormError, rl._capture_and_persist, job, _Page(), _WrongCookieCtx())
+    _raises(rl.LoginFormError, rl._capture_and_persist, job, _Page(), _Ctx(), signed_uid="999")
+
+
+def case_retry_during_initial_await_form_reloads_instead_of_failing():
+    page = _ReloadPage(form_until_reload=False)
+    job = _job(state=rl.STATE_TYPING)
+    orig_wait = page.fields[ofl._EMAIL_FIELD].wait_for
+    asked = [False]
+
+    def _wait_and_retry(state="visible", timeout=None):
+        if not asked[0]:
+            asked[0] = True
+            job.ask_retry("fill")
+        return orig_wait(state=state, timeout=timeout)
+
+    page.fields[ofl._EMAIL_FIELD].wait_for = _wait_and_retry
+    token = rl._CURRENT.set(job)
+    try:
+        try:
+            rl._type_credentials(page, job.email, OF_PW, job.login)
+            raise AssertionError("expected _Retry")
+        except rl._Retry:
+            rl._retry(job, page, _NoCookies(), OF_PW)
+    finally:
+        rl._CURRENT.reset(token)
+    assert page.gotos == [ofl.HOME], page.gotos
+    assert page.fields[ofl._PASSWORD_FIELD].value == OF_PW
 
 
 _harness.run()

@@ -3,10 +3,15 @@
 Draft. Not signed yet.
 
 Release 1 splits the agency's Creators across several Relays (Cells).
-Most of the app works as today.
-3 parts are switched off and 13 work with a gap.
+OnlyFans, Fansly, Fanvue and Privacy run in Cells.
 
-## Switched off (3)
+Measured in the [10b container drill](../../deploy/fleet/tests/platforms-in-containers.sh) on founder on 2026-12-14 at `e704067e83` (exit 0). All 27 checks passed with zero guarded off-host attempts and zero double sends. The drill covered connection, inbox, fixture DMs and replay after carve, move, restore and simulated failover.
+The replay probe boots a sibling Relay using the destination's DB, sessions, proxy registry and placement. The destination's Compose `.env` and `override.yml` are outside the replay check.
+
+Most of the app works as today.
+2 parts are switched off and 14 work with a gap.
+
+## Switched off (2)
 
 **Send vault media to a fan (upload)**
 Uploads that need a temporary feed post are refused until posts have send ids. Uploads linked to a fan use a send id for the message.
@@ -14,12 +19,7 @@ Uploads that need a temporary feed post are refused until posts have send ids. U
 **Bulk login queue**
 Pasting many logins at once is off: the list names new Creators, who have no Cell yet (ticket 141).
 
-**Fanvue Creator link**
-Connect with Fanvue is refused on Cells: Fanvue Creators link on a single-box Relay only.
-
-2 app call sites wait on this.
-
-## Works with a gap (13)
+## Works with a gap (14)
 
 **Bio pages (link-in-bio sites)**
 Bio sites load from the Control cell at the app's /p address, and edits land there. Vault photos come from the Creator's Cell. A bio site's own web address (custom domain) does not load yet.
@@ -57,14 +57,15 @@ The list reads every Cell; a down Cell's Creators show as "Cell down". Add proxi
 2 app call sites wait on this.
 
 **Connect a Creator (sessions)**
-Re-linking a Creator already in the roster works. A new Creator (ticket 141) and Fansly session import (platform not admitted) are refused in Cell mode.
+OnlyFans, Fansly and Privacy require a bound proxy. Fanvue may use one. Fansly and Privacy use their bound proxies for session import and provider traffic in Cells. A Relay crash between binding the proxy and saving the session loses the pending binding held in memory. This can strand the proxy slot.
 
-2 app call sites wait on this.
+**Mass messages**
+In Cells, `broadcast_cell_refusal` blocks mass sends for Fansly, Fanvue and Privacy. The same guard blocks scheduled broadcast cancellation for OnlyFans. Native OnlyFans broadcasts still work. Privacy allows five mass sends per Creator per UTC day outside Cells. The quota row stays behind on carve or move.
 
 **Clock-event sales reassignment**
 Control finds the Clock event's time on each Creator; each Creator's Cell moves its own sales and the result shows per Cell. A Cell that does not answer keeps its sales until you try again.
 
-## Works as today (42)
+## Works as today (43)
 
 - Agency calls without a front-door route
 - Public tracking links (/t/...)
@@ -74,6 +75,8 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 - Welcome-for-info message
 - Follow-ups
 - Purchase follow-up
+- Fanvue Creator link
+- Fanvue webhook
 - Translate
 - Leak tracker
 - Small tools
@@ -85,7 +88,6 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 - Shifts and clock-in
 - Agency settings and alerts
 - Chat with a fan
-- Mass messages
 - Scheduled sends
 - Priority mass
 - Funnels
@@ -113,7 +115,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `d91284da0eb52f85`).
+(short form: `cda4682b753c0bfa`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -139,16 +141,6 @@ Generated from `service/cell_features.json` by
 - `GET /admin/login/remote/queue/{queue_id}`
 - `POST /admin/login/remote/queue`
 - `POST /admin/login/remote/queue/{queue_id}/cancel`
-
-</details>
-
-<details><summary>Fanvue Creator link (off; 4 routes, 1 job)</summary>
-
-- `GET /admin/fanvue/link/{link_id}`
-- `GET /admin/fanvue/oauth/callback`
-- `POST /admin/fanvue/link/start`
-- `POST /webhooks/fanvue`
-- `fanvue-webhook-replay`
 
 </details>
 
@@ -322,7 +314,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Proxies (partial; 8 routes, 3 jobs)</summary>
+<details><summary>Proxies (partial; 9 routes, 4 jobs)</summary>
 
 - `DELETE /admin/proxies/{label}`
 - `POST /admin/proxies`
@@ -332,6 +324,8 @@ Generated from `service/cell_features.json` by
 - `POST /admin/proxies/{label}/unbind`
 - `POST /admin/proxy-pool/assign`
 - `POST /admin/proxy-pool/unbind`
+- `POST /fleet/proxy-bindings`
+- `proxy-binding-inventory`
 - `proxy-external-poll`
 - `proxy-health-probe`
 - `proxy-rebalance`
@@ -360,6 +354,35 @@ Generated from `service/cell_features.json` by
 - `creator-leave-resend`
 - `pump-supervisor`
 - `reservation-activation-retry`
+
+</details>
+
+<details><summary>Mass messages (partial; 17 routes, 3 jobs, 4 send kinds)</summary>
+
+- `DELETE /admin/do-not-mass`
+- `DELETE /api/of/v2/messages/queue/{queue_id}`
+- `GET /admin/do-not-mass`
+- `GET /admin/mass-messages`
+- `GET /admin/paid-messages`
+- `GET /api/of/v2/messages/queue`
+- `GET /api/of/v2/messages/queue/buyers`
+- `GET /api/of/v2/messages/queue/chart`
+- `GET /api/of/v2/messages/queue/{queue_id:int}`
+- `GET /api/of/v2/messages/templates`
+- `POST /admin/do-not-mass`
+- `POST /admin/mass-exclude/sync`
+- `POST /admin/mass-messages/refresh`
+- `POST /admin/messages/detect-mass`
+- `POST /api/of/v2/messages/queue`
+- `POST /api/of/v2/messages/queue/later`
+- `PUT /api/of/v2/messages/queue/{queue_id:int}`
+- `automation:mass_premade`
+- `automation:send_mass_message`
+- `automation:unsend_messages`
+- `manual_mass_schedule`
+- `manual_mass_send`
+- `mass_job`
+- `mass_premade`
 
 </details>
 
@@ -433,6 +456,21 @@ Generated from `service/cell_features.json` by
 - `PUT /admin/purchase-followup-config`
 - `automation:purchase_followup`
 - `purchase_followup`
+
+</details>
+
+<details><summary>Fanvue Creator link (works; 3 routes)</summary>
+
+- `GET /admin/fanvue/link/{link_id}`
+- `GET /admin/fanvue/oauth/callback`
+- `POST /admin/fanvue/link/start`
+
+</details>
+
+<details><summary>Fanvue webhook (works; 1 route, 1 job)</summary>
+
+- `POST /webhooks/fanvue`
+- `fanvue-webhook-replay`
 
 </details>
 
@@ -692,35 +730,6 @@ Generated from `service/cell_features.json` by
 - `composer_shim`
 - `native_schedule`
 - `restrict_ack`
-
-</details>
-
-<details><summary>Mass messages (works; 17 routes, 3 jobs, 4 send kinds)</summary>
-
-- `DELETE /admin/do-not-mass`
-- `DELETE /api/of/v2/messages/queue/{queue_id}`
-- `GET /admin/do-not-mass`
-- `GET /admin/mass-messages`
-- `GET /admin/paid-messages`
-- `GET /api/of/v2/messages/queue`
-- `GET /api/of/v2/messages/queue/buyers`
-- `GET /api/of/v2/messages/queue/chart`
-- `GET /api/of/v2/messages/queue/{queue_id:int}`
-- `GET /api/of/v2/messages/templates`
-- `POST /admin/do-not-mass`
-- `POST /admin/mass-exclude/sync`
-- `POST /admin/mass-messages/refresh`
-- `POST /admin/messages/detect-mass`
-- `POST /api/of/v2/messages/queue`
-- `POST /api/of/v2/messages/queue/later`
-- `PUT /api/of/v2/messages/queue/{queue_id:int}`
-- `automation:mass_premade`
-- `automation:send_mass_message`
-- `automation:unsend_messages`
-- `manual_mass_schedule`
-- `manual_mass_send`
-- `mass_job`
-- `mass_premade`
 
 </details>
 

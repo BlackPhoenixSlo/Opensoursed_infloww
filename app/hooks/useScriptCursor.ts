@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo } from "react";
 
-import { registerOpenFan, trimStoragePrefix } from "@/lib/boundedStoragePrefix";
+import { noteStorageRead, registerOpenFan, trimStoragePrefix } from "@/lib/boundedStoragePrefix";
 import { type FanId } from "@/lib/fanId";
 import { createKeyedStorage } from "@/lib/storageSync";
 
@@ -29,8 +29,13 @@ function parseScriptCursor(raw: string | null): ScriptCursor | null {
   }
 }
 
-export const readScriptCursorFor = (accountId: string | null, fanId: FanId | null) =>
-  parseScriptCursor(scriptCursorStore.read(scriptCursorKey(accountId, fanId)));
+export const readScriptCursorFor = (accountId: string | null, fanId: FanId | null) => {
+  const key = scriptCursorKey(accountId, fanId);
+  const raw = scriptCursorStore.read(key);
+  const parsed = parseScriptCursor(raw);
+  if (parsed && key) noteStorageRead(SCRIPT_CURSOR_PREFIX, key);
+  return parsed;
+};
 
 export function useScriptCursor(
   accountId: string | null,
@@ -40,6 +45,9 @@ export function useScriptCursor(
   const storageKey = useMemo(() => scriptCursorKey(accountId, fanId), [accountId, fanId]);
   const raw = scriptCursorStore.useRaw(storageKey);
   const cursor = useMemo(() => parseScriptCursor(raw), [raw]);
+  useEffect(() => {
+    if (cursor && storageKey) noteStorageRead(SCRIPT_CURSOR_PREFIX, storageKey);
+  }, [cursor, storageKey]);
   const save = useCallback(
     (next: ScriptCursor | null) => {
       if (!storageKey) return;

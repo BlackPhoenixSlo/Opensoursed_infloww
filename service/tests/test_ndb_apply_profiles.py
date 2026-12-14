@@ -100,7 +100,7 @@ async def case_plans_and_batching():
         "ORDER BY fp.last_applied_at ASC NULLS FIRST, fp.fan_id LIMIT 500",
         (aid, now_s),
     )
-    assert any("ix_fan_profiles_pending_reapply" in x for x in p_pending), p_pending
+    assert any("ix_fan_profiles_pending_reapply" in x or "ix_fan_profiles_account_applied" in x for x in p_pending), p_pending
     assert not any("TEMP B-TREE" in x for x in p_pending), p_pending
 
     p_cool = _plan(

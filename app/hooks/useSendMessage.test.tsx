@@ -8,16 +8,20 @@ import { dehydrate, hydrate, QueryClient, QueryClientProvider } from "@tanstack/
 import { learnSendOrder, scriptSendBlock, useSendMessage } from "@/hooks/useSendMessage";
 import { rosterCountsKey, resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
 import { relay, RelayError, sendTransportOutcome, type OFChatItem, type RelayContext, type OFMessage, type VaultMedia } from "@/lib/relay";
-import { failMsg } from "@/lib/threadCache";
+import { failMsg, insertOutboundEcho } from "@/lib/threadCache";
 import { BubbleStatusRow } from "@/components/chat/BubbleMeta";
 import { clearSendStash, sendStash } from "@/lib/sendStash";
+import { resetCellFlagForTests } from "@/lib/cellFlag";
+import { chatDraftKey } from "@/lib/chatDrafts";
+import { runIdentityResets } from "@/lib/identityReset";
+import { setPerfIdentity } from "@/lib/perfIdentity";
 import { staleGuards } from "@/lib/staleTab";
 import { noteSendInput } from "@/lib/sendPerf";
 import { UNCERTAIN_REASON } from "@/lib/sendFailure";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { snapshotOptions } from "@/lib/persistPolicy";
 import { previewText } from "@/components/chat/fanRowPreview";
-import { cellQuietWait } from "@/lib/cellMap";
+import { cellQuietLeftMs, cellQuietWait, noteAccountRead } from "@/lib/cellMap";
 
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/relay")>(),
@@ -25,7 +29,9 @@ vi.mock("@/lib/relay", async (importOriginal) => ({
 }));
 vi.mock("@/lib/cellMap", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/cellMap")>()),
+  cellQuietLeftMs: vi.fn(() => 0),
   cellQuietWait: vi.fn(() => Promise.resolve()),
+  noteAccountRead: vi.fn(),
 }));
 
 vi.mock("@/lib/events", () => ({
@@ -161,7 +167,22 @@ it.each([false, true])("fires a same-fan POST before the first answers, ordered 
   expect(chatPosts()[2][2]?.afterOp).toBeUndefined();
 });
 
+function withCellMode(): () => void {
+  const meta = document.createElement("meta");
+  meta.name = "oi-cells";
+  document.head.append(meta);
+  resetCellFlagForTests();
+  return () => { meta.remove(); resetCellFlagForTests(); };
+}
+
+it("single-box sends never touch cellQuietWait", async () => {
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  await act(async () => { await result.current.send({ text: "single box" }); });
+  expect(cellQuietWait).not.toHaveBeenCalled();
+});
+
 it("same-fan sends held by a quiet Cell outage keep their order after it", async () => {
+  const offCells = withCellMode();
   vi.useFakeTimers();
   let up!: () => void;
   const outage = new Promise<void>((resolve) => { up = resolve; });
@@ -184,6 +205,204 @@ it("same-fan sends held by a quiet Cell outage keep their order after it", async
     await act(async () => { finish({ id: 998, media: [] }); });
     vi.mocked(cellQuietWait).mockImplementation(() => Promise.resolve());
     vi.useRealTimers();
+    offCells();
+  }
+});
+
+it("a second same-fan send never overtakes a predecessor still held pre-dispatch", async () => {
+  const offCells = withCellMode();
+  vi.useFakeTimers();
+  let releaseFirst!: () => void;
+  vi.mocked(cellQuietWait)
+    .mockImplementationOnce(() => new Promise<void>((resolve) => { releaseFirst = resolve; }))
+    .mockImplementation(() => Promise.resolve());
+  let finish!: (receipt: unknown) => void;
+  vi.mocked(relay.post).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  try {
+    await act(async () => {
+      void result.current.send({ text: "first" });
+      void result.current.send({ text: "second" });
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(chatPosts()).toHaveLength(0);
+    await act(async () => { releaseFirst(); await vi.advanceTimersByTimeAsync(0); });
+    const [[, one, first], [, two, second]] = chatPosts();
+    expect([one, two]).toEqual([expect.objectContaining({ text: "first" }), expect.objectContaining({ text: "second" })]);
+    expect(second?.afterOp).toBe(first?.opId);
+  } finally {
+    await act(async () => { finish({ id: 998, media: [] }); });
+    vi.mocked(cellQuietWait).mockImplementation(() => Promise.resolve());
+    vi.useRealTimers();
+    offCells();
+  }
+});
+
+it("third same-fan send keeps afterOp when second enters a post-predecessor quiet wait", async () => {
+  const offCells = withCellMode();
+  vi.useFakeTimers();
+  learnSendOrder(ACCT, false);
+  let failA!: () => void;
+  let finishB!: (receipt: unknown) => void;
+  let releaseQuiet!: () => void;
+  const quietP = new Promise<void>((resolve) => { releaseQuiet = resolve; });
+  vi.mocked(relay.post)
+    .mockImplementationOnce(() => new Promise((_res, rej) => { failA = () => rej(new RelayError(502, "Bad Gateway")); }))
+    .mockImplementationOnce(() => new Promise((res) => { finishB = res; }));
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  try {
+    await act(async () => {
+      void result.current.send({ text: "A" });
+      void result.current.send({ text: "B" });
+      void result.current.send({ text: "C" });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(chatPosts()).toHaveLength(1);
+    vi.mocked(cellQuietLeftMs).mockReturnValue(20_000);
+    vi.mocked(cellQuietWait).mockReturnValue(quietP);
+    await act(async () => { failA(); await vi.advanceTimersByTimeAsync(5_000); });
+    expect(chatPosts()).toHaveLength(1);
+    vi.mocked(cellQuietLeftMs).mockReturnValue(0);
+    learnSendOrder(ACCT, true);
+    await act(async () => { releaseQuiet(); await vi.advanceTimersByTimeAsync(0); });
+    const [, [, bBody, bCtx], [, cBody, cCtx]] = chatPosts();
+    expect([bBody, cBody]).toEqual([expect.objectContaining({ text: "B" }), expect.objectContaining({ text: "C" })]);
+    expect(cCtx?.afterOp).toBe(bCtx?.opId);
+    await act(async () => { finishB({ id: 997, media: [] }); await vi.advanceTimersByTimeAsync(0); });
+  } finally {
+    vi.mocked(cellQuietLeftMs).mockReturnValue(0);
+    vi.mocked(cellQuietWait).mockImplementation(() => Promise.resolve());
+    vi.useRealTimers();
+    offCells();
+  }
+});
+
+it("queued send during quiet outage cannot be stolen by an identical echo and persists as failed + restores draft on pagehide", async () => {
+  const offCells = withCellMode();
+  vi.useFakeTimers();
+  let up!: () => void;
+  vi.mocked(cellQuietLeftMs).mockReturnValue(20_000);
+  vi.mocked(cellQuietWait).mockImplementationOnce(() => new Promise<void>((resolve) => { up = resolve; }));
+  vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(502, "Bad Gateway"));
+  client.setQueryData(KEY_UNFILTERED, infinite([chatRow(FAN)]));
+  client.setQueryData<OFMessage[]>(["messages", ACCT, FAN], []);
+  const hookHandle = {
+    appendLocal: (m: OFMessage) => client.setQueryData<OFMessage[]>(["messages", ACCT, FAN], (prev = []) => [...prev, m]),
+    reconcileLocal: vi.fn(),
+    failLocal: (tid: number, f?: unknown) =>
+      client.setQueryData<OFMessage[]>(["messages", ACCT, FAN], (prev = []) => failMsg(prev, tid, f as never)),
+    dropLocal: vi.fn(),
+  } as unknown as Handle;
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle }), { wrapper });
+  try {
+    let settled!: Promise<unknown>;
+    await act(async () => {
+      settled = result.current.send({ text: "hey babe" });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    const echo: OFMessage = { id: 555, text: "hey babe", fromUser: { id: 1 }, createdAt: new Date().toISOString(), media: [], mediaCount: 0, price: 0 };
+    client.setQueryData<OFMessage[]>(["messages", ACCT, FAN], (prev = []) => insertOutboundEcho(prev, echo));
+    const mid = client.getQueryData<OFMessage[]>(["messages", ACCT, FAN])!;
+    expect(mid.some((m) => m._tempId != null && m._pending && m._queued)).toBe(true);
+    expect(mid.some((m) => String(m.id) === "555" && m._tempId == null)).toBe(true);
+
+    const snap = dehydrate(client, snapshotOptions(() => Date.now(), Date.now()));
+    const chats = snap.queries.find((q) => q.queryKey[0] === "chats")!.state.data as Infinite;
+    expect(chats.pages[0].rows[0].lastMessage?._sendState).toBe("failed");
+
+    setPerfIdentity("user", "u1");
+    const bfEvent = Object.assign(new Event("pagehide"), { persisted: true });
+    window.dispatchEvent(bfEvent);
+    expect(window.sessionStorage.getItem(chatDraftKey(ACCT, FAN))).toBeNull();
+
+    window.dispatchEvent(new Event("pagehide"));
+    expect(JSON.parse(window.sessionStorage.getItem(chatDraftKey(ACCT, FAN))!)).toMatchObject({ text: "hey babe" });
+
+    vi.mocked(cellQuietLeftMs).mockReturnValue(0);
+    await act(async () => { up(); await settled; });
+    expect(window.sessionStorage.getItem(chatDraftKey(ACCT, FAN))).toBeNull();
+    setPerfIdentity("user", null);
+    const after = client.getQueryData<OFMessage[]>(["messages", ACCT, FAN])!;
+    expect(after.find((m) => m._tempId != null)?._failedUncertain).toBe(true);
+    expect(noteAccountRead).toHaveBeenCalledWith(ACCT, expect.any(RelayError), false, null);
+  } finally {
+    vi.mocked(cellQuietLeftMs).mockReturnValue(0);
+    vi.mocked(cellQuietWait).mockImplementation(() => Promise.resolve());
+    vi.useRealTimers();
+    offCells();
+  }
+});
+
+it("paid queued send never downgrades into plain text sessionStorage draft on pagehide", async () => {
+  const offCells = withCellMode();
+  setPerfIdentity("user", "u1");
+  let up!: () => void;
+  vi.mocked(cellQuietLeftMs).mockReturnValue(20_000);
+  vi.mocked(cellQuietWait).mockImplementationOnce(() => new Promise<void>((resolve) => { up = resolve; }));
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  try {
+    let p!: Promise<unknown>;
+    await act(async () => { p = result.current.send({ text: "paid text", price: 10, lockedText: true }); await Promise.resolve(); });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(window.sessionStorage.getItem(chatDraftKey(ACCT, FAN))).toBeNull();
+    vi.mocked(cellQuietLeftMs).mockReturnValue(0);
+    await act(async () => { up(); await p; });
+  } finally {
+    vi.mocked(cellQuietLeftMs).mockReturnValue(0);
+    vi.mocked(cellQuietWait).mockImplementation(() => Promise.resolve());
+    setPerfIdentity("user", null);
+    offCells();
+  }
+});
+
+it("scheduled sends claim script step before waiting, reject if expired or identity resets during wait", async () => {
+  const offCells = withCellMode();
+  vi.useFakeTimers();
+  const script = { scriptId: "sc1", scriptStep: 1 };
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  try {
+    let up1!: () => void;
+    vi.mocked(cellQuietLeftMs).mockReturnValue(20_000);
+    vi.mocked(cellQuietWait).mockImplementationOnce(() => new Promise<void>((resolve) => { up1 = resolve; }));
+    const soon = new Date(Date.now() + 5_000).toISOString();
+    let p1!: Promise<unknown>;
+    await act(async () => {
+      p1 = result.current.send({ text: "later", scheduledAt: soon, script });
+      expect(scriptSendBlock(ACCT, FAN, script)).toEqual({ reason: "This script step is still sending" });
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(relay.post).not.toHaveBeenCalled();
+    vi.mocked(cellQuietLeftMs).mockReturnValue(0);
+    const err1 = p1.catch((e) => e);
+    await act(async () => { up1(); await err1; });
+    expect(((await err1) as Error).message).toMatch(/already passed/);
+    expect(relay.post).not.toHaveBeenCalled();
+
+    let up2!: () => void;
+    vi.mocked(cellQuietLeftMs).mockReturnValue(20_000);
+    vi.mocked(cellQuietWait).mockImplementationOnce(() => new Promise<void>((resolve) => { up2 = resolve; }));
+    const far = new Date(Date.now() + 60 * 60_000).toISOString();
+    let p2!: Promise<unknown>;
+    await act(async () => { p2 = result.current.send({ text: "later2", scheduledAt: far }); await Promise.resolve(); });
+    runIdentityResets();
+    vi.mocked(cellQuietLeftMs).mockReturnValue(0);
+    const err2 = p2.catch((e) => e);
+    await act(async () => { up2(); await err2; });
+    expect(((await err2) as Error).message).toMatch(/cancelled/i);
+    expect(relay.post).not.toHaveBeenCalled();
+
+    let up3!: () => void;
+    vi.mocked(cellQuietWait).mockImplementationOnce(() => new Promise<void>((resolve) => { up3 = resolve; }));
+    let p3!: Promise<unknown>;
+    await act(async () => { p3 = result.current.send({ text: "later3", scheduledAt: far }); await Promise.resolve(); });
+    expect(relay.post).not.toHaveBeenCalled();
+    await act(async () => { up3(); await p3; });
+    expect(relay.post).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.mocked(cellQuietLeftMs).mockReturnValue(0);
+    vi.mocked(cellQuietWait).mockImplementation(() => Promise.resolve());
+    vi.useRealTimers();
+    offCells();
   }
 });
 

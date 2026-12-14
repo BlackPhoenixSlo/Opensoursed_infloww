@@ -4,7 +4,7 @@
 import { useEffect, useReducer, useRef } from "react";
 import { sameUserId } from "@/lib/fanId";
 import { registerIdentityReset } from "@/lib/identityReset";
-import { cachedImg, imgIdentity, isCacheableImgResp, rememberImg } from "@/lib/imgBlobs";
+import { cachedImg, imgIdentity, isCacheableImgResp, rememberImgResult } from "@/lib/imgBlobs";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { MEDIA_TILE_INIT, mediaTileLoadKey, mediaTileReducer } from "./mediaTileState";
@@ -83,13 +83,28 @@ export function MediaTile({
   const [state, dispatch] = useReducer(mediaTileReducer, MEDIA_TILE_INIT);
   const placeholderRef = useRef<HTMLDivElement | null>(null);
   const liveUrlRef = useRef<string | null>(null);
+  const pendingRevokeRef = useRef<string | null>(null);
   const loadedIdRef = useRef<string | null>(null);
+
+  const renderedUrl = state.kind === "loaded" ? state.url : null;
+  useEffect(() => {
+    const stale = pendingRevokeRef.current;
+    if (stale && stale !== renderedUrl) {
+      pendingRevokeRef.current = null;
+      if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(stale);
+    }
+  }, [renderedUrl]);
 
   useEffect(() => () => {
     const url = liveUrlRef.current;
+    const pending = pendingRevokeRef.current;
     liveUrlRef.current = null;
+    pendingRevokeRef.current = null;
     loadedIdRef.current = null;
-    if (url && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+    if (typeof URL.revokeObjectURL === "function") {
+      if (url) URL.revokeObjectURL(url);
+      if (pending && pending !== url) URL.revokeObjectURL(pending);
+    }
   }, []);
 
   const identity = proxiedUrl ? imgIdentity(proxiedUrl) ?? proxiedUrl : "";
@@ -99,7 +114,12 @@ export function MediaTile({
 
   useEffect(() => {
     if (!loadKey) return;
-    if (loadedIdRef.current === identity && liveUrlRef.current) return;
+    if (loadedIdRef.current === identity && liveUrlRef.current) {
+      if (state.kind !== "loaded" || state.url !== liveUrlRef.current) {
+        dispatch({ type: "loaded", url: liveUrlRef.current });
+      }
+      return;
+    }
     // loading="lazy" does not cancel in-flight fetches on unmount; abort frees the 6 HTTP slots for the next chat.
     const ctrl = new AbortController();
     let cancelled = false;
@@ -137,16 +157,7 @@ export function MediaTile({
       let blob = shared ? await shared : null;
       if (cancelled) return;
       if (!blob) {
-        let transient: Blob | null = null;
-        const cached = await rememberImg(identity, load().then((res) => {
-          if (!res) return null;
-          if (!res.cacheable) {
-            transient = res.blob;
-            return null;
-          }
-          return res.blob;
-        }));
-        blob = cached ?? transient;
+        blob = await rememberImgResult(identity, load());
       }
       // Aborted (chat switch, scroll-away) is not a failure: don't paint the failed state.
       if (cancelled) return;
@@ -155,7 +166,12 @@ export function MediaTile({
         const prev = liveUrlRef.current;
         liveUrlRef.current = url;
         loadedIdRef.current = identity;
-        if (prev && prev !== url && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(prev);
+        if (prev && prev !== url) {
+          if (pendingRevokeRef.current && pendingRevokeRef.current !== prev && typeof URL.revokeObjectURL === "function") {
+            URL.revokeObjectURL(pendingRevokeRef.current);
+          }
+          pendingRevokeRef.current = prev;
+        }
         dispatch({ type: "loaded", url });
       } else {
         dispatch({ type: "failed", at: urlRef.current });

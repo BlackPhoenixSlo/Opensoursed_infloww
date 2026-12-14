@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { fanName, fanSources } from "@/lib/fanName";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import { CHAT_HEADER_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUrl";
 
 import { messagesPaintKey, useChatMessages } from "@/hooks/useChatMessages";
 import { useMediaReadyRetry } from "@/hooks/useMediaReadyRetry";
@@ -606,9 +606,9 @@ export function ChatSurface({
           lastReadByPeerId={lastReadByPeerId}
           attribution={attributionMap}
           currentEmployeeName={currentEmployee?.display_name ?? null}
-          fanAvatar={proxyImage(chat.withUser.avatar || profile?.avatar || null, accountId, null, thumbWidth(36), "cover") || null}
+          fanAvatar={proxyImage(chat.withUser.avatar || profile?.avatar || null, accountId, null, thumbWidth(CHAT_HEADER_AVATAR_CSS_PX), "cover") || null}
           fanOnline={fanOnline}
-          creatorAvatar={proxyImage(meQ.data?.avatar ?? null, accountId, null, thumbWidth(36), "cover") || null}
+          creatorAvatar={proxyImage(meQ.data?.avatar ?? null, accountId, null, thumbWidth(CHAT_HEADER_AVATAR_CSS_PX), "cover") || null}
           translations={translations}
           preview={preview}
         />

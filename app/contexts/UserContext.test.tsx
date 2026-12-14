@@ -9,7 +9,9 @@ import { clearPersistedCache } from "@/lib/rqPersister";
 import { forgetPush } from "@/lib/webPush";
 import { resetInline, seedInline, takeInline } from "@/lib/inlineBoot";
 import { prefetchScreen, resetScreenBundles, screenBundleKeys } from "@/lib/screenBundle";
-import { AUTH_SNAPSHOT_KEY, writeAuthSnapshot } from "@/lib/authSnapshot";
+import { AUTH_SNAPSHOT_KEY, readAuthSnapshotRecord, writeAuthSnapshot } from "@/lib/authSnapshot";
+import { readChatDraft, writeChatDraft } from "@/lib/chatDrafts";
+import { ssePrincipal } from "@/lib/perfIdentity";
 
 vi.mock("@/lib/rqPersister", () => ({ clearPersistedCache: vi.fn(async () => {}) }));
 vi.mock("@/lib/webPush", async (importOriginal) => ({
@@ -491,5 +493,67 @@ describe("UserContext boot behind a blocking proxy or a silent relay", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("UserContext NH4 cross-tab identity and SSE principal guards", () => {
+  it("withholds ssePrincipal during snapshot boot until /auth/me settles", async () => {
+    writeAuthSnapshot(ALICE);
+    let release!: () => void;
+    const pending = new Promise<Response>((resolve) => { release = () => resolve(jsonRes(ALICE)); });
+    fetchMock.mockReturnValueOnce(pending);
+    renderProvider();
+
+    expect(await screen.findByText("alice")).toBeInTheDocument();
+    expect(ssePrincipal()).toBeNull();
+
+    await act(async () => { release(); await pending; });
+    expect(ssePrincipal()).toBe("u:u1");
+  });
+
+  it("drops an in-flight /auth/me probe when cross-tab storage logout arrives and re-fetches immediately", async () => {
+    let releaseStale!: () => void;
+    const staleProbe = new Promise<Response>((resolve) => { releaseStale = () => resolve(jsonRes(ALICE)); });
+    fetchMock
+      .mockResolvedValueOnce(jsonRes(ALICE))
+      .mockReturnValueOnce(staleProbe)
+      .mockResolvedValueOnce(jsonRes(null, false, 401));
+    renderProvider();
+    expect(await screen.findByText("alice")).toBeInTheDocument();
+
+    advanceNow();
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: AUTH_SNAPSHOT_KEY, newValue: null }));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(await screen.findByText("none")).toBeInTheDocument();
+
+    await act(async () => { releaseStale(); await staleProbe; });
+    expect(screen.getByTestId("user")).toHaveTextContent("none");
+  });
+
+  it("wipes tab-local React Query cache and drafts on cross-tab user switch while preserving the new user snapshot", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    fetchMock.mockResolvedValueOnce(jsonRes(ALICE)).mockResolvedValueOnce(jsonRes(BOB));
+    render(
+      <QueryClientProvider client={qc}>
+        <UserProvider><Probe /></UserProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("alice")).toBeInTheDocument();
+    qc.setQueryData(["messages", "a1", 99], [{ id: 1, text: "alice-secret" }]);
+    writeChatDraft("a1", 99, "alice draft");
+    writeAuthSnapshot(BOB);
+
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: AUTH_SNAPSHOT_KEY }));
+    });
+    expect(await screen.findByText("bob")).toBeInTheDocument();
+    expect(qc.getQueryData(["messages", "a1", 99])).toBeUndefined();
+    expect(readChatDraft("a1", 99)).toBe("");
+    expect(readAuthSnapshotRecord()?.user.user_id).toBe("u2");
   });
 });

@@ -9,6 +9,7 @@ import accounts
 import fansly_backend
 import fanvue_backend
 import privacy_backend
+import platform_metadata
 from automation_registry import canonical_kind
 from of_client import OFAPIError, OFDeniedError
 from side_effect_gate import (NOT_BUILT_PREFIX, PLATFORM_LACKS_PREFIX, PLATFORM_UNKNOWN_PREFIX, WRITE_REFUSED_STATUS,
@@ -67,6 +68,8 @@ class Platform:
     consent_relink: bool = False
     fenced_delete: bool = False
     binds_op_body: bool = False
+    dm_send_ledger: bool = False
+    mass_fan_ids: bool = False
     own_list_audience: bool = False
     unsends_mass_by_record: bool = False
     adjacent_message_ids: bool = True
@@ -86,6 +89,16 @@ class Platform:
     of_word_list: bool = True
     prompt_label: str = "OnlyFans"
     offplatform_rivals: bool = False
+
+    @property
+    def requires_proxy(self) -> bool:
+        return platform_metadata.requires_proxy(self.key)
+
+    @property
+    def needs_bound_proxy_after_login(self) -> bool:
+        import cell_mode
+
+        return self.requires_proxy and not self.bind_login_proxy and cell_mode.cells_on()
 
     @property
     def allowlists_kinds(self) -> bool:
@@ -117,14 +130,14 @@ def unknown_reason(key: str) -> str:
     return f"{PLATFORM_UNKNOWN_PREFIX}{key}"
 
 
-ONLYFANS = Platform("onlyfans", "OF", "latest.json", None, frozenset(), login="remote_login_onlyfans",
-                   pushes_fan_nickname=True)
-FANSLY = Platform("fansly", "Fansly", fansly_backend.SESSION_FILENAME, fansly_backend,
+ONLYFANS = Platform(platform_metadata.ONLYFANS.key, "OF", platform_metadata.ONLYFANS.session_file, None, frozenset(),
+                   login="remote_login_onlyfans", pushes_fan_nickname=True)
+FANSLY = Platform(platform_metadata.FANSLY.key, "Fansly", fansly_backend.SESSION_FILENAME, fansly_backend,
                   frozenset(Lack) - {Lack.THREAD_PEEK}, login="remote_login_fansly", free_follow=True, bind_login_proxy=False,
                   list_page=fansly_backend.Shim.LIST_PAGE, confirms_empty_active_roster=True,
                   retry_unconfirmed_list_adds=True, mass_walk_flags_need_walk=True,
                   manual_mass_fan_hold=True)
-FANVUE = Platform("fanvue", "Fanvue", fanvue_backend.SESSION_FILENAME, fanvue_backend,
+FANVUE = Platform(platform_metadata.FANVUE.key, "Fanvue", fanvue_backend.SESSION_FILENAME, fanvue_backend,
                   frozenset(Lack) - {Lack.NEAR_SCHEDULE_MEDIA, Lack.PURCHASE_LINKAGE, Lack.REFERRALS,
                                     Lack.TIP_LEDGER, Lack.THREAD_PEEK}, login="",
                   bind_login_proxy=False, free_follow=False, list_page=fanvue_backend.Shim.LIST_PAGE,
@@ -147,13 +160,13 @@ FANVUE = Platform("fanvue", "Fanvue", fanvue_backend.SESSION_FILENAME, fanvue_ba
                   counts_folder_adds=True, floors_refresh=True, poller_sweeps_chats=True, restricts_chats=False,
                   pins_lead_wall=True, promo_create_replaces=True,
                   strict_promo_terms=True, spend_from_ledger=True)
-PRIVACY = Platform("privacy", "privacy.com.br", privacy_backend.SESSION_FILENAME, privacy_backend,
+PRIVACY = Platform(platform_metadata.PRIVACY.key, "privacy.com.br", privacy_backend.SESSION_FILENAME, privacy_backend,
                    frozenset(Lack), login="remote_login_privacy", bind_login_proxy=False,
                    usd_ledger=False, lang="pt", of_word_list=False, prompt_label="privacy.com.br",
-                   offplatform_rivals=True)
+                   offplatform_rivals=True, dm_send_ledger=True, mass_fan_ids=True, manual_mass_fan_hold=True)
 
 ALL: tuple[Platform, ...] = (ONLYFANS, FANSLY, FANVUE, PRIVACY)
-KEYS: tuple[str, ...] = tuple(p.key for p in ALL)
+KEYS = platform_metadata.PLATFORM_KEYS
 SESSION_FILES: tuple[str, ...] = tuple(p.session_file for p in ALL)
 
 _BY_KEY = {p.key: p for p in ALL}
@@ -203,6 +216,8 @@ WALL_KIND_NEEDS: dict[str, str] = {"auto_posts": "create_post", "auto_stories": 
 def kind_refusal(aid: str, kind: str) -> str | None:
     kind = canonical_kind(kind)
     p = for_account(aid)
+    if kind == "mass_premade" and p.mass_fan_ids:
+        return f"{PLATFORM_LACKS_PREFIX}send_mass_message"
     needs = lacks_reason(aid, KIND_NEEDS[kind]) if kind in KIND_NEEDS else None
     if not p.allowlists_kinds:
         return needs

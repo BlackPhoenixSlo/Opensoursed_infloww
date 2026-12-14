@@ -179,7 +179,7 @@ beforeEach(() => {
   nav.search = "";
   window.history.replaceState(null, "", "/");
   relayGet.mockReset();
-  relayPost.mockClear();
+  relayPost.mockReset();
   relayGet.mockImplementation(fixture);
   window.localStorage.clear();
   resetPlatformForTests();
@@ -294,16 +294,22 @@ describe("Combined Messages Pro", () => {
     expect(creators.map((o) => o.textContent?.includes("Paula Fixture"))).toEqual([true]);
   });
 
-  it("privacy.com.br Thread: a send POSTs from 10000001 only", async () => {
+  it("privacy.com.br Thread: a confirmed send settles under the Privacy Creator", async () => {
     roster = [OF_ACCOUNT, FY_ACCOUNT, PV_ACCOUNT];
+    const path = `/api/of/v2/chats/${PV_FAN.id}/messages`;
+    relayPost.mockImplementation(async (requestPath) => requestPath === path ? {
+      id: "419", text: "hi from paula", fromUser: { id: PV_ID }, createdAt: ago(0), media: [], mediaCount: 0,
+    } : {});
     renderRoute(`/messages-pro/${PV_ID}/${PV_FAN.id}`);
     expect(await screen.findByText(PV_TEXT)).toBeInTheDocument();
     expect(await screen.findByRole("toolbar", { name: "Composer toolbar" })).toBeInTheDocument();
     await userEvent.type(screen.getByPlaceholderText(/search scripts/), "hi from paula");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    await vi.waitFor(() => expect(relayPost.mock.calls.some(([path]) => path === `/api/of/v2/chats/${PV_FAN.id}/messages`)).toBe(true));
-    const sent = relayPost.mock.calls.find(([path]) => path === `/api/of/v2/chats/${PV_FAN.id}/messages`)!;
+    await vi.waitFor(() => expect(relayPost.mock.calls.some(([p]) => p === path)).toBe(true));
+    const sent = relayPost.mock.calls.find(([p]) => p === path)!;
     expect(sent[1]).toMatchObject({ text: "hi from paula" });
+    expect(sent[2]).toMatchObject({ opId: expect.any(String) });
+    await vi.waitFor(() => expect(document.querySelector('[data-msg-id="419"]')).toHaveTextContent("hi from paula"));
     const target = ([path, , ctx]: unknown[]) =>
       (ctx as { accountId?: string } | undefined)?.accountId ?? /^\/admin\/messages\/([^/]+)\//.exec(String(path))?.[1];
     expect(relayPost.mock.calls.map(target)).toEqual(relayPost.mock.calls.map(() => PV_ID));

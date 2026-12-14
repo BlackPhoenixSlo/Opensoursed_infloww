@@ -87,10 +87,11 @@ def case_real_schema_is_fully_classified_and_matches_cell_scope_tables():
     runtime = {"cell_meta", "agency_copy_gate", "agency_copy_sections", "agency_copy_missing_owners",
                "agency_copy_repair", "agency_copy_policy",
                "agency_copy_version", "creator_reservations", "creator_links", "creator_handoff_ops", "creator_intake_claims", "send_ops", "cell_holds",
-               "employee_floor", "employee_floor_reports", "reconcile_peeks", "mass_send_proofs",
+               "employee_floor", "employee_floor_reports", "reconcile_peeks", "mass_send_proofs", "privacy_mass_daily",
                "employee_activity_reports", "activity_snapshot_cells",
-               "public_keys", "public_key_conflicts"}
-    assert set(own_data.TABLES) == live | runtime and live == set(_SCOPE), set(own_data.TABLES) ^ live ^ set(_SCOPE)
+               "public_keys", "public_key_conflicts", "proxy_binding_cells", "proxy_binding_inventory"}
+    assert set(own_data.TABLES) == live | runtime, set(own_data.TABLES) ^ (live | runtime)
+    assert live == set(_SCOPE), live ^ set(_SCOPE)
     for t, (_, own, other) in own_data.TABLES.items():
         assert not set(own.split()) & set(other.split()), t
 
@@ -102,6 +103,7 @@ def case_cells_runtime_tables_are_classified():
     import cell_mode
     import creator_links
     import creator_reservations
+    import proxy_binding_control
     import public_links
     import restore_reconcile
     import send_ops
@@ -115,6 +117,7 @@ def case_cells_runtime_tables_are_classified():
         creator_links.install(f"sqlite:///{path}")
         if role == "control":
             creator_reservations.install(f"sqlite:///{path}")
+            proxy_binding_control.install(str(path))
             public_links.install(f"sqlite:///{path}")
             cell_activity.report_activity(str(path), "s02", {1: 1}, 1, 0)
         con = sqlite3.connect(str(path))

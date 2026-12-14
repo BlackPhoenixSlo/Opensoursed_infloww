@@ -848,6 +848,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         return {"status": "skipped", "reason": outside, "welcomes_sent": 0}
     if media_ids and (refused := part_refusal(account_id, {"media_files": media_ids, "price": price_cents / 100})):
         return {"status": "skipped", "reason": refused, "welcomes_sent": 0}
+    if not payload.get("test_fan") and (reason := platforms.lacks_reason(account_id, "notifications")):
+        return {"status": "skipped", "reason": reason, "welcomes_sent": 0}
     client = await asyncio.to_thread(ax._make_client, account_id)
     if native := await native_automation_skip(account_id, client, "send_welcome", audiences,
                                               exempt_fans=_fan_ids(payload.get("test_fan"))):

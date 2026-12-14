@@ -256,6 +256,7 @@ async def case_scheduled_resubmit_uses_one_wire_op():
         with cell.cells(), cell.route(req, cell.client(http)), patch.object(ax, "_make_client", lambda _: cell.client(http)):
             if fallback:
                 platform = SimpleNamespace(
+                    mass_fan_ids=False,
                     lacks={server.platforms.Lack.SERVER_SCHEDULE},
                     backend=SimpleNamespace(check_sendable=lambda **_: None, Shim=SimpleNamespace(send_refusal=lambda _: None, send_message=lambda *_a, **_k: None)))
                 with patch.object(server.platforms, "for_account", return_value=platform):
@@ -313,6 +314,7 @@ async def case_cancelled_schedule_resubmit_cannot_deliver():
         with cell.cells(), cell.route(req, cell.client(http)), patch.object(ax, "_make_client", lambda _: cell.client(http)):
             if fallback:
                 platform = SimpleNamespace(
+                    mass_fan_ids=False,
                     lacks={server.platforms.Lack.SERVER_SCHEDULE},
                     backend=SimpleNamespace(check_sendable=lambda **_: None, Shim=SimpleNamespace(send_refusal=lambda _: None, send_message=lambda *_a, **_k: None)))
                 with patch.object(server.platforms, "for_account", return_value=platform):

@@ -13,6 +13,7 @@ import sqlite3  # noqa: E402
 import tempfile  # noqa: E402
 import uuid  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
+from functools import partial  # noqa: E402
 from pathlib import Path  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
@@ -40,12 +41,15 @@ import server  # noqa: E402
 import side_effect_gate as gate  # noqa: E402
 import webhook_dispatch  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, AutomationRule, Fan, Message, PriorityMassRun, Transaction, User, UserAccount  # noqa: E402
-from privacy_shim import PrivacyShimClient  # noqa: E402
+from db.models import List as ListModel  # noqa: E402
+from db.models import (Account, AutomationRule, Fan, ListMember, Message, PriorityMassRun,  # noqa: E402
+                       Transaction, User, UserAccount)
+from privacy_shim import PrivacyShimClient, wide_id  # noqa: E402
+from test_ws import FakeConnect, HANDSHAKE, PrivacyWebSocket, client as socket_client, echo_from_wire, room, rooms  # noqa: E402
 
 http = _harness.make_client()
 
-AID, FANSLY_AID, OF_AID = "8846101", "8846102", "8846103"
+AID, FANSLY_AID, OF_AID, OTHER_PRIVACY_AID = "8846101", "8846102", "8846103", "8846104"
 FAN = 9461
 LIST = "900000000000000777"
 _WATCHED = ("list_users_in", "get_list", "get_lists", "subscribers", "following", "send_message",
@@ -76,12 +80,14 @@ for _name in _WATCHED:
 async def _owner() -> None:
     async with get_session() as s:
         boss = User(id=uuid.uuid4().hex, username="boss", password="pw")
-        s.add_all([boss, *(Account(id=a, nickname=a) for a in (AID, FANSLY_AID, OF_AID))])
+        creators = (AID, FANSLY_AID, OF_AID, OTHER_PRIVACY_AID)
+        s.add_all([boss, *(Account(id=a, nickname=a) for a in creators)])
         await s.flush()
-        s.add_all([UserAccount(user_id=boss.id, account_id=a) for a in (AID, FANSLY_AID, OF_AID)])
+        s.add_all([UserAccount(user_id=boss.id, account_id=a) for a in creators])
 
 asyncio.run(_owner())
 account_registry.save_meta(AID, {"id": AID, "nickname": AID, "platform": "privacy"})
+account_registry.save_meta(OTHER_PRIVACY_AID, {"id": OTHER_PRIVACY_AID, "platform": "privacy"})
 account_registry.save_meta(FANSLY_AID, {"id": FANSLY_AID, "nickname": FANSLY_AID, "platform": "fansly"})
 assert http.post("/auth/login", json={"username": "boss", "password": "pw"}).status_code == 200
 
@@ -107,9 +113,9 @@ def _delta(before: dict[str, int]) -> dict[str, int]:
     return {t: after[t] - before.get(t, 0) for t in after if after[t] != before.get(t, 0)}
 
 
-def _call(method: str, path: str, client, **kw):
+def _call(method: str, path: str, client, *, headers=None, **kw):
     with patch.object(server, "_get_client", return_value=client):
-        return http.request(method, path, headers={"X-Account-Id": AID}, **kw)
+        return http.request(method, path, headers={"X-Account-Id": AID, **(headers or {})}, **kw)
 
 
 async def _run(kind: str, payload: dict) -> tuple[dict, dict[str, int], list[str]]:
@@ -128,22 +134,32 @@ async def _run(kind: str, payload: dict) -> tuple[dict, dict[str, int], list[str
 
 _CLEAN_MASS = {"text": "hey all", "user_lists": [LIST], "exclude_replied_hours": 0, "exclude_inbound_hours": 0}
 _LACKS_MASS = "platform_lacks:send_mass_message"
+_MASS_QUEUE = "/api/of/v2/messages/queue"
+_MASS_BODY = {"text": "olá pessoal", "user_ids": [9465, 9464, 9464, 9463], "excluded_users": [9463]}
 
 
 async def case_mass_runners_refuse_before_any_list_read_claim_or_run_row():
-    for kind, payload in (("send_mass_message", _CLEAN_MASS),
-                          ("mass_premade", {"messages": [{"text": "m1", "user_lists": [LIST],
-                                                          "exclude_replied_hours": 0, "exclude_inbound_hours": 0}]})):
+    for kind, payload, reason in (
+        ("send_mass_message", _CLEAN_MASS, f"{_LACKS_MASS}:audience_lists"),
+        ("mass_premade", {"messages": [{"text": "m1", "user_lists": [LIST],
+                                       "exclude_replied_hours": 0, "exclude_inbound_hours": 0}]}, _LACKS_MASS),
+    ):
         result, delta, calls = await _run(kind, payload)
-        assert (result["status"], result.get("reason")) == ("skipped", _LACKS_MASS), (kind, result)
+        assert (result["status"], result.get("reason")) == ("skipped", reason), (kind, result)
         assert (delta, calls) == ({"automation_runs": 1}, []), (kind, delta, calls)
+
+
+async def case_mass_premade_is_refused_at_dispatch_for_privacy():
+    result, delta, calls = await _run("mass_premade", _CLEAN_MASS)
+    assert (result["status"], result.get("reason")) == ("skipped", _LACKS_MASS), result
+    assert (delta, calls) == ({"automation_runs": 1}, []), (delta, calls)
 
 
 def case_mass_queue_route_refuses_before_any_list_read_or_claim():
     bodies = ({"text": "hey all", "user_lists": [LIST]},
               {"text": "hey all", "user_lists": [LIST], "scheduled_date": "2026-12-01T10:00:00.000Z"},
               {"text": "hey all", "user_lists": [LIST], "save_for_later": True})
-    for body, method in zip(bodies, ("send_mass_message", "schedule_mass_message", "schedule_mass_message")):
+    for body, method in zip(bodies, ("send_mass_message:audience_lists", "schedule_mass_message", "schedule_mass_message")):
         spy = _Spy()
         with _unset():
             before = _row_counts()
@@ -151,6 +167,187 @@ def case_mass_queue_route_refuses_before_any_list_read_or_claim():
             delta = _delta(before)
         assert (r.status_code, r.json()["detail"]) == (501, f"platform_lacks:{method}"), (body, r.text)
         assert (delta, spy.calls) == ({}, []), (body, delta, spy.calls)
+
+
+def _mass_socket_client(aid):
+    client = socket_client()
+    client.session.account_id = aid
+    return client
+
+
+def _mass_echo(conn, *, message_id=None):
+    return echo_from_wire(conn, message_id=message_id, room_id="6b0de058001122a000001234")
+
+
+def _mass_frames(conn):
+    return [json.loads(raw[2:])[1] for kind, raw in conn.log
+            if kind == "out" and raw.startswith('42["message",')]
+
+
+@contextlib.contextmanager
+def _mass_fixture(conn, day):
+    with (
+        _unset(),
+        patch.object(send_ops, "_path", None),
+        patch.object(send_ops, "_PRIVACY_MASS_DAY", f"date('{day}')"),
+        patch("privacy_ws.PrivacyWebSocket", partial(PrivacyWebSocket, connect=conn)),
+        patch("privacy_ws.SEND_ECHO_TIMEOUT_S", .05),
+    ):
+        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        yield
+
+
+async def case_privacy_mass_job_sends_one_net_audience_and_records_the_run():
+    client = _mass_socket_client(AID)
+    conn = FakeConnect([HANDSHAKE + [lambda: _mass_echo(conn, message_id="6b0de058ebab000000000001"),
+                                     lambda: _mass_echo(conn)]])
+    payload = {"text": "olá da automação", "included_users": _MASS_BODY["user_ids"],
+               "excluded_users": _MASS_BODY["excluded_users"], "exclude_replied_hours": 0, "exclude_inbound_hours": 0}
+    with (
+        _mass_fixture(conn, "2026-12-10"),
+        patch.object(ax, "_make_client", return_value=client),
+        patch.object(ax, "of_write_paced", partial(ax.of_write_paced, min_gap_s=0)),
+    ):
+        job = await ax.enqueue_job(AID, "send_mass_message", payload=payload)
+        reply = await ax.run_once(AID, "send_mass_message")
+        assert reply["status"] == "ok" and reply["recipients"] == 2, reply
+        assert reply["job_id"] == job
+        with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as db, db:
+            receipt, = db.execute("SELECT result FROM send_ops WHERE job_id=?", (job,)).fetchone()
+            db.execute("UPDATE scheduled_jobs SET status='pending' WHERE id=?", (job,))
+        async with get_session() as s:
+            excluded = ListModel(account_id=AID, kind="exclude", name=audiences.MASSDMEXCLUDE_LIST)
+            s.add(excluded)
+            await s.flush()
+            s.add_all([ListMember(list_id=excluded.id, fan_id=fan) for fan in (9464, 9465)])
+            exclude_list_id = excluded.id
+        try:
+            with patch.object(ax, "_make_client") as build_client:
+                replay = await ax.run_once(AID, "send_mass_message")
+            build_client.assert_not_called()
+        finally:
+            async with get_session() as s:
+                await s.delete(await s.get(ListModel, exclude_list_id))
+        assert replay["job_id"] == job and replay.get("replayed") and replay["result"] == json.loads(receipt), replay
+    emitted, = _mass_frames(conn)
+    assert emitted["roomId"] is None and emitted["usersId"] == [int(AID), 9464, 9465], emitted
+    assert emitted["message"]["content"] == payload["text"]
+    assert reply["queue_id"] == wide_id(emitted["message"]["_id"])
+    assert client.http.calls == []
+    with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as db:
+        run = db.execute("SELECT id, status, recipient_count, queue_id, sent_at, completed_at FROM mass_runs"
+                         " WHERE account_id=? AND queue_id=?", (AID, reply["queue_id"])).fetchone()
+        assert run[1:4] == ("ok", 2, reply["queue_id"]) and all(run[4:]), run
+        assert db.execute("SELECT state, attempts, mass_run_id FROM send_ops WHERE job_id=?",
+                          (job,)).fetchall() == [("sent", 1, run[0])]
+        audience, = db.execute("SELECT audience_filter FROM mass_runs WHERE id=?", (run[0],)).fetchone()
+        assert set(json.loads(audience)["included_users"]) == {9464, 9465}
+        assert db.execute("SELECT fan_id FROM messages WHERE mass_run_id=? ORDER BY fan_id",
+                          (run[0],)).fetchall() == [(9464,), (9465,)]
+
+
+def case_privacy_mass_boot_heals_an_interrupted_run_with_a_receipt():
+    asyncio.run(_mirror_employee())
+    client = _mass_socket_client(AID)
+    conn = FakeConnect([HANDSHAKE + [lambda: _mass_echo(conn)]])
+    body = {"text": "confirmada", "user_ids": [9470]}
+    with _mass_fixture(conn, "2026-12-10"):
+        sent = _call("POST", _MASS_QUEUE, client, json=body, headers={"X-Op-Id": "privacy-boot-heal"})
+        assert sent.status_code == 200, sent.text
+        queue_id = sent.json()["id"]
+        with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as db, db:
+            run_id, = db.execute("SELECT id FROM mass_runs WHERE account_id=? AND queue_id=?",
+                                 (AID, queue_id)).fetchone()
+            db.execute("UPDATE mass_runs SET status='interrupted', queue_id=NULL, sent_at=NULL WHERE id=?", (run_id,))
+        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        asyncio.run(ax._reconcile_orphans())
+        with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as db:
+            assert db.execute("SELECT status, queue_id, sent_at IS NOT NULL FROM mass_runs WHERE id=?",
+                              (run_id,)).fetchone() == ("ok", queue_id, 1)
+    assert len(conn.urls) == len(_mass_frames(conn)) == 1
+
+
+def case_privacy_mass_quota_counts_only_emits_per_creator_and_utc_day():
+    asyncio.run(_mirror_employee())
+    main = _mass_socket_client(AID)
+    other = _mass_socket_client(OTHER_PRIVACY_AID)
+    conn = FakeConnect([HANDSHAKE[:2] + ["41"], *[HANDSHAKE + [lambda: _mass_echo(conn)] for _ in range(10)]])
+
+    def send(client, anchor):
+        return _call("POST", _MASS_QUEUE, client, json=_MASS_BODY,
+                     headers={"X-Op-Id": anchor, "X-Account-Id": client.account_id})
+
+    with _mass_fixture(conn, "2026-12-11"):
+        for n in range(5):
+            sent = send(main, f"privacy-cap-{n}")
+            assert sent.status_code == 200 and sent.json()["recipients"] == [9464, 9465], sent.text
+        replay = send(main, "privacy-cap-4")
+        assert replay.status_code == 200 and replay.json() == sent.json(), replay.text
+        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        connections = len(conn.urls)
+        blocked = send(main, "privacy-cap-5")
+        assert blocked.status_code == 429 and blocked.json()["detail"]["error"] == "privacy_mass_daily_limit", blocked.text
+        assert len(_mass_frames(conn)) == 5 and len(conn.urls) == connections
+        with patch.object(send_ops, "check_privacy_mass_quota", return_value=None):
+            raced = send(main, "privacy-cap-race")
+        assert raced.status_code == 429 and len(_mass_frames(conn)) == 5, raced.text
+        first_other = send(other, "privacy-cap-other")
+        assert first_other.status_code == 200 and len(_mass_frames(conn)) == 6, first_other.text
+        with patch.object(send_ops, "_PRIVACY_MASS_DAY", "date('2026-12-12')"):
+            sent_next_day = send(main, "privacy-cap-5")
+        assert sent_next_day.status_code == 200 and len(_mass_frames(conn)) == 7, sent_next_day.text
+    with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as db:
+        assert db.execute("SELECT account, utc_day, attempts FROM privacy_mass_daily ORDER BY account").fetchall() == [
+            (AID, "2026-12-12", 1), (OTHER_PRIVACY_AID, "2026-12-11", 1),
+        ]
+        assert db.execute("SELECT status, COUNT(*) FROM mass_runs WHERE account_id=? AND body=? GROUP BY status",
+                          (AID, _MASS_BODY["text"])).fetchall() == [("ok", 6), ("refused", 2)]
+
+
+def case_privacy_mass_missing_echo_is_fenced_across_retry_and_restart():
+    asyncio.run(_mirror_employee())
+    client = _mass_socket_client(AID)
+    conn = FakeConnect([HANDSHAKE + [lambda: _mass_echo(conn, message_id="6b0de058ebab000000000001")],
+                        HANDSHAKE + [lambda: _mass_echo(conn)]])
+    body = {**_MASS_BODY, "text": "sem confirmação"}
+    headers = {"X-Op-Id": "privacy-mass-uncertain"}
+    with _mass_fixture(conn, "2026-12-13"):
+        missing_anchor = _call("POST", _MASS_QUEUE, client, json=body)
+        assert missing_anchor.status_code == 409 and missing_anchor.json()["detail"]["error"] == "no_anchor"
+        unknown = _call("POST", _MASS_QUEUE, client, headers=headers, json=body)
+        assert unknown.status_code == 502 and unknown.json()["detail"]["op_state"] == "uncertain", unknown.text
+        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        with patch.object(mass_queue_api, "_send_keys", {}):
+            retry = _call("POST", _MASS_QUEUE, client, headers=headers, json=body)
+            new_anchor = _call("POST", _MASS_QUEUE, client, headers={"X-Op-Id": "different"}, json=body)
+        assert retry.status_code == 409 and retry.json()["detail"]["error"] == "op_uncertain", retry.text
+        assert new_anchor.status_code == 409 and new_anchor.json()["detail"]["error"] == "fan_held", new_anchor.text
+        with patch.object(ax, "_make_client") as build_client:
+            blocked = asyncio.run(ax.run_once(AID, "send_mass_message", payload={
+                "text": "outra mensagem", "included_users": [9468], "send_anchor": "held-mass-job",
+            }))
+        assert (blocked["status"], blocked.get("reason")) == ("skipped", "fan_held"), blocked
+        build_client.assert_not_called()
+    assert len(conn.urls) == len(_mass_frames(conn)) == 1
+    with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as db:
+        assert db.execute("SELECT s.state, s.attempts, m.status, m.sent_at, m.completed_at IS NOT NULL"
+                          " FROM send_ops s JOIN mass_runs m ON m.id=s.mass_run_id WHERE s.op_id=?",
+                          (unknown.json()["detail"]["op_id"],)).fetchall() == [("uncertain", 1, "interrupted", None, 1)]
+        assert db.execute("SELECT attempts FROM privacy_mass_daily WHERE account=?", (AID,)).fetchone() == (1,)
+        assert not db.execute("SELECT 1 FROM messages WHERE account_id=? AND body=?", (AID, body["text"])).fetchall()
+
+
+def case_privacy_mass_in_cells_returns_503_before_any_socket_or_row():
+    spy = _Spy()
+    with patch.dict(os.environ, {"OI_CELL_MAP": "/fixture/placement.json", "OI_CELL_ID": "model",
+                                 "OI_ACCOUNTS": f"privacy:{AID}", "OI_EPOCH": "1"}):
+        before = _row_counts()
+        result = _call("POST", _MASS_QUEUE, spy, headers={"X-Op-Id": "cell-mass"}, json=_MASS_BODY)
+        assert (result.status_code, result.json()["detail"]) == (503, f"{_LACKS_MASS}:cell_mode"), result.text
+        assert _delta(before) == {} and spy.calls == []
+        job, delta, calls = asyncio.run(_run("send_mass_message", {"text": "hi", "included_users": [FAN]}))
+        assert (job["status"], job["reason"]) == ("skipped", f"{_LACKS_MASS}:cell_mode"), job
+        assert (delta, calls) == ({"automation_runs": 1}, [])
 
 
 async def _pm_run(status: str = pm.RESOLVING, lists: tuple[str, ...] = ("fans",)) -> int:
@@ -191,20 +388,33 @@ def case_priority_mass_create_and_resume_answer_501_before_any_row():
         assert (delta, spy.calls) == ({}, []), (lists, delta, spy.calls)
 
 
-def case_both_one_to_one_schedule_routes_answer_501_with_no_job_row():
+def case_both_one_to_one_schedule_routes_refuse_price_with_no_job_row():
     for path, body in ((f"/api/of/v2/chats/{FAN}/messages/scheduled",
                         {"text": "later", "scheduled_date": "2026-12-31T10:00:00+00:00"}),
                        ("/api/of/v2/scheduled-sends", {"fan_id": FAN, "run_at": "2026-12-31T10:00:00Z", "text": "soon"})):
         spy = _Spy()
         with _unset():
             before = _row_counts()
-            r = _call("POST", path, spy, json=body)
+            r = _call("POST", path, spy, json={**body, "price": 5})
             delta = _delta(before)
-        assert (r.status_code, r.json()["detail"]) == (501, "platform_lacks:send_message"), (path, r.text)
+        assert (r.status_code, r.json()["detail"]) == (501, "platform_lacks:price"), (path, r.text)
         assert (delta, spy.calls) == ({}, []), (path, delta, spy.calls)
 
 
-async def case_live_full_ai_queues_no_turn_for_the_blocked_send():
+def case_both_one_to_one_schedule_routes_queue_text_for_the_relay():
+    asyncio.run(_mirror_employee())
+    run_at = (datetime.utcnow() + timedelta(hours=1)).isoformat() + "Z"
+    for path, body in ((f"/api/of/v2/chats/{FAN}/messages/scheduled", {"scheduled_date": run_at}),
+                       ("/api/of/v2/scheduled-sends", {"fan_id": FAN, "run_at": run_at})):
+        spy = _Spy()
+        r = _call("POST", path, spy, json={**body, "text": "olá depois"})
+        assert r.status_code == 200 and spy.calls == [], r.text
+        with sqlite3.connect(_harness.DB_PATH) as db:
+            row = db.execute("SELECT kind, payload_json FROM scheduled_jobs WHERE id=?", (r.json()["job_id"],)).fetchone()
+        assert row[0] == "scheduled_send" and json.loads(row[1])["text"] == "olá depois"
+
+
+async def case_live_full_ai_queues_a_text_turn():
     async with get_session() as s:
         s.add(Message(account_id=AID, fan_id=FAN, message_id=4401, direction="in", body="hi there",
                       created_at=datetime.utcnow()))
@@ -212,13 +422,13 @@ async def case_live_full_ai_queues_no_turn_for_the_blocked_send():
         before = _row_counts()
         queued = await full_ai_live.enqueue(AID, FAN, 4401, 1)
         delta = _delta(before)
-    assert (queued, delta) == (False, {}), (queued, delta)
+    assert (queued, delta) == (True, {"scheduled_jobs": 1}), (queued, delta)
 
 
 def case_one_shot_enqueue_and_run_now_answer_501_with_no_job_row():
     async def rule() -> int:
         async with get_session() as s:
-            r = AutomationRule(account_id=AID, name="r", kind="autoreply", trigger_json="{}", steps_json="[]",
+            r = AutomationRule(account_id=AID, name="r", kind="auto_posts", trigger_json="{}", steps_json="[]",
                                is_enabled=False)
             s.add(r)
             await s.flush()
@@ -229,7 +439,7 @@ def case_one_shot_enqueue_and_run_now_answer_501_with_no_job_row():
     with _unset():
         before = _row_counts()
         replies = [(kind, http.post("/admin/automation/enqueue", json={"account_id": AID, "kind": kind}))
-                   for kind in ("scheduled_send", "auto_posts", "s4s_post", "mass_premade", "auto_follow",
+                   for kind in ("auto_posts", "s4s_post", "mass_premade", "auto_follow",
                                 "auto_stories")]
         replies.append(("run-now", http.post(f"/admin/automation-rules/{rid}/run-now")))
         delta = _delta(before)
@@ -238,7 +448,7 @@ def case_one_shot_enqueue_and_run_now_answer_501_with_no_job_row():
     assert delta == {}, delta
 
 
-async def case_reply_webhook_enqueues_nothing_for_a_privacy_creator_and_still_does_for_onlyfans():
+async def case_reply_webhook_enqueues_for_privacy_and_onlyfans():
     async def classify(*_a, **_k):
         return "welcome_chatter_for_info", None
 
@@ -254,10 +464,10 @@ async def case_reply_webhook_enqueues_nothing_for_a_privacy_creator_and_still_do
             patch.object(webhook_dispatch, "_scrape_after_blast", no), \
             patch.object(webhook_dispatch, "_schedule_wake", lambda _s: None), \
             patch.object(ax, "wake_supervisor", lambda: None):
-        for aid, rows in ((AID, {}), (OF_AID, {"scheduled_jobs": 1})):
+        for aid in (AID, OF_AID):
             before = _row_counts()
             await webhook_dispatch._dispatch_inbound(aid, FAN, 4501)
-            assert _delta(before) == rows, (aid, _delta(before))
+            assert _delta(before) == {"scheduled_jobs": 1}, (aid, _delta(before))
 
 
 async def case_unsend_refuses_explicit_post_deletes_and_the_chat_sweep_with_no_client_call_or_retry_job():
@@ -280,23 +490,65 @@ async def _mirror_employee() -> None:
     await get_owner_employee_id(boss)
 
 
-def case_composer_and_block_routes_answer_501_with_no_request_or_row():
+def case_composer_extras_and_block_routes_answer_501_with_no_request_or_row():
     asyncio.run(_mirror_employee())
-    for path, body, calls in ((f"/api/of/v2/chats/{FAN}/messages", {"text": "hi"}, ["send_message"]),
-                              (f"/api/of/v2/users/{FAN}/block", None, [])):
+    for path, body, reason in ((f"/api/of/v2/chats/{FAN}/messages", {"text": "hi", "media_files": [3]},
+                                "platform_lacks:media_files"),
+                               (f"/api/of/v2/users/{FAN}/block", None, None)):
         spy = _Spy()
         with _unset():
             before = _row_counts()
             r = _call("POST", path, spy, json=body)
             delta = _delta(before)
         assert r.status_code == 501, (path, r.status_code, r.text)
-        assert (delta, spy.calls) == ({}, calls), (path, delta, spy.calls)
+        if reason:
+            assert r.json()["detail"] == reason
+        assert (delta, spy.calls) == ({}, []), (path, delta, spy.calls)
 
 
-def case_send_ops_refuses_every_capability_kind_before_a_claim():
+def case_composer_confirms_echo_and_fences_uncertain_retry():
+    asyncio.run(_mirror_employee())
+    c = socket_client([rooms(room(str(FAN), 1, sender=str(FAN)))])
+    c.session.account_id = AID
+    conn = FakeConnect([HANDSHAKE + [lambda: echo_from_wire(conn)], HANDSHAKE])
+    route = f"/api/of/v2/chats/{FAN}/messages"
+    text = {"text": "olá"}
+    with (
+        patch.object(send_ops, "_path", None),
+        _unset(),
+        patch("privacy_ws.PrivacyWebSocket", partial(PrivacyWebSocket, connect=conn)),
+        patch("privacy_ws.SEND_ECHO_TIMEOUT_S", .05),
+    ):
+        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        no_anchor = _call("POST", route, c, json=text)
+        assert no_anchor.json()["detail"]["error"] == "no_anchor"
+        headers = {"X-Op-Id": "privacy-composer-confirmed"}
+        sent = _call("POST", route, c, headers=headers, json=text)
+        replay = _call("POST", route, c, headers=headers, json=text)
+        assert sent.status_code == replay.status_code == 200, (sent.text, replay.text)
+        assert sent.json()["id"] == replay.json()["id"]
+        headers = {"X-Op-Id": "privacy-composer-uncertain"}
+        unknown = _call("POST", route, c, headers=headers, json=text)
+        retry = _call("POST", route, c, headers=headers, json=text)
+        assert unknown.status_code == 502 and unknown.json()["detail"]["op_state"] == "uncertain", unknown.text
+        assert retry.status_code == 409 and retry.json()["detail"]["error"] == "op_uncertain", retry.text
+        with sqlite3.connect(_harness.DB_PATH) as db:
+            assert db.execute("SELECT state, attempts FROM send_ops WHERE kind='composer' AND account=? ORDER BY created_at",
+                              (AID,)).fetchall() == [("sent", 1), ("uncertain", 1)]
+            assert db.execute("SELECT message_id FROM messages WHERE account_id=? AND fan_id=? "
+                              "AND direction='out' AND body=?", (AID, FAN, text["text"])).fetchall() == [
+                (int(sent.json()["id"]),),
+            ]
+    assert sum(direction == "out" and raw.startswith('42["message",') for direction, raw in conn.log) == 2
+    assert len(conn.urls) == 2
+
+
+def case_send_ops_refuses_unsupported_capability_kinds_before_a_claim():
     before = _row_counts()
     with _unset():
-        for kind in send_ops.CAPABILITY:
+        for kind, method in send_ops.CAPABILITY.items():
+            if method in {"send_message", "send_mass_message"}:
+                continue
             try:
                 send_ops.begin("privacy", AID, f"op-{kind}", kind, str(FAN), "dig", ledger=True)
             except send_ops.SendRefused as e:
@@ -306,14 +558,17 @@ def case_send_ops_refuses_every_capability_kind_before_a_claim():
     assert _delta(before) == {}
 
 
-def case_burst_refuses_the_blocked_send():
+def case_burst_accepts_text_and_refuses_unproven_extras():
     with _unset():
-        assert gate.burst_refusal(AID, FAN) == "platform_lacks:send_message"
+        assert gate.burst_refusal(AID, FAN, [{"text": "hi"}]) is None
+        assert gate.burst_refusal(AID, FAN, [{"price": 5}]) == "platform_lacks:price"
 
 
 async def case_kind_write_method_kinds_skip_before_client_load_or_write():
     for kind, method in run_decide.KIND_WRITE_METHOD.items():
         method = platforms.KIND_NEEDS.get(kind, method)
+        if method == "send_message" or kind == "send_mass_message":
+            continue
         result, delta, calls = await _run(kind, {})
         assert (result["status"], result.get("reason")) == ("skipped", f"platform_lacks:{method}"), (kind, result)
         assert (delta, calls) == ({"automation_runs": 1}, []), (kind, delta, calls)
@@ -321,9 +576,10 @@ async def case_kind_write_method_kinds_skip_before_client_load_or_write():
 
 async def case_cadence_materializes_no_job_for_a_due_blocked_rule():
     async with get_session() as s:
-        for kind in run_decide.KIND_WRITE_METHOD:
-            s.add(AutomationRule(account_id=AID, name=f"cad-{kind}", kind=kind, steps_json="{}",
-                                 trigger_json=json.dumps({"every_seconds": 60}), is_enabled=True))
+        for kind, method in run_decide.KIND_WRITE_METHOD.items():
+            if method != "send_message" and kind != "send_mass_message":
+                s.add(AutomationRule(account_id=AID, name=f"cad-{kind}", kind=kind, steps_json="{}",
+                                     trigger_json=json.dumps({"every_seconds": 60}), is_enabled=True))
     with _unset():
         before = _row_counts()
         await ax._materialize_due_rules()

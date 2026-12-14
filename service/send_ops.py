@@ -31,6 +31,10 @@ DDL = """CREATE TABLE IF NOT EXISTS send_ops (
   PRIMARY KEY (account, op_id))"""
 PROOF_DDL = """CREATE TABLE IF NOT EXISTS mass_send_proofs (
   account TEXT NOT NULL, op_id TEXT NOT NULL, recipients TEXT, PRIMARY KEY (account, op_id))"""
+_PRIVACY_MASS_DDL = """CREATE TABLE IF NOT EXISTS privacy_mass_daily (
+  account TEXT PRIMARY KEY, utc_day TEXT NOT NULL, attempts INTEGER NOT NULL)"""
+_PRIVACY_MASS_MAX = 5
+_PRIVACY_MASS_DAY = "date('now')"
 _NOW = "strftime('%Y-%m-%d %H:%M:%f','now')"
 _ADVANCE = f"max({_NOW}, strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds'))"
 T = TypeVar("T")
@@ -140,6 +144,7 @@ def install(sync_url: str) -> int:
                 if col not in have:
                     db.execute(f"ALTER TABLE send_ops ADD COLUMN {col} INTEGER")
             db.execute(PROOF_DDL)
+            db.execute(_PRIVACY_MASS_DDL)
             db.execute(_HELD_IDX)
             db.execute(_UPSTREAM_IDX)
             db.execute("DROP INDEX IF EXISTS send_ops_uncertain")
@@ -156,6 +161,41 @@ def _owner_epoch(platform: str, account: str) -> int:
     if not cell_mode.owned(platform, account) or not epoch.isdigit() or int(epoch) < 1:
         raise SendRefused(409, "not_owner", account=f"{platform}:{account}")
     return int(epoch)
+
+
+def check_privacy_mass_quota(account: str) -> None:
+    try:
+        with contextlib.closing(_connect()) as db:
+            spent = db.execute(
+                f"SELECT 1 FROM privacy_mass_daily WHERE account=? AND utc_day >= {_PRIVACY_MASS_DAY}"
+                f" AND (utc_day > {_PRIVACY_MASS_DAY} OR attempts >= ?)",
+                (str(account), _PRIVACY_MASS_MAX),
+            ).fetchone()
+    except sqlite3.Error as e:
+        raise SendRefused(503, "claim_failed") from e
+    if spent:
+        raise _privacy_mass_quota_refusal()
+
+
+def _privacy_mass_quota_refusal() -> SendRefused:
+    return SendRefused(429, "privacy_mass_daily_limit", limit=_PRIVACY_MASS_MAX)
+
+
+def reserve_privacy_mass(account: str) -> None:
+    try:
+        with contextlib.closing(_connect()) as db:
+            reserved = db.execute(
+                f"INSERT INTO privacy_mass_daily (account, utc_day, attempts) VALUES (?,{_PRIVACY_MASS_DAY},1)"
+                " ON CONFLICT(account) DO UPDATE SET utc_day=excluded.utc_day,"
+                " attempts=CASE WHEN privacy_mass_daily.utc_day < excluded.utc_day THEN 1 ELSE attempts+1 END"
+                " WHERE privacy_mass_daily.utc_day < excluded.utc_day"
+                " OR (privacy_mass_daily.utc_day = excluded.utc_day AND attempts < ?)",
+                (str(account), _PRIVACY_MASS_MAX),
+            ).rowcount
+    except sqlite3.Error as e:
+        raise SendRefused(503, "claim_failed") from e
+    if not reserved:
+        raise _privacy_mass_quota_refusal()
 
 
 def _capable(account: str, kind: str, target: str) -> None:
@@ -679,8 +719,8 @@ def resolve(account: str, op: str, sent: bool, by: str, *, updated_at: str | Non
 
 
 async def adispatch(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-                    send_fn: Callable[[], Awaitable[Any]]) -> Sent:
-    pending = asyncio.create_task(asyncio.to_thread(begin, platform, account, op, kind, target, dig))
+                    send_fn: Callable[[], Awaitable[Any]], *, ledger: bool = False) -> Sent:
+    pending = asyncio.create_task(asyncio.to_thread(begin, platform, account, op, kind, target, dig, ledger=ledger))
     try:
         claim = await asyncio.shield(pending)
     except asyncio.CancelledError:
@@ -817,15 +857,21 @@ async def held_fans(account: str) -> set[str]:
         raise SendRefused(503, "claim_failed") from e
 
 
+def _dm_ledger(account: Any, kind: str) -> bool:
+    from platforms import for_account
+
+    return CAPABILITY.get(kind) == "send_message" and for_account(str(account)).dm_send_ledger
+
+
 async def automated(account: Any, kind: str, target: Any, anchor: Any,
                     send_fn: Callable[[], Awaitable[T]], *, part: int = 0, body: Any = None,
                     revive: Callable[[Any], T] | None = None) -> T:
-    if not cells():
+    if not cells() and not _dm_ledger(account, kind):
         return await send_fn()
     platform, op, target, dig = _automated_op(str(account), kind, target, anchor, part, body)
     import restore_reconcile
     await asyncio.to_thread(restore_reconcile.before_send, platform, str(account), kind, target)
-    sent = await adispatch(platform, str(account), op, kind, target, dig, send_fn)
+    sent = await adispatch(platform, str(account), op, kind, target, dig, send_fn, ledger=not cells())
     return revive(sent.result) if sent.replay and revive else sent.result
 
 
@@ -841,7 +887,9 @@ def automated_sync(account: Any, kind: str, target: Any, anchor: Any,
                    send_fn: Callable[[], T], *, part: int = 0, body: Any = None,
                    revive: Callable[[Any], T] | None = None, ledger: bool = False) -> T:
     if not cells() and not ledger:
-        return send_fn()
+        ledger = _dm_ledger(account, kind)
+        if not ledger:
+            return send_fn()
     platform, op, target, dig = _automated_op(str(account), kind, target, anchor, part, body)
     import restore_reconcile
     restore_reconcile.before_send(platform, str(account), kind, target)

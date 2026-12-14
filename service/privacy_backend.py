@@ -13,6 +13,9 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlsplit
 
 import accounts as account_registry
+import cell_mode
+import proxies
+from platform_metadata import PRIVACY
 from atomic_json import write_atomic
 from side_effect_gate import WRITE_REFUSED_STATUS
 
@@ -24,7 +27,7 @@ if str(_PRIVACY_PKG) not in sys.path:
 from privacy_client import API_BASE, PrivacyAPIError, PrivacySession  # noqa: E402
 from privacy_shim import PrivacyBlocked, PrivacyShimClient, PrivacyUnsupported  # noqa: E402
 from privacy_shim import check_sendable  # noqa: E402,F401
-from privacy_ws import PrivacyWebSocket  # noqa: E402
+from privacy_ws import PrivacySendRefused, PrivacyWebSocket  # noqa: E402
 
 if TYPE_CHECKING:
     from fansly_revenue import TickResult
@@ -35,7 +38,7 @@ APIError = PrivacyAPIError
 Shim = PrivacyShimClient
 
 KEY = "privacy"
-SESSION_FILENAME = "privacy_session.json"
+SESSION_FILENAME = PRIVACY.session_file
 
 # Exact names from privacy/RECIPES.md `Media hosts:`; the API host gets the Bearer, so only its captured media routes are fetchable.
 MEDIA_HOSTS = frozenset({"image.privacy.com.br", "service.privacy.com.br", "cdn.privacy.com.br"})
@@ -47,6 +50,7 @@ _REDIRECTS = (301, 302, 303, 307, 308)
 
 _lock = threading.Lock()
 _pool: dict[str, PrivacyShimClient] = {}
+_sessions: weakref.WeakValueDictionary[str, PrivacySession] = weakref.WeakValueDictionary()
 _saves: dict[str, int] = {}
 _loaded_at: weakref.WeakKeyDictionary[PrivacyShimClient, tuple[str, int]] = weakref.WeakKeyDictionary()
 _sockets: weakref.WeakKeyDictionary[PrivacyWebSocket, asyncio.AbstractEventLoop] = weakref.WeakKeyDictionary()
@@ -64,20 +68,31 @@ def get_client(account_id: str) -> PrivacyShimClient:
     with _lock:
         cached = _pool.get(account_id)
         if cached is not None:
+            if cell_mode.cells_on() and not cached.proxy_url:
+                raise proxies.no_proxy(account_id, "Privacy client")
             return cached
 
+        proxy = proxies.provider_client_proxy(account_id, "Privacy client")
         path = session_path(account_id)
         if not path.exists():
             raise FileNotFoundError(f"account {account_id} has no privacy.com.br session at {path.name}")
 
-        data = json.loads(path.read_text())
+        loaded = PrivacySession(json.loads(path.read_text()))
+        current = _sessions.get(account_id)
+        session = current if current is not None and current.token == loaded.token else loaded
 
         def persist(token: str) -> None:
             with _lock:
-                if _pool.get(account_id) is client and path.exists():
+                if _sessions.get(account_id) is session and path.exists():
                     write_atomic(path, session_blob(token=token))
 
-        client = PrivacyShimClient(PrivacySession(data), on_refresh=persist)
+        def check_send_route() -> None:
+            with _lock:
+                if _pool.get(account_id) is not client:
+                    raise PrivacySendRefused("privacy.com.br send session or proxy changed before dispatch")
+
+        client = PrivacyShimClient(session, on_refresh=persist, check_send_route=check_send_route, **proxy)
+        _sessions[account_id] = session
         _pool[account_id] = client
         _loaded_at[client] = (account_id, _saves.get(account_id, 0))
         return client
@@ -101,15 +116,22 @@ def _current(client: PrivacyShimClient) -> bool:
 def drop(account_id: str | None = None) -> None:
     with _lock:
         if account_id is None:
+            retired = list(_pool.values())
             _pool.clear()
         else:
-            _pool.pop(account_id, None)
+            old = _pool.pop(account_id, None)
+            retired = [old] if old is not None else []
+        for client in retired:
+            client.retire_http()
         _stop_sockets_on_evicted_clients()
 
 
 def write_refused(exc: BaseException) -> bool:
     return isinstance(exc, (PrivacyUnsupported, PrivacyBlocked)) or (
         isinstance(exc, PrivacyAPIError) and exc.status_code in WRITE_REFUSED_STATUS)
+
+
+PRE_SEND_REFUSALS = (PrivacySendRefused, PrivacyBlocked, PrivacyUnsupported)
 
 
 def ws(client: PrivacyShimClient) -> PrivacyWebSocket:
@@ -131,7 +153,13 @@ def session_blob(*, token: str, **_ignored) -> dict:
 
 
 def identify(session: dict) -> tuple[dict, dict]:
-    client = PrivacyShimClient(PrivacySession(session))
+    parsed = PrivacySession(session)
+
+    def refuse_send() -> None:
+        raise PrivacySendRefused("privacy.com.br session proof cannot send messages")
+
+    client = PrivacyShimClient(parsed, check_send_route=refuse_send,
+                               **proxies.provider_client_proxy(parsed.account_id, "Privacy session proof"))
     return client.me(), {"token": client.session.token}
 
 
@@ -151,6 +179,8 @@ def prove(session: dict) -> tuple[dict, dict]:
     account_registry.ensure_platform(account_id, KEY)
     try:
         me, session = identify(session)
+    except proxies.NoProxyRefused:
+        raise
     except Exception as e:  # noqa: BLE001 — any failure means the token is not proven
         refused = _refused(e)
         log.warning("privacy.com.br session for %s not proven: %s", account_id, type(e).__name__)
@@ -167,22 +197,24 @@ def save(session: dict, me: dict, *, nickname: str | None, make_active: bool) ->
     import platforms
 
     account_id = creator_id(session)
+    if cell_mode.cells_on():
+        proxies.require_proxy(account_id, "Privacy session ingest")
     if str(me.get("id") or "") != account_id:
         raise SessionRefused(f"proof did not return creator {account_id}; nothing written")
     account_registry.ensure_platform(account_id, KEY)
     platforms.require_account(account_id)
     name = me.get("name") or me.get("username")
     session_file = session_path(account_id)
-    with _lock:
-        write_atomic(session_file, session_blob(**session))
-        _saves[account_id] = _saves.get(account_id, 0) + 1
-        _pool.pop(account_id, None)
-    account_registry.upsert_account(
+    with _lock, account_registry.session_metadata(
         account_id,
         platform=KEY,
         name=name,
         nickname=nickname or name or f"privacy.com.br {account_id}",
-    )
+    ):
+        write_atomic(session_file, session_blob(**session))
+        _saves[account_id] = _saves.get(account_id, 0) + 1
+        _sessions.pop(account_id, None)
+        _pool.pop(account_id, None)
     if make_active:
         account_registry.set_active_account_id(account_id)
     return session_file

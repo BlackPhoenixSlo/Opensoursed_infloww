@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ViewerVideo } from "@/components/chat/MediaVideo";
+import { VaultVideoPreview } from "@/components/chat/VaultVideoPreview";
+import type { VaultMedia } from "@/lib/relay";
 
 const media = { id: 1, type: "video", videoSources: { "240": "/240.mp4" }, files: { full: { url: "/full.mp4" } } };
 
@@ -87,4 +89,51 @@ it("keeps src attached after React StrictMode mount/cleanup/remount and releases
   unmount();
   expect(el.getAttribute("src")).toBeNull();
   expect(load).toHaveBeenCalled();
+});
+
+it("does not play in a hidden tab when quality-switch metadata lands while hidden, and resumes on return", () => {
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const { container } = render(<ViewerVideo media={media} accountId={null} />);
+  const el = container.querySelector("video")!;
+  Object.defineProperty(el, "paused", { configurable: true, value: false });
+  el.currentTime = 14;
+
+  fireEvent.click(screen.getByRole("button", { name: "Switch to HD quality" }));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  play.mockClear();
+  pause.mockClear();
+
+  fireEvent.loadedMetadata(el);
+  expect(el.currentTime).toBe(14);
+  expect(play).not.toHaveBeenCalled();
+  expect(pause).toHaveBeenCalled();
+
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(play).toHaveBeenCalledTimes(1);
+});
+
+it("VaultVideoPreview routes autoplay through visibility gating so hiding before first frame never plays hidden", () => {
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const vaultMedia = {
+    id: 99,
+    type: "video",
+    files: { full: { url: "https://cdn.example/v.mp4" } },
+  } as unknown as VaultMedia;
+  const { container } = render(<VaultVideoPreview media={vaultMedia} accountId="acc1" onClose={() => {}} />);
+  const el = container.querySelector("video")!;
+  expect(el.hasAttribute("autoplay")).toBe(false);
+
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  fireEvent.loadedMetadata(el);
+  expect(play).not.toHaveBeenCalled();
+  expect(pause).toHaveBeenCalled();
+
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(play).toHaveBeenCalledTimes(1);
 });

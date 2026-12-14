@@ -249,7 +249,8 @@ def _custom_lists_only(run: PriorityMassRun) -> bool:
 
 
 def _gated(platform: platforms.Platform, run: PriorityMassRun) -> bool:
-    exempt = _custom_lists_only(run) and not write_refusal(run.account_id, "send_message")
+    exempt = _custom_lists_only(run) and all(
+        not write_refusal(run.account_id, method) for method in ("send_message", "list_users_in"))
     return is_live_check_name(platform, KIND) and not exempt
 
 

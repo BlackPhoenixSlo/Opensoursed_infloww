@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import logging
 import os
@@ -11,6 +13,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from platform_metadata import ONLYFANS
 
 HERE = Path(__file__).resolve().parent
 SESSIONS_DIR = HERE / "sessions"
@@ -158,7 +162,7 @@ def _initialise_account_from_sessions(account_id: str) -> None:
         }
         meta_path.write_text(json.dumps(meta, indent=2))
 
-    latest_path = adir / "latest.json"
+    latest_path = adir / ONLYFANS.session_file
     if not latest_path.exists():
         latest_path.write_text(json.dumps({
             "session": newest.name,
@@ -301,6 +305,21 @@ def upsert_account(account_id: str, *,
     return meta
 
 
+@contextlib.contextmanager
+def session_metadata(account_id: str, *, platform: str, name: str | None, nickname: str):
+    path = account_dir(account_id) / "meta.json"
+    previous = path.read_bytes() if path.exists() else None
+    try:
+        upsert_account(account_id, platform=platform, name=name, nickname=nickname)
+        yield
+    except Exception:
+        if previous is None:
+            path.unlink(missing_ok=True)
+        elif not path.exists() or path.read_bytes() != previous:
+            path.write_bytes(previous)
+        raise
+
+
 def translate_on(account_id: str) -> bool:
     return (load_meta(account_id) or {}).get("translate") is True
 
@@ -316,6 +335,21 @@ class AccountConflict(Exception):
 
 class PlatformCollision(AccountConflict):
     pass
+
+
+_admitted_platform: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar(
+    "admitted_platform", default=None,
+)
+
+
+@contextlib.contextmanager
+def platform_admission(account_id: str, key: str):
+    ensure_platform(account_id, key)
+    token = _admitted_platform.set((account_id, key))
+    try:
+        yield
+    finally:
+        _admitted_platform.reset(token)
 
 
 def ensure_platform(account_id: str, key: str) -> None:
@@ -340,7 +374,7 @@ def ensure_platform(account_id: str, key: str) -> None:
                 raise PlatformCollision(
                     f"account {account_id} is already a {held.label} Creator; "
                     f"a {wanted.label} session can't be linked to it")
-    if _CELLS:
+    if _CELLS and _admitted_platform.get() != (account_id, wanted.key):
         import creator_reservations
         creator_reservations.admit(account_id, wanted.key)
 
@@ -510,7 +544,7 @@ def set_active_account_id(account_id: str | None) -> bool:
 
 
 def latest_session_path(account_id: str) -> Path | None:
-    latest = _account_path(account_id, "latest.json")
+    latest = _account_path(account_id, ONLYFANS.session_file)
     if latest is None or not latest.exists():
         return None
     try:
@@ -526,7 +560,7 @@ def record_session(account_id: str, session_path: Path) -> None:
         adir = account_dir(account_id)
         adir.mkdir(parents=True, exist_ok=True)
         ts = session_path.stem.removeprefix("session_")
-        (adir / "latest.json").write_text(json.dumps({
+        (adir / ONLYFANS.session_file).write_text(json.dumps({
             "session": session_path.name, "ts": ts,
         }, indent=2))
         meta = load_meta(account_id) or {

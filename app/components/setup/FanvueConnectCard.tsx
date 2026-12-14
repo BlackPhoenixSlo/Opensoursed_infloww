@@ -100,7 +100,8 @@ export default function FanvueConnectCard({ onLinked, expectedAccountId, onBusy,
     startAbort.current = abort;
     const stall = setTimeout(() => abort.abort(), POLL_TIMEOUT_MS);
     relay.post<{ link_id: string; authorize_url: string }>(
-      START_PATH, expectedAccountId === undefined ? {} : { expected_account_id: expectedAccountId }, undefined, abort.signal,
+      START_PATH, expectedAccountId === undefined ? {} : { expected_account_id: expectedAccountId },
+      expectedAccountId === undefined ? undefined : { cellAccountId: expectedAccountId }, abort.signal,
     ).finally(() => clearTimeout(stall)).then((r) => {
       if (mine !== attempt.current) return;
       if (popup?.closed) {

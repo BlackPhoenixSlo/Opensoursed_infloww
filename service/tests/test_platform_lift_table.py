@@ -97,7 +97,7 @@ def _branches(fn: ast.FunctionDef, name: str) -> list[str]:
     return [k.value for k in _assigned(fn, source).keys]
 
 
-PASSED_ON = {("check_sendable", "reason"), ("_mass_broadcast", "reason")}
+PASSED_ON = {("check_sendable", "reason"), ("_mass_broadcast", "reason"), ("send_mass_message", "refused")}
 
 
 def _shim_sources(shim: type) -> list[str]:

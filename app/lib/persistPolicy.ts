@@ -59,12 +59,13 @@ function slimWithUser(u: OFChatItem["withUser"]): OFChatItem["withUser"] {
 }
 
 function previewWithoutSendState(lm: Preview): Preview {
-  const { _tempId: _t, _sendState, ...rest } = lm;
+  const { _tempId: _t, _sendState, _queued, ...rest } = lm;
   if (_sendState === "uncertain") return { ...rest, id: 0, text: "", mediaCount: 0, price: 0, isFree: true, _sendState };
+  if (_queued) return { ...rest, _sendState: "failed" };
   return _sendState === "failed" ? { ...rest, _sendState } : rest;
 }
 
-const pending = (r: OFChatItem) => r.lastMessage?._tempId != null || r.lastMessage?._sendState === "pending" || r.lastMessage?._sendState === "uncertain";
+const pending = (r: OFChatItem) => r.lastMessage?._tempId != null || r.lastMessage?._sendState === "pending" || r.lastMessage?._sendState === "uncertain" || !!r.lastMessage?._queued;
 
 function slimLastMessage(raw: Preview): Preview {
   const text = typeof raw.text === "string" && raw.text.length > MAX_PREVIEW_TEXT_CHARS

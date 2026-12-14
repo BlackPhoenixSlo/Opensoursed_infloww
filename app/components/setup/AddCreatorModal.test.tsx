@@ -63,7 +63,7 @@ describe("AddCreatorModal Fanvue", () => {
     const dialog = screen.getByRole("dialog");
     consentOnly(dialog);
     fireEvent.click(within(dialog).getByRole("button", { name: "Connect with Fanvue" }));
-    expect(relay.post).toHaveBeenCalledWith("/admin/fanvue/link/start", { expected_account_id: FV }, undefined, expect.anything());
+    expect(relay.post).toHaveBeenCalledWith("/admin/fanvue/link/start", { expected_account_id: FV }, { cellAccountId: FV }, expect.any(AbortSignal));
   });
 
   it("Start over drops the consent return, so Back then Next shows an idle card", async () => {

@@ -90,7 +90,8 @@ class Upstream:
 
 
 def _client(aid: str, up: Upstream) -> PrivacyShimClient:
-    return PrivacyShimClient(PrivacySession({"token": jwt({"uid": int(aid), "iat": 1, "exp": 21601})}), http=up)
+    return PrivacyShimClient(PrivacySession({"token": jwt({"uid": int(aid), "iat": 1, "exp": 21601})}), http=up,
+                             check_send_route=lambda: None)
 
 
 async def _seed(aid: str) -> None:

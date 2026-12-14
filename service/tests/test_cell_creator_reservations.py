@@ -23,11 +23,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E40
 from pathlib import Path  # noqa: E402
 
 from slop.lib.browserbase import paste_curl, signing  # noqa: E402
+from slop.lib.of_wire import FakeOF  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = ROOT / "service"
 LAUNCHER = ROOT / "scripts" / "demo-shots" / "relay_guarded.py"
 NEW, PEND, NOPROXY, HELD, TAKE, STRAY, FANSLY, DOWN = (str(900539700124344400 + i) for i in range(8))
+PEER = "900539700124344408"
 OWNED_S02 = (NEW, PEND, NOPROXY, HELD, TAKE, FANSLY, DOWN)
 KEYS = {"s02": "cell-s02-reservation-credential-0123456789", "s03": "cell-s03-reservation-credential-0123456789"}
 GOOD_REV, MISSING_REV = "rsv-rev", "rsv-missing-rev"
@@ -149,10 +151,12 @@ class _Relay:
     def text(self) -> str:
         return self.log_path.read_text(errors="replace")
 
-    def bind(self, *aids: str) -> None:
+    def bind(self, *aids: str, ports: dict[str, int] | None = None) -> None:
+        ports = ports or {}
         self.proxies.write_text(json.dumps({"proxies": [{
-            "label": "dead-loopback", "scheme": "http", "host": "127.0.0.1", "port": _port(),
-            "assigned_account_ids": list(aids)}]}))
+            "label": f"loopback-{aid}", "scheme": "http", "host": "127.0.0.1",
+            "port": ports.get(aid) or _port(), "assigned_account_ids": [aid],
+        } for aid in aids]}))
 
     def bootstrap(self, aid: str, rev: str = GOOD_REV, headers: dict | None = None):
         return _ask(self.port, "POST", "/admin/session/bootstrap", headers,
@@ -164,21 +168,22 @@ class _Relay:
 
 
 @contextlib.contextmanager
-def _cells():
+def _cells(*, fakeof_port: int | None = None):
     with tempfile.TemporaryDirectory() as t, _chunk_server() as origin:
         root = Path(t)
+        ports = {sid: _port() for sid in ("s01", "s02", "s03")}
         placement = root / "placement.json"
         placement.write_text(json.dumps({
             "schema": 1, "agency": "acme", "generation": 1, "written_at": "2026-11-26T10:00:00Z", "by": "fleet.py",
             "min_cell_proto": 1,
-            "cells": {"s01": {"box": "b1", "epoch": 1, "relay": "x", "role": "control", "state": "live"},
-                      "s02": {"box": "b1", "epoch": 1, "relay": "y", "role": "data", "state": "live"},
-                      "s03": {"box": "b1", "epoch": 1, "relay": "z", "role": "data", "state": "live"}},
-            "accounts": {f"onlyfans:{a}": "s02" for a in OWNED_S02}}))
+            "cells": {"s01": {"box": "b1", "epoch": 1, "relay": f"127.0.0.1:{ports['s01']}", "role": "control", "state": "live"},
+                      "s02": {"box": "b1", "epoch": 1, "relay": f"127.0.0.1:{ports['s02']}", "role": "data", "state": "live"},
+                      "s03": {"box": "b1", "epoch": 1, "relay": f"127.0.0.1:{ports['s03']}", "role": "data", "state": "live"}},
+            "accounts": {**{f"onlyfans:{a}": "s02" for a in OWNED_S02}, f"onlyfans:{PEER}": "s03"}}))
         import actor_token
 
         pub = actor_token.new_key(root / "actor")
-        ctl_port = _port()
+        ctl_port = ports["s01"]
         digests = ",".join(f"{c}:{hashlib.sha256(k.encode()).hexdigest()}" for c, k in KEYS.items())
         relays = {
             "s01": _Relay(root, "s01", "control", placement, origin, {"OI_ACCOUNTS": "", "OI_CELL_COPY_KEYS": digests,
@@ -189,11 +194,17 @@ def _cells():
                           ctl_port),
             "s02": _Relay(root, "s02", "data", placement, origin, {
                 "OI_ACCOUNTS": ",".join(f"onlyfans:{a}" for a in OWNED_S02), "OI_CELL_COPY_KEY": KEYS["s02"],
-                "OI_CELL_ACTOR_PUBKEY": pub, "OI_CELL_CONTROL_URL": f"http://127.0.0.1:{ctl_port}"}, _port()),
+                "OI_CELL_ACTOR_PUBKEY": pub, "OI_CELL_CONTROL_URL": f"http://127.0.0.1:{ctl_port}"}, ports["s02"]),
             "s03": _Relay(root, "s03", "data", placement, origin, {
-                "OI_ACCOUNTS": f"onlyfans:{NEW}", "OI_CELL_COPY_KEY": KEYS["s03"],
-                "OI_CELL_ACTOR_PUBKEY": pub, "OI_CELL_CONTROL_URL": f"http://127.0.0.1:{ctl_port}"}, _port())}
-        relays["s02"].bind(NEW, TAKE)
+                "OI_ACCOUNTS": f"onlyfans:{NEW},onlyfans:{PEER}", "OI_CELL_COPY_KEY": KEYS["s03"],
+                "OI_CELL_ACTOR_PUBKEY": pub, "OI_CELL_CONTROL_URL": f"http://127.0.0.1:{ctl_port}"}, ports["s03"])}
+        relays["s02"].bind(NEW, PEND, TAKE, ports={NEW: fakeof_port} if fakeof_port else None)
+        shared_port = _port()
+        for sid, host in (("s02", "proxy.invalid"), ("s03", "PROXY.invalid.")):
+            path = relays[sid].proxies
+            data = json.loads(path.read_text()) if path.exists() else {"proxies": []}
+            data["proxies"].append({"label": "shared", "host": host, "port": shared_port})
+            path.write_text(json.dumps(data))
         try:
             for r in relays.values():
                 r.start()
@@ -267,6 +278,7 @@ def _handoff_on_relay(ctl: _Relay, s02: _Relay) -> None:
 def case_reservations_over_three_relays() -> None:
     with _cells() as cells:
         ctl, s02, s03 = cells["s01"], cells["s02"], cells["s03"]
+        _proxy_binding_race(ctl, s02, s03)
         assert _ask(s02.port, "POST", "/fleet/reservations", body={})[0] == 404, "a data cell must not take reservations"
         for creds in ({}, {"Authorization": "Bearer wrong"}):
             st, _raw = _ask(ctl.port, "POST", "/fleet/reservations", creds,
@@ -347,15 +359,13 @@ def case_reservations_over_three_relays() -> None:
 
         st, raw = _ask(s02.port, "POST", "/admin/session/fansly",
                        body={"token": "t", "accountId": FANSLY, "user_agent": "ua"})
-        assert st == 403 and _detail(raw)["error"] == "cell_scope_closed", (st, raw)
+        assert st == 409 and _detail(raw) == {"error": "platform_collision"}, (st, raw)
         assert _row(ctl, FANSLY) is None and not (s02.accounts / FANSLY).exists()
 
         st, raw = s02.bootstrap(NOPROXY)
         assert st == 409 and _detail(raw) == {"error": "no_proxy_refused", "account_id": NOPROXY}, (st, raw)
-        assert _row(ctl, NOPROXY)[2] == "active", "the session was written, so the reservation is active"
-        st, raw = _ask(s02.port, "GET", "/api/of/v2/users/me", {"X-Account-Id": NOPROXY})
-        assert st == 409 and _detail(raw) == {"error": "no_proxy_refused", "account_id": NOPROXY}, (st, raw)
-        assert f"no_proxy_refused account={NOPROXY} at=client" in s02.text()
+        assert _row(ctl, NOPROXY)[2] == "pending"
+        assert not (s02.accounts / NOPROXY).exists()
 
         assert f"account={NEW} at=" not in s02.text()
         s02.proxies.write_text(json.dumps({"proxies": []}))
@@ -365,6 +375,7 @@ def case_reservations_over_three_relays() -> None:
         assert f"no_proxy_refused account={NEW} at=call" in log, log[-2000:]
         assert f"no_proxy_refused account={NEW} at=client" not in log, "the cached client was rebuilt"
 
+        s02.bind(PEND, DOWN)
         _remote_relink(ctl, s02, s03)
         _handoff_on_relay(ctl, s02)
 
@@ -376,6 +387,64 @@ def case_reservations_over_three_relays() -> None:
         assert not (s02.accounts / DOWN).exists()
 
 
+def case_onlyfans_connect_inbox_and_send_through_bound_fixture_proxy() -> None:
+    with FakeOF(latency_s=0) as fake, _cells(fakeof_port=urllib.parse.urlsplit(fake.origin).port) as cells:
+        ctl, owner = cells["s01"], cells["s02"]
+        fan = 42
+        fake.chats[NEW] = [{"withUser": {"id": fan, "name": "Fixture fan", "username": "fixture_fan"}}]
+        status, raw = owner.bootstrap(NEW)
+        assert status == 200 and json.loads(raw)["account_id"] == NEW, (status, raw)
+        assert _row(ctl, NEW) == ("onlyfans", "s02", "active", None)
+        headers = {"X-Account-Id": NEW}
+        status, raw = _ask(owner.port, "GET", "/api/of/v2/chats?heads=false", headers)
+        assert status == 200, (status, raw)
+        assert [row["withUser"]["id"] for row in json.loads(raw)["list"]] == [fan], raw
+        body = {"text": "Ticket 10 fixture DM"}
+        path = f"/api/of/v2/chats/{fan}/messages"
+        headers["X-Op-Id"] = "ticket10-fakeof-dm"
+        for _ in range(2):
+            status, raw = _ask(owner.port, "POST", path, headers, body)
+            assert status == 200, (status, raw)
+        with fake.lock:
+            calls = [row["route"] for row in fake.calls if row["account"] == NEW]
+            assert calls.count("GET /api2/v2/chats") == 1, calls
+            assert calls.count("POST /api2/v2/chats/{id}/messages") == 1, calls
+            assert len(fake.sends[NEW]) == 1
+
+
+def _proxy_binding_race(ctl: _Relay, s02: _Relay, s03: _Relay) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    deadline = time.monotonic() + 15
+    while len(_q(ctl.db, "SELECT cell FROM proxy_binding_cells WHERE generation = 1")) < 2:
+        assert time.monotonic() < deadline, {
+            relay.sid: [line for line in relay.text().splitlines() if "proxy_bind" in line or "proxy-bind" in line]
+            for relay in (ctl, s02, s03)
+        }
+        time.sleep(0.1)
+    barrier = threading.Barrier(2)
+
+    def assign(relay, aid):
+        return _ask(relay.port, "POST", "/admin/proxies/assign", body={"label": "shared", "account_id": aid})
+
+    def contender(spec):
+        relay, aid = spec
+        barrier.wait()
+        return (*assign(relay, aid), relay, aid)
+
+    with ThreadPoolExecutor(2) as pool:
+        results = sorted(pool.map(contender, ((s02, PEND), (s03, PEER))), key=lambda item: item[0])
+    assert [row[0] for row in results] == [200, 409], results
+    assert _detail(results[1][1]) == "proxy_binding_conflict"
+    for code, _, relay, aid in results:
+        target = next(p for p in json.loads(relay.proxies.read_text())["proxies"] if p["label"] == "shared")
+        assert target.get("assigned_account_ids", []) == ([aid] if code == 200 else [])
+    winner, aid = results[0][2:]
+    assert assign(winner, aid)[0] == 200
+    loser, losing_aid = results[1][2:]
+    assert assign(loser, losing_aid)[0] == 409
+
+
 def _remote_relink(ctl: _Relay, s02: _Relay, s03: _Relay) -> None:
     def refused(got, status: int, error: str) -> None:
         assert got[0] == status and (_detail(got[1]) or {}).get("error") == error, got
@@ -384,7 +453,7 @@ def _remote_relink(ctl: _Relay, s02: _Relay, s03: _Relay) -> None:
     refused(s02.remote_login({"X-Account-Id": NEW}, expected_account_id=PEND), 400, "account_conflict")
     refused(s03.remote_login(expected_account_id=PEND), 409, "not_owner")
     refused(s03.remote_login({"X-Account-Id": PEND}), 409, "not_owner")
-    refused(s02.remote_login({"X-Account-Id": PEND}, platform="fansly"), 409, "platform_not_admitted")
+    refused(s02.remote_login({"X-Account-Id": PEND}, platform="fansly"), 409, "not_owner")
     before = _row(ctl, PEND)
     st, raw = s02.remote_login({"X-Account-Id": PEND})
     assert st == 501, (st, raw)
@@ -634,25 +703,16 @@ def case_ws_opens_with_session_proxy() -> None:
         asyncio.run(asyncio.wait_for(first(), 3))
 
 
-def case_non_onlyfans_refused_at_admission() -> None:
+def case_non_onlyfans_claims_owned_creators() -> None:
     import accounts
-    from fastapi import HTTPException
+    from unittest.mock import patch
 
-    saved = (accounts._CELLS, os.environ.get("OI_ACCOUNTS"))
-    accounts._CELLS, os.environ["OI_ACCOUNTS"] = True, f"onlyfans:{FANSLY}"
-    try:
-        accounts.ensure_platform(FANSLY, "fansly")
-    except HTTPException as e:
-        assert e.status_code == 409 and e.detail == {"error": "platform_not_admitted", "platform": "fansly",
-                                                     "account_id": FANSLY}, e.detail
-    else:
-        raise AssertionError("a Fansly Creator was admitted to a Cell")
-    finally:
-        accounts._CELLS = saved[0]
-        if saved[1] is None:
-            os.environ.pop("OI_ACCOUNTS", None)
-        else:
-            os.environ["OI_ACCOUNTS"] = saved[1]
+    keys = ("fansly", "fanvue", "privacy")
+    for key in keys:
+        with patch.object(accounts, "_CELLS", True), patch.dict(os.environ, {"OI_ACCOUNTS": f"{key}:{FANSLY}"}), \
+                patch("creator_reservations.claim_on_control") as claim, _in_process(cells=True):
+            accounts.ensure_platform(FANSLY, key)
+            claim.assert_called_once_with(key, FANSLY, "pending")
 
 
 def case_env_unset_behaves_as_main() -> None:
@@ -772,6 +832,7 @@ def case_reservation_route_checks_exact_placement_and_platform() -> None:
         placement = tmp_path / "placement.json"
         placement.write_text(json.dumps({"accounts": {
             "onlyfans:001": "s02", "onlyfans:002": "s03", "fansly:001": "s02",
+            "fansly:003": "s02", "fanvue:004": "s02", "privacy:005": "s02",
         }}))
         patches.enter_context(patch.dict(os.environ, {"OI_CELL_MAP": str(placement)}))
         key = "test-copy-key"
@@ -788,14 +849,76 @@ def case_reservation_route_checks_exact_placement_and_platform() -> None:
             return TestClient(app).post("/fleet/reservations", headers={"Authorization": f"Bearer {key}"},
                                         json={"creator_id": account, "platform": platform, "state": "active"})
 
-        for platform, account, error in (("onlyfans", "002", "not_owner"), ("onlyfans", "1", "not_owner"),
-                                          ("fansly", "001", "platform_not_admitted")):
+        for platform, account in (("onlyfans", "002"), ("onlyfans", "1"), ("privacy", "002")):
             reply = post(platform, account)
             assert reply.status_code == 403
-            assert reply.json()["detail"]["error"] == error
+            assert reply.json()["detail"]["error"] == "not_owner"
+        assert post("unknown", "001").status_code == 422
         assert post("onlyfans", "001").status_code == 200
+        assert post("fansly", "001").status_code == 409
+        for platform, account in (("fansly", "003"), ("fanvue", "004"), ("privacy", "005")):
+            assert post(platform, account).status_code == 200
         with sqlite3.connect(path) as db:
-            assert db.execute("SELECT account_id, cell FROM creator_reservations").fetchall() == [("001", "s02")]
+            assert db.execute("SELECT account_id, platform, cell FROM creator_reservations ORDER BY account_id").fetchall() == [
+                ("001", "onlyfans", "s02"), ("003", "fansly", "s02"), ("004", "fanvue", "s02"), ("005", "privacy", "s02"),
+            ]
+
+
+def case_reseed_activates_owned_creators_on_all_platforms() -> None:
+    import accounts
+    import creator_reservations as reservations
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    with contextlib.ExitStack() as patches, tempfile.TemporaryDirectory(prefix="reservation-reseed-") as tmp:
+        root = Path(tmp)
+        account_root = root / "service" / "sessions" / "accounts"
+        control = str(root / "control.db")
+        _control_db(f"sqlite:///{control}")
+        creators = (
+            ("onlyfans", "001", "latest.json"),
+            ("fansly", "002", "fansly_session.json"),
+            ("fanvue", "00000000-0000-4000-8000-000000000003", "fanvue_session.json"),
+            ("privacy", "004", "privacy_session.json"),
+            ("fansly", "005", "fansly_session.json"),
+            ("onlyfans", "006", "latest.json"),
+            ("privacy", "007", "fansly_session.json"),
+            ("fansly", "008", "fansly_session.json"),
+        )
+        for platform, aid, filename in creators:
+            directory = account_root / aid
+            directory.mkdir(parents=True)
+            meta = {"platform": platform}
+            if aid == "005":
+                meta["role"] = "watcher"
+            (directory / "meta.json").write_text(json.dumps(meta))
+            if platform == "onlyfans":
+                (directory / filename).write_text('{"session":"session_fixture.json"}')
+                if aid == "001":
+                    (directory / "session_fixture.json").write_text("{}")
+            else:
+                (directory / filename).write_text("{}")
+
+        owned = ",".join(f"{platform}:{aid}" for platform, aid, _ in creators[:-1])
+        patches.enter_context(patch.dict(os.environ, {"OI_ACCOUNTS": owned}))
+        patches.enter_context(patch.object(accounts, "ACCOUNTS_DIR", account_root))
+        patches.enter_context(patch.object(reservations, "_pending_activation", set()))
+        patches.enter_context(patch.object(reservations, "_reseed_activations", threading.Event()))
+        patches.enter_context(patch.object(reservations, "asyncio", SimpleNamespace(
+            to_thread=asyncio.to_thread, sleep=AsyncMock(side_effect=asyncio.CancelledError))))
+
+        def claim(platform, aid, state):
+            status, body = reservations.reserve(control, "s02", platform, aid, state)
+            assert status == 200, body
+            return body
+
+        patches.enter_context(patch.object(reservations, "claim_on_control", claim))
+        with contextlib.suppress(asyncio.CancelledError):
+            asyncio.run(reservations.retry_activations())
+        rows = _q(Path(control), "SELECT platform, account_id, state FROM creator_reservations")
+        expected = {(platform, aid, "active") for platform, aid, _ in creators[:4]}
+        print(f"reservation fixture {root}: {sorted(rows)}")
+        assert set(rows) == expected, f"reservations at {control}: {rows!r}"
 
 
 def case_activation_reasserts_healthy_creators_while_one_is_unreadable() -> None:

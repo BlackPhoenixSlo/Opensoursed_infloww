@@ -788,8 +788,6 @@ class FanslyShimClient(VaultMixin, FanslyClient):
     def account_id(self) -> str:
         return str(self.session.account_id)
 
-    proxy_label = None
-    proxy_url = None
     x_of_rev = None
 
     @property
@@ -1182,6 +1180,8 @@ class FanslyShimClient(VaultMixin, FanslyClient):
 
         def _worker() -> None:
             with contextlib.closing(self._upload_session()) as sess:
+                if proxies:
+                    sess.trust_env = False
                 sess.proxies.update(proxies)
                 while True:
                     try:

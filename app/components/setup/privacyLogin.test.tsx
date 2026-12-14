@@ -81,7 +81,7 @@ describe("privacy.com.br paste card", () => {
     renderCard({ onLinked });
     paste(BLOB);
     expect(await screen.findByText(/Connected privacy.com.br account 1234567 \(Pri\)/)).toBeInTheDocument();
-    expect(relayPost.mock.calls).toEqual([["/admin/session/privacy", BLOB_OBJ]]);
+    expect(relayPost.mock.calls).toEqual([["/admin/session/privacy", BLOB_OBJ, { cellAccountId: BLOB_OBJ.accountId }]]);
     expect(onLinked).toHaveBeenCalledWith("1234567");
   });
 
@@ -89,7 +89,7 @@ describe("privacy.com.br paste card", () => {
     relayPost.mockResolvedValue(OK);
     renderCard({ initialNickname: "  Pri  " });
     paste(BLOB);
-    await waitFor(() => expect(relayPost.mock.calls).toEqual([["/admin/session/privacy", { ...BLOB_OBJ, nickname: "Pri" }]]));
+    await waitFor(() => expect(relayPost.mock.calls).toEqual([["/admin/session/privacy", { ...BLOB_OBJ, nickname: "Pri" }, { cellAccountId: BLOB_OBJ.accountId }]]));
   });
 
   it.each([
@@ -114,7 +114,7 @@ describe("privacy.com.br paste card", () => {
     relayPost.mockResolvedValue(OK);
     renderCard({ expectedAccountId: "1234567" });
     paste(BLOB);
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/session/privacy", BLOB_OBJ));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/session/privacy", BLOB_OBJ, { cellAccountId: BLOB_OBJ.accountId }));
   });
 
   it.each([
@@ -143,7 +143,7 @@ describe("privacy.com.br paste card", () => {
     try {
       const { queryClient } = renderCard();
       paste(BLOB);
-      await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/session/privacy", BLOB_OBJ));
+      await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/session/privacy", BLOB_OBJ, { cellAccountId: BLOB_OBJ.accountId }));
       expect(queryClient.getMutationCache().getAll().some((m) => m.state.isPaused)).toBe(false);
       expect(dehydrate(queryClient).mutations).toEqual([]);
     } finally {

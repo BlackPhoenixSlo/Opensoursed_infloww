@@ -383,9 +383,14 @@ def numeric_list_id(v: Any) -> bool:
 
 
 def _broadcast_branch(args: Mapping[str, Any], audience_policy: AudiencePolicy | None, method: str,
-                      allowed: frozenset[str]) -> str | None:
+                      allowed: frozenset[str], fan_ids: bool) -> str | None:
     lists = args.get("user_lists")
-    if not (isinstance(lists, (list, tuple)) and len(lists) == 1 and numeric_list_id(lists[0])):
+    if fan_ids:
+        if lists:
+            return _AUDIENCE_LISTS
+        args = {k: v for k, v in args.items()
+                if k not in ("included_users", "fan_ids", "user_ids", "excluded_users")}
+    elif not (isinstance(lists, (list, tuple)) and len(lists) == 1 and numeric_list_id(lists[0])):
         return _AUDIENCE_LISTS
     for branch, keys in _BROADCAST_KEYED:
         if branch not in allowed and any(args.get(k) for k in keys):
@@ -402,8 +407,9 @@ def _broadcast_branch(args: Mapping[str, Any], audience_policy: AudiencePolicy |
 
 
 def broadcast_branch_refusal(args: Mapping[str, Any], audience_policy: AudiencePolicy | None, *,
-                             method: str, allowed: frozenset[str] = frozenset()) -> str | None:
-    if branch := _broadcast_branch(args, audience_policy, method, allowed):
+                             method: str, allowed: frozenset[str] = frozenset(),
+                             fan_ids: bool = False) -> str | None:
+    if branch := _broadcast_branch(args, audience_policy, method, allowed, fan_ids):
         return _lacks(f"{method}:{branch}")
     if "media" in allowed and args.get("media_folder_id") is not None:
         return _lacks(f"{method}:media")
@@ -475,9 +481,12 @@ def broadcast_cell_refusal(method: str) -> str | None:
 
 def broadcast_refusal(account_id: str, args: Mapping[str, Any], audience_policy: AudiencePolicy | None, *,
                       method: str) -> str | None:
+    from platforms import for_account
+
     allowed = broadcast_allowed(account_id)
     if reason := (write_refusal(account_id, method) or broadcast_cell_refusal(method)
-                  or broadcast_branch_refusal(args, audience_policy, method=method, allowed=allowed)):
+                  or broadcast_branch_refusal(args, audience_policy, method=method, allowed=allowed,
+                                              fan_ids=for_account(account_id).mass_fan_ids)):
         return reason
     if "unsend" in allowed and args.get("unsend_after_hours"):
         return mass_unsend_ungranted(account_id, args["user_lists"][0])

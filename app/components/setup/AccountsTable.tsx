@@ -71,6 +71,7 @@ export function connectivity(a: AccountMeta, h: Health | undefined, read: { load
   }
   const row = platformRow(accountPlatform(a));
   const rebind = !!row && hasSession(row);
+  if ((a as { rosterPending?: true }).rosterPending) return down({ label: "Pending connection", tone: "muted" });
   const settled = sessionConnectivity(a);
   if (settled) return down(settled.dead && rebind ? { ...settled, title: FANSLY_T.rebind } : settled);
   if (read.error) return down({ label: "—", title: read.error.message, tone: "muted" });
@@ -459,7 +460,7 @@ function ConnectivityCell({ account, conn }: { account: AccountMeta; conn: RowCo
           </span>
         </>
       )}
-      {account.proxy_down && !conn.cellDown && (
+      {account.proxy_down && !conn.cellDown && !(account as { rosterPending?: true }).rosterPending && (
         <Badge color="err" title={PROXY_DOWN_TITLE}>
           {account.proxy_bad_reason === "flapping" ? "proxy refusing" : "proxy unreachable"}
         </Badge>

@@ -28,6 +28,7 @@ import run_decide  # noqa: E402
 
 FID = "fansly-77"
 ACCOUNTS = f"onlyfans:{AID},fansly:{FID}"
+ADDITIONAL_CREATORS = (("fanvue", "00000000-0000-4000-8000-000000000077"), ("privacy", "88"))
 NOW = datetime.utcnow().replace(microsecond=0)
 SINCE, RESTORED = NOW - timedelta(hours=3), NOW - timedelta(hours=1)
 
@@ -50,7 +51,7 @@ async def _seed() -> None:
                 s.add(Account(id=aid, nickname=aid))
 
 
-def _boot(*, bump: bool, reconcile: bool) -> dict:
+def _boot(*, bump: bool, reconcile: bool, accounts: str = ACCOUNTS) -> dict:
     queued: list = []
 
     async def go():
@@ -78,7 +79,7 @@ def _boot(*, bump: bool, reconcile: bool) -> dict:
                 "peek_until": _db("SELECT peek_until FROM cell_meta")[0][0],
                 "holds": _db("SELECT platform, account FROM cell_holds WHERE released_at IS NULL ORDER BY id")}
 
-    with cells(accounts=ACCOUNTS):
+    with cells(accounts=accounts):
         return asyncio.run(go())
 
 
@@ -96,6 +97,13 @@ def case_lossy_restore_without_reconcile_point_keeps_phase_2_hold():
     assert got["peek_until"] is None and got["queued"] == [], got
     assert sorted(got["holds"]) == [("fansly", FID), ("onlyfans", AID)], got
     assert got["job"] == ("error", run_decide.RESTORE_REASON), got
+
+
+def case_lossy_restore_holds_all_platforms_without_reconcile_point():
+    accounts = ",".join((ACCOUNTS, *(f"{platform}:{aid}" for platform, aid in ADDITIONAL_CREATORS)))
+    got = _boot(bump=True, reconcile=False, accounts=accounts)
+    expected = {("onlyfans", AID), ("fansly", FID), *ADDITIONAL_CREATORS}
+    assert set(got["holds"]) == set(got["held"]) == expected, got
 
 
 def case_planned_move_fires_nothing():

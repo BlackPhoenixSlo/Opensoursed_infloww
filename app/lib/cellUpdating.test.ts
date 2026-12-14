@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  bannerOn, CELLS_OK, cellReadiness, cellUpdatingReducer, cellVerdict, chipAccounts,
+  bannerOn, CELLS_OK, cellReadiness, cellUpdatingReducer, cellVerdict, chipAccounts, shownDown,
   type CellUpdating, type CellUpdatingAction, type CellVerdict,
 } from "./cellUpdating";
 
@@ -38,6 +38,19 @@ describe("cellUpdatingReducer", () => {
   ])("%s is a no-op (same object)", (_name, a) => {
     const s = run([placed, { type: "down", cell: "s03" }]);
     expect(cellUpdatingReducer(s, a)).toBe(s);
+  });
+
+  it("loud state lives in CellUpdating and clears with ready/cells", () => {
+    const quiet = run([placed, { type: "down", cell: "s03" }]);
+    expect(quiet.loud).toEqual([]);
+    expect(shownDown(quiet).down).toEqual([]);
+    const loud = run([{ type: "loud", cell: "s03" }], quiet);
+    expect(loud.loud).toEqual(["s03"]);
+    expect(shownDown(loud).down).toEqual(["s03"]);
+    expect(cellUpdatingReducer(loud, { type: "loud", cell: "s03" })).toBe(loud);
+    expect(cellUpdatingReducer(quiet, { type: "loud", cell: "s02" })).toBe(quiet);
+    expect(run([{ type: "ready", cell: "s03" }], loud).loud).toEqual([]);
+    expect(run([{ type: "cells", cells: ["s02"] }], loud).loud).toEqual([]);
   });
 });
 

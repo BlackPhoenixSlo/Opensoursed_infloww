@@ -14,6 +14,7 @@ _DIR = Path(__file__).resolve().parent / "secrets"
 _PATH = _DIR / "secrets.json"
 _LEGACY_PATH = Path(__file__).resolve().parent / "secrets.json"
 _LOCK = Lock()
+_CELL_SHARED = frozenset({"FANVUE_CLIENT_ID", "FANVUE_CLIENT_SECRET", "FANVUE_WEBHOOK_SECRET"})
 
 KNOWN: dict[str, dict] = {
     "DEEPSEEK_API_KEY": {
@@ -179,7 +180,10 @@ def stored(name: str) -> str:
 
 
 def get(name: str) -> str:
-    return stored(name) or (os.environ.get(name) or "").strip()
+    env = (os.environ.get(name) or "").strip()
+    if name in _CELL_SHARED and os.environ.get("OI_CELL_MAP"):
+        return env
+    return stored(name) or env
 
 
 # ADMIN_PASSWORD may be created but never changed from a session: a stolen cookie would collapse the two factors into one. Rotation is the VPS .env, read first by auth.
@@ -269,7 +273,10 @@ def status() -> dict:
         sval = data.get(name)
         sval = sval.strip() if isinstance(sval, str) else ""
         env = (os.environ.get(name) or "").strip()
-        if name in _BOOTSTRAP_ONLY:
+        if name in _CELL_SHARED and os.environ.get("OI_CELL_MAP"):
+            source = "env" if env else "unset"
+            live = env
+        elif name in _BOOTSTRAP_ONLY:
             source = "env" if env else ("store" if sval else "unset")
             live = env or sval
         else:

@@ -17,6 +17,7 @@ vi.mock("@/hooks/useAccounts", async (original) => ({
 import ProxiesTable from "@/components/setup/ProxiesTable";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap, setCellQuietMsForTests } from "@/lib/cellMap";
+import { CELL_QUIET_MS } from "@/lib/cellUpdating";
 import { relay, RelayError } from "@/lib/relay";
 
 const get = vi.mocked(relay.get);
@@ -83,4 +84,34 @@ it("pool slots repeat per Cell: slot 1 on s02 and on s03 render as two Cell-qual
   const egress = screen.getByRole("table", { name: "Creator egress" });
   expect(within(egress).getByText("Inflowwww pool · s02 slot 1")).toBeInTheDocument();
   expect(within(egress).getByText("Inflowwww pool · s03 slot 1")).toBeInTheDocument();
+});
+
+it("quiet outage: cold load discloses pending proxies and warm refetch keeps prior Cell rows", async () => {
+  setCellQuietMsForTests(CELL_QUIET_MS);
+  render(<ProxiesTable />, { wrapper });
+  await waitFor(() => expect(screen.getByText("own-s02")).toBeInTheDocument());
+  expect(screen.getByText("Loading remaining proxies…")).toBeInTheDocument();
+  expect(screen.queryByText(/Totals exclude/)).toBeNull();
+
+  cleanup();
+  forgetCellMap();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  s03Down = false;
+  render(<ProxiesTable />, { wrapper });
+  await waitFor(() => expect(screen.getByText("own-s03")).toBeInTheDocument());
+  s03Down = true;
+  await act(async () => { await client.invalidateQueries({ queryKey: ["proxies"] }); });
+  await waitFor(() => expect(screen.getByText("own-s03")).toBeInTheDocument());
+  expect(screen.queryByText("Loading remaining proxies…")).toBeNull();
+});
+
+it("all-quiet cold load shows pending proxies instead of a raw 502 error", async () => {
+  setCellQuietMsForTests(CELL_QUIET_MS);
+  get.mockImplementation((async (path: string) => {
+    if (path === "/auth/cells") return MAP;
+    throw new RelayError(502, null, "HTTP 502");
+  }) as typeof relay.get);
+  render(<ProxiesTable />, { wrapper });
+  await waitFor(() => expect(screen.getByText("Loading remaining proxies…")).toBeInTheDocument());
+  expect(screen.queryByText(/HTTP 502/)).toBeNull();
 });

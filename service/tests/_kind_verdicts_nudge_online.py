@@ -30,8 +30,7 @@ VERDICTS = {
     "privacy": {"nudge_online": {"run": "gated:platform_lacks:iter_online_subscribers",
                                  "forced": "gated:platform_lacks:iter_online_subscribers",
                                  "incomplete": "gated:platform_lacks:iter_online_subscribers"},
-                "nudge_online_fire": {"run": "gated:platform_lacks:send_message",
-                                      "granted": "gated:platform_lacks:send_message"}},
+                "nudge_online_fire": {"run": "same", "granted": "same"}},
 }
 
 _FIRE = {"fan_id": FAN, "with_image": False}
@@ -46,6 +45,8 @@ SAME_EFFECTS = {
     "onlyfans": {"nudge_online": dict.fromkeys(("run", "forced", "incomplete"), ("job:nudge_online_fire", "table:nudge_state")),
                  "nudge_online_fire": dict.fromkeys(("run", "granted"), (
                      "send_message", "table:chats", "table:messages", "table:nudge_state"))},
+    "privacy": {"nudge_online_fire": dict.fromkeys(("run", "granted"), (
+        "socket message", "table:chats", "table:messages", "table:nudge_state", "table:send_ops"))},
 }
 
 def nudge_grant(aid: str, *fans: str):

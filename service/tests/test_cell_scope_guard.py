@@ -24,6 +24,9 @@ os.environ.update({"OI_CELL_MAP": str(_placement), "OI_CELL_ID": "s02", "OI_CELL
                    "ALLOW_ANONYMOUS_ADMIN": "1"})
 
 from types import SimpleNamespace  # noqa: E402
+from unittest.mock import Mock  # noqa: E402
+
+from pytest import MonkeyPatch  # noqa: E402
 
 import proxies as proxy_registry  # noqa: E402
 import accounts as account_registry  # noqa: E402
@@ -34,6 +37,9 @@ from db.models import Account, Chat  # noqa: E402
 
 client = _harness.make_client()
 import server  # noqa: E402
+import auth  # noqa: E402
+import fansly_backend  # noqa: E402
+import privacy_backend  # noqa: E402
 import accounts_admin_api  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -84,13 +90,12 @@ def case_closed_row_and_untagged_fanin_are_refused():
         cell_mode.FANIN), "each Phase 01 fan-in has a fanin row"
 
 
-def case_fanvue_link_is_closed_on_cells():
-    for method, path, kw in (("POST", "/admin/fanvue/link/start", {"json": {"expected_account_id": OWNED}}),
-                             ("GET", "/admin/fanvue/oauth/callback", {"params": {"state": "s", "code": "c"}}),
-                             ("GET", "/admin/fanvue/link/abc", {})):
-        assert _DOC["routes"][f"{method} {path.replace('/abc', '/{link_id}')}"]["scope"] == "closed", path
-        r = client.request(method, path, follow_redirects=False, **kw)
-        assert r.status_code == 403 and _error(r) == "cell_scope_closed", (path, r.status_code, r.text[:300])
+def case_fanvue_oauth_rejects_unknown_links_on_cells():
+    r = client.get("/admin/fanvue/oauth/callback", params={"state": "s02.unknown", "code": "c"},
+                   follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/creators?fanvue_link_error=expired"
+    r = client.get("/admin/fanvue/link/s02.unknown")
+    assert r.status_code == 404, r.text
 
 
 def case_proxy_delete_routes_to_explicit_cell():
@@ -217,6 +222,57 @@ def case_agency_jobs_tick_only_on_control():
     for job in ("leak-watch-sync", "leak-watch-tombstones"):
         at = src.index(f'"{job}")')
         assert "leak_tracker.jobs_on()" in src[max(0, at - 400):at], f"{job} not gated"
+
+
+def case_pasted_session_scope_is_single_creator():
+    with tempfile.TemporaryDirectory() as tmp, MonkeyPatch.context() as monkeypatch:
+        placement = json.loads(_placement.read_text())
+        placement["intake"] = "s02"
+        placement["accounts"]["fansly:1234567"] = "s02"
+        placement["accounts"]["privacy:7654321"] = "s02"
+        path = Path(tmp) / "placement.json"
+        path.write_text(json.dumps(placement))
+        monkeypatch.setenv("OI_CELL_MAP", str(path))
+        monkeypatch.setenv("OI_CELL_INSTANCE", "b1:fixture")
+        monkeypatch.setenv("OI_ACCOUNTS", os.environ["OI_ACCOUNTS"] + ",fansly:1234567,privacy:7654321")
+        monkeypatch.setattr(auth, "_actor_account_ids", lambda: frozenset({OWNED, "1234567", "7654321"}))
+        monkeypatch.setattr(proxy_registry, "require_proxy", Mock())
+        monkeypatch.setattr(privacy_backend, "creator_id", lambda _: "7654321")
+        monkeypatch.setattr(accounts_admin_api, "post_bootstrap_hooks", Mock())
+        monkeypatch.setattr(fansly_backend, "prove", Mock(side_effect=lambda s: ({"id": s["accountId"]}, s)))
+        monkeypatch.setattr(privacy_backend, "prove", Mock(side_effect=lambda s: ({"id": privacy_backend.creator_id(s)}, s)))
+        for backend in (fansly_backend, privacy_backend):
+            monkeypatch.setattr(backend, "save", Mock())
+
+        def post(platform, aid, header=None):
+            return client.post(f"/admin/session/{platform}",
+                               json={"accountId": aid, "token": "inert-fixture", "user_agent": "fixture"},
+                               headers={"X-Account-Id": header} if header else {})
+
+        for platform, placed in (("fansly", "1234567"), ("privacy", "7654321")):
+            for header in (None, placed):
+                response = post(platform, placed, header)
+                assert response.status_code == 200 and response.json()["account_id"] == placed, response.text
+            if platform == "privacy":
+                monkeypatch.setattr(privacy_backend, "creator_id", lambda _: "1111111")
+            response = post(platform, "1111111", "1111111")
+            assert response.status_code == 200 and response.json()["account_id"] == "1111111", response.text
+            assert _error(post(platform, placed, "1111111")) == "account_conflict"
+            assert _error(post(platform, OWNED, OWNED)) == "platform_collision"
+            assert _DOC["routes"][f"POST /admin/session/{platform}"]["scope"] == "model"
+
+        monkeypatch.setenv("OI_CELL_ID", "s01")
+        wrong_cell = post("fansly", "1234567")
+        assert wrong_cell.status_code == 409 and _error(wrong_cell) == "not_owner"
+        monkeypatch.setenv("OI_CELL_ID", "s02")
+        monkeypatch.setattr(auth, "_actor_account_ids", frozenset)
+        denied = post("fansly", "1234567")
+        assert denied.status_code == 403
+        monkeypatch.delenv("ALLOW_ANONYMOUS_ADMIN")
+        anonymous = post("fansly", "1234567")
+        assert anonymous.status_code == 401
+        for backend in (fansly_backend, privacy_backend):
+            assert backend.prove.call_count == backend.save.call_count == 3
 
 
 _harness.run()

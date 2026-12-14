@@ -97,7 +97,11 @@ export function proxyMediaThumb(
   );
 }
 
-export function vaultTileThumb(m: VaultMedia, accountId: string | null | undefined, cssPx = 180): string {
+export const VAULT_TILE_CSS_PX = 180;
+export const FAN_ROW_AVATAR_CSS_PX = 40;
+export const CHAT_HEADER_AVATAR_CSS_PX = 36;
+
+export function vaultTileThumb(m: VaultMedia, accountId: string | null | undefined, cssPx = VAULT_TILE_CSS_PX): string {
   // Avoid a fresh OF lookup per vault grid tile.
   if (m._thumb) return withThumbParams(m._thumb, thumbWidth(cssPx), "cover");
   return proxyMediaThumb(m, accountId, undefined, cssPx, "cover");

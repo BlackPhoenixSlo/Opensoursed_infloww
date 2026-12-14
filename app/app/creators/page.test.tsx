@@ -1235,7 +1235,7 @@ describe("/creators — the row's ⋮ menu", () => {
       const d = await screen.findByRole("dialog", { name: "Link creator account" });
       expect(within(d).getByText("The Fanvue link expired. Try again.")).toBeInTheDocument();
       fireEvent.click(within(d).getByRole("button", { name: "Connect with Fanvue" }));
-      expect(relay.post).toHaveBeenCalledWith("/admin/fanvue/link/start", { expected_account_id: FV }, undefined, expect.anything());
+      expect(relay.post).toHaveBeenCalledWith("/admin/fanvue/link/start", { expected_account_id: FV }, { cellAccountId: FV }, expect.any(AbortSignal));
     });
 
     it("a new Creator's return resumes Add creator with the details typed before consent", async () => {
@@ -1265,7 +1265,7 @@ describe("/creators — the row's ⋮ menu", () => {
       const d = await screen.findByRole("dialog", { name: "Link creator account" });
       fireEvent.click(within(d).getByRole("button", { name: "Start over" }));
       fireEvent.click(within(d).getByRole("button", { name: "Connect with Fanvue" }));
-      expect(relay.post).toHaveBeenCalledWith("/admin/fanvue/link/start", { expected_account_id: FV }, undefined, expect.anything());
+      expect(relay.post).toHaveBeenCalledWith("/admin/fanvue/link/start", { expected_account_id: FV }, { cellAccountId: FV }, expect.any(AbortSignal));
     });
   });
 

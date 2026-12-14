@@ -16,6 +16,8 @@ vi.mock("@/components/setup/remoteLogin", async (orig) => ({
 
 import BrowserbaseLoginCard, { POLL_GIVE_UP_MS, type RemoteLoginStatus } from "@/components/setup/BrowserbaseLoginCard";
 import { relay, RelayError } from "@/lib/relay";
+import * as cellFlag from "@/lib/cellFlag";
+import * as cellMap from "@/lib/cellMap";
 import * as platform from "@/lib/platform";
 const relayGet = relay.get as unknown as Mock;
 const relayPost = relay.post as unknown as Mock;
@@ -95,21 +97,107 @@ describe("BrowserbaseLoginCard", () => {
   });
 
   it("a Creator taken from another Agency signs in again on its own Cell, is switched on, then links", async () => {
-    const jobs: Record<string, RemoteLoginStatus> = {
-      "/admin/login/remote/job1": job({ state: "error", error: "CreatorMoved: now yours", moved_account_id: "777" }),
-      "/admin/login/remote/job2": job({ id: "job2", state: "done", account_id: "777" }),
-    };
-    relayGet.mockImplementation((path: string) => Promise.resolve(jobs[path]));
-    relayPost.mockResolvedValueOnce(job({})).mockResolvedValueOnce(job({ id: "job2" }));
-    const onLinked = start();
-    await waitFor(() => expect(onLinked).toHaveBeenCalledWith("777"), { timeout: 4000 });
-    const starts = relayPost.mock.calls.filter(([p]) => p === "/admin/login/remote/start");
-    expect(starts).toHaveLength(2);
-    expect(starts[1]).toEqual(["/admin/login/remote/start",
-      expect.objectContaining({ password: "pw", expected_account_id: "777" }), { cellAccountId: "777" }]);
-    expect(relayGet).toHaveBeenCalledWith("/admin/login/remote/job2", { cellAccountId: "777" });
-    expect(relayPost).toHaveBeenCalledWith("/admin/accounts/777/active", { active: true }, { cellAccountId: "777" });
-    expect(screen.queryByText(/Login failed/)).toBeNull();
+    vi.spyOn(cellFlag, "cellMode").mockReturnValue(true);
+    vi.spyOn(cellMap, "refreshCellMap").mockResolvedValue({ accounts: [], cells: [], generation: 1 } as never);
+    try {
+      const jobs: Record<string, RemoteLoginStatus> = {
+        "/admin/login/remote/job1": job({ state: "error", error: "CreatorMoved: now yours", moved_account_id: "777" }),
+        "/admin/login/remote/job2": job({ id: "job2", state: "done", account_id: "777" }),
+      };
+      relayGet.mockImplementation((path: string) => Promise.resolve(jobs[path]));
+      relayPost.mockResolvedValueOnce(job({})).mockResolvedValueOnce(job({ id: "job2" }));
+      const onLinked = start();
+      await waitFor(() => expect(onLinked).toHaveBeenCalledWith("777"), { timeout: 4000 });
+      const starts = relayPost.mock.calls.filter(([p]) => p === "/admin/login/remote/start");
+      expect(starts).toHaveLength(2);
+      expect(starts[1]).toEqual(["/admin/login/remote/start",
+        expect.objectContaining({ password: "pw", expected_account_id: "777" }), { cellAccountId: "777" }]);
+      expect(relayGet).toHaveBeenCalledWith("/admin/login/remote/job2", { cellAccountId: "777" });
+      expect(relayPost).toHaveBeenCalledWith("/admin/accounts/777/active", { active: true }, { cellAccountId: "777" });
+      expect(screen.queryByText(/Login failed/)).toBeNull();
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it("a transient second-start failure keeps the moved target so Try again goes straight to the Creator's Cell", async () => {
+    vi.spyOn(cellFlag, "cellMode").mockReturnValue(true);
+    vi.spyOn(cellMap, "refreshCellMap").mockResolvedValue({ accounts: [], cells: [], generation: 1 } as never);
+    try {
+      const jobs: Record<string, RemoteLoginStatus> = {
+        "/admin/login/remote/job1": job({ state: "error", error: "CreatorMoved: now yours", moved_account_id: "777" }),
+        "/admin/login/remote/job2": job({ id: "job2", state: "done", account_id: "777" }),
+      };
+      relayGet.mockImplementation((path: string) => Promise.resolve(jobs[path]));
+      relayPost
+        .mockResolvedValueOnce(job({}))
+        .mockRejectedValueOnce(new RelayError(403, {}, "not your account"))
+        .mockResolvedValueOnce(job({ id: "job2" }))
+        .mockResolvedValueOnce({ ok: true });
+      const onLinked = start();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't start the login: not your account");
+      expect(screen.queryByText(/Login failed: CreatorMoved/)).toBeNull();
+      fireEvent.change(screen.getByLabelText("OnlyFans password"), { target: { value: "pw" } });
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(onLinked).toHaveBeenCalledWith("777"), { timeout: 4000 });
+      const starts = relayPost.mock.calls.filter(([p]) => p === "/admin/login/remote/start");
+      expect(starts).toHaveLength(3);
+      expect(starts[2]).toEqual(["/admin/login/remote/start",
+        expect.objectContaining({ password: "pw", expected_account_id: "777" }), { cellAccountId: "777" }]);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it("a failed activation after takeover reports the error and retries activation without another login", async () => {
+    vi.spyOn(cellFlag, "cellMode").mockReturnValue(true);
+    vi.spyOn(cellMap, "refreshCellMap").mockResolvedValue({ accounts: [], cells: [], generation: 1 } as never);
+    try {
+      const jobs: Record<string, RemoteLoginStatus> = {
+        "/admin/login/remote/job1": job({ state: "error", error: "CreatorMoved: now yours", moved_account_id: "777" }),
+        "/admin/login/remote/job2": job({ id: "job2", state: "done", account_id: "777" }),
+      };
+      relayGet.mockImplementation((path: string) => Promise.resolve(jobs[path]));
+      relayPost
+        .mockResolvedValueOnce(job({}))
+        .mockResolvedValueOnce(job({ id: "job2" }))
+        .mockRejectedValueOnce(new RelayError(503, {}, "cell busy"))
+        .mockResolvedValueOnce({ ok: true });
+      const onLinked = start();
+      expect(await screen.findByRole("alert")).toHaveTextContent("couldn't be switched on (cell busy)");
+      expect(onLinked).not.toHaveBeenCalled();
+      expect(screen.queryByText(/Account 777 added/)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Switch on creator" }));
+      await waitFor(() => expect(onLinked).toHaveBeenCalledWith("777"));
+      expect(screen.getByText(/Account 777 added/)).toBeInTheDocument();
+      expect(relayPost.mock.calls.filter(([p]) => p === "/admin/login/remote/start")).toHaveLength(2);
+      expect(relayPost.mock.calls.filter(([p]) => p === "/admin/accounts/777/active")).toHaveLength(2);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it("an unsynced takeover waits for Try again with password prompt and sends that retry straight to the Creator's Cell", async () => {
+    vi.spyOn(cellFlag, "cellMode").mockReturnValue(true);
+    vi.spyOn(cellMap, "refreshCellMap").mockResolvedValue({ accounts: [], cells: [], generation: 1 } as never);
+    try {
+      const jobs: Record<string, RemoteLoginStatus> = {
+        "/admin/login/remote/job1": job({ state: "error", error: "CreatorMoved: syncing", moved_account_id: "777", moved_ready: false }),
+        "/admin/login/remote/job2": job({ id: "job2", state: "done", account_id: "777" }),
+      };
+      relayGet.mockImplementation((path: string) => Promise.resolve(jobs[path]));
+      relayPost
+        .mockResolvedValueOnce(job({}))
+        .mockResolvedValueOnce(job({ id: "job2" }))
+        .mockResolvedValueOnce({ ok: true });
+      const onLinked = start();
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("still updating access");
+      expect(alert).toHaveTextContent("enter the password again");
+      expect(alert.textContent).not.toContain("Couldn't start the login");
+      expect(relayPost.mock.calls.filter(([p]) => p === "/admin/login/remote/start")).toHaveLength(1);
+      fireEvent.change(screen.getByLabelText("OnlyFans password"), { target: { value: "pw" } });
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(onLinked).toHaveBeenCalledWith("777"), { timeout: 4000 });
+      const starts = relayPost.mock.calls.filter(([p]) => p === "/admin/login/remote/start");
+      expect(starts).toHaveLength(2);
+      expect(starts[1]).toEqual(["/admin/login/remote/start",
+        expect.objectContaining({ password: "pw", expected_account_id: "777" }), { cellAccountId: "777" }]);
+    } finally { vi.restoreAllMocks(); }
   });
 
   it("an ordinary failed login does not sign in again", async () => {
@@ -129,15 +217,19 @@ describe("BrowserbaseLoginCard", () => {
     expect(screen.queryByRole("button", { name: "Fill login again" })).toBeNull();
     relayPost.mockImplementation(() => Promise.resolve(job({ state: "typing", message: "filling the OnlyFans login again" })));
     fireEvent.click(await screen.findByRole("button", { name: "Fill login again" }));
-    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/retry", undefined, { cellAccountId: "of-7" }));
+    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/retry", { mode: "fill" }, { cellAccountId: "of-7" }));
     current = job({ state: "typing", message: "filling the OnlyFans login again" });
     relayPost.mockImplementation(() => Promise.reject(new RelayError(409, {}, "nothing to fill or check right now (state: otp)")));
     fireEvent.click(await screen.findByRole("button", { name: "Fill login again" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("nothing to fill or check right now");
     current = job({ state: "challenge", message: "human verification required" });
-    expect(await screen.findByRole("button", { name: "Check if signed in" }, { timeout: 4000 })).toBeInTheDocument();
+    const checkBtn = await screen.findByRole("button", { name: "Check if signed in" }, { timeout: 4000 });
+    expect(checkBtn).toBeInTheDocument();
     expect(screen.queryByText(/nothing to fill or check/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Fill login again" })).toBeNull();
+    relayPost.mockImplementation(() => Promise.resolve(job({ state: "challenge", message: "human verification required" })));
+    fireEvent.click(checkBtn);
+    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/retry", { mode: "check" }, { cellAccountId: "of-7" }));
     current = job({ state: "otp", message: "OnlyFans asks for the 2FA code" });
     await screen.findByLabelText("2FA code", undefined, { timeout: 4000 });
     expect(screen.queryByRole("button", { name: "Check if signed in" })).toBeNull();

@@ -22,12 +22,13 @@ import creator_takeover
 import left_creators
 from agency_copy import caller, db_path, matching_digest
 from cell_mode import refusal, read_placement
+from platform_metadata import ADMITTED_PLATFORMS
 
 log = logging.getLogger(__name__)
 
 PENDING_TTL_S = 15 * 60
 CALL_TIMEOUT_S = 5.0
-ADMITTED_PLATFORMS = frozenset({"onlyfans"})
+TAKEOVER_SYNC_WAIT_S = 4.0
 router = APIRouter()
 _activation_lock = threading.Lock()
 _reseed_activations = threading.Event()
@@ -119,13 +120,30 @@ def _ensure_intake_claims(db) -> None:
         db.execute("ALTER TABLE creator_intake_claims ADD COLUMN expires_at REAL")
 
 
+def release_intake_claim(path: str, cell: str, account_id: str, by_user_id: str | None) -> tuple[int, dict]:
+    with _immediate(path) as db:
+        _ensure_intake_claims(db)
+        if by_user_id is not None:
+            db.execute("DELETE FROM creator_intake_claims WHERE account_id = ? AND cell = ? AND user_id = ?",
+                       (account_id, cell, by_user_id))
+        else:
+            db.execute("DELETE FROM creator_intake_claims WHERE account_id = ? AND cell = ?",
+                       (account_id, cell))
+        db.execute("DELETE FROM creator_reservations WHERE account_id = ? AND cell = ? AND state = 'pending'",
+                   (account_id, cell))
+        db.execute("COMMIT")
+    return 200, {"account_id": account_id, "cell": cell, "state": "released"}
+
+
 def reserve(path: str, cell: str, platform: str, account_id: str, state: str,
             now: float | None = None, *, link_gen: int | None = None,
-            by_user_id: str | None = None, grant_mode: Literal["intake", "intake_placed"] | None = None,
+            by_user_id: str | None = None, grant_mode: Literal["intake", "intake_placed", "placed"] | None = None,
             proven: bool = False) -> tuple[int, dict]:
     from db import account_purge
     now = time.time() if now is None else now
     moved = False
+    displaced: list[str] = []
+    committed_at: tuple[int, int] | None = None
     with _immediate(path) as db:
         if account_purge.running(account_id) or account_purge.pending(account_id) or account_purge.has_mark(db, account_id):
             return 409, {"error": "purge_running", "account_id": account_id}
@@ -144,7 +162,14 @@ def reserve(path: str, cell: str, platform: str, account_id: str, state: str,
             return 409, {"error": "PlatformCollision", "cell": row[1], "platform": row[0],
                          "message": f"account {account_id} is already a {row[0]} Creator;"
                                     f" a {platform} session can't be linked to it"}
-        if grant_mode is not None:
+        if grant_mode == "placed":
+            if state == "active" and by_user_id is not None and proven:
+                outcome, displaced = creator_takeover.transfer_displaced(
+                    db, account_id, by_user_id, take_held=True)
+                if outcome == "refused":
+                    return 403, {"error": "not_owner"}
+                moved = outcome == "moved"
+        elif grant_mode is not None:
             _ensure_intake_claims(db)
             db.execute(
                 "DELETE FROM creator_intake_claims WHERE account_id = ? AND expires_at IS NOT NULL AND expires_at <= ?",
@@ -178,7 +203,8 @@ def reserve(path: str, cell: str, platform: str, account_id: str, state: str,
                 eff_proven = bool(proven) if by_user_id is not None else (bool(saved[1]) if saved else False)
                 already_active = live_here and row[2] == "active"
                 if eff_user is not None:
-                    outcome = creator_takeover.transfer(db, account_id, eff_user, take_held=eff_proven)
+                    outcome, displaced = creator_takeover.transfer_displaced(
+                        db, account_id, eff_user, take_held=eff_proven)
                     if outcome == "refused":
                         return 403, {"error": "not_owner"}
                     moved = outcome == "moved"
@@ -205,11 +231,21 @@ def reserve(path: str, cell: str, platform: str, account_id: str, state: str,
             left_creators.rejoin(db, account_id, platform, readd_by)
             rejoined = True
         gen = creator_links.get(account_id, db)
+        if moved:
+            committed_at = _copy_at(db)
         db.execute("COMMIT")
     if rejoined or moved:
-        creator_takeover.changed()
+        import agency_copy
+        agency_copy.bump_cache()
+        creator_takeover.changed(displaced=displaced)
+        creator_takeover.schedule_cleanup(account_id, displaced)
+        if moved and committed_at is not None and (
+                agency_copy.cell_has_polled(cell) or os.environ.get("OI_CELL_ROLE") == "control"):
+            if not agency_copy.wait_cell_applied(cell, committed_at, timeout_s=TAKEOVER_SYNC_WAIT_S):
+                log.warning("Cells: reserve takeover %s:%s committed (%s.%s) but Cell %s did not confirm within %.1fs",
+                            platform, account_id, committed_at[0], committed_at[1], cell, TAKEOVER_SYNC_WAIT_S)
     return 200, {"account_id": account_id, "platform": platform, "cell": cell, "state": got, "expires_at": expires,
-                 "link_gen": gen}
+                 "link_gen": gen, "moved": moved}
 
 
 def _batch_sha(from_cell: str, to_cell: str, accounts: list[tuple[str, str]], gen: int) -> str:
@@ -283,7 +319,7 @@ def take_handoff(body: _Handoff, authorization: Annotated[str | None, Header()] 
 class _Claim(BaseModel):
     creator_id: StrictStr
     platform: StrictStr
-    state: Literal["pending", "active"]
+    state: Literal["pending", "active", "release"]
     link_gen: creator_links.LinkGen | None = None
     by_user_id: StrictStr | None = None
     proven: bool = False
@@ -307,6 +343,12 @@ def take(body: _Claim, authorization: Annotated[str | None, Header()] = None):
         return JSONResponse({"detail": {"error": "placement_unavailable"}}, status_code=503)
     intake_cell = placement.get("intake") if isinstance(placement.get("intake"), str) and placement.get("intake") else None
     intake = assigned is None and intake_cell == cell
+    if body.state == "release":
+        if assigned != cell and not intake:
+            return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
+        from db.engine import sync_database_url
+        status, out = release_intake_claim(db_path(sync_database_url()), cell, body.creator_id, body.by_user_id)
+        return JSONResponse(out if status == 200 else {"detail": out}, status_code=status)
     if intake:
         for k, owner_cell in placed.items():
             p, sep, aid = k.partition(":")
@@ -320,8 +362,11 @@ def take(body: _Claim, authorization: Annotated[str | None, Header()] = None):
         return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
     from db.engine import sync_database_url
     path = db_path(sync_database_url())
-    grant_mode: Literal["intake", "intake_placed"] | None = (
-        "intake" if intake else "intake_placed" if intake_cell == cell else None
+    grant_mode: Literal["intake", "intake_placed", "placed"] | None = (
+        "intake" if intake
+        else "intake_placed" if intake_cell == cell
+        else "placed" if (body.proven and body.by_user_id is not None)
+        else None
     )
     status, out = reserve(path, cell, body.platform, body.creator_id,
                           body.state, link_gen=body.link_gen, by_user_id=body.by_user_id,
@@ -337,19 +382,56 @@ class _Takeover(BaseModel):
     by_user_id: StrictStr
 
 
+def _copy_at(db) -> tuple[int, int] | None:
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agency_copy_version'").fetchone() is None:
+        return None
+    row = db.execute("SELECT epoch, version FROM agency_copy_version").fetchone()
+    return (int(row[0]), int(row[1])) if row is not None else None
+
+
 @router.post("/fleet/reservations/takeover")
 def take_over(body: _Takeover, authorization: Annotated[str | None, Header()] = None):
+    import agency_copy
+    import platforms
     cell = caller(authorization)
-    if cell is None or cell != _intake_cell():
+    if cell is None:
         return JSONResponse({"detail": "forbidden"}, status_code=403)
+    if not body.creator_id or body.platform not in platforms.KEYS:
+        return JSONResponse({"detail": {"error": "bad_reservation"}}, status_code=422)
+    if body.platform not in ADMITTED_PLATFORMS:
+        return JSONResponse({"detail": {"error": "platform_not_admitted"}}, status_code=403)
     try:
-        home = read_placement()["accounts"].get(f"{body.platform}:{body.creator_id}")
+        placement = read_placement()
+        placed = placement["accounts"]
+        cells_map = placement.get("cells") or {}
     except (KeyError, OSError, ValueError, AttributeError, TypeError):
         return JSONResponse({"detail": {"error": "placement_unavailable"}}, status_code=503)
+    intake_cell = placement.get("intake") if isinstance(placement.get("intake"), str) and placement.get("intake") else None
+    if cell != intake_cell:
+        return JSONResponse({"detail": "forbidden"}, status_code=403)
+    intake_info = cells_map.get(intake_cell) if isinstance(cells_map, dict) and intake_cell else None
+    if not isinstance(intake_info, dict) or intake_info.get("role") != "data" or intake_info.get("legacy"):
+        return JSONResponse({"detail": "forbidden"}, status_code=403)
+    for k, owner_cell in placed.items():
+        p, sep, aid = k.partition(":")
+        if sep and aid == body.creator_id and p != body.platform:
+            return JSONResponse({"detail": {
+                "error": "PlatformCollision", "cell": owner_cell, "platform": p,
+                "message": f"account {body.creator_id} is already a {p} Creator;"
+                           f" a {body.platform} session can't be linked to it",
+            }}, status_code=409)
+    home = placed.get(f"{body.platform}:{body.creator_id}")
     if home is None or home == cell:
+        return JSONResponse({"detail": {"error": "not_placed"}}, status_code=409)
+    home_info = cells_map.get(home) if isinstance(cells_map, dict) else None
+    if isinstance(home_info, dict) and (home_info.get("role") == "legacy" or home_info.get("legacy")):
+        return JSONResponse({"detail": {"error": "legacy_cell", "account_id": body.creator_id}}, status_code=409)
+    if not isinstance(home_info, dict) or home_info.get("role") != "data":
         return JSONResponse({"detail": {"error": "not_placed"}}, status_code=409)
     from db import account_purge
     from db.engine import sync_database_url
+    displaced: list[str] = []
+    committed_at: tuple[int, int] | None = None
     with _immediate(db_path(sync_database_url())) as db:
         if (account_purge.running(body.creator_id) or account_purge.pending(body.creator_id)
                 or account_purge.has_mark(db, body.creator_id)):
@@ -358,22 +440,68 @@ def take_over(body: _Takeover, authorization: Annotated[str | None, Header()] = 
         if tomb.left:
             return JSONResponse({"detail": {"error": "left", "account_id": body.creator_id,
                                             "message": left_creators.READD_MESSAGE}}, status_code=409)
-        outcome = creator_takeover.transfer(db, body.creator_id, body.by_user_id, take_held=True)
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'creator_reservations'").fetchone():
+            res_row = db.execute(
+                f"SELECT platform, cell FROM creator_reservations WHERE account_id = :a AND {_LIVE}",
+                {"a": body.creator_id, "now": time.time()},
+            ).fetchone()
+            if res_row is not None:
+                if res_row[0] != body.platform:
+                    return JSONResponse({"detail": {
+                        "error": "PlatformCollision", "cell": res_row[1], "platform": res_row[0],
+                        "message": f"account {body.creator_id} is already a {res_row[0]} Creator;"
+                                   f" a {body.platform} session can't be linked to it",
+                    }}, status_code=409)
+                if res_row[1] != home:
+                    return JSONResponse({"detail": {
+                        "error": "lives_in_cell", "cell": res_row[1], "platform": res_row[0],
+                    }}, status_code=409)
+        outcome, displaced = creator_takeover.transfer_displaced(db, body.creator_id, body.by_user_id, take_held=True)
         if outcome == "moved":
+            committed_at = _copy_at(db)
             db.execute("COMMIT")
+        elif outcome == "held":
+            committed_at = _copy_at(db)
     if outcome == "refused":
         return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
+    synced = True
     if outcome == "moved":
-        creator_takeover.changed()
-    log.warning("Cells: %s:%s %s by user %s (lives on Cell %s)", body.platform, body.creator_id, outcome,
-                body.by_user_id, home)
-    return {"outcome": outcome, "cell": home}
+        agency_copy.bump_cache()
+        creator_takeover.changed(displaced=displaced)
+        creator_takeover.schedule_cleanup(body.creator_id, displaced)
+    if committed_at is not None and (agency_copy.cell_has_polled(home) or os.environ.get("OI_CELL_ROLE") == "control"):
+        synced = agency_copy.wait_cell_applied(home, committed_at, timeout_s=TAKEOVER_SYNC_WAIT_S)
+        if not synced:
+            log.warning("Cells: takeover %s:%s (%s at %s.%s) Cell %s did not confirm within %.1fs",
+                        body.platform, body.creator_id, outcome, committed_at[0], committed_at[1], home,
+                        TAKEOVER_SYNC_WAIT_S)
+    log.warning("Cells: %s:%s %s by user %s (lives on Cell %s, synced=%s)", body.platform, body.creator_id, outcome,
+                body.by_user_id, home, synced)
+    return {"outcome": outcome, "cell": home, "synced": synced}
 
 
-class CreatorMoved(RuntimeError):
-    def __init__(self, message: str, account_id: str):
-        super().__init__(message)
-        self.account_id = account_id
+CreatorMoved = creator_takeover.CreatorMoved
+
+
+def _raise_control_error(r, account_id: str, state: str) -> None:
+    import accounts
+    detail = None
+    with contextlib.suppress(ValueError, AttributeError):
+        detail = r.json().get("detail")
+    detail = detail if isinstance(detail, dict) else {}
+    error = detail.get("error")
+    if r.status_code == 403 and error in ("platform_not_admitted", "not_owner"):
+        raise refusal(409, error, account_id=account_id)
+    if r.status_code == 409 and error == "PlatformCollision":
+        raise accounts.PlatformCollision(f"{detail.get('message')} (Cell {detail.get('cell')})")
+    if r.status_code == 409 and error == "left":
+        raise CreatorLeft(account_id, str(detail.get("message") or left_creators.READD_MESSAGE))
+    if r.status_code == 409 and error in ("purge_running", "not_placed", "legacy_cell"):
+        raise refusal(409, error, account_id=account_id)
+    if r.status_code == 409 and error == "lives_in_cell":
+        raise refusal(409, "lives_in_cell", cell=detail.get("cell"), account_id=account_id)
+    log.error("Cells: control answered %d to the %s reservation of %s", r.status_code, state, account_id)
+    raise refusal(503, "control_unreachable", account_id=account_id, status=r.status_code)
 
 
 def take_over_on_control(platform: str, account_id: str) -> None:
@@ -385,15 +513,22 @@ def take_over_on_control(platform: str, account_id: str) -> None:
     if not url or user is None:
         raise refusal(409, "not_owner", account_id=account_id)
     try:
-        r = httpx.post(f"{url}/fleet/reservations/takeover", timeout=CALL_TIMEOUT_S,
+        r = httpx.post(f"{url}/fleet/reservations/takeover", timeout=CALL_TIMEOUT_S + TAKEOVER_SYNC_WAIT_S,
                        json={"creator_id": account_id, "platform": platform, "by_user_id": user.id},
                        headers={"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"})
     except httpx.HTTPError as e:
         log.error("Cells: control unreachable for the takeover of %s: %s", account_id, e)
         raise refusal(503, "control_unreachable", account_id=account_id) from None
     if r.status_code != 200:
-        raise refusal(409, "not_owner", account_id=account_id)
-    raise CreatorMoved("This creator is now in your agency. Signing in again on its own server to finish.", account_id)
+        _raise_control_error(r, account_id, "takeover")
+    ready = True
+    with contextlib.suppress(ValueError, AttributeError):
+        out = r.json()
+        if isinstance(out, dict) and out.get("synced") is False:
+            ready = False
+    msg = ("This creator is now in your agency. Signing in again on its own server to finish." if ready
+           else "This creator is now in your agency, but its server is still updating access. Wait a few seconds and click Try again.")
+    raise CreatorMoved(msg, account_id, ready=ready)
 
 
 def _intake_cell() -> str | None:
@@ -407,14 +542,14 @@ def _intake_cell() -> str | None:
 def claim_on_control(platform: str, account_id: str, state: str) -> dict:
     import httpx
 
-    import accounts
     import auth
     url = os.environ.get("OI_CELL_CONTROL_URL", "").rstrip("/")
     if not url:
         raise refusal(503, "control_unreachable", account_id=account_id, why="OI_CELL_CONTROL_URL unset")
     user = auth.get_request_user()
     body = {"creator_id": account_id, "platform": platform, "state": state, "link_gen": creator_links.get(account_id),
-            "by_user_id": user.id if user is not None else None, "proven": creator_takeover.proven_login.get()}
+            "by_user_id": user.id if user is not None else None,
+            "proven": creator_takeover.is_proven(platform, account_id)}
     try:
         r = httpx.post(f"{url}/fleet/reservations", timeout=CALL_TIMEOUT_S, json=body,
                        headers={"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"})
@@ -425,23 +560,26 @@ def claim_on_control(platform: str, account_id: str, state: str) -> dict:
         out = r.json()
         creator_links.raise_to(account_id, out.get("link_gen") if isinstance(out, dict) else None)
         return out
-    detail = None
-    with contextlib.suppress(ValueError, AttributeError):
-        detail = r.json().get("detail")
-    detail = detail if isinstance(detail, dict) else {}
-    error = detail.get("error")
-    if r.status_code == 403 and error in ("platform_not_admitted", "not_owner"):
-        raise refusal(409, error, account_id=account_id)
-    if r.status_code == 409 and error == "PlatformCollision":
-        raise accounts.PlatformCollision(f"{detail.get('message')} (Cell {detail.get('cell')})")
-    if r.status_code == 409 and error == "left":
-        raise CreatorLeft(account_id, str(detail.get("message") or left_creators.READD_MESSAGE))
-    if r.status_code == 409 and error == "purge_running":
-        raise refusal(409, error, account_id=account_id)
-    if r.status_code == 409 and error == "lives_in_cell":
-        raise refusal(409, "lives_in_cell", cell=detail.get("cell"), account_id=account_id)
-    log.error("Cells: control answered %d to the %s reservation of %s", r.status_code, state, account_id)
-    raise refusal(503, "control_unreachable", account_id=account_id, status=r.status_code)
+    _raise_control_error(r, account_id, state)
+
+
+def release_on_control(platform: str, account_id: str) -> None:
+    import httpx
+
+    import auth
+    url = os.environ.get("OI_CELL_CONTROL_URL", "").rstrip("/")
+    if not url or not os.environ.get("OI_CELL_MAP"):
+        return
+    user = auth.get_request_user()
+    try:
+        httpx.post(
+            f"{url}/fleet/reservations", timeout=CALL_TIMEOUT_S,
+            json={"creator_id": account_id, "platform": platform, "state": "release",
+                  "by_user_id": user.id if user is not None else None},
+            headers={"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"},
+        )
+    except Exception:
+        log.warning("Cells: could not release pending intake claim for %s:%s", platform, account_id, exc_info=True)
 
 
 def admit(account_id: str, platform: str) -> None:
@@ -450,7 +588,7 @@ def admit(account_id: str, platform: str) -> None:
     if platform not in ADMITTED_PLATFORMS:
         raise refusal(409, "platform_not_admitted", platform=platform, account_id=aid)
     if not cell_mode.owned(platform, aid):
-        if cell_mode.is_intake() and creator_takeover.proven_login.get():
+        if cell_mode.is_intake() and creator_takeover.is_proven(platform, aid):
             take_over_on_control(platform, aid)
         raise refusal(409, "not_owner", account_id=aid)
     claim_on_control(platform, aid, "pending")
@@ -470,18 +608,28 @@ def _is_terminal_activation_error(exc: Exception) -> bool:
     return False
 
 
-def activate(account_id: str) -> None:
+def activate(account_id: str, *, require_confirm: bool = False) -> bool:
     import accounts
 
-    _activate(accounts.get_platform(account_id), str(account_id), raise_terminal=True)
+    ok, moved = _activate_result(accounts.get_platform(account_id), str(account_id),
+                                 raise_terminal=True, queue_retry=not require_confirm)
+    if require_confirm and not ok:
+        raise refusal(503, "control_unreachable", account_id=str(account_id))
+    return moved
 
 
-def _activate(platform: str, account_id: str, *, raise_terminal: bool = False) -> bool:
+def _activate(platform: str, account_id: str, *, raise_terminal: bool = False,
+              queue_retry: bool = True) -> bool:
+    return _activate_result(platform, account_id, raise_terminal=raise_terminal, queue_retry=queue_retry)[0]
+
+
+def _activate_result(platform: str, account_id: str, *, raise_terminal: bool = False,
+                     queue_retry: bool = True) -> tuple[bool, bool]:
     key = platform, account_id
     with _activation_lock:
         _pending_activation.discard(key)
     try:
-        claim_on_control(platform, account_id, "active")
+        out = claim_on_control(platform, account_id, "active")
     except Exception as e:
         if _is_terminal_activation_error(e):
             with _activation_lock:
@@ -490,23 +638,33 @@ def _activate(platform: str, account_id: str, *, raise_terminal: bool = False) -
                         platform, account_id, type(e).__name__, getattr(e, "detail", e))
             if raise_terminal:
                 raise
-            return False
-        with _activation_lock:
-            _pending_activation.add(key)
-        log.error("Cells: Creator reservation activation for %s:%s failed; queued for retry (%s: %s)",
-                  platform, account_id, type(e).__name__, getattr(e, "detail", e))
-        return False
+            return False, False
+        if queue_retry:
+            with _activation_lock:
+                _pending_activation.add(key)
+        log.error("Cells: Creator reservation activation for %s:%s failed%s (%s: %s)",
+                  platform, account_id, "; queued for retry" if queue_retry else "",
+                  type(e).__name__, getattr(e, "detail", e))
+        return False, False
     with _activation_lock:
         _refused_intake.discard(account_id)
-    return True
+    return True, bool(isinstance(out, dict) and out.get("moved"))
 
 
 def _is_connected(platform: str, account_id: str) -> bool:
     import accounts
     import cell_mode
+    import platforms
 
-    return (platform in ADMITTED_PLATFORMS and cell_mode.owned(platform, account_id)
-            and accounts.latest_session_path(account_id) is not None and not accounts.is_watcher(account_id))
+    if (platform not in ADMITTED_PLATFORMS or not cell_mode.owned(platform, account_id)
+            or accounts.is_watcher(account_id)):
+        return False
+    registered = platforms.for_account(account_id)
+    if registered.key != platform:
+        return False
+    if registered is platforms.ONLYFANS:
+        return accounts.latest_session_path(account_id) is not None
+    return (accounts.account_dir(account_id) / registered.session_file).is_file()
 
 
 def _connected_owned() -> set[tuple[str, str]]:

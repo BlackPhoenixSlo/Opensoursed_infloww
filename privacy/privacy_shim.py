@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import functools
 import hashlib
 import logging
 import re
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -151,12 +152,11 @@ class PrivacyShimClient(PrivacyClient):
     MESSAGE_PAGE = 10
     SENT_AT_MAX = 4096
 
-    proxy_label = None
-    proxy_url = None
     x_of_rev = None
 
-    def __init__(self, session, **kw: Any) -> None:
+    def __init__(self, session, *, check_send_route: Callable[[], None], **kw: Any) -> None:
         super().__init__(session, **kw)
+        self.check_send_route = check_send_route
         self._room_of: dict[str, tuple[str, str]] = {}
         self._sent_at: OrderedDict[str, str] = OrderedDict()
 
@@ -257,6 +257,49 @@ class PrivacyShimClient(PrivacyClient):
             raise PrivacyAPIError("no privacy.com.br room for this chat", status_code=404)
         return self._room_of[fan]
 
+    def send_message(self, chat_id: str | int, text: str, **kwargs: Any) -> dict:
+        import send_tripwire
+        from privacy_ws import PrivacySendRefused, PrivacyWebSocket
+
+        check_sendable(**kwargs)
+        budget = send_tripwire.budget()
+        if budget is None:
+            raise send_tripwire.UnclaimedSend("send_message")
+        budget.ensure_open()
+        self.check_send_route()
+        try:
+            room_id, recipient = self._room(str(chat_id))
+        except PrivacyAPIError as e:
+            raise PrivacySendRefused(str(e), status_code=e.status_code) from e
+        message = asyncio.run(PrivacyWebSocket(self).send_message(room_id, int(recipient), text, budget=budget))
+        self._remember(message)
+        return of_message(message)
+
+    def send_mass_message(self, *, text: str, included_users: Iterable[int], excluded_users: Iterable[int] = (),
+                          **kwargs: Any) -> dict:
+        import send_ops
+        import send_tripwire
+        from privacy_ws import PrivacySendRefused, PrivacyWebSocket
+        from side_effect_gate import broadcast_branch_refusal, broadcast_cell_refusal
+
+        method = "send_mass_message"
+        if refused := broadcast_cell_refusal(method):
+            raise send_ops.SendRefused(503, refused)
+        if refused := broadcast_branch_refusal(kwargs, None, method=method, fan_ids=True):
+            raise PrivacyBlocked(refused, reason=refused)
+        budget = send_tripwire.budget()
+        if budget is None:
+            raise send_tripwire.UnclaimedSend(method)
+        budget.ensure_open()
+        recipients = sorted(set(included_users) - set(excluded_users))
+        if not recipients or any(fan <= 0 or fan == int(self.account_id) for fan in recipients):
+            raise PrivacySendRefused("privacy.com.br needs valid fan IDs for mass send", status_code=422)
+        send_ops.check_privacy_mass_quota(self.account_id)
+        self.check_send_route()
+        message = asyncio.run(PrivacyWebSocket(self).send_text(
+            None, recipients, text, budget=budget, before_emit=lambda: send_ops.reserve_privacy_mass(self.account_id)))
+        return {"id": wide_id(message["_id"]), "createdAt": message.get("sentAt"), "recipients": recipients}
+
     def _page(self, room: tuple[str, str], cursor: str | None) -> tuple[list[dict], bool, str | None]:
         room_id, recipient = room
         params: list[tuple[str, Any]] = [("roomId", room_id), ("usersId[]", self.account_id),
@@ -316,7 +359,6 @@ def check_sendable(**asked: Any) -> None:
         raise PrivacyBlocked(f"privacy.com.br cannot send this yet ({reason})", reason=reason)
 
 
-_SEND = "privacy.com.br text DM and mass send proven, not wired (socket emits, RECIPES 3.dm_send, 3.mass_send)"
 _CHAT_WRITE = "privacy.com.br chat writes are socket emits; none of these recorded"
 _READ_STATE = "privacy.com.br marks read by socket emit; the Relay never changes read state"
 _MONEY = "privacy.com.br money stays off until the paid sitting"
@@ -330,7 +372,6 @@ _VAULT = "privacy.com.br media library not captured"
 _UNCAPTURED = "privacy.com.br has no capture for this yet"
 
 UNBUILT: dict[str, str] = {
-    **dict.fromkeys(("send_message", "send_mass_message"), _SEND),
     **dict.fromkeys((
         "post_message", "prepare_message", "schedule_message", "schedule_mass_message",
         "cancel_scheduled_mass_message", "unsend_mass_message", "unsend_message",

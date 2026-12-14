@@ -157,6 +157,7 @@ async def create_run(request: Request) -> dict[str, Any]:
             raise HTTPException(400, detail={"error": "account_conflict"})
     assert_account_owned(aid)
     refuse_if_platform_lacks(aid, "send_message", "priority mass")
+    refuse_if_platform_lacks(aid, "list_users_in", "priority mass")
     media_json = json.dumps(v["media"])
     row = PriorityMassRun(
         account_id=aid, status=pm.RESOLVING, text=v["text"], media_json=media_json,
@@ -225,6 +226,7 @@ async def resume_run(run_id: int, request: Request) -> dict[str, Any]:
     if row.status not in pm.LIVE:
         raise HTTPException(409, f"the run is {row.status}")
     refuse_if_platform_lacks(row.account_id, "send_message", "priority mass")
+    refuse_if_platform_lacks(row.account_id, "list_users_in", "priority mass")
     raise_if_refused(await pm.refusal(row), "priority mass", account_id=row.account_id)
     await pm.ensure_leg(row.account_id, row.id, include_running=True)
     return (await _public([row]))[0]

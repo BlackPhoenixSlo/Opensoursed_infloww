@@ -272,7 +272,8 @@ async def case_inbound_delay_schedules_future_job():
 
 async def case_supervisor_wakes_on_event():
     aid = "w7_wake"
-    await _seed_account(aid, webhook_enabled=True)
+    async with get_session() as s:
+        s.add(Account(id=aid))
     ran = {"ok": False}
 
     from automation_registry import register

@@ -616,12 +616,13 @@ describe("NotificationBell (has responded)", () => {
     if (variant === "messages-pro") await userEvent.click(screen.getByRole("button", { name: "OnlyFans" }));
     expect(await screen.findByText("Mirrored message")).toBeInTheDocument();
     if (variant === "messages-pro") {
+      expect(screen.getByRole("textbox", { name: "Reply to Ann" })).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Open chat with Ann" }));
       expect(onOpenFan).toHaveBeenCalledWith({ accountId: "acc-1", fanId: 7, name: "Ann" });
     } else {
       expect(screen.getByRole("link", { name: /Mirrored message/ })).toHaveAttribute("href", expect.stringContaining("7"));
+      expect(screen.queryByRole("textbox", { name: "Reply to Ann" })).toBeNull();
     }
-    expect(screen.queryByRole("textbox", { name: "Reply to Ann" })).toBeNull();
     expect(relayGet.mock.calls.filter(([path]) => String(path).startsWith("/api/of/v2/users/notifications?"))).toEqual([]);
   });
 

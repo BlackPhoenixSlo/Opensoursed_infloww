@@ -87,6 +87,7 @@ from requests.exceptions import RequestException  # noqa: E402
 from db import account_purge  # noqa: E402
 from db import init_db as db_init  # noqa: E402
 from db.repo import ensure_user_account_link, sync_from_disk as _sync_db_from_disk  # noqa: E402
+_REPO_ENSURE_LINK = ensure_user_account_link
 import events as _sse_events  # noqa: E402
 import etag_wire as _etag_wire  # noqa: E402
 import sse_gzip as _sse_gzip  # noqa: E402
@@ -198,7 +199,11 @@ def _migrate_proxy_bindings_to_accounts() -> None:
             log.info("migrated %d legacy proxy assignment(s) → account_id", n)
 
 
-_migrate_proxy_bindings_to_accounts()
+if not _CELLS:
+    try:
+        _migrate_proxy_bindings_to_accounts()
+    except proxy_registry.BindingConflict:
+        log.warning("legacy_proxy_binding_conflict: existing bindings kept")
 
 
 def _sync_proxy_pool() -> None:
@@ -470,12 +475,14 @@ if _CELLS and cell_mode.is_control():
     import creator_reservations  # noqa: E402
     import leak_cells  # noqa: E402
     import left_creators  # noqa: E402
+    import proxy_binding_control  # noqa: E402
     import public_links  # noqa: E402
     app.include_router(agency_copy.router)
     app.include_router(cell_notices.router)
     app.include_router(creator_reservations.router)
     app.include_router(leak_cells.router)
     app.include_router(left_creators.router)
+    app.include_router(proxy_binding_control.router)
     app.include_router(public_links.router)
     import s4s_cells  # noqa: E402
     app.include_router(s4s_cells.router)
@@ -898,9 +905,10 @@ class _CutShortStreams:
 
 
 app.add_middleware(_CutShortStreams)
+if _CELL_BOOT:
+    app.add_exception_handler(proxy_registry.NoProxyRefused, cell_mode.no_proxy_refused)
 if _CELLS:
     app.add_middleware(cell_mode.CellGenHeader)
-    app.add_exception_handler(proxy_registry.NoProxyRefused, cell_mode.no_proxy_refused)
     app.add_exception_handler(cell_hold.CellHeld, cell_hold.refused)
 if _LEGACY:
     app.add_middleware(cell_mode.LegacyFront)
@@ -1428,6 +1436,7 @@ async def _start_event_pumps() -> None:
 
     # Must precede pump spawn: the SSE writer inserts event_inbox rows from the first event.
     import send_ops
+    replay_before = None
     try:
         try:
             await db_init()
@@ -1437,9 +1446,8 @@ async def _start_event_pumps() -> None:
         log.info("db ready (DATABASE_URL=%s)", _redact(os.environ.get("DATABASE_URL", "(default)")))
         import tracking_stats
         _spawn_bg(boot_defer.after_ready(tracking_stats.classify_old_rows_background, sync_database_url()), "tracking-click-classify")
-        if not _CELL_BOOT:
-            import fanvue_webhook_api as _fanvue_webhook_api
-            _spawn_bg(boot_defer.after_ready(_fanvue_webhook_api.replay_unapplied, datetime.utcnow()), "fanvue-webhook-replay")
+        if not _CELLS or not cell_mode.is_control():
+            replay_before = datetime.utcnow()
     except Exception:
         log.exception("db_init failed — relay will run but SSE/inbox writes will error")
     if not sync_database_url().startswith("sqlite:///"):
@@ -1466,6 +1474,7 @@ async def _start_event_pumps() -> None:
         if role == "control":
             import public_links
             creator_reservations.install(sync_database_url())
+            proxy_binding_control.install(agency_copy.db_path(sync_database_url()))
             public_links.install(sync_database_url())
             _spawn_bg(public_links.backfill_forever(), "public-link-backfill")
         log.info("Cells: agency copy %s triggers %s", role, agency_copy.install(sync_database_url(), role))
@@ -1489,6 +1498,7 @@ async def _start_event_pumps() -> None:
             if os.environ.get("OI_CELL_CONTROL_URL"):
                 _spawn_bg(agency_copy.poll_forever(agency_copy.db_path(sync_database_url())), "agency-copy-poll")
                 _spawn_bg(creator_reservations.retry_activations(), "reservation-activation-retry")
+                _spawn_bg(proxy_registry.sync_bindings_forever(), "proxy-binding-inventory")
                 _spawn_bg(left_creators.resend_legacy_leaves(agency_copy.db_path(sync_database_url())), "creator-leave-resend")
                 import cell_notices
                 _spawn_bg(cell_notices.forward_forever(), "bell-notices-to-control")
@@ -1496,6 +1506,10 @@ async def _start_event_pumps() -> None:
                 _spawn_bg(s4s_cells.sync_forever(), "s4s-sync")
             else:
                 log.error("Cells: OI_CELL_CONTROL_URL unset: this data Cell never receives the Agency copy")
+
+    if replay_before is not None:
+        import fanvue_webhook_api as _fanvue_webhook_api
+        _spawn_bg(boot_defer.after_ready(_fanvue_webhook_api.replay_unapplied, replay_before), "fanvue-webhook-replay")
 
     try:
         purges = await account_purge.load_pending()
@@ -2009,7 +2023,8 @@ def _on_main_loop(make_coro, name: str) -> None:
 def _sync_and_link_after_bootstrap(account_id: str) -> None:
     import creator_takeover
     user = _get_request_user()
-    proven = creator_takeover.proven_login.get()
+    platform = account_registry.get_platform(account_id)
+    proven = creator_takeover.is_proven(platform, account_id)
 
     async def _run() -> None:
         import left_creators
@@ -2017,14 +2032,27 @@ def _sync_and_link_after_bootstrap(account_id: str) -> None:
         await _sync_db_from_disk()
         data_cell = _CELLS and cell_mode.role() == "data"
         if user is not None and not data_cell:
-            take = proven and account_id not in user.account_ids
-            await ensure_user_account_link(user.id, account_id)
-            if take:
-                from agency_copy import db_path
-                from db.engine import sync_database_url
-                await asyncio.to_thread(creator_takeover.drop_others, db_path(sync_database_url()), account_id, user.id)
+            from agency_copy import db_path
+            from db.engine import sync_database_url
+            path = db_path(sync_database_url())
+            if proven or ensure_user_account_link is _REPO_ENSURE_LINK:
+                async with account_purge.write_guard(account_id, require_registered=False):
+                    outcome, displaced, newly_linked = await asyncio.to_thread(
+                        creator_takeover.link_or_takeover, path, account_id, user.id, proven=proven,
+                    )
+                if outcome == "refused":
+                    raise HTTPException(status_code=403, detail="not your account")
+                if displaced or newly_linked:
+                    creator_takeover.changed(displaced=displaced, linked_user=user.id if newly_linked else None)
+                if displaced:
+                    await account_health.activate(account_id)
+                    creator_takeover.schedule_cleanup(account_id, displaced)
+            else:
+                if not await asyncio.to_thread(creator_takeover.can_paste, path, account_id, user.id):
+                    raise HTTPException(status_code=403, detail="not your account")
+                await ensure_user_account_link(user.id, account_id)
             user.account_ids = frozenset(user.account_ids | {account_id})  # type: ignore[misc]
-        await asyncio.to_thread(left_creators.linked, account_id, account_registry.get_platform(account_id))
+        await asyncio.to_thread(left_creators.linked, account_id, platform)
 
     loop = _main_loop
     if loop is None:
@@ -2032,22 +2060,33 @@ def _sync_and_link_after_bootstrap(account_id: str) -> None:
     fut = asyncio.run_coroutine_threadsafe(_run(), loop)
     try:
         # Capped so a slow import can't hang the response; on timeout the coroutine still lands the link: ordering, not this wait, makes it correct.
-        fut.result(timeout=10)
-    except account_purge.AccountWriteConflict:
+        fut.result(timeout=35 if proven else 10)
+    except (account_purge.AccountWriteConflict, HTTPException):
         raise
     except Exception:
         log.exception("bootstrap sync+link failed for account %s", account_id)
+        if proven:
+            raise
 
 
 def post_bootstrap_hooks(account_id: str):
+    moved_on_control = False
     if _CELLS and cell_mode.role() == "data":
         import creator_reservations
-        creator_reservations.activate(account_id)
+        import creator_takeover
+        platform = account_registry.get_platform(account_id)
+        moved_on_control = bool(creator_reservations.activate(
+            account_id, require_confirm=creator_takeover.is_proven(platform, account_id)))
     _invalidate_client(account_id)
     _kick_clear_session_dead(account_id)
     c = _load_client(account_id)
     _restart_account_pump(account_id)
     _sync_and_link_after_bootstrap(account_id)
+    if moved_on_control and _main_loop is not None:
+        try:
+            asyncio.run_coroutine_threadsafe(account_health.activate(account_id), _main_loop).result(timeout=10)
+        except Exception:
+            log.exception("takeover reactivation failed for account %s", account_id)
     return c
 
 
@@ -3885,10 +3924,10 @@ async def send_message(
                                           "send message", account_id=account_id)
         p = _refuse_send(account_id, body, chat_id)
         routed = side_effect_gate.dm_method(p, body.model_dump())
-        ledger = routed != "send_message"
+        ledger = routed != "send_message" or p.dm_send_ledger
         _refuse_unknown_chat(p, account_id, chat_id)
         import send_ops
-        if ledger and body.price > 0 and not request.headers.get("x-op-id", "").strip():
+        if (p.dm_send_ledger or ledger and body.price > 0) and not request.headers.get("x-op-id", "").strip():
             raise send_ops.SendRefused(409, "no_anchor")
         # Read BEFORE _proxy: its lambda has no request scope.
         from employees import resolve_outbound_employee_id

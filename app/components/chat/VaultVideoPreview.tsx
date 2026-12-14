@@ -53,7 +53,10 @@ function VaultVideoPreviewPlayer({ media, accountId, onClose, control }: VaultVi
       });
     }
   }, [rawSrc, media]);
-  const { videoProps, label, alternateLabel, canSwitch, toggle, box } = useQualityVideo(playbackRenditions(media, (src, id) => proxyImage(src, accountId, id), media.id));
+  const { videoProps, label, alternateLabel, canSwitch, toggle, box } = useQualityVideo(
+    playbackRenditions(media, (src, id) => proxyImage(src, accountId, id), media.id),
+    { autoPlay: true },
+  );
   const poster = proxyImage(
     media.files?.preview?.url || media.files?.thumb?.url || null,
     accountId,
@@ -117,7 +120,6 @@ function VaultVideoPreviewPlayer({ media, accountId, onClose, control }: VaultVi
             <video
               {...videoProps}
               poster={poster || undefined}
-              autoPlay
               controls
               loop
               playsInline

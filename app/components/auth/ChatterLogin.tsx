@@ -15,6 +15,7 @@ import TwoFactorStep from "@/components/auth/TwoFactorStep";
 import { Bang, EyeIcon, EyeOffIcon, HINT, INPUT, Logo, Notice, PINK, WRAP } from "@/components/auth/SiteLook";
 import { BRAND_NAME, DESKTOP_PLATFORMS, DESKTOP_URL } from "@/lib/brand";
 import { errText } from "@/lib/errText";
+import { broadcastAuthChange } from "@/lib/authSnapshot";
 import { hardNavFor } from "@/lib/reloadCause";
 
 interface InvitePreview {
@@ -178,7 +179,10 @@ export default function ChatterLogin() {
                 challenge={challenge}
                 inputClass={INPUT}
                 buttonClass="flex h-14 w-full items-center justify-center rounded-xl bg-accent text-lg font-medium text-[#0c0c0c] hover:bg-[#ff8d65] disabled:opacity-60"
-                onSignedIn={() => hardNavFor("signed_in", "/")}
+                onSignedIn={() => {
+                  broadcastAuthChange();
+                  hardNavFor("signed_in", "/");
+                }}
                 onCancel={() => setChallenge(null)}
               />
             </div>

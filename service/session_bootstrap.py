@@ -180,6 +180,9 @@ def from_request(parsed: dict, *,
 
     user_id = h["user-id"]
     account_registry.ensure_platform(user_id, platforms.ONLYFANS.key)
+    import proxies
+    if proxies.CELLS:
+        proxies.require_proxy(user_id, "OnlyFans session ingest")
     x_bc = h["x-bc"]
     x_of_rev = h["x-of-rev"]
     user_agent = h["user-agent"]
@@ -317,6 +320,9 @@ def persist_session(user_id: str, *,
 
     adir = account_registry.account_dir(user_id)
     account_registry.ensure_platform(user_id, platforms.ONLYFANS.key)
+    import proxies
+    if proxies.CELLS:
+        proxies.require_proxy(user_id, "OnlyFans session ingest")
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     chunk_file = f"chunk_2313_{ts}.js"
     dump = {

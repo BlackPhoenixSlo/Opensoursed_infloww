@@ -30,7 +30,7 @@ function observeBox(el: Element, cb: (visible: boolean) => void): () => void {
   if (!sharedIo) {
     sharedIo = new IntersectionObserver((entries) => {
       for (const e of entries) ioCallbacks.get(e.target)?.(e.isIntersecting);
-    });
+    }, { rootMargin: "200px" });
   }
   ioCallbacks.set(el, cb);
   sharedIo.observe(el);
@@ -49,6 +49,8 @@ export function giphyDisplayUrl(giphyId: string): string {
   return `https://media.giphy.com/media/${giphyId}/200w.gif`;
 }
 
+type GifPhase = "inactive" | "loading" | "loaded";
+
 export function ViewportGif({
   src,
   alt = "GIF",
@@ -61,19 +63,26 @@ export function ViewportGif({
   fallbackHeight?: number;
 }) {
   const hostRef = useRef<HTMLSpanElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const inViewRef = useRef(typeof IntersectionObserver === "undefined");
   const lastHeightRef = useRef<number | null>(null);
-  const [active, setActive] = useState(
-    () => typeof IntersectionObserver === "undefined" && (typeof document === "undefined" || !document.hidden),
+  const [phase, setPhase] = useState<GifPhase>(
+    () => (typeof IntersectionObserver === "undefined" && (typeof document === "undefined" || !document.hidden) ? "loading" : "inactive"),
   );
+  const active = phase !== "inactive";
 
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
     const sync = () => {
       const next = inViewRef.current && !document.hidden;
-      if (!next && el.offsetHeight > 0) lastHeightRef.current = el.offsetHeight;
-      setActive(next);
+      if (!next) {
+        const h = imgRef.current?.offsetHeight || el.offsetHeight;
+        if (h > 0) lastHeightRef.current = h;
+        setPhase("inactive");
+      } else {
+        setPhase((p) => (p === "inactive" ? "loading" : p));
+      }
     };
     const stopIo = observeBox(el, (visible) => {
       inViewRef.current = visible;
@@ -86,19 +95,38 @@ export function ViewportGif({
     };
   }, []);
 
+  useEffect(() => {
+    setPhase((p) => (p === "loaded" ? "loading" : p));
+  }, [src]);
+
+  useEffect(() => {
+    if (phase !== "loading") return;
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalHeight > 0) {
+      if (img.offsetHeight > 0) lastHeightRef.current = img.offsetHeight;
+      setPhase("loaded");
+    }
+  }, [phase, src]);
+
   return (
     <span
       ref={hostRef}
       data-gif-active={active ? "1" : "0"}
       className="block w-full h-full"
-      style={!active ? { minHeight: lastHeightRef.current ?? fallbackHeight } : undefined}
+      style={phase !== "loaded" ? { minHeight: lastHeightRef.current ?? fallbackHeight } : undefined}
     >
       {active ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
+          ref={imgRef}
           src={src}
           alt={alt}
           decoding="async"
+          onLoad={(e) => {
+            if (e.currentTarget.offsetHeight > 0) lastHeightRef.current = e.currentTarget.offsetHeight;
+            setPhase("loaded");
+          }}
+          onError={() => setPhase("loaded")}
           className={cn("w-full h-auto object-cover", className)}
         />
       ) : null}

@@ -123,15 +123,28 @@ describe("sseShare pure scope helpers", () => {
     expect(unionSseScopes(["money", "money"])).toBe("money");
   });
 
-  it("filters events by scope and idle state", () => {
+  it("filters events by scope and idle state, preserving relay any_scope alerts and badges stripping", () => {
     expect(matchesSseScope("model:a", "api2_chat_message", { __account_id: "a" })).toBe(true);
     expect(matchesSseScope("model:a", "api2_chat_message", { __account_id: "b" })).toBe(false);
+    expect(matchesSseScope("model:a", "purchase_notified", { __account_id: "b" })).toBe(true);
+    expect(matchesSseScope("model:a", "chat_bumped", { __account_id: "b" })).toBe(true);
+    expect(matchesSseScope("model:a", "toasts", { __account_id: "b", toasts: [{ type: "tip" }] })).toBe(true);
+    expect(matchesSseScope("model:a", "toasts", { __account_id: "b", toasts: [{ type: "subscribed", subType: "new_subscriber" }] })).toBe(true);
+    expect(matchesSseScope("model:a", "toasts", { __account_id: "b", toasts: [{ type: "like" }] })).toBe(false);
+    expect(matchesSseScope("badges", "purchase_notified", { __account_id: "b" })).toBe(true);
+    expect(matchesSseScope("badges", "api2_chat_message", { __account_id: "b" })).toBe(false);
     expect(matchesSseScope("model:a", "resync", {})).toBe(true);
     expect(filterSseEvents([
       ["api2_chat_message", { __account_id: "a", api2_chat_message: { id: 1 } }],
+      ["api2_chat_message", { __account_id: "b", api2_chat_message: { id: 2, isTip: true } }],
       ["purchase_notified", { __account_id: "a", purchase_notified: { notif_id: "p1" } }],
       ["purchase_notified", { __account_id: "b", purchase_notified: { notif_id: "p2" } }],
-    ], "model:a", true)).toHaveLength(1);
+    ], "model:a", true)).toHaveLength(3);
+    const badgeOut = filterSseEvents([
+      ["chat_responded", { __account_id: "b", chat_responded: { fan_id: 7, message: { text: "secret" } } }],
+    ], "badges", false);
+    expect(badgeOut).toHaveLength(1);
+    expect((badgeOut[0][1].chat_responded as Record<string, unknown>).message).toBeUndefined();
   });
 });
 
@@ -367,11 +380,11 @@ describe("eventBus multi-window shared SSE leader", () => {
     const origPost = BroadcastChannel.prototype.postMessage;
     let frozenLeaderId = "";
     let freezeLeader = false;
-    const probesSeen: number[] = [];
+    const probesSeen: string[] = [];
     const bcSpy = vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, msg: unknown) {
-      const m = msg as { type?: string; from?: string; nonce?: number } | null;
+      const m = msg as { type?: string; from?: string; nonce?: string } | null;
       if (m?.type === "claim" && m.from && !frozenLeaderId) frozenLeaderId = m.from;
-      if (m?.type === "probe" && typeof m.nonce === "number") probesSeen.push(m.nonce);
+      if (m?.type === "probe" && typeof m.nonce === "string") probesSeen.push(m.nonce);
       if (freezeLeader && m?.from === frozenLeaderId) return;
       return origPost.call(this, msg);
     });
@@ -436,7 +449,7 @@ describe("eventBus multi-window shared SSE leader", () => {
     t2.events.eventBus.setScope("all");
     await flush();
 
-    const ch = new BroadcastChannel("chatterly-sse-v1:u:u1:legacy");
+    const ch = new BroadcastChannel("chatterly-sse-v2:u:u1:legacy");
     origPost.call(ch, { type: "hb", from: frozenLeaderId, visible: false, lastEventId: "e1.65" });
     await flush();
     ch.close();
@@ -520,8 +533,10 @@ describe("eventBus multi-window shared SSE leader", () => {
     for (const fn of t1PageHide) fn();
     await tick(120);
 
-    expect(live()).toHaveLength(2);
-    const followerSock = live().find((s) => s !== sock1)!;
+    expect(sock1.readyState).toBe(FakeEventSource.CLOSED);
+    expect(live()).toHaveLength(1);
+    const followerSock = live()[0]!;
+    expect(followerSock).not.toBe(sock1);
     expect(followerSock.url).toContain("last_event_id=e1.82");
     expect(followerSock.url).not.toContain("e1.83");
     expect(followerSock.url).not.toContain("e1.84");
@@ -552,5 +567,209 @@ describe("eventBus multi-window shared SSE leader", () => {
     t.events.eventBus.unwatch();
     await tick(200);
     expect(FakeEventSource.all).toHaveLength(0);
+  });
+
+  it("discards buffered hot-window frames on resetIdentity instead of flushing them into cleared caches", async () => {
+    const t1 = await openTab("u1");
+    const seen: unknown[] = [];
+    t1.events.eventBus.on("api2_chat_message", (e) => seen.push(e.n));
+    t1.events.eventBus.setScope("all");
+    await tick(80);
+    const sock1 = live()[0];
+    sock1.onopen?.();
+
+    sock1.emit("api2_chat_message", "e1.1", JSON.stringify({ __account_id: "A", n: 1 }));
+    sock1.emit("api2_chat_message", "e1.2", JSON.stringify({ __account_id: "A", n: 2 }));
+    expect(seen).toEqual([1, 2]);
+    sock1.emit("api2_chat_message", "e1.3", JSON.stringify({ __account_id: "A", n: 3 }));
+    expect(seen).toEqual([1, 2]);
+
+    t1.reset.runIdentityResets();
+    expect(seen).toEqual([1, 2]);
+    expect(sock1.readyState).toBe(FakeEventSource.CLOSED);
+  });
+
+  it("preserves pre-idle cursor across idle pings when waking in shared mode", async () => {
+    const t1 = await openTab("u1");
+    t1.events.eventBus.setScope("all");
+    await tick(80);
+    const sock1 = live()[0];
+    sock1.onopen?.();
+    sock1.emit("ping", "e1.10", JSON.stringify({ id: "e1.10", ts: Date.now() / 1000 }));
+    await tick(20);
+
+    t1.events.eventBus.idle(true);
+    await tick(20);
+    const idleSock = live()[0];
+    idleSock.onopen?.();
+    expect(idleSock.url).toContain("scope=money");
+    idleSock.emit("ping", "e1.25", JSON.stringify({ id: "e1.25", ts: Date.now() / 1000 }));
+    await tick(20);
+
+    t1.events.eventBus.idle(false);
+    await tick(20);
+    const wokeSock = live()[0];
+    expect(wokeSock.url).toContain("scope=all");
+    expect(wokeSock.url).toContain("last_event_id=e1.10");
+    expect(wokeSock.url).not.toContain("last_event_id=e1.25");
+  });
+
+  it("restores direct unshared streams on persisted bfcache pageshow", async () => {
+    delete (navigator as { locks?: unknown }).locks;
+    const t1 = await openTab("u1");
+    t1.events.eventBus.setScope("model:A");
+    await tick(80);
+    expect(live()).toHaveLength(1);
+    const firstSock = live()[0];
+
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    await tick(120);
+    expect(firstSock.readyState).toBe(FakeEventSource.CLOSED);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].url).toContain("scope=model%3AA");
+  });
+
+  it("rejects delayed frames from a superseded leader and resyncs stale followers on cursorless takeover", async () => {
+    const origPost = BroadcastChannel.prototype.postMessage;
+    let firstLeaderId = "";
+    let firstLeaderTerm = 0;
+    let freezeFirst = false;
+    vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, msg: unknown) {
+      const m = msg as { type?: string; from?: string; term?: number } | null;
+      if (m?.type === "claim" && m.from && !firstLeaderId) {
+        firstLeaderId = m.from;
+        firstLeaderTerm = m.term ?? 0;
+      }
+      if (freezeFirst && m?.from === firstLeaderId) return;
+      return origPost.call(this, msg);
+    });
+
+    const t1 = await openTab("u1");
+    const t2 = await openTab("u1");
+    const got2: unknown[] = [];
+    let resync2 = 0;
+    t2.events.eventBus.on("api2_chat_message", (e) => got2.push(e.tag));
+    t2.events.eventBus.on("resync", () => { resync2 += 1; });
+
+    t1.events.eventBus.setScope("all");
+    await tick(80);
+    const sock1 = live()[0];
+    sock1.onopen?.();
+    sock1.emit("ping", "e1.50", JSON.stringify({ id: "e1.50", ts: Date.now() / 1000 }));
+    await tick(20);
+
+    t2.events.eventBus.setScope("all");
+    await tick(100);
+
+    freezeFirst = true;
+    const t3 = await openTab("u1");
+    t3.events.eventBus.setScope("all");
+    await tick(PROBE_TIMEOUT_MS + 100);
+    await tick(80);
+    const sock3 = live()[0];
+    sock3.onopen?.();
+    await tick(20);
+    expect(resync2).toBeGreaterThanOrEqual(1);
+
+    const ch = new BroadcastChannel("chatterly-sse-v2:u:u1:legacy");
+    origPost.call(ch, {
+      type: "events",
+      from: firstLeaderId,
+      term: firstLeaderTerm,
+      events: [["api2_chat_message", { __account_id: "A", tag: "stale-old-leader" }]],
+      lastEventId: "e1.40",
+    });
+    await tick(20);
+    ch.close();
+    expect(got2).not.toContain("stale-old-leader");
+  });
+
+  it("drops SSE sharing immediately when a share token appears in storage", async () => {
+    const t1 = await openTab("u1");
+    t1.events.eventBus.setScope("all");
+    await tick(80);
+    expect(live()).toHaveLength(1);
+
+    window.localStorage.setItem("chatterly:share_token", "tok123");
+    window.dispatchEvent(new StorageEvent("storage", { key: "chatterly:share_token", newValue: "tok123" }));
+    await tick(120);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].url).toContain("t=tok123");
+    window.localStorage.removeItem("chatterly:share_token");
+    window.dispatchEvent(new StorageEvent("storage", { key: "chatterly:share_token", newValue: null }));
+  });
+
+  it("falls back to direct EventSource when navigator.locks throws synchronously or rejects", async () => {
+    Object.defineProperty(navigator, "locks", {
+      value: { request: () => { throw new DOMException("blocked", "SecurityError"); } },
+      configurable: true,
+    });
+    const tSync = await openTab("u1");
+    tSync.events.eventBus.setScope("model:A");
+    await tick(120);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].url).toContain("scope=model%3AA");
+    tSync.events.eventBus.unwatch();
+
+    Object.defineProperty(navigator, "locks", {
+      value: { request: () => Promise.reject(new DOMException("blocked", "SecurityError")) },
+      configurable: true,
+    });
+    const t1 = await openTab("u1");
+    t1.events.eventBus.setScope("model:A");
+    await tick(120);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].url).toContain("scope=model%3AA");
+  });
+
+  it("resyncs a returning follower whose hello cursor lags behind the leader", async () => {
+    const t1 = await openTab("u1");
+    t1.events.eventBus.setScope("all");
+    await tick(80);
+    const sock1 = live()[0];
+    sock1.onopen?.();
+    sock1.emit("ping", "e1.90", JSON.stringify({ id: "e1.90", ts: Date.now() / 1000 }));
+    await tick(20);
+
+    const t2 = await openTab("u1");
+    let resync2 = 0;
+    t2.events.eventBus.on("resync", () => { resync2 += 1; });
+    const ch = new BroadcastChannel("chatterly-sse-v2:u:u1:legacy");
+    t2.events.eventBus.setScope("all");
+    await tick(80);
+    expect(resync2).toBe(0);
+
+    const spyPost = vi.spyOn(BroadcastChannel.prototype, "postMessage");
+    ch.postMessage({ type: "hello", id: "fake-returning", scope: "all", idle: false, types: [], lastEventId: "e1.50" });
+    await tick(20);
+    const resyncReplies = spyPost.mock.calls
+      .map(([m]) => m as { type?: string; resync?: boolean; to?: string })
+      .filter((m) => m?.type === "state" && m.resync && m.to === "fake-returning");
+    expect(resyncReplies.length).toBeGreaterThanOrEqual(1);
+    spyPost.mockRestore();
+    ch.close();
+  });
+
+  it("carries safe delivered cursor across shared -> unconfirmed -> shared transitions for the same principal", async () => {
+    const t1 = await openTab("u1");
+    t1.events.eventBus.on("api2_chat_message", () => {});
+    t1.events.eventBus.setScope("all");
+    await tick(80);
+    const sock1 = live()[0];
+    sock1.onopen?.();
+    sock1.emit("api2_chat_message", "e1.11", JSON.stringify({ __account_id: "A", n: 1 }));
+    sock1.emit("api2_chat_message", "e1.12", JSON.stringify({ __account_id: "A", n: 2 }));
+    sock1.emit("api2_chat_message", "e1.13", JSON.stringify({ __account_id: "A", n: 3 }));
+
+    t1.identity.suspendSseIdentity();
+    await tick(80);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].url).toContain("last_event_id=e1.12");
+    expect(live()[0].url).not.toContain("e1.13");
+
+    t1.identity.setPerfIdentity("user", "u1", null, true);
+    await tick(80);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].url).toContain("last_event_id=e1.12");
   });
 });

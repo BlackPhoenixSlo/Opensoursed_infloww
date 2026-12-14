@@ -7,15 +7,20 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type RelayContext, type SendMessageBody, type VaultMedia } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import { relayNow } from "@/lib/ageClock";
-import { cellQuietWait } from "@/lib/cellMap";
-import { bumpAfterSend, patchChatCaches, settleSentRow, type SentMessage } from "@/lib/chatsCache";
+import { cellMode } from "@/lib/cellFlag";
+import { cellIsDown, cellQuietLeftMs, cellQuietWait, currentCellMap, noteAccountRead } from "@/lib/cellMap";
+import { CELL_QUIET_MS } from "@/lib/cellUpdating";
+import { chatDraftKey, readChatDraft } from "@/lib/chatDrafts";
+import { registerIdentityReset } from "@/lib/identityReset";
+import { perfPrincipal } from "@/lib/perfIdentity";
+import { bumpAfterSend, patchChatCaches, setQueuedRow, settleSentRow, type SentMessage } from "@/lib/chatsCache";
 import { parseSendFailure, plainReason, UNCERTAIN, type SendFailure } from "@/lib/sendFailure";
 import { detailText, isPlatformLacks, namesLack, namesPlatform } from "@/lib/refusalDetail";
 import { accountPlatform } from "@/lib/platformTable";
 import { cachedAccountRow, useRosterRef } from "@/hooks/useAccountRow";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
-import { echoSettled } from "@/lib/threadCache";
+import { echoSettled, setMsgQueued } from "@/lib/threadCache";
 import { sendStash, type RetryOpts, type ScriptSendStep, type SendInput, type StashEntry } from "@/lib/sendStash";
 import { newOpId, sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
 import {
@@ -47,9 +52,11 @@ let nextTempId = -1;
 
 let nextPlaceholderId = -1_000_000_000;
 const PREV_WAIT_MS = 3_000;
-interface ChatPost { opId: string; afterOp?: string; dispatched: Promise<void>; done: Promise<void> }
+interface ChatPost { opId: string; afterOp?: string; ready: Promise<void>; quietWait?: Promise<void>; dispatched: Promise<void>; done: Promise<void> }
 const chatPosts = new Map<string, ChatPost[]>();
 const orderedAccounts = new Map<string, boolean>();
+let identityGen = 0;
+registerIdentityReset(() => { identityGen++; });
 
 export function learnSendOrder(accountId: string, ordered: boolean | undefined): void {
   if (ordered !== undefined) orderedAccounts.set(accountId, ordered);
@@ -199,41 +206,108 @@ export function useSendMessage(opts: UseSendMessageOpts) {
   const doSend = useCallback(
     async (
       tempId: number, body: SendMessageBody, entry: StashEntry, capturedAccountId: string, capturedFanId: FanId,
-      perf: SendPerf,
+      perf: SendPerf, initiallyQueued = false,
     ): Promise<SendFailure | null> => {
       setInflight((n) => n + 1);
       const key = JSON.stringify([capturedAccountId, String(capturedFanId)]);
       const line = chatPosts.get(key) ?? [];
       chatPosts.set(key, line);
       const previous = line.at(-1);
+      let markReady!: () => void;
       let dispatch!: () => void;
       let finish!: () => void;
+      const ready = new Promise<void>((resolve) => { markReady = resolve; });
       const dispatched = new Promise<void>((resolve) => { dispatch = resolve; });
       const done = new Promise<void>((resolve) => { finish = resolve; });
-      const mine: ChatPost = { opId: entry.opId, dispatched, done };
+      const mine: ChatPost = { opId: entry.opId, ready, dispatched, done };
       line.push(mine);
       let capTimer: ReturnType<typeof setTimeout> | undefined;
       let late = false;
+      let queued = initiallyQueued;
+      let stashedKey: string | null = null;
+      let pagehideOn = false;
+      const platform = cellMode() ? (() => {
+        const row = cachedAccountRow(qc, roster(), capturedAccountId);
+        return row ? accountPlatform(row) : null;
+      })() : null;
+      const plainTextOnly = !!entry.input.text.trim()
+        && !(entry.input.price && entry.input.price > 0)
+        && !entry.input.lockedText
+        && !hasMedia(entry);
+      const saveUnsent = (e: PageTransitionEvent) => {
+        if (e.persisted || !plainTextOnly || sendStash.get(tempId) !== entry) return;
+        if (readChatDraft(capturedAccountId, capturedFanId)) return;
+        const who = perfPrincipal();
+        if (!who) return;
+        const k = chatDraftKey(capturedAccountId, capturedFanId);
+        try {
+          if (window.sessionStorage.getItem(k)) return;
+          window.sessionStorage.setItem(k, JSON.stringify({ who, at: Date.now(), text: entry.input.text }));
+          stashedKey = k;
+        } catch { }
+      };
+      const setPagehide = (on: boolean) => {
+        if (pagehideOn === on || typeof window === "undefined") return;
+        pagehideOn = on;
+        if (on) window.addEventListener("pagehide", saveUnsent);
+        else window.removeEventListener("pagehide", saveUnsent);
+      };
+      const setQueued = (on: boolean) => {
+        if (queued === on) return;
+        queued = on;
+        qc.setQueryData<OFMessage[]>(["messages", capturedAccountId, capturedFanId], (prev) =>
+          prev ? setMsgQueued(prev, tempId, on) : prev);
+        setChatQueued(qc, capturedAccountId, capturedFanId, tempId, on);
+      };
+      const quietDeadline = Date.now() + CELL_QUIET_MS;
+      const waitQuiet = async () => {
+        if (!cellMode()) return;
+        const waiting = cellQuietLeftMs(capturedAccountId, platform) > 0;
+        if (waiting) setQueued(true);
+        setPagehide(true);
+        await cellQuietWait(capturedAccountId, platform, quietDeadline);
+      };
       const ctx: RelayContext = {
         accountId: capturedAccountId, employeeId, opId: entry.opId, ordered: undefined, rid: undefined, up: perf.opId ? [perf.opId] : undefined,
       };
       try {
         markSendQueued(perf);
-        await cellQuietWait(capturedAccountId);
+        if (cellMode()) await waitQuiet();
+        markReady();
         if (previous) {
-          const capped = new Promise<void>((resolve) => {
+          await previous.ready;
+          const armCap = () => new Promise<void>((resolve) => {
             capTimer = setTimeout(() => { late = true; resolve(); }, PREV_WAIT_MS);
           });
+          let capped = armCap();
           await Promise.race([previous.dispatched, capped]);
+          if (previous.quietWait) {
+            clearTimeout(capTimer);
+            late = false;
+            await previous.quietWait;
+            capped = armCap();
+            await Promise.race([previous.dispatched, capped]);
+          }
           const ordered = orderedAccounts.get(capturedAccountId) === true;
           markSendQueueOn(perf, ordered ? "post" : "answer");
           if (!ordered) await Promise.race([previous.done, capped]);
           clearTimeout(capTimer);
         }
+        if (cellMode() && cellQuietLeftMs(capturedAccountId, platform) > 0) {
+          const secondWait = waitQuiet();
+          mine.quietWait = secondWait;
+          try { await secondWait; } finally { mine.quietWait = undefined; }
+        }
+        setPagehide(false);
+        if (stashedKey) {
+          try { window.sessionStorage.removeItem(stashedKey); } catch { }
+          stashedKey = null;
+        }
         if (sendStash.get(tempId) !== entry) {
           sendPerfFailed(perf, "cancelled");
           return { reason: "Send cancelled" };
         }
+        setQueued(false);
         ctx.afterOp = mine.afterOp = late ? undefined : afterOpFor(line, mine);
         markSendPosting(perf);
         const posting = relay.post<OFMessage | { status: "reconciled" }>(
@@ -288,6 +362,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           failure = { reason: (err as Error)?.message };
         }
         if (transport && !fanvueLacks) failure = { ...UNCERTAIN };
+        if (cellMode() && cellIsDown(err)) noteAccountRead(capturedAccountId, err, false, platform);
         sendPerfFailed(perf, outcome, status, { rid: ctx.rid, uncertain: !!failure.uncertain });
         if (transport === "updating") {
           failure.updating = true;
@@ -299,8 +374,10 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         settleChatList(qc, capturedAccountId, capturedFanId, tempId, echoed ? { id: null } : failure.uncertain ? "uncertain" : "failed");
         return failure;
       } finally {
+        setPagehide(false);
         clearTimeout(capTimer);
         learnSendOrder(capturedAccountId, ctx.ordered);
+        markReady();
         dispatch();
         finish();
         line.splice(line.indexOf(mine), 1);
@@ -312,10 +389,11 @@ export function useSendMessage(opts: UseSendMessageOpts) {
   );
 
   const optimisticMessage = useCallback(
-    (tempId: number, input: SendInput, media: OFMedia[], uploading: boolean): OFMessage => ({
+    (tempId: number, input: SendInput, media: OFMedia[], uploading: boolean, queued = false): OFMessage => ({
       id: tempId,
       _tempId: tempId,
       _pending: true,
+      _queued: queued || undefined,
       _uploading: uploading || undefined,
       text: input.text,
       fromUser: { id: fromUserId ?? -1, name: fromUserName ?? "you" },
@@ -333,7 +411,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
   const sendAfterUploads = useCallback(
     async (
       tempId: number, entry: StashEntry, done: Array<Promise<VaultMedia[]>>,
-      capturedAccountId: string, capturedFanId: FanId, perf: SendPerf, acceptConsent = false,
+      capturedAccountId: string, capturedFanId: FanId, perf: SendPerf, acceptConsent = false, initiallyQueued = false,
     ): Promise<SendSettled> => {
       const { input } = entry;
       const waited = entry.files.some((f) => !f.media);
@@ -361,9 +439,9 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       const attached = [...(input.attached ?? []), ...entry.files.flatMap((f) => f.media ?? [])];
       if (waited) {
         dropLocal(tempId);
-        appendLocal(optimisticMessage(tempId, input, attached.map(vaultToOFMedia), false));
+        appendLocal(optimisticMessage(tempId, input, attached.map(vaultToOFMedia), false, initiallyQueued));
       }
-      const failure = await doSend(tempId, buildBody(input, attached, acceptConsent), entry, capturedAccountId, capturedFanId, perf);
+      const failure = await doSend(tempId, buildBody(input, attached, acceptConsent), entry, capturedAccountId, capturedFanId, perf, initiallyQueued);
       if (failure?.uncertain) entry.uncertain = true;
       return failure ? { sent: false, failure } : { sent: true };
     },
@@ -388,7 +466,12 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         ...attached,
         ...uploads.map((u) => placeholderMedia(u.file, u.previewUrl)),
       ].map(vaultToOFMedia);
-      appendLocal(optimisticMessage(tempId, rest, optimisticMedia, uploads.length > 0));
+      const platform = cellMode() ? (() => {
+        const row = cachedAccountRow(qc, roster(), capturedAccountId);
+        return row ? accountPlatform(row) : null;
+      })() : null;
+      const queued = cellMode() && cellQuietLeftMs(capturedAccountId, platform) > 0;
+      appendLocal(optimisticMessage(tempId, rest, optimisticMedia, uploads.length > 0, queued));
       patchChatListAfterPaint(qc, capturedAccountId, capturedFanId, {
         // Raw account id, not Number(): a Fansly snowflake is past 2^53 and the yellow unanswered dot would return.
         fromUserId: fromUserId ?? capturedAccountId,
@@ -397,61 +480,82 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         mediaCount: optimisticMedia.length,
         price: input.price ?? 0,
         tempId,
+        ...(queued ? { queued: true } : {}),
       });
       const sending = trackScriptSend(capturedAccountId, capturedFanId, rest.script, () =>
-        sendAfterUploads(tempId, entry, uploads.map((u) => u.done), capturedAccountId, capturedFanId, perf));
+        sendAfterUploads(tempId, entry, uploads.map((u) => u.done), capturedAccountId, capturedFanId, perf, false, queued));
       if (uploads.length > 0) return { tempId, failure: null, settled: sending };
       const ended = await sending;
       return { tempId, failure: ended.sent ? null : ended.failure ?? null, settled: sending };
     },
-    [fromUserId, fromUserName, appendLocal, sendAfterUploads, optimisticMessage, qc],
+    [fromUserId, fromUserName, appendLocal, sendAfterUploads, optimisticMessage, qc, roster],
   );
 
   const scheduleOp = useRef<RetainedOps | null>(null);
   const schedule = useCallback(
     async (input: SendOpts, scheduledAt: string, accountId: string, fanId: FanId): Promise<void> => {
       if (input.uploads?.length) throw new Error("Wait for the upload to finish before scheduling");
+      const platform = cellMode() ? (() => {
+        const row = cachedAccountRow(qc, roster(), accountId);
+        return row ? accountPlatform(row) : null;
+      })() : null;
       const fireAt = new Date(scheduledAt).getTime();
-      const delay = fireAt - Date.now();
       const localPath = "/api/of/v2/scheduled-sends";
-      const path = delay > 0 && delay <= EXECUTOR_MAX_MINUTES * 60_000
-        ? localPath : `/api/of/v2/chats/${fanId}/messages/scheduled`;
-      const body = {
-        text: input.text,
-        locked_text: input.lockedText ?? false,
-        price: input.price ?? 0,
-        media_files: (input.attached ?? []).map((m) => m._claim ?? m.id),
-      };
-      const previews = body.price > 0 ? input.previews ?? [] : [];
-      const taggedUsers = input.taggedUsers ?? [];
-      const key = sendKey(accountId, fanId, scheduledAt, body, previews, taggedUsers, input.giphyId);
-      await withRetainedOp(scheduleOp, key, async (opId, retainedPath) => {
-        const local = retainedPath === localPath;
-        const scheduledBody = local ? {
-          ...body, fan_id: fanId, run_at: scheduledAt, previews, tagged_users: taggedUsers, giphy_id: input.giphyId,
-        } : {
-          ...body, scheduled_date: scheduledAt,
-          ...(previews.length ? { previews } : {}),
-          ...(taggedUsers.length ? { tagged_users: taggedUsers } : {}),
-          ...(input.giphyId ? { giphy_id: input.giphyId } : {}),
+      const outcome = await trackScriptSend(accountId, fanId, input.script, async () => {
+        let waited = false;
+        if (cellMode()) {
+          const gen = identityGen;
+          const actor = currentCellMap()?.actor ?? null;
+          waited = cellQuietLeftMs(accountId, platform) > 0;
+          await cellQuietWait(accountId, platform);
+          const nextActor = currentCellMap()?.actor ?? null;
+          if (gen !== identityGen || (actor !== null && nextActor !== actor)) {
+            return { sent: false, error: new Error("Send cancelled") } as const;
+          }
+        }
+        const delay = fireAt - Date.now();
+        if (waited && delay <= 0) {
+          return { sent: false, error: new Error("Scheduled time has already passed") } as const;
+        }
+        const path = delay > 0 && delay <= EXECUTOR_MAX_MINUTES * 60_000
+          ? localPath : `/api/of/v2/chats/${fanId}/messages/scheduled`;
+        const body = {
+          text: input.text,
+          locked_text: input.lockedText ?? false,
+          price: input.price ?? 0,
+          media_files: (input.attached ?? []).map((m) => m._claim ?? m.id),
         };
-        const outcome = await trackScriptSend(accountId, fanId, input.script, async () => {
-          try {
+        const previews = body.price > 0 ? input.previews ?? [] : [];
+        const taggedUsers = input.taggedUsers ?? [];
+        const key = sendKey(accountId, fanId, scheduledAt, body, previews, taggedUsers, input.giphyId);
+        let isLocal = false;
+        try {
+          await withRetainedOp(scheduleOp, key, async (opId, retainedPath) => {
+            isLocal = retainedPath === localPath;
+            const scheduledBody = isLocal ? {
+              ...body, fan_id: fanId, run_at: scheduledAt, previews, tagged_users: taggedUsers, giphy_id: input.giphyId,
+            } : {
+              ...body, scheduled_date: scheduledAt,
+              ...(previews.length ? { previews } : {}),
+              ...(taggedUsers.length ? { tagged_users: taggedUsers } : {}),
+              ...(input.giphyId ? { giphy_id: input.giphyId } : {}),
+            };
             await relay.post(retainedPath, scheduledBody, { accountId, employeeId, opId });
             episodeSendAccepted(input, 0, accountId, fanId);
-            return { sent: true } as const;
-          } catch (err) {
-            console.warn(local ? "[schedule] near-term enqueue failed" : "[schedule] failed", err);
-            if (sendTransportOutcome(err) === "updating") episodeSendRefused(input, 0, accountId, fanId);
-            const failure = err instanceof RelayError ? parseSendFailure(err.body) : UNCERTAIN;
-            return { sent: false, error: err, failure: sendTransportOutcome(err) ? UNCERTAIN : failure } as const;
-          }
-        });
-        if (!outcome.sent) throw outcome.error;
-        if (local) qc.invalidateQueries({ queryKey: scheduledSendsKey(accountId, fanId) });
-      }, path);
+          }, path);
+        } catch (err) {
+          console.warn(isLocal ? "[schedule] near-term enqueue failed" : "[schedule] failed", err);
+          if (cellMode() && cellIsDown(err)) noteAccountRead(accountId, err, false, platform);
+          if (sendTransportOutcome(err) === "updating") episodeSendRefused(input, 0, accountId, fanId);
+          const failure = err instanceof RelayError ? parseSendFailure(err.body) : UNCERTAIN;
+          return { sent: false, error: err, failure: sendTransportOutcome(err) ? UNCERTAIN : failure } as const;
+        }
+        if (isLocal) qc.invalidateQueries({ queryKey: scheduledSendsKey(accountId, fanId) });
+        return { sent: true } as const;
+      });
+      if (!outcome.sent) throw outcome.error;
     },
-    [qc, employeeId],
+    [qc, employeeId, roster],
   );
 
   const send = useCallback(
@@ -509,14 +613,19 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         ...(entry.input.attached ?? []),
         ...entry.files.flatMap((f) => f.media ?? [placeholderMedia(f.file, f.previewUrl)]),
       ].map(vaultToOFMedia);
+      const platform = cellMode() ? (() => {
+        const row = cachedAccountRow(qc, roster(), accountId);
+        return row ? accountPlatform(row) : null;
+      })() : null;
+      const queued = cellMode() && cellQuietLeftMs(accountId, platform) > 0;
       dropLocal(tempId);
-      appendLocal(optimisticMessage(tempId, input, media, entry.files.some((f) => !f.media)));
+      appendLocal(optimisticMessage(tempId, input, media, entry.files.some((f) => !f.media), queued));
       const sending = trackScriptSend(accountId, fanId, input.script, () =>
-        sendAfterUploads(tempId, entry, done, accountId, fanId, perf, opts?.acceptConsent));
+        sendAfterUploads(tempId, entry, done, accountId, fanId, perf, opts?.acceptConsent, queued));
       report(sending);
       return await sending;
     },
-    [accountId, fanId, appendLocal, dropLocal, failLocal, optimisticMessage, sendAfterUploads, onStart, onSettled, report],
+    [accountId, fanId, appendLocal, dropLocal, failLocal, optimisticMessage, sendAfterUploads, onStart, onSettled, report, qc, roster],
   );
 
   const cancelOptimistic = useCallback(
@@ -592,6 +701,13 @@ function shownPreviews(qc: ReturnType<typeof useQueryClient>, tempId: number): S
     }
   }
   return shown;
+}
+
+function setChatQueued(
+  qc: ReturnType<typeof useQueryClient>, accountId: string, fanId: FanId, tempId: number, queued: boolean,
+): void {
+  pendingListPatch.get(tempId)?.();
+  patchChatCaches(qc, accountId, (data) => setQueuedRow(data, accountId, fanId, tempId, queued));
 }
 
 function settleChatList(

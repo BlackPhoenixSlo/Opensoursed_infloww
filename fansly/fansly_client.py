@@ -80,6 +80,19 @@ class FanslyAPIError(Exception):
         self.response = response
 
 
+class _FanslyHTTPSession(requests.Session):
+    _retired = False
+
+    def send(self, request, **kwargs):
+        if self._retired:
+            raise FanslyAPIError("Fansly HTTP transport retired")
+        return super().send(request, **kwargs)
+
+    def close(self) -> None:
+        self._retired = True
+        super().close()
+
+
 class FanslySession:
     """Captured auth material. Field names tolerate both the browser blob's
     camelCase and our own snake_case, so a pasted localStorage dump just works.
@@ -143,18 +156,33 @@ class FanslySession:
 
 
 class FanslyClient:
+    proxy_label: str | None = None
+    proxy_url: str | None = None
+
     def __init__(
         self,
         session: FanslySession,
         timeout: float = DEFAULT_TIMEOUT_S,
         dry_run: bool = False,
+        *,
+        proxies: dict[str, str] | None = None,
+        proxy_label: str | None = None,
     ) -> None:
         self.session = session
         self.timeout = timeout
         self.dry_run = dry_run
-        self.http = requests.Session()
+        self.http = _FanslyHTTPSession()
+        self.proxy_label = proxy_label
+        self.proxy_url = (proxies or {}).get("https")
+        if proxies:
+            self.http.trust_env = False
+            self.http.proxies.update(proxies)
         self.clock = signer.ClientTimestamp()
         self._digests: signer.DigestCache | None = None
+
+    def retire_http(self) -> None:
+        if isinstance(self.http, _FanslyHTTPSession):
+            self.http.close()
 
 
     def _digest_cache(self) -> signer.DigestCache:

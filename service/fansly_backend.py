@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import accounts as account_registry
+import cell_mode
+import proxies
+from atomic_json import write_atomic
+from platform_metadata import FANSLY
 from side_effect_gate import WRITE_REFUSED_STATUS
 
 _HERE = Path(__file__).resolve().parent
@@ -28,7 +32,7 @@ log = logging.getLogger("of-relay")
 
 Shim = FanslyShimClient
 
-SESSION_FILENAME = "fansly_session.json"
+SESSION_FILENAME = FANSLY.session_file
 
 _lock = threading.Lock()
 _pool: dict[str, FanslyShimClient] = {}
@@ -42,8 +46,11 @@ def get_client(account_id: str) -> FanslyShimClient:
     with _lock:
         cached = _pool.get(account_id)
         if cached is not None:
+            if cell_mode.cells_on() and not cached.proxy_url:
+                raise proxies.no_proxy(account_id, "Fansly client")
             return cached
 
+        proxy = proxies.provider_client_proxy(account_id, "Fansly client")
         path = session_path(account_id)
         if not path.exists():
             raise FileNotFoundError(
@@ -53,7 +60,7 @@ def get_client(account_id: str) -> FanslyShimClient:
 
         data = json.loads(path.read_text())
         session = FanslySession(data, path)
-        client = FanslyShimClient(session)
+        client = FanslyShimClient(session, **proxy)
         if not session.device_id:
             client.ensure_device_id()
         _pool[account_id] = client
@@ -62,7 +69,7 @@ def get_client(account_id: str) -> FanslyShimClient:
 
 def identify(session: dict) -> tuple[dict, dict]:
     s = FanslySession(dict(session))
-    client = FanslyShimClient(s)
+    client = FanslyShimClient(s, **proxies.provider_client_proxy(s.account_id, "Fansly session proof"))
     fetched = {}
     if not s.device_id:
         client.ensure_device_id()
@@ -96,8 +103,10 @@ def prove(session: dict) -> tuple[dict, dict]:
     account_registry.ensure_platform(account_id, platforms.FANSLY.key)
     try:
         me, session = identify(session)
+    except proxies.NoProxyRefused:
+        raise
     except Exception as e:  # noqa: BLE001 — any failure means the token is not proven
-        why = f"{type(e).__name__}: {e}"
+        why = type(e).__name__ if isinstance(e, OSError) else f"{type(e).__name__}: {e}"
         token = session.get("token")
         if token:
             why = why.replace(token, "***")
@@ -113,29 +122,24 @@ def prove(session: dict) -> tuple[dict, dict]:
 
 def save(session: dict, me: dict, *, nickname: str | None, make_active: bool) -> Path:
     import platforms
-    import cell_mode
     from db import account_purge
 
     account_id = str(session["accountId"])
+    if cell_mode.cells_on():
+        proxies.require_proxy(account_id, "Fansly session ingest")
     account_registry.ensure_platform(account_id, platforms.FANSLY.key)
     platforms.require_account(account_id)
     name = me.get("name") or me.get("username")
-    adir = account_registry.account_dir(account_id)
-    session_file = adir / SESSION_FILENAME
+    session_file = session_path(account_id)
     if cell_mode.cells_on():
         account_purge.check_write(account_id, require_registered=False)
-    adir.mkdir(parents=True, exist_ok=True)
-    session_file.write_text(json.dumps(session, indent=2) + "\n")
-    try:
-        session_file.chmod(0o600)
-    except OSError:
-        pass
-    account_registry.upsert_account(
+    with _lock, account_registry.session_metadata(
         account_id,
         platform=platforms.FANSLY.key,
         name=name,
         nickname=nickname or name or f"Fansly {account_id}",
-    )
+    ):
+        write_atomic(session_file, session)
     if make_active:
         account_registry.set_active_account_id(account_id)
     return session_file
@@ -148,11 +152,15 @@ def drop(account_id: str | None = None, *, only: FanslyShimClient | None = None)
     calls this, so one invalidation covers both platforms' pools."""
     with _lock:
         if account_id is None:
+            retired = list(_pool.values())
             _pool.clear()
         elif only is not None and _pool.get(account_id) not in (None, only):
             return False
         else:
-            _pool.pop(account_id, None)
+            old = _pool.pop(account_id, None)
+            retired = [old] if old is not None else []
+        for client in retired:
+            client.retire_http()
     return True
 
 

@@ -34,9 +34,8 @@ VERDICTS = {
             "preview_ppv": "same",
         },
     },
-    "privacy": {"full_ai_chat": {"shadow": "same", "live": "gated:platform_lacks:send_message",
-                                 "ppv": "gated:platform_lacks:send_message",
-                                 "preview_ppv": "gated:platform_lacks:send_message"}},
+    "privacy": {"full_ai_chat": {"shadow": "same", "live": "same", "ppv": "gated:platform_lacks:price",
+                                 "preview_ppv": "gated:platform_lacks:price"}},
 }
 
 PAYLOADS = {"full_ai_chat": {"shadow": {}, "live": {}, "ppv": {}, "preview_ppv": {}}}
@@ -57,13 +56,15 @@ SAME_EFFECTS = {
                                   "ppv": _OF_PPV, "preview_ppv": _OF_PPV}},
     "fanvue": {"full_ai_chat": {"shadow": ("table:ai_decisions",), "live": _FANVUE_TEXT,
                                 "ppv": _FANVUE_UNOFFERED, "preview_ppv": _FANVUE_UNOFFERED}},
-    "privacy": {"full_ai_chat": {"shadow": ("table:ai_decisions",)}},
+    "privacy": {"full_ai_chat": {"shadow": ("table:ai_decisions",),
+                                 "live": ("socket message×2", "table:ai_decisions", "table:chats",
+                                          "table:fans", "table:messages", "table:send_ops")}},
 }
 
-DECLARED_WRITES = {"fansly": {"full_ai_chat": {
+DECLARED_WRITES = {platform: {"full_ai_chat": {
     branch: {"table:ai_decisions": "Records the refused inbound anchor for catch-up deduplication"}
     for branch in ("ppv", "preview_ppv")
-}}}
+}} for platform in ("fansly", "privacy")}
 
 TYPED = {"typing_sign": True, "typing_notification": True, "typo_pct": 100}
 _PICKS = {"ppv": Pick(ref=711, media=(711, 712), previews=(701,), price_cents=1500, list_cents=1500,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -52,11 +53,15 @@ def init_scripts() -> tuple[str, ...]:
 
 
 def fill_login_form(page, email: str, password: str, *, wait_s: float = rl.FORM_WAIT_S) -> None:
+    drv = sys.modules[__name__]
+    rl.require_trusted_origin(page, drv)
     em = page.locator(_EMAIL_FIELD).first
     pw = page.locator(_PASSWORD_FIELD).first
     rl.await_form(page, em, SITE, wait_s)
+    rl.require_trusted_origin(page, drv)
     _dismiss_cookie_banner(page)
     rl.fill_verified(em, email, "email", SITE)
+    rl.require_trusted_origin(page, drv)
     rl.fill_verified(pw, password, "password", SITE)
 
 
@@ -144,7 +149,12 @@ def capture(job: rl.RemoteLoginJob, page, context) -> tuple[str, dict[str, Any]]
     except Exception:  # noqa: BLE001
         ua = ""
     parsed = request_from_capture(cap, cookies, ua)
-    return parsed["headers"]["user-id"], parsed
+    captured_uid = parsed["headers"]["user-id"]
+    cookie_uid = next((c["value"] for c in cookies if c.get("name") == "auth_id" and c.get("value")), None)
+    if cookie_uid is None or str(cookie_uid) != str(captured_uid):
+        raise rl.LoginFormError(
+            f"{SITE} signed in as account {cookie_uid or 'unknown'}, but captured account {captured_uid}")
+    return captured_uid, parsed
 
 
 def claim(parsed: dict[str, Any]) -> dict[str, Any]:

@@ -19,6 +19,8 @@ describe("mirror of the Front door in fleet.py", () => {
     expect([...CONTROL_PATHS]).toEqual(pyTuple("CONTROL_PATHS"));
     expect([...RELAY_PATHS]).toEqual(pyTuple("RELAY_PATHS"));
     expect([...CELL_PATHS]).toEqual(pyTuple("CELL_PATHS"));
+  });
+  it("onboarding paths match", () => {
     expect([...INTAKE_PATHS]).toEqual(pyTuple("INTAKE_PATHS"));
   });
   it("matches fleet control reads and writes by method and path", () => {
@@ -49,6 +51,7 @@ describe("mirror of the Front door in fleet.py", () => {
 });
 
 const h = (o: Record<string, string> = {}) => new Headers(o);
+const FANVUE = "12345678-9abc-def0-1234-56789abcdef0";
 
 describe("routeOf", () => {
   it.each([
@@ -65,6 +68,13 @@ describe("routeOf", () => {
     ["/admin/messages/900539700124344320/send", {}, "account"],
     ["/admin/accounts/42", {}, "account"],
     ["/admin/ingest/transactions/42/run", {}, "account"],
+    [`/admin/accounts/${FANVUE}`, {}, "account"],
+    [`/admin/accounts/${FANVUE}/profile`, {}, "account"],
+    [`/admin/ingest/transactions/${FANVUE}/run`, {}, "account"],
+    [`/admin/ingest/transactions/${FANVUE}/attribute`, {}, null],
+    [`/admin/accounts/${FANVUE.toUpperCase()}/profile`, {}, null],
+    [`/admin/accounts/${FANVUE.replaceAll("-", "")}/profile`, {}, null],
+    [`/admin/accounts/${FANVUE}0/profile`, {}, null],
     ["/admin/sales?account_id=42", {}, "account"],
     ["/admin/x?account=42", {}, "account"],
     ["/api/of/v2/users/me", { "X-Account-Id": "42" }, "account"],
@@ -86,6 +96,11 @@ describe("routeOf", () => {
     ["/admin/login/remote/job1/cancel", {}, "cell"],
     ["/admin/session/bootstrap", {}, "cell"],
     ["/admin/session/bootstrapx", {}, null],
+    ["/admin/fanvue/link/start", {}, "cell"],
+    ["/admin/fanvue/link/start", { "X-Account-Id": FANVUE }, "account"],
+    ["/admin/fanvue/link/s02.abcdefghijklmnopqrstuv", {}, "cell"],
+    ["/admin/fanvue/link/s105.abcdefghijklmnopqrstuv", {}, "cell"],
+    ["/admin/fanvue/link/s02.short", {}, null],
   ] as const)("%s %j → %s", (url, headers, want) => {
     expect(routeOf(url, h(headers))).toBe(want);
   });

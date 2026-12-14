@@ -96,5 +96,11 @@ describe("photoPreviewSrc", () => {
     fireEvent.error(img);
     const fallback = new URL(img.getAttribute("src")!, "http://x");
     expect(fallback.searchParams.get("media_id")).toBe("987655");
+    const gridUrl = new URL(vaultTileThumb(both, "acct"), "http://x");
+    expect(fallback.searchParams.get("w")).toBe(gridUrl.searchParams.get("w"));
+    expect(fallback.searchParams.get("fit")).toBe(gridUrl.searchParams.get("fit"));
+
+    const mirrorOnly = { id: 987656, type: "photo", _thumb: "/admin/vault-ai/thumb?account_id=acct&media_id=987656" } as unknown as VaultMedia;
+    expect(photoPreviewSrc(mirrorOnly, "acct")).toBe(vaultTileThumb(mirrorOnly, "acct"));
   });
 });

@@ -17,6 +17,7 @@ vi.mock("@/hooks/useAccounts", async (original) => ({
 import AccountsTable from "@/components/setup/AccountsTable";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap, setCellQuietMsForTests } from "@/lib/cellMap";
+import { CELL_QUIET_MS } from "@/lib/cellUpdating";
 import { relay, RelayError } from "@/lib/relay";
 
 const get = vi.mocked(relay.get);
@@ -74,4 +75,15 @@ it("GET /admin/accounts with Cell s03 down: its Creator stays a grey 'Cell down'
   await waitFor(() => expect(container.querySelector("[data-cell-down]")).toBeNull());
   expect(screen.queryByText("Cell s03: Cell down")).toBeNull();
   await waitFor(() => expect(screen.getAllByText("Nova Down").length).toBeGreaterThan(0));
+});
+
+it("cold load during the 37 s quiet window shows Pending connection instead of false Not connected / proxy unreachable", async () => {
+  setCellQuietMsForTests(CELL_QUIET_MS);
+  const { container } = render(<AccountsTable />, { wrapper });
+  await waitFor(() => expect(screen.getAllByText("20").length).toBeGreaterThan(0));
+  const row = screen.getAllByText("20")[0].closest("tr") as HTMLElement;
+  expect(within(row).getByText("Pending connection")).toBeInTheDocument();
+  expect(within(row).queryByText("Not connected")).toBeNull();
+  expect(within(row).queryByText(/proxy unreachable/)).toBeNull();
+  expect(container.querySelector("[data-cells-down]")).toBeNull();
 });

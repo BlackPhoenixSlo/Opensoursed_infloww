@@ -10,6 +10,7 @@ export interface RemoteLoginStatus {
   error: string | null;
   account_id: string | null;
   moved_account_id?: string | null;
+  moved_ready?: boolean;
   session_file: string | null;
   proxy: ProxyChoice["type"];
   proxy_label: string;
@@ -26,8 +27,13 @@ export const stateText = (site: string): Record<string, string> => ({
   capturing: "Signed in. Saving the session…",
 });
 export const RETRY_AFTER_MS = 5_000;
+export type RetryMode = "fill" | "check";
 export const RETRY_LABEL: Partial<Record<RemoteLoginState, string>> = {
   typing: "Fill login again",
   challenge: "Check if signed in",
+};
+export const RETRY_MODE: Partial<Record<RemoteLoginState, RetryMode>> = {
+  typing: "fill",
+  challenge: "check",
 };
 export const jobPath = (id: string) => `/admin/login/remote/${encodeURIComponent(id)}`;

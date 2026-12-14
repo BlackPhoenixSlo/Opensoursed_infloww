@@ -27,7 +27,7 @@ import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
 import { cellMode } from "@/lib/cellFlag";
-import { downKey, useCellMap, useDownAccounts, useDownCells, useStreamReconnecting } from "@/lib/cellMap";
+import { downKey, useAnyDownAccounts, useCellMap, useDownAccounts, useDownCells, useStreamReconnecting } from "@/lib/cellMap";
 import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { afterPaint, chatWarm, useInboxCreatorOutcomes, useModelSwitchSettle, useVisibleWait } from "@/hooks/useVisibleWait";
@@ -59,7 +59,7 @@ import { badgeUnreadView, chatAccountOf, chatRowKey, UNREAD_VIEW_MAX_AGE_MS, typ
 import { relayNow } from "@/lib/ageClock";
 import { describeLoadError, isDeepRefused, isRateLimited, setRelayFocus, type OFChatItem } from "@/lib/relay";
 import { INTENT_EVENTS, mayAutoPage, scrollGesture, type IntentEvent, type ListCaller } from "@/hooks/chatListLoadMore";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import { FAN_ROW_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
 import { excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
@@ -652,7 +652,7 @@ export function FanList({
           const cached = qc.getQueryData<OFUserName | null>(ofUserNameKey(aid, c.withUser.id));
           const raw = c.withUser.avatar || cached?.avatar || null;
           if (!raw) continue;
-          const url = proxyImage(raw, aid, null, thumbWidth(40), "cover");
+          const url = proxyImage(raw, aid, null, thumbWidth(FAN_ROW_AVATAR_CSS_PX), "cover");
           if (!url || preWarmedRef.current.has(url)) continue;
           preWarmedRef.current.add(url);
           const img = new Image();
@@ -754,6 +754,7 @@ export function FanList({
   }, [accountById]);
   const { grey, loading } = q;
   const down = useDownAccounts();
+  const anyDown = useAnyDownAccounts();
   const { grey: greyIds, loading: loadingIds, lost: lostIds, cellDown: cellDownIds } =
     useMemo(() => splitWaits(grey, loading, accountById, down), [grey, loading, down, accountById]);
   const cellDownSet = useMemo(() => new Set(cellDownIds), [cellDownIds]);
@@ -814,7 +815,7 @@ export function FanList({
   const loadError = q.error ?? (readFailed && last.key === q.keyHash ? last.error : null);
   const softError = readFailed && rows.length > 0 && (isDeepRefused(loadError) || isRateLimited(loadError));
   const errorHeld = useHeldFor(readFailed && !softError, 2000);
-  const scopeDown = views.length > 0 && views.every((v) => v.down);
+  const scopeDown = views.length > 0 && views.every((v) => v.down || anyDown.has(downKey(accountById.get(v.id)?.platform, v.id)));
   const groupsFailHeld = useHeldFor(inbox.failed.size > 0, 2000);
   const listState = inboxListState({
     rows: rows.length, readFailed, errorHeld, groupsFailHeld, unknownAccount: q.unknownAccount, gated: q.gated,

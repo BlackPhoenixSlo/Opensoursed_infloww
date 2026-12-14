@@ -16,6 +16,7 @@ from db.models import AutomationRule, AutomationRun, ScheduledJob
 from proxies import scrub_pool_secrets
 from automation_registry import canonical_kind, kind_family
 import events
+import platforms
 import run_decide
 import send_ops
 import permission_cache
@@ -88,7 +89,9 @@ async def enqueue_job(
     op_anchor: str | None = None,
 ) -> int:
     kind = canonical_kind(kind)
-    if (method := run_decide.write_method(kind)) and (why := write_refusal(account_id, method)):
+    if (method := run_decide.write_method(kind)) and (
+            why := write_refusal(account_id, method)
+            or (platforms.for_account(account_id).mass_fan_ids and platforms.kind_refusal(account_id, kind))):
         raise send_ops.SendRefused(501, "capability", reason=why)
     anchored = send_ops.cells() and kind in run_decide.ANCHORED_KINDS
     if anchored:

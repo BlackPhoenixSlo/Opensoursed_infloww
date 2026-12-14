@@ -9,6 +9,7 @@ import logging
 import os
 import sqlite3
 import sys
+import threading
 import time
 import types
 from collections.abc import Iterable
@@ -321,11 +322,44 @@ def bump_epoch(path: str) -> int:
 _snap: dict[str, Any] = {}
 _hist: dict[tuple[int, int], dict[str, str]] = {}
 _asked: dict[str, int] = {}
+_cell_seen: dict[str, tuple[int, int]] = {}
+_cell_seen_cond = threading.Condition()
 _invalid_activity_bounds: set[str] = set()
 _cur: tuple[float, tuple[int, int, int] | None] = (0.0, None)
 _one_version_read = asyncio.Lock()
 _one_snapshot_build = asyncio.Lock()
 router = APIRouter()
+
+
+def bump_cache() -> None:
+    global _cur
+    _cur = (0.0, None)
+
+
+def _note_cell_seen(cell: str, at: tuple[int, int]) -> None:
+    with _cell_seen_cond:
+        prev = _cell_seen.get(cell)
+        if prev is None or at >= prev:
+            _cell_seen[cell] = at
+            _cell_seen_cond.notify_all()
+
+
+def cell_has_polled(cell: str) -> bool:
+    with _cell_seen_cond:
+        return cell in _cell_seen
+
+
+def wait_cell_applied(cell: str, target: tuple[int, int], timeout_s: float = 3.0) -> bool:
+    deadline = time.monotonic() + max(0.0, timeout_s)
+    with _cell_seen_cond:
+        while True:
+            seen = _cell_seen.get(cell)
+            if seen is not None and seen >= target:
+                return True
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            _cell_seen_cond.wait(timeout=min(left, 0.25))
 
 
 def _current(db: sqlite3.Connection) -> tuple[int, int, int]:
@@ -480,6 +514,7 @@ async def agency_copy(since: str = "0.0", have: str = "", hold: Annotated[float,
                       max_emp: Annotated[int | None, Query(ge=0)] = None, accept: int = FORMAT, full: bool = False,
                       act: str | None = None, act_at: Annotated[int | None, Query(ge=0)] = None,
                       act_from: Annotated[int | None, Query(ge=0)] = None,
+                      applied: str | None = None,
                       authorization: Annotated[str | None, Header()] = None):
     no_store = {"Cache-Control": "no-store"}
     cell = caller(authorization)
@@ -488,6 +523,7 @@ async def agency_copy(since: str = "0.0", have: str = "", hold: Annotated[float,
     mine = _parse_since(since)
     if mine is None:
         return JSONResponse({"detail": "since must be <epoch>.<version>"}, status_code=422, headers=no_store)
+    applied_at = None if full else (_parse_since(applied) if applied is not None else mine)
     from db.engine import sync_database_url
     path = db_path(sync_database_url())
     if max_emp is not None:
@@ -512,6 +548,8 @@ async def agency_copy(since: str = "0.0", have: str = "", hold: Annotated[float,
             except Exception:
                 log.exception("Cells: %s reported Employee activity but it was not recorded", cell)
     _asked[cell] = accept
+    if applied_at is not None:
+        _note_cell_seen(cell, applied_at)
     import relay_drain
     t0 = time.monotonic()
     deadline = t0 + (0 if full and accept >= FORMAT2 else hold)
@@ -879,6 +917,16 @@ def _owners(path: str) -> list[str]:
 
 
 async def _reload_runtime(path: str, changed: set[str]) -> None:
+    if "user_accounts" in changed:
+        import link_share_api
+        import split_inbox
+        for aid in list(split_inbox._configs):
+            await split_inbox.owner_link_changed(aid)
+        try:
+            await link_share_api.revoke_unheld_shares()
+        except Exception:
+            log.exception("Agency copy committed; link share revocation sweep failed")
+        changed.remove("user_accounts")
     if "user_settings" in changed:
         import split_inbox
         for owner in _owners(path):
@@ -925,7 +973,7 @@ class _RuntimeReload:
     delay: float = 0.5
 
     def add(self, result: dict) -> None:
-        self.tables.update({"user_settings", "runtime_switches", "push_subscriptions"}.intersection(result["tables"]))
+        self.tables.update({"user_accounts", "user_settings", "runtime_switches", "push_subscriptions"}.intersection(result["tables"]))
 
     async def run_due(self, path: str) -> None:
         if not self.tables or time.monotonic() < self.next_at:
@@ -987,12 +1035,13 @@ async def poll_forever(path: str) -> None:
                 since = f"{mine['epoch'] or 0}.{mine['version'] or 0}"
                 have = ",".join(f"{t}:{s}" for t, s in sorted(mine["section_sha"].items())
                                 if t in FIELDS and t not in mine["pending"])
-                params = {"since": since, "have": have, "max_emp": max_emp, "act": act,
+                params = {"since": since, "applied": since, "have": have, "max_emp": max_emp, "act": act,
                           "act_at": now - ACTIVITY_MARGIN_S, "act_from": sample_from, "accept": FORMAT2,
                           "hold": pending.hold_cap()}
                 full = mine["repair_needed"] and failed_full is None
                 if full:
                     params |= {"since": "0.0", "have": "", "full": 1, "hold": 0}
+                    params.pop("applied", None)
                 elif failed_full is not None:
                     params["since"] = f"{failed_full[0]}.{failed_full[1]}"
                 r = await client.get(url, params=params)

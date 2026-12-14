@@ -361,6 +361,16 @@ async def case_a_lost_response_never_sends_twice_and_holds_the_anchored_op_uncer
     send_ops.resolve(A, send_ops.op_id("fanvue", A, "composer", str(_fan(FAN_LOST)), op), True, "test")
 
 
+def case_cell_broadcast_refuses_before_upstream():
+    start = len(FAKE.calls)
+    with patch.dict(os.environ, _CELL):
+        response = _http.post("/api/of/v2/messages/queue", headers={"X-Account-Id": A},
+                              json={"text": "fixture broadcast", "user_ids": [_fan(FAN1)]})
+    assert response.status_code == 501, response.text
+    assert response.json()["detail"] == "platform_lacks:send_mass_message:cell_mode"
+    assert FAKE.calls[start:] == []
+
+
 async def case_two_sends_in_one_millisecond_get_ordered_aliases_and_a_poll_first_alias_is_kept():
     client = fanvue_backend.get_client(A)
     now_ns = (time.time_ns() // 1_000_000 + 10_000) * 1_000_000

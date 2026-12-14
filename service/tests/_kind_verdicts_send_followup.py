@@ -10,8 +10,8 @@ VERDICTS = {
     "fansly": {"send_followup": {"run": "same", "no_group": "same"}},
     "onlyfans": {"send_followup": {"run": "same", "no_group": "same"}},
     "fanvue": {"send_followup": {"run": "same", "no_group": "same"}},
-    "privacy": {"send_followup": {"run": "gated:platform_lacks:send_message",
-                                  "no_group": "gated:platform_lacks:send_message"}},
+    "privacy": {"send_followup": {"run": "gated:platform_lacks:tip_ledger",
+                                  "no_group": "gated:platform_lacks:tip_ledger"}},
 }
 
 PAYLOADS = {"send_followup": {"run": {"with_image": False}, "no_group": {"with_image": False}}}

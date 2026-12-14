@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import time
 from datetime import datetime, timedelta
+from hashlib import sha256
 from weakref import WeakValueDictionary
 
+import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import delete, select, update
@@ -14,6 +17,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from starlette.requests import ClientDisconnect
 
 import accounts
+import actor_token
+import cell_mode
 import events
 import fanvue_backend
 import fanvue_ids
@@ -38,6 +43,8 @@ RETRY_CAP = 6
 RETRY_BASE_S = 30.0
 RETRY_GRACE_S = 15.0
 RETRY_BATCH = 50
+FORWARD_TIMEOUT_S = 5.0
+PLATFORM = platforms.FANVUE.key
 
 log = logging.getLogger("of-relay.fanvue-webhook")
 router = APIRouter()
@@ -68,7 +75,65 @@ def _secrets() -> list[str]:
 
 
 def _linked(creator: str) -> bool:
-    return bool(accounts.UUID_SHAPE.fullmatch(creator)) and accounts.get_platform(creator) == platforms.FANVUE.key
+    return bool(accounts.UUID_SHAPE.fullmatch(creator)) and accounts.get_platform(creator) == PLATFORM
+
+
+def _in_cells() -> bool:
+    return cell_mode.cells_on() or bool(os.environ.get("OI_LEGACY_CELL"))
+
+
+def _owns(creator: str, *, intake: bool | None = None) -> bool:
+    if os.environ.get("OI_LEGACY_CELL"):
+        return intake is not True and cell_mode.live_legacy_owner(PLATFORM, creator)
+    if cell_mode.cells_on():
+        if intake is None and not _linked(creator):
+            intake = False
+        return cell_mode.role() == "data" and cell_mode.live_owner(PLATFORM, creator, intake=intake)
+    return True
+
+
+def _writable(creator: str, *, intake: bool | None = None) -> bool:
+    return _owns(creator, intake=intake) and not cell_mode.writes_paused()
+
+
+def _audience(cell: str, epoch: str, raw: bytes, *, intake: bool) -> str:
+    purpose = "fanvue-webhook-intake" if intake else "fanvue-webhook"
+    return f"{purpose}:{cell}:{epoch}:{sha256(raw).hexdigest()}"
+
+
+def _unavailable(creator: str, reason: str) -> Response:
+    log.warning("fanvue_webhook_unavailable account=%s reason=%s", creator, reason)
+    return JSONResponse({"error": reason}, status_code=503, headers={"Retry-After": "30"})
+
+
+async def _forward(creator: str, raw: bytes) -> Response:
+    try:
+        if cell_mode.writes_paused():
+            return _unavailable(creator, "cell_held")
+        placement = cell_mode.read_placement()
+        cell, intake = cell_mode.placement_owner(placement, f"{PLATFORM}:{creator}")
+        control = os.environ["OI_CELL_ID"]
+        if placement["cells"][control]["role"] != "control":
+            return _unavailable(creator, "placement_unavailable")
+        if cell is None:
+            return _ok()
+        target = placement["cells"][cell]
+        if target["role"] != "data" or target["state"] != "live" or (intake and target.get("legacy")):
+            return _unavailable(creator, "owner_unavailable")
+        relay, epoch = target.get("webhook_relay", target["relay"]), str(target["epoch"])
+        base = relay if "://" in relay else f"http://{relay}"
+        token = actor_token.mint_call(_audience(cell, epoch, raw, intake=intake))
+        async with httpx.AsyncClient(timeout=FORWARD_TIMEOUT_S, trust_env=False) as client:
+            response = await client.post(base.rstrip("/") + PATH, content=raw, headers={
+                "Authorization": f"Bearer {token}", "X-Cell-Expect": f"{cell}.{epoch}",
+                "X-Fanvue-Intake": "1" if intake else "0",
+                "Content-Type": "application/json",
+            })
+    except (OSError, KeyError, ValueError, TypeError, AttributeError, RuntimeError, httpx.HTTPError, httpx.InvalidURL):
+        return _unavailable(creator, "owner_unavailable")
+    if response.status_code != 200:
+        return _unavailable(creator, "owner_refused")
+    return _ok()
 
 
 @router.post(PATH)
@@ -79,29 +144,64 @@ async def receive(request: Request) -> Response:
         return Response(status_code=400)
     if raw is None:
         return Response(status_code=413)
-    if fw.is_probe(raw):
-        return _ok()
-    secrets = _secrets()
-    if not fw.verify(raw, request.headers.get("x-fanvue-signature"), secrets, time.time()):
-        return _refuse("bad_signature" if secrets else "no_secret")
+    from_control = _in_cells() and not cell_mode.is_control()
+    intake = False
+    if from_control:
+        intake = request.headers.get("x-fanvue-intake") == "1"
+        audience = _audience(os.environ.get("OI_CELL_ID", ""), os.environ.get("OI_EPOCH", ""), raw, intake=intake)
+        if not actor_token.call_ok(request.headers.get("authorization"), audience):
+            return _refuse("bad_control_call")
+    else:
+        if fw.is_probe(raw):
+            return _ok()
+        secrets = _secrets()
+        if not fw.verify(raw, request.headers.get("x-fanvue-signature"), secrets, time.time()):
+            return _refuse("bad_signature" if secrets else "no_secret")
     d = fw.envelope(raw)
-    if isinstance(d, str):
-        log.info("fanvue_webhook_dropped reason=%s", d)
+    if isinstance(d, str) or not accounts.UUID_SHAPE.fullmatch(d.creator):
+        log.info("fanvue_webhook_dropped reason=%s", d if isinstance(d, str) else "invalid_creator")
         return _ok()
-    if not _linked(d.creator):
+    if cell_mode.is_control():
+        return await _forward(d.creator, raw)
+    if not from_control and not _linked(d.creator):
         log.info("fanvue_webhook_dropped reason=foreign_creator type=%s", d.type)
         return _ok()
+    with cell_mode.track_writes():
+        return await _accept(d, raw, intake=intake)
+
+
+async def _accept(d: fw.Delivery, raw: bytes, *, intake: bool) -> Response:
+    creator = d.creator
     async with _deliveries.setdefault(d.event_id, asyncio.Lock()):
+        if not _writable(creator, intake=intake):
+            return Response(status_code=409)
+        if _in_cells() and (response := _unlinked(d)) is not None:
+            return response
         fresh = await _store(d, raw)
         if not fresh:
-            if d.event_id in _inflight or (stored := await _unapplied(d.event_id)) is None:
+            event_id = d.event_id
+            stored = await _unapplied(event_id, owner=creator) if _in_cells() else await _unapplied(event_id)
+            if event_id in _inflight or stored is None:
                 log.info("fanvue_webhook_duplicate type=%s", d.type)
                 return _ok()
             d = fw.envelope(stored)
-            if isinstance(d, str) or not _linked(d.creator):
+            if isinstance(d, str) or (d.creator, d.event_id) != (creator, event_id) or not _linked(d.creator):
                 return _ok()
         with contextlib.suppress(Exception):
             await apply(d, retry=not fresh)
+    return _ok() if _writable(creator, intake=intake) else Response(status_code=409)
+
+
+def _unlinked(d: fw.Delivery) -> Response | None:
+    try:
+        meta = accounts.load_meta(d.creator, strict=True)
+        if meta is not None and meta.get("platform") == PLATFORM:
+            return None
+        if meta is None and (not accounts.ACCOUNTS_DIR.is_dir() or accounts.is_account(d.creator)):
+            return _unavailable(d.creator, "creator_registry_unavailable")
+    except (OSError, ValueError):
+        return _unavailable(d.creator, "creator_registry_unavailable")
+    log.info("fanvue_webhook_dropped reason=foreign_creator type=%s", d.type)
     return _ok()
 
 
@@ -113,8 +213,15 @@ async def _store(d: fw.Delivery, raw: bytes) -> bool:
         return bool(res.rowcount)
 
 
-async def _unapplied(event_id: str) -> bytes | None:
+async def _unapplied(event_id: str, *, owner: str | None = None) -> bytes | None:
     async with get_session() as s:
+        if owner is not None:
+            row = await s.get(FanvueWebhookEvent, event_id)
+            if row is None:
+                return None
+            if row.account_id != owner:
+                raise cell_mode.refusal(409, "not_owner")
+            return row.raw if row.applied_at is None else None
         return await s.scalar(select(FanvueWebhookEvent.raw).where(
             FanvueWebhookEvent.event_id == event_id, FanvueWebhookEvent.applied_at.is_(None)))
 
@@ -147,6 +254,12 @@ async def apply(d: fw.Delivery, *, retry: bool = False) -> None:
 
 
 async def _apply(d: fw.Delivery, retry: bool) -> None:
+    with cell_mode.track_writes():
+        if _writable(d.creator):
+            await _apply_owned(d, retry)
+
+
+async def _apply_owned(d: fw.Delivery, retry: bool) -> None:
     if d.type in fw.MESSAGE_TYPES and (placed := await _place(d)) is not None:
         m, fan, alias = placed
         aid = d.creator
@@ -257,6 +370,8 @@ async def _wake(aid: str) -> None:
         while True:
             if (wait := _woke_at.get(aid, float("-inf")) + WAKE_SPACING_S - fanvue_backend.clock()) > 0:
                 await fanvue_backend.poll_sleep(wait)
+            if not _writable(aid):
+                return
             _rewake.discard(aid)
             _woke_at[aid] = fanvue_backend.clock()
             await purchase_poll.poll_now(aid)
@@ -298,25 +413,34 @@ async def _replay(d: fw.Delivery) -> None:
 
 
 async def replay_unapplied(before: datetime) -> int:
+    if cell_mode.is_control():
+        return 0
     async with get_session() as s:
-        rows = (await s.scalars(select(FanvueWebhookEvent.event_id).where(
+        rows = (await s.execute(select(FanvueWebhookEvent.event_id, FanvueWebhookEvent.account_id).where(
             FanvueWebhookEvent.applied_at.is_(None), FanvueWebhookEvent.received_at < before,
         ).order_by(FanvueWebhookEvent.received_at, FanvueWebhookEvent.event_id))).all()
     done = 0
-    for event_id in rows:
+    for event_id, aid in rows:
+        if not _owns(aid):
+            continue
         async with _deliveries.setdefault(event_id, asyncio.Lock()):
             if event_id in _inflight or (raw := await _unapplied(event_id)) is None:
                 continue
-            d = fw.envelope(raw)
-            try:
-                if isinstance(d, str) or not _linked(d.creator):
-                    log.info("fanvue_webhook_dropped reason=%s event=%s", d if isinstance(d, str) else "unlinked", event_id)
-                    await _mark_applied(event_id)
+            with cell_mode.track_writes():
+                if not _writable(aid):
                     continue
-                await _replay(d)
-                done += 1
-            except Exception:
-                log.exception("fanvue_webhook_replay_failed event=%s", event_id)
+                try:
+                    d = fw.envelope(raw)
+                    if not _matches_row(d, aid, event_id):
+                        continue
+                    if isinstance(d, str) or not _linked(d.creator):
+                        log.info("fanvue_webhook_dropped reason=%s event=%s", d if isinstance(d, str) else "unlinked", event_id)
+                        await _mark_applied(event_id)
+                        continue
+                    await _replay(d)
+                    done += 1
+                except Exception:
+                    log.exception("fanvue_webhook_replay_failed event=%s", event_id)
     if rows:
         log.info("fanvue_webhook_replayed applied=%d of=%d", done, len(rows))
     return done
@@ -325,7 +449,16 @@ async def replay_unapplied(before: datetime) -> int:
 _retries: dict[str, dict[str, tuple[int, float]]] = {}
 
 
+def _matches_row(d: fw.Delivery | str, aid: str, event_id: str) -> bool:
+    if not _in_cells() or isinstance(d, str) or (d.creator, d.event_id) == (aid, event_id):
+        return True
+    log.warning("fanvue_webhook_row_mismatch account=%s event=%s", aid, event_id)
+    return False
+
+
 async def retry_unapplied(aid: str) -> int:
+    if not _writable(aid):
+        return 0
     now = fanvue_backend.clock()
     mine = _retries.setdefault(aid, {})
     waiting = _inflight | {e for e, (_tries, due) in mine.items() if due > now}
@@ -347,13 +480,18 @@ async def retry_unapplied(aid: str) -> int:
                 if (raw := await _unapplied(event_id)) is None:
                     mine.pop(event_id, None)
                     continue
-                d = fw.envelope(raw)
-                if isinstance(d, str) or not _linked(d.creator):
-                    await _mark_applied(event_id)
-                else:
-                    await apply(d, retry=True)
-                    done += 1
-                mine.pop(event_id, None)
+                with cell_mode.track_writes():
+                    if not _writable(aid):
+                        break
+                    d = fw.envelope(raw)
+                    if not _matches_row(d, aid, event_id):
+                        continue
+                    if isinstance(d, str) or not _linked(d.creator):
+                        await _mark_applied(event_id)
+                    else:
+                        await apply(d, retry=True)
+                        done += 1
+                    mine.pop(event_id, None)
         except Exception:
             tries += 1
             mine[event_id] = (tries, fanvue_backend.clock() + (

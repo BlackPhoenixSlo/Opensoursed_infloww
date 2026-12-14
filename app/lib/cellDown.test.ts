@@ -117,6 +117,97 @@ describe("a Cell back within 37 s shows nothing", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(now).toBe(true);
   });
+
+  it("cellQuietWait matches (platform, account_id) on duplicate IDs across platforms", async () => {
+    await downS03();
+    let ofDone = false;
+    let fyDone = false;
+    void cellQuietWait("10", "onlyfans").then(() => { ofDone = true; });
+    void cellQuietWait("10", "fansly").then(() => { fyDone = true; });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(ofDone).toBe(true);
+    expect(fyDone).toBe(false);
+    act(() => noteAccountRead("10", undefined, false, "fansly"));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(fyDone).toBe(true);
+  });
+
+  it("duplicate IDs across a loud Cell and a quiet Cell never hide the loud Cell", async () => {
+    const hook = await downS03();
+    await act(() => vi.advanceTimersByTimeAsync(CELL_QUIET_MS));
+    expect(hook.result.current.down.map((d) => d.cell)).toEqual(["s03"]);
+    act(() => noteAccountRead("10", gone(), false, "onlyfans"));
+    expect(hook.result.current.down.map((d) => d.cell)).toEqual(["s03"]);
+    expect(hook.result.current.down[0].accounts.some((a) => a.account_id === "10" && a.platform === "fansly")).toBe(true);
+  });
+
+  it("placement refresh wakes sends moved to a healthy Cell and preserves down Cell's deadline", async () => {
+    const hook = await downS03();
+    let movedDone = false;
+    let stayedDone = false;
+    void cellQuietWait("30", "onlyfans").then(() => { movedDone = true; });
+    void cellQuietWait("10", "fansly").then(() => { stayedDone = true; });
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect([movedDone, stayedDone]).toEqual([false, false]);
+    const movedMap: CellMap = {
+      ...MAP, placement_gen: 2,
+      accounts: [
+        { platform: "onlyfans", account_id: "10", cell: "s02" },
+        { platform: "fansly", account_id: "10", cell: "s03" },
+        { platform: "onlyfans", account_id: "30", cell: "s02" },
+      ],
+    };
+    vi.spyOn(relay, "get").mockImplementation((async (path: string) => (path === "/auth/cells" ? movedMap : {})) as typeof relay.get);
+    await act(async () => { await refreshCellMap(true); await vi.advanceTimersByTimeAsync(0); });
+    expect(movedDone).toBe(true);
+    expect(stayedDone).toBe(false);
+    expect(hook.result.current.down).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(CELL_QUIET_MS - 20_000));
+    expect(stayedDone).toBe(true);
+    expect(hook.result.current.down.map((d) => d.cell)).toEqual(["s03"]);
+  });
+
+  it("forgetCellMap wakes waiting sends immediately", async () => {
+    await downS03();
+    let woke = false;
+    void cellQuietWait("30").then(() => { woke = true; });
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(woke).toBe(false);
+    act(() => forgetCellMap());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(woke).toBe(true);
+  });
+
+  it("ambiguous bare account_id across platforms does not mutate either Cell's health", async () => {
+    const hook = await downS03();
+    await act(() => vi.advanceTimersByTimeAsync(CELL_QUIET_MS));
+    expect(hook.result.current.down.map((d) => d.cell)).toEqual(["s03"]);
+    act(() => noteAccountRead("10"));
+    expect(hook.result.current.down.map((d) => d.cell)).toEqual(["s03"]);
+    act(() => noteAccountRead("10", gone()));
+    expect(hook.result.current.down.map((d) => d.cell)).toEqual(["s03"]);
+  });
+
+  it("same-actor refresh removes a moved Creator from a still-down loud Cell chip and caps wait at 37 s across moves", async () => {
+    const hook = await downS03();
+    let movedDone = false;
+    void cellQuietWait("30", "onlyfans").then(() => { movedDone = true; });
+    await act(() => vi.advanceTimersByTimeAsync(CELL_QUIET_MS - 2_000));
+    act(() => noteAccountRead("10", gone(), false, "onlyfans"));
+    const movedMap: CellMap = {
+      ...MAP, placement_gen: 2,
+      accounts: [
+        { platform: "onlyfans", account_id: "10", cell: "s02" },
+        { platform: "fansly", account_id: "10", cell: "s03" },
+        { platform: "onlyfans", account_id: "30", cell: "s02" },
+      ],
+    };
+    vi.spyOn(relay, "get").mockImplementation((async (path: string) => (path === "/auth/cells" ? movedMap : {})) as typeof relay.get);
+    await act(async () => { await refreshCellMap(true); await vi.advanceTimersByTimeAsync(2_000); });
+    expect(movedDone).toBe(true);
+    const s03 = hook.result.current.down.find((d) => d.cell === "s03");
+    expect(s03?.accounts.map((a) => `${a.platform}:${a.account_id}`)).toEqual(["fansly:10"]);
+  });
 });
 
 describe("down Cell rule in the fan-out helper", () => {
@@ -295,7 +386,7 @@ describe("down Cell rule in the fan-out helper", () => {
       cells(new Set());
       await loadCellMap();
       noteCellLive("s02", false);
-      noteAccountRead("10");
+      noteAccountRead("10", undefined, false, "onlyfans");
       noteCellLive("s02", false);
       expect(checks).toHaveLength(2);
     });

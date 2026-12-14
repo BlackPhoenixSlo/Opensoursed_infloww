@@ -42,7 +42,10 @@ export function imgIdentity(proxied: string): string | null {
     const w = params.get("w") ?? "";
     const fit = params.get("fit") ?? "";
     const variant = w || fit ? `|w=${w}|fit=${fit}` : "";
-    return `${params.get("account_id") ?? ""}|${url.host}${url.pathname}${variant}`;
+    const pathKey = url.host.toLowerCase() === "service.privacy.com.br"
+      ? `${url.host}${url.pathname}${url.search}`
+      : `${url.host}${url.pathname}`;
+    return `${params.get("account_id") ?? ""}|${pathKey}${variant}`;
   } catch {
     return null;
   }
@@ -54,17 +57,24 @@ export function cachedImg(key: string): Promise<Blob | null> | undefined {
   return p;
 }
 
-export function rememberImg(key: string, load: Promise<Blob | null>): Promise<Blob | null> {
-  const p = load.catch(() => null);
+export type ImgLoadResult = { blob: Blob; cacheable: boolean };
+
+export function rememberImgResult(key: string, load: Promise<ImgLoadResult | null>): Promise<Blob | null> {
+  const settled = load.catch(() => null);
+  const p = settled.then((r) => r?.blob ?? null);
   dropKey(key);
   blobs.set(key, p);
-  void p.then((b) => {
+  void settled.then((r) => {
     if (blobs.get(key) !== p) return;
-    if (!b) {
+    if (!r || !r.cacheable) {
       dropKey(key);
       return;
     }
-    const sz = typeof b.size === "number" ? b.size : 0;
+    const sz = typeof r.blob.size === "number" ? r.blob.size : 0;
+    if (sz > IMG_BLOBS_MAX_BYTES) {
+      dropKey(key);
+      return;
+    }
     bytesByKey.set(key, sz);
     totalBytes += sz;
     evictOverflow();
@@ -73,11 +83,18 @@ export function rememberImg(key: string, load: Promise<Blob | null>): Promise<Bl
   return p;
 }
 
+export function rememberImg(key: string, load: Promise<Blob | null>): Promise<Blob | null> {
+  return rememberImgResult(key, load.then((blob) => (blob ? { blob, cacheable: true } : null)));
+}
+
 export function preloadImg(proxied: string): void {
   const key = imgIdentity(proxied);
   if (!key || blobs.has(key) || typeof fetch === "undefined") return;
-  rememberImg(key, fetch(proxied, { priority: "low", headers: { Accept: "image/webp,*/*" } } as RequestInit)
-    .then((r) => (r.ok && isCacheableImgResp(r) ? r.blob() : null)));
+  rememberImgResult(
+    key,
+    fetch(proxied, { priority: "low", headers: { Accept: "image/webp,*/*" } } as RequestInit)
+      .then(async (r) => (r.ok ? { blob: await r.blob(), cacheable: isCacheableImgResp(r) } : null)),
+  );
 }
 
 export function resetImgBlobs(): void {

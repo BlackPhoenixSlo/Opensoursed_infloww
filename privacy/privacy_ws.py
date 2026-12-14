@@ -5,14 +5,19 @@ import contextlib
 import json
 import logging
 import random
+import secrets
+import time
 from collections import deque
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 import websockets
+from websockets.exceptions import ConnectionClosed, WebSocketException
+from websockets.protocol import State
 
+import send_tripwire
 from of_ws import SessionDead
 from of_ws_decide import DEAD_RETRIES, RECONNECT_MAX_S, RECONNECT_MIN_S
-from privacy_client import REFRESH_RETRY_S
+from privacy_client import PrivacyAPIError, REFRESH_RETRY_S
 from privacy_shim import PrivacyShimClient, is_chat, of_message
 
 log = logging.getLogger("of-relay.privacy.ws")
@@ -23,12 +28,22 @@ WS_URL = "wss://service-websocket.privacy.com.br/chat/socket.io/?EIO=4&transport
 
 RECONCILE_ROOMS = 200
 REFRESH_TICK_S = REFRESH_RETRY_S
+SEND_ECHO_TIMEOUT_S = 5
+SEND_JOIN_TIMEOUT_S = 10
 
 _DEDUPE_MAX = 512
 _JSON = {"separators": (",", ":")}
 
 
 class _AuthRefused(Exception):
+    pass
+
+
+class PrivacySendRefused(PrivacyAPIError):
+    status_code = 503
+
+
+class PrivacySendUnconfirmed(PrivacyAPIError):
     pass
 
 
@@ -63,6 +78,93 @@ class PrivacyWebSocket:
 
     async def send_typing(self, fan_id: int | str) -> bool:
         return False
+
+    def _open(self, proxy_url: str | None):
+        return self._connect(WS_URL, max_size=8 * 1024 * 1024, open_timeout=15, close_timeout=5,
+                             proxy=proxy_url, logger=_TRANSPORT_LOG_NO_FRAME_DUMPS)
+
+    async def _handle_frame(self, ws: Any, raw: Any) -> tuple[str, Any]:
+        if not isinstance(raw, str):
+            return "", None
+        if raw == "2":
+            await ws.send("3")
+        elif raw[:1] == "0":
+            await ws.send("40" + json.dumps({"token": self.client.session.token}, **_JSON))
+        elif raw[:2] == "40":
+            await ws.send('42["join"]')
+        elif raw[:2] == "44":
+            raise _AuthRefused("socket.io connect refused")
+        elif raw[:2] == "41" or raw[:1] == "1":
+            raise ConnectionError("socket closed by server")
+        elif raw[:2] == "42":
+            try:
+                packet = json.loads(raw[2:])
+            except ValueError:
+                return "", None
+            if isinstance(packet, list) and packet and isinstance(packet[0], str):
+                return packet[0], packet[1] if len(packet) > 1 else None
+        return "", None
+
+    async def _socket_events(self, ws: Any) -> AsyncIterator[tuple[str, dict]]:
+        while True:
+            name, data = await self._handle_frame(ws, await ws.recv())
+            if isinstance(data, dict):
+                yield name, data
+
+    async def send_message(self, room_id: str, recipient: int, text: str, *, budget: send_tripwire.Budget) -> dict:
+        return await self.send_text(room_id, [recipient], text, budget=budget)
+
+    async def send_text(self, room_id: str | None, recipients: list[int], text: str, *,
+                        budget: send_tripwire.Budget, before_emit: Callable[[], None] | None = None) -> dict:
+        sender = int(self.client.account_id)
+        message_id = f"{int(time.time()):08x}{secrets.token_hex(8)}"
+        message = {"_id": message_id, "price": None, "content": text, "senderId": sender,
+                   "files": [], "replyMessage": None, "sourceLanguage": "en-US", "targetLanguage": "en-US"}
+        proxy_url = self.client.proxy_url
+        await asyncio.to_thread(self.client.refresh_if_due)
+        for _ in range(2):
+            try:
+                return await self._send_message_once(proxy_url, room_id, [sender, *recipients], message, budget,
+                                                     before_emit)
+            except (ConnectionClosed, ConnectionError):
+                continue
+            except (_AuthRefused, TimeoutError, OSError, WebSocketException):
+                raise PrivacySendRefused("privacy.com.br socket unavailable before send") from None
+        raise PrivacySendRefused("privacy.com.br socket closed before send")
+
+    async def _send_message_once(self, proxy_url: str | None, room_id: str | None, users: list[int],
+                                 message: dict, budget: send_tripwire.Budget,
+                                 before_emit: Callable[[], None] | None) -> dict:
+        emitted = False
+        echo = None
+        try:
+            async with self._open(proxy_url) as ws, contextlib.aclosing(self._socket_events(ws)) as events:
+                async with asyncio.timeout(SEND_JOIN_TIMEOUT_S):
+                    async for name, joined in events:
+                        if name == "joined" and joined.get("currencyCode"):
+                            break
+                body = {"roomId": room_id, "usersId": users, "currencyCode": joined["currencyCode"], "message": message}
+                raw = "42" + json.dumps(["message", body], **_JSON)
+                self.client.check_send_route()
+                if ws.state != State.OPEN:
+                    raise ConnectionError("socket closed before emit")
+                with budget.attempt(before_emit=before_emit):
+                    emitted = True
+                    async with asyncio.timeout(SEND_ECHO_TIMEOUT_S):
+                        await ws.send(raw)
+                        async for name, data in events:
+                            got = data.get("message")
+                            if (name == "message" and is_chat(got) and got["_id"] == message["_id"]
+                                    and (data.get("roomId") == room_id if room_id else data.get("roomId"))
+                                    and str(got.get("senderId")) == str(users[0])):
+                                echo = got
+                                break
+        except (OSError, WebSocketException, _AuthRefused):
+            if not emitted:
+                raise
+        if echo is None:
+            raise PrivacySendUnconfirmed("privacy.com.br delivery unconfirmed") from None
+        return echo
 
     def _dedupe(self, key: str) -> bool:
         if key in self._seen:
@@ -174,30 +276,11 @@ class PrivacyWebSocket:
                 if recv_task not in done or self._stop.is_set():
                     continue
                 raw, recv_task = recv_task.result(), None
-                if not isinstance(raw, str):
-                    continue
-                if raw == "2":
-                    await ws.send("3")
-                elif raw[:1] == "0":
-                    await ws.send("40" + json.dumps({"token": self.client.session.token}, **_JSON))
-                elif raw[:2] == "40":
-                    await ws.send('42["join"]')
-                elif raw[:2] == "44":
-                    raise _AuthRefused("socket.io connect refused")
-                elif raw[:2] == "41" or raw[:1] == "1":
-                    raise ConnectionError("socket closed by server")
-                elif raw[:2] == "42":
-                    try:
-                        name, *args = json.loads(raw[2:])
-                    except (ValueError, TypeError):
-                        continue
-                    if name == "joined":
-                        if reconciler is None:
-                            reconciler = asyncio.create_task(self._reconcile())
-                    elif name == "message" and args:
-                        event = self._translate_message(args[0])
-                        if event is not None:
-                            yield event
+                name, data = await self._handle_frame(ws, raw)
+                if name == "joined" and reconciler is None:
+                    reconciler = asyncio.create_task(self._reconcile())
+                elif name == "message" and data is not None and (event := self._translate_message(data)) is not None:
+                    yield event
         finally:
             await _cancel(stop_waiter, refresher, recv_task, reconciler)
 
@@ -220,8 +303,7 @@ class PrivacyWebSocket:
                     return
                 proxy_url = self.client.proxy_url
                 log.info("connecting %s%s", WS_URL, " via proxy" if proxy_url else " (direct)")
-                async with self._connect(WS_URL, max_size=8 * 1024 * 1024, open_timeout=15, close_timeout=5,
-                                         proxy=proxy_url, logger=_TRANSPORT_LOG_NO_FRAME_DUMPS) as ws:
+                async with self._open(proxy_url) as ws:
                     async with contextlib.aclosing(self._session(ws)) as session:
                         async for event in session:
                             yield event

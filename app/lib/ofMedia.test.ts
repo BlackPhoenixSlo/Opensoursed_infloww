@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { newestThumbs, stillUrl } from "./ofMedia";
+import { chatThumbUrl, newestThumbs, stillUrl } from "./ofMedia";
 import type { OFMedia } from "@/lib/relay";
 
 interface FixtureCase {
@@ -51,5 +51,7 @@ describe("newestThumbs", () => {
     const urls = newestThumbs(msgs, "acc1", 6);
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain("a.jpg");
+    expect(new URL(urls[0], "http://x").searchParams.get("fit")).toBe("contain");
+    expect(urls[0]).toBe(chatThumbUrl("https://cdn.example/a.jpg", "acc1"));
   });
 });

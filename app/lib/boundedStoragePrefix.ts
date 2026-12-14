@@ -4,12 +4,20 @@ import { registerIdentityReset } from "./identityReset";
 export const STORAGE_LRU_PREFIX = "chatterly:lru:";
 const OPEN_FAN_CHANNEL = "chatterly-open-fans-v1";
 const PEERS_MAX = 32;
+export const PEER_DISCOVERY_MS = 100;
+const RAM_READ_MAX = 400;
 
 const TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const localFans = new Map<string, number>();
 const peerFans = new Map<string, string[]>();
+const ramReads = new Map<string, Map<string, number>>();
+let ramReadSeq = 0;
 let openFanCh: BroadcastChannel | null = null;
 let pageHideOff: (() => void) | null = null;
+let pageShowBound = false;
+let peersReady = false;
+let peerReadyTimer: ReturnType<typeof setTimeout> | null = null;
+const deferredTrims = new Map<string, { keepKey: string; cap: number; storage: Storage; opts?: TrimStorageOptions }>();
 let openPostQueued = false;
 let lastPostedFans = "";
 
@@ -23,8 +31,58 @@ function postOpenFan(msg: OpenFanMsg): void {
   try { openFanCh.postMessage(msg); } catch { }
 }
 
+function flushDeferredTrims(): void {
+  if (!deferredTrims.size) return;
+  const jobs = [...deferredTrims.entries()];
+  deferredTrims.clear();
+  for (const [prefix, job] of jobs) {
+    trimStoragePrefix(prefix, job.keepKey, job.cap, job.storage, job.opts);
+  }
+}
+
+function clearPeerReadyTimer(): void {
+  if (peerReadyTimer !== null) {
+    clearTimeout(peerReadyTimer);
+    peerReadyTimer = null;
+  }
+}
+
+export function flushOpenFanDiscovery(): void {
+  ensureOpenFanChannel();
+  clearPeerReadyTimer();
+  peersReady = true;
+  flushDeferredTrims();
+}
+
+function armPeerDiscovery(): void {
+  clearPeerReadyTimer();
+  peersReady = false;
+  peerReadyTimer = setTimeout(() => {
+    peerReadyTimer = null;
+    peersReady = true;
+    flushDeferredTrims();
+  }, PEER_DISCOVERY_MS);
+}
+
+function ensurePageShowListener(): void {
+  if (pageShowBound || typeof window === "undefined") return;
+  pageShowBound = true;
+  window.addEventListener("pageshow", (e: PageTransitionEvent) => {
+    if (!e.persisted) return;
+    ensureOpenFanChannel();
+    if (localFans.size > 0) {
+      lastPostedFans = "";
+      scheduleOpenFanBroadcast();
+    }
+  });
+}
+
 function ensureOpenFanChannel(): void {
-  if (openFanCh || typeof window === "undefined" || typeof BroadcastChannel !== "function") return;
+  if (openFanCh || typeof window === "undefined" || typeof BroadcastChannel !== "function") {
+    if (typeof BroadcastChannel !== "function") peersReady = true;
+    return;
+  }
+  ensurePageShowListener();
   try {
     const ch = new BroadcastChannel(OPEN_FAN_CHANNEL);
     ch.onmessage = (ev: MessageEvent) => {
@@ -54,13 +112,18 @@ function ensureOpenFanChannel(): void {
       window.removeEventListener("pagehide", onHide);
       pageHideOff = null;
     };
+    armPeerDiscovery();
     postOpenFan({ type: "who", tab: TAB_ID });
   } catch {
     openFanCh = null;
+    peersReady = true;
   }
 }
 
 export function closeOpenFanChannel(): void {
+  clearPeerReadyTimer();
+  peersReady = false;
+  deferredTrims.clear();
   if (openFanCh) {
     postOpenFan({ type: "bye", tab: TAB_ID });
     try { openFanCh.close(); } catch { }
@@ -148,6 +211,23 @@ function writeOrder(storage: Storage, prefix: string, order: string[], cap: numb
   } catch { }
 }
 
+export function noteStorageRead(prefix: string, key: string): void {
+  if (!key.startsWith(prefix)) return;
+  const suffix = key.slice(prefix.length);
+  let map = ramReads.get(prefix);
+  if (!map) {
+    map = new Map<string, number>();
+    ramReads.set(prefix, map);
+  }
+  map.delete(suffix);
+  map.set(suffix, ++ramReadSeq);
+  while (map.size > RAM_READ_MAX) {
+    const old = map.keys().next().value;
+    if (old === undefined) break;
+    map.delete(old);
+  }
+}
+
 export function touchStorageKey(
   prefix: string,
   key: string,
@@ -176,6 +256,14 @@ export function trimStoragePrefix(
   try {
     const keepSuffix = keepKey.startsWith(prefix) ? keepKey.slice(prefix.length) : null;
     let order = readOrder(storage, prefix);
+    const reads = ramReads.get(prefix);
+    if (reads && reads.size > 0) {
+      const readList = [...reads.keys()];
+      const readSet = new Set(readList);
+      order = order.filter((s) => !readSet.has(s));
+      order.push(...readList);
+      reads.clear();
+    }
     if (keepSuffix !== null) {
       order = order.filter((s) => s !== keepSuffix);
       order.push(keepSuffix);
@@ -188,8 +276,16 @@ export function trimStoragePrefix(
     }
 
     let removed = 0;
+    const useWin = typeof window !== "undefined" && storage === window.localStorage;
     if (keys.length > cap) {
-      const useWin = typeof window !== "undefined" && storage === window.localStorage;
+      if (useWin) ensureOpenFanChannel();
+      if (useWin && openFanCh && !peersReady) {
+        deferredTrims.set(prefix, { keepKey, cap, storage, opts });
+        const liveSet = new Set(keys.map((k) => k.slice(prefix.length)));
+        order = order.filter((s) => liveSet.has(s));
+        writeOrder(storage, prefix, order, cap);
+        return 0;
+      }
       const openSlots = collectOpenFanSlots(useWin);
       const rank = new Map<string, number>();
       for (let i = 0; i < order.length; i++) rank.set(order[i], i + 1);
@@ -226,6 +322,7 @@ export function trimStoragePrefix(
 
 export function resetStoragePrefixOrder(): void {
   localFans.clear();
+  ramReads.clear();
   closeOpenFanChannel();
 }
 

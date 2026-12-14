@@ -27,7 +27,7 @@ export default function PrivacyPasteSessionCard({ onLinked, initialNickname = ""
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const connectM = useMutation<PrivacySessionResponse, RelayError, PrivacySessionBlob>({
-    mutationFn: (body) => relay.post<PrivacySessionResponse>("/admin/session/privacy", body),
+    mutationFn: (body) => relay.post<PrivacySessionResponse>("/admin/session/privacy", body, { cellAccountId: body.accountId }),
     networkMode: "always",
   });
   useReportBusy(connectM.isPending, onBusy);

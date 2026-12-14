@@ -17,6 +17,7 @@ import platforms
 import proxies as proxy_registry
 import remote_login
 from brand import BRAND_NAME
+from platform_metadata import ADMITTED_PLATFORMS
 from proxies_admin_api import _assert_proxy_assignable
 
 router = APIRouter()
@@ -30,7 +31,7 @@ class _StartBody(BaseModel):
         '"infloww" (Inflowwww proxy), "none" (server IP) or "custom" (proxy_label); bound to the account after the '
         'login. Default: "custom" when proxy_label is given, else the Inflowwww proxy when the relay has one, else none; '
         'either default leaves a custom proxy the account is on bound, and the job reports that proxy. '
-        'Fansly accepts only an omitted proxy or "none"'))
+        'Fansly and Privacy accept proxy selection during Cell intake'))
     proxy_label: str = Field("", description="Registry label of a custom proxy")
     nickname: str | None = None
     make_active: bool = True
@@ -114,28 +115,34 @@ def remote_login_start(request: Request, body: _StartBody = Body(...)) -> dict[s
         raise HTTPException(status_code=400, detail=(
             f"unknown backend {body.backend!r} (expected one of {remote_login.BACKENDS})"))
     platform = _login_platform(body.platform)
+    spec = platforms.get(platform)
     expected = body.expected_account_id
-    if os.environ.get("OI_CELL_MAP"):
-        import creator_reservations
+    in_cells = bool(os.environ.get("OI_CELL_MAP"))
+    if in_cells:
         named = request.headers.get("x-account-id")
         if expected and named and expected != named:
             raise cell_mode.refusal(400, "account_conflict", accounts=sorted({expected, named}))
         expected = expected or named
-        if expected:
-            _require_account_grant(expected, in_cells=True, platform=platform)
-            creator_reservations.admit(expected, platform)
-        elif not cell_mode.is_intake():
+        if not expected and not cell_mode.is_intake():
             raise cell_mode.refusal(400, "account_required", why="a new Creator signs in on the intake Cell")
-        elif platform not in creator_reservations.ADMITTED_PLATFORMS:
+        if platform not in ADMITTED_PLATFORMS:
             raise cell_mode.refusal(409, "platform_not_admitted", platform=platform)
-    else:
-        _require_account_grant(expected, in_cells=False)
+    _require_account_grant(expected, in_cells=in_cells, platform=platform)
+    if expected and spec.needs_bound_proxy_after_login:
+        proxy_registry.require_proxy(expected, "remote login")
+    if in_cells and expected:
+        import creator_reservations
+        creator_reservations.admit(expected, platform)
     if body.backend == remote_login.BACKEND_BROWSERBASE:
         _require_playwright()
 
     proxy_defaulted = not body.proxy and not body.proxy_label
-    if platforms.get(platform).bind_login_proxy:
+    intake_proxy = in_cells and expected is None and spec.needs_bound_proxy_after_login
+    if spec.bind_login_proxy or intake_proxy:
         proxy, label = _resolve_proxy(body.proxy, body.proxy_label)
+        if (in_cells and spec.requires_proxy and proxy == remote_login.PROXY_NONE
+                and (intake_proxy or body.backend == remote_login.BACKEND_BROWSERBASE)):
+            raise HTTPException(409, "proxy_binding_required")
     else:
         if (body.proxy_label or "proxy" in body.model_fields_set) and body.proxy != remote_login.PROXY_NONE:
             raise HTTPException(status_code=400, detail=f"{platform} does not support login proxies")
@@ -238,10 +245,15 @@ def remote_login_cancel(job_id: str) -> dict[str, Any]:
 
 
 @router.post("/admin/login/remote/{job_id}/retry")
-def remote_login_retry(job_id: str) -> dict[str, Any]:
+def remote_login_retry(job_id: str, body: Any = Body(None)) -> dict[str, Any]:
     job = _require_job(job_id)
+    mode = body.get("mode") if isinstance(body, dict) else None
+    if mode is not None and not isinstance(mode, str):
+        raise HTTPException(status_code=400, detail="retry mode must be 'fill' or 'check'")
     try:
-        job.ask_retry()
+        job.ask_retry(mode)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except remote_login.RemoteLoginConflict as e:
         raise HTTPException(status_code=409, detail=str(e))
     return job.public()

@@ -64,7 +64,7 @@ def _fetch(u: str, routes: dict[str, _Resp], *, client_cls=privacy_backend.Shim,
     if fresh:
         shutil.rmtree(_TMP, ignore_errors=True)
     wire = _Wire(routes)
-    client = client_cls(PrivacySession({"token": _token(uid)}), http=wire)
+    client = client_cls(PrivacySession({"token": _token(uid)}), http=wire, check_send_route=lambda: None)
     if prep is not None:
         prep(client)
     saved = server._get_client
@@ -255,7 +255,7 @@ def case_cold_cache_miss_then_hit():
 
 def case_non_privacy_account_cannot_fetch_privacy_hosts():
     class _NotPrivacy:
-        def __init__(self, _session, *, http):
+        def __init__(self, _session, *, http, check_send_route):
             self.http, self.timeout_s, self.account_id = http, 30, "4242"
 
     for u in (AVATAR, CHAT.format(id="c1")):
@@ -265,7 +265,7 @@ def case_non_privacy_account_cannot_fetch_privacy_hosts():
 
 def case_non_privacy_account_gets_no_warm_privacy_bytes():
     class _NotPrivacy:
-        def __init__(self, _session, *, http):
+        def __init__(self, _session, *, http, check_send_route):
             self.http, self.timeout_s, self.account_id = http, 30, "4242"
 
     u = CHAT.format(id="warm")

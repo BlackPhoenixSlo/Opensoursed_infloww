@@ -17,6 +17,7 @@ export interface UserSessionState {
   formUp: boolean;
   retries: number;
   checkedAt?: number | null;
+  bootStale?: true;
 }
 
 export type UserSessionAction =
@@ -107,7 +108,8 @@ function commit(state: UserSessionState, user: AuthedUserDTO | null, at?: number
 function settleBoot(state: UserSessionState, user: AuthedUserDTO | null, at?: number): UserSessionStep {
   // Only boot wipes caches on an identity change; revalidation never does.
   const switched = !!state.painted && !!user && user.user_id !== state.painted.user_id;
-  const step = commit({ ...state, boot: "settled", painted: null, banner: null, retries: 0 }, user, at);
+  const { bootStale: _drop, ...rest } = state;
+  const step = commit({ ...rest, boot: "settled", painted: null, banner: null, retries: 0 }, user, at);
   return switched ? { ...step, effects: [{ type: "wipeCaches" }, ...step.effects] } : step;
 }
 
@@ -161,11 +163,41 @@ function decide(state: UserSessionState, action: UserSessionAction): UserSession
       return { state: { ...state, banner: "slow", formUp: true }, effects: [] };
     // No-op while unreachable: only Retry re-runs the boot, so a focus can't shut the gate on a signed-in shell.
     case "revalidateStart":
-      if (action.force && state.checkedAt != null && (action.hidden || state.revalidating)) {
-        return { state: { ...state, checkedAt: null }, effects: [] };
+      if (action.force) {
+        if (state.boot === "probing") {
+          if (action.hidden) {
+            return {
+              state: { ...state, bootStale: true, checkedAt: null },
+              effects: [{ type: "dropInline" }, { type: "dropProbes" }],
+            };
+          }
+          const { bootStale: _drop, ...rest } = state;
+          return {
+            state: { ...rest, checkedAt: null },
+            effects: [{ type: "dropInline" }, { type: "dropProbes" }, { type: "fetchMe", phase: "boot" }],
+          };
+        }
+        if (action.hidden) {
+          if (state.revalidating) {
+            return { state: { ...state, revalidating: false, checkedAt: null }, effects: [{ type: "dropProbes" }] };
+          }
+          return state.checkedAt != null ? { state: { ...state, checkedAt: null }, effects: [] } : { state, effects: [] };
+        }
+        if (state.boot !== "settled") return { state, effects: [] };
+        const effects: UserSessionEffect[] = state.revalidating
+          ? [{ type: "dropProbes" }, { type: "fetchMe", phase: "revalidate" }]
+          : [{ type: "fetchMe", phase: "revalidate" }];
+        return { state: { ...state, revalidating: true, checkedAt: null }, effects };
+      }
+      if (!action.hidden && state.boot === "probing" && state.bootStale) {
+        const { bootStale: _drop, ...rest } = state;
+        return {
+          state: rest,
+          effects: [{ type: "dropInline" }, { type: "dropProbes" }, { type: "fetchMe", phase: "boot" }],
+        };
       }
       if (action.hidden || state.revalidating || state.boot !== "settled") return { state, effects: [] };
-      if (!action.force && action.now !== undefined && state.checkedAt != null && action.now - state.checkedAt < REVALIDATE_COOLDOWN_MS) {
+      if (action.now !== undefined && state.checkedAt != null && action.now - state.checkedAt < REVALIDATE_COOLDOWN_MS) {
         return { state, effects: [] };
       }
       return { state: { ...state, revalidating: true }, effects: [{ type: "fetchMe", phase: "revalidate" }] };

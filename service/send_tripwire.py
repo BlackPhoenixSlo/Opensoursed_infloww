@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Callable, TypeVar
 
@@ -23,17 +24,30 @@ class Budget:
     def upstream_refused(self) -> bool:
         return self.last in ("4xx", "before_tunnel")
 
-    def leave(self, request: Callable[[], T], before_tunnel: Callable[[BaseException], bool] | None) -> T:
+    def ensure_open(self) -> None:
         if not self.open:
             raise SendBudgetSpent(self.op_id, self.last)
+
+    @contextmanager
+    def attempt(self, before_tunnel: Callable[[BaseException], bool] | None = None, *,
+                before_emit: Callable[[], None] | None = None):
+        self.ensure_open()
         self._check_permit()
+        if before_emit is not None:
+            before_emit()
         self.open, self.sent, self.last = False, self.sent + 1, "unknown"
         try:
-            r = request()
+            yield
         except Exception as e:
             if before_tunnel is not None and before_tunnel(e):
                 self.open, self.last = True, "before_tunnel"
             raise
+        else:
+            self.last = "2xx"
+
+    def leave(self, request: Callable[[], T], before_tunnel: Callable[[BaseException], bool] | None) -> T:
+        with self.attempt(before_tunnel):
+            r = request()
         status = getattr(r, "status_code", 0)
         self.last = "4xx" if 400 <= status < 500 else f"{status // 100}xx"
         self.open = self.last == "4xx"

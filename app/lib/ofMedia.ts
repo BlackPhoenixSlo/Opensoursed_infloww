@@ -45,8 +45,16 @@ export function preloadImages(urls: string[]): void {
   }
 }
 
-export function chatThumbWidth(): number {
-  return thumbWidth(readCompactMedia() ? 64 : 155);
+export const CHAT_THUMB_COMPACT_PX = 64;
+export const CHAT_THUMB_NORMAL_PX = 155;
+export const CHAT_THUMB_FIT = "contain" as const;
+
+export function chatThumbWidth(compact = readCompactMedia()): number {
+  return thumbWidth(compact ? CHAT_THUMB_COMPACT_PX : CHAT_THUMB_NORMAL_PX);
+}
+
+export function chatThumbUrl(rawUrl: string | null | undefined, accountId: string | null | undefined, compact?: boolean): string {
+  return proxyImage(rawUrl, accountId, null, chatThumbWidth(compact), CHAT_THUMB_FIT);
 }
 
 export function newestThumbs(msgs: readonly { media?: OFMessage["media"] }[], accountId: string, n: number): string[] {
@@ -55,7 +63,7 @@ export function newestThumbs(msgs: readonly { media?: OFMessage["media"] }[], ac
   for (let i = msgs.length - 1; i >= 0 && urls.length < n; i--) {
     for (const m of msgs[i].media ?? []) {
       if (m.type === "audio") continue;
-      const u = proxyImage(thumbUrl(m), accountId, null, w, "cover");
+      const u = proxyImage(thumbUrl(m), accountId, null, w, CHAT_THUMB_FIT);
       if (u) urls.push(u);
       if (urls.length >= n) break;
     }

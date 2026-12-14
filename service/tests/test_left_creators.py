@@ -896,8 +896,9 @@ def case_single_box_session_save_skips_cell_write_checks():
 def case_x3_fansly_save_cannot_land_after_the_leave_marks():
     import fansly_backend
     aid = "2000059"
-    out, _ = _x3_race(aid, lambda: fansly_backend.save({"accountId": aid}, {"name": "f"}, nickname=None,
-                                                      make_active=False), save_first=False, admit_gen=3)
+    with patch.object(fansly_backend.proxies, "require_proxy", return_value={"label": "fansly-test"}):
+        out, _ = _x3_race(aid, lambda: fansly_backend.save({"accountId": aid}, {"name": "f"}, nickname=None,
+                                                          make_active=False), save_first=False, admit_gen=3)
     assert isinstance(out.get("error"), account_purge.AccountWriteConflict), out
     assert not account_registry.is_account(aid)
 

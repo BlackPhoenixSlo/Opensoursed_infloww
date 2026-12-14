@@ -518,9 +518,9 @@ async def case_an_evict_rebuilds_the_socket_on_the_pooled_client_so_refreshes_pe
             assert listeners[0]._stop.is_set(), "the socket holding the evicted client kept running"
             assert live is not evicted and live is privacy_backend.get_client(AID)
 
-            before = _on_disk()
-            evicted._on_refresh(_token("stale"))
-            assert _on_disk() == before, "an evicted client's refresh reached the session file"
+            assert live.session is evicted.session
+            evicted._on_refresh(_token("inflight"))
+            assert _on_disk() == _token("inflight"), "the still-owned session lost an in-flight refresh"
             live._on_refresh(_token("refreshed"))
             assert _on_disk() == _token("refreshed"), "the live socket's refresh did not persist"
         finally:

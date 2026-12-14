@@ -130,6 +130,8 @@ TABLES = {
         "id scope platform account why blocks op set_by set_at released_by released_at"),
     "creator_handoff_ops": ("", "", "op batch"),
     "creator_intake_claims": ("", "", "account_id cell user_id proven expires_at"),
+    "proxy_binding_cells": ("", "", "cell generation revision"),
+    "proxy_binding_inventory": ("", "", "identity platform account_id cell"),
     "creator_links": ("", "", "account_id gen"),
     "creator_reservations": ("",
         "",
@@ -326,6 +328,7 @@ TABLES = {
         "id account_id created_by_employee_id status text media_json previews_json price_cents locked_text "
         "audience_json resolved_count excluded_count capped_count last_error created_at completed_at",
         ""),
+    "privacy_mass_daily": ("", "", "account utc_day attempts"),
     "promo_campaigns": ("account_id",
         "id account_id of_promo_id name discount_percent price_cents subscribe_counts subscribe_days message "
         "promo_type status subscriber_count auto_reactivate reactivate_count last_reactivated_at finish_days "

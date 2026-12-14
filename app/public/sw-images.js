@@ -41,7 +41,8 @@ try { importScripts("/sw-push.js"); } catch (e) {
  * old sw-push.js.
  */
 
-const CACHE = "chatterly-img-v5";
+const CACHE = "chatterly-img-v6";
+const ALLOWED_FITS = new Set(["contain", "cover"]);
 // 7-day soft / 30-day hard. Avatars almost never change, and our SW
 // keeps the bytes — OF rotating the signed URL no longer invalidates
 // us because buildKeyRequest() strips the signature query.
@@ -125,7 +126,8 @@ self.addEventListener("fetch", (event) => {
 });
 
 async function handleImage(req, url) {
-  const keyReq = buildKeyRequest(url);
+  const keyReq = buildKeyRequest(req, url);
+  if (!keyReq) return fetch(req);
   const cache = await openCache();
 
   const cached = await cache.match(keyReq);
@@ -223,24 +225,35 @@ async function trimCache(cache, gen) {
  *   /img/by-hash/<h>?account_id=A
  *     → /img-cache-key/h/<h>/A
  */
-function buildKeyRequest(url) {
-  let key;
-  const w = url.searchParams.get("w") || "";
-  const fit = url.searchParams.get("fit") || "";
-  const variant = w ? `/${w}${fit ? `-${fit}` : ""}` : "";
+const UNIQUE_KEY_PARAMS = ["account_id", "u", "w", "fit"];
+
+function buildKeyRequest(req, url) {
+  if (req.headers.has("x-account-id")) return null;
+  for (const p of UNIQUE_KEY_PARAMS) {
+    if (url.searchParams.getAll(p).length > 1) return null;
+  }
+  const account = url.searchParams.get("account_id");
+  if (!account) return null;
+  const wRaw = url.searchParams.get("w");
+  const fitRaw = url.searchParams.get("fit");
+  const w = wRaw == null || wRaw === "" ? "" : (/^\d+$/.test(wRaw) ? wRaw : null);
+  const fit = fitRaw == null || fitRaw === "" ? "" : (ALLOWED_FITS.has(fitRaw) ? fitRaw : null);
+  if (w === null || fit === null || (fit && !w)) return null;
+  const keyUrl = new URL("/img-cache-key", self.location.origin);
   if (url.pathname === "/img") {
     const inner = url.searchParams.get("u") || "";
-    const account = url.searchParams.get("account_id") || "_";
-    const stable = stripQuery(inner).toLowerCase();
-    key = `/img-cache-key/u/${stable}/${account}${variant}`;
+    keyUrl.searchParams.set("k", "u");
+    keyUrl.searchParams.set("id", stripQuery(inner).toLowerCase());
   } else {
-    // /img/by-hash/<h>
-    const h = url.pathname.replace(/^\/img\/by-hash\//, "");
-    const account = url.searchParams.get("account_id") || "_";
-    key = `/img-cache-key/h/${h}/${account}${variant}`;
+    keyUrl.searchParams.set("k", "h");
+    keyUrl.searchParams.set("id", url.pathname.replace(/^\/img\/by-hash\//, ""));
   }
-  // Request constructor expects an absolute URL; same-origin is fine.
-  return new Request(new URL(key, self.location.origin));
+  keyUrl.searchParams.set("a", account);
+  if (w) {
+    keyUrl.searchParams.set("w", w);
+    if (fit) keyUrl.searchParams.set("fit", fit);
+  }
+  return new Request(keyUrl);
 }
 
 function stripQuery(u) {

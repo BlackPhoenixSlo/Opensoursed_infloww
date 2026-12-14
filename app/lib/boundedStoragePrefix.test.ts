@@ -18,6 +18,8 @@ import {
 import { SCRIPT_CURSOR_CAP, useScriptCursor } from "@/hooks/useScriptCursor";
 import {
   closeOpenFanChannel,
+  flushOpenFanDiscovery,
+  PEER_DISCOVERY_MS,
   registerOpenFan,
   resetStoragePrefixOrder,
   STORAGE_LRU_PREFIX,
@@ -50,6 +52,7 @@ afterEach(() => {
 
 describe("NH4 bounded localStorage prefixes", () => {
   it("caps vault-state and vault-mru per-fan keys at VAULT_FAN_STORAGE_CAP", () => {
+    flushOpenFanDiscovery();
     for (let i = 1; i <= VAULT_FAN_STORAGE_CAP + 30; i++) {
       saveFanState("a1", i, { listId: null, sort: "newest", type: "all" });
       saveFanMru("a1", i, [i]);
@@ -63,6 +66,7 @@ describe("NH4 bounded localStorage prefixes", () => {
   });
 
   it("caps chatterly:scriptCursor: keys at SCRIPT_CURSOR_CAP", () => {
+    flushOpenFanDiscovery();
     for (let i = 1; i <= SCRIPT_CURSOR_CAP + 15; i++) {
       window.localStorage.setItem(`chatterly:scriptCursor:a1:${i}`, JSON.stringify({ scriptId: "s1", step: 1 }));
     }
@@ -119,6 +123,7 @@ describe("NH4 bounded localStorage prefixes", () => {
     vi.resetModules();
     const fresh = await import("@/lib/boundedStoragePrefix");
     try {
+      fresh.flushOpenFanDiscovery();
       window.localStorage.setItem(`${pref}a1:new`, "1");
       fresh.trimStoragePrefix(pref, `${pref}a1:new`, 3);
       expect(window.localStorage.getItem(`${pref}a1:z9`)).toBeNull();
@@ -130,7 +135,7 @@ describe("NH4 bounded localStorage prefixes", () => {
     }
   });
 
-  it("never evicts keys of fans open in a live sibling window or live group tab", async () => {
+  it("never evicts keys of fans open in a live sibling window or live group tab, even before who replies land", async () => {
     const pref = "chatterly:scriptCursor:";
     for (let i = 1; i <= 5; i++) {
       const k = `${pref}a1:${i}`;
@@ -146,16 +151,104 @@ describe("NH4 bounded localStorage prefixes", () => {
     })();
     const releaseB = tabB.registerOpenFan("a1", 1);
     writeGroupTabRegistry("grp-live", Date.now(), [{ accountId: "a1", fanId: 2 }]);
-    await new Promise((r) => setImmediate(r));
-    await new Promise((r) => setImmediate(r));
 
     try {
       window.localStorage.setItem(`${pref}a1:6`, "6");
       tabA.trimStoragePrefix(pref, `${pref}a1:6`, 5);
       expect(window.localStorage.getItem(`${pref}a1:1`)).toBe("1");
+
+      await new Promise((r) => setTimeout(r, PEER_DISCOVERY_MS + 30));
+      expect(window.localStorage.getItem(`${pref}a1:1`)).toBe("1");
       expect(window.localStorage.getItem(`${pref}a1:2`)).toBe("2");
       expect(window.localStorage.getItem(`${pref}a1:3`)).toBeNull();
       expect(window.localStorage.getItem(`${pref}a1:6`)).toBe("6");
+    } finally {
+      releaseB();
+      tabB.closeOpenFanChannel();
+      tabA.closeOpenFanChannel();
+      closeOpenFanChannel();
+    }
+  });
+
+  it("protects overdue unfired reminders persisted before reload from over-cap eviction", () => {
+    vi.useFakeTimers();
+    const base = Date.UTC(2026, 11, 13, 12, 0, 0);
+    vi.setSystemTime(base);
+    flushOpenFanDiscovery();
+
+    const overdueKey = reminderKey("a1", 777)!;
+    window.localStorage.setItem(overdueKey, String(base - 60_000));
+    for (let i = 1; i <= TIMED_REMINDER_CAP; i++) {
+      startReminder(reminderKey("a1", i)!, 1);
+    }
+    vi.advanceTimersByTime(2 * 60_000);
+    startReminder(reminderKey("a1", 888)!, 30);
+
+    expect(window.localStorage.getItem(overdueKey)).toBe(String(base - 60_000));
+    expect(window.localStorage.getItem(reminderKey("a1", 1)!)).toBeNull();
+    clearReminder(overdueKey);
+    clearReminder(reminderKey("a1", 888)!);
+    for (let i = 1; i <= TIMED_REMINDER_CAP; i++) clearReminder(reminderKey("a1", i)!);
+  });
+
+  it("does not overwrite a newer deadline rescheduled by another tab when an older timer fires", () => {
+    vi.useFakeTimers();
+    const base = Date.UTC(2026, 11, 13, 12, 0, 0);
+    vi.setSystemTime(base);
+    flushOpenFanDiscovery();
+
+    const k = reminderKey("a1", 42)!;
+    startReminder(k, 1);
+    const laterDeadline = base + 30 * 60_000;
+    window.localStorage.setItem(k, String(laterDeadline));
+
+    vi.advanceTimersByTime(2 * 60_000);
+    expect(window.localStorage.getItem(k)).toBe(String(laterDeadline));
+    clearReminder(k);
+  });
+
+  it("refreshes LRU recency on reads without extra localStorage writes", () => {
+    flushOpenFanDiscovery();
+    for (let i = 1; i <= VAULT_FAN_STORAGE_CAP; i++) {
+      saveFanState("a1", i, { listId: null, sort: "newest", type: "all" });
+    }
+    const setSpy = vi.spyOn(Storage.prototype, "setItem");
+    expect(loadFanState("a1", 1)).not.toBeNull();
+    expect(setSpy).not.toHaveBeenCalled();
+    setSpy.mockRestore();
+
+    saveFanState("a1", VAULT_FAN_STORAGE_CAP + 1, { listId: null, sort: "newest", type: "all" });
+    expect(loadFanState("a1", 1)).not.toBeNull();
+    expect(loadFanState("a1", 2)).toBeNull();
+  });
+
+  it("re-announces mounted open fans after bfcache pagehide -> pageshow persisted", async () => {
+    const pref = "chatterly:scriptCursor:";
+    for (let i = 1; i <= 4; i++) {
+      const k = `${pref}a1:${i}`;
+      window.localStorage.setItem(k, String(i));
+      touchStorageKey(pref, k, 4);
+    }
+
+    vi.resetModules();
+    const tabB = await import("@/lib/boundedStoragePrefix");
+    const tabA = await (async () => {
+      vi.resetModules();
+      return import("@/lib/boundedStoragePrefix");
+    })();
+    const releaseB = tabB.registerOpenFan("a1", 1);
+    await new Promise((r) => setTimeout(r, PEER_DISCOVERY_MS + 30));
+
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    await new Promise((r) => setImmediate(r));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    await new Promise((r) => setTimeout(r, PEER_DISCOVERY_MS + 30));
+
+    try {
+      window.localStorage.setItem(`${pref}a1:5`, "5");
+      tabA.trimStoragePrefix(pref, `${pref}a1:5`, 4);
+      expect(window.localStorage.getItem(`${pref}a1:1`)).toBe("1");
+      expect(window.localStorage.getItem(`${pref}a1:2`)).toBeNull();
     } finally {
       releaseB();
       tabB.closeOpenFanChannel();
@@ -181,6 +274,7 @@ describe("NH4 bounded localStorage prefixes", () => {
   });
 
   it("trimStoragePrefix keeps the newest key and respects unrelated keys", () => {
+    flushOpenFanDiscovery();
     window.localStorage.setItem("other:key", "stay");
     for (let i = 1; i <= 10; i++) {
       const k = `test:pref:${i}`;
@@ -194,6 +288,7 @@ describe("NH4 bounded localStorage prefixes", () => {
   });
 
   it("registerOpenFan protects the locally open fan synchronously", () => {
+    flushOpenFanDiscovery();
     const pref = "test:local:";
     for (let i = 1; i <= 4; i++) {
       const k = `${pref}a1:${i}`;

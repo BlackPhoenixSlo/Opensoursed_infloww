@@ -87,8 +87,10 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "(ticket 141).", ["/admin/login/remote/queue"], [], []),
     ("Remote login", "partial", "Logging in again a Creator already in the roster works. Logging in a new Creator is "
      "refused until ticket 141.", ["/admin/login/remote"], [], []),
-    ("Fanvue Creator link", "off", "Connect with Fanvue is refused on Cells: Fanvue Creators link on a single-box "
-     "Relay only.", ["/admin/fanvue", "/webhooks/fanvue"], ["fanvue-webhook-replay"], []),
+    ("Fanvue Creator link", None, "Consent starts on the Creator's Cell or on intake for a new Creator. "
+     "The callback and status return to the initiating Cell.", ["/admin/fanvue"], [], []),
+    ("Fanvue webhook", None, "Control verifies and routes Fanvue webhooks to the Creator's Cell. Replay runs there.",
+     ["/webhooks/fanvue"], ["fanvue-webhook-replay"], []),
     ("Translate", None, "Translating a message works; each Cell keeps its own translation cache.", ["/admin/translate"],
      [], []),
     ("Leak tracker", None,
@@ -139,10 +141,13 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["push-send", "bell-notices-to-control"], []),
     ("Proxies", "partial", "The list reads every Cell; a down Cell's Creators show as \"Cell down\". "
      "Add proxies through a Creator to choose its Cell. Existing proxy rows test and delete on the Cell where they are stored.",
-     ["/admin/proxies", "/admin/proxy-pool"], ["proxy-external-poll", "proxy-health-probe", "proxy-rebalance"], []),
-    ("Connect a Creator (sessions)", None,
-     "Re-linking a Creator already in the roster works. A new Creator (ticket 141) and Fansly session import "
-     "(platform not admitted) are refused in Cell mode.",
+     ["/admin/proxies", "/admin/proxy-pool", "POST /fleet/proxy-bindings"],
+     ["proxy-binding-inventory", "proxy-external-poll", "proxy-health-probe", "proxy-rebalance"], []),
+    ("Connect a Creator (sessions)", "partial",
+     "OnlyFans, Fansly and Privacy require a bound proxy. Fanvue may use one. "
+     "Fansly and Privacy use their bound proxies for session import and provider traffic in Cells. "
+     "A Relay crash between binding the proxy and saving the session loses the pending binding held in memory. "
+     "This can strand the proxy slot.",
      ["/admin/session", "/admin/reload-session", "/admin/accounts", "/api/of/v2/sessions", "/api/of/live-window",
       "POST /fleet/reservations", "POST /api/cell/reservations/handoff", "POST /fleet/accounts/left"],
      ["pump-supervisor", "reservation-activation-retry", "account-purge-resume", "creator-leave-resend"], []),
@@ -151,7 +156,10 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
       "/admin/fans", "/api/of/v2/giphy", "/api/of/v2/labels", "/api/of/v2/automation-restrict",
       "/admin/unconfirmed-sends", "/admin/copilot", "/api/of/v2/upload", "GET /img"],
      [], ["composer", "composer_shim", "restrict_ack", "native_schedule"]),
-    ("Mass messages", None, "Works per Creator, as today.",
+    ("Mass messages", "partial",
+     "In Cells, `broadcast_cell_refusal` blocks mass sends for Fansly, Fanvue and Privacy. "
+     "The same guard blocks scheduled broadcast cancellation for OnlyFans. Native OnlyFans broadcasts still work. "
+     "Privacy allows five mass sends per Creator per UTC day outside Cells. The quota row stays behind on carve or move.",
      ["/api/of/v2/messages", "/admin/mass-messages", "/admin/mass-exclude", "/admin/do-not-mass",
       "/admin/messages/detect-mass", "/admin/paid-messages"],
      ["automation:send_mass_message", "automation:mass_premade", "automation:unsend_messages"],
@@ -372,6 +380,14 @@ def render(doc: dict) -> str:
         status,
         "",
         "Release 1 splits the agency's Creators across several Relays (Cells).",
+        "OnlyFans, Fansly, Fanvue and Privacy run in Cells.",
+        "",
+        "Measured in the [10b container drill](../../deploy/fleet/tests/platforms-in-containers.sh) on founder on "
+        "2026-12-14 at `e704067e83` (exit 0). All 27 checks passed with zero guarded off-host attempts and zero double sends. "
+        "The drill covered connection, inbox, fixture DMs and replay after carve, move, restore and simulated failover.",
+        "The replay probe boots a sibling Relay using the destination's DB, sessions, proxy registry and placement. "
+        "The destination's Compose `.env` and `override.yml` are outside the replay check.",
+        "",
         "Most of the app works as today.",
         f"{len(by['off'])} parts are switched off and {len(by['partial'])} work with a gap.",
         "",

@@ -890,7 +890,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     skipped_raced += 1
                 continue
 
-            anchor = None if trigger is None else f"in:{trigger}:n{nudges}"
+            anchor = f"in:{anchor_id}:n{nudges}"
             lost = None
             for idx, part in enumerate(parts):
                 try:

@@ -115,15 +115,19 @@ def case_least_used_pick_then_sticky():
         for aid in ("acct-c", "acct-d"):
             got.add(proxy_health.assign_pool(aid, random.Random(seed))[0]["label"])
         assert got == labels, f"seed {seed}: a free proxy was skipped: {got}"
-    shared = proxy_health.assign_pool("acct-e")[0]["label"]
-    assert shared in labels
-    alone = next(a for a in ("acct-c", "acct-d") if proxy_registry.get_for_account(a)["label"] != shared)
-    freed = proxy_registry.get_for_account(alone)["label"]
-    proxy_registry.unbind_pool(alone)
+    before = proxy_registry.REGISTRY_PATH.read_bytes()
+    try:
+        proxy_health.assign_pool("acct-e")
+    except LookupError:
+        pass
+    else:
+        raise AssertionError("an exhausted platform cannot share an occupied slot")
+    assert proxy_registry.REGISTRY_PATH.read_bytes() == before
+    freed = proxy_registry.get_for_account("acct-c")["label"]
     for seed in range(10):
-        proxy_registry.unbind_pool(alone)
-        assert proxy_health.assign_pool(alone, random.Random(seed))[0]["label"] == freed
-    for aid in ("acct-c", "acct-d", "acct-e"):
+        proxy_registry.unbind_pool("acct-c")
+        assert proxy_health.assign_pool("acct-c", random.Random(seed))[0]["label"] == freed
+    for aid in ("acct-c", "acct-d"):
         proxy_registry.unbind_pool(aid)
     a, b, c = sorted(labels)
     for lbl in (a, b):
@@ -294,7 +298,8 @@ def case_park_pool_table():
     _reset(f"{L1}\n{L2}\n{L3}")
     a, b, c = (e["label"] for e in proxy_registry.pool_entries())
     proxy_registry.assign_account(a, CREATOR_A)
-    proxy_registry.assign_account(b, "busy")
+    account_registry.upsert_account("park-busy", platform="fansly")
+    proxy_registry.assign_account(b, "park-busy")
     park = proxy_registry.park_pool
     assert park(CREATOR_A, slow={b, c}, bad=set(), rng=random.Random(0))[0]["label"] == c
     assert park(CREATOR_A, slow={b, c}, bad=set()) == (proxy_registry.get_by_label(c), True)
@@ -540,7 +545,7 @@ def case_save_is_in_place():
         os.replace, os.rename = old_replace, old_rename
     assert path.stat().st_ino == inode, "save replaced the file instead of writing it in place"
     assert proxy_registry.get_by_label("after") is not None and len(proxy_registry.pool_entries()) == 2
-    assert [f.name for f in path.parent.iterdir()] == ["proxies.json"]
+    assert {f.name for f in path.parent.iterdir()} == {"proxies.json", "proxies.json.lock"}
 
 
 def case_pool_errors_are_scrubbed():
@@ -1042,11 +1047,14 @@ def case_assign_fallback_table():
 
     def pool(label, tier, ids):
         return {**_e(label, f"{label}.invalid", ids=ids), "pool": True, "tier": tier}
+    fansly, fanvue, privacy = ("fallback-fansly", "fallback-fanvue", "fallback-privacy")
+    for aid, platform in ((fansly, "fansly"), (fanvue, "fanvue"), (privacy, "privacy")):
+        account_registry.upsert_account(aid, platform=platform)
     rows = [
-        ([("d", 0, []), ("f", 0, ["1", "2", "3"])], "df", "d", {}, "f", []),
-        ([("d", 0, []), ("f", 0, []), ("u", 0, ["1", "2"])], "df", "d", {"u": False}, "u", ["u"]),
-        ([("d", 0, []), ("f", 1, ["1"])], "df", "d", {}, "f", []),
-        ([("f", 0, ["1"]), ("g", 1, [])], "fg", "", {}, "f", []),
+        ([("d", 0, []), ("f", 0, [fansly, fanvue, privacy])], "df", "d", {}, "f", []),
+        ([("d", 0, []), ("f", 0, []), ("u", 0, [fansly, fanvue])], "df", "d", {"u": False}, "u", ["u"]),
+        ([("d", 0, []), ("f", 1, [fansly])], "df", "d", {}, "f", []),
+        ([("f", 0, [fansly]), ("g", 1, [])], "fg", "", {}, "f", []),
         ([("d", 0, ["1"]), ("e", 0, [])], "de", "de", {}, "e", []),
     ]
     for entries, bad, dead, answers, want, probed in rows:
@@ -1066,12 +1074,14 @@ def case_tier_order_table():
     text = "t-a.invalid:1,t-b.invalid:1,|,t-c.invalid:1,t-d.invalid:1,|,t-e.invalid:1,t-f.invalid:1"
     name_of = dict(zip(_labels(text), "abcdef"))
     nogeo = lambda p: None  # noqa: E731
+    for name, platform in (("a", "fansly"), ("b", "fanvue"), ("c", "privacy"), ("e", "onlyfans")):
+        account_registry.upsert_account(f"tier-{name}", platform=platform)
 
     def setup():
         _reset(text)
         by = {v: k for k, v in name_of.items()}
-        for aid, n in (("1", "a"), ("2", "b"), ("3", "c"), ("4", "e")):
-            proxy_registry.assign_account(by[n], aid)
+        for n in "abce":
+            proxy_registry.assign_account(by[n], f"tier-{n}")
         assert [p["tier"] for p in proxy_registry.pool_entries()] == [0, 0, 1, 1, 2, 2]
         return by
 
@@ -1082,8 +1092,8 @@ def case_tier_order_table():
         ("7", "", "", "a", "a"),
         ("7", "", "a", "b", "ab"),
         ("7", "", "ab", "d", "ab"),
-        ("4", "e", "", "f", "f"),
-        ("4", "e", "f", "a", "fa"),
+        ("tier-e", "e", "", "f", "f"),
+        ("tier-e", "e", "f", "a", "fa"),
     ]:
         by, seen = setup(), []
         p, kept = proxy_registry.assign_pool(aid, bad=set(), dead=set(), due={by[n] for n in due}, geo=nogeo,
@@ -1116,12 +1126,14 @@ def case_pool_rows_carry_speed_and_creator_count_never_the_proxy():
     import proxy_health_decide
     _reset(f"{L1},{L2},{L3}")
     first = proxy_registry.pool_entries()[0]["label"]
-    account_registry.upsert_account("pool-watcher-1", role=account_registry.ROLE_WATCHER)
-    for aid in (CREATOR_A, CREATOR_B, "pool-watcher-1", "deleted-creator-9"):
-        proxy_registry.assign_account(first, aid)
-    proxy_health._state[first] = {**proxy_health_decide.blank(), "probe": {"ok": True, "ttfb_ms": 321},
-                                  "probed_at": proxy_health._now()}
+    account_registry.upsert_account(CREATOR_A, platform="fansly")
+    account_registry.upsert_account(CREATOR_B, platform="fanvue")
+    account_registry.upsert_account("pool-watcher-1", platform="privacy", role=account_registry.ROLE_WATCHER)
     try:
+        for aid in (CREATOR_A, CREATOR_B, "pool-watcher-1", "deleted-creator-9"):
+            proxy_registry.assign_account(first, aid)
+        proxy_health._state[first] = {**proxy_health_decide.blank(), "probe": {"ok": True, "ttfb_ms": 321},
+                                      "probed_at": proxy_health._now()}
         for client, mine in ((OWNER_A, CREATOR_A), (OWNER_B, CREATOR_B)):
             r = client.get("/admin/proxies")
             rows = r.json()["pool"]["proxies"]
@@ -1134,6 +1146,9 @@ def case_pool_rows_carry_speed_and_creator_count_never_the_proxy():
         assert row["creators"] == 2 and row["ttfb_ms"] == 321, f"live Creators only, no Watcher or stale id: {rows}"
     finally:
         proxy_health._state.pop(first, None)
+        _reset()
+        account_registry.upsert_account(CREATOR_A, platform="onlyfans")
+        account_registry.upsert_account(CREATOR_B, platform="onlyfans")
 
 
 def _down(label: str) -> list[str]:
@@ -1157,9 +1172,10 @@ def case_custom_row_shows_last_failover_clamped_to_the_viewer():
     proxy_registry.upsert({"label": "mine-2", "host": "custom2.invalid", "port": 9001, "user_id": IDS["agency_a_owner"]})
     proxy_registry.upsert({"label": "shared-1", "host": "shared1.invalid", "port": 9002})
     proxy_registry.upsert({"label": "shared-2", "host": "shared2.invalid", "port": 9003})
-    proxy_registry.assign_account("mine", CREATOR_A)
-    proxy_registry.assign_account("mine", CREATOR_B)
+    account_registry.upsert_account(CREATOR_B, platform="fansly")
     try:
+        proxy_registry.assign_account("mine", CREATOR_A)
+        proxy_registry.assign_account("mine", CREATOR_B)
         assert sorted(_down("mine")) == sorted([CREATOR_A, CREATOR_B])
         assert _last_failover(OWNER_A, "mine")["moved"] == [{"account_id": CREATOR_A, "to": "mine-2"}]
         proxy_registry.assign_account("shared-1", CREATOR_A)
@@ -1172,6 +1188,8 @@ def case_custom_row_shows_last_failover_clamped_to_the_viewer():
         proxy_registry.upsert(dict(CUSTOM))
         assert _last_failover(OWNER_A, "mine") is None, "a new proxy under a deleted label starts clean"
     finally:
+        _reset()
+        account_registry.upsert_account(CREATOR_B, platform="onlyfans")
         for label in ("mine", "mine-2", "shared-1", "shared-2"):
             proxy_health._state.pop(label, None)
 

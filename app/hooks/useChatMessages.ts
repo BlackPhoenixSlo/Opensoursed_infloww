@@ -74,6 +74,10 @@ export function liveHeadFetched(accountId: string, fanId: FanId): boolean {
   return heads.has(`${accountId}:${fanId}`);
 }
 
+export function forgetThreadHead(accountId: string, fanId: FanId): void {
+  heads.delete(`${accountId}:${fanId}`);
+}
+
 function headCursor(head: ThreadHead | undefined, data: OFMessage[] | undefined): FanId | null {
   if (!head || !data) return null;
   return head.continuation ?? (data.some((m) => sameUserId(m.id, head.oldest)) ? head.oldest : null);
