@@ -4,7 +4,7 @@
 import { useEffect, useReducer, useRef } from "react";
 import { sameUserId } from "@/lib/fanId";
 import { registerIdentityReset } from "@/lib/identityReset";
-import { cachedImg, imgIdentity, rememberImg } from "@/lib/imgBlobs";
+import { cachedImg, imgIdentity, isCacheableImgResp, rememberImg } from "@/lib/imgBlobs";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { MEDIA_TILE_INIT, mediaTileLoadKey, mediaTileReducer } from "./mediaTileState";
@@ -105,7 +105,7 @@ export function MediaTile({
     let cancelled = false;
     let stopObserving: (() => void) | null = null;
 
-    const fetchOnce = async (urlToFetch: string, allowFallback: boolean): Promise<Blob | null> => {
+    const fetchOnce = async (urlToFetch: string, allowFallback: boolean): Promise<{ blob: Blob; cacheable: boolean } | null> => {
       const resp = await fetch(urlToFetch, {
         signal: ctrl.signal,
         priority: eager ? "high" : "low",
@@ -121,10 +121,10 @@ export function MediaTile({
       }
       const hash = resp.headers.get("x-img-hash");
       if (hash && mediaId != null) rememberMediaHash(String(mediaId), hash);
-      return await resp.blob();
+      return { blob: await resp.blob(), cacheable: isCacheableImgResp(resp) };
     };
 
-    const load = async (): Promise<Blob | null> => {
+    const load = async (): Promise<{ blob: Blob; cacheable: boolean } | null> => {
       const knownHash = mediaId != null ? mediaIdToHash.get(String(mediaId)) : undefined;
       const initial = knownHash
         ? rewriteToByHash(urlRef.current, knownHash)
@@ -136,7 +136,18 @@ export function MediaTile({
       const shared = cachedImg(identity);
       let blob = shared ? await shared : null;
       if (cancelled) return;
-      if (!blob) blob = await rememberImg(identity, load());
+      if (!blob) {
+        let transient: Blob | null = null;
+        const cached = await rememberImg(identity, load().then((res) => {
+          if (!res) return null;
+          if (!res.cacheable) {
+            transient = res.blob;
+            return null;
+          }
+          return res.blob;
+        }));
+        blob = cached ?? transient;
+      }
       // Aborted (chat switch, scroll-away) is not a failure: don't paint the failed state.
       if (cancelled) return;
       if (blob) {

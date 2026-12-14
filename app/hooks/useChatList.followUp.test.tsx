@@ -6,11 +6,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StampedPage } from "@/lib/chatsCache";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { FOLLOW_UP_MS } from "@/lib/cellInbox";
-import { askCells, forgetCellMap, loadCellMap, onFollowUp, useDownCells } from "@/lib/cellMap";
+import { askCells, forgetCellMap, loadCellMap, onFollowUp, setCellQuietMsForTests, useDownCells } from "@/lib/cellMap";
 import { relay, RelayError } from "@/lib/relay";
 import { followUpCellPage, spliceCellHeads, useChatList } from "./useChatList";
 
 const accounts = [{ id: "10", platform: "onlyfans" as const }];
+beforeEach(() => setCellQuietMsForTests(0));
+
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ scope: { kind: "all" } }) }));
 vi.mock("@/hooks/useAccounts", () => ({
   useAccounts: () => ({ data: { accounts } }),

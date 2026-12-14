@@ -4,7 +4,7 @@ export const VAULT_SHEET = {
   duration: "md:bottom-[6px] md:right-[6px]",
 } as const;
 
-export const VAULT_CARD_GREYED = "absolute inset-0 bg-bg/60 backdrop-grayscale pointer-events-none";
+export const VAULT_CARD_GREYED = "absolute inset-0 bg-bg/65 pointer-events-none";
 
 const CARD_ROUND = "w-5 h-5 rounded-full bg-black/60 text-white grid place-items-center text-[11px] leading-none select-none";
 export const VAULT_CARD_INFO = `absolute top-1.5 right-1.5 ${CARD_ROUND} hover:bg-black/85 cursor-pointer`;

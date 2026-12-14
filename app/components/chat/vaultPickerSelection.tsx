@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import type { VaultMedia } from "@/lib/relay";
-import { proxyImage, proxyMediaThumb } from "@/lib/mediaUrl";
+import { proxyImage, proxyMediaThumb, thumbWidth } from "@/lib/mediaUrl";
 import { HOVER_DELAY_MS } from "@/hooks/useHoverPreview";
 
 export const KEYBOARD_HINT = "Shift-click for a range · arrows to move";
@@ -124,7 +124,7 @@ function photoHoverThumb(m: VaultMedia, accountId: string | null): string {
 }
 
 export function photoPreviewSrc(m: VaultMedia, accountId: string | null): string {
-  return proxyImage(m.files?.preview?.url || m.files?.full?.url, accountId, m.id) || photoHoverThumb(m, accountId);
+  return proxyImage(m.files?.preview?.url || m.files?.full?.url, accountId, m.id, thumbWidth(PANEL), "contain") || photoHoverThumb(m, accountId);
 }
 
 const PANEL = 420;

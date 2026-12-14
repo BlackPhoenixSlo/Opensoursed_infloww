@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { subscribeToStorage } from "@/lib/storageSync";
+import { releaseVideo } from "@/components/chat/VaultGifLoop";
 import { isVideoQuality, lightboxBox, type VideoQuality, type VideoRendition } from "@/lib/videoQuality";
 import { cn } from "@/lib/utils";
 
@@ -41,9 +42,14 @@ export function useQualityVideo(renditions: readonly VideoRendition[]) {
   const canSwitch = available.length > 1;
 
   const video = useRef<HTMLVideoElement | null>(null);
+  const lastVideo = useRef<HTMLVideoElement | null>(null);
+  const srcRef = useRef(src);
+  srcRef.current = src;
+  const pausedByHide = useRef(false);
   const resume = useRef<{ t: number; play: boolean } | null>(null);
   const ref = useCallback((el: HTMLVideoElement | null) => {
     video.current = el;
+    if (el) lastVideo.current = el;
     if (!el || !src) return;
     // Ref cleanup runs before React swaps the source, while the old playhead is still readable.
     return () => {
@@ -55,8 +61,28 @@ export function useQualityVideo(renditions: readonly VideoRendition[]) {
     };
   }, [src]);
   useEffect(() => {
-    const el = video.current;
-    return () => el?.pause();
+    const mounted = video.current ?? lastVideo.current;
+    if (mounted && srcRef.current && !mounted.getAttribute("src")) {
+      mounted.setAttribute("src", srcRef.current);
+    }
+    const onVis = () => {
+      const el = video.current;
+      if (!el) return;
+      if (document.hidden) {
+        if (!el.paused && !el.ended) {
+          pausedByHide.current = true;
+          el.pause();
+        }
+      } else if (pausedByHide.current) {
+        pausedByHide.current = false;
+        el.play().catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      if (lastVideo.current) releaseVideo(lastVideo.current);
+    };
   }, []);
   const [aspect, setAspect] = useState<number | null>(null);
   const onLoadedMetadata = () => {

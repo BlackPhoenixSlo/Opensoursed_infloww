@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { relay, toChoice, type TaggedCreatorChoice, type TaggedFriendUsersResp } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import { useInflowwPalette } from "./InflowwPalette";
 import { POP_HEAD, POP_PRIMARY, POP_ROW } from "./ComposerToolbar";
@@ -144,7 +144,7 @@ export function TagCreatorsPopover({
         )}
         {rows.map((c) => {
           const isSel = selectedIds.has(c.id);
-          const avatar = proxyImage(c.avatar, accountId);
+          const avatar = proxyImage(c.avatar, accountId, null, thumbWidth(40), "cover");
           return (
             <button
               key={c.id}

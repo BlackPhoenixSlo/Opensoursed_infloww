@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { useCancelScheduled, useScheduledMessages } from "@/hooks/useScheduledMessages";
 import { stripOFHtml } from "@/lib/ofHtml";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { type FanId } from "@/lib/fanId";
 import { MP } from "@/lib/messagesPro";
@@ -77,7 +77,7 @@ export function ScheduledForChat({
                   <div className="flex items-start gap-2">
                     {firstThumb && (
                       <img
-                        src={proxyImage(firstThumb, accountId)}
+                        src={proxyImage(firstThumb, accountId, null, thumbWidth(48), "cover")}
                         alt=""
                         loading="lazy"
                         decoding="async"

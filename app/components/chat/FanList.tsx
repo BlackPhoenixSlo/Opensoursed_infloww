@@ -59,7 +59,7 @@ import { badgeUnreadView, chatAccountOf, chatRowKey, UNREAD_VIEW_MAX_AGE_MS, typ
 import { relayNow } from "@/lib/ageClock";
 import { describeLoadError, isDeepRefused, isRateLimited, setRelayFocus, type OFChatItem } from "@/lib/relay";
 import { INTENT_EVENTS, mayAutoPage, scrollGesture, type IntentEvent, type ListCaller } from "@/hooks/chatListLoadMore";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
 import { excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
@@ -652,7 +652,7 @@ export function FanList({
           const cached = qc.getQueryData<OFUserName | null>(ofUserNameKey(aid, c.withUser.id));
           const raw = c.withUser.avatar || cached?.avatar || null;
           if (!raw) continue;
-          const url = proxyImage(raw, aid, null, 120);
+          const url = proxyImage(raw, aid, null, thumbWidth(40), "cover");
           if (!url || preWarmedRef.current.has(url)) continue;
           preWarmedRef.current.add(url);
           const img = new Image();

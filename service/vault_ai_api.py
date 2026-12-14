@@ -7,11 +7,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from sqlalchemy import and_, case, func, literal, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
+import img_wire
 import of_chat_vault_slim
 import vault_ai_vision
 import vault_cache
@@ -517,18 +518,31 @@ async def sync_from_of(account_id: str = Query(...), of_folder_id: int | None = 
 
 
 
+def _still_wire(request: Request) -> tuple[int | None, str | None, bool]:
+    width = img_wire.parse_width_param(request.query_params.get("w"))
+    fit = img_wire.parse_fit_param(request.query_params.get("fit")) if width is not None else None
+    want_webp = width is not None and img_wire.is_enabled() and img_wire.accepts_webp(request.headers.get("accept"))
+    return width, fit, want_webp
+
+
 @router.get("/admin/vault-ai/thumb")
-async def vault_thumb(account_id: str = Query(...), media_id: int = Query(...), stored: bool = Query(False)):
+async def vault_thumb(
+    request: Request,
+    account_id: str = Query(...),
+    media_id: int = Query(...),
+    stored: bool = Query(False),
+):
     """The 300px square — the grid + picker tile."""
     assert_account_owned(account_id)
     await assert_media_visible(account_id, media_id)
+    width, fit, want_webp = _still_wire(request)
     return await vault_stills.serve(
         account_id, media_id, vault_stills.thumb_path(account_id, media_id),
-        vault_frames.pick_thumb, stored=stored)
+        vault_frames.pick_thumb, stored=stored, width=width, fit=fit, want_webp=want_webp)
 
 
 @router.get("/admin/vault-ai/image")
-async def vault_image(account_id: str = Query(...), media_id: int = Query(...)):
+async def vault_image(request: Request, account_id: str = Query(...), media_id: int = Query(...)):
     """The FULL-FRAME image (~960x1280) — the review UI shows THIS, never the
     /thumb crop.
 
@@ -541,13 +555,15 @@ async def vault_image(account_id: str = Query(...), media_id: int = Query(...)):
     reviewer sees precisely the frame the reading was made on."""
     assert_account_owned(account_id)
     await assert_media_visible(account_id, media_id)
+    width, fit, want_webp = _still_wire(request)
     return await vault_stills.serve(
         account_id, media_id, vault_stills.image_path(account_id, media_id),
-        vault_frames.pick_image)
+        vault_frames.pick_image, width=width, fit=fit, want_webp=want_webp)
 
 
 @router.get("/admin/vault-ai/poster")
 async def vault_poster(
+    request: Request,
     account_id: str = Query(...), media_id: int = Query(...), i: int = Query(0, ge=0),
 ):
     """Frame `i` of a DRM video's hover slideshow. The cache fills as you browse;
@@ -562,9 +578,10 @@ async def vault_poster(
     safe source and the one that survives an expired signature."""
     assert_account_owned(account_id)
     await assert_media_visible(account_id, media_id)
+    width, fit, want_webp = _still_wire(request)
     return await vault_stills.serve(
         account_id, media_id, vault_stills.poster_path(account_id, media_id, i),
-        vault_frames.pick_poster(i))
+        vault_frames.pick_poster(i), width=width, fit=fit, want_webp=want_webp)
 
 
 def _ai_fields_view(item: VaultItem) -> dict[str, Any] | None:

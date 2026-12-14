@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -39,4 +40,51 @@ it("preserves the other player's playhead and playing state when quality changes
   fireEvent.loadedMetadata(el);
   expect(el.currentTime).toBe(22);
   expect(play.mock.contexts).toContain(el);
+});
+
+it("releases the video decoder on unmount, pauses on hide and resumes on visible only if it was playing", () => {
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const { container, unmount } = render(<ViewerVideo media={media} accountId={null} />);
+  const el = container.querySelector("video")!;
+  expect(el.getAttribute("src")).toContain("240.mp4");
+
+  let isPaused = true;
+  Object.defineProperty(el, "paused", { configurable: true, get: () => isPaused });
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(pause).not.toHaveBeenCalled();
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(play).not.toHaveBeenCalled();
+
+  isPaused = false;
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(pause).toHaveBeenCalledTimes(1);
+  isPaused = true;
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(play).toHaveBeenCalledTimes(1);
+
+  unmount();
+  expect(el.getAttribute("src")).toBeNull();
+  expect(load).toHaveBeenCalled();
+});
+
+it("keeps src attached after React StrictMode mount/cleanup/remount and releases on real unmount", () => {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const { container, unmount } = render(
+    <StrictMode>
+      <ViewerVideo media={media} accountId={null} />
+    </StrictMode>,
+  );
+  const el = container.querySelector("video")!;
+  expect(el.getAttribute("src")).toContain("240.mp4");
+
+  unmount();
+  expect(el.getAttribute("src")).toBeNull();
+  expect(load).toHaveBeenCalled();
 });

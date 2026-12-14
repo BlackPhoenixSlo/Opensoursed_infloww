@@ -6,6 +6,7 @@ import {
   FOLLOWER_TIMEOUT_MS,
   HIDDEN_STEAL_DELAY_MS,
   matchesSseScope,
+  PROBE_TIMEOUT_MS,
   unionSseScopes,
 } from "./sseShare";
 
@@ -155,13 +156,17 @@ describe("eventBus multi-window shared SSE leader", () => {
   }
 
   const live = () => FakeEventSource.all.filter((e) => e.readyState === FakeEventSource.OPEN);
+  const flush = async () => {
+    for (let r = 0; r < 4; r++) {
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      await new Promise((res) => setImmediate(res));
+    }
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
   const tick = async (ms = 80) => {
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-    await new Promise((r) => setImmediate(r));
+    await flush();
     vi.advanceTimersByTime(ms);
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-    await new Promise((r) => setImmediate(r));
-    for (let i = 0; i < 6; i++) await Promise.resolve();
+    await flush();
   };
 
   beforeEach(() => {
@@ -183,6 +188,7 @@ describe("eventBus multi-window shared SSE leader", () => {
     }
     delete (navigator as { locks?: unknown }).locks;
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -289,6 +295,20 @@ describe("eventBus multi-window shared SSE leader", () => {
   });
 
   it("steals leadership when leader is hidden or frozen, demoting old leader on AbortError and re-queuing it as follower", async () => {
+    const origPost = BroadcastChannel.prototype.postMessage;
+    let leaderId = "";
+    let forceHiddenLeader = false;
+    let dropLeaderHb = false;
+    const bcSpy = vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, msg: unknown) {
+      const m = msg as { type?: string; from?: string; visible?: boolean } | null;
+      if (m?.type === "claim" && m.from && !leaderId) leaderId = m.from;
+      if (dropLeaderHb && m?.type === "hb") return;
+      if (forceHiddenLeader && m?.type === "hb" && m.from === leaderId) {
+        return origPost.call(this, { ...m, visible: false });
+      }
+      return origPost.call(this, msg);
+    });
+
     const t1 = await openTab("u1");
     const t2 = await openTab("u1");
 
@@ -308,10 +328,15 @@ describe("eventBus multi-window shared SSE leader", () => {
     await tick(100);
     expect(live()).toHaveLength(1);
 
+    forceHiddenLeader = true;
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
-    await tick(HIDDEN_STEAL_DELAY_MS + 50);
+
+    await tick(PROBE_TIMEOUT_MS + 100);
+    expect(locks.stealCalls).toHaveLength(0);
+
+    await tick(HIDDEN_STEAL_DELAY_MS - PROBE_TIMEOUT_MS + 50);
     await tick(80);
 
     expect(locks.stealCalls.length).toBeGreaterThanOrEqual(1);
@@ -319,6 +344,7 @@ describe("eventBus multi-window shared SSE leader", () => {
     expect(live()).toHaveLength(1);
     expect(live()[0].url).toContain("last_event_id=e1.30");
 
+    forceHiddenLeader = false;
     live()[0].onopen?.();
     live()[0].emit("api2_chat_message", "e1.31", JSON.stringify({ __account_id: "A", n: "from-t2" }));
     await tick(APPLY_WINDOW_MS + 20);
@@ -329,18 +355,101 @@ describe("eventBus multi-window shared SSE leader", () => {
     t3.events.eventBus.setScope("all");
     await tick(100);
     const stealsBefore = locks.stealCalls.length;
-    const origPost = BroadcastChannel.prototype.postMessage;
-    vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, msg: unknown) {
-      if ((msg as { type?: string })?.type === "hb") return;
-      return origPost.call(this, msg);
-    });
+    dropLeaderHb = true;
     await tick(FOLLOWER_TIMEOUT_MS + 100);
     await tick(80);
     expect(locks.stealCalls.length).toBeGreaterThan(stealsBefore);
     expect(live()).toHaveLength(1);
+    bcSpy.mockRestore();
   });
 
-  it("broadcasts ping cursor, never broadcasts cursor covering still-buffered frames, and adopts fresh remote cursor on takeover", async () => {
+  it("steals after PROBE_TIMEOUT_MS when a hidden leader stops answering heartbeat probes", async () => {
+    const origPost = BroadcastChannel.prototype.postMessage;
+    let frozenLeaderId = "";
+    let freezeLeader = false;
+    const probesSeen: number[] = [];
+    const bcSpy = vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, msg: unknown) {
+      const m = msg as { type?: string; from?: string; nonce?: number } | null;
+      if (m?.type === "claim" && m.from && !frozenLeaderId) frozenLeaderId = m.from;
+      if (m?.type === "probe" && typeof m.nonce === "number") probesSeen.push(m.nonce);
+      if (freezeLeader && m?.from === frozenLeaderId) return;
+      return origPost.call(this, msg);
+    });
+
+    const t1 = await openTab("u1");
+    const t2 = await openTab("u1");
+
+    t1.events.eventBus.setScope("all");
+    await tick(80);
+    const sock1 = live()[0];
+    sock1.onopen?.();
+    sock1.emit("ping", "e1.60", JSON.stringify({ id: "e1.60", ts: Date.now() / 1000 }));
+    await tick(20);
+
+    t2.events.eventBus.setScope("all");
+    await tick(100);
+    expect(live()).toHaveLength(1);
+
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await tick(20);
+
+    freezeLeader = true;
+    probesSeen.length = 0;
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    await tick(PROBE_TIMEOUT_MS - 100);
+    expect(probesSeen.length).toBeGreaterThanOrEqual(1);
+    expect(locks.stealCalls).toHaveLength(0);
+
+    await tick(200);
+    await tick(80);
+    expect(locks.stealCalls).toHaveLength(1);
+    expect(sock1.readyState).toBe(FakeEventSource.CLOSED);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].url).toContain("last_event_id=e1.60");
+    bcSpy.mockRestore();
+  });
+
+  it("ignores stale pre-freeze hb without replyTo and steals on fresh visible tab open when leader is frozen", async () => {
+    const origPost = BroadcastChannel.prototype.postMessage;
+    let frozenLeaderId = "";
+    let freezeLeader = false;
+    vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, msg: unknown) {
+      const m = msg as { type?: string; from?: string } | null;
+      if (m?.type === "claim" && m.from && !frozenLeaderId) frozenLeaderId = m.from;
+      if (freezeLeader && m?.from === frozenLeaderId) return;
+      return origPost.call(this, msg);
+    });
+
+    const t1 = await openTab("u1");
+    t1.events.eventBus.setScope("all");
+    await tick(80);
+    const sock1 = live()[0];
+    sock1.onopen?.();
+    sock1.emit("ping", "e1.65", JSON.stringify({ id: "e1.65", ts: Date.now() / 1000 }));
+    await tick(20);
+
+    freezeLeader = true;
+    const t2 = await openTab("u1");
+    t2.events.eventBus.setScope("all");
+    await flush();
+
+    const ch = new BroadcastChannel("chatterly-sse-v1:u:u1:legacy");
+    origPost.call(ch, { type: "hb", from: frozenLeaderId, visible: false, lastEventId: "e1.65" });
+    await flush();
+    ch.close();
+
+    await tick(PROBE_TIMEOUT_MS + 50);
+    await tick(80);
+    expect(locks.stealCalls).toHaveLength(1);
+    expect(sock1.readyState).toBe(FakeEventSource.CLOSED);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].url).toContain("last_event_id=e1.65");
+  });
+
+  it("broadcasts ping cursor alone so follower resumes from ping id without later frames", async () => {
     const t1 = await openTab("u1");
     const t2 = await openTab("u1");
 
@@ -353,21 +462,69 @@ describe("eventBus multi-window shared SSE leader", () => {
     await tick(100);
     expect(live()).toHaveLength(1);
 
-    sock1.emit("ping", "e1.50", JSON.stringify({ id: "e1.50", ts: Date.now() / 1000 }));
+    sock1.emit("ping", "e1.77", JSON.stringify({ id: "e1.77", ts: Date.now() / 1000 }));
     await tick(20);
 
-    t1.events.eventBus.on("api2_chat_message", () => {});
-    t2.events.eventBus.on("api2_chat_message", () => {});
-    sock1.emit("api2_chat_message", "e1.51", JSON.stringify({ __account_id: "A", n: 1 }));
-    sock1.emit("api2_chat_message", "e1.52", JSON.stringify({ __account_id: "A", n: 2 }));
-    sock1.emit("api2_chat_message", "e1.53", JSON.stringify({ __account_id: "A", n: 3 }));
-    await new Promise((r) => setImmediate(r));
     t1.events.eventBus.unwatch();
     await tick(120);
 
     expect(live()).toHaveLength(1);
-    expect(live()[0].url).toContain("last_event_id=e1.52");
-    expect(live()[0].url).not.toContain("e1.53");
+    expect(live()[0].url).toContain("last_event_id=e1.77");
+  });
+
+  it("never broadcasts a cursor covering still-buffered frames across ping, error, or sudden leader pagehide", async () => {
+    const t1PageHide: (() => void)[] = [];
+    const origAddWin = window.addEventListener.bind(window);
+    const winSpy = vi.spyOn(window, "addEventListener").mockImplementation((type, fn, opts) => {
+      if (type === "pagehide" && typeof fn === "function") t1PageHide.push(fn as () => void);
+      return origAddWin(type, fn, opts);
+    });
+
+    const t1 = await openTab("u1");
+    t1.events.eventBus.setScope("all");
+    await tick(80);
+    winSpy.mockRestore();
+    expect(t1PageHide.length).toBeGreaterThanOrEqual(1);
+
+    const sock1 = live()[0];
+    sock1.onopen?.();
+
+    const t2 = await openTab("u1");
+    t2.events.eventBus.setScope("all");
+    await tick(100);
+    expect(live()).toHaveLength(1);
+
+    t1.events.eventBus.on("api2_chat_message", () => {});
+    t2.events.eventBus.on("api2_chat_message", () => {});
+    sock1.emit("api2_chat_message", "e1.81", JSON.stringify({ __account_id: "A", n: 1 }));
+    sock1.emit("api2_chat_message", "e1.82", JSON.stringify({ __account_id: "A", n: 2 }));
+    await new Promise((r) => setImmediate(r));
+
+    const seenCursors: string[] = [];
+    const origPost = BroadcastChannel.prototype.postMessage;
+    const bcSpy = vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, msg: unknown) {
+      const id = (msg as { lastEventId?: string } | null)?.lastEventId;
+      if (id) seenCursors.push(id);
+      return origPost.call(this, msg);
+    });
+
+    sock1.emit("api2_chat_message", "e1.83", JSON.stringify({ __account_id: "A", n: 3 }));
+    sock1.emit("ping", "e1.84", JSON.stringify({ id: "e1.84", ts: Date.now() / 1000 }));
+    sock1.onerror?.();
+    await new Promise((r) => setImmediate(r));
+
+    expect(seenCursors).not.toContain("e1.83");
+    expect(seenCursors).not.toContain("e1.84");
+    bcSpy.mockRestore();
+
+    for (const fn of t1PageHide) fn();
+    await tick(120);
+
+    expect(live()).toHaveLength(2);
+    const followerSock = live().find((s) => s !== sock1)!;
+    expect(followerSock.url).toContain("last_event_id=e1.82");
+    expect(followerSock.url).not.toContain("e1.83");
+    expect(followerSock.url).not.toContain("e1.84");
   });
 
   it("recreates the share peer on pageshow persisted after bfcache pagehide", async () => {

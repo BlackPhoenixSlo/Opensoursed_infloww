@@ -22,7 +22,7 @@ import { decodeChatsKey, keyHoldsAccount } from "@/lib/chatsCache";
 import { fmtCents } from "@/lib/messageFormat";
 import { currencySign, fmtPrice, minorDigits, money } from "@/lib/format";
 import { relay, SALARY_FREQUENCIES, type OFChatItem } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type FanId } from "@/lib/fanId";
 import { MP, PINNED_INSIGHTS } from "@/lib/messagesPro";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
@@ -234,7 +234,7 @@ export const FanDrawer = memo(function FanDrawer({
   const displayName = fanName([...fanSources(chat.withUser, profile, fan), { name }], fanId);
 
   // OF signs CDN URLs for the account's egress IP: go through the relay's /img
-  const avatar = proxyImage(chat.withUser.avatar || fan?.avatar_url, accountId) || null;
+  const avatar = proxyImage(chat.withUser.avatar || fan?.avatar_url, accountId, null, thumbWidth(48), "cover") || null;
 
   const sub = ofUserQ.data?.subscribedOnData;
   const subStatus = interpretSubStatus(

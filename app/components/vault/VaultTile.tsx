@@ -9,7 +9,7 @@ import { tilePreview } from "@/components/chat/vaultTilePreview";
 import { HOVER_DELAY_MS, SCRUB_FRAMES, useHoverPreview } from "@/hooks/useHoverPreview";
 import { type ThumbRetry } from "@/hooks/useThumbAutoRefresh";
 import { type VaultMedia } from "@/lib/relay";
-import { proxyImage, proxyScrubFrame } from "@/lib/mediaUrl";
+import { proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
 import { fmtDuration } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 
@@ -115,7 +115,7 @@ export default function VaultTile({
           // eslint-disable-next-line @next/next/no-img-element
           <img
             key={`pf-${idx}`}
-            src={proxyImage(u, accountId, m.id)}
+            src={proxyImage(u, accountId, m.id, thumbWidth(180), "cover")}
             alt=""
             aria-hidden
             decoding="async"

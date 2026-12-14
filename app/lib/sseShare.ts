@@ -4,6 +4,7 @@ import { resolveShareToken } from "./shareToken";
 export const LEADER_HEARTBEAT_MS = 10_000;
 export const FOLLOWER_TIMEOUT_MS = 25_000;
 export const HIDDEN_STEAL_DELAY_MS = 15_000;
+export const PROBE_TIMEOUT_MS = 1_000;
 
 export function canShareSse(channelKey?: string | null): boolean {
   return (
@@ -67,7 +68,8 @@ type ShareMsg =
   | { type: "peer"; id: string; scope: Scope | null; idle: boolean }
   | { type: "sub"; id: string; eventType: string }
   | { type: "bye"; id: string }
-  | { type: "hb"; from: string; visible: boolean; lastEventId: string }
+  | { type: "hb"; from: string; visible: boolean; lastEventId: string; replyTo?: number }
+  | { type: "probe"; from: string; nonce: number }
   | { type: "cursor"; from: string; lastEventId: string }
   | { type: "events"; from: string; events: Queued[]; lastEventId: string }
   | { type: "state"; from: string; connected: boolean; visible: boolean; lastEventId: string }
@@ -111,6 +113,9 @@ export class SseSharePeer {
   private hbTimer: ReturnType<typeof setTimeout> | null = null;
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private stealTimer: ReturnType<typeof setTimeout> | null = null;
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  private probeSeq = 0;
+  private pendingProbe: number | null = null;
   private peers = new Map<string, PeerInfo>();
   private extraTypes = new Set<string>();
   private listenersOff: (() => void) | null = null;
@@ -174,11 +179,23 @@ export class SseSharePeer {
       return;
     }
     this.post({ type: "hello", id: this.id, scope, idle, types, lastEventId: this.cb.readLastEventId() });
+    if (!this.sawRemoteLeader && docVisible()) {
+      void Promise.resolve().then(() => Promise.resolve()).then(() => {
+        if (!this.disposed && !this.leader && !this.sawRemoteLeader && docVisible()) {
+          this.probeLeader();
+        }
+      });
+    }
   }
 
   poke(): void {
     if (this.leader) return;
+    if (this.sawRemoteLeader) {
+      this.probeLeader();
+      return;
+    }
     this.post({ type: "hello", id: this.id, scope: this.localScope, idle: this.localIdle, types: this.localTypes, lastEventId: this.cb.readLastEventId() });
+    if (docVisible()) this.probeLeader();
   }
 
   broadcastSub(eventType: string): void {
@@ -212,6 +229,7 @@ export class SseSharePeer {
     this.clearHeartbeat();
     this.clearFollowerWatchdog();
     this.clearStealTimer();
+    this.clearProbeTimer();
     this.waitAbort?.abort();
     this.waitAbort = null;
     this.post({ type: "bye", id: this.id });
@@ -236,6 +254,7 @@ export class SseSharePeer {
       if (this.disposed || epoch !== this.lockEpoch) return;
       this.waitAbort = null;
       this.clearStealTimer();
+      this.clearProbeTimer();
       this.clearFollowerWatchdog();
       this.leader = true;
       const takeover = this.sawRemoteLeader;
@@ -282,6 +301,7 @@ export class SseSharePeer {
     this.lastLeaderSeenAt = Date.now();
     this.clearHeartbeat();
     this.clearStealTimer();
+    this.clearProbeTimer();
     const rel = this.releaseLock;
     this.releaseLock = null;
     rel?.();
@@ -301,9 +321,32 @@ export class SseSharePeer {
   private stealLeadership(): void {
     if (this.disposed || this.leader || !docVisible()) return;
     this.clearStealTimer();
+    this.clearProbeTimer();
     this.clearFollowerWatchdog();
     this.sawRemoteLeader = true;
     this.acquireLock(true);
+  }
+
+  private probeLeader(): void {
+    if (this.disposed || this.leader || !docVisible() || this.probeTimer || !this.ch) return;
+    const nonce = ++this.probeSeq;
+    this.pendingProbe = nonce;
+    this.post({ type: "probe", from: this.id, nonce });
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = null;
+      this.pendingProbe = null;
+      if (!this.disposed && !this.leader && docVisible()) {
+        this.stealLeadership();
+      }
+    }, PROBE_TIMEOUT_MS);
+  }
+
+  private clearProbeTimer(): void {
+    if (this.probeTimer) {
+      clearTimeout(this.probeTimer);
+      this.probeTimer = null;
+    }
+    this.pendingProbe = null;
   }
 
   private scheduleSteal(): void {
@@ -381,7 +424,9 @@ export class SseSharePeer {
       this.lastLeaderSeenAt = Date.now();
       this.armFollowerWatchdog();
       if (this.sawRemoteLeader && !this.leaderVisible) this.scheduleSteal();
+      this.probeLeader();
     } else {
+      this.clearProbeTimer();
       this.clearStealTimer();
       this.clearFollowerWatchdog();
     }
@@ -392,24 +437,40 @@ export class SseSharePeer {
     try { this.ch.postMessage(msg); } catch { }
   }
 
-  private noteLeader(visible?: boolean, lastEventId?: string): void {
+  private noteLeader(visible?: boolean, lastEventId?: string, answeredProbe = false): void {
+    if (answeredProbe) this.clearProbeTimer();
+    const wasVisible = this.leaderVisible;
     this.sawRemoteLeader = true;
     this.lastLeaderSeenAt = Date.now();
     if (lastEventId) this.remoteCursor = lastEventId;
     if (visible !== undefined) {
       this.leaderVisible = visible;
-      if (!visible && docVisible()) this.scheduleSteal();
-      else if (visible) this.clearStealTimer();
+      if (!visible && docVisible()) {
+        this.scheduleSteal();
+        if (wasVisible && !answeredProbe) this.probeLeader();
+      } else if (visible) {
+        this.clearStealTimer();
+      }
     }
   }
 
   private onMessage(msg: ShareMsg | null): void {
     if (this.disposed || !msg || typeof msg !== "object") return;
-    if (msg.type === "claim") {
-      if (msg.from === this.id) return;
-      if (this.leader) {
-        this.demoteAndRequeue();
+    if (msg.type === "probe") {
+      if (this.leader && msg.from !== this.id) {
+        this.post({
+          type: "hb",
+          from: this.id,
+          visible: docVisible(),
+          lastEventId: this.cb.readLastEventId(),
+          replyTo: msg.nonce,
+        });
       }
+      return;
+    }
+    if (msg.type === "claim") {
+      if (msg.from === this.id || this.leader) return;
+      this.clearProbeTimer();
       this.noteLeader(msg.visible, msg.lastEventId);
       if (msg.lastEventId) this.cb.onRemoteCursor(msg.lastEventId);
       this.post({ type: "hello", id: this.id, scope: this.localScope, idle: this.localIdle, types: this.localTypes, lastEventId: this.cb.readLastEventId() });
@@ -459,7 +520,8 @@ export class SseSharePeer {
       this.noteLeader(msg.visible, msg.lastEventId);
       this.cb.onRemoteState(msg.connected, msg.lastEventId);
     } else if (msg.type === "hb") {
-      this.noteLeader(msg.visible, msg.lastEventId);
+      const answeredProbe = msg.replyTo !== undefined && msg.replyTo === this.pendingProbe;
+      this.noteLeader(msg.visible, msg.lastEventId, answeredProbe);
       if (msg.lastEventId) this.cb.onRemoteCursor(msg.lastEventId);
     } else if (msg.type === "cursor") {
       this.noteLeader(undefined, msg.lastEventId);

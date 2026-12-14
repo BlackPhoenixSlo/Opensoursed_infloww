@@ -9,7 +9,7 @@ import { type ThumbRetry } from "@/hooks/useThumbAutoRefresh";
 import { type VaultMediaStat } from "@/hooks/useVaultMediaStats";
 import { type FanId } from "@/lib/fanId";
 import { fmtDuration } from "@/lib/format";
-import { mirrorPosterSrc, proxyImage, proxyScrubFrame } from "@/lib/mediaUrl";
+import { mirrorPosterSrc, proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { notWiredTitle } from "./NotWired";
@@ -118,10 +118,11 @@ export const VaultPickerTile = memo(function VaultPickerTile({
   });
   // Never pass the held url as `u=`: it made a render endpoint fetch any client-named host and saved nothing.
   const useCachedPoster = drmOnly && !!accountId;
+  const posterW = thumbWidth(180);
   const posterSrcFor = (u: string, idx: number) =>
     useCachedPoster
-      ? mirrorPosterSrc(accountId!, m.id, idx)
-      : proxyImage(u, accountId, m.id);
+      ? mirrorPosterSrc(accountId!, m.id, idx, posterW, "cover")
+      : proxyImage(u, accountId, m.id, posterW, "cover");
   const status = resolveStatus(fanEntry, onWall);
   // Advisory: card stays selectable; the relay's 409 guards re-sales.
   const greyed = status === "unlocked" || status === "free";
@@ -150,6 +151,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
               className={cn(
                 "absolute inset-0 w-full h-full object-cover",
                 blurCls,
+                greyed && "grayscale",
               )}
             />
           )}
@@ -166,13 +168,14 @@ export const VaultPickerTile = memo(function VaultPickerTile({
                 const img = e.currentTarget;
                 if (!img.dataset.fellback) {
                   img.dataset.fellback = "1";
-                  img.src = proxyImage(u, accountId, m.id);
+                  img.src = proxyImage(u, accountId, m.id, posterW, "cover");
                 }
               } : undefined}
               style={{ opacity: idx === pv.posterIdx ? 1 : 0 }}
               className={cn(
                 "absolute inset-0 w-full h-full object-cover transition-opacity duration-200",
                 blurCls,
+                greyed && "grayscale",
               )}
             />
             )
@@ -199,6 +202,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
               className={cn(
                 "absolute inset-0 w-full h-full object-cover transition-opacity duration-200",
                 blurCls,
+                greyed && "grayscale",
               )}
             />
           ))}
@@ -229,14 +233,14 @@ export const VaultPickerTile = memo(function VaultPickerTile({
           loading={eager ? "eager" : "lazy"}
           decoding="async"
           onError={thumb.onError}
-          className={cn("w-full h-full object-cover", blurCls)}
+          className={cn("w-full h-full object-cover", blurCls, greyed && "grayscale")}
         />
       ) : (
         <div className="w-full h-full grid place-items-center text-[10px] text-fg-dim">
           {m.type}
         </div>
       )}
-      {gifSrc && <VaultGifLoop src={gifSrc} className={blurCls} />}
+      {gifSrc && <VaultGifLoop src={gifSrc} className={cn(blurCls, greyed && "grayscale")} />}
       {greyed && <span data-testid="vault-card-greyed" aria-hidden className={VAULT_CARD_GREYED} />}
       {captionOn && cap && <VaultAiCaptionOverlay caption={cap} />}
       {m.type === "video" && (

@@ -326,8 +326,8 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
         <div
           role="status"
           data-thread-error={threadErrorKind}
-          className={cn(MP.ours.MessageList.notice, "sticky z-20 bg-err/10 text-err",
-                        "border-err/30 backdrop-blur-sm")}
+          className={cn(MP.ours.MessageList.notice, "sticky z-20 bg-err-panel text-err",
+                        "border-err/30")}
         >
           {describeLoadError(error, loadErrorCopy)}{" "}
           <span className="text-fg-dim">Showing the last messages we saved.</span>

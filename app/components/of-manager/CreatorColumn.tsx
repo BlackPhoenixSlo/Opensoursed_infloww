@@ -385,7 +385,7 @@ function CreatorRow({ account, active, unread, note, chip, onPick, collapsed = f
     >
       <span className="relative w-9 h-9 shrink-0">
         <span className="block w-9 h-9 rounded overflow-hidden">
-          <AccountAvatarPicture account={account} letters={1} initialClassName="text-sm font-semibold" />
+          <AccountAvatarPicture account={account} letters={1} initialClassName="text-sm font-semibold" sizePx={36} />
         </span>
         <span
           aria-label={online ? "Online" : LOGGED_OUT}
@@ -472,7 +472,7 @@ function S4SRow({ account, active, mark, onPick }: {
     >
       <span className="relative w-[30px] h-[30px] shrink-0">
         <span className="block w-[30px] h-[30px] rounded overflow-hidden">
-          <AccountAvatarPicture account={account} letters={1} initialClassName="text-xs font-semibold" />
+          <AccountAvatarPicture account={account} letters={1} initialClassName="text-xs font-semibold" sizePx={30} />
         </span>
         {mark?.optedIn && (
           <span className="absolute left-1/2 -bottom-1 -translate-x-1/2 rounded-sm bg-[#18cba1] px-1 text-[8px] font-semibold leading-[12px] text-[#151515]">

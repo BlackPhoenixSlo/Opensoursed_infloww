@@ -621,7 +621,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose }: { acco
                 {selected.size > 0 && (
                   <div
                     data-testid="if-selection-bar"
-                    className="absolute bottom-3 left-3 right-3 md:left-5 md:right-5 z-10 rounded-lg border border-accent/40 bg-panel/95 backdrop-blur-sm px-3 py-2 mb-[env(safe-area-inset-bottom)] flex flex-wrap items-center gap-x-2 gap-y-1.5"
+                    className="absolute bottom-3 left-3 right-3 md:left-5 md:right-5 z-10 rounded-lg border border-accent/40 bg-panel px-3 py-2 mb-[env(safe-area-inset-bottom)] flex flex-wrap items-center gap-x-2 gap-y-1.5"
                   >
                     <span data-testid="if-selected-count" className="mr-1 text-sm font-medium">
                       {busy || `Selected ${selected.size}`}

@@ -8,7 +8,7 @@ import type { FanSpend } from "@/hooks/useFanSpend";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
 import { fanName, fanSources } from "@/lib/fanName";
 import { clockTime, fmtSpend } from "@/lib/format";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import type { FanId } from "@/lib/fanId";
 import { isUnreadChat } from "@/lib/chatUnread";
 import { MP } from "@/lib/messagesPro";
@@ -66,7 +66,7 @@ export const FanRow = memo(function FanRow({
   avatarRing?: ReactNode;
 }) {
   const fanName = fanNameOf(c, profile);
-  const avatarUrl = proxyImage(c.withUser.avatar || profile?.avatar || null, accountId, null, 120);
+  const avatarUrl = proxyImage(c.withUser.avatar || profile?.avatar || null, accountId, null, thumbWidth(40), "cover");
   const handle = profile?.username || c.withUser.username;
   const unread = isUnreadChat(c);
   const badges = rowBadges(

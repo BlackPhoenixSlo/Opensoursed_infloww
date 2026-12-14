@@ -6,7 +6,7 @@ import { useModalFocus } from "@/components/ui/ifModal";
 
 import { type VaultMedia } from "@/lib/relay";
 import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
 import { gifClipSrc, isDrmOnlyVideo, isDrmVideo, progressiveVideoSrc, videoPosterFrames } from "@/lib/vaultVideoSrc";
 import { LIGHTBOX_VIDEO, playbackRenditions } from "@/lib/videoQuality";
@@ -58,6 +58,8 @@ function VaultVideoPreviewPlayer({ media, accountId, onClose, control }: VaultVi
     media.files?.preview?.url || media.files?.thumb?.url || null,
     accountId,
     media.id,
+    thumbWidth(480),
+    "contain",
   ) || media._thumb || "";
   const showError = !videoProps.src;
   return (

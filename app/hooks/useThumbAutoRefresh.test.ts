@@ -23,6 +23,7 @@ import {
   type ThumbRefreshAction,
   type ThumbRefreshState,
 } from "@/hooks/useThumbAutoRefresh";
+import { thumbWidth, withThumbParams } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
 
 const S0: ThumbRefreshState = { ...INITIAL_THUMB_REFRESH, scope: "A" };
@@ -126,6 +127,7 @@ describe("retrySrc", () => {
 
 describe("useThumbAutoRefresh", () => {
   const SRC = "/img?u=x";
+  const SIZED = withThumbParams(SRC, thumbWidth(180), "cover");
   let client: QueryClient;
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client }, children);
@@ -161,7 +163,7 @@ describe("useThumbAutoRefresh", () => {
     expect(reloads).toHaveLength(1);
     expect(thumb(g, "m1")).toBe("");
     await settle(0);
-    expect(thumb(g, "m1")).toBe(`${SRC}&_r=1`);
+    expect(thumb(g, "m1")).toBe(`${SIZED}&_r=1`);
   });
 
   it("two grids of one Creator: one reload per cooldown", async () => {
@@ -190,8 +192,8 @@ describe("useThumbAutoRefresh", () => {
     await advance(1);
     expect(reloads).toHaveLength(2);
     await settle(1);
-    expect(thumb(g, "m2")).toBe(`${SRC}&_r=2`);
-    expect(thumb(g, "m1")).toBe(`${SRC}&_r=1`);
+    expect(thumb(g, "m2")).toBe(`${SIZED}&_r=2`);
+    expect(thumb(g, "m1")).toBe(`${SIZED}&_r=1`);
   });
 
   it("a reload settling after the grid moved to another Creator answers none of its tiles", async () => {
@@ -207,7 +209,7 @@ describe("useThumbAutoRefresh", () => {
     await advance(DEBOUNCE_MS);
     expect(reloads.map((x) => x.accountId)).toEqual([a, b]);
     await settle(1);
-    expect(thumb(g, "b1")).toBe(`${SRC}&_r=1`);
+    expect(thumb(g, "b1")).toBe(`${SIZED}&_r=1`);
   });
 
   it("a tile broken again after its retry triggers no further reload", async () => {
@@ -250,7 +252,7 @@ describe("useThumbAutoRefresh", () => {
     expect(thumb(g, "m1")).toBe("");
     act(() => g.result.current.refreshed(a));
     expect(thumbGiveUp.has(a, "m1")).toBe(false);
-    expect(thumb(g, "m1")).toBe(`${SRC}&_r=2`);
+    expect(thumb(g, "m1")).toBe(`${SIZED}&_r=2`);
     broke(g, "m1");
     expect(thumb(g, "m1")).toBe("");
     await advance(2 * COOLDOWN_MS);
@@ -277,11 +279,11 @@ describe("useThumbAutoRefresh", () => {
     expect(thumbCooldown.lastAt(a)).toBeNull();
 
     g.rerender({ active: true });
-    expect(g.result.current.tile(M("m1")).src).toBe(SRC);
+    expect(g.result.current.tile(M("m1")).src).toBe(SIZED);
     act(() => g.result.current.tile(M("m1")).onError());
     await advance(DEBOUNCE_MS);
     expect(reloads).toHaveLength(1);
     await settle(0);
-    expect(g.result.current.tile(M("m1")).src).toBe(`${SRC}&_r=1`);
+    expect(g.result.current.tile(M("m1")).src).toBe(`${SIZED}&_r=1`);
   });
 });

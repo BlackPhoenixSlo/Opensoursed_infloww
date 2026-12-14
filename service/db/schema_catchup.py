@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import logging
+import time
+from pathlib import Path
+
+from sqlalchemy import Engine, MetaData, create_engine, event, inspect, text
+from sqlalchemy.pool import NullPool
+from sqlalchemy.schema import CreateIndex
+
+from .engine import (
+    PERF_DOC_SEQ_INDEX,
+    attach_perf,
+    drop_retired_indexes,
+    perf_attached,
+    perf_db_path,
+    perf_doc_seq_index_ok,
+    perf_events_schema,
+)
+
+_log = logging.getLogger("of-relay.engine")
+
+PROMO_KEPT_DEDUPE = (
+    "UPDATE promo_campaigns SET auto_reactivate = 0, keep_warning = 'kept_duplicate', "
+    "keep_warning_at = CURRENT_TIMESTAMP WHERE auto_reactivate = 1 AND id <> ("
+    "SELECT k.id FROM promo_campaigns k WHERE k.account_id = promo_campaigns.account_id "
+    "AND k.auto_reactivate = 1 ORDER BY COALESCE(k.keep_ticked_at, k.created_at) DESC, k.id DESC LIMIT 1)")
+# Lowest id kept, except the table's newest row: SQLite reuses max(id)+1, which a reader's id cursor would skip.
+PERF_DOC_SEQ_DEDUPE = (
+    "DELETE FROM perf_events WHERE doc_id IS NOT NULL AND seq IS NOT NULL AND id NOT IN ("
+    "SELECT CASE WHEN MAX(id) = (SELECT MAX(id) FROM perf_events) THEN MAX(id) ELSE MIN(id) END "
+    "FROM perf_events WHERE doc_id IS NOT NULL AND seq IS NOT NULL GROUP BY doc_id, seq)")
+
+
+def model_tables(perf: bool) -> list:
+    from .models import Base
+    return [t for t in Base.metadata.sorted_tables if not perf or t.name != "perf_events"]
+
+
+def perf_table():
+    from .models import PerfEventRow
+    return PerfEventRow.__table__.to_metadata(MetaData(), schema="perf")
+
+
+def schema_sync_engine(db_path: Path) -> Engine:
+    url = f"sqlite:///{db_path}"
+    perf_db = perf_db_path(url)
+    eng = create_engine(url, poolclass=NullPool, connect_args={"timeout": 30})
+
+    @event.listens_for(eng, "connect")
+    def _on_connect(dbapi_conn, _record) -> None:   # noqa: ANN001
+        dbapi_conn.execute("PRAGMA busy_timeout=30000")
+        if not attach_perf(dbapi_conn, perf_db):
+            raise RuntimeError(f"perf sidecar {perf_db} not attached")
+    return eng
+
+
+def catch_up_schema(sync_engine, *, perf: bool, report=None) -> set[tuple[str, str]]:
+    from .models import PerfEventRow
+
+    def built(kind: str, name: str, table: str, t0: float) -> None:
+        if report is not None:
+            report(kind, name, table, time.monotonic() - t0)
+
+    inspector = inspect(sync_engine)
+    schema_tables = [(t, None) for t in model_tables(perf)]
+    if perf and perf_attached(inspector):
+        schema_tables.append((perf_table(), "perf"))
+        if "perf_events" in inspector.get_table_names():
+            schema_tables.append((PerfEventRow.__table__, None))
+    added: set[tuple[str, str]] = set()
+
+    for table_obj, schema in schema_tables:
+        if table_obj.name in inspector.get_table_names(schema=schema):
+            continue
+        t0 = time.monotonic()
+        table_obj.metadata.create_all(bind=sync_engine, tables=[table_obj])
+        built("table", table_obj.name, table_obj.name, t0)
+    inspector = inspect(sync_engine)
+    # alembic upgrade is never run: only additive nullable (or defaulted) columns and indexes land here; create_all skips existing tables.
+    for table_obj, schema in schema_tables:
+        table_name = table_obj.name
+        if table_name not in inspector.get_table_names(schema=schema):
+            continue
+        live_cols = {c["name"] for c in inspector.get_columns(table_name, schema=schema)}
+        for col in table_obj.columns:
+            if col.name in live_cols:
+                continue
+            # A NOT NULL column with no default would need a backfill: skipped.
+            if not col.nullable and col.server_default is None:
+                continue
+            col_type = col.type.compile(dialect=sync_engine.dialect)
+            default_clause = ""
+            if col.server_default is not None:
+                sd_text = getattr(col.server_default, "arg", None)
+                if sd_text is not None:
+                    default_clause = f" DEFAULT {sd_text}"
+            null_clause = "" if col.nullable else " NOT NULL"
+            t0 = time.monotonic()
+            with sync_engine.begin() as conn:
+                conn.execute(text(
+                    f"ALTER TABLE {table_obj.fullname} "
+                    f"ADD COLUMN {col.name} {col_type}{default_clause}{null_clause}"
+                ))
+            added.add((table_name, col.name))
+            built("column", col.name, table_name, t0)
+
+    inspector = inspect(sync_engine)
+    # A legacy Creator with several Kept campaigns keeps its last ticked one, or the unique index cannot build.
+    if "promo_campaigns" in inspector.get_table_names() and "uq_promo_keep_one" not in {
+            ix["name"] for ix in inspector.get_indexes("promo_campaigns")}:
+        try:
+            with sync_engine.begin() as conn:
+                n = conn.execute(text(PROMO_KEPT_DEDUPE)).rowcount
+            if n:
+                _log.warning("promo_keep_dedupe: %s duplicate Kept campaign(s) unticked", n)
+        except Exception:
+            _log.exception("promo_keep_dedupe failed")
+    perf_schema = perf_events_schema(inspector, perf)
+    if ("perf_events" in inspector.get_table_names(schema=perf_schema)
+            and not perf_doc_seq_index_ok(inspector, perf_schema)):
+        try:
+            if any(ix["name"] == PERF_DOC_SEQ_INDEX for ix in inspector.get_indexes("perf_events", schema=perf_schema)):
+                with sync_engine.begin() as conn:
+                    conn.execute(text(f"DROP INDEX {perf_schema + '.' if perf_schema else ''}{PERF_DOC_SEQ_INDEX}"))
+                _log.warning("perf_doc_seq_index: wrong shape, dropped for rebuild")
+            with sync_engine.begin() as conn:
+                n = conn.execute(text(PERF_DOC_SEQ_DEDUPE)).rowcount
+            if n and n > 0:
+                _log.warning("perf_doc_seq_dedupe: %s duplicate (doc_id, seq) row(s) deleted", n)
+        except Exception:
+            _log.exception("perf_doc_seq_dedupe failed")
+        inspector = inspect(sync_engine)
+    for table_obj, schema in schema_tables:
+        table_name = table_obj.name
+        if table_name not in inspector.get_table_names(schema=schema):
+            continue
+        live_index_names = {ix["name"] for ix in inspector.get_indexes(table_name, schema=schema)}
+        for ix in table_obj.indexes:
+            if ix.name in live_index_names:
+                continue
+            t0 = time.monotonic()
+            try:
+                with sync_engine.begin() as conn:
+                    conn.execute(CreateIndex(ix, if_not_exists=True))
+                _log.info("created missing index %s on %s", ix.name, table_name)
+            except Exception:
+                _log.exception("failed to create missing index %s on %s", ix.name, table_name)
+                built("failed", ix.name, table_name, t0)
+                continue
+            built("index", ix.name, table_name, t0)
+    drop_retired_indexes(sync_engine)
+    return added

@@ -5,6 +5,7 @@ import base64
 import json
 import logging
 import os
+import threading
 import weakref
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +16,7 @@ from fastapi import HTTPException
 from fastapi.responses import FileResponse, Response
 
 import automation_executor as ax
+import img_wire
 import of_pacing
 import vault_mirror
 from db.engine import get_session
@@ -118,11 +120,17 @@ def fetch_bytes_sync(client: Any, url: str) -> bytes | None:
 
 
 def write(p: Path, data: bytes) -> None:
-    tmp = p.with_name(f".{p.name}.{os.getpid()}.part")
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.{threading.get_ident()}.part")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_bytes(data)
         os.replace(tmp, p)
+        if p.suffix == ".jpg":
+            for stale in p.parent.glob(f"{p.stem}.*.webp"):
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
     except Exception:  # noqa: BLE001
         try:
             tmp.unlink(missing_ok=True)
@@ -238,9 +246,52 @@ async def bytes_for(account_id: str, media_id: int, path: Path, pick: Pick) -> S
         return Still(data, "ok")
 
 
-async def serve(account_id: str, media_id: int, path: Path, pick: Pick, *, stored: bool = False) -> Response:
+async def _serve_variant(
+    path: Path, raw: bytes | None, *, width: int, fit: str | None, want_webp: bool,
+) -> Response | None:
+    headers = {**_HEADERS, "Vary": "Accept"}
+    if not want_webp:
+        return None
+    var_p = path.with_suffix(img_wire.variant_suffix(width, fit))
+    if var_p.is_file():
+        if img_wire.is_cache_marker_empty(var_p):
+            return None
+        try:
+            if not path.is_file() or var_p.stat().st_mtime >= path.stat().st_mtime:
+                return FileResponse(var_p, media_type="image/webp", headers=headers)
+        except OSError:
+            pass
+    if raw is None:
+        try:
+            raw = await asyncio.to_thread(path.read_bytes)
+        except OSError:
+            return None
+    ct = img_wire.sniff_content_type(raw)
+    out, busy = await asyncio.to_thread(img_wire.transcode_webp_bounded, raw, ct, width=width, fit=fit)
+    if out is not None:
+        await asyncio.to_thread(write, var_p, out[0])
+        if var_p.is_file():
+            return FileResponse(var_p, media_type="image/webp", headers=headers)
+        return Response(content=out[0], media_type="image/webp", headers=headers)
+    if busy:
+        return Response(content=raw, media_type=ct or "image/jpeg", headers={"Cache-Control": "no-store", "Vary": "Accept"})
+    if ct is not None and len(raw) >= img_wire.MIN_TRANSCODE_BYTES:
+        await asyncio.to_thread(write, var_p, b"")
+    return None
+
+
+async def serve(
+    account_id: str, media_id: int, path: Path, pick: Pick, *,
+    stored: bool = False, width: int | None = None, fit: str | None = None, want_webp: bool = False,
+) -> Response:
+    resize = width is not None and img_wire.is_enabled()
+    headers = {**_HEADERS, "Vary": "Accept"} if resize else _HEADERS
     if path.is_file():
-        return FileResponse(path, media_type="image/jpeg", headers=_HEADERS)
+        if resize:
+            var = await _serve_variant(path, None, width=width, fit=fit, want_webp=want_webp)
+            if var is not None:
+                return var
+        return FileResponse(path, media_type="image/jpeg", headers=headers)
     if stored:
         raise HTTPException(status_code=404, detail="not_stored")
     still = await bytes_for(account_id, media_id, path, pick)
@@ -248,4 +299,8 @@ async def serve(account_id: str, media_id: int, path: Path, pick: Pick, *, store
         raise HTTPException(
             status_code=404,
             detail="media_gone" if still.reason == "gone" else still.reason)
-    return Response(content=still.data, media_type="image/jpeg", headers=_HEADERS)
+    if resize:
+        var = await _serve_variant(path, still.data, width=width, fit=fit, want_webp=want_webp)
+        if var is not None:
+            return var
+    return Response(content=still.data, media_type="image/jpeg", headers=headers)

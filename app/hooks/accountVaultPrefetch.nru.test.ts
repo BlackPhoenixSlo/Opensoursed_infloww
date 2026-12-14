@@ -30,6 +30,7 @@ import {
   warmVaultThumbs,
 } from "@/hooks/accountVaultPrefetch";
 import { mirrorItemsQuery } from "@/hooks/useVaultCacheRead";
+import { vaultTileThumb } from "@/lib/mediaUrl";
 import type { VaultMedia } from "@/lib/relay";
 import { makeTestQueryClient } from "@/test-utils";
 
@@ -75,7 +76,7 @@ describe("adaptive idle vault thumbnail warming and multi-model cap (NRU)", () =
     ];
     warmVaultThumbs(mixed, "m", { mirror: true, budget: 20 });
     vi.runAllTimers();
-    expect(preloaded.flat()).toEqual(["/admin/vault-ai/thumb?account_id=m&media_id=1"]);
+    expect(preloaded.flat()).toEqual([vaultTileThumb(mixed[0], "m")]);
   });
 
   it("trickles up to 40 mirror thumbs in batches of 8, caps non-mirror at 12, and still warms model 4 and model 20", () => {

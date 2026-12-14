@@ -54,10 +54,15 @@ def case_accepts_webp_and_width_buckets():
     assert not img_wire.accepts_webp("image/webp;q=0")
     assert not img_wire.accepts_webp(None)
     assert img_wire.parse_width(None) is None
-    assert img_wire.parse_width(40) == 96
+    assert img_wire.parse_width(40) == 48
+    assert img_wire.parse_width(50) == 64
     assert img_wire.parse_width(96) == 96
-    assert img_wire.parse_width(300) == 360
+    assert img_wire.parse_width(300) == 320
+    assert img_wire.parse_width(350) == 360
     assert img_wire.parse_width(1500) is None
+    assert img_wire.parse_fit_param("cover") == "cover"
+    assert img_wire.parse_fit_param("contain") == "contain"
+    assert img_wire.parse_fit_param("bogus") is None
 
 
 def case_transcode_jpeg_and_resize():
@@ -376,6 +381,112 @@ def case_mid_download_error_releases_slot_once_and_corrupt_falls_back():
             img_api._DIRECT_HTTP.get = orig_get
 
 
+def case_nmp_webp_large_photo_and_fit_modes():
+    import img_api
+
+    im = Image.new("RGB", (1200, 1600), (60, 120, 180))
+    webp_buf = io.BytesIO()
+    im.save(webp_buf, "WEBP", quality=80)
+    static_webp = webp_buf.getvalue()
+    out_webp = img_wire.transcode_webp(static_webp, "image/webp", width=320)
+    assert out_webp is not None
+    with Image.open(io.BytesIO(out_webp[0])) as got:
+        assert got.size == (320, 427)
+
+    anim_buf = io.BytesIO()
+    Image.new("RGB", (200, 200), (10, 20, 30)).save(
+        anim_buf, "WEBP", save_all=True, append_images=[Image.new("RGB", (200, 200), (40, 50, 60))], duration=100,
+    )
+    assert img_wire.transcode_webp(anim_buf.getvalue(), "image/webp", width=96) is None
+
+    tall = _make_photo_jpeg((720, 1280), quality=85)
+    c_out = img_wire.transcode_webp(tall, "image/jpeg", width=320, fit="cover")
+    k_out = img_wire.transcode_webp(tall, "image/jpeg", width=320, fit="contain")
+    assert c_out is not None and k_out is not None
+    with Image.open(io.BytesIO(c_out[0])) as got_c, Image.open(io.BytesIO(k_out[0])) as got_k:
+        assert got_c.size == (320, 320), got_c.size
+        assert got_k.size == (180, 320), got_k.size
+
+    big_raw = _make_photo_jpeg((2400, 3000), quality=95)
+    if len(big_raw) <= 2 * 1024 * 1024:
+        big_raw = big_raw + (b"\x00" * (2 * 1024 * 1024 + 4096 - len(big_raw)))
+    assert 2 * 1024 * 1024 < len(big_raw) <= img_wire.MAX_TRANSCODE_BYTES
+
+    class _BigResp:
+        status_code = 200
+        headers = {"Content-Type": "image/jpeg", "Content-Length": str(len(big_raw))}
+        def iter_content(self, chunk_size=65536):
+            for i in range(0, len(big_raw), chunk_size):
+                yield big_raw[i:i + chunk_size]
+        def close(self):
+            pass
+
+    orig_dir = img_api._IMG_CACHE_DIR
+    orig_get = img_api._DIRECT_HTTP.get
+    with tempfile.TemporaryDirectory() as tmp:
+        img_api._IMG_CACHE_DIR = Path(tmp)
+        fetches = {"n": 0}
+        def fake_get(*args, **kwargs):
+            fetches["n"] += 1
+            return _BigResp()
+        img_api._DIRECT_HTTP.get = fake_get
+        try:
+            client = _harness.make_client()
+            url = "https://public.onlyfans.com/files/test/big_2400.jpg"
+            r1 = client.get("/img", params={"u": url, "w": 320, "fit": "cover"}, headers={"Accept": "image/webp"})
+            assert r1.status_code == 200
+            assert r1.headers["content-type"].startswith("image/webp")
+            with Image.open(io.BytesIO(r1.content)) as got:
+                assert got.size == (320, 320), got.size
+            assert fetches["n"] == 1
+            r2 = client.get("/img", params={"u": url, "w": 320, "fit": "cover"}, headers={"Accept": "image/webp"})
+            assert r2.status_code == 200
+            assert r2.headers.get("x-img-cache") == "HIT"
+            assert r2.content == r1.content
+            assert fetches["n"] == 1
+
+            orig_t = img_wire.transcode_webp_bounded
+            img_wire.transcode_webp_bounded = lambda *a, **kw: (None, True)
+            try:
+                rb = client.get("/img", params={"u": "https://public.onlyfans.com/files/test/busy.jpg", "w": 160}, headers={"Accept": "image/webp"})
+                assert rb.status_code == 200
+                assert rb.headers.get("cache-control") == "no-store", rb.headers
+            finally:
+                img_wire.transcode_webp_bounded = orig_t
+        finally:
+            img_api._IMG_CACHE_DIR = orig_dir
+            img_api._DIRECT_HTTP.get = orig_get
+
+
+def case_nmp_cover_jpeg_draft_preshrink():
+    portrait = _make_photo_jpeg((2048, 2560), quality=85)
+    pano = _make_photo_jpeg((4000, 600), quality=85)
+    small = _make_jpeg((300, 300), quality=85)
+
+    drafted_sizes: list[tuple[int, int]] = []
+    orig_draft = Image.Image.draft
+    from PIL import JpegImagePlugin
+    orig_jpg_draft = JpegImagePlugin.JpegImageFile.draft
+
+    def tracked_draft(self, mode, size):
+        res = orig_jpg_draft(self, mode, size)
+        drafted_sizes.append(self.size)
+        return res
+
+    JpegImagePlugin.JpegImageFile.draft = tracked_draft
+    try:
+        for raw, want_draft in ((portrait, (512, 640)), (pano, (4000, 600)), (small, (300, 300))):
+            drafted_sizes.clear()
+            out = img_wire.transcode_webp(raw, "image/jpeg", width=240, fit="cover")
+            assert out is not None
+            assert drafted_sizes == [want_draft], (drafted_sizes, want_draft)
+            with Image.open(io.BytesIO(out[0])) as got:
+                assert got.size == (240, 240), got.size
+    finally:
+        JpegImagePlugin.JpegImageFile.draft = orig_jpg_draft
+        Image.Image.draft = orig_draft
+
+
 def main():
     case_accepts_webp_and_width_buckets()
     case_transcode_jpeg_and_resize()
@@ -385,6 +496,8 @@ def main():
     case_burst_concurrency_bounded_and_photo_savings()
     case_timeout_and_truncation_never_cache_or_return_200()
     case_mid_download_error_releases_slot_once_and_corrupt_falls_back()
+    case_nmp_webp_large_photo_and_fit_modes()
+    case_nmp_cover_jpeg_draft_preshrink()
     print("ALL PASS")
 
 

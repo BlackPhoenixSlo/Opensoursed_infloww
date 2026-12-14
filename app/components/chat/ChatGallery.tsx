@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { useModalFocus } from "@/components/ui/ifModal";
 import { cn } from "@/lib/utils";
 import { fmtPrice } from "@/lib/format";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { describeLoadError } from "@/lib/relay";
 import { platformRow } from "@/lib/platformTable";
 import { useAccountPlatform } from "@/hooks/useCan";
@@ -123,7 +123,7 @@ export function ChatGallery({ accountId, fanId, onClose }: {
                   ) : (
                     <MediaTile
                       mediaId={t.mediaId}
-                      proxiedUrl={proxyImage(t.url, accountId)}
+                      proxiedUrl={proxyImage(t.url, accountId, null, thumbWidth(120), "cover")}
                       eager={false}
                       className={cn("rounded-none", blurCls)}
                     />

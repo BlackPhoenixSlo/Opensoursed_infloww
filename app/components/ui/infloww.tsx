@@ -399,7 +399,7 @@ function CreatorAvatar({ account }: { account: AccountMeta }) {
   return (
     <span className="relative h-5 w-5 shrink-0">
       <span className="block h-5 w-5 overflow-hidden rounded-full">
-        <AccountAvatarPicture account={account} letters={1} initialClassName="text-[10px] font-medium" />
+        <AccountAvatarPicture account={account} letters={1} initialClassName="text-[10px] font-medium" sizePx={20} />
       </span>
       {online && <span data-online className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-ok ring-1 ring-[#1e1e1e]" />}
     </span>

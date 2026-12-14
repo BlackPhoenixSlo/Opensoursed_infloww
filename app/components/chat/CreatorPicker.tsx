@@ -90,7 +90,7 @@ function CreatorCard({ row, onPick }: { row: CreatorListRow; onPick: () => void 
     >
       <span aria-hidden className="relative flex flex-none">
         <span className={cn(L.avatar, "overflow-hidden flex-none")}>
-          <AccountAvatarPicture account={account} letters={2} initialClassName="" />
+          <AccountAvatarPicture account={account} letters={2} initialClassName="" sizePx={26} />
         </span>
         {mark && <MarkDot mark={mark} />}
       </span>

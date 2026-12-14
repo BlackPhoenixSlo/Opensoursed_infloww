@@ -10,7 +10,7 @@ _harness.bootstrap()
 
 from sqlalchemy import create_engine  # noqa: E402
 
-from db.engine import _RETIRED_INDEXES, _drop_retired_indexes, init_db  # noqa: E402
+from db.engine import _RETIRED_INDEXES, drop_retired_indexes, init_db  # noqa: E402
 
 _OLD = "ix_messages_account_fan_time"
 _NEW = "ix_messages_chat_seq"
@@ -47,7 +47,7 @@ def case_kept_while_replacement_missing() -> None:
     _sql(f"DROP INDEX IF EXISTS {_NEW}")
     eng = create_engine(f"sqlite:///{_harness.DB_PATH}")
     try:
-        _drop_retired_indexes(eng)
+        drop_retired_indexes(eng)
     finally:
         eng.dispose()
     live = _indexes()

@@ -50,6 +50,7 @@
   --color-ok:    #58a744;  /* [signal-go] */
   --color-warn:  #ffa15f;  /* [tc-W1] */
   --color-err:   #ff7c71;  /* [tc-D1] */
+  --color-err-panel: color-mix(in srgb, var(--color-err) 10%, var(--color-panel));
   --color-pink:  #fb609f;  /* [signal-stop] */
   --color-info:  #05a2dc;  /* unread / "new" signals [signal-guide] */
 

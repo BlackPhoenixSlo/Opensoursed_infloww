@@ -34,7 +34,7 @@ export const gifMounted = (s: GifLoopState) => !s.failed;
 export const gifVisible = (s: GifLoopState) => s.attached && s.playing && !s.failed;
 
 // A phone (iOS Safari) has a handful of video decoders; a 500-item vault has no cap of its own.
-export const MAX_GIF_LOOPS = 4;
+export const MAX_GIF_LOOPS = 2;
 
 export function gifSlots(max: number) {
   const held = new Set<object>();

@@ -792,6 +792,44 @@ async def case_deleted_video_is_gone_not_fetch_failed():
     assert (await _item(_AID, 8809)).removed_at is not None, "deletion not remembered"
 
 
+async def case_nmp_vault_still_resizes_and_caches_webp_variants():
+    import io
+    from PIL import Image
+
+    _clear_disk()
+    _OF.reset()
+    await _seed_media(_AID, 9201, {"id": 9201, "type": "photo", "files": _files("OK")})
+    buf = io.BytesIO()
+    Image.new("RGB", (960, 1280), (90, 130, 170)).save(buf, "JPEG", quality=85)
+    real_jpg = buf.getvalue()
+    p = vs.thumb_path(_AID, 9201)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(real_jpg)
+
+    c = _login(_OWNER_USER)
+    r_full = c.get("/admin/vault-ai/thumb", params={"account_id": _AID, "media_id": 9201},
+                   headers={"Accept": "image/webp,*/*"})
+    assert r_full.status_code == 200
+    assert r_full.headers["content-type"].startswith("image/jpeg")
+    assert r_full.content == real_jpg
+
+    r_w = c.get("/admin/vault-ai/thumb", params={"account_id": _AID, "media_id": 9201, "w": 320, "fit": "cover"},
+                headers={"Accept": "image/webp,*/*"})
+    assert r_w.status_code == 200
+    assert r_w.headers["content-type"].startswith("image/webp")
+    assert "Accept" in r_w.headers.get("vary", "")
+    with Image.open(io.BytesIO(r_w.content)) as got:
+        assert got.size == (320, 320), got.size
+    assert p.with_suffix(".w320c.webp").is_file()
+
+    r_no_webp = c.get("/admin/vault-ai/thumb", params={"account_id": _AID, "media_id": 9201, "w": 320, "fit": "cover"},
+                      headers={"Accept": "*/*"})
+    assert r_no_webp.status_code == 200
+    assert r_no_webp.headers["content-type"].startswith("image/jpeg")
+    assert r_no_webp.content == real_jpg
+    assert _OF.gets == [] and _OF.byid_calls == []
+
+
 _harness.run(
     _seed_fixtures,
     case_disk_hit_never_touches_of,
@@ -821,4 +859,5 @@ _harness.run(
     case_unwarmed_video_warms_from_the_resigned_url,
     case_a_download_that_failed_is_retryable,
     case_deleted_video_is_gone_not_fetch_failed,
+    case_nmp_vault_still_resizes_and_caches_webp_variants,
 )

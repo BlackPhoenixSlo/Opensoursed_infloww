@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import AsyncIterator, Literal
 
 from dotenv import load_dotenv
-from sqlalchemy import Engine, MetaData, create_engine, delete, event, literal, select, update
+from sqlalchemy import Engine, create_engine, delete, event, literal, select, update
 from sqlalchemy import exc as sqla_exc
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -59,13 +59,13 @@ PERF_DB = perf_db_path()
 _perf_attach_logged = False
 
 
-def _attach_perf(dbapi_conn) -> bool:
+def attach_perf(dbapi_conn, perf_db: Path | None) -> bool:
     global _perf_attach_logged
-    if PERF_DB is None:
+    if perf_db is None:
         return True
     cur = dbapi_conn.cursor()
     try:
-        cur.execute("ATTACH DATABASE ? AS perf", (str(PERF_DB),))
+        cur.execute("ATTACH DATABASE ? AS perf", (str(perf_db),))
         cur.execute("PRAGMA perf.journal_mode=WAL")
         cur.execute("PRAGMA perf.synchronous=NORMAL")
         cur.execute("PRAGMA perf.cache_size=-64000")
@@ -79,7 +79,7 @@ def _attach_perf(dbapi_conn) -> bool:
         if not _perf_attach_logged:
             import logging
             logging.getLogger("of-relay.engine").exception(
-                "perf_events: %s not attached, perf reads/writes on this connection fail", PERF_DB)
+                "perf_events: %s not attached, perf reads/writes on this connection fail", perf_db)
         _perf_attach_logged = True
         return False
     finally:
@@ -100,7 +100,7 @@ def read_only_sync_engine():
         if sqlite:
             @event.listens_for(eng, "connect")
             def _read_only(dbapi_conn, _record):   # noqa: ANN001
-                _attach_perf(dbapi_conn)
+                attach_perf(dbapi_conn, PERF_DB)
                 cur = dbapi_conn.cursor()
                 cur.execute("PRAGMA query_only=1")
                 cur.execute("PRAGMA busy_timeout=5000")
@@ -187,12 +187,12 @@ def _set_sqlite_pragmas(dbapi_conn, connection_record) -> None:
     cur.execute("PRAGMA temp_store=MEMORY")
     cur.execute(f"PRAGMA journal_size_limit={WAL_LIMIT_BYTES}")
     cur.close()
-    connection_record.info["perf"] = _attach_perf(dbapi_conn)
+    connection_record.info["perf"] = attach_perf(dbapi_conn, PERF_DB)
 
 
 def _reattach_perf(dbapi_conn, connection_record, _proxy) -> None:
     if not connection_record.info.get("perf", True):
-        connection_record.info["perf"] = _attach_perf(dbapi_conn)
+        connection_record.info["perf"] = attach_perf(dbapi_conn, PERF_DB)
 
 
 def null_pool_sync_engine() -> Engine:
@@ -304,7 +304,7 @@ _RETIRED_INDEXES = {
 }
 
 
-def _drop_retired_indexes(sync_engine) -> None:
+def drop_retired_indexes(sync_engine) -> None:
     import logging
     from sqlalchemy import inspect, text
 
@@ -404,7 +404,7 @@ async def init_db() -> None:
     sync_url = sync_database_url()
     sync_engine = create_engine(sync_url, connect_args={"timeout": 30} if _is_sqlite else {})
     if _is_sqlite:
-        event.listen(sync_engine, "connect", lambda dbapi_conn, _record: _attach_perf(dbapi_conn))
+        event.listen(sync_engine, "connect", lambda dbapi_conn, _record: attach_perf(dbapi_conn, PERF_DB))
     try:
         if _is_sqlite:
             with sync_engine.connect() as conn:
@@ -415,17 +415,14 @@ async def init_db() -> None:
 
         import logging as _logging
         from .models import Base, PerfEventRow
+        from .schema_catchup import catch_up_schema, model_tables, perf_table
         _log = _logging.getLogger("of-relay.engine")
         inspector = inspect(sync_engine)
         has_alembic = "alembic_version" in inspector.get_table_names()
         legacy = bool(set(inspector.get_table_names()) & set(Base.metadata.tables))
         added: set[tuple[str, str]] = set()
-        main_tables = [t for t in Base.metadata.sorted_tables if PERF_DB is None or t.name != "perf_events"]
-        schema_tables = [(t, None) for t in main_tables]
-        perf_on = PERF_DB is not None and _perf_attached(inspector)
-        if perf_on:
-            perf_table = PerfEventRow.__table__.to_metadata(MetaData(), schema="perf")
-            schema_tables.append((perf_table, "perf"))
+        main_tables = model_tables(PERF_DB is not None)
+        perf_on = PERF_DB is not None and perf_attached(inspector)
 
         if not has_alembic:
             Base.metadata.create_all(bind=sync_engine, tables=main_tables)
@@ -439,85 +436,10 @@ async def init_db() -> None:
                     "INSERT INTO alembic_version (version_num) VALUES ('0001_initial')"
                 ))
         main_perf = perf_on and "perf_events" in inspector.get_table_names()
-        if main_perf:
-            schema_tables.append((PerfEventRow.__table__, None))
         if perf_on:
-            perf_table.metadata.create_all(bind=sync_engine)
+            perf_table().metadata.create_all(bind=sync_engine)
         if has_alembic or legacy:
-            Base.metadata.create_all(bind=sync_engine, tables=main_tables)
-            inspector = inspect(sync_engine)
-            # alembic upgrade is never run: only additive nullable (or defaulted) columns and indexes land here; create_all skips existing tables.
-            for table_obj, schema in schema_tables:
-                table_name = table_obj.name
-                if table_name not in inspector.get_table_names(schema=schema):
-                    continue
-                live_cols = {c["name"] for c in inspector.get_columns(table_name, schema=schema)}
-                with sync_engine.begin() as conn:
-                    for col in table_obj.columns:
-                        if col.name in live_cols:
-                            continue
-                        # A NOT NULL column with no default would need a backfill: skipped.
-                        if not col.nullable and col.server_default is None:
-                            continue
-                        col_type = col.type.compile(dialect=sync_engine.dialect)
-                        default_clause = ""
-                        if col.server_default is not None:
-                            sd = col.server_default
-                            sd_text = getattr(sd, "arg", None)
-                            if sd_text is not None:
-                                default_clause = f" DEFAULT {sd_text}"
-                        null_clause = "" if col.nullable else " NOT NULL"
-                        conn.execute(text(
-                            f"ALTER TABLE {table_obj.fullname} "
-                            f"ADD COLUMN {col.name} {col_type}{default_clause}{null_clause}"
-                        ))
-                        added.add((table_name, col.name))
-
-            from sqlalchemy.schema import CreateIndex
-            inspector = inspect(sync_engine)
-            # A legacy Creator with several Kept campaigns keeps its last ticked one, or the unique index cannot build.
-            if "promo_campaigns" in inspector.get_table_names() and "uq_promo_keep_one" not in {
-                    ix["name"] for ix in inspector.get_indexes("promo_campaigns")}:
-                try:
-                    with sync_engine.begin() as conn:
-                        n = conn.execute(text(PROMO_KEPT_DEDUPE)).rowcount
-                    if n:
-                        _log.warning("promo_keep_dedupe: %s duplicate Kept campaign(s) unticked", n)
-                except Exception:
-                    _log.exception("promo_keep_dedupe failed")
-            perf_schema = _perf_schema(inspector)
-            if ("perf_events" in inspector.get_table_names(schema=perf_schema)
-                    and not perf_doc_seq_index_ok(inspector, perf_schema)):
-                try:
-                    if any(ix["name"] == PERF_DOC_SEQ_INDEX for ix in inspector.get_indexes("perf_events", schema=perf_schema)):
-                        with sync_engine.begin() as conn:
-                            conn.execute(text(f"DROP INDEX {perf_schema + '.' if perf_schema else ''}{PERF_DOC_SEQ_INDEX}"))
-                        _log.warning("perf_doc_seq_index: wrong shape, dropped for rebuild")
-                    with sync_engine.begin() as conn:
-                        n = conn.execute(text(PERF_DOC_SEQ_DEDUPE)).rowcount
-                    if n and n > 0:
-                        _log.warning("perf_doc_seq_dedupe: %s duplicate (doc_id, seq) row(s) deleted", n)
-                except Exception:
-                    _log.exception("perf_doc_seq_dedupe failed")
-                inspector = inspect(sync_engine)
-            for table_obj, schema in schema_tables:
-                table_name = table_obj.name
-                if table_name not in inspector.get_table_names(schema=schema):
-                    continue
-                live_index_names = {ix["name"] for ix in inspector.get_indexes(table_name, schema=schema)}
-                for ix in table_obj.indexes:
-                    if ix.name in live_index_names:
-                        continue
-                    try:
-                        with sync_engine.begin() as conn:
-                            conn.execute(CreateIndex(ix, if_not_exists=True))
-                        _log.info("created missing index %s on %s", ix.name, table_name)
-                    except Exception:
-                        _log.exception(
-                            "failed to create missing index %s on %s",
-                            ix.name, table_name,
-                        )
-            _drop_retired_indexes(sync_engine)
+            added = catch_up_schema(sync_engine, perf=PERF_DB is not None)
 
             try:
                 # One-way idempotent DATA catch-up: turns from before assistant_turns.thread_id get a legacy thread.
@@ -551,7 +473,7 @@ async def init_db() -> None:
                     _log.exception("perf_events: main table drop failed, rows keep landing in the main DB")
 
         inspector = inspect(sync_engine)
-        perf_schema = _perf_schema(inspector)
+        perf_schema = perf_events_schema(inspector, PERF_DB is not None)
         perf_doc_seq_index = ("perf_events" in inspector.get_table_names(schema=perf_schema)
                               and perf_doc_seq_index_ok(inspector, perf_schema))
 
@@ -884,22 +806,17 @@ def compact_vault_list_states_once(sync_engine, batch: int = _VAULT_COMPACT_BATC
 # Ingest answers 503 to v2 batches while this is False: without the unique index a replayed chunk is stored twice.
 perf_doc_seq_index = False
 PERF_DOC_SEQ_INDEX = "ux_perf_events_doc_seq"
-# Lowest id kept, except the table's newest row: SQLite reuses max(id)+1, which a reader's id cursor would skip.
-PERF_DOC_SEQ_DEDUPE = (
-    "DELETE FROM perf_events WHERE doc_id IS NOT NULL AND seq IS NOT NULL AND id NOT IN ("
-    "SELECT CASE WHEN MAX(id) = (SELECT MAX(id) FROM perf_events) THEN MAX(id) ELSE MIN(id) END "
-    "FROM perf_events WHERE doc_id IS NOT NULL AND seq IS NOT NULL GROUP BY doc_id, seq)")
 
 
 PERF_MAIN_DROP = "DROP TABLE main.perf_events"
 
 
-def _perf_attached(inspector) -> bool:
+def perf_attached(inspector) -> bool:
     return "perf" in inspector.get_schema_names()
 
 
-def _perf_schema(inspector) -> str | None:
-    if PERF_DB is None or "perf_events" in inspector.get_table_names() or not _perf_attached(inspector):
+def perf_events_schema(inspector, perf: bool) -> str | None:
+    if not perf or "perf_events" in inspector.get_table_names() or not perf_attached(inspector):
         return None
     return "perf"
 
@@ -909,9 +826,3 @@ def perf_doc_seq_index_ok(inspector, schema: str | None = None) -> bool:
         ix["name"] == PERF_DOC_SEQ_INDEX and ix.get("unique") and list(ix.get("column_names") or ()) == ["doc_id", "seq"]
         and not any(k.endswith("_where") and v is not None for k, v in (ix.get("dialect_options") or {}).items())
         for ix in inspector.get_indexes("perf_events", schema=schema))
-
-PROMO_KEPT_DEDUPE = (
-    "UPDATE promo_campaigns SET auto_reactivate = 0, keep_warning = 'kept_duplicate', "
-    "keep_warning_at = CURRENT_TIMESTAMP WHERE auto_reactivate = 1 AND id <> ("
-    "SELECT k.id FROM promo_campaigns k WHERE k.account_id = promo_campaigns.account_id "
-    "AND k.auto_reactivate = 1 ORDER BY COALESCE(k.keep_ticked_at, k.created_at) DESC, k.id DESC LIMIT 1)")

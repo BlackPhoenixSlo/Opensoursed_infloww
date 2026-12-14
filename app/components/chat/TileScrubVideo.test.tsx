@@ -156,6 +156,17 @@ describe("VaultTile scrub", () => {
     render(<VaultTile media={video(81)} accountId={ACCT} thumbs={THUMBS} selectMode />);
     expect(document.querySelector("[aria-label='Scrub video']")).toBeNull();
   });
+
+  it("closes and releases the video decoder when the tab hides", () => {
+    const { tile } = mount();
+    const { v } = open(tile(77));
+    expect(v.getAttribute("src")).toBeTruthy();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    fireEvent(document, new Event("visibilitychange"));
+    hidden.mockRestore();
+    expect(tile(77).querySelector("video")).toBeNull();
+    expect(v.getAttribute("src")).toBeNull();
+  });
 });
 
 it("keeps the picker still and live video blurred while scrubbing in SFW mode", () => {

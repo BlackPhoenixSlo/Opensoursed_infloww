@@ -134,7 +134,7 @@ export default function StickySaveBar({
       className={cn(
         // z-20: under modals (z-50+), the toaster and the z-40 docks, so a dialog opened from a tab covers this bar.
         "sticky bottom-0 z-20 py-3 rounded-b-2xl",
-        "bg-panel/95 backdrop-blur border-t border-border",
+        "bg-panel border-t border-border",
         "pb-[calc(env(safe-area-inset-bottom)+0.75rem)]",
         BLEED[hostPadding],
         PIN_DISPLAY[pin],

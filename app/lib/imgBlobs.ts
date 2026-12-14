@@ -27,6 +27,10 @@ export function imgBlobCount(): number {
   return blobs.size;
 }
 
+export function isCacheableImgResp(resp: { headers?: { get(name: string): string | null } }): boolean {
+  return !/\bno-store\b/i.test(resp.headers?.get("cache-control") || "");
+}
+
 export function imgIdentity(proxied: string): string | null {
   const q = proxied.indexOf("?");
   if (q < 0 || proxied.slice(0, q) !== "/img") return null;
@@ -35,7 +39,10 @@ export function imgIdentity(proxied: string): string | null {
   if (!u) return null;
   try {
     const url = new URL(u);
-    return `${params.get("account_id") ?? ""}|${url.host}${url.pathname}`;
+    const w = params.get("w") ?? "";
+    const fit = params.get("fit") ?? "";
+    const variant = w || fit ? `|w=${w}|fit=${fit}` : "";
+    return `${params.get("account_id") ?? ""}|${url.host}${url.pathname}${variant}`;
   } catch {
     return null;
   }
@@ -69,8 +76,8 @@ export function rememberImg(key: string, load: Promise<Blob | null>): Promise<Bl
 export function preloadImg(proxied: string): void {
   const key = imgIdentity(proxied);
   if (!key || blobs.has(key) || typeof fetch === "undefined") return;
-  rememberImg(key, fetch(proxied, { priority: "low" } as RequestInit)
-    .then((r) => (r.ok ? r.blob() : null)));
+  rememberImg(key, fetch(proxied, { priority: "low", headers: { Accept: "image/webp,*/*" } } as RequestInit)
+    .then((r) => (r.ok && isCacheableImgResp(r) ? r.blob() : null)));
 }
 
 export function resetImgBlobs(): void {

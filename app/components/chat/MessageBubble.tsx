@@ -9,7 +9,6 @@ import { type FanId } from "@/lib/fanId";
 import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
 import { sendPerfPainted } from "@/lib/sendPerf";
-import { giphyUrl } from "@/lib/ofMedia";
 import { afterPaint } from "@/hooks/useVisibleWait";
 import { retryTranslation, useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
 import { languageName } from "@/lib/fanLanguage";
@@ -21,6 +20,7 @@ import { MP } from "@/lib/messagesPro";
 import { ofPlainText } from "@/lib/ofRichText";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
+import { ChatGif } from "./ChatGif";
 import { MediaStrip, type MediaView } from "./MessageMedia";
 import { OnlineDot } from "./OnlineDot";
 import { bubbleTranslationView, translationHintForSide } from "./bubbleTranslationView";
@@ -238,25 +238,14 @@ export const Bubble = memo(function Bubble({
           {/* Render what OF STORED (releaseForms), never what we asked for: userTags silently disagreed. */}
           {msg.releaseForms?.length ? <ReleaseFormTags forms={msg.releaseForms} accountId={accountId} /> : null}
           {msg.giphyId ? (
-            <a
-              href={giphyUrl(msg.giphyId)}
-              target="_blank"
-              rel="noreferrer"
-              data-oi-control={controlMarks?.thread}
+            <ChatGif
+              giphyId={msg.giphyId}
+              control={controlMarks?.thread}
               className={cn(
-                "block overflow-hidden",
                 MP.ours.MessageList.gif,
                 mediaView.compactMedia ? MP.ours.MessageList.gifWidthCompact : MP.ours.MessageList.gifWidth,
               )}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={giphyUrl(msg.giphyId)}
-                alt="GIF"
-                loading="lazy"
-                className="w-full h-auto object-cover"
-              />
-            </a>
+            />
           ) : null}
           {msg.isLiked && (
             <span

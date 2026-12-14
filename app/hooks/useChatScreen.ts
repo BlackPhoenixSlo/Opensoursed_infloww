@@ -5,6 +5,7 @@ import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
 import { preloadImg } from "@/lib/imgBlobs";
 import { proxyImage } from "@/lib/mediaUrl";
+import { chatThumbWidth } from "@/lib/ofMedia";
 import { prefetchScreenBundle } from "@/lib/relay";
 import { useScreen } from "@/lib/screenBundle";
 import { CHAT_LACKS, screenKey, type ChatLack, type Screen } from "@/lib/screenKey";
@@ -41,7 +42,9 @@ export function buildChatScreen(qc: QueryClient, accountId: string, principal: s
 function prefetchScreen(screen: Screen, accountId: string): void {
   void prefetchScreenBundle(screen).then((b) => {
     const thumbs = (b as { thumbs?: unknown } | null)?.thumbs;
-    if (Array.isArray(thumbs)) for (const u of thumbs) if (typeof u === "string") preloadImg(proxyImage(u, accountId, null, 480));
+    if (!Array.isArray(thumbs)) return;
+    const w = chatThumbWidth();
+    for (const u of thumbs) if (typeof u === "string") preloadImg(proxyImage(u, accountId, null, w, "cover"));
   });
 }
 

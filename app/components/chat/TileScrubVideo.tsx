@@ -46,9 +46,14 @@ export function TileScrubVideo({ src, still, close, blurCls }: {
       e.stopPropagation();
       close();
     };
+    const onVis = () => {
+      if (document.hidden) close();
+    };
     window.addEventListener("keydown", onKey, true);
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       window.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("visibilitychange", onVis);
       if (el) releaseVideo(el);
     };
   }, [close, src]);

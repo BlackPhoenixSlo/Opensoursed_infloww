@@ -41,7 +41,7 @@ try { importScripts("/sw-push.js"); } catch (e) {
  * old sw-push.js.
  */
 
-const CACHE = "chatterly-img-v3";
+const CACHE = "chatterly-img-v5";
 // 7-day soft / 30-day hard. Avatars almost never change, and our SW
 // keeps the bytes — OF rotating the signed URL no longer invalidates
 // us because buildKeyRequest() strips the signature query.
@@ -174,6 +174,7 @@ function event_revalidate(req, cache, keyReq) {
 }
 
 async function putWithStamp(cache, keyReq, resp) {
+  if (/\bno-store\b/i.test(resp.headers.get("cache-control") || "")) return;
   const body = await resp.arrayBuffer();
   const headers = new Headers(resp.headers);
   headers.set(CACHED_AT_HEADER, new Date().toUTCString());
@@ -224,16 +225,19 @@ async function trimCache(cache, gen) {
  */
 function buildKeyRequest(url) {
   let key;
+  const w = url.searchParams.get("w") || "";
+  const fit = url.searchParams.get("fit") || "";
+  const variant = w ? `/${w}${fit ? `-${fit}` : ""}` : "";
   if (url.pathname === "/img") {
     const inner = url.searchParams.get("u") || "";
     const account = url.searchParams.get("account_id") || "_";
     const stable = stripQuery(inner).toLowerCase();
-    key = `/img-cache-key/u/${stable}/${account}`;
+    key = `/img-cache-key/u/${stable}/${account}${variant}`;
   } else {
     // /img/by-hash/<h>
     const h = url.pathname.replace(/^\/img\/by-hash\//, "");
     const account = url.searchParams.get("account_id") || "_";
-    key = `/img-cache-key/h/${h}/${account}`;
+    key = `/img-cache-key/h/${h}/${account}${variant}`;
   }
   // Request constructor expects an absolute URL; same-origin is fine.
   return new Request(new URL(key, self.location.origin));

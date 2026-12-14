@@ -63,7 +63,7 @@ export function MediaLightbox({
 
   return createPortal(
     <div
-      className={cn(MP.ours.MessageList.zoomBackdrop, "fixed bg-black/85 backdrop-blur-sm flex items-center justify-center")}
+      className={cn(MP.ours.MessageList.zoomBackdrop, "fixed bg-black/90 flex items-center justify-center")}
       style={palette}
       onClick={onClose}
       role="dialog"

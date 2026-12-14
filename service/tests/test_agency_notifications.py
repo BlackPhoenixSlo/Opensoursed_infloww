@@ -456,7 +456,7 @@ def case_a_caller_cancelled_after_its_claim_still_notifies_the_owner():
 
 def case_the_sweep_files_a_missed_clock_in_once_and_skips_who_clocked_or_may_not():
     _clear()
-    now = _utc_now()
+    now = _utc_now().replace(hour=12, minute=0, second=0, microsecond=0)
     late, clocked, early, unroled = (_employee(n) for n in ("Late", "Clocked", "Early", "Unroled"))
     fx.store_blob(A, "roles", {"assignments": {str(e): "chatter" for e in (late, clocked, early)}})
     _time_tracking(OWNER_A, {"enabled": True, "role_ids": ["chatter"], "auto_clock_out_minutes": 60})

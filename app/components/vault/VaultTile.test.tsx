@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 
 import VaultTile from "@/components/vault/VaultTile";
 import type { ThumbRetry } from "@/hooks/useThumbAutoRefresh";
-import { vaultTileThumb } from "@/lib/mediaUrl";
+import { thumbWidth, vaultTileThumb, withThumbParams } from "@/lib/mediaUrl";
 import type { VaultMedia } from "@/lib/relay";
 
 const ACCT = "8000149";
@@ -43,20 +43,20 @@ describe("VaultTile", () => {
     expect(container.innerHTML).not.toContain("/img?");
   });
 
-  it("a photo renders the relay's cached thumb", () => {
+  it("a photo renders the relay's cached thumb right-sized for the tile", () => {
     const { container } = mount(tile("photo", PICTURE_FILES, CACHED));
 
     const imgs = container.querySelectorAll("img");
     expect(imgs).toHaveLength(1);
-    expect(imgs[0].getAttribute("src")).toBe(CACHED);
+    expect(imgs[0].getAttribute("src")).toBe(withThumbParams(CACHED, thumbWidth(180), "cover"));
   });
 
-  it("a video renders the relay's cached thumb", () => {
+  it("a video renders the relay's cached thumb right-sized for the tile", () => {
     const { container } = mount(tile("video", PICTURE_FILES, CACHED));
 
     const imgs = container.querySelectorAll("img");
     expect(imgs).toHaveLength(1);
-    expect(imgs[0].getAttribute("src")).toBe(CACHED);
+    expect(imgs[0].getAttribute("src")).toBe(withThumbParams(CACHED, thumbWidth(180), "cover"));
   });
 
   it("a photo on the live path still proxies the OF url", () => {

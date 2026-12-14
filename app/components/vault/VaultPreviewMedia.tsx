@@ -9,7 +9,7 @@ import { releaseVideo } from "@/components/chat/VaultGifLoop";
 import ImageLightbox from "@/components/vault/ImageLightbox";
 import { useStillLadder } from "@/hooks/useStillLadder";
 import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
-import { mirrorFullSrc, proxyImage } from "@/lib/mediaUrl";
+import { mirrorFullSrc, proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
 import { playbackRenditions } from "@/lib/videoQuality";
 
@@ -127,9 +127,11 @@ export default function VaultPreviewMedia({
   const idNum = Number(m.id);
   const [zoom, setZoom] = useState(false);
 
+  const previewW = fill ? undefined : thumbWidth(360);
+  const previewFit = fill ? undefined : "contain";
   // A photo shows the full frame, not `_thumb` (a 300x300 centre-crop that lops a 3:4 portrait).
-  const photoFull = !isVideo && Number.isFinite(idNum) ? mirrorFullSrc(accountId, idNum) : null;
-  const fallbacks = [
+  const photoFull = !isVideo && Number.isFinite(idNum) ? mirrorFullSrc(accountId, idNum, previewW, previewFit) : null;
+  const fullFallbacks = [
     m._thumb,
     proxyImage(
       m.files?.full?.url || m.files?.preview?.url || m.files?.thumb?.url,
@@ -137,7 +139,17 @@ export default function VaultPreviewMedia({
       m.id,
     ),
   ];
-  const still = useStillLadder([photoFull, ...fallbacks]);
+  const inlineFallbacks = [
+    m._thumb,
+    proxyImage(
+      m.files?.full?.url || m.files?.preview?.url || m.files?.thumb?.url,
+      accountId,
+      m.id,
+      previewW,
+      previewFit,
+    ),
+  ];
+  const still = useStillLadder([photoFull, ...inlineFallbacks]);
 
   if (m.type === "audio") return <VaultAudioPreview media={m} accountId={accountId} />;
 
@@ -211,7 +223,7 @@ export default function VaultPreviewMedia({
         <ImageLightbox
           accountId={accountId}
           mediaId={idNum}
-          fallbacks={fallbacks}
+          fallbacks={fullFallbacks}
           onClose={() => setZoom(false)}
         />
       )}

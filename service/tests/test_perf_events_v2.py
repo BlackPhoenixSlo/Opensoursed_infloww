@@ -20,6 +20,7 @@ from sqlalchemy import delete, event, select  # noqa: E402
 import _agency_fixtures as fx  # noqa: E402
 import diag_api  # noqa: E402
 import server  # noqa: E402,F401 — mounts the routes
+from db import schema_catchup  # noqa: E402
 from db.engine import engine, get_session, init_db  # noqa: E402
 from db.models import Base, PerfEventRow  # noqa: E402
 
@@ -160,14 +161,14 @@ def case_wrong_shape_index_is_rebuilt_unique():
 def case_index_failure_logs_continues_and_flag_is_false():
     _reset()
     _plant_duplicates()
-    prior = db_engine.PERF_DOC_SEQ_DEDUPE
-    db_engine.PERF_DOC_SEQ_DEDUPE = "SELECT 1"
+    prior = schema_catchup.PERF_DOC_SEQ_DEDUPE
+    schema_catchup.PERF_DOC_SEQ_DEDUPE = "SELECT 1"
     try:
         asyncio.run(init_db())
         assert UNIQUE not in _schema()[1]
         assert db_engine.perf_doc_seq_index is False
     finally:
-        db_engine.PERF_DOC_SEQ_DEDUPE = prior
+        schema_catchup.PERF_DOC_SEQ_DEDUPE = prior
     asyncio.run(init_db())
     assert db_engine.perf_doc_seq_index is True and UNIQUE in _schema()[1]
 

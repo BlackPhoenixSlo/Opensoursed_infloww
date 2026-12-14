@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { blurGroupClass, blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { HOVER_DELAY_MS, scrubCountdownSec, SCRUB_FRAMES, useHoverPreview } from "@/hooks/useHoverPreview";
 import { money } from "@/lib/format";
-import { proxyImage, proxyScrubFrame } from "@/lib/mediaUrl";
+import { proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { cn, fmtRelTime } from "@/lib/utils";
 import {
@@ -195,7 +195,7 @@ function PpvSaleRow({
               >
                 {t.rawUrl ? (
                   <img
-                    src={proxyImage(t.rawUrl, accountId)}
+                    src={proxyImage(t.rawUrl, accountId, null, thumbWidth(80), "cover")}
                     alt=""
                     loading="lazy"
                     decoding="async"
@@ -279,7 +279,7 @@ export function VideoScrubThumb({
     >
       {thumb.rawUrl ? (
         <img
-          src={proxyImage(thumb.rawUrl, accountId)}
+          src={proxyImage(thumb.rawUrl, accountId, null, thumbWidth(80), "cover")}
           alt=""
           loading="lazy"
           decoding="async"

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
+import { ViewportGif } from "./ChatGif";
 import { GifPickerButton } from "./GifPickerButton";
 export { GifPickerButton };
 import {
@@ -135,12 +136,11 @@ export function GifPickerStrip({
                 title={g.title}
               >
                 {g.thumbUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
+                  <ViewportGif
                     src={g.thumbUrl}
                     alt={g.title || "GIF"}
-                    loading="lazy"
-                    className="w-full h-full object-cover"
+                    className="h-full"
+                    fallbackHeight={96}
                   />
                 ) : null}
               </button>

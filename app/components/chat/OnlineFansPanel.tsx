@@ -12,7 +12,7 @@ import { onlineDotFreshUntil, useOnlineRosters, useWakeAt, type OnlineFan } from
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import { fanName } from "@/lib/fanName";
 import { fmtPrice } from "@/lib/format";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import type { OFChatItem } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { OnlineDot } from "./OnlineDot";
@@ -105,7 +105,7 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
         {rows.map((r) => {
           const tab = { accountId: r.accountId, fanId: r.fanId, name: r.name };
           const cents = spend.get(`${r.accountId}:${r.fanId}`)?.spend_cents ?? (spendLoaded ? 0 : null);
-          const avatar = proxyImage(r.fan.avatar ?? null, r.accountId, null, 120);
+          const avatar = proxyImage(r.fan.avatar ?? null, r.accountId, null, thumbWidth(40), "cover");
           return (
             <div key={`${r.accountId}:${r.fan.id}`} className="flex items-center gap-2.5 px-3 py-2 hover:bg-bg-elev-1/40">
               <button

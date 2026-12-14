@@ -170,7 +170,7 @@ export function warmVaultThumbs(
   for (let i = 0; i < cap; i++) {
     const m = list[i];
     const url = opts?.mirror
-      ? (m._thumb?.startsWith("/admin/vault-ai/thumb") ? m._thumb : "")
+      ? (m._thumb?.startsWith("/admin/vault-ai/thumb") ? vaultTileThumb(m, accountId) : "")
       : vaultTileThumb(m, accountId);
     if (!url || warmedThumbUrls.has(url)) continue;
     pending.push(url);

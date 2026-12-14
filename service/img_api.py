@@ -431,6 +431,7 @@ async def proxy_image(
     want_webp = not range_hdr and img_wire.is_enabled() and img_wire.accepts_webp(request.headers.get("accept"))
     qp = getattr(request, "query_params", None)
     width = img_wire.parse_width_param(qp.get("w") if qp else None) if not range_hdr else None
+    fit = img_wire.parse_fit_param(qp.get("fit") if qp else None) if width is not None else None
 
     direct = bool(_DIRECT_CDN_HOST.fullmatch(host))
     account = None if direct else await run_in_threadpool(_gate_request_account, request)
@@ -445,7 +446,7 @@ async def proxy_image(
             scope = f"{client.account_id}?{parsed.query}"
 
     global _img_cache_hits, _img_cache_misses
-    cached = await run_in_threadpool(_serve_if_cached, u, "HIT", account, scope, want_webp, width)
+    cached = await run_in_threadpool(_serve_if_cached, u, "HIT", account, scope, want_webp, width, fit)
     if cached is not None:
         _img_cache_hits += 1
         return cached
@@ -484,7 +485,7 @@ async def proxy_image(
     r = None
     try:
         # Re-read inside the slot: a herd of tiles on one media all miss and queue, and would each pay an OF round-trip for bytes the first waiter wrote.
-        cached = await run_in_threadpool(_serve_if_cached, u, "COLLAPSED", account, scope, want_webp, width)
+        cached = await run_in_threadpool(_serve_if_cached, u, "COLLAPSED", account, scope, want_webp, width, fit)
         if cached is not None:
             global _img_cache_collapsed
             _img_cache_collapsed += 1
@@ -525,7 +526,7 @@ async def proxy_image(
                 return await run_in_threadpool(
                     _buffer_or_stream_webp, stale, u, slot,
                     account_id_hdr=request.headers.get("x-account-id") or "",
-                    account=account, scope=scope, width=width, advertised=advertised,
+                    account=account, scope=scope, width=width, fit=fit, advertised=advertised,
                 )
         return _stream_upstream(
             r, u, slot, range_hdr,
@@ -576,10 +577,11 @@ def _close_then_exit(r: Any, held: Any) -> None:
         held.exit()
 
 
-def _write_variant(bin_p: Path, width: int | None, data: bytes) -> Path | None:
-    var_p = bin_p.with_suffix(img_wire.variant_suffix(width))
+def _write_variant(bin_p: Path, width: int | None, data: bytes, fit: str | None = None) -> Path | None:
+    var_p = bin_p.with_suffix(img_wire.variant_suffix(width, fit))
     tmp_p = var_p.with_suffix(var_p.suffix + f".tmp.{os.getpid()}.{threading.get_ident()}")
     try:
+        var_p.parent.mkdir(parents=True, exist_ok=True)
         tmp_p.write_bytes(data)
         os.replace(tmp_p, var_p)
         return var_p
@@ -593,15 +595,29 @@ def _write_variant(bin_p: Path, width: int | None, data: bytes) -> Path | None:
 
 def _serve_if_cached(
     u: str, label: str, account: str | None, scope: str = "",
-    want_webp: bool = False, width: int | None = None,
+    want_webp: bool = False, width: int | None = None, fit: str | None = None,
 ) -> Response | None:
     hit = _img_cache_lookup(u, account, scope)
-    return None if hit is None else _serve_cached(hit, u, label=label, scope=scope, want_webp=want_webp, width=width)
+    if hit is not None:
+        return _serve_cached(hit, u, label=label, scope=scope, want_webp=want_webp, width=width, fit=fit)
+    if want_webp and width is not None:
+        h = _img_cache_key(u, account, scope)
+        if h is not None:
+            bin_p, _ = _img_cache_paths(h)
+            var_p = bin_p.with_suffix(img_wire.variant_suffix(width, fit))
+            if var_p.is_file() and not img_wire.is_cache_marker_empty(var_p):
+                _img_cache_touch(var_p, var_p)
+                return FileResponse(str(var_p), media_type="image/webp", headers={
+                    "Cache-Control": _cache_control(scope),
+                    "Vary": "Accept",
+                    "X-Img-Cache": label,
+                })
+    return None
 
 
 def _serve_cached(
     hit: tuple[Path, str], u: str, *, label: str, scope: str = "",
-    want_webp: bool = False, width: int | None = None,
+    want_webp: bool = False, width: int | None = None, fit: str | None = None,
 ) -> Response:
     bin_p, ct_cached = hit
     _img_cache_touch(bin_p, bin_p.with_suffix(".ct"))
@@ -613,7 +629,7 @@ def _serve_cached(
     if transcodable:
         headers["Vary"] = "Accept"
     if want_webp and transcodable:
-        var_p = bin_p.with_suffix(img_wire.variant_suffix(width))
+        var_p = bin_p.with_suffix(img_wire.variant_suffix(width, fit))
         if var_p.is_file():
             if not img_wire.is_cache_marker_empty(var_p):
                 return FileResponse(str(var_p), media_type="image/webp", headers=headers)
@@ -622,21 +638,23 @@ def _serve_cached(
                 raw = bin_p.read_bytes()
             except OSError:
                 raw = b""
-            out, busy = img_wire.transcode_webp_bounded(raw, ct_cached, width=width) if raw else (None, False)
+            out, busy = img_wire.transcode_webp_bounded(raw, ct_cached, width=width, fit=fit) if raw else (None, False)
             if out is not None:
-                written = _write_variant(bin_p, width, out[0])
+                written = _write_variant(bin_p, width, out[0], fit)
                 if written is not None:
                     return FileResponse(str(written), media_type="image/webp", headers=headers)
                 return Response(out[0], media_type="image/webp", headers=headers)
             if not busy:
-                _write_variant(bin_p, width, b"")
+                _write_variant(bin_p, width, b"", fit)
+            else:
+                headers["Cache-Control"] = "no-store"
     return FileResponse(str(bin_p), media_type=ct_cached, headers=headers)
 
 
 def _buffer_or_stream_webp(
     r: Any, u: str, held: Any, *,
     account_id_hdr: str, account: str | None, scope: str = "",
-    width: int | None = None, advertised: int = 0,
+    width: int | None = None, fit: str | None = None, advertised: int = 0,
 ) -> Response:
     ct = r.headers.get("Content-Type", "application/octet-stream")
     out_headers = {"Cache-Control": _cache_control(scope), "Vary": "Accept", "X-Img-Cache": "MISS"}
@@ -688,14 +706,17 @@ def _buffer_or_stream_webp(
         raise HTTPException(status_code=502, detail="upstream image fetch truncated")
     raw = bytes(buf)
     wrote = len(raw) <= _IMG_CACHE_MAX_BYTES and _img_cache_write(u, ct, raw, account, scope)
-    out, busy = img_wire.transcode_webp_bounded(raw, ct, width=width)
-    if wrote and (out is not None or not busy):
+    out, busy = img_wire.transcode_webp_bounded(raw, ct, width=width, fit=fit)
+    cache_var = (out is not None and len(out[0]) <= _IMG_CACHE_MAX_BYTES) or (wrote and not busy)
+    if cache_var:
         h = _img_cache_key(u, account, scope)
         if h is not None:
             bin_p, _ = _img_cache_paths(h)
-            _write_variant(bin_p, width, out[0] if out is not None else b"")
+            _write_variant(bin_p, width, out[0] if out is not None else b"", fit)
     if out is not None:
         return Response(out[0], media_type=out[1], headers=out_headers)
+    if busy:
+        out_headers["Cache-Control"] = "no-store"
     return Response(raw, media_type=ct, headers=out_headers)
 
 

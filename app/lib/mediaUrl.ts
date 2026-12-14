@@ -6,12 +6,38 @@ export const MEDIA_PLACEHOLDER = `data:image/svg+xml,${encodeURIComponent(
   + '<circle cx="27" cy="13" r="4" fill="#9aa0a8"/><path d="M5 33l11-13 7 8 4-4 8 9z" fill="#9aa0a8"/></svg>',
 )}`;
 
+export type ImageFit = "contain" | "cover";
+
+const THUMB_BUCKETS = [48, 64, 96, 120, 160, 240, 320, 360, 480, 720, 960] as const;
+
+export function thumbWidth(cssPx: number, dpr?: number): number {
+  const rawScale = dpr ?? (typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 2);
+  const scale = Math.min(2, Math.max(1, rawScale));
+  const need = Math.ceil(Math.max(1, cssPx) * scale);
+  for (const b of THUMB_BUCKETS) {
+    if (b >= need) return b;
+  }
+  return THUMB_BUCKETS[THUMB_BUCKETS.length - 1];
+}
+
+export function withThumbParams(url: string, width: number, fit?: ImageFit | null): string {
+  if (!url || width <= 0) return url;
+  if (!url.startsWith("/admin/vault-ai/") && !url.startsWith("/img?")) return url;
+  const qIdx = url.indexOf("?");
+  const base = qIdx < 0 ? url : url.slice(0, qIdx);
+  const params = new URLSearchParams(qIdx < 0 ? "" : url.slice(qIdx + 1));
+  params.set("w", String(width));
+  if (fit) params.set("fit", fit);
+  return `${base}?${params.toString()}`;
+}
+
 // OF signs CDN urls for the account's egress IP (AWS:SourceIp /32), so the browser 403s; /img fetches via the account's client.
 export function proxyImage(
   url: string | null | undefined,
   accountId: string | null | undefined,
   mediaId?: number | null,
   width?: number | null,
+  fit?: ImageFit | null,
 ): string {
   if (!url) return "";
   if (url.startsWith("blob:") || url.startsWith("data:")) return url;
@@ -21,7 +47,10 @@ export function proxyImage(
   params.set("u", url);
   params.set("account_id", accountId);
   if (mediaId != null) params.set("media_id", String(mediaId));
-  if (width != null && width > 0) params.set("w", String(width));
+  if (width != null && width > 0) {
+    params.set("w", String(width));
+    if (fit) params.set("fit", fit);
+  }
   if (tok) params.set("t", tok);
   return `/img?${params.toString()}`;
 }
@@ -55,25 +84,53 @@ export function proxyMediaThumb(
   media: Pick<VaultMedia, "files">,
   accountId: string | null | undefined,
   mediaId?: number,
+  cssPx = 120,
+  fit: ImageFit = "cover",
 ): string {
   const files = media.files;
-  return proxyImage(files?.thumb?.url || files?.squarePreview?.url || files?.preview?.url,
-    accountId, mediaId != null && mediaId > 0 ? mediaId : null, 480);
+  return proxyImage(
+    files?.thumb?.url || files?.squarePreview?.url || files?.preview?.url,
+    accountId,
+    mediaId != null && mediaId > 0 ? mediaId : null,
+    thumbWidth(cssPx),
+    fit,
+  );
 }
 
-export function vaultTileThumb(m: VaultMedia, accountId: string | null | undefined): string {
+export function vaultTileThumb(m: VaultMedia, accountId: string | null | undefined, cssPx = 180): string {
   // Avoid a fresh OF lookup per vault grid tile.
-  return m._thumb || proxyMediaThumb(m, accountId);
+  if (m._thumb) return withThumbParams(m._thumb, thumbWidth(cssPx), "cover");
+  return proxyMediaThumb(m, accountId, undefined, cssPx, "cover");
 }
 
-export function mirrorThumbSrc(accountId: string, mediaId: number | string, stored = false): string {
-  return `/admin/vault-ai/thumb?account_id=${encodeURIComponent(accountId)}&media_id=${encodeURIComponent(String(mediaId))}${stored ? "&stored=1" : ""}`;
+export function mirrorThumbSrc(
+  accountId: string,
+  mediaId: number | string,
+  stored = false,
+  width?: number | null,
+  fit?: ImageFit | null,
+): string {
+  const base = `/admin/vault-ai/thumb?account_id=${encodeURIComponent(accountId)}&media_id=${encodeURIComponent(String(mediaId))}${stored ? "&stored=1" : ""}`;
+  return width != null && width > 0 ? withThumbParams(base, width, fit) : base;
 }
 
-export function mirrorFullSrc(accountId: string, mediaId: number | string): string {
-  return `/admin/vault-ai/image?account_id=${encodeURIComponent(accountId)}&media_id=${encodeURIComponent(String(mediaId))}`;
+export function mirrorFullSrc(
+  accountId: string,
+  mediaId: number | string,
+  width?: number | null,
+  fit?: ImageFit | null,
+): string {
+  const base = `/admin/vault-ai/image?account_id=${encodeURIComponent(accountId)}&media_id=${encodeURIComponent(String(mediaId))}`;
+  return width != null && width > 0 ? withThumbParams(base, width, fit) : base;
 }
 
-export function mirrorPosterSrc(accountId: string, mediaId: number | string, i: number): string {
-  return `/admin/vault-ai/poster?account_id=${encodeURIComponent(accountId)}&media_id=${encodeURIComponent(String(mediaId))}&i=${i}`;
+export function mirrorPosterSrc(
+  accountId: string,
+  mediaId: number | string,
+  i: number,
+  width?: number | null,
+  fit?: ImageFit | null,
+): string {
+  const base = `/admin/vault-ai/poster?account_id=${encodeURIComponent(accountId)}&media_id=${encodeURIComponent(String(mediaId))}&i=${i}`;
+  return width != null && width > 0 ? withThumbParams(base, width, fit) : base;
 }

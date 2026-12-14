@@ -94,4 +94,49 @@ describe("sw-images", () => {
     expect(sw.request("/img/scrub?u=x")).toBeUndefined();
     expect(sw.request("/img/scrub/frame/1.jpg")).toBeUndefined();
   });
+
+  it("NMP guard: separates cache entries by w and fit so thumbs never poison full-size lightbox", async () => {
+    const sw = load(async (req) => {
+      const u = new URL(req.url);
+      return new Response(`w=${u.searchParams.get("w") || "full"}:${u.searchParams.get("fit") || "none"}`, { status: 200 });
+    });
+    const thumb = await (await sw.request("/img?u=https%3A%2F%2Fcdn.test%2Fa.jpg%3FPolicy%3D1&account_id=A&w=160&fit=contain"))!.text();
+    const cover = await (await sw.request("/img?u=https%3A%2F%2Fcdn.test%2Fa.jpg%3FPolicy%3D2&account_id=A&w=320&fit=cover"))!.text();
+    const full = await (await sw.request("/img?u=https%3A%2F%2Fcdn.test%2Fa.jpg%3FPolicy%3D3&account_id=A"))!.text();
+    expect(thumb).toBe("w=160:contain");
+    expect(cover).toBe("w=320:cover");
+    expect(full).toBe("w=full:none");
+    expect(sw.fetch).toHaveBeenCalledTimes(3);
+    expect(await (await sw.request("/img?u=https%3A%2F%2Fcdn.test%2Fa.jpg%3FPolicy%3D9&account_id=A&w=160&fit=contain"))!.text()).toBe("w=160:contain");
+    expect(sw.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("NMP guard: skips caching Cache-Control: no-store responses on initial miss and stale revalidation", async () => {
+    let calls = 0;
+    const sw = load(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response("orig-fallback", { status: 200, headers: { "cache-control": "no-store" } });
+      }
+      return new Response("webp-thumb", { status: 200, headers: { "cache-control": "private, max-age=86400" } });
+    });
+    const path = "/img?u=https%3A%2F%2Fcdn.test%2Fb.jpg%3FPolicy%3D1&account_id=A&w=240&fit=cover";
+    expect(await (await sw.request(path))!.text()).toBe("orig-fallback");
+    await settle();
+    expect(sw.cache.put).not.toHaveBeenCalled();
+    expect(sw.cache.entries.size).toBe(0);
+
+    expect(await (await sw.request(path))!.text()).toBe("webp-thumb");
+    await settle();
+    expect(sw.cache.put).toHaveBeenCalledTimes(1);
+    expect(sw.fetch).toHaveBeenCalledTimes(2);
+
+    const swStale = load(async () => new Response("orig-fallback", { status: 200, headers: { "cache-control": "no-store" } }));
+    swStale.cache.entries.set(keyFor("st") + "/240-cover", stamped("stale-webp", 8 * DAY));
+    expect(await (await swStale.request("/img/by-hash/st?account_id=A&w=240&fit=cover"))!.text()).toBe("stale-webp");
+    await settle();
+    expect(swStale.fetch).toHaveBeenCalledTimes(1);
+    expect(swStale.cache.put).not.toHaveBeenCalled();
+    expect(await swStale.cache.entries.get(keyFor("st") + "/240-cover")!.clone().text()).toBe("stale-webp");
+  });
 });

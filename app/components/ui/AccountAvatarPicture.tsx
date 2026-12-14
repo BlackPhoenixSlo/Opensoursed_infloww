@@ -9,10 +9,10 @@ import { type AccountMeta } from "@/lib/relay";
 
 export type AvatarAccount = Pick<AccountMeta, "id" | "nickname" | "color">;
 import { onAccountSessionCaptured } from "@/lib/accountSession";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
 
-type PictureProps = { account: AvatarAccount; letters: 0 | 1 | 2; initialClassName: string };
+type PictureProps = { account: AvatarAccount; letters: 0 | 1 | 2; initialClassName: string; sizePx?: number };
 export type AvatarHealth = { profile?: AccountAvatar | null; settled: boolean };
 
 export function AccountAvatarPicture({ health, deferMs = 0, ...props }: PictureProps & { health?: AvatarHealth; deferMs?: number }) {
@@ -23,7 +23,7 @@ export function AccountAvatarPicture({ health, deferMs = 0, ...props }: PictureP
   return <Picture key={JSON.stringify([props.account.id, rawUrl])} {...props} rawUrl={rawUrl} recoveryEnabled={ready && (!health || health.settled)} />;
 }
 
-function Picture({ account, letters, initialClassName, rawUrl, recoveryEnabled }: PictureProps & {
+function Picture({ account, letters, initialClassName, sizePx, rawUrl, recoveryEnabled }: PictureProps & {
   rawUrl: string | null; recoveryEnabled: boolean;
 }) {
   const [recovered, setRecovered] = useState<string | null | undefined>();
@@ -40,7 +40,8 @@ function Picture({ account, letters, initialClassName, rawUrl, recoveryEnabled }
     });
     return () => { unsubscribe(); recovery.current?.abort(); };
   }, [account.id]);
-  const url = proxyImage(recovered === undefined ? rawUrl : recovered, account.id, null, 120);
+  const width = sizePx ? thumbWidth(sizePx) : 120;
+  const url = proxyImage(recovered === undefined ? rawUrl : recovered, account.id, null, width, sizePx ? "cover" : undefined);
   const initial = (account.nickname || account.id || "?").trim().slice(0, letters).toUpperCase();
 
   useEffect(() => {

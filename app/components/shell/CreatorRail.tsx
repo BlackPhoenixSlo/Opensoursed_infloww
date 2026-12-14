@@ -37,7 +37,7 @@ function CreatorChips({ accounts, value, onChange, all, badges, chips }: Pick<Cr
             className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full pl-1 pr-3 text-[14px]",
               on ? "bg-accent/25 text-fg" : "bg-bg-elev-2 text-fg")}>
             <span className="block h-7 w-7 shrink-0 overflow-hidden rounded-full">
-              <AccountAvatarPicture account={a} letters={1} initialClassName="text-xs font-semibold" />
+              <AccountAvatarPicture account={a} letters={1} initialClassName="text-xs font-semibold" sizePx={28} />
             </span>
             {name.trim().split(/\s+/)[0] || name}
             {b && b.count > 0 && (

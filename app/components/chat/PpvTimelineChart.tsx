@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { fmtMoney, money } from "@/lib/format";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import {
@@ -178,7 +178,7 @@ export function PpvTimelineChart({
                           className={cn(MP.ours.FanDrawer.ppvChartThumb, "relative block overflow-hidden bg-bg-elev-2 text-fg-dim grid place-items-center")}
                         >
                           {thumb?.rawUrl ? (
-                            <img src={proxyImage(thumb.rawUrl, accountId)} alt="" loading="lazy" decoding="async" draggable={false}
+                            <img src={proxyImage(thumb.rawUrl, accountId, null, thumbWidth(36), "cover")} alt="" loading="lazy" decoding="async" draggable={false}
                                  className={cn("absolute inset-0 w-full h-full object-cover", blurImageClass(blurMode))} />
                           ) : "—"}
                           {thumb?.isVideo && <span className="absolute inset-0 grid place-items-center bg-black/20 text-white pointer-events-none">▶</span>}

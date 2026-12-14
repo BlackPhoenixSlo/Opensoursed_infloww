@@ -106,6 +106,81 @@ describe("MediaTile skeleton", () => {
     second.unmount();
     expect(revoke).toHaveBeenCalledWith("blob:tile-2");
   });
+
+  it("NMP guard: displays a 200 no-store fallback once without caching it, then caches the next WebP on remount", async () => {
+    const fallbackBlob = new Blob(["orig"], { type: "image/jpeg" });
+    const webpBlob = new Blob(["webp"], { type: "image/webp" });
+    let calls = 0;
+    const fetchSpy = vi.fn(async () => {
+      calls += 1;
+      return calls === 1
+        ? { ok: true, status: 200, headers: { get: (k: string) => (k.toLowerCase() === "cache-control" ? "no-store" : null) }, blob: async () => fallbackBlob }
+        : { ok: true, status: 200, headers: { get: (k: string) => (k.toLowerCase() === "cache-control" ? "private, max-age=86400" : null) }, blob: async () => webpBlob };
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    const created: Blob[] = [];
+    (URL as unknown as { createObjectURL: (b: Blob) => string }).createObjectURL = (b: Blob) => {
+      created.push(b);
+      return `blob:ns-${created.length}`;
+    };
+    (URL as unknown as { revokeObjectURL: (u: string) => void }).revokeObjectURL = () => {};
+
+    const url = "/img?u=https%3A%2F%2Fcdn.test%2Fbusy.jpg%3FPolicy%3D1&account_id=A&w=240&fit=cover";
+    const first = render(<MediaTile mediaId={41} proxiedUrl={url} eager />);
+    await waitFor(() => expect(first.container.querySelector("img")?.getAttribute("src")).toBe("blob:ns-1"));
+    expect(created[0]).toBe(fallbackBlob);
+    first.unmount();
+
+    const second = render(<MediaTile mediaId={41} proxiedUrl={url} eager />);
+    await waitFor(() => expect(second.container.querySelector("img")?.getAttribute("src")).toBe("blob:ns-2"));
+    expect(created[1]).toBe(webpBlob);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    second.unmount();
+
+    const third = render(<MediaTile mediaId={41} proxiedUrl={url} eager />);
+    await waitFor(() => expect(third.container.querySelector("img")?.getAttribute("src")).toBe("blob:ns-3"));
+    expect(created[2]).toBe(webpBlob);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    third.unmount();
+  });
+
+  it("NMP guard: keeps gallery cover and chat contain variants separate in imgBlobs while deduplicating re-signs", async () => {
+    const fetchSpy = vi.fn(async (u: string) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      blob: async () => new Blob([String(u)], { type: "image/webp" }),
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const seen = new Map<string, Blob>();
+    let seq = 0;
+    (URL as unknown as { createObjectURL: (b: Blob) => string }).createObjectURL = (b: Blob) => {
+      const id = `blob:v-${++seq}`;
+      seen.set(id, b);
+      return id;
+    };
+    (URL as unknown as { revokeObjectURL: (u: string) => void }).revokeObjectURL = () => {};
+
+    const cover = "/img?u=https%3A%2F%2Fcdn.test%2Fp.jpg%3FPolicy%3D1&account_id=A&w=240&fit=cover";
+    const chat = "/img?u=https%3A%2F%2Fcdn.test%2Fp.jpg%3FPolicy%3D1&account_id=A&w=320&fit=contain";
+    const chatResigned = "/img?u=https%3A%2F%2Fcdn.test%2Fp.jpg%3FPolicy%3D2&account_id=A&w=320&fit=contain";
+    const compact = "/img?u=https%3A%2F%2Fcdn.test%2Fp.jpg%3FPolicy%3D1&account_id=A&w=160&fit=contain";
+
+    const v1 = render(<MediaTile mediaId={null} proxiedUrl={cover} eager />);
+    await waitFor(() => expect(v1.container.querySelector("img")).not.toBeNull());
+    const v2 = render(<MediaTile mediaId={null} proxiedUrl={chat} eager />);
+    await waitFor(() => expect(v2.container.querySelector("img")).not.toBeNull());
+    const v3 = render(<MediaTile mediaId={null} proxiedUrl={compact} eager />);
+    await waitFor(() => expect(v3.container.querySelector("img")).not.toBeNull());
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+    const v4 = render(<MediaTile mediaId={null} proxiedUrl={chatResigned} eager />);
+    await waitFor(() => expect(v4.container.querySelector("img")).not.toBeNull());
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(seen.get(v4.container.querySelector("img")!.getAttribute("src")!)).toBe(
+      seen.get(v2.container.querySelector("img")!.getAttribute("src")!),
+    );
+  });
 });
 
 describe("MediaTile lazy-load observer", () => {

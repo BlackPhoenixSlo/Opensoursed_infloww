@@ -3,7 +3,7 @@
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { money } from "@/lib/format";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { stripOFHtml } from "@/lib/ofHtml";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
@@ -119,7 +119,7 @@ function UnsoldPpvRow({
             >
               {t.rawUrl ? (
                 <img
-                  src={proxyImage(t.rawUrl, accountId)}
+                  src={proxyImage(t.rawUrl, accountId, null, thumbWidth(64), "cover")}
                   alt=""
                   loading="lazy"
                   decoding="async"

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { AccountAvatarPicture, type AvatarHealth } from "./AccountAvatarPicture";
 import { relay } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn() } }));
 const get = vi.mocked(relay.get);
 const me = (id = "11", avatar: string | null = "https://cdn/old.jpg") => ({ id, avatar });
@@ -150,5 +150,13 @@ describe("avatar identity and health reuse", () => {
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }
+  });
+
+  it("NMP guard: sizePx requests DPR-sized avatar width with fit=cover", () => {
+    const view = render(
+      <AccountAvatarPicture account={{ id: "11", nickname: "Ava", color: "#abc" }} letters={2} initialClassName="" sizePx={26} health={{ settled: true, profile: me() }} />,
+      { wrapper },
+    );
+    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage(me().avatar, "11", null, thumbWidth(26), "cover"));
   });
 });

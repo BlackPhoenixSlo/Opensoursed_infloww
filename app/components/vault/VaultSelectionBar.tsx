@@ -41,7 +41,7 @@ export default function VaultSelectionBar({
   downloadLabel?: string;
 }) {
   return (
-    <div className="absolute bottom-4 left-3 right-3 md:left-5 md:right-6 z-10 min-h-[38px] px-3 md:px-6 py-1 rounded-lg border border-accent/40 bg-panel/95 backdrop-blur-sm flex flex-wrap items-center gap-x-6 gap-y-1">
+    <div className="absolute bottom-4 left-3 right-3 md:left-5 md:right-6 z-10 min-h-[38px] px-3 md:px-6 py-1 rounded-lg border border-accent/40 bg-panel flex flex-wrap items-center gap-x-6 gap-y-1">
       {hidden > 0 ? (
         <div data-testid="selection-count" className="text-sm font-medium">{selectionText(count, hidden)}</div>
       ) : (

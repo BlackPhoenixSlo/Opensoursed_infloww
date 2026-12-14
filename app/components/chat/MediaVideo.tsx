@@ -4,7 +4,7 @@
 import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
 import type { OFMedia } from "@/lib/relay";
 import { fmtDuration } from "@/lib/format";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { stillUrl } from "@/lib/ofMedia";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
@@ -60,7 +60,7 @@ export function ViewerVideo(props: ViewerVideoProps) {
 
 function ViewerVideoPlayer({ media, accountId }: ViewerVideoProps) {
   const { videoProps, failed, label, alternateLabel, canSwitch, toggle, box } = useQualityVideo(playbackRenditions(media, (src) => proxyImage(src, accountId)));
-  const poster = proxyImage(stillUrl(media), accountId);
+  const poster = proxyImage(stillUrl(media), accountId, null, thumbWidth(480), "contain");
   if (!videoProps.src) {
     return (
       <div className="flex flex-col items-center">

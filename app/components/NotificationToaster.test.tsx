@@ -1529,6 +1529,9 @@ describe("PopNotif on Messages Pro / Focus", () => {
     mockGroup = null;
     mockActive = [{ id: "100", has_session: true }];
     mockSettings = settingsWith({ toastMessage: false, bubbleMessage: false });
+    window.localStorage.setItem("chatterly:notif-settings:v1", JSON.stringify({
+      ...DEFAULT_NOTIF_SETTINGS, defaultsRound: 4, pro: { message: true, purchases: true, tip: true, subscribed: true },
+    }));
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   });
 

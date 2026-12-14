@@ -1,4 +1,5 @@
-import { proxyImage } from "@/lib/mediaUrl";
+import { readCompactMedia } from "@/hooks/useCompactMedia";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import type { OFMedia, OFMediaFiles, OFMessage } from "@/lib/relay";
 
 // OF stores a gif as an mp4, so a gif's `full` is a video whatever its `type` says.
@@ -44,12 +45,17 @@ export function preloadImages(urls: string[]): void {
   }
 }
 
+export function chatThumbWidth(): number {
+  return thumbWidth(readCompactMedia() ? 64 : 155);
+}
+
 export function newestThumbs(msgs: readonly { media?: OFMessage["media"] }[], accountId: string, n: number): string[] {
   const urls: string[] = [];
+  const w = chatThumbWidth();
   for (let i = msgs.length - 1; i >= 0 && urls.length < n; i--) {
     for (const m of msgs[i].media ?? []) {
       if (m.type === "audio") continue;
-      const u = proxyImage(thumbUrl(m), accountId, null, 480);
+      const u = proxyImage(thumbUrl(m), accountId, null, w, "cover");
       if (u) urls.push(u);
       if (urls.length >= n) break;
     }

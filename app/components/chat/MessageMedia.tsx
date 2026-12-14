@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import type { OFMedia, OFMessage } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
@@ -92,11 +92,11 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
         {visible.map(([m, i]) => {
           const isVideo = isVideoMedia(m);
           const rawThumb = thumbUrl(m);
-          const thumb = proxyImage(rawThumb, accountId, null, 480);
+          const box = mediaTileBox(compactMedia, m.width, m.height);
+          const thumb = proxyImage(rawThumb, accountId, null, thumbWidth(box.w), "cover");
           const clip = isVideo ? clipUrl(m) : null;
           const fullRaw = clip || m.files?.source?.url || rawThumb;
           const full = proxyImage(fullRaw, accountId);
-          const box = mediaTileBox(compactMedia, m.width, m.height);
           const fanEntry = m.id != null ? fanVaultByMedia?.[String(m.id)] : undefined;
           const inPreviews = previewIds.some((pv) => sameUserId(pv, m.id));
           const wasBought = isPPV ? paid && !inPreviews : fanVaultReady && fanEntry?.was_purchased === true;
