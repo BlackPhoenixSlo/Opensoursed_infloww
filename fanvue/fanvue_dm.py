@@ -107,7 +107,9 @@ class DmMixin:
 
     def _post_message(self, chat_id: str | int, body: dict, text: str, *, cents: int = 0,
                       media: list[dict] | None = None, previews: list[int] | None = None) -> dict:
+        import send_tripwire
         from fanvue_shim import _iso
+        send_tripwire.check("fanvue.send_message")
         fan = fanvue_ids.to_uuid(self._account_id, "fan", int(chat_id))
         path = "/v1/chats/{user_uuid}/message"
         started = time.time_ns() // 1_000_000

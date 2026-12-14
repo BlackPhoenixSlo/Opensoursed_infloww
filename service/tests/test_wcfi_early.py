@@ -31,7 +31,7 @@ from _wcfi_price_jev import price_jev  # noqa: E402
 
 KIND = "welcome_chatter_for_info"
 CLOSING = {"closing_ppv_text": "a little goodbye gift 😘", "closing_ppv_media_ids": [501, 502],
-           "closing_ppv_price_cents": 1500, "tuning": {"emojis_on": True}}
+           "closing_ppv_price_cents": 1500, "tuning": {"emojis_on": True, "old_fan_warmup": 0}}
 TEASE_REPLY = "mm patience babe 😏"
 CHAT = "hehe what are you up to tonight"
 ASK = "jerking off to you send me a pic"
@@ -274,6 +274,42 @@ async def case_early_and_cutoff_send_the_same_ppv():
                      fan_state(f, wcfi_offers.STATE_KEY)["close_msg_n"])
     assert sent["early6"][0] == sent["early7"][0], sent
     assert (sent["early6"][1:], sent["early7"][1:]) == (("early_ask", 8), ("too_long", 10)), sent
+
+
+async def case_old_fan_gets_two_replies_then_the_ppv_unless_he_asks():
+    warm = {"old_fan_warmup": 2}
+    for aid, fid, first in (("earlyw1", 9190, "msg twelve"), ("earlyw2", 9192, ASK)):
+        await _chat_until(aid, fid, 12, first)
+        fake = _use_fake()
+        Fakes().install()
+        if first == ASK:
+            res = await _tick(aid, warm)
+            assert res["closing_ppvs_sent"] == 1 and len(_ppvs(fake)) == 1, res
+            continue
+        for n in (1, 2):
+            res = await _tick(aid, warm)
+            assert res["closing_ppvs_sent"] == 0 and res["replies_sent"] == 1, (n, res)
+            assert (await _fan(aid, fid)).turn_counter == n
+            await _say(aid, fid, f"lol ok {n}")
+        res = await _tick(aid, warm)
+        assert res["closing_ppvs_sent"] == 1 and len(_ppvs(fake)) == 1, res
+
+
+async def case_failed_send_attempts_do_not_exhaust_old_fan_warmup():
+    aid, fid = "earlyw_fail", 9194
+    await _chat_until(aid, fid, 12, "msg twelve")
+    async with get_session() as s:
+        (await s.get(Fan, (aid, fid))).turn_counter = 2
+    fake = _use_fake()
+    Fakes().install()
+    res = await _tick(aid, {"old_fan_warmup": 2})
+    assert res["closing_ppvs_sent"] == 0 and res["replies_sent"] == 1, res
+    await _say(aid, fid, "still here")
+    res = await _tick(aid, {"old_fan_warmup": 2})
+    assert res["closing_ppvs_sent"] == 0 and res["replies_sent"] == 1, res
+    await _say(aid, fid, "nice")
+    res = await _tick(aid, {"old_fan_warmup": 2})
+    assert res["closing_ppvs_sent"] == 1 and len(_ppvs(fake)) == 1, res
 
 
 async def case_early_close_rate_off_skiplists_like_cutoff():

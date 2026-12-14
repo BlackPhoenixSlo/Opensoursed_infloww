@@ -38,6 +38,8 @@ import { useUnreadBadgeFreshness } from "@/hooks/useCreatorFreshness";
 import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useFanSpend } from "@/hooks/useFanSpend";
+import { FAN_REPLY_BATCH, fanReplyKey, useFanReplyStatuses } from "@/hooks/useFanReplyControls";
+import { FanReplyEditor, type ReplyTarget } from "./FanReplyControls";
 import { useFanDrawerDefault } from "@/hooks/useFanDrawerDefault";
 import { useBlurMode } from "@/hooks/useBlurMode";
 import { useCompactMedia } from "@/hooks/useCompactMedia";
@@ -63,6 +65,7 @@ import { FAN_ROW_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
 import { excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
+import { AiRepliesList } from "./AiRepliesList";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { preloadChatSurface } from "./LazyChatSurface";
 import { useIdleChunkPreload } from "./idleChunkPreload";
@@ -75,7 +78,7 @@ import { FanRow, fanNameOf } from "./FanRow";
 import {
   initialPaging, pagingReducer, pagingView,
 } from "./fanListPaging";
-import { attentionCount, chipCountsWithUnreadView, sortFanRows } from "./fanListSort";
+import { attentionCount, chipCountsWithUnreadView, sortFanRows, sortModeFor } from "./fanListSort";
 import { PerfNotice } from "./PerfNotice";
 import { SplitInbox } from "./SplitInbox";
 import { totalSpendOf } from "./totalSpend";
@@ -86,6 +89,7 @@ import { badgeReady, badgeUnread, todaysUnread, totalsOn, type AccountsAnswer } 
 import { BRAND_NAME } from "@/lib/brand";
 
 const NO_TOTALS: CreatorFreshnessState = {};
+const ZERO_SPEND = () => 0;
 export const fanListBulkBarMod = lazyModule(() => import("./FanListBulkBar"));
 const preloadBulkBar = () => preloadQuietly(fanListBulkBarMod);
 const folderPickerMod = lazyModule(() => import("./FolderPicker"));
@@ -172,7 +176,8 @@ export function FanList({
   const [keepDrawerOpen, setKeepDrawerOpen] = useFanDrawerDefault();
   const [blurMode, setBlurMode] = useBlurMode();
   const [compactMedia, setCompactMedia] = useCompactMedia();
-  const [sortMode, setSortMode] = useChatSortMode();
+  const [storedSortMode, setSortMode] = useChatSortMode();
+  const [aiReplies, setAiReplies] = useState(false);
   // Folder list + activity deferred so they don't compete with /chats + enrichWithUsers on cold load.
   const foldersReady = useDeferredMount(2500);
   // Pinned chat-folders (per single account). Unified mode hides them
@@ -218,6 +223,10 @@ export function FanList({
   // Select mode (`FanListBulkBar`): the picked rows' keys, or null outside it.
   const [picks, setPicks] = useState<ReadonlySet<string> | null>(null);
   const bulkBarUi = useLazyModule(fanListBulkBarMod, picks !== null);
+  const [replyEdit, setReplyEdit] = useState<{ accountId: string; targets: ReplyTarget[] } | null>(null);
+  useEffect(() => {
+    setReplyEdit((cur) => (cur && cur.accountId !== singleAcctId ? null : cur));
+  }, [singleAcctId]);
 
   // Hover-prefetch for chat messages. When the pointer rests on a row
   // for ~120ms we warm its thread (`prefetchChatMessages`: useChatMessages'
@@ -317,6 +326,7 @@ export function FanList({
     active.kind === "folder" ? active.listId : null;
 
   const q = useChatList({
+    enabled: !aiReplies,
     filter: serverFilter,
     listId: serverListId,
     query: query || null,
@@ -350,7 +360,7 @@ export function FanList({
   const seedAccountId = scope.kind === "model" ? scope.accountId : null;
   const { canUseSeed } = q;
   const seedQ = useRecentChatsLocal({
-    enabled: canUseSeed,
+    enabled: !aiReplies && canUseSeed,
     accountId: seedAccountId,
   });
 
@@ -359,6 +369,8 @@ export function FanList({
   // our court — but extended to include unread chats (which also imply
   // they sent last).
   const oweReplyActive = active.kind === "builtin" && active.key === "owe-reply";
+  const oldestAllowed = oweReplyActive || (active.kind === "builtin" && active.key === "unread");
+  const sortMode = sortModeFor(storedSortMode, oldestAllowed);
   // The row's owe dot belongs to the Owe reply extra (ADR-0003; spec, Rows):
   // it shows only while that filter is on.
   const showOweDots = oweReplyActive;
@@ -547,9 +559,10 @@ export function FanList({
     const key = chatRowKey(c);
     return totalSpendOf(spendMap.get(key), recentSpendMap.get(key)) ?? recentSpendMap.get(key) ?? 0;
   }, [spendMap, recentSpendMap]);
+  const spendSortDep = sortMode === "recent" || sortMode === "oldest" ? null : spendForRow;
   const sortedDisplayRows = useMemo<OFChatItem[]>(
-    () => sortFanRows(displayRows, sortMode, { spendOf: spendForRow, isOwed: isUnresponded }),
-    [displayRows, sortMode, spendForRow, isUnresponded],
+    () => sortFanRows(displayRows, sortMode, { spendOf: spendSortDep ?? ZERO_SPEND, isOwed: isUnresponded }),
+    [displayRows, sortMode, spendSortDep, isUnresponded],
   );
 
   // Per-fan profile cache, keyed "<accountId>:<fanId>". `enrichWithUsers`
@@ -585,10 +598,10 @@ export function FanList({
   // Warm the top unread threads in the order on screen (sort mode). A spend sort re-orders as spend and activity land: warm the
   // order once both have landed, not each step on the way (a refetch does not
   // hold it again; new Fans' spend does).
-  const sortLoaded = sortMode === "recent" || (spendLoaded && activityLoaded);
+  const sortLoaded = sortMode === "recent" || sortMode === "oldest" || (spendLoaded && activityLoaded);
   const prefetchRows = sortedDisplayRows.filter((row) => q.settled(chatAccountOf(row, singleAcctId)));
-  useUnreadMessagesPrefetch(prefetchRows, !hidden && q.fetchedLive && sortLoaded);
-  useEffect(() => { if (sortedRowsRef) sortedRowsRef.current = sortedDisplayRows; });
+  useUnreadMessagesPrefetch(prefetchRows, !hidden && !aiReplies && q.fetchedLive && sortLoaded);
+  useEffect(() => { if (sortedRowsRef && !aiReplies) sortedRowsRef.current = sortedDisplayRows; });
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
   const renderedRows = sortedDisplayRows.length > paging.renderCap ? sortedDisplayRows.slice(0, paging.renderCap) : sortedDisplayRows;
   useIdleChunkPreload(renderedRows.length > 0);
@@ -601,6 +614,16 @@ export function FanList({
     () => (picks ? sortedDisplayRows.filter((c) => picks.has(chatRowKey(c))) : []),
     [picks, sortedDisplayRows],
   );
+  const replyControls = useFanReplyStatuses(sortedDisplayRows, singleAcctId, picks !== null && !aiReplies);
+  const replyTargets = singleAcctId ? pickedRows.flatMap((row) => {
+    if (row.__accountId && row.__accountId !== singleAcctId) return [];
+    const key = fanReplyKey(singleAcctId, row.withUser.id);
+    const status = replyControls.fans.get(key);
+    return status ? [{ fanId: row.withUser.id, name: fanNameOf(row, profileMap.get(key)), status }] : [];
+  }) : [];
+  const canEditReplies = singleAcctId !== null && replyControls.editable.has(singleAcctId);
+  const readyToEdit = replyTargets.length > 0 && replyTargets.length === pickedRows.length
+    && replyTargets.length <= FAN_REPLY_BATCH && !replyControls.pending && !replyControls.failed;
 
   // "Mark all as read" acts on the chosen group's loaded chats, or on every
   // loaded chat in "All inboxes" (rung 4; NEEDS HUMAN in ticket 103).
@@ -673,10 +696,10 @@ export function FanList({
   const oweReplyScanned = oweReplyActive ? q.scanned : 0;
   const oweReplyMatches = oweReplyActive ? rows.length : 0;
   useEffect(() => {
-    if (fillDone) return;
+    if (aiReplies || fillDone) return;
     if (q.isFetching) return;
     loadMore("fill");
-  }, [fillDone, rows.length, q.scanned, q.isFetching, loadMore]);
+  }, [aiReplies, fillDone, rows.length, q.scanned, q.isFetching, loadMore]);
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const { userScrolled } = paging;
@@ -717,7 +740,7 @@ export function FanList({
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [loadMore, fillExhausted, fillActive, userScrolled, query, q.isFetching]);
+  }, [aiReplies, loadMore, fillExhausted, fillActive, userScrolled, query, q.isFetching]);
 
   // Gated on `q.isSuccess && !isFromSeed`: while the cold-start seed is
   // visible, the scroller may already overflow with placeholder rows
@@ -730,7 +753,7 @@ export function FanList({
   const needAutofillCheck = q.isSuccess && !isFromSeed && !q.isFetching;
   const needSettleCheck = !firstWalkSettled && q.fetchedLive && !q.isFetching && rows.length > 0 && q.loading.size === 0 && fillDone;
   useEffect(() => {
-    if (!needAutofillCheck && !needSettleCheck) return;
+    if (aiReplies || (!needAutofillCheck && !needSettleCheck)) return;
     const scroller = sentinelRef.current?.parentElement;
     const id = requestAnimationFrame(() => {
       const due = autofillDue(scroller, {
@@ -740,7 +763,7 @@ export function FanList({
       else if (needSettleCheck && !due) setFirstWalkSettled(true);
     });
     return () => cancelAnimationFrame(id);
-  }, [needAutofillCheck, needSettleCheck, rows.length, q.hasMore, q.isError, fillExhausted, pagesLoaded]);
+  }, [aiReplies, needAutofillCheck, needSettleCheck, rows.length, q.hasMore, q.isError, fillExhausted, pagesLoaded]);
 
   // The rows' time column is measured from this render, to the minute: the
   // column and the badges read no finer, and a clock that moved every render
@@ -841,6 +864,19 @@ export function FanList({
           galleryFan={selected}
         />
         {actions?.(rowAccountIds)}
+        <div className="px-3 py-1">
+          <button type="button" aria-pressed={aiReplies}
+            className={cn("rounded-sm border border-border px-3 py-1.5 text-xs font-medium", aiReplies ? "bg-accent text-white border-accent" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
+            title="See threads most recently replied to by the AI bot"
+            onClick={() => {
+              if (!aiReplies) {
+                setPicks(null);
+                setReplyEdit(null);
+              }
+              setAiReplies((prev) => !prev);
+            }}>AI replies</button>
+        </div>
+        <div hidden={aiReplies}>
         <FanListFilters
           showInboxSelector={shownCreators.length > 0 || (!chatterOnly && splitTargets.length > 0)}
           groupCount={inbox.groupCount}
@@ -868,6 +904,7 @@ export function FanList({
           onSelectChats={() => setPicks(new Set())}
           onPreloadSelectChats={preloadBulkBar}
           sortMode={sortMode}
+          oldestAllowed={oldestAllowed}
           onSortModeChange={setSortMode}
           active={active}
           onActiveChange={pickChip}
@@ -890,9 +927,19 @@ export function FanList({
             onPickOnly={(rows) => setPicks(new Set(rows.map(chatRowKey)))}
             onDone={() => setPicks(null)}
             markChatsRead={markChatsRead}
+            onEditAi={canEditReplies ? () => {
+              if (singleAcctId && readyToEdit) setReplyEdit({ accountId: singleAcctId, targets: replyTargets });
+            } : undefined}
+            editAiDisabled={!readyToEdit}
+            editAiDisabledReason={pickedRows.length > FAN_REPLY_BATCH ? "Select up to 200 fans at a time" : undefined}
           />
         )}
+        </div>
       </div>
+      {replyEdit && replyEdit.accountId === singleAcctId && (
+        <FanReplyEditor accountId={replyEdit.accountId} targets={replyEdit.targets}
+          canAi={replyControls.aiEditable.has(replyEdit.accountId)} onClose={() => setReplyEdit(null)} />
+      )}
       {splitTargets.length > 0 && (
         <SplitInbox
           accountIds={splitTargets} scope={scope.kind} open={splitInboxOpen} onClose={() => setSplitInboxOpen(false)} fans={splitFans}
@@ -906,8 +953,10 @@ export function FanList({
       )}
 
       <div
+        hidden={aiReplies}
         className={cn(
           "flex-1 min-h-0 overflow-y-auto overscroll-y-contain transition-opacity",
+          aiReplies && "hidden",
           q.isFetching && q.isPlaceholderData && "opacity-60",
         )}
       >
@@ -961,6 +1010,11 @@ export function FanList({
               expiredAt={spend?.expired_at ?? null}
               lastPurchase={lastPurchaseMap.get(key) ?? spend?.last_purchase_at ?? null}
               lastPpvPurchase={activity.lastPpvPurchase.get(key) ?? null}
+              replyStatus={replyControls.fans.get(key)}
+              ppvSent={spend?.ppv?.sent}
+              ppvBought={spend?.ppv?.bought}
+              ppvHighestCents={spend?.ppv?.highestCents}
+              ppvLowestCents={spend?.ppv?.lowestCents}
               selected={selected?.accountId === accountId && selected?.fanId === c.withUser.id}
               oweDot={showOweDots && lastMessageFromFan(c, accountId)}
               account={scope.kind === "all"
@@ -1020,6 +1074,15 @@ export function FanList({
                   : ""}
         </div>
       </div>
+      {aiReplies && <AiRepliesList
+        accountIds={singleAcctId ? [singleAcctId] : accounts.map((a) => a.id)}
+        names={new Map(accounts.map((a) => [a.id, a.nickname || a.id]))}
+        selected={selected}
+        onSelect={selectRow}
+        narrow={scopeRows}
+        search={typed}
+        sortedRowsRef={sortedRowsRef}
+      />}
     </div>
   );
 }

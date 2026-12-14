@@ -516,8 +516,8 @@ export const Composer = memo(function Composer({
   };
 
   /** The picker pre-selects from `attached`, so its pick replaces them
-   *  wholesale; media with a suggested price (set in /vault) price the bundle
-   *  at the highest of them. */
+   *  wholesale; with no price typed yet, the highest suggested price (set in
+   *  /vault) prices the bundle. */
   function onPicked(picked: VaultMedia[]) {
     act({ type: "pickVault", picked, text: draftChannel.get() });
   }

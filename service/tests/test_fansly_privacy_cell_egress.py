@@ -668,6 +668,7 @@ import proxies
 import relay_assign
 
 proxies.REGISTRY_PATH = Path(sys.argv.pop(1))
+proxies.CELLS = False
 accounts.ACCOUNTS_DIR = proxies.REGISTRY_PATH.parent / "accounts"
 
 def verify(*args, **kwargs):
@@ -886,3 +887,25 @@ def test_outside_cells_uses_optional_proxy(creator, monkeypatch, bound):
         _assert_http_proxy(creator)
     else:
         assert creator.requests[-1][1] == {}
+
+
+@pytest.mark.parametrize("proof_ok", [True, False], ids=["ok", "bad-proof"])
+def test_fresh_intake_paste_provisions_binding_and_rolls_back_on_bad_proof(creator, monkeypatch, binding_control, proof_ok):
+    path, _ = binding_control
+    accounts.delete_account(AID)
+    _install_intake_pool(monkeypatch)
+    released = []
+    monkeypatch.setattr(creator_reservations, "release_on_control", lambda p, a: released.append((p, a)))
+    if not proof_ok:
+        monkeypatch.setattr(creator.backend, "identify", lambda _: ({"id": "9999"}, creator.blob))
+    response = _paste(creator)
+    if proof_ok:
+        assert response.status_code == 200, response.text
+        assert proxies.get_for_account(AID) is not None
+        assert creator.backend.session_path(AID).exists()
+        assert released == []
+    else:
+        assert response.status_code == 400, response.text
+        assert proxies.get_for_account(AID) is None
+        assert not creator.backend.session_path(AID).exists()
+        assert released == [(creator.platform, AID)]

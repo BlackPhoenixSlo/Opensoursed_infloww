@@ -314,7 +314,7 @@ describe("ManageEmployees", () => {
     expect(names()).toEqual([OWNER, "Alpha One", "Beta Two", "Delta Four"]);
     choose(byStatus, "All statuses");
 
-    expect(optionsOf(byRole)).toEqual(["All roles", "Owner", "Admin", "Team Leader", "Chatter", "Creator", "Closer", "No role"]);
+    expect(optionsOf(byRole)).toEqual(["All roles", "Owner", "Admin", "Team Leader", "Chatter", "Creator", "Trainee", "Trainer", "Closer", "No role"]);
     choose(byRole, "Closer");
     expect(names()).toEqual(["Alpha One"]);
     choose(byRole, "Admin");
@@ -442,7 +442,7 @@ describe("ManageEmployees", () => {
     const dialog = batch("Batch edit roles");
     const role = dialog.getByRole("combobox", { name: "Role" });
     expect(within(role).getAllByRole("option").map((o) => o.textContent))
-      .toEqual(["Choose a role", "Admin", "Team Leader", "Chatter", "Creator", "Closer"]);
+      .toEqual(["Choose a role", "Admin", "Team Leader", "Chatter", "Creator", "Trainee", "Trainer", "Closer"]);
     expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
     const body = role.parentElement!;
     for (const name of ["Cancel", "Save"]) {
@@ -672,7 +672,7 @@ describe("ManageEmployees", () => {
     expect(dialog.getByRole("link", { name: "Manage roles & permissions" })).toHaveAttribute("href", "/settings/roles");
     const role = dialog.getByRole("combobox", { name: "Role" }) as HTMLSelectElement;
     expect(role.value).toBe("chatter");
-    expect(within(role).getAllByRole("option").map((o) => o.textContent)).toEqual(["Admin", "Team Leader", "Chatter", "Creator", "Closer"]);
+    expect(within(role).getAllByRole("option").map((o) => o.textContent)).toEqual(["Admin", "Team Leader", "Chatter", "Creator", "Trainee", "Trainer", "Closer"]);
     const add = dialog.getByRole("button", { name: "Add employee" });
     expect(add).toBeDisabled();
 

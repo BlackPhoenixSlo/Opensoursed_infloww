@@ -15,7 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { revalidateVaultLists, revalidateVaultMediaFirstPage, useChatterFolderAccess, useVaultLists, useVaultMedia } from "@/hooks/useVaultMedia";
 import { useThumbAutoRefresh } from "@/hooks/useThumbAutoRefresh";
 import { SUMMARY_WAIT_MS, useOfRefresh, vaultPickerSource } from "@/hooks/vaultRefresh";
-import { useMirrorItems, useOfSearch, useVaultCacheSummary } from "@/hooks/useVaultCacheRead";
+import { applyVaultItemEdit, useMirrorItems, useOfSearch, useVaultCacheSummary } from "@/hooks/useVaultCacheRead";
 import { useFanHistorySyncBlocking, useFanVaultHistory, type FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import { useVaultMediaStats } from "@/hooks/useVaultMediaStats";
 import { useWallMedia } from "@/hooks/useWallMedia";
@@ -1028,6 +1028,7 @@ export function VaultPicker(props: VaultPickerProps) {
         </footer>
         {details && detailsUi && (
           <detailsUi.VaultMediaDetails
+            key={`${accountId}-${details.media.id}`}
             media={details.media}
             accountId={accountId}
             entry={historyQ.isSuccess ? (historyMap[String(details.media.id)] ?? null) : undefined}
@@ -1035,6 +1036,13 @@ export function VaultPicker(props: VaultPickerProps) {
             wallCents={wall.priceById.get(details.media.id) ?? 0}
             tags={aiCaptionFor(details.media)?.tags ?? []}
             atHistory={details.atHistory}
+            onSaved={(fields) => {
+              if (!accountId) return;
+              const media = { ...details.media, _ai: { ...details.media._ai, ...fields } };
+              applyVaultItemEdit(qc, accountId, media.id, fields);
+              pick({ type: "update", media });
+              setDetails((open) => open?.media.id === media.id ? { ...open, media } : open);
+            }}
             onExpand={() => setPreviewMedia(details.media)}
             onClose={() => setDetails(null)}
           />

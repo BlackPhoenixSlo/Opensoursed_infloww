@@ -4,7 +4,7 @@ import { ALL, UNCATEGORIZED } from "@/components/growth/scriptsPageState";
 import type { FanSentScript, SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 import {
   cardName, fanSentView, INITIAL, markSentSequences, NO_FAN_SENT, paneEntry, paneRows, paneView, runningSequence,
-  scriptsPopoverReducer, sentBadge, slashRows, slashSheet, sourceVisible,
+  scriptsPopoverReducer, sentBadge, sequencesOnly, slashRows, slashSheet, sourceVisible,
   type Action, type PopoverEntries, type PopoverItem, type PopoverState, type SlashTab,
 } from "./scriptsPopoverState";
 import { fromLocal, type PickedTemplate } from "./pickedTemplate";
@@ -389,4 +389,13 @@ describe("sourceVisible", () => {
   it("with no source plugin every Script is listed", () => {
     expect(sourceVisible(ITEMS, "", null, null)).toBe(ITEMS);
   });
+});
+
+describe("sequencesOnly", () => {
+  it.each<[string, PopoverState, boolean, string]>([
+    ["flag on: Tag tab reads as Sequence", INITIAL, true, "sequence"],
+    ["flag off: Tag tab stays", INITIAL, false, "tag"],
+    ["flag on: Sequence stays", { ...INITIAL, tab: "sequence" }, true, "sequence"],
+  ])("%s", (_, s, on, want) => expect(sequencesOnly(s, on).tab).toBe(want));
+  it("keeps the same object when nothing changes", () => expect(sequencesOnly(INITIAL, false)).toBe(INITIAL));
 });

@@ -3,13 +3,13 @@
 
 import { createStoredValue } from "@/lib/storageSync";
 
-export type ChatSortMode = "recent" | "spend" | "spend-unread" | "hybrid";
+export type ChatSortMode = "oldest" | "recent" | "spend" | "spend-unread" | "hybrid";
 
 const STORAGE_KEY = "chatterly:chat-sort-mode";
 const EVENT = "chatterly-chat-sort-mode-change";
 
 function isMode(v: unknown): v is ChatSortMode {
-  return v === "recent" || v === "spend" || v === "spend-unread" || v === "hybrid";
+  return v === "oldest" || v === "recent" || v === "spend" || v === "spend-unread" || v === "hybrid";
 }
 
 export const { read: readChatSortMode, use: useChatSortMode } = createStoredValue<ChatSortMode>(

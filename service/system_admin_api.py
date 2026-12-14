@@ -108,6 +108,14 @@ async def system_switches() -> dict[str, Any]:
     return {"switches": runtime_switches.describe_all(), "loaded": runtime_switches.loaded()}
 
 
+@router.get("/throughput")
+async def system_throughput(hours: int = Query(1)) -> dict[str, Any]:
+    import throughput
+    if hours not in throughput.HOURS:
+        raise HTTPException(422, f"hours must be one of {sorted(throughput.HOURS)}")
+    return await throughput.view(hours)
+
+
 @router.put("/switches/{name}")
 async def set_system_switch(name: str, body: dict = Body(...)) -> dict[str, Any]:
     """Set (`value`) or clear (`value: null`) one switch's override."""

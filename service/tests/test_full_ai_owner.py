@@ -15,6 +15,8 @@ CLEAR = OwnerFacts(off=None, listed=True, hard_skip=False, audience_ok=True, hum
                    walk_advancing=False, spend_cents=0, top_spend_cents=100000)
 RAISE = {
     "off_global": {"off": "off_global"}, "off_rule": {"off": "off_rule"}, "off_mode": {"off": "off_mode"},
+    "human_only": {"fan_stop": "human_only"},
+    "awaiting_new_message": {"fan_stop": "awaiting_new_message"},
     "not_listed": {"listed": False}, "hard_skip": {"hard_skip": True}, "audience": {"audience_ok": False},
     "human": {"human": "human", "human_at": datetime(2026, 11, 15, 12)},
     "human_of_app": {"human": "human_of_app", "human_at": datetime(2026, 11, 15, 12)},
@@ -37,7 +39,7 @@ def case_who_owns_pairs():
         got = who_owns(dataclasses.replace(CLEAR, **RAISE[a], **RAISE[b]))
         assert got == Stop(a), (a, b, got)
         checked += 1
-    assert checked == 6, checked                  # off_mode/not_listed ... funnel_walk/top_spend
+    assert checked == 7, checked
     # every reason beats everything below it, not only its neighbour
     for i, a in enumerate(fo.REASONS):
         below = {}

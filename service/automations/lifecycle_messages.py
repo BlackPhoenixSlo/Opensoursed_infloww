@@ -555,6 +555,9 @@ async def run_follow_up(account_id: str, kind: str, job: dict, *,
         return _skip("busy")
     key = _follow_up_key(event, step)
     try:
+        from fan_reply_control import stopped_fans
+        if fid in await stopped_fans(account_id, (fid,)):
+            return _skip("reply_control")
         text = apply_word_restriction(
             substitute_placeholders(steps[0]["text"], fan, name=resolve_fan_name(fan),
                                     fallback=await load_fan_address(account_id)))
@@ -568,8 +571,10 @@ async def run_follow_up(account_id: str, kind: str, job: dict, *,
                     lambda: client.send_message(fid, text, media_files=[]), body={"text": text}),
                 send_purpose=_SEND_PURPOSE, dm=True)
         except Exception as exc:  # noqa: BLE001
-            if send_ops.refusal_reason(exc):
+            if reason := send_ops.refusal_reason(exc):
                 await _release(account_id, kind, fid, key)
+                if reason == "reply_control":
+                    return _skip("reply_control")
                 raise
             if ax.is_rate_limited(exc):
                 await _release(account_id, kind, fid, key)
@@ -608,6 +613,7 @@ async def run_follow_up(account_id: str, kind: str, job: dict, *,
 
 async def _follow_first(client, account_id: str, fan_id: int) -> str:
     async def _gated() -> str:
+        await asyncio.to_thread(send_ops.check_reply_control, account_id, "lifecycle_initial", fan_id)
         return await gated_follow(client, int(fan_id), account_id=account_id, money_gate=True)
     outcome = await ax.of_write_paced(account_id, _gated, tries=1, send_purpose=_SEND_PURPOSE)
     if outcome in _NOTIFY_OUTCOMES:
@@ -707,6 +713,13 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
     done = await _claimed(account_id, kind, events, once=once)
     plans, skipped = pick_targets(kind, account_id, events, messages, done=done, fans=fans,
                                   kept=kept, hard_skip=hard_skip, blacklist=blacklist, now=now)
+    if plans:
+        from fan_reply_control import stopped_fans
+        reply_stopped = await stopped_fans(account_id, [p[0] for p in plans])
+        if reply_stopped:
+            kept_plans = [p for p in plans if p[0] not in reply_stopped]
+            skipped += len(plans) - len(kept_plans)
+            plans = kept_plans
 
     if discount_refused:
         plain = [p for p in plans if messages[p[2]]["discount"] is None]
@@ -745,6 +758,10 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
             busy += 1
             continue
         try:
+            from fan_reply_control import stopped_fans
+            if fid in await stopped_fans(account_id, (fid,)):
+                skipped += 1
+                continue
             if not await _claim(account_id, kind, fid, key):
                 continue
             attempted += 1
@@ -754,7 +771,12 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
             elif kind == EXPIRED:
                 try:
                     follows[await _follow_first(client, account_id, fid)] += 1
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
+                    if send_ops.refusal_reason(exc) == "reply_control":
+                        await _release(account_id, kind, fid, key)
+                        attempted = max(0, attempted - 1)
+                        skipped += 1
+                        continue
                     follow_errors += 1
                     log.warning("%s follow-first failed account=%s fan=%s",
                                 kind, account_id, fid, exc_info=True)
@@ -762,13 +784,17 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
             discount = message["discount"] if kind in DISCOUNT_KINDS else None
             if discount is not None:
                 try:
-                    await ax.of_write_paced(
-                        account_id,
-                        lambda f=int(fid), d=discount: client.set_subscription_discount(
-                            f, d["percent"], d["months"]),
-                        send_purpose=_SEND_PURPOSE)
+                    def _apply_discount(f=int(fid), d=discount):
+                        send_ops.check_reply_control(account_id, "lifecycle_initial", f)
+                        return client.set_subscription_discount(f, d["percent"], d["months"])
+                    await ax.of_write_paced(account_id, _apply_discount, send_purpose=_SEND_PURPOSE)
                     discounted += 1
                 except Exception as exc:  # noqa: BLE001
+                    if send_ops.refusal_reason(exc) == "reply_control":
+                        await _release(account_id, kind, fid, key)
+                        attempted = max(0, attempted - 1)
+                        skipped += 1
+                        continue
                     errors += 1
                     if ax.is_rate_limited(exc):
                         await _release(account_id, kind, fid, key)
@@ -789,7 +815,8 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
                     send_purpose=_SEND_PURPOSE, dm=True)
             except Exception as exc:  # noqa: BLE001
                 if reason := send_ops.refusal_reason(exc):
-                    await _release(account_id, kind, fid, key)
+                    if discount is None or reason != "reply_control":
+                        await _release(account_id, kind, fid, key)
                     send_ops.skip_fan(exc, reason=reason)
                     continue
                 if kind == EXPIRED and is_unreachable_fan_error(exc):

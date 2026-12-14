@@ -30,6 +30,7 @@ def typing_msg(site: str) -> str:
 class Drive:
     otp_sent_at: Optional[float] = None
     challenge: bool = False
+    uid_seen: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -104,9 +105,11 @@ def login_step(state: Drive, ev: Event, verify_s: float = OTP_VERIFY_S, *, site:
         return state, Cancel()
     if ev.expired:
         return state, Expire("challenge" if state.challenge else "timed_out")
-    if ev.uid:
-        return state, LoggedIn(ev.uid)
-    state = replace(state, challenge=ev.challenge and not ev.otp)
+    if ev.uid and not ev.otp:
+        if state.uid_seen == ev.uid:
+            return state, LoggedIn(ev.uid)
+        return replace(state, uid_seen=ev.uid, challenge=False), Idle()
+    state = replace(state, uid_seen=None, challenge=ev.challenge and not ev.otp)
     sent = state.otp_sent_at
     if ev.otp:
         if ev.code is not None:

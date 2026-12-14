@@ -137,6 +137,8 @@ class PrivacyWebSocket:
                                  before_emit: Callable[[], None] | None) -> dict:
         emitted = False
         echo = None
+        expected = {str(u) for u in users[1:]}
+        confirmed: set[str] = set()
         try:
             async with self._open(proxy_url) as ws, contextlib.aclosing(self._socket_events(ws)) as events:
                 async with asyncio.timeout(SEND_JOIN_TIMEOUT_S):
@@ -157,8 +159,18 @@ class PrivacyWebSocket:
                             if (name == "message" and is_chat(got) and got["_id"] == message["_id"]
                                     and (data.get("roomId") == room_id if room_id else data.get("roomId"))
                                     and str(got.get("senderId")) == str(users[0])):
-                                echo = got
-                                break
+                                if room_id:
+                                    echo = got
+                                    break
+                                raw_users = data.get("usersId")
+                                if isinstance(raw_users, list) and raw_users:
+                                    confirmed.update(str(u) for u in raw_users
+                                                     if u is not None and str(u) != str(users[0]))
+                                elif len(expected) == 1:
+                                    confirmed.update(expected)
+                                if expected <= confirmed:
+                                    echo = got
+                                    break
         except (OSError, WebSocketException, _AuthRefused):
             if not emitted:
                 raise

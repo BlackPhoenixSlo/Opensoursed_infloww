@@ -133,7 +133,7 @@ def _per_fan_caps() -> dict[str, int]:
 _per_fan_caps()
 _BULK_KINDS: frozenset[str] = frozenset({
     "scrape_chats", "process_old_fans",
-    "smart_list_sync",
+    "smart_list_sync", "auto_mute_never_buyers",
     "priority_mass",   # ~2-min legs of paced per-fan DMs (automations/priority_mass)
 })
 _SESSION_PROBE_INTERVAL_S = 600

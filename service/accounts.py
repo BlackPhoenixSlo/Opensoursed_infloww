@@ -220,7 +220,13 @@ def _has_session(adir: Path) -> bool:
 
 
 def list_accounts(include_watchers: bool = False) -> list[dict[str, Any]]:
-    _ensure_dirs()
+    from auth import get_request_token, get_request_user
+
+    tok = get_request_token()
+    ro = tok is not None and tok[2] != "full"
+    user = get_request_user()
+    if not ro:
+        _ensure_dirs()
     out: list[dict[str, Any]] = []
     if not ACCOUNTS_DIR.is_dir():
         return out
@@ -229,6 +235,8 @@ def list_accounts(include_watchers: bool = False) -> list[dict[str, Any]]:
             continue
         meta = load_meta(adir.name)
         if not meta:
+            if ro or (user is not None and adir.name not in user.account_ids):
+                continue
             _initialise_account_from_sessions(adir.name)
             meta = load_meta(adir.name)
             if not meta:

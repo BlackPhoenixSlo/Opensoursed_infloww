@@ -55,8 +55,9 @@ def _rule(steps: dict | None) -> None:
         async with get_session() as s:
             await s.execute(delete(AutomationRule).where(AutomationRule.account_id == A))
             if steps is not None:
+                warm = {**steps, "tuning": {"old_fan_warmup": 0, **steps.get("tuning", {})}}
                 s.add(AutomationRule(account_id=A, name="Welcome chat", kind="welcome_chatter_for_info",
-                                     trigger_json="{}", steps_json=json.dumps(steps), is_enabled=False))
+                                     trigger_json="{}", steps_json=json.dumps(warm), is_enabled=False))
     _db(go)
 
 
@@ -102,7 +103,7 @@ def _post(tuning: dict | None = None, msgs=MSGS, *, llm: bool = False, **extra) 
     def no_client(*_a, **_k):
         raise AssertionError("the test chat built an OF client")
     body = {"account_id": A, "chat_id": "s1", "messages": [{"dir": d, "text": t} for d, t in msgs],
-            "fan_state": {}, **({"tuning": tuning} if tuning is not None else {}), **extra}
+            "fan_state": {}, **({"tuning": {"old_fan_warmup": 0, **tuning}} if tuning is not None else {}), **extra}
     before = _db(_snapshot)
     api._turns.clear()
     with patch.object(llm_client, "chat", no_llm), patch.object(ax, "_make_client", no_client), \

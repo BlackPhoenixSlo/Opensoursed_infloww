@@ -26,12 +26,12 @@ export function wrongFieldWarning(provider: string, value: string): string | nul
 
 export const HELP: Record<string, string> = {
   deepseek: "Powers chat replies and most automations. platform.deepseek.com.",
-  deepinfra: "Vision — vault image describes and inbound-photo replies. deepinfra.com.",
-  zai: "Chat replies only — GLM models. Not used for vault or photo describes. z.ai.",
+  deepinfra: "Vision — inbound-photo replies, and the vault describe's last backup (Qwen 235B). deepinfra.com.",
+  zai: "Chat replies only — GLM models. This key is not used for vault describes. z.ai.",
   anthropic: "Help assistant answers (Claude Opus). console.anthropic.com.",
   typesafe: "Jev — the FM auto-reply's off-script check, Full AI's Router, the vault AI's Jev pass. Blank = they run on this server's key, if it has one, and the server pays. console.typesafe.ai.",
   nanogpt: "Full AI Chat's first Writer (Euryale v2.3). nano-gpt.com.",
-  openrouter: "Full AI Chat's second Writer (Hermes 4 405B). openrouter.ai.",
+  openrouter: "Full AI Chat's second Writer (Hermes 4 405B) and caption judge, and the vault describe (Grok 4.7 with GLM-5.3 FlashX as fallback). openrouter.ai.",
 };
 
 export function clearConfirm(name: string, username?: string): string {

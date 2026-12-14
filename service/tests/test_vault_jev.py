@@ -18,6 +18,7 @@ import io  # noqa: E402
 import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
+from unittest.mock import AsyncMock  # noqa: E402
 
 from PIL import Image as PImage  # noqa: E402
 from sqlalchemy import select, update  # noqa: E402
@@ -756,7 +757,7 @@ async def case_photo_reuse_needs_jev():
     j = c["jev"]
     fed = vault_jev_flags.apply({"description": "d", "_describe": vault_describe_jev.meta("prose", j, "m"),
                                  "_jev": j}, j)
-    o = vault_ai_vision.vault_dupes.reuse_groups
+    o, keyless = vault_ai_vision.vault_dupes.reuse_groups, vault_ai_vision._keyless
 
     async def _groups(account_id, order):
         return [[7001, 7002]]
@@ -764,24 +765,35 @@ async def case_photo_reuse_needs_jev():
     try:
         x = fed["explicitness"]
         qwen = "sfw" if x != "sfw" else "hardcore"
-        for src, locks, tier, describe_ok, flags_ok in (
+        glm = vault_ai_vision.DEFAULT_DESCRIBE_MODEL
+        for src, locks, tier, describe_ok, flags_ok, *model in (
                 ({"description": "d"}, [], None, False, False),                                       # pre-Jev
                 ({"description": "d", "_flags_v": 3, **_known_flags()}, [], None, False, False),      # qwen flags
                 (fed, [], x, True, True),
                 ({**fed, "breasts_vis": "covered"}, [], x, True, False),
                 (dict(fed), [], qwen, True, False),
                 ({**fed, "breasts_vis": "covered"}, ["breasts_vis"], x, True, True),
-                (dict(fed), ["explicitness_tier"], qwen, True, True)):
+                (dict(fed), ["explicitness_tier"], qwen, True, True),
+                (fed, [], x, False, True, "qwen3-vl-30b"),
+                (fed, [], x, False, True, None)):
             aid = await _seed(mids=(7001, 7002))
             async with get_session() as s:
                 it = await s.get(VaultItem, (aid, 7001))
                 it.describe_status, it.ai_fields_json = "described", json.dumps(src)
                 it.locked_fields_json, it.explicitness_tier = json.dumps(locks), tier
+                it.describe_model = model[0] if model else glm
                 await s.commit()
+            vault_ai_vision._keyless = AsyncMock(return_value=False)
             plan, _ = await vault_ai_vision._reuse(aid, [7002], flags=False)
             assert (7002 in plan.copy_now) == describe_ok, (src, plan)
             plan, _ = await vault_ai_vision._reuse(aid, [7002], flags=True)
             assert (7002 in plan.copy_now) == flags_ok, (src, locks, plan)
+            if model:
+                res = await vault_ai_vision._copy_describe(aid, 7001, 7002)
+                assert res["status"] == "source_stale", res
+                vault_ai_vision._keyless = AsyncMock(return_value=True)
+                plan, _ = await vault_ai_vision._reuse(aid, [7002], flags=False)
+                assert (7002 in plan.copy_now) == (model[0] == "qwen3-vl-30b"), ("no OpenRouter key: 30b is current", plan)
             if src is not fed and "_jev" in src:
                 todo = await vault_ai_vision._flags_todo(aid)
                 assert (7001 not in todo) == flags_ok, (locks, todo)
@@ -791,7 +803,7 @@ async def case_photo_reuse_needs_jev():
                     async with get_session() as s:
                         assert (await s.get(VaultItem, (aid, 7002))).explicitness_tier == x, "copy left its tier"
     finally:
-        vault_ai_vision.vault_dupes.reuse_groups = o
+        vault_ai_vision.vault_dupes.reuse_groups, vault_ai_vision._keyless = o, keyless
 
 
 async def case_write_keeps_current_jev():

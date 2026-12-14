@@ -97,6 +97,7 @@ const nextConfig: NextConfig = {
       { source: "/t/:slug", destination: `${RELAY_URL}/t/:slug` },
       { source: "/t/:slug/verify", destination: `${RELAY_URL}/t/:slug/verify` },
       { source: "/share/:key/data", destination: `${RELAY_URL}/share/:key/data` },
+      { source: "/hire/:key/api/:path*", destination: `${RELAY_URL}/hire/:key/api/:path*` },
       { source: "/p/:path*", destination: `${BIO_URL}/p/:path*` },
       // Served by Next out of public/download.html, deliberately not a relay path: reachable with no share token or login.
       { source: "/download", destination: "/download.html" },

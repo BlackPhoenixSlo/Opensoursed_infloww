@@ -5,7 +5,7 @@ import { useReducer, useState } from "react";
 
 import { useCreateOwnerToken, useOwnerTokens, useRevokeOwnerToken, type OwnerToken } from "@/hooks/useOwnerTokens";
 import {
-  accessTokensFormReducer, buildPayload, canSubmit, INITIAL_FORM, NAME_MAX, TOKEN_DAYS, toTokenDays,
+  accessTokensFormReducer, buildPayload, canSubmit, INITIAL_FORM, NAME_MAX, TOKEN_DAYS, toTokenAccess, toTokenDays,
 } from "@/components/settings/accessTokensForm";
 import {
   Card, Field, FieldInput, FieldSelect, IF_BTN, IF_BTN_PRIMARY, LoadError, SettingsTable, TABLE_CELL, TABLE_ROW,
@@ -18,6 +18,11 @@ import { cn } from "@/lib/utils";
 const TIP = "text-[length:var(--if-fs-sm)] leading-5 text-[var(--if-fg-2)]";
 const DAY_OPTIONS = TOKEN_DAYS.map((d) => ({ value: String(d), label: d === 365 ? "1 year" : `${d} days` }));
 const FORM_ID = "access-token-form";
+const ACCESS_OPTIONS = [
+  { value: "full", label: "Full: every MCP tool, including ones that change things" },
+  { value: "read", label: "Read only: totals, bot decisions and fan chats; changes nothing" },
+];
+const ACCESS_LABEL = { full: "Full", read: "Read only" } as const;
 
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : "—");
 
@@ -32,9 +37,36 @@ export default function AccessTokensCard() {
   const revokeM = useRevokeOwnerToken();
   const [form, dispatch] = useReducer(accessTokensFormReducer, INITIAL_FORM);
   const close = () => { dispatch({ type: "close" }); createM.reset(); };
+  const revokeMismatch = (id: number, name: string) => {
+    dispatch({ type: "revoking" });
+    revokeM.mutate(id, {
+      onSuccess: () => dispatch({
+        type: "error",
+        value: "The server did not apply the requested access level; the token was revoked. Reload and try again.",
+      }),
+      onError: () => dispatch({
+        type: "error",
+        value: `The server did not apply the requested access level and automatic revoke failed for "${name}". Revoke it below or retry.`,
+        unrevoked: { id, name },
+      }),
+    });
+  };
   const submit = () => {
     if (!canSubmit(form)) return;
-    createM.mutate(buildPayload(form), { onSuccess: (r) => dispatch({ type: "created", name: r.name, token: r.token }) });
+    const payload = buildPayload(form);
+    createM.mutate(payload, {
+      onSuccess: (r) => {
+        if ((r.access ?? "full") !== payload.access) {
+          if (typeof r.id === "number") {
+            revokeMismatch(r.id, r.name);
+          } else {
+            dispatch({ type: "error", value: "The server did not apply the requested access level. Reload and try again." });
+          }
+          return;
+        }
+        dispatch({ type: "created", name: r.name, token: r.token });
+      },
+    });
   };
   const revoke = async (t: OwnerToken) => {
     if (await ifConfirm(`Revoke "${t.name}"? Apps using it stop working at once.`, { confirmLabel: "Revoke", danger: true })) {
@@ -54,15 +86,16 @@ export default function AccessTokensCard() {
         only, and download the report files they make. Nothing else in the app accepts it. Keep a token secret, like a password.
       </p>
       <LoadError error={q.error} />
-      {revokeM.error && <p role="alert" className="mt-2 text-sm text-[var(--if-danger)]">{revokeM.error.message}</p>}
+      {!form.open && revokeM.error && <p role="alert" className="mt-2 text-sm text-[var(--if-danger)]">{revokeM.error.message}</p>}
       {tokens.length > 0 && (
         <div className="mt-4">
-          <SettingsTable aria-label="Access tokens" columns={["Name", "Token", "Expires", "Last used", ""]}>
+          <SettingsTable aria-label="Access tokens" columns={["Name", "Access", "Token", "Expires", "Last used", ""]}>
             {tokens.map((t) => {
               const st = state(t, now);
               return (
                 <tr key={t.id} className={TABLE_ROW}>
                   <td className={TABLE_CELL}>{t.name}</td>
+                  <td className={TABLE_CELL}>{ACCESS_LABEL[t.access]}</td>
                   <td className={cn(TABLE_CELL, "font-mono text-[var(--if-fg-2)]")}>{t.hint}</td>
                   <td className={TABLE_CELL}>{day(t.expires_at)}</td>
                   <td className={TABLE_CELL}>{t.last_used_at ? day(t.last_used_at) : "Never"}</td>
@@ -126,7 +159,34 @@ export default function AccessTokensCard() {
                   onChange={(v) => dispatch({ type: "days", value: toTokenDays(v) })}
                 />
               </Field>
-              {createM.error && <p role="alert" className="text-sm text-[var(--if-danger)]">{createM.error.message}</p>}
+              <Field label="Access" htmlFor="access-token-access">
+                <FieldSelect
+                  id="access-token-access"
+                  value={form.access}
+                  options={ACCESS_OPTIONS}
+                  onChange={(v) => dispatch({ type: "access", value: toTokenAccess(v) })}
+                />
+              </Field>
+              {form.revoking && (
+                <p role="status" className={TIP}>
+                  The server did not apply the requested access level — revoking that token…
+                </p>
+              )}
+              {(form.error || createM.error) && (
+                <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--if-danger)]">
+                  <span>{form.error ?? createM.error?.message}</span>
+                  {form.unrevoked && (
+                    <button
+                      type="button"
+                      className={IF_BTN}
+                      disabled={revokeM.isPending}
+                      onClick={() => form.unrevoked && revokeMismatch(form.unrevoked.id, form.unrevoked.name)}
+                    >
+                      Retry revoke
+                    </button>
+                  )}
+                </div>
+              )}
             </form>
           )}
         </IfModal>

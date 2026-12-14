@@ -116,6 +116,25 @@ def any_bare(fields: dict[str, Any] | None,
     return any(is_bare(fields, r) for r in regions)
 
 
+PARTNER_ACTS: frozenset[str] = frozenset({
+    "blowjob", "handjob", "sex_missionary", "sex_doggy", "sex_riding", "cumshot",
+})
+
+
+def shows_genitals(fields: dict[str, Any] | None) -> bool:
+    return is_bare(fields, "vulva_vis") or is_bare(fields, "anus_vis")
+
+
+# Flags beat the clothing_state enum (wrong on ~1 in 3 of the items the $50 tier is built from); a NAMED garment settles it before underwear_visible, which only asks about underwear.
+def is_nude(fields: dict[str, Any]) -> bool:
+    if wearing_something(fields):
+        return False
+    seen = fields.get("underwear_visible")
+    if isinstance(seen, bool):
+        return not seen
+    return _scalar(fields, "clothing_state").lower() == "fully_nude"
+
+
 def fold_vis(states: list[str]) -> str:
     ranked = [_VIS_RANK[s] for s in states if s in _VIS_RANK]
     return VIS_STATES[max(ranked)] if ranked else ""
@@ -299,6 +318,12 @@ def claimed_acts(fields: dict[str, Any] | None) -> list[str]:
     if "penetration_offscreen" in settled_codes(fields):
         acts = [a for a in acts if a.lower() not in GENITAL_ACTS]
     return acts
+
+
+def claimed_penetration(fields: dict[str, Any] | None) -> str:
+    if not isinstance(fields, dict) or "penetration_offscreen" in settled_codes(fields):
+        return ""
+    return _scalar(fields, "penetration").lower()
 
 
 def _copy_clothing(fields: dict[str, Any]) -> str:

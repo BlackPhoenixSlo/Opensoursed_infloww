@@ -37,6 +37,7 @@ export function MenuDivider() {
 }
 
 const SORT_ORDERS: Record<ChatSortMode, { label: string; sub?: string; old?: string }> = {
+  oldest: { label: "Oldest first" },
   recent: { label: "Newest first" },
   spend: { label: "Amount spent" },
   "spend-unread": {
@@ -55,6 +56,7 @@ const EXTRA_SORT_ORDERS = (["spend", "spend-unread", "hybrid"] as const)
 type SortChoice = {
   sortMode: ChatSortMode;
   onSortModeChange: (next: ChatSortMode) => void;
+  oldestAllowed?: boolean;
 };
 
 // `owe-reply` is client-side only: OF has no filter for "fan sent last, we haven't replied", so FanList fetches all and filters locally.
@@ -83,7 +85,7 @@ export function FanListFilters({
   pinnedFolders, hasLists, onOpenFolderPicker,
   showInboxSelector, groupCount, group, groupCustom = false, groupLocked = false, onGroupChange,
   inboxModels, onModelGroupChange, onOpenSplitInbox,
-  fetching, onRefresh, sortMode, onSortModeChange, chips, ...gear
+  fetching, onRefresh, sortMode, onSortModeChange, oldestAllowed = false, chips, ...gear
 }: {
   active: ActiveChip;
   onActiveChange: (next: ActiveChip) => void;
@@ -125,7 +127,7 @@ export function FanListFilters({
           />
         )}
         <GearMenu {...gear} />
-        <SortControl sortMode={sortMode} onSortModeChange={onSortModeChange} />
+        <SortControl sortMode={sortMode} onSortModeChange={onSortModeChange} oldestAllowed={oldestAllowed} />
         {hasLists && (
           <button
             type="button"
@@ -408,10 +410,10 @@ function GearMenu({
   );
 }
 
-function SortControl({ sortMode, onSortModeChange }: SortChoice) {
+function SortControl({ sortMode, onSortModeChange, oldestAllowed }: SortChoice) {
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
   const label = `Sort: ${SORT_ORDERS[sortMode].label}`;
-  const extra = sortMode !== NEWEST_FIRST;
+  const extra = sortMode !== NEWEST_FIRST && sortMode !== "oldest";
   const choose = (next: ChatSortMode) => { setOpen(false); onSortModeChange(next); };
   const mark = (key: ChatSortMode) => (
     <span aria-hidden className="w-4 shrink-0 text-center">{sortMode === key ? "✓" : ""}</span>
@@ -440,6 +442,17 @@ function SortControl({ sortMode, onSortModeChange }: SortChoice) {
             {mark(NEWEST_FIRST)}
             <span>{SORT_ORDERS[NEWEST_FIRST].label}</span>
           </button>
+          {oldestAllowed && (
+            <button
+              type="button"
+              onClick={() => choose("oldest")}
+              aria-pressed={sortMode === "oldest"}
+              className={MENU_ITEM}
+            >
+              {mark("oldest")}
+              <span>{SORT_ORDERS.oldest.label}</span>
+            </button>
+          )}
           {EXTRA_SORT_ORDERS.map((opt) => (
             <ExtraMenuRow
               key={opt.key}

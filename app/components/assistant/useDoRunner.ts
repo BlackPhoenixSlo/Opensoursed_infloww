@@ -55,11 +55,16 @@ export function useDoRunner({ run, dispatch, bridge, navigate, employeeId }: {
   const instantRef = useRef(false);
   const phaseRef = useRef(run.phase);
   const navRef = useRef(navigate);
+  const aliveRef = useRef(true);
   useEffect(() => {
     instantRef.current = run.phase === "running" && run.instant;
     phaseRef.current = run.phase;
     navRef.current = navigate;
   });
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
 
   const runDraft = run.phase === "running" ? run.draft : null;
   useEffect(() => {
@@ -91,11 +96,12 @@ export function useDoRunner({ run, dispatch, bridge, navigate, employeeId }: {
       return true;
     };
     const restOn = async (label: string) => {
-      for (let waited = 0; waited < DONE_WAIT_MS && phaseRef.current === "done"; waited += 150) {
+      for (let waited = 0; waited < DONE_WAIT_MS && aliveRef.current && phaseRef.current === "done"; waited += 150) {
         const el = enabledSwitch(label);
         if (el) {
           el.scrollIntoView?.({ block: "center", inline: "nearest" });
           await frame();
+          if (!aliveRef.current) return;
           const r = el.getBoundingClientRect();
           setCursor((c) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2, label: "Turn it on here when ready", clicks: c?.clicks ?? 0 }));
           return;

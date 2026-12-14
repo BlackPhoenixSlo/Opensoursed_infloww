@@ -136,7 +136,7 @@ def budget_key(purpose: str) -> str:
 
 PROVIDER_LABELS = {"deepseek": "DeepSeek", "deepinfra": "DeepInfra",
                     "zai": "Z.ai (GLM)", "anthropic": "Anthropic (Claude)",
-                    "typesafe": "TypeSafe (Jev)"}
+                    "typesafe": "TypeSafe (Jev)", "openrouter": "OpenRouter", "nanogpt": "NanoGPT"}
 _FEATURE_LABELS = {
     "describe_media": "Vault describe", "describe_flags": "Vault describe",
     "describe_inbound_image": "Photo describe",
@@ -812,11 +812,11 @@ class ExternalHold:
 
 async def reserve_external(account_id: str | None, provider: str, model: str,
                            reserve_mc: int, *, purpose: str, request: dict,
-                           endpoint: str = "") -> ExternalHold:
+                           endpoint: str = "", user_id: str | None = None) -> ExternalHold:
     now = datetime.utcnow()
-    hold = _Hold(now, account_id, None, budget_key(purpose), int(reserve_mc))
+    hold = _Hold(now, account_id, user_id, budget_key(purpose), int(reserve_mc))
     cap_mc = await _get_cap_cents(account_id) * _MILLICENTS_PER_CENT
-    await _reserve(hold.day, account_id, hold.reserve_mc, cap_mc, now, hold.provider)
+    await _reserve(hold.day, account_id, hold.reserve_mc, cap_mc, now, hold.provider, user_id)
     call_id = await _insert_pending_call(
         purpose=purpose, provider=provider, account_id=account_id, fan_id=None,
         model=model, endpoint=endpoint or provider, temperature=0.0,

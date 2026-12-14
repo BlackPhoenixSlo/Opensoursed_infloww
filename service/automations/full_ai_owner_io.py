@@ -20,7 +20,8 @@ from automations.full_ai_owner import (
     OwnerFacts, claims, fan_after, fan_unsent, in_fans, of_app_human, yield_left_s,
 )
 from db.engine import get_session
-from db.models import AccountAiConfig, Blacklist, Fan, FunnelState, MassRun, Message, SkipList
+from db.models import AccountAiConfig, Blacklist, Fan, FanReplyControl, FunnelState, MassRun, Message, SkipList
+from fan_reply_control import stop_reason
 from local_thread import thread_reader
 
 log = logging.getLogger(__name__)
@@ -95,7 +96,8 @@ async def _members(account_id: str, client, list_ids: list[int], *, whole: bool 
     return got
 
 
-async def _listed(account_id: str, fan_ids: set[int], cfg: dict | None, client=None) -> set[int]:
+async def _listed(account_id: str, fan_ids: set[int], cfg: dict | None, client=None, *,
+                  enabled: set[int] | frozenset[int] = frozenset()) -> set[int]:
     """The Fans of `fan_ids` on the Fans list (`in_fans`). Both lists empty: everyone, no OF client
     built, no OF call. An unreadable config (`cfg` None), a malformed stored list, a client that will not
     build, a failed read or a short read of the exclusion list: the Fans on it are not listed (never widen)."""
@@ -104,19 +106,20 @@ async def _listed(account_id: str, fan_ids: set[int], cfg: dict | None, client=N
         log.warning("full_ai_owner bad fans config account=%s", account_id)
         return set()
     inc, exc = fans["include"], fans["exclude"]
-    if not inc and not exc:
+    if not fan_ids or (not inc and not exc):
         return set(fan_ids)
     on_inc = on_exc = None
     try:
         if client is None:
             import automation_executor as ax
             client = await asyncio.to_thread(ax._make_client, account_id)
-        on_inc = await _members(account_id, client, inc) if inc else frozenset()
+        on_inc = await _members(account_id, client, inc) if inc and fan_ids - enabled else frozenset()
         on_exc = await _members(account_id, client, exc, whole=True) if exc else frozenset()
     except Exception:
         log.warning("full_ai_owner fans list read failed account=%s", account_id, exc_info=True)
     return {f for f in fan_ids
-            if in_fans(fans, None if on_inc is None else f in on_inc, None if on_exc is None else f in on_exc)}
+            if in_fans(fans, True if f in enabled else None if on_inc is None else f in on_inc,
+                       None if on_exc is None else f in on_exc)}
 
 
 class FansRead(NamedTuple):
@@ -126,13 +129,15 @@ class FansRead(NamedTuple):
     fresh: bool
 
 
-def cached_listed(account_id: str, fan_id: int, cfg: dict) -> FansRead:
+def cached_listed(account_id: str, fan_id: int, cfg: dict, *, enabled: bool = False) -> FansRead:
     """`_listed` for one Fan from Auto-reply's folder cache ONLY (`autoreply.peek_folder`): no client, no
     OF call, ever. A failed newest read = not listed THEN, as `_listed` treated it; same `in_fans`."""
     from automations import autoreply   # lazy: autoreply imports this module inside its run
     fans = cfg.get("fans")
     if full_ai_config._fans_error(fans) is not None:
         return FansRead(False, None, None, True)
+    if enabled:
+        fans = {**fans, "include": []}
     ttl = autoreply._FOLDER_TTL_S
     on: list[bool | None] = []
     ages: list[float] = []
@@ -237,14 +242,20 @@ async def load(account_id: str, fan_id: int, anchor_at: datetime, *, client=None
     async with get_session() as s:
         off = await _off(account_id, s)
         fan = await s.get(Fan, (str(account_id), int(fan_id)))
+        control = await s.get(FanReplyControl, (str(account_id), int(fan_id)))
         hard = await _hard_skip(account_id, fan_id, fan, s)
         walk = await _walk_advancing(account_id, fan_id, s)
         cfg = await _checkpoint(account_id, s)
-    if cached:
-        got = cached_listed(account_id, fan_id, cfg) if cfg is not None else None
+    enabled = control is not None and control.mode == "ai"
+    fan_stop = stop_reason(control, anchor_at)
+    if fan_stop is not None:
+        listed = False
+    elif cached:
+        got = cached_listed(account_id, fan_id, cfg, enabled=enabled) if cfg is not None else None
         listed = got is not None and got.fresh and got.listed is True
     else:
-        listed = int(fan_id) in await _listed(account_id, {int(fan_id)}, cfg, client)
+        listed = int(fan_id) in await _listed(
+            account_id, {int(fan_id)}, cfg, client, enabled={int(fan_id)} if enabled else frozenset())
     # The OF-app read only when nothing above it already stops the Turn (an off switch = 0 OF reads).
     human, human_at, his, gone = await _human(account_id, int(fan_id), anchor_at, client,
                                               live_read and off is None and listed, ours)
@@ -252,24 +263,30 @@ async def load(account_id: str, fan_id: int, anchor_at: datetime, *, client=None
     return OwnerFacts(
         off=off, listed=listed, hard_skip=hard, audience_ok=bool(audience_ok), human=human, human_at=human_at,
         walk_advancing=walk, spend_cents=spend_of(account_id, fan),
-        top_spend_cents=_top_spend_cents(cfg), fan_newest=his, fan_unsent=gone)
+        top_spend_cents=_top_spend_cents(cfg), fan_newest=his, fan_unsent=gone, fan_stop=fan_stop)
 
 
-async def claimed_ids(account_id: str, fan_ids, *, client=None) -> set[int]:
+async def claimed_ids(account_id: str, fan_ids, *, client=None, with_human: bool = False) -> set[int]:
     ids = {int(f) for f in fan_ids}
     if not ids:
         return set()
     async with get_session() as s:
+        controls = (await s.execute(select(FanReplyControl.fan_id, FanReplyControl.mode).where(
+            FanReplyControl.account_id == account_id, FanReplyControl.fan_id.in_(ids)))).all()
+        manual = {fid for fid, mode in controls if mode == "human"}
+        enabled = {fid for fid, mode in controls if mode == "ai"}
         off = await _off(account_id, s)
         if not claims(off, True):
-            return set()
+            return manual if with_human else set()
         cfg = await _checkpoint(account_id, s)
-    return await _listed(account_id, ids, cfg, client)
+    listed = await _listed(account_id, ids - manual, cfg, client, enabled=enabled)
+    return listed | manual if with_human else listed
 
 
-async def stand_down(account_id: str, fan_ids, *, lane: str, client=None) -> tuple[set[int], dict]:
+async def stand_down(account_id: str, fan_ids, *, lane: str, client=None,
+                     with_human: bool = True) -> tuple[set[int], dict]:
     try:
-        claimed = await claimed_ids(account_id, fan_ids, client=client)
+        claimed = await claimed_ids(account_id, fan_ids, client=client, with_human=with_human)
     except Exception:
         log.warning("full_ai_stand_down_failed account=%s lane=%s", account_id, lane, exc_info=True)
         return set(), {}

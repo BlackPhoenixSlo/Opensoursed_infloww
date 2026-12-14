@@ -85,6 +85,13 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/purchase-followup-config"], ["automation:purchase_followup"], ["purchase_followup"]),
     ("Bulk login queue", "off", "Pasting many logins at once is off: the list names new Creators, who have no Cell yet "
      "(ticket 141).", ["/admin/login/remote/queue"], [], []),
+    ("Training: a Creator's own data", "off", "Copying a Creator's Full AI scripts into practice and coaching on a "
+     "real chat are off: the scripts and chats live on the Creator's Cell, the practice setup and the Agency's AI keys "
+     "and budget on the Control cell.",
+     ["POST /admin/training/practice/copy-scripts", "GET /admin/training/real-chats",
+      "POST /admin/training/real-review"], [], []),
+    ("Training and hiring links", None, "Training and its public hiring links run on the Control cell.",
+     ["/admin/training", "/hire"], [], []),
     ("Remote login", "partial", "Logging in again a Creator already in the roster works. Logging in a new Creator is "
      "refused until ticket 141.", ["/admin/login/remote"], [], []),
     ("Fanvue Creator link", None, "Consent starts on the Creator's Cell or on intake for a new Creator. "
@@ -154,8 +161,9 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
     ("Chat with a fan", None, "Works per Creator, as today.",
      ["/api/of/v2/chats", "/api/of/v2/messages/{message_id}", "/admin/messages/{account_id}", "/admin/screens/chat",
       "/admin/fans", "/api/of/v2/giphy", "/api/of/v2/labels", "/api/of/v2/automation-restrict",
-      "/admin/unconfirmed-sends", "/admin/copilot", "/api/of/v2/upload", "GET /img"],
-     [], ["composer", "composer_shim", "restrict_ack", "native_schedule"]),
+      "/admin/unconfirmed-sends", "/admin/copilot", "/api/of/v2/upload", "GET /img", "/admin/fan-replies"],
+     ["automation:auto_mute_never_buyers", "auto-mute-cadence"], ["composer", "composer_shim", "restrict_ack",
+                                                                  "native_schedule"]),
     ("Mass messages", "partial",
      "In Cells, `broadcast_cell_refusal` blocks mass sends for Fansly, Fanvue and Privacy. "
      "The same guard blocks scheduled broadcast cancellation for OnlyFans. Native OnlyFans broadcasts still work. "
@@ -174,7 +182,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["automation:expiry_message", "automation:expired_message", "automation:resubscribe_message",
       "automation:birthday_message"], ["lifecycle", "lifecycle_initial"]),
     ("Welcome message", None, "Works per Creator, as today.", [], ["automation:send_welcome"], ["send_welcome"]),
-    ("Full AI", None, "Works per Creator, as today.", ["/admin/full-ai"],
+    ("Full AI", None, "Works per Creator, as today.", ["/admin/full-ai", "/admin/clara"],
      ["automation:full_ai_chat", "full-ai-catchup-boot"], ["full_ai_live", "full_ai_ppv"]),
     ("Automation rules", None, "Works per Creator, as today.",
      ["/admin/automation-rules", "/admin/automation", "/admin/system/automations", "/admin/system/runs",

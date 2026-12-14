@@ -46,7 +46,7 @@ export type Leak = {
   url: string;
   leak_site: string;
   kind: string;
-  page_kind?: "video" | "image" | "post" | "unknown" | null;
+  page_kind?: "video" | "image" | "post" | "unknown" | "numbered" | "search" | "profile" | "listing" | null;
   sources: string[];
   title: string;
   pill: LeakPill;

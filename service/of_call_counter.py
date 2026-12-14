@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import stats_file
+import throughput
 
 log = logging.getLogger("of-relay.of_call_counter")
 
@@ -108,13 +109,15 @@ def caller_kind() -> str:
 def record(account_id, method, url, status) -> None:
     global _folded
     try:
-        key = (caller_kind(), path_key(method, url), str(account_id) if account_id else "-",
-               status_class(status))
+        pk = path_key(method, url)
+        key = (caller_kind(), pk, str(account_id) if account_id else "-", status_class(status))
         with _lock:
             if key not in _counts and len(_counts) >= MAX_ROWS:
                 key = ("other", "other", key[2], key[3])
                 _folded += 1
             _counts[key] = _counts.get(key, 0) + 1
+        if throughput.ENABLED:
+            throughput.outbound("of", pk, status)
     except Exception:  # noqa: BLE001 — counting must never break an OF call
         pass
 

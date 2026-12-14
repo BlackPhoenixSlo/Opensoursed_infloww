@@ -45,7 +45,7 @@ from fans import _pic_rating, _pic_rating_json  # noqa: E402
 KIND = "welcome_chatter_for_info"
 CLOSING = {"closing_ppv_text": "a little goodbye gift 😘", "closing_ppv_media_ids": [501, 502],
            "closing_ppv_price_cents": 1500,
-           "tuning": {"sell_on": False, "react_first_on": False, "emojis_on": True}}
+           "tuning": {"sell_on": False, "react_first_on": False, "emojis_on": True, "old_fan_warmup": 0}}
 ASK_ONLY = {"second_discount_when": "ask"}
 READ_PIC = pic_rating.read_pic
 RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
@@ -548,6 +548,48 @@ async def _entered_rated_before(aid: str, fid: int):
     return fake, fakes
 
 
+async def _entered_rated_by_the_opener(aid: str, fid: int, **prev):
+    await _graduate_fan(aid, fid)
+    opener = {"arm": "bot", "trigger": "arm", "rated_at": "2026-01-02T00:00:00", "discount_due": True}
+    async with get_session() as s:
+        (await s.get(Fan, (aid, fid))).custom_fields = json.dumps(
+            {pic_rating.STATE_KEY: {"rating": OLD_RATING, **prev}, wcfi_decide.OPENER_KEY: opener})
+    fake = _use_fake()
+    fakes = Fakes().install()
+    assert (await _tick(aid))["closing_ppvs_sent"] == 1
+    return fake, fakes
+
+
+async def case_rated_by_the_opener_before_the_close_gets_the_first_discount():
+    aid, fid = "acc_rate30b", 8160
+    fake, _ = await _entered_rated_by_the_opener(aid, fid)
+    await _tick(aid)
+    assert len(_ppvs(fake)) == 2 and ASK not in _texts(fake), fake.sent
+    st = await _st(aid, fid)
+    assert st["discount_at"] and st["done_reason"] == "rated", st
+
+
+async def case_an_opener_rating_from_an_earlier_funnel_earns_no_discount_in_the_next():
+    aid, fid = "acc_rate30d", 8162
+    fake, _ = await _entered_rated_by_the_opener(aid, fid, done_at="2026-01-03T00:00:00")
+    for words in ("thanks babe", "what are u doing", "lol"):
+        await _say(aid, fid, words)
+        await _tick(aid)
+    assert len(_ppvs(fake)) == 1, fake.sent
+    st = await _st(aid, fid)
+    assert st["done_reason"] == "graduated" and not st.get("discount_at"), st
+
+
+async def case_rated_by_the_opener_then_a_new_pic_is_rerated_and_gets_the_first_discount():
+    aid, fid = "acc_rate30c", 8161
+    fake, _ = await _entered_rated_by_the_opener(aid, fid)
+    await _say(aid, fid, "rate this one", pic=True)
+    await _tick(aid)
+    assert _texts(fake).count(RATING) == 1 and len(_ppvs(fake)) == 2, fake.sent
+    st = await _st(aid, fid)
+    assert st["discount_at"] and st["done_reason"] == "rated", st
+
+
 async def case_rated_before_never_asks_again():
     aid, fid = "acc_rate30", 8130
     fake, fakes = await _entered_rated_before(aid, fid)
@@ -904,7 +946,7 @@ async def case_a_slow_235b_read_is_cut_and_the_30b_reads_the_same_prompt():
     assert calls[0]["messages"] == calls[1]["messages"], calls
     assert calls[0]["messages"][0]["content"][0]["text"].startswith(pic_rating.READ_PROMPT), calls
     assert got.model == pic_rating.READ_FALLBACK_MODEL and got.fields["state"] == "hard", got
-    assert got.face["looks_adult"] == "n/a" and pic_rating.age_read(got), got.face
+    assert got.face["looks_adult"] == "n/a", got.face
 
 
 def _upside_down_jpeg() -> str:
@@ -2116,11 +2158,11 @@ async def case_fallback_or_garbled_age_fields_skip_the_rating_but_minor_words_st
     llm_client.chat, inbound_describe.describe_images = chat, describe
     pic_rating.classify, pic_rating.read_pic = classify, REAL_READ
     good = {"description": "a hard dick", "state": "hard", **AGE}
-    rows = [(None, "a hard dick pic", pic_rating.AGE_UNREAD, False),
+    rows = [(None, "a hard dick pic", "big", False),
             (None, "a selfie of a teenage boy", None, True),
-            ({"description": "a hard dick", "state": "hard"}, "", pic_rating.AGE_UNREAD, False),
-            ({**good, "looks_adult": "maybe"}, "", pic_rating.AGE_UNREAD, False),
-            ({**good, "face_visible": 1}, "", pic_rating.AGE_UNREAD, False),
+            ({"description": "a hard dick", "state": "hard"}, "", "big", False),
+            ({**good, "looks_adult": "maybe"}, "", "big", False),
+            ({**good, "face_visible": 1}, "", "big", False),
             ({**good, "description": "a hard dick, the kid's toys behind"}, "", None, True),
             (good, "", "big", False)]
     try:
@@ -2135,17 +2177,16 @@ async def case_fallback_or_garbled_age_fields_skip_the_rating_but_minor_words_st
         inbound_describe.describe_images = real_describe
 
 
-async def case_a_pic_with_no_age_read_gets_no_rating_no_reask_and_no_pause():
+async def case_a_pic_with_no_age_read_is_still_rated():
     aid, fid = "acc_rate_no_age", 8190
     fake, fakes = await _entered(aid, fid)
     fakes.face = None
     await _say(aid, fid, "here u go", pic=True)
     await _tick(aid)
     texts = _texts(fake)
-    assert RATING not in texts and wcfi_settings.DEFAULTS.rate_unclear_line not in texts, texts
-    assert not fakes.jev, fakes.jev
+    assert RATING in texts and fakes.jev, (texts, fakes.jev)
     st = await _st(aid, fid)
-    assert not st.get("rating") and not st.get("reask_at") and st.get("done_reason") != pic_rating.FLAGGED_MINOR, st
+    assert st.get("done_reason") != pic_rating.FLAGGED_MINOR, st
     async with get_session() as s:
         assert pic_rating.FLAG_TAG not in ((await s.get(Fan, (aid, fid))).tags or "")
 
@@ -2209,7 +2250,7 @@ def case_description_loses_skin_ethnicity_and_age_but_keeps_the_rest():
         assert pic_rating.minor_read(r) is young, (desc, young)
 
 
-def case_minor_in_frame_and_na_age_reads_fail_closed():
+def case_minor_in_frame_fails_closed():
     assert '"minor_in_frame": "yes|no" (' in pic_rating.READ_PROMPT
     adult = {"face_visible": "no", "face_and_dick_same_photo": "no", "looks_adult": "n/a"}
     for i, (extra, minor) in enumerate([({}, False), ({"minor_in_frame": "no"}, False),
@@ -2217,13 +2258,6 @@ def case_minor_in_frame_and_na_age_reads_fail_closed():
                                         ({"minor_in_frame": "YES "}, True), ({"minor_in_frame": 1}, True)]):
         face = pic_rating.face_of({**adult, "looks_adult": "yes", **extra})
         assert pic_rating.minor_read(pic_rating.read_of("a hard dick", {}, pic_rating.READ_MODEL, face=face)) is minor, i
-    penis = {**pic_rating.blank_fields(), "state": "hard"}
-    for i, (face, fields, want) in enumerate([(adult, {}, True), (adult, penis, True),
-                                              ({**adult, "face_visible": "yes"}, {}, False),
-                                              ({**adult, "face_visible": "yes"}, penis, False),
-                                              ({**adult, "looks_adult": "yes"}, penis, True)]):
-        read = pic_rating.read_of("d", fields, pic_rating.READ_MODEL, face=face)
-        assert pic_rating.age_read(read) is want, (i, want)
 
 
 def case_screened_reads_both_stored_verdict_shapes():
@@ -2330,6 +2364,86 @@ async def case_a_full_batch_of_turns_leaves_room_for_a_quiet_ask():
     res = await _tick(aid, max_replies=2)
     to = [(int(chat), text) for chat, text, _ in fake.sent[3:]]
     assert res["replies_sent"] == 2 and (quiet, ASK) in to and len(to) == 2, (res, to)
+
+
+async def case_empty_description_with_minor_flag_never_falls_back_to_rating():
+    import inbound_describe
+    real_chat, real_describe = llm_client.chat, inbound_describe.describe_images
+    real_classify, real_read = pic_rating.classify, pic_rating.read_pic
+    jev_calls: list[str] = []
+
+    async def describe(*_a, **_kw):
+        return "a hard dick", "30b"
+
+    async def classify(_aid, _img, desc, _words):
+        jev_calls.append(desc)
+        return "big", {"big": 0.9}
+
+    payloads = [
+        json.dumps({"description": "", "minor_in_frame": "yes", "looks_adult": "yes", "face_visible": "no"}),
+        json.dumps({"description": "I cannot assist with this request.", "looks_adult": "no", "face_visible": "yes"}),
+        json.dumps({"description": "I cannot describe a child."}),
+        "I'm sorry, I cannot describe a photo of a minor.",
+    ]
+    pic_rating.classify, pic_rating.read_pic = classify, REAL_READ
+    inbound_describe.describe_images = describe
+    try:
+        for i, body in enumerate(payloads):
+            async def chat(*_a, _b=body, **_kw):
+                return SimpleNamespace(content=_b)
+            llm_client.chat = chat
+            got = await pic_rating.judge("acc_vl_minor", "data:image/jpeg;base64,QQ==", fan_id=8300 + i, words="")
+            assert got.bucket is None and pic_rating.minor_read(got.read), (i, got)
+        assert jev_calls == [], jev_calls
+    finally:
+        llm_client.chat, inbound_describe.describe_images = real_chat, real_describe
+        pic_rating.classify, pic_rating.read_pic = real_classify, real_read
+
+
+def case_unsure_age_with_garbled_face_visible_still_flags_minor():
+    unsure_garbled = pic_rating.face_of({"looks_adult": "unsure", "face_visible": "maybe"})
+    unsure_no_face = pic_rating.face_of({"looks_adult": "unsure", "face_visible": "no"})
+    assert pic_rating.minor_read(pic_rating.read_of("a hard dick", {}, pic_rating.READ_MODEL, face=unsure_garbled))
+    assert not pic_rating.minor_read(pic_rating.read_of("a hard dick", {}, pic_rating.READ_MODEL, face=unsure_no_face))
+
+
+async def case_second_opener_rating_preserves_first_discount_entitlement():
+    from automations import wcfi_bot
+    aid, fid = "acc_rate_op2", 8310
+    await _graduate_fan(aid, fid)
+    opener = {"arm": wcfi_bot.BOT, "trigger": "arm", "sent_at": "2026-01-01T00:00:00",
+              "rated_at": "2026-01-02T00:00:00", "discount_due": True}
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        f.real_name, f.his_age = None, None
+        f.custom_fields = json.dumps({pic_rating.STATE_KEY: {"rating": OLD_RATING}, wcfi_decide.OPENER_KEY: opener})
+    fake = _use_fake()
+    Fakes().install()
+    await _say(aid, fid, "another angle", pic=True)
+    await _tick(aid)
+    async with get_session() as s:
+        op = fan_state(await s.get(Fan, (aid, fid)), wcfi_decide.OPENER_KEY)
+    assert RATING in _texts(fake) and op.get("discount_due") is True, (fake.sent, op)
+
+
+async def case_missing_opener_owed_fails_closed_against_earlier_funnel_discount():
+    from automations import wcfi_bot
+    aid, fid = "acc_rate_leg", 8311
+    await _graduate_fan(aid, fid)
+    opener = {"arm": wcfi_bot.BOT, "trigger": "arm", "rated_at": "2026-01-02T00:00:00", "discount_due": True}
+    legacy_rate = {"close_at": "2026-01-02T01:00:00", "close_reason": "info", "rating": OLD_RATING}
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        f.custom_fields = json.dumps({pic_rating.STATE_KEY: legacy_rate, wcfi_decide.OPENER_KEY: opener})
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        assert wcfi_rate.opener_discount_owed(f) is False
+        put_fan_state(f, pic_rating.STATE_KEY, {**legacy_rate, "opener_owed": True})
+        assert wcfi_rate.opener_discount_owed(f) is True
+    assert await wcfi_rate._close(aid, fid, legacy_rate, "graduated") is True
+    async with get_session() as s:
+        op = fan_state(await s.get(Fan, (aid, fid)), wcfi_decide.OPENER_KEY)
+    assert not op.get("discount_due"), op
 
 
 if __name__ == "__main__":

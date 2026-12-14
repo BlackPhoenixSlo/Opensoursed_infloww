@@ -155,7 +155,7 @@ describe("Composer: upload from computer", () => {
     await user.type(textbox(), "hi");
     await user.upload(fileInput(), png("a.png"));
     await user.click(screen.getByRole("button", { name: "Timed message" }));
-    const timed = within(screen.getByRole("region", { name: "Timed message" }));
+    const timed = within(await screen.findByRole("region", { name: "Timed message" }));
     await user.type(timed.getByRole("textbox", { name: "Minutes" }), "5");
     expect(timed.getByRole("button", { name: "Start" })).toBeDisabled();
     expect(timed.getByRole("button", { name: "Start" })).toHaveAttribute("title", wait);
@@ -273,7 +273,7 @@ describe("Composer: upload from computer", () => {
     await user.type(textbox(), "{Enter}");
     expect(onSend).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Timed message" }));
-    const timed = within(screen.getByRole("region", { name: "Timed message" }));
+    const timed = within(await screen.findByRole("region", { name: "Timed message" }));
     await user.type(timed.getByRole("textbox", { name: "Minutes" }), "5");
     expect(timed.getByRole("button", { name: "Start" })).toBeDisabled();
     expect(timed.getByRole("button", { name: "Start" })).toHaveAttribute("title", "Retry or remove the failed upload first");

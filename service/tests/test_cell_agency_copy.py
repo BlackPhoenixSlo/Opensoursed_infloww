@@ -285,6 +285,68 @@ def case_tracker_key_stays_on_control() -> None:
         assert _keys(cell) == llm, (fmt, _keys(cell))
 
 
+
+def _access(path: str) -> list:
+    with contextlib.closing(_db(path)) as db:
+        return [r[0] for r in db.execute("SELECT access FROM owner_tokens ORDER BY id")]
+
+
+def case_token_access_copied_and_old_copies_repaired() -> None:
+    from unittest.mock import patch
+
+    ctl = _seeded_control("ctl-token-access")
+    with contextlib.closing(_db(ctl)) as db:
+        db.execute("UPDATE owner_tokens SET access = 'read'")
+        db.execute("DELETE FROM agency_copy_policy WHERE revision = ?", (ac.COPY_POLICY,))
+    old = _fresh("cell-token-access-old", "data")
+    with patch.dict(ac.FIELDS, owner_tokens=tuple(c for c in ac.FIELDS["owner_tokens"] if c != "access")):
+        assert ac.apply(old, _doc2(ac.read_snapshot(ctl)))["applied"]
+    assert _access(old) == ["full"], "pre-fix copy should show the bug it repairs"
+    oldver = _ver(ctl)
+    ac.install(f"sqlite:///{ctl}", "control")
+    assert _ver(ctl)[1] == oldver[1] + 1
+    snap = ac.read_snapshot(ctl)
+    res = ac.apply(old, _doc2(snap, ac.meta_at(old)["section_sha"]))
+    assert res["applied"] and "owner_tokens" in res["changed"] and _access(old) == ["read"], (res, _access(old))
+    for fmt, doc in (("f1", lambda: _doc(ctl)), ("f2", lambda: _doc2(snap))):
+        cell = _fresh(f"cell-token-access-{fmt}", "data")
+        assert ac.apply(cell, doc())["applied"] and _access(cell) == ["read"], fmt
+
+
+def case_old_control_without_access_applies_to_new_cell() -> None:
+    from unittest.mock import patch
+
+    ctl = _seeded_control("ctl-old-fields")
+    with contextlib.closing(_db(ctl)) as db:
+        db.execute("UPDATE owner_tokens SET access = 'read'")
+    without_access = tuple(c for c in ac.FIELDS["owner_tokens"] if c != "access")
+
+    with patch.dict(ac.FIELDS, owner_tokens=without_access):
+        old_snap = ac.read_snapshot(ctl)
+        doc1 = _doc(ctl)
+        doc2 = _doc2(old_snap)
+
+    for fmt, doc in (("f1", doc1), ("f2", doc2)):
+        cell = _fresh(f"cell-old-ctl-{fmt}", "data")
+        assert ac.apply(cell, doc)["applied"] and _access(cell) == ["full"], fmt
+
+    cell_ro = _fresh("cell-old-ctl-keep-ro", "data")
+    assert ac.apply(cell_ro, _doc(ctl))["applied"] and _access(cell_ro) == ["read"]
+    with contextlib.closing(_db(ctl)) as db:
+        db.execute("UPDATE owner_tokens SET name = 'renamed'")
+    with patch.dict(ac.FIELDS, owner_tokens=without_access):
+        old_snap2 = ac.read_snapshot(ctl)
+        upd = _doc2(old_snap2, ac.meta_at(cell_ro)["section_sha"])
+    assert ac.apply(cell_ro, upd)["applied"] and _access(cell_ro) == ["read"]
+
+    cell_null = _fresh("cell-null-ctl", "data")
+    null_doc = _doc(ctl)
+    null_doc["sections"]["owner_tokens"]["rows"] = [
+        {**r, "access": None} for r in null_doc["sections"]["owner_tokens"]["rows"]
+    ]
+    assert ac.apply(cell_null, null_doc)["applied"] and _access(cell_null) == ["read"]
+
+
 _TEXT = {"recent_events": "[]", "family_names": "[]", "pets": "[]", "tags": "[]", "custom_fields": "{}"}
 
 

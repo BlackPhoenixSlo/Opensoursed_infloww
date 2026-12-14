@@ -9,6 +9,9 @@ type Call = { method: string; url: string; body: unknown };
 const URL = "/admin/settings/messaging";
 const STORED = { ai_translation: false, prompt: "p".repeat(2001) };
 const SWITCH = "Enable AI translation in Messages Pro for employees in your organization";
+const MUTE = "Auto-mute fans who never buy";
+const MIN = "Manual PPVs with no purchase or tip before auto-mute";
+const MUTE_DEFAULTS = { auto_mute_never_buyers: true, auto_mute_min_ppvs: 50 };
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let getReply: () => Response | Promise<Response>;
@@ -41,6 +44,8 @@ afterEach(() => {
 });
 
 const toggle = () => screen.getByRole("switch", { name: SWITCH });
+const muteToggle = () => screen.getByRole("switch", { name: MUTE });
+const minInput = () => screen.getByRole("spinbutton", { name: MIN }) as HTMLInputElement;
 const card = (title: string) => screen.getByText(title, { selector: "span" }).parentElement!.parentElement as HTMLElement;
 
 async function mountLoaded() {
@@ -91,7 +96,7 @@ describe("MessagingSettingsTab", () => {
     await mountLoaded();
     fireEvent.click(toggle());
     await waitFor(() => expect(puts()).toHaveLength(1));
-    expect(puts()).toEqual([{ method: "PUT", url: URL, body: { ai_translation: true } }]);
+    expect(puts()).toEqual([{ method: "PUT", url: URL, body: { ai_translation: true, ...MUTE_DEFAULTS } }]);
     await waitFor(() => expect(toggle()).toBeEnabled());
     expect(toggle()).toHaveAttribute("aria-checked", "true");
   });
@@ -140,5 +145,60 @@ describe("MessagingSettingsTab", () => {
     await waitFor(() => expect(puts()).toHaveLength(1));
     await settle();
     expect(calls().map((c) => `${c.method} ${c.url}`)).toEqual([`GET ${URL}`, `PUT ${URL}`]);
+  });
+
+  it("a blank blob shows auto-mute on with 50 manual PPVs, editable", async () => {
+    getReply = () => jsonRes({ tab: "messaging", config: {} });
+    await mountLoaded();
+    const box = within(card(MUTE));
+    expect(box.getByText(/Mutes the chat on OnlyFans/)).toBeInTheDocument();
+    expect(muteToggle()).toHaveAttribute("aria-checked", "true");
+    expect(minInput()).toHaveValue(50);
+    expect(minInput()).toBeEnabled();
+  });
+
+  it("the number is disabled while auto-mute is off; flipping it on PUTs both keys without the prompt", async () => {
+    getReply = () => jsonRes({ tab: "messaging", config: { ...STORED, auto_mute_never_buyers: false, auto_mute_min_ppvs: 80 } });
+    await mountLoaded();
+    expect(muteToggle()).toHaveAttribute("aria-checked", "false");
+    expect(minInput()).toBeDisabled();
+    expect(minInput()).toHaveValue(80);
+    fireEvent.click(muteToggle());
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0].body).toEqual({ ai_translation: false, auto_mute_never_buyers: true, auto_mute_min_ppvs: 80 });
+    await waitFor(() => expect(minInput()).toBeEnabled());
+  });
+
+  it("a new number saves on blur with both keys; Enter saves too; an unchanged blur sends nothing", async () => {
+    await mountLoaded();
+    fireEvent.blur(minInput(), { target: { value: "50" } });
+    await settle();
+    expect(puts()).toEqual([]);
+    fireEvent.change(minInput(), { target: { value: "120" } });
+    fireEvent.blur(minInput());
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0].body).toEqual({ ai_translation: false, auto_mute_never_buyers: true, auto_mute_min_ppvs: 120 });
+    await waitFor(() => expect(minInput()).toBeEnabled());
+    expect(minInput()).toHaveValue(120);
+    minInput().focus();
+    fireEvent.change(minInput(), { target: { value: "200" } });
+    fireEvent.keyDown(minInput(), { key: "Enter" });
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(puts()[1].body).toMatchObject({ auto_mute_min_ppvs: 200 });
+  });
+
+  it("an out-of-range number shows the server error in the auto-mute card and reverts to the stored value", async () => {
+    putReply = () => jsonRes({ detail: "messaging.auto_mute_min_ppvs: must be a whole number from 10 to 1000" }, 400);
+    await mountLoaded();
+    fireEvent.change(minInput(), { target: { value: "5" } });
+    fireEvent.blur(minInput());
+    await waitFor(() =>
+      expect(within(card(MUTE)).getByRole("alert")).toHaveTextContent("must be a whole number from 10 to 1000"),
+    );
+    expect(within(card("AI translation")).queryByRole("alert")).toBeNull();
+    expect(puts()).toHaveLength(1);
+    expect(puts()[0].body).toMatchObject({ auto_mute_min_ppvs: 5 });
+    expect(minInput()).toHaveValue(50);
+    expect(minInput()).toBeEnabled();
   });
 });

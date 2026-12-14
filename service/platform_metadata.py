@@ -39,7 +39,9 @@ def proxy_identity(entry: dict) -> str | None:
         host = ipaddress.ip_address(host).compressed
     except ValueError:
         pass
-    return hashlib.sha256(json.dumps([host, port]).encode()).hexdigest()
+    user = str(entry.get("username") or "").strip() if entry.get("username") and entry.get("password") else ""
+    parts = [host, port, user] if user else [host, port]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
 def proxy_account_ids(entry: dict) -> list[str]:

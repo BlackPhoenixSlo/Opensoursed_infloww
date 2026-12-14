@@ -21,7 +21,8 @@ import { copyPlatformName } from "@/lib/platform";
 
 const CHIP = "shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[13px] leading-none transition-colors";
 
-export default function VaultTagChips({ accountId, enabled, type, query, ofFolderId, tags, onToggle, onClear }: {
+export default function VaultTagChips({ accountId, enabled, type, query, ofFolderId, tags, onToggle, onClear, aiMedia = false }: {
+  aiMedia?: boolean;
   accountId: string;
   enabled: boolean;
   type: string;
@@ -33,7 +34,7 @@ export default function VaultTagChips({ accountId, enabled, type, query, ofFolde
 }) {
   const qc = useQueryClient();
   const platform = copyPlatformName(useAccountPlatform(accountId));
-  const facets = useTagFacets({ accountId, type, query, ofFolderId, tags, enabled });
+  const facets = useTagFacets({ accountId, type, query, ofFolderId, tags, enabled, aiMedia });
   const [form, dispatch] = useReducer(tagFolderFormReducer, INITIAL_TAG_FOLDER_FORM);
 
   const rows = facets.data?.tags ?? [];
@@ -49,7 +50,7 @@ export default function VaultTagChips({ accountId, enabled, type, query, ofFolde
     if (!canSubmit(form, tags, counted)) return;
     dispatch({ type: "start" });
     try {
-      const res = await saveTagFolder(buildPayload(form, { accountId, tags, type, query, ofFolderId }));
+      const res = await saveTagFolder(buildPayload(form, { accountId, tags, type, query, ofFolderId, aiMedia }));
       dispatch({ type: "done", folder: { folderId: res.folder_id, name: res.name, items: res.items } });
     } catch (e) {
       dispatch({ type: "failed", text: `Could not save: ${errText(e)}` });

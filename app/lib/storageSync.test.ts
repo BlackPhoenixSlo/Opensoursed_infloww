@@ -143,6 +143,7 @@ describe("useChatSortMode (createStoredValue)", () => {
   it.each([
     ["missing key", null, "recent"],
     ["stored mode", "hybrid", "hybrid"],
+    ["stored oldest", "oldest", "oldest"],
     ["unknown value", "garbage", "recent"],
   ] as const)("%s → %s", (_name, stored, want) => {
     if (stored !== null) localStorage.setItem(SORT_KEY, stored);

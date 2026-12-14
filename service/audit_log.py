@@ -54,6 +54,7 @@ _AUDIT_SKIP_PREFIXES = (
 _AUDIT_SKIP_PATHS = frozenset({"/admin/mcp", "/auth/oauth/register", "/auth/oauth/authorize", "/auth/oauth/token",
                                "/webhooks/fanvue"})
 _AUDIT_NO_BODY_PREFIXES = ("/admin/fanvue/",)
+_AUDIT_NO_BODY_PATHS = frozenset({"/admin/errors"})
 # Note: do NOT include "/" here — every absolute path starts with "/", so
 # `startswith("/")` would silently skip every endpoint. The root path is
 # handled by the static-UI mount which only serves GET anyway.
@@ -66,6 +67,8 @@ AUDIT_KEYS_ONLY = "audit_keys_only"
 
 AUDIT_AFTER_REPLY = "audit_after_reply"
 
+AUDIT_SKIP = "audit_skip"
+
 
 def credential_write(request: Request) -> None:
     setattr(request.state, AUDIT_KEYS_ONLY, True)
@@ -74,6 +77,11 @@ def credential_write(request: Request) -> None:
 def after_reply(request: Request | None) -> None:
     if request is not None:
         setattr(request.state, AUDIT_AFTER_REPLY, True)
+
+
+def skip(request: Request | None) -> None:
+    if request is not None:
+        setattr(request.state, AUDIT_SKIP, True)
 
 
 def audit_action(method: str, path: str) -> str:
@@ -99,7 +107,7 @@ async def audit_middleware(request: Request, call_next):
 
     body_bytes = b""
     binary_payload_snapshot: str | None = None
-    if should_audit and not path.startswith(_AUDIT_NO_BODY_PREFIXES):
+    if should_audit and path not in _AUDIT_NO_BODY_PATHS and not path.startswith(_AUDIT_NO_BODY_PREFIXES):
         ctype = request.headers.get("content-type", "")
         if ctype.startswith(("multipart/", "application/octet-stream")):
             binary_payload_snapshot = (
@@ -119,7 +127,7 @@ async def audit_middleware(request: Request, call_next):
     response = await call_next(request)
 
     action = audit_decision(method, path, response.status_code, should_audit=should_audit)
-    if action is None:
+    if action is None or getattr(request.state, AUDIT_SKIP, False):
         return response
     from chatters import get_request_chatter
     # Inline, not in the deferred write: identity and `via` are request contextvars, reset once the hooks return.

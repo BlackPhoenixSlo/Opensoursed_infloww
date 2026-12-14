@@ -29,7 +29,7 @@ import split_inbox
 import unread_total_decide
 import watch_decide
 from audit_log import credential_write
-from auth import assert_account_owned, require_actor_account_ids
+from auth import assert_account_owned, get_request_token, require_actor_account_ids
 from chat_window import held_window as held_window, patch_window as patch_window
 from chatters import get_request_chatter as _get_request_chatter
 from db import account_purge
@@ -125,12 +125,51 @@ def bootstrap_session(request: Request, body: _BootstrapBody = Body(...)) -> dic
             if parsed_uid and body.account_id and str(parsed_uid) != str(body.account_id):
                 raise HTTPException(status_code=400, detail="curl account_id does not match requested account_id")
             _assert_paste_allowed(parsed_uid, platform="onlyfans")
-            path = session_bootstrap.from_request(
-                parsed,
-                static_param_override=body.static_param_override,
-                account_id=body.account_id, nickname=body.nickname,
-                make_active=body.make_active,
+            uid = str(parsed_uid) if parsed_uid else ""
+            intake_of = (
+                bool(uid)
+                and bool(os.environ.get("OI_CELL_MAP"))
+                and cell_mode.is_intake()
+                and not account_registry.is_account(uid)
+                and (proxy_registry.get_for_account(uid) is not None or bool(proxy_registry.pool_entries()))
             )
+            if intake_of:
+                import creator_reservations
+                import proxy_health
+                import remote_login
+                reserved = False
+                saved = False
+                try:
+                    with remote_login.hold_proven(uid):
+                        creator_reservations.admit(uid, "onlyfans")
+                        reserved = True
+                        with (
+                            account_registry.platform_admission(uid, "onlyfans"),
+                            proxy_registry.provisional_binding(uid, "onlyfans"),
+                        ):
+                            with proxy_registry.check_intake_binding(uid):
+                                if proxy_registry.get_for_account(uid) is None:
+                                    proxy_health.assign_pool(uid)
+                            with proxy_registry.hold_intake_binding(uid):
+                                path = session_bootstrap.from_request(
+                                    parsed,
+                                    static_param_override=body.static_param_override,
+                                    account_id=body.account_id, nickname=body.nickname,
+                                    make_active=body.make_active,
+                                )
+                                saved = True
+                except (remote_login.RemoteLoginConflict, proxy_registry.BindingConflict, LookupError) as e:
+                    raise HTTPException(status_code=409, detail=str(e))
+                finally:
+                    if reserved and not saved:
+                        creator_reservations.release_on_control("onlyfans", uid)
+            else:
+                path = session_bootstrap.from_request(
+                    parsed,
+                    static_param_override=body.static_param_override,
+                    account_id=body.account_id, nickname=body.nickname,
+                    make_active=body.make_active,
+                )
         else:
             raise HTTPException(status_code=400, detail=f"unknown mode: {body.mode}")
     except session_bootstrap.CurlParseError as e:
@@ -217,21 +256,52 @@ def _assert_paste_allowed(account_id: str | None, *, platform: str = "onlyfans")
 
 def _link_pasted(platform_key: str, backend, session: dict, account_id: str, *, nickname: str | None,
                  make_active: bool) -> dict[str, Any]:
+    import creator_reservations
+    import proxy_health
     import remote_login
 
     _assert_paste_allowed(account_id, platform=platform_key)
-    if cell_mode.cells_on():
+    intake_bind = (
+        bool(os.environ.get("OI_CELL_MAP"))
+        and cell_mode.is_intake()
+        and not account_registry.is_account(account_id)
+        and (proxy_registry.get_for_account(account_id) is not None or bool(proxy_registry.pool_entries()))
+    )
+    if not intake_bind and cell_mode.cells_on():
         proxy_registry.require_proxy(account_id, "session ingest")
+    reserved = False
+    saved = False
     try:
-        me, session = backend.prove(session)
-        with remote_login.hold_proven(account_id):
-            backend.save(session, me, nickname=nickname, make_active=make_active)
+        if intake_bind:
+            with remote_login.hold_proven(account_id):
+                creator_reservations.admit(account_id, platform_key)
+                reserved = True
+                with (
+                    account_registry.platform_admission(account_id, platform_key),
+                    proxy_registry.provisional_binding(account_id, platform_key),
+                ):
+                    with proxy_registry.check_intake_binding(account_id):
+                        if proxy_registry.get_for_account(account_id) is None:
+                            proxy_health.assign_pool(account_id)
+                    me, session = backend.prove(session)
+                    with proxy_registry.hold_intake_binding(account_id):
+                        backend.save(session, me, nickname=nickname, make_active=make_active)
+                        saved = True
+        else:
+            me, session = backend.prove(session)
+            with remote_login.hold_proven(account_id):
+                backend.save(session, me, nickname=nickname, make_active=make_active)
+                saved = True
     except account_registry.NotAnAccountId as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except (account_registry.AccountConflict, remote_login.RemoteLoginConflict) as e:
+    except (account_registry.AccountConflict, remote_login.RemoteLoginConflict,
+            proxy_registry.BindingConflict, LookupError) as e:
         raise HTTPException(status_code=409, detail=str(e))
     except backend.SessionRefused as e:
         raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        if reserved and not saved:
+            creator_reservations.release_on_control(platform_key, account_id)
 
     post_bootstrap_hooks(account_id)
 
@@ -287,6 +357,8 @@ async def admin_accounts_list(response: Response) -> dict[str, Any]:
     if user is None:
         # Anonymous: expose nothing; leaking the registry here poisoned client caches across owners.
         return {"accounts": [], "active_account_id": None, "watchers": []}
+    tok = get_request_token()
+    ro = tok is not None and tok[2] != "full"
     mine = [a for a in account_registry.list_accounts(include_watchers=True) if a.get("id") in user.account_ids]
     all_accounts = [a for a in mine if a.get("role") != account_registry.ROLE_WATCHER]
     watchers = [a for a in mine if a.get("role") == account_registry.ROLE_WATCHER]
@@ -313,7 +385,7 @@ async def admin_accounts_list(response: Response) -> dict[str, Any]:
     for a in all_accounts:
         if granted := side_effect_gate.granted_live_checks(a["id"]):
             a["live_check"] = granted
-    active = account_registry.get_active_account_id()
+    active = account_registry.get_stored_active_account_id() if ro else account_registry.get_active_account_id()
     if active not in {a.get("id") for a in all_accounts}:
         active = all_accounts[0]["id"] if all_accounts else None
     return {

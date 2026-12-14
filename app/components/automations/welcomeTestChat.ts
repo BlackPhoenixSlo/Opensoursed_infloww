@@ -3,7 +3,7 @@ import { type PicFields, type PicRatingView, probsLine } from "@/lib/picRating";
 import { type SecondDiscountWhen } from "./welcomeTuning";
 
 export type Dir = "in" | "out";
-export interface Bubble { dir: Dir; text: string; gif?: string; tag?: string; photo?: string; ppv?: ClosingPpv; sell?: true; unsent?: true }
+export interface Bubble { dir: Dir; text: string; gif?: string; tag?: string; photo?: string; desc?: string; ppv?: ClosingPpv; sell?: true; unsent?: true }
 export type Part = string | { gif: string; tag: string };
 export type GifMode = "skip" | "held" | "force" | "force_solo";
 export interface GifMeta { mode: GifMode; why: string; tag: string | null; delay_s?: number | null }
@@ -15,7 +15,7 @@ export interface ClosingMissing { why: "not_set" | "not_described" | "no_tease" 
 export interface SellView { arm: "sell" | "control" | "off"; n: number; parts: string[]; typing_s: number[] }
 export type FanState = Record<string, unknown> & { rate?: (Record<string, unknown> & { discounts?: number }) | null };
 export type Facts = Record<string, string | boolean>;
-export type EndReason = "gathered" | "cutoff" | "bought" | "rated" | "rerated" | "no_pic" | "flagged" | "graduated" | "early_ask";
+export type EndReason = "gathered" | "cutoff" | "bought" | "rated" | "rerated" | "no_pic" | "flagged" | "graduated" | "early_ask" | "stop";
 export type RateStep = "chat" | "ask" | "offer" | "tease" | "nudge" | "rate" | "reask" | "rated" | "graduate" | "finish"
   | "nopic" | "rated_nopic";
 export type DiscountPpv = ClosingPpv & { pct: number };
@@ -64,6 +64,7 @@ interface TurnCommon {
   sell?: SellView | null;
   signal?: SignalView | null;
   reopen?: SecondDiscountWhen;
+  photo_desc?: string | null;
 }
 export type TurnResponse =
   | (TurnCommon & { done: false; parts: Part[]; turn?: TurnMeta; closing_ppv?: ClosingPpv | null; graduated?: true })
@@ -72,7 +73,7 @@ export type TurnResponse =
 export interface TurnPayload {
   account_id: string;
   chat_id: string;
-  messages: { dir: Dir; text: string; unsent?: true }[];
+  messages: { dir: Dir; text: string; unsent?: true; desc?: string }[];
   fan_state: FanState;
   tuning?: Record<string, unknown>;
   photo?: string;
@@ -209,6 +210,7 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
     case "result": {
       if (!isCurrent(s, a)) return s;
       const r = a.result;
+      const sent = r.photo_desc ? withDesc(s.messages, r.photo_desc) : s.messages;
       const base = {
         ...s, inFlight: false, turnPhoto: null, buying: false, fanState: r.fan_state, facts: r.facts, nickname: r.nickname ?? s.nickname, fanMsgN: r.fan_msg_n,
         cutoff: r.cutoff, rate: r.rate ?? s.rate, bot: r.bot ?? null, early: r.early ?? s.early,
@@ -222,9 +224,9 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
         ? [{ dir: "out" as const, text: r.closing_ppv.text, ppv: r.closing_ppv },
           ...(r.sell?.parts ?? []).map((text) => ({ dir: "out" as const, text, sell: true as const }))] : [];
       if (r.done) {
-        return { ...base, messages: [...s.messages, ...out, ...extra, ...ppv], ended: { reason: r.reason, ppv: r.closing_ppv, ...(r.closing_missing ? { missing: r.closing_missing } : {}) } };
+        return { ...base, messages: [...sent, ...out, ...extra, ...ppv], ended: { reason: r.reason, ppv: r.closing_ppv, ...(r.closing_missing ? { missing: r.closing_missing } : {}) } };
       }
-      const messages = [...s.messages, ...ppv, ...out, ...extra];
+      const messages = [...sent, ...ppv, ...out, ...extra];
       const turns = r.turn && out.length ? { ...s.turns, [messages.length - 1]: r.turn } : s.turns;
       const signals = r.signal && out.length ? { ...s.signals, [messages.length - 1]: r.signal } : s.signals;
       const lastOut = messages.findLastIndex((b) => b.dir === "out");
@@ -255,11 +257,16 @@ export function automationWelcome(rules: WelcomeRule[]): string | null {
   return null;
 }
 
+export const withDesc = (messages: Bubble[], desc: string): Bubble[] => {
+  const i = messages.findLastIndex((b) => b.dir === "in" && b.photo !== undefined);
+  return i < 0 ? messages : messages.map((b, j) => (j === i ? { ...b, desc } : b));
+};
+
 export const buildTurnPayload = (
   s: WelcomeTestState, accountId: string, tuning: Record<string, unknown> | null = null,
 ): TurnPayload | null =>
   s.chatId === null ? null : {
-    account_id: accountId, chat_id: s.chatId, messages: s.messages.map(({ dir, text, unsent }) => (unsent ? { dir, text, unsent } : { dir, text })),
+    account_id: accountId, chat_id: s.chatId, messages: s.messages.map(({ dir, text, unsent, desc }) => ({ dir, text, ...(unsent ? { unsent } : {}), ...(desc ? { desc } : {}) })),
     fan_state: s.fanState, ...(tuning ? { tuning } : {}), ...(s.turnPhoto ? { photo: s.turnPhoto } : {}),
     ...(s.buying ? { bought: true as const } : {}),
     ...(s.fanName.trim() ? { fan_name: s.fanName.trim() } : {}),
@@ -276,7 +283,8 @@ const RATE_ENDS: Partial<Record<EndReason, string>> = {
   rerated: "Re-rated against his last pic, no second discount — graduated, your team takes over",
   no_pic: "No pic after the ask — graduated, your team takes over",
   flagged: "Pic flagged for a human — no reply, fan paused, nothing stored",
-  graduated: "Rate his pic is off — graduated, your team takes over",
+  graduated: "Graduated — your team takes over",
+  stop: "He asked to stop — no reply, fan skip-listed",
 };
 
 const GRADUATED_MARKS: Record<SecondDiscountWhen, string> = {
@@ -289,6 +297,9 @@ export const graduatedMark = (s: WelcomeTestState): string => GRADUATED_MARKS[s.
 
 export function endLine(s: WelcomeTestState): string | null {
   if (!s.ended || endError(s)) return null;
+  if (s.ended.reason === "rated" && !(s.rate?.discount_ppv ?? s.bot?.discount_ppv)) {
+    return "Rated — no discount available, your team takes over";
+  }
   return RATE_ENDS[s.ended.reason] ?? (s.ended.ppv ? "Chat ended — your team takes over" : "Chat ended (no closing PPV set)");
 }
 

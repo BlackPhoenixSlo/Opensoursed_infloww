@@ -473,7 +473,7 @@ async def case_no_key_refuses_flags():
 
     llm_client.llm_key_available = no_key
     try:
-        budget = await vault_ai_vision._vision_budget(aid)
+        budget = await vault_ai_vision._vision_budget(aid, prep.DESCRIBE_MODEL)
         await full_ai_api.prepare_content_start({"account_id": aid})
         run = await _settle(aid)
     finally:
@@ -573,6 +573,75 @@ async def case_describe_walks_in_chunks():
     assert (f["undescribed"], f["unflagged"]) == (0, 0), f
 
 
+async def _item(aid: str, mid: int) -> VaultItem:
+    async with get_session() as s:
+        return await s.get(VaultItem, (aid, mid))
+
+
+async def case_describe_matches_main():
+    q30, q235 = "qwen3-vl-30b", "qwen3-vl-235b"
+    ok = {"description": "a clip", "clothing_state": "lingerie_on", "explicitness": "suggestive",
+          "tags": ["bed"], "acts": ["posing"]}
+    black = json.dumps({**ok, "description": "a clip on a bed. The frame is completely black at the end."})
+    no = "I can't help with that."
+    key = llm_client.LLMKeyError("missing", "deepinfra", "describe_media")
+    for name, script, want, state, row in (
+            ("30b ok", {q30: json.dumps(ok)}, [q30], "done", ("described", q30)),
+            ("30b refused", {q30: no, q235: json.dumps(ok)}, [q30, q235], "done", ("described", q235)),
+            ("30b error", {q30: llm_client.LLMError("502")}, [q30], "failed", ("failed", q30)),
+            ("235b key error", {q30: no, q235: key}, [q30, q235], "failed", (None, None)),
+            ("black frame prose", {q30: black}, [q30], "done", ("described", q30))):
+        aid = await _account()
+        await _seed_vault(aid, [1])
+        calls: list[dict] = []
+
+        async def _chat(**kw):
+            calls.append(kw)
+            got = script[kw["model"]]
+            if isinstance(got, Exception):
+                raise got
+            r = _VisionResult({})
+            r.content, r.parsed = got, None
+            return r
+
+        llm_client.chat = _chat
+        try:
+            step = await prep._describe(aid, await prep.read_facts(aid))
+        finally:
+            llm_client.chat = _vision
+        item = await _item(aid, 1)
+        assert [k["model"] for k in calls] == want, (name, calls)
+        assert all(set(k) == {"model", "messages", "purpose", "account_id", "temperature"} for k in calls), (name, calls)
+        assert step["state"] == state and (item.describe_status, item.describe_model) == row, (name, step, row)
+        if name == "235b key error":
+            assert "DeepInfra" in step["detail"], step
+
+    aid = await _account()
+    await _seed_vault(aid, [1, 2])
+    for i in (1, 2):
+        await _jev_one(aid, i)
+    assert (await vault_ai_vision._describe_one(aid, 1, model=q30))["ok"]
+    async with get_session() as s:
+        src = await s.get(VaultItem, (aid, 1))
+        src.describe_model = "qwen2.5-vl-72b"
+        await s.commit()
+    calls.clear()
+    real_groups = vault_ai_vision.vault_dupes.reuse_groups
+
+    async def _pair(account_id, want, **kw):
+        return [[1, 2]]
+
+    vault_ai_vision.vault_dupes.reuse_groups = _pair
+    llm_client.chat = _chat
+    try:
+        step = await prep._describe(aid, await prep.read_facts(aid))
+    finally:
+        vault_ai_vision.vault_dupes.reuse_groups, llm_client.chat = real_groups, _vision
+    dst = await _item(aid, 2)
+    assert calls == [] and step["state"] == "done", (calls, step)
+    assert dst.describe_status == "described" and json.loads(dst.ai_fields_json)["_copied_from"] == 1, dst.ai_fields_json
+
+
 async def case_turn_path_never_imports_prepare():
     missing = [m for m in TURN_PATH if _file(m) is None]
     assert missing == [], f"a scanned module moved: {missing}"
@@ -599,6 +668,7 @@ CASES = [
     case_no_key_refuses_flags,
     case_all_items_failed_fails_describe,
     case_describe_walks_in_chunks,
+    case_describe_matches_main,
     case_turn_path_never_imports_prepare,
 ]
 

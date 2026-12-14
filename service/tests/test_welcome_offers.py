@@ -34,7 +34,7 @@ patch.object(wcfi_caption, "facts_head", lambda f, fan_id: None).start()
 OFFERS = [{"label": "feet", "ref": "vf:7", "caption": "my feet just for u 🙈"},
           {"label": "ass", "ref": "of:88", "caption": ""}]
 STANDARD = {"closing_ppv_text": "standard gift", "closing_ppv_media_ids": [501, 502],
-            "closing_ppv_price_cents": 1500}
+            "closing_ppv_price_cents": 1500, "tuning": {"old_fan_warmup": 0}}
 NOBUNDLE = {"bundle_photos": 0, "bundle_videos": 0}
 
 
@@ -537,7 +537,7 @@ async def case_reconciled_send_is_counted_and_recovered():
         def send_message(self, *_a, **_kw):
             return send_ops.RECONCILED
     ppv = wc._ClosingPPV("t", [601], 9500, "feet", "")
-    assert await wc._send_closing_ppv(Reconciling(), aid, fan, ppv, dry_run=False, stamps=wc._CloseStamps(aid, fan, reason="info", msg_n=10)) == "already"
+    assert await wc._send_closing_ppv(Reconciling(), aid, fan, ppv, dry_run=False, anchor_at=None, stamps=wc._CloseStamps(aid, fan, reason="info", msg_n=10)) == "already"
     async with get_session() as s:
         f = await s.get(Fan, (aid, fan))
         assert f.gather_close_at is not None
@@ -599,7 +599,7 @@ async def case_retry_reuses_the_payload_held_with_the_anchor():
         return wc.send_ops.Sent(await asyncio.to_thread(send), False)
     fake = _use_fake()
     with patch.object(wc.send_ops, "cells", lambda: ["c1"]), patch.object(wc, "_dispatch_closing_ppv", dispatch):
-        assert await wc._send_closing_ppv(fake, aid, fan, held, dry_run=False, stamps=wc._CloseStamps(aid, fan, reason="info", msg_n=10)) == "sent"
+        assert await wc._send_closing_ppv(fake, aid, fan, held, dry_run=False, anchor_at=None, stamps=wc._CloseStamps(aid, fan, reason="info", msg_n=10)) == "sent"
     assert bodies == [({"text": "held caption", "media_ids": [603, 604], "price_cents": 14500}, at.isoformat())], bodies
     st = await _state(aid, fan)
     assert (st["offer"], st["price_cents"]) == ("feet", 14500), st
@@ -1089,7 +1089,7 @@ async def case_pending_close_resolves_after_the_settings_are_cleared():
     await _add_msgs(aid, fan, [("in", f"feet pics? {i}") for i in range(10)])
     await _seed_tease(aid)
     await wc._set_close_anchor(aid, fan, None, held)
-    res, fake = await _close(aid, fan, {}, FakeOfferJev("offer_1"))
+    res, fake = await _close(aid, fan, {"tuning": {"old_fan_warmup": 0}}, FakeOfferJev("offer_1"))
     assert res["closing_ppvs_sent"] == 1 and fake.sent[0][1] == "held bundle", (res, fake.sent)
 
 

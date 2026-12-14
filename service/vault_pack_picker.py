@@ -60,6 +60,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 import vault_ai_brief
 import vault_jev_rules
 from db.engine import get_session
+from db.of_writer import immediate_session
+from vault_settings import allow_generated_folders
 from db.models import VaultFolder, VaultFolderItem, VaultItem
 from vault_mirror import visible_to
 
@@ -455,7 +457,8 @@ async def triage(
     nothing written; so is any row the describe/flags veto (disputed, a region
     bare), Jev or not. Other rows without a usable `_jev` are the operator's call.
     """
-    async with get_session() as s:
+    async with immediate_session() as s:
+        await allow_generated_folders(s, account_id)
         ruled = [m for m, r in verdicts.items() if r is not None]
         missing = await not_in_mirror(s, account_id, ruled)
         if missing:
@@ -496,5 +499,5 @@ async def triage(
                 .on_conflict_do_nothing(
                     index_elements=["account_id", "folder_id", "media_id"])
             )
-        await s.commit()
+        await s.flush()
         return await _shelf(s, account_id, cat, folders, allowed)

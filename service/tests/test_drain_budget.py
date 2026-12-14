@@ -289,10 +289,13 @@ def case_budget_fits_the_grace_window() -> None:
     assert server._REGISTRY_DRAIN_S == 10 and events_persist._STOP_DRAIN_S == 5, \
         (server._REGISTRY_DRAIN_S, events_persist._STOP_DRAIN_S)
     assert grace == 120 and heal == grace, (grace, heal)
+    import error_groups
     import relay_events
+    import throughput
     from db import of_writer
     worst = (graceful + 45 + server._REQUEST_FAILURES_DRAIN_S + server._REGISTRY_DRAIN_S + 1
-             + events_persist._STOP_DRAIN_S + of_writer.STOP_DRAIN_S + relay_events.STOP_WAIT_S)
+             + events_persist._STOP_DRAIN_S + of_writer.STOP_DRAIN_S + relay_events.STOP_WAIT_S
+             + max(throughput.DRAIN_S, error_groups.DRAIN_S))
     assert grace >= worst + 10, (grace, worst)
     assert worst + 5 <= lane_config_api._RESTART_GRACE_S < grace, (lane_config_api._RESTART_GRACE_S, worst, grace)
 

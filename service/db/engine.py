@@ -304,6 +304,16 @@ _RETIRED_INDEXES = {
 }
 
 
+# SQLAlchemy's SQLite reflection drops expression indexes (ix_messages_ppv_queue_id), so names come from sqlite_master.
+def live_index_names(sync_engine, inspector, table: str, schema: str | None = None) -> set[str]:
+    if sync_engine.dialect.name != "sqlite":
+        return {ix["name"] for ix in inspector.get_indexes(table, schema=schema)}
+    with sync_engine.connect() as conn:
+        return set(conn.exec_driver_sql(
+            f"SELECT name FROM {schema + '.' if schema else ''}sqlite_master WHERE type = 'index' AND tbl_name = ?",
+            (table,)).scalars())
+
+
 def drop_retired_indexes(sync_engine) -> None:
     import logging
     from sqlalchemy import inspect, text
@@ -312,7 +322,7 @@ def drop_retired_indexes(sync_engine) -> None:
     for retired, (table, replacement) in _RETIRED_INDEXES.items():
         if not inspector.has_table(table):
             continue
-        live = {ix["name"] for ix in inspector.get_indexes(table)}
+        live = live_index_names(sync_engine, inspector, table)
         if retired not in live:
             continue
         if replacement not in live:
@@ -457,6 +467,20 @@ async def init_db() -> None:
                     merge_ppv_exclude_into_dm(sync_engine)
                 except Exception:
                     _log.exception("MASSppvEXCLUDE → MASSdmEXCLUDE merge failed")
+
+            try:
+                insp_tok = inspect(sync_engine)
+                tbls_tok = set(insp_tok.get_table_names())
+                if "owner_tokens" in tbls_tok and "agency_copy_gate" not in tbls_tok:
+                    if "access" in {c["name"] for c in insp_tok.get_columns("owner_tokens")}:
+                        with sync_engine.begin() as conn:
+                            conn.execute(text(
+                                "UPDATE owner_tokens SET revoked_at = CURRENT_TIMESTAMP "
+                                "WHERE (access IS NULL OR access <> 'full') AND revoked_at IS NULL "
+                                "AND (hint IS NULL OR substr(hint, 1, 6) <> 'ifw_r_')"
+                            ))
+            except Exception:
+                _log.exception("owner_tokens legacy read-token revoke catch-up failed")
 
         if main_perf:
             inspector = inspect(sync_engine)

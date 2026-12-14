@@ -58,6 +58,17 @@ describe("useFanSpend", () => {
     expect(result.current.spend.size).toBe(51);
   });
 
+  it("maps the manual-PPV counts per fan; none sent is no stats", async () => {
+    get.mockImplementation(() => Promise.resolve({ spend: {
+      1: { spend_cents: 0, ppv_sent: 82, ppv_bought: 0, ppv_highest_cents: 2500, ppv_lowest_cents: 999 },
+      2: { spend_cents: 0, ppv_sent: 0, ppv_bought: 0, ppv_highest_cents: null, ppv_lowest_cents: null },
+    } }));
+    const { result } = renderHook(() => useFanSpend(fans("a", 1, 2)), { wrapper });
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.spend.get("a:1")?.ppv).toEqual({ sent: 82, bought: 0, highestCents: 2500, lowestCents: 999 });
+    expect(result.current.spend.get("a:2")?.ppv).toBeNull();
+  });
+
   it("is never persisted", async () => {
     const { result } = renderHook(() => useFanSpend(fans("a", 1, 3)), { wrapper });
     await waitFor(() => expect(result.current.loaded).toBe(true));

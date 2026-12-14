@@ -729,6 +729,7 @@ async def case_every_live_kind_is_classified_for_absence():
     exempt = {
         "apply_profiles": "writes nicknames and notes, sends no DM",
         "auto_follow": "a follow notification, never a DM",
+        "auto_mute_never_buyers": "mutes and unmutes chats on OF, sends nothing",
         "customs_watch": "marks a tip as owed work; a human sends the custom",
         "full_ai_chat": "Shadow mode records Decision rows, sends nothing (ADR-0033)",
         "auto_posts": "a feed post, not a message to one fan",

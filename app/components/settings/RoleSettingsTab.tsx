@@ -32,6 +32,8 @@ const BUILT_IN_DESCRIPTIONS: Record<string, string> = {
   "team-leader": "Chatting, creators, employees and reports for their team",
   chatter: "Dashboard and chatting pages, own chats only",
   creator: "OF Manager pages: posts, vault, queue, profile",
+  trainee: "Training only, own practice chats",
+  trainer: "Training: every trainee's practice chats and scores",
 };
 const roleDescription = (r: PermissionRole) => r.description || BUILT_IN_DESCRIPTIONS[r.id] || "";
 

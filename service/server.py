@@ -113,6 +113,7 @@ from permissions import role_enforcement_middleware  # noqa: E402
 from http_hooks import HookChain  # noqa: E402
 import send_order  # noqa: E402
 import lane_config_api  # noqa: E402
+from fan_reply_api import router as _fan_reply_router  # noqa: E402
 from fans import router as _fans_router  # noqa: E402
 from messages import (  # noqa: E402
     router as _messages_router,
@@ -139,6 +140,7 @@ from split_inbox_api import router as _split_inbox_router  # noqa: E402
 from db.engine import sync_database_url  # noqa: E402
 from settings_api import router as _settings_router  # noqa: E402
 from sensitive_words_api import router as _sensitive_words_router  # noqa: E402
+import db.training_models  # noqa: E402,F401
 OFM_NEW_WRITES = "OFM_NEW_WRITES_ENABLED"
 _FANVUE_CALLBACK = "/admin/fanvue/oauth/callback"
 from auth import (  # noqa: E402
@@ -388,6 +390,8 @@ def _fleet_enabled() -> bool:
 
 app.add_lazy_router(("/admin/audit", "/admin/employees"), "employees")
 app.include_router(_fans_router)
+app.add_lazy_router(("/admin/clara",), "clara_reads_api")
+app.include_router(_fan_reply_router)
 app.add_lazy_router(("/admin/fans",), "fan_insights_api")
 app.include_router(_messages_router)
 app.add_lazy_router(("/admin/stats",), "stats")
@@ -499,6 +503,9 @@ app.add_lazy_router(("/admin/promotions",), "promotions_api")
 app.add_lazy_router(("/admin/link-shares", "/share/"), "link_share_api")
 app.add_lazy_router(("/admin/bio-pages",), "bio_pages.admin")
 app.add_lazy_router(("/admin/full-ai",), "full_ai_api")
+app.add_lazy_router(("/admin/training",), "training.api")
+app.add_lazy_router(("/admin/training/hiring/links",), "training.hire")
+app.add_lazy_router(("/hire/",), "training.hire", "public_router")
 app.add_lazy_router(("/admin/welcome-chatter",), "welcome_chat_test_api")
 
 # ── The one no-auth allowlist ───────────────────────────────────────
@@ -719,8 +726,8 @@ async def _account_context(request: Request, call_next):
         _request_ctx.reset(token)
 
 
-# EVERY route under /share/ is public (unguessable per-share secret, one row, no calls): put nothing else there.
-_PUBLIC_PREFIXES = ("/auth/", "/chatter/", "/t/", "/share/")
+# EVERY route under /share/ and /hire/ is public (unguessable per-link secret; /hire/ limits in training/hire.py): put nothing else there.
+_PUBLIC_PREFIXES = ("/auth/", "/chatter/", "/t/", "/share/", "/hire/")
 
 
 @_http_hooks.add
@@ -833,7 +840,7 @@ threading.Thread(target=_api_log_writer, name="api-access-log", daemon=True).sta
 atexit.register(lambda: _api_log_write([]))
 
 # A share link's path and the OAuth callback's query (code, state) carry secrets: no log keeps them.
-_SHARE_SECRET = re.compile(r"(/share/[^./?\s]*)\.[^/?\s]*")
+_SHARE_SECRET = re.compile(r"(/(?:share|hire)/[^./?\s]*)\.[^/?\s]*")
 
 
 def redact_share_secret(text: str) -> str:
@@ -844,16 +851,21 @@ def _is_callback(path: str) -> bool:
     return _unquote(path).rstrip("/").lower() == _FANVUE_CALLBACK
 
 
+def _strip_query(path: str) -> bool:
+    p = _unquote(path).rstrip("/").lower()
+    return p == _FANVUE_CALLBACK or p.startswith("/admin/clara/")
+
+
 def redact_url(target: str) -> str:
     target = redact_share_secret(target)
     head, sep, _ = target.partition("?")
-    return head if sep and _is_callback(head if head.startswith("/") else _urlsplit(head).path) else target
+    return head if sep and _strip_query(head if head.startswith("/") else _urlsplit(head).path) else target
 
 
 def _redact_arg(arg: object) -> object:
     if isinstance(arg, (str, httpx.URL)):
         return redact_url(str(arg))
-    if isinstance(arg, dict) and arg.get("query_string") and _is_callback(str(arg.get("path") or "")):
+    if isinstance(arg, dict) and arg.get("query_string") and _strip_query(str(arg.get("path") or "")):
         return {**arg, "query_string": b""}
     return arg
 
@@ -977,6 +989,8 @@ async def _client_gone(request: Request, exc: Exception) -> bool:
 
 async def record_unhandled_error(request: Request, exc: Exception) -> None:
     import traceback as _tb
+    import error_groups
+    error_groups.capture_exc(exc, "server", f"{request.method} {getattr(request.scope.get('route'), 'path', '?')}")
     try:
         from db.engine import get_session
         from db.models import AppError as _AE
@@ -1011,6 +1025,7 @@ async def _persist_unhandled_errors(request: Request, call_next):
         raise
     except Exception as exc:
         if await _client_gone(request, exc):
+            request.state.client_gone = True
             raise
         await record_unhandled_error(request, exc)
         # A session-dead error (wrong user, OTP required, no session) pauses the account and drops the pooled client so a re-captured session loads on the next request.
@@ -1431,6 +1446,8 @@ async def _start_event_pumps() -> None:
 
     from automations._common import test_mode
     is_test = test_mode()
+    import error_groups
+    error_groups_on = not is_test and error_groups.install()
     if not is_test:
         boot_defer.arm()
 
@@ -1582,6 +1599,9 @@ async def _start_event_pumps() -> None:
     # Before pumps spawn, else the first event burst takes the unbounded create_task fallback in events.handle_event.
     _start_persist_worker()
 
+    if error_groups_on:
+        _spawn_bg(boot_defer.after_ready(error_groups.flush_forever), "error-groups-flush")
+
     _supervisor_task = asyncio.create_task(_pump_supervisor(), name="pump-supervisor")
 
     import shared_refresher
@@ -1718,6 +1738,12 @@ async def _start_boot_clock() -> None:
     boot_defer.start_clock()
 
 
+@app.on_event("startup")
+async def _start_throughput() -> None:
+    import throughput
+    throughput.start()
+
+
 @app.on_event("shutdown")
 async def _record_relay_stop() -> None:
     import relay_events
@@ -1809,6 +1835,20 @@ async def _stop_event_pumps() -> None:
     _log_overrun("persist", _time_mod.monotonic() - t0, events_persist._STOP_DRAIN_S)
 
     client_pool.evict()
+
+    import error_groups
+    import throughput
+    drain_cap = max(throughput.DRAIN_S, error_groups.DRAIN_S)
+    try:
+        results = await asyncio.wait_for(
+            asyncio.gather(throughput.drain(), error_groups.drain(), return_exceptions=True),
+            drain_cap,
+        )
+        for name, res in zip(("throughput", "error_groups"), results):
+            if isinstance(res, Exception):
+                log.warning("%s drain failed: %s", name, type(res).__name__)
+    except asyncio.TimeoutError:
+        log.warning("telemetry drain timed out after %.1fs", drain_cap)
 
     from db.engine import engine as _db_engine
     with contextlib.suppress(Exception):
@@ -2991,19 +3031,31 @@ app.add_lazy_router(("/admin/errors", "/admin/perflog"), "diag_api")
 async def admin_chats_recent(
     limit: int = Query(25, ge=1, le=100),
     account_id: str | None = Query(None, description="Filter to one account; omit for all"),
+    ai_replies: Annotated[bool, Query(description="Threads with a recorded Full AI reply in the last 24 hours")] = False,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    account_ids: Annotated[str | None, Query(description="Narrow AI replies to the currently shown accounts")] = None,
 ) -> dict[str, Any]:
     from db.engine import get_session
     from db.models import Account as _Account, Chat as _Chat, Fan as _Fan
     from sqlalchemy import select, union_all
-    account_ids = clamp_account_filter(account_id)
-    if account_ids is not None and not account_ids:
+    allowed_ids = clamp_account_filter(account_id)
+    if ai_replies and account_ids is not None:
+        requested = set(account_ids.split(","))
+        allowed_ids = sorted(requested if allowed_ids is None else requested.intersection(allowed_ids))
+    if allowed_ids is not None and not allowed_ids:
         return {"list": [], "source": "local-db"}
+    if ai_replies and allowed_ids:
+        import permissions as _perms
+        refusal, _ = await _perms.route_refusal(
+            _perms.route_pages("/admin/chats/recent", "GET"), "GET", "/admin/chats/recent", list(allowed_ids))
+        if refusal is not None:
+            raise refusal
     chatter_id = split_inbox.acting_chatter_id()
     sig = None
     scope_expr = None
-    if account_ids is not None and chatter_id is not None:
-        await split_inbox.warm(account_ids)
-        scope = split_inbox.sql_scope(chatter_id, account_ids, _Chat.account_id, _Chat.fan_id)
+    if allowed_ids is not None and chatter_id is not None:
+        await split_inbox.warm(allowed_ids)
+        scope = split_inbox.sql_scope(chatter_id, allowed_ids, _Chat.account_id, _Chat.fan_id)
         if scope is not None:
             scope_expr, sig = scope
 
@@ -3060,6 +3112,27 @@ async def admin_chats_recent(
             .order_by(top.c.last_message_at.desc().nullslast())
         )
 
+    def _build_ai_stmt(aids: list[str] | None):
+        from ai_reply_inbox import recent_ai_threads
+        stmt = (
+            select(_Chat.account_id, _Chat.fan_id, _Chat.last_message_id, _Chat.last_message_at,
+                   _Chat.last_message_preview, _Chat.unread_count, _Fan.of_display_name, _Fan.of_username,
+                   _Fan.avatar_url, _Fan.is_muted)
+            .join(_Fan, (_Fan.account_id == _Chat.account_id) & (_Fan.fan_id == _Chat.fan_id), isouter=True)
+            .where(_Chat.hidden_locally == False)  # noqa: E712
+            .order_by(_Chat.last_message_at.desc().nullslast())
+            .limit(limit)
+        )
+        stmt = recent_ai_threads(stmt, aids, datetime.utcnow()).limit(limit + 1).offset(offset)
+        if aids is not None:
+            if len(aids) == 1:
+                stmt = stmt.where(_Chat.account_id == aids[0])
+            else:
+                stmt = stmt.where(_Chat.account_id.in_(aids))
+            if scope_expr is not None:
+                stmt = stmt.where(scope_expr)
+        return stmt
+
     def _chunk_accounts(aids: list[str] | set[str] | frozenset[str]) -> list[list[tuple[str, Any]]]:
         chunks: list[list[tuple[str, Any]]] = []
         cur: list[tuple[str, Any]] = []
@@ -3078,7 +3151,10 @@ async def admin_chats_recent(
 
     async def _read() -> list[dict[str, Any]]:
         async with get_session() as s:
-            aids = account_ids
+            aids = allowed_ids
+            if ai_replies:
+                rows = (await s.execute(_build_ai_stmt(None if aids is None else list(aids)))).all()
+                return [_row(r) for r in rows]
             if aids is None:
                 aids = list((await s.execute(select(_Account.id))).scalars().all())
                 if not aids:
@@ -3094,7 +3170,10 @@ async def admin_chats_recent(
                 dated.sort(key=lambda r: r.last_message_at, reverse=True)
                 undated = [r for r in rows if r.last_message_at is None]
                 rows = (dated + undated)[:limit]
-        return [{
+        return [_row(r) for r in rows]
+
+    def _row(r) -> dict[str, Any]:
+        return {
             "__accountId": r.account_id,
             "withUser": {"id": js_safe_id(r.fan_id), "name": r.of_display_name,
                          "username": r.of_username, "avatar": r.avatar_url},
@@ -3105,13 +3184,18 @@ async def admin_chats_recent(
             "hasUnread": (r.unread_count or 0) > 0,
             "unreadMessagesCount": r.unread_count or 0,
             "isMutedNotifications": bool(r.is_muted),
-        } for r in rows]
+            **({"__lastAiReplyAt": r.ai_reply_at.isoformat() + "Z"} if ai_replies else {}),
+        }
 
-    key = ("chats_recent", limit, None if account_ids is None else tuple(sorted(account_ids)), sig)
+    key = ("chats_recent", limit, None if allowed_ids is None else tuple(sorted(allowed_ids)), sig)
+    if ai_replies:
+        key += ("ai_replies", offset)
     rows = await relay_coalesce.coalesce(key, _read)
     if chatter_id is not None:
         keeps = {aid: await split_inbox.filter_for(chatter_id, aid) for aid in {r["__accountId"] for r in rows}}
         rows = [r for r in rows if (keep := keeps[r["__accountId"]]) is None or keep(r["withUser"]["id"])]
+    if ai_replies:
+        return {"list": rows[:limit], "source": "local-db", "hasMore": len(rows) > limit}
     return {"list": rows, "source": "local-db"}
 
 
@@ -4069,6 +4153,7 @@ async def of_notifications(
     type: str | None = Query(None, description="Omit for no filter (the 'all' tab). Values: 'subscribed','commented','mentioned','tip','purchases','favorited','message','deactivated_media','followed'"),
     related_user: int | None = Query(None, description="One user's notifications (OF web's View user's comments: type=commented)."),
     refresh: bool = Query(False, alias="refresh"),
+    include_counts: bool = False,
 ):
     """Notifications feed. Captured-correct path is /users/notifications (not /notifications).
 
@@ -4089,18 +4174,23 @@ async def of_notifications(
     path reads X-Employee-Id), so it satisfies relay_coalesce's rules.
     """
     aid = _current_aid()
-    return await _notifications_read(aid, limit, offset, type, related_user, _refresh_honoured(aid, refresh))
+    include_counts = include_counts and platforms.for_account(aid).inline_feed_extras
+    return await _notifications_read(aid, limit, offset, type, related_user, _refresh_honoured(aid, refresh),
+                                     include_counts=include_counts)
 
 
 async def _notifications_read(aid: str, limit: int, offset: int, type: str | None, related_user: int | None,
-                              refresh: bool) -> Any:
+                              refresh: bool, *, include_counts: bool = False) -> Any:
     # `type or ""` collapses absent and empty to one entry, matching of_client.notifications.
     extras = (limit, offset, type or "") + ((related_user,) if related_user is not None else ())
+    if include_counts:
+        extras += ("counts",)
     coalesce_key = ("notifications", aid) + extras
     async def _fetch():
         raw = await relay_coalesce.coalesce(coalesce_key, lambda: asyncio.to_thread(
             _proxy, lambda: _get_client().notifications(
                 limit=limit, offset=offset, type=type,
+                **({"include_counts": True} if include_counts else {}),
                 **({"related_user": related_user} if related_user is not None else {})),
         ))
         return of_wire_slim.slim_notification_list(raw)
@@ -4676,11 +4766,14 @@ async def of_vault_media(
         )
 
     if not platforms.for_account(aid).caches_vault_reads:
-        return of_chat_vault_slim.slim_vault_media(await _fetch())
-    return of_chat_vault_slim.slim_vault_media(await _vault_read(
-        aid, key, refresh=refresh, revalidate=revalidate, fetch=_fetch,
-        first_page=offset == 0,
-    ))
+        page = of_chat_vault_slim.slim_vault_media(await _fetch())
+    else:
+        page = of_chat_vault_slim.slim_vault_media(await _vault_read(
+            aid, key, refresh=refresh, revalidate=revalidate, fetch=_fetch,
+            first_page=offset == 0,
+        ))
+    import vault_ai_api
+    return await vault_ai_api.with_imported_details(aid, page, allowed_folders)
 
 
 @app.get("/api/of/v2/vault/media/{media_id}")
@@ -4837,11 +4930,13 @@ def of_schedules(
     publish_date_end: str | None = Query(None, description="ISO yyyy-mm-dd"),
     time_zone: str = Query("Europe/Ljubljana"),
     limit: int = Query(20, ge=1, le=50),
+    mass_limit: Annotated[int, Query(ge=0, le=250)] = 0,
 ):
     """Calendar view of scheduled chats + posts in a date range."""
+    include_mass = mass_limit and platforms.for_account(_current_aid()).inline_feed_extras
     return _proxy(lambda: _get_client().schedules(
         publish_date=publish_date, publish_date_end=publish_date_end,
-        time_zone=time_zone, limit=limit,
+        time_zone=time_zone, limit=limit, **({"mass_limit": mass_limit} if include_mass else {}),
     ))
 
 

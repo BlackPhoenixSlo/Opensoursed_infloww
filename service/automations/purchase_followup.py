@@ -299,6 +299,17 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             skips.append((fid, why, min(pending)))
             continue
         plans.append((fid, pending))
+    if plans:
+        from fan_reply_control import stopped_fans
+        reply_stopped = await stopped_fans(account_id, [f for f, _ in plans])
+        if reply_stopped:
+            kept_plans = []
+            for fid, pending in plans:
+                if fid in reply_stopped:
+                    skips.append((fid, "reply_control", min(pending)))
+                else:
+                    kept_plans.append((fid, pending))
+            plans = kept_plans
     skipped = len(skips)
 
     if dry_run:
@@ -358,6 +369,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 if reason := send_ops.refusal_reason(exc):
                     await _release(account_id, fid, claimed)
                     send_ops.skip_fan(exc, reason=reason)
+                    if reason == "reply_control":
+                        attempted = max(0, attempted - 1)
                     busy += 1
                     continue
                 if await skip_unreachable_fan(account_id, fid, exc, log=log):

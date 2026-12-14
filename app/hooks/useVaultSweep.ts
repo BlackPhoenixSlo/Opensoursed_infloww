@@ -78,7 +78,7 @@ export interface VaultSweep {
   progress: SweepProgress | null;
   running: boolean;
   busy: boolean;
-  start: (body?: Record<string, unknown>) => Promise<string | null>;
+  start: (body?: Record<string, unknown>, scope?: "ai_media") => Promise<string | null>;
 }
 
 export function useVaultSweep(opts: VaultSweepOptions): VaultSweep {
@@ -124,13 +124,14 @@ export function useVaultSweep(opts: VaultSweepOptions): VaultSweep {
   }, [accountId, running, status, refresh]);
 
   const start = useCallback(
-    async (body?: Record<string, unknown>): Promise<string | null> => {
+    async (body?: Record<string, unknown>, scope?: "ai_media"): Promise<string | null> => {
       if (!accountId) return null;
       setStarting(true);
+      const { liveKeys, settleKeys } = latest.current;
       let refusal: string | null = null;
       try {
         await relay
-          .post(`/admin/vault-ai/${kind}`, { account_id: accountId, ...body }, { accountId })
+          .post(`/admin/vault-ai/${scope === "ai_media" ? "ai-media/describe-all" : kind}`, { account_id: accountId, ...body }, { accountId })
           .catch((e: unknown) => {
             // A 409 already_running is not a refusal: clearing the label then put "Describe all" back over a running sweep.
             if (!(e instanceof RelayError && e.status === 409)) refusal = refusalText(e);
@@ -138,12 +139,16 @@ export function useVaultSweep(opts: VaultSweepOptions): VaultSweep {
         await qc
           .refetchQueries({ queryKey: sweepStatusKey(kind, accountId) })
           .catch(() => {});
+        if (!refusal && scope === "ai_media") {
+          refresh(liveKeys);
+          refresh(settleKeys);
+        }
       } finally {
         setStarting(false);
       }
       return refusal;
     },
-    [accountId, kind, qc],
+    [accountId, kind, qc, refresh],
   );
 
   return {

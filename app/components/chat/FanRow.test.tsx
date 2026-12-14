@@ -434,6 +434,31 @@ describe("FanRow", () => {
     expect(within(row()).getByText("$45", { exact: true })).toBeInTheDocument();
   });
 
+  it("shows the manual-PPV \"0/82\" chip, coloured by level, after the preview with %, highest and lowest on hover, and none under 5 sent", () => {
+    const chip = () => within(row()).queryByText(/^\d+\/\d+$/);
+
+    renderRow({ ppvSent: 82, ppvBought: 0, ppvHighestCents: 2500, ppvLowestCents: 999 });
+    const tip = "Never buys: bought 0 of 82 manual PPVs (0%) · highest $25 · lowest $9.99";
+    expect(chip()).toHaveTextContent("0/82");
+    expect(chip()).toHaveAttribute("title", tip);
+    expect(chip()).toHaveClass("text-err", "shrink-0");
+    expect(within(row()).getByRole("img", { name: tip })).toBe(chip());
+    expectDomOrder([within(row()).getByText("Hello there"), chip()!]);
+
+    cleanup();
+    renderRow({ ppvSent: 10, ppvBought: 3, ppvHighestCents: 1500, ppvLowestCents: 700 });
+    expect(chip()).toHaveTextContent("3/10");
+    expect(chip()).toHaveClass("text-ok");
+
+    cleanup();
+    renderRow({ ppvSent: 4, ppvBought: 0, ppvHighestCents: 1000, ppvLowestCents: 1000 });
+    expect(chip()).not.toBeInTheDocument();
+
+    cleanup();
+    renderRow({});
+    expect(chip()).not.toBeInTheDocument();
+  });
+
   it("shows the verified badge between the name and the @handle when the chat's user or the cached profile says verified, and none otherwise", () => {
     const verified = () => within(row()).queryByRole("img", { name: "Verified" });
 

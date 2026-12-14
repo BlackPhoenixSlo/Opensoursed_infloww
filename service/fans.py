@@ -23,6 +23,7 @@ from automations.names import fan_address, resolve_fan_name
 from auth import assert_account_owned
 from attribution_backfill import TRACKED_STATUSES
 from geo_timezones import resolve_timezone_for_place
+import manual_ppv
 import platforms
 import relay_hooks
 import tx_rollup
@@ -401,6 +402,10 @@ def _empty_spend_entry(spend_cents: int | None = 0) -> dict[str, Any]:
         "last_purchase_at": None,
         "subscription_status": None,
         "expired_at": None,
+        "ppv_sent": 0,
+        "ppv_bought": 0,
+        "ppv_highest_cents": None,
+        "ppv_lowest_cents": None,
     }
 
 
@@ -428,6 +433,7 @@ async def fans_spend_batch(
     parsed = parsed[:200]
 
     out: dict[str, dict[str, Any]] = {}
+    emp = await manual_ppv.automation_emp() if parsed else None
     async with get_session() as s:
         currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
         if not parsed:
@@ -469,6 +475,12 @@ async def fans_spend_batch(
             entry["last_purchase_at"] = ts.isoformat() if ts else None
             if ledger_spend:
                 entry["spend_cents"] = int(cents or 0)
+
+        for fid, st in (await manual_ppv.manual_ppv_stats(s, account_id, parsed, emp)).items():
+            out.setdefault(str(fid), _empty_spend_entry(None)).update(
+                ppv_sent=st.sent, ppv_bought=st.bought,
+                ppv_highest_cents=st.highest_cents, ppv_lowest_cents=st.lowest_cents,
+            )
 
     return {"spend": out, "currency": currency}
 

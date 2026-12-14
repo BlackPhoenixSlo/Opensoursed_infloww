@@ -11,12 +11,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Body, Query, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+import client_addr
 import proxies as proxy_registry
 import relay_host
+import token_bucket
 from token_bucket import Buckets
 
 if TYPE_CHECKING:
@@ -29,6 +31,9 @@ router = APIRouter()
 
 
 _APP_ERROR_CONTEXT_MAX = 16384
+_APP_ERROR_MAX_BYTES = 256 * 1024
+_APP_ERROR_CLIENT = (30, 10.0)
+_app_error_buckets = Buckets(10_000)
 
 
 # A raw slice of the JSON text would not parse and GET /admin/errors would 500 on it.
@@ -129,14 +134,49 @@ async def owned_attribution(
 
 
 @router.post("/admin/errors")
-async def admin_errors_create(request: Request, body: _AppErrorBody = Body(...)) -> dict[str, Any]:
+async def admin_errors_create(request: Request) -> Any:
     """Persist a single error report under the reporter's own Creator/Employee
     (`owned_attribution`). Never raises — if we can't write we still 200 so the
     reporter loop doesn't error-on-error."""
+    import audit_log
+    from starlette.requests import ClientDisconnect
     from db.engine import get_session
     from db.models import AppError
     # The Master reads every row: no pool proxy secrets in it.
     scrub = proxy_registry.scrub_pool_secrets
+    from chatters import current_actor
+    actor = current_actor()
+    now = time.monotonic()
+    who = f"{actor.kind}:{actor.id}" if actor else token_bucket.bucket_key(client_addr.client_address(request))
+    store = _app_error_buckets._store
+    if who not in store and len(store) >= _app_error_buckets.max_keys:
+        while store and len(store) >= _app_error_buckets.max_keys:
+            head = next(iter(store))
+            if store[head][2] > now:
+                break
+            del store[head]
+        if len(store) >= _app_error_buckets.max_keys:
+            who = "__overflow__"
+    if _app_error_buckets.take(who, *_APP_ERROR_CLIENT, now) is not None:
+        audit_log.skip(request)
+        return {"ok": False, "limited": True}
+    ctype = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if ctype != "application/json" and not ctype.endswith("+json"):
+        return JSONResponse({"ok": False}, status_code=415)
+    try:
+        raw = await _read_capped_body(request, _APP_ERROR_MAX_BYTES)
+    except ClientDisconnect:
+        request.state.client_gone = True
+        return JSONResponse({"ok": False}, status_code=499)
+    if raw is None:
+        return JSONResponse({"ok": False, "too_big": True}, status_code=413)
+    try:
+        body = _AppErrorBody.model_validate(json.loads(raw))
+    except (ValueError, RecursionError):
+        return JSONResponse({"ok": False}, status_code=422)
+    if actor is not None:
+        import error_groups
+        error_groups.capture_browser(body.kind, body.message, body.stack)
     try:
         h_account, h_employee = header_attribution(request)
         account_id, employee_id = await owned_attribution(
@@ -225,6 +265,20 @@ async def admin_errors_list(
             ],
         }
 
+
+@router.get("/admin/errors/groups")
+async def admin_error_groups(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    from fastapi import HTTPException
+    from db.engine import get_session
+    from db.models import ErrorGroup
+    from sqlalchemy import select
+    if not _principal()[1]:
+        raise HTTPException(status_code=403, detail="master only")
+    async with get_session() as s:
+        rows = (await s.execute(select(ErrorGroup).order_by(ErrorGroup.last_seen.desc()).limit(limit))).scalars().all()
+    return {"list": [{"fingerprint": g.fingerprint, "source": g.source, "kind": g.kind, "frame": g.frame,
+                      "message": g.message, "count": g.count, "first_seen": g.first_seen.isoformat() + "Z",
+                      "last_seen": g.last_seen.isoformat() + "Z", "sample": g.sample} for g in rows]}
 
 
 _PERFLOG_RETAIN_S = int(os.environ.get("PERFLOG_RETAIN_S", str(7 * 24 * 60 * 60)))
@@ -432,18 +486,22 @@ def _perflog_throttle(actor_key: str, n: int) -> JSONResponse | None:
     return None
 
 
-async def _perflog_body(request: Request) -> bytes | None:
+async def _read_capped_body(request: Request, max_bytes: int) -> bytes | None:
     try:
-        if int(request.headers.get("content-length") or 0) > _PERFLOG_MAX_BYTES:
+        if int(request.headers.get("content-length") or 0) > max_bytes:
             return None
     except ValueError:
         return None
     raw = bytearray()
     async for chunk in request.stream():
         raw += chunk
-        if len(raw) > _PERFLOG_MAX_BYTES:
+        if len(raw) > max_bytes:
             return None
     return bytes(raw)
+
+
+async def _perflog_body(request: Request) -> bytes | None:
+    return await _read_capped_body(request, _PERFLOG_MAX_BYTES)
 
 
 @router.post("/admin/perflog/ingest")

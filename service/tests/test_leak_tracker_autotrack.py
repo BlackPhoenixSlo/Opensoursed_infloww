@@ -136,6 +136,7 @@ def _reset(flags_b: dict | None = None) -> None:
     for cache in (leak_tracker._tenants, leak_tracker._tenant_misses, leak_tracker._capped,
                   leak_tracker._ensure_asked):
         cache.clear()
+    leak_tracker._alias_cursor = 0
     while SPAWNED:
         SPAWNED.pop()[1].close()
     for agency in (A, B):
@@ -980,6 +981,85 @@ def case_concurrent_own_keys_cannot_split_the_key_from_the_binding():
         assert _binding() == tenant
         assert asyncio.run(leak_tracker.agency_key(A)) == (key, False)
 
+
+
+def case_profile_name_is_searched_too():
+    import leak_tracker as lt
+    assert lt.name_alias("Nova Vale", "novavalefree") == "Nova Vale"
+    assert lt.name_alias("Sera Knox", "seraknox.fit") == "Sera Knox"
+    assert lt.name_alias("Tessa Moon 💕", "tessamooon") == "Tessa Moon"
+    for display, handle in (("cora", "corabfit"), ("novavale 🎀", "novavale"), ("Lyla.fit", "lyla.fit"),
+                            ("Lina Ray", "linaray"), ("VIP Kitty", "kitty"), ("", "x123"), (None, "x123")):
+        assert lt.name_alias(display, handle) is None, (display, handle)
+    ident = lt.auto_identity({"username": "novavalefree", "display_name": "Nova Vale"})
+    assert ident["aliases"] == ["Nova Vale"] and ident["instagram"] is None and ident["x"] is None
+    assert lt.auto_identity({"username": "corabfit", "display_name": "cora"})["aliases"] == []
+
+
+def case_fill_name_aliases_caps_batch_and_skips_filled():
+    _reset(flags_b=OFF)
+    total = leak_tracker.ENSURE_BATCH + 3
+
+    async def seed():
+        now = datetime.utcnow()
+        async with get_session() as s:
+            for i in range(total):
+                s.add(Account(id=f"fill_{i}", nickname=f"fill_{i}"))
+            await s.flush()
+            for i in range(total):
+                s.add(LeakWatch(
+                    agency_user_id=A, account_id=f"fill_{i}", watch_id=f"w-fill-{i}",
+                    platform="onlyfans", username=f"user{i}", display_name=f"First{i} Last{i}",
+                    aliases_json=json.dumps(["Custom"]) if i == 0 else "[]",
+                    consent_at=now, consent_by=leak_tracker.AUTO_CONSENT,
+                ))
+
+    async def aliases():
+        async with get_session() as s:
+            return {w.watch_id: json.loads(w.aliases_json)
+                    for w in (await s.execute(select(LeakWatch).where(LeakWatch.watch_id.like("w-fill-%")))).scalars()}
+
+    asyncio.run(seed())
+    first_pass = asyncio.run(leak_tracker.fill_name_aliases())
+    assert first_pass == leak_tracker.ENSURE_BATCH, first_pass
+    aliases_after_1 = asyncio.run(aliases())
+    assert aliases_after_1["w-fill-0"] == ["Custom"]
+    assert sum(1 for k, v in aliases_after_1.items() if k != "w-fill-0" and v) == leak_tracker.ENSURE_BATCH
+    second_pass = asyncio.run(leak_tracker.fill_name_aliases())
+    assert second_pass == 2, second_pass
+    assert asyncio.run(leak_tracker.fill_name_aliases()) == 0
+
+    async def test_concurrent_edit_protected():
+        async with get_session() as s:
+            s.add(Account(id="fill_conc", nickname="fill_conc"))
+            await s.flush()
+            s.add(LeakWatch(
+                agency_user_id=A, account_id="fill_conc", watch_id="w-fill-conc",
+                platform="onlyfans", username="concuser", display_name="Conc Name",
+                aliases_json="[]", consent_at=datetime.utcnow(), consent_by=leak_tracker.AUTO_CONSENT,
+            ))
+
+    asyncio.run(test_concurrent_edit_protected())
+
+    async def race_fill():
+        from sqlalchemy.ext.asyncio import AsyncSession
+        orig_exec = AsyncSession.execute
+
+        async def racing_exec(self, stmt, *a, **kw):
+            res = await orig_exec(self, stmt, *a, **kw)
+            if "UPDATE" not in str(stmt):
+                async with get_session() as s2:
+                    await s2.execute(update(LeakWatch).where(LeakWatch.watch_id == "w-fill-conc").values(
+                        aliases_json=json.dumps(["Owner Alias"]), updated_at=datetime.utcnow() + timedelta(seconds=5),
+                    ))
+            return res
+
+        with patch.object(AsyncSession, "execute", racing_exec):
+            return await leak_tracker.fill_name_aliases()
+
+    assert asyncio.run(race_fill()) == 0
+    aliases_conc = asyncio.run(aliases())
+    assert aliases_conc["w-fill-conc"] == ["Owner Alias"], aliases_conc
 
 if __name__ == "__main__":
     _harness.run()

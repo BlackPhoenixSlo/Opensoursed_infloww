@@ -46,9 +46,10 @@ _next_aid = iter(range(10000101, 10000999))
 
 class Upstream:
     def __init__(self, items, *, code="EUR", symbol="€", rooms=None, fail=False, total=..., rooms_fail=False,
-                 raw=None, later_total=None):
+                 raw=None, later_total=None, filter_dates=False):
         self.raw = raw
         self.later_total = later_total
+        self.filter_dates = filter_dates
         self.items = copy.deepcopy(items)
         self.total = len(self.items) if total is ... else total
         self.rooms_fail = rooms_fail
@@ -71,6 +72,12 @@ class Upstream:
             page, n = map(int, parts.path[len(STATEMENT):].split("/"))
             if self.raw is not None:
                 return Resp(200, json.loads(self.raw), text=self.raw)
+            if self.filter_dates:
+                dates = parse_qs(parts.query)
+                start = datetime.fromisoformat(dates["startDate"][0])
+                end = datetime.fromisoformat(dates["endDate"][0])
+                items = [row for row in self.items if start <= datetime.fromisoformat(row["chargeDate"]) <= end]
+                return Resp(200, {"items": items[page * n:(page + 1) * n], "total": len(items)})
             if page and self.later_total is not None:
                 return Resp(200, {"items": self.items[page * n:(page + 1) * n], "lastItem": [],
                                   "total": self.later_total})
@@ -187,6 +194,57 @@ async def case_window_pages_and_currency_reads_follow_the_capture():
     assert up.reads(SUMMARY) == 1 and up.reads("/chat/rooms") == 0, up.calls
 
 
+def _sale_at(utc: datetime, **changes) -> dict:
+    return dict(ITEMS[1], chargeDate=(utc - privacy_revenue.BRT_BEHIND_UTC).isoformat(), **changes)
+
+
+async def case_second_tick_reads_one_statement_page():
+    now = datetime.utcnow()
+    recent = _sale_at(now - timedelta(hours=6))
+    history = [_sale_at(now - timedelta(days=10, minutes=i)) for i in range(40)]
+    aid, up = await _new(Upstream([recent, *history], filter_dates=True))
+    with _linked(aid, up):
+        assert (await privacy_revenue.run_one_tick(aid)).rows_inserted == 41
+        assert up.reads(STATEMENT) == 3
+        up.calls.clear()
+        assert (await privacy_revenue.run_one_tick(aid)).rows_inserted == 0
+    assert up.reads(STATEMENT) == 1, up.calls
+
+
+async def case_overlap_banks_a_late_pending_sale():
+    now = datetime.utcnow()
+    recent = _sale_at(now - timedelta(days=2))
+    late = _sale_at(now - timedelta(days=2, hours=12))
+    older = _sale_at(now - timedelta(days=10))
+    aid, up = await _new(Upstream([recent], filter_dates=True))
+    with _linked(aid, up):
+        assert (await privacy_revenue.run_one_tick(aid)).rows_inserted == 1
+        up.items.extend([late, older])
+        assert (await privacy_revenue.run_one_tick(aid)).rows_inserted == 1
+    assert [(json.loads(t.raw_json)["chargeDate"], t.status) for t in await _rows(aid)] == [
+        (late["chargeDate"], "pending"), (recent["chargeDate"], "pending"),
+    ]
+
+
+async def case_daily_full_walk_banks_an_older_missed_sale_and_repairs_a_refund():
+    now = datetime.utcnow()
+    recent = _sale_at(now - timedelta(hours=6))
+    old = _sale_at(now - timedelta(days=10))
+    missed = _sale_at(now - timedelta(days=12))
+    aid, up = await _new(Upstream([recent, old], filter_dates=True))
+    with _linked(aid, up):
+        assert (await privacy_revenue.run_one_tick(aid)).rows_inserted == 2
+        up.items = [recent, dict(old, situation="REVERSED"), missed]
+        assert (await privacy_revenue.run_one_tick(aid)).rows_inserted == 0
+        assert [t.status for t in await _rows(aid)] == ["pending", "pending"]
+        async with get_session() as s:
+            (await s.get(TransactionScanHistory, aid)).last_full_at = now - timedelta(days=1)
+        assert (await privacy_revenue.run_one_tick(aid)).rows_inserted == 1
+    assert [t.status for t in await _rows(aid)] == ["pending", "refunded", "pending"]
+    async with get_session() as s:
+        assert (await s.get(TransactionScanHistory, aid)).last_full_at >= now
+
+
 def case_window_spans_thirty_days_or_back_over_an_outage_or_a_pending_sale_in_brt():
     now = datetime(2026, 12, 3, 2, 0, 0)
     w = privacy_revenue.window
@@ -251,6 +309,8 @@ async def case_an_old_refund_pending_sale_stays_in_the_window_until_refunded():
     with _linked(aid, first):
         await privacy_revenue.run_one_tick(aid)
     assert [t.status for t in await _rows(aid)] == ["refund_pending"]
+    async with get_session() as s:
+        (await s.get(TransactionScanHistory, aid)).last_full_at = datetime.utcnow() - timedelta(days=1)
 
     second = Upstream([dict(tip, situation="REVERSED")])
     with _linked(aid, second):

@@ -42,6 +42,8 @@ BOT_BAR = f"{BOT}.true"
 CONTENT = "wants_content"
 CONTENT_BAR = f"{CONTENT}.true"
 TALK = (BOT, CONTENT)
+STOP = "stop"
+STOP_BAR = f"{STOP}.true"
 STOPPED = "stopped"
 
 QUESTIONS: dict[str, dict[str, Any]] = {
@@ -78,8 +80,14 @@ QUESTIONS: dict[str, dict[str, Any]] = {
                 "where her content is or how to unlock it",
         "false": "He only compliments her, says what he would do to her, asks what kind of content she makes, or "
                  "offers to send her his own pics"}},
+    STOP: {"kind": "choice", "instructions": _router_jev.QUESTIONS[STOP]["instructions"], "criteria": {
+        "true": _router_jev.QUESTIONS[STOP]["criteria"]["true"],
+        "false": "He keeps the chat going, even if he is short or rude, says he is not buying, or says he is busy "
+                 "and will talk later; or he says stop playfully while flirting, like stop teasing me, stop it "
+                 "you're too hot, omg stop you're making me blush, or don't stop"}},
 }
-THRESHOLDS: dict[str, float] = {PRICE_BAR: 0.46, MINOR_BAR: 0.87, BOT_BAR: 0.43, CONTENT_BAR: 0.69}
+THRESHOLDS: dict[str, float] = {PRICE_BAR: 0.46, MINOR_BAR: 0.87, BOT_BAR: 0.43, CONTENT_BAR: 0.69,
+                                STOP_BAR: _router_jev.THRESHOLDS[STOP]}
 
 _inflight: dict[tuple, asyncio.Future] = {}
 _commit_locks: weakref.WeakValueDictionary[tuple, asyncio.Lock] = weakref.WeakValueDictionary()
@@ -97,6 +105,7 @@ class Signal(NamedTuple):
     bot: bool = False
     content: bool = False
     talk_fallback: str | None = None
+    stop: bool = False
 
 
 class _Pending(NamedTuple):
@@ -110,6 +119,7 @@ class _Pending(NamedTuple):
     have: dict
     rows: list[tuple[str, str]]
     turn: list[str]
+    recheck: bool = False
 
 
 enabled = _jev.wcfi_on
@@ -153,7 +163,7 @@ def minor_due(f, c, *, now: datetime, blocked: bool = False) -> bool:
 
 
 def _due_set(ppv: str | None, minor: bool) -> tuple[str, ...]:
-    return (PRICE,) * bool(ppv) + ((UNDER18, *TALK) if minor else ())
+    return (PRICE,) * bool(ppv) + ((UNDER18, *TALK, STOP) if minor else ())
 
 
 def _turn_rows(c, typed: bool = False) -> list[tuple[str, str]]:
@@ -190,6 +200,12 @@ def _carried(saved: dict, turn: list[str]) -> dict:
     if not old or len(old) >= len(turn) or turn[:len(old)] != old or saved.get("model") != MODEL:
         return {}
     return {BOT: saved["probs"][BOT]} if BOT in _current(saved) and _yes(saved["probs"], BOT) else {}
+
+
+def _stop_prefix(saved: dict, turn: list[str]) -> bool:
+    old = saved.get("turn") or []
+    return (bool(old) and len(old) < len(turn) and turn[:len(old)] == old
+            and saved.get("model") == MODEL and STOP in _current(saved) and _yes(saved["probs"], STOP))
 
 
 def _pushback(probs: dict) -> bool:
@@ -242,7 +258,8 @@ def _dark(sig: Signal, why: str | None) -> Signal:
 
 
 def _signal(ppv: str | None, minor: bool, probs: dict, why: str, price_why: str | None = None) -> Signal:
-    said = (_yes(probs, BOT), _yes(probs, CONTENT), None if all(q in probs for q in TALK) else why) if minor else ()
+    said = (_yes(probs, BOT), _yes(probs, CONTENT), None if all(q in probs for q in TALK) else why,
+            _yes(probs, STOP)) if minor else ()
     if not ppv:
         return Signal(False, {}, "not_due", *said)
     if PRICE in probs:
@@ -300,9 +317,10 @@ async def _resolve(account_id: str, fid: int, c, ppv: str | None, qs: tuple[str,
                    rows: list[tuple[str, str]], now: datetime) -> tuple[dict, bool, bool]:
     turn = [i for i, _ in rows]
     fresh = await _fresh(account_id, fid)
-    if set(qs) <= _have(fresh, turn).keys():
+    rem = tuple(q for q in qs if q not in _have(fresh, turn))
+    if not rem or rem == (STOP,):
         return fresh, False, True
-    probs = await _ask(await _state(account_id, c, ppv, rows, now), account_id, qs)
+    probs = await _ask(await _state(account_id, c, ppv, rows, now), account_id, rem)
     saved = {"turn": turn, "model": MODEL, "versions": {q: question_version(q) for q in probs}, "probs": probs}
     for _ in range(2 if _yes(probs, UNDER18) else 1):
         try:
@@ -507,8 +525,13 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
             if not jev_key:
                 have = {q: p for q, p in have.items() if q not in TALK}
         need = tuple(q for q in _due_set(ppv, minor) if q not in have)
+        if need == (STOP,):
+            need = ()
         qs = tuple(q for q in need if q != PRICE or keys)
-        w = _Pending(fid, c, v, f, ppv, minor, qs, have, rows, turn)
+        if qs == (STOP,):
+            qs = ()
+        recheck = requeue and minor and _stop_prefix(saved, turn)
+        w = _Pending(fid, c, v, f, ppv, minor, qs, have, rows, turn, recheck)
         settle(w, "no_key")
         if not need:
             continue
@@ -522,7 +545,7 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
     work: list[_Pending] = []
     for w in sorted(pending, key=lambda w: (UNDER18 not in w.qs, not w.have, PRICE not in w.qs,
                                             not set(TALK) & set(w.qs))):
-        why = "requeue" if requeue else "capped" if len(work) >= SWEEP_CAP else None
+        why = "requeue" if requeue and not w.recheck else "capped" if len(work) >= SWEEP_CAP else None
         if why:
             settle(w, why)
             stats["capped"] += why == "capped"

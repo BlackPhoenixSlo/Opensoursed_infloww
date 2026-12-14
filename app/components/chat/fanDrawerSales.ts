@@ -271,48 +271,17 @@ export function ppvTimeline(
   return points.sort((a, b) => timeOf(a) - timeOf(b));
 }
 
-export interface PpvStats { all: number; bought: number; pct: number | null; maxCents: number | null; minCents: number | null }
-
-export function ppvStats(points: PpvPoint[], window = PPV_WINDOW): PpvStats {
-  const recent = points.slice(-window);
-  const prices = recent.map((p) => p.priceCents);
-  const bought = recent.filter((p) => p.bought).length;
-  return {
-    all: recent.length,
-    bought,
-    pct: recent.length ? Math.round((bought * 100) / recent.length) : null,
-    maxCents: prices.length ? Math.max(...prices) : null,
-    minCents: prices.length ? Math.min(...prices) : null,
-  };
-}
-
-export function timelineWindow(points: PpvPoint[], allMedia: FanChatMediaItem[], hasOlder: boolean): PpvPoint[] {
-  if (!hasOlder) return points;
-  const oldest = allMedia.reduce((at, item) => Math.min(at, parseUtcMs(item.createdAt) ?? Infinity), Infinity);
-  return points.filter((p) => timeOf(p) >= oldest);
-}
-
 export interface PriceRange { max: number; min: number }
 
-export function salesSummary({ canMedia, mediaFailed, settled, stats, recent }: {
-  canMedia: boolean;
-  mediaFailed: boolean;
-  settled: boolean;
-  stats: PpvStats;
-  recent: FanInsights["ppv_recent"] | undefined;
-}): { buyRate: { bought: number; all: number; pct: number } | null; priceRange: PriceRange | null } {
-  if (!canMedia || mediaFailed) {
-    return {
-      buyRate: recent?.buy_rate_pct != null ? { bought: recent.bought, all: recent.count, pct: recent.buy_rate_pct } : null,
-      priceRange: recent?.highest_cents != null && recent.lowest_cents != null
-        ? { max: recent.highest_cents, min: recent.lowest_cents }
-        : null,
-    };
-  }
-  if (!settled) return { buyRate: null, priceRange: null };
+export function salesSummary(recent: FanInsights["ppv_recent"] | undefined): {
+  buyRate: { bought: number; all: number; pct: number } | null;
+  priceRange: PriceRange | null;
+} {
   return {
-    buyRate: stats.pct == null ? null : { bought: stats.bought, all: stats.all, pct: stats.pct },
-    priceRange: stats.maxCents == null || stats.minCents == null ? null : { max: stats.maxCents, min: stats.minCents },
+    buyRate: recent?.buy_rate_pct != null ? { bought: recent.bought, all: recent.count, pct: recent.buy_rate_pct } : null,
+    priceRange: recent?.highest_cents != null && recent.lowest_cents != null
+      ? { max: recent.highest_cents, min: recent.lowest_cents }
+      : null,
   };
 }
 

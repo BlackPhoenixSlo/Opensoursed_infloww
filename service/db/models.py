@@ -27,7 +27,9 @@ from sqlalchemy import (
     text,
     type_coerce,
 )
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.sql.functions import FunctionElement
 
 
 NAMING_CONVENTION = {
@@ -382,6 +384,40 @@ class Fan(Base):
 
 
 
+MANUAL_PPV_WHERE = ("direction = 'out' AND price_cents > 0 AND mass_run_id IS NULL AND automation_kind IS NULL "
+                    "AND funnel_step IS NULL AND is_unsent IS FALSE")
+QUEUE_PPV_WHERE = {"sqlite": "direction = 'out' AND price_cents > 0 AND raw_json GLOB '*queueId*'",
+                   "postgresql": "direction = 'out' AND price_cents > 0 AND raw_json LIKE '%queueId%'"}
+
+
+class raw_json_text(FunctionElement):
+    type = String()
+    inherit_cache = True
+    json_key = ""
+
+
+class queue_id_text(raw_json_text):
+    inherit_cache = True
+    json_key = "queueId"
+
+
+class from_queue_text(raw_json_text):
+    inherit_cache = True
+    json_key = "isFromQueue"
+
+
+@compiles(raw_json_text, "sqlite")
+def _raw_json_text_sqlite(el, compiler, **kw):
+    col = compiler.process(el.clauses, **kw)
+    return f"CAST(json_extract(CASE WHEN json_valid({col}) THEN {col} END, '$.{el.json_key}') AS TEXT)"
+
+
+@compiles(raw_json_text, "postgresql")
+def _raw_json_text_pg(el, compiler, **kw):
+    col = compiler.process(el.clauses, **kw)
+    return f"(CASE WHEN {col} IS JSON OBJECT THEN CAST({col} AS JSONB) ->> '{el.json_key}' END)"
+
+
 class Message(Base):
     __tablename__ = "messages"
 
@@ -513,6 +549,31 @@ class Message(Base):
                 "mass_run_id IS NULL AND funnel_step IS NULL AND purchased_at IS NULL "
                 "AND is_unsent IS FALSE AND raw_json LIKE '%queueId%'"
             ),
+        ),
+        Index(
+            "ix_messages_manual_ppv",
+            "account_id",
+            "fan_id",
+            "price_cents",
+            "is_paid",
+            "purchased_at",
+            "sent_by_employee_id",
+            "message_id",
+            "direction",
+            "is_unsent",
+            "mass_run_id",
+            "automation_kind",
+            "funnel_step",
+            sqlite_where=text(MANUAL_PPV_WHERE),
+            postgresql_where=text(MANUAL_PPV_WHERE),
+        ),
+        Index(
+            "ix_messages_ppv_queue_id",
+            "account_id",
+            queue_id_text(text("raw_json")),
+            "fan_id",
+            sqlite_where=text(QUEUE_PPV_WHERE["sqlite"]),
+            postgresql_where=text(QUEUE_PPV_WHERE["postgresql"]),
         ),
         Index(
             "ix_messages_paid_out_created",
@@ -910,6 +971,7 @@ class VaultAccountSetting(Base):
     )
     folder_price_final: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     standard_folders: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    hide_standard_folders: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="0")
     solo_sequences: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     updated_at: Mapped[datetime] = _ts_now()
 
@@ -1578,6 +1640,20 @@ class AutomationRun(Base):
     )
 
 
+class FanReplyControl(Base):
+    __tablename__ = "fan_reply_controls"
+
+    account_id: Mapped[str] = mapped_column(
+        String, ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True,
+    )
+    fan_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    mode: Mapped[str] = mapped_column(String, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+    __table_args__ = (CheckConstraint("mode IN ('rules', 'ai', 'human')", name="ck_fan_reply_control_mode"),)
+
+
 class FanLease(Base):
     __tablename__ = "fan_lease"
 
@@ -1618,6 +1694,20 @@ class FollowPingState(Base):
     fan_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     last_pinged_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     ping_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class AutoMute(Base):
+    __tablename__ = "auto_mutes"
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    fan_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    muted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    sent: Mapped[int] = mapped_column(Integer, nullable=False)
+    bought: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False)
+    strikes: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    changed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 class SubscriberCrawl(Base):
@@ -2012,6 +2102,25 @@ class RequestFailure(Base):
     )
 
 
+class ThroughputMinute(Base):
+    __tablename__ = "throughput_minutes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    minute: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    kind: Mapped[str] = mapped_column(String(3), nullable=False)
+    grp: Mapped[str] = mapped_column(String(120), nullable=False)
+    n: Mapped[int] = mapped_column(Integer, nullable=False)
+    n4xx: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    n5xx: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    n403: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    n429: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    hist: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        Index("ix_throughput_minutes_minute", "minute"),
+    )
+
+
 class RelayEvent(Base):
     __tablename__ = "relay_events"
 
@@ -2023,6 +2132,26 @@ class RelayEvent(Base):
     __table_args__ = (
         Index("ix_relay_events_at", "at"),
         CheckConstraint("kind IN ('notice','stop','boot')", name="kind"),
+    )
+
+
+class ErrorGroup(Base):
+    __tablename__ = "error_groups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(16), nullable=False)
+    source: Mapped[str] = mapped_column(String(8), nullable=False)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    frame: Mapped[str | None] = mapped_column(String(200))
+    message: Mapped[str] = mapped_column(String(300), nullable=False)
+    sample: Mapped[str | None] = mapped_column(Text)
+    count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    first_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+    __table_args__ = (
+        Index("ux_error_groups_fingerprint", "fingerprint", unique=True),
+        Index("ix_error_groups_last_seen", "last_seen"),
     )
 
 
@@ -2151,6 +2280,7 @@ class OwnerToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    access: Mapped[str] = mapped_column(String(8), nullable=False, default="full", server_default=text("'full'"))
 
 
 class UltraPlan(Base):

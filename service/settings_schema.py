@@ -60,6 +60,8 @@ BUILT_IN_ROLE_DEFAULTS: dict[str, dict[str, Any]] = {
                                       "/of-manager/queue", "/of-manager/collections",
                                       "/of-manager/collections/bookmarks/all", "/of-manager/profile",
                                       "/of-manager/release-forms", "/growth/vault-pro"))},
+    "trainee": {"name": "Trainee", "scope": "self", "pages": ("/training",)},
+    "trainer": {"name": "Trainer", "scope": "all", "pages": ("/training",)},
 }
 BUILT_IN_ROLE_IDS = frozenset({"owner", "admin", *BUILT_IN_ROLE_DEFAULTS})
 
@@ -186,7 +188,8 @@ def _shifts(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
 
 
 def _messaging(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
-    return _fields(raw, {"ai_translation": _bool, "prompt": _text(2000)}, "messaging", errors)
+    return _fields(raw, {"ai_translation": _bool, "prompt": _text(2000), "auto_mute_never_buyers": _bool,
+                         "auto_mute_min_ppvs": _whole(10, 1000)}, "messaging", errors)
 
 
 def _security(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
@@ -260,8 +263,8 @@ def _roles(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
     return out
 
 
-FLAGS = ("fansly_manager", "fanvue_manager", "leak_tracker", "privacy_manager")
-DEFAULT_ON_FLAGS = frozenset({"fansly_manager", "fanvue_manager", "privacy_manager"})
+FLAGS = ("fansly_manager", "fanvue_manager", "leak_tracker", "privacy_manager", "training")
+DEFAULT_ON_FLAGS = frozenset({"fansly_manager", "fanvue_manager", "privacy_manager", "training"})
 
 
 def _flags(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
@@ -279,6 +282,13 @@ def _col_keys(v: Any) -> str | None:
 
 def _reports(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
     return _fields(raw, {"creator_cols": _col_keys}, "reports", errors)
+
+
+def _whole(lo: int, hi: int) -> Check:
+    def check(v: Any) -> str | None:
+        ok = isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+        return None if ok else f"must be a whole number from {lo} to {hi}"
+    return check
 
 
 TABS: dict[str, Callable[[dict[str, Any], list[Error]], dict[str, Any]]] = {

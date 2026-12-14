@@ -90,7 +90,7 @@ WRITER_EXTRA: frozenset[str] = frozenset({"euryale-v2.3-deepinfra"})
 
 def is_writer(model_id: str) -> bool:
     m = MODELS.get(model_id)
-    return m is not None and (m.provider in WRITER_PROVIDERS or model_id in WRITER_EXTRA)
+    return m is not None and not m.vision_ok and (m.provider in WRITER_PROVIDERS or model_id in WRITER_EXTRA)
 
 
 WRITER_MODELS: list[str] = sorted(m for m in MODELS if is_writer(m))

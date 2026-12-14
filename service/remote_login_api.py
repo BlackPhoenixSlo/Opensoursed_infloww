@@ -142,7 +142,14 @@ def remote_login_start(request: Request, body: _StartBody = Body(...)) -> dict[s
         proxy, label = _resolve_proxy(body.proxy, body.proxy_label)
         if (in_cells and spec.requires_proxy and proxy == remote_login.PROXY_NONE
                 and (intake_proxy or body.backend == remote_login.BACKEND_BROWSERBASE)):
-            raise HTTPException(409, "proxy_binding_required")
+            if not expected:
+                raise HTTPException(409, "proxy_binding_required")
+            try:
+                latest = accounts.latest_session_path(expected)
+                proxy_registry.require_proxy(expected, "remote login",
+                                             session_filename=latest.name if latest is not None else None)
+            except proxy_registry.NoProxyRefused:
+                raise HTTPException(409, "proxy_binding_required") from None
     else:
         if (body.proxy_label or "proxy" in body.model_fields_set) and body.proxy != remote_login.PROXY_NONE:
             raise HTTPException(status_code=400, detail=f"{platform} does not support login proxies")

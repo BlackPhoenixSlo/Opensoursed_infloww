@@ -9,13 +9,14 @@ from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import vault_settings
+import vault_free_content
 import vault_standard_folders
 from vault_standard_rules import parse_key
 import vault_folder_prices
 import vault_pack_picker
 import vault_scripts
 from auth import assert_account_owned
-from chatters import allowed_folder_ids_for_chatter
+from chatters import allowed_folder_ids_for_chatter, current_actor
 from db.engine import get_session
 from db.models import VaultFolder, VaultFolderItem, VaultItem
 
@@ -32,6 +33,8 @@ _BASE = "/admin/vault-ai/internal-folders"
 def folder_kind(name: str, created_by: str) -> str:
     """`pack` (a pack rung, edited through the picker's rules), `ai` (generated: the next Build AI
     folders rewrites or retires it) or `own` (the operator's: never touched by a rebuild)."""
+    if created_by == vault_free_content.CREATED_BY:
+        return "free"
     if vault_pack_picker.pack_rung_category(name) is not None:
         return "pack"
     if created_by == vault_scripts.AI_FOLDER_CREATOR and name.startswith(vault_scripts.AI_FOLDER_PREFIX):
@@ -41,7 +44,8 @@ def folder_kind(name: str, created_by: str) -> str:
 
 def reserved_name(name: str) -> bool:
     low = name.strip().lower()
-    return any(low == n.lower() for c in vault_pack_picker.CATEGORIES.values() for n in c.folder_names)
+    return low == vault_free_content.NAME.lower() or any(
+        low == n.lower() for c in vault_pack_picker.CATEGORIES.values() for n in c.folder_names)
 
 
 def listing_order(manual_order, created_at, media_id) -> tuple:
@@ -69,7 +73,7 @@ def _name(payload: dict) -> str:
     if reserved_name(name):
         raise HTTPException(status_code=400, detail={
             "error": "reserved_name",
-            "message": f"{name} is a pack rung's name; the Feet pack owns it."})
+            "message": f"{name} is reserved. Use the existing folder to manage its media."})
     return name
 
 
@@ -104,7 +108,18 @@ async def _folder(s, account_id: str, folder_id: int) -> VaultFolder:
     return folder
 
 
+def _approver(*folders: VaultFolder | None) -> None:
+    actor = current_actor()
+    if actor is not None and actor.kind == "chatter" and any(
+            f is not None and f.created_by == vault_free_content.CREATED_BY for f in folders):
+        raise HTTPException(status_code=403, detail={"error": "approved_free_owner_only",
+            "message": "Only the agency can approve or revoke free content."})
+
+
 def _rung_fixed(folder: VaultFolder) -> None:
+    if folder.created_by == vault_free_content.CREATED_BY:
+        raise HTTPException(status_code=400, detail={"error": "approved_free_fixed",
+            "message": "Approved free content keeps its name. Remove items to revoke free use."})
     if parse_key(folder.created_by):
         raise HTTPException(status_code=400, detail={"error": "standard_category_fixed",
             "message": "Standard categories keep their names. Edit their media or add a custom folder."})
@@ -203,6 +218,7 @@ async def list_internal_folders(account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
     if await allowed_folder_ids_for_chatter(account_id) is not None:
         return {"list": []}
+    await vault_free_content.ensure_folder(account_id)
     kind_n = lambda k: func.coalesce(func.sum(case((VaultItem.kind == k, 1), else_=0)), 0)  # noqa: E731
     items = (select(VaultFolderItem.folder_id, func.count().label("n"),
                     kind_n("photo").label("photos"), kind_n("video").label("videos"))
@@ -218,7 +234,8 @@ async def list_internal_folders(account_id: str = Query(...)) -> dict[str, Any]:
             .outerjoin(items, items.c.folder_id == VaultFolder.id)
             .where(VaultFolder.account_id == account_id, VaultFolder.deleted_at.is_(None))
             .order_by(func.lower(VaultFolder.name), VaultFolder.id))).all()
-    standard = await vault_settings.on(account_id, "standard_folders")
+    settings = await vault_settings.load(account_id)
+    standard = settings["standard_folders"] and not settings["hide_standard_folders"]
     return {"list": [{"id": i, "name": n, "items": int(c), "photos": int(p), "videos": int(v),
                       "of_list_id": of, "kind": folder_kind(n, by)}
                      for i, n, c, p, v, of, by in rows if standard or not parse_key(by)]}
@@ -289,6 +306,7 @@ async def add_to_internal_folder(folder_id: int, payload: dict = Body(...)) -> d
     async with get_session() as s:
         target = await _folder(s, account_id, folder_id)
         source = await _folder(s, account_id, source_id) if source_id is not None else None
+        _approver(target, source)
         await _in_mirror(s, account_id, media_ids)
         already = await _members(s, account_id, folder_id, media_ids)
         in_source = len(await _members(s, account_id, source_id, media_ids)) if source is not None else 0
@@ -333,6 +351,7 @@ async def remove_from_internal_folder(folder_id: int, payload: dict = Body(...))
     media_ids = _media_ids(payload)
     async with get_session() as s:
         folder = await _folder(s, account_id, folder_id)
+        _approver(folder)
         name, standard = folder.name, parse_key(folder.created_by)
     removed, adopted = await _take_out(account_id, folder_id, name, media_ids)
     if standard:

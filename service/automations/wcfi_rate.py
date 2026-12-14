@@ -192,6 +192,18 @@ def rating_discount_due(f, settings, *, first: bool, second: bool) -> bool:
     return first or second and second_discount_open(f, settings)
 
 
+def _opener_owed_at_close(f, prev_done: str | None) -> bool:
+    from . import wcfi_bot
+    op = fan_state(f, wcfi_decide.OPENER_KEY)
+    rated, done = pic_rating.parse_iso(op.get("rated_at")), pic_rating.parse_iso(prev_done)
+    return bool(rated is not None and op.get("discount_due") and op.get("trigger") != wcfi_bot.ASKED_RATED
+                and (done is None or rated > done))
+
+
+def opener_discount_owed(f) -> bool:
+    return bool(state_of(f).get("opener_owed"))
+
+
 def close_discount(close: dict, settings, caption: str | None = None) -> tuple[list[int], int, str, int] | None:
     media = [int(x) for x in close.get("media_ids") or []]
     offer = discount_offer(int(close.get("price_cents") or 0), settings.rate_discount_pct,
@@ -430,7 +442,8 @@ def snap_for_fan(f: Fan | None, read: Read | None, *, now: datetime, content_pay
     nudges, asks, cap = nudge_counts(st, ask_cap)
     silent = bool(cap and wait is not None and read.quiet_at is not None and now - read.quiet_at >= wait)
     return snap_of(read, bought=content_payer, expired=not on or now - moved > TTL,
-                   discount_pending=bool(st.get("rated_at") or discounts(st)),
+                   discount_pending=bool(st.get("rated_at") or discounts(st)
+                                         or read.pic_id is None and opener_discount_owed(f)),
                    ask_satisfied=bool(st.get("rate_asked_at") or st.get("reask_at") or pic_rating.is_rated(f)), after=after, pending=pending,
                    offer=offer, nudges=nudges, nudge_cap=nudge_cap, asks=asks, ask_cap=cap,
                    silent=silent)
@@ -473,9 +486,11 @@ async def stamp_in(s, fan: Fan, rate: dict, now: datetime, close: dict) -> None:
     if rec is not None and rec["msg_id"] is None:
         now = await wcfi_offers.recover_msg(s, fan.account_id, rec) or now
     mid = None if rec is None else rec["msg_id"]
-    kept = {k: v for k, v in state_of(fan).items()
-            if k in ("rating", "history", "seen", "rerate_verdicts", *_SLOT_KEYS)}
-    put_fan_state(fan, pic_rating.STATE_KEY, {**kept, **rate, "close_at": now.isoformat(),
+    prev = state_of(fan)
+    kept = {k: v for k, v in prev.items() if k in ("rating", "history", "seen", "rerate_verdicts", *_SLOT_KEYS)}
+    put_fan_state(fan, pic_rating.STATE_KEY, {**kept, **rate,
+                                   "opener_owed": _opener_owed_at_close(fan, prev.get("done_at")),
+                                   "close_at": now.isoformat(),
                                    "close_msg_id": None if mid is None else str(mid)})
 
 
@@ -528,10 +543,15 @@ async def _close(account_id: str, fan_id: int, st: dict, kind: str) -> bool:
             .on_conflict_do_nothing(index_elements=["account_id", "fan_id"])
             .returning(SkipList.fan_id)
         ) is not None
-        pic_rating.apply_patches(fan, {pic_rating.STATE_KEY: {
+        from . import wcfi_bot
+        patches: dict[str, dict] = {pic_rating.STATE_KEY: {
             "done_at": now.isoformat(), "done_reason": kind, "photo_verdicts": None,
             "graduation_skip_at": now.isoformat() if inserted else None,
-        }})
+        }}
+        op = fan_state(fan, wcfi_decide.OPENER_KEY)
+        if op.get("discount_due") and op.get("trigger") != wcfi_bot.ASKED_RATED:
+            patches[wcfi_decide.OPENER_KEY] = {"discount_due": None}
+        pic_rating.apply_patches(fan, patches)
         await wc.ax.enqueue_job(account_id, "gen_info",
                                 payload={"force_ids": [fid], "lazy_gates_force": True},
                                 session=s)
@@ -555,7 +575,7 @@ async def sweep(account_id: str, now: datetime, fan_ids=None) -> int:
     if not fans:
         return 0
     from . import full_ai_owner_io
-    claimed, _ = await full_ai_owner_io.stand_down(account_id, list(fans), lane=wc._PURPOSE)
+    claimed, _ = await full_ai_owner_io.stand_down(account_id, list(fans), lane=wc._PURPOSE, with_human=False)
     n = 0
     for fid in claimed:
         if (f := fans.get(int(fid))) is not None and await _close(account_id, int(fid), state_of(f), "full_ai"):
@@ -580,9 +600,9 @@ async def step(t: _Turn, action: str) -> bool:
         await _end(t, "graduated")
         return True
     if action == "finish":
-        st = state_of(t.f)
-        if not st.get("discount_due", True) or await _first_discount(t):
-            await _end(t, "rated" if st.get("rated_at") else "rated_nopic")
+        st, rated = state_of(t.f), opener_discount_owed(t.f)
+        if not (st.get("discount_due", True) or rated) or await _first_discount(t):
+            await _end(t, "rated" if st.get("rated_at") or rated else "rated_nopic")
         return True
     if action == "ask":
         return await _ask(t)
@@ -754,8 +774,9 @@ async def _rate(t) -> bool:
         return True
     if pic is None:
         return False
+    owed = opener_discount_owed(t.f)
     done = await rate_pic(t, *pic)
-    if done == "rerated" or (done == "rated" and await _first_discount(t)):
+    if done == "rerated" and not owed or done in ("rated", "rerated") and await _first_discount(t):
         await _end(t, "rated")
     return done != "skipped"
 
@@ -905,9 +926,11 @@ async def rate_pic(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
 
     def stamp(fan: Fan, now: str) -> dict[str, dict]:
         patches = pic_rating.rating_patch(fan, pending["rec"])
+        keep_due = key == wcfi_decide.OPENER_KEY and not rerate and bool(fan_state(fan, key).get("discount_due"))
         patches[key] = {**patches.get(key, {}), **pic_rating.seen_patch(fan, pic_id, key), "rated_at": now,
-                        "discount_due": rating_discount_due(fan, t.cfg.settings, first=pending["first"],
-                                                            second=bool(pending.get("second_discount")))}
+                        "discount_due": keep_due or rating_discount_due(
+                            fan, t.cfg.settings, first=pending["first"],
+                            second=bool(pending.get("second_discount")))}
         return patches
 
     if not await _send_and_stamp(t, pending["parts"], _rating_anchor(fid, pic_id), stamp, ledger=True):
@@ -1225,6 +1248,7 @@ async def _discount(t, slot: int, *, since: datetime | None, anchor: datetime | 
 
     stamps = _NopicStamps(t, slot, others, still) if nopic else _DiscountStamps(t, slot, others)
     outcome = await wc._send_closing_ppv(t.client, aid, fid, ppv, dry_run=t.cfg.dry_run,
+                                         anchor_at=t.c.last_in_at,
                                          check_turn=lambda: wc._check_turn(t, media=True), stamps=stamps,
                                          revalidate=wc._bundle_recheck(t, ppv, exclude_message_ids=exclude))
     if outcome == "sent":

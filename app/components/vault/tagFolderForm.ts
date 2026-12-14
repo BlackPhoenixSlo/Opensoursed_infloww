@@ -103,6 +103,7 @@ export interface TagFolderView {
   type: string;
   query: string;
   ofFolderId: FanId | null;
+  aiMedia?: boolean;
 }
 
 export interface TagFolderPayload {
@@ -112,6 +113,7 @@ export interface TagFolderPayload {
   type: string;
   query: string;
   of_folder_id: FanId | null;
+  ai_media?: true;
 }
 
 export function buildPayload(s: TagFolderForm, v: TagFolderView): TagFolderPayload {
@@ -122,6 +124,7 @@ export function buildPayload(s: TagFolderForm, v: TagFolderView): TagFolderPaylo
     type: v.type,
     query: v.query,
     of_folder_id: v.ofFolderId,
+    ...(v.aiMedia ? { ai_media: true as const } : {}),
   };
 }
 

@@ -10,6 +10,10 @@ from collections import deque
 from typing import Any, AsyncIterator, Callable
 
 import websockets
+from websockets.exceptions import ConnectionClosed, InvalidStatus
+
+from fansly_client import FanslyAPIError
+from of_ws import SessionDead
 
 log = logging.getLogger("fansly-ws")
 
@@ -20,6 +24,7 @@ PING_INTERVAL_S = 18
 RECONNECT_MIN_S = 1
 RECONNECT_MAX_S = 30
 
+T_ERROR = 0
 T_AUTH = 1
 T_PONG = 2
 T_EVENT = 10000
@@ -54,6 +59,26 @@ class FanslyWebSocket:
         if not token:
             raise RuntimeError("fansly session has no token — cannot auth the socket")
         return str(token)
+
+
+    async def _confirm_auth_failure(self) -> None:
+        try:
+            await asyncio.to_thread(self.client.me)
+        except FanslyAPIError as e:
+            response = e.response
+            if response is None:
+                return
+            if response.status_code == 401:
+                raise SessionDead("session_expired") from None
+            if response.status_code == 403:
+                try:
+                    payload = response.json()
+                except ValueError:
+                    return
+                if isinstance(payload, dict) and payload.get("success") is False:
+                    raise SessionDead("session_expired") from None
+        except Exception:
+            return
 
 
     async def send_typing(self, fan_id: int | str) -> bool:
@@ -174,6 +199,7 @@ class FanslyWebSocket:
     async def events(self) -> AsyncIterator[dict]:
         backoff = RECONNECT_MIN_S
         while not self._stop.is_set():
+            awaiting_auth = False
             try:
                 token = await asyncio.to_thread(self._read_token)
                 proxy_url = getattr(self.client, "proxy_url", None) or None
@@ -190,6 +216,7 @@ class FanslyWebSocket:
                     close_timeout=5,
                     proxy=proxy_url,
                 ) as ws:
+                    awaiting_auth = True
                     await ws.send(json.dumps(
                         {"t": T_AUTH, "d": json.dumps({"token": token, "v": 3})}
                     ))
@@ -225,6 +252,11 @@ class FanslyWebSocket:
                                 continue
                             if not isinstance(frame, dict):
                                 continue
+                            if frame.get("t") == T_AUTH:
+                                awaiting_auth = False
+                            elif awaiting_auth and frame.get("t") == T_ERROR:
+                                await self._confirm_auth_failure()
+                                raise RuntimeError("Fansly websocket error before session verification")
                             event = self._translate(frame)
                             if event is not None:
                                 yield event
@@ -236,9 +268,13 @@ class FanslyWebSocket:
                         if recv_task is not None and not recv_task.done():
                             recv_task.cancel()
                 backoff = RECONNECT_MIN_S
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, SessionDead):
                 raise
             except Exception as e:
+                if (awaiting_auth and isinstance(e, ConnectionClosed)) or (
+                    isinstance(e, InvalidStatus) and e.response.status_code in (401, 403)
+                ):
+                    await self._confirm_auth_failure()
                 if self._down_since is None:
                     self._down_since = time.monotonic()
                 delay = backoff * (0.5 + random.random())

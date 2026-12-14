@@ -65,6 +65,9 @@ FULL_AI_STOP = {
     "off_global": "the global switch FULL_AI_CHAT_OFF is on",
     "off_rule": "its rule is switched off",
     "off_mode": "its rule is not in Live mode",
+    "human_only": "his reply control is Human only (no automation for him)",
+    "awaiting_new_message": "his reply control was just switched back on; it waits for his next "
+                            "message",
     "not_listed": "he is NOT on its Fans list (a fresh OnlyFans read; Fans "
                   "list line)",
     "hard_skip": "hard skip — blacklist, a hard skip_list reason / "

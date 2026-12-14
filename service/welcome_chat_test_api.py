@@ -23,7 +23,7 @@ from automation_registry import kind_family
 from automations import _language, cat_stickers, full_ai_photo, wcfi_decide
 from automations import pic_rating, wcfi_bot, wcfi_bundle, wcfi_early, wcfi_offers, wcfi_rate, wcfi_rules, wcfi_sell, wcfi_settings
 from automations import wcfi_personal_ask, wcfi_react, wcfi_signals, wcfi_style
-from automations._bubbles import _strip_html
+from automations._bubbles import _history_text, _strip_html
 from automations import welcome_chatter_for_info as wc
 from automations._model_pick import resolve_model
 from automations._textutil import is_substantive_msg, nonempty
@@ -34,7 +34,7 @@ from automations.welcome_compose import _custom_message
 from automations.full_ai_test import test_fan_id
 from db.engine import get_session
 from db.models import AutomationRule, Fan
-from llm_client import LLMCapExceeded
+from llm_client import LLMCapExceeded, LLMConfigError
 from permissions import agency_chatter
 from vault_ai_vision_decide import describe_selection, live_describable, prompt_variant
 
@@ -55,6 +55,7 @@ class Msg(BaseModel):
     dir: Literal["in", "out"]
     text: str = Field(max_length=2000)
     unsent: bool = False
+    desc: str | None = Field(None, max_length=2000)
 
 
 class GifState(BaseModel):
@@ -82,6 +83,7 @@ class RateState(BaseModel):
     pic_asks: int = Field(0, ge=0, le=int(wcfi_settings.LIMITS["rate_nopic_asks"][1]) + 1)
     nopic: bool = False
     quoted_cents: int = Field(0, ge=0, le=1_000_000)
+    opener_owed: bool | None = None
 
 
 class BotState(BaseModel):
@@ -95,6 +97,7 @@ class BotState(BaseModel):
     pic_asks: int = Field(0, ge=0, le=int(wcfi_settings.LIMITS["rate_nopic_asks"][1]) + 1)
     nopic: bool = False
     quoted_cents: int = Field(0, ge=0, le=1_000_000)
+    discount_due: bool | None = None
 
 
 class EarlyState(BaseModel):
@@ -192,9 +195,11 @@ def _state_of(f: Fan, typo: dict[str, Any], gif: GifState | None, rate: RateStat
             "turn_counter": int(f.turn_counter or 0), "typo": typo,
             "gif": gif.model_dump(mode="json") if gif else None,
             "rate": None if rate is None else rate.model_dump(
-                exclude={"first_discount_cents"} if not rate.first_discount_cents else set()),
+                exclude={k for k, drop in (("first_discount_cents", not rate.first_discount_cents),
+                                           ("opener_owed", rate.opener_owed is None)) if drop}),
             "bot": None if bot is None else bot.model_dump(
-                exclude={"quoted_cents"} if not bot.quoted_cents else set()),
+                exclude={k for k, drop in (("quoted_cents", not bot.quoted_cents),
+                                           ("discount_due", bot.discount_due is None)) if drop}),
             "early": EarlyState.model_validate(early).model_dump() if early.get("asked_n") else None,
             "ratings": pic_rating.ratings_of(f)[:pic_rating.HISTORY_MAX + 1]}
 
@@ -216,10 +221,12 @@ def _candidate(fan_id: int, messages: list[Msg], photo: bool = False) -> wc._Can
     c = wc._Candidate(fan_id)
     c.turn_photo = photo
     for i, m in enumerate(messages):
-        c.messages.append((m.dir, _strip_html(m.text)))
+        c.messages.append((m.dir, _history_text(m.dir, m.text, m.desc)))
         c.msg_ids.append(i)
         c.last_dir, c.last_body = m.dir, m.text
         if m.dir == "in":
+            if m.desc:
+                c.said[i] = _history_text("in", m.text, None)
             c.last_in_body, c.last_in_id = m.text, f"test{i}"
             c.fan_msg_n += is_substantive_msg(m.text)
     return c
@@ -229,7 +236,7 @@ def _signal_view(s: wcfi_signals.Signal | None) -> dict[str, Any] | None:
     if s is None:
         return None
     on = ((wcfi_signals.PRICE, s.price_ask), (wcfi_signals.BOT, s.bot),
-          (wcfi_signals.CONTENT, s.content))
+          (wcfi_signals.CONTENT, s.content), (wcfi_signals.STOP, s.stop))
     why = [x for x in (s.fallback, s.talk_fallback) if x not in (None, "not_due", "unseen")]
     return {"fired": [q for q, yes in on if yes], "fallback": why[0] if why else s.fallback}
 
@@ -364,8 +371,6 @@ async def _pic_turn(body: TestTurn, t, reasked: bool, words: str, *, package: bo
     j = await pic_rating.judge(cfg.account_id, still, fan_id=None, words=words, purpose=inbound_describe.PURPOSE_TEST)
     if pic_rating.age_gate(j.read, cfg.account_id, None):
         return "flagged", [], dict(_SEEN_NONE), False
-    if j.bucket == pic_rating.AGE_UNREAD:
-        return "skip", [], {**_SEEN_NONE, "bucket": j.bucket}, False
     dump = _judged_json(j, words, time.monotonic() - t0)
     seen = {**pic_rating.rating_view({"bucket": j.bucket, "desc": j.read.desc if j.read else None,
                                      "fields": j.read.fields if j.read else None,
@@ -431,13 +436,21 @@ def _rate_patch(rs: RateState) -> dict[str, Any]:
             "haggle_arm": rs.haggle_arm, "haggle_nudges": rs.nudges, "pic_asks": rs.pic_asks or 1}
 
 
+def _owed(body: TestTurn, t) -> bool:
+    rs = body.fan_state.rate
+    if rs is not None and rs.opener_owed is not None:
+        return rs.opener_owed
+    return wcfi_rate._opener_owed_at_close(t.f, None)
+
+
 def _rate_snap(body: TestTurn, t, rs: RateState) -> wcfi_decide.RateSnap:
     cfg = t.cfg
     anchor = rs.asked_n if rs.asked_n is not None else rs.close_n
     turns = wcfi_decide.fan_turns(m.dir for m in body.messages[anchor:] if not m.unsent)
     cap = 0 if t.c.nudge_pct is None else cfg.settings.haggle_max_nudges
     return wcfi_rate.snap_of(wcfi_rate.Read(turns=turns, pic_id=1 if body.photo else None, shown=rs.shown),
-                             bought=body.bought, expired=not cfg.rate_on, discount_pending=False,
+                             bought=body.bought, expired=not cfg.rate_on,
+                             discount_pending=not body.photo and _owed(body, t),
                              ask_satisfied=rs.asked_n is not None or pic_rating.is_rated(t.f),
                              after=cfg.settings.rate_after_exchanges, offer=t.c.offer, nudges=rs.nudges,
                              nudge_cap=cap, asks=(rs.pic_asks or int(rs.asked_n is not None)) + rs.nudges,
@@ -460,7 +473,14 @@ async def _rate_turn(body: TestTurn, t, rs: RateState, snap: wcfi_decide.RateSna
     if action == "tease" and capped:
         return {"parts": t.c.offer.lines, "rate": rs.model_copy(update={"teased": t.c.offer.trigger})}, view
     if action == "graduate":
-        return {"end": "bought" if snap.bought else "graduated" if snap.expired else "no_pic"}, view
+        rated = snap.expired or pic_rating.is_rated(t.f)
+        return {"end": "bought" if snap.bought else "graduated" if rated else "no_pic"}, view
+    if action == "finish":
+        disc = _discount_view(cfg, rs)
+        if disc is None:
+            return {"end": "rated"}, view
+        return ({"parts": [], "rate": rs.model_copy(update={"discounts": 1, "first_discount_cents": disc["price_cents"]})},
+                {**view, "step": "rated", "discount_ppv": disc})
     if action in ("ask", "offer"):
         await wc._scene_due(t)
         o = t.c.offer if action == "offer" else None
@@ -482,6 +502,7 @@ async def _rate_turn(body: TestTurn, t, rs: RateState, snap: wcfi_decide.RateSna
                 {**view, "step": "rated_nopic", "discount_ppv": disc})
     if action != "rate":
         return None, view
+    owed = _owed(body, t)
     kind, parts, seen, _ = await _pic_turn(body, t, rs.reasked, words)
     view.update(seen)
     if kind == "flagged":
@@ -491,7 +512,7 @@ async def _rate_turn(body: TestTurn, t, rs: RateState, snap: wcfi_decide.RateSna
         return {"parts": parts, "rate": rate}, {**view, "step": "reask"}
     if kind == "skip":
         return None, view
-    if kind == "rerated":
+    if kind == "rerated" and not owed:
         return {"end": "rerated", "parts": parts}, {**view, "discount_ppv": None}
     disc = _discount_view(cfg, rs)
     if disc is None:
@@ -524,6 +545,19 @@ async def _run(body: TestTurn) -> dict[str, Any]:
     return out
 
 
+async def _photo_desc(aid: str, photo: str, words: str) -> str | None:
+    try:
+        still, _ = full_ai_photo.upload_still(photo)
+        return (await inbound_describe.describe_upload(aid, still, his_words=words))[0]
+    except (full_ai_photo.Refused, LLMConfigError, LLMCapExceeded):
+        log.warning("welcome test photo describe failed account=%s", aid, exc_info=True)
+        return None
+
+
+def _seen_desc(desc: str | None, *views: dict[str, Any] | None) -> str | None:
+    return desc or next((v["desc"] for v in views if v and v.get("desc")), None)
+
+
 async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     aid = body.account_id
     gif_state = body.fan_state.gif
@@ -547,10 +581,14 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     rate: dict[str, Any] | None = None
     bot_view: dict[str, Any] | None = None
     discount_face = False
+    photo_desc: str | None = None
     if settled:
         _settle(f, rs, t.now)
     if bot is not None:
-        opener = {"arm": wcfi_bot.BOT, "sent_at": "test", "rated_at": "test" if bot.rated else None,
+        due_val = (bot.rated and not bot.rated_ask) if bot.discount_due is None else bot.discount_due
+        opener = {"arm": wcfi_bot.BOT, "sent_at": "test",
+                  "rated_at": t.now.isoformat() if bot.rated else None,
+                  "discount_due": due_val,
                   "done_at": "test" if bot.done else None}
         if bot.rated_ask:
             opener |= {"trigger": wcfi_bot.ASKED_RATED, "asked_rated_at": t.now.isoformat(),
@@ -584,13 +622,16 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
                 "nickname": build_structured_nickname(f),
                 "rate": rate, "bot": bot_view, "early": early_view, "fan_msg_n": c.fan_msg_n,
                 "cutoff": cfg.max_fan_messages, "signal": _signal_view(c.signal),
-                "reopen": cfg.settings.second_discount_when, **override}
+                "reopen": cfg.settings.second_discount_when, "photo_desc": _seen_desc(photo_desc, rate, bot_view) if body.photo else None, **override}
 
     async def close(reason: str, rs: RateState | None, bot: BotState | None,
                     rate: dict[str, Any] | None, bot_view: dict[str, Any] | None) -> dict[str, Any]:
-        nonlocal early_view
+        nonlocal early_view, photo_desc
         if wc._closing_set(cfg) and (pic_rating.said_minor(f, said) or pic_rating.minor_before_rating(turn, due=True)):
             return reply(rs, bot, rate, bot_view, done=True, reason="flagged", closing_ppv=None)
+        if body.photo and kept and kept[-1].dir == "in" and _seen_desc(photo_desc, rate, bot_view) is None:
+            photo_desc = await _photo_desc(aid, body.photo, words) or "a photo"
+            c.messages[len(kept) - 1] = ("in", _history_text("in", kept[-1].text, photo_desc))
         if reason == "early_ask":
             early_view = {"step": "close", "asked_n": c.close_msg_n}
         try:
@@ -603,7 +644,9 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
                          closing_missing=await _closing_missing(aid, steps, cfg))
         if not cfg.rate_on:
             return reply(rs, bot, rate, bot_view, done=True, reason=reason, closing_ppv=_closing_view(ppv), sell=sell)
-        rs = RateState(close_n=len(body.messages), price_cents=ppv.price_cents, media_ids=list(ppv.media_ids))
+        owed = wcfi_rate._opener_owed_at_close(f, None)
+        rs = RateState(close_n=len(body.messages), price_cents=ppv.price_cents, media_ids=list(ppv.media_ids),
+                       opener_owed=owed if bot is not None else None)
         rate = _rate_view(cfg, rs, "chat")
         return reply(rs, bot, rate, bot_view, closing_ppv=_closing_view(ppv), sell=sell)
 
@@ -620,8 +663,9 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     words = pic_rating.turn_words(turn)
     if open_rs is not None:
         put_fan_state(f, wcfi_offers.STATE_KEY, _close_of(open_rs))
+        owed_patch = {"opener_owed": open_rs.opener_owed} if open_rs.opener_owed is not None else {}
         put_fan_state(f, pic_rating.STATE_KEY, {**wcfi_rate.state_of(f), "close_at": t.now.isoformat(),
-                                                **_rate_patch(open_rs)})
+                                                **_rate_patch(open_rs), **owed_patch})
     if c.signal is None:
         c.signal = await wcfi_signals.ask_unsaved(aid, c, f, cfg.settings, keys=bool(cfg.rate_keys), now=t.now,
                                                   paid=bool(body.bought))
@@ -640,7 +684,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     rerate = settled and not rated_bot and bool(body.photo) and wcfi_rate.follow(f, wcfi_rate.state_of(f), t.now)
     said = "\n".join(m.text for m in kept if m.dir == "in")
     closing = bool(c.close_reason or c.tease_n)
-    due = (action in ("offer", "tease", "nudge", "ask", "reask", "nopic", "rate") or (bot is not None and body.photo) or arm == wcfi_bot.BOT
+    due = (action in ("offer", "tease", "nudge", "ask", "reask", "nopic", "rate", "finish") or (bot is not None and body.photo) or arm == wcfi_bot.BOT
            or rerate or closing)
 
     def flagged() -> dict[str, Any]:
@@ -650,6 +694,8 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
 
     if pic_rating.said_minor(f, said) or pic_rating.minor_before_rating(turn, due=due):
         return flagged()
+    if c.signal.stop:
+        return reply(rs, bot, rate, bot_view, done=True, reason=wcfi_signals.STOP, closing_ppv=None)
 
     if not turn and body.photo and not body.bought:
         raise HTTPException(status_code=422, detail="A photo needs a fan turn.")
@@ -662,6 +708,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     t.t0 = time.monotonic()
     if rerate:
         kind, parts, seen, _ = await _pic_turn(body, t, rs.reasked, words)
+        photo_desc = seen.get("desc")
         view = _rate_view(cfg, rs, "rated", **seen)
         if kind == "flagged":
             return reply(rs, bot, view, bot_view, done=True, reason="flagged", closing_ppv=None)
@@ -679,17 +726,22 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
             kind, parts, seen, due = await _pic_turn(body, t, bot.reasked, words, package=bot.rated_ask,
                                                 face_reasked=bot.face_reasked, discount_face=discount_face)
             bot_view = {"step": "rate", **seen}
+            photo_desc = seen.get("desc")
             if kind == "flagged":
                 return reply(rs, bot, rate, {**bot_view, "step": "flagged"}, done=True, reason="flagged",
                              closing_ppv=None)
             if kind in ("rated", "rerated", "reask", "face_reask"):
-                bot = bot.model_copy(update={"reask": {"reasked": True},
-                                             "face_reask": {"face_reasked": True, "asked_n": len(body.messages)}}.get(
-                    kind, {"rated": True}))
+                keep_due = not bot.rated_ask and bot.rated and bot.discount_due is not False
+                next_due = keep_due or due
+                upd = {"reask": {"reasked": True},
+                       "face_reask": {"face_reasked": True, "asked_n": len(body.messages)}}.get(kind, {"rated": True})
+                if kind in ("rated", "rerated") and not bot.rated_ask and not next_due:
+                    upd = {**upd, "discount_due": False}
+                bot = bot.model_copy(update=upd)
                 bot_view["step"] = kind
                 if kind in ("rated", "rerated"):
                     put_fan_state(f, wcfi_bot.STATE_KEY,
-                                  {**wcfi_bot.state_of(f), "rated_at": t.now.isoformat(), "discount_due": due})
+                                  {**wcfi_bot.state_of(f), "rated_at": t.now.isoformat(), "discount_due": next_due})
                 if rs is not None and not body.bought and wcfi_bot.second_discount_due(f) \
                         and (disc := _discount_view(cfg, rs, quoted_cents=bot.quoted_cents)) is not None:
                     bot_view["discount_ppv"] = disc
@@ -747,6 +799,9 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
                                       "tag": gif_state.tag})
     gif_mode, gif_why = wc._turn_gif_mode(t, opener)
     gif_mode = "skip" if c.rate == "nudge" else wc.gif_mode_when_asking(gif_mode, c.tease_n)
+    if body.photo and kept and kept[-1].dir == "in":
+        photo_desc = _seen_desc(photo_desc, rate, bot_view) or await _photo_desc(aid, body.photo, words) or "a photo"
+        c.messages[len(kept) - 1] = ("in", _history_text("in", kept[-1].text, photo_desc))
     gen = await wcfi_rate.turn_generate(c, wc._turn_generate(t, asked, opener, lang, gif_mode, purpose=PURPOSE,
                                                              turn_instruction=wcfi_rate.turn_instruction(c)))
     if gen is None and c.rate == "tease":

@@ -279,21 +279,25 @@ def translate_on_send_enabled() -> bool:
     return os.environ.get("TRANSLATE_ON_SEND", "").strip().lower() in ("1", "true", "on", "yes")  ##ae_only
 
 
+def scripts_sequences_only() -> bool:
+    return os.environ.get("SCRIPTS_SEQUENCES_ONLY", "").strip().lower() in ("1", "true", "on", "yes")  ##ae_only
+
+
 @router.get("/applied")
 async def get_applied(request: Request) -> dict[str, Any]:
     """`{preferences: {tz, report_tz, week_start, hide_trial_popup}, messaging: {ai_translation, manual_only?, translate_on_send?},
     permissions: {enforced, pages, scope, opt_in, denied_actions, denied_cards}, flags:
-    {<name>: bool}, vault?: {fresh_filter}, reports: {creator_cols}}` for the caller's session; `null` zones mean the browser's,
+    {<name>: bool}, vault?: {fresh_filter}, scripts?: {sequences_only}, reports: {creator_cols}}` for the caller's session; `null` zones mean the browser's,
     `pages: null` every page, `opt_in` the My Automations pages it may use
     (`permissions.opt_in_granted`; every one for an owner session, none for a
     chatter without a stored role ticking them on an enforcing Agency), and
     `denied_actions` the `<page>#<action>` Function permissions its role denies
     (`permissions.denied_actions`), `denied_cards` the Dashboard cards it
     hides (`permissions.denied_cards`). `flags` holds every `settings_schema.FLAGS`
-    name: a `settings_schema.DEFAULT_ON_FLAGS` name (`fansly_manager`, `fanvue_manager`, `privacy_manager`) true unless the Agency
+    name: a `settings_schema.DEFAULT_ON_FLAGS` name (`fansly_manager`, `fanvue_manager`, `privacy_manager`, `training`) true unless the Agency
     stored it false, any other false unless stored true, except `leak_tracker`, true unless
     stored false (and only where `leak_tracker.page_on` lets the session in).
-    `vault.fresh_filter` is present when the host enables it. 401 signed out.
+    `vault.fresh_filter` / `scripts.sequences_only` are present when the host enables them. 401 signed out.
 
     An owner session (the Master included) is its own Agency and is never
     checked against a role, so it reads every page and "all" data; `enforced`
@@ -328,6 +332,8 @@ async def get_applied(request: Request) -> dict[str, Any]:
         out["messaging"]["manual_only"] = True
     if fresh_filter_enabled():
         out["vault"] = {"fresh_filter": True}
+    if scripts_sequences_only():
+        out["scripts"] = {"sequences_only": True}
     if allowed and translate_on_send_enabled():
         out["messaging"]["translate_on_send"] = True
     return out

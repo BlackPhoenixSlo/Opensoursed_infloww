@@ -22,6 +22,7 @@ _SIGN_IN = "sign in as an account owner to manage access tokens"
 class OwnerTokenCreateBody(BaseModel):
     name: str = Field(..., max_length=64)
     days: Literal[30, 90, 365] = owner_tokens.DEFAULT_DAYS
+    access: Literal["full", "read"] = "full"
 
     @field_validator("name")
     @classmethod
@@ -40,7 +41,7 @@ def _row(t: OwnerToken) -> dict[str, Any]:
     return {
         "id": t.id, "name": t.name, "hint": t.hint, "created_at": _iso(t.created_at),
         "expires_at": _iso(t.expires_at), "last_used_at": _iso(t.last_used_at),
-        "revoked_at": _iso(t.revoked_at),
+        "revoked_at": _iso(t.revoked_at), "access": t.access,
     }
 
 
@@ -60,12 +61,13 @@ async def create_token(body: OwnerTokenCreateBody) -> dict[str, Any]:
     """Mint a token for the signed-in owner. The response is the only place the
     plaintext `token` ever appears."""
     user = require_user(detail=_SIGN_IN)
-    token = owner_tokens.mint()
+    token = owner_tokens.mint(body.access)
     now = datetime.utcnow()
     async with get_session() as s:
         row = OwnerToken(
             user_id=user.id, name=body.name, token_sha256=owner_tokens.digest(token),
             hint=owner_tokens.hint(token), created_at=now, expires_at=now + timedelta(days=body.days),
+            access=body.access,
         )
         s.add(row)
         await s.flush()

@@ -15,6 +15,7 @@ Two derived answers, no stored state (pattern `wcfi_decide.py`):
                        First match wins, in `REASONS` order:
 
   1. off_global / off_rule / off_mode   switch FULL_AI_CHAT_OFF; rule full_ai_chat off; Mode not live
+     human_only / awaiting_new_message  per-fan reply controls
   2. not_listed                         the Fans list says no, or its OF read failed
   3. hard_skip                          blacklist, a hard skip_list reason or unreachable, a muted creator
   4. audience                           the account fence says no
@@ -32,8 +33,8 @@ from datetime import datetime, timezone
 
 from of_shapes import queue_id   # pure: OF's mass-copy marker
 
-REASONS: tuple[str, ...] = ("off_global", "off_rule", "off_mode", "not_listed", "hard_skip", "audience",
-                            "human", "human_of_app", "funnel_walk", "top_spend")
+REASONS: tuple[str, ...] = ("off_global", "off_rule", "off_mode", "human_only", "awaiting_new_message",
+                            "not_listed", "hard_skip", "audience", "human", "human_of_app", "funnel_walk", "top_spend")
 OFF_REASONS: tuple[str, ...] = REASONS[:3]
 HUMAN_REASONS: tuple[str, ...] = ("human", "human_of_app")
 
@@ -51,6 +52,7 @@ class OwnerFacts:
     top_spend_cents: int        # 0 = no limit
     fan_newest: dict | None = None   # the OF read's newest item HE sent after the anchor (None: none / not read)
     fan_unsent: frozenset[int] = frozenset()
+    fan_stop: str | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,8 @@ def in_fans(fans_cfg: dict, in_include: bool | None, in_exclude: bool | None) ->
 def who_owns(f: OwnerFacts) -> Stop | None:
     if f.off is not None:
         return Stop(f.off)
+    if f.fan_stop is not None:
+        return Stop(f.fan_stop)
     if not f.listed:
         return Stop("not_listed")
     if f.hard_skip:

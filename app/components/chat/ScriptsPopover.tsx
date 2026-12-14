@@ -11,19 +11,20 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { IfButton, IfNativeSelect } from "@/components/ui/ifControls";
 import { IfModal } from "@/components/ui/ifModal";
 import { useRenderCap } from "@/hooks/useRenderCap";
-import { useAppliedSettings } from "@/lib/appliedSettings";
+import { useAppliedSettings, useScriptsSequencesOnly } from "@/lib/appliedSettings";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import { isImeComposing } from "@/lib/ime";
 import type { SavedReplySequenceMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import {
-  cardName, INITIAL, NO_FAN_SENT, paneView, scriptsPopoverReducer, sentBadge, sourceVisible,
+  cardName, INITIAL, NO_FAN_SENT, paneView, scriptsPopoverReducer, sentBadge, sequencesOnly, sourceVisible,
   type Action, type FanSentView, type SentBadge, type PaneRow, type PopoverEntries, type PopoverItem, type PopoverState, type PopoverTab, type SlashTab,
 } from "./scriptsPopoverState";
 import type { PickedTemplate } from "./TemplatePicker";
 
 export const SCRIPT_CARD_STEP = 24;
 const TABS = [["tag", "Tag", List], ["sequence", "Sequence", Workflow]] as const;
+const SEQ_TABS = TABS.filter(([key]) => key === "sequence");
 const SLASH_TABS: ReadonlyArray<readonly [SlashTab, string]> = [["all", "All"], ["script", "Script"], ["sequence", "Sequence"]];
 const SEARCH = "Search script names and text";
 const SCRIPTS_PAGE = "/growth/scripts";
@@ -265,6 +266,7 @@ export function ScriptsPopover({
   onManage: () => void;
 }) {
   const slashMode = slash !== null;
+  const seqOnly = useScriptsSequencesOnly(accountId);
   const { cap, hasMore, more, sentinel } = useRenderCap(
     rows.length, slashMode ? `/${state.slashTab}|${slash}` : `${state.tab}|${entry}|${state.q}`,
     SCRIPT_CARD_STEP,
@@ -310,7 +312,7 @@ export function ScriptsPopover({
         {slashMode
           ? <TabStrip label="Search in" tabs={SLASH_TABS} selected={state.slashTab} keepFocus
             onSelect={(tab) => dispatch({ type: "slashTab", tab })} />
-          : <TabStrip label="Scripts" tabs={TABS} selected={state.tab} keepFocus
+          : <TabStrip label="Scripts" tabs={seqOnly ? SEQ_TABS : TABS} selected={state.tab} keepFocus
             onSelect={(tab) => dispatch({ type: "tab", tab })} />}
         <div className="order-last md:order-none basis-full md:basis-auto flex-1 min-w-0 pb-2 md:pb-0 flex justify-end">
           {showSearch ? (
@@ -392,7 +394,9 @@ export function ManageScripts({ items, metas, phone, accountId, loading, error, 
   error: Error | null;
   onClose: () => void;
 }) {
-  const [state, dispatch] = useReducer(scriptsPopoverReducer, INITIAL);
+  const [raw, dispatch] = useReducer(scriptsPopoverReducer, INITIAL);
+  const seqOnly = useScriptsSequencesOnly(accountId);
+  const state = useMemo(() => sequencesOnly(raw, seqOnly), [raw, seqOnly]);
   const { entries, entry, rows } = useMemo(
     () => paneView(sourceVisible(items, state.q, null, SCRIPT_SOURCE), metas, state),
     [items, metas, state],
@@ -432,7 +436,7 @@ export function ManageScripts({ items, metas, phone, accountId, loading, error, 
     >
       <div className="-m-6 flex flex-col h-[min(560px,calc(var(--vvh,100dvh)-180px))]">
         <div className="shrink-0 px-6 flex flex-wrap md:flex-nowrap items-center gap-x-6 border-b border-border">
-          <TabStrip label="Scripts" tabs={TABS} selected={state.tab} onSelect={(tab) => dispatch({ type: "tab", tab })} />
+          <TabStrip label="Scripts" tabs={seqOnly ? SEQ_TABS : TABS} selected={state.tab} onSelect={(tab) => dispatch({ type: "tab", tab })} />
           <input
             type="text"
             aria-label={SEARCH}

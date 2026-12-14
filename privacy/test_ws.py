@@ -231,6 +231,43 @@ def test_text_dm_pre_send_close_has_one_retry(monkeypatch):
     assert not any(kind == "out" and raw.startswith('42["message",') for kind, raw in conn.log)
 
 
+@pytest.mark.parametrize("both_echoed", [False, True])
+def test_text_mass_requires_echo_for_every_recipient(monkeypatch, both_echoed):
+    import send_ops
+
+    fan2 = str(int(FAN) + 1)
+
+    def mass_echo(fan_id, room_hex):
+        out = next(json.loads(raw[2:])[1] for kind, raw in reversed(conn.log)
+                   if kind == "out" and raw.startswith('42["message",'))
+        echo = copy.deepcopy(ECHO_BODY)
+        echo.update(roomId=room_hex, usersId=[int(CREATOR), int(fan_id)])
+        echo["message"].update(out["message"], type="default", sentAt="2026-12-03T12:00:00.000Z")
+        return frame("message", echo)
+
+    scripted = [lambda: mass_echo(FAN, oid(1))]
+    if both_echoed:
+        scripted.append(lambda: mass_echo(fan2, oid(2)))
+    conn = FakeConnect([HANDSHAKE + scripted])
+    monkeypatch.delenv("OI_CELL_MAP", raising=False)
+    monkeypatch.setattr(privacy_ws, "PrivacyWebSocket", partial(PrivacyWebSocket, connect=conn))
+    monkeypatch.setattr(privacy_ws, "SEND_ECHO_TIMEOUT_S", .05, raising=False)
+    monkeypatch.setattr(send_ops, "check_privacy_mass_quota", lambda _: None)
+    monkeypatch.setattr(send_ops, "reserve_privacy_mass", lambda _: None)
+    c = client()
+    budget = send_tripwire.Budget("fixture-mass", lambda: None)
+    token = send_tripwire.claim.set(budget)
+    try:
+        if both_echoed:
+            got = c.send_mass_message(text="olá", included_users=[int(FAN), int(fan2)])
+            assert got["recipients"] == [int(FAN), int(fan2)]
+        else:
+            with pytest.raises(privacy_ws.PrivacySendUnconfirmed):
+                c.send_mass_message(text="olá", included_users=[int(FAN), int(fan2)])
+    finally:
+        send_tripwire.claim.reset(token)
+
+
 class Client(shim.PrivacyShimClient):
     gate: threading.Event | None = None
 

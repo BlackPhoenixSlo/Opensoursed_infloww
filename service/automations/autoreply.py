@@ -14,6 +14,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
 import dm_rate
+from fan_reply_control import reply_stop, stopped_anchors
 import run_slot
 import llm_client
 import send_ops
@@ -656,7 +657,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     _claimed, claimed_stats = await full_ai_owner_io.stand_down(
         account_id, [int(f.fan_id) for (f, _) in cands if int(f.fan_id) in _kept], lane="autoreply",
         client=client)
-    cands = [(f, t) for (f, t) in cands if int(f.fan_id) in _kept and int(f.fan_id) not in _claimed][:limit]
+    cands = [(f, t) for (f, t) in cands if int(f.fan_id) in _kept and int(f.fan_id) not in _claimed]
+    if cands:
+        stopped_by_control = await stopped_anchors(account_id, {int(f.fan_id): t for (f, t) in cands})
+        cands = [(f, t) for (f, t) in cands if int(f.fan_id) not in stopped_by_control][:limit]
     if not cands:
         return {"enabled": True, "candidates": 0, "sent": 0, **folder_stats,
                 **audience_stats, **claimed_stats, **({"reason": refused} if refused else {})}
@@ -903,6 +907,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                         raise
                     lost = e
                     break
+                if await reply_stop(account_id, fid, inbound_at):
+                    dm_rate.release(account_id)
+                    break
                 if not await _inbound_live(account_id, fid, anchor_id):
                     dm_rate.release(account_id)
                     if not sent_ok:
@@ -913,7 +920,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     break
                 try:
                     result = await asyncio.to_thread(lambda i=idx, p=part: send_ops.automated_sync(
-                        account_id, _PURPOSE, fid, anchor, lambda: client.send_message(fid, p), part=i))
+                        account_id, _PURPOSE, fid, anchor, lambda: client.send_message(fid, p),
+                        part=i, inbound_at=inbound_at))
                 except Exception as e:
                     if reason := send_ops.skip_fan(e):
                         fan_refusals[reason] = fan_refusals.get(reason, 0) + 1

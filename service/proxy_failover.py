@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 import random
 from typing import AbstractSet, Callable
 
 import proxies
 from proxy_group import failover_group
+
+log = logging.getLogger(__name__)
 
 
 def failover_pool(label: str, *, bad: set[str], geo: proxies.Geo, verify: proxies.Verify,
@@ -32,6 +35,7 @@ def failover_pool(label: str, *, bad: set[str], geo: proxies.Geo, verify: proxie
                                         checked=checked, deactivated=deactivated, first_tier=proxies.tier(source),
                                         speed=speed)
         if target is None:
+            log.warning("proxy_failover_no_target label=%s account=%s", label, aid)
             continue
         plan[aid] = target["label"]
         probed[target["label"]] = target

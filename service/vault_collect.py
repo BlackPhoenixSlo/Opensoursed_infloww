@@ -19,6 +19,7 @@ import vault_frames
 import vault_mirror
 import vault_runs
 import vault_stills
+import vault_u_tiers
 from account_health import dead_session_map, deactivated_ids
 from db.engine import get_session
 from db.models import VaultCacheRun, VaultItem
@@ -407,6 +408,8 @@ async def walk(aid: str, run: VaultCacheRun | None = None) -> None:
         _skipped_since.pop(aid, None)
         log.info("vault collect done account=%s run=%s pages=%s upserted=%s",
                  aid, run_id, pages, upserted)
+        if vault_u_tiers.enabled():
+            await vault_u_tiers.after_walk(aid)
     except Preempted as e:
         if rewarm:
             # The saved phase alone cannot remember unfinished hot pages.

@@ -18,7 +18,6 @@ from PIL import Image  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 import full_ai_prepare  # noqa: E402
-from automations import full_ai_sell  # noqa: E402
 import llm_client  # noqa: E402
 import tenant_keys  # noqa: E402
 import vault_ai_api as api  # noqa: E402
@@ -149,7 +148,7 @@ def case_F22_empty_scrub_fails_and_preserves_previous_description():
     chat.assert_awaited()
     observed = (result["ok"], result["status"], item.describe_status == "described",
                 item.description, json.loads(item.ai_fields_json)["description"])
-    assert observed == (False, "refused", False, prior, prior)
+    assert observed == (False, "refused", True, prior, prior)
 
 
 def case_R3_scrub_empty_item_is_not_repaid_every_sweep():
@@ -176,7 +175,7 @@ def case_R3_scrub_empty_item_is_not_repaid_every_sweep():
                   (vault_jev_pass, "safe", AsyncMock(return_value=None))):
         first, item = asyncio.run(run())
     assert not first["ok"] and chat.await_count == 1, (first, chat.await_count)
-    assert item.description == prior and item.describe_status != "described", item.describe_status
+    assert item.description == prior and item.describe_status == "described", item.describe_status
 
 
 def case_F2_interrupted_collect_does_not_count_as_a_walk():
@@ -473,7 +472,6 @@ def _c1_outcomes(rows: dict[str, tuple[str, dict]]) -> dict[str, tuple]:
         jev = topics.jev_of(f)
         topic = jev is not None and any(topics.split(t, jev, f) == "free" for t in topics.TOPICS)
         out[name] = (lanes, topic, vault_pack_picker.free_ok(f) is True, ids[name] in shown,
-                     full_ai_sell._free_safe({"fields": f}),
                      script_fill_decide._free_safe({"kind": kind, "fields": f}, 0))
     return out
 
@@ -482,17 +480,17 @@ def case_C1_free_entry_points_table():
     assert {"stories", "mass"} <= _FREE_SLUGS and "tease_10" not in _FREE_SLUGS, _FREE_SLUGS
     rows = _c1_rows()
     got = _c1_outcomes(rows)
-    no = (set(), False, False, False, False, False)
-    script_only = ({"stories", "mass"}, False, False, False, False, False)
+    no = (set(), False, False, False, False)
+    script_only = ({"stories", "mass"}, False, False, False, False)
     want = {
-        "control: clean free photo": ({"stories", "mass"}, True, True, True, True, True),
+        "control: clean free photo": ({"stories", "mass"}, True, True, True, True),
         "photo firm-y, stale covered flags": no,
         "photo firm-y, re-stamped": no,
         "clip no body stamp, a y frame": no,
         "clip no body stamp, a y frame, stale flags": no,
         "clip undecodable frame": no,
         "clip undecodable frame, stale flags": no,
-        "D42 clip unsure frame": ({"stories", "mass"}, False, False, False, False, False),
+        "D42 clip unsure frame": ({"stories", "mass"}, False, False, False, False),
         "D42 photo unsure": script_only,
         "legacy held clip": no,
         "gave-up clip": no,

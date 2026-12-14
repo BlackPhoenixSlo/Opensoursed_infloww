@@ -368,13 +368,14 @@ def _ask_one_counter(seen: list):
             seen.append(sorted(questions))
         probs = {"wants_lower": .9, "refuses_or_accepts": 0.0, "asks_price": 0.0, "other_cost": 0.0, "other": .1}
         no = ns(probabilities={"true": .01, "false": .99})
-        return ns(choices={PRICE: ns(probabilities=probs), **dict.fromkeys((wcfi_signals.UNDER18, *wcfi_signals.TALK), no)}), 5
+        return ns(choices={PRICE: ns(probabilities=probs),
+                           **dict.fromkeys((wcfi_signals.UNDER18, *wcfi_signals.TALK, wcfi_signals.STOP), no)}), 5
     return ask_one
 
 
 def _price_calls(seen: list) -> list:
     lazy = ([wcfi_bot.FORBIDS_AI], [wcfi_personal_ask.SCENE])
-    minor = {wcfi_signals.UNDER18, *wcfi_signals.TALK}
+    minor = {wcfi_signals.UNDER18, *wcfi_signals.TALK, wcfi_signals.STOP}
     assert all(set(q) <= minor for q in seen if PRICE not in q and q not in lazy), seen
     return [q for q in seen if PRICE in q]
 
@@ -385,7 +386,7 @@ async def case_wired_sweep_counts_jev_calls_under_both_switch_values():
         fake, _, n, _ = await _offered("acc_price5", 19_105, "omg sooo much", jev=None)
         await _haggle_tick("acc_price5", jev=None)
         assert _texts(fake)[n:] == [wcfi_settings.HAGGLE_NO_AMOUNT, OFFER[1]], fake.sent[n:]
-        assert _price_calls(seen) == [sorted([PRICE, wcfi_signals.UNDER18, *wcfi_signals.TALK])], seen
+        assert _price_calls(seen) == [sorted([PRICE, wcfi_signals.UNDER18, *wcfi_signals.TALK, wcfi_signals.STOP])], seen
         before = len(seen)
         with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
             fake, _, n, _ = await _offered("acc_price6", 19_106, "omg sooo much", jev=None)

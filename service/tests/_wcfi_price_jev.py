@@ -13,6 +13,7 @@ _CONTENT = re.compile(r"(?<!don't )(?<!dont )\bsend\s+(?:me\s+)?(?:(?:a|some|ur|
                       r"(?:pics?|nudes?|vids?|videos?|photos?)\b|\b(?:show\s+me|can\s+i\s+see|let\s+me\s+see)\b|"
                       r"(?<!don't )(?<!dont )\bsend\s+me\s+more(?:\s+pls)?\s*$|\bi\s+(?:really\s+)?want\s+it\b(?!\s+to)",
                       re.I | re.M)
+_STOP = re.compile(r"\bstop (?:messaging|texting)\b|\bleave me alone\b", re.I)
 _FORBIDS = re.compile(r"never (?:admit|reveal|say)|don'?t ever say|not a chatbot|never something you admit|"
                       r"break character|deny being|insist you'?re a real", re.I)
 
@@ -23,7 +24,7 @@ def says_price(text: str) -> bool:
 
 def talk(st, qs=()) -> dict:
     said = st["fan_new_messages"].replace("\u2019", "'")
-    rx = {wcfi_signals.BOT: _BOT, wcfi_signals.CONTENT: _CONTENT}
+    rx = {wcfi_signals.BOT: _BOT, wcfi_signals.CONTENT: _CONTENT, wcfi_signals.STOP: _STOP}
     return {q: {"true": p, "false": round(1 - p, 4)} for q in qs if q in rx
             for p in [.9 if rx[q].search(said) else .0]}
 

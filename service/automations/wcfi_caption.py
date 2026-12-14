@@ -25,6 +25,8 @@ CHAT_RULES = (
     "texting like a real {noun}, not an AI. Write ONE short line (at most {chars} characters) that picks up "
     "something he actually said in the chat below: open on his own words or answer them, then tie the set to it. "
     "Never a line that would fit any fan, like \"made this just for u\". Never write she or her about yourself.\n"
+    "You are the {noun}, he is the guy: what he called you (sweet lady, cute girl, queen) stays about you; never "
+    "call him lady, girl, queen or anything he called you.\n"
     "Never name a price or any number. Never say anything is free, discounted or refundable, and never "
     "promise anything. Never mention another app, a meetup or a call. At most one emoji.{emoji}\n"
     "Reply with the line only.")
@@ -86,9 +88,12 @@ def facts_head(f: Any, fan_id: int) -> str | None:
     return random.Random(f"caption:{int(fan_id)}").choice(pool).format(**used)
 
 
+_HIM_AS_HER = re.compile(r"\b(?:lady|ladies|queen|princess|goddess|girlie)\b", re.I)
+
+
 def _unsafe(line: str) -> bool:
     return (not _LETTER.search(line) or wcfi_bundle.prices(line) or wcfi_bundle.third_person(line)
-            or bool(_PROMISE.search(line.lower()))
+            or bool(_PROMISE.search(line.lower())) or bool(_HIM_AS_HER.search(line))
             or any(apply_word_restriction(line, spanish=es) != line for es in (False, True)))
 
 

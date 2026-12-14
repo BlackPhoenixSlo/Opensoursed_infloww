@@ -44,17 +44,23 @@ function NotificationsBody({ tab }: { tab: NotificationType }) {
   const { accountId } = useFanvueCreator();
   const reads = useFanvueReads(accountId);
   const query = buildNotificationsQuery(view);
-  const pages = useQueries({ queries: (query ?? []).map((p) => fanvueQuery(reads, accountId, "notifications", p)) });
-  const counts = useQuery(fanvueQuery(reads, accountId, "notificationCount"));
+  const pages = useQueries({ queries: (query ?? []).map((p, i) =>
+    fanvueQuery(reads, accountId, "notifications", i === 0 ? { ...p, include_counts: 1 } : p)) });
+  const first = pages[0];
+  const feedCounts = first?.data?.counts;
+  const counts = useQuery({
+    ...fanvueQuery(reads, accountId, "notificationCount"),
+    enabled: !!accountId && (!first || (!first.isPending && !feedCounts)),
+  });
   const frame = mergeFrames<NotificationsResp>(pages);
   const refusal = refusalOf(frame.error);
   const tabs = useManagerControl("/notifications/{type}#tabs", { refusal });
   const feed = useManagerControl("/notifications/{type}#list", { refusal });
   const lacked = useManagerControl(PAYOUTS_LACK);
-  const unread = useManagerControl("/notifications/{type}#unread", { refusal: refusalOf(counts.error) });
+  const unread = useManagerControl("/notifications/{type}#unread", { refusal: refusalOf(feedCounts ? null : counts.error) });
   const shown = NOTIFICATION_TABS[tab];
   const more = !!pages.at(-1)?.data?.hasMore && !frame.isFetching;
-  const counted = unread && !unread.greyed && !counts.error ? counts.data : undefined;
+  const counted = unread && !unread.greyed ? feedCounts ?? (counts.error ? undefined : counts.data) : undefined;
   const options: IfOption<NotificationType>[] = NOTIFICATION_TYPES.map((t) => {
     const spec = NOTIFICATION_TABS[t];
     const { label } = spec;

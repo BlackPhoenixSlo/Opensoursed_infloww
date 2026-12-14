@@ -175,10 +175,17 @@ async def case_price_edit_roundtrip() -> None:
 
     resp = await api.edit_item(3, {
         "account_id": aid,
-        "fields": {"suggested_price_cents": 1250},
+        "fields": {"suggested_price_cents": 1250, "notes": "Friday release"},
     })
     assert resp["item"]["suggested_price_cents"] == 1250, resp["item"]
     assert "suggested_price_cents" in resp["locked"], resp["locked"]
+    page = {"list": [{"id": 3, "type": "photo"}, {"id": 4, "type": "video"}], "hasMore": False}
+    live = await api.with_imported_details(aid, page, None)
+    assert live["list"][0]["_ai"]["notes"] == "Friday release"
+    assert live["list"][0]["_ai"]["suggested_price_cents"] == 1250
+    assert live["list"][1] == page["list"][1]
+    assert await api.with_imported_details(aid, page, set()) == page
+    assert "_ai" not in page["list"][0]
 
     item = await _item(aid, 3)
     assert item.suggested_price_cents == 1250, item.suggested_price_cents

@@ -209,7 +209,7 @@ FREE_VAULT = {**PRICED, 303: "$10"}
 def case_free_item_caption():
     pair = "c-free"
     gift = "this ones on me babe, just me in the mirror"
-    with _draft(text_style="formal"), _vault(FREE_VAULT):
+    with _draft(text_style="formal"), _vault(FREE_VAULT, approved_free=tuple(FREE_VAULT)):
         sold, _ = _turn(_body(pair, PICS), ["ok:mm ok i have something for u"], ASK)
         assert _settle(pair, sold["row_id"], "bought").status_code == 200
         _set(text_style="formal", caption_writer="caption")

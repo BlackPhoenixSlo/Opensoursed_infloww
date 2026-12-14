@@ -1,12 +1,12 @@
 "use client";
 
 import {
-  infiniteQueryOptions, useInfiniteQuery, useQuery, useQueryClient, type QueryClient,
+  infiniteQueryOptions, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient,
 } from "@tanstack/react-query";
 
 import { vaultListsKey, vaultMediaKey } from "@/hooks/useVaultMedia";
 import { type FanId } from "@/lib/fanId";
-import { relay, type RelayContext, type VaultMedia } from "@/lib/relay";
+import { relay, type RelayContext, type VaultMedia, type VaultMediaAi, type VaultMediaResp } from "@/lib/relay";
 import { readWithRid, type RidSink } from "@/lib/sendPerf";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { withinMs } from "@/lib/withinMs";
@@ -32,12 +32,12 @@ export function ofFoldersMirrorKey(accountId: string | null) {
   return ["vault-of-folders-mirror", accountId] as const;
 }
 
-export function useOfFoldersMirror(accountId: string | null, enabled = true) {
+export function useOfFoldersMirror(accountId: string | null, enabled = true, aiMedia = false) {
   return useQuery<{ list: OfFolderMirror[] }>({
-    queryKey: ofFoldersMirrorKey(accountId),
+    queryKey: aiMedia ? [...ofFoldersMirrorKey(accountId), "ai"] : ofFoldersMirrorKey(accountId),
     enabled: enabled && !!accountId,
     queryFn: () =>
-      relay.get(`/admin/vault-ai/of-folders?account_id=${encodeURIComponent(accountId!)}`),
+      relay.get(`/admin/vault-ai/of-folders?account_id=${encodeURIComponent(accountId!)}${aiMedia ? "&ai_media=1" : ""}`),
     staleTime: 60_000,
   });
 }
@@ -120,6 +120,7 @@ export interface MirrorItemsOpts {
   internalFolderId?: number | null;
   ofFolderId?: FanId | null;
   tags?: readonly string[];
+  aiMedia?: boolean;
   enabled?: boolean;
   onRead?: RidSink;
 }
@@ -134,6 +135,19 @@ export function mirrorItemsKey(accountId: string | null) {
   return ["vault-mirror-items", accountId] as const;
 }
 
+export function applyVaultItemEdit(qc: QueryClient, accountId: string, id: number, fields: VaultMediaAi) {
+  for (const queryKey of [mirrorItemsKey(accountId), vaultMediaKey(accountId)]) {
+    qc.setQueriesData<InfiniteData<VaultMediaResp>>({ queryKey }, (data) => {
+      if (!data?.pages?.some((page) => page.list?.some((m) => m.id === id))) return data;
+      return { ...data, pages: data.pages.map((page) => ({
+        ...page, list: page.list.map((m) => m.id === id ? { ...m, _ai: { ...m._ai, ...fields } } : m),
+      })) };
+    });
+  }
+  void qc.invalidateQueries({ queryKey: mirrorItemsKey(accountId) });
+  void qc.invalidateQueries({ queryKey: [...ofFoldersMirrorKey(accountId), "ai"] });
+}
+
 /** The one key, pager and fetcher for a mirror listing view: useMirrorItems'
  *  and a background Vault warm both take them from here. */
 export function mirrorItemsQuery(
@@ -142,10 +156,11 @@ export function mirrorItemsQuery(
 ) {
   const {
     accountId, type = "all", query = "", sort = "newest",
-    internalFolderId = null, ofFolderId = null, tags = NO_TAGS,
+    internalFolderId = null, ofFolderId = null, tags = NO_TAGS, aiMedia = false,
   } = opts;
   const q = query.trim();
-  const queryKey = [...mirrorItemsKey(accountId), type, sort, q, internalFolderId, ofFolderId, tags.join("\n")];
+  const queryKey = [...mirrorItemsKey(accountId), type, sort, q, internalFolderId, ofFolderId, tags.join("\n"),
+    ...(aiMedia ? ["ai"] : [])];
   return infiniteQueryOptions({
     queryKey,
     initialPageParam: 0,
@@ -161,6 +176,7 @@ export function mirrorItemsQuery(
       if (internalFolderId != null) p.set("internal_folder_id", String(internalFolderId));
       if (ofFolderId != null) p.set("of_folder_id", String(ofFolderId));
       for (const t of tags) p.append("tags", t);
+      if (aiMedia) p.set("ai_media", "1");
       const ctx: RelayContext = { priority, rid: undefined };
       const get = () => relay.get<MirrorResp>(`/admin/vault-ai/items?${p.toString()}`, ctx, signal);
       if (priority === "background") return asBackground(queryKey, get);

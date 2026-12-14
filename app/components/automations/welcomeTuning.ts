@@ -2,7 +2,7 @@ export type NumKey = "max_turns" | "reply_temperature" | "reply_max_chars" | "hi
   | "rate_after_exchanges" | "rate_discount_pct" | "bot_opener_pct" | "gif_only_pct"
   | "early_close_lead" | "early_tease_turns" | "haggle_tease_pct" | "haggle_max_nudges"
   | "sell_min" | "sell_max" | "sell_pct" | "rate_nopic_asks" | "rate_nopic_wait_min"
-  | "bot_max_fan_messages";
+  | "bot_max_fan_messages" | "old_fan_warmup";
 export type ListKey = "style_variants" | "breather_variants" | "bot_opener_lines" | "bot_rated_lines";
 export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_line" | "welcome_line"
   | "rate_nopic_caption" | "rate_reask_line" | "rate_discount_headline";
@@ -40,6 +40,7 @@ export interface TuningJson {
   rate_nopic_asks: number;
   rate_nopic_wait_min: number;
   bot_max_fan_messages: number;
+  old_fan_warmup: number;
   rate_nopic_caption: string;
   rate_reask_line: string;
   bot_opener_pct: number;
@@ -97,6 +98,7 @@ export interface TuningDraft {
   rate_nopic_asks: string;
   rate_nopic_wait_min: string;
   bot_max_fan_messages: string;
+  old_fan_warmup: string;
   rate_nopic_caption: string;
   rate_reask_line: string;
   bot_opener_pct: string;
@@ -143,7 +145,7 @@ export type TuningAction =
 export const NUM_KEYS: NumKey[] = ["max_turns", "reply_temperature", "reply_max_chars", "history_tail", "read_wpm",
   "rate_after_exchanges", "rate_discount_pct", "bot_opener_pct", "gif_only_pct", "early_close_lead",
   "early_tease_turns", "haggle_tease_pct", "haggle_max_nudges", "sell_min", "sell_max", "sell_pct", "rate_nopic_asks",
-  "rate_nopic_wait_min", "bot_max_fan_messages"];
+  "rate_nopic_wait_min", "bot_max_fan_messages", "old_fan_warmup"];
 export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines"];
 export const EMPTY_OK_LISTS: ListKey[] = ["bot_rated_lines"];
 const minLines = (k: ListKey) => (EMPTY_OK_LISTS.includes(k) ? 0 : 1);
@@ -254,6 +256,7 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     rate_nopic_asks: String(num(t.rate_nopic_asks, d.rate_nopic_asks)),
     rate_nopic_wait_min: String(num(t.rate_nopic_wait_min, d.rate_nopic_wait_min)),
     bot_max_fan_messages: String(num(t.bot_max_fan_messages, d.bot_max_fan_messages ?? 30)),
+    old_fan_warmup: String(num(t.old_fan_warmup, d.old_fan_warmup ?? 2)),
     rate_nopic_caption: text(t.rate_nopic_caption, d.rate_nopic_caption),
     rate_reask_line: text(t.rate_reask_line, d.rate_reask_line),
     bot_opener_pct: String(num(t.bot_opener_pct, d.bot_opener_pct)),
@@ -369,7 +372,7 @@ const LABELS: Record<TuningField, string> = {
   rate_pic: "Rate his pic", rate_after_exchanges: "Ask after", rate_discount_pct: "Discount",
   rate_ask_line: "Ask line", rate_discount_caption: "Discount caption", rate_unclear_line: "Clearer-pic line",
   rate_nopic_asks: "Asks before discount anyway", rate_nopic_wait_min: "Silent wait",
-  bot_max_fan_messages: "Bot chat cap", rate_nopic_caption: "No-pic caption",
+  bot_max_fan_messages: "Bot chat cap", old_fan_warmup: "Old fan replies", rate_nopic_caption: "No-pic caption",
   rate_reask_line: "Ask-again line",
   bot_opener_pct: "Bot opener %", bot_opener_lines: "Bot opener lines",
   bot_rated_lines: "Rated-fan bot lines", welcome_line: "Welcome message",

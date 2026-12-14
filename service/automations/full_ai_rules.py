@@ -780,6 +780,7 @@ def _switches() -> dict:
 
 
 _VAULT_SWITCHES = {
+    "hide_standard_folders": "hide automatic category folders in the vault while retaining their internal review holds",
     "folder_price_final": "a saved folder price is the final price of a paid offer: no price Jev, no tease "
                           "price, no haggle on folder-priced media (Sell executor, Price Jev)",
     "standard_folders": "the standard category folders exist and media in their Needs Review folder is not for "

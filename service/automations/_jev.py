@@ -90,12 +90,12 @@ def wcfi_client(key: str) -> Any:
 
 async def ask_one(client_of: Any, account_id: str | None, st: dict[str, Any], questions: dict[str, Any],
                   model: str, timeout_s: float | None, error: type[Exception],
-                  headers: dict[str, str] | None = None) -> tuple[Any, int]:
+                  headers: dict[str, str] | None = None, key: str | None = None) -> tuple[Any, int]:
     from tenant_keys import typesafe_key_for
     if timeout_s is not None and timeout_s <= 0:
         raise error("deadline")
     try:
-        key = await typesafe_key_for(account_id)
+        key = key or await typesafe_key_for(account_id)
         if not key:
             raise error("no TypeSafe key (agency or TYPESAFE_API_KEY)")
         t0 = time.perf_counter()

@@ -258,9 +258,11 @@ class PrivacyShimClient(PrivacyClient):
         return self._room_of[fan]
 
     def send_message(self, chat_id: str | int, text: str, **kwargs: Any) -> dict:
+        import relay_shim
         import send_tripwire
         from privacy_ws import PrivacySendRefused, PrivacyWebSocket
 
+        text = relay_shim.outbound_text(text)
         check_sendable(**kwargs)
         budget = send_tripwire.budget()
         if budget is None:
@@ -277,6 +279,7 @@ class PrivacyShimClient(PrivacyClient):
 
     def send_mass_message(self, *, text: str, included_users: Iterable[int], excluded_users: Iterable[int] = (),
                           **kwargs: Any) -> dict:
+        import relay_shim
         import send_ops
         import send_tripwire
         from privacy_ws import PrivacySendRefused, PrivacyWebSocket
@@ -287,6 +290,7 @@ class PrivacyShimClient(PrivacyClient):
             raise send_ops.SendRefused(503, refused)
         if refused := broadcast_branch_refusal(kwargs, None, method=method, fan_ids=True):
             raise PrivacyBlocked(refused, reason=refused)
+        text = relay_shim.outbound_text(text)
         budget = send_tripwire.budget()
         if budget is None:
             raise send_tripwire.UnclaimedSend(method)

@@ -107,6 +107,18 @@ const dayLink = (label: RegExp) => screen.getByRole("link", { name: label });
 const noRefresh = (m: Mock) => expect(JSON.stringify(m.mock.calls)).not.toContain("refresh");
 
 describe("Queue month", () => {
+  it("uses the calendar's mass rows without opening the mass queue", async () => {
+    const fixtures = fixtureFanvueReads();
+    schedImpl = async () => ({
+      ...await fixtures.schedules(),
+      massQueue: { list: (await fixtures.massMessages()).list, partial: false },
+    });
+    await openRoute("/fanvue-manager/queue?creator=fv-a");
+    expect(await screen.findByRole("link", { name: /November 16, 2026, 2 scheduled/ })).toBeInTheDocument();
+    expect(reads().schedules.mock.calls).toEqual([[NOV.schedules]]);
+    expect(reads().massMessages).not.toHaveBeenCalled();
+  });
+
   it("opens on this month: reads match buildQuery and days count posts plus mass messages", async () => {
     await openRoute("/fanvue-manager/queue?creator=fv-a");
     expect(await screen.findByRole("link", { name: /November 16, 2026, 2 scheduled/ })).toBeInTheDocument();

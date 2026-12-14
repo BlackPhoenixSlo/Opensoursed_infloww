@@ -278,6 +278,9 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
         if funnel is not None and not int_list(payload.get("media_files")):
             opener_media, _ = await _opener_media(funnel.id, account_id, s)
     included, excluded = smd.seed(payload, list_members, exclude_members)
+    if attr_kind != "send_mass_message" or ax.current_rule_id() is not None:
+        from fan_reply_control import stopped_fans
+        excluded = [*excluded, *sorted(await stopped_fans(account_id))]
 
     from audiences import (
         BROADCAST_DEFAULT_INBOUND_H,

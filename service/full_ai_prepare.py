@@ -32,6 +32,7 @@ FOLDER_DEFAULTS: dict[str, Any] = {"keep": vault_scripts.DEFAULT_KEEP_SCRIPTS, "
 STOPPED = "not run: an earlier step stopped the chain"
 FEET = vault_pack_picker.category("feet")
 CHUNK = 2000
+DESCRIBE_MODEL = "qwen3-vl-30b"
 
 _running: set[str] = set()
 _runs: dict[str, dict[str, Any]] = {}
@@ -91,7 +92,7 @@ async def _harvest(account_id: str, facts: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _budget_sentence(account_id: str) -> str:
-    return (await vault_ai_vision._vision_budget(account_id))["blocked_reason"]
+    return (await vault_ai_vision._vision_budget(account_id, DESCRIBE_MODEL))["blocked_reason"]
 
 
 async def _sweep_failure(account_id: str, prog: dict[str, Any] | None) -> str | None:
@@ -132,7 +133,7 @@ async def _describe(account_id: str, facts: dict[str, Any], progress=lambda coun
     left = facts["undescribed"]
     while left:
         try:
-            await vault_ai_vision._claim_describe(account_id, "qwen3-vl-30b")
+            await vault_ai_vision._claim_describe(account_id, DESCRIBE_MODEL)
         except HTTPException as e:
             if e.status_code == 409:
                 return _step("describe", "busy", "a describe sweep is already running", counts)
@@ -142,7 +143,8 @@ async def _describe(account_id: str, facts: dict[str, Any], progress=lambda coun
         except llm_client.LLMKeyError:
             return _step("describe", "failed", await _budget_sentence(account_id), counts)
         vault_ai_vision._describe_progress.pop(account_id, None)
-        await vault_ai_vision._run_describe_all(account_id, "undescribed", limit=CHUNK)
+        await vault_ai_vision._run_describe_all(account_id, "undescribed", model=DESCRIBE_MODEL, limit=CHUNK,
+                                                legacy=True)
         prog = vault_ai_vision._describe_progress.get(account_id)
         _add(counts, prog)
         stop = await _sweep_failure(account_id, prog)
@@ -154,7 +156,7 @@ async def _describe(account_id: str, facts: dict[str, Any], progress=lambda coun
             break
     todo = await vault_ai_vision._flags_todo(account_id, limit=CHUNK)
     while todo:
-        budget = await vault_ai_vision._vision_budget(account_id)
+        budget = await vault_ai_vision._vision_budget(account_id, DESCRIBE_MODEL)
         if budget["key_missing"]:
             return _step("describe", "failed", budget["blocked_reason"], counts)
         if not vault_ai_vision.claim_flags(account_id):

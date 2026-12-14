@@ -757,7 +757,7 @@ describe("/creators/leaks first screen: what fans see", () => {
     open();
     const { container } = renderWithProviders(<Page />);
     const top = await sites();
-    expect(container.querySelector("[data-number-line]")!.textContent).toBe("78Leaks+1 new· 8 live now");
+    expect(container.querySelector("[data-number-line]")!.textContent).toBe("78leak linkson 12 sites · 78 pages+1 new· 8 live now");
     expect(container.querySelector('dl[aria-label="Counts"]')).toBeNull();
     expect(screen.queryByRole("region", { name: "What fans see on Google" })).toBeNull();
     expect(container.querySelector("[data-hero] img")).toBeNull();
@@ -798,7 +798,7 @@ describe("/creators/leaks first screen: what fans see", () => {
     });
     const { container } = renderWithProviders(<Page />);
     await sites();
-    expect(container.querySelector("[data-number-line]")?.textContent).toMatch(/^78Leaks/);
+    expect(container.querySelector("[data-number-line]")?.textContent).toMatch(/^78leak links/);
   });
 
   it("labels Top sites as loaded results when more leaks exist", async () => {
@@ -811,7 +811,7 @@ describe("/creators/leaks first screen: what fans see", () => {
     open({ "/admin/leaks/watches/acc-a": drill(REAL, "next") });
     const { container } = renderWithProviders(<Page />);
     expect((await screen.findByRole("tab", { name: /^Leaks/ })).textContent).toBe("Leaks78+");
-    expect(container.querySelector("[data-number-line]")?.textContent).toMatch(/^78\+Leaks/);
+    expect(container.querySelector("[data-number-line]")?.textContent).toMatch(/^78\+leak links/);
   });
 
   it("keeps Top sites partial when a repeated cursor stops pagination", async () => {

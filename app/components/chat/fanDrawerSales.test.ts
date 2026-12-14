@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 import { type PpvHistoryItem } from "@/hooks/useFanPpvHistory";
 import {
-  buildSaleRows, chartGeometry, chartStatus, fmtChartDate, fmtSummDollars, formatAccounting, ppvStats,
-  ppvTimeline, priceMatchScore, salesSummary, smoothPath, spendDetail, spendKindLabel, timelineWindow, tipAvgCents, totalSpendText,
+  buildSaleRows, chartGeometry, chartStatus, fmtChartDate, fmtSummDollars, formatAccounting,
+  ppvTimeline, priceMatchScore, salesSummary, smoothPath, spendDetail, spendKindLabel, tipAvgCents, totalSpendText,
   unsoldOf, yTicks, type PpvPoint,
 } from "./fanDrawerSales";
 
@@ -168,28 +168,7 @@ describe("ppvTimeline", () => {
   });
 });
 
-describe("ppvStats", () => {
-  it.each<[string, PpvPoint[], number | undefined, object]>([
-    ["empty", [], undefined, { all: 0, bought: 0, pct: null, maxCents: null, minCents: null }],
-    ["buy rate and range",
-      [pt("a", 500, "x"), pt("b", 2000, "x", false), pt("c", 1000, "x")], undefined,
-      { all: 3, bought: 2, pct: 67, maxCents: 2000, minCents: 500 }],
-    ["window keeps the newest",
-      [pt("a", 9900, "x"), pt("b", 2000, "x", false), pt("c", 1000, "x")], 2,
-      { all: 2, bought: 1, pct: 50, maxCents: 2000, minCents: 1000 }],
-  ])("%s", (_name, pts, window, want) => {
-    expect(ppvStats(pts, window)).toEqual(want);
-  });
-});
-
-it("keeps older ledger-only sales out of the chart stats until the media window covers them", () => {
-  const all = [media(1, 10, "2026-05-01T00:00:00Z", { isOpened: false })];
-  const points = ppvTimeline(all, [], [tx(1, 9000, "2026-04-01T00:00:00Z", { message_id: 9 })], 2);
-  expect(ppvStats(timelineWindow(points, all, true))).toMatchObject({ pct: 0, maxCents: 1000 });
-  expect(ppvStats(timelineWindow(points, all, false))).toMatchObject({ pct: 50, maxCents: 9000 });
-});
-
-it("cuts off older sends from both purchase sources while creator media has more pages", () => {
+it("a ledger sale of an older send keeps its send time and purchase time", () => {
   const cutoff = "2026-05-01T00:00:00Z";
   const sent = "2026-04-01T00:00:00Z";
   const purchased = "2026-05-02T00:00:00Z";
@@ -197,22 +176,20 @@ it("cuts off older sends from both purchase sources while creator media has more
   const points = ppvTimeline(all, [media(2, 20, sent)], [
     tx(1, 6000, purchased, { message_id: 3, sent_at: sent }),
   ], 2);
-  expect(ppvStats(timelineWindow(points, all, true))).toMatchObject({ pct: 0, maxCents: 1000 });
-  expect(ppvStats(timelineWindow(points, all, false))).toMatchObject({ pct: 67, maxCents: 6000 });
   expect(points.find((point) => point.ofMessageId === 3)).toMatchObject({ at: sent, purchasedAt: purchased });
 });
 
 describe("salesSummary", () => {
-  const recent = { count: 10, bought: 2, buy_rate_pct: 20, highest_cents: 2500, lowest_cents: 750, currency: null };
-  const stats = ppvStats([pt("a", 900, null)]);
+  const recent = { count: 82, bought: 0, buy_rate_pct: 0, highest_cents: 2500, lowest_cents: 750, currency: null };
   it.each([
-    [true, false, false, null, null],
-    [true, false, true, 100, { max: 900, min: 900 }],
-    [false, false, false, 20, { max: 2500, min: 750 }],
-    [true, true, true, 20, { max: 2500, min: 750 }],
-  ] as const)("media=%s failed=%s settled=%s", (canMedia, mediaFailed, settled, pct, range) => {
-    const summary = salesSummary({ canMedia, mediaFailed, settled, stats, recent });
-    expect(summary.buyRate?.pct ?? null).toBe(pct);
+    ["no insights yet", undefined, null, null],
+    ["no manual PPVs", { ...recent, count: 0, buy_rate_pct: null, highest_cents: null, lowest_cents: null }, null, null],
+    ["0/82 still shows", recent, { bought: 0, all: 82, pct: 0 }, { max: 2500, min: 750 }],
+    ["server counts win", { ...recent, count: 10, bought: 2, buy_rate_pct: 20 }, { bought: 2, all: 10, pct: 20 },
+      { max: 2500, min: 750 }],
+  ] as const)("%s", (_name, given, rate, range) => {
+    const summary = salesSummary(given);
+    expect(summary.buyRate).toEqual(rate);
     expect(summary.priceRange).toEqual(range);
   });
 });

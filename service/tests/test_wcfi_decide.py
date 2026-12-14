@@ -42,6 +42,21 @@ def case_one_row_per_reason() -> None:
     assert {r.reason for _, r in ALL if r.durable} == {"spent", "too_long"}
 
 
+def case_old_fan_warmup_before_closing_ppv() -> None:
+    past = replace(OK, fan_msg_n=40, closing_due=True, warmup=2)
+    rows = [
+        ({"replies": 0}, Ask()),
+        ({"replies": 1}, Ask()),
+        ({"replies": 2}, ClosePpv("too_long", 10)),
+        ({"replies": 0, "content_ask": True}, ClosePpv("too_long", 10)),
+        ({"replies": 0, "warmup": 0}, ClosePpv("too_long", 10)),
+        ({"replies": 0, "closing_due": False}, Skip("too_long")),
+    ]
+    for kw, want in rows:
+        got = decide(replace(past, **kw))
+        assert got == want, (kw, got, want)
+
+
 def case_precedence() -> None:
     tripped: dict = {}
     for kw, _ in ALL:

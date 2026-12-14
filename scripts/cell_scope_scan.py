@@ -70,6 +70,13 @@ NAMED = {
     "POST /admin/vault-ai/standard-folders/sync": ("model", "body", "names its Creator in the body (account_id)"),
     "POST /admin/perflog/ingest": ("cell_local", "none", "this tab's perf beacons, stored on the Relay that takes them "
                                                           "(Control in cell mode); accountId is only a soft tag"),
+    "GET /admin/training/real-chats": ("closed", "none", "reads one Creator's chats (Creator's Cell) but checks the "
+                                                         "trainer on Control; no Cell holds both"),
+    "POST /admin/training/real-review": ("closed", "none", "AI review of one Creator's chat (Creator's Cell) billed to "
+                                                           "the Agency's keys and budget (Control); no Cell holds both"),
+    "POST /admin/training/practice/copy-scripts": (
+        "closed", "none", "reads one Creator's Full AI config (Creator data) and writes the Agency's training config "
+                          "(Control); no Cell holds both"),
     "POST /admin/stats/shift-sales": (
         "fanin", "none", "Data Cells credit posted Control clock events. Unavailable Cells leave earnings marked incomplete.",
         "fail"),
@@ -88,7 +95,7 @@ AGENCY_PREFIXES = (
     "/admin/users", "/admin/shifts", "/admin/clock", "/admin/payroll", "/admin/settings", "/admin/notifications",
     "/admin/roles", "/admin/permissions", "/admin/blacklist", "/admin/sensitive-words", "/admin/llm-keys",
     "/admin/owner-tokens", "/admin/bio-pages", "/admin/ultra", "/admin/me", "/admin/agency-notifications",
-    "/admin/assistant", "/admin/my-llm-keys", "/admin/impersonate", "/admin/mcp",
+    "/admin/assistant", "/admin/my-llm-keys", "/admin/impersonate", "/admin/mcp", "/admin/training", "/hire/",
 )
 FANIN_HINTS = ("all_accounts", "accounts", "account_ids")
 CELL_LOCAL_PREFIXES = (
@@ -118,6 +125,7 @@ JOBS = {
     "of-stats-daily": ("model", "db", "per-Creator OF stats snapshot"),
     "automation-exec": ("model", "db", "drains due automation jobs for every Creator in the DB"),
     "chat-sweep-cadence": ("model", "registry", "per-Creator chat sweep"),
+    "auto-mute-cadence": ("model", "registry", "per-Creator auto-mute sweep"),
     "online-ids-warm": ("model", "db", "per-Creator online fans warm read from live_account_ids"),
     "shared-refresher": ("model", "db", "per-Creator shared fetch refresher"),
     "badge-reads": ("model", "registry", "per-Creator unread badge"),
@@ -143,6 +151,7 @@ JOBS = {
     "storyboard-evictor": ("cell_local", "none", "file cache eviction"),
     "img-cache-evictor": ("cell_local", "none", "file cache eviction"),
     "perflog-evictor": ("cell_local", "none", "perflog eviction"),
+    "error-groups-flush": ("cell_local", "none", "flushes this Relay's grouped errors into error_groups"),
     "of-learned-words": ("cell_local", "db", "reloads this DB's words OF refused into this process"),
     "payload-size-cap": ("cell_local", "none", "row retention on this DB"),
     "audit-retention-evictor": ("cell_local", "none", "row retention on this DB"),
@@ -434,6 +443,8 @@ def _auth(path: str, unauth: set[str]) -> str:
         return "share"
     if path.startswith("/chatter/"):
         return "chatter"
+    if path.startswith("/hire/"):
+        return "public"
     if path.startswith(("/admin/mcp", "/fleet", "/admin/fleet", "/api/cell/reservations/")):
         return "bearer"
     if re.search(r"/(sign-in|oauth|register|invite)(/|$)", path):
@@ -457,6 +468,12 @@ def draft_route(key: str, f: dict, agency_writes: dict, unauth: set[str]) -> dic
 
     if writes:
         return row("agency_writes", "agency", "none", f"probe saw agency writes: {', '.join(writes)}")
+    if key in NAMED:
+        scope, creator_key, why, *partial = NAMED[key]
+        route = row("named", scope, creator_key, why, *partial)
+        if scope == "model" and creator_key in {"header", "body"} and method not in {"GET", "HEAD", "OPTIONS"}:
+            route["target"] = "creator"
+        return route
     if any(path == prefix.rstrip("/") or path.startswith(prefix.rstrip("/") + "/") for prefix in AGENCY_PREFIXES):
         return row("agency_prefix", "agency", "none", "agency people/settings; writes go to the control Cell")
     if f["kind"] == "docs":
@@ -472,12 +489,6 @@ def draft_route(key: str, f: dict, agency_writes: dict, unauth: set[str]) -> dic
         return row("public", "public", "none", "OAuth discovery document")
     if key in EXPLICIT_TARGET:
         return row("named", "cell_local", "none", EXPLICIT_TARGET[key]) | {"target": "explicit"}
-    if key in NAMED:
-        scope, creator_key, why, *partial = NAMED[key]
-        route = row("named", scope, creator_key, why, *partial)
-        if scope == "model" and creator_key in {"header", "body"} and method not in {"GET", "HEAD", "OPTIONS"}:
-            route["target"] = "creator"
-        return route
     if "account_id" in f.get("path_params", ()):
         return row("path", "model", "path", "names its Creator in the path")
     if any(q in FANIN_HINTS for q in f.get("query", ())):

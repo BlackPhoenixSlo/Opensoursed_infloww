@@ -74,7 +74,7 @@ def _sample(tool: td.Tool, template: str) -> str:
 
 
 def case_paths_full_match() -> None:
-    allow = token_auth.allowlist()
+    allow = token_auth.allowlist(td.FULL_ACCESS)
     for t in td.TOOLS:
         scope = {"type": "http", "method": t.method, "path": _sample(t, t.path), "root_path": ""}
         got, _ = token_auth.matched(scope, server.app.routes)

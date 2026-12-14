@@ -15,7 +15,8 @@ export function useFlags(): FeatureFlags | undefined {
   if (q.isPending || q.isPlaceholderData) return undefined;
   const stored = q.data?.flags;
   const flags: FeatureFlags = !stored ? NO_FLAGS
-    : stored.fanvue_manager === undefined ? { ...stored, fanvue_manager: true } : stored as FeatureFlags;
+    : stored.fanvue_manager === undefined || stored.training === undefined
+      ? { ...stored, fanvue_manager: stored.fanvue_manager ?? true, training: stored.training ?? true } : stored as FeatureFlags;
   const absent = mirrorAbsent();
   const off = MIRROR_FLAGS.filter((f) => flags[f] && (q.isError || absent[f]));
   if (off.length === 0) return flags;

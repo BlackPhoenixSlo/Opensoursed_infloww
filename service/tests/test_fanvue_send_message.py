@@ -713,5 +713,38 @@ async def case_ready_media_of_a_type_a_dm_cannot_carry_is_a_named_refusal_not_a_
     assert _sends(start) == [] and _op_state(FAN_PROC, op) == "refused", (_sends(start), _op_state(FAN_PROC, op))
 
 
+async def case_cell_mode_unclaimed_fanvue_dm_refuses_before_wire_and_legacy_refresh_checks_placement():
+    import json
+    import cell_mode
+    from fanvue_client import FanvueGrantBusy
+    from pathlib import Path
+    import tempfile
+
+    with patch.dict(os.environ, _CELL):
+        start = len(FAKE.calls)
+        r = _send(FAN_EDGE, "unclaimed text")
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "unclaimed_send", (r.status_code, r.text)
+        assert _sends(start) == [], _sends(start)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pl = Path(tmp) / "placement.json"
+        doc = {"schema": 1, "agency": "acme", "accounts": {f"fanvue:{A}": "s00"},
+               "cells": {"s00": {"role": "data", "legacy": True, "state": "live", "epoch": 1}}}
+        pl.write_text(json.dumps(doc))
+        env = {"OI_LEGACY_CELL": "acme", "OI_CELL_ID": "s00", "OI_EPOCH": "1", "OI_ACCOUNTS": f"fanvue:{A}"}
+        with patch.dict(os.environ, env), patch.object(cell_mode, "LEGACY_PLACEMENT_PATH", pl):
+            os.environ.pop("OI_CELL_MAP", None)
+            with fanvue_backend._refresh_scope(A) as check_owner:
+                assert check_owner is not None
+                check_owner()
+                doc["accounts"][f"fanvue:{A}"] = "s01"
+                pl.write_text(json.dumps(doc))
+                try:
+                    check_owner()
+                    raise AssertionError("stale legacy owner was allowed to refresh")
+                except FanvueGrantBusy as e:
+                    assert e.code == "not_owner"
+
+
 if __name__ == "__main__":
     _harness.run()

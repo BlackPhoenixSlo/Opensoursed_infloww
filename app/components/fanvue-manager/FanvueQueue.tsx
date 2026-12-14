@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueries, type UseQueryOptions } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -49,17 +49,21 @@ function useQueueReads(query: QueueQuery | null) {
   const { accountId } = useFanvueCreator();
   const reads = useFanvueReads(accountId);
   const mass = query?.massMessages;
-  const queries: UseQueryOptions<SchedulesResp | QueueMass, Error, SchedulesResp | QueueMass, readonly unknown[]>[] = !query ? [] : [
-    fanvueQuery(reads, accountId, "schedules", query.schedules),
-    ...(mass ? [{
-      ...fanvueQuery(reads, accountId, "massMessages"),
-      queryKey: ["fanvue-manager", accountId, "massMessages", mass],
-      queryFn: () => readQueueMass((p) => reads.massMessages(p), mass),
-    }] : []),
-  ];
-  const results = useQueries({ queries });
-  const frame = mergeFrames<SchedulesResp | QueueMass>(results);
-  return { frame: { ...frame, data: frame.data as QueueData | undefined }, refusal: refusalOf(frame.error) };
+  const schedules = useQuery({
+    ...fanvueQuery(reads, accountId, "schedules", query?.schedules),
+    enabled: !!accountId && !!query,
+  });
+  const needsFallback = !!mass && !!schedules.data && !schedules.data.massQueue;
+  const fallback = useQuery({
+    ...fanvueQuery(reads, accountId, "massMessages"),
+    queryKey: ["fanvue-manager", accountId, "massMessages", mass],
+    enabled: !!accountId && needsFallback,
+    queryFn: () => readQueueMass((p) => reads.massMessages(p), mass!),
+  });
+  const frame = mergeFrames<SchedulesResp | QueueMass>(!query ? [] : needsFallback ? [schedules, fallback] : [schedules]);
+  const data: QueueData | undefined = schedules.data && frame.data
+    ? [schedules.data, mass ? schedules.data.massQueue ?? fallback.data : undefined] : undefined;
+  return { frame: { ...frame, data }, refusal: refusalOf(frame.error) };
 }
 
 const massOf = (d: QueueData) => d[1]?.list ?? [];

@@ -94,6 +94,14 @@ def case_pure_mint_digest_verdict() -> None:
     assert t.startswith("ifw_") and LEAK_RE.fullmatch(t), t
     assert owner_tokens.mint() != t
     assert owner_tokens.digest(t) == hashlib.sha256(t.encode()).hexdigest()
+    rt = owner_tokens.mint("read")
+    assert rt.startswith("ifw_r_") and LEAK_RE.fullmatch(rt) and owner_tokens.is_read_token(rt), rt
+    assert owner_tokens.digest(rt) != hashlib.sha256(rt.encode()).hexdigest()
+    assert owner_tokens.bearer(f"Bearer {rt}") == rt and owner_tokens.hint(rt) == "ifw_r_…" + rt[-4:]
+    legacy_full_r = "ifw_r_" + "A" * 41
+    assert not owner_tokens.is_read_token(legacy_full_r)
+    assert owner_tokens.digest(legacy_full_r) == hashlib.sha256(legacy_full_r.encode()).hexdigest()
+    assert owner_tokens.hint(legacy_full_r) == "ifw_…" + legacy_full_r[-4:]
     assert owner_tokens.hint(t) == "ifw_…" + t[-4:]
     assert owner_tokens.bearer(f"Bearer {t}") == t
     assert owner_tokens.bearer(f"bearer {t}") == t
@@ -117,7 +125,9 @@ def case_pure_mint_digest_verdict() -> None:
 
 def case_allowlist() -> None:
     want = {
-        ("GET", "/admin/accounts"), ("GET", "/admin/automation-kinds"), ("GET", "/admin/automation-rules"),
+        ("GET", "/admin/accounts"), ("GET", "/admin/ingest/transactions/health"),
+        ("GET", "/admin/clara/fan-chat"), ("GET", "/admin/clara/bot-decisions"), ("GET", "/admin/clara/bot-health"),
+        ("GET", "/admin/automation-kinds"), ("GET", "/admin/automation-rules"),
         ("GET", "/admin/bio-pages"), ("POST", "/admin/bio-pages"), ("GET", "/admin/bio-pages/{pid}"),
         ("POST", "/admin/bio-pages/{pid}/avatar/vault"), ("POST", "/admin/bio-pages/{pid}/background/vault"),
         ("POST", "/admin/bio-pages/{pid}/links"),
@@ -128,14 +138,14 @@ def case_allowlist() -> None:
         ("GET", "/admin/vault-ai/describe-all/status"),
         ("GET", "/admin/vault-ai/items"), ("GET", "/admin/vault-ai/of-folders"), ("POST", "/admin/vault-ai/of-folders"),
         ("POST", "/admin/vault-ai/of-folders/{list_id}/add")}
-    assert token_auth.allowlist() == want, token_auth.allowlist() ^ want
+    assert token_auth.allowlist(td.FULL_ACCESS) == want, token_auth.allowlist(td.FULL_ACCESS) ^ want
     real = {(m, r.path) for r in server.app.routes for m in getattr(r, "methods", None) or ()}
     assert want <= real, want - real
     send = td.Tool("zz_send", "t", "POST", "/admin/zz-send", td.NoArgs, "send")
     saved = td.TOOLS
     td.TOOLS = saved + (send,)
     try:
-        assert ("POST", "/admin/zz-send") not in token_auth.allowlist()
+        assert ("POST", "/admin/zz-send") not in token_auth.allowlist(td.FULL_ACCESS)
     finally:
         td.TOOLS = saved
 
@@ -281,7 +291,7 @@ _SAMPLE = {"int": "1", "float": "1.5", "path": "x/y", "uuid": "00000000-0000-000
 
 def case_every_route_refused() -> None:
     tok = _mint(ALICE)["token"]
-    allowed = token_auth.allowlist()
+    allowed = token_auth.allowlist(td.FULL_ACCESS)
     checked, leaks = 0, []
     for route in server.app.routes:
         if isinstance(route, WebSocketRoute):

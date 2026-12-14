@@ -85,7 +85,7 @@ async def _snapshot() -> dict:
 
 def _rule(steps: dict | None, enabled: bool = False) -> None:
     if steps is not None and ("tuning" in steps or "closing_ppv_media_ids" in steps):
-        steps = {**steps, "tuning": {"react_first_on": False, **steps.get("tuning", {})}}
+        steps = {**steps, "tuning": {"react_first_on": False, "old_fan_warmup": 0, **steps.get("tuning", {})}}
 
     async def go():
         async with get_session() as s:
@@ -408,7 +408,7 @@ def case_no_rule_closes_from_all_folders():
     with patch.object(wb, "vault_pool", pool), patch.object(wo, "folder_media", folder), \
             patch.object(wo, "dupe_groups", no_dupes), patch.object(wb, "tease_items", items), \
             patch.object(ij, "pick_offer", pick):
-        r, _ = _post(_body(msgs))
+        r, _ = _post(_body(msgs, {"turn_counter": 9}))
     got = r.json()
     assert r.status_code == 200 and got["done"] is True, got
     assert got["closing_ppv"] and got["closing_ppv"]["offer"] == "feet", got
@@ -473,7 +473,7 @@ def case_offer_folder_without_tease_items_says_no_tease_not_nothing_left():
     async def unreadable(_aid, _ref):
         raise ValueError("bad ref")
     _rule({"max_fan_messages": 3, "closing_ppv_price_cents": 1000, "bundle_photos": 0, "bundle_videos": 0,
-           "closing_offers": [{"label": "spicy", "ref": "vf:7", "explicit": True}]})
+           "closing_offers": [{"label": "spicy", "ref": "vf:7", "explicit": True}], "tuning": {}})
     for extra, want in (
             ((), {"why": "no_tease", "items": 3, "described": 2}),
             (((wb, "tease_items", tease), (wo, "gone_media", all_gone)), {"why": "nothing_left", "items": 3, "described": 2}),
@@ -1656,13 +1656,16 @@ def case_bot_under_18_flags_and_not_a_dick_pic_chats_on():
     assert got["done"] is False and got["parts"] == [REPLY] and got["fan_state"]["bot"]["rated"] is False, got
 
 
-def case_rated_by_the_bot_the_close_never_asks():
+def case_rated_by_the_bot_the_close_never_asks_and_sends_the_first_discount():
     _rule({**PPV, "max_fan_messages": 10})
-    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "nice"), ("out", "hehe"), ("in", "so what else")]
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "can i get a lil discount")]
     with _Rate():
-        r, _ = _post(_body(msgs, fan_state={"rate": STEP, "bot": {"asked_n": 1, "rated": True}}))
+        r, llm = _post(_body(msgs, fan_state={"rate": STEP, "bot": {"asked_n": 1, "rated": True}}))
     got = r.json()
-    assert got["done"] is True and got["reason"] == "no_pic", got
+    disc = got["rate"]["discount_ppv"]
+    assert got["done"] is False and got["parts"] == [] and got["rate"]["step"] == "rated" and llm.calls == [], got
+    assert disc["price_cents"] == 600 and disc["pct"] == 60, disc
+    assert got["fan_state"]["rate"]["discounts"] == 1 and got["fan_state"]["rate"]["first_discount_cents"] == 600, got
 
 
 def case_rated_before_a_pic_after_the_close_is_rerated_with_no_second_discount():
@@ -1670,13 +1673,17 @@ def case_rated_before_a_pic_after_the_close_is_rerated_with_no_second_discount()
     msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "another one")]
     old = {"bucket": "cute", "score": 8, "desc": "an older one", "at": "2026-01-01T00:00:00",
            "fields": {**FIELDS, "state": "soft"}}
-    for state in ({"bot": {"asked_n": 1, "rated": True}}, {"ratings": [old]}):
-        with _Rate("big") as fake:
-            r, llm = _post({**_body(msgs, fan_state={"rate": STEP, **state}), "photo": _jpeg()},
-                           FakeLLM(reply=RATING))
-        got = r.json()
-        assert got["done"] is True and got["reason"] == "rerated" and got["parts"] == [RICH_RATING], got
-        assert fake.judged and got["rate"]["discount_ppv"] is None, got
+    with _Rate("big") as fake:
+        got = _post({**_body(msgs, fan_state={"rate": STEP, "bot": {"asked_n": 1, "rated": True}}),
+                     "photo": _jpeg()}, FakeLLM(reply=RATING))[0].json()
+    assert got["done"] is False and got["parts"] == [RICH_RATING] and got["rate"]["step"] == "rated", got
+    assert fake.judged and got["rate"]["discount_ppv"]["price_cents"] == 600, got
+    with _Rate("big") as fake:
+        r, llm = _post({**_body(msgs, fan_state={"rate": STEP, "ratings": [old]}), "photo": _jpeg()},
+                       FakeLLM(reply=RATING))
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "rerated" and got["parts"] == [RICH_RATING], got
+    assert fake.judged and got["rate"]["discount_ppv"] is None, got
     user = [c["messages"][1]["content"] for c in llm.calls if not c.get("response_format")][0]
     assert "DIFFERENT THIS TIME: hard this time (last one soft)\n" in user, user
     assert [x["bucket"] for x in got["fan_state"]["ratings"]] == ["big", "cute"], got["fan_state"]
@@ -1709,7 +1716,7 @@ def case_rated_before_the_bot_arm_and_the_ask_never_come():
     msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "nice"), ("out", "hehe"), ("in", "so what else")]
     with _Rate():
         got = _post(_body(msgs, fan_state={"rate": STEP, "ratings": [old]}))[0].json()
-    assert got["done"] is True and got["reason"] == "no_pic", got
+    assert got["done"] is True and got["reason"] == "graduated", got
 
 
 def case_asking_if_bot_checks_keys_even_with_the_arm_off():
@@ -1749,6 +1756,25 @@ def case_rated_fan_asking_if_bot_gets_the_rated_lines_once():
     with _Rate():
         got = _post(_body(ASKED, fan_state={"ratings": [OLD]}))[0].json()
     assert got["parts"] == [REPLY] and got["bot"] is None, got
+
+
+def case_a_photo_outside_the_rating_still_reaches_the_writer():
+    _rule({**PPV, "max_fan_messages": 10})
+    msgs = [("out", "heyy thanks for subbing"), ("in", "hey")]
+    statue = AsyncMock(return_value=("a marble statue of a man", "m"))
+    fs: dict = {}
+    with _Rate() as fake, patch.object(inbound_describe, "describe_upload", statue):
+        r, llm = _post({**_body([*msgs, ("out", "whats up"), ("in", "here")], fan_state=fs), "photo": _jpeg()})
+    assert not fake.judged, fake.judged
+    msgs = [*msgs, ("out", "whats up")]
+    got = r.json()
+    assert got["photo_desc"] == "a marble statue of a man" and got["parts"] == [REPLY], got
+    assert "here [he sent: a marble statue of a man]" in json.dumps(llm.calls[-1]["messages"]), llm.calls[-1]
+    body = _body([*msgs, ("in", "here"), ("out", REPLY), ("in", "I just did")], fan_state=fs)
+    body["messages"][-3]["desc"] = got["photo_desc"]
+    with _Rate():
+        _, llm = _post(body)
+    assert "[he sent: a marble statue of a man]" in json.dumps(llm.calls[-1]["messages"]), llm.calls[-1]
 
 
 def case_rated_ask_waiting_for_the_package_pic_forces_no_gif():
@@ -1895,14 +1921,12 @@ def case_discounted_fan_photo_with_a_cheaper_ask_is_screened_first():
     assert got["fan_state"]["rate"]["discounts"] == 1, got["fan_state"]
 
 
-def case_age_unread_pic_returns_no_judge_details():
+def case_pic_with_no_age_read_is_still_rated():
     _rule({**PPV, "max_fan_messages": 10})
     unread = {"face_visible": "no", "face_and_dick_same_photo": "no", "looks_adult": "maybe"}
     with _Rate("big", face=unread) as fake:
         got = _post(_step([*MSGS5, ("out", "gift"), ("in", "here")], STEP, photo=_jpeg()))[0].json()
-    assert fake.described and not fake.judged and got["parts"] == [REPLY], got
-    assert got["rate"]["bucket"] == pic_rating.AGE_UNREAD and got["rate"]["desc"] is None and got["rate"]["json"] is None and got["rate"]["fields"] is None, got["rate"]
-    assert got["fan_state"]["ratings"] == [], got["fan_state"]
+    assert fake.described and fake.judged and got["rate"]["bucket"] == "big", got
 
 
 def case_bought_fan_gets_no_second_discount_ppv():
@@ -2393,6 +2417,46 @@ def case_test_chat_self_fact_answer_decides_the_extract():
         _, _, extracts = _talk_post([("in", "hey"), ("out", hers), ("in", "nice")], jev)
         (q,) = jev.info_calls()
         assert "states_self_fact" in q and extracts == want, (hers, p, extracts)
+
+
+def case_test_chat_owed_matches_live_not_unrated_bot_or_asked_rated():
+    _rule({**PPV, "max_fan_messages": 10})
+    old = {"bucket": "cute", "score": 8, "desc": "an older one", "at": "2026-01-01T00:00:00",
+           "fields": {**FIELDS, "state": "soft"}}
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "nice"), ("out", "hehe"), ("in", "so what else")]
+    for bad_bot in ({"asked_n": 1, "rated": False}, {"asked_n": 1, "rated": True, "rated_ask": True}):
+        with _Rate():
+            got = _post(_body(msgs, fan_state={"rate": STEP, "bot": bad_bot, "ratings": [old]}))[0].json()
+        assert got["done"] is True and got["reason"] == "graduated", (bad_bot, got)
+        assert (got.get("rate") or {}).get("discount_ppv") is None, (bad_bot, got)
+
+
+def case_test_chat_skip_rate_reuses_photo_desc_without_second_vision_call():
+    _rule({**PPV, "max_fan_messages": 10})
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "check this out")]
+    desc_calls: list[str] = []
+
+    async def spy_desc(aid, photo, words):
+        desc_calls.append(words)
+        return "second vision call"
+
+    with _Rate("not_dick_pic", desc="a red sports car"), patch.object(api, "_photo_desc", spy_desc):
+        r, llm = _post({**_body(msgs, fan_state={"rate": STEP}), "photo": _jpeg()})
+    got = r.json()
+    assert r.status_code == 200 and desc_calls == [], (desc_calls, got)
+    assert got["photo_desc"] == "a red sports car" and "a red sports car" in _prompt(llm), got
+
+    cutoff = [*[(d, f"m{i}") for i in range(10) for d in ("in", "out")][:-1], ("in", "look")]
+    with patch.object(api, "_photo_desc", spy_desc):
+        r2, _ = _post({**_body(cutoff, fan_state={"turn_counter": 2}), "photo": _jpeg()})
+    got2 = r2.json()
+    assert r2.status_code == 200 and got2["photo_desc"] == "second vision call" and len(desc_calls) == 1, (desc_calls, got2)
+
+
+def case_test_chat_candidate_excludes_photo_desc_from_typed_words():
+    msgs = [api.Msg(dir="in", text="", desc="a beach sunset"), api.Msg(dir="in", text="hey there")]
+    c = api._candidate(1, msgs, photo=False)
+    assert "beach sunset" not in wcfi_signals.typed_words(c) and "hey there" in wcfi_signals.typed_words(c)
 
 
 if __name__ == "__main__":

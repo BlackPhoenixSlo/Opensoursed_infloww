@@ -20,6 +20,7 @@ import {
   MoreMenu, NOT_WIRED, RowMenu, SELECT_CIRCLE, entryItems, type EntryMenu, ScriptRow, SequenceEmpty, ShowMore, Sidebar,
   SortPopover,
 } from "@/components/growth/ScriptsParts";
+import { CreatorColumn } from "@/components/of-manager/CreatorColumn";
 import { EmptyState, IfCreatorSelect, InflowwPageHeader, useCreatorParam } from "@/components/ui/infloww";
 import { usePageCreator } from "@/contexts/PageCreatorContext";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
@@ -33,9 +34,10 @@ import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 import {
   ALL, INITIAL, UNCATEGORIZED, activeEntry, entryIds, firstGap, kindOf, livePending, nextStep, scriptRows,
-  scriptsPageReducer, searchIdle, searchRows, selectionOf, sequenceHeader, sequencesOf, showsChips, sidebarItems, type EntryKind,
+  scriptsPageReducer, searchIdle, searchRows, selectionOf, sequenceHeader, sequencesOf, sequencesOnlyView, showsChips, sidebarItems, type EntryKind,
   type Modal, type NamePrompt, type SearchField, type SeqSortBy, type SortBy,
 } from "@/components/growth/scriptsPageState";
+import { useScriptsSequencesOnly } from "@/lib/appliedSettings";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { cardStats, entriesWithStats } from "@/components/growth/scriptStats";
 
@@ -76,7 +78,9 @@ export default function ScriptsPage() {
   const fillOut = useRef(new Set<string>());
 
   const [page, dispatch] = useReducer(scriptsPageReducer, INITIAL);
-  const { view, checked, busy, error, modal, search, sort, allModels, fill } = page;
+  const { checked, busy, error, modal, search, sort, allModels, fill } = page;
+  const seqOnly = useScriptsSequencesOnly(accountId);
+  const view = sequencesOnlyView(page.view, seqOnly);
   usePageCreator(allModels ? null : accountId);
   const statMap = useScriptStats(accountId, !allModels);
   const fillDispatch = (action: FillAction) => dispatch({ type: "fill", action });
@@ -495,23 +499,12 @@ export default function ScriptsPage() {
     </div>
   );
 
+  const hasPicker = allModels || accountId !== null;
   return (
     <div className="flex flex-col min-h-[calc(100dvh-var(--shell-top,3.5rem))]">
       <InflowwPageHeader
         title="Scripts"
         className="px-3 sm:px-6"
-        extraRow
-        extra={(allModels || accountId !== null) && (
-          <IfCreatorSelect
-            accounts={accounts}
-            value={allModels ? null : accountId}
-            onChange={pickCreator}
-            onAll={() => dispatch({ type: "allModels" })}
-            allTitle={EXTRA_LABEL}
-            details={creatorDetails}
-            className="w-full sm:w-[185px]"
-          />
-        )}
         actions={
           !allModels && <div className="flex items-center gap-4 h-8">
             <button type="button" disabled title={NOT_WIRED} className={HEADER_BOX}>
@@ -538,10 +531,29 @@ export default function ScriptsPage() {
         }
       />
 
-      <div
-        className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-initial md:h-[calc(var(--vvh)-var(--shell-top))] md:overflow-y-auto"
-        style={{ ["--shell-top" as string]: "calc(var(--chrome-top) + 48px)" }}
-      >
+      <div className="flex min-h-0 min-w-0 flex-1" style={{ ["--shell-top" as string]: "calc(var(--chrome-top) + 48px)" }}>
+      {hasPicker && (
+        <CreatorColumn
+          accounts={accounts}
+          value={allModels ? null : accountId}
+          onChange={pickCreator}
+          all={{ on: allModels, pick: () => dispatch({ type: "allModels" }), variant: "row" }}
+          notes={creatorDetails}
+          className="md:flex border-r border-border"
+        />
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col md:h-[calc(var(--vvh)-var(--shell-top))] md:overflow-y-auto">
+        {hasPicker && (
+          <IfCreatorSelect
+            accounts={accounts}
+            value={allModels ? null : accountId}
+            onChange={pickCreator}
+            onAll={() => dispatch({ type: "allModels" })}
+            allTitle={EXTRA_LABEL}
+            details={creatorDetails}
+            className="mx-3 mt-3 sm:mx-6 md:hidden"
+          />
+        )}
         {!allModels && <PartialCells cells={overviewQ.data?.failedCells} className="px-3 py-2 text-sm sm:px-6" />}
         {allModels ? (
           <AllModelsView accounts={accounts} />
@@ -600,7 +612,7 @@ export default function ScriptsPage() {
                   ["tags", "Tag", List],
                   ["sequences", "Sequence", Workflow],
                 ] as const
-              ).map(([key, label, Icon]) => (
+              ).filter(([key]) => !seqOnly || key === "sequences").map(([key, label, Icon]) => (
                 <button
                   key={key}
                   type="button"
@@ -666,6 +678,7 @@ export default function ScriptsPage() {
         )}
         </>
         )}
+      </div>
       </div>
 
       {draft?.kind === "reply" && (

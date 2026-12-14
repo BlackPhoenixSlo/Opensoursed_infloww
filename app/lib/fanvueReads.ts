@@ -33,7 +33,8 @@ export type FanvueMessage = Omit<OFMessage, "id" | "fromUser" | "media" | "price
 export type MessagesResp = Omit<OFMessagesResp, "list"> & { list: FanvueMessage[] };
 export type ChatMediaItem = Omit<FanChatMediaItem, "text" | "isFromQueue" | "mediaCount">;
 export type ChatMediaResp = Omit<FanChatMediaPage, "list"> & { list: ChatMediaItem[] };
-export type FanvueVaultList = Omit<VaultList, "photosCount" | "videosCount" | "gifsCount" | "audiosCount" | "medias">;
+export type FanvueVaultList = Omit<VaultList, "photosCount" | "videosCount" | "gifsCount" | "audiosCount" | "medias" | "hasMedia">
+  & Pick<Partial<VaultList>, "hasMedia">;
 export interface VaultListsResp { list: FanvueVaultList[]; hasMore?: boolean }
 export type FanvueList = Omit<CollectionList, "id"> & { id: number; type: "custom" | "smart"; usersCount: number };
 export interface ListsResp { list: FanvueList[]; hasMore: boolean; gaps?: string[] }
@@ -42,7 +43,11 @@ export interface FoldersResp { list: FanvueFolder[]; hasMore: boolean }
 export type ListUsersResp = Omit<OFUserMini, "avatar">[];
 type QueueEntity = Omit<NonNullable<QueueItem["entity"]>, "isMediaReady">;
 export type FanvueQueueItem = Omit<QueueItem, "entity" | "isMediaReady"> & { entity?: QueueEntity };
-export interface SchedulesResp { list: FanvueQueueItem[]; hasMore?: boolean }
+export interface SchedulesResp {
+  list: FanvueQueueItem[];
+  hasMore?: boolean;
+  massQueue?: { list: FanvueMassMessage[]; partial: boolean };
+}
 export type FanvueMassMessage = Omit<OFScheduledMessage, "userIds" | "lockedText"> & {
   date?: string;
   isCanceled?: boolean;
@@ -51,7 +56,7 @@ export type FanvueMassMessage = Omit<OFScheduledMessage, "userIds" | "lockedText
 };
 export interface MassQueueResp { list: FanvueMassMessage[]; hasMore: boolean }
 export type FanvueNotification = Omit<MirrorNotification, "text"> & { id: number };
-export interface NotificationsResp { list: FanvueNotification[]; hasMore?: boolean }
+export interface NotificationsResp { list: FanvueNotification[]; hasMore?: boolean; counts?: NotificationCounts }
 type MonthSums = { total_gross?: number | null; total_net?: number | null };
 export type PayoutStatsKey = "all" | "subscribes" | "tips" | "chat_messages" | "post";
 export interface PayoutStatsResp {
@@ -116,8 +121,8 @@ export interface VaultMediaParams extends PageParams {
   field?: string;
   query?: string;
 }
-export interface SchedulesParams { publish_date?: string; publish_date_end?: string; time_zone?: string; limit?: number }
-export interface NotificationsParams extends PageParams { type?: string }
+export interface SchedulesParams { publish_date?: string; publish_date_end?: string; time_zone?: string; limit?: number; mass_limit?: number }
+export interface NotificationsParams extends PageParams { type?: string; include_counts?: 1 }
 export interface ChartParams { start?: string; end?: string; filter?: string; by?: string }
 export interface PayoutStatsParams { startDate?: string; endDate?: string }
 export interface RevenueParams { from: string; to: string; group_by?: "day" | "hour" | "kind"; by_kind?: boolean; include_net?: boolean }
@@ -178,13 +183,13 @@ export function relayFanvueReads(accountId: string): FanvueReads {
     folders: (p) => v2("/chats/folders", pick(p, PAGE)),
     messages: (fanId, p) => v2(`/chats/${seg(fanId)}/messages`, pick(p, ["limit", "order", "before_id", "peek"])),
     chatMedia: (fanId, p) => v2(`/chats/${seg(fanId)}/media`, pick(p, ["limit", "last_id"])),
-    vaultLists: (p) => v2("/vault/lists", { view: "main", ...pick(p, PAGE) }),
+    vaultLists: (p) => v2("/vault/lists", { view: "names", ...pick(p, PAGE) }),
     vaultMedia: (p) => v2("/vault/media", pick(p, [...PAGE, "type", "list_id", "sort", "field", "query"])),
     lists: (p) => v2("/lists", pick(p, PAGE)),
     listUsers: (listId, p) => v2(`/lists/${seg(listId)}/users`, pick(p, PAGE)),
-    schedules: (p) => v2("/schedules", pick(p, ["publish_date", "publish_date_end", "time_zone", "limit"])),
+    schedules: (p) => v2("/schedules", pick(p, ["publish_date", "publish_date_end", "time_zone", "limit", "mass_limit"])),
     massMessages: (p) => v2("/messages/queue", pick(p, PAGE)),
-    notifications: (p) => v2("/users/notifications", pick(p, [...PAGE, "type"])),
+    notifications: (p) => v2("/users/notifications", pick(p, [...PAGE, "type", "include_counts"])),
     notificationCount: () => v2("/users/notifications/count"),
     revenue: (p) => admin("/stats/revenue", pick(p, ["from", "to", "group_by", "by_kind", "include_net"])),
     payoutStats: (p) => v2("/payouts/stats", pick(p, ["startDate", "endDate"])),

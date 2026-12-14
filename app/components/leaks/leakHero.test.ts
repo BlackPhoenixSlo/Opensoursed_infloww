@@ -68,3 +68,26 @@ describe("clock", () => {
     expect(clock(s)).toBe(want);
   });
 });
+
+describe("pages and sites behind the link total (owner 12-06)", () => {
+  it("folds numbered pages of one gallery, keeps distinct numeric posts, and leaves search pages out", async () => {
+    const { spread, pageKey, numberLine } = await import("./leakHero");
+    expect(pageKey("https://www.gallery-a.example/en/novavale/12", "numbered")).toBe("gallery-a.example/en/novavale");
+    expect(pageKey("https://site.example/models/x/page/3/")).toBe("site.example/models/x");
+    expect(pageKey("https://site.example/m/x?page=4")).toBe("site.example/m/x");
+    expect(pageKey("https://site.example/post/101", "post")).toBe("site.example/post/101");
+    expect(pageKey("https://site.example/post/102", "post")).toBe("site.example/post/102");
+    expect(pageKey("https://blog.example/?p=101", "unknown")).toBe("blog.example?p=101");
+    expect(pageKey("https://blog.example/?p=202", "unknown")).toBe("blog.example?p=202");
+    const leaks = [
+      { url: "https://gallery-a.example/en/novavale", leak_site: "gallery-a.example", page_kind: "unknown" as const },
+      { url: "https://gallery-a.example/en/novavale/2", leak_site: "gallery-a.example", page_kind: "numbered" as const },
+      { url: "https://forum-b.example/post/101", leak_site: "forum-b.example", page_kind: "post" as const },
+      { url: "https://forum-b.example/post/102", leak_site: "forum-b.example", page_kind: "post" as const },
+      { url: "https://forum-b.example/search?q=novavale", leak_site: "forum-b.example", page_kind: "search" as const },
+    ];
+    expect(spread(leaks)).toEqual({ sites: 2, pages: 3, search: 1 });
+    expect(numberLine(null, leaks, false)?.spread).toBe("on 2 sites · 3 pages");
+    expect(numberLine(null, leaks, true)?.spread).toBe("on 2+ sites · 3+ pages");
+  });
+});

@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 FORMAT = 1
 FORMAT2 = 2
-COPY_POLICY = 1
+COPY_POLICY = 2
 # Failover runs `python -I agency_copy.py --bump-epoch`; -I drops the script dir, so sibling imports would fail there.
 if __name__ != "__main__":
     from cell_activity import ACTIVITY_MARGIN_S, ACTIVITY_WINDOW_S, connect as _connect
@@ -55,7 +55,8 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "user_settings": ("user_id", "tab", "config_json", "updated_at"),
     "settings_versions": ("id", "user_id", "tab", "effective_from", "config_json", "created_at"),
     "sensitive_words": ("id", "agency_user_id", "word", "word_key", "created_at"),
-    "owner_tokens": ("id", "user_id", "name", "token_sha256", "hint", "created_at", "expires_at", "revoked_at"),
+    "owner_tokens": ("id", "user_id", "name", "token_sha256", "hint", "created_at", "expires_at", "revoked_at",
+                     "access"),
     "user_llm_keys": ("user_id", "provider", "api_key", "updated_at"),
     "mass_message_funnels": ("id", "name", "description", "opening_message", "vault_folder", "media_indices",
                              "opening_vault_folder", "opening_media_indices", "steps_json", "created_at",
@@ -140,10 +141,11 @@ class _Schema:
     def __init__(self, db: sqlite3.Connection) -> None:
         self.db, self.tables, self._shape = db, _tables(db), {}
 
-    def shape(self, t: str) -> tuple[list[str], list[str], list[str], str]:
-        if t not in self._shape:
+    def shape(self, t: str, present: frozenset[str] | None = None) -> tuple[list[str], list[str], list[str], str]:
+        key = (t, present)
+        if key not in self._shape:
             local_cols, pk = set(_columns(self.db, t)), _pk(self.db, t)
-            cols = [c for c in FIELDS[t] if c in local_cols]
+            cols = [c for c in FIELDS[t] if c in local_cols and (present is None or c in pk or c in present)]
             fill = [c for c in _FILL if c in local_cols and c not in cols]
             ins_cols = ", ".join(f'"{c}"' for c in cols + fill)
             vals = ", ".join("?" * (len(cols) + len(fill)))
@@ -151,8 +153,8 @@ class _Schema:
             sets = ", ".join(f'"{c}" = excluded."{c}"' for c in set_cols)
             conflict = f"DO UPDATE SET {sets}" if set_cols else "DO NOTHING"
             sql = f'INSERT INTO "{t}" ({ins_cols}) VALUES ({vals}) ON CONFLICT ({", ".join(pk)}) {conflict}'
-            self._shape[t] = (pk, cols, fill, sql)
-        return self._shape[t]
+            self._shape[key] = (pk, cols, fill, sql)
+        return self._shape[key]
 
 
 def read_only_triggers(db: sqlite3.Connection) -> dict[str, str]:
@@ -625,7 +627,10 @@ async def owner_missing(s, ids) -> bool:
 
 def _apply_section(db: sqlite3.Connection, schema: _Schema, t: str, rows: list[dict], refs, changes: dict,
                    scope=None) -> None:
-    pk, cols, fill, sql = schema.shape(t)
+    if t == "owner_tokens" and rows:
+        rows = [{**r, "access": "read"} if ("access" in r and r["access"] is None) else r for r in rows]
+    present = frozenset.intersection(*(frozenset(r) for r in rows)) if rows else None
+    pk, cols, fill, sql = schema.shape(t, present)
     only, args = (f' WHERE "{scope[0]}" IS ?', (scope[1],)) if scope else ("", ())
     want = {tuple(r.get(k) for k in pk) for r in rows}
     have = db.execute(f'SELECT {", ".join(pk)} FROM "{t}"{only}', args).fetchall()

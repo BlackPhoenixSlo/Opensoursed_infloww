@@ -102,7 +102,8 @@ const tablist = () => screen.getByRole("tablist", { name: "Notification types" }
 const tab = (label: string) => within(tablist()).getByRole("tab", { name: new RegExp(`^${label}`) });
 const lines = () => within(feed()).getAllByRole("listitem").map((li) => li.querySelector("p")!.textContent);
 const wantReads = (t: NotificationType, ...more: ReturnType<typeof notificationsMore>[]) =>
-  buildNotificationsQuery(more.reduce(fanvueListView<NotificationsView>, notificationsInitial(t)))!.map((p) => [p]);
+  buildNotificationsQuery(more.reduce(fanvueListView<NotificationsView>, notificationsInitial(t)))!
+    .map((p, i) => [i === 0 ? { ...p, include_counts: 1 } : p]);
 const PAYOUT_REASON = "platform_lacks:notifications_payout";
 const noRefresh = (m: Mock) => expect(JSON.stringify(m.mock.calls)).not.toContain("refresh");
 const notices = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({
@@ -111,6 +112,16 @@ const notices = (n: number, from: number) => Array.from({ length: n }, (_, i) =>
 }));
 
 describe("Notifications", () => {
+  it("uses the feed's unread counts without opening the count endpoint", async () => {
+    const fixtures = fixtureFanvueReads();
+    feedImpl = async () => ({ ...await fixtures.notifications(), counts: await fixtures.notificationCount() });
+    await openRoute(at("all"));
+    expect(await within(tab("All")).findByLabelText("6 unread")).toBeInTheDocument();
+    expect(await within(feed()).findByText("Marcus D. sent a tip")).toBeInTheDocument();
+    expect(reads().notifications.mock.calls).toEqual(wantReads("all"));
+    expect(reads().notificationCount).not.toHaveBeenCalled();
+  });
+
   it("/notifications/all hosts the feed rows, 12 type tabs and unread counts; the read matches buildQuery", async () => {
     await openRoute(at("all"));
     expect(await within(feed()).findByText("Marcus D. sent a tip")).toBeInTheDocument();

@@ -355,15 +355,19 @@ def test_bulk_moves_preserve_another_cells_claim(proxy_registry, monkeypatch, tm
     monkeypatch.setenv("OI_CELL_CONTROL_URL", "http://testserver")
     monkeypatch.setenv("OI_CELL_COPY_KEY", owner)
     monkeypatch.setattr(httpx, "post", client.post)
-    revision = control.update(path, peer, control.Update(phase="prepare", current=set()))
-    control.update(path, peer, control.Update(phase="commit", current=set(), **revision))
+    revision = control.update(path, peer, control.Update(phase="prepare", current=set(),
+                                                         identity_version=control.IDENTITY_VERSION))
+    control.update(path, peer, control.Update(phase="commit", current=set(),
+                                              identity_version=control.IDENTITY_VERSION, **revision))
     current = {(source_id, "onlyfans", "1"), (source_id, "fansly", "3")}
     revision = control.send("prepare", current)["revision"]
     control.send("commit", current, revision=revision)
 
     def claim_target(_=None):
-        revision = control.update(path, peer, control.Update(phase="prepare", current=set(), added={winner}))
-        control.update(path, peer, control.Update(phase="commit", current={winner}, **revision))
+        revision = control.update(path, peer, control.Update(phase="prepare", current=set(), added={winner},
+                                                             identity_version=control.IDENTITY_VERSION))
+        control.update(path, peer, control.Update(phase="commit", current={winner},
+                                                  identity_version=control.IDENTITY_VERSION, **revision))
         return True
 
     monkeypatch.setattr(proxies, "CELLS", True)
@@ -413,6 +417,126 @@ def test_legacy_session_binding_survives_another_platform_joining(tmp_path, monk
     proxies.assign_account("legacy", "2")
     assert proxies.get_for_account("1")["label"] == "legacy"
     assert proxies.get_for_account("2")["label"] == "legacy"
+
+
+def test_dropped_pool_orphan_holds_egress_until_rebound(proxy_registry):
+    proxies.sync_pool("gone.invalid:8000,occupied.invalid:8000")
+    gone, occupied = [p["label"] for p in proxies.pool_entries()]
+    proxies.assign_account(gone, "1")
+    proxies.assign_account(occupied, "4")
+    proxies.sync_pool("occupied.invalid:8000")
+    assert isinstance(proxies.egress(proxies.registry(), "1"), proxies.Refuse)
+    assert proxies.unbind_pool("1") is True
+    assert isinstance(proxies.egress(proxies.registry(), "1"), proxies.Direct)
+    proxies.sync_pool("gone.invalid:8000,occupied.invalid:8000")
+    gone2 = next(p["label"] for p in proxies.pool_entries() if p["host"] == "gone.invalid")
+    proxies.assign_account(gone2, "1")
+    proxies.sync_pool("occupied.invalid:8000")
+    assert isinstance(proxies.egress(proxies.registry(), "1"), proxies.Refuse)
+    proxies.upsert({"label": "replacement", "host": "fresh.invalid", "port": 8000})
+    proxies.assign_account("replacement", "1")
+    assert isinstance(proxies.egress(proxies.registry(), "1"), proxies.Proxy)
+
+
+def test_gateway_usernames_have_distinct_identities(proxy_registry):
+    proxies.upsert({"label": "gw1", "host": "gate.invalid", "port": 7000, "username": "slot1", "password": "pw"})
+    proxies.upsert({"label": "gw2", "host": "gate.invalid", "port": 7000, "username": "slot2", "password": "pw"})
+    assert proxies.proxy_identity({"host": "gate.invalid", "port": 7000, "username": "slot1", "password": "pw"}) != (
+        proxies.proxy_identity({"host": "gate.invalid", "port": 7000, "username": "slot2", "password": "pw"})
+    )
+    assert proxies.proxy_identity({"host": "gate.invalid", "port": 7000, "username": "slot1"}) == (
+        proxies.proxy_identity({"host": "gate.invalid", "port": 7000})
+    )
+    proxies.assign_account("gw1", "1")
+    proxies.assign_account("gw2", "2")
+    assert proxies.get_for_account("1")["label"] == "gw1"
+    assert proxies.get_for_account("2")["label"] == "gw2"
+
+
+def test_failover_warns_when_mover_has_no_target(proxy_registry, caplog):
+    proxy_registry.write_text(json.dumps({"proxies": [
+        _pool_entry("source", ids=("1", "2")), _pool_entry("target"),
+    ]}))
+    with caplog.at_level("WARNING"):
+        assert _failover(lambda _: True) == {"1": "target"}
+    assert "proxy_failover_no_target" in caplog.text and "account=2" in caplog.text
+
+
+def test_control_refuses_added_binding_when_legacy_cell_has_unreported_inventory(tmp_path, monkeypatch):
+    import proxy_binding_control as control
+    from fastapi import HTTPException
+
+    path = str(tmp_path / "control.db")
+    control.install(path)
+    placement = {"generation": 1, "cells": {"s00": {"role": "data", "legacy": True}, "s01": {"role": "data"}},
+                 "accounts": {"onlyfans:1": "s00", "onlyfans:2": "s01"}}
+    monkeypatch.setattr(control, "read_placement", lambda: placement)
+    rev = control.update(path, "s01", control.Update(phase="prepare", current=set()))["revision"]
+    control.update(path, "s01", control.Update(phase="commit", current=set(), revision=rev))
+    legacy_id, free_id = "a" * 64, "b" * 64
+    with pytest.raises(HTTPException) as exc:
+        control.update(path, "s01", control.Update(phase="prepare", current=set(), added={(free_id, "onlyfans", "2")}))
+    assert exc.value.status_code == 503 and exc.value.detail == "proxy_binding_inventory_pending"
+
+    assert control.seed_legacy(path, "s00", [(legacy_id, "onlyfans", "1"), ("c" * 64, "onlyfans", "")]) == 2
+    with pytest.raises(HTTPException) as clash:
+        control.update(path, "s01", control.Update(phase="prepare", current=set(), added={(legacy_id, "onlyfans", "2")}))
+    assert clash.value.status_code == 409 and clash.value.detail == "proxy_binding_conflict"
+    with pytest.raises(HTTPException) as pool_clash:
+        control.update(path, "s01", control.Update(phase="prepare", current=set(), added={("c" * 64, "onlyfans", "2")}))
+    assert pool_clash.value.status_code == 409 and pool_clash.value.detail == "proxy_binding_conflict"
+    ok = control.update(path, "s01", control.Update(phase="prepare", current=set(), added={(free_id, "onlyfans", "2")}))
+    assert ok["revision"].startswith("1:")
+    control.update(path, "s01", control.Update(phase="commit", current={(free_id, "onlyfans", "2")}, revision=ok["revision"]))
+    placement["cells"]["s02"] = {"role": "data"}
+    rev2 = control.update(path, "s02", control.Update(phase="prepare", current=set(), identity_version=2))["revision"]
+    control.update(path, "s02", control.Update(phase="commit", current=set(), revision=rev2, identity_version=2))
+    with pytest.raises(HTTPException) as mixed:
+        control.update(path, "s01", control.Update(phase="prepare", current=set(), added={(free_id, "onlyfans", "2")},
+                                                   identity_version=1))
+    assert mixed.value.status_code == 503 and mixed.value.detail == "proxy_binding_inventory_pending"
+
+
+def test_fanvue_creator_http_preserves_connect_timeout_for_before_tunnel(tmp_path, monkeypatch):
+    import requests
+    import fanvue_backend
+    from fanvue_backend import CreatorHTTP, FanvueUnreachable
+
+    monkeypatch.setattr(accounts, "ACCOUNTS_DIR", tmp_path / "accounts")
+    monkeypatch.setattr(proxies, "REGISTRY_PATH", tmp_path / "proxies.json")
+    accounts.upsert_account("8", platform="fanvue")
+    session = CreatorHTTP("8")
+    monkeypatch.setattr(requests.Session, "request",
+                        lambda *a, **k: (_ for _ in ()).throw(requests.ConnectTimeout("secret-proxy-url")))
+    with pytest.raises(requests.ConnectTimeout) as exc:
+        session.get("http://127.0.0.1:9/v1/chats")
+    assert "secret-proxy-url" not in str(exc.value)
+    err = FanvueUnreachable("POST", "/oauth2/token", None, "fanvue_unreachable")
+    err.__cause__ = exc.value
+    assert fanvue_backend.pre_send_refused(err) is True
+    assert fanvue_backend.pre_send_refused(fanvue_backend.FanvueRateLimited("POST", "/v1/chats", None, "admission_shed")) is True
+    monkeypatch.setattr(proxies, "egress", lambda *a, **k: proxies.Refuse("unreadable"))
+    with pytest.raises(requests.ConnectTimeout):
+        session.get("http://127.0.0.1:9/v1/chats")
+
+
+def test_bind_clears_orphan_legacy_session_and_unbind_all_survives_control_outage(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    import proxy_binding_control as control
+
+    monkeypatch.setattr(accounts, "ACCOUNTS_DIR", tmp_path / "accounts")
+    monkeypatch.setattr(proxies, "REGISTRY_PATH", tmp_path / "proxies.json")
+    monkeypatch.setattr(proxies, "CELLS", False)
+    proxies.REGISTRY_PATH.write_text(json.dumps({"proxies": [
+        {"label": "orphan", "host": "proxy.invalid", "port": 8000, "assigned_session": "missing.json"},
+    ]}))
+    proxies.assign_account("orphan", "1")
+    assert proxies.get_for_account("1")["assigned_session"] is None
+
+    monkeypatch.setattr(proxies, "CELLS", True)
+    monkeypatch.setattr(control, "send", lambda *a, **k: (_ for _ in ()).throw(HTTPException(503, "down")))
+    proxies.unbind_all_for_account("1")
+    assert proxies.get_for_account("1") is None
 
 
 if __name__ == "__main__":

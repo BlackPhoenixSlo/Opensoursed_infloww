@@ -454,6 +454,15 @@ describe("rate step", () => {
     expect(rateLine(s2)).toBe("Rate step: rating his pic · his turns 0/2 since the PPV, no buy · Jev: not_dick_pic");
   });
 
+  it("his photo's description rides on its bubble into every later turn", () => {
+    const s1 = sent(pic(inStep()), typed("me"), { type: "send" });
+    const s2 = run(s1, result(s1, reply(["lol a statue"], { photo_desc: "a marble statue" })));
+    expect(s2.messages.at(-2)).toEqual({ dir: "in", text: "me", photo: PIC, desc: "a marble statue" });
+    const body = buildTurnPayload(run(s2, typed("I just did"), { type: "send" }), "acc");
+    expect(body?.messages.at(-3)).toEqual({ dir: "in", text: "me", desc: "a marble statue" });
+    expect(body?.messages.at(-1)).toEqual({ dir: "in", text: "I just did" });
+  });
+
   it("an unclear pic shows the clearer-pic ask and Jev's odds", () => {
     const s1 = sent(pic(inStep()), { type: "send" });
     const rate = { ...RATE, step: "reask" as const, bucket: "unclear", probs: { unclear: 0.6, nice: 0.3 } };
@@ -503,12 +512,18 @@ describe("rate step", () => {
     expect(s2.messages.slice(-2)).toEqual([{ dir: "out", text: "wow\n9/10" }, { dir: "out", text: disc.text, ppv: disc }]);
     expect(endLine(s2)).toBe("Rated + discount PPV sent — graduated, your team takes over");
     expect(rateLine(s2)).toContain("Jev: big · saw: a penis");
+    const rBot = { ...closed(null), reason: "rated", parts: ["wow\n9/10"],
+      bot: { step: "rated", bucket: "big", desc: "a penis", discount_ppv: disc } } as TurnResponse;
+    expect(endLine(run(s1, result(s1, rBot)))).toBe("Rated + discount PPV sent — graduated, your team takes over");
   });
 
   it.each<[string, string]>([
     ["flagged", "Pic flagged for a human — no reply, fan paused, nothing stored"],
     ["no_pic", "No pic after the ask — graduated, your team takes over"],
     ["rerated", "Re-rated against his last pic, no second discount — graduated, your team takes over"],
+    ["graduated", "Graduated — your team takes over"],
+    ["rated", "Rated — no discount available, your team takes over"],
+    ["stop", "He asked to stop — no reply, fan skip-listed"],
   ])("endLine %s", (reason, want) => {
     const s1 = run(inStep(), typed("x"), { type: "send" });
     expect(endLine(run(s1, result(s1, { ...closed(null), reason } as TurnResponse)))).toBe(want);

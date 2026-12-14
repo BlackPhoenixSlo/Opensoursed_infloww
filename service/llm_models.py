@@ -67,6 +67,14 @@ MODELS: dict[str, LLMModel] = {
         "qwen3-vl-235b", "deepinfra", api_model="Qwen/Qwen3-VL-235B-A22B-Instruct",
         input_per_1k_cents=0.02, output_per_1k_cents=0.088, vision_ok=True,
     ),
+    "glm-5.3-flashx-openrouter": LLMModel(
+        "glm-5.3-flashx-openrouter", "openrouter", api_model="z-ai/glm-5.3-flashx",
+        input_per_1k_cents=0.037, output_per_1k_cents=0.125, vision_ok=True,
+    ),
+    "nemotron-3.5-super-vl-openrouter": LLMModel(
+        "nemotron-3.5-super-vl-openrouter", "openrouter", api_model="nvidia/nemotron-3.5-super-vl",
+        input_per_1k_cents=0.075, output_per_1k_cents=0.23, vision_ok=True,
+    ),
     # GLM-5.3-Flash (Z.ai). Registered for CHAT only — see `vision_ok` above.
     # The model does accept `image_url` parts and described test images
     # correctly when probed (2026-08-27); leaving the image paths on Qwen is a
@@ -144,6 +152,11 @@ MODELS: dict[str, LLMModel] = {
         "hermes-4-405b", "openrouter", api_model="nousresearch/hermes-4-405b",
         input_per_1k_cents=0.1, input_cache_hit_per_1k_cents=0.1,
         output_per_1k_cents=0.3, json_object_ok=False,
+    ),
+    "grok-4.7-vision-openrouter": LLMModel(
+        "grok-4.7-vision-openrouter", "openrouter", api_model="x-ai/grok-4.7",
+        input_per_1k_cents=0.2, input_cache_hit_per_1k_cents=0.05,
+        output_per_1k_cents=0.6, vision_ok=True, json_object_ok=False,
     ),
 }
 

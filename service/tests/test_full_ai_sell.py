@@ -369,6 +369,7 @@ async def case_pick_photo_set_from_one_shoot():
              _tits(3, "$10", fields=WHITE, minutes=3), _tits(4, "$50", fields=WHITE, minutes=4),
              _tits(5, "$10", fields=WHITE, minutes=5), _tits(6, "$50", fields=WHITE, minutes=6)]
     free_safe = _row(7, _with_jev(WHITE, _jev("free")), minutes=7)               # the preview
+    free_safe["free_approved"] = True
     free_bare = _row(8, _with_jev(WHITE, _jev("free", breasts="y")), minutes=8)  # fails free_ok
     red = [_tits(20, "$50", fields=RED, minutes=600), _tits(21, "$50", fields=RED, minutes=601)]
     ask = fs.Ask("tits", "photo", 3)
@@ -401,6 +402,7 @@ def case_pick_photo_outside_any_shoot_sells_alone():
 
 def case_pick_free():
     rows = [_tits(1, "$10"), _tits(2, "$50"), _row(3, _with_jev(DRESSED, _jev("free")))]
+    rows = [{**r, "free_approved": True} for r in rows]
     ask = fs.Ask("tits", "photo", 4)
     pooled = fs.pool(rows, [], set(), ALL, ask)
 
@@ -422,6 +424,7 @@ def case_pick_free():
     assert "sent" not in inspect.signature(fs.pick).parameters, "the caller subtracts sent media"
     owned_all = [_tits(10, "$10"), _tits(11, "$50"),
                  _row(12, _with_jev(DRESSED, _jev("$50"))), _row(13, _with_jev(DRESSED, _jev("$10")))]
+    owned_all = [{**r, "free_approved": True} for r in owned_all]
     left = fs.pool(owned_all, [], {10, 11}, ALL, ask)
     assert _ids(left) == {12, 13}, "pool never matches the subject"
     got = fs.pick(left, [], ask, seed="pick:a:f:t1", free=True)
@@ -433,11 +436,14 @@ def case_same_piece_table():
     ask = fs.Ask("tits", "photo", 2)
     photos = [_tits(1, "$10", fields=WHITE, minutes=1), _tits(2, "$50", fields=WHITE, minutes=2)]
     preview = _row(7, _with_jev(WHITE, _jev("free")), minutes=7)                  # free-safe
+    preview["free_approved"] = True
     bare = _row(8, _with_jev(WHITE, _jev("free", breasts="y")), minutes=8)       # fails free_ok
     pooled = fs.pool([*photos, preview, bare], [], set(), ALL, ask)
     got = fs.same_piece(pooled, (1, 2), (7, 8), ask)
     assert isinstance(got, fs.Pick), got
     assert (got.media, got.previews, got.ref) == ((1, 2), (7,), 1), "same set; free_ok previews kept"
+    revoked = fs.same_piece([{**r, "free_approved": False} for r in pooled], (1, 2), (7,), ask)
+    assert revoked.media == (1, 2) and revoked.previews == (), "no approval: paid media stays locked, no preview"
     assert got.price_cents == got.list_cents == 5000, "today's list: the highest locked"
     assert got.subject == "tits" and got.format == "photo", got
     assert len(got.facts["descriptions"]) == 2, ("locked items' describe texts only, no preview", got.facts)

@@ -192,7 +192,7 @@ describe("the Search view", () => {
     const tabs = within(screen.getByRole("tablist", { name: "Search in" })).getAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual(["All", "Script name", "Script text", "Sequence", "Tag"]);
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.queryByRole("complementary", { name: /^(Tags|Sequences)$/ })).toBeNull();
     expect(screen.queryByRole("tablist", { name: "Scripts" })).toBeNull();
     expect(screen.queryByRole("list", { name: "Scripts list" })).toBeNull();
     expect(screen.queryByText("No data")).toBeNull();

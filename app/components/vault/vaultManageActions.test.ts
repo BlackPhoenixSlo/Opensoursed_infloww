@@ -24,6 +24,7 @@ import {
   newFolderWithSelection,
   onCollect,
   onCollectAnswer,
+  describeNewText,
   onDescribeAll,
   parseDescribeLimit,
   type ManageDeps,
@@ -50,6 +51,41 @@ describe("describe Max", () => {
       [{ force: false, restage: false, prompt_version: "v2", limit: 2000 }],
       [{ force: false, restage: false, prompt_version: "v2", limit: "all" }],
     ]);
+  });
+
+  it("owner 23 Nov: the press says what it will do first; Cancel starts nothing; nothing left says so", async () => {
+    const start = vi.fn(async () => null);
+    const base = { capReason: "", refetchPlan: vi.fn(), describeSweep: { busy: false, start }, capped: false,
+      promptVersion: "v2" as const, limit: 200 };
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    await onDescribeAll("new", { ...base, plan: { undescribed: 13700 } });
+    expect(confirm.mock.calls[0][0]).toBe(
+      "Describe 200 items?\n\n13500 more stay for a later press (Max 200)." +
+      "\n\nAbout $0.10 (about 0.05 cent an item, estimated; retries and fallback models can add a little).");
+    expect(start).not.toHaveBeenCalled();
+    await onDescribeAll("new", { ...base, plan: { undescribed: 13700 } });
+    expect(start).toHaveBeenCalledTimes(1);
+    await onDescribeAll("new", { ...base, plan: { undescribed: 0 } });
+    expect(alert).toHaveBeenLastCalledWith("Nothing left to describe: every item in this vault already has a description.");
+    expect(start).toHaveBeenCalledTimes(1);
+    confirm.mockRestore();
+    alert.mockRestore();
+    expect(describeNewText({ undescribed: 5 }, 0)).toBe(
+      "Describe 5 items?\n\nAbout $0.00 (about 0.05 cent an item, estimated; retries and fallback models can add a little).");
+    expect(describeNewText({ undescribed: 1 }, 200)).toBe(
+      "Describe 1 item?\n\nAbout $0.00 (about 0.05 cent an item, estimated; retries and fallback models can add a little).");
+    expect(describeNewText({ undescribed: 5, cost_per_item_cents: 1.2, cost_measured: false }, 0)).toBe(
+      "Describe 5 items?\n\nAbout $0.06 (about 1.20 cent an item, estimated; retries and fallback models can add a little).");
+    expect(describeNewText({ undescribed: 13162, cost_per_item_cents: 0.32,
+      cap: { cap_millicents: 50000, spent_millicents: 0 } }, 2000)).toBe(
+      "Describe 2000 items?\n\n11162 more stay for a later press (Max 2000)." +
+      "\n\nAbout $6.40 (about 0.32 cent an item, measured on this vault; retries and fallback models can add a little).\nToday's AI budget left: $5.00 of $5.00 " +
+      "(it resets at midnight UTC). It may not cover every item: the press stops when today's budget runs out.");
+    expect(describeNewText({ undescribed: 41, cost_per_item_cents: 0.32,
+      cap: { cap_millicents: 50000, spent_millicents: 9990 } }, 100)).toBe(
+      "Describe 41 items?\n\nAbout $0.13 (about 0.32 cent an item, measured on " +
+      "this vault; retries and fallback models can add a little).\nToday's AI budget left: $4.00 of $5.00 (it resets at midnight UTC).");
   });
 });
 

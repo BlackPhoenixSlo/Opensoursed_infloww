@@ -49,7 +49,10 @@ CAPABILITY = {"composer": "send_message", "welcome_closing_ppv": "send_message",
                               "send_message")}
 MANUAL = frozenset({"composer", "manual_mass_send", "manual_mass_schedule", "native_schedule", "publish_now",
                     "vault_send", "restrict_ack"})
+HUMAN_SENT = frozenset({"scheduled_send", "priority_mass", "mass_job"})
 FEED = frozenset({"feed_post"})
+NOT_REPLY_CONTROLLED = MANUAL | HUMAN_SENT | FEED
+REPLY_CONTROLLED = frozenset(CAPABILITY) - NOT_REPLY_CONTROLLED
 QUEUE = frozenset({"manual_mass_send", "manual_mass_schedule", "native_schedule", "mass_job", "mass_premade"}) | FEED
 _HELD = "state IN ('uncertain','claimed')"
 _KEY_UNDER_24H_RETENTION = "-23 hours"
@@ -264,7 +267,7 @@ def _causes(e: BaseException | None, *, include_context: bool = False):
 
 
 _RUN_REFUSALS = frozenset({"writes_paused", "draining", "cell_held", "not_owner", "claim_failed", "capability"})
-_FAN_REFUSALS = frozenset({"fan_held", "op_conflict", "op_pending", "op_uncertain", "peek_failed"})
+_FAN_REFUSALS = frozenset({"fan_held", "op_conflict", "op_pending", "op_uncertain", "peek_failed", "reply_control"})
 
 
 def is_uncertain(e: BaseException) -> bool:
@@ -507,10 +510,11 @@ def pre_wire(e: BaseException | None) -> bool:
     import of_pacing
     import proxies
     from audiences import lacks_reason
+    from automations._wordfilter import OutboundWordsBlocked
     from platforms import pre_send_refused
     from of_client import OFDeniedError
     from relay_shim import BroadcastPreparationFailed
-    known = (OFDeniedError, BroadcastPreparationFailed, of_pacing.SendDispatchExpired,
+    known = (OFDeniedError, OutboundWordsBlocked, BroadcastPreparationFailed, of_pacing.SendDispatchExpired,
              send_tripwire.UnclaimedSend, proxies.NoProxyRefused, proxies.EgressRefused)
     return any(isinstance(cause, known) or lacks_reason(cause) or pre_send_refused(cause)
                for cause in _causes(e))
@@ -863,20 +867,103 @@ def _dm_ledger(account: Any, kind: str) -> bool:
     return CAPABILITY.get(kind) == "send_message" and for_account(str(account)).dm_send_ledger
 
 
+NO_INBOUND = object()
+
+
+def _reply_stop(account: str, fan_id: int, inbound_at: Any = None) -> str | None:
+    from sqlalchemy import func, select
+
+    from db.engine import read_only_sync_engine
+    from db.models import FanReplyControl, Message
+    from fan_reply_control import GENUINE_INBOUND, _naive_utc, stop_reason
+    with read_only_sync_engine().connect() as conn:
+        control = conn.execute(select(FanReplyControl.mode, FanReplyControl.changed_at).where(
+            FanReplyControl.account_id == account, FanReplyControl.fan_id == fan_id)).first()
+        if control is None or control.mode == "human":
+            return stop_reason(control, None)
+        if inbound_at is NO_INBOUND:
+            return "awaiting_new_message"
+        if inbound_at is None:
+            latest = conn.execute(select(func.max(Message.created_at)).where(
+                Message.account_id == account, Message.fan_id == fan_id, *GENUINE_INBOUND)).scalar()
+            return stop_reason(control, latest)
+        anchor_dt = _naive_utc(inbound_at)
+        if anchor_dt <= control.changed_at:
+            return "awaiting_new_message"
+        genuine = conn.execute(select(Message.message_id).where(
+            Message.account_id == account, Message.fan_id == fan_id, *GENUINE_INBOUND,
+            Message.created_at > control.changed_at, Message.created_at <= anchor_dt,
+        ).limit(1)).scalar()
+    return None if genuine is not None else "awaiting_new_message"
+
+
+def reply_controlled(kind: str) -> bool:
+    return kind not in NOT_REPLY_CONTROLLED
+
+
+def check_reply_control(account: Any, kind: str, target: Any, inbound_at: Any = None,
+                        *, force_reply_control: bool = False) -> None:
+    if (not force_reply_control and not reply_controlled(kind)) or not str(target).isdigit():
+        return
+    try:
+        reason = _reply_stop(str(account), int(target), inbound_at)
+    except Exception:
+        log.warning("send_ops: reply control read failed kind=%s account=%s target=%s", kind, account, target,
+                    exc_info=True)
+        reason = "read_failed"
+    if reason is not None:
+        raise SendRefused(409, "reply_control", reason=reason, target=str(target))
+
+
+# Re-checked inside OFClient right before every write attempt, after pacing, slot waits and retries.
+@contextlib.contextmanager
+def reply_guard(account: Any, kind: str, target: Any, inbound_at: Any = None,
+                *, force_reply_control: bool = False):
+    if (not force_reply_control and not reply_controlled(kind)) or not str(target).isdigit():
+        yield
+        return
+    from of_client import PRE_DISPATCH, OFDispatchRefused
+    previous, stopped = PRE_DISPATCH.get(), []
+
+    def last_check() -> str | None:
+        try:
+            check_reply_control(account, kind, target, inbound_at, force_reply_control=force_reply_control)
+        except SendRefused as e:
+            stopped.append(e)
+            return f"reply_control:{e.detail['reason']}"
+        return previous() if previous is not None else None
+    token = PRE_DISPATCH.set(last_check)
+    try:
+        yield
+    except OFDispatchRefused as e:
+        if stopped:
+            raise stopped[-1] from e
+        raise
+    finally:
+        PRE_DISPATCH.reset(token)
+
+
 async def automated(account: Any, kind: str, target: Any, anchor: Any,
                     send_fn: Callable[[], Awaitable[T]], *, part: int = 0, body: Any = None,
-                    revive: Callable[[Any], T] | None = None) -> T:
-    if not cells() and not _dm_ledger(account, kind):
-        return await send_fn()
-    platform, op, target, dig = _automated_op(str(account), kind, target, anchor, part, body)
-    import restore_reconcile
-    await asyncio.to_thread(restore_reconcile.before_send, platform, str(account), kind, target)
-    sent = await adispatch(platform, str(account), op, kind, target, dig, send_fn, ledger=not cells())
+                    revive: Callable[[Any], T] | None = None, inbound_at: Any = None,
+                    force_reply_control: bool = False) -> T:
+    if force_reply_control or reply_controlled(kind):
+        await asyncio.to_thread(check_reply_control, account, kind, target, inbound_at,
+                                force_reply_control=force_reply_control)
+    with reply_guard(account, kind, target, inbound_at, force_reply_control=force_reply_control):
+        if not cells():
+            if CAPABILITY.get(kind) != "send_message" or not await asyncio.to_thread(_dm_ledger, account, kind):
+                return await send_fn()
+        platform, op, target, dig = _automated_op(str(account), kind, target, anchor, part, body)
+        import restore_reconcile
+        await asyncio.to_thread(restore_reconcile.before_send, platform, str(account), kind, target)
+        sent = await adispatch(platform, str(account), op, kind, target, dig, send_fn, ledger=not cells())
     return revive(sent.result) if sent.replay and revive else sent.result
 
 
 def automated_begin(account: Any, kind: str, target: Any, anchor: Any, *, part: int = 0, body: Any = None,
                     ledger: bool = False) -> Claim | Sent:
+    check_reply_control(account, kind, target)
     platform, op, target, dig = _automated_op(str(account), kind, target, anchor, part, body)
     import restore_reconcile
     restore_reconcile.before_send(platform, str(account), kind, target)
@@ -885,13 +972,16 @@ def automated_begin(account: Any, kind: str, target: Any, anchor: Any, *, part: 
 
 def automated_sync(account: Any, kind: str, target: Any, anchor: Any,
                    send_fn: Callable[[], T], *, part: int = 0, body: Any = None,
-                   revive: Callable[[Any], T] | None = None, ledger: bool = False) -> T:
-    if not cells() and not ledger:
-        ledger = _dm_ledger(account, kind)
-        if not ledger:
-            return send_fn()
-    platform, op, target, dig = _automated_op(str(account), kind, target, anchor, part, body)
-    import restore_reconcile
-    restore_reconcile.before_send(platform, str(account), kind, target)
-    sent = dispatch(platform, str(account), op, kind, target, dig, send_fn, ledger=ledger)
+                   revive: Callable[[Any], T] | None = None, ledger: bool = False, inbound_at: Any = None,
+                   force_reply_control: bool = False) -> T:
+    check_reply_control(account, kind, target, inbound_at, force_reply_control=force_reply_control)
+    with reply_guard(account, kind, target, inbound_at, force_reply_control=force_reply_control):
+        if not cells() and not ledger:
+            ledger = _dm_ledger(account, kind)
+            if not ledger:
+                return send_fn()
+        platform, op, target, dig = _automated_op(str(account), kind, target, anchor, part, body)
+        import restore_reconcile
+        restore_reconcile.before_send(platform, str(account), kind, target)
+        sent = dispatch(platform, str(account), op, kind, target, dig, send_fn, ledger=ledger)
     return revive(sent.result) if sent.replay and revive else sent.result

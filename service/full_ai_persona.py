@@ -264,7 +264,7 @@ async def fill_gap(account_id: str, have: int) -> int:
     try:
         # One bad photo costs one photo; a cap or key error stops the rest. Progress goes to a throwaway dict, not the vault's describe status.
         c = await vault_sweep.run(
-            ids, lambda mid: vault_ai_vision._describe_and_flag(account_id, mid, model=GAP_MODEL),
+            ids, lambda mid: vault_ai_vision._describe_and_flag(account_id, mid, model=GAP_MODEL, legacy=True),
             concurrency=GAP_AT_ONCE, gate=vault_ai_vision._vision_gate, into={}, key=account_id,
             label=f"persona_gap account={account_id}")
         return c.done - c.failed

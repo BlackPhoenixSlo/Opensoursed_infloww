@@ -51,6 +51,7 @@ import { useLazyModule } from "@/lib/lazyModule";
 import { Composer, type ComposerApi, type ComposerProps } from "./Composer";
 import { LazyFanDrawer } from "./LazyFanDrawer";
 import { ChatHeader } from "./ChatHeader";
+import { FanReplyHeaderControl } from "./FanReplyControls";
 import { PinnedBar, PinnedPopover } from "./PinnedPanel";
 import { quoteFromMessage, type QuotedReply } from "./ReplyStrip";
 import { useUnsendChoice } from "./UnsendChoice";
@@ -516,6 +517,10 @@ export function ChatSurface({
 
   const fanUsername = chat.withUser.username || profile?.username || liveChat?.withUser.username || fanQ.data?.of_username;
   const headerName = fanName(fanSources((liveChat ?? chat).withUser, profile, fanQ.data), chat.withUser.id);
+  const replyControl = useMemo(
+    () => <FanReplyHeaderControl key={`${accountId}:${fanId}`} accountId={accountId} fanId={fanId} name={headerName} />,
+    [accountId, fanId, headerName],
+  );
   const fanDrawer = drawerOpen && (
     <ErrorBoundary scope="fan-insights" resetKey={openChat} compact className={desktop ? MP.panes.insights : undefined}>
       <LazyFanDrawer
@@ -540,6 +545,7 @@ export function ChatSurface({
       <ChatHeader
         accountId={accountId} fanId={fanId} chat={chat} onBack={onBack}
         name={headerName} username={fanUsername}
+        replyControl={replyControl}
         findOpen={searchOpen} onToggleFind={onToggleFind}
         refreshing={isRefreshing || (handle.isFetching && threadError == null)} onRefresh={handleRefresh}
         onOpenNotes={onOpenNotes}

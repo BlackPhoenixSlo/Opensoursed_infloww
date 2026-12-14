@@ -3,6 +3,8 @@ import _harness
 
 _harness.bootstrap()
 
+import asyncio  # noqa: E402
+import contextlib  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -18,6 +20,7 @@ CLIENT = _harness.make_client()
 import diag_api  # noqa: E402
 import request_log  # noqa: E402
 import server  # noqa: E402
+import throughput  # noqa: E402
 from of_client import READ_TIMING  # noqa: E402
 
 IDS = fx.seed_two_agencies()
@@ -46,6 +49,14 @@ async def _sse():
 async def _bad_timing(v: str):
     READ_TIMING.get()["call_s"] = {"str": "x", "nan": float("nan"), "inf": float("inf")}[v]
     return {"ok": True}
+
+
+@server.app.get("/__reqlog_late_stream")
+async def _late_stream():
+    async def frames():
+        await asyncio.sleep(5)
+        yield b"late"
+    return StreamingResponse(frames(), media_type="image/jpeg")
 
 
 @server.app.get("/__reqlog_boom")
@@ -190,6 +201,73 @@ def case_unhandled_error_logs_500_and_reraises():
     errs = fx.login_owner("agency_master").get("/admin/errors").json()
     mine = [e for e in errs["list"] if "reqlog-boom" in (e.get("message") or "")]
     assert mine and mine[0]["context"] == {"request_id": rid}, (rid, mine)
+
+
+def case_browser_gone_before_first_byte_logs_499_and_no_5xx():
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(msg):
+        sent.append(msg)
+
+    async def drop():
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http",
+                 "path": "/__reqlog_late_stream", "raw_path": b"/__reqlog_late_stream", "root_path": "",
+                 "query_string": b"", "headers": [(b"host", b"testserver")],
+                 "client": ("127.0.0.1", 1), "server": ("testserver", 80)}
+        try:
+            await server.app(scope, receive, send)
+        except RuntimeError as err:
+            return str(err)
+
+    sent: list = []
+    throughput._rows.clear()
+    tap = _Tap()
+    logging.getLogger("of-relay").addHandler(tap)
+    try:
+        err = asyncio.run(drop())
+    finally:
+        logging.getLogger("of-relay").removeHandler(tap)
+    assert err == "No response returned.", err
+    assert " path=/__reqlog_late_stream status=499 " in tap.lines[0][1], tap.lines
+    rows = [r for (_, kind, grp), r in throughput._rows.items() if grp == "/__reqlog_late_stream"]
+    assert rows and rows[0][:3] == [1, 1, 0], rows
+
+
+def case_real_exception_after_disconnect_still_logs_500_and_5xx():
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(msg):
+        pass
+
+    async def inner(scope, recv, snd):
+        assert (await recv())["type"] == "http.disconnect"
+        raise ValueError("real-backend-crash")
+
+    async def run():
+        from types import SimpleNamespace
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http",
+                 "path": "/__reqlog_disconnect_then_boom", "raw_path": b"/__reqlog_disconnect_then_boom",
+                 "root_path": "", "query_string": b"", "headers": [(b"host", b"testserver")],
+                 "route": SimpleNamespace(path="/__reqlog_disconnect_then_boom"),
+                 "client": ("127.0.0.1", 1), "server": ("testserver", 80)}
+        try:
+            await request_log.RequestLog(inner)(scope, receive, send)
+        except ValueError as err:
+            return str(err)
+
+    throughput._rows.clear()
+    tap = _Tap()
+    logging.getLogger("of-relay").addHandler(tap)
+    try:
+        err = asyncio.run(run())
+    finally:
+        logging.getLogger("of-relay").removeHandler(tap)
+    assert err == "real-backend-crash", err
+    assert " path=/__reqlog_disconnect_then_boom status=500 " in tap.lines[0][1], tap.lines
+    rows = [r for (_, kind, grp), r in throughput._rows.items() if grp == "/__reqlog_disconnect_then_boom"]
+    assert rows and rows[0][:3] == [1, 0, 1], rows
 
 
 def case_non_ascii_query_keys_keep_response_and_log():

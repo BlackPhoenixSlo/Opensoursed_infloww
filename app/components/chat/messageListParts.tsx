@@ -69,15 +69,15 @@ export function QuoteCard({
       className={cn(
         MP.ours.MessageList.quote, "block w-full text-left",
         side === "right"
-          ? "bg-white/10 border-white/60 hover:bg-white/15"
+          ? "bg-current/10 border-current/60 hover:bg-current/15"
           : "bg-black/10 border-fg/40 hover:bg-black/15",
       )}
       title="Jump to quoted message"
     >
-      <div className={side === "right" ? "font-semibold text-white" : "font-semibold text-fg"}>
+      <div className={cn("font-semibold", side === "left" && "text-fg")}>
         {author}
       </div>
-      <div className={cn("truncate", side === "right" ? "text-white/85" : "text-fg-dim")}>
+      <div className={cn("truncate", side === "right" ? "opacity-85" : "text-fg-dim")}>
         {preview || "(empty)"}
       </div>
     </button>
@@ -129,7 +129,7 @@ export function TranslatableText({
               aria-hidden
               className={cn(
                 MP.ours.MessageList.translationDot, "motion-safe:animate-pulse",
-                side === "right" ? "bg-white" : "bg-accent",
+                side === "right" ? "bg-current" : "bg-accent",
               )}
               style={{ animationDelay: `${i * 200}ms` }}
             />

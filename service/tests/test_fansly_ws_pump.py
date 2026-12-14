@@ -12,16 +12,23 @@ import sys  # noqa: E402
 import tempfile  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from pathlib import Path  # noqa: E402
+from unittest.mock import Mock, patch  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fansly"))
 
+from requests import Response  # noqa: E402
 from sqlalchemy import select  # noqa: E402
+from websockets.datastructures import Headers  # noqa: E402
+from websockets.exceptions import ConnectionClosedError, InvalidStatus  # noqa: E402
+from websockets.http11 import Response as UpgradeResponse  # noqa: E402
 
+import account_health  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import event_transcoder as et  # noqa: E402
 import webhook_dispatch  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Fan, Message, Transaction  # noqa: E402
+from fansly_client import FanslyAPIError  # noqa: E402
 from fansly_ws import FanslyWebSocket  # noqa: E402
 
 _TMP = tempfile.TemporaryDirectory(prefix="fansly_ws_pump_")
@@ -240,6 +247,57 @@ async def case_inbound_frame_logs_once():
         "the id and nothing else", pump[0].getMessage())
 
 
+async def case_auth_refusal_parks_the_pump():
+    import server
+
+    class Socket:
+        def __init__(self, *frames):
+            self.frames = iter(frames)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def send(self, raw):
+            assert json.loads(raw)["t"] == 1
+
+        async def recv(self):
+            if (frame := next(self.frames, None)) is not None:
+                return frame
+            raise ConnectionClosedError(None, None)
+
+    def api_error(status, body=b'{"success":false,"error":{}}'):
+        response = Response()
+        response.status_code = status
+        response._content = body
+        return FanslyAPIError("GET /account/me failed", response)
+
+    await _seed_account()
+    for errors, sockets in (
+        ([api_error(401)], [Socket('{"t":0,"d":"{}"}')]),
+        ([api_error(503), api_error(403)], [Socket(), Socket()]),
+        ([api_error(403, b"<html>Forbidden</html>"), api_error(401)], [
+            InvalidStatus(UpgradeResponse(403, "Forbidden", Headers())),
+            Socket(),
+        ]),
+        ([api_error(401)], [Socket('{"t":1,"d":"{}"}'), Socket()]),
+    ):
+        await account_health.clear_session_dead(_AID)
+        client = _FakeClient()
+        client.me = Mock(side_effect=errors)
+        with (
+            patch.object(server, "_load_client", return_value=client),
+            patch("fansly_ws.websockets.connect", side_effect=sockets) as connect,
+            patch("fansly_ws.RECONNECT_MIN_S", 0.01),
+        ):
+            assert await asyncio.wait_for(server._ws_pump_for_account(_AID), timeout=2)
+        assert connect.call_count == len(sockets)
+        assert client.me.call_count == len(errors)
+        assert (await account_health.dead_session_map())[_AID].reason == "session_expired"
+
+
 if __name__ == "__main__":
     _harness.run(
         case_inbound_frame_persists_and_triggers,
@@ -248,4 +306,5 @@ if __name__ == "__main__":
         case_fansly_tip_frame_persists_but_never_banks,
         case_onlyfans_tip_frame_still_banks,
         case_inbound_frame_logs_once,
+        case_auth_refusal_parks_the_pump,
     )

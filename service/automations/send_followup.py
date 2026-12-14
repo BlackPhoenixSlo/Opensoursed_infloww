@@ -648,10 +648,14 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         if first_error is None:
             first_error = " ".join(str(what).split())[:240]
 
+    from fan_reply_control import stopped_fans
+    reply_stopped = await stopped_fans(account_id, [f["fan_id"] for f in eligible]) if eligible else set()
     pending_saves: dict[int, Entry] = {}
     try:
         for fan in eligible:
             fid = fan["fan_id"]
+            if fid in reply_stopped:
+                continue
             if reason := burst_refusal(account_id, fid):
                 burst_refused = reason
                 continue
@@ -762,6 +766,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 try:
                     # The send-once marker is committed before OF can take anything; the DM-rate wait stays outside it.
                     await dm_rate.turn(account_id)
+                    fresh = await _load_fan_message_times(account_id, fid)
+                    e, effects = decide(e, Seen(now, fresh["in"], fresh["out"], fid in guard_ids), thresholds)
+                    due = await _perform(fid, e, effects)
+                    if due is None:
+                        dm_rate.release(account_id)
+                        continue
                     ctx = {"step": due.step, "cycle": e.cycle} if send_ops.cells() else {"step": due.step}
                     e = replace(e, sending_at=datetime.utcnow(), sending_ctx=ctx)
                     await _save_entry(account_id, fid, e, now)
@@ -770,12 +780,13 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     log.warning("send_followup mark failed account=%s fan=%s",
                                 account_id, fid, exc_info=True)
                     continue
+                anchor_in = fresh["in"] if fresh["in"] is not None else send_ops.NO_INBOUND
                 try:
                     outcome = await send_ops.automated(
                         account_id, "followup", fid, f"{e.sending_ctx.get('cycle')}:{due.step}",
                         lambda: send_dropping_bad_media(client, fid, text, media_files, log=log,
                                                         send_purpose="gated"),
-                        revive=revive_outcome)
+                        revive=revive_outcome, inbound_at=anchor_in)
                     result = outcome.result
                 except Exception as exc:
                     if reason := send_ops.refusal_reason(exc):

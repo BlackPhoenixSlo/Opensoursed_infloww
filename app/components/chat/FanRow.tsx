@@ -4,6 +4,8 @@
 import { memo, useRef, type ReactNode } from "react";
 import { BadgeCheck, Ban, BellOff, Check, Hand, X } from "lucide-react";
 import type { OFChatItem, OFUserMini } from "@/lib/relay";
+import type { FanReplyStatus } from "@/hooks/useFanReplyControls";
+import { fanReplyLabel, fanReplyReason } from "./FanReplyControls";
 import type { FanSpend } from "@/hooks/useFanSpend";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
 import { fanName, fanSources } from "@/lib/fanName";
@@ -18,6 +20,7 @@ import { useFanTyping } from "@/lib/fanTyping";
 import type { FanListSelection } from "./FanList";
 import { ROW_BADGE_LABEL, type RowBadge, rowBadges } from "./fanRowBadges";
 import { fanRowPreview } from "./fanRowPreview";
+import { type PpvLevel, ppvChip } from "./ppvLevel";
 import { IDLE_PRESS, pressStep, type Press, type PressAction } from "./fanRowPress";
 import type { Seen } from "./isFanOnline";
 import { FanOnlineDot } from "./OnlineDot";
@@ -34,7 +37,7 @@ export function fanNameOf(c: OFChatItem, profile: OFUserMini | undefined): strin
 
 export const FanRow = memo(function FanRow({
   chat: c, accountId, profile, totalSpendCents, spendCurrency, subscriptionStatus, expiredAt, lastPurchase,
-  lastPpvPurchase, subscribedAt,
+  lastPpvPurchase, subscribedAt, replyStatus, ppvSent = 0, ppvBought = 0, ppvHighestCents = 0, ppvLowestCents = 0,
   selected: isSelected, oweDot, account, now,
   onSelect, onPressSelect, onPressEnd, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick,
   stale, avatarRing,
@@ -49,6 +52,11 @@ export const FanRow = memo(function FanRow({
   lastPurchase: string | null;
   lastPpvPurchase: string | null;
   subscribedAt?: string | null;
+  replyStatus?: FanReplyStatus;
+  ppvSent?: number;
+  ppvBought?: number;
+  ppvHighestCents?: number;
+  ppvLowestCents?: number;
   selected: boolean;
   oweDot: boolean;
   account: { color: string; name: string } | null;
@@ -78,6 +86,7 @@ export const FanRow = memo(function FanRow({
   );
   const expired = badges.includes("❌");
   const pill = totalSpendCents === null || spendCurrency === null ? null : fmtSpend(totalSpendCents, spendCurrency);
+  const ppvMark = ppvChip({ sent: ppvSent, bought: ppvBought, highestCents: ppvHighestCents, lowestCents: ppvLowestCents }, spendCurrency);
   const verified = !!(c.withUser.isVerified || profile?.isVerified);
   const draft = useChatDraftText(isSelected ? null : accountId, isSelected ? null : c.withUser.id);
   const typing = useFanTyping(accountId, c.withUser.id);
@@ -221,6 +230,9 @@ export const FanRow = memo(function FanRow({
         <div className="min-w-0 flex-1">
           <div className={cn(G.top, "flex items-center")}>
             <span className={cn(G.name, "shrink-0 truncate")}>{fanName}</span>
+            {replyStatus && <span className={cn(O.replyStatus, "shrink-0",
+              replyStatus.state === "on" ? "bg-ok/10 text-ok" : "bg-bg-elev-1 text-fg-dim")}
+              title={fanReplyReason(replyStatus) ?? undefined}>{fanReplyLabel(replyStatus)}</span>}
             {verified && (
               <BadgeCheck role="img" aria-label="Verified" className={cn(G.verified, "shrink-0 text-info")}>
                 <title>Verified</title>
@@ -255,6 +267,17 @@ export const FanRow = memo(function FanRow({
             >
               {preview.typing ? <span className="italic">{preview.text}</span> : preview.text}
             </span>
+            {ppvMark && (
+              <span
+                role="img"
+                aria-label={ppvMark.title}
+                title={ppvMark.title}
+                data-ppv-level={ppvMark.level}
+                className={cn(O.ppvChip, "shrink-0 whitespace-nowrap", PPV_TONE[ppvMark.level])}
+              >
+                {ppvMark.text}
+              </span>
+            )}
             <span className={cn(G.time, "shrink-0 whitespace-nowrap text-fg-dim")}>
               {fmtTime(c.lastMessage?.createdAt, now)}
             </span>
@@ -316,6 +339,13 @@ function RowBadgeMark({ badge }: { badge: Exclude<RowBadge, "❌"> }) {
       );
   }
 }
+
+const PPV_TONE: Record<PpvLevel, string> = {
+  0: "bg-err/10 text-err",
+  1: "bg-warn/10 text-warn",
+  2: "bg-info/10 text-info",
+  3: "bg-ok/10 text-ok",
+};
 
 function GlyphBadge({ glyph }: { glyph: Extract<RowBadge, "🔥" | "❄️"> }) {
   const label = ROW_BADGE_LABEL[glyph];

@@ -15,12 +15,13 @@ import fanvue_backend
 import of_ws
 import read_flip
 import send_ops
+import vault_free_content
 from _kind_verdict_seeds import FAN, _jev_answers, _seed_live_turn
 from automations import full_ai_live, full_ai_test, full_ai_turn
 from automations.full_ai_config import DEFAULTS
 from automations.full_ai_sell import Pick
 from db.engine import get_session
-from db.models import AccountAiConfig, AiDecision, Chat
+from db.models import AccountAiConfig, AiDecision, Chat, VaultFolderItem, VaultItem
 
 VERDICTS = {
     "fansly": {"full_ai_chat": {"shadow": "same", "live": "same",
@@ -91,8 +92,19 @@ def _offered(branch: str, **env: str):
     return world
 
 
-SEEDS = {("full_ai_chat", "ppv"): _typed_live_turn,
-         ("full_ai_chat", "preview_ppv"): _typed_live_turn}
+def _offered_turn(branch: str):
+    async def seed(aid: str, platform: str) -> dict:
+        folder = await vault_free_content.ensure_folder(aid)
+        async with get_session() as s:
+            for mid in _PICKS[branch].previews:
+                s.add(VaultItem(account_id=aid, media_id=mid, kind="photo", created_at=datetime.utcnow()))
+                s.add(VaultFolderItem(account_id=aid, folder_id=folder, media_id=mid))
+        return await _typed_live_turn(aid, platform)
+    return seed
+
+
+SEEDS = {("full_ai_chat", "ppv"): _offered_turn("ppv"),
+         ("full_ai_chat", "preview_ppv"): _offered_turn("preview_ppv")}
 
 WORLDS = {("full_ai_chat", "ppv"): _offered("ppv"),
           ("full_ai_chat", "preview_ppv"): _offered("preview_ppv", OF_COTAG_ENABLED="0")}

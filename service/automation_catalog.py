@@ -106,6 +106,15 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "example": "every 30m · list membership only, never a message",
         "knobs": [],
     },
+    "auto_mute_never_buyers": {
+        "label": "Auto-mute never-buyers", "recurring": True, "surface": "internal",
+        "cadence_default_s": 21600,
+        "summary": "OnlyFans-mutes fans sent many manual PPVs who never bought or tipped, "
+                   "unmutes them once they buy, never re-mutes a fan a chatter unmuted. "
+                   "Settings → Messaging.",
+        "example": "every 6h · 50 manual PPVs, 0 bought, $0 spent · ≤20 mutes per run",
+        "knobs": [],
+    },
     "send_welcome": {
         "label": "Welcome new subscribers", "recurring": True, "surface": "brain",
         "summary": "Send a generated welcome to fans who haven't been welcomed.",

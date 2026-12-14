@@ -1,5 +1,5 @@
 ---
-kinds: [apply_profiles, auto_follow, auto_posts, auto_stories, autoreply, birthday_message, customs_watch, expired_message, expiry_message, full_ai_chat, gen_info, mass_premade, nudge_online, nudge_online_fire, priority_mass, process_old_fans, promo_reactivate, purchase_followup, reply_mass_funnel, resubscribe_message, s4s_check, s4s_post, scheduled_send, scrape_chats, scrape_fan, send_followup, send_mass_message, send_welcome, smart_list_sync, unsend_messages, welcome_chatter_for_info]
+kinds: [apply_profiles, auto_follow, auto_mute_never_buyers, auto_posts, auto_stories, autoreply, birthday_message, customs_watch, expired_message, expiry_message, full_ai_chat, gen_info, mass_premade, nudge_online, nudge_online_fire, priority_mass, process_old_fans, promo_reactivate, purchase_followup, reply_mass_funnel, resubscribe_message, s4s_check, s4s_post, scheduled_send, scrape_chats, scrape_fan, send_followup, send_mass_message, send_welcome, smart_list_sync, unsend_messages, welcome_chatter_for_info]
 verified: 2026-10-21
 ---
 
@@ -112,8 +112,25 @@ automation.)
 
 Describing media runs **on demand**: on **Vault Pro**, **Describe all**
 (or describing one item) has an image-reading AI write down what is in each
-photo or video. It sends nothing to fans, needs a DeepInfra key, and refuses to
-start once the account's daily AI cap is used up.
+photo or video. It sends nothing to fans, needs an OpenRouter or DeepInfra key
+(OpenRouter models go first; with only a DeepInfra key it uses DeepInfra's), and
+refuses to start once the account's daily AI cap is used up. The confirmation
+shows about what it costs (retries and fallback models can add a little) and
+today's AI budget left; when that may not cover every item, it says so, and the
+press stops when today's budget runs out. A photo or video that is all black or
+blank stays undescribed (a good description it already has is kept).
+
+For OnlyFans, open the creator on **Vault Pro**, pick the **AI media** section and press **Describe all**.
+Re-describing needs an OpenRouter key. The confirmation shows how many photos and videos in
+that creator’s AI media Grok 4.7 will describe: every one without a description
+and every one another model described, so those get re-described (and paid for)
+again. Items Grok (or its fallback) already described are skipped, and so are
+items Grok could not caption on an earlier press. One press describes at most 2,000
+items; the rest wait for the next press, and the confirmation counts and prices only
+those. The price is Grok's own, measured on this account's Grok calls once it has
+enough of them, estimated from Grok's token prices before that. Without an
+OpenRouter key the press only describes AI media that has no description yet
+(with DeepInfra's models) and re-describes nothing; the confirmation says so.
 
 ## Removed or operator-only
 
@@ -1610,6 +1627,25 @@ no `customs_watch` enabled, an amber banner at the top of the tab names it.
 - An account that takes custom-sized tips with no enabled rule looks exactly like
   a healthy empty queue — the Customs tab prints an amber warning listing those
   accounts.
+
+## kind: auto_mute_never_buyers — Auto-mute fans who never buy
+
+**What it does:** Every 6 hours, mutes on OnlyFans any fan who was sent many
+manual PPVs (50 by default) and never bought one, never tipped and has $0 spent.
+Mass messages do not count. When a muted fan later buys or tips, it unmutes them.
+It sends no message and costs no AI credits. OnlyFans only.
+
+**Where:** **Settings → Messaging settings → "Auto-mute fans who never buy".** A switch
+(on by default) and the number of manual PPVs before a mute (10–1000).
+
+**Buying potential:** each fan row shows a chip "bought/sent" of manual PPVs,
+red = never buys (0 bought after 20+), amber under 5%, blue 5–20%, green over
+20%. Fewer than 5 PPVs sent = no chip. The fan drawer shows the same buy rate.
+
+**Caveats:**
+- A fan a chatter unmuted by hand is never muted again by it; a fan a chatter
+  muted is left to the chatter.
+- At most 20 mutes per creator per run, so a big backlog clears over a few runs.
 
 ## kind: auto_follow — Auto-follow
 

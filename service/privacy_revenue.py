@@ -29,6 +29,7 @@ LOOKBACK = timedelta(days=30)
 PENDING_ANCHOR = LOOKBACK + timedelta(days=HOLD_DAYS + 7)
 MAX_LOOKBACK = timedelta(days=90)
 OUTAGE_OVERLAP = timedelta(days=1)
+FULL_EVERY = timedelta(days=1)
 PAGE_SIZE = 20
 MAX_PAGES = 500
 MAX_CENTS = 2**31 - 1
@@ -84,8 +85,12 @@ def _minor(raw: Any) -> int | None:
 
 
 def window(now: datetime, last_scan_at: datetime | None,
-           oldest_pending: datetime | None) -> tuple[str, str, bool]:
-    start = min([now - LOOKBACK, *(t - OUTAGE_OVERLAP for t in (last_scan_at, oldest_pending) if t is not None)])
+           oldest_pending: datetime | None, *, newest: datetime | None = None) -> tuple[str, str, bool]:
+    start = now - LOOKBACK
+    if newest is None:
+        start = min([start, *(t - OUTAGE_OVERLAP for t in (last_scan_at, oldest_pending) if t is not None)])
+    else:
+        start = max(start, min(now, last_scan_at or now, newest) - OUTAGE_OVERLAP)
     clamped = start < now - MAX_LOOKBACK
     start = max(start, now - MAX_LOOKBACK)
     first_day = (start - BRT_BEHIND_UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -182,10 +187,16 @@ async def _read(account_id: str, fn, *args):
         raise privacy_backend.APIError(f"error={type(exc).__name__}") from None
 
 
-async def _last_scan(account_id: str) -> datetime | None:
+async def _scan_marks(account_id: str) -> tuple[datetime | None, datetime | None]:
     async with get_session() as s:
         row = await s.get(TransactionScanHistory, account_id)
-        return row.last_scan_at if row is not None else None
+        return (row.last_scan_at, row.last_full_at) if row is not None else (None, None)
+
+
+async def _newest_sale(account_id: str) -> datetime | None:
+    async with get_session() as s:
+        return await s.scalar(select(func.max(Transaction.occurred_at)).where(
+            Transaction.account_id == account_id, Transaction.provider_transaction_id.like("pv:%")))
 
 
 async def _pending_marks(account_id: str, now: datetime) -> tuple[datetime | None, int]:
@@ -231,11 +242,13 @@ async def run_one_tick(account_id: str) -> TickResult:
     except FileNotFoundError:
         return TickResult(rows_inserted=0, error="no_session")
     now = datetime.utcnow()
-    last = await _last_scan(account_id)
+    last, last_full = await _scan_marks(account_id)
     if last is not None and 0 <= (now - last).total_seconds() < MIN_SCAN_S:
         return TickResult(rows_inserted=0)
+    full = last is None or last_full is None or not timedelta(0) <= now - last_full < FULL_EVERY
+    newest = None if full else (await _newest_sale(account_id) or last)
     oldest_pending, stranded = await _pending_marks(account_id, now)
-    start, end, clamped = window(now, last, oldest_pending)
+    start, end, clamped = window(now, last, oldest_pending, newest=newest)
     items, total, pages = await _read(account_id, _statement, client, start, end)
     if pages > MAX_PAGES:
         log.warning("privacy_revenue_page_cap account=%s total=%d pages=%d cap=%d",
@@ -274,7 +287,7 @@ async def run_one_tick(account_id: str) -> TickResult:
     sales = kept
     if not sales:
         _log_seen(account_id, seen)
-        await mark_scanned(account_id, inserted=0)
+        await mark_scanned(account_id, inserted=0, full_at=now if full else None)
         return TickResult(rows_inserted=0)
 
     known = await _known(account_id, sales)
@@ -342,7 +355,7 @@ async def run_one_tick(account_id: str) -> TickResult:
                      account_id, fan_id, sale.kind, sale.amount_cents, sale.currency, sale.status, sale.provider_id)
 
     _log_seen(account_id, seen)
-    await mark_scanned(account_id, inserted=inserted)
+    await mark_scanned(account_id, inserted=inserted, full_at=now if full else None)
     await _announce(account_id, banked, reason="insert", capped=True)
     await _announce(account_id, flipped, reason="status_flip", capped=False)
     return TickResult(rows_inserted=inserted)

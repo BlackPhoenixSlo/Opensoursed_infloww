@@ -662,7 +662,7 @@ def _is_connected(platform: str, account_id: str) -> bool:
     registered = platforms.for_account(account_id)
     if registered.key != platform:
         return False
-    if registered is platforms.ONLYFANS:
+    if registered.pointer_session:
         return accounts.latest_session_path(account_id) is not None
     return (accounts.account_dir(account_id) / registered.session_file).is_file()
 

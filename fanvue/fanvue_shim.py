@@ -446,10 +446,11 @@ class FanvueShimClient(ChatsMixin, DmMixin, EarningsMixin, MassMixin, ListsMixin
                            "isMediaReady": True}}
 
     def schedules(self, *, publish_date: str | None = None, publish_date_end: str | None = None,
-                  time_zone: str = "UTC", limit: int = 50, **_ignored: Any) -> dict:
+                  time_zone: str = "UTC", limit: int = 50, mass_limit: int = 0, **_ignored: Any) -> dict:
         now = (datetime.now(timezone.utc) - _EPOCH) // timedelta(milliseconds=1)
         posts = self._unpublished_posts(lambda p: p.get("publishAt") and fanvue_ids.iso_ms(p["publishAt"]) > now)
-        items = [self._mass_item(m) for m in self._scheduled_masses()] + [self._post_item(p) for p in posts]
+        scheduled = self._scheduled_masses()
+        items = [self._mass_item(m) for m in scheduled] + [self._post_item(p) for p in posts]
         zone = ZoneInfo(time_zone)
 
         def day(item: dict) -> str:
@@ -458,7 +459,14 @@ class FanvueShimClient(ChatsMixin, DmMixin, EarningsMixin, MassMixin, ListsMixin
         items = [i for i in items if (publish_date is None or day(i) >= publish_date)
                  and (publish_date_end is None or day(i) <= publish_date_end)]
         items.sort(key=lambda i: fanvue_ids.iso_ms(i["publishDateTime"]))
-        return {"list": items[:limit], "hasMore": len(items) > limit}
+        page = {"list": items[:limit], "hasMore": len(items) > limit}
+        if mass_limit:
+            page["massQueue"] = {
+                "list": [self._queue_row(m) for m in scheduled[:mass_limit]],
+                "partial": len(scheduled) > mass_limit or (
+                    len(scheduled) == mass_limit and bool(self._sent_runs(0, 1))),
+            }
+        return page
 
     def schedules_later_post(self, *, limit: int = 50, **_ignored: Any) -> dict:
         posts = self._unpublished_posts(lambda p: not p.get("publishAt"), limit + 1)
@@ -492,7 +500,7 @@ class FanvueShimClient(ChatsMixin, DmMixin, EarningsMixin, MassMixin, ListsMixin
                 "excludedLists": self._list_aliases(m.get("excludedLists"))}
 
     def notifications(self, *, limit: int = 10, offset: int = 0, type: str | None = None,
-                      related_user: int | None = None, **_ignored: Any) -> dict:
+                      related_user: int | None = None, include_counts: bool = False, **_ignored: Any) -> dict:
         codes = None
         if type:
             if type == "payout":
@@ -501,23 +509,45 @@ class FanvueShimClient(ChatsMixin, DmMixin, EarningsMixin, MassMixin, ListsMixin
             if codes is None:
                 raise FanvueUnsupported("notifications_type", f"no Fanvue event type for tab {type!r}")
         want = offset + limit + 1
-        server_filtered = (codes is None or len(codes) == 1) and related_user is None
+        server_filtered = not include_counts and (codes is None or len(codes) == 1) and related_user is None
         query: dict[str, Any] = {"limit": min(NOTIFICATION_PAGE_MAX, want) if server_filtered else NOTIFICATION_PAGE_MAX}
-        if codes is not None and len(codes) == 1:
+        if not include_counts and codes is not None and len(codes) == 1:
             query["eventType"] = codes[0]
 
         def keep(n: dict) -> bool:
             return bool(n.get("uuid")) and (codes is None or n.get("eventType") in codes) and (
                 related_user is None or self._person((n.get("originator") or {}).get("uuid")) == related_user)
 
-        kept = self._walk("/v1/notifications", query, keep, want)
-        return {"list": [self._notification_row(n) for n in kept[offset:offset + limit]],
+        latest: list[dict] = []
+        matched = 0
+
+        def keep_and_collect(n: dict) -> bool:
+            nonlocal matched
+            if len(latest) < NOTIFICATION_PAGE_MAX:
+                latest.append(n)
+            yes = keep(n)
+            matched += yes
+            return yes
+
+        if include_counts:
+            kept = self._walk("/v1/notifications", query, keep_and_collect,
+                              stop=lambda _: len(latest) >= NOTIFICATION_PAGE_MAX and matched >= want)
+        else:
+            kept = self._walk("/v1/notifications", query, keep, want)
+        page = {"list": [self._notification_row(n) for n in kept[offset:offset + limit]],
                 "hasMore": len(kept) > offset + limit}
+        if include_counts:
+            page["counts"] = self._notification_counts(latest)
+        return page
 
     def notifications_count(self, **_ignored: Any) -> dict:
         # ASSUMPTION: unread counts cover the newest 100 notifications only (Fanvue has no count endpoint); overturned if the Manager needs exact counts beyond 100.
         rows = self._walk("/v1/notifications", {"limit": NOTIFICATION_PAGE_MAX}, lambda n: True,
                           NOTIFICATION_PAGE_MAX)[:NOTIFICATION_PAGE_MAX]
+        return self._notification_counts(rows)
+
+    @staticmethod
+    def _notification_counts(rows: list[dict]) -> dict:
         counts = {"all": 0, **dict.fromkeys(_NOTIFICATION_TABS, 0)}
         for n in rows:
             if n.get("isRead") is False:
@@ -604,11 +634,28 @@ class FanvueShimClient(ChatsMixin, DmMixin, EarningsMixin, MassMixin, ListsMixin
         if query:
             raise FanvueBlocked("vault_lists", _NOT_BUILT_WHY)
         want = offset + limit + 1
-        rows = self._walk("/v1/vault/folders", {"size": min(PAGE_MAX, want)}, lambda f: f.get("name"), want)
-        return {"list": [self._folder_row(f["name"]) for f in rows[offset:offset + limit]],
+        names_only = view == "names"
+        rows = self._walk("/v1/vault/folders", {"size": min(PAGE_MAX, want)}, lambda f: f.get("name"), want,
+                          get=self._folder_index_page if names_only else None)
+        page = rows[offset:offset + limit]
+        return {"list": page if names_only else [self._folder_row(f["name"]) for f in page],
                 "hasMore": len(rows) > offset + limit}
 
+    def _folder_index_page(self, path: str, query: dict) -> dict:
+        return self._folder_read(path, lambda page: {
+            **page, "data": [self._folder_identity(f["name"]) for f in page.get("data") or [] if f.get("name")],
+        }, query=query)
+
+    def _folder_identity(self, name: str) -> dict:
+        return {"id": fanvue_ids.to_alias(self._account_id, "vault_folder", name), "type": "custom", "name": name}
+
     def _folder_row(self, name: str) -> dict:
+        return self._folder_read("/v1/vault/folders/{name}", lambda detail: {
+            **self._folder_identity(name), "hasMedia": bool(detail.get("mediaCount")),
+            "mediaCount": detail.get("mediaCount") or 0,
+        }, path_params={"name": name})
+
+    def _folder_read(self, path: str, shape: Callable[[dict], dict], **kwargs: Any) -> dict:
         lock, held = folder_lock(self._account_id), []
 
         def lock_after_admission() -> bool:
@@ -617,10 +664,7 @@ class FanvueShimClient(ChatsMixin, DmMixin, EarningsMixin, MassMixin, ListsMixin
                 held.append(True)
             return True
         try:
-            detail = self._request("GET", "/v1/vault/folders/{name}", path_params={"name": name},
-                                   go=lock_after_admission)
-            return {"id": fanvue_ids.to_alias(self._account_id, "vault_folder", name), "type": "custom", "name": name,
-                    "hasMedia": bool(detail.get("mediaCount")), "mediaCount": detail.get("mediaCount") or 0}
+            return shape(self._request("GET", path, go=lock_after_admission, **kwargs))
         finally:
             if held:
                 lock.release()

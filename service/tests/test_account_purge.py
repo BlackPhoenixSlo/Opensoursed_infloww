@@ -72,7 +72,7 @@ OVERRIDE = {("s4s_profiles", "daily_limit"): 1, ("s4s_requests", "status"): "pen
             ("s4s_requests", "to_account_id"): PARTNER, ("s4s_schedule", "status"): "scheduled",
             ("s4s_schedule", "partner_account_id"): PARTNER, ("shifts", "status"): "scheduled",
             ("clock_events", "close_reason"): None,
-            ("relay_events", "kind"): "notice"}
+            ("relay_events", "kind"): "notice", ("fan_reply_controls", "mode"): "ai"}
 
 
 def _value(col, aid: str, rows: dict, table: str):

@@ -123,6 +123,8 @@ def case_every_tool_runs_as_owner() -> None:
             "of_folders_list": {"account_id": CA}, "describe_all_status": {"account_id": CA},
             "describe_all_plan": {"account_id": CA}, "automation_kinds": {}, "automation_rules_list": {"account_id": CA}, "bio_pages_list": {},
             "report_catalogue": {}, "report_run": {"recipe": {"dataset": "sales", "window": WEEK}},
+            "sync_health": {}, "fan_chat": {"account_id": CA, "fan_id": 4242}, "bot_decisions": {"account_id": CA},
+            "bot_health": {"account_id": CA},
             "report_file": {"recipe": {"dataset": "sales", "window": WEEK}}, "bio_page_get": {"pid": _a_page()}}
     reads = {n for n, t in BY_NAME.items() if t.effect == "read"}
     assert set(args) == reads, reads ^ set(args)
@@ -291,6 +293,13 @@ def case_shaping_limits() -> None:
     assert td.shape_result(lst, 500, "") == {"error": {"status": 500, "detail": "request failed"}}
     assert td.shape_result(lst, 400, {"detail": "bad", "errors": {"a": "b"}})["error"]["detail"] == \
         {"detail": "bad", "errors": {"a": "b"}}
+    chat = BY_NAME["fan_chat"]
+    msgs = [{"at": f"2026-12-14T10:00:{i:02d}Z", "id": 100 + i, "from": "fan", "text": "w" * 499} for i in range(60)]
+    shaped = td.shape_result(chat, 200, {"messages": msgs, "hasMore": False, "older_before": None})
+    kept = shaped["data_only"]["messages"]
+    assert kept and kept[-1]["id"] == 159 and kept[0]["id"] > 100, (kept[0], kept[-1])
+    assert shaped["truncated"] is True and shaped["data_only"]["hasMore"] is True
+    assert shaped["data_only"]["older_before"] == f"{kept[0]['at']}|{kept[0]['id']}"
 
 
 def case_open_url_host() -> None:

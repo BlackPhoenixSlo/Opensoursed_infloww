@@ -176,7 +176,7 @@ def _ticks() -> dict:
     import vault_collect
     import vault_upload
     from automation_executor import _drain_due_jobs_once
-    from automations import full_ai_catchup
+    from automations import auto_mute_never_buyers, full_ai_catchup
     from db.engine import optimize
     from seeds.funnels import seed_defaults_once
 
@@ -205,6 +205,7 @@ def _ticks() -> dict:
         "of-stats-daily": lambda: of_stats_daily.tick(pause_s=0),
         "automation-exec": _drain_due_jobs_once,
         "chat-sweep-cadence": sweep_cadence.tick,
+        "auto-mute-cadence": auto_mute_never_buyers.tick,
         "shared-refresher": shared_refresher.tick,
         "badge-reads": badge_reads.tick,
         "full-ai-catchup-boot": full_ai_catchup.boot,

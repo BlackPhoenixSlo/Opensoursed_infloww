@@ -55,7 +55,7 @@ vi.mock("@/lib/relay", async (importOriginal) => {
   return { ...mod, relay: { ...mod.relay, post: (...a: unknown[]) => postSpy(...a), get: vi.fn(async () => []) } };
 });
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: { id: 1 } }) }));
-vi.mock("@/hooks/useEmployeeKey", () => ({ useEmployeeKey: () => "1" }));
+vi.mock("@/hooks/useEmployeeKey", () => ({ useEmployeeKey: () => "1", usePrincipalId: () => "mass-owner" }));
 vi.mock("@/hooks/useIsDesktop", () => ({ useIsDesktop: () => true }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => fixtures.scope }));
 vi.mock("@/hooks/useAllModelsInclude", () => ({

@@ -27,6 +27,7 @@ _FULL_AI_JSON_BATCH = int(os.environ.get("FULL_AI_JSON_BATCH", "250"))
 _AUDIT_EVICT_BATCH = int(os.environ.get("AUDIT_EVICT_BATCH", "250"))
 # Applied rows only (applied_at NULL never matches). Must stay above Fanvue's retry window so a redelivered id still dedupes.
 _FANVUE_WEBHOOK_RETAIN_S = int(os.environ.get("FANVUE_WEBHOOK_EVENTS_RETAIN_S", str(7 * 24 * 60 * 60)))
+_ERRORS_RETAIN_S = int(os.environ.get("ERRORS_RETAIN_S", str(30 * 24 * 60 * 60)))
 _TEASE_KEEP = ("CASE WHEN json_valid({c}) AND json_extract({c}, '$.chat_tease.cents') IS NOT NULL"
                " THEN json_object('chat_tease', json_object('cents', json_extract({c}, '$.chat_tease.cents'))) END")
 _FULL_AI_JSON_NULL = (
@@ -41,8 +42,10 @@ _AUDIT_EVICT_INTERVAL_S = int(os.environ.get("AUDIT_EVICT_INTERVAL_S", str(24 * 
 
 
 async def evict_audit_logs_once() -> dict[str, int]:
+    import throughput
     from db.engine import get_session
-    from db.models import Action, AiDecision, AutomationRun, FanvueWebhookEvent, GrokCall, ScheduledJob
+    from db.models import (Action, AiDecision, AppError, AutomationRun, ErrorGroup, FanvueWebhookEvent, GrokCall,
+                           ScheduledJob, ThroughputMinute)
     from sqlalchemy import delete as sa_delete, select, text
 
     now = datetime.utcnow()
@@ -57,6 +60,9 @@ async def evict_audit_logs_once() -> dict[str, int]:
          text("ai_decisions.mode = 'test'"), (AiDecision.created_at.desc(), AiDecision.id.desc())),
         (FanvueWebhookEvent, FanvueWebhookEvent.event_id, FanvueWebhookEvent.applied_at,
          _FANVUE_WEBHOOK_RETAIN_S, text("fanvue_webhook_events.applied_at IS NOT NULL"), ()),
+        (AppError, AppError.id, AppError.occurred_at, _ERRORS_RETAIN_S, None, ()),
+        (ErrorGroup, ErrorGroup.id, ErrorGroup.last_seen, _ERRORS_RETAIN_S, None, ()),
+        (ThroughputMinute, ThroughputMinute.id, ThroughputMinute.minute, throughput.retain_s(), None, ()),
     ]
     out: dict[str, int] = {}
     for model, pk, col, retain_s, extra, order_by in plan:

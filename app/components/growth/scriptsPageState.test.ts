@@ -5,7 +5,7 @@ import type { SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 import {
   ALL, INITIAL, UNCATEGORIZED, activeEntry, byName, chipsOf, entryIds, firstGap, kindOf, livePending, neighbour,
   nextStep, scriptRows, scriptsPageReducer, searchIdle, searchRows, visibleEntries, selectionOf, sequenceDates, sequenceHeader, sequenceOrder,
-  sequencesOf, showsChips, sidebarItems, tagCountsOf, tagOrder,
+  sequencesOf, sequencesOnlyView, showsChips, sidebarItems, tagCountsOf, tagOrder,
   type Action, type EntryKind, type Modal, type ScriptsPageState, type SearchField, type SeqSort, type SidebarItem, type SortBy,
   type SortOrder, type View,
 } from "./scriptsPageState";
@@ -802,4 +802,11 @@ describe("chipsOf", () => {
     ["the Sequence does not take a tag's place", { script_id: "VIP", tags: ["a", "b", "c", "d"] },
       { sequence: "VIP", tags: ["a", "b", "c"], rest: ["d"] }],
   ])("%s", (_n, over, want) => expect(chipsOf(sr(1, over))).toEqual(want));
+});
+
+describe("sequencesOnlyView", () => {
+  it.each<[View, boolean, View]>([
+    ["tags", true, "sequences"], ["tags", false, "tags"], ["manage", true, "manage"], ["search", true, "search"],
+    ["sequences", true, "sequences"],
+  ])("%s with the flag %s reads as %s", (view, on, want) => expect(sequencesOnlyView(view, on)).toBe(want));
 });

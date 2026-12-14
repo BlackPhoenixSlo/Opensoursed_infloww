@@ -12,6 +12,10 @@ export type EntryKind = "tag" | "sequence";
 const VIEW_OF: Record<EntryKind, View> = { tag: "tags", sequence: "sequences" };
 
 const KIND_OF: Record<View, EntryKind | null> = { tags: "tag", sequences: "sequence", manage: null, search: null };
+export function sequencesOnlyView(view: View, on: boolean): View {
+  return on && view === "tags" ? "sequences" : view;
+}
+
 export function kindOf(view: View): EntryKind | null {
   return KIND_OF[view];
 }

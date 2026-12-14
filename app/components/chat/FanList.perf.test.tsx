@@ -754,6 +754,7 @@ it("NIZ count guard: unread badge age updates re-render only the Unread chip, no
     });
   });
   await screen.findByText("as of 4 min");
+  await frames();
   const settled = fanListRenders;
 
   const freshNow = Date.now();
@@ -768,5 +769,6 @@ it("NIZ count guard: unread badge age updates re-render only the Unread chip, no
     });
   });
   await waitFor(() => expect(screen.queryByText("as of 4 min")).toBeNull());
+  await frames();
   expect(fanListRenders).toBe(settled);
 });

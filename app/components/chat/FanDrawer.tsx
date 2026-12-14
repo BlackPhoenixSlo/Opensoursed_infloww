@@ -41,8 +41,8 @@ import {
   tagsPatch,
 } from "./fanDrawerForm";
 import {
-  fmtSummDollars, ledgerHasMore, PPV_LEDGER_MAX, PPV_WINDOW, ppvStats, ppvTimeline, salesSummary,
-  spendDetail, timelineWindow, tipAvgCents, totalSpendText, unsoldOf, type LightboxMedia,
+  fmtSummDollars, ledgerHasMore, PPV_LEDGER_MAX, PPV_WINDOW, ppvTimeline, salesSummary,
+  spendDetail, tipAvgCents, totalSpendText, unsoldOf, type LightboxMedia,
 } from "./fanDrawerSales";
 import { UnsoldPpvsSection } from "./FanDrawerUnsoldSection";
 import { PpvTimelineChart } from "./PpvTimelineChart";
@@ -128,9 +128,7 @@ export const FanDrawer = memo(function FanDrawer({
   );
   const unsoldPpvs = useMemo(() => unsoldOf(points, allMedia), [points, allMedia]);
   const canMedia = useCan(accountId, "chat_media");
-  const chartPoints = useMemo(() => timelineWindow(points, allMedia, !!allHasMore), [points, allMedia, allHasMore]);
-  const stats = useMemo(() => ppvStats(chartPoints), [chartPoints]);
-  const bought = useMemo(() => chartPoints.filter((p) => p.bought), [chartPoints]);
+  const bought = useMemo(() => points.filter((p) => p.bought), [points]);
 
   const qc = useQueryClient();
   const refreshChatMedia = () => {
@@ -145,6 +143,7 @@ export const FanDrawer = memo(function FanDrawer({
     void qc.invalidateQueries({ queryKey: ["last-purchases", accountId] });
     void qc.invalidateQueries({ queryKey: ofUserNameKey(accountId, fanId) });
     void qc.invalidateQueries({ queryKey: ["fan", accountId, fanId] });
+    void qc.invalidateQueries({ queryKey: ["fan-insights", accountId, fanId] });
   };
 
   const { effectiveNickname, effectiveNotes } = effectiveFields(profile, chat.withUser, fan);
@@ -261,10 +260,8 @@ export const FanDrawer = memo(function FanDrawer({
   const highestSpend = summ?.highest ?? null;
   const tipAvg = tipAvgCents(summ);
   const mediaFailed = canMedia && allFailed;
-  const { buyRate, priceRange } = salesSummary({
-    canMedia, mediaFailed, settled: !!allPages, stats, recent,
-  });
-  const priceRangeCurrency = !canMedia || mediaFailed ? recent?.currency ?? null : currency;
+  const { buyRate, priceRange } = salesSummary(recent);
+  const priceRangeCurrency = recent?.currency ?? null;
   const chartLoading = defer || (canMedia && allMediaQ.isLoading) || ppvHistoryQ.isLoading;
   const olderPage = () => {
     if (canMedia && allHasMore && !allFetching) void allNextPage({ cancelRefetch: false });
@@ -791,10 +788,10 @@ export const FanDrawer = memo(function FanDrawer({
                 }
               >
                 <InsightsRow
-                  term={<>Buy rate<InfoIcon title="% of recent PPV messages purchased" /></>}
+                  term={<>Buy rate<InfoIcon title="% of manually sent PPV messages purchased" /></>}
                   value={
                     buyRate ? (
-                      <span title={`${buyRate.bought} of the last ${buyRate.all} PPVs bought`}>
+                      <span title={`${buyRate.bought} of ${buyRate.all} manual PPVs bought`}>
                         {buyRate.bought}/{buyRate.all} ({buyRate.pct}%)
                       </span>
                     ) : "—"

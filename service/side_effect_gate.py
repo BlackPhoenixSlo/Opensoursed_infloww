@@ -476,7 +476,7 @@ def broadcast_gated(account_id: str) -> bool:
 def broadcast_cell_refusal(method: str) -> str | None:
     import send_ops
 
-    return _lacks(f"{method}:cell_mode") if send_ops.cells() else None
+    return _lacks(f"{method}:cell_mode") if send_ops.ledger_on() else None
 
 
 def broadcast_refusal(account_id: str, args: Mapping[str, Any], audience_policy: AudiencePolicy | None, *,

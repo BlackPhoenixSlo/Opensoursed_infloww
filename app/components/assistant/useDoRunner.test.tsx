@@ -73,6 +73,11 @@ describe("useDoRunner under StrictMode", () => {
       account_id: "acc-a", kind: "mass_premade", name: "Hourly", every_seconds: 3600, is_enabled: false,
       payload: { messages: [{ texts: ["one", "two"], unsend_after_hours: 8 }] },
     });
+    cleanup();
+    const query = vi.spyOn(document, "querySelectorAll");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(query).not.toHaveBeenCalled();
+    query.mockRestore();
   }, 20_000);
 });
 

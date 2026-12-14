@@ -13,6 +13,7 @@ import {
   NO_SEQUENCE_METAS, useFanSentScripts, useSavedReplies, useSavedReplySequences, useScriptStats,
 } from "@/hooks/useSavedReplies";
 import { useTemplates } from "@/hooks/useTemplates";
+import { useScriptsSequencesOnly } from "@/lib/appliedSettings";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { isImeComposing } from "@/lib/ime";
@@ -33,7 +34,7 @@ import { fromLocal, type PickedTemplate } from "./pickedTemplate";
 import { scriptsPopoverMod } from "./scriptsPopoverChunk";
 import { entriesWithStats } from "@/components/growth/scriptStats";
 import {
-  fanSentView, INITIAL, markSentSequences, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, slashSheet,
+  fanSentView, INITIAL, markSentSequences, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, sequencesOnly, slashSheet,
   sourceVisible, type PopoverItem,
 } from "./scriptsPopoverState";
 
@@ -125,8 +126,10 @@ export function TemplatePicker({
 }: TemplatePickerProps) {
   const palette = useInflowwPalette();
   const initialOpen = !!externalAnchor && externalAnchor.pillClicks % 2 === 1 && slashQuery === null;
-  const [state, dispatch] = useReducer(scriptsPopoverReducer, initialOpen, (openNow) =>
+  const [raw, dispatch] = useReducer(scriptsPopoverReducer, initialOpen, (openNow) =>
     openNow ? scriptsPopoverReducer(INITIAL, { type: "open", runningSequence: null, fromHistory: false }) : INITIAL);
+  const seqOnly = useScriptsSequencesOnly(accountId);
+  const state = useMemo(() => sequencesOnly(raw, seqOnly), [raw, seqOnly]);
   const { surface } = state;
   const pillOpen = surface === "pill";
   const slash = slashQuery !== null;

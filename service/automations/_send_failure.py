@@ -153,7 +153,7 @@ def _price_kw(media: list, price_cents: int) -> dict:
 
 async def send_dropping_bad_media(
     client, fan_id, text: str, media_files: list, *, log=log,
-    send_purpose: str | None = None, price_cents: int = 0,
+    send_purpose: str | None = None, price_cents: int = 0, before_send=None,
 ) -> SendOutcome:
     """`client.send_message`, except a refused ATTACHMENT degrades to text-only
     instead of losing the message entirely.
@@ -180,6 +180,8 @@ async def send_dropping_bad_media(
 
     async def _post(media: list):
         await dm_rate.turn(getattr(client, "account_id", None))
+        if before_send is not None:
+            await before_send(media)
         return await asyncio.to_thread(
             lambda: client.send_message(fan_id, text, media_files=media,
                                         **_price_kw(media, price_cents))

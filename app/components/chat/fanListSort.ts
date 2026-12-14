@@ -32,9 +32,24 @@ const HALF_LIFE: Record<Attention, number> = {
   idle: HALF_LIFE_IDLE,
 };
 
+export function sortModeFor(mode: ChatSortMode, oldestAllowed: boolean): ChatSortMode {
+  return mode === "oldest" && !oldestAllowed ? "recent" : mode;
+}
+
+function lastAt(c: OFChatItem): number {
+  const t = Date.parse(c.lastMessage?.createdAt ?? "");
+  return Number.isFinite(t) ? t : Infinity;
+}
+
 export function sortFanRows(rows: OFChatItem[], mode: ChatSortMode, deps: FanSortDeps): OFChatItem[] {
   const { spendOf, isOwed } = deps;
   if (mode === "recent") return rows;
+  if (mode === "oldest") {
+    return rows
+      .map((row, idx) => ({ row, t: lastAt(row), idx }))
+      .sort((a, b) => (a.t === b.t ? b.idx - a.idx : a.t < b.t ? -1 : 1))
+      .map((entry) => entry.row);
+  }
   // Stable sort: ties (e.g. two $0 fans) keep OF's lastActivity order.
   const arr = rows.slice();
   if (mode === "spend") {

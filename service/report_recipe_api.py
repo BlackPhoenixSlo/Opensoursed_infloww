@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
+import audit_log
 import report_files
 import report_recipe
 import report_recipe_decide as rd
@@ -39,7 +40,9 @@ async def _owner():
 
 
 @router.post("/admin/reports/run", response_model=None)
-async def run_report(body: RunBody) -> Any:
+async def run_report(request: Request, body: RunBody) -> Any:
+    if body.format == "json":
+        audit_log.skip(request)
     ctx = await _owner()
     if body.format == "json":
         return await report_recipe.run(ctx, body.recipe)

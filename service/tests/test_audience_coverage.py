@@ -96,7 +96,8 @@ def case_bucket_shapes():
     assert set(buckets["fenced"]) == {
         "send_mass_message", "mass_premade",
     }, buckets["fenced"]
-    assert set(buckets["not_fan_dm"]) == {"auto_posts", "auto_stories", "smart_list_sync", "s4s_post"}, \
+    assert set(buckets["not_fan_dm"]) == {"auto_posts", "auto_stories", "smart_list_sync", "s4s_post",
+                                         "auto_mute_never_buyers"}, \
         buckets["not_fan_dm"]
     # The gated set may only grow; a sender leaving it must be re-justified.
     assert len(buckets["gated"]) >= 15, buckets["gated"]

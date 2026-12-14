@@ -358,12 +358,28 @@ if _shared := sorted(set(BUILTINS) & {t.name for t in td.TOOLS}):
     raise RuntimeError(f"mcp_api.BUILTINS shadow Toolbox tools: {_shared}")
 
 
-def _builtins(token: bool) -> list[Builtin]:
-    return [b for b in BUILTINS.values() if b.token == token]
+READ_ONLY_BUILTINS = frozenset({SIGN_IN})
 
 
-def _listed(token: bool) -> list[Builtin]:
-    return [b for b in BUILTINS.values() if (b.token and not b.listed_anon) == token]
+def _for_access(builtins: list[Builtin], access: str | None) -> list[Builtin]:
+    if access in (None, td.FULL_ACCESS):
+        return builtins
+    return [b for b in builtins if b.name in READ_ONLY_BUILTINS]
+
+
+def _builtins(access: str | None) -> list[Builtin]:
+    token = access is not None
+    return _for_access([b for b in BUILTINS.values() if b.token == token], access)
+
+
+def _listed(access: str | None) -> list[Builtin]:
+    token = access is not None
+    return _for_access([b for b in BUILTINS.values() if (b.token and not b.listed_anon) == token], access)
+
+
+def _known_to_full_token(name: str) -> bool:
+    return any(t.name == name for t in td.token_tools(td.FULL_ACCESS)) or any(
+        b.name == name for b in _builtins(td.FULL_ACCESS))
 
 
 async def _run_builtin(b: Builtin, args: dict[str, Any] | None, creds: toolbox.Creds) -> dict[str, Any]:
@@ -379,27 +395,29 @@ def _tool_result(out: dict[str, Any]) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "structuredContent": out, "isError": "error" in out}
 
 
-async def _call(params: dict[str, Any], rid: Any, token: bool, creds: toolbox.Creds) -> JSONResponse:
+async def _call(params: dict[str, Any], rid: Any, access: str | None, creds: toolbox.Creds) -> JSONResponse:
     name, args = params.get("name"), params.get("arguments")
     if not isinstance(name, str) or not name:
         return _rpc_error(-32602, "params.name must be a tool name", rid)
     if args is not None and not isinstance(args, dict):
         return _rpc_error(-32602, "params.arguments must be an object", rid)
-    b = next((b for b in _builtins(token) if b.name == name), None)
+    b = next((b for b in _builtins(access) if b.name == name), None)
     if b is not None:
         return _ok(rid, _tool_result(await _run_builtin(b, args, creds)))
-    if not token:
-        if any(t.name == name for t in td.token_tools()) or any(b.name == name for b in _builtins(True)):
+    if access is None:
+        if _known_to_full_token(name):
             return _rpc_error(-32001, SIGN_IN_NEEDED if name == SIGN_IN else NEEDS_TOKEN, rid, status=401, data=_connect_result(creds, refused=True),
                               **{"WWW-Authenticate": token_auth.challenge_for(creds.public_base())})
         return _rpc_error(-32602, f"Unknown tool: {name}", rid)
-    tool = next((t for t in td.token_tools() if t.name == name), None)
+    tool = next((t for t in td.token_tools(access) if t.name == name), None)
     if tool is None:
+        if access != td.FULL_ACCESS and _known_to_full_token(name):
+            return _rpc_error(-32602, f"{name} is not available with a read-only access token", rid)
         return _rpc_error(-32602, f"Unknown tool: {name}", rid)
     return _ok(rid, _tool_result(await toolbox.call(tool, args or {}, creds)))
 
 
-async def _dispatch(msg: dict[str, Any], token: bool, creds: toolbox.Creds) -> JSONResponse:
+async def _dispatch(msg: dict[str, Any], access: str | None, creds: toolbox.Creds) -> JSONResponse:
     rid, method, params = msg["id"], msg["method"], msg.get("params", {})
     if not isinstance(params, dict):
         return _rpc_error(-32602, "params must be an object", rid)
@@ -414,10 +432,11 @@ async def _dispatch(msg: dict[str, Any], token: bool, creds: toolbox.Creds) -> J
     if method == "ping":
         return _ok(rid, {})
     if method == "tools/list":
-        listed = ([td.as_mcp(t) for t in td.token_tools()] if token else []) + [b.as_mcp() for b in _listed(token)]
+        listed = (([td.as_mcp(t) for t in td.token_tools(access)] if access is not None else [])
+                  + [b.as_mcp() for b in _listed(access)])
         return _ok(rid, {"tools": listed})
     if method == "tools/call":
-        return await _call(params, rid, token, creds)
+        return await _call(params, rid, access, creds)
     return _rpc_error(-32601, f"Method not found: {method}", rid)
 
 
@@ -433,8 +452,8 @@ async def mcp_post(request: Request) -> Response:
     pv = h.get("mcp-protocol-version")
     if pv is not None and pv not in VERSIONS:
         return _rpc_error(-32600, f"Unsupported MCP-Protocol-Version: {pv}", status=400)
-    token = auth.get_request_token() is not None
-    if not token and ("authorization" in h or "cookie" in h):
+    tok = auth.get_request_token()
+    if tok is None and ("authorization" in h or "cookie" in h):
         # A browser session or foreign scheme is refused, never served as the anonymous surface.
         return _rpc_error(-32001, "use an access token: Authorization: Bearer ifw_…", status=401,
                           **{"WWW-Authenticate": token_auth.challenge(h, request.url.scheme)})
@@ -462,7 +481,7 @@ async def mcp_post(request: Request) -> Response:
         return Response(status_code=202)
     if not _valid_id(msg["id"]):
         return _rpc_error(-32600, "Invalid Request: id must be a string or integer", status=400)
-    return await _dispatch(msg, token, toolbox.Creds.from_request(request))
+    return await _dispatch(msg, tok[2] if tok is not None else None, toolbox.Creds.from_request(request))
 
 
 @router.api_route(PATH, methods=list(OTHER_METHODS), include_in_schema=False)

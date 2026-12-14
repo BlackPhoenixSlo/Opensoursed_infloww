@@ -85,7 +85,7 @@ def case_handshake() -> None:
     assert r.status_code == 202 and r.content == b"", (r.status_code, r.text)
     assert _rpc("ping")["result"] == {}
     names = [t["name"] for t in _rpc("tools/list", headers={**HA, "MCP-Protocol-Version": "2025-06-18"})["result"]["tools"]]
-    assert names == [t.name for t in td.token_tools()] + ["propose_plan", "plan_status"], names
+    assert names == [t.name for t in td.token_tools(td.FULL_ACCESS)] + ["propose_plan", "plan_status"], names
     assert not {"mass_send", "post_create", "connect_account"} & set(names), names
     res = _tool("creators_list")
     assert res["isError"] is False, res
@@ -281,6 +281,8 @@ def case_open_url_every_result() -> None:
             "describe_all_plan": {"account_id": CA}, "automation_kinds": {},
             "automation_rules_list": {"account_id": CA}, "bio_pages_list": {},
             "report_catalogue": {}, "report_run": {"recipe": {"dataset": "sales", "window": WEEK}},
+            "sync_health": {}, "fan_chat": {"account_id": CA, "fan_id": 4242}, "bot_decisions": {"account_id": CA},
+            "bot_health": {"account_id": CA},
             "report_file": {"recipe": {"dataset": "sales", "window": WEEK}}, "bio_page_get": {"pid": _a_page()}}
     reads = {t.name for t in td.TOOLS if t.effect == "read"}
     assert set(args) == reads, set(args) ^ reads

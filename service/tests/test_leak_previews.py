@@ -132,6 +132,19 @@ def case_non_string_page_kinds_are_dropped_without_dropping_leaks():
     assert [x["page_kind"] for x in response.json()["leaks"]] == [None, None]
 
 
+def case_supported_page_kinds_pass_through():
+    kinds = ("search", "numbered", "profile", "listing")
+    base = CREATOR_LEAKS["response"]["leaks"][0]
+    rows = [{**base, "leak_id": f"{base['leak_id']}_{k}", "page_kind": k} for k in kinds]
+    _connect()
+    with _tracker() as t, _live({}), _previews(None):
+        _enrol_two(t)
+        t.routes[MIA_LEAKS] = {**CREATOR_LEAKS, "response": {**CREATOR_LEAKS["response"], "leaks": rows}}
+        response = _drill()
+    assert response.status_code == 200, response.text
+    assert [x["page_kind"] for x in response.json()["leaks"]] == list(kinds)
+
+
 def case_a_leak_site_image_passes_as_vertical_site_and_unknown_verticals_drop():
     site = {"vertical": "site", "seen_at": "2026-11-30T00:00:00Z"}
     rows = [{**x, "preview": site if i == 0 else {"vertical": "gifs", "seen_at": "2026-11-30T00:00:00Z"} if i == 1 else x["preview"]}

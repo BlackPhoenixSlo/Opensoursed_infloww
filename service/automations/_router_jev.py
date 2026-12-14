@@ -497,11 +497,11 @@ def _questions(mode: str = "shadow", scene: bool = False, spacing: bool = False,
 async def ask(st: dict[str, Any], account_id: str | None = None,
               mode: str = "shadow", scene: bool = False, spacing: bool = False,
               likes: bool = False, tease: bool = False, implied: bool = False,
-              timeout_s: float | None = None) -> Answers:
+              timeout_s: float | None = None, key: str | None = None) -> Answers:
     try:
         q = _questions(mode, scene, spacing, likes, tease, implied)
         cap = WALL_S if timeout_s is None else min(WALL_S, timeout_s)
-        res, ms = await _jev.ask_one(_client, account_id, st, q, MODEL, cap, GateError)
+        res, ms = await _jev.ask_one(_client, account_id, st, q, MODEL, cap, GateError, **({"key": key} if key else {}))
         answers = {qid: float(res.nouls[qid].noul) for qid in q if qid != "intensity" and qid not in TEST_CHOICES}
         choices = {qid: {str(k): float(v) for k, v in res.choices[qid].probabilities.items()}
                    for qid in q if qid in TEST_CHOICES}

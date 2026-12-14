@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, select
 import vault_settings
 from db.engine import get_session
 from db.of_writer import immediate_session
-from db.models import Account, VaultFolder, VaultFolderItem, VaultItem
+from db.models import Account, VaultAccountSetting, VaultFolder, VaultFolderItem, VaultItem
 from vault_ai_effective import overrides
 from vault_standard_rules import PREFIX, REVIEW, categories, classify, key, parse_key
 
@@ -23,13 +23,17 @@ class CategoryMediaType(ValueError):
         self.kind = kind
 
 
-async def _ensure(s, account_id: str) -> dict[str, VaultFolder]:
-    rows = (await s.scalars(select(VaultFolder).where(
-        VaultFolder.account_id == account_id, VaultFolder.deleted_at.is_(None),
-        VaultFolder.created_by.startswith(PREFIX)))).all()
+async def _ensure(s, account_id: str, review_only: bool) -> dict[str, VaultFolder]:
+    query = select(VaultFolder).where(VaultFolder.account_id == account_id,
+        VaultFolder.deleted_at.is_(None), VaultFolder.created_by.startswith(PREFIX))
+    if review_only:
+        query = query.where(VaultFolder.created_by.in_([key("photo", REVIEW), key("video", REVIEW)]))
+    rows = (await s.scalars(query)).all()
     by_key = {r.created_by: r for r in rows}
     for kind, group in (("photo", "Photos"), ("video", "Videos")):
         for slug, label in categories(kind):
+            if review_only and slug != REVIEW:
+                continue
             marker = key(kind, slug)
             if marker not in by_key:
                 folder = VaultFolder(account_id=account_id, name=f"{group} / {label}", created_by=marker)
@@ -51,7 +55,8 @@ async def _place(s, account_id: str, folders: dict, items: list) -> None:
     for mid, fid in rows:
         existing.setdefault(mid, set()).add(fid)
     for item in items:
-        wanted = {folders[key(item.kind, slug)].id for slug in classify(item)}
+        wanted = {folders[marker].id for slug in classify(item)
+                  if (marker := key(item.kind, slug)) in folders}
         current = existing.get(item.media_id, set())
         if current - wanted:
             await s.execute(delete(VaultFolderItem).where(
@@ -70,7 +75,10 @@ async def sync(account_id: str, media_ids: list[int] | None = None) -> int:
         async with immediate_session() as s:
             if await s.scalar(select(Account.id).where(Account.id == account_id)) is None:
                 raise ValueError("account_not_found")
-            folders = await _ensure(s, account_id)
+            settings = await s.get(VaultAccountSetting, account_id)
+            if settings is None or not settings.standard_folders:
+                return count
+            folders = await _ensure(s, account_id, settings.hide_standard_folders)
             q = select(VaultItem).where(VaultItem.account_id == account_id, VaultItem.media_id > after)
             if media_ids is not None:
                 q = q.where(VaultItem.media_id.in_(media_ids))
@@ -91,7 +99,8 @@ async def after_analysis(account_id: str, media_id: int) -> None:
 
 
 async def listing(account_id: str) -> dict:
-    if not await vault_settings.on(account_id, "standard_folders"):
+    settings = await vault_settings.load(account_id)
+    if not settings["standard_folders"] or settings["hide_standard_folders"]:
         return {"list": [], "pending": 0}
     async with get_session() as s:
         rows = (await s.execute(select(VaultFolder.id, VaultFolder.created_by, func.count(VaultItem.media_id))

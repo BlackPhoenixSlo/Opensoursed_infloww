@@ -98,7 +98,7 @@ export async function onDescribeAll(
   d: Pick<ManageDeps, "capReason" | "refetchPlan"> & {
     describeSweep: Pick<VaultSweep, "busy" | "start">;
     capped: boolean;
-    plan: { total?: number; restage?: number } | undefined;
+    plan: DescribePlanCounts | undefined;
     promptVersion: "v1" | "v2";
     limit: number;
   },
@@ -110,13 +110,19 @@ export async function onDescribeAll(
     d.refetchPlan();
     return;
   }
-  if (mode !== "new") {
+  if (mode === "new") {
+    if (d.plan?.undescribed === 0) {
+      await ifAlert("Nothing left to describe: every item in this vault already has a description.");
+      return;
+    }
+    if (d.plan && !(await ifConfirm(describeNewText(d.plan, limit)))) return;
+  } else {
     const n = cappedCount(mode === "force" ? (d.plan?.total ?? 0) : (d.plan?.restage ?? 0), limit);
     const est = describeCostUsd(n, promptVersion);
     const what =
       mode === "force"
         ? `Re-describe ALL ${n} items`
-        : `Re-scan ${n} items still on the other prompt`;
+        : `Re-scan ${n} items still on the other prompt or an older describe model`;
     if (!(await ifConfirm(`${what} with prompt ${promptVersion.toUpperCase()}?\n\n` +
         `Estimated ~$${est.toFixed(2)} of LLM spend against today's cap.`))) {
       return;
@@ -128,6 +134,38 @@ export async function onDescribeAll(
     promptVersion,
     limit,
   }));
+}
+
+export interface DescribePlanCounts {
+  total?: number;
+  restage?: number;
+  undescribed?: number;
+  cost_per_item_cents?: number | null;
+  cost_measured?: boolean;
+  cap?: { cap_millicents: number; spent_millicents: number };
+}
+
+export const DESCRIBE_CENTS_FALLBACK = 0.052;
+
+export function describeNewText(plan: DescribePlanCounts, limit: number, subject?: string,
+  measuredOn = "measured on this vault"): string {
+  const n = cappedCount(plan.undescribed ?? 0, limit);
+  const given = typeof plan.cost_per_item_cents === "number" && plan.cost_per_item_cents > 0;
+  const measured = given && plan.cost_measured !== false;
+  const rate = given ? (plan.cost_per_item_cents as number) : DESCRIBE_CENTS_FALLBACK;
+  const est = (rate * n) / 100;
+  const left = (plan.undescribed ?? 0) - n;
+  const more = left > 0 ? `\n\n${left} more stay for a later press (Max ${limit}).` : "";
+  const price = `\n\nAbout $${est.toFixed(2)} (about ${rate.toFixed(2)} cent an item, ${measured ? measuredOn : "estimated"}; retries and fallback models can add a little).`;
+  let budget = "";
+  if (plan.cap && plan.cap.cap_millicents > 0) {
+    const leftCents = Math.max(0, plan.cap.cap_millicents - plan.cap.spent_millicents) / 100;
+    budget = `\nToday's AI budget left: $${(leftCents / 100).toFixed(2)} of $${(plan.cap.cap_millicents / 10000).toFixed(2)} (it resets at midnight UTC).`;
+    if (Math.floor(leftCents / rate) < n) {
+      budget += " It may not cover every item: the press stops when today's budget runs out.";
+    }
+  }
+  return `${subject ?? `Describe ${n} item${n === 1 ? "" : "s"}?`}${more}${price}${budget}`;
 }
 
 export async function addSelectedToFolder(listId: FanId, d: ManageDeps) {

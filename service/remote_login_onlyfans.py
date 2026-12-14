@@ -5,6 +5,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import remote_login as rl
 
@@ -111,19 +112,26 @@ def _read_capture(page) -> dict[str, Any] | None:
         return None
 
 
-def wait_for_capture(job: rl.RemoteLoginJob, page) -> dict[str, Any]:
+def wait_for_capture(job: rl.RemoteLoginJob, page, verified_uids: set[str] | None = None) -> dict[str, Any]:
     deadline = time.time() + rl.CAPTURE_WAIT_S
     cap = None
     while time.time() < deadline:
         rl.check(job)
+        if rl._detect_otp(page, job.login):
+            raise rl.OtpPending()
         cap = _read_capture(page)
         hdrs = (cap or {}).get("headers") or {}
-        if all(hdrs.get(k) for k in _SIGNED) and ((cap or {}).get("rules") or {}).get("static_param"):
+        if (all(hdrs.get(k) for k in _SIGNED) and ((cap or {}).get("rules") or {}).get("static_param")
+                and (verified_uids is None or str(hdrs["user-id"]) in verified_uids)):
             return cap
         rl.wait(page, rl.POLL_S)
     hdrs = (cap or {}).get("headers") or {}
     if not all(hdrs.get(k) for k in _SIGNED):
-        raise RuntimeError("logged in, but the chats page never fired a signed request — try again")
+        raise RuntimeError(f"signed in, but no chats request came within {rl.CAPTURE_WAIT_S}s: "
+                           f"{rl.page_state(page, job.login)}")
+    if verified_uids is not None and str(hdrs["user-id"]) not in verified_uids:
+        raise RuntimeError(f"signed in, but {SITE} did not confirm the session within {rl.CAPTURE_WAIT_S}s: "
+                           f"{rl.page_state(page, job.login)}")
     return cap
 
 
@@ -141,8 +149,27 @@ def request_from_capture(cap: dict[str, Any], cookies: list[dict], user_agent: s
 
 
 def capture(job: rl.RemoteLoginJob, page, context) -> tuple[str, dict[str, Any]]:
-    rl.goto(page, OF_CHATS)
-    cap = wait_for_capture(job, page)
+    verified_uids: set[str] = set()
+
+    def _on_response(resp) -> None:
+        try:
+            if getattr(resp, "status", None) != 200:
+                return
+            parts = urlsplit(str(getattr(resp, "url", "")))
+            if parts.hostname not in ("onlyfans.com", "www.onlyfans.com") or parts.path != "/api2/v2/users/me":
+                return
+            data = resp.json()
+            if isinstance(data, dict) and data.get("id") and data.get("isAuth") is not False:
+                verified_uids.add(str(data["id"]))
+        except Exception:  # noqa: BLE001
+            return
+
+    page.on("response", _on_response)
+    try:
+        rl.goto(page, OF_CHATS)
+        cap = wait_for_capture(job, page, verified_uids)
+    finally:
+        page.remove_listener("response", _on_response)
     cookies = context.cookies(["https://onlyfans.com"])
     try:
         ua = page.evaluate("() => navigator.userAgent")
@@ -150,6 +177,8 @@ def capture(job: rl.RemoteLoginJob, page, context) -> tuple[str, dict[str, Any]]
         ua = ""
     parsed = request_from_capture(cap, cookies, ua)
     captured_uid = parsed["headers"]["user-id"]
+    if str(captured_uid) not in verified_uids:
+        raise rl.LoginFormError(f"{SITE} did not confirm the session for account {captured_uid}")
     cookie_uid = next((c["value"] for c in cookies if c.get("name") == "auth_id" and c.get("value")), None)
     if cookie_uid is None or str(cookie_uid) != str(captured_uid):
         raise rl.LoginFormError(

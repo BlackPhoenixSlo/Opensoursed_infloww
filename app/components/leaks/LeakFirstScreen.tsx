@@ -14,7 +14,8 @@ export function NumberLineView({ line }: { line: NumberLine }) {
   return (
     <p data-number-line className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-[14px] text-fg-dim">
       <span className="text-[32px] font-semibold leading-none text-fg tabular-nums">{line.total}</span>
-      <span>{line.total === "1" ? "Leak" : "Leaks"}</span>
+      <span>{line.total === "1" ? "leak link" : "leak links"}</span>
+      {line.spread && <span data-spread title="Numbered pages of one gallery count once; a site's own search pages are left out">{line.spread}</span>}
       {line.fresh && (
         <span data-fresh title="First found today" className="self-center rounded-full bg-err px-2 py-0.5 text-[12px] font-semibold text-white">
           {line.fresh}

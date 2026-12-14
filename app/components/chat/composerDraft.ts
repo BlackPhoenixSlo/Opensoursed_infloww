@@ -20,8 +20,8 @@
  *     keeps it (the text it rode on stays).
  *   • A Vault pick (`pickVault`) replaces the picked media wholesale but keeps
  *     an upload still transcoding (`_claim`) and an uploaded item's own files
- *     and blob preview; media with a suggested price set the price to the
- *     highest of them and open the PPV row.
+ *     and blob preview; with no price typed yet, media with a suggested price set
+ *     the price to the highest of them and open the PPV row.
  *   • OF's rich text (bold, italic, colour, size): the text's markup lives in
  *     `rich` beside its plain text (the Composer's `text`, what the Fan List,
  *     "/" search, translation and sensitive words read); the send carries the
@@ -88,6 +88,7 @@ export type PendingScriptSend = Readonly<{ to: ScriptRecipient; inputTs?: number
 export interface ComposerDraft {
   pendingScriptSend: PendingScriptSend | null;
   price: string;
+  priceFromPick: boolean;
   priceOpen: boolean;
   lockedText: boolean;
   attached: VaultMedia[];
@@ -105,16 +106,16 @@ export interface ComposerDraft {
 
 export const EMPTY_DRAFT: ComposerDraft = {
   pendingScriptSend: null,
-  price: "", priceOpen: false, lockedText: false, attached: [], previewCount: 0,
+  price: "", priceFromPick: false, priceOpen: false, lockedText: false, attached: [], previewCount: 0,
   scheduleOpen: false, scheduleAt: "", taggedCreators: [], pickedGifs: [], script: null, rich: null, replyId: null,
   mode: PLAIN_MODE, stepDraft: false,
 };
 
 const PPV_EMPTY: Pick<
-  ComposerDraft, "price" | "priceOpen" | "lockedText" | "attached" | "previewCount" | "scheduleOpen" | "scheduleAt" | "pickedGifs"
+  ComposerDraft, "price" | "priceFromPick" | "priceOpen" | "lockedText" | "attached" | "previewCount" | "scheduleOpen" | "scheduleAt" | "pickedGifs"
 > = {
-  price: "", priceOpen: false, lockedText: false, attached: [], previewCount: 0, scheduleOpen: false, scheduleAt: "",
-  pickedGifs: [],
+  price: "", priceFromPick: false, priceOpen: false, lockedText: false, attached: [], previewCount: 0, scheduleOpen: false,
+  scheduleAt: "", pickedGifs: [],
 };
 
 export function sentReplyId(d: ComposerDraft): number | null {
@@ -158,7 +159,7 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
       const rich = a.allowRich && hasOfFormatting(a.t.displayText) ? { html: a.t.displayText.trim(), plain: a.t.text } : null;
       const mode = richMode(s.mode, { type: "loaded", formatted: !!rich, allowed: a.allowRich });
       return {
-        ...applyTemplate(s, a.t), priceOpen: a.t.price > 0, script, rich, mode, replyId: a.t.replyId ?? null,
+        ...applyTemplate(s, a.t), priceFromPick: false, priceOpen: a.t.price > 0, script, rich, mode, replyId: a.t.replyId ?? null,
         pendingScriptSend: a.sendTo ? { to: a.sendTo, inputTs: a.inputTs } : null, stepDraft: false,
       };
     }
@@ -183,15 +184,17 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
         }),
         ...s.attached.filter((m) => m._claim),
       ];
-      // A bundle is worth the HIGHEST suggested price in it; unpriced media
-      // leave the typed price alone.
+      // A bundle is worth the HIGHEST suggested price in it; a typed price
+      // stays.
       const top = a.picked.reduce((max, m) => {
         const c = m._ai?.suggested_price_cents;
         return typeof c === "number" && c > max ? c : max;
       }, 0);
       const next = { ...s, attached };
       if (unlinked(next, a.text)) next.replyId = null;
-      return top > 0 ? { ...next, price: (top / 100).toFixed(2), priceOpen: true } : next;
+      return top > 0 && (!s.price || s.priceFromPick)
+        ? { ...next, price: (top / 100).toFixed(2), priceFromPick: true, priceOpen: true }
+        : next;
     }
     case "uploaded": {
       const have = new Set(s.attached.map((m) => m.id));
@@ -204,7 +207,7 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
       return { ...s, attached, replyId: unlinked({ ...s, attached }, a.text) ? null : s.replyId };
     }
     case "setPrice":
-      return { ...s, price: sanitizePriceInput(a.raw) };
+      return { ...s, price: sanitizePriceInput(a.raw), priceFromPick: false };
     case "setPriceOpen":
       return { ...s, priceOpen: a.open };
     case "setLockText":

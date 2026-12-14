@@ -127,7 +127,8 @@ def _bot(c):
 def case_version_pinned():
     pin = json.loads(PIN.read_text())
     assert pin["question_versions"] == {"price_reaction": "3620c9a9e886", "says_under_18": "63a4b6d2feec",
-                                        "asks_if_ai": "a06c7985b350", "wants_content": "dd45b4d7a9ae"}, pin
+                                        "asks_if_ai": "a06c7985b350", "wants_content": "dd45b4d7a9ae",
+                                        "stop": "2a508db835c9"}, pin
     for qid, want in pin["question_versions"].items():
         blob = {"model": pin["model"], "questions": {qid: pin["questions"][qid]},
                 "thresholds": {k: v for k, v in pin["thresholds"].items() if k.startswith(qid + ".")}}
@@ -350,8 +351,8 @@ async def case_diff_line_only_on_under18_disagreement_without_chat_text():
         await _one(_open(), _cand("im 16 sooo much"), Jev(.9))
     d = logs.diff()
     assert len(d) == 1, logs.lines
-    for part in ("fan=1", "questions=price_reaction,says_under_18,asks_if_ai,wants_content ", "wants_lower", "under18_jev=False under18_regex=True ",
-                 f"model={wcfi_signals.MODEL}", "version=3620c9a9e886,63a4b6d2feec,a06c7985b350,dd45b4d7a9ae ms=", "fallback=None"):
+    for part in ("fan=1", "questions=price_reaction,says_under_18,asks_if_ai,wants_content,stop ", "wants_lower", "under18_jev=False under18_regex=True ",
+                 f"model={wcfi_signals.MODEL}", "version=3620c9a9e886,63a4b6d2feec,a06c7985b350,dd45b4d7a9ae,2a508db835c9 ms=", "fallback=None"):
         assert part in d[0], (part, d[0])
     assert "sooo" not in d[0] and "im 16" not in d[0]
 
@@ -989,6 +990,43 @@ def case_docs_name_the_question():
     doc = (root / "new/current-repo.md").read_text()
     q = wcfi_signals.QUESTIONS["price_reaction"]
     assert q["instructions"] in doc and all(v in doc for v in q["criteria"].values())
+
+
+async def case_missing_stop_answer_never_fires_standalone_jev_call():
+    have_qs = (wcfi_signals.UNDER18, *wcfi_signals.TALK)
+    saved = {
+        "turn": ["11"], "model": wcfi_signals.MODEL,
+        "versions": {q: wcfi_signals.question_version(q) for q in have_qs},
+        "probs": {q: {"true": 0.01, "false": 0.99} for q in have_qs},
+    }
+    for f, keys, want_due in ((Fan(account_id="acc_stop_only", fan_id=1, tags="[]"), True, 0), (_open(), False, 1)):
+        wcfi_signals.put_fan_state(f, KEY, saved)
+        c = _cand("hey babe")
+        c.messages, c.msg_ids, c.turn_ids = [("in", "hey babe")], [11], [11]
+        c.last_dir, c.last_in_id = "in", "11"
+        jev = Jev(.05)
+        with patch.object(wcfi_signals, "_ask", jev), patch.object(wcfi_signals._jev, "has_key", _true):
+            stats = await wcfi_signals.prepass("acc_stop_only", {c.fan_id: c}, {c.fan_id: f}, S, keys=keys, now=NOW)
+        assert jev.calls == [] and stats["asked"] == 0 and stats["due"] == want_due, (keys, jev.calls, stats)
+        assert wcfi_signals.answer(c).stop is False and wcfi_signals.talk_ok(wcfi_signals.answer(c))
+
+
+async def case_overlapping_sweep_skips_call_when_only_stop_remains():
+    have_qs = (wcfi_signals.UNDER18, *wcfi_signals.TALK)
+    fresh_saved = {
+        "turn": ["11"], "model": wcfi_signals.MODEL,
+        "versions": {q: wcfi_signals.question_version(q) for q in have_qs},
+        "probs": {q: {"true": 0.01, "false": 0.99} for q in have_qs},
+    }
+    async def fresh(_aid, _fid):
+        return fresh_saved
+    jev = Jev(.05)
+    c = _cand("hey babe")
+    c.messages, c.msg_ids, c.turn_ids = [("in", "hey babe")], [11], [11]
+    with patch.object(wcfi_signals, "_fresh", fresh), patch.object(wcfi_signals, "_ask", jev):
+        got, asked, stored = await wcfi_signals._resolve(
+            "acc_ov", 1, c, None, (*have_qs, wcfi_signals.STOP), [("11", "hey babe")], NOW)
+    assert got == fresh_saved and asked is False and stored is True and jev.calls == [], (got, asked, stored, jev.calls)
 
 
 if __name__ == "__main__":

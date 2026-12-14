@@ -304,7 +304,7 @@ describe("the item editor's price", () => {
   it("letters in the price box are not a $0 price", async () => {
     renderPanel();
     click("tile 1");
-    fireEvent.change(screen.getByTitle(/Your price for this media/), { target: { value: "abc" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Suggested price" }), { target: { value: "abc" } });
     // Bug: "abc" → "" → Number("") === 0, so Save sent suggested_price_cents: 0 and locked it.
     fireEvent.click(screen.getByRole("button", { name: "Save & lock" }));
     await flush();
@@ -498,7 +498,7 @@ describe("the item popup", () => {
     expect(screen.getByText("Beach", { selector: "span" })).toBeInTheDocument();
     expect(screen.queryByText("Not in it")).toBeNull();
     expect(descBox().value).toBe("old desc");
-    expect(screen.getByTitle(/Your price for this media/)).toHaveValue("12.50");
+    expect(screen.getByRole("textbox", { name: "Suggested price" })).toHaveValue("12.50");
     const more = screen.getByRole("button", { name: /More info/ });
     expect(more).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("jev-reading")).toBeNull();

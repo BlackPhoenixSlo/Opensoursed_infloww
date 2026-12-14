@@ -12,6 +12,7 @@ from pathlib import Path
 
 _TMP = tempfile.TemporaryDirectory(prefix="fanvue_chat_id_writes_")
 os.environ["FANVUE_TOKEN_KEY"] = "test-k1:" + base64.urlsafe_b64encode(b"c" * 32).decode().rstrip("=")
+os.environ["OI_THROUGHPUT_STATS"] = "0"
 
 import _harness  # noqa: E402
 

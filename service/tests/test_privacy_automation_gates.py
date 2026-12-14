@@ -701,5 +701,41 @@ async def case_autoreply_new_fan_cap_names_the_missing_ledger_instead_of_a_silen
         assert (await autoreply._audience(AID, {"folders_enabled": True}, cands, now))[3] is None
 
 
+def case_legacy_front_refuses_privacy_mass_and_dm_enforces_outbound_word_guard():
+    import cell_mode
+    import send_ops
+    import send_tripwire
+    from automations._wordfilter import OutboundGuard, OutboundWordsBlocked
+    from of_client import OUTBOUND_TEXT_GUARD
+    from privacy_client import PrivacySession
+    from privacy_shim import PrivacyShimClient
+
+    assert send_ops.pre_wire(OutboundWordsBlocked(["forbidden"]))
+
+    with patch.dict(os.environ, {"OI_LEGACY_CELL": "acme"}):
+        os.environ.pop("OI_CELL_MAP", None)
+        ftok = cell_mode._front.set(True)
+        try:
+            assert gate.broadcast_cell_refusal("send_mass_message") == "platform_lacks:send_mass_message:cell_mode"
+        finally:
+            cell_mode._front.reset(ftok)
+
+    import base64
+    payload = base64.urlsafe_b64encode(json.dumps({"uid": int(AID), "exp": 4_102_444_800}).encode()).rstrip(b"=").decode()
+    shim = PrivacyShimClient(PrivacySession({"token": f"h.{payload}.s"}), http=None, check_send_route=lambda: None)
+    guard = OutboundGuard(words=["forbidden"], mode="block")
+    gtok = OUTBOUND_TEXT_GUARD.set(guard)
+    btok = send_tripwire.claim.set(send_tripwire.Budget("op-word", lambda: None))
+    try:
+        try:
+            shim.send_message(12345, "contains forbidden word")
+            raise AssertionError("blocked word was not refused")
+        except OutboundWordsBlocked:
+            pass
+    finally:
+        send_tripwire.claim.reset(btok)
+        OUTBOUND_TEXT_GUARD.reset(gtok)
+
+
 if __name__ == "__main__":
     _harness.run()

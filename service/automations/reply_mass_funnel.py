@@ -127,6 +127,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 import audience_include as _audiences  # the include-only fence (read per call)
 import automation_executor as ax  # _make_client / _parse_iso / _to_cents / lease seams
 import dm_rate
+from fan_reply_control import controls_map, reply_stop, stop_reason
 import of_write                    # _may_have_sent, read at call time
 import permission_cache
 import read_cache
@@ -887,6 +888,7 @@ class _Attempt:
     sent: int = 0
     returned: int = 0
     marked_at: datetime | None = None
+    stopped: bool = False
 
 
 class _TurnLost(Exception):
@@ -901,7 +903,7 @@ async def _send_step(
     texts: list[str], is_ppv: bool,
     *, attempt: _Attempt, anchor: str, media: list[int] | None = None, previews: list[int] | None = None,
     typing_wpm: float = 0.0, typing_indicator: bool = False,
-    strip_emoji_on: bool = False, watch: Callable[[], Awaitable[str | None]],
+    strip_emoji_on: bool = False, watch: Callable[[], Awaitable[str | None]], anchor_at: datetime | None = None,
 ) -> None:
     """Send the step's message(s) and persist each outbound row (tagged
     mass_run_id + funnel_step, emit_live for the WORKER→SSE bridge), counting into
@@ -948,6 +950,10 @@ async def _send_step(
             dm_rate.release(account_id)
             raise
 
+        if await reply_stop(account_id, fan_id, anchor_at):
+            dm_rate.release(account_id)
+            attempt.stopped = True
+            return
         if attempt.marked_at is None:
             # Send once: the marker is committed before OF can take anything.
             attempt.marked_at = await smst.mark(FunnelState, _keys(mass_run_id, fan_id),
@@ -955,7 +961,8 @@ async def _send_step(
         body = None if _is_generated(step) else {"text": text, **kwargs}
         result = await asyncio.to_thread(lambda: send_ops.automated_sync(
             account_id, "funnel", fan_id, anchor,
-            lambda: client.send_message(fan_id, text, **kwargs), part=i, body=body))
+            lambda: client.send_message(fan_id, text, **kwargs), part=i, body=body,
+            inbound_at=anchor_at))
         attempt.returned += 1
         msg_id = result.get("id") if isinstance(result, dict) else None
         if not msg_id:
@@ -1255,7 +1262,7 @@ def _screen(t: _Tick, texts: list[str], is_ppv: bool, media: list[int],
 
 async def _send_once(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry,
                      texts: list[str], facts: fd.Facts, media: list[int], previews: list[int],
-                     watch: Callable[[], Awaitable[str | None]]) -> None:
+                     watch: Callable[[], Awaitable[str | None]], *, anchor_at: datetime | None = None) -> None:
     """Screen, send (_send_step commits the marker before OF sees it), then the send-once
     bookkeeping. A lost slot re-raises after what landed is recorded."""
     fan_id, c = int(cs.fan_id), entry.current_step
@@ -1276,16 +1283,21 @@ async def _send_once(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry,
                          attempt=attempt, anchor=f"{f.a.mass_run_id}:{fan_id}:{c}:{entry.hops}",
                          media=media, previews=previews,
                          typing_wpm=t.typing_wpm, typing_indicator=t.typing_indicator,
-                         strip_emoji_on=t.strip_emoji_on, watch=watch)
+                         strip_emoji_on=t.strip_emoji_on, watch=watch, anchor_at=anchor_at)
     except _TurnLost as e:
         stopped = e.verdict
     except run_slot.SlotLost as e:
         lost = err = e  # not this fan's failure: stop the run (re-raised below)
     except Exception as e:
-        t.tally.errors += 1
-        err = e
-        log.warning("reply_mass_funnel send failed account=%s fan=%s step=%s",
-                    t.account_id, fan_id, c, exc_info=True)
+        if send_ops.refusal_reason(e) == "reply_control":
+            dm_rate.release(t.account_id)
+            attempt.stopped = True
+            err = e
+        else:
+            t.tally.errors += 1
+            err = e
+            log.warning("reply_mass_funnel send failed account=%s fan=%s step=%s",
+                        t.account_id, fan_id, c, exc_info=True)
     # Permanent (deleted/blocked) → quarantine fleet-wide AND end THIS funnel state
     # — it stays due forever otherwise, regenerating the step texts every tick.
     unreachable = (err is not None and lost is None
@@ -1321,13 +1333,14 @@ async def _send_once(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry,
     if stopped == _turn_watch.YIELD and entry.status != "done":
         entry, effects = fd.decide(entry, fd.Yielded(t.now), f.script)
         await _perform(t, cs, entry, effects)
-    if err is None and out != smd.SENT and stopped is None:
+    if err is None and out != smd.SENT and stopped is None and not attempt.stopped:
         t.tally.errors += 1     # nothing went out (id-less / all emptied)
     if lost is not None:
         raise lost
 
 
-async def _leased_step(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry) -> None:
+async def _leased_step(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry, *,
+                       controls: dict | None = None) -> None:
     """The fan's lease is held: facts → Checked; on Generate compose and send once."""
     fan_id, c = int(cs.fan_id), entry.current_step
     step = f.script.steps[c]
@@ -1336,6 +1349,10 @@ async def _leased_step(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry) -
         pre = await read_funnel_in_and_out(t.account_id, fan_id, f.a.mass_run_id, session=s)
         in_row = pre[1]
         in_key = None if in_row is None else (_turn_watch._dt(in_row[0]), int(in_row[1]))
+        anchor_at = None if in_key is None else in_key[0]
+        if (stop_reason(controls.get(fan_id), anchor_at) if controls is not None
+                else await reply_stop(t.account_id, fan_id, anchor_at, session=s)):
+            return
         facts = await _facts(t, entry, fan_id, f.a, session=s, pre=pre)
     nxt = step.get("next")
     if not facts.bought or (isinstance(nxt, dict) and nxt.get("bought") is not None):
@@ -1361,7 +1378,7 @@ async def _leased_step(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry) -
     async def watch() -> str | None:
         return await _turn_watch.walk_loss(t.account_id, fan_id, in_key, began,
                                            operator_since=began, rules=rules)
-    await _send_once(t, f, cs, entry, texts, facts, media, previews, watch)
+    await _send_once(t, f, cs, entry, texts, facts, media, previews, watch, anchor_at=anchor_at)
 
 
 async def _end_lease(t: _Tick, fan_id: int, sent_ok: bool) -> None:
@@ -1380,7 +1397,7 @@ async def _end_lease(t: _Tick, fan_id: int, sent_ok: bool) -> None:
                     "— keeping lease as fallback guard", t.account_id, fan_id, exc_info=True)
 
 
-async def _walk_fan(t: _Tick, f: _Funnel, cs: FunnelState) -> None:
+async def _walk_fan(t: _Tick, f: _Funnel, cs: FunnelState, *, controls: dict | None = None) -> None:
     """2) One due state: past the end → done; the audience / cooldown / lease gates;
     then the leased step."""
     # The fan's state, threaded through every decide(); the row only follows it on a Save.
@@ -1405,7 +1422,7 @@ async def _walk_fan(t: _Tick, f: _Funnel, cs: FunnelState) -> None:
         return
     advanced = t.tally.advanced
     try:
-        await _leased_step(t, f, cs, entry)
+        await _leased_step(t, f, cs, entry, controls=controls)
     finally:
         # Sent = its save went through (only then is it counted; a dry run counts a
         # would-send) — even if a later raise (lost slot, Unreachable save) follows.
@@ -1433,12 +1450,14 @@ async def _walk_anchor(t: _Tick, a: _Anchor) -> bool:
         if t.due_by_run is not None and a.mass_run_id in t.due_by_run
         else await _due_states(a.mass_run_id, t.now, t.k.only_fan)
     )
-    for cs in [*dry_enrolled, *due]:
+    queue = [*dry_enrolled, *due]
+    controls = await controls_map(t.account_id, [int(cs.fan_id) for cs in queue]) if queue else {}
+    for cs in queue:
         if t.tally.advanced >= t.k.max_chats:
             log.info("reply_mass_funnel batch capped run=%s cap=%d (rest next tick)",
                      a.mass_run_id, t.k.max_chats)
             break
-        await _walk_fan(t, f, cs)
+        await _walk_fan(t, f, cs, controls=controls)
         if t.tally.cap_hit:
             break  # the daily LLM cap: stop the walk
     return t.tally.cap_hit or t.tally.advanced >= t.k.max_chats

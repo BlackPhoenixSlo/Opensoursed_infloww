@@ -264,7 +264,7 @@ def case_feature_table_is_green_and_its_page_is_current():
     assert set(doc) == feat.DOC_KEYS
     assert doc["signed"] is None or doc["signed"]["sha256"] == feat.table_sha256(doc)
     assert _problems(doc, scope, kinds, feat.PAGE.read_text()) == []
-    assert 40 <= len(doc["features"]) <= 61, len(doc["features"])
+    assert 40 <= len(doc["features"]) <= 63, len(doc["features"])
     page = feat.PAGE.read_text()
     assert page.index("## Switched off") < page.index("## Works with a gap") < page.index("## Works as today")
     assert (f"Signed by {doc['signed']['by']}" if doc["signed"] else "Draft. Not signed yet.") in page

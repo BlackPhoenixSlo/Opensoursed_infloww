@@ -15,7 +15,7 @@ import { languageName } from "@/lib/fanLanguage";
 import { scriptDraftHasContent } from "@/lib/messageScripts";
 import { BubbleStatusRow, BubbleTimeRow, timeRowShows } from "@/components/chat/BubbleMeta";
 import { BubbleActions } from "@/components/chat/BubbleActions";
-import { PPV_BORDER, PPV_FILL, PpvStatusLine } from "@/components/chat/PpvStatus";
+import { PPV_BORDER, PPV_FILL, PPV_TEXT, PpvStatusLine } from "@/components/chat/PpvStatus";
 import { MP } from "@/lib/messagesPro";
 import { ofPlainText } from "@/lib/ofRichText";
 import { useAccountPlatform } from "@/hooks/useCan";
@@ -197,7 +197,7 @@ export const Bubble = memo(function Bubble({
               ? cn("flex flex-col", PPV_BORDER, MP.messageList.ppv)
               : cn(MP.messageList.bubble, side === "right" ? MP.messageList.bubbleTailOut : MP.messageList.bubbleTailIn),
             side === "right"
-              ? cn(isPPV ? PPV_FILL : "bg-accent", "text-white")
+              ? (isPPV ? cn(PPV_FILL, PPV_TEXT) : "bg-accent text-white")
               : "bg-[var(--inf-bubble-in,var(--color-bg-elev-1))] text-fg",
             msg.isTip && cn("!bg-info/15 !text-info !border-info/40", MP.ours.MessageList.tipBorder),
             failed && "ring-1 ring-err/60",

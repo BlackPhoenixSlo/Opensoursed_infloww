@@ -95,7 +95,8 @@ async def case_info_graduation_sends_no_ppv():
 
 
 _CLOSING = {"closing_ppv_text": "a little goodbye gift before my team takes over 😘",
-            "closing_ppv_media_ids": [501, 502], "closing_ppv_price_cents": 1500}
+            "closing_ppv_media_ids": [501, 502], "closing_ppv_price_cents": 1500,
+            "tuning": {"old_fan_warmup": 0}}
 
 
 async def _seed_graduate(aid: str, fan_id: int) -> None:
@@ -299,7 +300,7 @@ async def case_custom_cutoff_default_leaves_him_chatting():
 async def case_custom_cutoff_read_off_the_rule_on_a_w7_job():
     aid = "acc_gc_cut3"
     await _seed_runaway(aid, 7603, n=5)
-    rid = await _seed_rule(aid, {"max_fan_messages": 5,
+    rid = await _seed_rule(aid, {"max_fan_messages": 5, "tuning": {"old_fan_warmup": 0},
                                  "closing_ppv_media_ids": [501, 502]})
     fake = _use_fake()
     _patch_llm()

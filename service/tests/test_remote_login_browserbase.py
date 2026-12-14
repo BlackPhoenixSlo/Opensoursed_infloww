@@ -359,9 +359,29 @@ class _Ctx:
         return [{"name": "auth_id", "value": "777", "domain": ".onlyfans.com", "path": "/"}]
 
 
+class _FakeResp:
+    def __init__(self, url: str, status: int, data: dict):
+        self.url, self.status, self._data = url, status, data
+
+    def json(self):
+        return self._data
+
+
 class _Page:
+    def __init__(self):
+        self._listeners: dict[str, list] = {}
+
+    def on(self, event, fn):
+        self._listeners.setdefault(event, []).append(fn)
+
+    def remove_listener(self, event, fn):
+        if event in self._listeners and fn in self._listeners[event]:
+            self._listeners[event].remove(fn)
+
     def goto(self, *_a, **_k):
-        return None
+        resp = _FakeResp("https://onlyfans.com/api2/v2/users/me", 200, {"id": 777, "isAuth": True})
+        for fn in list(self._listeners.get("response", ())):
+            fn(resp)
 
     def evaluate(self, script, *_a):
         if "__relayCapture" in script:
@@ -523,12 +543,24 @@ class _Field:
 class _FormPage:
     def __init__(self, **email_kw):
         self.log = []
+        self._listeners: dict[str, list] = {}
         self.fields = {
             ofl._EMAIL_FIELD: _Field(self.log, "email", **email_kw),
             ofl._PASSWORD_FIELD: _Field(self.log, "password"),
             ofl._SUBMIT_BUTTON: _Field(self.log, "submit"),
             ofl._COOKIE_ONLY_NECESSARY: _Field(self.log, "only-necessary-cookies"),
         }
+
+    def on(self, event, fn):
+        self._listeners.setdefault(event, []).append(fn)
+
+    def remove_listener(self, event, fn):
+        if event in self._listeners and fn in self._listeners[event]:
+            self._listeners[event].remove(fn)
+
+    def _emit(self, event, payload):
+        for fn in list(self._listeners.get(event, ())):
+            fn(payload)
 
     def locator(self, sel):
         return self.fields[sel]
@@ -680,15 +712,15 @@ def case_api_relink_requires_account_grant():
     import httpx
     import remote_login_api
 
-    user = SimpleNamespace(id="u-me", account_ids=frozenset({"123456"}))
+    user = SimpleNamespace(id="u-me", account_ids=frozenset({"123456", "777777"}))
     label = "relink-proxy"
     proxy_registry.upsert({"label": label, "host": "relink.invalid", "port": 12323, "user_id": user.id})
     proxy_registry.assign_account(label, "123456")
     body = {"email": "a@b.c", "password": OF_PW, "backend": "browserbase", "proxy_label": label}
     registry = _TMP / "relink"
-    for aid in ("123456", "654321"):
+    for aid in ("123456", "654321", "777777"):
         (registry / aid).mkdir(parents=True)
-    env = {"OI_CELL_ROLE": "data", "OI_ACCOUNTS": "onlyfans:123456,onlyfans:654321",
+    env = {"OI_CELL_ROLE": "data", "OI_ACCOUNTS": "onlyfans:123456,onlyfans:654321,onlyfans:777777",
            "OI_CELL_CONTROL_URL": "http://control.cells.test"}
     for mode in ("", "test-placement"):
         with patch.dict(os.environ, {**env, "OI_CELL_MAP": mode}), patch.object(auth, "get_request_user", return_value=user), \
@@ -710,8 +742,13 @@ def case_api_relink_requires_account_grant():
                 r = client.post("/admin/login/remote/start", json={
                     **body, "expected_account_id": "123456", "proxy": "none", "proxy_label": "",
                 })
+                assert r.status_code == 200 and start.call_args.kwargs["proxy"] == rl.PROXY_NONE, r.text
+                assert start.call_count == 2
+                r = client.post("/admin/login/remote/start", json={
+                    **body, "expected_account_id": "777777", "proxy": "none", "proxy_label": "",
+                })
                 assert r.status_code == 409 and r.json()["detail"] == "proxy_binding_required", r.text
-                assert start.call_count == 1
+                assert start.call_count == 2
             else:
                 r = client.post("/admin/login/remote/start", json={
                     **body, "expected_account_id": "123456", "proxy": "none", "proxy_label": "",
@@ -850,6 +887,10 @@ class _OtpPage(_FormPage):
 
     def on_prompt(self):
         return ("click", "submit") in self.log and not self.signed_in and not self.hide_prompt
+
+    def goto(self, *_a, **_k):
+        if self.signed_in:
+            self._emit("response", _FakeResp("https://onlyfans.com/api2/v2/users/me", 200, {"id": 777, "isAuth": True}))
 
     def cookies(self, _urls=None):
         return [{"name": "auth_id", "value": "777", "domain": ".onlyfans.com", "path": "/"}] if self.signed_in else []
@@ -1427,7 +1468,7 @@ def case_retry_and_stop_cut_a_slow_fill_short():
 def case_drive_loop_runs_an_asked_retry_on_a_fresh_poll():
     job, calls = _retrying(STATE_CHALLENGE), []
     orig = rl._poll, rl.wait
-    polls = iter([rl.decide.Poll(1, challenge=True), rl.decide.Poll(2, uid="777")])
+    polls = iter([rl.decide.Poll(1, challenge=True), rl.decide.Poll(2, uid="777"), rl.decide.Poll(3, uid="777")])
 
     def poll(*_):
         calls.append("poll")
@@ -1438,7 +1479,7 @@ def case_drive_loop_runs_an_asked_retry_on_a_fresh_poll():
         uid = rl._drive_until_logged_in(job, None, None, retry=lambda: calls.append(("retry", job.state, job.take_retry())))
     finally:
         rl._poll, rl.wait = orig
-    assert uid == "777" and calls == ["poll", ("retry", STATE_CHALLENGE, True), "poll"], calls
+    assert uid == "777" and calls == ["poll", ("retry", STATE_CHALLENGE, True), "poll", "wait", "poll"], calls
 
 
 def case_api_retry():

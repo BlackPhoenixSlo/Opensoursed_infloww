@@ -10,6 +10,9 @@ import ManagedAgencyKeysCard from "@/components/setup/ManagedAgencyKeysCard";
 import {
   FieldSelect, LoadError, Section, SettingsPanel, SettingsTable, Switch, TABLE_CELL, TABLE_ROW,
 } from "@/components/settings/SettingsPanel";
+import { BAD, BTN, DIM } from "@/components/settings/systemStyles";
+import ErrorsSection from "@/components/settings/ErrorsSection";
+import ThroughputSection from "@/components/settings/ThroughputSection";
 import { useUser } from "@/contexts/UserContext";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { MissingCells } from "@/components/ui/MissingCells";
@@ -81,11 +84,7 @@ const STATUSES = [
 ] as const;
 type Status = (typeof STATUSES)[number]["value"];
 
-const DIM = "text-[var(--if-fg-3)]";
-const BAD = "text-[var(--if-danger)] font-medium";
 const ON = "text-[var(--if-accent)]";
-const BTN =
-  "h-8 px-3 rounded-[var(--if-input-radius)] border border-[var(--if-line)] text-[length:var(--if-fs)] text-[var(--if-fg)] hover:border-[var(--if-accent)] disabled:opacity-50";
 
 export function runDetail(r: { status: string; stats_json: string | null; error_text: string | null }): string {
   if (r.error_text) return r.error_text;
@@ -500,6 +499,8 @@ export default function SystemTab() {
   if (user?.is_admin !== true) notFound();
   return (
     <SettingsPanel title="System">
+      <ThroughputSection />
+      <ErrorsSection />
       <Section title="Server keys">
         <div className="space-y-6">
           <KeysCard />

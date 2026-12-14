@@ -12,8 +12,8 @@ import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { zoneOffsetNow } from "@/lib/creatorClock";
 import { browserTimeZone, type WeekStart } from "@/lib/shiftsClock";
 
-export type FeatureFlag = "fansly_manager" | "fanvue_manager" | "leak_tracker" | "privacy_manager";
-export type FeatureFlags = Record<FeatureFlag, boolean>;
+export type FeatureFlag = "fansly_manager" | "fanvue_manager" | "leak_tracker" | "privacy_manager" | "training";
+export type FeatureFlags = Record<Exclude<FeatureFlag, "training">, boolean> & { training?: boolean };
 
 export interface AppliedSettings {
   /** `null` zones mean "use the browser's". `hide_trial_popup`: Settings › Preferences "Disable free trial popup". */
@@ -25,6 +25,7 @@ export interface AppliedSettings {
   };
   flags: Omit<FeatureFlags, "fanvue_manager"> & { fanvue_manager?: boolean };
   vault?: { fresh_filter?: boolean };
+  scripts?: { sequences_only?: boolean };
   reports?: { creator_cols: string[] | null };
 }
 
@@ -80,6 +81,10 @@ export function useTranslateOnSend(accountId: string | null): boolean {
 
 export function useVaultFreshFilter(accountId: string | null): boolean {
   return useQuery<AppliedSettings>({ ...appliedQuery(usePrincipalId(), accountId), placeholderData: undefined }).data?.vault?.fresh_filter === true;
+}
+
+export function useScriptsSequencesOnly(accountId: string | null): boolean {
+  return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.scripts?.sequences_only === true;
 }
 
 export function useReportTimeZone(accountId: string | null): string | null {

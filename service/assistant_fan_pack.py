@@ -15,7 +15,7 @@ import assistant_evidence_full_ai as fa_ev
 from auth import _actor_account_ids
 from db.engine import get_session
 from db.models import (
-    Account, AiDecision, AutomationRule, Blacklist, Fan, FollowupState,
+    Account, AiDecision, AutomationRule, Blacklist, Fan, FanReplyControl, FollowupState,
     List, ListMember, MassRun, Message, ScheduledJob, SkipList, Transaction,
     WelcomeSent, created_at_text, parse_ts,
 )
@@ -360,7 +360,11 @@ async def _full_ai(account_id: str, fan, rows, fa_rules) -> fa_ev.FullAi:
     open_at, open_id = _turn_end(rows)
     since = datetime.utcnow() - timedelta(hours=48)
     async with get_session() as s:
+        from fan_reply_control import latest_inbound_at
         off = await io._off(account_id, s)
+        control = await s.get(FanReplyControl, (account_id, fan_id))
+        fan_in_at = (await latest_inbound_at(account_id, fan_id, session=s)
+                     if control is not None and control.mode != "human" else open_at)
         cfg = await io._checkpoint(account_id, s)
         hard = await io._hard_skip(account_id, fan_id, fan, s)
         walk = await io._walk_advancing(account_id, fan_id, s)
@@ -412,13 +416,15 @@ async def _full_ai(account_id: str, fan, rows, fa_rules) -> fa_ev.FullAi:
     # read here (no OF call). A FRESH verdict is what Full AI acts on now and
     # feeds the check; else a SET list is assumed passed (the Fans line says
     # what is known); a malformed one lists nobody.
-    fans_read = io.cached_listed(account_id, fan_id, cfg) if fans_ok else None
+    enabled = control is not None and control.mode == "ai"
+    fans_read = io.cached_listed(account_id, fan_id, cfg, enabled=enabled) if fans_ok else None
     listed = (fans_read.listed if fans_read is not None and fans_read.fresh
               and fans_read.listed is not None else fans_ok)
+    from fan_reply_control import stop_reason
     stop = full_ai_owner.who_owns(full_ai_owner.OwnerFacts(
         off=off, listed=listed, hard_skip=hard, audience_ok=bool(audience_ok),
         human=None, human_at=None, walk_advancing=walk, spend_cents=spend,
-        top_spend_cents=top))
+        top_spend_cents=top, fan_stop=stop_reason(control, fan_in_at)))
     open_due = None
     if open_at is not None and open_id is not None:
         try:

@@ -76,7 +76,9 @@ def _refresh_scope(account_id: str) -> Iterator[Callable[[], None] | None]:
         return
 
     def check_owner() -> None:
-        if not cell_mode.live_owner(FANVUE.key, account_id):
+        owned = (cell_mode.live_legacy_owner(FANVUE.key, account_id) if os.environ.get("OI_LEGACY_CELL")
+                 else cell_mode.live_owner(FANVUE.key, account_id))
+        if not owned:
             raise FanvueGrantBusy("POST", "/oauth2/token", None, "not_owner")
         if cell_mode.writes_paused():
             raise FanvueGrantBusy("POST", "/oauth2/token", None, "cell_held")
@@ -114,10 +116,12 @@ class CreatorHTTP(requests.Session):
     def request(self, method, url, **kwargs):
         route = proxies.egress(proxies.registry(), self.account_id, platform=FANVUE.key)
         if isinstance(route, proxies.Refuse):
-            raise requests.ConnectionError("Fanvue egress unavailable")
+            raise requests.ConnectTimeout("Fanvue egress unavailable")
         kwargs["proxies"] = proxies.proxies_dict_for_requests(route.entry) if isinstance(route, proxies.Proxy) else {}
         try:
             return super().request(method, url, **kwargs)
+        except requests.ConnectTimeout:
+            raise requests.ConnectTimeout("Fanvue egress connect timed out") from None
         except requests.RequestException:
             raise requests.ConnectionError("Fanvue egress request failed") from None
 
@@ -201,7 +205,9 @@ def set_admission_priority(lane: str) -> Callable[[], None]:
 
 
 def pre_send_refused(exc: BaseException) -> bool:
-    return isinstance(exc, FanvueRateLimited) and exc.status is None and exc.code in ("admission", "admission_shed")
+    return (isinstance(exc, FanvueRateLimited) and exc.status is None and exc.code in ("admission", "admission_shed")) or (
+        isinstance(exc, FanvueUnreachable) and isinstance(exc.__cause__, requests.ConnectTimeout)
+    )
 
 
 def refresh_honoured(account_id: str, path: str) -> float | None:

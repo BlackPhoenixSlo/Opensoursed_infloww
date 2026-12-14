@@ -175,7 +175,7 @@ async def case_rides_in_the_price_call():
     c.messages, c.msg_ids = [("in", "hey"), ("out", "a lil gift 😘"), ("in", "too much")], [1, 2, 11]
     await _sweep("x", f, c, jev)
     assert len(jev.calls) == 1 and "ppv" in jev.calls[0], jev.calls
-    assert set(fan_state(f, wcfi_signals.STATE_KEY)["versions"]) == {wcfi_signals.PRICE, UNDER18, *wcfi_signals.TALK}
+    assert set(fan_state(f, wcfi_signals.STATE_KEY)["versions"]) == {wcfi_signals.PRICE, UNDER18, *wcfi_signals.TALK, wcfi_signals.STOP}
     assert fan_state(f, MINOR) and wcfi_signals.answer(c).price_ask
 
 
@@ -543,7 +543,7 @@ async def case_late_age_only_answer_keeps_the_price_answer_saved():
         await first
     assert [("ppv" in st) for st in calls] == [False, True], calls
     got = fan_state(await _stored(aid, fid), wcfi_signals.STATE_KEY)
-    assert set(got["versions"]) == {wcfi_signals.PRICE, UNDER18, *wcfi_signals.TALK} and got["probs"][wcfi_signals.PRICE]["wants_lower"] == .9, got
+    assert set(got["versions"]) == {wcfi_signals.PRICE, UNDER18, *wcfi_signals.TALK, wcfi_signals.STOP} and got["probs"][wcfi_signals.PRICE]["wants_lower"] == .9, got
     again = _priced(fid)
     with patch.object(wcfi_signals, "_ask", ask):
         await wcfi_signals.prepass(aid, {fid: again}, {fid: priced()}, S, keys=True, now=NOW)
@@ -618,7 +618,7 @@ async def case_price_only_record_decides_and_asks_only_under18():
     assert len(jev.calls) == 1 and "ppv" not in jev.calls[0], jev.calls
     assert _priced_yes(wcfi_signals.answer(c)), wcfi_signals.answer(c)
     got = fan_state(await _stored(aid, fid), wcfi_signals.STATE_KEY)
-    assert got["probs"][PRICE] == YES and set(got["versions"]) == {PRICE, UNDER18, *wcfi_signals.TALK} and fan_state(f, MINOR), got
+    assert got["probs"][PRICE] == YES and set(got["versions"]) == {PRICE, UNDER18, *wcfi_signals.TALK, wcfi_signals.STOP} and fan_state(f, MINOR), got
 
 
 async def case_one_questions_change_keeps_the_others_saved_answer():

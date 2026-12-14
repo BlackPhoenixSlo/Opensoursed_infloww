@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square } from "lucide-react";
 
-import { EmptyState, IfModal } from "@/components/ui/infloww";
+import { EmptyState, IfModal, IfTabs } from "@/components/ui/infloww";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { useVaultAccount, useVaultAccountId } from "@/components/vault/VaultAccount";
 import { useVaultDownloadContext } from "@/components/vault/vaultDownloadContext";
@@ -16,6 +16,7 @@ import {
 import { useAccounts } from "@/hooks/useAccounts";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
 import type { ExtrasModal } from "@/components/vault/VaultExtrasTools";
+import VaultAiDescribeButton from "@/components/vault/VaultAiDescribeButton";
 import {
   DESCRIBING,
   addSelectedToFolder,
@@ -65,11 +66,13 @@ import { useVaultSettings } from "@/hooks/useVaultSettings";
 import VaultTile from "@/components/vault/VaultTile";
 import { useChatterFolderAccess, useVaultLists, useVaultMedia } from "@/hooks/useVaultMedia";
 import {
+  useAiMediaSummary,
   useOfFoldersMirror,
   useOfSearch,
   useDescribePlan,
   useMirrorItems,
   useVaultCacheSummary,
+  applyVaultItemEdit,
   invalidateVaultGrid,
   mirrorItemsKey,
 } from "@/hooks/useVaultCache";
@@ -77,18 +80,20 @@ import { useOfRefresh, vaultBrowseSource, vaultWholeSource } from "@/hooks/vault
 import { type FanId } from "@/lib/fanId";
 import { useThumbAutoRefresh } from "@/hooks/useThumbAutoRefresh";
 import { describeSweepText, sweepAbortedNote, useVaultSweep } from "@/hooks/useVaultSweep";
-import { type VaultList, type VaultMedia } from "@/lib/relay";
+import { type VaultList, type VaultMedia, type VaultMediaAi } from "@/lib/relay";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useVaultBrowse } from "@/components/vault/VaultBrowseMemory";
 import { hiddenByFilter } from "@/components/vault/vaultBrowseReducer";
+import { SECTIONS, aiMediaCounts, aiMediaLine, allRowLabel } from "@/components/vault/vaultSection";
 import { copyPlatformName } from "@/lib/platform";
 
 export const VAULT_PANES_CLASS =
   "flex flex-col md:flex-row items-stretch overflow-hidden h-[70vh] md:h-auto md:flex-1 md:min-h-0";
 export const VAULT_GRID_CLASS = "px-3 md:px-6 flex-1 min-h-0 overflow-y-auto";
 export const FOLDER_LOADING = "The folder list is still loading";
+export const AI_SELECT_ONLY = "Select media to download from AI media";
 const scopeOff = (reason: string): DlGate => ({ reason, desktopOnly: false, queues: false });
 
 export const ofSearchCopy = (platform: string) => ({
@@ -113,9 +118,15 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   const dlGate = (mode: DlMode, count = 0) => downloadGate(dl.state, dl.sink, mode, count, access);
   const [browse, dispatchBrowse] = useVaultBrowse(accountId);
   // FanId, not number: Fansly album ids are snowflakes above 2^53; narrowing one selects a different album.
-  const { type, folderId: ofFolderId, standardFolderId, query, tags, selectMode, selected } = browse;
+  const { section, type, folderId: ofFolderId, standardFolderId, query, tags, selectMode, selected } = browse;
+  const hasAiSection = useAccountPlatform(accountId) === "onlyfans";
+  const ai = hasAiSection && section === "ai";
+  const aiSummary = useAiMediaSummary(accountId, ai);
   const settings = useVaultSettings(accountId, access === "all");
-  const standardOn = access === "all" && !!settings.data?.standard_folders;
+  const standardOn = !ai && access === "all" && !!settings.data?.standard_folders && !settings.data.hide_standard_folders;
+  useEffect(() => {
+    if (settings.data && !standardOn && standardFolderId != null) dispatchBrowse({ type: "folder", id: null });
+  }, [settings.data, standardOn, standardFolderId, dispatchBrowse]);
   const standard = useStandardFolders(accountId, standardOn);
   const standardFolder = standard.data?.list.find((f) => f.id === standardFolderId);
   const selectStandard = (folder: StandardFolder | null) => dispatchBrowse(folder
@@ -157,7 +168,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   }, [playMedia, preview, selectMode]);
 
   const summary = useVaultCacheSummary(accountId);
-  const plan = useDescribePlan(accountId, promptVersion);
+  const plan = useDescribePlan(accountId, promptVersion, ai);
   const describeSweep = useVaultSweep({
     kind: "describe-all",
     accountId,
@@ -185,7 +196,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   const scopeArgs = (f: { id: FanId; name: string } | null) => (f
     ? { ...who, mode: "folder" as const, label: `folder ${f.name}`, folder: { id: f.id, name: f.name }, source: wholeSource }
     : { ...who, mode: "vault" as const, label: "whole vault", folder: null, source: wholeSource });
-  const useLocal = standardFolderId != null || source === "mirror";
+  const useLocal = ai || standardFolderId != null || source === "mirror";
   const ofSearch = useOfSearch(accountId, query, useLocal && standardFolderId == null);
   const searchingOf = ofSearch.searching;
   const isCollecting = !!summary.data?.running;
@@ -200,11 +211,17 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   const capReason = plan.data?.cap?.blocked_reason ?? "";
 
   const lists = useVaultLists(accountId, true, true);
-  const ofFoldersMirror = useOfFoldersMirror(accountId, useLocal);
+  const ofFoldersMirror = useOfFoldersMirror(accountId, useLocal, ai);
   // OF's live folder list drops some folders and miscounts: mirror counts win and its extra folders are added.
   const folders = useMemo<VaultList[]>(() => {
     const live = (lists.data?.list ?? []) as VaultList[];
     const mir = (ofFoldersMirror.data?.list ?? []).filter((f) => !f.builtin);
+    if (ai) {
+      return mir.map((mm) => ({
+        id: mm.id, name: mm.name, type: "custom", hasMedia: true, photosCount: mm.photosCount,
+        videosCount: mm.videosCount, gifsCount: mm.gifsCount, audiosCount: mm.audiosCount,
+      }));
+    }
     if (mir.length === 0) return live;
     const liveIds = new Set(live.map((f) => f.id));
     const mirById = new Map(mir.map((f) => [f.id, f]));
@@ -235,12 +252,13 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
       });
     }
     return merged;
-  }, [lists.data, ofFoldersMirror.data]);
+  }, [lists.data, ofFoldersMirror.data, ai]);
   const selectedFolder = ofFolderId == null ? null : folders.find((f) => f.id === ofFolderId) ?? null;
-  const fullScope = standardFolderId != null || (ofFolderId != null && !selectedFolder) ? null : scopeArgs(selectedFolder);
+  const fullScope = ai || standardFolderId != null || (ofFolderId != null && !selectedFolder) ? null : scopeArgs(selectedFolder);
   const fullGate = fullScope ? dlGate(fullScope.mode)
-    : scopeOff(standardFolderId != null ? "Select media to download from this category" : FOLDER_LOADING);
-  const selGate = !fullScope && !standardFolder ? scopeOff(FOLDER_LOADING) : dlGate("selection", selected.size);
+    : scopeOff(ai ? AI_SELECT_ONLY
+      : standardFolderId != null ? "Select media to download from this category" : FOLDER_LOADING);
+  const selGate = !ai && !fullScope && !standardFolder ? scopeOff(FOLDER_LOADING) : dlGate("selection", selected.size);
 
   // Don't start the slow live-OF fetch until the local summary resolves, or every mount fires a live round trip first.
   const summaryReady = !summary.isLoading;
@@ -250,7 +268,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
     accountId, type, listId: ofFolderId, sort, query, enabled: summaryReady && !useLocal,
   });
   const mirror = useMirrorItems({
-    accountId, type, query, sort, ofFolderId, internalFolderId: standardFolderId, tags, enabled: useLocal,
+    accountId, type, query, sort, ofFolderId, internalFolderId: standardFolderId, tags, aiMedia: ai, enabled: useLocal,
   });
   const src = useLocal ? mirror : live;
   const showLoading = summary.isLoading || src.isLoading;
@@ -283,7 +301,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 600) loadMoreRef.current();
   }
 
-  const allCounts = lists.data?.all ?? null;
+  const allCounts = ai ? aiMediaCounts(aiSummary.data) : lists.data?.all ?? null;
   const shownCounts = standardFolderId != null
     ? { photosCount: standardFolder?.kind === "photo" ? standardFolder.items : 0,
         videosCount: standardFolder?.kind === "video" ? standardFolder.items : 0, gifsCount: 0, audiosCount: 0 }
@@ -323,8 +341,9 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   };
 
   function onSavedItem(updated: Record<string, unknown>) {
-    setPreview((prev) => (prev ? { ...prev, _ai: { ...(prev._ai ?? {}), ...updated } } : prev));
-    qc.invalidateQueries({ queryKey: mirrorItemsKey(accountId) });
+    if (!preview) return;
+    setPreview((prev) => (prev?.id === preview.id ? { ...prev, _ai: { ...prev._ai, ...updated } } : prev));
+    applyVaultItemEdit(qc, accountId, preview.id, updated as VaultMediaAi);
   }
 
   const extrasUi = useLazyModule(vaultExtrasMod, extrasOpen);
@@ -336,11 +355,16 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   const packPickerUi = useLazyModule(vaultPackPickerMod, open === "packPicker");
   const flagsReviewUi = useLazyModule(vaultFlagsReviewMod, open === "flagsReview");
   const aiFoldersUi = useLazyModule(vaultAiFoldersMod, open === "aiFolders");
-  const internalFoldersUi = useLazyModule(vaultInternalFoldersMod, open === "folders");
+  const internalFoldersUi = useLazyModule(vaultInternalFoldersMod, open === "folders" || open === "freeContent");
 
   useEffect(() => {
     if (selectMode) preloadQuietly(vaultSelectionBarMod);
   }, [selectMode]);
+
+  const aiDescribe = ai && (
+    <VaultAiDescribeButton key={accountId} creator={account?.nickname || accountId}
+      plan={plan} sweep={describeSweep} allowed={access === "all"} promptVersion={promptVersion} />
+  );
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
@@ -355,6 +379,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           onCollect={() => onCollect({ accountId, qc, refreshAll, isCollecting })}
           onCollectAnswer={(answer) => void onCollectAnswer(answer, { accountId, qc })}
           onDescribeAll={(mode, limit) => onDescribeAll(mode, { ...deps, describeSweep, capped, plan: plan.data, promptVersion, limit })}
+          aiDescribeControl={aiDescribe || undefined}
           describeSweep={describeSweep}
           describeText={describeText}
           describeStopped={describeStopped}
@@ -366,6 +391,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           setNeedsReview={setNeedsReview}
           flagsReviewOpen={open === "flagsReview"}
           onOpen={setOpen}
+          originalFoldersOnly={!!settings.data?.hide_standard_folders}
           foldersAllowed={access === "all"}
           removeAllowed={canRemove}
           settings={access === "all" && settingsUi ? <settingsUi.default accountId={accountId} /> : false}
@@ -381,8 +407,24 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
         />
       )}
 
+      {hasAiSection && <IfTabs
+        aria-label="Vault section"
+        tabs={SECTIONS.map((s) => ({ value: s.key, label: s.label }))}
+        value={section}
+        onChange={(value) => dispatchBrowse({ type: "section", value })}
+        className="max-md:px-3"
+      />}
+      {ai && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-3 py-2 md:px-6">
+          <p role="note" title={EXTRA_LABEL} className="text-xs text-fg-dim">
+            {aiSummary.isError && !aiSummary.data ? "AI media counts are unavailable." : aiMediaLine(aiSummary.data)}
+          </p>
+          {!extrasOpen && aiDescribe}
+        </div>
+      )}
       <div className={VAULT_PANES_CLASS}>
         <VaultFolderRail
+          allLabel={allRowLabel(ai ? "ai" : "of")}
           standardRows={standardRail()} standardMobile={standardRail(true)} standardSelected={standardFolderId != null}
           folders={folders}
           allCounts={allCounts}
@@ -393,7 +435,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           onSelect={(id) => dispatchBrowse({ type: "folder", id })}
           onChanged={refreshAll}
           onDownloadFolder={(f) => void dl.start(scopeArgs(f))}
-          downloadFolderGate={dlGate("folder")}
+          downloadFolderGate={ai ? scopeOff(AI_SELECT_ONLY) : dlGate("folder")}
         />
 
         <section className="relative flex-1 min-w-0 min-h-0 flex flex-col">
@@ -417,6 +459,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           <VaultTagChips
             accountId={accountId}
             enabled={useLocal && standardFolderId == null}
+            aiMedia={ai}
             type={type}
             query={query}
             ofFolderId={ofFolderId}
@@ -519,6 +562,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
               capReason={capReason}
               onMove={() => setMoving(true)}
               onNewFolder={() => newFolderWithSelection(deps)}
+              describeSweepBusy={ai && describeSweep.busy}
               onDescribe={() => describeSelected(deps)}
               onClear={() => dispatchBrowse({ type: "clearSelection" })}
               onDownload={() => {
@@ -551,7 +595,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                 >
                   <span title="not wired" className="text-fg-dim"><Square size={16} aria-hidden /></span>
                   <span className="flex flex-col gap-1 min-w-0">
-                    <span className="text-sm font-medium truncate">{f.name}</span>
+                    <span className="text-sm font-medium whitespace-normal [overflow-wrap:anywhere]">{f.name}</span>
                     <FolderCounts f={f} />
                   </span>
                 </button>
@@ -622,8 +666,8 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
       {open === "aiFolders" && aiFoldersUi && (
         <aiFoldersUi.default accountId={accountId} onClose={() => setOpen(null)} />
       )}
-      {open === "folders" && internalFoldersUi && (
-        <internalFoldersUi.default accountId={accountId} onClose={() => setOpen(null)} />
+      {(open === "folders" || open === "freeContent") && internalFoldersUi && (
+        <internalFoldersUi.default key={accountId} accountId={accountId} approvedFree={open === "freeContent"} onClose={() => setOpen(null)} />
       )}
     </div>
   );

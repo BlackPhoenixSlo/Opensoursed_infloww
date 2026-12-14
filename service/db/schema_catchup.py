@@ -13,6 +13,7 @@ from .engine import (
     PERF_DOC_SEQ_INDEX,
     attach_perf,
     drop_retired_indexes,
+    live_index_names,
     perf_attached,
     perf_db_path,
     perf_doc_seq_index_ok,
@@ -174,9 +175,9 @@ def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = Fa
         table_name = table_obj.name
         if table_name not in inspector.get_table_names(schema=schema):
             continue
-        live_index_names = {ix["name"] for ix in inspector.get_indexes(table_name, schema=schema)}
+        live = live_index_names(sync_engine, inspector, table_name, schema)
         for ix in table_obj.indexes:
-            if ix.name in live_index_names:
+            if ix.name in live:
                 continue
             if prebuild and ix.name in PREBUILD_SKIP_INDEXES:
                 continue

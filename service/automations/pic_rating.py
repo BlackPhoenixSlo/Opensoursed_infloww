@@ -62,7 +62,6 @@ READ_TIMEOUT_S = 30.0
 UNCLEAR = "unclear"
 TRUST_READ = (UNCLEAR, "not_dick_pic")
 FALLBACK = "nice"
-AGE_UNREAD = "age_unread"
 GATE = "age1"
 FIELDS: dict[str, tuple[str, ...]] = {
     "length_band": ("<5in", "5-6in", "6-7in", "7-8in", "8in+"),
@@ -535,7 +534,7 @@ def minor_read(read: PicRead | None) -> bool:
         return False
     face = read.face or {}
     adult = face.get("looks_adult")
-    return (adult == "no" or adult == "unsure" and face.get("face_visible") == "yes" or read.young
+    return (adult == "no" or adult == "unsure" and face.get("face_visible") != "no" or read.young
             or face.get("minor_in_frame", "no") != "no"
             or young_desc(read.desc))
 
@@ -544,14 +543,6 @@ def screened(v: Any) -> bool:
     if isinstance(v, dict):
         return v.get("gate") == GATE
     return isinstance(v, list) and bool(v) and (v[0] not in FLATTERING or len(v) > 4 and v[4] == GATE)
-
-
-def age_read(read: PicRead | None) -> bool:
-    face = read.face if read is not None else None
-    if not face or face.get("looks_adult") not in FACE_FIELDS["looks_adult"] \
-            or face.get("face_visible") not in FACE_FIELDS["face_visible"]:
-        return False
-    return face["looks_adult"] != "n/a" or face["face_visible"] == "no"
 
 
 def age_gate(read: PicRead | None, account_id: str, fan_id: int | None) -> bool:
@@ -850,13 +841,22 @@ async def _read_vl(account_id: str, image: str, prompt: str, *, fan_id: int | No
             log.warning("welcome rate %s read failed account=%s", model, account_id, exc_info=True)
     else:
         return None
+    try:
+        obj = _json_obj(raw)
+    except RecursionError:
+        obj = None
+    face = face_of(obj)
+    raw_desc = obj.get("description") if isinstance(obj, dict) and isinstance(obj.get("description"), str) else raw
+    if face is not None or young_desc(raw_desc):
+        probe = read_of(raw_desc if young_desc(raw_desc) else "", blank_fields(), model, raw=raw_view(obj), face=face)
+        if minor_read(probe):
+            return probe, False
     if is_refusal(raw):
         return None
     desc, fields, upside_down = _parse(raw)
     if not desc:
         return None
-    obj = _json_obj(raw)
-    return read_of(desc, fields, model, raw=raw_view(obj), face=face_of(obj)), upside_down
+    return read_of(desc, fields, model, raw=raw_view(obj), face=face), upside_down
 
 
 async def read_pic(account_id: str, image: str, *, fan_id: int | None, words: str,
@@ -892,9 +892,6 @@ async def judge(account_id: str, image: str, *, fan_id: int | None, words: str,
         return Judged()
     if minor_read(read):
         return Judged(read)
-    if not age_read(read):
-        log.info("welcome rate pic skipped, no age read account=%s fan=%s", account_id, fan_id)
-        return Judged(read, AGE_UNREAD)
     try:
         bucket, probs = await run_slot.freed(classify(account_id, image_bytes(read.image or image), read.desc, words),
                                              budget_s=INLINE_MAX_S)

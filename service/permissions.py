@@ -14,6 +14,7 @@ from db.engine import get_session
 from employee_groups_api import subtree_employee_ids
 from employees import AgencyContext, agency_contexts, cached_agency_contexts, agency_employee_ids, remember_chatter_employee, teammate_ids
 from send_ops import cells
+from training.fence import DETAIL as TRAINEE_DETAIL, allowed as trainee_allowed
 from settings_schema import (  # noqa: F401 (REVENUE_CARD_KEYS: this module's API too)
     BUILT_IN_ROLE_DEFAULTS, BUILT_IN_ROLE_IDS, CARD_KEYS, DASHBOARD_CARDS, REVENUE_CARD_KEYS, ROLE_SCOPES,
 )
@@ -84,7 +85,19 @@ def denied_detail(pages: Iterable[str]) -> str:
     return "Your role does not allow " + " or ".join(PAGE_MAP[p][0] for p in pages)
 
 
+TRAINEE_PAGES: frozenset[str] = frozenset({"/training"})
+
+
+def is_trainee(ctx: AgencyContext, roles: dict[str, Any]) -> bool:
+    if ctx.is_owner:
+        return False
+    role = _role(roles, ctx.employee_id)
+    return role is not None and role.get("id") == "trainee"
+
+
 def granted_pages(ctx: AgencyContext, roles: dict[str, Any]) -> set[str] | None:
+    if is_trainee(ctx, roles):
+        return set(TRAINEE_PAGES)
     if ctx.is_owner or not enforced(roles):
         return None
     role = _granting_role(roles, ctx.employee_id)
@@ -270,7 +283,7 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
         *_MASS, "/admin/account-config", "/admin/saved-replies/sent", "/admin/saved-replies/sequences",
         "/admin/saved-replies/stats", "/admin/saved-replies/fan-sent",
         "/admin/chats", "/admin/copilot", "/admin/do-not-mass", "/admin/messages",
-        "/admin/paid-messages", "/admin/split-inbox", "/admin/translate", "/admin/vault/sends",
+        "/admin/fan-replies", "/admin/paid-messages", "/admin/split-inbox", "/admin/translate", "/admin/vault/sends",
         "/api/of/v2/automation-restrict", "/api/of/v2/chats", "/api/of/v2/messages",
         "/api/of/v2/payouts/transactions", "/api/of/v2/scheduled-sends", "/api/of/v2/schedules",
         "/api/of/v2/subscriptions/", "/api/of/v2/users/",
@@ -297,6 +310,7 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "/growth/tracking-links": ("Tracking links", (
         "/admin/tracking-links", "/admin/of-tracking-links", "/admin/link-meta", "/api/of/v2/lists")),
     "/growth/sensitive-words": ("Sensitive words", ()),
+    "/training": ("Training", ("/admin/training",)),
     "/share-for-share/discover-creators": ("Discover creators", (
         "/admin/s4s/discover", "/admin/s4s/profiles", "/admin/s4s/requests", "/admin/s4s/blocks", "/admin/s4s/media")),
     "/share-for-share/requests": ("Requests", (
@@ -361,6 +375,7 @@ UNMAPPED: dict[str, str] = {
     "/chatter": "chatter sign-in, session, its Creators and folder access",
     "/t": "public tracking-link redirect",
     "/share": "a share link's public report, read by its secret",
+    "/hire": "a hiring link's public test (training/hire.py), read by its secret, capped per link and IP",
     "/.well-known/": "MCP sign-in discovery (public JSON, names no account)",
     "/health": "health check", "/livez": "liveness check",
     "/docs": "API docs", "/openapi.json": "API schema", "/redoc": "API docs",
@@ -628,11 +643,15 @@ async def _role_blobs(owner_user_ids, *, db_session=None) -> dict[str, dict[str,
     return roles
 
 
-def _cached_route_inputs(chatter, account_ids: list[str | None]):
+def _has_trainee(blob: dict[str, Any]) -> bool:
+    return "trainee" in (blob.get("assignments") or {}).values()
+
+
+def _cached_route_inputs(chatter, account_ids: list[str | None], gate=enforced):
     roles = _cached_role_blobs(chatter.owner_user_ids) if chatter.owner_user_ids else None
     if roles is None:
         return None, None
-    if not any(enforced(blob) for blob in roles.values()):
+    if not any(gate(blob) for blob in roles.values()):
         return None, []
     contexts = []
     for one in account_ids:
@@ -642,7 +661,7 @@ def _cached_route_inputs(chatter, account_ids: list[str | None]):
     return roles, contexts
 
 
-async def _enforcing_roles(*, db_session=None) -> dict[str, dict[str, Any]] | None:
+async def _enforcing_roles(*, db_session=None, gate=enforced) -> dict[str, dict[str, Any]] | None:
     """The applied `roles` blob of each Agency the session's chatter is
     linked to, or None when the session is not a chatter some linked Agency
     enforces roles on (`agency_chatter` is None, or every linked Agency's
@@ -651,7 +670,32 @@ async def _enforcing_roles(*, db_session=None) -> dict[str, dict[str, Any]] | No
     if chatter is None:
         return None
     roles = await _role_blobs(chatter.owner_user_ids, db_session=db_session)
-    return roles if any(enforced(blob) for blob in roles.values()) else None
+    return roles if any(gate(blob) for blob in roles.values()) else None
+
+
+async def _route_inputs(chatter, account_ids: list[str | None], gate):
+    roles, contexts = _cached_route_inputs(chatter, account_ids, gate)
+    if contexts is None:
+        async with get_session() as s:
+            # one fresh checkout for this request; released before the route runs
+            roles = await _enforcing_roles(db_session=s, gate=gate)
+            contexts = []
+            if roles is not None:
+                for one in account_ids:
+                    contexts.extend(await agency_contexts(account_id=one, db_session=s))
+    return roles, contexts
+
+
+async def _trainee_refusal(chatter, path: str) -> HTTPException | None:
+    if trainee_allowed(path):
+        return None
+    try:
+        roles, contexts = await _route_inputs(chatter, [None], _has_trainee)
+    except HTTPException:
+        return None
+    if roles is None or not any(is_trainee(c, roles[c.agency_user_id]) for c in contexts):
+        return None
+    return HTTPException(status_code=403, detail=TRAINEE_DETAIL)
 
 
 async def opt_in_refusal(pages: tuple[str, ...], account_id: str | None) -> str | None:
@@ -733,31 +777,25 @@ async def route_refusal(
     pages: tuple[str, ...], method: str, path: str, account_ids: list[str | None],
     query: Mapping[str, str] | None = None,
 ) -> tuple[HTTPException | None, list[AgencyContext]]:
-    if not pages:
+    if (chatter := agency_chatter()) is None:
         return None, []
-    # served only by My Automations pages: opt-in, whatever the switch
-    if set(pages) <= OPT_IN_PAGES:
+    if not pages or set(pages) <= OPT_IN_PAGES:
+        if (refusal := await _trainee_refusal(chatter, path)) is not None:
+            return refusal, []
         try:
-            for one in account_ids:
+            # served only by My Automations pages: opt-in, whatever the switch
+            for one in account_ids if pages else ():
                 if (detail := await opt_in_refusal(pages, one)) is not None:
                     return HTTPException(status_code=403, detail=detail), []
         except HTTPException as exc:
             return exc, []
         return None, []
     try:
-        if (chatter := agency_chatter()) is None:
-            return None, []
-        roles, contexts = _cached_route_inputs(chatter, account_ids)
-        if contexts is None:
-            async with get_session() as s:
-                # one fresh checkout for this request; released before the route runs
-                roles = await _enforcing_roles(db_session=s)
-                contexts = []
-                if roles is not None:
-                    for one in account_ids:
-                        contexts.extend(await agency_contexts(account_id=one, db_session=s))
+        roles, contexts = await _route_inputs(chatter, account_ids, enforced)
     except HTTPException as exc:
         return exc, []
+    if (refusal := await _trainee_refusal(chatter, path)) is not None:
+        return refusal, contexts
     if roles is None:
         return None, []
     try:
@@ -770,13 +808,39 @@ async def route_refusal(
     return None, contexts
 
 
+def _path_account_id(path: str) -> str | None:
+    if path.startswith("/admin/fan-replies/"):
+        aid = path.removeprefix("/admin/fan-replies/").split("/", 1)[0]
+        return aid or None
+    return None
+
+
+def _ai_replies_account_ids(request) -> list[str]:
+    if request.url.path != "/admin/chats/recent" or request.query_params.get("ai_replies") != "true":
+        return []
+    raw = request.query_params.getlist("account_ids")
+    if not raw:
+        return []
+    requested = split_account_ids(*raw)
+    if not requested:
+        return []
+    from auth import clamp_account_filter
+    owned = clamp_account_filter(None)
+    if owned is None:
+        return requested
+    owned_set = set(owned)
+    return [aid for aid in requested if aid in owned_set]
+
+
 async def role_enforcement_middleware(request, call_next):
     pages = route_pages(request.url.path, request.method)
-    if not pages:
+    if not pages and (agency_chatter() is None or trainee_allowed(request.url.path)):
         return await call_next(request)
     # every named Creator is checked (union): naming one cannot hide another
     ids = split_account_ids(request.headers.get("x-account-id"),
-                            *request.query_params.getlist("account_id")) or [None]
+                            *request.query_params.getlist("account_id"),
+                            _path_account_id(request.url.path),
+                            *_ai_replies_account_ids(request)) or [None]
     refusal, contexts = await route_refusal(pages, request.method, request.url.path, ids,
                                             request.query_params)
     if refusal is not None:

@@ -103,6 +103,9 @@ class FanSnapshot:
     bot_quiet: bool = False
     early: Due = None
     early_n: int | None = None
+    replies: int = 0
+    warmup: int = 0
+    content_ask: bool = False
 
 
 # Every verdict carries `handoff_admitted`: True iff he passed listed / mid_funnel with
@@ -222,6 +225,8 @@ def decide(snap: FanSnapshot) -> Verdict:
             return ClosePpv("early_ask", snap.early_n, h)
         if past_cutoff(snap.gather_done, snap.fan_msg_n, snap.max_fan_messages):
             if snap.closing_due:
+                if snap.replies < snap.warmup and not snap.content_ask:
+                    return Ask(h)
                 return ClosePpv("too_long", snap.max_fan_messages, h)
             return Skip("too_long", h)
         if snap.early == "tease":

@@ -57,7 +57,8 @@ class OFStandIn:
                         "create_list", "add_users_to_lists", "add_user_to_list", "delete_list",
                         "post_story_from_url", "follow_user",
                         "create_post", "delete_post", "set_fan_custom_name", "set_fan_note",
-                        "mark_chat_read", "create_promo", "upload_media", "remove_user_from_list"})
+                        "mark_chat_read", "create_promo", "upload_media", "remove_user_from_list",
+                        "mute_chat", "unmute_chat"})
 
     def __init__(self, aid: str) -> None:
         self.account_id = self.user_id = aid
@@ -204,6 +205,14 @@ class OFStandIn:
 
     def follow_user(self, fan_id):
         self.calls.append("follow_user")
+        return {"success": True}
+
+    def mute_chat(self, chat_id):
+        self.calls.append("mute_chat")
+        return {"success": True}
+
+    def unmute_chat(self, chat_id):
+        self.calls.append("unmute_chat")
         return {"success": True}
 
     def recent_expired_subscribers(self):

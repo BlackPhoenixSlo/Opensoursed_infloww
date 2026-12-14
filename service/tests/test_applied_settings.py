@@ -51,7 +51,7 @@ PROMPT = "Fixture translator prompt, never shown to a chatter"
 ALL_OPT_IN = ["/growth/auto-funnel", "/growth/auto-mass", "/growth/auto-post", "/growth/auto-reply",
               "/growth/auto-story", "/growth/gen-info"]
 
-FLAGS_DEFAULT = {"fansly_manager": True, "fanvue_manager": True, "leak_tracker": False, "privacy_manager": True}
+FLAGS_DEFAULT = {"fansly_manager": True, "fanvue_manager": True, "leak_tracker": False, "privacy_manager": True, "training": True}
 FANSLY_OFF = {**FLAGS_DEFAULT, "fansly_manager": False}
 FANVUE_OFF = {**FLAGS_DEFAULT, "fanvue_manager": False}
 PRIVACY_OFF = {**FLAGS_DEFAULT, "privacy_manager": False}
@@ -508,6 +508,16 @@ def case_vault_fresh_filter_needs_the_host_env():
         assert _applied(OWNER_B)["vault"]["fresh_filter"] is True
     finally:
         os.environ.pop("VAULT_FRESH_FILTER", None)
+
+
+def case_scripts_sequences_only_needs_the_host_env():
+    os.environ.pop("SCRIPTS_SEQUENCES_ONLY", None)
+    assert "scripts" not in _applied(OWNER_B)
+    os.environ["SCRIPTS_SEQUENCES_ONLY"] = "1"
+    try:
+        assert _applied(OWNER_B)["scripts"] == {"sequences_only": True}
+    finally:
+        os.environ.pop("SCRIPTS_SEQUENCES_ONLY", None)
 
 
 def case_translate_on_send_needs_the_host_env():

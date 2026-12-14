@@ -158,6 +158,7 @@ async def case_chat_line_links_to_what_he_said_when_facts_give_none():
         assert kw["purpose"] == cap.CHAT_PURPOSE and kw["model"] == "m", (name, kw)
         assert f"FAN: {said}" in kw["messages"][1]["content"], (name, kw["messages"])
         assert "girl" in kw["messages"][0]["content"] and "OUTPUT LANGUAGE" not in kw["messages"][0]["content"]
+        assert "never call him lady" in kw["messages"][0]["content"], kw["messages"][0]
     _, calls = await _chat_head([("in", NURSE)], NURSE_LINE, lang="pt")
     assert "OUTPUT LANGUAGE" in calls[0]["messages"][0]["content"], calls
 
@@ -176,6 +177,8 @@ async def case_chat_line_failing_a_guard_or_the_writer_gives_none():
         ("empty", said, "", (), False),
         ("no letters", said, "{}", (), False),
         ("third person", said, "she made this for her fav nurse 🙈", (), False),
+        ("him as her", [("in", "I think you are a sweet lady"), ("in", "Let's say I watch movies")],
+         "sweet lady who watches movies… guess i'm dressing up as your next late-night watch 😏", (), False),
         ("writer error", said, None, (), True),
     ]
     for name, messages, line, banned, error in table:
@@ -242,7 +245,8 @@ async def _close(aid: str, fan_id: int, payload: dict, folders: dict | None = No
     with patch.object(tenant_keys, "typesafe_key_for", key), patch.object(ij, "_client", lambda _k: FakeOfferJev()), \
             patch.object(wo, "folder_media", media), patch.object(wo, "dupe_groups", dupes), \
             patch.object(llm_client, "chat", FakeWriter(caption)):
-        res = await run_once(aid, "welcome_chatter_for_info", payload=payload)
+        res = await run_once(aid, "welcome_chatter_for_info",
+                             payload={**payload, "tuning": {"old_fan_warmup": 0, **payload.get("tuning", {})}})
     assert res["status"] == "ok" and res["closing_ppvs_sent"] == 1, res
     _, text, kw = fake.sent[0]
     return text, kw

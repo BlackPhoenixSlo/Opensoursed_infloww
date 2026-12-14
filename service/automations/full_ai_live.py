@@ -436,7 +436,8 @@ async def _dm(client, look: Look, text: str, *, ledger_anchor: str | None = None
         look.account_id,
         lambda: send_ops.automated_sync(look.account_id, full_ai_rerate.SEND_KIND, look.fan_id, anchor,
                                         lambda: client.send_message(look.fan_id, text, **kw), part=look.index,
-                                        ledger=ledger_anchor is not None, body={"text": text} if ledger_anchor else None),
+                                        ledger=ledger_anchor is not None, body={"text": text} if ledger_anchor else None,
+                                        inbound_at=look.anchor[0]),
         send_purpose=SEND_PURPOSE, tries=1, dm=True,
         min_gap_s=WRITE_GAP_S, before_write=look.before_write)
     if send_ops.is_reconciled(res):
@@ -795,7 +796,7 @@ async def send_ppv(client, look) -> dict | send_ops.Reconciled:
         sent = await full_ai_ppv.send_priced(
             client, row_id=int(row["id"]), account_id=look.account_id, fan_id=look.fan_id, text=b["text"],
             ppv=b["ppv"], over_message_id=over, send_purpose=SEND_PURPOSE, before_write=look.before_write,
-            min_gap_s=WRITE_GAP_S)
+            min_gap_s=WRITE_GAP_S, inbound_at=look.anchor[0])
     except full_ai_ppv.MaybeSent as e:  # may be on OF: never retried, never dropped
         log.warning("full_ai_live ppv raised account=%s fan=%s row=%s", look.account_id, look.fan_id,
                     row["id"], exc_info=True)

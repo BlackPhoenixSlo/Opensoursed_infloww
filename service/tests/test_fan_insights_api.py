@@ -122,7 +122,7 @@ async def case_chatter_sees_only_its_accounts():
                                        "reversed_cents": 1000}, resp
 
 
-async def case_ppv_recent_last_30():
+async def case_ppv_recent_manual_all_time():
     await _ppv(_FAN, 1, 100, paid=False, minutes_ago=500)
     await _ppv(_FAN, 2, 9900, paid=True, minutes_ago=499)
     for i in range(30):
@@ -131,8 +131,8 @@ async def case_ppv_recent_last_30():
     await _ppv(_FAN, 91, 50_000, paid=None, direction="in")
     await _ppv(_FAN, 92, 0, paid=None)
     pt = (await _as_org(lambda: fan_insights(_A, _FAN))())["ppv_recent"]
-    assert pt == {"count": 30, "bought": 10, "buy_rate_pct": 33,
-                  "highest_cents": 3400, "lowest_cents": 500, "currency": "USD"}, pt
+    assert pt == {"count": 32, "bought": 11, "buy_rate_pct": 34,
+                  "highest_cents": 9900, "lowest_cents": 100, "currency": "USD"}, pt
 
 
 async def case_local_timezone():

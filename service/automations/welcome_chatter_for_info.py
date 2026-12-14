@@ -18,6 +18,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 import automation_executor as ax
 import dm_rate
 import job_queue
+from fan_reply_control import reply_stop
 import permission_cache
 import read_cache
 import read_flip
@@ -66,13 +67,13 @@ from ._typing_hold import (
 from ._typos import apply_typo_throttle
 from ._send_failure import quarantine_if_undeliverable, skip_unreachable_fan
 from ._model_pick import resolve_model
-from ._skiplist import load_promo_spam_ids, should_skip_muted_creator
+from ._skiplist import HARD_SKIP_REASONS, load_promo_spam_ids, should_skip_muted_creator
 from ._bubbles import _TRAIL_EMOJI_RE, _history_text, _strip_html
 from ._turn_thread import turn_thread
 from . import wcfi_decide
 from . import wcfi_bundle
 from . import wcfi_offers
-from .fan_state import fan_state, put_fan_state, set_fan_state
+from .fan_state import fan_state, locked_fan, put_fan_state, set_fan_state
 from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
 from . import pic_rating, wcfi_rate
@@ -196,11 +197,11 @@ CAPPED_RATE_STEPS = ("graduate", "finish", "offer", "tease", "ask", "reask", "no
 
 class _Candidate:
     __slots__ = ("fan_id", "fan_msg_n", "last_dir", "last_body", "messages",
-                 "last_in_body", "last_in_id", "last_in_key", "last_operator_key", "run_first_at",
+                 "last_in_body", "last_in_at", "last_in_id", "last_in_key", "last_operator_key", "run_first_at",
                  "turn", "close_reason", "close_msg_n", "tease_n", "last_worded_index",
                  "handoff_index", "rate", "turn_photo", "offer", "cap_hit", "nudge_pct", "sent_idx", "turn_ids", "quiet",
                  "reopen_ends", "bot_nopic", "ppv_ctx", "last_id", "last_idx", "reacted", "signal",
-                 "msg_ids", "said")
+                 "msg_ids", "said", "welcome_replies")
 
     def __init__(self, fan_id: int):
         self.fan_id = fan_id
@@ -208,6 +209,7 @@ class _Candidate:
         self.last_dir = ""
         self.last_body = ""
         self.last_in_body = ""
+        self.last_in_at: datetime | None = None
         self.last_in_id: str | None = None
         self.last_in_key: tuple[datetime, int] | None = None
         self.turn_ids: list[int] = []
@@ -244,12 +246,14 @@ class _Candidate:
         self.reacted = False
         self.cap_hit = False
         self.nudge_pct: int | None = None
+        self.welcome_replies: int | None = None
 
 
 async def _gather(account_id: str,
                   fan_ids: set[int] | None = None, *,
                   landed_ids: set[int] | frozenset[int] = frozenset()) -> dict[int, _Candidate]:
     out: dict[int, _Candidate] = {}
+    welcome_run: dict[int, bool] = {}
     where = [Message.account_id == str(account_id), Message.is_unsent.is_(False)]
     if fan_ids:
         where.append(Message.fan_id.in_(fan_ids))
@@ -268,6 +272,7 @@ async def _gather(account_id: str,
         c = out.get(fan_id)
         if c is None:
             c = out[fan_id] = _Candidate(int(fan_id))
+            c.welcome_replies = 0
         text = _history_text(direction, body, image_desc)
         if direction == "in" and image_desc:
             c.said[int(message_id)] = _history_text(direction, body, None)
@@ -288,8 +293,10 @@ async def _gather(account_id: str,
         if landed_ids and not own:
             c.handoff_index = len(c.messages) - 1
         if direction == "in":
+            welcome_run[fan_id] = False
             c.turn_photo = c.turn_photo or bool(media)
             c.last_in_body = text
+            c.last_in_at = created_at
             c.last_in_id = str(message_id)
             c.last_in_key = created_at, message_id
             c.turn_ids.append(int(message_id))
@@ -306,6 +313,12 @@ async def _gather(account_id: str,
         else:
             if automation_kind not in TURN_NEUTRAL_KINDS:
                 c.turn_photo = False
+                if automation_kind == _PURPOSE and mass_run_id is None:
+                    if not welcome_run.get(fan_id):
+                        c.welcome_replies = (c.welcome_replies or 0) + 1
+                        welcome_run[fan_id] = True
+                else:
+                    welcome_run[fan_id] = False
             if answers_him:
                 c.run_first_at = None
                 c.turn_ids = []
@@ -345,22 +358,22 @@ def _questions_still_needed(f: Fan, asked: set[str],
 
 # Colorful, job-specific riffs for the grounded occupation example (flavor B):
 # keyed on a lowercased occupation, generic fallback otherwise. Every riff rides
-# on his REAL job — nothing invented — so "a chef? bet u cook fire" only ever
+# on his REAL job, so "a chef? bet you cook fire" only ever
 # reaches a fan we actually know is a chef.
 _JOB_RIFFS = {
-    "chef": "bet u cook fire, fave dish?",
-    "cook": "bet u cook fire, fave dish?",
-    "nurse": "bet u take good care of everyone",
-    "teacher": "bet the class has a crush on u",
-    "pilot": "bet uve got the best stories",
+    "chef": "bet you cook fire, fave dish?",
+    "cook": "bet you cook fire, fave dish?",
+    "nurse": "bet you take good care of everyone",
+    "teacher": "bet the class has a crush on you",
+    "pilot": "bet you've got the best stories",
     "cop": "ooh someone who likes bein in charge",
     "police": "ooh someone who likes bein in charge",
-    "firefighter": "so u run into fires huh, brave",
-    "lawyer": "bet u always win the argument",
+    "firefighter": "so you run into fires huh, brave",
+    "lawyer": "bet you always win the argument",
     "engineer": "brains huh, i like that",
-    "doctor": "bet u know exactly what ur doin",
-    "trucker": "all those miles alone, bet u get bored",
-    "driver": "all those miles, bet u get bored",
+    "doctor": "bet you know exactly what you're doing",
+    "trucker": "all those miles alone, bet you get bored",
+    "driver": "all those miles, bet you get bored",
 }
 
 
@@ -370,32 +383,32 @@ def _good_examples(f: Fan, asked: set[str], have_durable_name: bool,
 
     ask_ex: list[str] = []
     if not have_durable_name and "name" in needed:
-        ask_ex.append('"haha thanks what should i call u?"')
+        ask_ex.append('"what should i call you?"')
     if "age" in needed:
-        ask_ex.append('"aww how old are ya"')
+        ask_ex.append('"how old are you?"')
     if "job" in needed:
-        ask_ex.append('"so what do u do for work?"')
+        ask_ex.append('"what do you do for work?"')
     if needed & {"location", "city", "country_from_city"}:
-        ask_ex.append('"where u textin me from"')
+        ask_ex.append('"where are you texting me from?"')
 
     def _clip(v) -> str:
         return str(v).strip()[:30]
     known_ex: list[str] = []
     if nonempty(f.occupation):
         _job = _clip(f.occupation).lower()
-        known_ex.append(f'"a {_job}? {_JOB_RIFFS.get(_job, "bet that keeps u busy")}"')
+        known_ex.append(f'"a {_job}? {_JOB_RIFFS.get(_job, "bet that keeps you busy")}"')
     if nonempty(f.home_city):
         known_ex.append(f'"{_clip(f.home_city)}? ive always wanted to go there"')
     if nonempty(f.his_age):
         known_ex.append(f'"{_clip(f.his_age)} and still trouble huh"')
     if nonempty(f.hobbies):
-        known_ex.append(f'"still into {_clip(f.hobbies).lower()}? love that about u"')
+        known_ex.append(f'"still into {_clip(f.hobbies).lower()}? love that about you"')
     if nonempty(f.recent_events):
         known_ex.append(f'"hows {_clip(f.recent_events).lower()} going btw"')
     if nonempty(f.fetishes):
-        known_ex.append(f'"mmm {_clip(f.fetishes).lower()}? had a feeling about u"')
+        known_ex.append(f'"mmm {_clip(f.fetishes).lower()}? had a feeling about you"')
     if f.likes_ass and f.likes_boobs:
-        known_ex.append('"so u like it all huh, greedy"')
+        known_ex.append('"so you like it all huh, greedy"')
     elif f.likes_ass:
         known_ex.append('"an ass man huh, noted"')
     elif f.likes_boobs:
@@ -403,7 +416,7 @@ def _good_examples(f: Fan, asked: set[str], have_durable_name: bool,
 
     ex = known_ex[:2] + ask_ex[:2]
     if not ex:
-        ex = ['"mmm tell me more"', '"u always know what to say"',
+        ex = ['"mmm tell me more"', '"you always know what to say"',
               '"ok thats actually hot"']
     return "- GOOD: " + " / ".join(ex[:4]) + "\n"
 
@@ -647,6 +660,43 @@ async def _add_to_skip_list(account_id: str, fan_id: int, reason: str, *, at: da
             .returning(SkipList.fan_id)
         )
         return inserted is not None
+
+
+async def _stop_fan(t: _Turn) -> bool:
+    aid, fid, now = str(t.cfg.account_id), int(t.c.fan_id), t.now
+    changed = False
+    patches: dict[str, dict] = {}
+    async with get_session() as s:
+        inserted = await s.scalar(
+            sqlite_insert(SkipList)
+            .values(account_id=aid, fan_id=fid, reason=wcfi_signals.STOP, added_at=now)
+            .on_conflict_do_nothing(index_elements=["account_id", "fan_id"])
+            .returning(SkipList.fan_id)
+        ) is not None
+        if inserted:
+            changed = True
+        else:
+            row = await s.get(SkipList, (aid, fid))
+            if row is not None and row.reason not in HARD_SKIP_REASONS and row.reason not in ("unreachable", wcfi_signals.STOP):
+                row.reason = wcfi_signals.STOP
+                row.added_at = now
+                changed = True
+        fan = await locked_fan(s, aid, fid)
+        if fan is not None:
+            rst = wcfi_rate.state_of(fan)
+            if wcfi_rate.active(rst) or rst.get("graduation_skip_at") is not None:
+                rpatch: dict[str, Any] = {"graduation_skip_at": None}
+                if wcfi_rate.active(rst):
+                    rpatch |= {"done_at": now.isoformat(), "done_reason": wcfi_signals.STOP, "photo_verdicts": None}
+                patches[pic_rating.STATE_KEY] = rpatch
+            bst = wcfi_bot.state_of(fan)
+            if bst and not bst.get("done_at"):
+                patches[wcfi_decide.OPENER_KEY] = {"done_at": now.isoformat(), "done_reason": wcfi_signals.STOP}
+            if patches:
+                pic_rating.apply_patches(fan, patches)
+    if patches:
+        pic_rating.apply_patches(t.f, patches)
+    return changed
 
 
 async def _skip_and_collect(account_id: str, fan_id: int, reason: str, *, at: datetime | None = None) -> bool:
@@ -1084,11 +1134,11 @@ async def _turn_is_ours() -> None:
 
 
 PpvOutcome = Literal["sent", "dry_run", "already", "owned", "ineligible", "uncertain",
-                     "unsent", "failed", "stale_payload"]
+                     "unsent", "failed", "stale_payload", "stopped"]
 
 
 async def _send_closing_ppv(client, account_id: str, fan_id: int, ppv: _ClosingPPV, *, dry_run: bool,
-                            stamps: PpvStamps, check_turn=_turn_is_ours,
+                            stamps: PpvStamps, anchor_at: datetime | None, check_turn=_turn_is_ours,
                             revalidate: Callable[[], Awaitable[bool]] | None = None,
                             hold: Callable[[], Awaitable[object]] | None = None) -> PpvOutcome:
     """The caller holds the fan lease. "unsent" may retry up to _CLOSE_TRIES, "uncertain" never retries.
@@ -1121,6 +1171,9 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int, ppv: _ClosingP
             eligible = await revalidate()
         else:
             await dm_rate.turn(account_id)
+        if await reply_stop(account_id, fan_id, anchor_at):
+            dm_rate.release(account_id)
+            return "stopped"
         await check_turn()
         if not await stamps.still_due() or (revalidate is None and await _owns(account_id, fan_id, ppv)):
             return "ineligible"
@@ -1141,8 +1194,9 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int, ppv: _ClosingP
         def send():
             if replay_only:
                 raise replay_expired
-            return client.send_message(fan_id, ppv.text, media_files=list(ppv.media_ids),
-                                       price=ppv.price_cents / 100)
+            with send_ops.reply_guard(account_id, _CLOSING_KIND, fan_id, anchor_at):
+                return client.send_message(fan_id, ppv.text, media_files=list(ppv.media_ids),
+                                           price=ppv.price_cents / 100)
         try:
             unsent = False
             if cells:
@@ -1153,6 +1207,9 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int, ppv: _ClosingP
         except Exception as e:
             if replay_expired in send_ops._causes(e):
                 return "unsent"
+            if send_ops.refusal_reason(e) == "reply_control":
+                await stamps.start(anchor if cells else None, ppv, tries=ppv.tries)
+                return "stopped"
             if send_ops.surely_unsent(e):
                 unsent, tries = True, ppv.tries + 1
                 ended = _rejected_for_good(e) or tries >= _CLOSE_TRIES
@@ -1309,7 +1366,7 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
                  rate: wcfi_decide.RateSnap | None = None, graduation_listed: bool = False,
                  bot_allowed: bool, rate_keys: bool, bot_quiet: bool = False) -> wcfi_decide.FanSnapshot:
     paused = muted = gather_done = closing_due = False
-    early = early_n = None
+    early = early_n = content_n = None
     if f is not None:
         asked = wcfi_decide.asked_topics(f)
         paused = bool(f.automation_paused_until and f.automation_paused_until > now)
@@ -1317,7 +1374,8 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
         gather_done = _gather_done(f, asked, settings)
         closing_due = (closing_set or _pending_ppv(f) is not None) and f.gather_close_at is None
         est = wcfi_early.state_of(f)
-        early_n = est.get("asked_n") or wcfi_signals.content_at(c)
+        content_n = wcfi_signals.content_at(c)
+        early_n = est.get("asked_n") or content_n
         early = wcfi_early.due(c.fan_msg_n, max_fan_messages, settings, est, early_n is not None,
                                closing=closing_due and not gather_done and not wcfi_bot.lane_open(f))
     return wcfi_decide.FanSnapshot(
@@ -1329,7 +1387,10 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
         rated_bot=wcfi_bot.rated_lane(f, c, settings, allowed=bot_allowed, keys=rate_keys, now=now),
         minor=f is not None and not pic_rating.flagged(f)
         and pic_rating.said_minor(f, wcfi_signals.typed_words(c)),
-        early=early, early_n=early_n, bot_quiet=bot_quiet)
+        early=early, early_n=early_n, bot_quiet=bot_quiet,
+        replies=c.welcome_replies if c.welcome_replies is not None else int(getattr(f, "turn_counter", 0) or 0),
+        warmup=settings.old_fan_warmup,
+        content_ask=content_n is not None)
 
 
 
@@ -1507,7 +1568,7 @@ TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "mid_funnel", "closi
                    "graduated", "generate_failed", "empty", "echo", "banned", "send_failed",
                    "no_id", "sticker_failed", "no_anchor", "refused", "rate_wait", "rate_asked", "rated",
                    "rate_flagged", "rate_reasked", "rate_pic_reasked", "rated_nopic", "rerated", "bot_opener",
-                   "rated_capped", "settle", _TurnLoss]
+                   "rated_capped", "settle", "fan_stop", _TurnLoss]
 
 
 @dataclass
@@ -1787,6 +1848,7 @@ async def _close_with_ppv(t: _Turn, ppv: _ClosingPPV | None, reason: wcfi_decide
     outcome = await _send_closing_ppv(t.client, aid, fid, ppv, dry_run=t.cfg.dry_run,
                                       check_turn=lambda: _check_turn(t, media=True), stamps=stamps,
                                       revalidate=_bundle_recheck(t, ppv),
+                                      anchor_at=t.c.last_in_at,
                                       hold=lambda: _hold_turn(t, typing_delay_seconds(_strip_html(ppv.text),
                                                                                       t.cfg.typing_wpm), 0.0))
     if outcome == "stale_payload":
@@ -1801,6 +1863,9 @@ async def _close_with_ppv(t: _Turn, ppv: _ClosingPPV | None, reason: wcfi_decide
             return await _close_with_ppv(t, nxt, reason, msg_n)
         outcome = "ineligible"
     t.close_outcome = outcome
+    if outcome == "stopped":
+        t.out.kind = "reply_control"
+        return outcome
     if outcome == "unsent":
         t.out.kind = "send_failed"
         t.out.errors += 1
@@ -1932,7 +1997,7 @@ async def _cut_close(t: _Turn, reason: wcfi_decide.CloseReason, msg_n: int) -> T
         t.out.kind, t.out.refused = "refused", refusal
         return t.out
     outcome = await _close_with_ppv(t, ppv, reason, msg_n)
-    if not t.cfg.dry_run and outcome != "unsent":
+    if not t.cfg.dry_run and outcome not in ("unsent", "stopped"):
         await _after_close(t, reason)
     return t.out
 
@@ -1948,7 +2013,7 @@ async def _turn_finish_lane(t: _Turn) -> None:
         return
     await _turn_push_nickname(t)
     outcome = await _close_with_ppv(t, ppv, "info", t.c.fan_msg_n)
-    if t.cfg.dry_run or outcome == "unsent":
+    if t.cfg.dry_run or outcome in ("unsent", "stopped"):
         return
     await _after_close(t, "info")
 
@@ -2298,6 +2363,10 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int], anch
         if await _hold_turn(t, typing[idx], quiet if idx == 0 else 0.0, stop):
             return False
         await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
+        if await reply_stop(account_id, fan_id, t.c.last_in_at):
+            dm_rate.release(account_id)
+            out.kind = "reply_control"
+            return True
         if await halted():
             return False
         if idx == 0 and bump:
@@ -2307,7 +2376,8 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int], anch
         try:
             result = await asyncio.to_thread(lambda p=part, i=idx: send_ops.automated_sync(
                 account_id, kind, fan_id, anchor,
-                lambda: t.client.send_message(fan_id, p), part=i, ledger=ledger))
+                lambda: t.client.send_message(fan_id, p), part=i, ledger=ledger,
+                inbound_at=t.c.last_in_at))
         except Exception as e:
             if send_ops.refusal_reason(e):
                 raise
@@ -2360,6 +2430,10 @@ async def _turn_send_sticker(t: _Turn, sticker_tag, parts: list[str]) -> bool:
     quiet = _turn_pace(t, [delay]).hold_s if not parts and _pace_live(t.cfg) else 0.0
     await _hold_turn(t, delay, quiet)
     await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
+    if await reply_stop(account_id, fan_id, t.c.last_in_at):
+        dm_rate.release(account_id)
+        t.out.kind = "reply_control"
+        return False
     await _check_turn(t, media=True)
     if not parts:
         await _turn_bump(t)
@@ -2368,7 +2442,8 @@ async def _turn_send_sticker(t: _Turn, sticker_tag, parts: list[str]) -> bool:
     try:
         result = await asyncio.to_thread(lambda g=gid: send_ops.automated_sync(
             account_id, kind, fan_id, sticker,
-            lambda: t.client.send_message(fan_id, "", giphy_id=g)))
+            lambda: t.client.send_message(fan_id, "", giphy_id=g),
+            inbound_at=t.c.last_in_at))
     except Exception as e:
         if send_ops.refusal_reason(e):
             raise
@@ -2466,6 +2541,9 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
     account_id, fan_id = cfg.account_id, c.fan_id
     t = _Turn(cfg, c, client, profile, now, TurnOutcome(),
               fan_row or Fan(account_id=str(account_id), fan_id=fan_id))
+    if await reply_stop(account_id, fan_id, c.last_in_at):
+        t.out.kind = "reply_control"
+        return t.out
     parts = _closing_parts(t)
     closing_now = parts and (c.close_reason or (
         _gather_lane(t, wcfi_decide.asked_topics(t.f))[0]))
@@ -2497,9 +2575,18 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if pic_rating.flagged(t.f):
             t.out.kind = "no_anchor"
             return t.out
-        if not cfg.dry_run and not c.close_reason and (wait := await _settle_wait(t)) is not None:
+        if c.signal is not None and c.signal.stop and await wcfi_rate.stop_if_minor(t):
+            return t.out
+        if not cfg.dry_run and (not c.close_reason or c.signal is not None and c.signal.stop) \
+                and (wait := await _settle_wait(t)) is not None:
             t.out.kind = "settle"
             requeue = datetime.utcnow() + timedelta(seconds=wait), replace(cfg.carry, settle_from=t.began_at)
+            return t.out
+        if c.signal is not None and c.signal.stop:
+            if await wcfi_rate.stop_if_minor(t):
+                return t.out
+            changed = False if cfg.dry_run else await _stop_fan(t)
+            t.out.kind, t.out.newly_skiplisted = "fan_stop", int(changed)
             return t.out
         if not c.close_reason:
             t.arm = (await wcfi_bot.pick(t))[0]
@@ -2619,8 +2706,9 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return t.out
         sticker_sent = await _turn_send_sticker(t, sticker_tag, parts)
         if not landed and not sticker_sent:
-            t.out.kind = "sticker_failed"
-            t.out.errors += 1
+            if t.out.kind != "reply_control":
+                t.out.kind = "sticker_failed"
+                t.out.errors += 1
             return t.out
         await _turn_bookkeep(t, landed, presented, asked, opener, planned=parts)
         t.out.kind = "sent"
@@ -2679,7 +2767,8 @@ async def _requeued_fans(account_id: str) -> set[int]:
 
 def _batch(candidates: list, cfg) -> tuple[list, int]:
     if cfg.llm_capped:
-        candidates = [c for c in candidates if c.close_reason or c.rate in CAPPED_RATE_STEPS or c.bot_nopic]
+        candidates = [c for c in candidates if c.close_reason or c.rate in CAPPED_RATE_STEPS or c.bot_nopic
+                      or getattr(getattr(c, "signal", None), "stop", False)]
     active = sorted((c for c in candidates if c.reopen_ends is None), key=lambda x: (x.quiet, -x.fan_msg_n, x.fan_id))
     reopened = sorted((c for c in candidates if c.reopen_ends is not None), key=lambda x: (x.reopen_ends, x.fan_id))
     quiet = [c for c in active if c.quiet]
@@ -2799,6 +2888,11 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             c.handoff_index = c.last_worded_index
             skips["turn_handoffs"] += 1
         if isinstance(v, wcfi_decide.Skip):
+            if c.signal is not None and c.signal.stop \
+                    and (v.reason == "listed" and snap.graduation_listed or v.durable) \
+                    and not snap.paused and not snap.muted_creator and not (snap.mid_funnel and not snap.forced):
+                candidates.append(c)
+                continue
             if v.durable:
                 if fan_id not in cfg.force_ids and await _is_mid_funnel_fan(account_id, fan_id):
                     skips[wcfi_decide.STAT["mid_funnel"]] += 1

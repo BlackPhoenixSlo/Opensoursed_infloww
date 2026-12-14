@@ -54,6 +54,19 @@ describe("VaultSettingsSwitches", () => {
       ["/admin/vault-ai/settings", { account_id: "1000001", solo_sequences: false }]);
   });
 
+  it("can show original folders without turning off the review hold", async () => {
+    const existing = { folder_price_final: true, standard_folders: true, hide_standard_folders: false };
+    h.get.mockResolvedValue(existing);
+    h.put.mockResolvedValue({ ...existing, hide_standard_folders: true });
+    renderWithProviders(<VaultSettingsSwitches accountId="1000001" />);
+    const originals = await screen.findByRole("switch", { name: "Show only original folders" });
+    fireEvent.click(originals);
+    await waitFor(() => expect(originals).toHaveAttribute("aria-checked", "true"));
+    expect(h.put.mock.calls[0][1]).toEqual({ account_id: "1000001", hide_standard_folders: true });
+    expect(screen.getByRole("switch", { name: "Review hold for automatic sales" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Folder price is final" })).toHaveAttribute("aria-checked", "true");
+  });
+
   it("a failed save says so and leaves the switch as it was", async () => {
     h.get.mockResolvedValue({ account_id: "1000001", ...OFF });
     h.put.mockRejectedValue(new Error("500"));

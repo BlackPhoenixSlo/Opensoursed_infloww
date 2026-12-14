@@ -29,6 +29,7 @@ LACK_REASONS = {
     "RETURN_DETECTION": "platform_lacks:return_detection",
     "PROMOTION_TYPE": "platform_lacks:promotion_type",
     "THREAD_PEEK": "platform_lacks:thread_peek",
+    "AI_MEDIA_DESCRIBE": "platform_lacks:ai_media_describe",
 }
 
 

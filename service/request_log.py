@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -9,6 +10,7 @@ from contextlib import suppress
 from urllib.parse import unquote_plus
 
 import cell_stats
+import throughput
 from auth import get_request_user
 from chatters import get_request_chatter
 from of_client import READ_TIMING
@@ -93,7 +95,7 @@ class RequestLog:
         hdrs = dict(scope["headers"])
         rid = _clean(hdrs.get(b"x-request-id")) or _new_rid()
         scope.setdefault("state", {})["request_id"] = rid
-        t0, done, status, stream = time.perf_counter(), None, 500, False
+        t0, done, status, stream, gone = time.perf_counter(), None, None, False, False
         timing: dict = {}
         timing_token = READ_TIMING.set(timing)
 
@@ -110,13 +112,30 @@ class RequestLog:
                 done = time.perf_counter()
             await send(msg)
 
+        async def receive_wrap():
+            nonlocal gone
+            msg = await receive()
+            gone = gone or msg["type"] == "http.disconnect"
+            return msg
+
+        exc_gone = False
         try:
-            await self.app(scope, receive, send_wrap)
+            await self.app(scope, receive_wrap, send_wrap)
+        except asyncio.CancelledError:
+            exc_gone = gone
+            raise
+        except RuntimeError as exc:
+            exc_gone = gone and str(exc) == "No response returned."
+            raise
         finally:
             READ_TIMING.reset(timing_token)
+            if status is None:
+                status = 499 if (exc_gone or scope.get("state", {}).get("client_gone")) else 500
             ms = ((done or time.perf_counter()) - t0) * 1000
             route = scope.get("route")
             path = getattr(route, "path_format", None) or getattr(route, "path", None)
+            if throughput.ENABLED:
+                throughput.inbound(path, status, None if stream else ms)
             if cell_stats.ENABLED and route is not None and not stream:
                 path = path or self.redact(scope["path"])
                 cell_stats.route(f"{scope['method']} {path}", ms)

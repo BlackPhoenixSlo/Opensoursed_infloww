@@ -15,6 +15,7 @@ from db.models import Base  # noqa: E402
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "db/migrations"
 PREV, REV = "0117_full_ai_decisions", "0118_owner_tokens"
+LATER = ("access",)
 
 
 def _shape(path):
@@ -53,6 +54,7 @@ def case_upgrade_and_downgrade():
         full = sa.create_engine(f"sqlite:///{fresh}")
         Base.metadata.create_all(full)
         got, want = _shape(old), _shape(fresh)
+        want = (tuple(c for c in want[0] if c not in LATER), *want[1:])
         assert got[0] == want[0] and got[1] == want[1], (got, want)
         assert got[2] == [("via", "VARCHAR", 0)] == want[2], (got[2], want[2])
         _alembic(url, command.downgrade, PREV)
@@ -63,9 +65,36 @@ def case_upgrade_and_downgrade():
             con.execute(sa.text("DROP TABLE users"))
         Base.metadata.create_all(engine)
         _alembic(url, command.upgrade, REV)
-        assert _shape(old)[0] == want[0]
+        assert _shape(old)[0] == want[0] + LATER
         engine.dispose()
         full.dispose()
+
+
+def case_access_column():
+    with tempfile.TemporaryDirectory(prefix="owner_token_access_") as tmp:
+        url = f"sqlite:///{Path(tmp) / 'a.db'}"
+        engine = sa.create_engine(url)
+        with engine.begin() as con:
+            con.execute(sa.text("CREATE TABLE owner_tokens (id INTEGER PRIMARY KEY, name VARCHAR(64) NOT NULL)"))
+            con.execute(sa.text("INSERT INTO owner_tokens (id, name) VALUES (1, 'old')"))
+            con.execute(sa.text("CREATE TABLE alembic_version (version_num VARCHAR NOT NULL)"))
+            con.execute(sa.text("INSERT INTO alembic_version VALUES ('0185_ndb_funnel_state_fan_index')"))
+        _alembic(url, command.upgrade, "0186_owner_token_access")
+        with engine.connect() as con:
+            assert con.execute(sa.text("SELECT access FROM owner_tokens WHERE id = 1")).scalar() == "full"
+        _alembic(url, command.upgrade, "0186_owner_token_access")
+        with engine.begin() as con:
+            con.execute(sa.text("INSERT INTO owner_tokens (id, name, access) VALUES (2, 'ro', 'read')"))
+            con.execute(sa.text("CREATE TABLE ot_null (id INTEGER PRIMARY KEY, name VARCHAR(64) NOT NULL, access VARCHAR(8))"))
+            con.execute(sa.text("INSERT INTO ot_null VALUES (1, 'old', 'full'), (2, 'ro', 'read'), (3, 'null_ro', NULL)"))
+            con.execute(sa.text("DROP TABLE owner_tokens"))
+            con.execute(sa.text("ALTER TABLE ot_null RENAME TO owner_tokens"))
+        _alembic(url, command.downgrade, "0185_ndb_funnel_state_fan_index")
+        cols = {c["name"] for c in sa.inspect(engine).get_columns("owner_tokens")}
+        assert "access" not in cols and "name" in cols, cols
+        with engine.connect() as con:
+            assert con.execute(sa.text("SELECT id FROM owner_tokens")).scalars().all() == [1], "read-only or NULL key outlived its scope"
+        engine.dispose()
 
 
 _harness.run()

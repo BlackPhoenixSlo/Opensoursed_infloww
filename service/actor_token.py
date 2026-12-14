@@ -26,7 +26,7 @@ LEGACY_TTL_S = 900
 SKEW_S = 60
 # Only data cells hard-refuse a bad token; these stay as without a cookie so probes, share links and the Agency copy work.
 _AGED_OPEN = ("/livez", "/fleet/", "/t/", "/share/", "/api/cell/hold", "/.well-known/")
-_OPEN = (*_AGED_OPEN, "/auth/", "/chatter/")
+_OPEN = (*_AGED_OPEN, "/auth/", "/chatter/", "/hire/")
 
 ROLE = os.environ.get("OI_CELL_ROLE", "")
 DATA = ROLE == "data"

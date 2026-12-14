@@ -1212,6 +1212,10 @@ _NOT_ACTION_DELETES: dict[str, str] = {
 }
 _NOT_ACTION_DELETES["/api/of/v2/users/social/buttons/{button_id}"] = "a profile's social media button, the OF settings page's"
 _NOT_ACTION_DELETES["/api/of/v2/users/links/{link_id}"] = "a profile's Things I Like link, the OF settings page's"
+_NOT_ACTION_DELETES["/admin/training/sessions/{sid}/notes/{nid}"] = "a trainer's note on a practice chat"
+_NOT_ACTION_DELETES["/admin/training/scenarios/{sid}"] = "a custom practice scenario"
+_NOT_ACTION_DELETES["/admin/training/fans/{fid}"] = "a custom practice fan"
+_NOT_ACTION_DELETES["/admin/training/hiring/links/{link_id}"] = "closes a hiring link"
 
 
 def case_every_delete_a_chatter_reaches_is_an_action_or_listed_as_none():
@@ -1412,7 +1416,7 @@ def _drift(nav_ts: str) -> list[str]:
 
 def case_the_page_map_follows_the_nav():
     nav_ts = _nav_text()
-    assert len(_nav_pages(nav_ts)) == 57
+    assert len(_nav_pages(nav_ts)) == 58
     assert _drift(nav_ts) == []
 
 

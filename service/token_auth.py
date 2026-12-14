@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 REFUSED = "not allowed with an access token: it reaches only the MCP tools and report downloads"
 WRITE_REFUSED = "not allowed with an access token: a write must be one its MCP tool could have sent"
+READ_REFUSED = "not allowed with a read-only access token"
 
 MCP_PATH = "/admin/mcp"
 PRM_MCP_PATH = "/.well-known/oauth-protected-resource" + MCP_PATH
@@ -35,8 +36,12 @@ EXTRA: frozenset[tuple[str, str]] = frozenset({
 STRIPPED = (b"cookie", b"x-employee-id")
 
 
-def allowlist() -> frozenset[tuple[str, str]]:
-    return frozenset((t.method, t.path) for t in td.token_tools()) | EXTRA
+READ_EXTRA: frozenset[tuple[str, str]] = frozenset({("POST", MCP_PATH), *((m, MCP_PATH) for m in MCP_OTHER_METHODS)})
+
+
+def allowlist(access: str) -> frozenset[tuple[str, str]]:
+    extra = EXTRA if access == td.FULL_ACCESS else READ_EXTRA
+    return frozenset((t.method, t.path) for t in td.token_tools(access)) | extra
 
 
 def matched(scope: dict[str, Any], routes: Iterable[Any]) -> tuple[str | None, dict[str, Any]]:
@@ -56,8 +61,31 @@ def challenge(headers: Any, scheme: str) -> str:
                                         os.environ.get("APP_PUBLIC_URL")))
 
 
-def allowed(method: str, template: str | None) -> bool:
-    return (method, template) in allowlist()
+def allowed(method: str, template: str | None, access: str) -> bool:
+    return (method, template) in allowlist(access)
+
+
+async def _json_body(request: Any) -> dict[str, Any] | None:
+    raw = await request.body()
+    try:
+        body = json.loads(raw) if raw.strip() else {}
+    # RecursionError: a body nested past the decoder's depth is refused, not a 500.
+    except (ValueError, RecursionError):
+        return None
+    return body if isinstance(body, dict) else None
+
+
+async def read_refusal(request: Any, template: str | None, access: str) -> str | None:
+    if access == td.FULL_ACCESS:
+        return None
+    tool = next((t for t in td.token_tools(access)
+                 if (t.method, t.path) == (request.scope["method"], template) and t.method != "GET"), None)
+    if tool is None:
+        return None
+    body = await _json_body(request)
+    if body is None:
+        return "the body must be a JSON object"
+    return td.read_refusal(tool, body)
 
 
 async def write_refusal(request: Any, template: str | None, params: dict[str, Any]) -> str | None:
@@ -68,11 +96,8 @@ async def write_refusal(request: Any, template: str | None, params: dict[str, An
     accounts = request.headers.getlist("x-account-id")
     if len({k for k, _ in items}) != len(items) or len(accounts) > 1:
         return "a parameter is repeated"
-    raw = await request.body()
-    try:
-        body = json.loads(raw) if raw.strip() else {}
-    # RecursionError: a body nested past the decoder's depth is refused, not a 500.
-    except (ValueError, RecursionError):
+    body = await _json_body(request)
+    if body is None:
         return "the body must be a JSON object"
     return td.route_refusal(tool, request.scope["path"], params, dict(items), accounts[0] if accounts else None, body)
 
@@ -97,6 +122,7 @@ class Owner(NamedTuple):
     account_ids: frozenset[str]
     token_id: int
     token_name: str
+    access: str
 
 
 async def _touch(token_id: int, now: datetime) -> None:
@@ -123,7 +149,9 @@ async def resolve(token: str) -> Owner | None:
         )
         if verdict == "refuse":
             return None
-        owner = Owner(user.id, user.username, frozenset(await agency_account_ids(s, user.id)), tok.id, tok.name)
+        access = "read" if owner_tokens.is_read_token(token) or tok.access != td.FULL_ACCESS else td.FULL_ACCESS
+        owner = Owner(user.id, user.username, frozenset(await agency_account_ids(s, user.id)), tok.id, tok.name,
+                      access)
     if verdict == "touch":
         await _touch(owner.token_id, now)
     return owner

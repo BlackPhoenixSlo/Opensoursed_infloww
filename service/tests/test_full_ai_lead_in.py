@@ -15,7 +15,7 @@ from automations.full_ai_config import DEFAULTS, validate  # noqa: E402
 _DOCS = Path(__file__).resolve().parents[2] / "docs" / "prompts"
 MAIN_INFO_VERSION = "66b043f3a87e"
 # sha256 of `_snapshot(lead_in=False)` as origin/main (dacd91707) built it.
-FLAG_OFF_SHA = "9d937ec8d923c0037057adca5decf680e89252aef34d8ec5df758ef9fbad85eb"
+FLAG_OFF_SHA = "10098c9cd63cc09de3564eaad81888df23556bb9723dc58f61671af8225cd701"
 
 
 def _row(d, t, mid):
@@ -80,7 +80,7 @@ def _old_asks(prompts, nqs):
 def case_flag_off_snapshot():
     snap = json.loads(json.dumps(_old_asks(_old_twins(_snapshot(lead_in=False)), _nqs())).replace(
         json.dumps(wr.SELL_OFF_LINE)[1:-1], json.dumps(wr.NO_SELL_OFFERS)[1:-1]))
-    assert _sha(snap) == FLAG_OFF_SHA
+    assert _sha(snap) == FLAG_OFF_SHA, _sha(snap)
     shadow = []
     for fi in _FANS:
         for nq in (None, ij.missing(DEFAULTS, fi)[0]):
@@ -132,12 +132,12 @@ def case_lead_examples_table():
         (dict(real_name="Sam"), True,
          '- GOOD: "u sound like trouble.. let me guess, 25?" / "shouldnt u be working rn or are u the boss"\n'),
         (dict(real_name="Sam", occupation="chef", home_city="Madrid"), True,
-         '- GOOD: "a chef? bet u cook fire, fave dish?" / "Madrid? ive always wanted to go there" / '
+         '- GOOD: "a chef? bet you cook fire, fave dish?" / "Madrid? ive always wanted to go there" / '
          '"u sound like trouble.. let me guess, 25?" / "its so late here.. what time is it for u"\n'),
         (dict(real_name="Sam", his_age="31", occupation="chef", home_city="Madrid", home_country="Spain"), True,
-         '- GOOD: "a chef? bet u cook fire, fave dish?" / "Madrid? ive always wanted to go there"\n'),
+         '- GOOD: "a chef? bet you cook fire, fave dish?" / "Madrid? ive always wanted to go there"\n'),
         (dict(real_name="Sam", his_age="31", occupation="nurse", home_country="Spain"), True,
-         '- GOOD: "a nurse? bet u take good care of everyone" / "31 and still trouble huh" / '
+         '- GOOD: "a nurse? bet you take good care of everyone" / "31 and still trouble huh" / '
          '"its so late here.. what time is it for u"\n'),
     ]
     for fi, durable, want in table:

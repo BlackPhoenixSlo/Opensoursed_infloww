@@ -782,7 +782,7 @@ describe("/creators/leaks lists the Leaks", () => {
     expect(leakIds(list)).toEqual(["lk_0005", "lk_0004", "lk_0003", "lk_0001", "lk_0002"]);
     expect(pane.textContent).toMatch(/@miavale · Checked (today|yesterday) \d\d:\d\d/);
     expect(pane.querySelector('dl[aria-label="Counts"]')).toBeNull();
-    expect(pane.querySelector("[data-number-line]")!.textContent).toBe("5Leaks· 1 live now");
+    expect(pane.querySelector("[data-number-line]")!.textContent).toBe("5leak linkson 2 sites · 4 pages· 1 live now");
     expect(pane.querySelector("[data-fresh]")).toBeNull();
     const settings = within(pane).getByRole("group", { name: "Settings" }) as HTMLDetailsElement;
     expect(settings.open).toBe(false);
@@ -802,7 +802,7 @@ describe("/creators/leaks lists the Leaks", () => {
     const pane = await pickList("Creator A");
     await waitFor(() => expect(pane.querySelector("[data-number-line]")).toBeTruthy());
     expect(pane.textContent).toMatch(/@miavale · Checked today \d\d:\d\d/);
-    expect(pane.querySelector("[data-number-line]")!.textContent).toMatch(/^0Leaks/);
+    expect(pane.querySelector("[data-number-line]")!.textContent).toMatch(/^0leak links/);
     expect(pane.textContent).not.toContain("Not checked yet");
   });
 
@@ -1041,7 +1041,7 @@ describe("/creators/leaks shows the week's change", () => {
     });
     const pane = await pickList("Creator D");
     await within(pane).findByRole("table", { name: "Creator D Leaks" });
-    expect(pane.querySelector("[data-number-line]")!.textContent).toBe("5Leaks+1 new· 1 live now");
+    expect(pane.querySelector("[data-number-line]")!.textContent).toBe("5leak linkson 2 sites · 4 pages+1 new· 1 live now");
   });
 
   it("at phone width the counts strip and Leak chips show, and the Creator chip row carries the markers", async () => {

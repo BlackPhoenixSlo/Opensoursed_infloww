@@ -297,10 +297,13 @@ async def checked(account_id: str, media_id: int, *, sweep: Sweep | None = None)
     return res
 
 
-async def clips_due(account_id: str) -> set[int]:
+async def clips_due(account_id: str, *, media_ids: frozenset[int] | None = None) -> set[int]:
+    query = select(VaultItem.media_id, VaultItem.ai_fields_json).where(
+        VaultItem.account_id == account_id, VaultItem.kind == "video")
+    if media_ids is not None:
+        query = query.where(VaultItem.media_id.in_(media_ids))
     async with get_session() as s:
-        rows = (await s.execute(select(VaultItem.media_id, VaultItem.ai_fields_json).where(
-            VaultItem.account_id == account_id, VaultItem.kind == "video"))).all()
+        rows = (await s.execute(query)).all()
     now = datetime.utcnow()
     return {m for m, f in rows if sweep_due(load_json(f, {}) or {}, now)}
 

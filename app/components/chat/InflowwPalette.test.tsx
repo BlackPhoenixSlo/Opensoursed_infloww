@@ -41,6 +41,7 @@ describe("InflowwPalette's hook", () => {
       "--inf-rule": "#444444",
       "--inf-bubble-in": "#262626",
       "--inf-ppv": "#232323",
+      "--inf-ppv-text": "#ffffff",
       "--inf-action": "#666666",
       "--inf-liked": "#f0483e",
       "--inf-chip-text": "#e5e5e5",
@@ -67,6 +68,8 @@ describe("InflowwPalette's hook", () => {
         "--color-bg": "#ffffff",
         "--color-fg": "#151515",
         "--inf-bubble-in": "#f5f5f5",
+        "--inf-ppv": "#f5f5f5",
+        "--inf-ppv-text": "#151515",
         colorScheme: "light",
       });
       expect((container.firstElementChild as HTMLElement).style.colorScheme).toBe("light");

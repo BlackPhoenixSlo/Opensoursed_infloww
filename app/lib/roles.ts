@@ -18,7 +18,7 @@ const CHATTING = [
   "/messages-pro", "/of-manager/messages", "/of-manager/notifications", "/growth/scripts", "/growth/get-to-know-fans",
 ];
 
-/** Owner, Admin, Team Leader, Chatter, Creator: Infloww's live default roles (w5-a), no Delete, fixed names. */
+/** Owner, Admin, Team Leader, Chatter, Creator: Infloww's live default roles (w5-a), then Training Mode's Trainee, Trainer; no Delete, fixed names. */
 const BUILT_INS: PermissionRole[] = [
   { id: "owner", name: "Owner", description: "", permissions: builtInPages(), scope: "all" },
   { id: "admin", name: "Admin", description: "", permissions: builtInPages(), scope: "all" },
@@ -47,6 +47,8 @@ const BUILT_INS: PermissionRole[] = [
       "/growth/vault-pro",
     ]),
   },
+  { id: "trainee", name: "Trainee", description: "", scope: "self", permissions: only(["/training"]) },
+  { id: "trainer", name: "Trainer", description: "", scope: "all", permissions: only(["/training"]) },
 ];
 
 export const isBuiltIn = (id: string) => BUILT_INS.some((b) => b.id === id);

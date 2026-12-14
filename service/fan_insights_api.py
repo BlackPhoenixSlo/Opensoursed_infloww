@@ -13,7 +13,8 @@ import accounts
 import tx_rollup
 from auth import assert_account_owned, require_actor_account_ids
 from db.engine import get_session
-from db.models import Message, Transaction
+from db.models import Transaction
+from manual_ppv import automation_emp, manual_ppv_stats
 import platforms
 # Never-landed or taken-back money is excluded; cleared and pending are spend.
 from fans import _NON_REVENUE_STATUSES as _NON_REVENUE, ledger_spend_cents, refund_adjusted_cents
@@ -27,7 +28,6 @@ _SPEND_WINDOW = timedelta(days=30)
 _MIN_POPULATION = 20
 _TIERS = ((0.01, "Top 1%"), (0.05, "Top 5%"), (0.10, "Top 10%"),
           (0.25, "Top 25%"), (0.50, "Top 50%"))
-_PPV_WINDOW = 30
 _SPEND_CACHE_TTL_S = 300.0
 _SPEND_CACHE_MAX = 64
 _DELTA_MAX_ROWS = 500
@@ -285,23 +285,16 @@ async def _chargeback_risk(s, fan_id: int, org: tuple, currency: str | None) -> 
             "paid_cents": int(paid), "reversed_cents": int(reversed_)}
 
 
-async def _ppv_recent(s, account_id: str, fan_id: int) -> dict[str, Any]:
-    rows = (await s.execute(
-        select(Message.price_cents, Message.is_paid)
-        .where(Message.account_id == account_id, Message.fan_id == fan_id,
-               Message.direction == "out", Message.price_cents > 0,
-               Message.is_unsent.is_(False))
-        .order_by(Message.created_at.desc())
-        .limit(_PPV_WINDOW)
-    )).all()
-    prices = [int(r.price_cents) for r in rows]
-    bought = sum(1 for r in rows if r.is_paid)
+async def _ppv_recent(s, account_id: str, fan_id: int, emp: int | None) -> dict[str, Any]:
+    st = (await manual_ppv_stats(s, account_id, [fan_id], emp)).get(fan_id)
+    if st is None:
+        return {"count": 0, "bought": 0, "buy_rate_pct": None, "highest_cents": None, "lowest_cents": None}
     return {
-        "count": len(rows),
-        "bought": bought,
-        "buy_rate_pct": round(100 * bought / len(rows)) if rows else None,
-        "highest_cents": max(prices) if prices else None,
-        "lowest_cents": min(prices) if prices else None,
+        "count": st.sent,
+        "bought": st.bought,
+        "buy_rate_pct": round(100 * st.bought / st.sent),
+        "highest_cents": st.highest_cents,
+        "lowest_cents": st.lowest_cents,
     }
 
 
@@ -310,13 +303,14 @@ async def fan_insights(account_id: str, fan_id: int) -> dict[str, Any]:
     assert_account_owned(account_id)
     actor = require_actor_account_ids()
     org = _org_filter(actor)
+    emp = await automation_emp()
     async with get_session() as s:
         currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
         ledger = platforms.for_account(account_id).spend_from_ledger
         out: dict[str, Any] = {
             "spending_power": await _spending_power(s, fan_id, actor, currency),
             "chargeback_risk": await _chargeback_risk(s, fan_id, org, currency),
-            "ppv_recent": {**await _ppv_recent(s, account_id, fan_id), "currency": currency},
+            "ppv_recent": {**await _ppv_recent(s, account_id, fan_id, emp), "currency": currency},
         }
         if ledger:
             out["total_spend_cents"] = (await ledger_spend_cents(s, account_id, [fan_id], {}))[fan_id]

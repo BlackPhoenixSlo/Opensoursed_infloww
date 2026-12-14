@@ -25,7 +25,8 @@ import test_welcome_chat_test_api as tc  # noqa: E402
 import test_wcfi_minor_gather as mg  # noqa: E402
 from test_wcfi_bot import _normal_fan  # noqa: E402
 
-BOT, CONTENT, PRICE, UNDER18 = wcfi_signals.BOT, wcfi_signals.CONTENT, wcfi_signals.PRICE, wcfi_signals.UNDER18
+BOT, CONTENT, PRICE, UNDER18, STOP = (wcfi_signals.BOT, wcfi_signals.CONTENT, wcfi_signals.PRICE, wcfi_signals.UNDER18,
+                                  wcfi_signals.STOP)
 KEY = wcfi_signals.STATE_KEY
 ROOT = Path(__file__).resolve().parents[2]
 PHOTO = "[he sent: a mirror selfie, shirtless]"
@@ -34,7 +35,7 @@ PHOTO = "[he sent: a mirror selfie, shirtless]"
 class Jev:
     def __init__(self, bot: float = .02, content: float = .02, price: float = .1, minor: float = .01,
                  error: str | None = None, drop: tuple = ()):
-        self.yes = {BOT: bot, CONTENT: content, UNDER18: minor}
+        self.yes = {BOT: bot, CONTENT: content, UNDER18: minor, STOP: .01}
         self.price, self.error, self.drop, self.calls = price, error, drop, []
 
     async def __call__(self, st, account_id, qs=()):
@@ -134,7 +135,7 @@ async def case_bot_yes_fires_the_opener_rated_and_discount_asks():
     for text in ("r u real lol", "u sound automated ngl"):
         f, c, jev = _new(), _first(text), Jev(bot=.95)
         s = await _one(f, c, jev)
-        assert len(jev.calls) == 1 and set(jev.calls[0][1]) == {UNDER18, BOT, CONTENT}, jev.calls
+        assert len(jev.calls) == 1 and set(jev.calls[0][1]) == {UNDER18, BOT, CONTENT, STOP}, jev.calls
         assert jev.calls[0][0]["fan_new_messages"] == text and "ppv" not in jev.calls[0][0], jev.calls
         assert _said(s) == (True, False, None) and wcfi_bot.bot_ask(c), (text, s)
         assert await wcfi_bot.pick(_turn(f, c)) == (wcfi_bot.BOT, None), text
@@ -515,7 +516,7 @@ async def case_an_age_retry_is_not_starved_by_newer_turns():
     jev = Jev(minor=.95)
     with patch.object(wcfi_signals, "SWEEP_CAP", 1), patch.object(wcfi_signals, "_ask", jev):
         await wcfi_signals.prepass("x", by_fan, fans, S, keys=True, now=NOW)
-    assert [(st["fan_new_messages"], q) for st, q in jev.calls] == [("im a junior in hs", (UNDER18,))], jev.calls
+    assert [(st["fan_new_messages"], q) for st, q in jev.calls] == [("im a junior in hs", (UNDER18, STOP))], jev.calls
     assert fan_state(fans[1], pic_rating.MINOR_KEY)["turn"] == ["11"] and pic_rating.recorded_minor(fans[1])
 
 
@@ -538,9 +539,9 @@ async def case_diff_line_names_the_questions_without_chat_text():
     finally:
         logging.getLogger(wcfi_signals.__name__).removeHandler(h)
     diff = [x for x in h.lines if x.startswith("wcfi_sig_diff")]
-    assert len(diff) == 1 and "questions=says_under_18,asks_if_ai,wants_content " in diff[0], diff
+    assert len(diff) == 1 and "questions=says_under_18,asks_if_ai,wants_content,stop " in diff[0], diff
     assert all("automated" not in x for x in h.lines), h.lines
-    assert any("questions=says_under_18,asks_if_ai,wants_content fallback=timeout" in x for x in h.lines), h.lines
+    assert any("questions=says_under_18,asks_if_ai,wants_content,stop fallback=timeout" in x for x in h.lines), h.lines
 
 
 def _bot_chat(text: str, jev):

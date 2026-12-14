@@ -199,6 +199,8 @@ def _unlinked(d: fw.Delivery) -> Response | None:
             return None
         if meta is None and (not accounts.ACCOUNTS_DIR.is_dir() or accounts.is_account(d.creator)):
             return _unavailable(d.creator, "creator_registry_unavailable")
+        if (accounts.account_dir(d.creator) / fanvue_backend.SESSION_FILENAME).is_file():
+            return _unavailable(d.creator, "creator_registry_unavailable")
     except (OSError, ValueError):
         return _unavailable(d.creator, "creator_registry_unavailable")
     log.info("fanvue_webhook_dropped reason=foreign_creator type=%s", d.type)

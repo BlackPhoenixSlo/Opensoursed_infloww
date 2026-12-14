@@ -132,6 +132,8 @@ export function ImportantSettings({ fromAutomation, ...p }: Props & { fromAutoma
           hint="his messages in the whole chat before the bot stops chatting after the discounts; 0 = no chat replies after the discounts (asks and PPVs still go out)" />
       </KnobSwitch>
       <NumField {...p} row k="max_turns" label="Max replies" hint="our replies before it ends even if info is missing" />
+      <NumField {...p} row k="old_fan_warmup" label="Old fan replies"
+        hint="fan already past the cutoff when the chat first reaches him: chat replies before the closing PPV (sooner if he asks for content); 0 = PPV straight away" />
       <NumField {...p} row k="bot_opener_pct" label="Bot opener %"
         hint="share of new fans whose first reply is the bot opener lines; 0 = only when he asks if it's a bot" />
       <KnobSwitch {...p} field="gifs_on" label="GIFs" hint="reaction GIFs when Jev says one fits"

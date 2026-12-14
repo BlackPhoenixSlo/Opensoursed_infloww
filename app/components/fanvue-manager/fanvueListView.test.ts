@@ -157,15 +157,15 @@ describe("buildQueueQuery", () => {
   const nov = queueInitial("2026-11");
   it.each<[string, QueueView, ReturnType<typeof buildQueueQuery>]>([
     ["all", nov, {
-      schedules: { publish_date: "2026-11-01", publish_date_end: "2026-11-30", time_zone: "UTC", limit: 50 },
+      schedules: { publish_date: "2026-11-01", publish_date_end: "2026-11-30", time_zone: "UTC", limit: 50, mass_limit: 250 },
       massMessages: { limit: 50, maxPages: 5 },
     }],
-    ["posts skips the mass read", { ...nov, filter: "posts" }, {
-      schedules: { publish_date: "2026-11-01", publish_date_end: "2026-11-30", time_zone: "UTC", limit: 50 },
+    ["posts shares the calendar query and skips the mass fallback", { ...nov, filter: "posts" }, {
+      schedules: { publish_date: "2026-11-01", publish_date_end: "2026-11-30", time_zone: "UTC", limit: 50, mass_limit: 250 },
       massMessages: null,
     }],
     ["february leap", queueInitial("2028-02"), {
-      schedules: { publish_date: "2028-02-01", publish_date_end: "2028-02-29", time_zone: "UTC", limit: 50 },
+      schedules: { publish_date: "2028-02-01", publish_date_end: "2028-02-29", time_zone: "UTC", limit: 50, mass_limit: 250 },
       massMessages: { limit: 50, maxPages: 5 },
     }],
     ["refused range", { ...nov, range: { from: "2026-11-30", to: "2026-11-01" } }, null],

@@ -54,11 +54,13 @@ def _login(path: str, user: str):
 def case_owner_lists_live_folders_with_counts():
     r = _login("/auth/login", "ownerif").get(Q)
     assert r.status_code == 200, (r.status_code, r.text)
-    assert r.json() == {"list": [
+    approved = [f for f in r.json()["list"] if f["kind"] == "free"]
+    assert len(approved) == 1 and approved[0]["items"] == 0
+    assert [f for f in r.json()["list"] if f["kind"] != "free"] == [
         {"id": IDS["ai"], "name": "AI-lingerie", "items": 3, "photos": 2, "videos": 1, "of_list_id": None,
          "kind": "ai"},
         {"id": IDS["beach"], "name": "beach", "items": 0, "photos": 0, "videos": 0, "of_list_id": 777,
-         "kind": "own"}]}, r.json()
+         "kind": "own"}], r.json()
 
 
 def case_restricted_chatter_gets_none():

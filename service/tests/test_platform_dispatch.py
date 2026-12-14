@@ -569,7 +569,19 @@ async def _thread_peek_on(client: _ProbeClient) -> bool:
     return client.calls != []
 
 
+async def _ai_media_describe_on(client: _ProbeClient) -> bool:
+    _login()
+    r = http.get("/admin/vault-ai/ai-media/describe-all/plan", params={"account_id": AID},
+                 headers={"X-Account-Id": AID})
+    if r.status_code == 400:
+        assert r.json()["detail"] == {"error": "ai_media_requires_onlyfans"}, r.text
+        return False
+    assert r.status_code == 200, (r.status_code, r.text)
+    return True
+
+
 PROBES = {
+    Lack.AI_MEDIA_DESCRIBE: _ai_media_describe_on,
     Lack.ONLINE_SUBSCRIBERS: _online_subscribers_on,
     Lack.REFERRALS: _referrals_on,
     Lack.WALL_MEDIA: _wall_media_on,

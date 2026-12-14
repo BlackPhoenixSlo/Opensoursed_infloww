@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatSortMode } from "@/hooks/useChatSortMode";
 import { lastMessageFromFan } from "@/lib/fanId";
 import type { OFChatItem } from "@/lib/relay";
-import { attentionCount, attentionOf, chipCounts, chipCountsWithUnreadView, sortFanRows } from "./fanListSort";
+import { attentionCount, attentionOf, chipCounts, chipCountsWithUnreadView, sortFanRows, sortModeFor } from "./fanListSort";
 
 const CREATOR = "100000001";
 const NOW = Date.parse("2026-11-02T12:00:00Z");
@@ -29,13 +29,14 @@ const deps = {
   isOwed,
 };
 const names = (rows: OFChatItem[]) => rows.map((c) => c.withUser.name);
-const MODES: ChatSortMode[] = ["recent", "spend", "spend-unread", "hybrid"];
+type RankMode = Exclude<ChatSortMode, "oldest">;
+const MODES: RankMode[] = ["recent", "spend", "spend-unread", "hybrid"];
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(NOW); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe("sortFanRows", () => {
-  const cases: Array<{ case: string; rows: OFChatItem[]; want: Record<ChatSortMode, string[]> }> = [
+  const cases: Array<{ case: string; rows: OFChatItem[]; want: Record<RankMode, string[]> }> = [
     {
       case: "two $0 fans keep OF order",
       rows: [chat("A", 0, "idle"), chat("B", 0, "idle")],
@@ -126,6 +127,30 @@ describe("sortFanRows", () => {
   it("recent returns the server's array itself", () => {
     const rows = [chat("A", 0, "idle")];
     expect(sortFanRows(rows, "recent", deps)).toBe(rows);
+  });
+});
+
+describe("oldest first", () => {
+  it.each([
+    ["OF newest-first order flips", [chat("New", 0, "unread", 1), chat("Mid", 0, "unread", 5), chat("Old", 0, "unread", 30)], ["Old", "Mid", "New"]],
+    ["sorts by last message time, not OF order", [chat("Old", 0, "owed", 30), chat("New", 0, "owed", 1), chat("Mid", 0, "owed", 5)], ["Old", "Mid", "New"]],
+    ["ties keep reversed OF order", [chat("A", 0, "unread", 2), chat("B", 0, "unread", 2)], ["B", "A"]],
+  ] as const)("%s", (_name, rows, want) => {
+    expect(names(sortFanRows([...rows], "oldest", deps))).toEqual(want);
+  });
+
+  it("a chat with no time sinks to the bottom", () => {
+    const blank = { ...chat("Blank", 0, "unread"), lastMessage: undefined } as unknown as OFChatItem;
+    expect(names(sortFanRows([blank, chat("Old", 0, "unread", 9), chat("New", 0, "unread", 1)], "oldest", deps))).toEqual(["Old", "New", "Blank"]);
+  });
+
+  it.each([
+    ["oldest", true, "oldest"],
+    ["oldest", false, "recent"],
+    ["hybrid", false, "hybrid"],
+    ["recent", true, "recent"],
+  ] as const)("sortModeFor(%s, allowed=%s) → %s", (mode, allowed, want) => {
+    expect(sortModeFor(mode, allowed)).toBe(want);
   });
 });
 

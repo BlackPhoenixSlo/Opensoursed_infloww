@@ -98,6 +98,7 @@ export function mockEventsModule() {
       isPaused: () => false,
       onStateChange: () => () => {},
     },
+    ssePoll: (_liveMs: number, offlineMs: number) => () => offlineMs,
   };
 }
 

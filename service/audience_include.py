@@ -456,6 +456,7 @@ AUDIENCE_SENDER_CLASSIFICATION: dict[str, str] = {
     "auto_stories": "not_fan_dm",
     "s4s_post": "not_fan_dm",
     "smart_list_sync": "not_fan_dm",
+    "auto_mute_never_buyers": "not_fan_dm",
 }
 
 

@@ -96,11 +96,10 @@ it("identifies partial Creator counts in the per-Creator view", async () => {
 });
 
 describe("Scripts follows the capture's order", () => {
-  it("shows the header: title, Creator picker, Learn, Share, More; no Creator rail", async () => {
+  it("shows the header: title, Learn, Share, More; Creators on a left rail with All creators on top, phone picker in the body", async () => {
     await mount();
     const header = [
       { id: "growth-scripts#3", label: "Scripts", el: screen.getByRole("heading", { level: 1, name: "Scripts" }) },
-      { id: "growth-scripts#6", label: "Header creator selector", el: creatorBox() },
       { id: "growth-scripts#8", label: "Learn", el: screen.getByRole("button", { name: "Learn" }) },
       { id: "growth-scripts#11", label: "Share", el: screen.getByRole("button", { name: "Share" }) },
       { id: "growth-scripts#12", label: "More menu", el: screen.getByRole("button", { name: "More" }) },
@@ -108,16 +107,23 @@ describe("Scripts follows the capture's order", () => {
     for (const h of header) expectInCapture(h.id, h.label);
     expectInOrder(header.map((h) => h.el));
     const banner = screen.getByRole("banner");
-    expect(within(banner).getByRole("combobox", { name: "Creator" })).toBe(creatorBox());
-    expect(screen.queryByTestId("of-creator-column")).toBeNull();
+    expect(within(banner).queryByRole("combobox", { name: "Creator" })).toBeNull();
+    const rail = screen.getByTestId("of-creator-column");
+    expect(rail).toHaveClass("md:flex");
+    const allRow = within(rail).getByTestId("of-all-creators-row");
+    expect(allRow).not.toHaveAttribute("aria-current");
+    expectInOrder([allRow, ...within(rail).getAllByTestId("of-creator-row")]);
+    expect(creatorBox().closest(".md\\:hidden")).toBeTruthy();
     expect(creatorBox()).toHaveTextContent("Creator A");
     const [, a, b] = creatorOptions();
     expect(a).toHaveAttribute("aria-selected", "true");
     expect(b).toHaveAttribute("aria-selected", "false");
-    const body = banner.nextElementSibling as HTMLElement;
+    const shell = banner.nextElementSibling as HTMLElement;
+    expect(shell.style.getPropertyValue("--shell-top")).toBe("calc(var(--chrome-top) + 48px)");
+    const body = shell.lastElementChild as HTMLElement;
+    expect(body.contains(creatorBox())).toBe(true);
     expect(body.contains(screen.getByRole("tab", { name: "Sequence" }))).toBe(true);
     expect(body).toHaveClass("md:h-[calc(var(--vvh)-var(--shell-top))]", "md:overflow-y-auto", "min-h-0", "min-w-0");
-    expect(body.style.getPropertyValue("--shell-top")).toBe("calc(var(--chrome-top) + 48px)");
     const learn = screen.getByRole("button", { name: "Learn" });
     expect(learn.querySelector("svg")).toHaveClass("lucide-book-open");
     expect(learn).toHaveClass("text-fg");
@@ -211,6 +217,19 @@ describe("Scripts follows the capture's order", () => {
     expect(screen.queryByRole("combobox", { name: "Sort by" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("tab", { name: "Tag" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("SCRIPTS_SEQUENCES_ONLY hides the Tag tab and lands on Sequence, also after Manage scripts", async () => {
+    const reads = get.getMockImplementation()!;
+    get.mockImplementation((path: string, ctx?: { accountId?: string }) =>
+      path === "/admin/settings/applied" ? Promise.resolve({ scripts: { sequences_only: true } }) : reads(path, ctx));
+    renderWithProviders(<ScriptsPage />, ownerCache());
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Tag" })).toBeNull());
+    expect(screen.getByRole("tab", { name: "Sequence" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Manage scripts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("tab", { name: "Sequence" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "Tag" })).toBeNull();
   });
 
   it("lays a script row out as select circle, name, text, price, stats and chips, then Share and the row menu", async () => {
@@ -673,7 +692,7 @@ describe("Inflowwww extras", () => {
   it("drops the Templates card's heading, Refresh and local-only note", async () => {
     await mount();
     expect(screen.queryByRole("heading", { name: "Templates" })).toBeNull();
-    expect(screen.queryAllByRole("button", { name: /Refresh/ })).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: /Refresh/ }).filter((b) => !screen.getByTestId("of-creator-column").contains(b))).toEqual([]);
     expect(screen.queryByText(/OF won.t see them/)).toBeNull();
   });
 });

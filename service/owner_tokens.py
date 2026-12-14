@@ -6,21 +6,28 @@ from datetime import datetime
 from typing import Literal
 
 PREFIX = "ifw_"
+READ_PREFIX = "ifw_r_"
+_BODY_LEN = 43
 DAYS = (30, 90, 365)
 DEFAULT_DAYS = 90
 TOUCH_S = 300
 
 
-def mint() -> str:
-    return PREFIX + secrets.token_urlsafe(32)
+def is_read_token(token: str) -> bool:
+    return token.startswith(READ_PREFIX) and len(token) == len(READ_PREFIX) + _BODY_LEN
+
+
+def mint(access: str = "full") -> str:
+    return (READ_PREFIX if access != "full" else PREFIX) + secrets.token_urlsafe(32)
 
 
 def digest(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    raw = f"read:{token}" if is_read_token(token) else token
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def hint(token: str) -> str:
-    return PREFIX + "…" + token[-4:]
+    return (READ_PREFIX if is_read_token(token) else PREFIX) + "…" + token[-4:]
 
 
 def bearer(header: str | None) -> str | None:

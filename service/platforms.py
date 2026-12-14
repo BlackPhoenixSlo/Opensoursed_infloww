@@ -32,6 +32,7 @@ class Lack(str, Enum):
     RETURN_DETECTION = "RETURN_DETECTION"
     PROMOTION_TYPE = "PROMOTION_TYPE"
     THREAD_PEEK = "THREAD_PEEK"
+    AI_MEDIA_DESCRIBE = "AI_MEDIA_DESCRIBE"
 
 
 def lack_reason(lack: Lack) -> str:
@@ -57,6 +58,7 @@ class Platform:
     open_kinds: frozenset[str] | None = None
     refusal_detail_is_reason: bool = False
     dead_session_probe: bool = True
+    pointer_session: bool = False
     creator_id_is_uuid: bool = False
     caches_vault_reads: bool = True
     serves_insights: bool = False
@@ -72,6 +74,7 @@ class Platform:
     mass_fan_ids: bool = False
     own_list_audience: bool = False
     unsends_mass_by_record: bool = False
+    inline_feed_extras: bool = False
     adjacent_message_ids: bool = True
     lacks_live_window: bool = False
     counts_folder_adds: bool = False
@@ -131,7 +134,7 @@ def unknown_reason(key: str) -> str:
 
 
 ONLYFANS = Platform(platform_metadata.ONLYFANS.key, "OF", platform_metadata.ONLYFANS.session_file, None, frozenset(),
-                   login="remote_login_onlyfans", pushes_fan_nickname=True)
+                   login="remote_login_onlyfans", pushes_fan_nickname=True, pointer_session=True)
 FANSLY = Platform(platform_metadata.FANSLY.key, "Fansly", fansly_backend.SESSION_FILENAME, fansly_backend,
                   frozenset(Lack) - {Lack.THREAD_PEEK}, login="remote_login_fansly", free_follow=True, bind_login_proxy=False,
                   list_page=fansly_backend.Shim.LIST_PAGE, confirms_empty_active_roster=True,
@@ -159,7 +162,7 @@ FANVUE = Platform(platform_metadata.FANVUE.key, "Fanvue", fanvue_backend.SESSION
                   unsends_mass_by_record=True, adjacent_message_ids=False, lacks_live_window=True,
                   counts_folder_adds=True, floors_refresh=True, poller_sweeps_chats=True, restricts_chats=False,
                   pins_lead_wall=True, promo_create_replaces=True,
-                  strict_promo_terms=True, spend_from_ledger=True)
+                  strict_promo_terms=True, spend_from_ledger=True, inline_feed_extras=True)
 PRIVACY = Platform(platform_metadata.PRIVACY.key, "privacy.com.br", privacy_backend.SESSION_FILENAME, privacy_backend,
                    frozenset(Lack), login="remote_login_privacy", bind_login_proxy=False,
                    usd_ledger=False, lang="pt", of_word_list=False, prompt_label="privacy.com.br",
@@ -209,7 +212,7 @@ UNPROVEN_KIND = f"{NOT_BUILT_PREFIX}unproven_kind"
 
 
 KIND_NEEDS: dict[str, str] = {"auto_follow": "follow_user", "s4s_check": "get_post",
-                              "nudge_online": "iter_online_subscribers"}
+                              "nudge_online": "iter_online_subscribers", "auto_mute_never_buyers": "mute_chat"}
 WALL_KIND_NEEDS: dict[str, str] = {"auto_posts": "create_post", "auto_stories": "post_story_from_url"}
 
 

@@ -402,10 +402,20 @@ def _run_login(job: RemoteLoginJob, password: str) -> None:
                 _retry(job, page, context, password)
             else:
                 raise
-        signed_uid = _drive_until_logged_in(job, page, context, retry=lambda: _retry(job, page, context, password))
-        _capture_and_persist(job, page, context, signed_uid=signed_uid)
+        for attempt in range(3):
+            signed_uid = _drive_until_logged_in(job, page, context, retry=lambda: _retry(job, page, context, password))
+            try:
+                _capture_and_persist(job, page, context, signed_uid=signed_uid)
+                return
+            except OtpPending:
+                if attempt == 2:
+                    raise LoginFormError(f"{job.login.SITE} is still asking for the 2FA code") from None
 
     _serve(job, secrets=(password,), body=_body)
+
+
+class OtpPending(Exception):
+    pass
 
 
 class LoginFailure(RuntimeError):
@@ -842,14 +852,33 @@ def _poll(job: RemoteLoginJob, page, context) -> decide.Poll:
     if now > job.expires_at - CAPTURE_RESERVE_S:
         return decide.Poll(now, expired=True)
     uid = login.logged_in(page, context)
+    if _detect_otp(page, login):
+        return decide.Poll(now, uid=uid, otp=True, code=job.take_otp(), shown=job.state)
     if uid:
         return decide.Poll(now, uid=uid)
-    if _detect_otp(page, login):
-        return decide.Poll(now, otp=True, code=job.take_otp(), shown=job.state)
     refused = login.login_error(page)
     if refused:
         return decide.Poll(now, refused=refused)
     return decide.Poll(now, challenge=detect_challenge(page), shown=job.state)
+
+
+def page_state(page, login: LoginDriver) -> str:
+    if _detect_otp(page, login):
+        return f"{login.SITE} is still asking for the 2FA code"
+    if detect_challenge(page):
+        return "a human-verification check is still showing"
+    try:
+        info = page.evaluate(
+            """() => ({path: location.pathname,
+                       fields: [...document.querySelectorAll('input')].filter(el => {
+                           const r = el.getBoundingClientRect();
+                           return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+                       }).slice(0, 6).map(el => [el.name, el.type, el.autocomplete].filter(Boolean).join('/'))})"""
+        ) or {}
+    except Exception:  # noqa: BLE001
+        info = {}
+    fields = ", ".join(f for f in info.get("fields") or [] if f) or "none"
+    return f"the page at {info.get('path') or '?'} (visible fields: {fields})"
 
 
 def bind_proxy(job: RemoteLoginJob, account_id: str) -> None:
@@ -919,9 +948,18 @@ def _persist(job: RemoteLoginJob, login, uid: str, captured) -> None:
             check(job)
             if spec.bind_login_proxy and (job.proxy_defaulted or job.proxy != PROXY_NONE):
                 _bind_for_persist(job, uid)
+            elif spec.bind_login_proxy and os.environ.get("OI_CELL_MAP") and spec.requires_proxy:
+                latest = accounts.latest_session_path(uid)
+                entry = proxy_registry.require_proxy(uid, "remote login",
+                                                     session_filename=latest.name if latest is not None else None)
+                if uid not in proxy_registry.ids_on(entry):
+                    proxy_registry.assign_account(entry["label"], uid)
             path = login.save(job, claimed)
             saved = True
-            bound = proxy_registry.get_for_account(path.parent.name) if spec.needs_bound_proxy_after_login else None
+            bound = proxy_registry.get_for_account(path.parent.name) if (
+                spec.needs_bound_proxy_after_login
+                or (spec.bind_login_proxy and os.environ.get("OI_CELL_MAP") and spec.requires_proxy)
+            ) else None
     except BaseException as e:
         if not saved and os.environ.get("OI_CELL_MAP"):
             import creator_takeover

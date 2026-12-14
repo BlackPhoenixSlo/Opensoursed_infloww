@@ -49,6 +49,8 @@ vi.mock("@/lib/relay", () => ({
 }));
 vi.mock("@/components/setup/KeysCard", () => ({ default: () => <p>house keys</p> }));
 vi.mock("@/components/setup/ManagedAgencyKeysCard", () => ({ default: () => <p>agency keys</p> }));
+vi.mock("@/components/settings/ThroughputSection", () => ({ default: () => <p>throughput</p> }));
+vi.mock("@/components/settings/ErrorsSection", () => ({ default: () => <p>errors</p> }));
 
 import SystemTab, { accountText, runDetail, runReasonText } from "@/components/settings/SystemTab";
 

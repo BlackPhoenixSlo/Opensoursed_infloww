@@ -5,15 +5,17 @@
     "price_reaction": "3620c9a9e886",
     "says_under_18": "63a4b6d2feec",
     "asks_if_ai": "a06c7985b350",
-    "wants_content": "dd45b4d7a9ae"
+    "wants_content": "dd45b4d7a9ae",
+    "stop": "2a508db835c9"
   },
   "thresholds": {
     "price_reaction.wants_lower": 0.46,
     "says_under_18.true": 0.87,
     "asks_if_ai.true": 0.43,
-    "wants_content.true": 0.69
+    "wants_content.true": 0.69,
+    "stop.true": 0.6
   },
-  "rule": "price_reaction probabilities['wants_lower'] >= bar; says_under_18, asks_if_ai, wants_content probabilities['true'] >= bar",
+  "rule": "price_reaction probabilities['wants_lower'] >= bar; says_under_18, asks_if_ai, wants_content, stop probabilities['true'] >= bar",
   "questions": {
     "price_reaction": {
       "kind": "choice",
@@ -48,6 +50,14 @@
       "criteria": {
         "true": "He says show me, send me, let me see, can I see, I want to see your body or a part of it, or asks where her content is or how to unlock it",
         "false": "He only compliments her, says what he would do to her, asks what kind of content she makes, or offers to send her his own pics"
+      }
+    },
+    "stop": {
+      "kind": "choice",
+      "instructions": "Does the fan ask her to stop messaging him or to pause contact?",
+      "criteria": {
+        "true": "He says stop, leave me alone, stop messaging me, no more of these messages, unsubscribe, or asks her not to message him for a while",
+        "false": "He keeps the chat going, even if he is short or rude, says he is not buying, or says he is busy and will talk later; or he says stop playfully while flirting, like stop teasing me, stop it you're too hot, omg stop you're making me blush, or don't stop"
       }
     }
   },

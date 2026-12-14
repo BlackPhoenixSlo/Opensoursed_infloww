@@ -107,6 +107,18 @@ describe("MessageList video tiles", () => {
     expect(queryByRole("img", { name: "Video" })).toBeNull();
   });
 
+  it("our PPV text takes the PPV palette colour, never fixed white; our unpriced text stays white on blue", () => {
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555}
+                   messages={[msg({ id: 2, fromUser: { id: 555 }, text: "unlock me", price: 35, media: [video()] }),
+                              msg({ id: 3, fromUser: { id: 555 }, text: "hey" })]} />,
+    );
+    const ppv = container.querySelector('[data-msg-id="2"]')!;
+    expect(ppv).toHaveClass("bg-[var(--inf-ppv,var(--color-accent))]", "text-[var(--inf-ppv-text,#ffffff)]");
+    expect(ppv).not.toHaveClass("text-white");
+    expect(container.querySelector('[data-msg-id="3"]')).toHaveClass("bg-accent", "text-white");
+  });
+
   it("our PPV video keeps its price badge beside the duration", () => {
     const { getByText, getByTitle } = renderWithProviders(
       <MessageList {...baseProps} ownerUserId={555}

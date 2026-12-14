@@ -37,6 +37,10 @@ export type Action =
   | { type: "slashTab"; tab: SlashTab }
   | { type: "close" };
 
+export function sequencesOnly(s: PopoverState, on: boolean): PopoverState {
+  return on && s.tab === "tag" ? { ...s, tab: "sequence" } : s;
+}
+
 export function scriptsPopoverReducer(s: PopoverState, a: Action): PopoverState {
   switch (a.type) {
     case "open":

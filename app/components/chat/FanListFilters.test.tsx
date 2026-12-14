@@ -267,6 +267,24 @@ describe("FanListFilters", () => {
     expect(cb.onSortModeChange).toHaveBeenLastCalledWith("recent");
   });
 
+  it("on Unread / Unresponded the sort menu lists Oldest first right after Newest first; picking it reports it and the control stays at rest", async () => {
+    const user = userEvent.setup();
+    const cb = renderFilters({ oldestAllowed: true });
+    await user.click(within(filterRow()).getByRole("button", { name: "Sort: Newest first" }));
+    const menu = screen.getByRole("region", { name: "Sort" });
+    expect(within(menu).getAllByRole("button").map((b) => b.textContent).slice(0, 2)).toEqual(["✓Newest first", "Oldest first"]);
+    await user.click(within(menu).getByRole("button", { name: "Oldest first" }));
+    expect(cb.onSortModeChange).toHaveBeenLastCalledWith("oldest");
+    cleanup();
+
+    renderFilters({ oldestAllowed: true, sortMode: "oldest" });
+    const sort = within(filterRow()).getByRole("button", { name: "Sort: Oldest first" });
+    expect(sort).toHaveAttribute("aria-pressed", "false");
+    await user.click(sort);
+    const marked = within(screen.getByRole("region", { name: "Sort" })).getAllByRole("button").filter((b) => b.textContent?.startsWith("✓"));
+    expect(marked.map((b) => b.textContent)).toEqual(["✓Oldest first"]);
+  });
+
   it("while an extra order is in force the sort control is active and named by it, and its menu's ✓ moves to that order", async () => {
     const user = userEvent.setup();
     for (const [mode, label] of [["spend", "Amount spent"], ["spend-unread", "Spend + unread on top"], ["hybrid", "Spend + recency"]] as const) {

@@ -654,7 +654,24 @@ class _Ctx:
 
 
 class _Page:
+    def __init__(self):
+        self._listeners: dict[str, list] = {}
+
+    def on(self, event, fn):
+        self._listeners.setdefault(event, []).append(fn)
+
+    def remove_listener(self, event, fn):
+        if event in self._listeners and fn in self._listeners[event]:
+            self._listeners[event].remove(fn)
+
     def goto(self, *_a, **_k):
+        resp = type("_Resp", (), {
+            "url": "https://onlyfans.com/api2/v2/users/me",
+            "status": 200,
+            "json": staticmethod(lambda: {"id": "4400001", "isAuth": True}),
+        })()
+        for fn in list(self._listeners.get("response", ())):
+            fn(resp)
         return None
 
     def evaluate(self, script, *_a):

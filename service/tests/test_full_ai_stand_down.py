@@ -306,7 +306,7 @@ async def case_bad_config_claims_nobody():
 async def case_stand_down_reuses_client():
     real, seen = io.claimed_ids, []
 
-    async def spy(account_id, fan_ids, *, client=None):
+    async def spy(account_id, fan_ids, *, client=None, with_human=False):
         seen.append(client)
         return {1}
     io.claimed_ids = spy

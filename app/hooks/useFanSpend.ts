@@ -14,6 +14,7 @@ export interface FanSpend {
   subscription_status: string | null;
   last_purchase_at: string | null;
   currency: string | null;
+  ppv: ManualPpv | null;
 }
 
 export interface SpendBatchResp {
@@ -22,6 +23,10 @@ export interface SpendBatchResp {
     last_purchase_at: string | null;
     subscription_status: string | null;
     expired_at: string | null;
+    ppv_sent?: number;
+    ppv_bought?: number;
+    ppv_highest_cents?: number | null;
+    ppv_lowest_cents?: number | null;
   }>;
   currency?: string | null;
 }
@@ -111,6 +116,13 @@ function spendBatchQuery(g: SpendGroup) {
   };
 }
 
+export interface ManualPpv {
+  sent: number;
+  bought: number;
+  highestCents: number;
+  lowestCents: number;
+}
+
 // One select per account for the module's life: a fresh select/Map each render re-renders the observer in a loop.
 const selectByAccount = new Map<string, (resp: SpendBatchResp) => Map<string, FanSpend>>();
 function selectSpendFor(accountId: string) {
@@ -125,6 +137,12 @@ function selectSpendFor(accountId: string) {
           subscription_status: entry.subscription_status,
           last_purchase_at: entry.last_purchase_at,
           currency: resp.currency === undefined ? "USD" : resp.currency,
+          ppv: entry.ppv_sent ? {
+            sent: entry.ppv_sent,
+            bought: entry.ppv_bought ?? 0,
+            highestCents: entry.ppv_highest_cents!,
+            lowestCents: entry.ppv_lowest_cents!,
+          } : null,
         });
       }
       return m;

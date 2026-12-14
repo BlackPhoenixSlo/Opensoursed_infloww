@@ -56,7 +56,8 @@ export type QueueQuery = { schedules: SchedulesParams; massMessages: MassPaging 
 export function buildQueueQuery(v: QueueView, timeZone: string): QueueQuery | null {
   if (!v.range || !rangeValid(v.range)) return null;
   return {
-    schedules: { publish_date: v.range.from, publish_date_end: v.range.to, time_zone: timeZone, limit: QUEUE_LIMIT },
+    schedules: { publish_date: v.range.from, publish_date_end: v.range.to, time_zone: timeZone, limit: QUEUE_LIMIT,
+      mass_limit: QUEUE_LIMIT * QUEUE_MASS_PAGES },
     massMessages: v.filter === "posts" ? null : { limit: QUEUE_LIMIT, maxPages: QUEUE_MASS_PAGES },
   };
 }

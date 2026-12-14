@@ -47,6 +47,7 @@ from sqlalchemy import func, select  # noqa: E402
 
 import vault_internal_folders as vif  # noqa: E402
 import vault_scripts  # noqa: E402
+import vault_free_content as free  # noqa: E402
 from _pre_enforcement import seed_pre_enforcement_install  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
@@ -54,7 +55,7 @@ from db.models import (  # noqa: E402
     VaultFolderPrice, VaultItem,
 )
 
-AID, LID, BID, OTHER = "accVIF", "accVIFlist", "accVIFbuild", "accVIFother"
+AID, LID, BID, OTHER, FID = "accVIF", "accVIFlist", "accVIFbuild", "accVIFother", "accVIFfree"
 BASE = "/admin/vault-ai/internal-folders"
 SCRIPT = vault_scripts.AI_FOLDER_CREATOR
 C: dict[str, object] = {}
@@ -88,13 +89,13 @@ async def case_seed():
     async with get_session() as s:
         s.add_all([User(id=uid, username="ownervif", password="secretpw"),
                    User(id=uid2, username="ownervif2", password="secretpw")])
-        s.add_all([Account(id=a, nickname=a) for a in (AID, LID, BID, OTHER)])
+        s.add_all([Account(id=a, nickname=a) for a in (AID, LID, BID, OTHER, FID)])
     async with get_session() as s:
-        s.add_all([UserAccount(user_id=uid, account_id=a) for a in (AID, LID, BID)]
+        s.add_all([UserAccount(user_id=uid, account_id=a) for a in (AID, LID, BID, FID)]
                   + [UserAccount(user_id=uid2, account_id=OTHER)])
         s.add(Chatter(id=cid, username="cvif", password="secretpw", display_name="Cvif",
                       created_at=now, last_seen_at=now))
-        for a in (AID, LID, BID):
+        for a in (AID, LID, BID, FID):
             s.add_all(_media(a))
         s.add(VaultItem(account_id=OTHER, media_id=900, kind="photo", created_at=T0))
     async with get_session() as s:
@@ -192,14 +193,17 @@ async def case_list_fields_and_kinds():
     assert r.status_code == 200, r.text
     row = lambda i, n, c, p, v, of, k: {"id": i, "name": n, "items": c, "photos": p, "videos": v,  # noqa: E731
                                         "of_list_id": of, "kind": k}
-    assert r.json() == {"list": [
+    approved = [f for f in r.json()["list"] if f["kind"] == "free"]
+    assert len(approved) == 1 and approved[0]["name"] == free.NAME and approved[0]["items"] == 0
+    assert [f for f in r.json()["list"] if f["kind"] != "free"] == [
         row(hand, "AI-handmade", 1, 1, 0, None, "own"),       # AI- name but the operator's
         row(ai, "AI-lingerie", 3, 2, 1, None, "ai"),          # removed 40 not counted
         row(beach, "beach", 0, 0, 0, 777, "own"),
         row(rung, "feet-nude", 2, 2, 0, None, "pack"),
         row(zed, "Zed", 1, 0, 1, None, "own"),                # generated but no AI- prefix
-    ]}, r.json()
-    assert (await _folder_count(LID), await _item_rows(LID)) == before, "a read writes nothing"
+    ], r.json()
+    assert (await _folder_count(LID), await _item_rows(LID)) == (before[0] + 1, before[1])
+    assert _list(aid=LID).json() == r.json(), "opening again does not recreate the approval folder"
     assert (await _row(ai)).created_by == SCRIPT
 
 
@@ -452,7 +456,52 @@ async def case_rebuild_spares_edited_ai():
     assert (await _row(y)).deleted_at is None and await _members(y, BID) == {6: 0}
     assert {c["name"]: c["reused"] for c in out["created"]} == {"AI-x": False, "AI-y": True}, out
     kinds = sorted((f["name"], f["kind"]) for f in _list(aid=BID).json()["list"])
-    assert kinds == [("AI-x", "ai"), ("AI-x", "own"), ("AI-y", "ai")], kinds
+    assert kinds == [("AI-x", "ai"), ("AI-x", "own"), ("AI-y", "ai"), (free.NAME, "free")], kinds
+
+
+async def case_approved_free_folder_controls():
+    folder = next(f for f in _list().json()["list"] if f["kind"] == "free")
+    fid = folder["id"]
+    assert await free.approved_ids(AID) == set()
+    _err(_post("", {"name": free.NAME.upper()}), 400, "reserved_name")
+    _err(_post(f"/{fid}/rename", {"name": "renamed"}), 400, "approved_free_fixed")
+    _err(_delete(fid), 400, "approved_free_fixed")
+    for who in ("owner2", "chatter"):
+        assert _post(f"/{fid}/add", {"media_ids": [31]}, who=who).status_code == 403
+    _err(_post(f"/{fid}/add", {"media_ids": [31, 900]}), 404, "not_in_mirror")
+    _err(_post(f"/{fid}/add", {"media_ids": [40]}), 404, "not_in_mirror")
+    assert await free.approved_ids(AID) == set()
+    assert _post(f"/{fid}/add", {"media_ids": [31, 1]}).status_code == 200
+    assert await free.approved_ids(AID) == {1, 31}
+    assert (await _row(fid)).created_by == free.CREATED_BY
+    _err(C["owner"].post("/admin/vault-ai/folder-prices", json={
+        "account_id": AID, "ref": f"vf:{fid}", "price_cents": 1000}), 400, "approved_free_not_priceable")
+    _err(C["owner"].post("/admin/vault-ai/reorder", json={
+        "account_id": AID, "folder_id": fid, "order": [{"media_id": 2, "manual_order": 0}]}),
+        400, "use_approved_free_folder")
+    await vault_scripts.apply_ai_folders(AID, {"folders": [
+        {"name": free.NAME, "items": [{"media_id": 2, "manual_order": 0}], "source": "script"}]})
+    assert await free.approved_ids(AID) == {1, 31}, "AI folder generation cannot add approval"
+    target = await _mk("approval move target")
+    assert _post(f"/{target}/add", {"media_ids": [31], "move_from": fid}).status_code == 200
+    assert await free.approved_ids(AID) == {1}, "moving out revokes approval too"
+    assert _post(f"/{fid}/remove", {"media_ids": [1]}).status_code == 200
+    assert await free.approved_ids(AID) == set()
+
+
+async def case_approved_free_owner_only():
+    fid = next(f for f in _list(aid=FID).json()["list"] if f["kind"] == "free")["id"]
+    own = await _mk("chatter own", aid=FID)
+    assert _post(f"/{own}/add", {"media_ids": [2]}, who="chatter", aid=FID).status_code == 200
+    _err(_post(f"/{fid}/add", {"media_ids": [1]}, who="chatter", aid=FID), 403, "approved_free_owner_only")
+    assert await free.approved_ids(FID) == set()
+    assert _post(f"/{fid}/add", {"media_ids": [1, 3]}, aid=FID).status_code == 200
+    _err(_post(f"/{fid}/remove", {"media_ids": [1]}, who="chatter", aid=FID), 403, "approved_free_owner_only")
+    _err(_post(f"/{own}/add", {"media_ids": [3], "move_from": fid}, who="chatter", aid=FID),
+         403, "approved_free_owner_only")
+    _err(_post(f"/{fid}/add", {"media_ids": [2], "move_from": own}, who="chatter", aid=FID),
+         403, "approved_free_owner_only")
+    assert await free.approved_ids(FID) == {1, 3} and await _members(own, FID) == {2: None}
 
 
 async def case_add_and_adopt_commit_as_one():

@@ -32,7 +32,7 @@ export const bulkDeleteAsk = (count: number, platforms: readonly (AccountPlatfor
     [...new Set(platforms.map(copyPlatformName))].join(" and ") || copyPlatformName(null)} and cannot be undone.`;
 
 export function FanListBulkBar({
-  picked, shownCount, listsAccountId, onSelectAll, onPickOnly, onDone, markChatsRead,
+  picked, shownCount, listsAccountId, onSelectAll, onPickOnly, onDone, markChatsRead, onEditAi, editAiDisabled, editAiDisabledReason,
 }: {
   picked: OFChatItem[];
   shownCount: number;
@@ -40,6 +40,9 @@ export function FanListBulkBar({
   onSelectAll: () => void;
   onPickOnly: (rows: OFChatItem[]) => void;
   onDone: () => void;
+  onEditAi?: () => void;
+  editAiDisabled?: boolean;
+  editAiDisabledReason?: string;
   /** FanList's per-chat mark-read loop: marks the
    *  unread rows, clears their badges, returns the rows that failed. */
   markChatsRead: (rows: OFChatItem[]) => Promise<OFChatItem[]>;
@@ -130,6 +133,8 @@ export function FanListBulkBar({
       {listsAccountId && (
         <AddToLists accountId={listsAccountId} disabled={busy || count === 0} onPick={(id, name) => void addToList(id, name)} />
       )}
+      {onEditAi && <button type="button" className={BUTTON} disabled={busy || editAiDisabled}
+        title={editAiDisabledReason} onClick={onEditAi}>Change AI</button>}
       {canDelete && (
         <button
           type="button"

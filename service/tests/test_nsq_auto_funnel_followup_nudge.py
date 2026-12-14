@@ -174,10 +174,12 @@ async def case_reply_mass_funnel_batches_discover_facts_and_caches_steps():
     state_ins = [q for q in stmts if q.upper().startswith("INSERT") and "funnel_state" in q.lower()]
     msg_sels = [q for q in stmts if q.upper().startswith("SELECT") and "FROM messages" in q]
     copy_sels = [q for q in stmts if q.upper().startswith("SELECT") and "mass_broadcast_cache" in q.lower()]
+    ctrl_sels = [q for q in stmts if q.upper().startswith("SELECT") and "fan_reply_controls" in q.lower()]
     assert len(resp_ins) <= 1, f"expected <=1 batched funnel_responders INSERT, got {len(resp_ins)}"
     assert len(state_ins) <= 1, f"expected <=1 batched funnel_state INSERT, got {len(state_ins)}"
     assert len(copy_sels) <= 1, f"expected CopyRules loaded <=1 per tick, got {len(copy_sels)}"
     assert len(msg_sels) <= 35, f"expected <=35 messages SELECTs for 8 fans, got {len(msg_sels)}"
+    assert len(ctrl_sels) <= 9, f"expected <=9 fan_reply_controls SELECTs (1 batch + 1 pre-mark/sent), got {len(ctrl_sels)}"
 
     read_cache.invalidate_all()
     with _capture_sql() as cache_stmts:

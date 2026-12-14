@@ -78,12 +78,12 @@ class AuthedUser:
         self.created_at = created_at
 
 
-_request_token: ContextVar["tuple[int, str] | None"] = ContextVar(
+_request_token: ContextVar["tuple[int, str, str] | None"] = ContextVar(
     "chatterly_request_token", default=None
 )
 
 
-def get_request_token() -> "tuple[int, str] | None":
+def get_request_token() -> "tuple[int, str, str] | None":
     return _request_token.get()
 
 
@@ -612,14 +612,17 @@ async def _token_request(request: Request, call_next, token: str):
                      "WWW-Authenticate": token_auth.challenge(request.headers, request.url.scheme)},
         )
     template, params = token_auth.matched(request.scope, request.app.router.routes)
-    if not token_auth.allowed(request.method, template):
+    if not token_auth.allowed(request.method, template, owner.access):
         return JSONResponse({"detail": token_auth.REFUSED}, status_code=403,
                             headers={"Cache-Control": "no-store"})
     if why := await token_auth.write_refusal(request, template, params):
         return JSONResponse({"detail": f"{token_auth.WRITE_REFUSED}: {why}"}, status_code=403,
                             headers={"Cache-Control": "no-store"})
+    if why := await token_auth.read_refusal(request, template, owner.access):
+        return JSONResponse({"detail": f"{token_auth.READ_REFUSED}: {why}"}, status_code=403,
+                            headers={"Cache-Control": "no-store"})
     _request_user.set(AuthedUser(owner.user_id, owner.username, owner.account_ids, is_admin=False))
-    _request_token.set((owner.token_id, owner.token_name))
+    _request_token.set((owner.token_id, owner.token_name, owner.access))
     return await call_next(request)
 
 

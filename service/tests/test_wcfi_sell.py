@@ -59,7 +59,8 @@ async def _close(aid: str, payload: dict, *, on_turn=None, status: str | None = 
             await on_turn(fake)
         return await real_turn(account_id, *a, **kw)
     with patch.object(dm_rate, "turn", turn):
-        res = await run_once(aid, "welcome_chatter_for_info", payload={**STANDARD, **payload})
+        res = await run_once(aid, "welcome_chatter_for_info", payload={**STANDARD, **payload,
+                                                                    "tuning": {"old_fan_warmup": 0, **payload.get("tuning", {})}})
     assert status is None or res["status"] == status, res
     return res, fake
 

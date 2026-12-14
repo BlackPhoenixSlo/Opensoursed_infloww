@@ -613,6 +613,29 @@ describe("FanList", () => {
     expect(sortControl()).toHaveAccessibleName("Sort: Newest first");
   });
 
+  it("opens the dedicated AI replies view and returns to the usual inbox", async () => {
+    const user = userEvent.setup();
+    serveChats(CHATS);
+    const botThread = { ...CHATS[2], __accountId: ACCOUNT_ID, __lastAiReplyAt: ago(10) };
+    routeRelay("/admin/chats/recent?", (path) => ({
+      list: path.includes("ai_replies=true") ? [botThread] : [],
+      hasMore: false, source: "local-db",
+    }));
+    const select = vi.fn();
+    renderFanList({ onSelect: select });
+    await rowOf("Fixture Fan One");
+    const toggle = screen.getByRole("button", { name: "AI replies" });
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    const aiRow = await screen.findByRole("button", { name: /Fixture Fan Three.*AI replied/ });
+    expect(screen.queryByRole("button", { name: /Fixture Fan One/ })).not.toBeInTheDocument();
+    await user.click(aiRow);
+    expect(select).toHaveBeenCalledWith({ accountId: ACCOUNT_ID, fanId: FANS[2].id, chat: botThread });
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await rowOf("Fixture Fan One");
+  });
+
   it("keeps \"Spend + unread on top\" across a remount, and reads \"Newest first\" with nothing stored", async () => {
     const user = userEvent.setup();
     const sortControl = () => within(filterRow()).getByRole("button", { name: /^Sort: / });
@@ -2541,6 +2564,48 @@ describe("FanList", () => {
     const bar = within(await screen.findByRole("toolbar", { name: "Selected chats" }));
     expect(bar.getByText("1 selected")).toBeInTheDocument();
     expect(bar.queryByRole("button", { name: /Add to lists/ })).toBeNull();
+  });
+
+  it("previews only the selected fans before changing AI; without the Full AI opt-in only AI on is locked", async () => {
+    serveChats(CHATS);
+    let human = false;
+    routeRelay("/admin/fan-replies/", () => ({
+      can_edit: true,
+      can_ai: false,
+      fans: {
+        [FANS[0].id]: { mode: human ? "human" : "rules", state: human ? "off" : "on",
+          reason: human ? "human_only" : null, spend_cents: 1200, version: human ? 1 : 0 },
+        [FANS[1].id]: { mode: "rules", state: "on", reason: null, spend_cents: null, version: 0 },
+        [FANS[2].id]: { mode: "rules", state: "off", reason: "top_spend", spend_cents: 20000, version: 0 },
+      },
+    }));
+    const put = vi.mocked(relay.put).mockImplementation(async (path) => {
+      if (path.startsWith("/admin/fan-replies/")) human = true;
+      return path.startsWith("/admin/fan-replies/") ? { changed: 1 } : {};
+    });
+    const aiWrites = () => put.mock.calls.filter(([path]) => path.startsWith("/admin/fan-replies/"));
+    const user = userEvent.setup();
+    renderFanList();
+    await rowOf("Fixture Fan Three");
+
+    await openSettings(user);
+    await user.click(screen.getByRole("button", { name: /Select chats/ }));
+    await user.click(await rowOf("Fixture Fan One"));
+    const bar = within(await screen.findByRole("toolbar", { name: "Selected chats" }));
+    await vi.waitFor(() => expect(bar.getByRole("button", { name: "Change AI" })).toBeEnabled());
+    await user.click(bar.getByRole("button", { name: "Change AI" }));
+    const dialog = within(screen.getByRole("dialog", { name: "AI replies for Fixture Fan One" }));
+    expect(within(dialog.getByRole("list", { name: "Fans in this change" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(dialog.getByRole("radio", { name: "AI on" })).toBeDisabled();
+    await user.click(dialog.getByRole("radio", { name: "Human only" }));
+    expect(aiWrites()).toHaveLength(0);
+    await user.click(dialog.getByRole("button", { name: "Apply to 1 fan" }));
+    await vi.waitFor(() => expect(put).toHaveBeenCalledWith(
+      `/admin/fan-replies/${ACCOUNT_ID}`,
+      { mode: "human", fans: [{ fan_id: String(FANS[0].id), version: 0 }] },
+      { accountId: ACCOUNT_ID },
+    ));
+    expect(await within(await rowOf("Fixture Fan One")).findByText("AI off")).toBeInTheDocument();
   });
 
   it("select mode counts only the picks on screen: a chip or Creator switch hides the others from the bar, and they return with their rows", async () => {

@@ -717,6 +717,11 @@ def case_a_sparse_tab_walks_past_five_pages_and_a_deep_offset_never_answers_empt
     assert [r["type"] for r in promo["list"]] == ["promotion", "promotion"] and promo["hasMore"] is False, promo
     walk = [r["query"].get("cursor") for r in FAKE.requests[n:] if r["path"] == "/v1/notifications"]
     assert walk == [None, *(str(c) for c in range(100, 601, 100))], walk
+    n = len(FAKE.requests)
+    combined = _ok(_get("/api/of/v2/users/notifications", B, HTTP_B, type="promotion", limit=5, include_counts="true"))
+    counts = combined.pop("counts")
+    assert combined == promo and counts["promotion"] == 0, (combined, counts)
+    assert [r["query"].get("cursor") for r in FAKE.requests[n:] if r["path"] == "/v1/notifications"] == walk
     deep = _ok(_get("/api/of/v2/users/notifications", B, HTTP_B, type="followed", limit=10, offset=590))
     assert len(deep["list"]) == 10 and deep["hasMore"] is False, deep
     assert _ok(_get("/api/of/v2/users/notifications", B, HTTP_B, type="followed", limit=10, offset=600)) == \
@@ -895,6 +900,46 @@ def case_vault_folders_key_on_name_with_has_media_from_the_folder_detail():
     assert [r["name"] for r in page["list"]] == ["Outfits"] and page["hasMore"] is True, page
     r = _get("/api/of/v2/vault/lists", query="beach")
     assert (r.status_code, r.json()["detail"]) == (501, "not_built:vault_lists"), r.text
+
+
+def case_manager_queue_open_walks_masses_once():
+    n = len(FAKE.requests)
+    calendar = _ok(_get("/api/of/v2/schedules", **_MARCH, mass_limit=250))
+    mass = calendar.pop("massQueue", None)
+    if mass is None:
+        mass = {"list": [m for m in _ok(_get("/api/of/v2/messages/queue"))["list"] if m.get("scheduledDate")],
+                "partial": False}
+    paths = [r["path"] for r in FAKE.requests[n:]]
+    assert paths.count("/v1/chats/mass-messages") == 1, paths
+    assert calendar == SCHEDULES
+    assert mass == {"list": [m for m in QUEUE["list"] if m.get("scheduledDate")], "partial": False}
+
+
+def case_manager_notifications_open_walks_feed_and_counts_once():
+    import relay_cache
+
+    relay_cache.invalidate("notifications", A)
+    relay_cache.invalidate("notifications_count", A)
+    n = len(FAKE.requests)
+    feed = _ok(_get("/api/of/v2/users/notifications", limit=20, type="tip", include_counts="true"))
+    counts = feed.pop("counts", None)
+    if counts is None:
+        counts = _ok(_get("/api/of/v2/users/notifications/count"))
+    paths = [r["path"] for r in FAKE.requests[n:]]
+    assert paths.count("/v1/notifications") == 1, paths
+    assert feed == {"list": [row for row in NOTES["list"] if row["type"] == "tip"], "hasMore": False}
+    assert counts == COUNT
+
+
+def case_manager_vault_open_uses_the_folder_and_media_indexes():
+    n = len(FAKE.requests)
+    folders = _ok(_get("/api/of/v2/vault/lists", view="names"))
+    media = _ok(_get("/api/of/v2/vault/media"))
+    paths = [r["path"] for r in FAKE.requests[n:]]
+    assert paths == ["/v1/vault/folders", "/v1/media"], paths
+    assert media == VAULT
+    assert folders == {"list": [{k: row[k] for k in ("id", "name", "type")} for row in FOLDERS["list"]],
+                       "hasMore": FOLDERS["hasMore"]}
 
 
 _SMART = [("Subscribers", 2), ("Auto-renewing", 0), ("Non-renewing", 1), ("Followers", 0),

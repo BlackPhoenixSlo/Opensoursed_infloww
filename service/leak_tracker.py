@@ -19,7 +19,7 @@ from weakref import WeakValueDictionary
 import anyio
 import httpx
 from fastapi import HTTPException, Request
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -471,6 +471,8 @@ async def sync_watches(now: datetime | None = None) -> None:
         return
     now = now or datetime.utcnow()
     day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if (filled := await fill_name_aliases(now)):
+        log.info("leak watch sync: gave %d automatic watches their profile name to search", filled)
     by_agency: dict[str, list[LeakWatch]] = defaultdict(list)
     async with get_session() as s:
         for w in (await s.execute(select(LeakWatch).order_by(LeakWatch.id))).scalars():
@@ -731,11 +733,66 @@ async def _deactivated(keys: set[tuple[str, str]]) -> tuple[set[tuple[str, str]]
     return {k for k in keys if k[1] in off}, set()
 
 
+_NAME_FILLER = frozenset({"leak", "leaks", "leaked", "nude", "nudes", "naked", "free", "porn", "sexy", "model", "official",
+                          "babe", "baby", "video", "videos", "photo", "photos", "pics", "content", "premium", "vip", "fit",
+                          "fitness", "onlyfans", "fans", "of", "xo", "xx", "xxx", "the", "miss", "mrs", "ms"})
+
+
+def name_alias(display: str | None, username: str) -> str | None:
+    words = [w for w in re.sub(r"[^\w\s'-]|_|\d", " ", display or "").split()
+             if len(w.strip("'-")) >= 2 and w.lower().strip("'-") not in _NAME_FILLER]
+    if len(words) < 2:
+        return None
+    alias = " ".join(words)[:64]
+    if re.sub(r"[\s_.'-]", "", alias.lower()) == re.sub(r"[_.\-]", "", username.lower()):
+        return None
+    return alias
+
+
 def auto_identity(seen: dict[str, str] | None) -> dict[str, Any] | None:
     if seen is None or not HANDLE.fullmatch(seen["username"].strip()):
         return None
-    return {"username": seen["username"].strip().lower(), "display_name": seen["display_name"].strip(), "aliases": [],
+    username = seen["username"].strip().lower()
+    alias = name_alias(seen["display_name"], username)
+    return {"username": username, "display_name": seen["display_name"].strip(), "aliases": [alias] if alias else [],
             "instagram": None, "x": None}
+
+
+_alias_cursor: int = 0
+
+
+async def fill_name_aliases(now: datetime | None = None) -> int:
+    global _alias_cursor
+    now = now or datetime.utcnow()
+    batch_limit = ENSURE_BATCH * 5
+    n = 0
+    empty_aliases = or_(LeakWatch.aliases_json.in_(("[]", "")), LeakWatch.aliases_json.is_(None))
+    async with get_session() as s:
+        q = select(LeakWatch).where(LeakWatch.consent_by == AUTO_CONSENT, empty_aliases)
+        rows = (await s.execute(q.where(LeakWatch.id > _alias_cursor).order_by(LeakWatch.id).limit(batch_limit))).scalars().all()
+        if not rows and _alias_cursor:
+            _alias_cursor = 0
+            rows = (await s.execute(q.order_by(LeakWatch.id).limit(batch_limit))).scalars().all()
+        last_id = 0
+        for w in rows:
+            last_id = w.id
+            if json.loads(w.aliases_json or "[]"):
+                continue
+            alias = name_alias(w.display_name, w.username)
+            if alias:
+                res = await s.execute(
+                    update(LeakWatch).where(
+                        LeakWatch.id == w.id,
+                        LeakWatch.consent_by == AUTO_CONSENT,
+                        LeakWatch.updated_at == w.updated_at,
+                        empty_aliases,
+                    ).values(aliases_json=json.dumps([alias]), updated_at=now)
+                )
+                n += res.rowcount or 0
+                if n >= ENSURE_BATCH:
+                    break
+        _alias_cursor = last_id if (len(rows) == batch_limit or n >= ENSURE_BATCH) else 0
+    return n
 
 
 def identity_out(row: LeakWatch) -> dict[str, Any]:

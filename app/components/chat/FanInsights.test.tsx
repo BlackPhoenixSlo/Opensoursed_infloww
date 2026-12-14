@@ -829,6 +829,22 @@ describe("Fan drawer media paging", () => {
     expect(screen.queryAllByRole("button", { name: "Older" })).toHaveLength(Number(expectOlder));
   });
 
+  it("plots ledger sales older than the loaded chat media, instead of No bought PPVs loaded yet", async () => {
+    mediaWire.enabled = true;
+    relayGet.mockImplementation(async (path: string) => {
+      if (!path.includes("/media?")) return {};
+      const q = new URL(path, "http://local.test").searchParams;
+      if (q.has("purchased") || q.has("last_id")) return { list: [], hasMore: false };
+      return { list: [UNSOLD_MEDIA, { ...UNSOLD_MEDIA, id: 602 }], hasMore: true, nextLastId: "older" };
+    });
+    sales.items = [{ ...SALE, message_id: 99, price_cents: 6900, purchased_at: "2025-11-01T00:00:00Z" }];
+    renderInsights();
+    const chart = (await screen.findAllByRole("group", { name: "PPV timeline" }))[0];
+    await within(chart).findByRole("button", { name: "Older" });
+    expect(pillsOf(chart)).toEqual(["Bought $69.00"]);
+    expect(within(chart).queryByText("No bought PPVs loaded yet.")).toBeNull();
+  });
+
   it("fetches the next cursor when Older is clicked", async () => {
     const fetches = mockGallery([UNSOLD_MEDIA, { ...UNSOLD_MEDIA, id: 602 }], true);
     renderInsights();
@@ -953,8 +969,13 @@ describe("Fan insights PPV timeline", () => {
 });
 
 describe("Fan insights Sales tab", () => {
-  it("Buy rate, Highest and Lowest price come from the chart's PPVs, and one PPV list shows each with its sender", async () => {
+  it("Buy rate, Highest and Lowest price come from the server's manual PPV counts, and one PPV list shows each with its sender", async () => {
     const user = userEvent.setup();
+    insights.current = {
+      spending_power: { label: "Bottom", spend_30d_cents: 0, population: 25 },
+      chargeback_risk: { label: null, pct: null, paid_cents: 0, reversed_cents: 0, currency: "USD" },
+      ppv_recent: { count: 82, bought: 0, buy_rate_pct: 0, highest_cents: 1500, lowest_cents: 1000, currency: "USD" },
+    };
     sales.items = [{ ...SALE, net_cents: 800, employee_name: "Fixture Chatter" }];
     sales.seeded = true;
     sales.unsold = true;
@@ -962,8 +983,8 @@ describe("Fan insights Sales tab", () => {
     await user.click(screen.getByRole("tab", { name: "Sales" }));
     const block = screen.getByRole("region", { name: "Sales" });
 
-    expect(rowsOf(block)).toEqual([["Buy rate", "1/2 (50%)"], ["Highest price", "$15"], ["Lowest price", "$10"]]);
-    expect(within(block).getByTitle("1 of the last 2 PPVs bought")).toBeTruthy();
+    expect(rowsOf(block)).toEqual([["Buy rate", "0/82 (0%)"], ["Highest price", "$15"], ["Lowest price", "$10"]]);
+    expect(within(block).getByTitle("0 of 82 manual PPVs bought")).toBeTruthy();
     expect(within(block).queryByRole("table")).toBeNull();
     expect(within(block).getByText("Fixture Chatter")).toBeTruthy();
     expect(within(block).getByText("Locked")).toBeTruthy();
@@ -978,7 +999,7 @@ describe("Fan insights Sales tab", () => {
       .toEqual([["Buy rate", "—"], ["Highest price", "—"], ["Lowest price", "—"]]);
   });
 
-  it.each([["USD", "$34", "$5"], ["EUR", "€34.00", "€5.00"]])("without the chat gallery (%s), Buy rate, Highest and Lowest price fall back to recent PPV insights in the Creator's currency", async (currency, hi, lo) => {
+  it.each([["USD", "$34", "$5"], ["EUR", "€34.00", "€5.00"]])("without the chat gallery (%s), Buy rate, Highest and Lowest price come from manual PPV insights in the Creator's currency", async (currency, hi, lo) => {
     platform.current = "fansly";
     sales.currency = null;
     const user = userEvent.setup();
@@ -992,10 +1013,10 @@ describe("Fan insights Sales tab", () => {
     const block = screen.getByRole("region", { name: "Sales" });
 
     expect(rowsOf(block)).toEqual([["Buy rate", "10/30 (33%)"], ["Highest price", hi], ["Lowest price", lo]]);
-    expect(within(block).getByTitle("10 of the last 30 PPVs bought")).toBeTruthy();
+    expect(within(block).getByTitle("10 of 30 manual PPVs bought")).toBeTruthy();
   });
 
-  it("↻ invalidates the same query families as before: chat media, purchase history, last purchases, the OF profile and our fan row", async () => {
+  it("↻ invalidates chat media, purchase history, last purchases, the OF profile, our fan row and the manual buy rate", async () => {
     const user = userEvent.setup();
     sales.seeded = true;
     renderInsights();
@@ -1010,6 +1031,7 @@ describe("Fan insights Sales tab", () => {
       { queryKey: ["last-purchases", "acct-a"] },
       { queryKey: ["of-user", "acct-a", 7] },
       { queryKey: ["fan", "acct-a", 7] },
+      { queryKey: ["fan-insights", "acct-a", 7] },
     ]);
   });
 

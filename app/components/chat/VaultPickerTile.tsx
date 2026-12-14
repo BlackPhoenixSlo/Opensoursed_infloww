@@ -291,8 +291,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
                   {cap.tags.slice(0, 3).map((t) => <li key={t} className={VAULT_CARD_TAG}>{t}</li>)}
                 </ul>
               )}
-              {/* Notes: the relay stores none, and the AI description is not one. */}
-              <span data-testid="vault-card-notes" />
+              <span data-testid="vault-card-notes" className="line-clamp-2 break-words">{m._ai?.notes}</span>
             </>
           )}
           {m.type === "gif" && <span className={VAULT_CARD_GIF}>GIF</span>}

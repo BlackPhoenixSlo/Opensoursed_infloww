@@ -14,6 +14,9 @@ from db.engine import get_session  # noqa: E402
 from db.models import Chatter, ChatterUser, User, UserSetting  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
+from settings_schema import BUILT_IN_ROLE_IDS, MAX_ROLES  # noqa: E402
+
+_ROLE_LIMIT = MAX_ROLES + len(BUILT_IN_ROLE_IDS)
 
 
 async def _seed_user(username: str, password: str = "secretpw") -> str:
@@ -230,8 +233,8 @@ def case_each_tab_refuses_a_bad_value_naming_its_dotted_path_and_stores_nothing(
         ("time-tracking", {"role_ids": "owner"}, "time-tracking.role_ids", "role ids not a list"),
         ("time-tracking", {"role_ids": ["owner", ""]}, "time-tracking.role_ids", "an empty role id"),
         ("time-tracking", {"role_ids": ["owner", 7]}, "time-tracking.role_ids", "a role id not a string"),
-        ("time-tracking", {"role_ids": [f"role-{i}" for i in range(106)]}, "time-tracking.role_ids",
-         "106 role ids"),
+        ("time-tracking", {"role_ids": [f"role-{i}" for i in range(_ROLE_LIMIT + 1)]}, "time-tracking.role_ids",
+         "role ids over the limit"),
         ("shifts", {"presets": {"start": "09:00", "end": "17:00"}}, "shifts.presets",
          "presets not a list"),
         ("shifts", {"presets": [{"start": "9:00", "end": "17:00"}]}, "shifts.presets",

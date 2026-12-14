@@ -119,7 +119,7 @@ def case_bundle_counts():
     assert wr.got_words(got) == "3 photos", wr.got_words(got)
     assert fs.claim_ok("3 photos just for u", got) and fs.claim_ok("3 pics", got)
     assert not fs.claim_ok("4 pics", got) and not fs.claim_ok("a video", got)
-    rows = [_row(i) for i in range(1, 7)] + [_row(7, "free")]
+    rows = [_row(i) for i in range(1, 7)] + [{**_row(7, "free"), "free_approved": True}]
     big = _pick(rows, [_shoot(*range(1, 8))], bundle="fill")
     assert len(big.media) == 5 and big.previews == (7,), big
     assert fs.fallback_caption(big, "offer") == "6 pics, $50 to unlock", fs.fallback_caption(big, "offer")
@@ -134,8 +134,8 @@ def _draft(**cfg):
         _put_draft(dict(DEFAULTS))
 
 
-def _toys(items):
-    return _vault(items, tags=TOY_J)
+def _toys(items, **kw):
+    return _vault(items, tags=TOY_J, **kw)
 
 
 def _settle(pair, row_id, outcome):
@@ -173,7 +173,8 @@ def case_api_default_fills():
 
 def case_api_free_item_one():
     pair = "b-free"
-    with _draft(sext_scene=False), _toys({**VAULT, 305: "$10", 306: "$10"}):
+    items = {**VAULT, 305: "$10", 306: "$10"}
+    with _draft(sext_scene=False), _toys(items, approved_free=tuple(items)):
         r, _, (sold,) = _post(_body(pair, "show me ur toy"), "ok:3 pics just for u", jev=WANTS)
         assert len(sold.media) == 3, sold
         _settle(pair, r.json()["row_id"], "bought")
@@ -269,9 +270,10 @@ def case_pick_count_table():
         assert got.list_cents == 5000 == got.price_cents, got
     for seed in ("a", "b"):
         assert _pick(loose, [], replace(TOY, count=5), seed=seed, bundle="shoot") == _pick(loose, [], TOY, seed=seed)
+    approved = [{**r, "free_approved": True} for r in loose + clips]
     for kw in ({"free": True}, {"ride": True}):
-        assert _pick(loose + clips, [], replace(TOY, count=5), **kw) == _pick(loose + clips, [], TOY, **kw), kw
-    assert len(_pick(clips, [], replace(vid, count=5), free=True).media) == 1
+        assert _pick(approved, [], replace(TOY, count=5), **kw) == _pick(approved, [], TOY, **kw), kw
+    assert len(_pick(approved[len(loose):], [], replace(vid, count=5), free=True).media) == 1
     pool = fs.pool(clips, [], set(), ALL, vid)
     again = fs.same_piece(pool, (50, 51, 52), (), vid)
     assert again.list_cents == again.price_cents == 11000, again
@@ -279,7 +281,7 @@ def case_pick_count_table():
     assert fs.same_piece(pool, (30, 40), (), TOY).list_cents == 5000
     got = _pick(clips, [], replace(vid, count=3))
     assert got.facts["media"] == [{"id": m, "kind": "video", "seconds": 12} for m in got.media], got.facts["media"]
-    rows = [_row(i) for i in range(1, 4)] + [_row(7, "free")]
+    rows = [_row(i) for i in range(1, 4)] + [{**_row(7, "free"), "free_approved": True}]
     p = _pick(rows, [_shoot(1, 2, 3, 7)])
     assert p.previews == (7,) and p.facts["media"] == [{"id": m, "kind": "photo", "seconds": None}
                                                       for m in (*p.media, 7)], p.facts["media"]

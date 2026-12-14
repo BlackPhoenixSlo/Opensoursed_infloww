@@ -19,6 +19,7 @@ import llm_client  # noqa: E402
 import vault_ai_vision  # noqa: E402
 import vault_ai_vision_decide as decide  # noqa: E402
 import vault_describe_jev as vdj  # noqa: E402
+from vault_ai_vision_decide import DEFAULT_DESCRIBE_MODEL as DEFAULT_MODEL  # noqa: E402 — the describe chain's first model
 import vault_frames  # noqa: E402
 import vault_jev_flags  # noqa: E402
 import vault_jev_rules as rules  # noqa: E402
@@ -336,10 +337,10 @@ async def case_wiring_prose():
         res = await vault_ai_vision._describe_one(aid, 9001)
     assert res["ok"], res
     call, = fk.calls
-    assert call["model"] == "qwen3-vl-30b" and max(call["px"]) == 640 and call["max_tokens"] is None
+    assert call["model"] == DEFAULT_MODEL and max(call["px"]) == 640 and call["max_tokens"] is None
     assert call["prompt"] == vdj.prompt_for("prose", c["jev"], V2P) and '"clothing_items"' in call["prompt"]
     f = await _fields(aid)
-    assert f["_describe"] == vdj.meta("prose", c["jev"], "qwen3-vl-30b"), f["_describe"]
+    assert f["_describe"] == vdj.meta("prose", c["jev"], DEFAULT_MODEL), f["_describe"]
     assert f["description"] == c["desc_final"] and f["_jev"] == c["jev"]
     assert f["clothing_items"] == ["black lace thong"]
     for k, v in c["struct"].items():
@@ -359,7 +360,7 @@ async def case_wiring_v6():
         res = await vault_ai_vision._describe_one(aid, 9001)
     assert res["ok"], res
     call, = fk.calls
-    assert call["model"] == "qwen3-vl-30b" and max(call["px"]) == 960 and call["max_tokens"] is None
+    assert call["model"] == DEFAULT_MODEL and max(call["px"]) == 960 and call["max_tokens"] is None
     assert vdj.HEDGE in call["prompt"] and call["prompt"].startswith(V2P[:V2P.index("RULES\n")])
     f = await _fields(aid)
     assert f["_describe"]["path"] == "v6" and f["_describe"]["px"] == 960
@@ -434,7 +435,7 @@ async def case_wiring_vid():
     async with get_session() as s:
         row = await s.get(VaultItem, (aid, 9001))
     f = json.loads(row.ai_fields_json)
-    assert f["_describe"] == vdj.meta("vid", j, "qwen3-vl-30b") and f["_jev"] == j
+    assert f["_describe"] == vdj.meta("vid", j, DEFAULT_MODEL) and f["_jev"] == j
     assert f["body_focus"] == ["nipples"] and f["beats"] == ["dances"] and row.video_description
     r = vault_jev_flags.reading(j)
     assert all(f[k] == r[k] for k in vdj.LANE_FIELDS), "vid lane fields are not Jev's"

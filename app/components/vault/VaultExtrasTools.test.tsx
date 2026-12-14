@@ -36,6 +36,14 @@ const max = () => screen.getByLabelText("Max items to describe") as HTMLInputEle
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
+describe("owner 23 Nov: plain states", () => {
+  it("nothing left: the button says so and is off", () => {
+    renderTools({ undescribed: 0, restage: 0 });
+    const b = screen.getByRole("button", { name: "Nothing left to describe" }) as HTMLButtonElement;
+    expect(b.disabled).toBe(true);
+  });
+});
+
 describe("describe Max", () => {
   it("defaults to 2000: counts show the cap, the title says why, the press carries it", () => {
     const onDescribeAll = renderTools({ undescribed: 20000, restage: 300 });
@@ -108,8 +116,12 @@ describe("Inflowwww folders", () => {
     const { rerender } = renderWithProviders(<VaultExtrasTools {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "Inflowwww folders" }));
     expect(onOpen).toHaveBeenCalledWith("folders");
+    rerender(<VaultExtrasTools {...props} originalFoldersOnly />);
+    fireEvent.click(screen.getByRole("button", { name: "Approved free content" }));
+    expect(onOpen).toHaveBeenLastCalledWith("freeContent");
     rerender(<VaultExtrasTools {...props} foldersAllowed={false} />);
     expect(screen.getByRole("button", { name: "Inflowwww folders" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Approved free content" })).toBeDisabled();
   });
 });
 
