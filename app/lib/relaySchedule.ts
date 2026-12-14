@@ -4,12 +4,14 @@ export interface Job {
   screen: boolean;
 }
 
+export interface NetInfo { effectiveType?: string; saveData?: boolean; downlink?: number; rtt?: number }
+
 export interface ScheduleState {
   queue: readonly Job[];
   onWire: readonly Job[];
   perCreator: number;
   focus: string | null;
-  net: { effectiveType?: string; saveData?: boolean } | null;
+  net: NetInfo | null;
   reserve: boolean;
 }
 
@@ -18,7 +20,7 @@ export type Action =
   | { type: "start"; ids: readonly number[] }
   | { type: "done"; id: number }
   | { type: "focus"; accountId: string | null }
-  | { type: "net"; effectiveType?: string; saveData?: boolean }
+  | ({ type: "net" } & NetInfo)
   | { type: "reserve"; on: boolean };
 
 // Mirrors the relay's _ACCOUNT_LANE_BACKGROUND default.
@@ -30,9 +32,17 @@ export const initialSchedule: ScheduleState = {
   queue: [], onWire: [], perCreator: PER_CREATOR, focus: null, net: null, reserve: false,
 };
 
+export const POOR_DOWNLINK_MBPS = 2;
+export const POOR_RTT_MS = 400;
+
+export function poorLink(n: NetInfo | null | undefined): boolean {
+  if (!n) return false;
+  if (n.saveData === true || /(^|-)(2g|3g)$/.test(n.effectiveType ?? "")) return true;
+  return (n.downlink != null && n.downlink > 0 && n.downlink < POOR_DOWNLINK_MBPS) || (n.rtt != null && n.rtt > POOR_RTT_MS);
+}
+
 export function isSlow(s: Pick<ScheduleState, "net">): boolean {
-  const n = s.net;
-  return !!n && (n.saveData === true || /(^|-)(2g|3g)$/.test(n.effectiveType ?? ""));
+  return poorLink(s.net);
 }
 
 export function admissible(s: ScheduleState): number[] {
@@ -77,7 +87,7 @@ export function scheduleReducer(s: ScheduleState, a: Action): ScheduleState {
     case "focus":
       return a.accountId === s.focus ? s : { ...s, focus: a.accountId };
     case "net":
-      return { ...s, net: { effectiveType: a.effectiveType, saveData: a.saveData } };
+      return { ...s, net: { effectiveType: a.effectiveType, saveData: a.saveData, downlink: a.downlink, rtt: a.rtt } };
     case "reserve":
       return a.on === s.reserve ? s : { ...s, reserve: a.on };
   }

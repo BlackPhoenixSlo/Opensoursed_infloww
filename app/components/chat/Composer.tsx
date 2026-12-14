@@ -69,6 +69,7 @@ import { compileWords, matchSensitiveWords, useSensitiveWords } from "@/lib/sens
 import { holdDraftExtras, holdStaleReload } from "@/lib/staleTab";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { ifConfirm } from "@/components/ui/ifConfirm";
+import { priorSendQuestion, type PriorSend } from "./priorSend";
 import { useLazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { richTextEditorMod, vaultPickerMod } from "./chatChunks";
 import { gifPickerStripMod, ppvSectionMod } from "./chatSurfaceChunks";
@@ -103,6 +104,7 @@ export interface ComposerProps {
   detecting?: boolean;
   detectionFailed?: boolean;
   scriptName?: string | null;
+  priorSend?: (text: string) => PriorSend | null;
 }
 
 
@@ -116,6 +118,7 @@ export const Composer = memo(function Composer({
   canSend: chatCanSend = true, cannotSendReason,
   quoted, onClearQuoted,
   composerApiRef, onAdvance, onHoldChange, enterAdvances, afterSend, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
+  priorSend,
 }: ComposerProps) {
   const allowRich = useCanOrFallback(accountId, "rich_text");
   const lockCap = useCapability(accountId, "locked_text", { fallback: true });
@@ -290,7 +293,7 @@ export const Composer = memo(function Composer({
 
   async function planSend(opts?: SubmitOpts, preview?: { kind: "preview"; text: string }, inputTs?: number) {
     if (translating) return false;
-    const clickedAt = nowMs();
+    let clickedAt = nowMs();
     const submitQuote = quoted ?? null;
     const { intent, fullDraft: { text: curText }, sendCtx } = readLive();
     const body = (preview?.text ?? curText).trim();
@@ -304,6 +307,18 @@ export const Composer = memo(function Composer({
       const why = sendBlocked(draft, { ...sendCtx, text: body, now });
       if (why) episodeComposerRefused(why.kind, accountId, fanId);
       return false;
+    }
+    const prior = priorSend?.(body);
+    if (prior) {
+      const again = await ifConfirm(priorSendQuestion(prior, fanName), { confirmLabel: "Send anyway", focusCancel: true });
+      if (!again) return;
+      const live = liveRef.current?.() ?? null;
+      if (!live || !sameIntent(live.intent, intent)) {
+        showToast("Draft changed — nothing sent");
+        return;
+      }
+      clickedAt = nowMs();
+      inputTs = undefined;
     }
     const plan = sendPlan({
       ...(preview ? { target: null, detecting: false, failed: false } : automatic),

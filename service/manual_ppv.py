@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -7,6 +8,10 @@ from sqlalchemy import String, and_, case, cast, exists, func, not_, or_, select
 from sqlalchemy.orm import aliased
 
 from db.models import MANUAL_PPV_WHERE, QUEUE_PPV_WHERE, MassRun, Message, from_queue_text, queue_id_text
+
+
+def levels_enabled() -> bool:
+    return os.environ.get("MANUAL_PPV_LEVELS", "").strip().lower() in ("1", "true", "on", "yes")  ##ae_only
 
 
 @dataclass(frozen=True)

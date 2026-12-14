@@ -60,6 +60,7 @@ import { chatsKeyCoversAccount, findLiveChat, sameChatSurfaceRow } from "./chatS
 import type { PickedTemplate } from "./pickedTemplate";
 import { newBackfillKeys } from "./jumpAnchor";
 import { backfillMemo, chatKey, recordBackfilled } from "./chatOpenDedupe";
+import { findPriorSend } from "./priorSend";
 import { attributionAsks, noteAsks, type Asked } from "./attributionRefresh";
 import { useJumpToMessage } from "./useJumpToMessage";
 import { useMarkChatRead } from "./useMarkChatRead";
@@ -455,6 +456,7 @@ export function ChatSurface({
   const onToggleFind = useCallback(() => setSearchOpen((v) => !v), []);
   const onComposeWith = useCallback((t: PickedTemplate) => composerApiRef.current?.applyTemplate(t), []);
   const onClearQuoted = useCallback(() => setQuoted(null), []);
+  const priorSend = useStableHandler((text: string) => findPriorSend(text, mergedMessages, ownerUserId, attributionMap));
   const onLoadOlderMsg = useStableHandler(() => { void loadOlderSeeded().catch(() => {}); });
   const onRetryMsg = useStableHandler(sender.retry);
   const onDiscardMsg = useStableHandler(sender.cancelOptimistic);
@@ -650,6 +652,7 @@ export function ChatSurface({
           detecting={detecting}
           detectionFailed={detectionFailed}
           onSend={onComposerSend}
+          priorSend={priorSend}
           inflight={sender.inflight}
           canSend={
             // canSend uses liveChat because the click-time prop can keep the composer locked after a scope switch.

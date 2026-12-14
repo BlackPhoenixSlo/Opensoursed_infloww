@@ -19,6 +19,7 @@ from db.models import SETTINGS_EPOCH, VERSIONED_SETTINGS_TABS, Employee, Setting
 from employees import AgencyContext, agency_contexts, is_login
 from isotime import iso_z
 import leak_tracker
+import manual_ppv
 from permissions import (
     _role, data_scope, denied_actions, denied_cards, enforced, granted_pages, narrowest_scope, opt_in_granted,
 )
@@ -334,6 +335,8 @@ async def get_applied(request: Request) -> dict[str, Any]:
         out["vault"] = {"fresh_filter": True}
     if scripts_sequences_only():
         out["scripts"] = {"sequences_only": True}
+    if manual_ppv.levels_enabled():
+        out["messaging"]["ppv_levels"] = True
     if allowed and translate_on_send_enabled():
         out["messaging"]["translate_on_send"] = True
     return out

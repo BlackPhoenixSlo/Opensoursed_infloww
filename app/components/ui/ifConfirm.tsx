@@ -10,7 +10,7 @@ import type { Ask } from "./IfConfirmModal";
 let enqueue: ((ask: Ask) => void) | null = null;
 let nextId = 0;
 
-export function ifConfirm(message: string, opts: { confirmLabel?: string; danger?: boolean } = {}): Promise<boolean> {
+export function ifConfirm(message: string, opts: { confirmLabel?: string; danger?: boolean; focusCancel?: boolean } = {}): Promise<boolean> {
   const push = enqueue;
   if (!push) return Promise.resolve(window.confirm(message));
   return new Promise((resolve) => push({ id: ++nextId, alert: false, message, ...opts, resolve }));

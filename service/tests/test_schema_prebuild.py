@@ -69,13 +69,15 @@ def test_builds_missing_index_and_column_then_nothing_to_do() -> None:
     assert re.search(rf"built index {_IX} on relay_events in \d+(\.\d+)? s", log), log
     assert re.search(rf"built column {_COL} on relay_events in \d+(\.\d+)? s", log), log
     assert re.search(r"prebuild: 2 built in \d+(\.\d+)? s", log), log
+    warmed = re.findall(rf"warmed {re.escape(_harness.DB_PATH.name)} \(\d+ MB\) in \d+\.\d+ s", log)
+    assert len(warmed) == 1 and log.index(warmed[0]) < log.index(f"built index {_IX}"), log
     ix, cols = _schema()
     assert _IX in ix and _COL in cols, (ix, cols)
 
     again = _cli(_harness.DB_PATH)
     log = again.stdout + again.stderr
     assert again.returncode == 0, log
-    assert "prebuild: nothing to do" in log and "built " not in log, log
+    assert "prebuild: nothing to do" in log and "built " not in log and "warmed " not in log, log
 
 
 def test_missing_db_exits_zero_and_creates_nothing() -> None:

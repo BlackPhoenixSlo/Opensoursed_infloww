@@ -63,6 +63,8 @@ describe("adaptive idle vault thumbnail warming and multi-model cap (NRU)", () =
   it("scales thumbnail and folder warm budgets by device memory and network class, with conservative unknown default", () => {
     expect(vaultWarmBudget({ saveData: true, deviceMemory: 16 })).toEqual({ thumbs: 12, folders: 2 });
     expect(vaultWarmBudget({ effectiveType: "3g", deviceMemory: 16 })).toEqual({ thumbs: 12, folders: 2 });
+    expect(vaultWarmBudget({ effectiveType: "4g", downlink: 1.45, deviceMemory: 16 })).toEqual({ thumbs: 12, folders: 2 });
+    expect(vaultWarmBudget({ effectiveType: "4g", rtt: 550, deviceMemory: 16 })).toEqual({ thumbs: 12, folders: 2 });
     expect(vaultWarmBudget({})).toEqual({ thumbs: 20, folders: 3 });
     expect(vaultWarmBudget({ effectiveType: "4g", deviceMemory: 4 })).toEqual({ thumbs: 20, folders: 3 });
     expect(vaultWarmBudget({ effectiveType: "4g", deviceMemory: 6 })).toEqual({ thumbs: 28, folders: 5 });

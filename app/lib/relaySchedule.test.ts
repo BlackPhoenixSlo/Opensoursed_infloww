@@ -21,6 +21,12 @@ describe("isSlow", () => {
     ["slow-2g", { effectiveType: "slow-2g" }, true],
     ["4g with Save-Data", { effectiveType: "4g", saveData: true }, true],
     ["no type, no Save-Data", { saveData: false }, false],
+    ["4g at 1.45 Mbps (measured AE chatter)", { effectiveType: "4g", downlink: 1.45, rtt: 200 }, true],
+    ["4g at 0.95 Mbps", { effectiveType: "4g", downlink: 0.95 }, true],
+    ["4g, 2 Mbps, 400 ms", { effectiveType: "4g", downlink: 2, rtt: 400 }, false],
+    ["4g, 10 Mbps, 450 ms", { effectiveType: "4g", downlink: 10, rtt: 450 }, true],
+    ["downlink 0 = unknown", { effectiveType: "4g", downlink: 0, rtt: 0 }, false],
+    ["4g, 10 Mbps, 50 ms", { effectiveType: "4g", downlink: 10, rtt: 50 }, false],
   ])("%s", (_name, net, want) => {
     expect(isSlow({ net })).toBe(want);
   });
@@ -88,7 +94,11 @@ describe("scheduleReducer", () => {
   });
   it("net replaces the browser's estimate", () => {
     const s = run([slow, { type: "net", effectiveType: "4g" }]);
-    expect(s.net).toEqual({ effectiveType: "4g", saveData: undefined });
+    expect(s.net).toEqual({ effectiveType: "4g", saveData: undefined, downlink: undefined, rtt: undefined });
     expect(isSlow(s)).toBe(false);
+  });
+  it("net keeps downlink and rtt, so a poor 4g link caps background reads", () => {
+    const s = run([{ type: "net", effectiveType: "4g", downlink: 1.45, rtt: 500 }, ...[1, 2, 3, 4, 5].map((i) => enq(i))]);
+    expect(admissible(s)).toHaveLength(SLOW_CAP);
   });
 });

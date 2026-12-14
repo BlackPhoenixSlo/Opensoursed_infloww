@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import Link from "next/link";
 import { BellOff, Languages } from "lucide-react";
 
+import { usePpvLevels } from "@/lib/appliedSettings";
 import { useSettingsBlob } from "@/lib/settingsBlob";
 import { BlobNotes, Card, FieldInput, SettingsPanel, Switch } from "@/components/settings/SettingsPanel";
 
@@ -31,6 +32,7 @@ export default function MessagingSettingsTab() {
   const [errorAt, setErrorAt] = useState<Section>("translation");
   const editable = blob.loaded && !blob.save.saving;
   const minPpvs = blob.value.auto_mute_min_ppvs;
+  const ppvLevels = usePpvLevels(null);
 
   const save = (section: Section, patch: Partial<MessagingBlob>) => {
     setErrorAt(section);
@@ -72,7 +74,7 @@ export default function MessagingSettingsTab() {
           </p>
           {alert("translation")}
         </Card>
-        <Card
+        {ppvLevels && <Card
           title={AUTO_MUTE}
           icon={<BellOff size={20} aria-hidden />}
           control={
@@ -108,7 +110,7 @@ export default function MessagingSettingsTab() {
             <span>manual PPVs with no purchase or tip</span>
           </label>
           {alert("mute")}
-        </Card>
+        </Card>}
       </div>
     </SettingsPanel>
   );

@@ -88,7 +88,8 @@ def _sqlite_deadline(conn, end: float | None):
 
 
 def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = False,
-                    stmt_timeout_s: float | None = None, deadline_at: float | None = None) -> set[tuple[str, str]]:
+                    stmt_timeout_s: float | None = None, deadline_at: float | None = None,
+                    before_index=None) -> set[tuple[str, str]]:
     from .models import PerfEventRow
 
     def built(kind: str, name: str, table: str, t0: float) -> None:
@@ -181,6 +182,8 @@ def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = Fa
                 continue
             if prebuild and ix.name in PREBUILD_SKIP_INDEXES:
                 continue
+            if before_index is not None:
+                before_index(table_name, schema)
             t0 = time.monotonic()
             end = _statement_end(stmt_timeout_s, deadline_at)
             try:

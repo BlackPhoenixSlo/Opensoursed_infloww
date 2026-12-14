@@ -7,6 +7,7 @@ _harness.bootstrap()
 import asyncio  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
+import os  # noqa: E402
 from datetime import datetime  # noqa: E402
 from itertools import count  # noqa: E402
 
@@ -275,6 +276,24 @@ async def case_run_line_logged():
         amn.log.removeHandler(grab)
         amn.log.setLevel(level)
         _restore()
+
+
+
+async def case_tick_needs_the_host_env():
+    os.environ.pop("MANUAL_PPV_LEVELS", None)
+    called: list[str] = []
+    real = amn._live_ids
+
+    async def spy():
+        called.append("live")
+        return await real()
+
+    amn._live_ids = spy
+    try:
+        assert await amn.tick() == {"live": 0, "enqueued": 0}
+        assert called == []
+    finally:
+        amn._live_ids = real
 
 
 _harness.run()

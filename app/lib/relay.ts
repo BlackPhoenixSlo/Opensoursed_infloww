@@ -2,7 +2,7 @@ import type { ListCaller } from "@/hooks/chatListLoadMore";
 import { cellMode } from "@/lib/cellFlag";
 import { inResyncRefetch } from "@/lib/resyncMark";
 import { resolveShareToken } from "@/lib/shareToken";
-import { admissible, initialSchedule, scheduleReducer, type Action as ScheduleAction } from "@/lib/relaySchedule";
+import { admissible, initialSchedule, scheduleReducer, type Action as ScheduleAction, type NetInfo as ScheduleNet } from "@/lib/relaySchedule";
 import { takeInline } from "@/lib/inlineBoot";
 import {
   abortable, prefetchScreen, screenJoin, screenRead, screenSettled, type Read,
@@ -426,11 +426,13 @@ export function relayFocus(): string | null {
   return schedule.focus;
 }
 
-type NetInfo = EventTarget & { effectiveType?: string; saveData?: boolean };
+type NetInfo = EventTarget & ScheduleNet;
 if (typeof navigator !== "undefined") {
   const conn = (navigator as Navigator & { connection?: NetInfo }).connection;
   if (conn) {
-    const read = () => dispatchSchedule({ type: "net", effectiveType: conn.effectiveType, saveData: conn.saveData });
+    const read = () => dispatchSchedule({
+      type: "net", effectiveType: conn.effectiveType, saveData: conn.saveData, downlink: conn.downlink, rtt: conn.rtt,
+    });
     read();
     conn.addEventListener?.("change", read);
   }

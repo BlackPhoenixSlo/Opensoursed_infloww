@@ -520,6 +520,16 @@ def case_scripts_sequences_only_needs_the_host_env():
         os.environ.pop("SCRIPTS_SEQUENCES_ONLY", None)
 
 
+def case_ppv_levels_needs_the_host_env():
+    os.environ.pop("MANUAL_PPV_LEVELS", None)
+    assert "ppv_levels" not in _applied(OWNER_B)["messaging"]
+    os.environ["MANUAL_PPV_LEVELS"] = "1"
+    try:
+        assert _applied(OWNER_B)["messaging"]["ppv_levels"] is True
+    finally:
+        os.environ.pop("MANUAL_PPV_LEVELS", None)
+
+
 def case_translate_on_send_needs_the_host_env():
     os.environ.pop("TRANSLATE_ON_SEND", None)
     assert _applied(OWNER_B, "creator_b")["messaging"] == {"ai_translation": True}

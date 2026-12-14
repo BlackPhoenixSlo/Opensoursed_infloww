@@ -433,7 +433,8 @@ async def fans_spend_batch(
     parsed = parsed[:200]
 
     out: dict[str, dict[str, Any]] = {}
-    emp = await manual_ppv.automation_emp() if parsed else None
+    levels = bool(parsed) and manual_ppv.levels_enabled()
+    emp = await manual_ppv.automation_emp() if levels else None
     async with get_session() as s:
         currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
         if not parsed:
@@ -476,7 +477,7 @@ async def fans_spend_batch(
             if ledger_spend:
                 entry["spend_cents"] = int(cents or 0)
 
-        for fid, st in (await manual_ppv.manual_ppv_stats(s, account_id, parsed, emp)).items():
+        for fid, st in (await manual_ppv.manual_ppv_stats(s, account_id, parsed, emp) if levels else {}).items():
             out.setdefault(str(fid), _empty_spend_entry(None)).update(
                 ppv_sent=st.sent, ppv_bought=st.bought,
                 ppv_highest_cents=st.highest_cents, ppv_lowest_cents=st.lowest_cents,

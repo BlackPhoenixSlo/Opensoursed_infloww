@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { IfButton, IfInput } from "@/components/ui/ifControls";
@@ -12,6 +12,7 @@ export type Ask = {
   message: string;
   confirmLabel?: string;
   danger?: boolean;
+  focusCancel?: boolean;
   input?: { value: string; placeholder?: string };
   resolve: (ok: boolean, value?: string) => void;
 };
@@ -23,6 +24,10 @@ export function AskModalPortal({ ask, answer }: { ask: Ask; answer: (ok: boolean
 function AskModal({ ask, answer }: { ask: Ask; answer: (ok: boolean, value?: string) => void }) {
   const [text, setText] = useState(ask.input?.value ?? "");
   const msgId = `if-confirm-${ask.id}`;
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (ask.focusCancel) cancelRef.current?.focus();
+  }, [ask.focusCancel]);
   return (
     <IfModal
       label={ask.alert ? "Notice" : ask.input ? "Enter a name" : "Confirm"}
@@ -34,11 +39,11 @@ function AskModal({ ask, answer }: { ask: Ask; answer: (ok: boolean, value?: str
       onClose={() => answer(false)}
       footer={
         <>
-          {!ask.alert && <IfButton onClick={() => answer(false)}>Cancel</IfButton>}
+          {!ask.alert && <IfButton ref={cancelRef} onClick={() => answer(false)}>Cancel</IfButton>}
           <IfButton
             variant="primary"
             className={ask.danger ? "bg-err hover:bg-err/90" : undefined}
-            autoFocus={!ask.input}
+            autoFocus={!ask.input && !ask.focusCancel}
             onClick={() => answer(true, text)}
           >
             {ask.alert ? "OK" : (ask.confirmLabel ?? "OK")}

@@ -15,7 +15,7 @@ import settings_schema
 from automation_registry import kind_family, register
 from db.engine import get_session
 from db.models import AutoMute, Fan, Message, ScheduledJob, ScrapeHistory, Transaction, UserAccount
-from manual_ppv import automation_emp, bought_clause, never_bought_stmt
+from manual_ppv import automation_emp, bought_clause, levels_enabled, never_bought_stmt
 
 log = logging.getLogger("of-relay.automation.auto_mute_never_buyers")
 
@@ -326,6 +326,8 @@ async def _live_ids() -> list[str]:
 
 
 async def tick() -> dict:
+    if not levels_enabled():
+        return {"live": 0, "enqueued": 0}
     live = await _live_ids()
     if not live:
         return {"live": 0, "enqueued": 0}

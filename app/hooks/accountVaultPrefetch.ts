@@ -11,6 +11,7 @@ import { onIdle } from "@/lib/idle";
 import { vaultTileThumb } from "@/lib/mediaUrl";
 import { preloadImages } from "@/lib/ofMedia";
 import { relay, type VaultMedia } from "@/lib/relay";
+import { poorLink, type NetInfo } from "@/lib/relaySchedule";
 
 const BG = "background" as const;
 const NON_MIRROR_THUMB_CAP = 12;
@@ -46,20 +47,20 @@ function waitForVisible(onVisible: () => void): () => void {
   return () => document.removeEventListener("visibilitychange", onChange);
 }
 
-export interface WarmDeviceEnv {
+export interface WarmDeviceEnv extends NetInfo {
   deviceMemory?: number;
-  effectiveType?: string;
-  saveData?: boolean;
 }
 
 export function vaultWarmBudget(env?: WarmDeviceEnv): { thumbs: number; folders: number } {
   const nav = typeof navigator !== "undefined"
-    ? navigator as Navigator & { deviceMemory?: number; connection?: { effectiveType?: string; saveData?: boolean } }
+    ? navigator as Navigator & { deviceMemory?: number; connection?: NetInfo }
     : undefined;
-  const saveData = env?.saveData ?? nav?.connection?.saveData ?? false;
-  const effectiveType = env?.effectiveType ?? nav?.connection?.effectiveType;
+  const c = nav?.connection;
   const mem = env?.deviceMemory ?? nav?.deviceMemory;
-  if (saveData || effectiveType === "slow-2g" || effectiveType === "2g" || effectiveType === "3g") {
+  if (poorLink({
+    effectiveType: env?.effectiveType ?? c?.effectiveType, saveData: env?.saveData ?? c?.saveData,
+    downlink: env?.downlink ?? c?.downlink, rtt: env?.rtt ?? c?.rtt,
+  })) {
     return { thumbs: 12, folders: 2 };
   }
   if (mem == null || mem <= 4) return { thumbs: 20, folders: 3 };

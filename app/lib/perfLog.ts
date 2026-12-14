@@ -374,7 +374,8 @@ const POST_MAX = 500;
 const PENDING_MAX = 5000;
 const KEEPALIVE_CHUNK_BYTES = 60_000;
 export const LEGACY_DROPS: Record<string, readonly string[]> = {
-  tab: ["reloadCause", "ua"], "chat.list": ["status", "upMs", "upCalls", "laneMs", "signMs", "rid"], "chat.messages": ["upMs", "upCalls", "laneMs", "signMs", "rid"],
+  tab: ["reloadCause", "ua"], "chat.list": ["status", "upMs", "upCalls", "laneMs", "signMs", "rid"],
+  "chat.messages": ["upMs", "upCalls", "laneMs", "signMs", "rid", "queueMs", "ttfbMs", "dlMs", "xferBytes", "overlap"],
   "chat.open": ["warm", "warmedBy", "inputDelayMs", "upMs", "upCalls", "laneMs", "signMs", "rid"],
   "chat.send": [
     "confirmed", "rid", "holdMs", "queueMs", "preIdbMs", "netMs", "postIdbMs", "reconcileMs", "path", "inputDelayMs",

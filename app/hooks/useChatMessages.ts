@@ -12,6 +12,7 @@ import { eventBus } from "@/lib/events";
 import { appendMsg, dropMsg, dropTombstoned, failMsg, reconcileMsg, THREAD_KEEP, toUtcIso, trimThread } from "@/lib/threadCache";
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
 import { chatUpKey } from "@/lib/perfUpstream";
+import { watchWire, wireNow, wireTiming } from "@/lib/perfResource";
 import { newestThumbs, preloadImages } from "@/lib/ofMedia";
 import { asBackground, useYieldOnOpen } from "@/lib/yieldOnOpen";
 import { savedRowsOnly, seedKey } from "./useChatMessagesLocal";
@@ -212,6 +213,8 @@ export function useChatMessages({
         accountId, fanId, phase, limit: PAGE_SIZE,
       });
       if (cold) perfPaintPending(messagesPaintKey(accountId, fanId), opId);
+      watchWire();
+      const sentAt = wireNow();
       try {
         const { list, hasMore: more, cursor } = await fetchHeadPage(accountId, fanId, { signal, peek, opId });
         if (chatRef.current === `${accountId}:${fanId}`) {
@@ -219,7 +222,7 @@ export function useChatMessages({
           dispatchPager({ type: "head", hasMore: more, settled: oldestCursorRef.current != null || !more });
         }
         perfDelivered(opId, "chat.messages", {
-          count: list.length, hasMore: more, phase,
+          count: list.length, hasMore: more, phase, ...wireTiming(`/api/of/v2/chats/${fanId}/messages?`, sentAt),
         });
         // Refetch overwrites the cache: merge the fresh page so load-older pages and optimistic rows survive
         const prev = qc.getQueryData<OFMessage[]>(queryKey) || [];

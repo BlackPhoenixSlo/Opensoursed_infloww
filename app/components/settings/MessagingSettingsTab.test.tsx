@@ -7,6 +7,7 @@ import MessagingSettingsTab from "@/components/settings/MessagingSettingsTab";
 type Call = { method: string; url: string; body: unknown };
 
 const URL = "/admin/settings/messaging";
+const APPLIED = "/admin/settings/applied";
 const STORED = { ai_translation: false, prompt: "p".repeat(2001) };
 const SWITCH = "Enable AI translation in Messages Pro for employees in your organization";
 const MUTE = "Auto-mute fans who never buy";
@@ -16,24 +17,27 @@ const MUTE_DEFAULTS = { auto_mute_never_buyers: true, auto_mute_min_ppvs: 50 };
 let fetchMock: ReturnType<typeof vi.fn>;
 let getReply: () => Response | Promise<Response>;
 let putReply: (body: unknown) => Response | Promise<Response>;
+let ppvLevels: boolean;
 
 function calls(): Call[] {
   return fetchMock.mock.calls.map(([url, init]) => ({
     method: (init?.method ?? "GET") as string,
     url: String(url),
     body: init?.body ? JSON.parse(String(init.body)) : undefined,
-  }));
+  })).filter((c) => !c.url.startsWith(APPLIED));
 }
 const puts = () => calls().filter((c) => c.method === "PUT");
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
 beforeEach(() => {
+  ppvLevels = true;
   getReply = () => jsonRes({ tab: "messaging", config: STORED });
   putReply = (body) => jsonRes({ tab: "messaging", config: body });
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url === URL && method === "GET") return getReply();
     if (url === URL && method === "PUT") return putReply(JSON.parse(String(init?.body)));
+    if (url.startsWith(APPLIED)) return jsonRes({ messaging: ppvLevels ? { ai_translation: true, ppv_levels: true } : { ai_translation: true } });
     return jsonRes({ detail: "unmocked" }, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -51,6 +55,7 @@ const card = (title: string) => screen.getByText(title, { selector: "span" }).pa
 async function mountLoaded() {
   renderWithProviders(<MessagingSettingsTab />);
   await waitFor(() => expect(toggle()).toBeEnabled());
+  if (ppvLevels) await screen.findByRole("switch", { name: MUTE });
 }
 
 describe("MessagingSettingsTab", () => {
@@ -145,6 +150,14 @@ describe("MessagingSettingsTab", () => {
     await waitFor(() => expect(puts()).toHaveLength(1));
     await settle();
     expect(calls().map((c) => `${c.method} ${c.url}`)).toEqual([`GET ${URL}`, `PUT ${URL}`]);
+  });
+
+  it("without the host's ppv_levels the auto-mute card is not shown (AE only)", async () => {
+    ppvLevels = false;
+    await mountLoaded();
+    await settle();
+    expect(screen.queryByRole("switch", { name: MUTE })).toBeNull();
+    expect(screen.queryByText(MUTE)).toBeNull();
   });
 
   it("a blank blob shows auto-mute on with 50 manual PPVs, editable", async () => {

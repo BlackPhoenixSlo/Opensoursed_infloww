@@ -61,7 +61,12 @@
       "laneMs": "num",
       "signMs": "num",
       "serverMs": "num",
-      "rid": "rid"
+      "rid": "rid",
+      "queueMs": "num",
+      "ttfbMs": "num",
+      "dlMs": "num",
+      "xferBytes": "int",
+      "overlap": "int"
     },
     "chat.send": {
       "accountId": "account",
