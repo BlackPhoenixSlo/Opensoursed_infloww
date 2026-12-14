@@ -133,17 +133,17 @@ def case_browser_handles_emails_plain_prose_and_forged_fields_never_survive():
     stack = ("SecretFanLeak: hey babe send me your private pic\n"
              "    at fanHandleName (https://app.example/users/secret_fan/fan_file.js:1:2)\n"
              "fanHandleTwo@https://app.example/_next/static/chunks/app/messages-pro/page-0123abcd.js?token=abc:3:4\n"
-             "ping @fanname at jane.doe@mail.com:1:2 now\n"
-             "    at reply @fanname jane.doe@mail.com:1:2")
+             "ping @fanname at jane.doe@example.com:1:2 now\n"
+             "    at reply @fanname jane.doe@example.com:1:2")
     r = OWNER_A.post("/admin/errors", json={
         "kind": "forged_fan_prose_kind",
-        "message": "hey babe mail jane.doe@mail.com or @fanname",
+        "message": "hey babe mail jane.doe@example.com or @fanname",
         "stack": stack,
     })
     assert r.json()["ok"], r.text
     (g,) = _rows()
     for part in (g.message, g.sample, g.frame, g.kind):
-        for secret in ("babe", "fanname", "jane", "mail.com", "secret_fan", "forged", "SecretFanLeak",
+        for secret in ("babe", "fanname", "jane", "example.com", "secret_fan", "forged", "SecretFanLeak",
                        "token", "fanHandle", "fan_file", "0123abcd"):
             assert secret not in part, (secret, part)
     assert (g.kind, g.frame, g.message) == ("error", "error /_next/static/chunks/app/messages-pro/page.js", "-"), (
