@@ -1,14 +1,16 @@
 "use client";
 
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCheck, Settings } from "lucide-react";
 
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { useMarkAllOfNotifsRead } from "@/hooks/useOfNotifCount";
+import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { markAllControl } from "@/components/notificationBellReducer";
 import { dispatchNotifCleared } from "@/lib/notifSettings";
+import { fanInboxGroup } from "@/lib/splitInbox";
 import { IfBody, IfButton, IfTabs, InflowwPageHeader } from "@/components/ui/infloww";
 import {
   FILTERS,
@@ -51,6 +53,8 @@ export default function NotificationsPage() {
   const targetAccountIds = feed.accountIds;
   const accountLabel = useAccountLabelMap(activeAccounts);
   const merged = pageable ? feed.rows : feed.rows.slice(0, NOTIF_ALL_CAP);
+  const splitAccountIds = useMemo(() => [...new Set(merged.map((m) => m.accountId))].sort(), [merged]);
+  const splitConfigs = useSplitInboxConfigs(splitAccountIds);
   const anyLoading = feed.loading || accountsLoading;
   const firstError = feed.error;
   const lastOffset = (aid: string) => ((pages[aid] ?? 1) - 1) * NOTIF_PAGE_SIZE;
@@ -120,6 +124,7 @@ export default function NotificationsPage() {
                       n={m.n}
                       accountId={m.accountId}
                       accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
+                      inboxGroup={fanInboxGroup((m.n.user || m.n.fromUser)?.id, splitConfigs.get(m.accountId))}
                     />
                   ))}
                 </div>

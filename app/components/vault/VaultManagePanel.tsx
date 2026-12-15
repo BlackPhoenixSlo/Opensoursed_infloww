@@ -33,6 +33,7 @@ import VaultFolderRail, { FolderCounts } from "@/components/vault/VaultFolderRai
 import VaultMediaToolbar, { type MediaSort, type TypeCounts } from "@/components/vault/VaultMediaToolbar";
 import VaultTagChips from "@/components/vault/VaultTagChips";
 import VaultStandardFolders from "@/components/vault/VaultStandardFolders";
+import { VaultSyncToast } from "@/components/vault/VaultSyncToast";
 
 import {
   vaultAiFoldersMod,
@@ -74,6 +75,7 @@ import {
   mirrorItemsKey,
 } from "@/hooks/useVaultCache";
 import { useOfRefresh, vaultBrowseSource, vaultWholeSource } from "@/hooks/vaultRefresh";
+import { useVaultDriftCheck } from "@/hooks/useVaultDriftCheck";
 import { type FanId } from "@/lib/fanId";
 import { useThumbAutoRefresh } from "@/hooks/useThumbAutoRefresh";
 import { describeSweepText, sweepAbortedNote, useVaultSweep } from "@/hooks/useVaultSweep";
@@ -304,6 +306,11 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
 
   const thumbs = useThumbAutoRefresh(accountId, source);
   const ofRefresh = useOfRefresh(accountId, thumbs);
+  const driftPhase = useVaultDriftCheck({
+    accountId,
+    enabled: summaryReady && useLocal && !isCollecting,
+    activeFolderId: ofFolderId,
+  });
 
   const deps: ManageDeps = {
     accountId,
@@ -625,6 +632,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
       {open === "folders" && internalFoldersUi && (
         <internalFoldersUi.default accountId={accountId} onClose={() => setOpen(null)} />
       )}
+      <VaultSyncToast phase={driftPhase} />
     </div>
   );
 }

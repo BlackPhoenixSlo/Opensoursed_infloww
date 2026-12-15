@@ -1,4 +1,6 @@
 import { RelayError } from "@/lib/relay";
+import type { RelayPart } from "@/lib/cellRelays";
+import { answered } from "@/lib/relayParts";
 
 export interface Turn {
   id: number;
@@ -122,12 +124,14 @@ export function assistantReducer(state: AssistantCore, action: AssistantAction):
       return state.onHelpPage === action.onHelpPage ? state : { ...state, onHelpPage: action.onHelpPage };
     case "settled": {
       const { id, answer, error, rowId, about } = action;
-      if (!state.turns.some((t) => t.id === id)) return state;
+      const hit = state.turns.find((t) => t.id === id);
+      if (!hit) return state;
       const seen = state.open || state.onHelpPage;
       return {
         ...state,
         turns: state.turns.map((t) => (t.id === id ? { ...t, answer, error, rowId, ...(about ? { about } : {}) } : t)),
-        history: state.history.filter((h) => h.rowId !== rowId),
+        history: rowId === null ? state.history
+          : state.history.filter((h) => !(h.rowId === rowId && h.accountId === hit.accountId)),
         unread: state.unread || !seen,
       };
     }
@@ -135,8 +139,12 @@ export function assistantReducer(state: AssistantCore, action: AssistantAction):
       return state.historyStatus === "idle" ? { ...state, historyStatus: "loading" } : state;
     case "history_loaded": {
       if (action.principal !== state.principal) return state;
-      const mine = new Set(state.turns.map((t) => t.rowId));
-      return { ...state, history: action.turns.filter((h) => !mine.has(h.rowId)), historyStatus: "loaded" };
+      return {
+        ...state,
+        history: action.turns.filter((h) => !state.turns.some(
+          (t) => t.rowId !== null && t.rowId === h.rowId && t.accountId === h.accountId)),
+        historyStatus: "loaded",
+      };
     }
     case "history_failed":
       return { ...state, historyStatus: "failed" };
@@ -221,6 +229,27 @@ export function historyFromRows(body: { turns: HistoryRow[] }): EarlierTurn[] {
     id: -1 - r.id, rowId: r.id, question: r.question, answer: r.answer, error: r.error,
     ts: r.ts, thread: r.thread_id ?? `legacy-${r.id}`, accountId: r.account_id,
   }));
+}
+
+export function historyFromParts(parts: readonly RelayPart<{ turns: HistoryRow[] }>[]): EarlierTurn[] {
+  const ok = answered(parts);
+  if (ok.length === 1 && ok[0].cell === null) return historyFromRows(ok[0].value);
+  return ok
+    .flatMap(({ cell, value }) => value.turns.map((row) => ({ cell, row })))
+    .sort((a, b) => (Date.parse(b.row.ts) - Date.parse(a.row.ts))
+      || (a.cell ?? "").localeCompare(b.cell ?? "") || (b.row.id - a.row.id))
+    .slice(0, HISTORY_LIMIT)
+    .reverse()
+    .map(({ cell, row }, i) => ({
+      id: -1 - i,
+      rowId: row.id,
+      question: row.question,
+      answer: row.answer,
+      error: row.error,
+      ts: row.ts,
+      thread: row.thread_id ?? (cell ? `legacy-${cell}-${row.id}` : `legacy-${row.id}`),
+      accountId: row.account_id,
+    }));
 }
 
 export interface ThreadSummary {

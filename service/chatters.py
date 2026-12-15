@@ -483,7 +483,12 @@ async def me_accounts() -> list[FlatAccountDTO]:
     """Flat list — every account the chatter can see, with owner_id and
     owner_username denormalised so the picker can render owner-group
     headers in O(owners + accounts) without a client-side join."""
-    c = _require_chatter()
+    c = get_request_chatter()
+    if c is None:
+        from auth import _ACTOR
+        if _ACTOR is not None and (refused := _ACTOR.refused("/chatter/me/accounts", "actor_missing")):
+            return refused
+        raise HTTPException(status_code=401, detail="chatter sign-in required")
     return await _flat_accounts_for(c)
 
 
@@ -549,6 +554,10 @@ async def _me_response(c: "ChatterIdentity | None") -> ChatterMeResp:
     if c is None:
         raise HTTPException(status_code=500, detail="chatter identity unavailable")
     owners, created = await _owners_and_created_for(c)
+    if owners:
+        from permissions import is_retired_fenced_chatter
+        if await is_retired_fenced_chatter(c.id, [o.user_id for o in owners]):
+            owners = [OwnerDTO(user_id=o.user_id, username="", accounts=[]) for o in owners]
     return ChatterMeResp(
         chatter_id=c.id,
         username=c.username,
@@ -651,6 +660,10 @@ async def _flat_accounts_for(c: "ChatterIdentity") -> list[FlatAccountDTO]:
     off = await account_health.deactivated_ids()
     reports = {a["id"] for a in account_registry.list_accounts() if account_registry.in_reports(a, off, dead)}
     here = cell_mode.owned_set()
+    if here is not None and not cell_mode.is_control():
+        rows = [r for r in rows if r.account_id in here]
+    if cell_mode.front():
+        rows = [r for r in rows if r.account_id in c.account_ids]
     seen: dict[str, FlatAccountDTO] = {}
     for r in rows:
         existing = seen.get(r.account_id)
@@ -712,6 +725,9 @@ _CHATTER_BLOCKED_ADMIN_PREFIXES: tuple[str, ...] = (
     "/admin/bio-pages",
     "/admin/full-ai/prepare-content",
     "/admin/stats/per-automation",
+    "/admin/auto-mute",
+    "/admin/backup/sales",
+    "/admin/left-creators",
 )
 
 

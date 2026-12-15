@@ -530,6 +530,16 @@ def case_ppv_levels_needs_the_host_env():
         os.environ.pop("MANUAL_PPV_LEVELS", None)
 
 
+def case_sales_archive_needs_the_host_env():
+    os.environ.pop("LEFT_CREATOR_SALES", None)
+    assert "sales_archive" not in _applied(OWNER_B)
+    os.environ["LEFT_CREATOR_SALES"] = "1"
+    try:
+        assert _applied(OWNER_B)["sales_archive"] is True
+    finally:
+        os.environ.pop("LEFT_CREATOR_SALES", None)
+
+
 def case_translate_on_send_needs_the_host_env():
     os.environ.pop("TRANSLATE_ON_SEND", None)
     assert _applied(OWNER_B, "creator_b")["messaging"] == {"ai_translation": True}
@@ -664,6 +674,12 @@ def case_accounts_list_exposes_the_switch_as_a_bool():
         assert {row["id"]: row["translate"] for row in rows} == {IDS["creator_b"]: False}, rows
     finally:
         _switch(OWNER_B, "creator_b", True)
+
+
+def case_scope_account_query_resolves_single_agency_context():
+    r = CHATTER_A.get("/admin/settings/applied", params={"scope_account": IDS["creator_a"]})
+    assert r.status_code == 200, r.text
+    assert CHATTER_A.get("/admin/settings/applied", params={"scope_account": IDS["creator_b"]}).status_code == 403
 
 
 _harness.run()

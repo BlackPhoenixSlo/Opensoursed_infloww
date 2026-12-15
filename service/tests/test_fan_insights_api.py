@@ -131,13 +131,13 @@ async def case_ppv_recent_manual_all_time():
     await _ppv(_FAN, 91, 50_000, paid=None, direction="in")
     await _ppv(_FAN, 92, 0, paid=None)
     pt = (await _as_org(lambda: fan_insights(_A, _FAN))())["ppv_recent"]
-    assert pt == {"count": 32, "bought": 11, "buy_rate_pct": 34,
+    assert pt == {"count": 32, "bought": 11, "unbought_streak": 2, "buy_rate_pct": 34,
                   "highest_cents": 9900, "lowest_cents": 100, "currency": "USD"}, pt
     half = _FAN + 20
     for i in range(8):
         await _ppv(half, 300 + i, 500, paid=(i == 0), minutes_ago=50 - i)
     pt_half = (await _as_org(lambda: fan_insights(_A, half))())["ppv_recent"]
-    assert pt_half["buy_rate_pct"] == 13, pt_half
+    assert pt_half["buy_rate_pct"] == 13 and pt_half["unbought_streak"] == 7, pt_half
 
 
 async def case_local_timezone():

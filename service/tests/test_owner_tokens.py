@@ -318,7 +318,7 @@ def case_admin_password_refuses_token() -> None:
     for t in (tok, alice_tok):
         r = client.post(f"/admin/users/{BOB}/accounts", json=body, headers=_bearer(t))
         assert r.status_code == 403, (r.status_code, r.text)
-    r = client.post(f"/admin/users/{BOB}/accounts", json=body, cookies=_cookie(ALICE))
+    r = client.post(f"/admin/users/{BOB}/accounts", json=body, cookies=_cookie(BOSS))
     assert r.status_code != 403, (r.status_code, r.text)
 
 

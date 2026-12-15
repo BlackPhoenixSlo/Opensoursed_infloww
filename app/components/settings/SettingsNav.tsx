@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 
 import { useUser } from "@/contexts/UserContext";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
+import { useLeftCreatorSalesEnabled } from "@/lib/appliedSettings";
 import { SETTINGS_TABS, visibleLinks, type NavLink } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { IfSelect } from "@/components/ui/infloww";
@@ -14,11 +15,12 @@ export default function SettingsNav() {
   const pathname = usePathname();
   const router = useRouter();
   const { user } = useUser();
+  const salesArchiveEnabled = useLeftCreatorSalesEnabled();
   const tabs = visibleLinks(SETTINGS_TABS, {
     chatterOnly: useIsChatterOnly(),
     grantedPages: null,
     master: user?.is_admin === true,
-  });
+  }).filter((t) => t.href !== "/settings/backup" || salesArchiveEnabled);
 
   const item = (t: NavLink) => {
     const active = pathname === t.href;

@@ -450,7 +450,14 @@ async def case_concurrent_grant_is_refused_during_delete():
     grant = auth.GrantAccountBody(account_id=aid, admin_password="test")
 
     async def drop_watches(**kwargs):
-        for insert in (lambda: auth.admin_grant_user_account(second, grant),
+        async def _master_grant():
+            mt = auth._request_user.set(auth.AuthedUser("master", "master", frozenset({aid}), is_admin=True))
+            try:
+                return await auth.admin_grant_user_account(second, grant)
+            finally:
+                auth._request_user.reset(mt)
+
+        for insert in (_master_grant,
                        lambda: ensure_user_account_link(second, aid)):
             try:
                 await insert()

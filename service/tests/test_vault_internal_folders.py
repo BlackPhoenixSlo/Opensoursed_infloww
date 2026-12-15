@@ -556,4 +556,24 @@ def case_pure_tables():
             raise AssertionError(("bad_before expected", order, moved, before))
 
 
+async def case_retired_approved_free_folder_hidden_and_uneditable():
+    af = await _mk("Approved free content", by="agency_approved_free", items=(5,), aid=BID)
+    owner = C["owner"]
+    listed = owner.get(f"/admin/vault-ai/internal-folders?account_id={BID}").json()["list"]
+    assert all(f["id"] != af for f in listed), listed
+    _err(_post(f"/{af}/rename", {"name": "Renamed"}, aid=BID), 404, "folder_not_found")
+    _err(_delete(af, aid=BID), 404, "folder_not_found")
+    _err(_post(f"/{af}/add", {"media_ids": [6]}, aid=BID), 404, "folder_not_found")
+    _err(_post(f"/{af}/remove", {"media_ids": [5]}, aid=BID), 404, "folder_not_found")
+    r_price = owner.post("/admin/vault-ai/folder-prices", json={"account_id": BID, "ref": f"vf:{af}", "price_cents": 1500})
+    assert r_price.status_code == 404, (r_price.status_code, r_price.text)
+    r_reord = owner.post("/admin/vault-ai/reorder", json={"account_id": BID, "folder_id": af, "order": [{"media_id": 5, "manual_order": 0}]})
+    assert r_reord.status_code == 404, (r_reord.status_code, r_reord.text)
+    r_pub = owner.post(f"/admin/vault-ai/folders/{af}/publish", json={"account_id": BID})
+    assert r_pub.status_code == 404, (r_pub.status_code, r_pub.text)
+    created = owner.post("/admin/vault-ai/internal-folders", json={"account_id": BID, "name": "Approved free content"})
+    assert created.status_code == 200, (created.status_code, created.text)
+    assert await _members(af, BID) == {5: None}
+
+
 _harness.run()

@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { ChevronDown, ListFilter, Lock, Mail, Pencil, RotateCw, Settings } from "lucide-react";
 import type { BlurMode } from "@/hooks/useBlurMode";
 import type { ChatFolder } from "@/hooks/useChatFolders";
@@ -256,7 +256,7 @@ function InboxSelector({
 function InboxMenu({
   menuProps, groupCount, custom, models, close, onGroupChange, onModelGroupChange, onOpenSettings,
 }: {
-  menuProps: { id: string };
+  menuProps: { id: string; style?: CSSProperties };
   groupCount: number;
   custom: boolean;
   models: readonly InboxPickRow[] | null;
@@ -269,55 +269,57 @@ function InboxMenu({
   const groups = groupCount > 1 ? Array.from({ length: groupCount }, (_, i) => i + 1) : [];
   const choose = (next: number | null) => { close(); onGroupChange(next); };
   return (
-    <section {...menuProps} aria-label="Inboxes" className={cn(MENU, O.menuPlaceStart)}>
-      <div role="group" aria-label="Inbox groups">
-        <button type="button" onClick={() => choose(null)} className={MENU_ITEM}>
-          All inboxes
-        </button>
-        {groups.map((g) => (
-          <button key={g} type="button" onClick={() => choose(g)} className={MENU_ITEM}>
-            Inbox {g}
+    <section {...menuProps} aria-label="Inboxes" className={cn(MENU, O.menuPlaceStart, "flex flex-col overflow-y-auto")}>
+      <div data-testid="inbox-menu-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div role="group" aria-label="Inbox groups">
+          <button type="button" onClick={() => choose(null)} className={MENU_ITEM}>
+            All inboxes
           </button>
-        ))}
-        {models && (
-          <button type="button" aria-expanded={showCustom} onClick={() => setShowCustom((v) => !v)} className={MENU_ITEM}>
-            Custom
-            <ChevronDown className={cn("size-3.5 shrink-0 ml-auto text-fg-dim", showCustom && "rotate-180")} />
-          </button>
+          {groups.map((g) => (
+            <button key={g} type="button" onClick={() => choose(g)} className={MENU_ITEM}>
+              Inbox {g}
+            </button>
+          ))}
+          {models && (
+            <button type="button" aria-expanded={showCustom} onClick={() => setShowCustom((v) => !v)} className={MENU_ITEM}>
+              Custom
+              <ChevronDown className={cn("size-3.5 shrink-0 ml-auto text-fg-dim", showCustom && "rotate-180")} />
+            </button>
+          )}
+        </div>
+        {models && showCustom && (
+          <ul aria-label="Inbox per model" className="flex flex-col gap-1 px-2.5 py-1">
+            {models.map((m) => (
+              <li key={m.accountId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <span className="min-w-0 truncate">{m.name}</span>
+                {m.failed ? (
+                  <span className="flex shrink-0 items-center gap-2">
+                    <span className="text-xs text-err">Couldn&apos;t load</span>
+                    <InboxSegments label={m.name} value={m.pick} groups={0} withAll onPick={(g) => onModelGroupChange(m.accountId, g)} />
+                  </span>
+                ) : m.groupCount == null ? <span className="text-xs text-fg-dim">Loading…</span>
+                  : m.groupCount <= 1 ? <span className="text-xs text-fg-dim">Not split</span>
+                    : (
+                      <span className="flex min-w-0 max-w-full items-center gap-1">
+                        {m.locked && <Lock aria-label="Set by the owner" className="size-3.5 text-fg-dim" />}
+                        <InboxSegments
+                          label={m.name} value={m.pick} groups={m.groupCount} withAll disabled={m.locked}
+                          onPick={(g) => onModelGroupChange(m.accountId, g)}
+                        />
+                      </span>
+                    )}
+              </li>
+            ))}
+          </ul>
         )}
       </div>
-      {models && showCustom && (
-        <ul aria-label="Inbox per model" className="flex flex-col gap-1 px-2.5 py-1">
-          {models.map((m) => (
-            <li key={m.accountId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <span className="min-w-0 truncate">{m.name}</span>
-              {m.failed ? (
-                <span className="flex shrink-0 items-center gap-2">
-                  <span className="text-xs text-err">Couldn&apos;t load</span>
-                  <InboxSegments label={m.name} value={m.pick} groups={0} withAll onPick={(g) => onModelGroupChange(m.accountId, g)} />
-                </span>
-              ) : m.groupCount == null ? <span className="text-xs text-fg-dim">Loading…</span>
-                : m.groupCount <= 1 ? <span className="text-xs text-fg-dim">Not split</span>
-                  : (
-                    <span className="flex min-w-0 max-w-full items-center gap-1">
-                      {m.locked && <Lock aria-label="Set by the owner" className="size-3.5 text-fg-dim" />}
-                      <InboxSegments
-                        label={m.name} value={m.pick} groups={m.groupCount} withAll disabled={m.locked}
-                        onPick={(g) => onModelGroupChange(m.accountId, g)}
-                      />
-                    </span>
-                  )}
-            </li>
-          ))}
-        </ul>
-      )}
       {onOpenSettings && (
-        <>
+        <div className="shrink-0">
           <MenuDivider />
           <button type="button" onClick={() => { close(); onOpenSettings(); }} className={MENU_ITEM}>
             Split Inbox settings
           </button>
-        </>
+        </div>
       )}
     </section>
   );

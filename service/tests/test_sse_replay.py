@@ -641,8 +641,12 @@ async def case_deleting_a_user_ends_its_agency_streams():
     owner = await events.subscribe("all", accounts=SEEN, agencies=frozenset({"gone-1"}))
     chatter = await events.subscribe(f"model:{A}", accounts=SEEN, agencies=frozenset({"gone-1"}))
     other = await events.subscribe("all", accounts=SEEN, agencies=frozenset({OTHER}))
-    await auth.admin_delete_user(
-        "gone-1", auth.DeleteUserBody(confirm="delete", admin_password="test-admin-password"))
+    tok = auth._request_user.set(auth.AuthedUser("master-1", "master", frozenset(), is_admin=True))
+    try:
+        await auth.admin_delete_user(
+            "gone-1", auth.DeleteUserBody(confirm="delete", admin_password="test-admin-password"))
+    finally:
+        auth._request_user.reset(tok)
     for q in (owner, chatter):
         (e,) = _drain(q)
         assert _bare(e) == {"assignment_changed": {}, "__agency": "gone-1"}, e

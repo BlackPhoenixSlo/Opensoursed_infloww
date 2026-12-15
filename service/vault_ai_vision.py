@@ -32,11 +32,12 @@ from llm_client import LLMCapExceeded, LLMError
 from vault_jev_rules import JEV_KINDS, ai_read as jev_ai_read
 from vault_ai_vision_decide import (
     DescribeMode, _frames_for_duration, _parse_describe,
-    COPY_MARK, FLAGS_COPY_MARK, JEV_KEY, ReusePlan, build_copy_update, build_describe_update,
+    COPY_MARK, FLAGS_COPY_MARK, JEV_KEY, ReusePlan, blank_frame, build_copy_update, build_describe_update,
     build_flags_copy, coverage, describe_answer, describe_selection, flags_current, is_terminal,
     lead_plan, live_describable, next_attempt, priority_order, prompt_variant, rail_folder_ids, reuse_plan,
     reuse_state,
 )
+from vault_tags import rebuild_search_text
 
 log = logging.getLogger("of-relay.vault_ai_api")
 
@@ -238,11 +239,12 @@ async def _write_item(account_id: str, media_id: int, **vals: Any) -> None:
                             vals.pop(column, None)
                     if "search_text" in locked:
                         vals.pop("search_text", None)
-        await s.execute(
-            update(VaultItem)
-            .where(VaultItem.account_id == account_id, VaultItem.media_id == media_id)
-            .values(**vals)
-        )
+                    else:
+                        vals["search_text"] = rebuild_search_text(cur, vals)
+        stmt = update(VaultItem).where(VaultItem.account_id == account_id, VaultItem.media_id == media_id)
+        if vals.get("describe_status") not in (None, "described"):
+            stmt = stmt.where(VaultItem.describe_status.isnot("described"))
+        await s.execute(stmt.values(**vals))
     if vals.get("describe_status") == "described":
         from vault_standard_folders import after_analysis
         await after_analysis(account_id, media_id)
@@ -674,7 +676,8 @@ async def _describe_one(account_id: str, media_id: int, model: str = "qwen3-vl-3
         used_model = attempt_model
         if not vision.is_refusal(result.content):
             parsed = _parse_describe(result.content)
-            if vault_describe_jev.answered(path, parsed):
+            ans_ok = vault_describe_jev.answered(path, parsed)
+            if ans_ok and not blank_frame(str(parsed.get("description") or result.content), ans_ok):
                 data = parsed
         attempt_model = next_attempt(attempt_model, not data)
 
@@ -706,7 +709,8 @@ async def _describe_one(account_id: str, media_id: int, model: str = "qwen3-vl-3
         overrides=load_json(item.operator_overrides_json, {}) or {},
         used_model=used_model, n_frames=len(got.images), pv=prompt_version,
         fixable=vault_ai_fix.FIXABLE,
-        call_id=result.call_id if result else None, now=datetime.utcnow())
+        call_id=result.call_id if result else None, now=datetime.utcnow(),
+        had_prose=had_prose)
 
     await _write_item(account_id, media_id, **vals)
     return {
@@ -927,6 +931,13 @@ async def describe_all(payload: dict = Body(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
     from vault_ai_api import assert_owner_scope
     await assert_owner_scope(account_id)
+    if (payload.get("ai_media") or payload.get("refresh_model")
+            or payload.get("quoted_ids") is not None
+            or payload.get("expected_model") is not None):
+        raise HTTPException(status_code=400, detail={
+            "error": "stale_describe_request",
+            "message": "Reload Vault Pro before starting a describe sweep.",
+        })
     model = str(payload.get("model") or "qwen3-vl-30b")
     force = bool(payload.get("force"))
     restage = bool(payload.get("restage"))

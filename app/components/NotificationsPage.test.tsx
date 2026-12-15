@@ -349,4 +349,22 @@ describe("NotificationsPage", () => {
       delete (window.history as { length?: number }).length;
     }
   });
+
+  it("shows Inbox N on split Creator rows and hides it on unsplit", async () => {
+    let groupCount = 2;
+    relayGet.mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/split-inbox")) {
+        return { account_id: "acc-1", config: { group_count: groupCount, assignments: groupCount > 1 ? { 9000: 2 } : {} } };
+      }
+      return { list: rows(1) };
+    });
+    const first = renderNotifications(<NotificationsPage />);
+    expect(await screen.findByText("Inbox 2")).toHaveAttribute("data-inbox-group", "2");
+    first.unmount();
+
+    groupCount = 1;
+    renderNotifications(<NotificationsPage />);
+    await screen.findByText("Fan 1");
+    expect(screen.queryByText(/^Inbox \d+$/)).toBeNull();
+  });
 });

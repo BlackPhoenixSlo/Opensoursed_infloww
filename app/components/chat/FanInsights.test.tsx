@@ -614,7 +614,7 @@ describe("Fan insights blocks", () => {
     expect(expand.getAttribute("aria-expanded")).toBe("false");
     expect(within(block).queryAllByRole("term")).toHaveLength(0);
     expect(within(block).queryByText("Auto-renewal")).toBeNull();
-    expect(rowsOf(screen.getByRole("region", { name: "Spending behavior" }))).toHaveLength(5);
+    expect(rowsOf(screen.getByRole("region", { name: "Spending behavior" }))).toHaveLength(6);
 
     await user.click(expand);
     expect(within(block).getByRole("button", { name: "Collapse Subscription" }).getAttribute("aria-expanded")).toBe("true");
@@ -685,7 +685,7 @@ describe("Fan insights Spending behavior", () => {
     expect(within(pane).getAllByRole("heading", { level: 3 }).map((h) => h.textContent).slice(0, 3))
       .toEqual(["Fan", "Spending behavior", "Unsold PPVs sent"]);
     const rows = rowsOf(within(pane).getByRole("region", { name: "Spending behavior" }));
-    expect(rows.map(([k]) => k)).toEqual(["Total spend", "Last spend", "PPV", "Tip", "Highest spend"]);
+    expect(rows.map(([k]) => k)).toEqual(["Total spend", "Last spend", "PPV", "Tip", "Highest spend", "Unbought streak"]);
     expect(rows[0]).toEqual(["Total spend", "$123"]);
     expect(rows[2][1]).toMatch(/^\$40 Total/);
     expect(rows[3][1]).toMatch(/^\$12 Total/);
@@ -761,7 +761,7 @@ describe("Fan insights Spending behavior", () => {
     const block = screen.getByRole("region", { name: "Spending behavior" });
 
     const rows = rowsOf(block);
-    expect(rows.map(([k]) => k)).toEqual(["Total spend", "Last spend", "PPV", "Tip", "Highest spend"]);
+    expect(rows.map(([k]) => k)).toEqual(["Total spend", "Last spend", "PPV", "Tip", "Highest spend", "Unbought streak"]);
     expect(rows[4]).toEqual(["Highest spend", "—"]);
     const ppv = within(block).getAllByRole("definition")[2];
     expect(within(ppv).getByText(/Avg$/).textContent).toBe("— Avg");
@@ -866,7 +866,7 @@ describe("Fan drawer media paging", () => {
     expect(within(chart).queryByText("Max:")).toBeNull();
     expect(pillsOf(chart)).toEqual([]);
     expect(rowsOf(screen.getByRole("region", { name: "Sales" }))).toEqual([
-      ["Buy rate", "1/4 (25%)"], ["Highest price", "CLP\u00a030"], ["Lowest price", "CLP\u00a05"],
+      ["Buy rate", "1/4 (25%)"], ["Unbought streak", "—"], ["Highest price", "CLP\u00a030"], ["Lowest price", "CLP\u00a05"],
     ]);
     await userEvent.click(within(chart).getByRole("button", { name: "Retry" }));
     await within(chart).findByText(/Couldn't load PPVs/);
@@ -974,16 +974,17 @@ describe("Fan insights Sales tab", () => {
     insights.current = {
       spending_power: { label: "Bottom", spend_30d_cents: 0, population: 25 },
       chargeback_risk: { label: null, pct: null, paid_cents: 0, reversed_cents: 0, currency: "USD" },
-      ppv_recent: { count: 82, bought: 0, buy_rate_pct: 0, highest_cents: 1500, lowest_cents: 1000, currency: "USD" },
+      ppv_recent: { count: 82, bought: 0, unbought_streak: 82, buy_rate_pct: 0, highest_cents: 1500, lowest_cents: 1000, currency: "USD" },
     };
     sales.items = [{ ...SALE, net_cents: 800, employee_name: "Fixture Chatter" }];
     sales.seeded = true;
     sales.unsold = true;
     renderInsights();
+    expect(rowsOf(screen.getByRole("region", { name: "Spending behavior" }))).toContainEqual(["Unbought streak", "82"]);
     await user.click(screen.getByRole("tab", { name: "Sales" }));
     const block = screen.getByRole("region", { name: "Sales" });
 
-    expect(rowsOf(block)).toEqual([["Buy rate", "0/82 (0%)"], ["Highest price", "$15"], ["Lowest price", "$10"]]);
+    expect(rowsOf(block)).toEqual([["Buy rate", "0/82 (0%)"], ["Unbought streak", "82"], ["Highest price", "$15"], ["Lowest price", "$10"]]);
     expect(within(block).getByTitle("0 of 82 manual PPVs bought")).toBeTruthy();
     expect(within(block).queryByRole("table")).toBeNull();
     expect(within(block).getByText("Fixture Chatter")).toBeTruthy();
@@ -996,7 +997,7 @@ describe("Fan insights Sales tab", () => {
     renderInsights();
     await user.click(screen.getByRole("tab", { name: "Sales" }));
     expect(rowsOf(screen.getByRole("region", { name: "Sales" })))
-      .toEqual([["Buy rate", "—"], ["Highest price", "—"], ["Lowest price", "—"]]);
+      .toEqual([["Buy rate", "—"], ["Unbought streak", "—"], ["Highest price", "—"], ["Lowest price", "—"]]);
   });
 
   it.each([["USD", "$34", "$5"], ["EUR", "€34.00", "€5.00"]])("without the chat gallery (%s), Buy rate, Highest and Lowest price come from manual PPV insights in the Creator's currency", async (currency, hi, lo) => {
@@ -1006,13 +1007,13 @@ describe("Fan insights Sales tab", () => {
     insights.current = {
       spending_power: { label: "Bottom", spend_30d_cents: 0, population: 25 },
       chargeback_risk: { label: null, pct: null, paid_cents: 0, reversed_cents: 0, currency },
-      ppv_recent: { count: 30, bought: 10, buy_rate_pct: 33, highest_cents: 3400, lowest_cents: 500, currency },
+      ppv_recent: { count: 30, bought: 10, unbought_streak: 4, buy_rate_pct: 33, highest_cents: 3400, lowest_cents: 500, currency },
     };
     renderInsights();
     await user.click(screen.getByRole("tab", { name: "Sales" }));
     const block = screen.getByRole("region", { name: "Sales" });
 
-    expect(rowsOf(block)).toEqual([["Buy rate", "10/30 (33%)"], ["Highest price", hi], ["Lowest price", lo]]);
+    expect(rowsOf(block)).toEqual([["Buy rate", "10/30 (33%)"], ["Unbought streak", "4"], ["Highest price", hi], ["Lowest price", lo]]);
     expect(within(block).getByTitle("10 of 30 manual PPVs bought")).toBeTruthy();
   });
 

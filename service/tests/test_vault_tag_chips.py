@@ -195,6 +195,39 @@ def case_pure_helpers():
     assert vault_tags.unique_name("b", {"a"}) == "b"
 
 
+async def case_save_as_folder_rejects_retired_ai_media():
+    client = _login("/auth/login", "ownert")
+    r = client.post("/admin/vault-ai/folders/from-tags", json={
+        "account_id": AID, "tags": ["feet"], "ai_media": True,
+    })
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "ai_media_removed", (r.status_code, r.text)
+
+
+async def case_operator_tag_override_hides_removed_ai_tags():
+    async with get_session() as s:
+        row = _item(AID, 401, col=["kept_tag"], ai={"tags": ["removed_tag"], "primary_folder": "removed_folder"})
+        row.operator_overrides_json = json.dumps({"tags": ["kept_tag"]})
+        empty_row = _item(AID, 402, col=[], ai={"tags": ["ghost_tag"], "primary_folder": "ghost_folder"})
+        empty_row.operator_overrides_json = json.dumps({"tags": []})
+        s.add_all([row, empty_row])
+        await s.commit()
+    client = _login("/auth/login", "ownert")
+    assert 401 in _ids(client, tags="kept_tag")
+    assert 401 not in _ids(client, tags="removed_tag")
+    assert 401 not in _ids(client, tags="removed_folder")
+    assert 402 not in _ids(client, tags="ghost_tag")
+    assert 402 not in _ids(client, tags="ghost_folder")
+    facets = {t["tag"] for t in _facets(client)["tags"]}
+    assert "removed_tag" not in facets and "ghost_tag" not in facets and "ghost_folder" not in facets, facets
+    assert 401 not in _ids(client, query="removed_tag")
+    ev = client.patch("/admin/vault-ai/items/401", json={"account_id": AID, "fields": {"tags": ["kept_tag"], "description": "approved desc"}})
+    assert ev.status_code == 200, ev.text
+    assert 401 in _ids(client, query="approved desc")
+    import vault_scripts
+    srow = next(r for r in await vault_scripts._load_rows(AID) if r["media_id"] == 401)
+    assert srow["fields"]["tags"] == ["kept_tag"] and srow["fields"]["description"] == "approved desc", srow["fields"]
+
+
 _harness.run(
     case_seed,
     case_items_filter_three_sources_and_case,
@@ -203,4 +236,6 @@ _harness.run(
     case_chatter_scope,
     case_escaped_non_ascii_tag_matches,
     case_pure_helpers,
+    case_save_as_folder_rejects_retired_ai_media,
+    case_operator_tag_override_hides_removed_ai_tags,
 )

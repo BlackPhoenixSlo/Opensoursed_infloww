@@ -308,5 +308,36 @@ def case_own_linkage_agrees_with_cell_scope():
     assert not bad, bad
 
 
+def case_migrated_0190_0191_retired_schema_is_classified():
+    import importlib
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    import sqlalchemy as sa
+
+    path = _fresh()
+    eng = sa.create_engine(f"sqlite:///{path}")
+    with eng.begin() as conn:
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            for mod_name in (
+                "db.migrations.versions.20261214_0500_vault_hide_standard_folders",
+                "db.migrations.versions.20261214_0600_training_mode",
+            ):
+                importlib.import_module(mod_name).upgrade()
+    eng.dispose()
+    con = sqlite3.connect(str(path))
+    assert own_data.unclassified(con) == [], own_data.unclassified(con)
+    con.close()
+    _edit(path, "INSERT INTO vault_account_settings (account_id, folder_price_final, standard_folders, hide_standard_folders, solo_sequences, updated_at) VALUES ('acc_mig', 0, 0, 0, 1, '2026-12-15 00:00:00')")
+    c0 = own_data.checksum(path, "acc_mig")
+    _edit(path, "UPDATE vault_account_settings SET hide_standard_folders = 1 WHERE account_id = 'acc_mig'")
+    c1 = own_data.checksum(path, "acc_mig")
+    assert c0 != c1, "migrated hide_standard_folders change must change Creator checksum"
+    _edit(path, "ALTER TABLE training_configs ADD COLUMN zz TEXT")
+    con = sqlite3.connect(str(path))
+    assert own_data.unclassified(con) == ["training_configs.zz"], own_data.unclassified(con)
+    con.close()
+
+
 if __name__ == "__main__":
     _harness.run()

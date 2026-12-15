@@ -18,6 +18,7 @@ const SLOW_JSDOM = [
   "components/chat/OutboundTranslation.test.tsx",
   "components/chat/PpvRow.test.tsx",
   "components/chat/TimedMessagePopover.test.tsx",
+  "components/growth/ScriptsPage.test.tsx",
   "components/growth/SmartMessagesPage.test.tsx",
   "components/growth/VaultProPage.test.tsx",
 ];

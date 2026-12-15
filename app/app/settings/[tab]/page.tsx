@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import AboutTab from "@/components/settings/AboutTab";
 import AiKeysTab from "@/components/settings/AiKeysTab";
 import AuditTab from "@/components/settings/AuditTab";
+import BackupTab from "@/components/settings/BackupTab";
 import BillingTab from "@/components/settings/BillingTab";
 import CotagTab from "@/components/settings/CotagTab";
 import MessagingSettingsTab from "@/components/settings/MessagingSettingsTab";
@@ -34,6 +35,7 @@ const SETTINGS_PANELS: Partial<Record<string, ComponentType>> = {
   "/settings/ofm-writes": OfmWritesTab,
   "/settings/ai-keys": AiKeysTab,
   "/settings/audit": AuditTab,
+  "/settings/backup": BackupTab,
   "/settings/about": AboutTab,
   // Master only: SystemTab itself 404s anyone whose session is not users.is_admin.
   "/settings/system": SystemTab,

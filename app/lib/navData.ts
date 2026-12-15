@@ -252,6 +252,7 @@ export const SETTINGS_TABS_DATA: NavLinkData[] = [
   { label: "OF Manager writes", href: "/settings/ofm-writes", chatterHidden: true },
   { label: "AI keys", href: "/settings/ai-keys", chatterHidden: true },
   { label: "Audit log", href: "/settings/audit", chatterHidden: true },
+  { label: "Backup", href: "/settings/backup", chatterHidden: true },
   { label: `About ${BRAND_NAME}`, href: "/settings/about" },
   { label: "System", href: "/settings/system", masterOnly: true },
 ];

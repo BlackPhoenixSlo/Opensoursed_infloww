@@ -467,7 +467,8 @@ async def resume_removals(ids: list[str], *, wait: bool = False) -> None:
         ids = [aid for aid in retry if account_purge.pending(aid)]
 
 
-async def tear_down(account_id: str, *, wait: bool = False, tell_control: bool = True, keep_mark: bool = False) -> None:
+async def tear_down(account_id: str, *, wait: bool = False, tell_control: bool = True,
+                    keep_mark: bool = False, drop_sales_left_at=None) -> None:
     import leak_tracker
     import notifications_api
     import of_ws
@@ -499,7 +500,21 @@ async def tear_down(account_id: str, *, wait: bool = False, tell_control: bool =
             remove_pending_session(account_id)
     finally:
         if not watches_ready and not keep_mark:
-            await account_purge.clear_mark(account_id)
+            if drop_sales_left_at is not None:
+                from sqlalchemy import text as sa_text
+                from db.engine import engine as db_engine
+                from db.models import CreatorSalesArchive
+
+                async with db_engine.begin() as conn:
+                    await conn.execute(sa_text(f"DELETE FROM {account_purge.TOMBSTONE} WHERE account_id = :a"),
+                                       {"a": account_id})
+                    await conn.execute(CreatorSalesArchive.__table__.delete().where(
+                        CreatorSalesArchive.account_id == account_id,
+                        CreatorSalesArchive.left_at == drop_sales_left_at,
+                    ))
+                account_purge._pending.discard(account_id)
+            else:
+                await account_purge.clear_mark(account_id)
         elif wait:
             await resume_removals([account_id], wait=True)
         else:

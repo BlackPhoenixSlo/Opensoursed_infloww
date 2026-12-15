@@ -574,4 +574,86 @@ describe("FanTabs with OpenInNewTabButton", () => {
       expect(windowOpen).not.toHaveBeenCalled();
     });
   });
+
+  describe("Focus mode extensions", () => {
+    const one: StoredTab = { accountId: ZED, fanId: "501", name: "Fixture Fan One" };
+    const two: StoredTab = { accountId: AMY, fanId: SNOWFLAKE, name: "Fixture Fan Two" };
+
+    it("showCreatorAvatar displays each tab's creator avatar and keeps the tab accessible name unchanged", async () => {
+      window.localStorage.setItem(fanTabsKey(EMP_A.id), JSON.stringify([one, two]));
+      const { rerender } = renderWithProviders(
+        <FanTabs activeKey={null} onActivate={vi.fn()} onClosed={vi.fn()} />,
+      );
+      expect(screen.queryAllByTestId("fan-tab-creator-avatar")).toHaveLength(0);
+
+      rerender(<FanTabs activeKey={null} showCreatorAvatar onActivate={vi.fn()} onClosed={vi.fn()} />);
+      const avatars = await screen.findAllByTestId("fan-tab-creator-avatar");
+      expect(avatars.map((el) => el.getAttribute("data-account-id"))).toEqual([ZED, AMY]);
+      expect(strip().getByRole("tab", { name: "Fixture Fan One" })).toBeInTheDocument();
+      expect(strip().getByRole("tab", { name: "Fixture Fan Two" })).toBeInTheDocument();
+    });
+
+    it("canClose blocks storage mutation before closing and locked disables switching + active close while inactive close stays enabled", async () => {
+      const user = userEvent.setup();
+      const onActivate = vi.fn();
+      const onClosed = vi.fn();
+      window.localStorage.setItem(fanTabsKey(EMP_A.id), JSON.stringify([one, two]));
+      const canClose = vi.fn((key: string) => key !== fanTabKey(ZED, 501));
+
+      const { rerender } = renderWithProviders(
+        <FanTabs
+          activeKey={fanTabKey(ZED, 501)}
+          locked
+          lockedTitle="Send or remove the attached media or price first"
+          canClose={canClose}
+          onActivate={onActivate}
+          onClosed={onClosed}
+        />,
+      );
+
+      const fanOneTab = await strip().findByRole("tab", { name: "Fixture Fan One" });
+      const fanTwoTab = strip().getByRole("tab", { name: "Fixture Fan Two" });
+      const closeOne = strip().getByRole("button", { name: "Close Fixture Fan One" });
+      const closeTwo = strip().getByRole("button", { name: "Close Fixture Fan Two" });
+
+      expect(fanOneTab).toBeEnabled();
+      expect(fanTwoTab).toBeDisabled();
+      expect(fanTwoTab).toHaveAttribute("title", "Send or remove the attached media or price first");
+      expect(closeOne).toBeDisabled();
+      expect(closeOne).toHaveAttribute("title", "Send or remove the attached media or price first");
+      expect(closeTwo).toBeEnabled();
+
+      await user.click(fanTwoTab);
+      expect(onActivate).not.toHaveBeenCalled();
+
+      await user.click(closeTwo);
+      expect(canClose).toHaveBeenCalledWith(fanTabKey(AMY, SNOWFLAKE));
+      expect(stored(fanTabsKey(EMP_A.id))).toEqual([one]);
+      expect(onClosed).not.toHaveBeenCalled();
+
+      rerender(
+        <FanTabs
+          activeKey={fanTabKey(ZED, 501)}
+          locked={false}
+          canClose={canClose}
+          onActivate={onActivate}
+          onClosed={onClosed}
+        />,
+      );
+      await user.click(strip().getByRole("button", { name: "Close Fixture Fan One" }));
+      expect(canClose).toHaveBeenCalledWith(fanTabKey(ZED, 501));
+      expect(stored(fanTabsKey(EMP_A.id))).toEqual([one]);
+      expect(onClosed).not.toHaveBeenCalled();
+    });
+
+    it("hides non-overlay scrollbars and scrolls horizontally on vertical wheel input", () => {
+      window.localStorage.setItem(fanTabsKey(EMP_A.id), JSON.stringify([one, two]));
+      renderWithProviders(<FanTabs activeKey={null} onActivate={vi.fn()} onClosed={vi.fn()} />);
+      const tablist = screen.getByRole("tablist", { name: "Fan tabs strip" });
+      expect(tablist).toHaveClass("no-scrollbar", "overflow-x-auto");
+      tablist.scrollLeft = 10;
+      fireEvent.wheel(tablist, { deltaY: 25, deltaX: 0 });
+      expect(tablist.scrollLeft).toBe(35);
+    });
+  });
 });

@@ -26,6 +26,7 @@ router = APIRouter()
 NAME_MAX = 120
 MAX_IDS = 2000
 _BASE = "/admin/vault-ai/internal-folders"
+RETIRED_CREATORS = frozenset({"agency_approved_free"})
 
 
 
@@ -99,6 +100,7 @@ async def _owner(payload_or_id: dict | str) -> str:
 async def _folder(s, account_id: str, folder_id: int) -> VaultFolder:
     folder = await s.get(VaultFolder, folder_id)
     if (folder is None or folder.account_id != account_id or folder.deleted_at is not None
+            or folder.created_by in RETIRED_CREATORS
             or (parse_key(folder.created_by) and not await vault_settings.on(account_id, "standard_folders"))):
         raise HTTPException(status_code=404, detail={"error": "folder_not_found"})
     return folder
@@ -117,6 +119,7 @@ def _rung_fixed(folder: VaultFolder) -> None:
 async def _name_free(s, account_id: str, name: str, *, but: int | None = None) -> None:
     taken = (await s.execute(select(VaultFolder.id).where(
         VaultFolder.account_id == account_id, VaultFolder.deleted_at.is_(None), VaultFolder.name == name,
+        VaultFolder.created_by.notin_(RETIRED_CREATORS),
         VaultFolder.id != (but if but is not None else -1)).limit(1))).first()
     if taken is not None:
         raise HTTPException(status_code=409, detail={
@@ -221,7 +224,8 @@ async def list_internal_folders(account_id: str = Query(...)) -> dict[str, Any]:
     standard = await vault_settings.on(account_id, "standard_folders")
     return {"list": [{"id": i, "name": n, "items": int(c), "photos": int(p), "videos": int(v),
                       "of_list_id": of if of and of > 0 else None, "kind": folder_kind(n, by)}
-                     for i, n, c, p, v, of, by in rows if standard or not parse_key(by)]}
+                     for i, n, c, p, v, of, by in rows
+                     if by not in RETIRED_CREATORS and (standard or not parse_key(by))]}
 
 
 @router.post(_BASE)

@@ -17,6 +17,7 @@ import {
   type HoverPreviewAction,
   type HoverPreviewState,
 } from "@/hooks/useHoverPreview";
+import { routeOf } from "@/lib/cellRoute";
 
 const T0 = 1_000_000;
 const enter = (id = 7, durationSec = 30, sid = "s1"): HoverPreviewAction =>
@@ -171,6 +172,19 @@ describe("useHoverPreview", () => {
     const sid = result.current.state.sid;
     unmount();
     expect(cancels(fetchMock)).toEqual([sid]);
+  });
+
+  it("the cancel carries the scrub's account_id so the front door routes it to that Creator's Cell", () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null)));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useHoverPreview(400));
+    act(() => result.current.start(1, 30, "https://cdn/a.mp4", "221"));
+    act(() => { vi.advanceTimersByTime(400); });
+    act(() => result.current.stop());
+    const url = String((fetchMock.mock.calls[0] as unknown[])[0]);
+    expect(new URL(url, "http://x").searchParams.get("account_id")).toBe("221");
+    expect(routeOf(url, new Headers(), "POST")).toBe("account");
   });
 });
 

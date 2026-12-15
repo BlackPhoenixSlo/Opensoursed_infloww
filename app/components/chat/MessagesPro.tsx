@@ -40,11 +40,11 @@ import { ScopeOverride, useScope } from "@/contexts/ScopeContext";
 import { WINDOW_HEADER_ACTIONS } from "@/lib/chatUiSlots";
 import { MP } from "@/lib/messagesPro";
 import { FAN_TAB_PARAM, setFanTabOpener } from "@/lib/notificationLink";
-import { fanSources, pickFanName } from "@/lib/fanName";
 import { cn } from "@/lib/utils";
 import { onIdle } from "@/lib/idle";
 import { nextUnread } from "@/lib/chatUnread";
-import { relay, setRelayFocus, type FanRecord, type OFChatItem, type OFUserMini } from "@/lib/relay";
+import { relay, setRelayFocus, type OFChatItem } from "@/lib/relay";
+import { deepLinkChat } from "@/lib/deepLinkChat";
 import { sameUserId, type FanId } from "@/lib/fanId";
 
 const TABS_FULL_NOTICE_MS = 8_000;
@@ -389,18 +389,4 @@ function setSearchParam(name: string, value: string | null) {
   const qs = url.searchParams.toString();
   // not window.history.state: Next's patched replaceState skips its router sync for state with `__NA`, and the param gets written back
   window.history.replaceState(keepChatEntry(), "", url.pathname + (qs ? `?${qs}` : "") + url.hash);
-}
-
-function deepLinkChat(link: MessagesProDeepLink, profile: OFUserMini | null | undefined, fan?: FanRecord): OFChatItem {
-  return {
-    withUser: {
-      id: link.fanId,
-      name: profile?.name ?? pickFanName(fanSources(undefined, undefined, fan)),
-      username: profile?.username ?? fan?.of_username ?? undefined,
-      avatar: profile?.avatar ?? fan?.avatar_url ?? null,
-      customNickname: profile?.customNickname ?? null,
-    },
-    __accountId: link.accountId,
-    hasUnread: false,
-  };
 }

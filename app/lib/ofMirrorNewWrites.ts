@@ -2,6 +2,7 @@
 
 
 import { useQuery } from "@tanstack/react-query";
+import { controlCell } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
 
 export const OFM_WRITES_PATH = "/api/of/ofm-writes";
@@ -18,7 +19,11 @@ export async function switchOn(get: () => Promise<Record<string, unknown> | null
 export function relaySwitchQuery(key: string, path: string, field: string, accountId?: string | null) {
   return {
     queryKey: accountId === undefined ? [key] : [key, accountId],
-    queryFn: () => switchOn(() => relay.get<Record<string, unknown>>(path, accountId ? { accountId } : undefined), field),
+    queryFn: () => switchOn(async () => {
+      const cellId = accountId ? null : await controlCell();
+      const ctx = accountId ? { accountId } : cellId ? { cellId } : undefined;
+      return relay.get<Record<string, unknown>>(path, ctx);
+    }, field),
     // A per-Creator probe is asked again each minute, so an open tab drops the controls within a minute of the owner's force-off.
     refetchInterval: accountId === undefined ? (false as const) : 60 * 1000,
   };

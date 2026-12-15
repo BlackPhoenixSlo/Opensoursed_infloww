@@ -17,6 +17,7 @@ import auth
 import cell_mode
 import chatters
 import client_addr
+import secrets_store
 import session_stamps
 import signed_cookie
 import throughput
@@ -37,18 +38,24 @@ _attempts = Buckets(10_000)
 def _session(request: Request) -> str:
     if cell_mode.role() == "data":
         raise HTTPException(404)
-    actor = chatters.current_actor()
-    if actor is None or auth.get_request_token() is not None or auth.get_impersonation() is not None:
+    if auth.get_request_token() is not None or auth.get_impersonation() is not None:
         raise HTTPException(401, "Sign in to open system diagnostics.")
-    name = auth.COOKIE_NAME if actor.kind == "user" else chatters.COOKIE_NAME
-    cookie = request.cookies.get(name)
+    user = auth.get_request_user()
+    if user is None:
+        if chatters.get_request_chatter() is not None:
+            raise HTTPException(403, "Owner account required for system diagnostics.")
+        raise HTTPException(401, "Sign in to open system diagnostics.")
+    cookie = request.cookies.get(auth.COOKIE_NAME)
     if not cookie:
         raise HTTPException(401, "Sign in to open system diagnostics.")
-    return sha256(f"{actor.kind}:{actor.id}:{cookie}".encode()).hexdigest()
+    return sha256(f"user:{user.id}:{cookie}".encode()).hexdigest()
 
 
 def _password() -> bytes:
-    password = auth._configured_admin_password()
+    try:
+        password = auth._configured_admin_password()
+    except secrets_store.SecretsStoreReadError:
+        raise HTTPException(503, "The deployment admin password is unavailable.") from None
     if not password:
         raise HTTPException(503, "The deployment admin password is unavailable.")
     return password.encode()

@@ -8,9 +8,11 @@ import { useScope } from "@/contexts/ScopeContext";
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { useMarkAllOfNotifsRead, useMarkOfNotifsRead } from "@/hooks/useOfNotifCount";
+import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { MoneyRailRestoreButton } from "@/components/MoneyRail";
 import { AgencyFeed, AgencyKindSwitches } from "@/components/AgencyNotifications";
 import { accountCan } from "@/lib/platform";
+import { fanInboxGroup } from "@/lib/splitInbox";
 import { cn } from "@/lib/utils";
 import { ProRow, ProRowsSkeleton } from "./NotificationProRow";
 import { FAN_TABS_FULL_LABEL } from "@/components/chat/useFanTabs";
@@ -147,6 +149,12 @@ export function NotificationBellPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [feed.rows, historyAccountIds, filter.id, historyTick, open, pro]);
 
+  const splitAccountIds = useMemo(
+    () => (open && pane === "of" ? [...new Set(merged.map((m) => m.accountId))].sort() : []),
+    [open, pane, merged],
+  );
+  const splitConfigs = useSplitInboxConfigs(splitAccountIds);
+
   const anyLoading = feed.loading;
   const firstError = feed.error;
   const showAccountTag = historyAccountIds.length > 1;
@@ -272,6 +280,7 @@ export function NotificationBellPanel({
                   n={m.n}
                   accountId={m.accountId}
                   accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
+                  inboxGroup={fanInboxGroup((m.n.user || m.n.fromUser)?.id, splitConfigs.get(m.accountId))}
                   onOpenFan={openFan && ((tab) => dispatch({ type: "tabsFull", full: openFan(tab) === "full" }))}
                   isLast={i === merged.length - 1}
                 />
@@ -348,6 +357,7 @@ export function NotificationBellPanel({
                 n={m.n}
                 accountId={m.accountId}
                 accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
+                inboxGroup={fanInboxGroup((m.n.user || m.n.fromUser)?.id, splitConfigs.get(m.accountId))}
               />
             ))}
           </div>

@@ -1,7 +1,6 @@
 "use client";
 
 import type { ComponentProps } from "react";
-
 import { FreePreviews, PpvRow } from "./PpvRow";
 import { PpvTiles } from "./PpvTiles";
 

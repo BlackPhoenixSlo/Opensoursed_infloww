@@ -2376,6 +2376,21 @@ class LeftCreator(Base):
     link_gen: Mapped[int | None] = mapped_column(Integer)
 
 
+class CreatorSalesArchive(Base):
+    __tablename__ = "creator_sales_archive"
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    left_at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    platform: Mapped[str] = mapped_column(String, nullable=False)
+    agency_user_id: Mapped[str | None] = mapped_column(String)
+    name: Mapped[str | None] = mapped_column(String)
+    tx_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    gross_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    net_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    summary_json: Mapped[str] = mapped_column(Text, nullable=False)
+    csv_gz: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
 class LeakWatchOptOut(Base):
     __tablename__ = "leak_watch_opt_out"
 

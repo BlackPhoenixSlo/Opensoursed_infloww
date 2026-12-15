@@ -3,6 +3,9 @@
 
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { cellMode } from "@/lib/cellFlag";
+import { loadCellMap } from "@/lib/cellMap";
+import { cellFailure, creatorList, writeByCell, type FailedCell } from "@/lib/cellWrites";
 import { relay, type RelayContext } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import { clearDraft, readDraft, stashDraft } from "@/lib/pendingDraft";
@@ -139,6 +142,39 @@ export function useNudgePreview() {
   });
 }
 
+export class NudgeBulkWriteError extends Error {
+  readonly count: number;
+  constructor(
+    readonly applied: BulkApplyResult["applied"],
+    readonly failed: FailedCell[],
+    readonly enabled: boolean,
+  ) {
+    super(applied.length ? "Could not share to some models." : "Could not share to models.");
+    this.count = applied.length;
+  }
+}
+
+export function formatNudgeBulkError(err: NudgeBulkWriteError, nameOf: (id: string) => string | undefined): string {
+  const problems = err.failed
+    .map((f) => `${creatorList(f.accounts, nameOf, f.cell)}: ${cellFailure(f.error, f.cell)}`)
+    .join("; ");
+  return err.count ? `Shared to ${err.count} model${err.count === 1 ? "" : "s"}, failed for ${problems}` : `Failed: ${problems}`;
+}
+
+export async function bulkApplyAcrossCells(vars: { account_ids: string[]; config: NudgeConfig }): Promise<BulkApplyResult> {
+  if (!cellMode()) return relay.put<BulkApplyResult>("/admin/nudge-config/bulk", vars);
+  const map = await loadCellMap();
+  const results = await writeByCell<BulkApplyResult>(map, vars.account_ids, (cell, account_ids) =>
+    relay.put<BulkApplyResult>("/admin/nudge-config/bulk", { account_ids, config: vars.config }, { cellId: cell }),
+  );
+  const ok = results.flatMap((r) => (r.ok ? [r.value] : []));
+  const applied = ok.flatMap((v) => v.applied);
+  const failed = results.flatMap((r) => (r.ok ? [] : [r]));
+  const enabled = ok[0]?.enabled ?? Boolean(vars.config.enabled);
+  if (failed.length) throw new NudgeBulkWriteError(applied, failed, enabled);
+  return { applied, count: applied.length, enabled };
+}
+
 export function useBulkApplyNudgeConfig() {
   const qc = useQueryClient();
   return useMutation<
@@ -146,8 +182,8 @@ export function useBulkApplyNudgeConfig() {
     Error,
     { account_ids: string[]; config: NudgeConfig }
   >({
-    mutationFn: (vars) => relay.put(`/admin/nudge-config/bulk`, vars),
-    onSuccess: () => {
+    mutationFn: bulkApplyAcrossCells,
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: [KEY] });
       qc.invalidateQueries({ queryKey: ["automation-rules"] });
     },

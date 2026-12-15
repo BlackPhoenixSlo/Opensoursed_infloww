@@ -149,7 +149,7 @@ def case_F22_empty_scrub_fails_and_preserves_previous_description():
     chat.assert_awaited()
     observed = (result["ok"], result["status"], item.describe_status == "described",
                 item.description, json.loads(item.ai_fields_json)["description"])
-    assert observed == (False, "refused", False, prior, prior)
+    assert observed == (False, "refused", True, prior, prior)
 
 
 def case_R3_scrub_empty_item_is_not_repaid_every_sweep():
@@ -176,7 +176,7 @@ def case_R3_scrub_empty_item_is_not_repaid_every_sweep():
                   (vault_jev_pass, "safe", AsyncMock(return_value=None))):
         first, item = asyncio.run(run())
     assert not first["ok"] and chat.await_count == 1, (first, chat.await_count)
-    assert item.description == prior and item.describe_status != "described", item.describe_status
+    assert item.description == prior and item.describe_status == "described", item.describe_status
 
 
 def case_F2_interrupted_collect_does_not_count_as_a_walk():

@@ -5,6 +5,7 @@ import {
   CalendarClock,
   ChartColumn,
   Database,
+  Download,
   FileCheck,
   PenLine,
   Heart,
@@ -117,6 +118,7 @@ const LINK_ICONS: Partial<Record<string, LucideIcon>> = {
   "/settings/ofm-writes": PenLine,
   "/settings/ai-keys": KeyRound,
   "/settings/audit": History,
+  "/settings/backup": Download,
   "/settings/about": Info,
   "/settings/system": ServerCog,
 };

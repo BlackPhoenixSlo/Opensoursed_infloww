@@ -1255,4 +1255,16 @@ describe("ChatActionsMenu names the Creator's Platform (ticket 71)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("shows Inbox N in the header for split Creators and hides it for unsplit", async () => {
+    serve({ [`/admin/split-inbox?account_id=${ACCOUNT_ID}`]: { account_id: ACCOUNT_ID, config: { group_count: 2, assignments: { [FAN_ID]: 2 } } } });
+    renderHeader();
+    expect(await screen.findByText("Inbox 2")).toHaveAttribute("data-inbox-group", "2");
+
+    cleanup();
+    serve({ [`/admin/split-inbox?account_id=${ACCOUNT_ID}`]: { account_id: ACCOUNT_ID, config: { group_count: 1, assignments: {} } } });
+    renderHeader();
+    await screen.findByText("Fixture Fan One");
+    expect(screen.queryByText(/^Inbox \d+$/)).toBeNull();
+  });
 });

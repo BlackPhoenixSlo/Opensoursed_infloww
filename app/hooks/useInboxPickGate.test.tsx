@@ -115,12 +115,15 @@ it("moves a legacy all-key onto its Creators, then writes per Creator", async ()
   }
 });
 
-it("clears a stale pick for that Creator only", async () => {
+it("ignores a stale pick locally without deleting it from shared storage", () => {
   const storageKey = inboxGroupStorageKey("employee");
   localStorage.setItem(storageKey, JSON.stringify({ "10": 3, "20": 1 }));
-  renderHook(() => useInboxGroup(["10", "20"]));
+  const { result } = renderHook(() => useInboxGroup(["10", "20"]));
   try {
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ "20": 1 }));
+    expect(result.current.custom).toBe(true);
+    expect(allowsDisplayedInbox("10", "2")).toBe(true);
+    expect(allowsDisplayedInbox("20", "2")).toBe(false);
+    expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ "10": 3, "20": 1 });
   } finally {
     localStorage.removeItem(storageKey);
   }

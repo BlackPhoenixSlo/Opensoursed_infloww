@@ -29,6 +29,7 @@ KEEP: dict[str, tuple[str, ...]] = {
     # Pending deletes at the Leak tracker; leak_tracker.tombstone_loop drains them after the Creator is gone.
     "leak_watch_tombstone": ("account_id",),
     "left_creators": ("account_id",),
+    "creator_sales_archive": ("account_id",),
 }
 RAW_PURGE: dict[str, tuple[str, ...]] = {
     "send_ops": ("account",),

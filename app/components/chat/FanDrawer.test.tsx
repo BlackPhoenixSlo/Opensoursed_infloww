@@ -274,3 +274,30 @@ describe("FanDrawer chat_media OF diet", () => {
     await waitFor(() => expect(calls().some((o) => o.purchased === true && o.enabled === true)).toBe(true));
   });
 });
+
+describe("FanDrawer split inbox tag", () => {
+  it("shows Split inbox row in Profile when the Creator is split and hides it when unsplit", async () => {
+    let groupCount = 2;
+    relayGet.mockImplementation((path: string) => {
+      if (path.startsWith("/admin/split-inbox")) {
+        return Promise.resolve({
+          account_id: "of-1",
+          config: { group_count: groupCount, assignments: groupCount > 1 ? { 7: 2 } : {} },
+        });
+      }
+      return Promise.resolve(path.startsWith("/api/of/v2/payouts/transactions") ? { list: [], hasMore: false } : {});
+    });
+
+    const first = render(<FanDrawer open onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    expect(await screen.findByText("Split inbox")).toBeInTheDocument();
+    expect(screen.getByText("Inbox 2").closest("[data-inbox-group]")).toHaveAttribute("data-inbox-group", "2");
+    first.unmount();
+
+    groupCount = 1;
+    qc.clear();
+    render(<FanDrawer open onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    await screen.findByText("Nickname");
+    expect(screen.queryByText("Split inbox")).toBeNull();
+    expect(screen.queryByText(/^Inbox \d+$/)).toBeNull();
+  });
+});

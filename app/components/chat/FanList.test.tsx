@@ -2048,31 +2048,18 @@ describe("FanList", () => {
       expect(within(filterRow()).getByRole("button", { name: "All inboxes" })).toBeInTheDocument();
     });
 
-    it("removes a saved pick when that inbox group disappears", async () => {
+    it("ignores a stale pick locally without deleting it from shared storage", async () => {
       employeeHydrated = true;
       serveSplit(2, { [FANS[0].id]: 1, [FANS[1].id]: 2, [FANS[2].id]: 2 });
       serveChats(CHATS);
       const key = "chatterly:inboxGroup:anon";
       localStorage.setItem(key, JSON.stringify({ [ACCOUNT_ID]: 3, [OTHER_ACCOUNT.id]: 2 }));
-      const setItem = Storage.prototype.setItem;
-      const committedButtons: string[] = [];
-      const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
-        if (name === key) {
-          committedButtons.push(screen.queryByRole("button", { name: /^(Inbox 3|All inboxes)$/ })?.textContent ?? "");
-        }
-        setItem.call(this, name, value);
-      });
 
-      try {
-        renderFanList();
+      renderFanList();
 
-        await rowOf("Fixture Fan Three");
-        expect(await within(filterRow()).findByRole("button", { name: "All inboxes" })).toBeInTheDocument();
-        expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ [OTHER_ACCOUNT.id]: 2 });
-        expect(committedButtons).toEqual(["All inboxes"]);
-      } finally {
-        save.mockRestore();
-      }
+      await rowOf("Fixture Fan Three");
+      expect(await within(filterRow()).findByRole("button", { name: "All inboxes" })).toBeInTheDocument();
+      expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ [ACCOUNT_ID]: 3, [OTHER_ACCOUNT.id]: 2 });
     });
 
     it("uses a newer saved pick when the displayed inbox group disappears", async () => {
@@ -2176,6 +2163,12 @@ describe("FanList", () => {
       expect(within(menu).queryByRole("button", { name: "Inbox 3" })).not.toBeInTheDocument();
       await user.click(within(menu).getByRole("button", { name: "Custom" }));
       const perModel = within(menu).getByRole("list", { name: "Inbox per model" });
+      const scroll = within(menu).getByTestId("inbox-menu-scroll");
+      expect(scroll).toHaveClass("min-h-0", "overflow-y-auto", "overscroll-contain");
+      expect(scroll.contains(perModel)).toBe(true);
+      const settingsBtn = within(menu).getByRole("button", { name: "Split Inbox settings" });
+      expect(scroll.contains(settingsBtn)).toBe(false);
+      expect(settingsBtn.parentElement).toHaveClass("shrink-0");
       await user.click(within(within(perModel).getByRole("group", { name: "Other Creator" }))
         .getByRole("button", { name: "3" }));
       await vi.waitFor(() => expect(shownFans().sort()).toEqual(["Fixture Fan Three", "Fixture Fan Two"]));
@@ -2525,7 +2518,7 @@ describe("FanList", () => {
     expect(fanGroupLabels(reassign)).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
   });
 
-  it("once a saved count of 2 has reset \"Inbox 3\" to \"All inboxes\", saving 3 again leaves the selector on \"All inboxes\"", async () => {
+  it("preserving a stale \"Inbox 3\" pick across a count drop to 2 shows \"All inboxes\" until the chatter explicitly picks a replacement", async () => {
     const patch = serveSavableSplit(3, { [FANS[0].id]: 1, [FANS[1].id]: 2, [FANS[2].id]: 3 });
     serveChats(CHATS);
     const user = userEvent.setup();
@@ -2542,12 +2535,9 @@ describe("FanList", () => {
 
     await saveCount("Inbox 3", "2");
     await vi.waitFor(() => expect(within(filterRow()).getByRole("button", { name: "All inboxes" })).toBeInTheDocument());
+    await chooseInbox(user, "All inboxes", "All inboxes");
     await saveCount("All inboxes", "3");
     expect(patch).toHaveBeenCalledTimes(2);
-    await user.click(within(filterRow()).getByRole("button", { name: "All inboxes" }));
-    await within(screen.getByRole("region", { name: "Inboxes" })).findByRole("button", { name: "Inbox 3" });
-    await user.keyboard("{Escape}");
-
     expect(within(filterRow()).getByRole("button", { name: "All inboxes" })).toBeInTheDocument();
     expect(shownFans()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
   });

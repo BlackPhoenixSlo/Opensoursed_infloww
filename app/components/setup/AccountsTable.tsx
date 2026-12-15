@@ -237,6 +237,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
       const accounts = () => qc.invalidateQueries({ queryKey: ["accounts"] });
       if (cellMode()) void refreshCellMap().then(accounts, accounts);
       else void accounts();
+      void qc.invalidateQueries({ queryKey: ["left-creators", "sales"] });
       qc.removeQueries({
         predicate: (q) =>
           q.queryKey.some(

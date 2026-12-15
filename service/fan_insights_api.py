@@ -14,7 +14,7 @@ import tx_rollup
 from auth import assert_account_owned, require_actor_account_ids
 from db.engine import get_session
 from db.models import Transaction
-from manual_ppv import automation_emp, manual_ppv_stats
+from manual_ppv import automation_emp, manual_ppv_stats, unbought_streak
 import platforms
 # Never-landed or taken-back money is excluded; cleared and pending are spend.
 from fans import _NON_REVENUE_STATUSES as _NON_REVENUE, ledger_spend_cents, refund_adjusted_cents
@@ -288,10 +288,13 @@ async def _chargeback_risk(s, fan_id: int, org: tuple, currency: str | None) -> 
 async def _ppv_recent(s, account_id: str, fan_id: int, emp: int | None) -> dict[str, Any]:
     st = (await manual_ppv_stats(s, account_id, [fan_id], emp)).get(fan_id)
     if st is None:
-        return {"count": 0, "bought": 0, "buy_rate_pct": None, "highest_cents": None, "lowest_cents": None}
+        return {"count": 0, "bought": 0, "unbought_streak": 0,
+                "buy_rate_pct": None, "highest_cents": None, "lowest_cents": None}
+    streak = st.sent if st.bought == 0 else await unbought_streak(s, account_id, fan_id, emp)
     return {
         "count": st.sent,
         "bought": st.bought,
+        "unbought_streak": streak,
         "buy_rate_pct": (100 * st.bought + st.sent // 2) // st.sent,
         "highest_cents": st.highest_cents,
         "lowest_cents": st.lowest_cents,

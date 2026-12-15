@@ -7,6 +7,8 @@ import { ErrorRows, type ErrorGroup } from "@/components/settings/ErrorsSection"
 import { IF_BTN, LoadError, Section } from "@/components/settings/SettingsPanel";
 import { THROUGHPUT_WINDOWS, ThroughputRows, type Throughput } from "@/components/settings/ThroughputSection";
 import { MissingCells } from "@/components/ui/MissingCells";
+import { useOptionalChatter } from "@/contexts/ChatterContext";
+import { useOptionalUser } from "@/contexts/UserContext";
 import { relay, RelayError } from "@/lib/relay";
 
 const PATH = "/auth/system-diagnostics";
@@ -93,7 +95,10 @@ function Diagnostics() {
 }
 
 export default function AboutDiagnostics() {
+  const userCtx = useOptionalUser();
+  const chatterCtx = useOptionalChatter();
   const [phase, setPhase] = useState<"closed" | "locked" | "unlocked">("closed");
+  if (chatterCtx?.chatter && !userCtx?.user) return null;
   return (
     <div className="mt-4 w-full max-w-[760px] text-left">
       <button type="button" className={IF_BTN} aria-expanded={phase !== "closed"}

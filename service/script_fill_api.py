@@ -318,3 +318,4 @@ async def fill_undo(body: _UndoBody = Body(...), account_id: str = Query("")) ->
         if undone:
             await sync_sequences(s, account_id, {body.sequence})
     return {"undone": undone, "kept": kept}
+

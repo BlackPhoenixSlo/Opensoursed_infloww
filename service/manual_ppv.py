@@ -44,7 +44,7 @@ def _has_json_key(m, key: str, dialect: str):
     return m.raw_json.op("GLOB")(f"*{key}*") if dialect == "sqlite" else m.raw_json.like(f"%{key}%")
 
 
-# As _human_outbound.is_broadcast_copy: OF stamps queueId on 1:1 sends too, so only isFromQueue, a mass_run or another fan's row sharing it makes a copy. The `c` self-join keeps the outer scan index-only and keeps named-human rows off raw_json.
+# As _human_outbound.is_broadcast_copy: OF stamps queueId on 1:1 sends too, so only isFromQueue, a mass_run or another fan's row sharing it makes a copy. The `c` self-join keeps the outer scan index-only and keeps named-human rows off queueId ambiguity.
 def queue_copy_clause(dialect: str, automation_emp_id: int | None):
     m, c, o = Message, aliased(Message, name="c"), aliased(Message, name="o")
     qid = queue_id_text(c.raw_json)
@@ -53,31 +53,35 @@ def queue_copy_clause(dialect: str, automation_emp_id: int | None):
     unattributed = m.sent_by_employee_id.is_(None)
     if automation_emp_id is not None:
         unattributed = or_(unattributed, m.sent_by_employee_id == automation_emp_id)
-    return and_(unattributed, exists().where(
+    return exists().where(
         c.account_id == m.account_id, c.fan_id == m.fan_id, c.message_id == m.message_id,
         or_(
             and_(_has_json_key(c, "isFromQueue", dialect), from_queue_text(c.raw_json).in_(("1", "true"))),
-            and_(_has_json_key(c, "queueId", dialect), qid.is_not(None),
+            and_(unattributed, _has_json_key(c, "queueId", dialect), qid.is_not(None),
                  or_(exists().where(MassRun.account_id == c.account_id, run_qid == qid),
                      exists().where(MassBroadcastCache.account_id == c.account_id, cache_qid == qid),
                      exists().where(o.account_id == c.account_id, queue_id_text(o.raw_json) == qid,
                                     o.fan_id != c.fan_id, text(QUEUE_PPV_WHERE[dialect])))),
         ),
-    ))
+    )
 
 
-def manual_ppv_stmt(account_id: str, fan_ids: Iterable[int] | None, dialect: str, automation_emp_id: int | None):
+def _manual_where(account_id: str, fan_ids: Iterable[int] | None, dialect: str, automation_emp_id: int | None):
     where = [text(MANUAL_PPV_WHERE), Message.account_id == account_id,
              not_(queue_copy_clause(dialect, automation_emp_id))]
     if fan_ids is not None:
         where.append(Message.fan_id.in_(list(fan_ids)))
+    return where
+
+
+def manual_ppv_stmt(account_id: str, fan_ids: Iterable[int] | None, dialect: str, automation_emp_id: int | None):
     return (
         select(Message.fan_id,
                func.count().label("sent"),
                _bought_n().label("bought"),
                func.max(Message.price_cents).label("highest_cents"),
                func.min(Message.price_cents).label("lowest_cents"))
-        .where(*where)
+        .where(*_manual_where(account_id, fan_ids, dialect, automation_emp_id))
         .group_by(Message.fan_id)
     )
 
@@ -95,3 +99,21 @@ async def manual_ppv_stats(s, account_id: str, fan_ids: Iterable[int], automatio
     rows = (await s.execute(stmt)).all()
     return {int(r.fan_id): Stats(int(r.sent), int(r.bought), int(r.highest_cents), int(r.lowest_cents))
             for r in rows}
+
+
+async def unbought_streak(s, account_id: str, fan_id: int, automation_emp_id: int | None) -> int:
+    where = _manual_where(account_id, [fan_id], s.get_bind().dialect.name, automation_emp_id)
+    last = (await s.execute(
+        select(Message.created_at, Message.message_id)
+        .where(*where, bought_clause())
+        .order_by(Message.created_at.desc(), Message.message_id.desc())
+        .limit(1)
+    )).first()
+    q = select(func.count()).select_from(Message).where(*where)
+    if last is not None:
+        last_at, last_id = last
+        q = q.where(or_(
+            Message.created_at > last_at,
+            and_(Message.created_at == last_at, Message.message_id > last_id),
+        ))
+    return int((await s.execute(q)).scalar() or 0)

@@ -304,6 +304,7 @@ def case_chatter_and_impersonation_tokens() -> None:
         assert st == 200, (st, raw[:300])
         founder = _set_cookies(h)["chatterly_session"]
         with contextlib.closing(sqlite3.connect(db["s01"], timeout=30)) as c, c:
+            c.execute("UPDATE users SET is_admin = 1 WHERE username = 'acmeboss'")
             c.executemany("INSERT INTO accounts (id, is_active_default) VALUES (?, 1)", [(NOVA_A,), (NOVA_B,)])
             c.executemany("INSERT INTO user_accounts (user_id, account_id) VALUES (?, ?)",
                           [(owner, NOVA_A), (owner, NOVA_B)])

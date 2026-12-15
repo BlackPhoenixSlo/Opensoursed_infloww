@@ -396,6 +396,7 @@ NOT_MONEY = {
     "audiences.py": "spend thresholds refuse non-USD Creators (usd_ledger)",
     "automations/nudge_online.py": "spend gates refuse non-USD Creators (usd_ledger)",
     "sales_amend.py": "moves one sale's credit; no money total",
+    "sales_archive.py": "single Creator's own sales archive, grouped by native currency (never sums across currencies or Creators)",
     "auto_follow_api.py": "ping counts",
     "bio_pages/admin.py": "views and clicks",
     "convo_check_fetch.py": "message direction counts",
@@ -410,14 +411,14 @@ SUM_COUNTS = {
     "assistant_fan_pack.py": 1, "audiences.py": 1, "auto_follow_api.py": 2, "automations/gen_info.py": 3,
     "automations/nudge_online.py": 1, "bio_pages/admin.py": 3, "convo_check_fetch.py": 2,
     "convo_review_fetch.py": 8, "customs_api.py": 1, "db_overview.py": 16, "db_retention.py": 3, "fan_data.py": 1, "fan_insights_api.py": 3, "fans.py": 5, "manual_ppv.py": 1,
-    "msg_stats.py": 6, "of_stats_daily.py": 2, "of_top_up.py": 7, "report_recipe.py": 1, "smart_lists_api.py": 2,
+    "msg_stats.py": 6, "of_stats_daily.py": 2, "of_top_up.py": 7, "report_recipe.py": 1, "sales_archive.py": 15, "smart_lists_api.py": 2,
     "stats_chat_export.py": 5, "stats_employees.py": 1, "stats_fans.py": 5, "stats_ops.py": 12, "stats_per_model.py": 1,
     "throughput.py": 5, "tracking_stats.py": 2, "transactions.py": 4, "tx_rollup.py": 21, "vault_internal_folders.py": 1,
 }
 PY_SUM_COUNTS = {
     "automations/full_ai_owned.py": 1, "automations/gen_info.py": 1,
     "fans.py": 3, "full_ai_revenue.py": 2, "lifecycle_message_config_api.py": 1, "link_metrics.py": 7,
-    "of_tracking_api.py": 6, "stats.py": 6, "stats_employees.py": 7, "stats_ops.py": 1, "stats_per_model.py": 13,
+    "of_tracking_api.py": 6, "sales_archive.py": 2, "stats.py": 6, "stats_employees.py": 7, "stats_ops.py": 1, "stats_per_model.py": 13,
     "vault_sends_api.py": 1,
 }
 _SUM = re.compile(r"func\.sum\(|SUM\(")

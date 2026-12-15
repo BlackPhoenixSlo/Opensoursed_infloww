@@ -27,9 +27,9 @@
     "class": "dynamic",
     "why": "lookup(): q carries the row's account_id"
   },
-  "components/messages/GroupMassButton.tsx post /admin/messages/detect-mass?account_id=1 | /admin/messages/detect-mass": {
+  "components/messages/GroupMassButton.tsx post /admin/messages/detect-mass": {
     "class": "cross",
-    "why": "account_id optional: all Creators when absent"
+    "why": "env-unset branch only; Cell mode posts per Creator Cell via perCreatorCell"
   },
   "components/settings/JsonConfigModal.tsx get `${path}?account_id=${encodeURIComponent(accountId)}`": {
     "class": "dynamic",
@@ -66,6 +66,10 @@
   "components/setup/linkedProxyRun.ts delete /admin/proxies/1": {
     "class": "feature", "feature": "Proxies",
     "why": "fanin write: the proxy sits in one Relay's proxies.json"
+  },
+  "components/settings/BackupTab.tsx file /admin/backup/sales/1.csv?as_of=1": {
+    "class": "cross",
+    "why": "env-unset branch only; Cell mode fetches per Creator Cell via perCreatorCell"
   },
   "components/setup/linkedProxyRun.ts get /admin/proxies": {
     "class": "ctx",
@@ -105,7 +109,7 @@
   },
   "hooks/useNudgeConfig.ts put /admin/nudge-config/bulk": {
     "class": "cross",
-    "why": "bulk apply to many Creators"
+    "why": "Box mode sends one bulk PUT; Cell mode groups account_ids by Cell via writeByCell with cellId"
   },
   "hooks/usePaidMessages.ts get /admin/paid-messages?1": {
     "class": "cross",

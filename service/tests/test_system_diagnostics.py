@@ -16,7 +16,7 @@ import system_diagnostics_api as diagnostics  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Action  # noqa: E402
 
-fx.seed_two_agencies()
+IDS = fx.seed_two_agencies()
 
 
 async def _unlock_audit_payload():
@@ -75,6 +75,26 @@ def case_about_unlock_requires_a_configured_password():
             patch("auth.dotenv_values", return_value={}), patch("auth.secrets_store.stored", return_value=""):
         response = owner.post(diagnostics.PATH, json={"password": auth.DEFAULT_ADMIN_PASSWORD})
         assert response.status_code == 503
+
+
+def case_chatter_cannot_unlock_or_read_diagnostics():
+    chatter = fx.login_chatter("chatter_a")
+    with patch.dict("os.environ", {"ADMIN_PASSWORD": "diagnostics-fixture"}):
+        assert chatter.post(diagnostics.PATH, json={"password": "diagnostics-fixture"}).status_code == 403
+        assert chatter.get(diagnostics.PATH).status_code == 403
+
+
+def case_non_master_owner_cannot_delete_or_impersonate_even_with_default_password():
+    owner_a = fx.login_owner("agency_a_owner")
+    owner_b_id = IDS["agency_b_owner"]
+    with patch.dict("os.environ", {"ADMIN_PASSWORD": ""}), \
+            patch("auth.dotenv_values", return_value={}), patch("auth.secrets_store.stored", return_value=""):
+        r_del = owner_a.request("DELETE", f"/admin/users/{owner_b_id}",
+                                json={"confirm": "delete", "admin_password": auth.DEFAULT_ADMIN_PASSWORD})
+        assert r_del.status_code == 403, (r_del.status_code, r_del.text)
+        r_imp = owner_a.post("/admin/impersonate",
+                             json={"user_id": owner_b_id, "admin_password": auth.DEFAULT_ADMIN_PASSWORD})
+        assert r_imp.status_code == 403, (r_imp.status_code, r_imp.text)
 
 
 _harness.run()

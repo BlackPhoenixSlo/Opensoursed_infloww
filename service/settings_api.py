@@ -20,12 +20,14 @@ from employees import AgencyContext, agency_contexts, is_login
 from isotime import iso_z
 import leak_tracker
 import manual_ppv
+import sales_archive
 from permissions import (
-    _role, data_scope, denied_actions, denied_cards, enforced, granted_pages, narrowest_scope, opt_in_granted,
+    _role, agency_chatter, data_scope, denied_actions, denied_cards, enforced, granted_pages,
+    is_retired_fenced_chatter, is_retired_role_assignment, narrowest_scope, opt_in_granted,
 )
 from settings_schema import (
-    CHATTING_PAGES, DEFAULT_ON_FLAGS, FANVUE_PAGE_OF, FLAGS, TABS, all_tabs_cached, version_rows,
-    versions, applied_blob, blob_at, parse_blob, read_blob, with_fanvue,
+    CHATTING_PAGES, DEFAULT_ON_FLAGS, FANVUE_PAGE_OF, FLAGS, RETIRED_ROLE_IDS, TABS, all_tabs_cached,
+    version_rows, versions, applied_blob, blob_at, parse_blob, read_blob, with_fanvue,
 )
 from vault import fresh_filter_enabled
 
@@ -128,7 +130,7 @@ async def _login_employee_ids(s, agency_user_id: str) -> list[int]:
 
 
 def _with_roles_for(blob: dict[str, Any], employee_ids: list[int], role_id: str) -> tuple[dict[str, Any], int]:
-    unroled = [e for e in employee_ids if _role(blob, e) is None]
+    unroled = [e for e in employee_ids if _role(blob, e) is None and not is_retired_role_assignment(blob, e)]
     if not unroled:
         return blob, 0
     assignments = {**(blob.get("assignments") or {}), **{str(e): role_id for e in unroled}}
@@ -316,7 +318,7 @@ async def get_applied(request: Request) -> dict[str, Any]:
     Rung 5: one meaning of `enforced` for every session. Overturned if the
     owner's read should say false because owners are never checked.
     """
-    account_id = request.headers.get("x-account-id") or None
+    account_id = request.headers.get("x-account-id") or request.query_params.get("scope_account") or None
     contexts = await agency_contexts(account_id=account_id)
     if all(all_tabs_cached(ctx.agency_user_id) for ctx in contexts):
         parts = [await _applied_in(None, ctx) for ctx in contexts]
@@ -328,6 +330,10 @@ async def get_applied(request: Request) -> dict[str, Any]:
     allowed = manual_ok and account_registry.translate_on(account_id)
     manual_only = manual_ok and not allowed
     out = parts[0] if len(parts) == 1 else _merged(parts)
+    chatter = agency_chatter()
+    if chatter is not None and await is_retired_fenced_chatter(chatter.id, chatter.owner_user_ids):
+        out["permissions"] = {**out["permissions"], "pages": [], "opt_in": []}
+        out["flags"][leak_tracker.FLAG] = False
     out["messaging"] = {"ai_translation": allowed}
     if manual_only:
         out["messaging"]["manual_only"] = True
@@ -337,6 +343,8 @@ async def get_applied(request: Request) -> dict[str, Any]:
         out["scripts"] = {"sequences_only": True}
     if manual_ppv.levels_enabled():
         out["messaging"]["ppv_levels"] = True
+    if sales_archive.enabled():
+        out["sales_archive"] = True
     if allowed and translate_on_send_enabled():
         out["messaging"]["translate_on_send"] = True
     return out
@@ -381,6 +389,16 @@ async def put_settings(tab: str, request: Request, effective_from: str | None = 
             await s.flush()
             return await _answer(s, user.id, tab)
         if tab == "roles":
+            old_assign = (await read_blob(s, user.id, "roles")).get("assignments") or {}
+            assigns = dict(blob.get("assignments") or {})
+            for eid, rid in assigns.items():
+                if rid in RETIRED_ROLE_IDS and old_assign.get(eid) != rid:
+                    raise HTTPException(status_code=400, detail=f"roles.assignments.{eid}: names a retired role")
+            for eid, rid in old_assign.items():
+                if rid in RETIRED_ROLE_IDS and eid not in assigns:
+                    assigns[eid] = rid
+            if assigns != (blob.get("assignments") or {}):
+                blob = {**blob, "assignments": assigns}
             blob, _ = _with_roles_for(blob, await _login_employee_ids(s, user.id), DEFAULT_LOGIN_ROLE)
             events.on_commit(s, "permissions_changed", agency=user.id)
         if tab == "security" and blob.get("require_2fa") is True and (

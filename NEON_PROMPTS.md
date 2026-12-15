@@ -4,7 +4,7 @@ Doc: https://claude.ai/artifact/2QSLEWaPURVtcgFS2kiexW
 
 ## Setup
 
-Run every prompt below in T3 Code on **Antigravity → Gemini 4 Neon**, thought level **high** or **xhigh**, signed in as the Google account on the Ultra plan.
+Run every prompt below in T3 Code on **Antigravity → Gemini 4 Neon**, thought level **medium** (default), signed in as the Google account on the Ultra plan.
 
 | Item | Value |
 | --- | --- |

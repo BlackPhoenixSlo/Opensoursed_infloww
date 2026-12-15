@@ -15,11 +15,16 @@ TRUNCATED_LINE = "# TRUNCATED — narrow date range or filters"
 
 # Fan names, message bodies and tip notes are fan-typed: formula-looking text gets a leading ' (app/lib/csv.ts keeps the same rule)
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_PREFIX = ("=", "+", "-", "@")
+_LEADING_WS_CTRL = "".join(chr(i) for i in range(32)) + " "
 _NOT_A_FORMULA = re.compile(r"-|[-+]?\d+(\.\d+)?", re.ASCII)
 
 
 def safe_cell(v: Any) -> Any:
-    if isinstance(v, str) and v.startswith(_FORMULA_START) and not _NOT_A_FORMULA.fullmatch(v):
+    if not isinstance(v, str) or not v or _NOT_A_FORMULA.fullmatch(v):
+        return v
+    stripped = v.lstrip(_LEADING_WS_CTRL)
+    if v.startswith(_FORMULA_START) or ord(v[0]) < 32 or (stripped and stripped.startswith(_FORMULA_PREFIX)):
         return "'" + v
     return v
 

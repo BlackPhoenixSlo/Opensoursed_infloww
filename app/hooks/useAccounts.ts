@@ -50,7 +50,8 @@ export function useAccounts() {
       color: r.color,
       platform: r.platform,
       // has_session=true is an assumption; the paused fields below keep a parked model distinguishable from a working one.
-      has_session: true,
+      has_session: !r.role_unknown,
+      ...(r.role_unknown ? { rosterPending: true as const } : {}),
       in_reports: r.in_reports,
       session_dead_at: r.session_dead_at,
       session_dead_reason: r.session_dead_reason,
@@ -64,9 +65,9 @@ export function useAccounts() {
   const userId = user?.user_id;
   const principalId = userId ?? chatter?.chatter_id ?? "anon";
   const seedRows: SeedRow[] | null = useMemo(() => {
-    if (isChatterOnly) return chatterQ.data ? chatterSeedRows(chatterQ.data) : null;
+    if (isChatterOnly) return chatterQ.data && !chatterQ.isError ? chatterSeedRows(chatterQ.data) : null;
     return ownerQ.data?.accounts ?? null;
-  }, [isChatterOnly, chatterQ.data, ownerQ.data]);
+  }, [isChatterOnly, chatterQ.data, chatterQ.isError, ownerQ.data]);
   useEffect(() => {
     const key = isChatterOnly ? chatterAccountsQuery.queryKey : ownerAccountsQuery(userId).queryKey;
     const at = qc.getQueryState(key)?.dataUpdatedAt ?? 0;
@@ -86,13 +87,19 @@ export function useAccounts() {
   }, [qc, principalId]);
 
   const chatterData: AccountsResp = useMemo(
-    () => ({
-      accounts: chatterRows.filter((a) => a.role !== "watcher"),
-      active_account_id: null,
-      // A granted watcher goes to `watchers`, never a Creator roster.
-      watchers: chatterRows.filter((a): a is WatcherAccount => a.role === "watcher"),
-    }),
-    [chatterRows],
+    () => {
+      const staleAccounts = (chatterQ.data ?? [])
+        .filter((r) => chatterQ.isError || r.cell_stale)
+        .map((r) => r.account_id);
+      return {
+        accounts: chatterRows.filter((a) => a.role !== "watcher"),
+        active_account_id: null,
+        // A granted watcher goes to `watchers`, never a Creator roster.
+        watchers: chatterRows.filter((a): a is WatcherAccount => a.role === "watcher"),
+        ...(staleAccounts.length ? { staleAccounts } : {}),
+      };
+    },
+    [chatterRows, chatterQ.data, chatterQ.isError],
   );
   return useMemo(() => {
     if (isChatterOnly) {

@@ -83,7 +83,7 @@ export default function VaultTile({
     <div
       onPointerEnter={(e) => {
         if (e.pointerType === "mouse" && !live && (canBuild || posterCount > 0)) {
-          hover.start(m.id, m.duration ?? 0, canBuild ? rawVideoSrc : null);
+          hover.start(m.id, m.duration ?? 0, canBuild ? rawVideoSrc : null, accountId);
         }
       }}
       onPointerLeave={(e) => {

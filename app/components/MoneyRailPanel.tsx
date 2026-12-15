@@ -3,10 +3,12 @@
 import { useMemo, useState } from "react";
 
 import { useActiveAccounts } from "@/hooks/useAccounts";
+import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { useOnScreenLease } from "@/hooks/useViewLease";
 import { cn } from "@/lib/utils";
 import { GROUP_SLOT_CAP, openGroupTabWithSlots, type GroupSlot } from "@/lib/groupChannel";
 import type { RailSettings, Surface } from "@/lib/moneyRailStorage";
+import { fanInboxGroup } from "@/lib/splitInbox";
 import { Row } from "./MoneyRailRow";
 import { SettingsPanel } from "./MoneyRailSettings";
 import { ROW_H, useRailDock } from "./useRailDock";
@@ -36,6 +38,13 @@ export function MoneyRailPanel({
   } = useMoneyRailFeed({ settings, activeAccounts, open });
   const track = useOnScreenLease("rail");
 
+  const visRows = open ? settings.bigRows : settings.smallRows;
+  const splitAccountIds = useMemo(
+    () => (mounted && visRows > 0 ? [...new Set(merged.map((m) => m.accountId))].sort() : []),
+    [mounted, visRows, merged],
+  );
+  const splitConfigs = useSplitInboxConfigs(splitAccountIds);
+
   const groupSlots = useMemo<GroupSlot[]>(() => distinctPayers(merged, GROUP_SLOT_CAP), [merged]);
 
   const showAccountTag = targetAccountIds.length > 1;
@@ -54,7 +63,6 @@ export function MoneyRailPanel({
   const onMessagesPro = surface === "inbox" || surface === "popup";
   const edgeGap = placed ? dock.y! : onMessagesPro ? 0 : DEFAULT_EDGE_GAP;
   const room = viewportH - edgeGap - chromeH - VIEWPORT_MARGIN;
-  const visRows = open ? settings.bigRows : settings.smallRows;
   const wantH = visRows * ROW_H;
   const bodyH = Math.max(ROW_H, Math.min(wantH, room));
 
@@ -170,6 +178,7 @@ export function MoneyRailPanel({
                 leaseRef={track(m.accountId, key)}
                 m={m}
                 accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
+                inboxGroup={fanInboxGroup(fanId, splitConfigs.get(m.accountId))}
                 reply={fanId ? (replyStates.get(`${m.accountId}:${fanId}`) ?? null) : null}
               />
             );

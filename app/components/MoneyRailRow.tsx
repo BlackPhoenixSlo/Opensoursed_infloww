@@ -36,11 +36,13 @@ function MoneyAge({ accountId, id, createdAt }: { accountId: string; id?: number
 export const Row = memo(function Row({
   m,
   accountLabel,
+  inboxGroup,
   reply,
   leaseRef,
 }: {
   m: MergedItem;
   accountLabel: string | null;
+  inboxGroup?: number | null;
   reply: ReplyState | null;
   leaseRef?: (el: Element | null) => void;
 }) {
@@ -78,6 +80,18 @@ export const Row = memo(function Row({
           <span>{kind}</span>
           <span>·</span>
           <MoneyAge accountId={accountId} id={n.id} createdAt={n.createdAt} />
+          {inboxGroup != null && (
+            <>
+              <span>·</span>
+              <span
+                data-inbox-group={inboxGroup}
+                title={`Split Inbox: Inbox ${inboxGroup}`}
+                className="px-1 rounded bg-bg-elev-1 border border-border tabular-nums"
+              >
+                Inbox {inboxGroup}
+              </span>
+            </>
+          )}
           {accountLabel && (
             <>
               <span>·</span>

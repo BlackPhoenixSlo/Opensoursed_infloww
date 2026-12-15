@@ -1,8 +1,8 @@
 "use client";
 
 
-import { useCallback } from "react";
-import { useMutation, useQueries, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 
 import { cellMode } from "@/lib/cellFlag";
 import { cellScopeToken, firstPageFlight, loadCellMap } from "@/lib/cellMap";
@@ -39,6 +39,47 @@ function readOf(r: UseQueryResult<SplitInboxResponse>): SplitReadState {
   const config = r.data?.config;
   if (config) return { status: "success", config, ...state };
   return { status: r.isError ? "error" : "pending", ...state };
+}
+
+function configOfSplit(data: SplitInboxResponse | undefined): SplitInboxConfig | null {
+  const config = data?.config;
+  return config && typeof config.group_count === "number" ? config : null;
+}
+
+export function useSplitInboxConfig(accountId: string | null, enabled = true): SplitInboxConfig | null {
+  const q = useQuery({
+    ...splitInboxQueryOptions(accountId),
+    enabled: enabled && accountId !== null,
+  });
+  return configOfSplit(q.data);
+}
+
+export function useCachedSplitInboxConfig(accountId: string | null): SplitInboxConfig | null {
+  const q = useQuery({
+    ...splitInboxQueryOptions(accountId),
+    enabled: false,
+  });
+  return configOfSplit(q.data);
+}
+
+export function useSplitInboxConfigs(accountIds: readonly string[]): ReadonlyMap<string, SplitInboxConfig> {
+  const idsKey = useMemo(() => [...new Set(accountIds)].sort().join("\0"), [accountIds]);
+  const ids = useMemo(() => (idsKey ? idsKey.split("\0") : []), [idsKey]);
+  const combine = useCallback(
+    (results: UseQueryResult<SplitInboxResponse>[]): ReadonlyMap<string, SplitInboxConfig> => {
+      const m = new Map<string, SplitInboxConfig>();
+      results.forEach((r, i) => {
+        const cfg = configOfSplit(r.data);
+        if (cfg) m.set(ids[i], cfg);
+      });
+      return m;
+    },
+    [ids],
+  );
+  return useQueries({
+    queries: ids.map((id) => splitInboxQueryOptions(id)),
+    combine,
+  });
 }
 
 type Saved = { configs: Record<string, SplitInboxConfig> };

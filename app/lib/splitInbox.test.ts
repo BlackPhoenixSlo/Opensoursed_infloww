@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
 import {
-  bundleSplitInboxes, groupOf, inboxGate, lockedGroup, effectiveInboxScope, pickEveryModel, seedSplitInbox, splitInboxKey, type InboxSplit, type SplitInboxConfig, type SplitRead,
+  bundleSplitInboxes, fanInboxGroup, groupOf, inboxGate, lockedGroup, effectiveInboxScope, pickEveryModel, seedSplitInbox, splitInboxKey, type InboxSplit, type SplitInboxConfig, type SplitRead,
 } from "./splitInbox";
 
 const config = { group_count: 2, assignments: { f1: 1, f2: 2, f3: 1 } };
@@ -83,6 +83,23 @@ describe("groupOf", () => {
   it.each([[0], [3], [1.5]])("an out-of-range move (%s) falls back to the mod", (moved) => {
     const n = { group_count: 2, assignments: { x: moved } };
     expect(groupOf("x", n)).toBe(groupOf("x", { group_count: 2, assignments: {} }));
+  });
+});
+
+describe("fanInboxGroup", () => {
+  const two = { group_count: 2, assignments: { "9": 2 } };
+  it("returns null unless fanId is present and group_count > 1", () => {
+    expect(fanInboxGroup(null, two)).toBeNull();
+    expect(fanInboxGroup(undefined, two)).toBeNull();
+    expect(fanInboxGroup(9, null)).toBeNull();
+    expect(fanInboxGroup(9, undefined)).toBeNull();
+    expect(fanInboxGroup(9, { group_count: 1, assignments: {} })).toBeNull();
+  });
+
+  it("returns deterministic group and respects explicit assignments when split", () => {
+    expect(fanInboxGroup(9, two)).toBe(2);
+    expect(fanInboxGroup(10, two)).toBe(1);
+    expect(fanInboxGroup(11, two)).toBe(2);
   });
 });
 

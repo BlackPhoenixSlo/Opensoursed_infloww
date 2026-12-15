@@ -35,7 +35,7 @@ export function fanNameOf(c: OFChatItem, profile: OFUserMini | undefined): strin
 
 export const FanRow = memo(function FanRow({
   chat: c, accountId, profile, totalSpendCents, spendCurrency, subscriptionStatus, expiredAt, lastPurchase,
-  lastPpvPurchase, subscribedAt, ppvSent = 0, ppvBought = 0, ppvHighestCents = 0, ppvLowestCents = 0,
+  lastPpvPurchase, subscribedAt, ppvSent = 0, ppvBought = 0, ppvHighestCents = 0, ppvLowestCents = 0, inboxGroup,
   selected: isSelected, oweDot, account, now,
   onSelect, onPressSelect, onPressEnd, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick,
   stale, avatarRing,
@@ -54,6 +54,7 @@ export const FanRow = memo(function FanRow({
   ppvBought?: number;
   ppvHighestCents?: number;
   ppvLowestCents?: number;
+  inboxGroup?: number | null;
   selected: boolean;
   oweDot: boolean;
   account: { color: string; name: string } | null;
@@ -261,6 +262,15 @@ export const FanRow = memo(function FanRow({
             >
               {preview.typing ? <span className="italic">{preview.text}</span> : preview.text}
             </span>
+            {inboxGroup != null && (
+              <span
+                data-inbox-group={inboxGroup}
+                title={`Split Inbox: Inbox ${inboxGroup}`}
+                className={cn(O.inboxTag, "shrink-0 whitespace-nowrap bg-bg-elev-2 text-fg-dim")}
+              >
+                Inbox {inboxGroup}
+              </span>
+            )}
             {ppvMark && (
               <span
                 role="img"

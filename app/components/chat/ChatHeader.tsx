@@ -13,6 +13,7 @@ import { useAccountLabel } from "@/hooks/useAccounts";
 import { useAccountPlatform, useCan, useCapability } from "@/hooks/useCan";
 import { useCachedOFUser } from "@/hooks/useOFUser";
 import { useOnlineFanMembership } from "@/hooks/useOnlineSubscribers";
+import { useSplitInboxConfig } from "@/hooks/useSplitInbox";
 import * as ageClock from "@/lib/ageClock";
 import { relay, type OFChatItem, type OFUserMini } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";
@@ -21,6 +22,7 @@ import { preloadFanList } from "./LazyFanList";
 import { fmtAgo } from "@/lib/format";
 import { MP } from "@/lib/messagesPro";
 import { type AccountPlatform, useFallbackPlatform } from "@/lib/platform";
+import { fanInboxGroup } from "@/lib/splitInbox";
 
 import { HeaderTranslate } from "./HeaderTranslate";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
@@ -92,6 +94,7 @@ export const ChatHeader = memo(function ChatHeader({
   const editNameSlot = cn(MP.chatHeader.editName, verified ? MP.chatHeader.editNameAfterBadge : MP.chatHeader.editNameSlot, "flex-none");
   const mute = useChatMute(accountId, fanId, chat);
   const muteLabel = mute.muted ? "Unmute notifications" : "Mute notifications";
+  const inboxGroup = fanInboxGroup(fanId, useSplitInboxConfig(accountId));
 
   return (
     <header className="bg-[var(--inf-pane,var(--color-panel))]">
@@ -155,6 +158,15 @@ export const ChatHeader = memo(function ChatHeader({
             </span>
           </div>
           <div className={cn(MP.chatHeader.right, "col-start-4 row-start-1 md:row-end-3 justify-self-end flex flex-none items-center")}>
+            {inboxGroup != null && (
+              <span
+                data-inbox-group={inboxGroup}
+                title={`Split Inbox: Inbox ${inboxGroup}`}
+                className={cn(MP.ours.ChatHeader.inboxTag, "shrink-0 whitespace-nowrap bg-bg-elev-1 border-border text-fg-dim")}
+              >
+                Inbox {inboxGroup}
+              </span>
+            )}
             <OpenInNewTabButton accountId={accountId} fanId={fanId} name={name} />
             <div className="lg:hidden">
               <HeaderTranslate accountId={accountId} paneAligned />

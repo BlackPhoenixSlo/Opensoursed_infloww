@@ -599,4 +599,13 @@ describe("FanRow", () => {
       expect(windowOpen).not.toHaveBeenCalled();
     });
   });
+
+  it("shows Inbox N badge only when inboxGroup is set", () => {
+    renderRow({ inboxGroup: 2 });
+    expect(within(row()).getByText("Inbox 2")).toHaveAttribute("data-inbox-group", "2");
+
+    cleanup();
+    renderRow({ inboxGroup: null });
+    expect(within(row()).queryByText(/^Inbox \d+$/)).toBeNull();
+  });
 });

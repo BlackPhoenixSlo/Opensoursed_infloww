@@ -159,8 +159,47 @@ describe("composerDraft", () => {
     });
     it("prices the bundle at its highest suggested price and opens the PPV row", () => {
       const priced = (id: number, cents: number | null) => media(id, { _ai: { suggested_price_cents: cents } });
-      const s = run(draft({ price: "50" }), { type: "pickVault", text: "", picked: [priced(1, 799), priced(2, 1299), priced(3, null)] });
+      const attachment = { type: "pickVault" as const, text: "", picked: [priced(1, 799), priced(2, 1299), priced(3, null)] };
+      const s = run(draft({}), attachment);
+      expect(run(draft({ price: "50", priceOpen: true }), attachment).price).toBe("50");
+      expect(run(draft({ price: "", priceOpen: true }), attachment).price).toBe("12.99");
       expect(s).toMatchObject({ price: "12.99", priceOpen: true });
+    });
+    it("a re-pick refills a price the earlier pick set; a typed price stays", () => {
+      const priced = (id: number, cents: number) => media(id, { _ai: { suggested_price_cents: cents } });
+      const first = run(draft({}), { type: "pickVault", text: "", picked: [priced(1, 500)] });
+      expect(first.price).toBe("5.00");
+      const again = { type: "pickVault" as const, text: "", picked: [priced(1, 500), priced(2, 5000)] };
+      expect(run(first, again).price).toBe("50.00");
+      expect(run(first, { type: "setPrice", raw: "7" }, again).price).toBe("7");
+    });
+    it.each([
+      ["typed 50.00 then a $5 item stays typed", [{ type: "setPrice", raw: "50.00" }], [500], "50.00"],
+      ["pick-filled 50 then a $5 item refills", [], [500], "5.00"],
+      ["pick-filled 50 then a pricier item refills", [], [9000], "90.00"],
+    ] as const)("%s", (_name, between, swapCents, price) => {
+      const priced = (id: number, cents: number) => media(id, { _ai: { suggested_price_cents: cents } });
+      const first = run(draft({}), { type: "pickVault", text: "", picked: [priced(1, 5000)] });
+      const swap = { type: "pickVault" as const, text: "", picked: swapCents.map((c, i) => priced(10 + i, c)) };
+      expect(run(first, ...between, swap).price).toBe(price);
+    });
+    it("recalculates auto-price on removeAttachment, clears on unpriced pick, and keeps retained placeholder metadata", () => {
+      const priced = (id: number, cents: number) => media(id, { _ai: { suggested_price_cents: cents } });
+      const bundle = run(draft({}), { type: "pickVault", text: "", picked: [priced(1, 5000), priced(2, 1000)] });
+      expect(bundle.price).toBe("50.00");
+      const afterRemoveTop = run(bundle, { type: "removeAttachment", id: 1, text: "" });
+      expect(afterRemoveTop.price).toBe("10.00");
+      const afterRemoveAll = run(afterRemoveTop, { type: "removeAttachment", id: 2, text: "" });
+      expect(afterRemoveAll.price).toBe("");
+      const unpricedSwap = run(bundle, { type: "pickVault", text: "", picked: [media(9)] });
+      expect(unpricedSwap.price).toBe("");
+      const placeholderKeep = run(
+        run(draft({}), { type: "pickVault", text: "", picked: [priced(1, 5000)] }),
+        { type: "pickVault", text: "", picked: [media(1), priced(2, 1000)] },
+      );
+      expect(placeholderKeep.price).toBe("50.00");
+      const manualKept = run(bundle, { type: "setPrice", raw: "77" }, { type: "removeAttachment", id: 1, text: "" });
+      expect(manualKept.price).toBe("77");
     });
   });
 });
@@ -447,7 +486,8 @@ describe("afterRefusedSchedule", () => {
   it("only what `sent` leaves is empty: every draft field counts", () => {
     expect(isEmptyDraft(run(FULL, { type: "sent" }))).toBe(true);
     expect(isEmptyDraft(run(FULL, { type: "clear" }))).toBe(true);
-    for (const k of (Object.keys(EMPTY_DRAFT) as (keyof ComposerDraft)[]).filter((k) => k !== "mode" && k !== "pendingScriptSend" && k !== "stepDraft")) {
+    const meta = new Set(["mode", "pendingScriptSend", "stepDraft", "priceFromPick"]);
+    for (const k of (Object.keys(EMPTY_DRAFT) as (keyof ComposerDraft)[]).filter((k) => !meta.has(k))) {
       expect(FULL[k], k).not.toEqual(EMPTY_DRAFT[k]);
       expect(isEmptyDraft({ ...EMPTY_DRAFT, [k]: FULL[k] }), k).toBe(false);
     }

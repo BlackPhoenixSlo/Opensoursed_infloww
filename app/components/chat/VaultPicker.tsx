@@ -15,6 +15,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { revalidateVaultLists, revalidateVaultMediaFirstPage, useChatterFolderAccess, useVaultLists, useVaultMedia } from "@/hooks/useVaultMedia";
 import { useThumbAutoRefresh } from "@/hooks/useThumbAutoRefresh";
 import { SUMMARY_WAIT_MS, useOfRefresh, vaultPickerSource } from "@/hooks/vaultRefresh";
+import { useVaultDriftCheck } from "@/hooks/useVaultDriftCheck";
+import { VaultSyncToast } from "@/components/vault/VaultSyncToast";
 import { useMirrorItems, useOfSearch, useVaultCacheSummary } from "@/hooks/useVaultCacheRead";
 import { useFanHistorySyncBlocking, useFanVaultHistory, type FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import { useVaultMediaStats } from "@/hooks/useVaultMediaStats";
@@ -191,6 +193,11 @@ export function VaultPicker(props: VaultPickerProps) {
   const thumbs = useThumbAutoRefresh(accountId, source, open);
 
   const ofRefresh = useOfRefresh(open ? accountId : null, thumbs);
+  const driftPhase = useVaultDriftCheck({
+    accountId,
+    enabled: open && useLocalVault && mediaGateReady && !cacheSummary.data?.running,
+    activeFolderId: effectiveListId,
+  });
 
   const ofSearch = useOfSearch(accountId, query, useLocalVault);
   const searchingOf = ofSearch.searching;
@@ -1048,6 +1055,7 @@ export function VaultPicker(props: VaultPickerProps) {
           onClose={() => setPreviewMedia(null)}
         />
       )}
+      <VaultSyncToast phase={driftPhase} />
     </PickerDialog>,
     document.body,
   );

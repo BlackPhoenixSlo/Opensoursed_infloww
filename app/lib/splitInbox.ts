@@ -26,6 +26,14 @@ export function groupOf(fanId: FanId, config: SplitInboxConfig): number {
   return r + 1;
 }
 
+export function fanInboxGroup(
+  fanId: FanId | null | undefined,
+  config: SplitInboxConfig | null | undefined,
+): number | null {
+  if (fanId == null || !config || config.group_count <= 1) return null;
+  return groupOf(fanId, config);
+}
+
 export function lockedGroup(config: SplitInboxConfig | null, myGroup: number | null | undefined): number | null {
   if (!config || myGroup == null || config.group_count <= 1) return null;
   return myGroup >= 1 && myGroup <= config.group_count ? myGroup : null;

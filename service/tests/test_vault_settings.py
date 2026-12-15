@@ -9,7 +9,7 @@ import uuid  # noqa: E402
 from datetime import datetime  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
-from sqlalchemy import func, select, update  # noqa: E402
+from sqlalchemy import func, select, text, update  # noqa: E402
 
 import vault_settings  # noqa: E402
 import vault_standard_folders as folders  # noqa: E402
@@ -185,6 +185,18 @@ async def case_price_final_on_marks_rows():
     await vault_settings.put(AID, folder_price_final=False)
     rows, _, _ = await sell.load_rows(AID)
     assert all("folder_final" not in r for r in rows)
+
+
+async def case_partial_put_does_not_clobber_concurrent_switch():
+    import sqlite3
+    await vault_settings.put(AID, folder_price_final=False, standard_folders=False, solo_sequences=True)
+    assert (await vault_settings.load(AID))["solo_sequences"] is True
+    with sqlite3.connect(str(_harness.DB_PATH)) as con:
+        con.execute("UPDATE vault_account_settings SET solo_sequences = 0 WHERE account_id = ?", (AID,))
+        con.commit()
+    got = await vault_settings.put(AID, folder_price_final=True)
+    assert got["folder_price_final"] is True and got["solo_sequences"] is False, got
+    await vault_settings.put(AID, folder_price_final=False, solo_sequences=True)
 
 
 _harness.run()

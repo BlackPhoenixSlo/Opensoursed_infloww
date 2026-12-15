@@ -142,35 +142,63 @@ def _adopt_legacy_file() -> None:
         log.exception("secrets_store: could not adopt the legacy secrets file")
 
 
+class SecretsStoreReadError(RuntimeError):
+    pass
+
+
+_LAST_READ_ERROR: bool = False
+
+
+def clear_read_error() -> None:
+    global _LAST_READ_ERROR
+    _LAST_READ_ERROR = False
+
+
+def read_failed() -> bool:
+    return _LAST_READ_ERROR
+
+
 def _load() -> dict:
     # stat() by path still answers when out of descriptors; on an unreadable file keep the last answer, since {} would silently swap the access gate's token to the env default.
-    global _CACHE
+    global _CACHE, _LAST_READ_ERROR
     stamp = _stamp()
     if stamp is None:
         _CACHE = None
+        _LAST_READ_ERROR = False
         return {}
     cached = _CACHE
     if cached is not None and cached[0] == stamp:
+        if cached[1] is None:
+            _LAST_READ_ERROR = True
+            return {}
+        _LAST_READ_ERROR = False
         return dict(cached[1])
     try:
         with open(_PATH, "r", encoding="utf-8") as fh:
             data = json.load(fh)
     except FileNotFoundError:
         _CACHE = None
+        _LAST_READ_ERROR = False
         return {}
     except OSError:
         # Last good parse beats "no secrets set", which would silently swap the access gate's token.
         log.warning("secrets.json could not be opened — serving last known good",
                     exc_info=True)
-        return dict(cached[1]) if cached is not None else {}
+        _LAST_READ_ERROR = True
+        if cached is not None and cached[1] is not None:
+            return dict(cached[1])
+        return {}
     except Exception:  # pragma: no cover — a corrupt file must not crash callers
         log.warning("secrets.json unreadable — ignoring", exc_info=True)
-        _CACHE = (stamp, {})
+        _CACHE = (stamp, None)
+        _LAST_READ_ERROR = True
         return {}
     if not isinstance(data, dict):
-        _CACHE = (stamp, {})
+        _CACHE = (stamp, None)
+        _LAST_READ_ERROR = True
         return {}
     _CACHE = (stamp, data)
+    _LAST_READ_ERROR = False
     return dict(data)
 
 

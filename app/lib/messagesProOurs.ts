@@ -57,6 +57,8 @@ export const OURS = {
   },
   FanTabs: {
     tabPick: "gap-2",
+    creatorAvatar: "size-4 rounded-sm",
+    creatorAvatarInitial: "text-[8px] font-extrabold",
   },
   OpenInNewWindowMenu: {
     place: "mt-1 z-30",
@@ -66,13 +68,13 @@ export const OURS = {
     notifPanel: "left-4 top-12.5 w-[min(560px,calc(100vw-2rem))] max-h-[min(72vh,calc(var(--vvh)-8rem))]",
   },
   FanListHeader: {
-    menuPlace: "right-0 mt-1 z-30",
+    menuPlace: "right-0 mt-1 z-50",
   },
   FanListFilters: {
     chipAge: "ml-1 text-[10px]",
-    gearMenuPlace: "left-0 max-md:left-2.75 max-md:top-9 mt-1 z-30",
-    menuPlaceStart: "left-0 mt-1 z-30",
-    sortMenuPlace: "left-2.75 mt-1 z-30",
+    gearMenuPlace: "left-0 max-md:left-2.75 max-md:top-9 mt-1 z-50",
+    menuPlaceStart: "left-0 mt-1 z-50",
+    sortMenuPlace: "left-2.75 mt-1 z-50",
     gear: "border min-w-9 min-h-9 md:min-w-0 md:min-h-0",
     sortButton: "rounded-md min-w-9 min-h-9 md:min-w-0 md:min-h-0",
     rowPull: "-mt-2",
@@ -86,11 +88,12 @@ export const OURS = {
     accountChip: "text-[10px] leading-none px-1.5 py-0.5 rounded-full max-w-[40%]",
     pickMark: "-top-1 -left-1 size-4 rounded-full border",
     ppvChip: "rounded px-1 text-[10px] leading-4 tabular-nums",
+    inboxTag: "rounded px-1 text-[10px] leading-4 font-medium tabular-nums",
   },
   FanListBulkBar: {
     bar: "gap-1 px-2 py-1.5 text-[12px] border-t",
     button: "h-6 px-2 rounded-md border min-h-9 md:min-h-0",
-    menuPlace: "left-0 mt-1 z-30",
+    menuPlace: "left-0 mt-1 z-50",
   },
   FanList: {
     sentinel: "h-10 px-2 text-[11px]",
@@ -104,6 +107,10 @@ export const OURS = {
   },
   ChatHeader: {
     rightIcon: "size-10 md:size-7.5 rounded-[7px]",
+    inboxTag: "rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none tabular-nums",
+  },
+  OnlineFansPanel: {
+    inboxTag: "rounded px-1 text-[10px] leading-4 font-medium tabular-nums",
   },
   FanAvatarMenu: {
     place: "left-2 right-2 md:right-auto mt-1 z-40",

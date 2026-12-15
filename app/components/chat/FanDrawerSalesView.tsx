@@ -272,7 +272,7 @@ export function VideoScrubThumb({
     <button
       type="button"
       onClick={(e) => { e.stopPropagation(); onClick(); }}
-      onMouseEnter={canHover ? () => hover.start(0, thumb.durationSec, thumb.rawVideoUrl) : undefined}
+      onMouseEnter={canHover ? () => hover.start(0, thumb.durationSec, thumb.rawVideoUrl, accountId) : undefined}
       onMouseLeave={canHover ? () => hover.stop() : undefined}
       className="relative shrink-0 w-20 h-20 rounded-md bg-bg-elev-2 border border-border overflow-hidden group"
       title={canHover ? "Hover to scrub, click to play" : "Tap to play"}

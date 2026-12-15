@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { CheckCircle2, Download, Upload, TriangleAlert } from "lucide-react";
 
 import { IfButton, IfModal } from "@/components/ui/infloww";
@@ -12,15 +12,34 @@ import {
 } from "@/components/growth/copyDialogState";
 import { creatorName, knownCreatorName } from "@/components/growth/ScriptsParts";
 import { cellMode } from "@/lib/cellFlag";
+import { controlCell, currentCellMap, refreshCellMap } from "@/lib/cellMap";
+import { templateHrefFor, templateLinkInit, templateLinkReducer } from "@/components/growth/excelTemplateLink";
 import type { AccountMeta } from "@/lib/relay";
 
 const TEMPLATE = "/admin/saved-replies/import-template";
 
 export function ExcelImportDialog({ accountId, onClose }: { accountId: string | null; onClose: () => void }) {
   const [file, setFile] = useState<File | null>(null);
+  const [link, dispatchLink] = useReducer(
+    templateLinkReducer,
+    null,
+    () => templateLinkInit(cellMode() && !accountId ? (currentCellMap()?.control ?? null) : null),
+  );
   const input = useRef<HTMLInputElement>(null);
   const upload = useImportSavedReplies(accountId);
   const result = upload.data;
+
+  useEffect(() => {
+    if (!cellMode() || accountId || link.status !== "loading") return;
+    let live = true;
+    const lookup = link.attempt > 0 ? refreshCellMap(true).then((m) => m.control ?? null) : controlCell();
+    void lookup
+      .then((c) => { if (live) dispatchLink({ type: "resolved", cell: c }); })
+      .catch(() => { if (live) dispatchLink({ type: "failed" }); });
+    return () => { live = false; };
+  }, [accountId, link.status, link.attempt]);
+
+  const templateHref = templateHrefFor(TEMPLATE, cellMode(), accountId, link);
 
   if (result) {
     return (
@@ -62,10 +81,21 @@ export function ExcelImportDialog({ accountId, onClose }: { accountId: string | 
       </>}
     >
       <p className="mb-2">Step1: Download the script template and fill in the data:</p>
-      <a href={cellMode() && accountId ? `${TEMPLATE}?account_id=${encodeURIComponent(accountId)}` : TEMPLATE} download="Script Templates.xlsx"
-        className="mb-1 inline-flex items-center gap-2 text-accent hover:opacity-90">
-        <Download size={18} aria-hidden />Script templates.xlsx
-      </a>
+      {templateHref ? (
+        <a href={templateHref} download="Script Templates.xlsx"
+          className="mb-1 inline-flex items-center gap-2 text-accent hover:opacity-90">
+          <Download size={18} aria-hidden />Script templates.xlsx
+        </a>
+      ) : link.status === "error" ? (
+        <div role="alert" className="mb-1 inline-flex items-center gap-2 text-xs text-err">
+          <span>Could not resolve template download link.</span>
+          <button type="button" onClick={() => dispatchLink({ type: "retry" })} className="underline">Retry</button>
+        </div>
+      ) : (
+        <span className="mb-1 inline-flex items-center gap-2 text-fg-dim">
+          <Download size={18} aria-hidden />Preparing template link…
+        </span>
+      )}
       <p className="mb-4 text-xs text-fg-dim">
         Each sheet is a tag. Row 1 names the columns: name (up to 64 characters), text (up to 1000) and note (up to
         246). At most 1000 scripts a sheet; a name the Creator already has is skipped.

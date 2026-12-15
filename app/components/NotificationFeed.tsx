@@ -247,11 +247,12 @@ export function FeedStatus({ loading, error, empty, size = "bell", onRetry }: {
 }
 
 export function Row({
-  n, accountId, accountLabel, size = "bell",
+  n, accountId, accountLabel, inboxGroup, size = "bell",
 }: {
   n: NotificationItem;
   accountId: string;
   accountLabel: string | null;
+  inboxGroup?: number | null;
   size?: NotifSize;
 }) {
   const user = n.user || n.fromUser || {};
@@ -288,6 +289,20 @@ export function Row({
           page ? "text-[12px] text-muted" : "text-[10px] text-fg-dim",
         )}>
           <span>{fmtTime(n.createdAt)}</span>
+          {inboxGroup != null && (
+            <>
+              <span>·</span>
+              <span
+                data-inbox-group={inboxGroup}
+                title={`Split Inbox: Inbox ${inboxGroup}`}
+                className={page
+                  ? "rounded-[4px] bg-bg-elev-2 px-1.5 text-[11px] font-medium text-fg-dim tabular-nums"
+                  : "px-1 rounded bg-bg-elev-1 border border-border tabular-nums"}
+              >
+                Inbox {inboxGroup}
+              </span>
+            </>
+          )}
           {accountLabel && (
             <>
               <span>·</span>

@@ -26,7 +26,9 @@ import {
   useNudgePreview,
   useNudgeSavePending,
   effectiveConfig,
+  formatNudgeBulkError,
   nudgeDraftKey,
+  NudgeBulkWriteError,
   type NudgeConfig,
 } from "@/hooks/useNudgeConfig";
 import {
@@ -181,7 +183,10 @@ export default function NudgeOnlineTab({
       const r = await bulkM.mutateAsync({ account_ids: picked, config });
       dispatch({ type: "bulkMsg", msg: `Shared to ${r.count} model${r.count === 1 ? "" : "s"} (${r.enabled ? "on" : "off"}); each kept its own images.` });
     } catch (e) {
-      dispatch({ type: "bulkMsg", msg: `Failed: ${(e as Error)?.message || "unknown error"}` });
+      const msg = e instanceof NudgeBulkWriteError
+        ? formatNudgeBulkError(e, (id) => accounts.find((a) => a.id === id)?.nickname || id)
+        : `Failed: ${(e as Error)?.message || "unknown error"}`;
+      dispatch({ type: "bulkMsg", msg });
     }
   }
 

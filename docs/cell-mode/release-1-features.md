@@ -115,7 +115,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `ef905bcfaadde4df`).
+(short form: `fbb2ad2077ddc7ba`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -674,7 +674,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Chat with a fan (works; 54 routes, 2 jobs, 4 send kinds)</summary>
+<details><summary>Chat with a fan (works; 55 routes, 2 jobs, 4 send kinds)</summary>
 
 - `DELETE /api/of/v2/chats/{chat_id}`
 - `DELETE /api/of/v2/chats/{chat_id}/hide`
@@ -685,6 +685,7 @@ Generated from `service/cell_features.json` by
 - `DELETE /api/of/v2/messages/{message_id}/bookmark`
 - `DELETE /api/of/v2/messages/{message_id}/like`
 - `DELETE /api/of/v2/messages/{message_id}/pin/user/{user_id}`
+- `GET /admin/auto-mute/status`
 - `GET /admin/fan-replies/{account_id}`
 - `GET /admin/fans/{account_id}/by-ids`
 - `GET /admin/fans/{account_id}/spend-batch`
@@ -899,7 +900,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Vault library (works; 68 routes, 1 job)</summary>
+<details><summary>Vault library (works; 69 routes, 1 job)</summary>
 
 - `DELETE /admin/vault-ai/category-icons/{category}`
 - `DELETE /admin/vault-ai/internal-folders/{folder_id}`
@@ -937,6 +938,7 @@ Generated from `service/cell_features.json` by
 - `GET /api/of/v2/vault/media/{media_id}`
 - `PATCH /admin/vault-ai/items/{media_id}`
 - `POST /admin/vault-ai/category-icons/{category}`
+- `POST /admin/vault-ai/check-drift`
 - `POST /admin/vault-ai/collect`
 - `POST /admin/vault-ai/collect/continue`
 - `POST /admin/vault-ai/collect/stop`
@@ -1052,8 +1054,12 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Stats and reports per Creator (works; 50 routes, 1 job)</summary>
+<details><summary>Stats and reports per Creator (works; 54 routes, 1 job)</summary>
 
+- `GET /admin/backup/sales/{kind}.csv`
+- `GET /admin/left-creators/backup/{kind}.csv`
+- `GET /admin/left-creators/sales`
+- `GET /admin/left-creators/{account_id}/sales.csv`
 - `GET /admin/reports/catalogue`
 - `GET /admin/reports/files/{file_id}`
 - `GET /admin/stats/attribution-coverage`

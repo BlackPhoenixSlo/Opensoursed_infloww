@@ -11,12 +11,14 @@ import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useAccessChangeNotices } from "@/hooks/useAccessChangeNotices";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
+import { useCachedSplitInboxConfig } from "@/hooks/useSplitInbox";
 import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { proxyImage } from "@/lib/mediaUrl";
 import { onNotice } from "@/lib/notices";
 import { onNotificationClick } from "@/lib/notificationLink";
 import { labelFor, stickerFor } from "@/lib/notifText";
 import { dispatchNotifCleared } from "@/lib/notifSettings";
+import { fanInboxGroup } from "@/lib/splitInbox";
 import {
   TOAST_TTL_MS,
   dismissToast,
@@ -38,6 +40,8 @@ function InboxRealtimeListener() {
 }
 
 function ToastCard({ t }: { t: Toast }) {
+  const splitConfig = useCachedSplitInboxConfig(t.accountId);
+  const inboxGroup = fanInboxGroup(t.user?.id, splitConfig);
   const avatar = proxyImage(t.user?.avatar ?? null, t.accountId, null, 120);
   const ring = t.msgNotif
     ? "ring-2 ring-red-500 shadow-lg"
@@ -75,7 +79,18 @@ function ToastCard({ t }: { t: Toast }) {
           <span className="text-fg-dim">{t.text}</span>
         </div>
         <div className="text-[10px] text-fg-dim mt-0.5 flex items-center justify-between gap-2">
-          <span>{t.msgNotif ? moreLabel(t.msgNotif.creator, t.msgNotif.more) : labelFor(t.typeKey, t.rawType)}</span>
+          <span className="flex items-center gap-1.5 min-w-0">
+            <span className="truncate">{t.msgNotif ? moreLabel(t.msgNotif.creator, t.msgNotif.more) : labelFor(t.typeKey, t.rawType)}</span>
+            {inboxGroup != null && (
+              <span
+                data-inbox-group={inboxGroup}
+                title={`Split Inbox: Inbox ${inboxGroup}`}
+                className="shrink-0 px-1 rounded bg-bg-elev-1 border border-border tabular-nums"
+              >
+                Inbox {inboxGroup}
+              </span>
+            )}
+          </span>
           {t.href && (
             <span className="text-fg-dim/80 hover:text-fg underline underline-offset-2">
               Open chat ↗

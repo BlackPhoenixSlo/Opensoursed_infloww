@@ -519,4 +519,93 @@ describe("FanListFilters", () => {
     expect(cb.onActiveChange).toHaveBeenCalledTimes(2);
     expect(cb.onActiveChange).toHaveBeenLastCalledWith({ kind: "folder", listId: "700000002" });
   });
+
+  it("clamps the Custom inbox menu maxHeight to the visible .h-chat / viewport bottom and updates on resize", async () => {
+    const user = userEvent.setup();
+    const models = Array.from({ length: 16 }, (_, i) => ({
+      accountId: `m${i}`,
+      name: `Model ${i + 1}`,
+      groupCount: i % 5 === 0 ? 2 : 1,
+      pick: i % 5 === 0 ? 1 : null,
+      locked: false,
+      failed: false,
+    }));
+    let innerH = 774;
+    let chatBottom = 774;
+    const anchorBottom = 256;
+
+    const origInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    const origVisualViewport = Object.getOwnPropertyDescriptor(window, "visualViewport");
+    Object.defineProperty(window, "innerHeight", { configurable: true, get: () => innerH });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: null });
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("h-chat")) {
+        return { top: 0, bottom: chatBottom, left: 0, right: 400, width: 400, height: chatBottom, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.classList.contains("relative") && this.classList.contains("flex-1")) {
+        return { top: 222, bottom: anchorBottom, left: 11, right: 200, width: 189, height: 34, x: 11, y: 222, toJSON: () => ({}) } as DOMRect;
+      }
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    try {
+      renderWithProviders(
+        <div className="h-chat">
+          <FanListFilters
+            active={{ kind: "builtin", key: "all" }}
+            unreadCount={0}
+            activeCount={0}
+            oweReplyCount={0}
+            pinnedFolders={[]}
+            hasLists={false}
+            showInboxSelector
+            groupCount={2}
+            group={null}
+            groupCustom
+            inboxModels={models}
+            fetching={false}
+            markingAll={false}
+            hasUnread
+            keepDrawerOpen
+            blurMode="off"
+            compactMedia
+            sortMode="recent"
+            chips={chipsFor("onlyfans")}
+            onActiveChange={vi.fn()}
+            onOpenFolderPicker={vi.fn()}
+            onRefresh={vi.fn()}
+            onMarkAllRead={vi.fn()}
+            onKeepDrawerOpenChange={vi.fn()}
+            onBlurModeChange={vi.fn()}
+            onCompactMediaChange={vi.fn()}
+            onSortModeChange={vi.fn()}
+            onOpenSplitInbox={vi.fn()}
+            onGroupChange={vi.fn()}
+            onModelGroupChange={vi.fn()}
+            onSelectChats={vi.fn()}
+          />
+        </div>,
+      );
+
+      await user.click(within(filterRow()).getByRole("button", { name: "Custom" }));
+      const menu = screen.getByRole("region", { name: "Inboxes" });
+      expect(menu).toHaveClass("z-50");
+      expect(menu.style.maxHeight).toBe("min(72vh, 502px)");
+
+      innerH = 800;
+      chatBottom = 700;
+      fireEvent(window, new Event("resize"));
+      expect(menu.style.maxHeight).toBe("min(72vh, 428px)");
+
+      innerH = 667;
+      chatBottom = 667;
+      fireEvent(window, new Event("resize"));
+      expect(menu.style.maxHeight).toBe("min(72vh, 395px)");
+    } finally {
+      rectSpy.mockRestore();
+      if (origInnerHeight) Object.defineProperty(window, "innerHeight", origInnerHeight);
+      if (origVisualViewport) Object.defineProperty(window, "visualViewport", origVisualViewport);
+    }
+  });
 });

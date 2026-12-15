@@ -10,6 +10,7 @@ from typing import Any, Iterable
 from sqlalchemy import String, and_, case, func, or_, select, type_coerce
 
 MAX_GROUPS = 9
+DEFAULT_GROUP_COUNT = 2
 DEFAULT_TAB = "split_inbox_default"
 
 _configs: dict[str, dict[str, Any]] = {}
@@ -23,7 +24,7 @@ def save_lock(account_id: str) -> asyncio.Lock:
 
 
 def unset() -> dict[str, Any]:
-    return {"group_count": 1, "assignments": {}, "chatter_groups": {}}
+    return {"group_count": DEFAULT_GROUP_COUNT, "assignments": {}, "chatter_groups": {}}
 
 
 def _is_int(v: Any) -> bool:

@@ -25,6 +25,7 @@ from typing import Any
 from sqlalchemy import case, func, literal, select
 
 from db.models import VaultItem
+from jsonsafe import load_json
 
 FACET_LIMIT = 30
 MAX_TAGS = 8
@@ -60,6 +61,51 @@ def _valid(col, empty: str):
     return case((func.json_valid(col), col), else_=literal(empty))
 
 
+_SEARCH_FIELDS = (
+    "acts", "body_focus", "toys", "clothing_items", "beats", "clothing_state",
+    "penetration", "position", "setting", "camera", "primary_folder",
+)
+
+
+def _overridden(field: str):
+    metadata = _valid(VaultItem.operator_overrides_json, "{}")
+    return func.json_type(metadata, f"$.{field}").is_not(None)
+
+
+def corrected_search_text():
+    tags_edited = _overridden("tags")
+    description_edited = _overridden("description")
+    ai = _valid(VaultItem.ai_fields_json, "{}")
+    parts = [
+        VaultItem.tags, VaultItem.description,
+        case((description_edited, ""), else_=VaultItem.video_description),
+        *(func.json_extract(ai, f"$.{key}") for key in _SEARCH_FIELDS if key != "primary_folder"),
+        case((tags_edited, ""), else_=func.json_extract(ai, "$.primary_folder")),
+    ]
+    text = literal("")
+    for part in parts:
+        text = text + " " + func.coalesce(part, "")
+    return case((tags_edited | description_edited, text), else_=VaultItem.search_text)
+
+
+def rebuild_search_text(item, changes):
+    def value(name):
+        return changes.get(name, getattr(item, name))
+
+    metadata = load_json(value("operator_overrides_json"), {}) or {}
+    ai = load_json(value("ai_fields_json"), {}) or {}
+    if not isinstance(ai, dict):
+        ai = {}
+    parts = [
+        value("description"),
+        None if "description" in metadata else value("video_description"),
+        *_as_list(value("tags")), value("notes"), *_as_list(value("of_terms")),
+    ]
+    parts.extend(ai.get(key) for key in _SEARCH_FIELDS
+                 if key != "primary_folder" or "tags" not in metadata)
+    return " ".join(str(part) for part in parts if part).lower()
+
+
 def tag_match(tag: str):
     col = func.json_each(_valid(VaultItem.tags, "[]")).table_valued("value")
     ai = func.json_each(_valid(VaultItem.ai_fields_json, "{}"), "$.tags").table_valued("value")
@@ -73,7 +119,7 @@ def tag_match(tag: str):
     esc = json.dumps(tag)[1:-1]
     if esc != tag:
         pre = pre | (func.instr(raw, esc) > 0)
-    return pre & (in_col | in_ai | folder)
+    return pre & (in_col | (~_overridden("tags") & (in_ai | folder)))
 
 
 def tags_where(tags: list[str]) -> list:
@@ -82,7 +128,12 @@ def tags_where(tags: list[str]) -> list:
 
 def facet_rows_stmt(where: list):
     ai = _valid(VaultItem.ai_fields_json, "{}")
-    return select(VaultItem.tags, func.json_extract(ai, "$.tags"), func.json_extract(ai, "$.primary_folder")).where(*where)
+    edited = _overridden("tags")
+    return select(
+        VaultItem.tags,
+        case((edited, None), else_=func.json_extract(ai, "$.tags")),
+        case((edited, None), else_=func.json_extract(ai, "$.primary_folder")),
+    ).where(*where)
 
 
 def _as_list(raw: Any) -> list:

@@ -6,6 +6,7 @@ import { cellMode } from "@/lib/cellFlag";
 import { useCellMap } from "@/lib/cellMap";
 import { cellToken, groupByCell } from "@/lib/cellInbox";
 import { chatRowKey } from "@/lib/chatsCache";
+import type { FanId } from "@/lib/fanId";
 import { fanName, fanSources } from "@/lib/fanName";
 import { relay, type OFChatItem } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -15,7 +16,7 @@ const PAGE_SIZE = 100;
 type Page = { list: OFChatItem[]; hasMore?: boolean };
 const nameOf = (row: OFChatItem) => fanName(fanSources(row.withUser, undefined), row.withUser.id);
 
-export function AiRepliesList({ accountIds, names, selected, onSelect, narrow, search, sortedRowsRef }: {
+export function AiRepliesList({ accountIds, names, selected, onSelect, narrow, search, sortedRowsRef, inboxGroupOf }: {
   accountIds: readonly string[];
   names: ReadonlyMap<string, string>;
   selected: FanListSelection | null;
@@ -23,6 +24,7 @@ export function AiRepliesList({ accountIds, names, selected, onSelect, narrow, s
   narrow: (rows: OFChatItem[]) => OFChatItem[];
   search: string;
   sortedRowsRef?: { current: readonly OFChatItem[] };
+  inboxGroupOf?: (accountId: string, fanId: FanId) => number | null;
 }) {
   const cells = cellMode();
   const map = useCellMap();
@@ -138,13 +140,25 @@ export function AiRepliesList({ accountIds, names, selected, onSelect, narrow, s
         const replied = new Date(row.__lastAiReplyAt!);
         const creator = names.get(accountId) ?? accountId;
         const time = replied.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+        const inboxGroup = inboxGroupOf?.(accountId, row.withUser.id) ?? null;
         return (
           <button key={chatRowKey(row)} type="button" aria-pressed={active}
             aria-label={`${nameOf(row)} ${creator} AI replied ${time}`}
             className={cn("block w-full px-4 py-3 text-left border-b border-border hover:bg-bg-elev-1", active && "bg-bg-elev-1")}
             onClick={() => onSelect({ accountId, fanId: row.withUser.id, chat: row })}>
             <span className="block truncate text-sm font-medium">{nameOf(row)}</span>
-            <span className="block truncate text-xs text-fg-dim">{creator}</span>
+            <span className="flex items-center gap-1.5 text-xs text-fg-dim">
+              <span className="truncate">{creator}</span>
+              {inboxGroup != null && (
+                <span
+                  data-inbox-group={inboxGroup}
+                  title={`Split Inbox: Inbox ${inboxGroup}`}
+                  className="shrink-0 rounded bg-bg-elev-2 px-1 text-fg-dim tabular-nums"
+                >
+                  Inbox {inboxGroup}
+                </span>
+              )}
+            </span>
             <span className="block text-xs text-accent">AI replied {time}</span>
           </button>
         );

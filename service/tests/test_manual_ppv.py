@@ -24,7 +24,7 @@ _CACHED_QUEUE = 555000222
 def _msg(fan_id, message_id, cents, *, paid=False, purchased=False, **extra):
     return Message(account_id=_A, fan_id=fan_id, message_id=message_id, direction=extra.pop("direction", "out"),
                    price_cents=cents, is_paid=paid, purchased_at=datetime(2026, 12, 1) if purchased else None,
-                   created_at=datetime(2026, 12, 1), **extra)
+                   created_at=extra.pop("created_at", datetime(2026, 12, 1)), **extra)
 
 
 async def _seed():
@@ -141,6 +141,34 @@ def test_postgres_form_has_no_sqlite_only_sql():
         assert token not in sql, (token, sql)
     assert "CAST(o.raw_json AS JSONB) ->> 'queueId'" in sql and "CAST(mass_runs.queue_id AS VARCHAR)" in sql, sql
     assert "CAST(mass_broadcast_cache.queue_id AS VARCHAR)" in sql, sql
+
+
+def test_unbought_streak_counts_manual_only_since_last_buy():
+    async def go():
+        await _seed()
+        async with get_session() as s:
+            emp = await manual_ppv.automation_emp()
+            human = Employee(display_name="Human", is_active=True)
+            s.add(human)
+            await s.flush()
+            f_seq = 91099
+            t = datetime(2026, 12, 1, 10, 1)
+            s.add_all([
+                _msg(f_seq, 1, 1000, paid=False, created_at=datetime(2026, 12, 1, 10, 0)),
+                _msg(f_seq, 2, 1000, paid=True, created_at=t),
+                _msg(f_seq, 3, 1000, paid=False, created_at=t),
+                _msg(f_seq, 4, 1000, paid=False, created_at=datetime(2026, 12, 1, 10, 3),
+                     raw_json=json.dumps({"isFromQueue": True})),
+                _msg(f_seq, 5, 1000, paid=False, created_at=datetime(2026, 12, 1, 10, 4),
+                     sent_by_employee_id=human.id, raw_json=json.dumps({"isFromQueue": True})),
+                _msg(f_seq, 6, 1000, paid=False, created_at=datetime(2026, 12, 1, 10, 5)),
+            ])
+            await s.commit()
+            assert await manual_ppv.unbought_streak(s, _A, f_seq, emp) == 2
+            assert await manual_ppv.unbought_streak(s, _A, _F2, emp) == 2
+            assert await manual_ppv.unbought_streak(s, _A, _F3, emp) == 0
+            assert await manual_ppv.unbought_streak(s, _A, _F1 + 999, emp) == 0
+    asyncio.run(go())
 
 
 if __name__ == "__main__":

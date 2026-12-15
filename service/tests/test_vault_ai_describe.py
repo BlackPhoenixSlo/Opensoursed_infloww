@@ -842,6 +842,66 @@ async def case_escalation_failure_still_reports_the_paid_refusal() -> None:
             assert row.describe_status == "failed", row.describe_status
 
 
+async def case_describe_all_rejects_retired_t3_fields():
+    aid = _fresh_account()
+    await _seed_account(aid)
+    await _seed_items(aid, [1], kind="photo")
+    for bad_body in (
+        {"account_id": aid, "ai_media": True},
+        {"account_id": aid, "refresh_model": True},
+        {"account_id": aid, "quoted_ids": []},
+        {"account_id": aid, "quoted_ids": [1]},
+        {"account_id": aid, "expected_model": ""},
+        {"account_id": aid, "expected_model": "grok-4.7-vision-openrouter"},
+    ):
+        try:
+            await vault_ai_vision.describe_all(bad_body)
+        except HTTPException as exc:
+            assert exc.status_code == 400 and exc.detail["error"] == "stale_describe_request", (bad_body, exc.detail)
+        else:
+            raise AssertionError(f"expected 400 for retired field {bad_body}")
+    assert aid not in vault_ai_vision._describe_running
+
+
+async def case_failed_redescribe_keeps_described_status():
+    aid = _fresh_account()
+    await _seed_account(aid)
+    await _seed_items(aid, [50], kind="photo")
+    await vault_ai_vision._write_item(aid, 50, describe_status="described", description="good")
+    await vault_ai_vision._write_item(aid, 50, describe_status="refused")
+    row = await _get(aid, 50)
+    assert row.describe_status == "described", row.describe_status
+
+
+async def case_blank_frame_diagnostic_is_rejected_and_keeps_prior():
+    aid = _fresh_account()
+    await _seed_account(aid)
+    await _seed_items(aid, [51], kind="video")
+    await vault_ai_vision._write_item(aid, 51, describe_status="described", video_description="good caption",
+                                      ai_fields_json=json.dumps({"description": "good caption", "_jev": video_jev()}))
+    orig_imgs, orig_chat = vault_frames.collect, llm_client.chat
+
+    async def _imgs(*_a, **_kw):
+        from types import SimpleNamespace
+        return SimpleNamespace(ok=True, images=["data:image/jpeg;base64,AAAA"], reason=None)
+
+    async def _chat(**_kw):
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            content=json.dumps({"description": "The frame is entirely solid black with no visible content.", "tags": ["dark"]}),
+            cost_cents=2, call_id=19,
+        )
+
+    vault_frames.collect, llm_client.chat = _imgs, _chat
+    try:
+        out = await vault_ai_vision._describe_one(aid, 51, jev_res={"status": "ok"})
+    finally:
+        vault_frames.collect, llm_client.chat = orig_imgs, orig_chat
+    assert out["ok"] is False and out["status"] == "refused", out
+    row = await _get(aid, 51)
+    assert row.describe_status == "described" and row.video_description == "good caption", (row.describe_status, row.video_description)
+
+
 _harness.run(
     case_describe_all_refuses_to_start_over_the_cap,
     case_concurrent_describe_all_presses_start_one_sweep,
@@ -864,4 +924,7 @@ _harness.run(
     case_audio_is_never_a_describe_candidate,
     case_flags_failure_stays_in_todo,
     case_a_dead_collect_stops_claiming_it_is_running,
+    case_describe_all_rejects_retired_t3_fields,
+    case_failed_redescribe_keeps_described_status,
+    case_blank_frame_diagnostic_is_rejected_and_keeps_prior,
 )

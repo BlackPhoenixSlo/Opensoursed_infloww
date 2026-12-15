@@ -235,4 +235,43 @@ def case_coverage_table():
     assert d.DESCRIBE_TARGET == 1000
 
 
+def case_build_describe_update_preserves_prior_caption_on_empty_desc():
+    now = datetime(2026, 12, 15, 0, 0, 0)
+    for is_video, col in ((False, "description"), (True, "video_description")):
+        vals = d.build_describe_update(
+            is_video,
+            {"description": "   ", "tags": ["lace"]},
+            prev_ai={"description": "existing caption"},
+            locked=(),
+            overrides={},
+            used_model="qwen3-vl-30b",
+            n_frames=1,
+            pv="v2",
+            fixable=(),
+            call_id=7,
+            now=now,
+        )
+        assert col not in vals, (col, vals)
+        assert json.loads(vals["ai_fields_json"])["description"] == "existing caption"
+    synth = d.build_describe_update(
+        True,
+        {"description": "synthesized detector prose", "tags": ["lace"]},
+        prev_ai={"description": "existing video caption"},
+        locked=(),
+        overrides={},
+        used_model="qwen3-vl-30b",
+        n_frames=3,
+        pv="v2",
+        fixable=(),
+        call_id=8,
+        now=now,
+        had_prose=False,
+    )
+    assert "video_description" not in synth, synth
+    assert json.loads(synth["ai_fields_json"])["description"] == "existing video caption"
+    assert "existing video caption" in synth["search_text"]
+    assert d.blank_frame("The frame is entirely solid black with no visible content.", True)
+    assert not d.blank_frame("She wears a black dress in the bedroom.", True)
+
+
 _harness.run()

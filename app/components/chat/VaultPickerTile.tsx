@@ -54,6 +54,7 @@ function startHoverIntent(
   id: number,
   duration: number,
   rawUrl: string | null,
+  accountId: string | null,
   posterUrls?: string[],
 ) {
   if (posterUrls && typeof Image !== "undefined") {
@@ -63,7 +64,7 @@ function startHoverIntent(
       pre.src = u;
     }
   }
-  hover.start(id, duration, rawUrl);
+  hover.start(id, duration, rawUrl, accountId);
 }
 
 export interface VaultPickerTileProps {
@@ -347,7 +348,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
       onPointerEnter={(e) => {
         if (e.pointerType === "touch" || live) return;
         if (m.type === "video") {
-          startHoverIntent(hover, m.id, m.duration ?? 0, rawVideoSrc,
+          startHoverIntent(hover, m.id, m.duration ?? 0, rawVideoSrc, accountId,
             drmOnly ? posterFrames.map((u, idx) => posterSrcFor(u, idx)).slice(pv.posterStart) : undefined);
         } else if (m.type === "photo") photoHover.start(m, e.currentTarget);
       }}

@@ -10,14 +10,17 @@ import { useAppCreator } from "@/contexts/PageCreatorContext";
 import { useAccounts } from "@/hooks/useAccounts";
 import { useTheme } from "@/hooks/useTheme";
 import { useFlags } from "@/components/shell/useFlags";
-import { relay, relayFile, type AccountMeta } from "@/lib/relay";
+import { cellMode } from "@/lib/cellFlag";
+import { groupByCell } from "@/lib/cellInbox";
+import { controlCell, loadCellMap, perRelay } from "@/lib/cellMap";
+import { relay, relayFile, type AccountMeta, type RelayContext } from "@/lib/relay";
 import { saveBlob } from "@/lib/saveFile";
 import { fanDeepLinkHref, isPopoutRoute } from "@/lib/popoutRoute";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { isChatterOnly } from "@/lib/session";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import {
-  appFocusOf, assistantReducer, canGeneralOf, HISTORY_LIMIT, historyFromRows, initialAssistantState,
+  appFocusOf, assistantReducer, canGeneralOf, HISTORY_LIMIT, historyFromParts, initialAssistantState,
   sendFocusOf, settledFrom, settledFromError, threadsOf, turnsOf,
   type AskResponse, type AssistantCore, type Focus, type HistoryRow, type ThreadSummary, type Turn,
 } from "./assistantReducer";
@@ -73,6 +76,23 @@ export interface AssistantState extends Pick<AssistantCore, "hydrated" | "open" 
 
 // Not crypto.randomUUID: it needs a secure context and a phone on the LAN over http has none.
 const newThreadId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
+async function reportTarget(
+  recipe: Record<string, unknown>,
+  employeeId: number | null,
+): Promise<{ ctx: RelayContext } | { error: string }> {
+  if (!cellMode()) return { ctx: { employeeId } };
+  const creators = Array.isArray(recipe.creators)
+    ? recipe.creators.filter((c): c is string => typeof c === "string" && c.length > 0) : [];
+  if (creators.length === 1) return { ctx: { employeeId, accountId: creators[0] } };
+  const m = await loadCellMap();
+  const groups = creators.length > 1 ? groupByCell(creators, m) : [];
+  const cellId = creators.length > 1 && groups.length === 1 && groups[0][1].length === creators.length
+    ? groups[0][0]
+    : creators.length === 0 && m.cells.length === 1 ? m.cells[0] : null;
+  if (cellId) return { ctx: { employeeId, cellId } };
+  return { error: "Reports across multiple Cells aren't supported yet — ask for one Creator at a time." };
+}
 
 const AssistantContext = createContext<AssistantState | null>(null);
 const NO_ACCOUNTS: AccountMeta[] = [];
@@ -159,8 +179,10 @@ export function AssistantProvider({
   useEffect(() => {
     if (!wantHistory) return;
     dispatch({ type: "history_requested" });
-    relay.get<{ turns: HistoryRow[] }>(`/admin/assistant/history?limit=${HISTORY_LIMIT}`)
-      .then((body) => dispatch({ type: "history_loaded", turns: historyFromRows(body), principal: asWho }))
+    perRelay((cellId) => (cellId
+      ? relay.get<{ turns: HistoryRow[] }>(`/admin/assistant/history?limit=${HISTORY_LIMIT}`, { cellId })
+      : relay.get<{ turns: HistoryRow[] }>(`/admin/assistant/history?limit=${HISTORY_LIMIT}`)))
+      .then((parts) => dispatch({ type: "history_loaded", turns: historyFromParts(parts), principal: asWho }))
       .catch(() => dispatch({ type: "history_failed" }));
   }, [wantHistory, asWho]);
 
@@ -171,10 +193,11 @@ export function AssistantProvider({
     dispatch({ type: "asked", id, question, ts: new Date().toISOString(), thread, accountId, fromDo: sentByDo });
     try {
       // No `role` or history in the body: the server derives who is asking from the session and reads the thread's earlier turns itself.
+      const cellId = accountId ? null : await controlCell();
       const r = await relay.post<AskResponse>(
         "/admin/assistant/ask",
         accountId ? { question, account_id: accountId, thread_id: thread } : { question, thread_id: thread },
-        { accountId, employeeId },
+        { accountId, employeeId, ...(cellId ? { cellId } : {}) },
       );
       dispatch(settledFrom(id, r));
     } catch (e) {
@@ -216,7 +239,12 @@ export function AssistantProvider({
     const slots = exportRun.draft.slots;
     const body = exportRunBody(slots);
     if (!slots || !body) { doDispatch({ type: "fail", msg: "Some names didn't match — fix them and ask again" }); return; }
-    relayFile("/admin/reports/run", { employeeId }, body)
+    Promise.resolve()
+      .then(() => reportTarget(body.recipe, employeeId))
+      .then((target) => {
+        if ("error" in target) throw new Error(target.error);
+        return relayFile("/admin/reports/run", target.ctx, body);
+      })
       .then(async ({ blob, name }) => {
         const file = name || slots.filename;
         await saveBlob(file, blob);
@@ -235,10 +263,11 @@ export function AssistantProvider({
     const thread = previous && doThread.current ? doThread.current : (doThread.current = newThreadId());
     doDispatch({ type: "draft", id, request, accountId });
     try {
+      const cellId = accountId ? null : await controlCell();
       const r = await relay.post<DoDraft>(
         "/admin/assistant/draft",
         { request, ...(accountId ? { account_id: accountId } : {}), thread_id: thread, ...(previous ? { previous } : {}) },
-        { accountId, employeeId },
+        { accountId, employeeId, ...(cellId ? { cellId } : {}) },
       );
       doDispatch({ type: "drafted", id, draft: draftFrom(r, accountId) });
     } catch (e) {

@@ -38,6 +38,13 @@ describe("mirror of the Front door in fleet.py", () => {
     expect(routeOf("/admin/settings/applied", h({ "X-Account-Id": "42" }))).toBe("account");
     expect(routeOf("/admin/settings/applied?cell=s02", h())).toBe("cell");
     expect(routeOf("/admin/users/llm-key-status", h({ "X-Cell-Id": "s02" }))).toBe("cell");
+    expect(routeOf("/chatter/me/accounts", h())).toBe("control");
+    expect(routeOf("/chatter/me/accounts", h({ "X-Cell-Id": "s02" }))).toBe("cell");
+    expect(routeOf("/chatter/me/accounts?cell=s02", h())).toBe("cell");
+    expect(routeOf("/chatter/me/accounts", h({ "X-Cell-Id": "s02" }), "POST")).toBe("control");
+    expect(routeOf("/chatter/me", h({ "X-Cell-Id": "s02" }))).toBe("control");
+    expect(routeOf("/livez", h())).toBe("control");
+    expect(routeOf("/livez?cell=s02", h())).toBe("cell");
     expect(routeOf("/admin/settings/general?cell=s02", h(), "PUT")).toBe("control");
     expect(routeOf("/admin/errors", h())).toBeNull();
     expect(routeOf("/admin/errors?cell=s02", h())).toBe("cell");

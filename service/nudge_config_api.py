@@ -14,6 +14,7 @@ from auth import assert_account_owned
 from automation_rules_api import ensure_kind_rule
 from db.engine import get_session
 from db.models import AccountAiConfig
+import cell_mode
 import permissions
 import platforms
 
@@ -256,6 +257,7 @@ async def put_nudge_config_bulk(body: _BulkBody = Body(...)) -> dict[str, Any]:
     save syncs, only when sent (`enabled` in the reply: null when not)."""
     if not body.account_ids:
         raise HTTPException(422, "account_ids cannot be empty")
+    cell_mode.assert_owned_here(body.account_ids)
     for aid in body.account_ids:
         # 403 on any non-owned id before any write.
         assert_account_owned(aid)

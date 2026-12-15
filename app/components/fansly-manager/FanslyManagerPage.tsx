@@ -10,7 +10,7 @@ import { FanslyLists } from "@/components/fansly-manager/FanslyLists";
 import { FanslyNotifications } from "@/components/fansly-manager/FanslyNotifications";
 import { FanslyScheduled } from "@/components/fansly-manager/FanslyScheduled";
 import { NotAvailable } from "@/components/shell/NotAvailable";
-import { useFlags } from "@/components/shell/useFlags";
+import { useFlag } from "@/components/shell/useFlags";
 import { EmptyState, IfCreatorSelect, InflowwPageHeader, useCreatorParam } from "@/components/ui/infloww";
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import type { NavLink } from "@/lib/nav";
@@ -25,15 +25,15 @@ export const BODIES: Record<string, (p: { accountId: string }) => React.ReactNod
 };
 
 export function FanslyManagerPage({ link }: { link: Pick<NavLink, "href" | "label" | "flag"> }) {
-  const flags = useFlags();
+  const flagEnabled = useFlag(link.flag);
   const loaded = useAccounts().isSuccess;
   const active = useActiveAccounts();
   const accounts = useMemo(() => active.filter((a) => accountPlatform(a) === "fansly"), [active]);
   const [accountId, setAccountId] = useCreatorParam(accounts);
   const Body = BODIES[link.href];
 
-  if (link.flag && !flags) return <div className="p-4"><TableSkeleton rows={6} /></div>;
-  if (link.flag && !flags?.[link.flag]) return <NotAvailable label={link.label} />;
+  if (link.flag && flagEnabled === undefined) return <div className="p-4"><TableSkeleton rows={6} /></div>;
+  if (link.flag && !flagEnabled) return <NotAvailable label={link.label} />;
   return (
     <div className="flex min-h-[calc(100dvh-var(--shell-top,56px))] flex-col bg-bg">
       <InflowwPageHeader

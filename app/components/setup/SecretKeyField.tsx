@@ -31,7 +31,11 @@ export default function SecretKeyField({
           {k.label}
         </label>
         {k.set ? (
-          <Badge color="ok">set{k.source === "env" ? " · via env" : " · via UI"}</Badge>
+          k.unsetCells?.length ? (
+            <Badge color="warn">set · missing on {k.unsetCells.join(", ")}</Badge>
+          ) : (
+            <Badge color="ok">set{k.source === "env" ? " · via env" : " · via UI"}</Badge>
+          )
         ) : (
           <Badge color="muted">not set</Badge>
         )}

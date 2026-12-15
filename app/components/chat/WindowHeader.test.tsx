@@ -28,4 +28,28 @@ describe("WindowHeader data-strip-rows", () => {
     rerender(<WindowHeader actions={null} tabs={false} accountId={null} />);
     expect(region().getAttribute("data-strip-rows")).toBe("1");
   });
+
+  it("renders the optional left slot only when tabs=false while keeping the 44px single-row bar", () => {
+    const { rerender } = render(
+      <WindowHeader actions={null} left={<span data-testid="left-slot">Pinned</span>} accountId={null} />,
+    );
+    const region = screen.getByRole("region", { name: "Window header" });
+    expect(screen.queryByTestId("mp-header-left")).toBeNull();
+    expect(screen.queryByTestId("left-slot")).toBeNull();
+    expect(region.className).toContain("h-auto");
+
+    rerender(<WindowHeader actions={null} tabs={false} left={<span data-testid="left-slot">Pinned</span>} accountId={null} />);
+    expect(screen.getByTestId("mp-header-left")).toContainElement(screen.getByTestId("left-slot"));
+    expect(screen.getByTestId("mp-header-left")).toHaveClass("items-end");
+    expect(region.getAttribute("data-strip-rows")).toBe("1");
+    expect(region.className).toContain("h-11");
+    expect(region.className).not.toContain("h-auto");
+
+    rerender(
+      <WindowHeader actions={null} tabs={false} leftAlign="center" left={<span data-testid="left-slot">Model</span>} accountId={null} />,
+    );
+    expect(screen.getByTestId("mp-header-left")).toHaveClass("self-center", "items-center");
+    expect(region.getAttribute("data-strip-rows")).toBe("1");
+    expect(region.className).toContain("h-11");
+  });
 });

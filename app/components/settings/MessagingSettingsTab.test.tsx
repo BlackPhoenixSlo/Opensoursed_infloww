@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { jsonRes, renderWithProviders } from "@/test-utils";
-import MessagingSettingsTab from "@/components/settings/MessagingSettingsTab";
+import MessagingSettingsTab, { mergeAutoMuteStatus } from "@/components/settings/MessagingSettingsTab";
 
 type Call = { method: string; url: string; body: unknown };
 
 const URL = "/admin/settings/messaging";
 const APPLIED = "/admin/settings/applied";
+const MUTE_STATUS = "/admin/auto-mute/status";
 const STORED = { ai_translation: false, prompt: "p".repeat(2001) };
 const SWITCH = "Enable AI translation in Messages Pro for employees in your organization";
 const MUTE = "Auto-mute fans who never buy";
@@ -17,6 +18,7 @@ const MUTE_DEFAULTS = { auto_mute_never_buyers: true, auto_mute_min_ppvs: 50 };
 let fetchMock: ReturnType<typeof vi.fn>;
 let getReply: () => Response | Promise<Response>;
 let putReply: (body: unknown) => Response | Promise<Response>;
+let statusReply: () => Response | Promise<Response>;
 let ppvLevels: boolean;
 
 function calls(): Call[] {
@@ -24,7 +26,7 @@ function calls(): Call[] {
     method: (init?.method ?? "GET") as string,
     url: String(url),
     body: init?.body ? JSON.parse(String(init.body)) : undefined,
-  })).filter((c) => !c.url.startsWith(APPLIED));
+  })).filter((c) => !c.url.startsWith(APPLIED) && !c.url.startsWith(MUTE_STATUS));
 }
 const puts = () => calls().filter((c) => c.method === "PUT");
 const settle = () => new Promise((r) => setTimeout(r, 20));
@@ -33,11 +35,13 @@ beforeEach(() => {
   ppvLevels = true;
   getReply = () => jsonRes({ tab: "messaging", config: STORED });
   putReply = (body) => jsonRes({ tab: "messaging", config: body });
+  statusReply = () => jsonRes({ enabled_on_host: true, muted: 0, unmuted: 0, by_hand: 0, failed: 0, last_run_at: null, recent: [] });
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url === URL && method === "GET") return getReply();
     if (url === URL && method === "PUT") return putReply(JSON.parse(String(init?.body)));
     if (url.startsWith(APPLIED)) return jsonRes({ messaging: ppvLevels ? { ai_translation: true, ppv_levels: true } : { ai_translation: true } });
+    if (url.startsWith(MUTE_STATUS)) return statusReply();
     return jsonRes({ detail: "unmocked" }, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -222,5 +226,81 @@ describe("MessagingSettingsTab", () => {
     await settle();
     expect(puts()).toEqual([]);
     expect(minInput()).toHaveValue(50);
+  });
+
+  it("shows auto-mute status counts, last run, and recent muted fans inside the auto-mute card", async () => {
+    statusReply = () => jsonRes({
+      enabled_on_host: true,
+      active_creators: 2,
+      total_creators: 2,
+      muted: 12,
+      unmuted: 2,
+      by_hand: 1,
+      failed: 0,
+      last_run_at: "2026-12-15T12:00:00Z",
+      recent: [
+        { account_id: "acct-1", account_name: "Ashley", fan_id: 533340073, fan_name: "Lil Choco", sent: 52, state: "muted", changed_at: "2026-12-15T12:00:00Z" },
+      ],
+    });
+    await mountLoaded();
+    const box = await screen.findByTestId("auto-mute-status");
+    expect(box).toHaveTextContent("Active (all OF creators, every 6h)");
+    expect(box).toHaveTextContent("Muted: 12");
+    expect(box).toHaveTextContent("Unmuted: 2");
+    expect(box).toHaveTextContent("Left to chatter: 1");
+    expect(within(box).getByRole("link", { name: "Lil Choco" })).toHaveAttribute("href", "/messages-pro/acct-1/533340073");
+    expect(box).toHaveTextContent("Ashley");
+    expect(box).toHaveTextContent("52 PPVs");
+  });
+
+  it("shows Disabled on host, partial creator coverage, and status error notice honestly", async () => {
+    statusReply = () => jsonRes({
+      enabled_on_host: false, active_creators: 0, total_creators: 2,
+      muted: 0, unmuted: 0, by_hand: 0, failed: 0, last_run_at: null, recent: [],
+    });
+    await mountLoaded();
+    expect(await screen.findByTestId("auto-mute-status")).toHaveTextContent("Disabled on host");
+    cleanup();
+
+    statusReply = () => jsonRes({
+      enabled_on_host: true, active_creators: 1, total_creators: 2,
+      muted: 0, unmuted: 0, by_hand: 0, failed: 0, last_run_at: null, recent: [],
+    });
+    await mountLoaded();
+    expect(await screen.findByTestId("auto-mute-status")).toHaveTextContent("Active (1/2 OF creators, every 6h)");
+    cleanup();
+
+    statusReply = () => jsonRes({
+      enabled_on_host: true, active_creators: 0, total_creators: 2,
+      muted: 0, unmuted: 0, by_hand: 0, failed: 0, last_run_at: null, recent: [],
+    });
+    await mountLoaded();
+    expect(await screen.findByTestId("auto-mute-status")).toHaveTextContent("Inactive (0 eligible OF creators)");
+    cleanup();
+
+    statusReply = () => jsonRes({ detail: "boom" }, 500);
+    await mountLoaded();
+    expect(await screen.findByText("Auto-mute status unavailable.")).toBeInTheDocument();
+  });
+
+  it("mergeAutoMuteStatus orders sub-ms ISO timestamps and large string fan IDs accurately", () => {
+    const merged = mergeAutoMuteStatus([
+      {
+        enabled_on_host: true, active_creators: 1, total_creators: 2,
+        muted: 1, unmuted: 0, by_hand: 0, failed: 0, last_run_at: "2026-12-15T12:00:00.123001Z",
+        recent: [{ account_id: "a1", account_name: "A1", fan_id: "900719925474099312", fan_name: "F1", sent: 50, state: "muted", changed_at: "2026-12-15T12:00:00.123001Z" }],
+      },
+      {
+        enabled_on_host: false, active_creators: 0, total_creators: 1,
+        muted: 2, unmuted: 1, by_hand: 0, failed: 1, last_run_at: "2026-12-15T12:00:00.123999Z",
+        recent: [{ account_id: "a2", account_name: "A2", fan_id: "900719925474099313", fan_name: "F2", sent: 51, state: "unmuted_bought", changed_at: "2026-12-15T12:00:00.123999Z" }],
+      },
+    ]);
+    expect(merged.enabled_on_host).toBe(true);
+    expect(merged.all_enabled_on_host).toBe(false);
+    expect(merged.last_run_at).toBe("2026-12-15T12:00:00.123999Z");
+    expect(merged.recent.map((r) => r.fan_id)).toEqual(["900719925474099313", "900719925474099312"]);
+    expect(merged.active_creators).toBe(1);
+    expect(merged.total_creators).toBe(3);
   });
 });

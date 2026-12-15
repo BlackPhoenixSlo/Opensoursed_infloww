@@ -70,7 +70,9 @@ def _holds(user_id: str, account_id: str) -> bool:
 
 def case_other_user_needs_password() -> None:
     r = _revoke(BOB, SHARED, {}, cookies=_cookie(ALICE))
-    assert r.status_code == 403 and r.json()["detail"] == "wrong admin password", (r.status_code, r.text)
+    assert r.status_code == 403 and r.json()["detail"] == "master account required", (r.status_code, r.text)
+    r = _revoke(BOB, SHARED, {"admin_password": "test-admin-password"}, cookies=_cookie(ALICE))
+    assert r.status_code == 403 and r.json()["detail"] == "master account required", (r.status_code, r.text)
     r = _revoke(ALICE, SHARED, {}, cookies=_cookie(BOSS))
     assert r.status_code == 403, (r.status_code, r.text)
     r = _revoke(ALICE, SHARED, {})
@@ -80,6 +82,8 @@ def case_other_user_needs_password() -> None:
 
 def case_wrong_password_on_self_still_refused() -> None:
     r = _revoke(ALICE, SHARED, {"admin_password": "nope"}, cookies=_cookie(ALICE))
+    assert r.status_code == 403, (r.status_code, r.text)
+    r = _revoke(ALICE, SHARED, {"admin_password": "nope"}, cookies=_cookie(BOSS))
     assert r.status_code == 403 and r.json()["detail"] == "wrong admin password", (r.status_code, r.text)
     assert _holds(ALICE, SHARED)
 
@@ -166,7 +170,7 @@ def case_retry_finishes_cleanup_after_grant_commit() -> None:
         assert not _holds(ALICE, RETRY) and asyncio.run(pins()) == [ALICE]
     finally:
         asyncio.run(clear_fault())
-    r = _revoke(BOB, RETRY, {"admin_password": "test-admin-password"}, cookies=_cookie(BOB))
+    r = _revoke(BOB, RETRY, {"admin_password": "test-admin-password"}, cookies=_cookie(BOSS))
     assert r.status_code == 200, r.text
     r = _revoke(ALICE, RETRY, {"only_if_shared": True}, cookies=_cookie(ALICE))
     assert r.status_code == 200 and asyncio.run(pins()) == [], r.text
@@ -174,7 +178,7 @@ def case_retry_finishes_cleanup_after_grant_commit() -> None:
 
 def case_self_revoke_without_password_needs_only_if_shared() -> None:
     r = _revoke(ALICE, SOLO, {}, cookies=_cookie(ALICE))
-    assert r.status_code == 403 and r.json()["detail"] == "wrong admin password", (r.status_code, r.text)
+    assert r.status_code == 403 and r.json()["detail"] == "master account required", (r.status_code, r.text)
     r = _revoke(ALICE, SOLO, {"only_if_shared": False}, cookies=_cookie(ALICE))
     assert r.status_code == 403, (r.status_code, r.text)
     assert _holds(ALICE, SOLO)
@@ -193,7 +197,7 @@ def case_password_path_unchanged() -> None:
     with patch.dict("os.environ", env), patch.object(
         httpx, "AsyncClient", side_effect=lambda **kw: real_client(**kw, transport=httpx.MockTransport(control)),
     ):
-        r = _revoke(BOB, GONE, {"admin_password": "test-admin-password"}, cookies=_cookie(ALICE))
+        r = _revoke(BOB, GONE, {"admin_password": "test-admin-password"}, cookies=_cookie(BOSS))
     assert seen == [("POST", "http://control.cells.test/fleet/leak-watches/drop",
                      b'{"platform":"onlyfans","account_id":"710004"}')], seen
     assert r.status_code == 200, (r.status_code, r.text)

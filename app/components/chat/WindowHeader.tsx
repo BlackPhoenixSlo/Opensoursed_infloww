@@ -126,9 +126,11 @@ function HeaderControls({ actions, translate, rows }: {
   );
 }
 
-export function WindowHeader({ actions, tabs = true, accountId }: {
+export function WindowHeader({ actions, tabs = true, left, leftAlign = "end", accountId }: {
   actions?: ReactNode;
   tabs?: boolean;
+  left?: ReactNode;
+  leftAlign?: "end" | "center";
   accountId: string | null;
 }) {
   const { pref, setTwoRows } = useTwoRows();
@@ -140,6 +142,14 @@ export function WindowHeader({ actions, tabs = true, accountId }: {
     <div role="region" aria-label="Window header" data-strip-rows={tabs ? stripRows : 1} className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
       {tabs && <AllModelsTab />}
       {tabs && <CreatorTabs pref={pref} onRows={setStripRows} />}
+      {!tabs && left && (
+        <div
+          data-testid="mp-header-left"
+          className={cn("flex flex-1 min-w-0", leftAlign === "center" ? "self-center items-center" : "items-end")}
+        >
+          {left}
+        </div>
+      )}
       <HeaderControls actions={actions} translate={translate} rows={tabs ? rows : null} />
     </div>
   );

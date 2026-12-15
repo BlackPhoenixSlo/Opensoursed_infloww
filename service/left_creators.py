@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import codecs
 import contextlib
+import csv
+import gzip
+import io
 import logging
 import os
 import sqlite3
+import zlib
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Literal
@@ -12,7 +19,8 @@ from typing import Annotated, Literal
 import httpx
 from fastapi import APIRouter, Header
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StrictStr, ValidationError
+from pydantic import BaseModel, StrictBool, StrictInt, StrictStr, ValidationError, field_validator, model_validator
+from sqlalchemy import text as sa_text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import cell_mode
@@ -32,20 +40,61 @@ _sweep_retry: set[str] = set()
 _LEGACY = bool(os.environ.get("OI_LEGACY_CELL"))
 
 
-async def _record(conn, account_id: str, platform: str, by_user_id: str | None, link_gen: int | None = None) -> None:
+async def _record(conn, account_id: str, platform: str, by_user_id: str | None, link_gen: int | None = None,
+                  left_at: datetime | None = None) -> datetime:
     from db.models import LeftCreator
 
-    row = {"account_id": account_id, "platform": platform, "left_at": datetime.utcnow(), "by_user_id": by_user_id,
-           "link_gen": link_gen}
+    row = {"account_id": account_id, "platform": platform, "left_at": left_at or datetime.utcnow(),
+           "by_user_id": by_user_id, "link_gen": link_gen}
     await conn.execute(sqlite_insert(LeftCreator).values(**row).on_conflict_do_update(
         index_elements=["account_id"], set_={k: v for k, v in row.items() if k != "account_id"}))
+    return row["left_at"]
 
 
-async def record(account_id: str, platform: str, by_user_id: str | None) -> None:
+async def record(account_id: str, platform: str, by_user_id: str | None, left_at: datetime | None = None) -> None:
     from db.engine import engine
 
     async with engine.begin() as conn:
-        await _record(conn, account_id, platform, by_user_id)
+        await _record(conn, account_id, platform, by_user_id, left_at=left_at)
+
+
+async def build_sales(account_id: str, *, with_watermark: bool = False) -> dict:
+    import sales_archive
+    from db.engine import engine
+
+    try:
+        async with engine.connect() as conn:
+            return await sales_archive.build(conn, account_id, with_watermark=with_watermark)
+    except Exception:
+        log.exception("Could not archive the sales of Creator %s; leave refused", account_id)
+        raise cell_mode.refusal(503, "sales_archive_failed", account_id=account_id) from None
+
+
+async def _store_sales(sales: dict, platform: str, by_user_id: str | None, left_at: datetime,
+                       *, only_if_newer: bool = False) -> None:
+    import sales_archive
+    from db.engine import engine
+
+    try:
+        async with engine.begin() as conn:
+            await sales_archive.store(conn, sales, platform, by_user_id, left_at, only_if_newer=only_if_newer)
+    except Exception:
+        log.exception("Could not store the sales archive of Creator %s:%s", platform, sales["account_id"])
+        raise cell_mode.refusal(503, "sales_archive_failed", account_id=sales["account_id"]) from None
+
+
+async def _drop_sales(account_id: str, left_at: datetime) -> None:
+    from db.engine import engine
+    from db.models import CreatorSalesArchive
+
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(CreatorSalesArchive.__table__.delete().where(
+                CreatorSalesArchive.account_id == account_id,
+                CreatorSalesArchive.left_at == left_at,
+            ))
+    except Exception:
+        log.exception("Could not roll back staged sales archive of Creator %s", account_id)
 
 
 @dataclass(frozen=True)
@@ -121,6 +170,7 @@ class Leave:
     by_user_id: str
     here: bool
     data_cell: bool
+    left_at: datetime | None = None
 
     async def finish(self) -> None:
         import accounts
@@ -128,35 +178,108 @@ class Leave:
 
         if self.here:
             try:
-                await accounts.tear_down(self.account_id, tell_control=not self.data_cell, keep_mark=self.data_cell)
-            except Exception:
+                await accounts.tear_down(
+                    self.account_id,
+                    tell_control=not self.data_cell,
+                    keep_mark=self.data_cell,
+                    drop_sales_left_at=None if self.data_cell else self.left_at,
+                )
+            except BaseException as exc:
                 if not account_purge.pending(self.account_id):
+                    if not self.data_cell and self.left_at is not None:
+                        await _drop_sales(self.account_id, self.left_at)
+                    raise
+                if not isinstance(exc, Exception):
                     raise
                 log.exception("Local cleanup of %s:%s will resume", self.platform, self.account_id)
         if not self.data_cell and not _LEGACY:
             try:
-                await record(self.account_id, self.platform, self.by_user_id)
+                await record(self.account_id, self.platform, self.by_user_id, self.left_at)
             except Exception:
                 log.exception("Could not record departure of Creator %s:%s", self.platform, self.account_id)
 
 
-async def begin(account_id: str, platform: str, by_user_id: str) -> Leave:
-    from db import account_purge
+class _AbortedLeave(Exception):
+    pass
 
-    await account_purge.mark(account_id)
-    return Leave(account_id=account_id, platform=platform, by_user_id=by_user_id, here=True, data_cell=False)
+
+async def begin(account_id: str, platform: str, by_user_id: str, sales: dict | None = None,
+                *, before_mark=None) -> Leave | None:
+    import sales_archive
+    from db import account_purge
+    from db.engine import engine
+    from db.models import AccountPurge
+
+    left_at = datetime.utcnow() if sales is not None else None
+    watermark = sales.pop("_watermark", None) if sales is not None else None
+    try:
+        async with engine.connect() as conn:
+            await conn.exec_driver_sql("BEGIN IMMEDIATE")
+            try:
+                if sales is not None:
+                    if watermark is not None and await sales_archive.sales_watermark(conn, account_id) != watermark:
+                        sales = await sales_archive.build(conn, account_id)
+                    try:
+                        await sales_archive.store(conn, sales, platform, by_user_id, left_at)
+                    except Exception:
+                        log.exception("Could not store the sales archive of Creator %s:%s", platform, account_id)
+                        raise cell_mode.refusal(503, "sales_archive_failed", account_id=account_id) from None
+                if before_mark is not None and not await before_mark():
+                    raise _AbortedLeave
+                await conn.execute(sqlite_insert(AccountPurge).values(
+                    account_id=account_id, requested_at=datetime.utcnow(),
+                ).on_conflict_do_nothing(index_elements=["account_id"]))
+                await conn.commit()
+            except BaseException:
+                await conn.rollback()
+                raise
+        account_purge._pending.add(account_id)
+    except _AbortedLeave:
+        return None
+    return Leave(account_id=account_id, platform=platform, by_user_id=by_user_id, here=True, data_cell=False,
+                 left_at=left_at)
+
+
+async def _current_watermark(account_id: str) -> tuple[int, ...]:
+    import sales_archive
+    from db.engine import engine
+
+    async with engine.connect() as conn:
+        return await sales_archive.sales_watermark(conn, account_id)
+
+
+_MAX_LEAVE_SYNC_ATTEMPTS = 3
 
 
 async def leave_via_control(account_id: str, platform: str, by_user_id: str) -> Leave:
     import accounts
+    import sales_archive
     from db import account_purge
 
-    await _ask_control(account_id, platform, by_user_id, await asyncio.to_thread(creator_links.get, account_id))
-    async with account_purge.write_guard(account_id, require_registered=False):
-        here = accounts.get_account(account_id) is not None
-        if here:
+    gen = await asyncio.to_thread(creator_links.get, account_id)
+    for _ in range(_MAX_LEAVE_SYNC_ATTEMPTS):
+        wire = None
+        watermark = None
+        if sales_archive.enabled():
+            sales = await build_sales(account_id, with_watermark=True)
+            watermark = sales.pop("_watermark", None)
+            if creator_links.newer_than(await asyncio.to_thread(creator_links.get, account_id), gen):
+                raise cell_mode.refusal(409, "stale", account_id=account_id)
+            wire = {**sales, "csv_gz": base64.b64encode(sales["csv_gz"]).decode()}
+        await _ask_control(account_id, platform, by_user_id, gen, wire)
+        async with account_purge.write_guard(account_id, require_registered=False):
+            here = accounts.get_account(account_id) is not None
+            if not here:
+                return Leave(account_id=account_id, platform=platform, by_user_id=by_user_id,
+                             here=False, data_cell=True)
+            if watermark is not None:
+                cur_wm = await _current_watermark(account_id)
+                if cur_wm != watermark and any(cur_wm):
+                    continue
             await account_purge.mark(account_id)
-    return Leave(account_id=account_id, platform=platform, by_user_id=by_user_id, here=here, data_cell=True)
+            return Leave(account_id=account_id, platform=platform, by_user_id=by_user_id,
+                         here=True, data_cell=True)
+    raise cell_mode.refusal(409, "sales_changed", account_id=account_id)
 
 
 class _Relinked(Exception):
@@ -187,25 +310,57 @@ def _refusal(r: httpx.Response) -> tuple[str | None, object]:
 class _LeaveApproval(BaseModel):
     left: Literal[True]
     link_gen: creator_links.LinkGen | None
+    sales_stored: bool = False
 
 
-async def _ask_control(account_id: str, platform: str, by_user_id: str | None, gen: int | None) -> None:
-    url = os.environ.get("OI_CELL_CONTROL_URL", "").rstrip("/")
-    if not url:
-        raise cell_mode.refusal(503, "control_unreachable", account_id=account_id, why="OI_CELL_CONTROL_URL unset")
-    headers = {"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"}
-    body = {"platform": platform, "account_id": account_id, "by_user_id": by_user_id, "link_gen": gen}
+async def _probe_sales_archive(c: httpx.AsyncClient, url: str, headers: dict[str, str],
+                               platform: str, account_id: str) -> None:
     try:
-        async with httpx.AsyncClient(timeout=CALL_TIMEOUT_S) as c:
-            r = await c.post(f"{url}/fleet/accounts/left", json=body, headers=headers)
+        r = await c.post(f"{url}/fleet/accounts/left", json={"probe": "sales_archive"}, headers=headers)
     except httpx.HTTPError as e:
         log.warning("Cells: Control unreachable for the leave of %s:%s: %s", platform, account_id, e)
         raise cell_mode.refusal(503, "control_unreachable", account_id=account_id) from None
     if r.status_code == 200:
         try:
-            _LeaveApproval.model_validate_json(r.content)
+            if r.json().get("sales_archive") is True:
+                return
+        except (ValueError, AttributeError):
+            pass
+        log.error("Cells: Control did not confirm sales archive support for %s:%s", platform, account_id)
+        raise cell_mode.refusal(503, "sales_archive_not_stored", account_id=account_id)
+    if r.status_code == 422:
+        log.error("Cells: Control does not support sales archives yet for %s:%s", platform, account_id)
+        raise cell_mode.refusal(503, "sales_archive_not_stored", account_id=account_id)
+    log.error("Cells: Control answered %d to sales archive probe for %s:%s: %s",
+              r.status_code, platform, account_id, r.text[:200])
+    raise cell_mode.refusal(503, "control_unreachable", account_id=account_id, status=r.status_code)
+
+
+async def _ask_control(account_id: str, platform: str, by_user_id: str | None, gen: int | None,
+                       sales: dict | None = None, *, legacy: bool = False) -> None:
+    url = os.environ.get("OI_CELL_CONTROL_URL", "").rstrip("/")
+    if not url:
+        raise cell_mode.refusal(503, "control_unreachable", account_id=account_id, why="OI_CELL_CONTROL_URL unset")
+    headers = {"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"}
+    body = {"platform": platform, "account_id": account_id, "by_user_id": by_user_id, "link_gen": gen,
+            **({"sales": sales} if sales is not None else {}),
+            **({"legacy": True} if legacy else {})}
+    async with httpx.AsyncClient(timeout=CALL_TIMEOUT_S) as c:
+        if sales is not None:
+            await _probe_sales_archive(c, url, headers, platform, account_id)
+        try:
+            r = await c.post(f"{url}/fleet/accounts/left", json=body, headers=headers)
+        except httpx.HTTPError as e:
+            log.warning("Cells: Control unreachable for the leave of %s:%s: %s", platform, account_id, e)
+            raise cell_mode.refusal(503, "control_unreachable", account_id=account_id) from None
+    if r.status_code == 200:
+        try:
+            approval = _LeaveApproval.model_validate_json(r.content)
         except ValidationError:
             raise cell_mode.refusal(503, "control_unreachable", account_id=account_id) from None
+        if sales is not None and not approval.sales_stored:
+            log.error("Cells: Control approved the leave of %s:%s without storing its sales", platform, account_id)
+            raise cell_mode.refusal(503, "sales_archive_not_stored", account_id=account_id)
         return
     refusal, current = _refusal(r)
     if refusal == "stale":
@@ -260,7 +415,7 @@ async def resend_legacy_once(path: str) -> bool:
                 await asyncio.to_thread(_ack_legacy, path, aid, platform)
                 log.info("Cells: dropped legacy leave of %s:%s (registered again)", platform, aid)
             else:
-                await _ask_control(aid, platform, uid, None)
+                await _ask_control(aid, platform, uid, None, legacy=True)
                 await asyncio.to_thread(_ack_legacy, path, aid, platform)
         except Exception:
             pending = True
@@ -280,11 +435,140 @@ async def resend_legacy_leaves(path: str) -> None:
         wait = min(wait * 2, RETRY_MAX_S)
 
 
-class _Left(BaseModel):
-    platform: StrictStr
+MAX_CSV_GZ_RAW_BYTES = 50 * 1024 * 1024
+MAX_CSV_GZ_B64_BYTES = (MAX_CSV_GZ_RAW_BYTES * 4 // 3) + 64
+MAX_CSV_EXPANDED_BYTES = 512 * 1024 * 1024
+
+
+def _decode_and_verify_csv_gz(v: str) -> bytes:
+    if not isinstance(v, str) or not v:
+        raise ValueError("csv_gz must be non-empty base64")
+    if len(v) > MAX_CSV_GZ_B64_BYTES:
+        raise ValueError("csv_gz exceeds compressed size limit")
+    try:
+        raw = base64.b64decode(v.encode("ascii"), validate=True)
+    except (UnicodeEncodeError, binascii.Error, ValueError):
+        raise ValueError("csv_gz is not valid base64") from None
+    if not raw:
+        raise ValueError("csv_gz is empty")
+    if len(raw) > MAX_CSV_GZ_RAW_BYTES:
+        raise ValueError("csv_gz exceeds compressed size limit")
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    head = ""
+    expanded = 0
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as gz:
+            while chunk := gz.read(65536):
+                expanded += len(chunk)
+                if expanded > MAX_CSV_EXPANDED_BYTES:
+                    raise ValueError("csv_gz exceeds expanded size limit")
+                piece = decoder.decode(chunk)
+                if "\n" not in head:
+                    head += piece
+                    if len(head) > 65536 and "\n" not in head:
+                        raise ValueError("csv_gz header too long")
+        head += decoder.decode(b"", final=True)
+    except (OSError, EOFError, zlib.error, UnicodeDecodeError):
+        raise ValueError("csv_gz is not valid UTF-8 gzip") from None
+    import sales_archive
+
+    lines = head.splitlines()
+    first = next(csv.reader(io.StringIO(lines[0])), None) if lines else None
+    expected = [c.name for c in sales_archive._sale_columns()]
+    if first != expected:
+        raise ValueError("csv_gz header mismatch")
+    return raw
+
+
+class _Money(BaseModel, extra="allow"):
+    currency: StrictStr | None = None
+    sales: StrictInt
+    revenue_cents: StrictInt
+    gross_cents: StrictInt
+    net_cents: StrictInt
+    fee_cents: StrictInt
+    net_missing_count: StrictInt
+    fee_missing_count: StrictInt
+    of_net_cents: StrictInt
+    of_gross_cents: StrictInt
+    of_sales: StrictInt
+
+
+class _DayRow(_Money):
+    day: StrictStr
+
+
+class _MonthRow(_Money):
+    month: StrictStr
+    mtd: StrictBool
+
+
+class _ChatterRow(BaseModel, extra="allow"):
+    month: StrictStr
+    mtd: StrictBool
+    currency: StrictStr | None = None
+    employee_id: StrictInt | None = None
+    employee_name: StrictStr | None = None
+    sales: StrictInt
+    gross_cents: StrictInt
+    net_cents: StrictInt
+    net_missing_count: StrictInt | None = None
+
+
+class _Sales(BaseModel, extra="allow"):
     account_id: StrictStr
+    name: StrictStr | None = None
+    currency: StrictStr | None = None
+    built_at: StrictStr
+    totals: _Money
+    days: list[_DayRow]
+    months: list[_MonthRow]
+    chatters: list[_ChatterRow]
+    csv_gz: StrictStr
+
+    @field_validator("built_at")
+    @classmethod
+    def _valid_built_at(cls, v: str) -> str:
+        datetime.fromisoformat(v)
+        return v
+
+    @model_validator(mode="after")
+    def _has_mtd_month(self) -> _Sales:
+        if not any(m.mtd for m in self.months):
+            raise ValueError("months must include an mtd row")
+        return self
+
+
+class _Left(BaseModel):
+    platform: StrictStr | None = None
+    account_id: StrictStr | None = None
     by_user_id: StrictStr | None = None
     link_gen: creator_links.LinkGen | None = None
+    sales: _Sales | None = None
+    legacy: StrictBool = False
+    probe: Literal["sales_archive"] | None = None
+
+    @model_validator(mode="after")
+    def _shape(self) -> _Left:
+        if self.probe is not None:
+            if any(v is not None for v in (self.platform, self.account_id, self.by_user_id, self.link_gen, self.sales)) or self.legacy:
+                raise ValueError("probe takes no other fields")
+            return self
+        if self.platform is None or self.account_id is None:
+            raise ValueError("platform and account_id required")
+        return self
+
+
+async def _matching_left_at(conn, account_id: str, platform: str,
+                            by_user_id: str | None, gen: int | None) -> datetime | None:
+    row = (await conn.execute(
+        sa_text(f"SELECT left_at FROM {TABLE} WHERE account_id = :a AND platform = :p"
+                " AND by_user_id IS :u AND link_gen IS :g"),
+        {"a": account_id, "p": platform, "u": by_user_id, "g": gen},
+    )).first()
+    if not row or row[0] is None:
+        return None
+    return row[0] if isinstance(row[0], datetime) else datetime.fromisoformat(row[0])
 
 
 class _StaleLeave(Exception):
@@ -294,12 +578,32 @@ class _StaleLeave(Exception):
 
 @router.post("/fleet/accounts/left")
 async def take_left(body: _Left, authorization: Annotated[str | None, Header()] = None):
+    import sales_archive
     from agency_copy import caller
     from db import account_purge
     from tenant_keys import owners_of
     cell = caller(authorization)
     if cell is None:
         return JSONResponse({"detail": "forbidden"}, status_code=403)
+    if body.probe == "sales_archive":
+        return {"sales_archive": sales_archive.enabled()}
+    if body.sales is None:
+        if sales_archive.enabled():
+            if not body.legacy or body.link_gen is not None:
+                return JSONResponse({"detail": {"error": "sales_archive_required"}}, status_code=422)
+            if await asyncio.to_thread(creator_links.get, body.account_id) is not None:
+                return JSONResponse({"detail": {"error": "sales_archive_required"}}, status_code=422)
+        sales = None
+    else:
+        if not sales_archive.enabled():
+            return JSONResponse({"detail": {"error": "sales_archive_disabled"}}, status_code=422)
+        if body.sales.account_id != body.account_id:
+            return JSONResponse({"detail": {"error": "sales_mismatch"}}, status_code=422)
+        try:
+            csv_gz_raw = await asyncio.to_thread(_decode_and_verify_csv_gz, body.sales.csv_gz)
+        except ValueError as e:
+            return JSONResponse({"detail": {"error": "invalid_sales_archive", "message": str(e)}}, status_code=422)
+        sales = {**body.sales.model_dump(), "csv_gz": csv_gz_raw}
     try:
         doc = cell_mode.read_placement()
         assigned = doc["accounts"].get(f"{body.platform}:{body.account_id}")
@@ -308,7 +612,6 @@ async def take_left(body: _Left, authorization: Annotated[str | None, Header()] 
     if assigned != cell:
         from creator_reservations import cell_owns_on_control
         from db.engine import get_session
-        from sqlalchemy import text as sa_text
         async with get_session() as s:
             ok = await cell_owns_on_control(s, doc, cell, body.platform, body.account_id)
             if not ok and assigned is None and doc.get("intake") == cell:
@@ -330,9 +633,11 @@ async def take_left(body: _Left, authorization: Annotated[str | None, Header()] 
                 if accounts.is_account(aid) and platforms.for_account(aid).key != platforms.get(body.platform).key:
                     return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
                 if account_purge.pending(aid):
-                    ok, gen = await asyncio.to_thread(_accepted, aid, body.platform, body.by_user_id, body.link_gen)
-                    if not ok:
+                    left_at, gen = await asyncio.to_thread(_accepted, aid, body.platform, body.by_user_id, body.link_gen)
+                    if left_at is None:
                         return JSONResponse({"detail": {"error": "purge_running"}}, status_code=409)
+                    if sales is not None:
+                        await _store_sales(sales, body.platform, body.by_user_id, left_at, only_if_newer=True)
                 else:
                     if any(owner != body.by_user_id for owner in await owners_of(aid)):
                         return JSONResponse({"detail": {"error": "held_elsewhere"}}, status_code=409)
@@ -341,7 +646,11 @@ async def take_left(body: _Left, authorization: Annotated[str | None, Header()] 
                         if body.link_gen != current and await live_claim(conn, aid):
                             raise _StaleLeave(current)
                         gen = current if body.link_gen is None else body.link_gen
-                        await _record(conn, aid, body.platform, body.by_user_id, gen)
+                        existing = await _matching_left_at(conn, aid, body.platform, body.by_user_id, gen)
+                        left_at = await _record(conn, aid, body.platform, body.by_user_id, gen, left_at=existing)
+                        if sales is not None:
+                            await sales_archive.store(conn, sales, body.platform, body.by_user_id, left_at,
+                                                      only_if_newer=existing is not None)
                         await drop_claim(conn, aid, body.platform)
         except _StaleLeave as e:
             log.warning("Cells: refused stale leave of %s:%s: gen %s, current %s", body.platform, aid, body.link_gen, e.current)
@@ -353,15 +662,16 @@ async def take_left(body: _Left, authorization: Annotated[str | None, Header()] 
             return JSONResponse({"detail": {"error": "purge_running"}}, status_code=409)
         log.info("Cells: Creator %s:%s left the Agency (Cell %s, gen %s); purged on Control, tombstoned",
                  body.platform, body.account_id, cell, gen)
-        return {"left": True, "link_gen": gen}
+        return {"left": True, "link_gen": gen, **({"sales_stored": True} if sales is not None else {})}
 
 
-def _accepted(account_id: str, platform: str, user_id: str | None, gen: int | None) -> tuple[bool, int | None]:
+def _accepted(account_id: str, platform: str, user_id: str | None,
+              gen: int | None) -> tuple[datetime | None, int | None]:
     with contextlib.closing(creator_links.connect()) as db:
         gen = creator_links.get(account_id, db) if gen is None else gen
-        found = db.execute(f"SELECT 1 FROM {TABLE} WHERE account_id = ? AND platform = ?"
+        found = db.execute(f"SELECT left_at FROM {TABLE} WHERE account_id = ? AND platform = ?"
                            " AND by_user_id IS ? AND link_gen IS ?", (account_id, platform, user_id, gen)).fetchone()
-    return found is not None, gen
+    return (datetime.fromisoformat(found[0]) if found else None), gen
 
 
 def _here(path: str) -> list[tuple[str, str, int | None]]:

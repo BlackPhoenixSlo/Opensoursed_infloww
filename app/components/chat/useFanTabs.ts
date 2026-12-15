@@ -105,16 +105,19 @@ export function useFanTabs(creatorId: string | null = null): {
   return { tabs, stored, full: stored.length >= FAN_TABS_MAX, employeeKey, open, close };
 }
 
-export function useFanTabsCloseRule({ activeKey, creatorId = null, onClosed, onClosedHere, enabled = true }: {
+export function useFanTabsCloseRule({ activeKey, creatorId = null, onClosed, onClosedHere, enabled = true, canClose }: {
   activeKey: string | null;
   creatorId?: string | null;
   onClosed: (next: FanTab | null) => void;
   onClosedHere?: (next: FanTab | null) => void;
   enabled?: boolean;
+  canClose?: (key: string) => boolean;
 }): (key: string) => void {
   const { tabs, stored, employeeKey, close } = useFanTabs(creatorId);
   const seen = useRef({ employeeKey, stored });
   const closedHere = useRef<string | null>(null);
+  const canCloseRef = useRef(canClose);
+  useLayoutEffect(() => { canCloseRef.current = canClose; }, [canClose]);
   useLayoutEffect(() => {
     const prev = seen.current;
     seen.current = { employeeKey, stored };
@@ -137,6 +140,7 @@ export function useFanTabsCloseRule({ activeKey, creatorId = null, onClosed, onC
   }, [employeeKey, stored, tabs, activeKey, onClosed, onClosedHere, enabled]);
 
   return useCallback((key: string) => {
+    if (canCloseRef.current && !canCloseRef.current(key)) return;
     closedHere.current = key;
     close(key);
   }, [close]);

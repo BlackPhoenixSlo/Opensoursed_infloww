@@ -15,7 +15,8 @@ from employee_groups_api import subtree_employee_ids
 from employees import AgencyContext, agency_contexts, cached_agency_contexts, agency_employee_ids, remember_chatter_employee, teammate_ids
 from send_ops import cells
 from settings_schema import (  # noqa: F401 (REVENUE_CARD_KEYS: this module's API too)
-    BUILT_IN_ROLE_DEFAULTS, BUILT_IN_ROLE_IDS, CARD_KEYS, DASHBOARD_CARDS, REVENUE_CARD_KEYS, ROLE_SCOPES,
+    BUILT_IN_ROLE_DEFAULTS, BUILT_IN_ROLE_IDS, CARD_KEYS, DASHBOARD_CARDS, RETIRED_FENCED_ROLE_IDS,
+    RETIRED_ROLE_IDS, REVENUE_CARD_KEYS, ROLE_SCOPES,
 )
 
 Scope = Literal["all", "self"]
@@ -31,7 +32,7 @@ def _role(roles: dict[str, Any], employee_id: int | None) -> dict[str, Any] | No
     if employee_id is None:
         return None
     role_id = (roles.get("assignments") or {}).get(str(employee_id))
-    if not isinstance(role_id, str):
+    if not isinstance(role_id, str) or role_id in RETIRED_ROLE_IDS:
         return None
     for role in roles.get("roles") or []:
         if role.get("id") == role_id:
@@ -84,7 +85,37 @@ def denied_detail(pages: Iterable[str]) -> str:
     return "Your role does not allow " + " or ".join(PAGE_MAP[p][0] for p in pages)
 
 
+_RETIRED_FENCED_DETAIL = "Trainee role was retired; ask your agency owner to assign a role before accessing live accounts."
+_RETIRED_FENCED_EXACT = frozenset({"/chatter/me", "/chatter/logout", "/chatter/login", "/auth/me", "/auth/logout"})
+_RETIRED_FENCED_PREFIXES = ("/admin/settings/applied", "/livez", "/healthz", "/readyz")
+
+
+def _retired_fenced_path_allowed(path: str) -> bool:
+    return path in _RETIRED_FENCED_EXACT or any(
+        path == p or path.startswith(p + "/") for p in _RETIRED_FENCED_PREFIXES)
+
+
+def is_retired_role_assignment(roles: dict[str, Any], employee_id: int | None) -> bool:
+    if employee_id is None:
+        return False
+    role_id = (roles.get("assignments") or {}).get(str(employee_id))
+    return isinstance(role_id, str) and role_id in RETIRED_ROLE_IDS
+
+
+def is_retired_fenced_assignment(roles: dict[str, Any], employee_id: int | None) -> bool:
+    if employee_id is None:
+        return False
+    role_id = (roles.get("assignments") or {}).get(str(employee_id))
+    return isinstance(role_id, str) and role_id in RETIRED_FENCED_ROLE_IDS
+
+
+def is_retired_fenced(ctx: AgencyContext, roles: dict[str, Any]) -> bool:
+    return not ctx.is_owner and is_retired_fenced_assignment(roles, ctx.employee_id)
+
+
 def granted_pages(ctx: AgencyContext, roles: dict[str, Any]) -> set[str] | None:
+    if is_retired_fenced(ctx, roles):
+        return set()
     if ctx.is_owner or not enforced(roles):
         return None
     role = _granting_role(roles, ctx.employee_id)
@@ -162,7 +193,7 @@ def data_scope(ctx: AgencyContext, roles: dict[str, Any]) -> Scope:
 
 _ME = "/api/of/v2/users/me"
 _PICKER = (
-    "/admin/vault-ai/cache", "/admin/vault-ai/image", "/admin/vault-ai/items",
+    "/admin/vault-ai/cache", "/admin/vault-ai/check-drift", "/admin/vault-ai/image", "/admin/vault-ai/items",
     "/admin/vault-ai/poster", "/admin/vault-ai/search-of", "/admin/vault-ai/thumb",
     "/admin/vault/cache", "/admin/vault/fan-history", "/admin/vault/media-stats",
     "/admin/vault/used-media", "/admin/vault/wall-media", "/api/of/v2/vault/lists",
@@ -629,11 +660,15 @@ async def _role_blobs(owner_user_ids, *, db_session=None) -> dict[str, dict[str,
     return roles
 
 
-def _cached_route_inputs(chatter, account_ids: list[str | None]):
+def _has_retired_fenced(blob: dict[str, Any]) -> bool:
+    return any(v in RETIRED_FENCED_ROLE_IDS for v in (blob.get("assignments") or {}).values())
+
+
+def _cached_route_inputs(chatter, account_ids: list[str | None], gate=enforced):
     roles = _cached_role_blobs(chatter.owner_user_ids) if chatter.owner_user_ids else None
     if roles is None:
         return None, None
-    if not any(enforced(blob) for blob in roles.values()):
+    if not any(gate(blob) for blob in roles.values()):
         return None, []
     contexts = []
     for one in account_ids:
@@ -643,7 +678,7 @@ def _cached_route_inputs(chatter, account_ids: list[str | None]):
     return roles, contexts
 
 
-async def _enforcing_roles(*, db_session=None) -> dict[str, dict[str, Any]] | None:
+async def _enforcing_roles(*, db_session=None, gate=enforced) -> dict[str, dict[str, Any]] | None:
     """The applied `roles` blob of each Agency the session's chatter is
     linked to, or None when the session is not a chatter some linked Agency
     enforces roles on (`agency_chatter` is None, or every linked Agency's
@@ -652,7 +687,31 @@ async def _enforcing_roles(*, db_session=None) -> dict[str, dict[str, Any]] | No
     if chatter is None:
         return None
     roles = await _role_blobs(chatter.owner_user_ids, db_session=db_session)
-    return roles if any(enforced(blob) for blob in roles.values()) else None
+    return roles if any(gate(blob) for blob in roles.values()) else None
+
+
+async def _route_inputs(chatter, account_ids: list[str | None], gate):
+    roles, contexts = _cached_route_inputs(chatter, account_ids, gate)
+    if contexts is None:
+        async with get_session() as s:
+            roles = await _enforcing_roles(db_session=s, gate=gate)
+            contexts = []
+            if roles is not None:
+                for one in account_ids:
+                    contexts.extend(await agency_contexts(account_id=one, db_session=s))
+    return roles, contexts
+
+
+async def _retired_fenced_refusal(chatter, path: str) -> HTTPException | None:
+    if _retired_fenced_path_allowed(path):
+        return None
+    try:
+        roles, contexts = await _route_inputs(chatter, [None], _has_retired_fenced)
+    except HTTPException as exc:
+        return exc
+    if roles is None or not any(is_retired_fenced(c, roles[c.agency_user_id]) for c in contexts):
+        return None
+    return HTTPException(status_code=403, detail=_RETIRED_FENCED_DETAIL)
 
 
 async def opt_in_refusal(pages: tuple[str, ...], account_id: str | None) -> str | None:
@@ -734,31 +793,24 @@ async def route_refusal(
     pages: tuple[str, ...], method: str, path: str, account_ids: list[str | None],
     query: Mapping[str, str] | None = None,
 ) -> tuple[HTTPException | None, list[AgencyContext]]:
-    if not pages:
+    if (chatter := agency_chatter()) is None:
         return None, []
-    # served only by My Automations pages: opt-in, whatever the switch
-    if set(pages) <= OPT_IN_PAGES:
+    if not pages or set(pages) <= OPT_IN_PAGES:
+        if (refusal := await _retired_fenced_refusal(chatter, path)) is not None:
+            return refusal, []
         try:
-            for one in account_ids:
+            for one in account_ids if pages else ():
                 if (detail := await opt_in_refusal(pages, one)) is not None:
                     return HTTPException(status_code=403, detail=detail), []
         except HTTPException as exc:
             return exc, []
         return None, []
     try:
-        if (chatter := agency_chatter()) is None:
-            return None, []
-        roles, contexts = _cached_route_inputs(chatter, account_ids)
-        if contexts is None:
-            async with get_session() as s:
-                # one fresh checkout for this request; released before the route runs
-                roles = await _enforcing_roles(db_session=s)
-                contexts = []
-                if roles is not None:
-                    for one in account_ids:
-                        contexts.extend(await agency_contexts(account_id=one, db_session=s))
+        roles, contexts = await _route_inputs(chatter, account_ids, enforced)
     except HTTPException as exc:
         return exc, []
+    if (refusal := await _retired_fenced_refusal(chatter, path)) is not None:
+        return refusal, contexts
     if roles is None:
         return None, []
     try:
@@ -795,9 +847,25 @@ def _ai_replies_account_ids(request) -> list[str]:
     return [aid for aid in requested if aid in owned_set]
 
 
+async def is_retired_fenced_chatter(chatter_id: str, owner_ids: Iterable[str]) -> bool:
+    ids = [uid for uid in owner_ids if isinstance(uid, str)]
+    if not ids:
+        return False
+    roles = await _role_blobs(ids)
+    if not any(_has_retired_fenced(b) for b in roles.values()):
+        return False
+    from db.models import Employee
+    from sqlalchemy import select
+    async with get_session() as s:
+        emps = (await s.execute(select(Employee.user_id, Employee.id).where(
+            Employee.chatter_id == chatter_id, Employee.user_id.in_(ids),
+            Employee.deleted_at.is_(None)))).all()
+    return any(is_retired_fenced_assignment(roles[uid], eid) for uid, eid in emps)
+
+
 async def role_enforcement_middleware(request, call_next):
     pages = route_pages(request.url.path, request.method)
-    if not pages:
+    if not pages and (agency_chatter() is None or _retired_fenced_path_allowed(request.url.path)):
         return await call_next(request)
     # every named Creator is checked (union): naming one cannot hide another
     ids = split_account_ids(request.headers.get("x-account-id"),

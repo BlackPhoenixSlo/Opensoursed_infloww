@@ -62,6 +62,8 @@ BUILT_IN_ROLE_DEFAULTS: dict[str, dict[str, Any]] = {
                                       "/of-manager/release-forms", "/growth/vault-pro"))},
 }
 BUILT_IN_ROLE_IDS = frozenset({"owner", "admin", *BUILT_IN_ROLE_DEFAULTS})
+RETIRED_FENCED_ROLE_IDS = frozenset({"trainee"})
+RETIRED_ROLE_IDS = frozenset({"trainee", "trainer"})
 
 
 @lru_cache(maxsize=1)
@@ -250,7 +252,7 @@ def _roles(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
             errors.append(("roles.assignments", "must be an object"))
             del out["assignments"]
         else:
-            held = ids | BUILT_IN_ROLE_IDS
+            held = ids | BUILT_IN_ROLE_IDS | RETIRED_ROLE_IDS
             kept_assignments: dict[str, Any] = {}
             for employee_id, role_id in assignments.items():
                 if isinstance(role_id, str) and role_id in held:

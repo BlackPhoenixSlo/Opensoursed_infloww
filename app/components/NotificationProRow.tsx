@@ -27,10 +27,11 @@ function listNames(user: object): string[] {
     l && l.hasUser === true && typeof l.name === "string" && l.name ? [l.name] : []);
 }
 
-export function ProRow({ n, accountId, accountLabel, onOpenFan, isLast }: {
+export function ProRow({ n, accountId, accountLabel, inboxGroup, onOpenFan, isLast }: {
   n: NotificationItem;
   accountId: string;
   accountLabel: string | null;
+  inboxGroup?: number | null;
   onOpenFan?: (tab: FanTab) => void;
   isLast?: boolean;
 }) {
@@ -76,8 +77,21 @@ export function ProRow({ n, accountId, accountLabel, onOpenFan, isLast }: {
         <div className="flex items-baseline gap-2 min-w-0">
           <span className="truncate text-[15px] font-semibold text-fg">{name}</span>
           {user.username && <span className="truncate text-[14px] text-fg-dim">@{user.username}</span>}
-          {accountLabel && (
-            <span className="ml-auto shrink-0 rounded-[4px] bg-bg-elev-2 px-1.5 text-[11px] leading-[18px] text-fg-dim">{accountLabel}</span>
+          {(inboxGroup != null || accountLabel) && (
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              {inboxGroup != null && (
+                <span
+                  data-inbox-group={inboxGroup}
+                  title={`Split Inbox: Inbox ${inboxGroup}`}
+                  className="shrink-0 rounded-[4px] bg-bg-elev-2 px-1.5 text-[11px] leading-[18px] font-medium text-fg-dim tabular-nums"
+                >
+                  Inbox {inboxGroup}
+                </span>
+              )}
+              {accountLabel && (
+                <span className="shrink-0 rounded-[4px] bg-bg-elev-2 px-1.5 text-[11px] leading-[18px] text-fg-dim">{accountLabel}</span>
+              )}
+            </span>
           )}
         </div>
         {lists.length > 0 && (

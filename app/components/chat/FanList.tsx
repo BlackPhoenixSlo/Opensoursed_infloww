@@ -54,7 +54,7 @@ import { accountPlatform, can, platformRow, useFallbackPlatform } from "@/lib/pl
 import { ofMeQuery } from "@/lib/ofMe";
 import { CHATS_PAGE } from "@/lib/screenBundle";
 import { cn } from "@/lib/utils";
-import { splitInboxKey } from "@/lib/splitInbox";
+import { fanInboxGroup, splitInboxKey } from "@/lib/splitInbox";
 import { badgeUnreadView, chatAccountOf, chatRowKey, UNREAD_VIEW_MAX_AGE_MS, type UnreadView } from "@/lib/chatsCache";
 import { relayNow } from "@/lib/ageClock";
 import { describeLoadError, isDeepRefused, isRateLimited, setRelayFocus, type OFChatItem } from "@/lib/relay";
@@ -77,7 +77,6 @@ import {
   initialPaging, pagingReducer, pagingView,
 } from "./fanListPaging";
 import { attentionCount, chipCountsWithUnreadView, sortFanRows, sortModeFor } from "./fanListSort";
-import { PerfNotice } from "./PerfNotice";
 import { SplitInbox } from "./SplitInbox";
 import { totalSpendOf } from "./totalSpend";
 import { useFanListMarkRead } from "./useFanListMarkRead";
@@ -941,7 +940,6 @@ export function FanList({
           <p role="alert" className="p-4 text-xs text-warn">Could not load inbox groups for {inbox.failed.size} {inbox.failed.size === 1 ? "model" : "models"}.</p>
         )}
         <CellDownNote className="mx-4 my-2" />
-        <PerfNotice className="mx-4 my-2" />
         {greyCreators.length > 0 && (
           <p role="status" data-cells-partial className="px-4 py-2 text-xs text-warn">
             Not loaded right now: {greyCreators.join(", ")}. Their chats may be out of date.
@@ -986,6 +984,7 @@ export function FanList({
               ppvBought={spend?.ppv?.bought}
               ppvHighestCents={spend?.ppv?.highestCents}
               ppvLowestCents={spend?.ppv?.lowestCents}
+              inboxGroup={fanInboxGroup(c.withUser.id, inbox.configOf(accountId))}
               selected={selected?.accountId === accountId && selected?.fanId === c.withUser.id}
               oweDot={showOweDots && lastMessageFromFan(c, accountId)}
               account={scope.kind === "all"
@@ -1053,6 +1052,7 @@ export function FanList({
         narrow={scopeRows}
         search={typed}
         sortedRowsRef={sortedRowsRef}
+        inboxGroupOf={(aid, fid) => fanInboxGroup(fid, inbox.configOf(aid))}
       />}
     </div>
   );

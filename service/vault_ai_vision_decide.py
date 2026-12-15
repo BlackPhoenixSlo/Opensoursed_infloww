@@ -118,6 +118,19 @@ DESCRIBE_TARGET = 1000
 TERMINAL_STATUSES = frozenset({"refused", "blocked_drm", "gone"})
 
 
+_BLANK_SAID = re.compile(
+    r"\b(?:image|frame|picture|photo|screen)s?\b[^.]{0,30}?\b(?:is|are|was|appears?|looks?|seems?)\s+"
+    r"(?:to be\s+)?(?:(?:entirely|completely|totally|fully|almost entirely|purely|uniformly|just|only)\s+"
+    r"(?:solid\s+)?(?:black|dark|blank|empty|white)|solid black|blank|empty)\b", re.I)
+_UNSEEN_SAID = re.compile(
+    r"\bfabricat|\bno (?:discernible|visible) (?:person|subject|content)\b|\bcan(?:'t|not| not) (?:actually )?see\b",
+    re.I)
+
+
+def blank_frame(text: str, answered: bool) -> bool:
+    return bool(_BLANK_SAID.search(text or "")) or (not answered and bool(_UNSEEN_SAID.search(text or "")))
+
+
 def is_terminal(describe_status: str | None, fields: Mapping[str, Any] | None) -> bool:
     if describe_status == "described":
         return False
@@ -175,7 +188,8 @@ def build_describe_update(is_video: bool, data: Mapping[str, Any], *,
                           prev_ai: Mapping[str, Any], locked: Collection[str],
                           overrides: Mapping[str, Any], used_model: str,
                           n_frames: int, pv: str, fixable: Collection[str],
-                          call_id: int | None, now: datetime) -> dict[str, Any]:
+                          call_id: int | None, now: datetime,
+                          had_prose: bool = True) -> dict[str, Any]:
     ans = describe_answer(data)
     desc, tags, sellable = ans["description"], ans["tags"], ans["sellable"]
     v2_terms: list[str] = []
@@ -185,7 +199,9 @@ def build_describe_update(is_video: bool, data: Mapping[str, Any], *,
                 "camera", "primary_folder"):
         if data.get(key):
             v2_terms.append(str(data[key]))
-    search_text = " ".join([desc, *tags, *v2_terms]).lower()
+    keep_prior = (not had_prose or not desc.strip()) and bool(prev_ai.get("description"))
+    eff_desc = str(prev_ai["description"]) if keep_prior else desc
+    search_text = " ".join([eff_desc, *tags, *v2_terms]).lower()
 
     out = {**data, "_prompt_version": prompt_variant(pv),
            "_frames": n_frames}
@@ -194,6 +210,9 @@ def build_describe_update(is_video: bool, data: Mapping[str, Any], *,
     # ai_fields_json is written whole from `data` (describe answers only): re-describe must carry the flags, _jev and FIXABLE dispute fixes or they vanish; edit_item overrides win at read time instead.
     _put_jev(out, prev_ai.get(JEV_KEY))
     _apply_locked_fixes(out, overrides, locked, fixable)
+    caption = "video_description" if is_video else "description"
+    if keep_prior:
+        out["description"] = prev_ai["description"]
     vals: dict[str, Any] = {
         "describe_status": "described",
         "describe_model": used_model,
@@ -205,7 +224,7 @@ def build_describe_update(is_video: bool, data: Mapping[str, Any], *,
     _put_unlocked(vals, locked, {
         "tip_vault_flag": sellable, "tags": json.dumps(tags),
         vault_jev_flags.TIER_COLUMN: vault_jev_flags.column_tier(out, ans["explicitness_tier"], locked),
-        ("video_description" if is_video else "description"): desc,
+        **({caption: desc} if desc.strip() and not keep_prior else {}),
         "search_text": search_text})
     return vals
 

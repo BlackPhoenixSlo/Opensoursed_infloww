@@ -8,7 +8,7 @@ let principalId = "user:u1";
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: scopeAccount }) }));
 vi.mock("@/hooks/useEmployeeKey", () => ({ usePrincipalId: () => principalId }));
 
-import { useFlags } from "@/components/shell/useFlags";
+import { useFlag, useFlags } from "@/components/shell/useFlags";
 import { makeTestQueryClient, settled } from "@/test-utils";
 import { appliedQuery, useAppliedSettings, type AppliedSettings, type FeatureFlags } from "./appliedSettings";
 import { resetCellFlagForTests } from "./cellFlag";
@@ -128,18 +128,20 @@ function makeWrapper() {
 }
 
 function renderHooks(wrapper: ({ children }: { children: ReactNode }) => ReactNode) {
-  return renderHook(() => ({ settings: useAppliedSettings(), flags: useFlags() }), { wrapper });
+  return renderHook(() => ({ settings: useAppliedSettings(), flags: useFlags(), fanslyFlag: useFlag("fansly_manager") }), { wrapper });
 }
 
 describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker flag", () => {
-  it("keeps Control's leak_tracker: true while preserving the Creator's messaging gate", async () => {
+  it("keeps Control's leak_tracker: true while preserving the Creator's messaging gate and passing scope_account", async () => {
     cellsOn();
     scopeAccount = "10";
     vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
       if (path === "/auth/cells") return MAP;
-      if (path === "/admin/settings/applied") {
-        if (ctx?.cellId === "s01") return applied({ leak_tracker: true }, false);
-        if (ctx?.accountId === "10") return applied({ leak_tracker: false }, true);
+      if (path === "/admin/settings/applied?scope_account=10" && ctx?.cellId === "s01") {
+        return applied({ leak_tracker: true }, false);
+      }
+      if (path === "/admin/settings/applied" && ctx?.accountId === "10") {
+        return applied({ leak_tracker: false }, true);
       }
       throw new Error(`unexpected ${path}`);
     }) as typeof relay.get);
@@ -151,19 +153,20 @@ describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker 
     expect(result.current.settings.data?.messaging.ai_translation).toBe(true);
   });
 
-  it("holds isPending and useFlags() undefined while Control is still in flight after the data Cell resolves", async () => {
+  it("keeps Creator data available while holding useFlags() undefined until Control resolves", async () => {
     cellsOn();
     scopeAccount = "10";
     const ctl = deferred<AppliedSettings>();
     let dataResolved = false;
     vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
       if (path === "/auth/cells") return MAP;
-      if (path === "/admin/settings/applied") {
-        if (ctx?.cellId === "s01") return ctl.promise;
-        if (ctx?.accountId === "10") {
-          dataResolved = true;
-          return applied({ leak_tracker: false }, true);
-        }
+      if (path === "/admin/settings/applied?scope_account=10" && ctx?.cellId === "s01") return ctl.promise;
+      if (path === "/admin/settings/applied" && ctx?.accountId === "10") {
+        dataResolved = true;
+        return {
+          ...applied({ leak_tracker: false }, true),
+          permissions: { enforced: true, pages: ["chat"], scope: "self", denied_actions: ["chat#send"] },
+        };
       }
       throw new Error(`unexpected ${path}`);
     }) as typeof relay.get);
@@ -172,10 +175,49 @@ describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker 
     const { result } = renderHooks(wrapper);
     await waitFor(() => expect(dataResolved).toBe(true));
     await settled();
-    expect(result.current.settings.isPending).toBe(true);
+    expect(result.current.settings.isPending).toBe(false);
+    expect(result.current.settings.data?.permissions.denied_actions).toEqual(["chat#send"]);
+    expect(result.current.settings.data?.messaging.ai_translation).toBe(true);
+    expect(result.current.fanslyFlag).toBe(true);
     expect(result.current.flags).toBeUndefined();
     ctl.resolve(applied({ leak_tracker: true }, false));
     await waitFor(() => expect(result.current.flags?.leak_tracker).toBe(true));
+  });
+
+  it("does not leak previous all-Creators Control permissions when switching to a single Creator", async () => {
+    cellsOn();
+    scopeAccount = null;
+    const cellData = deferred<AppliedSettings>();
+    const cellCtl = deferred<AppliedSettings>();
+    vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
+      if (path === "/auth/cells") return MAP;
+      if (path === "/admin/settings/applied" && ctx?.cellId === "s01") {
+        return {
+          ...applied({ leak_tracker: true }, false),
+          permissions: { enforced: false, pages: null, scope: "all" },
+        };
+      }
+      if (path === "/admin/settings/applied" && ctx?.accountId === "10") return cellData.promise;
+      if (path === "/admin/settings/applied?scope_account=10" && ctx?.cellId === "s01") return cellCtl.promise;
+      throw new Error(`unexpected ${path}`);
+    }) as typeof relay.get);
+
+    const { wrapper } = makeWrapper();
+    const { result, rerender } = renderHooks(wrapper);
+    await waitFor(() => expect(result.current.settings.data?.permissions.scope).toBe("all"));
+
+    scopeAccount = "10";
+    rerender();
+    expect(result.current.settings.data).toBeUndefined();
+    expect(result.current.settings.isPlaceholderData).toBe(false);
+
+    cellData.resolve({
+      ...applied({ leak_tracker: false }, true),
+      permissions: { enforced: true, pages: ["chat"], scope: "self" },
+    });
+    cellCtl.resolve(applied({ leak_tracker: true }, false));
+    await waitFor(() => expect(result.current.flags?.leak_tracker).toBe(true));
+    expect(result.current.settings.data?.permissions.scope).toBe("self");
   });
 
   it("keeps leak_tracker: false when Control returns leak_tracker: false", async () => {
@@ -183,10 +225,8 @@ describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker 
     scopeAccount = "10";
     vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
       if (path === "/auth/cells") return MAP;
-      if (path === "/admin/settings/applied") {
-        if (ctx?.cellId === "s01") return applied({ leak_tracker: false });
-        if (ctx?.accountId === "10") return applied({ leak_tracker: false });
-      }
+      if (path === "/admin/settings/applied?scope_account=10" && ctx?.cellId === "s01") return applied({ leak_tracker: false });
+      if (path === "/admin/settings/applied" && ctx?.accountId === "10") return applied({ leak_tracker: false });
       throw new Error(`unexpected ${path}`);
     }) as typeof relay.get);
 
@@ -201,16 +241,14 @@ describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker 
     scopeAccount = "10";
     vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
       if (path === "/auth/cells") return MAP;
-      if (path === "/admin/settings/applied") {
-        if (ctx?.cellId === "s01") throw new Error("control down");
-        if (ctx?.accountId === "10") return applied({ fansly_manager: true, leak_tracker: false }, true);
-      }
+      if (path === "/admin/settings/applied?scope_account=10" && ctx?.cellId === "s01") throw new Error("control down");
+      if (path === "/admin/settings/applied" && ctx?.accountId === "10") return applied({ fansly_manager: true, leak_tracker: false }, true);
       throw new Error(`unexpected ${path}`);
     }) as typeof relay.get);
 
     const { wrapper } = makeWrapper();
     const { result } = renderHooks(wrapper);
-    await waitFor(() => expect(result.current.settings.isPending).toBe(false));
+    await waitFor(() => expect(result.current.flags).toBeDefined());
     expect(result.current.settings.data?.flags.leak_tracker).toBe(false);
     expect(result.current.settings.data?.flags.fansly_manager).toBe(true);
     expect(result.current.settings.data?.messaging.ai_translation).toBe(true);
@@ -225,15 +263,13 @@ describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker 
     const c2Data = deferred<AppliedSettings>();
     vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
       if (path === "/auth/cells") return MAP;
-      if (path === "/admin/settings/applied") {
-        if (principalId === "user:u1") {
-          if (ctx?.cellId === "s01") return applied({ leak_tracker: true });
-          if (ctx?.accountId === "10") return applied({ leak_tracker: false }, true);
-        }
-        if (principalId === "chatter:c2") {
-          if (ctx?.cellId === "s01") return c2Ctl.promise;
-          if (ctx?.accountId === "10") return c2Data.promise;
-        }
+      if (principalId === "user:u1") {
+        if (path === "/admin/settings/applied?scope_account=10" && ctx?.cellId === "s01") return applied({ leak_tracker: true });
+        if (path === "/admin/settings/applied" && ctx?.accountId === "10") return applied({ leak_tracker: false }, true);
+      }
+      if (principalId === "chatter:c2") {
+        if (path === "/admin/settings/applied?scope_account=10" && ctx?.cellId === "s01") return c2Ctl.promise;
+        if (path === "/admin/settings/applied" && ctx?.accountId === "10") return c2Data.promise;
       }
       throw new Error(`unexpected ${path}`);
     }) as typeof relay.get);

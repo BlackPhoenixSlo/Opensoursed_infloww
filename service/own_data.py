@@ -253,6 +253,9 @@ TABLES = {
     "left_creators": ("",
         "account_id platform left_at by_user_id link_gen",
         ""),
+    "creator_sales_archive": ("",
+        "account_id left_at platform agency_user_id name tx_count gross_cents net_cents summary_json csv_gz",
+        ""),
     "lifecycle_message_claims": ("account_id",
         "account_id kind fan_id event_key created_at message_idx",
         ""),
@@ -554,14 +557,41 @@ def _columns(con: sqlite3.Connection, table: str) -> list[tuple[str, int]]:
     return [(r[1], r[5]) for r in con.execute(f"PRAGMA table_info({_q(table)})")]
 
 
+RETIRED_TABLES: dict[str, frozenset[str]] = {
+    "training_assignments": frozenset(
+        "id agency_user_id trainee_key scenario fan_type difficulty_json meter_hidden note recheck_of status "
+        "session_id score_total created_by created_at done_at".split()),
+    "training_configs": frozenset("agency_user_id config_json updated_at".split()),
+    "training_evaluations": frozenset(
+        "id session_id rubric_version score_total score_json created_by created_at".split()),
+    "training_messages": frozenset(
+        "id session_id side text media_json price_cents ppv_status block_json turn visible_at created_at".split()),
+    "training_notes": frozenset("id session_id message_id author_key author_name text created_at".split()),
+    "training_sessions": frozenset(
+        "id agency_user_id trainee_key trainee_name scenario fan_type difficulty_json seed state_json status "
+        "writer score_total score_json created_at updated_at ended_at".split()),
+    "training_supervisors": frozenset("agency_user_id trainee_key supervisor_key updated_at".split()),
+}
+RETIRED_OWN_COLUMNS: dict[str, tuple[str, ...]] = {
+    "vault_account_settings": ("hide_standard_folders",),
+}
+RETIRED_COLUMNS: dict[str, frozenset[str]] = {
+    t: frozenset(cols) for t, cols in RETIRED_OWN_COLUMNS.items()
+}
+
+
 def unclassified(con: sqlite3.Connection) -> list[str]:
     out = []
     for table in _live_tables(con):
         spec = TABLES.get(table)
         if spec is None:
-            out.append(table)
+            retired = RETIRED_TABLES.get(table)
+            if retired is None:
+                out.append(table)
+            else:
+                out += [f"{table}.{c}" for c, _ in _columns(con, table) if c not in retired]
             continue
-        known = set(spec[1].split()) | set(spec[2].split())
+        known = set(spec[1].split()) | set(spec[2].split()) | RETIRED_COLUMNS.get(table, frozenset())
         out += [f"{table}.{c}" for c, _ in _columns(con, table) if c not in known]
     return out
 
@@ -583,7 +613,7 @@ def _table_query(con, table, link, own, live, bare):
     names = {c for c, _ in cols}
     pk = [c for c, k in sorted((x for x in cols if x[1]), key=lambda x: x[1])]
     key = pk or ["rowid"]
-    values = [c for c in own.split() if c in names and c not in pk]
+    values = [c for c in [*own.split(), *RETIRED_OWN_COLUMNS.get(table, ())] if c in names and c not in pk]
     join = ""
     if "+" in link:
         accts = link.split("+")

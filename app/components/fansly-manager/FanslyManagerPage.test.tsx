@@ -9,7 +9,10 @@ import type { FeatureFlags } from "@/lib/appliedSettings";
 import { NO_FLAGS } from "@/lib/featureFlags";
 
 let flags: FeatureFlags | undefined;
-vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => flags }));
+vi.mock("@/components/shell/useFlags", () => ({
+  useFlags: () => flags,
+  useFlag: (f?: keyof FeatureFlags) => (f ? flags?.[f] : true),
+}));
 
 const ACCOUNTS = [
   { id: "of-1", nickname: "Fixture OF", platform: "onlyfans", has_session: true },

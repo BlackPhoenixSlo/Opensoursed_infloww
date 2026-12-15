@@ -4,6 +4,9 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import { cellMode } from "@/lib/cellFlag";
+import { groupByCell } from "@/lib/cellInbox";
+import { loadCellMap, withCellRead } from "@/lib/cellMap";
 import { acrossCells, mergeReferrals } from "@/lib/cellStats";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -23,6 +26,7 @@ export function useReferrals(
     queryFn: () => {
       const qs = new URLSearchParams({ from: from!, to: to! });
       if (!id) return acrossCells<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, mergeReferrals, BG_CTX);
+      if (cellMode() && id.includes(",")) return referralsPerCreator(qs, id.split(","));
       qs.set("account_id", id);
       return relay.get<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, BG_CTX);
     },
@@ -30,6 +34,20 @@ export function useReferrals(
     staleTime: 60_000,
   });
   return q.isError ? { ...q, data: undefined } : q;
+}
+
+export function referralsPerCreator(qs: URLSearchParams, ids: string[]): Promise<ReferralsResp> {
+  return withCellRead(async () => {
+    const groups = groupByCell(ids, await loadCellMap());
+    const placed = new Set(groups.flatMap(([, accounts]) => accounts));
+    const parts = await Promise.all(groups.flatMap(([cellId, accounts]) => accounts.map((account) => {
+      const params = new URLSearchParams(qs);
+      params.set("account_id", account);
+      return relay.get<ReferralsResp>(`/admin/stats/referrals?${params}`, { ...BG_CTX, cellId })
+        .catch((): ReferralsResp => ({ rows: [], unavailable: [account] }));
+    })));
+    return mergeReferrals([...parts, { rows: [], unavailable: ids.filter((a) => !placed.has(a)) }]);
+  });
 }
 
 export function dayIn(iso: string, timeZone: string | null): string {

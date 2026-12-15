@@ -165,6 +165,7 @@ services:
       # 11 = the old spacing, the fallback if OF refuses writes as too fast).
       FULL_AI_WRITE_GAP_S: "${FULL_AI_WRITE_GAP_S:-}"
       TRANSLATE_ON_SEND: "${TRANSLATE_ON_SEND:-}"
+      LEFT_CREATOR_SALES: "${LEFT_CREATOR_SALES:-}"
       MANUAL_PPV_LEVELS: "${MANUAL_PPV_LEVELS:-}"
       VAULT_FRESH_FILTER: "${VAULT_FRESH_FILTER:-}"
       SCRIPTS_SEQUENCES_ONLY: "${SCRIPTS_SEQUENCES_ONLY:-}"

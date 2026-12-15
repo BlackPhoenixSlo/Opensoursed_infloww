@@ -9,11 +9,14 @@ import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useFanSpend } from "@/hooks/useFanSpend";
 import { useOFUserNameMap } from "@/hooks/useOFUser";
 import { onlineDotFreshUntil, useOnlineRosters, useWakeAt, type OnlineFan } from "@/hooks/useOnlineSubscribers";
+import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import { fanName } from "@/lib/fanName";
 import { fmtPrice } from "@/lib/format";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import { MP } from "@/lib/messagesPro";
 import type { OFChatItem } from "@/lib/relay";
+import { fanInboxGroup } from "@/lib/splitInbox";
 import { cn } from "@/lib/utils";
 import { OnlineDot } from "./OnlineDot";
 import { onlineFansPanelStatus } from "./onlineFansPanelStatus";
@@ -51,6 +54,8 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
     [rows],
   );
   const { spend, loaded: spendLoaded } = useFanSpend(spendRows);
+  const splitAccountIds = useMemo(() => [...new Set(rows.map((r) => r.accountId))].sort(), [rows]);
+  const splitConfigs = useSplitInboxConfigs(splitAccountIds);
 
   const { fetching, loading, message, updated, countLabel, nextChangeAt } = onlineFansPanelStatus(rosters, rows.length, now);
   useWakeAt(nextChangeAt);
@@ -106,6 +111,7 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
           const tab = { accountId: r.accountId, fanId: r.fanId, name: r.name };
           const cents = spend.get(`${r.accountId}:${r.fanId}`)?.spend_cents ?? (spendLoaded ? 0 : null);
           const avatar = proxyImage(r.fan.avatar ?? null, r.accountId, null, thumbWidth(40), "cover");
+          const inboxGroup = fanInboxGroup(r.fanId, splitConfigs.get(r.accountId));
           return (
             <div key={`${r.accountId}:${r.fan.id}`} className="flex items-center gap-2.5 px-3 py-2 hover:bg-bg-elev-1/40">
               <button
@@ -122,7 +128,18 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
                   <OnlineDot online={now < r.onlineUntil} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-fg">{r.name}</span>
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate text-sm text-fg">{r.name}</span>
+                    {inboxGroup != null && (
+                      <span
+                        data-inbox-group={inboxGroup}
+                        title={`Split Inbox: Inbox ${inboxGroup}`}
+                        className={cn(MP.ours.OnlineFansPanel.inboxTag, "shrink-0 whitespace-nowrap bg-bg-elev-2 text-fg-dim")}
+                      >
+                        Inbox {inboxGroup}
+                      </span>
+                    )}
+                  </span>
                   {showCreator && (
                     <span className="block truncate text-xs text-fg-dim">{labels.get(r.accountId) ?? r.accountId}</span>
                   )}

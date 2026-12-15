@@ -26,6 +26,7 @@ export interface AppliedSettings {
   flags: Omit<FeatureFlags, "fanvue_manager"> & { fanvue_manager?: boolean };
   vault?: { fresh_filter?: boolean };
   scripts?: { sequences_only?: boolean };
+  sales_archive?: boolean;
   reports?: { creator_cols: string[] | null };
 }
 
@@ -46,20 +47,36 @@ export function appliedQuery(principalId: string, accountId: string | null) {
 
 const IDLE_CONTROL_KEY = ["applied-settings-control-idle"] as const;
 
+function controlAppliedQuery(principalId: string, accountId: string) {
+  return {
+    queryKey: [...APPLIED_SETTINGS_KEY, principalId, "control", accountId],
+    queryFn: () => loadCellMap().then((m) =>
+      relay.get<AppliedSettings>(`/admin/settings/applied?scope_account=${encodeURIComponent(accountId)}`, { cellId: m.control })),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    placeholderData: undefined,
+  };
+}
+
 export function useAppliedSettings() {
   const principalId = usePrincipalId();
   const { accountId } = useScope();
-  const q = useQuery<AppliedSettings>(appliedQuery(principalId, accountId));
   const controlRead = cellMode() && accountId !== null;
+  const baseQuery = appliedQuery(principalId, accountId);
+  const q = useQuery<AppliedSettings>({
+    ...baseQuery,
+    placeholderData: controlRead ? undefined : baseQuery.placeholderData,
+  });
   const control = useQuery<AppliedSettings>({
     ...(controlRead
-      ? appliedQuery(principalId, null)
+      ? controlAppliedQuery(principalId, accountId)
       : { queryKey: IDLE_CONTROL_KEY, queryFn: skipToken }),
     placeholderData: undefined,
     enabled: controlRead,
     subscribed: controlRead,
   });
   const leak = controlRead ? control.data?.flags?.leak_tracker : undefined;
+  const leakTrackerPending = controlRead && control.isPending;
   const qData = controlRead ? q.data : undefined;
   const data = useMemo(
     () => (qData && leak !== undefined && leak !== qData.flags?.leak_tracker
@@ -68,11 +85,10 @@ export function useAppliedSettings() {
     [qData, leak],
   );
   return useMemo(() => {
-    if (!controlRead) return q;
-    if (control.isPending) return control;
-    if (!q.data || !data || data === q.data) return q;
-    return { ...q, data };
-  }, [controlRead, q, control, data]);
+    if (!controlRead) return { ...q, leakTrackerPending: false };
+    if (!q.data || !data || data === q.data) return { ...q, leakTrackerPending };
+    return { ...q, data, leakTrackerPending };
+  }, [controlRead, q, data, leakTrackerPending]);
 }
 
 export function useAppliedSettingsAfterMount(enabled: boolean): { settings?: AppliedSettings; failed: boolean; retry: () => void; key: string } {
@@ -115,6 +131,10 @@ export function usePpvLevels(accountId: string | null): boolean {
 
 export function useScriptsSequencesOnly(accountId: string | null): boolean {
   return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.scripts?.sequences_only === true;
+}
+
+export function useLeftCreatorSalesEnabled(): boolean {
+  return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), null)).data?.sales_archive === true;
 }
 
 export function useReportTimeZone(accountId: string | null): string | null {

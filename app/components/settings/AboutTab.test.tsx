@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 
+let mockChatter: { chatter_id: string; username: string } | null = null;
+let mockUser: { user_id: string; username: string } | null = { user_id: "u1", username: "owner" };
+vi.mock("@/contexts/ChatterContext", () => ({ useOptionalChatter: () => ({ chatter: mockChatter }) }));
+vi.mock("@/contexts/UserContext", () => ({ useOptionalUser: () => ({ user: mockUser }) }));
+
 import { renderWithProviders } from "@/test-utils";
 import AboutTab from "@/components/settings/AboutTab";
 import { version } from "@/package.json";
@@ -14,6 +19,8 @@ beforeEach(() => {
 const shell = window as Window & { fasttShell?: { isDesktop: boolean } };
 afterEach(() => {
   cleanup();
+  mockChatter = null;
+  mockUser = { user_id: "u1", username: "owner" };
   vi.unstubAllGlobals();
   delete shell.fasttShell;
 });
@@ -48,6 +55,13 @@ describe("AboutTab", () => {
     const errors = await screen.findByRole("button", { name: "Errors" });
     fireEvent.click(errors);
     expect(await screen.findByText("No errors recorded.")).toBeInTheDocument();
+  });
+
+  it("hides System diagnostics for chatter-only sessions", () => {
+    mockUser = null;
+    mockChatter = { chatter_id: "c1", username: "sam" };
+    renderWithProviders(<AboutTab />);
+    expect(screen.queryByRole("button", { name: "System diagnostics" })).toBeNull();
   });
 
   it("shows an 88px Inflowwww logo", () => {

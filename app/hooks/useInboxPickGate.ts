@@ -13,12 +13,23 @@ import {
   INBOX_GROUP_EVENT, inboxGroupStorageKey, readInboxPicks, type InboxGroupPicks,
 } from "@/lib/inboxGroupPicks";
 import { effectiveInboxScope } from "@/lib/splitInbox";
-import { createKeyedStorage } from "@/lib/storageSync";
+import { createKeyedStorage, writeStored } from "@/lib/storageSync";
 
 const inboxGroupStore = createKeyedStorage(INBOX_GROUP_EVENT);
 
 export function refreshInboxGroupStorage(key: string): string | null {
   return inboxGroupStore.refresh(key);
+}
+
+export function useInboxGroupPicksRaw(storageKey: string | null): string | null {
+  return inboxGroupStore.useRaw(storageKey);
+}
+
+export function saveInboxGroupPicks(storageKey: string, update: (cur: InboxGroupPicks) => InboxGroupPicks): void {
+  const cur = readInboxPicks(storageKey, inboxGroupStore.refresh(storageKey));
+  const next = update(cur);
+  if (next === cur) return;
+  writeStored(storageKey, Object.keys(next).length ? JSON.stringify(next) : null, INBOX_GROUP_EVENT);
 }
 type PickGate = NonNullable<ReturnType<typeof effectiveInboxScope>["of"]>;
 type ModelGroupPickGate = (aid: string, fanId: FanId | null | undefined) => boolean;
@@ -58,7 +69,7 @@ export function useEffectiveInbox(accountIds: readonly string[], transient?: Inb
   );
   const { splits } = useSplitInboxes(accountIds);
   const scope = useMemo(() => effectiveInboxScope(splits, picks), [splits, picks]);
-  return { scope, scopeKey: accountIds.join(","), storageKey };
+  return { scope, splits, scopeKey: accountIds.join(","), storageKey };
 }
 
 function useModelGroupPickGate(

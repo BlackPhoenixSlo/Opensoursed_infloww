@@ -13,6 +13,7 @@ import vault_ai_brief
 import vault_dupes
 import vault_topic_folders
 from db.engine import get_session
+from jsonsafe import load_json
 from db.models import VaultFolder, VaultFolderItem, VaultItem
 from vault_ai_brief import PARTNER_ACTS as _PARTNER_ACTS
 from vault_ai_brief import is_nude as _is_nude
@@ -123,18 +124,23 @@ async def _load_rows(account_id: str) -> list[dict[str, Any]]:
         recs = (await s.execute(
             select(VaultItem.media_id, VaultItem.kind, VaultItem.created_at,
                    VaultItem.duration_seconds, VaultItem.ai_fields_json,
-                   VaultItem.describe_status)
+                   VaultItem.describe_status, VaultItem.operator_overrides_json)
             .where(VaultItem.account_id == account_id,
                    VaultItem.removed_at.is_(None))
             .order_by(VaultItem.created_at.asc(), VaultItem.media_id.asc())
         )).all()
 
     out: list[dict[str, Any]] = []
-    for mid, kind, created, dur, fields_json, status in recs:
+    for mid, kind, created, dur, fields_json, status, operator_json in recs:
         # Every lane, price and copy reader below sees the least-harmful
         # reading of an item whose two passes disagree (`settled_reading`).
         fields = vault_ai_brief.settled_reading(
             vault_ai_brief.load_fields(fields_json))
+        overrides = load_json(operator_json, {}) or {}
+        if isinstance(overrides, dict):
+            for field in ("tags", "description"):
+                if field in overrides:
+                    fields[field] = overrides[field]
         out.append({
             "media_id": int(mid), "kind": kind, "created_at": created,
             "duration_seconds": dur, "fields": fields, "describe_status": status,

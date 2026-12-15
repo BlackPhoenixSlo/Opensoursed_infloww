@@ -295,6 +295,10 @@ let etagGen = 0;
 let identityGen = 0;
 let etagReqSeq = 0;
 
+export function currentIdentityGen(): number {
+  return identityGen;
+}
+
 export function resetEtagCache(): void {
   etagCache.clear();
   etagGen += 1;
@@ -588,7 +592,10 @@ export function prefetchScreenBundle(s: Screen): Promise<unknown> {
   return prefetchScreen(s, bundleGet);
 }
 
-export async function relayFile(path: string, ctx?: RelayContext, body?: unknown): Promise<{ blob: Blob; name: string | null }> {
+export async function relayFile(
+  path: string, ctx?: RelayContext, body?: unknown,
+): Promise<{ blob: Blob; name: string | null; backupOwner?: string | null }> {
+  const idGenAtStart = identityGen;
   const init: RequestInit = body === undefined ? {} : { method: "POST", body: JSON.stringify(body) };
   const url = buildUrl(path, ctx);
   const cells = cellMode();
@@ -596,11 +603,15 @@ export async function relayFile(path: string, ctx?: RelayContext, body?: unknown
   const account = routed(url, headers, init.method ?? "GET", cells);
   const send = cells ? fetchRenewing : fetch;
   const r = await send(url, { ...init, headers, credentials: "same-origin" });
+  if (idGenAtStart !== identityGen) throw new DOMException("Identity changed", "AbortError");
   if (!r.ok) return cellAware<never>(url, account, r, cells);
   learnCellGen(account, r, cells);
   if (/json/i.test(r.headers.get("content-type") ?? "")) throw new RelayError(r.status, await r.text(), "no file in the answer");
   const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(r.headers.get("content-disposition") ?? "")?.[1] ?? null;
-  return { blob: await r.blob(), name: name && decodeURIComponent(name) };
+  const backupOwner = r.headers.get("x-backup-owner");
+  const blob = await r.blob();
+  if (idGenAtStart !== identityGen) throw new DOMException("Identity changed", "AbortError");
+  return { blob, name: name && decodeURIComponent(name), backupOwner };
 }
 
 export const relay = {

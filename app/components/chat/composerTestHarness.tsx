@@ -7,7 +7,6 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import type * as RelayModule from "@/lib/relay";
 import type { RelayContext, VaultMedia } from "@/lib/relay";
-import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { clearChatDrafts } from "@/lib/chatDrafts";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import type { ComposerApi, ComposerProps, SendArgs } from "./Composer";
@@ -154,7 +153,10 @@ export function resetComposerHarness() {
 }
 
 export async function renderComposer(props: Partial<ComposerProps> = {}, client?: QueryClient) {
-  const { Composer } = await import("./Composer");
+  const [{ Composer }, { chatterAccountsQuery }] = await Promise.all([
+    import("./Composer"),
+    import("@/lib/chatterAccounts"),
+  ]);
   const onSend = vi.fn<(args: SendArgs) => Promise<void>>(() => Promise.resolve());
   const api: React.MutableRefObject<ComposerApi | null> = { current: null };
   const accountId = props.accountId ?? "acct-1";

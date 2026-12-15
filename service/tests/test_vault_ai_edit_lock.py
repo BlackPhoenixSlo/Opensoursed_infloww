@@ -9,6 +9,8 @@ import os  # noqa: E402
 
 os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
+import asyncio  # noqa: E402
+import contextlib  # noqa: E402
 import json  # noqa: E402
 from datetime import datetime  # noqa: E402
 
@@ -216,9 +218,44 @@ async def case_write_item_preserves_locked_explicitness_tier_and_edit_returns_ta
     assert row.explicitness_tier == "suggestive", row.explicitness_tier
 
 
+async def case_edit_item_uses_immediate_session_and_preserves_concurrent_locks():
+    aid = _fresh_account()
+    await _seed(aid, 10)
+    used_immediate = False
+    orig_immediate = api.immediate_session if hasattr(api, "immediate_session") else None
+    import db.of_writer as of_writer
+    real_immediate = of_writer.immediate_session
+
+    @contextlib.asynccontextmanager
+    async def spy_immediate():
+        nonlocal used_immediate
+        used_immediate = True
+        async with real_immediate() as s:
+            yield s
+
+    if orig_immediate is not None:
+        api.immediate_session = spy_immediate
+    of_writer.immediate_session = spy_immediate
+    try:
+        r1, r2 = await asyncio.gather(
+            api.edit_item(10, {"account_id": aid, "fields": {"description": "custom desc"}}),
+            api.edit_item(10, {"account_id": aid, "fields": {"tags": ["lace"]}}),
+        )
+        assert r1["item"] and r2["item"]
+    finally:
+        of_writer.immediate_session = real_immediate
+        if orig_immediate is not None:
+            api.immediate_session = orig_immediate
+    assert used_immediate, "edit_item must use immediate_session()"
+    row = await _item(aid, 10)
+    locked = set(json.loads(row.locked_fields_json or "[]"))
+    assert {"description", "tags"} <= locked, locked
+
+
 _harness.run(
     case_edit_overrides_locks_projects,
     case_rerun_respects_lock,
     case_price_edit_roundtrip,
     case_write_item_preserves_locked_explicitness_tier_and_edit_returns_tag_list,
+    case_edit_item_uses_immediate_session_and_preserves_concurrent_locks,
 )

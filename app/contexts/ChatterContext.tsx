@@ -62,6 +62,9 @@ export interface ChatterFlatAccountDTO {
   role?: "watcher" | null;
   platform?: string | null;
   freshness?: Freshness;
+  cell_stale?: boolean;
+  cell_actor?: string;
+  role_unknown?: boolean;
 }
 
 interface ChatterContextValue {

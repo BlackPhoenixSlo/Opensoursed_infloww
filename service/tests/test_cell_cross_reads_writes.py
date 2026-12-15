@@ -17,7 +17,7 @@ from db.engine import get_session  # noqa: E402
 from db.models import SavedReply, SavedReplySequence, UserSetting  # noqa: E402
 from xlsx_io import write_xlsx  # noqa: E402
 
-ROUTES = ("POST /admin/saved-replies/copy", "PATCH /admin/split-inbox")
+ROUTES = ("POST /admin/saved-replies/copy", "PATCH /admin/split-inbox", "PUT /admin/nudge-config/bulk")
 
 
 def _req(method: str, path: str, user: str = MASTER, **kw):
@@ -173,6 +173,15 @@ def case_import_template_on_any_cell() -> None:
             for q in ("", f"?account_id={x.CELLS[sid][0]}"):
                 r = _req("GET", f"/admin/saved-replies/import-template{q}")
                 assert r.status_code == 200 and r.content[:2] == b"PK", (sid, q, r.status_code, r.text[:200])
+
+
+def case_nudge_bulk_apply_per_cell() -> None:
+    with _cell("s03"):
+        got = _ok(_req("PUT", "/admin/nudge-config/bulk", json={"account_ids": [B, C], "config": {"enabled": False, "delay_minutes": 7}}))
+    assert got["count"] == 2 and {r["account_id"] for r in got["applied"]} == {B, C}, got
+    with _cell("s02"):
+        assert _refused(_req("PUT", "/admin/nudge-config/bulk", json={"account_ids": [A, B], "config": {"enabled": False}}),
+                        "not_owner")["accounts"] == [B]
 
 
 _harness.run()

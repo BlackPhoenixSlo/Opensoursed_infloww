@@ -80,10 +80,15 @@ def case_closed_row_and_untagged_fanin_are_refused():
     assert "GET /admin/login/remote/queue" in closed, closed
     r = client.get("/admin/login/remote/queue")
     assert r.status_code == 403 and _error(r) == "cell_scope_closed", (r.status_code, r.text[:300])
-    route = "PUT /admin/nudge-config/bulk"
-    assert route in fanin, fanin
-    method, path = route.split(" ", 1)
-    r = client.request(method, path, json={})
+    assert fanin == [], fanin
+    route = "POST /api/of/__cell_scope_untagged_fanin"
+    server.app.add_api_route("/api/of/__cell_scope_untagged_fanin", lambda: {"ok": True}, methods=["POST"])
+    orig = cell_mode.scope_rows()
+    with MonkeyPatch.context() as mp:
+        mp.setattr(cell_mode, "scope_rows", lambda: {
+            **orig, route: {"scope": "fanin", "key": "body", "auth": "session", "partial": "mark"},
+        })
+        r = client.post("/api/of/__cell_scope_untagged_fanin", json={})
     assert r.status_code == 403 and _error(r) == "cell_scope_closed", (r.status_code, r.text[:300])
     assert r.json()["detail"]["route"] == route
     assert sorted(k for k, v in _DOC["routes"].items() if v["scope"] == "fanin" and k in cell_mode.FANIN) == sorted(
@@ -273,6 +278,17 @@ def case_pasted_session_scope_is_single_creator():
         assert anonymous.status_code == 401
         for backend in (fansly_backend, privacy_backend):
             assert backend.prove.call_count == backend.save.call_count == 3
+
+
+async def case_nudge_bulk_enforces_cell_ownership():
+    await _seed_chats()
+    for ids in ([STRAY], [OWNED, STRAY]):
+        r = client.put("/admin/nudge-config/bulk", json={"account_ids": ids, "config": {"enabled": False}})
+        assert r.status_code == 409 and _error(r) == "not_owner", (ids, r.status_code, r.text[:300])
+    r = client.put("/admin/nudge-config/bulk", json={"account_ids": [OWNED], "config": {"enabled": False}})
+    assert r.status_code == 200, (r.status_code, r.text[:300])
+    body = r.json()
+    assert body["count"] == 1 and [a["account_id"] for a in body["applied"]] == [OWNED], body
 
 
 _harness.run()

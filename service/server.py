@@ -404,6 +404,7 @@ app.add_lazy_router(("/admin/unconfirmed-sends",), "unconfirmed_sends_api")
 app.add_lazy_router(("/admin/nudge-config",), "nudge_config_api")
 app.add_lazy_router(("/admin/purchase-followup-config",), "purchase_followup_config_api")
 app.add_lazy_router(("/admin/auto-follow",), "auto_follow_api")
+app.add_lazy_router(("/admin/auto-mute",), "auto_mute_api")
 app.add_lazy_router(("/admin/lifecycle-message-config",), "lifecycle_message_config_api")
 app.add_lazy_router(("/admin/priority-mass",), "priority_mass_api")
 app.include_router(_split_inbox_router)
@@ -6837,6 +6838,8 @@ async def of_create_story_upload(file: UploadFile = File(...)):
 
 import accounts_admin_api  # noqa: E402
 app.include_router(accounts_admin_api.router)
+import sales_archive_api  # noqa: E402
+app.include_router(sales_archive_api.router)
 app.add_lazy_router(("/admin/proxies", "/admin/proxy-pool"), "proxies_admin_api")
 import screens_api  # noqa: E402  # /admin/screens/*: one call per screen (dashboard, inbox)
 app.include_router(screens_api.router)

@@ -257,6 +257,10 @@ def case_grant_age_cold_boot_revoke_partition_and_outage() -> None:
         st, h, raw = _ask(ctl.port, "POST", "/auth/register", body={"username": "acmeowner", "password": "Owner-Pw-77"})
         assert st == 200, (st, raw[:300])
         owner, session = json.loads(raw)["user_id"], _set_cookies(h)["chatterly_session"]
+        st, h, raw = _ask(ctl.port, "POST", "/auth/register", body={"username": "acmemaster", "password": "Master-Pw-77"})
+        assert st == 200, (st, raw[:300])
+        master_id, master_session = json.loads(raw)["user_id"], _set_cookies(h)["chatterly_session"]
+        _q(ctl.db, "UPDATE users SET is_admin = 1 WHERE id = ?", (master_id,))
         _q(ctl.db, "INSERT INTO accounts (id, is_active_default) VALUES (?, 1), (?, 1)", (NOVA_A, NOVA_B))
         _q(ctl.db, "INSERT INTO user_accounts (user_id, account_id) VALUES (?, ?), (?, ?)",
            (owner, NOVA_A, owner, NOVA_B))
@@ -297,7 +301,7 @@ def case_grant_age_cold_boot_revoke_partition_and_outage() -> None:
             r.start()
         time.sleep(0.3)
         t0 = time.monotonic()
-        st, _h, raw = _ask(ctl.port, "DELETE", path, _jar(chatterly_session=session), body)
+        st, _h, raw = _ask(ctl.port, "DELETE", path, _jar(chatterly_session=master_session), body)
         assert st == 200, (st, raw)
         assert _q(ctl.db, "SELECT 1 FROM user_accounts WHERE account_id = ?", (NOVA_B,)) == []
         _wait(lambda: _read(cell, tok)[0] == 401, 5)

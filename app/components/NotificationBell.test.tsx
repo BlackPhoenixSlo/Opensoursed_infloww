@@ -325,7 +325,9 @@ describe("NotificationBell (Messages Pro)", () => {
 
     expect(fieldMounts).toEqual([]);
     expect(line).not.toHaveAttribute("data-armed");
-    expect(relayGet.mock.calls.every(([p]) => String(p).startsWith("/api/of/v2/users/notifications"))).toBe(true);
+    expect(relayGet.mock.calls.every(([p]) => !String(p).startsWith("/api/of/v2/chats"))).toBe(true);
+    expect(relayGet.mock.calls.every(([p]) =>
+      String(p).startsWith("/api/of/v2/users/notifications") || String(p).startsWith("/admin/split-inbox"))).toBe(true);
     expect(screen.getByRole("button", { name: "Send reply to Ann" })).toBeDisabled();
 
     fireEvent.change(line, { target: { value: "h" } });
@@ -949,5 +951,39 @@ describe("NotificationBell (each Creator's box is its own)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     expect(await screen.findAllByText(/Unlocked your PPV/)).toHaveLength(2);
     expect(screen.getByText("Creator Two")).toBeInTheDocument();
+  });
+});
+
+describe("NotificationBell split inbox tag", () => {
+  it.each(["topbar", "messages-pro"] as const)("%s shows Inbox N for split Creators and hides it for unsplit", async (variant) => {
+    scope.accounts = ONE;
+    scope.accountId = "acc-1";
+    let groupCount = 2;
+    const at = new Date().toISOString();
+    relayGet.mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/split-inbox")) {
+        return { account_id: "acc-1", config: { group_count: groupCount, assignments: groupCount > 1 ? { 7: 2 } : {} } };
+      }
+      if (String(path).includes("type=tip") || String(path).startsWith("/api/of/v2/users/notifications")) {
+        return { list: [{ id: 1, type: "tip", createdAt: at, text: "sent you a tip", user: { id: 7, name: "Ann", username: "ann" } }] };
+      }
+      return { list: [] };
+    });
+    writeNotifFilterId("tip", variant === "messages-pro" ? "pro" : "topbar");
+    const first = renderBell(variant === "messages-pro"
+      ? <NotificationBell variant="messages-pro" classNames={{ button: "", icon: "", badge: "", panel: "" }} />
+      : <NotificationBell />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByText("Inbox 2")).toHaveAttribute("data-inbox-group", "2");
+    first.unmount();
+
+    groupCount = 1;
+    renderBell(variant === "messages-pro"
+      ? <NotificationBell variant="messages-pro" classNames={{ button: "", icon: "", badge: "", panel: "" }} />
+      : <NotificationBell />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    await screen.findByText("Ann");
+    await waitFor(() => expect(relayGet.mock.calls.some(([p]) => String(p).startsWith("/admin/split-inbox"))).toBe(true));
+    expect(screen.queryByText(/^Inbox \d+$/)).toBeNull();
   });
 });

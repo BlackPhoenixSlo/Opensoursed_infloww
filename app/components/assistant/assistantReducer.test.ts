@@ -9,6 +9,8 @@ import {
   settledFrom,
   settledFromError,
   groupByDay,
+  HISTORY_LIMIT,
+  historyFromParts,
   historyFromRows,
   appFocusOf,
   resolveFocus,
@@ -182,6 +184,46 @@ describe("history", () => {
     const s = run(actions, hydratedState(true));
     expect(s.turns.map((t) => t.id)).toEqual([0]);
     expect(s.history.map((t) => t.id)).toEqual(historyIds);
+  });
+
+  it("dedupes by (rowId, accountId): same SQLite id on another Cell is kept", () => {
+    const other = turn(-2, { rowId: 9, accountId: "B", thread: "tB" });
+    const same = turn(-10, { rowId: 9, accountId: "A", thread: "tA" });
+    const afterLoad = run([ask(0, "q0", "A"), answer(0, 9), loaded([other, same])], hydratedState(true));
+    expect(afterLoad.history.map((t) => [t.rowId, t.accountId])).toEqual([[9, "B"]]);
+    const afterSettle = run([ask(0, "q0", "A"), loaded([other, same]), answer(0, 9)], hydratedState(true));
+    expect(afterSettle.history.map((t) => [t.rowId, t.accountId])).toEqual([[9, "B"]]);
+  });
+
+  it("historyFromParts: single non-cell part matches historyFromRows", () => {
+    const body = {
+      turns: [{ id: 4, ts: "2026-11-06T10:00:00Z", question: "a", answer: "A", error: null, account_id: null, thread_id: "t0" }],
+    };
+    expect(historyFromParts([{ cell: null, control: true, ok: true, value: body }])).toEqual(historyFromRows(body));
+  });
+
+  it("historyFromParts: merges Cells by ts with unique negative ids, isolated legacy threads, limit and down-Cell survival", () => {
+    const row = (id: number, ts: string, account_id: string | null, thread_id: string | null = null) =>
+      ({ id, ts, question: `q${id}`, answer: `a${id}`, error: null, account_id, thread_id });
+    const got = historyFromParts([
+      { cell: "s01", control: true, ok: true, value: { turns: [row(1, "2026-11-08T10:00:00Z", null)] } },
+      { cell: "s02", control: false, ok: true, value: { turns: [row(1, "2026-11-08T11:00:00Z", "A", "tA")] } },
+      { cell: "s03", control: false, ok: false, error: new Error("502") },
+    ]);
+    expect(got.map((t) => [t.id, t.rowId, t.thread, t.accountId])).toEqual([
+      [-1, 1, "legacy-s01-1", null],
+      [-2, 1, "tA", "A"],
+    ]);
+    expect(new Set(got.map((t) => t.id)).size).toBe(2);
+
+    const many = Array.from({ length: HISTORY_LIMIT + 10 }, (_, i) =>
+      row(i + 1, new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString(), "A", `th-${i}`));
+    const capped = historyFromParts([
+      { cell: "s02", control: false, ok: true, value: { turns: [...many].reverse() } },
+    ]);
+    expect(capped).toHaveLength(HISTORY_LIMIT);
+    expect(capped[0].rowId).toBe(11);
+    expect(capped[HISTORY_LIMIT - 1].rowId).toBe(HISTORY_LIMIT + 10);
   });
 
   it.each<[string, Parameters<typeof historyFromRows>[0], EarlierTurn[]]>([

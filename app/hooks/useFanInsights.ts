@@ -23,6 +23,7 @@ export interface FanInsights {
   ppv_recent: {
     count: number;
     bought: number;
+    unbought_streak?: number;
     buy_rate_pct: number | null;
     highest_cents: number | null;
     lowest_cents: number | null;

@@ -21,11 +21,62 @@ import auth  # noqa: E402
 
 
 def main() -> None:
+    import secrets_store
     auth._ENV_FILE = Path(tempfile.gettempdir()) / f"no-such-env-{uuid.uuid4().hex}"
-    auth.secrets_store.stored = lambda name: ""
-    assert auth._read_admin_password() == "velvetvoice"
-    os.environ["ADMIN_PASSWORD"] = "set-by-host"
-    assert auth._read_admin_password() == "set-by-host"
+    orig_stored = auth.secrets_store.stored
+    try:
+        auth.secrets_store.stored = lambda name: ""
+        assert auth._read_admin_password() == "velvetvoice"
+        os.environ["ADMIN_PASSWORD"] = "set-by-host"
+        assert auth._read_admin_password() == "set-by-host"
+    finally:
+        auth.secrets_store.stored = orig_stored
+        os.environ.pop("ADMIN_PASSWORD", None)
+
+    corrupt = Path(tempfile.gettempdir()) / f"corrupt-secrets-{uuid.uuid4().hex}.json"
+    corrupt.write_text("{not-json", encoding="utf-8")
+    orig_path = secrets_store._PATH
+    orig_cache = secrets_store._CACHE
+    try:
+        secrets_store._PATH = corrupt
+        secrets_store._CACHE = None
+        try:
+            auth._read_admin_password()
+            raise AssertionError("corrupt secrets.json must not fall back to default admin password")
+        except secrets_store.SecretsStoreReadError:
+            pass
+    finally:
+        secrets_store._PATH = orig_path
+        secrets_store._CACHE = orig_cache
+        corrupt.unlink(missing_ok=True)
+
+    updated = Path(tempfile.gettempdir()) / f"unreadable-secrets-{uuid.uuid4().hex}.json"
+    updated.write_text('{"OTHER_KEY": "x"}', encoding="utf-8")
+    try:
+        secrets_store._PATH = updated
+        secrets_store._CACHE = None
+        assert auth._read_admin_password() == "velvetvoice"
+        updated.write_text('{"ADMIN_PASSWORD": "real-pw"}', encoding="utf-8")
+        orig_open = open
+        def fail_open(p, *a, **kw):
+            if str(p) == str(updated):
+                raise PermissionError("unreadable")
+            return orig_open(p, *a, **kw)
+        import builtins
+        builtins_open = builtins.open
+        builtins.open = fail_open
+        try:
+            try:
+                auth._read_admin_password()
+                raise AssertionError("unreadable updated secrets.json must not fall back to default")
+            except secrets_store.SecretsStoreReadError:
+                pass
+        finally:
+            builtins.open = builtins_open
+    finally:
+        secrets_store._PATH = orig_path
+        secrets_store._CACHE = orig_cache
+        updated.unlink(missing_ok=True)
     print("[ok] admin password default")
 
 

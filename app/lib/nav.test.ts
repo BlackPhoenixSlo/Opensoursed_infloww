@@ -123,7 +123,7 @@ describe("sidebar (docs/infloww-screens.md §1.1)", () => {
   });
 
   it("shows an owner every Settings tab but the master's System tab", () => {
-    expect(visibleLinks(SETTINGS_TABS, OWNER)).toHaveLength(15);
+    expect(visibleLinks(SETTINGS_TABS, OWNER)).toHaveLength(16);
   });
 
   it("hides owner-only sections from a chatter-only session", () => {
@@ -200,6 +200,7 @@ describe("sidebar (docs/infloww-screens.md §1.1)", () => {
       "/settings/ofm-writes",
       "/settings/ai-keys",
       "/settings/audit",
+      "/settings/backup",
     ]);
   });
 

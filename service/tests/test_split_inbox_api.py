@@ -50,7 +50,7 @@ FOREIGN = "acct_split_foreign"
 NEW = "acct_split_new"
 OWN = "acct_split_own"
 PASSWORD = "secretpw"
-UNSET = {"group_count": 1, "assignments": {}, "chatter_groups": {}}
+UNSET = {"group_count": 2, "assignments": {}, "chatter_groups": {}}
 CHATTER_ID = uuid.uuid4().hex
 CHATTER2_ID = uuid.uuid4().hex
 OWNER_ID = uuid.uuid4().hex
@@ -801,20 +801,20 @@ def case_a_co_owned_creator_inherits_only_a_default_its_owners_agree_on():
     sub = events._Sub("all", frozenset({NEW}), frozenset(), chatter=CHATTER_ID)
     even = {"api2_chat_message": {"fromUser": {"id": 300}}, "__account_id": NEW}
     try:
-        r = _patch(owner, account_ids=[ACCOUNT, ACCOUNT2], group_count=2,
+        r = _patch(owner, account_ids=[ACCOUNT, ACCOUNT2], group_count=3,
                    chatter_groups={CHATTER_ID: 2}, as_default=True)
         assert r.status_code == 200, (r.status_code, r.text)
         assert _config_of(owner, NEW)["config"]["chatter_groups"] == {CHATTER_ID: 2}, "only one owner has a default"
         assert events._for(sub, even) is None, "even id: box 1, not this chatter's"
 
-        r = _patch(stranger, account_ids=[FOREIGN], group_count=2, as_default=True)
+        r = _patch(stranger, account_ids=[FOREIGN], group_count=3, as_default=True)
         assert r.status_code == 200, (r.status_code, r.text)
-        assert _config_of(owner, NEW)["config"] == UNSET, "the owners' defaults differ: no split"
+        assert _config_of(owner, NEW)["config"] == UNSET, "the owners' defaults differ: default unset"
         assert events._for(sub, even) is not None, "the stranger's save refreshed the cached split"
 
         r = _patch(owner, account_ids=[ACCOUNT, ACCOUNT2], chatter_groups={CHATTER_ID: None}, as_default=True)
         assert r.status_code == 200, (r.status_code, r.text)
-        assert _config_of(owner, NEW)["config"] == {"group_count": 2, "assignments": {}, "chatter_groups": {}}, \
+        assert _config_of(owner, NEW)["config"] == {"group_count": 3, "assignments": {}, "chatter_groups": {}}, \
             "equal defaults are inherited"
     finally:
         asyncio.run(_link_stranger(False))
@@ -905,27 +905,51 @@ def case_grant_to_a_second_owner_refreshes_the_cached_inherited_split():
 
     async def defaults():
         async with get_session() as s:
-            for uid, n in ((OWNER_ID, 2), (STRANGER_ID, 3)):
+            for uid, n in ((OWNER_ID, 3), (STRANGER_ID, 4)):
                 s.add(UserSetting(user_id=uid, tab=split_inbox.DEFAULT_TAB,
                                   config_json=json.dumps({**UNSET, "group_count": n})))
 
     asyncio.run(defaults())
     split_inbox._configs.pop(NEW, None)
-    assert asyncio.run(split_inbox.config(NEW))["group_count"] == 2
+    assert asyncio.run(split_inbox.config(NEW))["group_count"] == 3
     try:
         with TemporaryDirectory() as tmp, patch.object(server.account_registry, "ACCOUNTS_DIR", Path(tmp)):
             server.account_registry.save_meta(NEW, {"id": NEW})
-            r = _owner().post(f"/admin/users/{STRANGER_ID}/accounts",
-                              json={"account_id": NEW, "admin_password": os.environ["ADMIN_PASSWORD"]})
+            async def _mk_master():
+                mid = uuid.uuid4().hex
+                async with get_session() as s:
+                    s.add(User(id=mid, username=f"splitmaster_{mid[:8]}", password=PASSWORD, is_admin=True))
+                return mid
+            mid = asyncio.run(_mk_master())
+            mc = TestClient(server.app)
+            mc.post("/auth/login", json={"username": f"splitmaster_{mid[:8]}", "password": PASSWORD})
+            r = mc.post(f"/admin/users/{STRANGER_ID}/accounts",
+                        json={"account_id": NEW, "admin_password": os.environ["ADMIN_PASSWORD"]})
         assert r.status_code == 200, (r.status_code, r.text)
         assert asyncio.run(split_inbox.config(NEW)) == UNSET
-        r = _owner().request("DELETE", f"/admin/users/{STRANGER_ID}/accounts/{NEW}",
-                             json={"admin_password": os.environ["ADMIN_PASSWORD"]})
+        r = mc.request("DELETE", f"/admin/users/{STRANGER_ID}/accounts/{NEW}",
+                       json={"admin_password": os.environ["ADMIN_PASSWORD"]})
         assert r.status_code == 200, (r.status_code, r.text)
-        assert asyncio.run(split_inbox.config(NEW))["group_count"] == 2, "revoking the co-owner restores the cached default"
+        assert asyncio.run(split_inbox.config(NEW))["group_count"] == 3, "revoking the co-owner restores the cached default"
     finally:
         asyncio.run(_link_stranger(False))
         asyncio.run(_drop_default_and_rows())
+
+
+def case_owner_can_explicitly_set_group_count_1_to_unsplit():
+    owner = _owner()
+    unsplit = {"group_count": 1, "assignments": {}, "chatter_groups": {}}
+    try:
+        _put_to(owner, ACCOUNT, unsplit)
+        assert _get(owner).json()["config"] == unsplit
+        r = _patch(owner, account_ids=[ACCOUNT2], group_count=1, as_default=True)
+        assert r.status_code == 200, (r.status_code, r.text)
+        assert r.json()["configs"][ACCOUNT2] == unsplit
+        assert _config_of(owner, NEW)["config"] == unsplit
+    finally:
+        asyncio.run(_drop_default_and_rows())
+        for aid in (ACCOUNT, ACCOUNT2):
+            _put_to(owner, aid, UNSET)
 
 
 _harness.run()

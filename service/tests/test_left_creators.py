@@ -4,7 +4,9 @@ import _harness
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+import base64  # noqa: E402
 import contextlib  # noqa: E402
+import gzip  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -46,11 +48,15 @@ PLACEMENT.write_text(json.dumps({
     "cells": {"s01": {"role": "control", "relay": "10.0.0.1:8801"}, "s02": {"role": "data", "relay": "10.0.0.2:8802"},
               "s03": {"role": "data", "relay": "10.0.0.3:8803"}},
     "accounts": {f"onlyfans:{a}": "s02" for a in (GONE, KEPT, BACK, STRAY)}}))
+SALES_ON = {"LEFT_CREATOR_SALES": "1"}
+SALES_OFF = {"LEFT_CREATOR_SALES": None}
 CONTROL = {"OI_CELL_MAP": str(PLACEMENT), "OI_CELL_ROLE": "control", "OI_CELL_ID": "s01",
-           "OI_CELL_COPY_KEYS": ",".join(f"{c}:{hashlib.sha256(k.encode()).hexdigest()}" for c, k in KEYS.items())}
+           "OI_CELL_COPY_KEYS": ",".join(f"{c}:{hashlib.sha256(k.encode()).hexdigest()}" for c, k in KEYS.items()),
+           **SALES_ON}
 DATA = {"OI_CELL_MAP": str(PLACEMENT), "OI_CELL_ROLE": "data", "OI_CELL_ID": "s02",
         "OI_ACCOUNTS": ",".join(f"onlyfans:{a}" for a in (GONE, KEPT, BACK, STRAY)),
-        "OI_CELL_CONTROL_URL": "http://control.cells.test/", "OI_CELL_COPY_KEY": KEYS["s02"]}
+        "OI_CELL_CONTROL_URL": "http://control.cells.test/", "OI_CELL_COPY_KEY": KEYS["s02"],
+        **SALES_ON}
 creator_reservations.install(sync_database_url())
 OFClient.SIGNED_WAIT_S = 0
 
@@ -58,7 +64,11 @@ OFClient.SIGNED_WAIT_S = 0
 @contextmanager
 def _env(values: dict):
     saved = {k: os.environ.get(k) for k in values}
-    os.environ.update(values)
+    for k, v in values.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
     try:
         yield
     finally:
@@ -70,12 +80,17 @@ def _env(values: dict):
 
 
 @contextmanager
-def _control_answers(*answers):
+def _control_answers(*answers, probe_ok: bool = True):
     seen: list[httpx.Request] = []
     real = httpx.AsyncClient
     left = list(answers)
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if probe_ok and json.loads(request.content).get("probe") == "sales_archive":
+            if isinstance(left[0], Exception):
+                seen.append(request)
+                raise left[0]
+            return httpx.Response(200, json={"sales_archive": True})
         seen.append(request)
         got = left.pop(0) if len(left) > 1 else left[0]
         if isinstance(got, Exception):
@@ -124,11 +139,11 @@ def _gen(aid: str, gen: int | None) -> None:
         _x("INSERT INTO creator_links (account_id, gen) VALUES (?, ?)", (aid, gen))
 
 
-def _approve(gen: int | None = None, during=None):
+def _approve(gen: int | None = None, during=None, stored: bool = True):
     def answer(request: httpx.Request) -> httpx.Response:
         if during:
             during(json.loads(request.content))
-        return httpx.Response(200, json={"left": True, "link_gen": gen})
+        return httpx.Response(200, json={"left": True, "link_gen": gen, **({"sales_stored": True} if stored else {})})
     return answer
 
 
@@ -172,7 +187,9 @@ def case_data_cell_hard_delete_waits_for_control_then_tears_down():
         assert account_purge.pending(GONE)
         asyncio.run(spawned[f"account-purge:{GONE}"])
     assert [(r.method, str(r.url)) for r in seen] == [("POST", "http://control.cells.test/fleet/accounts/left")]
-    assert asked == [{"platform": "onlyfans", "account_id": GONE, "by_user_id": uid, "link_gen": 7}], asked
+    assert [b["sales"]["account_id"] for b in asked] == [GONE], asked
+    assert [{k: v for k, v in b.items() if k != "sales"} for b in asked] == [
+        {"platform": "onlyfans", "account_id": GONE, "by_user_id": uid, "link_gen": 7}], asked
     assert seen[0].headers["authorization"] == f"Bearer {KEYS['s02']}"
     assert not account_purge.pending(GONE) and not account_registry.is_account(GONE)
     assert _left(GONE) == [], "a data Cell never writes the copied tombstone itself"
@@ -186,7 +203,8 @@ def case_data_cell_finishes_an_approved_leave_even_if_a_claim_raced():
 
     def answer(request):
         with _env(CONTROL):
-            r = _take(KEYS["s02"], aid, link_gen=json.loads(request.content)["link_gen"])
+            sent = json.loads(request.content)
+            r = _take(KEYS["s02"], aid, link_gen=sent["link_gen"], sales=sent["sales"])
             assert r.status_code == 200 and r.json()["link_gen"] == 3, r.text
             assert _q("SELECT user_id FROM user_accounts WHERE account_id = ?", (aid,)) == []
             status, detail = creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending")
@@ -326,11 +344,19 @@ def case_o1_data_cell_delete_waits_for_control_and_keeps_everything_on_refusal()
             assert not _q("SELECT 1 FROM account_purges WHERE account_id = ?", (aid,))
 
 
-def _take(key: str | None, aid: str, platform: str = "onlyfans", link_gen: int | None = None):
+_AUTO_SALES = object()
+
+
+def _take(key: str | None, aid: str, platform: str = "onlyfans", link_gen: int | None = None,
+          sales: object = _AUTO_SALES, *, legacy: bool = False):
     app = FastAPI()
     app.include_router(left_creators.router)
     headers = {"Authorization": f"Bearer {key}"} if key else {}
-    body = {"platform": platform, "account_id": aid, "by_user_id": "owner-1", "link_gen": link_gen}
+    if sales is _AUTO_SALES:
+        sales = _wire(aid) if os.environ.get("LEFT_CREATOR_SALES") else None
+    body = {"platform": platform, "account_id": aid, "by_user_id": "owner-1", "link_gen": link_gen,
+            **({"sales": sales} if sales is not None else {}),
+            **({"legacy": True} if legacy else {})}
     return TestClient(app).post("/fleet/accounts/left", headers=headers, json=body)
 
 
@@ -378,7 +404,7 @@ def case_legacy_pending_leaves_survive_upgrade_and_retry_until_approved():
         assert asyncio.run(left_creators.resend_legacy_once(path)) is True
         assert asyncio.run(left_creators.resend_legacy_once(path)) is False
     assert [json.loads(r.content) for r in seen] == [
-        {"account_id": "legacy-a", "platform": "onlyfans", "by_user_id": "owner-1", "link_gen": None},
+        {"account_id": "legacy-a", "platform": "onlyfans", "by_user_id": "owner-1", "link_gen": None, "legacy": True},
     ] * 2
     with engine.begin() as conn:
         assert conn.exec_driver_sql("SELECT account_id FROM left_pending").all() == [("legacy-old",)]
@@ -457,7 +483,7 @@ def case_control_purges_drops_the_reservation_and_tombstones():
         assert (r.status_code, r.json()) == (403, {"detail": {"error": "not_owner"}}), r.text
         assert _q("SELECT count(*) FROM user_accounts WHERE account_id = ?", (aid,)) == [(1,)]
         r = _take(KEYS["s02"], aid)
-        assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": None}), r.text
+        assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": None, "sales_stored": True}), r.text
     assert _q("SELECT count(*) FROM user_accounts WHERE account_id = ?", (aid,)) == [(0,)]
     assert _q("SELECT count(*) FROM accounts WHERE id = ?", (aid,)) == [(0,)]
     assert _q("SELECT count(*) FROM creator_reservations WHERE account_id = ?", (aid,)) == [(0,)]
@@ -610,9 +636,9 @@ def case_control_accepts_only_the_current_gen_while_a_claim_lives():
         assert _left(aid) == [] and not account_purge.pending(aid)
         assert not _q("SELECT 1 FROM account_purges WHERE account_id = ?", (aid,))
         r = _take(KEYS["s02"], aid, link_gen=first + 1)
-        assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": first + 1}), r.text
+        assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": first + 1, "sales_stored": True}), r.text
         r = _take(KEYS["s02"], aid, link_gen=first + 1)
-        assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": first + 1}), "a retried leave is idempotent"
+        assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": first + 1, "sales_stored": True}), "a retried leave is idempotent"
     assert _q("SELECT count(*) FROM user_accounts WHERE account_id = ?", (aid,)) == [(0,)]
     assert _q("SELECT link_gen FROM left_creators WHERE account_id = ?", (aid,)) == [(first + 1,)]
     assert _q("SELECT gen FROM creator_links WHERE account_id = ?", (aid,)) == [(first + 1,)], "the counter outlives a purge"
@@ -627,7 +653,7 @@ def case_control_accepts_any_gen_once_no_claim_lives():
     gen = creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending", now=time.time() - 3600)[1]["link_gen"]
     with _env(CONTROL):
         r = _take(KEYS["s02"], aid)
-    assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": gen}), r.text
+    assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": gen, "sales_stored": True}), r.text
     assert _q("SELECT link_gen FROM left_creators WHERE account_id = ?", (aid,)) == [(gen,)]
 
 
@@ -822,7 +848,7 @@ def case_x2_an_old_leave_after_expiry_tombstones_its_own_gen():
     creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending", now=time.time() - 3600)
     with _env(CONTROL):
         r = _take(KEYS["s02"], aid, link_gen=old)
-    assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": old}), r.text
+    assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": old, "sales_stored": True}), r.text
     assert _q("SELECT link_gen FROM left_creators WHERE account_id = ?", (aid,)) == [(old,)]
 
 
@@ -914,7 +940,7 @@ def case_x4_control_lifts_its_gen_to_the_cells_after_a_restore():
     _gen(aid, 1)
     with _env(CONTROL):
         r = _take(KEYS["s02"], aid, link_gen=5)
-    assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": 5}), r.text
+    assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": 5, "sales_stored": True}), r.text
 
 
 def case_n1_gens_outside_the_counter_range_are_refused():
@@ -984,6 +1010,512 @@ def case_sweep_retries_a_failed_gen_read_without_blocking_other_creators():
     _gen(broken, 4)
     assert _sweep() == []
     assert account_registry.is_account(broken) and broken not in left_creators._sweep_retry
+
+
+def _sale(aid: str, cents: int = 1000) -> None:
+    _x("INSERT INTO transactions (account_id, fan_id, kind, amount_cents, currency, occurred_at, status, net_cents,"
+       " fee_cents) VALUES (?, 77, 'ppv_message', ?, 'USD', '2026-12-01 10:00:00', 'cleared', ?, 0)", (aid, cents, cents))
+
+
+def _csv_lines(sales: dict) -> list[str]:
+    return gzip.decompress(base64.b64decode(sales["csv_gz"])).decode().splitlines()
+
+
+def _archived(aid: str) -> list:
+    return _q("SELECT a.agency_user_id, a.tx_count, a.gross_cents, a.left_at = l.left_at FROM creator_sales_archive a"
+              " LEFT JOIN left_creators l ON l.account_id = a.account_id WHERE a.account_id = ?", (aid,))
+
+
+def case_data_cell_leave_sends_the_sales_archive_to_control():
+    uid, aid = uuid.uuid4().hex, "2000080"
+    _creator(aid, uid)
+    _sale(aid, 1500)
+    asked = []
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
+            _control_answers(_approve(during=asked.append)):
+        spawned = asyncio.run(_remove(aid, uid))
+        asyncio.run(spawned[f"account-purge:{aid}"])
+    sales = asked[0]["sales"]
+    assert (sales["account_id"], sales["name"], sales["totals"]["sales"], sales["totals"]["gross_cents"]) == \
+        (aid, aid, 1, 1500), sales
+    lines = _csv_lines(sales)
+    assert len(lines) == 2 and "amount_cents" in lines[0], lines
+    assert not account_registry.is_account(aid)
+
+
+def case_data_cell_placeholder_leave_sends_an_empty_sales_archive():
+    uid, aid = uuid.uuid4().hex, "2000082"
+    _x("INSERT OR IGNORE INTO users (id, username, password, is_admin) VALUES (?, ?, 'x', 0)", (uid, uid))
+    _x("INSERT OR IGNORE INTO user_accounts (user_id, account_id) VALUES (?, ?)", (uid, aid))
+    asked = []
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
+            _control_answers(_approve(during=asked.append)) as seen:
+        asyncio.run(_remove(aid, uid))
+    assert len(seen) == 1
+    sales = asked[0]["sales"]
+    assert sales["name"] is None and set(sales["totals"].values()) == {0}, sales
+    assert len(_csv_lines(sales)) == 1
+    _x("DELETE FROM user_accounts WHERE account_id = ?", (aid,))
+
+
+def case_data_cell_refuses_the_leave_when_the_sales_archive_fails():
+    import sales_archive
+
+    uid, aid = uuid.uuid4().hex, "2000083"
+    _creator(aid, uid)
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), _control_answers(_approve()) as seen, \
+            patch.object(sales_archive, "build", side_effect=sqlite3.OperationalError("locked")):
+        try:
+            asyncio.run(_remove(aid, uid))
+            raise AssertionError("left without a sales archive")
+        except HTTPException as e:
+            assert (e.status_code, e.detail["error"]) == (503, "sales_archive_failed"), e.detail
+    assert seen == [] and account_registry.is_account(aid) and not account_purge.pending(aid)
+
+
+def case_data_cell_refuses_when_control_does_not_store_the_sales():
+    uid, aid = uuid.uuid4().hex, "2000084"
+    _creator(aid, uid)
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
+            _control_answers(_approve(stored=False)) as seen:
+        try:
+            asyncio.run(_remove(aid, uid))
+            raise AssertionError("left while Control dropped the sales archive")
+        except HTTPException as e:
+            assert (e.status_code, e.detail["error"]) == (503, "sales_archive_not_stored"), e.detail
+    assert len(seen) == 1 and account_registry.is_account(aid) and not account_purge.pending(aid)
+
+
+def _money(sales: int = 0, gross: int = 0, net: int = 0) -> dict:
+    return {"sales": sales, "revenue_cents": gross, "gross_cents": gross, "net_cents": net, "fee_cents": 0,
+            "net_missing_count": 0, "fee_missing_count": 0, "of_net_cents": 0, "of_gross_cents": 0, "of_sales": 0}
+
+
+def _wire_csv_gz() -> bytes:
+    import sales_archive
+
+    header = ",".join(c.name for c in sales_archive._sale_columns()) + "\n"
+    return gzip.compress(header.encode(), mtime=0)
+
+
+def _wire(aid: str) -> dict:
+    return {"account_id": aid, "name": "Gone", "built_at": "2026-12-15T12:00:00",
+            "totals": _money(2, 300, 240), "days": [],
+            "months": [{"month": "2026-12", "mtd": True, **_money(2, 300, 240)}], "chatters": [],
+            "csv_gz": base64.b64encode(_wire_csv_gz()).decode()}
+
+
+def case_control_stores_the_sales_archive_with_the_tombstone():
+    aid, old = "2000085", "2000086"
+    for a in (aid, old):
+        _place(a)
+        _creator(a, "owner-1", folder=False)
+    with _env(CONTROL):
+        assert _take(KEYS["s02"], aid, sales={"account_id": aid}).status_code == 422
+        assert _take(KEYS["s02"], aid, sales=_wire(old)).status_code == 422
+        assert _left(aid) == [] and not account_purge.pending(aid)
+
+        async def fail(a, **kwargs):
+            raise OSError("interrupted cleanup")
+
+        with patch.object(account_purge, "purge_account", fail):
+            try:
+                _take(KEYS["s02"], aid, sales=_wire(aid))
+                raise AssertionError("failed cleanup was acknowledged")
+            except OSError:
+                pass
+        assert _archived(aid) == [("owner-1", 2, 300, 1)], _archived(aid)
+        r = _take(KEYS["s02"], aid, sales=_wire(aid))
+        assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": None, "sales_stored": True}), r.text
+        r = _take(KEYS["s02"], old, sales=None)
+        assert (r.status_code, r.json()) == (422, {"detail": {"error": "sales_archive_required"}}), r.text
+        assert _left(old) == [] and not account_purge.pending(old)
+        r = _take(KEYS["s02"], old, sales=None, legacy=True)
+        assert (r.status_code, r.json()) == (200, {"left": True, "link_gen": None}), r.text
+    assert _archived(aid) == [("owner-1", 2, 300, 1)], "a resumed leave keeps one archive"
+    assert _q("SELECT csv_gz FROM creator_sales_archive WHERE account_id = ?", (aid,)) == [(_wire_csv_gz(),)]
+    assert _archived(old) == [] and _left(old) == [("onlyfans", "owner-1")]
+
+
+def case_single_relay_leave_archives_sales_before_the_purge_mark():
+    uid, aid = uuid.uuid4().hex, "2000087"
+    _creator(aid, uid)
+    _sale(aid, 700)
+    with _env(SALES_ON):
+        spawned = asyncio.run(_remove(aid, uid))
+    assert _q("SELECT 1 FROM creator_sales_archive WHERE account_id = ?", (aid,)), "archive commits with the mark"
+    assert _q("SELECT 1 FROM account_purges WHERE account_id = ?", (aid,)), "purge mark commits with the archive"
+    asyncio.run(spawned[f"account-purge:{aid}"])
+    assert not account_registry.is_account(aid)
+    assert _q("SELECT count(*) FROM transactions WHERE account_id = ?", (aid,)) == [(0,)]
+    assert _archived(aid) == [(uid, 1, 700, 1)], _archived(aid)
+
+
+def case_single_relay_refuses_the_leave_when_the_sales_archive_fails():
+    import sales_archive
+
+    uid, aid = uuid.uuid4().hex, "2000088"
+    _creator(aid, uid)
+    with _env(SALES_ON), patch.object(sales_archive, "build", side_effect=sqlite3.OperationalError("locked")):
+        try:
+            asyncio.run(_remove(aid, uid))
+            raise AssertionError("left without a sales archive")
+        except HTTPException as e:
+            assert (e.status_code, e.detail["error"]) == (503, "sales_archive_failed"), e.detail
+    assert account_registry.is_account(aid) and not account_purge.pending(aid) and _left(aid) == []
+    assert _q("SELECT 1 FROM account_purges WHERE account_id = ?", (aid,)) == []
+
+
+def case_data_cell_probes_control_before_posting_so_old_control_never_tombstones():
+    from pydantic import BaseModel, StrictStr
+
+    uid, aid = uuid.uuid4().hex, "2000089"
+    _creator(aid, uid)
+    _sale(aid, 1200)
+
+    class _OldLeft(BaseModel):
+        platform: StrictStr
+        account_id: StrictStr
+        by_user_id: StrictStr | None = None
+        link_gen: creator_links.LinkGen | None = None
+
+    old_app = FastAPI()
+
+    @old_app.post("/fleet/accounts/left")
+    def old_take(body: _OldLeft):
+        _tomb(body.account_id, body.link_gen)
+        return {"left": True, "link_gen": body.link_gen}
+
+    old_client = TestClient(old_app)
+
+    def to_old(request: httpx.Request) -> httpx.Response:
+        r = old_client.post("/fleet/accounts/left", content=request.content,
+                            headers={"Content-Type": "application/json"})
+        return httpx.Response(r.status_code, content=r.content, headers={"Content-Type": "application/json"})
+
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
+            _control_answers(to_old, probe_ok=False) as seen:
+        try:
+            asyncio.run(_remove(aid, uid))
+            raise AssertionError("left against old Control without sales archive support")
+        except HTTPException as e:
+            assert (e.status_code, e.detail["error"]) == (503, "sales_archive_not_stored"), e.detail
+    assert [json.loads(r.content) for r in seen] == [{"probe": "sales_archive"}]
+    assert _left(aid) == [] and _sweep() == []
+    assert account_registry.is_account(aid) and _q("SELECT count(*) FROM transactions WHERE account_id = ?", (aid,)) == [(1,)]
+
+    new_app = FastAPI()
+    new_app.include_router(left_creators.router)
+    new_client = TestClient(new_app)
+    with _env(CONTROL):
+        assert new_client.post("/fleet/accounts/left", json={"probe": "sales_archive"}).status_code == 403
+        ok = new_client.post("/fleet/accounts/left", headers={"Authorization": f"Bearer {KEYS['s02']}"},
+                             json={"probe": "sales_archive"})
+        assert (ok.status_code, ok.json()) == (200, {"sales_archive": True}), ok.text
+        assert new_client.post("/fleet/accounts/left", headers={"Authorization": f"Bearer {KEYS['s02']}"},
+                               json={"probe": "sales_archive", "account_id": aid}).status_code == 422
+        assert new_client.post("/fleet/accounts/left", headers={"Authorization": f"Bearer {KEYS['s02']}"},
+                               json={}).status_code == 422
+
+    _place(aid)
+
+    def to_new(request: httpx.Request) -> httpx.Response:
+        with _env(CONTROL):
+            r = new_client.post("/fleet/accounts/left", content=request.content,
+                                headers={"Authorization": request.headers["authorization"],
+                                         "Content-Type": "application/json"})
+        return httpx.Response(r.status_code, content=r.content, headers={"Content-Type": "application/json"})
+
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
+            _control_answers(to_new, probe_ok=False) as seen:
+        spawned = asyncio.run(_remove(aid, uid))
+        asyncio.run(spawned[f"account-purge:{aid}"])
+    assert len(seen) == 2 and json.loads(seen[0].content) == {"probe": "sales_archive"}
+    assert json.loads(seen[1].content)["sales"]["totals"]["gross_cents"] == 1200
+    assert _archived(aid) == [(uid, 1, 1200, 1)], _archived(aid)
+
+
+def case_control_retried_successful_leave_reuses_tombstone_and_keeps_one_archive():
+    for aid, gen in (("2000090", 5), ("2000091", None)):
+        _place(aid)
+        _creator(aid, "owner-1", folder=False)
+        _gen(aid, gen)
+        with _env(CONTROL):
+            first = _take(KEYS["s02"], aid, link_gen=gen, sales=_wire(aid))
+            assert not account_purge.pending(aid)
+            second = _take(KEYS["s02"], aid, link_gen=gen, sales=_wire(aid))
+        expected = {"left": True, "link_gen": gen, "sales_stored": True}
+        assert (first.status_code, first.json()) == (200, expected), first.text
+        assert (second.status_code, second.json()) == (200, expected), second.text
+        assert _q("SELECT count(*) FROM creator_sales_archive WHERE account_id = ?", (aid,)) == [(1,)]
+        assert _archived(aid) == [("owner-1", 2, 300, 1)], _archived(aid)
+
+
+def case_control_rejects_corrupt_csv_gz_and_incomplete_sales_summary():
+    aid = "2000092"
+    _place(aid)
+    _creator(aid, "owner-1", folder=False)
+    bad_payloads = [
+        {**_wire(aid), "csv_gz": "!!!!"},
+        {**_wire(aid), "csv_gz": ""},
+        {**_wire(aid), "csv_gz": base64.b64encode(b"not-gzip").decode()},
+        {**_wire(aid), "csv_gz": base64.b64encode(gzip.compress(b"id\n", mtime=0)[:-4]).decode()},
+        {**_wire(aid), "csv_gz": base64.b64encode(gzip.compress(b"", mtime=0)).decode()},
+        {**_wire(aid), "csv_gz": base64.b64encode(gzip.compress(b"\xff\xfe\n", mtime=0)).decode()},
+        {**_wire(aid), "csv_gz": base64.b64encode(gzip.compress(b"garbage\nnot-a-sale\n", mtime=0)).decode()},
+        {**_wire(aid), "months": []},
+        {k: v for k, v in _wire(aid).items() if k != "built_at"},
+        {k: v for k, v in _wire(aid).items() if k != "months"},
+        {**_wire(aid), "totals": {"sales": 1, "gross_cents": 100, "net_cents": 80}},
+        {**_wire(aid), "months": [{"month": "2026-12"}]},
+    ]
+    with _env(CONTROL):
+        for bad in bad_payloads:
+            r = _take(KEYS["s02"], aid, sales=bad)
+            assert r.status_code == 422, (bad, r.status_code, r.text)
+    assert _left(aid) == [] and _archived(aid) == [] and not account_purge.pending(aid)
+    assert _q("SELECT user_id FROM user_accounts WHERE account_id = ?", (aid,)) == [("owner-1",)]
+
+
+def case_single_relay_aborted_leave_rolls_back_sales_archive():
+    import leak_tracker
+
+    uid, aid = uuid.uuid4().hex, "2000093"
+    _creator(aid, uid)
+    _sale(aid, 900)
+    _x("INSERT INTO creator_sales_archive (account_id, left_at, platform, agency_user_id, name, tx_count,"
+       " gross_cents, net_cents, summary_json, csv_gz) VALUES (?, '2026-01-01 00:00:00', 'onlyfans', ?, 'Prior',"
+       " 1, 100, 80, '{}', ?)", (aid, uid, gzip.compress(b"id\n", mtime=0)))
+
+    @contextlib.asynccontextmanager
+    async def fail_watch(account_id, tell_control=True):
+        raise HTTPException(status_code=409, detail="unbound_watch")
+        yield
+
+    with _env(SALES_ON), patch.object(leak_tracker, "removing_watches", fail_watch):
+        try:
+            asyncio.run(_remove(aid, uid))
+            raise AssertionError("aborted leave succeeded")
+        except HTTPException as e:
+            assert e.status_code == 409, e.detail
+    assert account_registry.is_account(aid) and not account_purge.pending(aid) and _left(aid) == []
+    assert _q("SELECT left_at FROM creator_sales_archive WHERE account_id = ?", (aid,)) == [("2026-01-01 00:00:00",)]
+
+
+def case_single_relay_fanvue_stages_archive_before_fenced_delete():
+    import fanvue_backend
+    import sales_archive
+
+    uid, aid = uuid.uuid4().hex, "2000094"
+    _creator(aid, uid)
+    (account_registry.ACCOUNTS_DIR / aid / "meta.json").write_text(
+        json.dumps({"id": aid, "platform": "fanvue", "nickname": aid}))
+    _sale(aid, 600)
+
+    with _env(SALES_ON), patch.object(sales_archive, "store", side_effect=sqlite3.OperationalError("disk")), \
+            patch.object(fanvue_backend, "delete") as fv_delete:
+        try:
+            asyncio.run(_remove(aid, uid))
+            raise AssertionError("fanvue deleted after archive store failed")
+        except HTTPException as e:
+            assert (e.status_code, e.detail["error"]) == (503, "sales_archive_failed"), e.detail
+    fv_delete.assert_not_called()
+    assert account_registry.is_account(aid) and not account_purge.pending(aid)
+
+    me = auth.AuthedUser(uid, uid, frozenset({aid}))
+    token = auth._request_user.set(me)
+    try:
+        with _env(SALES_ON), patch.object(fanvue_backend, "delete", return_value=False), _relay_quiet():
+            res = asyncio.run(accounts_admin_api.admin_accounts_remove(aid))
+    finally:
+        auth._request_user.reset(token)
+    assert res == {"ok": False}, res
+    assert _q("SELECT 1 FROM creator_sales_archive WHERE account_id = ?", (aid,)) == []
+    assert account_registry.is_account(aid) and not account_purge.pending(aid) and _left(aid) == []
+
+
+def case_data_cell_refuses_leave_if_link_gen_advances_during_sales_build():
+    import sales_archive
+
+    uid, aid = uuid.uuid4().hex, "2000095"
+    _creator(aid, uid)
+    _gen(aid, 3)
+    _sale(aid, 500)
+    real_build = sales_archive.build
+
+    async def build_while_relinking(conn, account_id, *a, **kw):
+        res = await real_build(conn, account_id, *a, **kw)
+        if account_id == aid:
+            _gen(aid, 4)
+        return res
+
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
+            _control_answers(_approve(4)) as seen, \
+            patch.object(sales_archive, "build", build_while_relinking):
+        try:
+            asyncio.run(_remove(aid, uid))
+            raise AssertionError("leave proceeded with stale snapshot after concurrent relink")
+        except HTTPException as e:
+            assert (e.status_code, e.detail["error"]) == (409, "stale"), e.detail
+    assert seen == [] and account_registry.is_account(aid) and not account_purge.pending(aid)
+
+
+def case_flag_off_data_cell_leave_skips_probe_and_sales_archive():
+    import sales_archive
+
+    uid, aid = uuid.uuid4().hex, "2000096"
+    _creator(aid, uid)
+    _gen(aid, 2)
+    _sale(aid, 800)
+    asked = []
+    with _env({**DATA, **SALES_OFF, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
+            _control_answers(_approve(2, asked.append, stored=False), probe_ok=False) as seen, \
+            patch.object(sales_archive, "build", side_effect=AssertionError("build should be skipped")):
+        spawned = asyncio.run(_remove(aid, uid))
+        asyncio.run(spawned[f"account-purge:{aid}"])
+    assert len(seen) == 1 and "sales" not in asked[0], asked
+    assert asked[0] == {"platform": "onlyfans", "account_id": aid, "by_user_id": uid, "link_gen": 2}
+    assert not account_registry.is_account(aid) and _archived(aid) == []
+
+
+def case_flag_off_single_relay_leave_skips_sales_archive():
+    import sales_archive
+
+    uid, aid = uuid.uuid4().hex, "2000097"
+    _creator(aid, uid)
+    _sale(aid, 800)
+    with _env(SALES_OFF), \
+            patch.object(sales_archive, "build", side_effect=AssertionError("build should be skipped")), \
+            patch.object(sales_archive, "store", side_effect=AssertionError("store should be skipped")):
+        spawned = asyncio.run(_remove(aid, uid))
+        asyncio.run(spawned[f"account-purge:{aid}"])
+    assert not account_registry.is_account(aid)
+    assert _left(aid) == [("onlyfans", uid)] and _archived(aid) == []
+
+
+def case_flag_off_control_probe_returns_false_and_allows_leave_without_sales():
+    aid_on, aid_off = "2000098", "2000099"
+    for aid in (aid_on, aid_off):
+        _place(aid)
+        _creator(aid, "owner-1", folder=False)
+
+    app = FastAPI()
+    app.include_router(left_creators.router)
+    client = TestClient(app)
+    ctrl_off = {**CONTROL, **SALES_OFF}
+    with _env(ctrl_off):
+        probe = client.post("/fleet/accounts/left", headers={"Authorization": f"Bearer {KEYS['s02']}"},
+                            json={"probe": "sales_archive"})
+        assert (probe.status_code, probe.json()) == (200, {"sales_archive": False}), probe.text
+        rejected = _take(KEYS["s02"], aid_on, sales=_wire(aid_on))
+        assert rejected.status_code == 422, rejected.text
+        assert _left(aid_on) == [] and _archived(aid_on) == []
+        ok = _take(KEYS["s02"], aid_off)
+        assert (ok.status_code, ok.json()) == (200, {"left": True, "link_gen": None}), ok.text
+    assert _left(aid_off) == [("onlyfans", "owner-1")] and _archived(aid_off) == []
+
+    _creator(aid_on, "owner-1")
+    _sale(aid_on, 400)
+
+    def to_off_control(request: httpx.Request) -> httpx.Response:
+        with _env(ctrl_off):
+            r = client.post("/fleet/accounts/left", content=request.content,
+                            headers={"Authorization": request.headers["authorization"],
+                                     "Content-Type": "application/json"})
+        return httpx.Response(r.status_code, content=r.content, headers={"Content-Type": "application/json"})
+
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid_on}"}), \
+            _control_answers(to_off_control, probe_ok=False) as seen:
+        try:
+            asyncio.run(_remove(aid_on, "owner-1"))
+            raise AssertionError("flag-on cell left against flag-off control")
+        except HTTPException as e:
+            assert (e.status_code, e.detail["error"]) == (503, "sales_archive_not_stored"), e.detail
+    assert [json.loads(r.content) for r in seen] == [{"probe": "sales_archive"}]
+    assert _left(aid_on) == [] and account_registry.is_account(aid_on)
+
+
+def case_control_authenticates_before_decoding_csv_gz_and_bounds_expansion():
+    aid = "2000100"
+    _place(aid)
+    _creator(aid, "owner-1", folder=False)
+    with _env(CONTROL):
+        with patch.object(left_creators, "_decode_and_verify_csv_gz",
+                          side_effect=AssertionError("must not decode before caller auth")):
+            r = _take("wrong-key", aid, sales={**_wire(aid), "csv_gz": "not-valid-base64"})
+            assert r.status_code == 403, (r.status_code, r.text)
+        with patch.object(left_creators, "MAX_CSV_EXPANDED_BYTES", 32):
+            r = _take(KEYS["s02"], aid, sales=_wire(aid))
+            assert r.status_code == 422, (r.status_code, r.text)
+    assert _left(aid) == [] and _archived(aid) == []
+
+
+def case_data_cell_rebuilds_archive_if_sale_commits_before_purge_mark():
+    uid, aid = uuid.uuid4().hex, "2000101"
+    _creator(aid, uid)
+    _sale(aid, 500)
+    sent: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        sent.append(body)
+        if len(sent) == 1:
+            _sale(aid, 900)
+        return httpx.Response(200, json={"left": True, "link_gen": body.get("link_gen"), "sales_stored": True})
+
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
+            _control_answers(answer, answer) as seen:
+        spawned = asyncio.run(_remove(aid, uid))
+        asyncio.run(spawned[f"account-purge:{aid}"])
+    assert len(sent) == 2 and len(seen) == 2, len(sent)
+    assert sent[0]["sales"]["totals"]["gross_cents"] == 500
+    assert sent[1]["sales"]["totals"]["gross_cents"] == 1400
+
+
+def case_single_relay_archive_is_invisible_until_purge_mark_commits():
+    import fanvue_backend
+
+    uid, aid = uuid.uuid4().hex, "2000102"
+    _creator(aid, uid)
+    (account_registry.ACCOUNTS_DIR / aid / "meta.json").write_text(
+        json.dumps({"id": aid, "platform": "fanvue", "nickname": aid}))
+    _sale(aid, 600)
+    visible_during_delete = []
+
+    def spy_delete(a, fence):
+        visible_during_delete.append(_q("SELECT 1 FROM creator_sales_archive WHERE account_id = ?", (a,)))
+        return False
+
+    me = auth.AuthedUser(uid, uid, frozenset({aid}))
+    token = auth._request_user.set(me)
+    try:
+        with _env(SALES_ON), patch.object(fanvue_backend, "delete", side_effect=spy_delete), _relay_quiet():
+            res = asyncio.run(accounts_admin_api.admin_accounts_remove(aid))
+    finally:
+        auth._request_user.reset(token)
+    assert res == {"ok": False}, res
+    assert visible_during_delete == [[]], "archive must remain uncommitted until purge mark commits"
+    assert _archived(aid) == []
+
+
+def case_control_never_overwrites_archive_with_older_or_empty_retry_and_gates_legacy():
+    aid, gen_aid = "2000103", "2000104"
+    for a in (aid, gen_aid):
+        _place(a)
+        _creator(a, "owner-1", folder=False)
+    _gen(gen_aid, 4)
+    newer = {**_wire(aid), "built_at": "2026-12-15T12:05:00", "totals": _money(3, 900, 720)}
+    older = {**_wire(aid), "built_at": "2026-12-15T12:00:00", "totals": _money(1, 100, 80)}
+    empty_newer = {**_wire(aid), "built_at": "2026-12-15T12:10:00", "totals": _money(0, 0, 0)}
+    with _env(CONTROL):
+        assert _take(KEYS["s02"], aid, sales=newer).status_code == 200
+        assert _take(KEYS["s02"], aid, sales=older).status_code == 200
+        assert _archived(aid) == [("owner-1", 3, 900, 1)], "older retry must not overwrite newer archive"
+        assert _take(KEYS["s02"], aid, sales=empty_newer).status_code == 200
+        assert _archived(aid) == [("owner-1", 3, 900, 1)], "empty placeholder retry must not clobber populated archive"
+        r_leg = _take(KEYS["s02"], gen_aid, sales=None, legacy=True)
+        assert r_leg.status_code == 422, "legacy=True must not bypass archiving for a Creator with a link_gen"
+        assert _left(gen_aid) == []
 
 
 if __name__ == "__main__":

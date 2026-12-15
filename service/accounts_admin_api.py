@@ -22,6 +22,7 @@ import live_rev
 import proxies as proxy_registry
 import proxy_health
 import relay_cache
+import sales_archive
 import shared_refresher
 import side_effect_gate
 import sign_rules
@@ -961,9 +962,13 @@ async def admin_accounts_remove(account_id: str) -> dict[str, Any]:
     else:
         async with account_purge.write_guard(account_id, require_registered=False):
             platform = await _leaving_platform(account_id, user.id, placeholder=False)
-            if not await _fenced_delete(account_id):
+            sales = await left_creators.build_sales(account_id, with_watermark=True) if sales_archive.enabled() else None
+            leave = await left_creators.begin(
+                account_id, platform, user.id, sales,
+                before_mark=lambda: _fenced_delete(account_id),
+            )
+            if leave is None:
                 return {"ok": False}
-            leave = await left_creators.begin(account_id, platform, user.id)
     await leave.finish()
     if platform == "fanvue":
         import fanvue_webhook_api

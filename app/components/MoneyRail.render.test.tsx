@@ -431,3 +431,37 @@ describe("MoneyRail lease gate", () => {
     }
   });
 });
+
+describe("MoneyRail split inbox tag", () => {
+  it("shows Inbox N on purchase rows when the Creator is split and hides it when unsplit", async () => {
+    let count = 2;
+    relayGet.mockImplementation((path: string, opts?: { accountId?: string }) => {
+      if (path.startsWith(OF_MONEY)) {
+        const types = (new URLSearchParams(path.split("?")[1] ?? "").get("types") ?? "").split(",");
+        return Promise.resolve(Object.fromEntries(types.map((t) => [t, { list: ROWS[`${opts?.accountId}:${t}`] ?? [] }])));
+      }
+      if (path.startsWith("/admin/split-inbox")) {
+        const aid = new URL(path, "http://x").searchParams.get("account_id")!;
+        return Promise.resolve({
+          account_id: aid,
+          config: aid === "1001"
+            ? { group_count: count, assignments: count > 1 ? { 9001: 2, 9002: 1, 9003: 1 } : {} }
+            : { group_count: 1, assignments: {} },
+        });
+      }
+      if (path.startsWith(OF_CHAT_DETAIL)) return Promise.resolve({});
+      return Promise.resolve({ by_msg_id: {} });
+    });
+
+    const first = renderWithProviders(<MoneyRail />);
+    const tags = await screen.findAllByText(/^Inbox [12]$/);
+    expect(tags.map((el) => el.getAttribute("data-inbox-group"))).toEqual(["2", "1", "1"]);
+    first.unmount();
+
+    count = 1;
+    renderWithProviders(<MoneyRail />);
+    await screen.findByText("Jim");
+    await flush();
+    expect(screen.queryByText(/^Inbox \d+$/)).toBeNull();
+  });
+});

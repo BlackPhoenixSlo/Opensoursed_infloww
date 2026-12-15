@@ -17,6 +17,7 @@ const { readAdvanced, advancedPatch, applyBeforeReady, applyAfterReady } = requi
 const { createLogFile, mirrorConsole } = require("./lib/logfile");
 const { createToasts } = require("./lib/toast-window");
 const { SseClient } = require("./lib/sse");
+const { RelayStreams } = require("./lib/relay-streams");
 const { SETTINGS_KEY, shouldPing, noticesFor, freshDm, relayClock, SeenKeys, createNotifSettingsCache } = require("./lib/relay-notices");
 const { ClockPause } = require("./lib/clock-pause");
 const { registerCaptureIpc, openOfCaptureFlow } = require("./capture/of-capture");
@@ -869,16 +870,25 @@ async function onRelayEvent(type, payload) {
   for (const n of notices) if (shouldPing(notifCache.current(), n.typeKey)) notifier.show(n, appOrigin);
 }
 
-const relayStream = new SseClient({
-  fetchStream: (lastEventId, signal) =>
-    relayFetch("/events?scope=all", {
-      headers: { Accept: "text/event-stream", ...(lastEventId ? { "Last-Event-ID": lastEventId } : {}) },
-      cache: "no-store",
-      signal,
-    }),
-  onEvent: (type, payload) => {
-    onRelayEvent(type, payload).catch((err) => console.warn("[notify] stream event failed:", err && err.message));
+const relayStream = new RelayStreams({
+  readCells: async () => {
+    const resp = await relayFetch("/auth/cells", {
+      headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(8000),
+    });
+    return { status: resp.status, body: resp.ok ? await resp.json().catch(() => null) : null };
   },
+  makeClient: (path) => new SseClient({
+    fetchStream: (lastEventId, signal) =>
+      relayFetch(path, {
+        headers: { Accept: "text/event-stream", ...(lastEventId ? { "Last-Event-ID": lastEventId } : {}) },
+        cache: "no-store",
+        signal,
+      }),
+    onEvent: (type, payload) => {
+      onRelayEvent(type, payload).catch((err) => console.warn("[notify] stream event failed:", err && err.message));
+    },
+    log: (msg) => console.log(msg),
+  }),
   log: (msg) => console.log(msg),
 });
 

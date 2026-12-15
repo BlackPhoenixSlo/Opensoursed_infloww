@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { AccountAvatarPicture, type AvatarAccount } from "@/components/ui/AccountAvatarPicture";
 import { freshestFirst, type SpendBatchResp } from "@/hooks/useFanSpend";
 import { fanActivityFrom, type TransactionRow } from "@/hooks/useLastPurchases";
 import { ofUserNameKey } from "@/hooks/useOFUser";
@@ -225,20 +226,27 @@ function useTabFacts(tabs: FanTab[]): Map<string, TabFacts> {
 
 const SIGNAL_TONE: Partial<Record<RowBadge, string>> = { New: "text-info", Off: "text-[var(--inf-accent-text,var(--color-accent))]" };
 
-export function FanTabs({ activeKey, creatorId = null, onActivate, onClosed }: {
+export function FanTabs({
+  activeKey, creatorId = null, showCreatorAvatar = false, filter, canClose, locked = false, lockedTitle, onActivate, onClosed,
+}: {
   activeKey: string | null;
   creatorId?: string | null;
+  showCreatorAvatar?: boolean;
+  filter?: (tab: FanTab) => boolean;
+  canClose?: (key: string) => boolean;
+  locked?: boolean;
+  lockedTitle?: string;
   onActivate: (tab: FanTab) => void;
   onClosed: (next: FanTab | null) => void;
 }) {
-  const { tabs } = useFanTabs(creatorId);
+  const { tabs: allTabs } = useFanTabs(creatorId);
+  const tabs = useMemo(() => (filter ? allTabs.filter(filter) : allTabs), [allTabs, filter]);
   const creators = usePlatformAccounts();
   const facts = useTabFacts(tabs);
-  const creatorNames = useMemo(
-    () => new Map(creators.map((a) => [a.id, a.nickname || a.id])),
-    [creators],
-  );
-  const creatorName = (accountId: string) => creatorNames.get(accountId) || accountId;
+  const creatorById = useMemo(() => new Map(creators.map((a) => [a.id, a])), [creators]);
+  const creatorName = (accountId: string) => creatorById.get(accountId)?.nickname || accountId;
+  const creatorOf = (accountId: string): AvatarAccount =>
+    creatorById.get(accountId) ?? { id: accountId, nickname: accountId, color: "#666" };
 
   const stripRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -247,15 +255,24 @@ export function FanTabs({ activeKey, creatorId = null, onActivate, onClosed }: {
     if (next) tabRefs.current.get(fanTabKey(next.accountId, next.fanId))?.focus();
     else stripRef.current?.focus();
   }, []);
-  const closeTab = useFanTabsCloseRule({ activeKey, creatorId, onClosed, onClosedHere: focusAfterClose });
+  const closeTab = useFanTabsCloseRule({ activeKey, creatorId, onClosed, onClosedHere: focusAfterClose, canClose });
 
   return (
-    <div ref={stripRef} role="tablist" aria-label="Fan tabs strip" tabIndex={-1} className={cn(G.strip, "relative flex flex-1 min-w-0 items-end overflow-x-auto")}>
+    <div
+      ref={stripRef}
+      role="tablist"
+      aria-label="Fan tabs strip"
+      tabIndex={-1}
+      onWheel={(e) => { if (e.deltaY && !e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }}
+      className={cn(G.strip, "relative flex flex-1 min-w-0 items-end overflow-x-auto no-scrollbar")}
+    >
       {tabs.map((t) => {
         const key = fanTabKey(t.accountId, t.fanId);
         const active = key === activeKey;
         const f = facts.get(key);
         const signal = f?.signal ?? null;
+        const switchDisabled = locked && !active;
+        const closeDisabled = locked && active;
         return (
           <OpenInNewWindowMenu key={key} href={fanDeepLinkHref(t.accountId, t.fanId)}>
             <div
@@ -284,13 +301,24 @@ export function FanTabs({ activeKey, creatorId = null, onActivate, onClosed }: {
                 role="tab"
                 data-track="fan-tab"
                 aria-selected={active}
+                disabled={switchDisabled}
                 onPointerEnter={preloadChatSurface}
                 onFocus={preloadChatSurface}
                 onPointerDown={preloadChatSurface}
-                onClick={() => onActivate(t)}
-                title={`${t.name} · ${creatorName(t.accountId)}`}
-                className={cn(O.tabPick, "flex min-w-0 items-center")}
+                onClick={() => { if (!switchDisabled) onActivate(t); }}
+                title={switchDisabled && lockedTitle ? lockedTitle : `${t.name} · ${creatorName(t.accountId)}`}
+                className={cn(O.tabPick, "flex min-w-0 items-center disabled:opacity-50 disabled:cursor-not-allowed")}
               >
+                {showCreatorAvatar && (
+                  <span
+                    aria-hidden
+                    data-testid="fan-tab-creator-avatar"
+                    data-account-id={t.accountId}
+                    className={cn(O.creatorAvatar, "overflow-hidden flex-none")}
+                  >
+                    <AccountAvatarPicture account={creatorOf(t.accountId)} letters={2} initialClassName={O.creatorAvatarInitial} />
+                  </span>
+                )}
                 <span className="min-w-0 truncate">{t.name}</span>
                 {f && f.unread !== 0 && <UnreadMiniBadge count={f.unread} />}
                 {signal && " "}
@@ -308,11 +336,12 @@ export function FanTabs({ activeKey, creatorId = null, onActivate, onClosed }: {
               <button
                 type="button"
                 data-track="fan-tab-close"
+                disabled={closeDisabled}
                 onClick={() => closeTab(key)}
                 // Sibling of the tab, not nested: a button cannot nest in a button.
                 aria-label={`Close ${t.name}`}
-                title="Close tab"
-                className={cn(G.close, "flex-none opacity-50 hover:opacity-100 hover:bg-white/15")}
+                title={closeDisabled && lockedTitle ? lockedTitle : "Close tab"}
+                className={cn(G.close, "flex-none opacity-50 hover:opacity-100 hover:bg-white/15 disabled:opacity-25 disabled:cursor-not-allowed")}
               >
                 <span aria-hidden>✕</span>
               </button>

@@ -19,6 +19,7 @@ import vault_cache
 import vault_ai_vision_decide
 import vault_collect
 import vault_collect_plan
+import vault_drift
 import vault_frames
 import vault_mirror
 import vault_of_folders
@@ -41,6 +42,7 @@ from vault_category_icons import router as category_icons_router
 from auth import assert_account_owned
 from chatters import allowed_folder_ids_for_chatter
 from db.engine import get_session
+from db.of_writer import immediate_session
 from db.models import (
     VaultCacheRun, VaultFolder, VaultFolderItem, VaultItem, VaultOfQueryLog,
 )
@@ -517,6 +519,36 @@ async def sync_from_of(account_id: str = Query(...), of_folder_id: int | None = 
     return {"account_id": account_id, "mirror": True, **r}
 
 
+@router.post("/admin/vault-ai/check-drift")
+async def check_vault_drift(
+    account_id: str = Query(...),
+    of_folder_id: int | None = Query(None),
+    repair: bool = Query(False),
+    force: bool = Query(False),
+) -> dict[str, Any]:
+    assert_account_owned(account_id)
+    allowed = await allowed_folder_ids_for_chatter(account_id)
+    if allowed is not None and of_folder_id is not None and of_folder_id not in allowed:
+        raise HTTPException(status_code=403, detail={"error": "folder_not_allowed"})
+    if force and allowed is not None:
+        raise HTTPException(status_code=403, detail={"error": "folder_not_allowed"})
+    try:
+        if repair:
+            r = await vault_drift.repair_drift(
+                account_id, _mirror_counts_for_drift,
+                allowed=allowed, active_folder_id=of_folder_id,
+            )
+            return {"account_id": account_id, **r}
+        r = await vault_drift.check_drift(
+            account_id, _mirror_counts_for_drift,
+            allowed=allowed, active_folder_id=of_folder_id, force=force,
+        )
+        return {"account_id": account_id, **r}
+    except Exception as e:  # noqa: BLE001
+        log.warning("vault drift check failed account=%s repair=%s: %s", account_id, repair, e)
+        raise HTTPException(status_code=502, detail=f"vault drift check failed: {e}"[:300]) from None
+
+
 
 def _still_wire(request: Request) -> tuple[int | None, str | None, bool]:
     width = img_wire.parse_width_param(request.query_params.get("w"))
@@ -642,10 +674,10 @@ def _listing_where(type: str | None, query: str | None, tags: list[str]) -> list
     if q:
         like = f"%{q}%"
         out.append(
-            func.lower(func.coalesce(VaultItem.search_text, "")).like(like)
+            func.lower(func.coalesce(vault_tags.corrected_search_text(), "")).like(like)
             | func.lower(func.coalesce(VaultItem.description, "")).like(like)
             | func.lower(func.coalesce(VaultItem.tags, "")).like(like)
-            | func.lower(func.coalesce(VaultItem.video_description, "")).like(like)
+            | (~vault_tags._overridden("description") & func.lower(func.coalesce(VaultItem.video_description, "")).like(like))
             # of_terms = OF's own vault-search matches (harvested by /search-of),
             # folded per item as a JSON array e.g. ["ass","boobs"]. OF indexes
             # hidden caption/content text the media dict never exposes, so this
@@ -840,6 +872,11 @@ async def folder_from_tags(payload: dict = Body(...)) -> dict[str, Any]:
     account_id = str(payload.get("account_id") or "")
     assert_account_owned(account_id)
     await assert_owner_scope(account_id)
+    if payload.get("ai_media"):
+        raise HTTPException(status_code=400, detail={
+            "error": "ai_media_removed",
+            "message": "AI media view was removed. Reload Vault Pro and try again.",
+        })
     picked = vault_tags.parse_tags(payload.get("tags") or [])
     if not picked:
         raise HTTPException(status_code=400, detail={"error": "tags_required"})
@@ -869,7 +906,8 @@ async def folder_from_tags(payload: dict = Body(...)) -> dict[str, Any]:
                 "message": f"{len(ids):,} items match; a saved folder holds at most "
                            f"{vault_tags.FOLDER_MAX_ITEMS:,}. Pick another chip or filter to narrow it."})
         used = set((await s.execute(select(VaultFolder.name).where(
-            VaultFolder.account_id == account_id, VaultFolder.deleted_at.is_(None)))).scalars().all())
+            VaultFolder.account_id == account_id, VaultFolder.deleted_at.is_(None),
+            VaultFolder.created_by.notin_(vault_internal_folders.RETIRED_CREATORS)))).scalars().all())
         folder = VaultFolder(account_id=account_id, name=vault_tags.unique_name(name, used),
                              created_by=vault_pack_picker.CREATED_BY)
         s.add(folder)
@@ -889,57 +927,104 @@ _BUILTIN_FOLDER_NAMES = {
 }
 
 
-@router.get("/admin/vault-ai/of-folders")
-async def list_of_folders_from_mirror(account_id: str = Query(...)) -> dict[str, Any]:
-    """OF folders derived from the mirror's per-item listStates — accurate
-    counts (incl. folders the live vault/lists endpoint drops) with no OF call."""
-    # OF's live /vault/lists lies: per-folder `hasMedia` is wrong and fresh folders can be missing; the mirror's per-item listStates match the UI.
-    assert_account_owned(account_id)
-    allowed = await allowed_folder_ids_for_chatter(account_id)
-    kind_key = {
-        "photo": "photosCount", "video": "videosCount",
-        "gif": "gifsCount", "audio": "audiosCount",
-    }
+_KIND_COUNT_KEY = {
+    "photo": "photosCount", "video": "videosCount",
+    "gif": "gifsCount", "audio": "audiosCount",
+}
+
+
+async def _mirror_counts_snapshot(
+    account_id: str, allowed: set[int] | None,
+) -> tuple[vault_drift.Counts4, list[dict[str, Any]]]:
     folders: dict[Any, dict[str, Any]] = {}
+    names: dict[Any, str] = {}
+    all_counts = {"photosCount": 0, "videosCount": 0, "gifsCount": 0, "audiosCount": 0}
     async with get_session() as s:
         rows = (
             await s.execute(
-                select(VaultItem.raw_json, VaultItem.kind).where(
+                select(VaultItem.of_folder_ids, VaultItem.raw_json, VaultItem.kind).where(
                     VaultItem.account_id == account_id,
                     VaultItem.removed_at.is_(None),
                 )
             )
         ).all()
-    for raw, kind in rows:
+
+    def _bump(fid: Any, kind: str | None, name: str = "") -> None:
+        f = folders.get(fid)
+        if f is None:
+            f = folders[fid] = {
+                "id": fid, "name": name or names.get(fid, ""), "type": "custom",
+                "photosCount": 0, "videosCount": 0, "gifsCount": 0,
+                "audiosCount": 0, "hasMedia": True,
+            }
+        elif not f["name"] and (name or names.get(fid)):
+            f["name"] = name or names.get(fid, "")
+        k = _KIND_COUNT_KEY.get(kind or "")
+        if k:
+            f[k] += 1
+
+    for fids_raw, raw, kind in rows:
+        k = _KIND_COUNT_KEY.get(kind or "")
+        if k:
+            all_counts[k] += 1
         m = load_json(raw, {}) or {}
-        for ls in (m.get("listStates") or []):
-            if not ls.get("hasMedia"):
-                continue
-            fid = ls.get("id")
-            if fid is None:
-                continue
-            f = folders.get(fid)
-            if f is None:
-                f = folders[fid] = {
-                    "id": fid, "name": ls.get("name") or "", "type": "custom",
-                    "photosCount": 0, "videosCount": 0, "gifsCount": 0,
-                    "audiosCount": 0, "hasMedia": True,
-                }
-            if not f["name"] and ls.get("name"):
-                f["name"] = ls["name"]
-            k = kind_key.get(kind)
-            if k:
-                f[k] += 1
+        list_states = m.get("listStates") or [] if isinstance(m, dict) else []
+        for ls in list_states:
+            if isinstance(ls, dict) and ls.get("id") is not None and ls.get("name"):
+                names.setdefault(ls["id"], str(ls["name"]))
+        if fids_raw is not None:
+            custom_ids = load_json(fids_raw, []) or []
+            for fid in custom_ids:
+                if fid is not None:
+                    _bump(fid, kind)
+            for ls in list_states:
+                if not isinstance(ls, dict) or not ls.get("hasMedia"):
+                    continue
+                nm = (ls.get("name") or "").strip().lower()
+                if nm in _BUILTIN_FOLDER_NAMES and ls.get("id") is not None:
+                    _bump(ls["id"], kind, ls.get("name") or "")
+        else:
+            for ls in list_states:
+                if not isinstance(ls, dict) or not ls.get("hasMedia"):
+                    continue
+                fid = ls.get("id")
+                if fid is not None:
+                    _bump(fid, kind, ls.get("name") or "")
+
     out: list[dict[str, Any]] = []
     for f in folders.values():
         if allowed is not None and f["id"] not in allowed:
             continue
+        if not f["name"] and f["id"] in names:
+            f["name"] = names[f["id"]]
         f["mediaCount"] = (
             f["photosCount"] + f["videosCount"] + f["gifsCount"] + f["audiosCount"]
         )
         f["builtin"] = (f["name"] or "").strip().lower() in _BUILTIN_FOLDER_NAMES
         out.append(f)
     out.sort(key=lambda x: (x["name"] or "").lower())
+    return vault_drift.counts4(all_counts), out
+
+
+async def _mirror_counts_for_drift(
+    account_id: str, allowed: set[int] | None,
+) -> tuple[vault_drift.Counts4, dict[int, vault_drift.Counts4]]:
+    all_c, folders = await _mirror_counts_snapshot(account_id, allowed)
+    by_id = {
+        int(f["id"]): vault_drift.counts4(f)
+        for f in folders
+        if not f.get("builtin") and isinstance(f.get("id"), int)
+    }
+    return all_c, by_id
+
+
+@router.get("/admin/vault-ai/of-folders")
+async def list_of_folders_from_mirror(account_id: str = Query(...)) -> dict[str, Any]:
+    """OF folders derived from the mirror — counts match the grid's of_folder_ids
+    with no OF call."""
+    assert_account_owned(account_id)
+    allowed = await allowed_folder_ids_for_chatter(account_id)
+    _, out = await _mirror_counts_snapshot(account_id, allowed)
     return {"list": out, "source": "mirror"}
 
 
@@ -1013,7 +1098,7 @@ async def set_folder_price(payload: dict = Body(...)) -> dict[str, Any]:
             live = (await s.execute(select(VaultFolder.id, VaultFolder.created_by).where(
                 VaultFolder.account_id == account_id, VaultFolder.id == int(ref[3:]),
                 VaultFolder.deleted_at.is_(None)))).first()
-        if live is None:
+        if live is None or live[1] in vault_internal_folders.RETIRED_CREATORS:
             raise HTTPException(status_code=404, detail="not_found")
         from vault_standard_rules import parse_key, REVIEW
         standard = parse_key(live[1])
@@ -1059,6 +1144,8 @@ async def reorder(payload: dict = Body(...)) -> dict[str, Any]:
             fid_int = int(folder_id)
             internal_folder = (await s.execute(select(VaultFolder.id, VaultFolder.created_by).where(
                 VaultFolder.account_id == account_id, VaultFolder.id == fid_int))).first()
+            if internal_folder is not None and internal_folder[1] in vault_internal_folders.RETIRED_CREATORS:
+                raise HTTPException(status_code=404, detail="not_found")
             if internal_folder is None and rows:
                 from vault_of_folders_decide import parse_folder_ids
                 item_rows = (await s.execute(select(VaultItem.media_id, VaultItem.of_folder_ids).where(
@@ -1479,7 +1566,7 @@ async def edit_item(media_id: int, payload: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail={"error": "no_editable_fields"})
     await assert_media_visible(account_id, media_id)
 
-    async with get_session() as s:
+    async with immediate_session() as s:
         item = await s.get(VaultItem, (account_id, media_id))
         if item is None:
             raise HTTPException(
@@ -1491,14 +1578,12 @@ async def edit_item(media_id: int, payload: dict = Body(...)) -> dict[str, Any]:
             .where(VaultItem.account_id == account_id, VaultItem.media_id == media_id)
             .values(**col_vals)
         )
-        await s.commit()
-        # Re-read through the ORM so effective_value resolves the fresh columns.
-        item = await s.get(VaultItem, (account_id, media_id))
-        await s.refresh(item)
-        locked_out = sorted(_locked_fields(item))
-        view = _item_edit_view(item, locked_out)
     from vault_standard_folders import after_analysis
     await after_analysis(account_id, media_id)
+    async with get_session() as s:
+        item = await s.get(VaultItem, (account_id, media_id))
+        locked_out = sorted(_locked_fields(item))
+        view = _item_edit_view(item, locked_out)
     return {"item": view, "locked": locked_out}
 
 
@@ -1563,6 +1648,8 @@ def _edit_values(item: VaultItem, edits: dict[str, Any]) -> dict[str, Any]:
                   keep_tier=vault_jev_flags.TIER_COLUMN in edits)
     col_vals["operator_overrides_json"] = json.dumps(overrides, ensure_ascii=False)
     col_vals["locked_fields_json"] = json.dumps(sorted(locked))
+    if {"tags", "description", "notes"} & edits.keys():
+        col_vals["search_text"] = vault_tags.rebuild_search_text(item, col_vals)
     return col_vals
 
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { SALE_SOUND_FRESH_MS } from "@/lib/alertFresh";
@@ -845,6 +845,17 @@ describe("NotificationToaster — money alert gate (real model group + split inb
     buy("721", "7321", 791);
     tip("721", 7322, { id: 791 });
     expect(panels(container)).toBe(2);
+    expect(mockRelayGet).not.toHaveBeenCalled();
+  });
+
+  it("shows cached Inbox N on purchase and tip toasts with zero extra relay reads", async () => {
+    const { container, qc } = renderToaster(await loadComponent());
+    qc.setQueryData(["split-inbox", "721"], splitOf("721"));
+    buy("721", "7323", 791);
+    tip("721", 7324, { id: 790 });
+    expect(panels(container)).toBe(2);
+    expect(within(container).getByText("Inbox 2")).toHaveAttribute("data-inbox-group", "2");
+    expect(within(container).getByText("Inbox 1")).toHaveAttribute("data-inbox-group", "1");
     expect(mockRelayGet).not.toHaveBeenCalled();
   });
 

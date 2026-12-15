@@ -91,12 +91,13 @@ function segmentMeta(m: SegmentMeta | undefined) {
   return { ...data, "aria-disabled": m["aria-disabled"], "aria-describedby": m["aria-describedby"], title: m.title };
 }
 
-export function IfSegmented<T extends string>({ options, value, onChange, "aria-label": ariaLabel, className, optionProps }: {
+export function IfSegmented<T extends string>({ options, value, onChange, "aria-label": ariaLabel, className, compact = false, optionProps }: {
   options: IfOption<T>[];
   value: T;
   onChange: (value: T) => void;
   "aria-label"?: string;
   className?: string;
+  compact?: boolean;
   optionProps?: SegmentMeta;
 }) {
   const meta = segmentMeta(optionProps);
@@ -110,7 +111,8 @@ export function IfSegmented<T extends string>({ options, value, onChange, "aria-
             if (!e.defaultPrevented) onChange(o.value);
           }}
           className={cn(
-            "h-6 whitespace-nowrap rounded-[4px] px-5 text-[12px] transition-colors disabled:opacity-50",
+            "h-6 whitespace-nowrap rounded-[4px] text-[12px] transition-colors disabled:opacity-50",
+            compact ? "px-2" : "px-5",
             o.value === value ? "bg-bg-elev-2 text-accent" : "text-fg-dim hover:text-fg",
           )}>
           {o.label}

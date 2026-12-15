@@ -172,22 +172,30 @@ def _positive_list_id(val: int | None) -> int | None:
     return int(val) if val and int(val) > 0 else None
 
 
-async def _of_list_exists_by_name(client, name: str) -> bool:
+async def _of_list_id_by_name(client, name: str) -> int | None:
     want = name[:120].strip()
     offset = 0
     for _ in range(_MAX_PAGES):
         resp = await asyncio.to_thread(client.vault_lists, limit=_PAGE, offset=offset)
         rows = (resp or {}).get("list") or []
-        if any(isinstance(r, dict) and str(r.get("name") or "").strip() == want for r in rows):
-            return True
+        for r in rows:
+            if isinstance(r, dict) and str(r.get("name") or "").strip() == want and r.get("id"):
+                return int(r["id"])
         has_more = (resp or {}).get("hasMore")
         if not rows:
-            return has_more is True
+            if has_more is True:
+                break
+            return None
         if has_more is False or (has_more is None and len(rows) < _PAGE):
-            return False
+            return None
         offset += len(rows)
         await asyncio.sleep(_PAGE_SLEEP_S)
-    return True
+    raise RuntimeError(f"could not finish reading OF lists while looking for {want!r}")
+
+
+def _is_name_taken(exc: BaseException) -> bool:
+    return (isinstance(exc, OFAPIError) and getattr(exc.response, "status_code", None) == 400
+            and "same name already exists" in str(exc))
 
 
 async def _read_of_list_members_checked(client, of_list_id: int) -> tuple[set[int], bool]:
@@ -198,13 +206,18 @@ async def _read_of_list_members_checked(client, of_list_id: int) -> tuple[set[in
             client.vault_media, limit=_PAGE, offset=offset,
             type="all", list_id=int(of_list_id),
         )
-        rows = (resp or {}).get("list") or []
-        has_more = (resp or {}).get("hasMore")
+        if not isinstance(resp, dict) or not isinstance(resp.get("list"), list):
+            return live, False
+        rows = resp["list"]
+        has_more = resp.get("hasMore")
+        if has_more not in (True, False, None):
+            return live, False
         if not rows:
-            return live, has_more is not True
+            return live, has_more is False or has_more is None
         for m in rows:
-            if m.get("id") is not None:
-                live.add(int(m["id"]))
+            if not isinstance(m, dict) or m.get("id") is None:
+                return live, False
+            live.add(int(m["id"]))
         if has_more is False:
             return live, True
         if has_more is None and len(rows) < _PAGE:
@@ -287,19 +300,18 @@ async def _create_and_bind(
                 raise UncertainOFListCreate(
                     f"OF list creation for folder {folder_id} ({name}) is in flight or recently interrupted; retry later or verify OF")
             try:
-                exists = await _of_list_exists_by_name(client, name)
+                found = await _of_list_id_by_name(client, name)
             except Exception as exc:
                 raise UncertainOFListCreate(
                     f"OF list creation for folder {folder_id} ({name}) is uncertain; could not verify OF lists") from exc
-            if exists:
-                raise UncertainOFListCreate(
-                    f"OF list creation for folder {folder_id} ({name}) is uncertain and a list named {name[:120]!r} exists on OF; reconcile before retrying")
             async with immediate_session() as s:
                 await s.execute(
                     update(VaultFolder)
                     .where(VaultFolder.id == folder_id, VaultFolder.of_list_id == int(cur_id))
-                    .values(of_list_id=None)
+                    .values(of_list_id=found)
                 )
+            if found:
+                return found
             expected_of_list_id = None
         claim_token = _pending_claim_token()
         async with immediate_session() as s:
@@ -320,6 +332,20 @@ async def _create_and_bind(
                 res = await asyncio.to_thread(client.create_vault_list, name[:120])
         except Exception as exc:
             from of_write import _may_have_sent
+            found = None
+            if _is_name_taken(exc):
+                try:
+                    found = await _of_list_id_by_name(client, name)
+                except Exception:
+                    log.warning("OF list lookup after name clash failed folder=%s", folder_id, exc_info=True)
+            if found:
+                async with immediate_session() as s:
+                    await s.execute(
+                        update(VaultFolder)
+                        .where(VaultFolder.id == folder_id, VaultFolder.of_list_id == claim_token)
+                        .values(of_list_id=found)
+                    )
+                return found
             if not _may_have_sent(exc):
                 async with immediate_session() as s:
                     await s.execute(
@@ -447,7 +473,9 @@ async def publish_folder_to_of(folder_id: int, payload: dict = Body(...)) -> dic
 
     async with get_session() as s:
         folder = await s.get(VaultFolder, folder_id)
-        if folder is None or folder.account_id != account_id or folder.deleted_at is not None:
+        from vault_internal_folders import RETIRED_CREATORS
+        if (folder is None or folder.account_id != account_id
+                or folder.deleted_at is not None or folder.created_by in RETIRED_CREATORS):
             raise HTTPException(status_code=404, detail={"error": "folder_not_found"})
         name = folder.name
         members = [int(m) for m in (await s.execute(

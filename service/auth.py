@@ -19,6 +19,7 @@ from fastapi import APIRouter, Body, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import case, delete, func, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
 import cell_mode
@@ -35,6 +36,8 @@ import signed_cookie
 import split_inbox
 from session_stamps import now_ms, session_verdict
 from db.models import (
+    Account,
+    LeftCreator,
     User,
     UserAccount,
 )
@@ -682,7 +685,13 @@ def _configured_admin_password() -> str:
         # wrong reads as an empty password, i.e. a 503 on all five founder
         # writes that looks like a relay fault rather than a config gap.
         env = (dotenv_values(_ENV_FILE).get(ADMIN_PASSWORD_ENV) or "").strip()
-    return env or secrets_store.stored(ADMIN_PASSWORD_ENV)
+    if env:
+        return env
+    secrets_store.clear_read_error()
+    val = secrets_store.stored(ADMIN_PASSWORD_ENV)
+    if not val and secrets_store.read_failed():
+        raise secrets_store.SecretsStoreReadError("secrets.json could not be read")
+    return val
 
 
 def _read_admin_password() -> str:
@@ -741,7 +750,10 @@ def require_master() -> AuthedUser:
 def _assert_admin_password(supplied: str) -> None:
     if _request_token.get() is not None:
         raise HTTPException(status_code=403, detail="not allowed with an access token")
-    expected = _read_admin_password()
+    try:
+        expected = _read_admin_password()
+    except secrets_store.SecretsStoreReadError:
+        raise HTTPException(status_code=503, detail="secrets store is unreadable") from None
     if not expected:
         raise HTTPException(
             status_code=503,
@@ -759,6 +771,7 @@ def _assert_admin_password(supplied: str) -> None:
 async def admin_delete_user(user_id: str, body: DeleteUserBody = Body(...)) -> dict:
     if body.confirm != "delete":
         raise HTTPException(status_code=400, detail="confirm must equal 'delete'")
+    require_master()
     _assert_admin_password(body.admin_password)
     import leak_tracker
     await leak_tracker.before_user_delete(user_id)
@@ -852,24 +865,47 @@ async def admin_list_user_accounts(user_id: str) -> GrantOverview:
 async def admin_grant_user_account(
     user_id: str, body: GrantAccountBody = Body(...),
 ) -> dict:
+    require_master()
     _assert_admin_password(body.admin_password)
     from accounts import get_account as _get_account
     from db import account_purge
 
     async with account_purge.write_guard(body.account_id, require_registered=False), get_session() as s:
-        if _get_account(body.account_id) is None:
+        known = _get_account(body.account_id) is not None
+        if not known and cell_mode.is_control():
+            import creator_reservations
+            placed = await creator_reservations.placed_with_intake(s, cell_mode.read_placement())
+            matched = [k.partition(":")[0] for k in placed if k.partition(":")[2] == body.account_id]
+            if matched:
+                tomb = await s.get(LeftCreator, body.account_id)
+                if tomb is not None and tomb.platform in matched:
+                    matched = [p for p in matched if p != tomb.platform]
+                    if not matched:
+                        raise HTTPException(
+                            status_code=409,
+                            detail={"error": "creator_left", "account_id": body.account_id},
+                        )
+                known = True
+        if not known:
             raise HTTPException(status_code=404, detail=f"unknown account {body.account_id!r}")
         u = (await s.execute(
             select(User.id).where(User.id == user_id)
         )).scalar_one_or_none()
         if u is None:
             raise HTTPException(status_code=404, detail=f"unknown user {user_id!r}")
-        try:
-            s.add(UserAccount(user_id=user_id, account_id=body.account_id))
-            await s.flush()
+        if cell_mode.is_control():
+            await s.execute(
+                sqlite_insert(Account)
+                .values(id=body.account_id, is_active_default=False)
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+        res = await s.execute(
+            sqlite_insert(UserAccount)
+            .values(user_id=user_id, account_id=body.account_id)
+            .on_conflict_do_nothing(index_elements=["user_id", "account_id"])
+        )
+        if res.rowcount:
             events.on_commit(s, "assignment_changed", agency=user_id)
-        except IntegrityError:
-            await s.rollback()
     await split_inbox.owner_link_changed(body.account_id)
     return {"ok": True, "user_id": user_id, "account_id": body.account_id}
 
@@ -892,6 +928,7 @@ async def admin_revoke_user_account(
 ) -> dict:
     self_revoke = body.only_if_shared and _is_self_revoke(user_id)
     if body.admin_password is not None or not self_revoke:
+        require_master()
         _assert_admin_password(body.admin_password or "")
     import leak_tracker
     import notifications_api
@@ -937,12 +974,8 @@ class ImpersonateStartBody(BaseModel):
 async def admin_start_impersonate(
     response: Response, body: ImpersonateStartBody = Body(...),
 ) -> dict:
+    me = require_master()
     _assert_admin_password(body.admin_password)
-    me = _request_user.get()
-    if me is None:
-        raise HTTPException(
-            status_code=401, detail="sign in as the founder before impersonating",
-        )
     if body.user_id == me.id:
         raise HTTPException(status_code=400, detail="cannot impersonate yourself")
     async with get_session() as s:

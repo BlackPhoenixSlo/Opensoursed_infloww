@@ -17,6 +17,7 @@ export interface HoverPreviewState {
   sid: string;
   durationSec: number;
   url: string | null;
+  accountId: string | null;
   frame: number;
   scrub: ScrubStatus;
   posterLoaded: boolean;
@@ -26,7 +27,7 @@ export interface HoverPreviewState {
 }
 
 export type HoverPreviewAction =
-  | { type: "enter"; id: number; durationSec: number; url: string | null; sid: string; now: number }
+  | { type: "enter"; id: number; durationSec: number; url: string | null; accountId?: string | null; sid: string; now: number }
   | { type: "leave" }
   | { type: "beat" }
   | { type: "tick"; now: number }
@@ -40,6 +41,7 @@ export const IDLE_HOVER: HoverPreviewState = {
   sid: "",
   durationSec: 0,
   url: null,
+  accountId: null,
   frame: 0,
   scrub: "loading",
   posterLoaded: false,
@@ -86,6 +88,7 @@ export function hoverPreviewReducer(
         sid: action.sid,
         durationSec: action.durationSec || 0,
         url: action.url || null,
+        accountId: action.accountId || null,
         startedAt: action.now,
         now: action.now,
       };
@@ -120,10 +123,11 @@ function newSessionId(): string {
 }
 
 // The relay ignores a cancel past ~90% downloaded or for an unknown session; keepalive lets it outlive an unmount.
-function cancelScrubBuild(url: string, sid: string): void {
+function cancelScrubBuild(url: string, sid: string, accountId: string | null): void {
   const qs = new URLSearchParams();
   qs.set("u", url);
   qs.set("sid", sid);
+  if (accountId) qs.set("account_id", accountId);
   const tok = resolveShareToken();
   if (tok) qs.set("t", tok);
   fetch(`/img/scrub/cancel?${qs.toString()}`, { method: "POST", keepalive: true })
@@ -131,7 +135,7 @@ function cancelScrubBuild(url: string, sid: string): void {
 }
 
 export interface HoverPreviewController {
-  start: (id: number, durationSec: number, url: string | null) => void;
+  start: (id: number, durationSec: number, url: string | null, accountId?: string | null) => void;
   stop: () => void;
   frameProps: (sid: string, idx: number) => { onLoad: () => void; onError: () => void };
   onPosterLoad: (sid: string) => void;
@@ -157,7 +161,7 @@ function createHoverPreviewController(delayMs: number): HoverPreviewController {
     window.clearInterval(session[1]);
     window.clearTimeout(session[2]);
     session = [];
-    if (prev.sid && prev.url) cancelScrubBuild(prev.url, prev.sid);
+    if (prev.sid && prev.url) cancelScrubBuild(prev.url, prev.sid, prev.accountId);
   };
   const dispatch = (action: HoverPreviewAction) => {
     const prev = state;
@@ -185,11 +189,11 @@ function createHoverPreviewController(delayMs: number): HoverPreviewController {
   };
 
   return {
-    start: (id, durationSec, url) => {
+    start: (id, durationSec, url, accountId) => {
       clearDelay();
       delayTimer = window.setTimeout(() => {
         delayTimer = null;
-        dispatch({ type: "enter", id, durationSec, url, sid: newSessionId(), now: Date.now() });
+        dispatch({ type: "enter", id, durationSec, url, accountId, sid: newSessionId(), now: Date.now() });
       }, delayMs);
     },
     stop: () => {

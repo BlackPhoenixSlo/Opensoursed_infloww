@@ -13,6 +13,7 @@ import { useFanActivity } from "@/hooks/useLastPurchases";
 import { useFanPpvHistory } from "@/hooks/useFanPpvHistory";
 import { useFanChatMedia } from "@/hooks/useFanChatMedia";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
+import { useSplitInboxConfig } from "@/hooks/useSplitInbox";
 import { errorCode } from "@/lib/refusalText";
 import { DEFAULT_PLATFORM, PLATFORM_NAME, platformRow } from "@/lib/platform";
 import { useFanInsights } from "@/hooks/useFanInsights";
@@ -32,6 +33,7 @@ import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
 import { fanName, fanSources } from "@/lib/fanName";
+import { fanInboxGroup } from "@/lib/splitInbox";
 import { FanOnlineDot } from "./OnlineDot";
 import { drawerSpend, storedSpendCents, totalSpendOf } from "./totalSpend";
 import { useInsightsBlocks, type InsightsBlockId } from "./useInsightsBlocks";
@@ -87,6 +89,7 @@ export const FanDrawer = memo(function FanDrawer({
 }) {
   const { data: fan, isLoading, update } = useFan(accountId, fanId);
   const accountLabel = useAccountLabel(accountId);
+  const inboxGroup = fanInboxGroup(fanId, useSplitInboxConfig(accountId, open));
   const ofUserQ = useOFUser(accountId, fanId, open && !defer);
   const cachedProfile = useCachedOFUser(accountId, fanId);
   const profile = ofUserQ.isSuccess ? ofUserQ.data ?? null : cachedProfile ?? undefined;
@@ -383,6 +386,10 @@ export const FanDrawer = memo(function FanDrawer({
             ) : "—"
           }
         />
+        <InsightsRow
+          term={<>Unbought streak<InfoIcon title="Manual PPVs sent in a row since the last one bought (excludes mass messages)" /></>}
+          value={recent?.unbought_streak != null ? recent.unbought_streak : "—"}
+        />
       </InsightsBlock>
     ),
     org: (
@@ -436,6 +443,12 @@ export const FanDrawer = memo(function FanDrawer({
           </div>
         }
       >
+        {inboxGroup != null && (
+          <InsightsRow
+            term="Split inbox"
+            value={<span data-inbox-group={inboxGroup}><Badge>Inbox {inboxGroup}</Badge></span>}
+          />
+        )}
         <InsightsRow
           term={
             <>
@@ -796,6 +809,10 @@ export const FanDrawer = memo(function FanDrawer({
                       </span>
                     ) : "—"
                   }
+                />
+                <InsightsRow
+                  term={<>Unbought streak<InfoIcon title="Manual PPVs sent in a row since the last one bought (excludes mass messages)" /></>}
+                  value={recent?.unbought_streak != null ? recent.unbought_streak : "—"}
                 />
                 <InsightsRow term="Highest price" value={priceRange ? money(priceRange.max, priceRangeCurrency) : "—"} />
                 <InsightsRow term="Lowest price" value={priceRange ? money(priceRange.min, priceRangeCurrency) : "—"} />

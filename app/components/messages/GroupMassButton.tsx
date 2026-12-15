@@ -6,7 +6,11 @@ import { Megaphone } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { IfButton } from "@/components/ui/infloww";
+import { cellMode } from "@/lib/cellFlag";
+import { perCreatorCell } from "@/lib/cellMap";
+import { missingCells } from "@/lib/cellRelays";
 import { relay } from "@/lib/relay";
+import { answered } from "@/lib/relayParts";
 import { ifAlert } from "@/components/ui/ifConfirm";
 
 interface DetectResult {
@@ -27,15 +31,32 @@ export default function GroupMassButton({ accountId, disabled }: Props) {
     if (busy) return;
     setBusy(true);
     try {
-      const qs = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
-      const res = await relay.post<DetectResult>(`/admin/messages/detect-mass${qs}`);
+      let runs = 0;
+      let tagged = 0;
+      let missing: string[] = [];
+      if (accountId) {
+        const res = await relay.post<DetectResult>(`/admin/messages/detect-mass?account_id=${encodeURIComponent(accountId)}`);
+        runs = res?.runs_created ?? 0;
+        tagged = res?.rows_tagged ?? 0;
+      } else if (cellMode()) {
+        const parts = await perCreatorCell((cellId) => relay.post<DetectResult>("/admin/messages/detect-mass", undefined, { cellId }));
+        for (const p of answered(parts)) {
+          runs += p.value?.runs_created ?? 0;
+          tagged += p.value?.rows_tagged ?? 0;
+        }
+        missing = missingCells(parts);
+      } else {
+        const res = await relay.post<DetectResult>("/admin/messages/detect-mass");
+        runs = res?.runs_created ?? 0;
+        tagged = res?.rows_tagged ?? 0;
+      }
       await qc.invalidateQueries({ queryKey: ["paid-messages"] });
-      const n = res?.runs_created ?? 0;
       if (typeof window !== "undefined") {
+        const tail = missing.length > 0 ? ` (skipped unreachable Cells: ${missing.join(", ")})` : "";
         await ifAlert(
-          n > 0
-            ? `Grouped ${n} mass blast${n === 1 ? "" : "s"} (${res.rows_tagged} sends).`
-            : "No new mass blasts to group.",
+          runs > 0
+            ? `Grouped ${runs} mass blast${runs === 1 ? "" : "s"} (${tagged} sends)${tail}.`
+            : `No new mass blasts to group${tail}.`,
         );
       }
     } catch (e) {

@@ -216,7 +216,7 @@ def stream_refusal(claims: Claims | None):
 
 
 def is_open(path: str) -> bool:
-    return path.startswith(_OPEN)
+    return path != "/chatter/me/accounts" and path.startswith(_OPEN)
 
 
 def data() -> bool:
@@ -375,19 +375,23 @@ def router() -> APIRouter:
             import creator_reservations
             gen = int(await grant_gen(s) or 0)
             placed = await creator_reservations.placed_with_intake(s, doc)
-            if user is not None:
+            def _placed_grants(account_ids: set[str] | frozenset[str]) -> list[tuple[str, str]]:
                 from accounts import get_platform
                 placed_platforms: dict[str, list[str]] = {}
                 for key in placed:
                     platform, sep, aid = key.partition(":")
-                    if sep and aid in user.account_ids:
+                    if sep and aid in account_ids:
                         placed_platforms.setdefault(aid, []).append(platform)
-                granted = [(platforms[0] if len(platforms) == 1 else get_platform(aid), aid)
-                           for aid, platforms in sorted(placed_platforms.items())]
+                return [(platforms[0] if len(platforms) == 1 else get_platform(aid), aid)
+                        for aid, platforms in sorted(placed_platforms.items())]
+
+            if user is not None:
+                granted = _placed_grants(user.account_ids)
                 restricted = False
                 actor = f"user:{user.id}"
             else:
-                granted = [(a.platform, a.account_id) for a in await chatters._flat_accounts_for(chatter)]
+                chatter_ids = {a.account_id for a in await chatters._flat_accounts_for(chatter)}
+                granted = _placed_grants(chatter_ids)
                 restricted = bool(await chatters._account_restrictions_for(s, chatter.id))
                 actor = f"chatter:{chatter.id}"
         rows = [{"platform": p, "account_id": a, "cell": placed[f"{p}:{a}"]} for p, a in granted if f"{p}:{a}" in placed]

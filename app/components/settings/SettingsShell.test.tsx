@@ -24,8 +24,10 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ back, push }),
 }));
 let session: { user: { username: string; is_admin?: boolean } | null; chatter: { username: string } | null };
+let salesArchiveEnabled = true;
 vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: session.user }) }));
 vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: session.chatter }) }));
+vi.mock("@/lib/appliedSettings", () => ({ useLeftCreatorSalesEnabled: () => salesArchiveEnabled }));
 
 import Layout from "@/app/settings/layout";
 
@@ -40,6 +42,7 @@ const historyLength = (n: number) => vi.spyOn(History.prototype, "length", "get"
 
 beforeEach(() => {
   session = { user: { username: "tester" }, chatter: null };
+  salesArchiveEnabled = true;
   back.mockClear();
   push.mockClear();
 });
@@ -98,6 +101,7 @@ const SETTINGS = [
   "/settings/ofm-writes",
   "/settings/ai-keys",
   "/settings/audit",
+  "/settings/backup",
   "/settings/about",
 ];
 const BLOB = ["account", "preferences", "roles", "sales", "time-tracking", "messaging"].map((t) => `/settings/${t}`);
@@ -106,7 +110,7 @@ const rows = () => Array.from(document.querySelectorAll<HTMLAnchorElement>('[dat
 const hrefs = () => rows().map((r) => r.getAttribute("href"));
 
 describe("Tab list", () => {
-  it("lists the 15 Settings tabs in nav order, each with an icon", () => {
+  it("lists the 16 Settings tabs in nav order, each with an icon", () => {
     renderLayout();
     expect(hrefs()).toEqual(SETTINGS);
     for (const r of rows()) expect(r.querySelector("svg")).not.toBeNull();
@@ -118,17 +122,23 @@ describe("Tab list", () => {
     expect(hrefs()).toEqual([...SETTINGS, "/settings/system"]);
   });
 
+  it("hides the Backup tab when left-creator sales is disabled", () => {
+    salesArchiveEnabled = false;
+    renderLayout();
+    expect(hrefs()).toEqual(SETTINGS.filter((h) => h !== "/settings/backup"));
+  });
+
   it("marks only the current tab's row aria-current=page", () => {
     renderLayout();
     const current = rows().filter((r) => r.getAttribute("aria-current") === "page");
     expect(current.map((r) => r.getAttribute("href"))).toEqual(["/settings/account"]);
   });
 
-  it("leaves the six Blob tabs, Security (organization), Co-creator tag, OnlyFans consent, OF Manager writes, AI keys and the Audit log out for a Chatter-only session", () => {
+  it("leaves the six Blob tabs, Security (organization), Co-creator tag, OnlyFans consent, OF Manager writes, AI keys, Audit log and Backup out for a Chatter-only session", () => {
     session = { user: null, chatter: { username: "fixture-chatter" } };
     renderLayout();
     expect(hrefs()).toEqual(
-      SETTINGS.filter((h) => !BLOB.includes(h) && h !== "/settings/cotag" && h !== "/settings/consent" && h !== "/settings/ofm-writes" && h !== "/settings/ai-keys" && h !== "/settings/security-org" && h !== "/settings/audit"),
+      SETTINGS.filter((h) => !BLOB.includes(h) && h !== "/settings/cotag" && h !== "/settings/consent" && h !== "/settings/ofm-writes" && h !== "/settings/ai-keys" && h !== "/settings/security-org" && h !== "/settings/audit" && h !== "/settings/backup"),
     );
     expect(hrefs()).toHaveLength(3);
   });

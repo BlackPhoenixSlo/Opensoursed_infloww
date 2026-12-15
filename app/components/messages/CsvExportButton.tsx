@@ -5,7 +5,10 @@ import { useState } from "react";
 import { Download, type LucideIcon } from "lucide-react";
 
 import { IfButton } from "@/components/ui/infloww";
+import { ifAlert } from "@/components/ui/ifConfirm";
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
+import { exportCsvAcrossCells, hasCsvAccountParam } from "@/lib/cellCsvExport";
+import { cellMode } from "@/lib/cellFlag";
 import { resolveShareToken } from "@/lib/shareToken";
 
 interface Props {
@@ -24,10 +27,18 @@ export default function CsvExportButton({
   const [busy, setBusy] = useState(false);
   const allowed = useActionAllowed("export");
 
-  const onClick = () => {
+  const onClick = async () => {
     if (busy || disabled) return;
     setBusy(true);
+    const fanOut = cellMode() && !hasCsvAccountParam(query);
     try {
+      if (fanOut) {
+        const { missing } = await exportCsvAcrossCells(path, query);
+        if (missing.length > 0 && typeof window !== "undefined") {
+          await ifAlert(`Exported available Creators (skipped unreachable Cells: ${missing.join(", ")}).`);
+        }
+        return;
+      }
       // Native anchor click bypasses the relay wrapper, so the share token is injected here; an anchor streams to disk where fetch().blob() would hold up to 200 MB in JS.
       const tok = resolveShareToken();
       const url = tok
@@ -41,8 +52,13 @@ export default function CsvExportButton({
       document.body.appendChild(a);
       a.click();
       a.remove();
+    } catch (e) {
+      if (fanOut && typeof window !== "undefined") {
+        await ifAlert(`Couldn't export CSV: ${(e as Error)?.message || "unknown error"}`);
+      }
     } finally {
-      window.setTimeout(() => setBusy(false), 500);
+      if (fanOut) setBusy(false);
+      else window.setTimeout(() => setBusy(false), 500);
     }
   };
 

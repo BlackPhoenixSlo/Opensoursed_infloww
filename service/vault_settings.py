@@ -18,6 +18,7 @@ Routes: `vault_ai_api` GET / PUT /admin/vault-ai/settings (owner scope).
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -31,16 +32,18 @@ KEYS = ("folder_price_final", "standard_folders", "solo_sequences")
 DEFAULTS = {"folder_price_final": False, "standard_folders": False, "solo_sequences": True}
 
 
-async def load(account_id: str) -> dict[str, bool]:
+async def load(account_id: str, *, session: Any = None) -> dict[str, bool]:
     key = ("vault_settings", str(account_id))
     hit, cached = read_cache.get(("vault_account_settings",), key, ttl_s=permission_cache.TTL_S)
     if hit:
         return dict(cached)
     st = read_cache.stamp(("vault_account_settings",))
-    async with get_session() as s:
-        row = (await s.execute(
-            select(*(getattr(VaultAccountSetting, k) for k in KEYS))
-            .where(VaultAccountSetting.account_id == account_id))).first()
+    stmt = select(*(getattr(VaultAccountSetting, k) for k in KEYS)).where(VaultAccountSetting.account_id == account_id)
+    if session is not None:
+        row = (await session.execute(stmt)).first()
+    else:
+        async with get_session() as s:
+            row = (await s.execute(stmt)).first()
     res = dict(DEFAULTS) if row is None else {
         k: DEFAULTS[k] if v is None else bool(v) for k, v in zip(KEYS, row)
     }
@@ -54,11 +57,12 @@ async def on(account_id: str, key: str) -> bool:
 
 async def put(account_id: str, **changes: bool) -> dict[str, bool]:
     """Set the named switches, keep the others; returns every stored switch."""
-    vals = {**await load(account_id), **{k: bool(v) for k, v in changes.items() if k in KEYS}}
-    async with get_session() as s:
-        await s.execute(sqlite_insert(VaultAccountSetting)
-                        .values(account_id=account_id, **vals)
-                        .on_conflict_do_update(index_elements=["account_id"],
-                                               set_={**vals, "updated_at": datetime.utcnow()}))
-        await s.commit()
-    return vals
+    vals = {k: bool(v) for k, v in changes.items() if k in KEYS}
+    if vals:
+        async with get_session() as s:
+            await s.execute(sqlite_insert(VaultAccountSetting)
+                            .values(account_id=account_id, **vals)
+                            .on_conflict_do_update(index_elements=["account_id"],
+                                                   set_={**vals, "updated_at": datetime.utcnow()}))
+            await s.commit()
+    return await load(account_id)
