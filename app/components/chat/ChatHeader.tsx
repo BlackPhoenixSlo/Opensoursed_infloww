@@ -58,13 +58,12 @@ export interface ChatHeaderProps {
   onEditName: () => void;
   insightsOpen: boolean;
   onToggleInsights: () => void;
-  replyControl?: import("react").ReactNode;
 }
 
 export const ChatHeader = memo(function ChatHeader({
   accountId, fanId, chat, name, username, onBack,
   findOpen, onToggleFind, refreshing, onRefresh, onOpenNotes, onEditName,
-  insightsOpen, onToggleInsights, replyControl,
+  insightsOpen, onToggleInsights,
 }: ChatHeaderProps) {
   const accountLabel = useAccountLabel(accountId);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -156,7 +155,6 @@ export const ChatHeader = memo(function ChatHeader({
             </span>
           </div>
           <div className={cn(MP.chatHeader.right, "col-start-4 row-start-1 md:row-end-3 justify-self-end flex flex-none items-center")}>
-            {replyControl}
             <OpenInNewTabButton accountId={accountId} fanId={fanId} name={name} />
             <div className="lg:hidden">
               <HeaderTranslate accountId={accountId} paneAligned />

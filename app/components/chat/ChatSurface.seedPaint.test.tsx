@@ -167,7 +167,6 @@ describe("ChatSurface frame-1 seed paint", () => {
     routeRelay(`/api/of/v2/chats/${fan}/messages?`, () => new Promise(() => {}));
     routeRelay("/admin/screens/chat?", () => new Promise(() => {}));
     routeRelay(`/admin/messages/${ACCT}/${fan}?`, () => new Promise((r) => { resolveSeed = r; }));
-    routeRelay("/admin/fan-replies/", () => new Promise(() => {}));
 
     const client = createAppQueryClient();
     let afterSeed = false;

@@ -85,7 +85,6 @@ export const OURS = {
     glyphBadge: "text-[13px]",
     accountChip: "text-[10px] leading-none px-1.5 py-0.5 rounded-full max-w-[40%]",
     pickMark: "-top-1 -left-1 size-4 rounded-full border",
-    replyStatus: "rounded px-1 text-[10px]",
     ppvChip: "rounded px-1 text-[10px] leading-4 tabular-nums",
   },
   FanListBulkBar: {

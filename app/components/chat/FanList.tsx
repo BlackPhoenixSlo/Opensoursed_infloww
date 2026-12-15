@@ -38,8 +38,6 @@ import { useUnreadBadgeFreshness } from "@/hooks/useCreatorFreshness";
 import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useFanSpend } from "@/hooks/useFanSpend";
-import { FAN_REPLY_BATCH, fanReplyKey, useFanReplyStatuses } from "@/hooks/useFanReplyControls";
-import { FanReplyEditor, type ReplyTarget } from "./FanReplyControls";
 import { useFanDrawerDefault } from "@/hooks/useFanDrawerDefault";
 import { useBlurMode } from "@/hooks/useBlurMode";
 import { useCompactMedia } from "@/hooks/useCompactMedia";
@@ -223,10 +221,6 @@ export function FanList({
   // Select mode (`FanListBulkBar`): the picked rows' keys, or null outside it.
   const [picks, setPicks] = useState<ReadonlySet<string> | null>(null);
   const bulkBarUi = useLazyModule(fanListBulkBarMod, picks !== null);
-  const [replyEdit, setReplyEdit] = useState<{ accountId: string; targets: ReplyTarget[] } | null>(null);
-  useEffect(() => {
-    setReplyEdit((cur) => (cur && cur.accountId !== singleAcctId ? null : cur));
-  }, [singleAcctId]);
 
   // Hover-prefetch for chat messages. When the pointer rests on a row
   // for ~120ms we warm its thread (`prefetchChatMessages`: useChatMessages'
@@ -614,16 +608,6 @@ export function FanList({
     () => (picks ? sortedDisplayRows.filter((c) => picks.has(chatRowKey(c))) : []),
     [picks, sortedDisplayRows],
   );
-  const replyControls = useFanReplyStatuses(sortedDisplayRows, singleAcctId, picks !== null && !aiReplies);
-  const replyTargets = singleAcctId ? pickedRows.flatMap((row) => {
-    if (row.__accountId && row.__accountId !== singleAcctId) return [];
-    const key = fanReplyKey(singleAcctId, row.withUser.id);
-    const status = replyControls.fans.get(key);
-    return status ? [{ fanId: row.withUser.id, name: fanNameOf(row, profileMap.get(key)), status }] : [];
-  }) : [];
-  const canEditReplies = singleAcctId !== null && replyControls.editable.has(singleAcctId);
-  const readyToEdit = replyTargets.length > 0 && replyTargets.length === pickedRows.length
-    && replyTargets.length <= FAN_REPLY_BATCH && !replyControls.pending && !replyControls.failed;
 
   // "Mark all as read" acts on the chosen group's loaded chats, or on every
   // loaded chat in "All inboxes" (rung 4; NEEDS HUMAN in ticket 103).
@@ -869,10 +853,7 @@ export function FanList({
             className={cn("rounded-sm border border-border px-3 py-1.5 text-xs font-medium", aiReplies ? "bg-accent text-white border-accent" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
             title="See threads most recently replied to by the AI bot"
             onClick={() => {
-              if (!aiReplies) {
-                setPicks(null);
-                setReplyEdit(null);
-              }
+              if (!aiReplies) setPicks(null);
               setAiReplies((prev) => !prev);
             }}>AI replies</button>
         </div>
@@ -927,19 +908,10 @@ export function FanList({
             onPickOnly={(rows) => setPicks(new Set(rows.map(chatRowKey)))}
             onDone={() => setPicks(null)}
             markChatsRead={markChatsRead}
-            onEditAi={canEditReplies ? () => {
-              if (singleAcctId && readyToEdit) setReplyEdit({ accountId: singleAcctId, targets: replyTargets });
-            } : undefined}
-            editAiDisabled={!readyToEdit}
-            editAiDisabledReason={pickedRows.length > FAN_REPLY_BATCH ? "Select up to 200 fans at a time" : undefined}
           />
         )}
         </div>
       </div>
-      {replyEdit && replyEdit.accountId === singleAcctId && (
-        <FanReplyEditor accountId={replyEdit.accountId} targets={replyEdit.targets}
-          canAi={replyControls.aiEditable.has(replyEdit.accountId)} onClose={() => setReplyEdit(null)} />
-      )}
       {splitTargets.length > 0 && (
         <SplitInbox
           accountIds={splitTargets} scope={scope.kind} open={splitInboxOpen} onClose={() => setSplitInboxOpen(false)} fans={splitFans}
@@ -1010,7 +982,6 @@ export function FanList({
               expiredAt={spend?.expired_at ?? null}
               lastPurchase={lastPurchaseMap.get(key) ?? spend?.last_purchase_at ?? null}
               lastPpvPurchase={activity.lastPpvPurchase.get(key) ?? null}
-              replyStatus={replyControls.fans.get(key)}
               ppvSent={spend?.ppv?.sent}
               ppvBought={spend?.ppv?.bought}
               ppvHighestCents={spend?.ppv?.highestCents}

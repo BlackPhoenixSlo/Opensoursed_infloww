@@ -4,8 +4,6 @@
 import { memo, useRef, type ReactNode } from "react";
 import { BadgeCheck, Ban, BellOff, Check, Hand, X } from "lucide-react";
 import type { OFChatItem, OFUserMini } from "@/lib/relay";
-import type { FanReplyStatus } from "@/hooks/useFanReplyControls";
-import { fanReplyLabel, fanReplyReason } from "./FanReplyControls";
 import type { FanSpend } from "@/hooks/useFanSpend";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
 import { fanName, fanSources } from "@/lib/fanName";
@@ -37,7 +35,7 @@ export function fanNameOf(c: OFChatItem, profile: OFUserMini | undefined): strin
 
 export const FanRow = memo(function FanRow({
   chat: c, accountId, profile, totalSpendCents, spendCurrency, subscriptionStatus, expiredAt, lastPurchase,
-  lastPpvPurchase, subscribedAt, replyStatus, ppvSent = 0, ppvBought = 0, ppvHighestCents = 0, ppvLowestCents = 0,
+  lastPpvPurchase, subscribedAt, ppvSent = 0, ppvBought = 0, ppvHighestCents = 0, ppvLowestCents = 0,
   selected: isSelected, oweDot, account, now,
   onSelect, onPressSelect, onPressEnd, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick,
   stale, avatarRing,
@@ -52,7 +50,6 @@ export const FanRow = memo(function FanRow({
   lastPurchase: string | null;
   lastPpvPurchase: string | null;
   subscribedAt?: string | null;
-  replyStatus?: FanReplyStatus;
   ppvSent?: number;
   ppvBought?: number;
   ppvHighestCents?: number;
@@ -230,9 +227,6 @@ export const FanRow = memo(function FanRow({
         <div className="min-w-0 flex-1">
           <div className={cn(G.top, "flex items-center")}>
             <span className={cn(G.name, "shrink-0 truncate")}>{fanName}</span>
-            {replyStatus && <span className={cn(O.replyStatus, "shrink-0",
-              replyStatus.state === "on" ? "bg-ok/10 text-ok" : "bg-bg-elev-1 text-fg-dim")}
-              title={fanReplyReason(replyStatus) ?? undefined}>{fanReplyLabel(replyStatus)}</span>}
             {verified && (
               <BadgeCheck role="img" aria-label="Verified" className={cn(G.verified, "shrink-0 text-info")}>
                 <title>Verified</title>
