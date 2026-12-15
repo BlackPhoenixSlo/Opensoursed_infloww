@@ -31,8 +31,9 @@ function sourceOf(row: { per_account: Record<string, number> }, accounts: Script
   return null;
 }
 
-export function AllModelsView({ accounts }: { accounts: AccountMeta[] }) {
+export function AllModelsView({ accounts, sequencesOnly = false }: { accounts: AccountMeta[]; sequencesOnly?: boolean }) {
   const [kind, setKind] = useState<Kind>("sequences");
+  const activeKind: Kind = sequencesOnly ? "sequences" : kind;
   const overview = useScriptsOverview();
   const copy = useCopySavedReplies();
   const qc = useQueryClient();
@@ -50,26 +51,28 @@ export function AllModelsView({ accounts }: { accounts: AccountMeta[] }) {
   const cols = data?.accounts ?? [];
   const nameOf = (id: string) => knownCreatorName(accounts.find((a) => a.id === id)) ||
     knownCreatorName(cols.find((c) => c.id === id));
-  const rows = (kind === "sequences" ? data?.sequences : data?.tags) ?? [];
-  const { cap, hasMore, more, sentinel } = useRenderCap(rows.length, `all-models|${kind}`);
+  const rows = (activeKind === "sequences" ? data?.sequences : data?.tags) ?? [];
+  const { cap, hasMore, more, sentinel } = useRenderCap(rows.length, `all-models|${activeKind}`);
 
   return (
     <div className="flex flex-1 flex-col min-w-0">
       <div className="min-h-14 px-3 sm:px-6 flex items-center gap-4 sm:gap-6 border-b border-border">
-        {([["sequences", "Sequence"], ["tags", "Tag"]] as const).map(([key, label]) => (
+        {([["sequences", "Sequence"], ["tags", "Tag"]] as const)
+          .filter(([key]) => !sequencesOnly || key === "sequences")
+          .map(([key, label]) => (
           <button
             key={key}
             type="button"
             role="tab"
-            aria-selected={kind === key}
+            aria-selected={activeKind === key}
             onClick={() => setKind(key)}
             className={cn("h-14 flex items-center text-sm font-bold border-b-2",
-              kind === key ? "text-fg border-accent" : "text-fg-dim border-transparent")}
+              activeKind === key ? "text-fg border-accent" : "text-fg-dim border-transparent")}
           >
             {label}
           </button>
         ))}
-        <span className="ml-auto text-xs text-fg-dim">{cols.length} creators · {rows.length} {kind}</span>
+        <span className="ml-auto text-xs text-fg-dim">{cols.length} creators · {rows.length} {activeKind}</span>
       </div>
 
       {share.error && <div role="alert" className="px-4 py-2 text-sm text-err">{share.error.message || "Share failed"}</div>}
@@ -93,7 +96,7 @@ export function AllModelsView({ accounts }: { accounts: AccountMeta[] }) {
           <table className="min-w-full text-sm border-separate border-spacing-0">
             <thead>
               <tr className="text-left text-xs text-fg-dim">
-                <th className="sticky left-0 z-[1] bg-bg px-4 py-2">{kind === "sequences" ? "Sequence" : "Tag"}</th>
+                <th className="sticky left-0 z-[1] bg-bg px-4 py-2">{activeKind === "sequences" ? "Sequence" : "Tag"}</th>
                 {cols.map((c) => {
                   const name = nameOf(c.id) ?? c.id;
                   return <th key={c.id} className="px-3 py-2 whitespace-nowrap max-w-[140px] truncate" title={name}>{name}</th>;
@@ -129,7 +132,7 @@ export function AllModelsView({ accounts }: { accounts: AccountMeta[] }) {
                         type="button"
                         disabled={!src || share.isPending}
                         title="Share to all creators"
-                        onClick={() => src && share.mutate({ kind, name: row.name, src })}
+                        onClick={() => src && share.mutate({ kind: activeKind, name: row.name, src })}
                         className="inline-flex items-center gap-1 text-accent hover:opacity-90 disabled:opacity-50"
                       >
                         <Share2 size={14} aria-hidden /> {busy ? "Sharing…" : "Share to all"}

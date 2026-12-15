@@ -12,7 +12,7 @@ import { TrainingReport } from "../TrainingReport";
 import { PracticeMood } from "./PracticeMood";
 import { PracticeNotes } from "./PracticeNotes";
 import s from "../training.module.css";
-import { blockSequence, cardPrefill, scriptLinePayload, traineePpvs } from "../trainingChat";
+import { blockSequence, cardPrefill, scriptLinePayload, traineePpvs } from "../trainingChatState";
 
 export type PracticeTab = "insights" | "sales" | "scripts" | "score" | "notes" | "mood";
 

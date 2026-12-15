@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+import os
+from unittest.mock import patch
 
 from _kind_verdict_seeds import FAN
 from db.engine import get_session
@@ -28,3 +30,4 @@ async def _never_bought(aid: str, _platform: str) -> None:
 
 
 SEEDS = {(_KIND, "never_bought"): _never_bought}
+WORLDS = {(_KIND, "never_bought"): lambda _aid: patch.dict(os.environ, {"MANUAL_PPV_LEVELS": "1"})}

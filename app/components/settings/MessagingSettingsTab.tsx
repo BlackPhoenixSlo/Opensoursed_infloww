@@ -40,9 +40,14 @@ export default function MessagingSettingsTab() {
     // undefined: JSON drops the retired `prompt` key, which the relay would refuse if a stored legacy value is over its limit.
     blob.commit({ ...patch, prompt: undefined });
   };
-  const saveMin = (raw: string) => {
+  const saveMin = (el: HTMLInputElement) => {
+    const raw = el.value.trim();
     const n = Number(raw);
-    if (raw.trim() !== "" && n !== minPpvs) save("mute", { auto_mute_min_ppvs: n });
+    if (raw === "" || Number.isNaN(n) || n === minPpvs) {
+      el.value = String(minPpvs);
+      return;
+    }
+    save("mute", { auto_mute_min_ppvs: n });
   };
   const dropChange = useEffectEvent(() => blob.reset());
   useEffect(() => {
@@ -101,7 +106,7 @@ export default function MessagingSettingsTab() {
               data-testid="auto-mute-min-ppvs"
               defaultValue={minPpvs}
               disabled={!editable || !blob.value.auto_mute_never_buyers}
-              onBlur={(e) => saveMin(e.target.value)}
+              onBlur={(e) => saveMin(e.currentTarget)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
               }}

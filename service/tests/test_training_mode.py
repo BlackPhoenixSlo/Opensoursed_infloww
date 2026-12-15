@@ -482,6 +482,9 @@ def case_trainee_in_one_agency_fenced_everywhere_with_enforcement_off():
 
 
 def case_copy_scripts_only_from_the_trainers_agency():
+    store_blob(IDS["agency_a_owner"], "roles", {"enforce": False, "roles": [],
+                                                "assignments": {str(TRAINEE_EID): "trainee",
+                                                                str(_mirror("chatter_ab", "agency_a_owner")): "chatter"}})
     store_blob(IDS["agency_b_owner"], "roles", {"enforce": False, "roles": [],
                                                 "assignments": {str(_mirror("chatter_ab", "agency_b_owner")): "trainer"}})
     ab = login_chatter("chatter_ab")
@@ -1582,6 +1585,11 @@ def case_public_hiring_link():
             row.state_json = _j.dumps(st)
     asyncio.run(past())
     sam_row = next(x for x in OWNER_A.get(f"{B}/hiring").json()["applicants"] if x["name"] == "Sam")
+    assert sam_row["status"] == "in progress" and sam_row["expired"] is True and sam_row["score"] is None, sam_row
+    assert b2.get(f"/hire/{key}/api/session").json()["expired"] is True
+    fin = OWNER_A.post(f"{B}/hiring/finalize").json()
+    assert fin["finalized"] >= 1
+    sam_row = next(x for x in fin["applicants"] if x["name"] == "Sam")
     assert sam_row["status"] == "done" and sam_row["score"] is not None, sam_row
     assert b2.get(f"/hire/{key}/api/session").json()["done"] is True
     b3 = _harness.make_client()
@@ -2117,6 +2125,220 @@ def case_tables_hold_only_training_rows():
         return n_s, n_m
     n_s, n_m = asyncio.run(go())
     assert n_s >= 1 and n_m >= 1
+
+
+def case_rwl_security_and_isolation_fixes():
+    import json
+    import types
+    from datetime import datetime as _dt, timedelta as _td
+    from sqlalchemy import delete, update
+    import cell_mode
+    import employees
+    import llm_client
+    from db.models import Action, Chatter, GrokCall
+    from training import api as tapi, hire, refresh, scoring as tsc, store
+
+    real_setup = employees.get_or_create_mirror_employee
+    async def fail_setup(*_a, **_k):
+        return None
+    employees.get_or_create_mirror_employee = fail_setup
+    try:
+        r = OWNER_A.post(f"{B}/trainees", json={"username": "atomic_fail_1", "password": "Password123!", "display_name": "Fail"})
+        assert r.status_code == 500, r.status_code
+        async def exists(uname):
+            async with get_session() as s:
+                return await s.scalar(select(Chatter.id).where(Chatter.username == uname))
+        assert asyncio.run(exists("atomic_fail_1")) is None
+    finally:
+        employees.get_or_create_mirror_employee = real_setup
+    from _agency_fixtures import PASSWORD
+    ok = OWNER_A.post(f"{B}/trainees", json={"username": "atomic_ok_1", "password": PASSWORD, "display_name": "Atomic Ok", "hiring": True})
+    assert ok.status_code == 200 and ok.json()["employee_id"] and ok.json()["applicant"], ok.text
+    at = login_chatter("atomic_ok_1")
+    me = at.get("/chatter/me").json()
+    assert me["owners"] and all(o["accounts"] == [] and o.get("username", "") == "" for o in me["owners"]), me
+    assert at.post(f"{B}/sessions", json={"scenario": "open", "fan_type": "big_spender"}).status_code == 403
+    assert at.post(f"{B}/sessions?_for_hiring=true", json={"scenario": "open", "fan_type": "big_spender"}).status_code == 403
+
+    a_id, b_id = IDS["agency_a_owner"], IDS["agency_b_owner"]
+    saved_roles, saved_roles_b = _roles_blob(a_id), _roles_blob(b_id)
+    tr_eid = _mirror("chatter_ab", "agency_a_owner")
+    store_blob(a_id, "roles", {"enforce": True, "roles": [], "assignments": {str(tr_eid): "trainer"}})
+    store_blob(b_id, "roles", {"enforce": True, "roles": [], "assignments": {}})
+    try:
+        tr = login_chatter("chatter_ab")
+        assert tr.get(f"{B}/creators").status_code == 403
+        assert tr.get(f"{B}/real-chats", params={"account_id": IDS["creator_a"]}).status_code == 403
+        assert tr.post(f"{B}/real-review", json={"account_id": IDS["creator_a"], "fan_id": "777"}).status_code == 403
+        assert tr.post(f"{B}/practice/copy-scripts", json={"account_id": IDS["creator_a"]}).status_code == 403
+    finally:
+        store_blob(a_id, "roles", saved_roles)
+        store_blob(b_id, "roles", saved_roles_b)
+
+    old_mode = os.environ.get("OI_CELL_ROLE")
+    os.environ["OI_CELL_ROLE"] = "data"
+    try:
+        res = asyncio.run(refresh.run(a_id, force=True))
+        assert res["ran"] is False and "Cells" in res["why"], res
+    finally:
+        if old_mode is None:
+            os.environ.pop("OI_CELL_ROLE", None)
+        else:
+            os.environ["OI_CELL_ROLE"] = old_mode
+    async def noop_chat(**_k):
+        raise RuntimeError("provider down")
+    real_chat, llm_client.chat = llm_client.chat, noop_chat
+    try:
+        before_weekly = [o["id"] for o in OWNER_A.get(f"{B}/catalog").json()["scenarios"] if o["id"].startswith("custom_rf_")]
+        res = asyncio.run(refresh.run(a_id, force=True))
+        assert res["ran"] is False and res["cards"] == 0, res
+        after_weekly = [o["id"] for o in OWNER_A.get(f"{B}/catalog").json()["scenarios"] if o["id"].startswith("custom_rf_")]
+        assert after_weekly == before_weekly
+    finally:
+        llm_client.chat = real_chat
+
+    link = OWNER_A.post(f"{B}/hiring/links", json={"label": "Audit check", "max_starts": 2}).json()["link"]
+    key = link["path"].split("/")[2]
+    _forget_ips()
+    anon = _harness.make_client()
+    assert anon.post(f"/hire/{key}/api/start", json={"name": "SecretName", "contact": "secret@test"}).status_code == 200
+    async def hire_actions():
+        async with get_session() as s:
+            return (await s.execute(select(Action.action).where(Action.action.like("%/hire/%")))).scalars().all()
+    assert asyncio.run(hire_actions()) == []
+
+    for p in ("training_fan", "training_reader", "training_score", "training_coach", "training_shadow", "training_refresh_card"):
+        assert llm_client.budget_key(p) == llm_client.TRAINING_BUDGET, p
+    assert llm_client.budget_key("ultra_plan") == "chat"
+
+    sid = OWNER_A.post(f"{B}/sessions", json={"scenario": "open", "fan_type": "big_spender"}).json()["id"]
+    OWNER_A.post(f"{B}/sessions/{sid}/messages", json={"text": "hey babe how was your day?"})
+    async def stall():
+        async with get_session() as s:
+            row = await s.get(TrainingSession, sid)
+            row.status = "scoring"
+            row.updated_at = _dt.utcnow() - _td(minutes=10)
+    asyncio.run(stall())
+    stalled = OWNER_A.get(f"{B}/sessions/{sid}").json()
+    assert stalled["scoring_stalled"] is True
+    recovered = OWNER_A.post(f"{B}/sessions/{sid}/end").json()
+    assert recovered["status"] == "scored" and recovered["score"] is not None
+
+    rf_sid = OWNER_A.post(f"{B}/sessions", json={"scenario": "scam_refund", "fan_type": "suspicious"}).json()["id"]
+    rf_end = OWNER_A.post(f"{B}/sessions/{rf_sid}/end").json()
+    assert rf_end["score"]["categories"]["sales"]["score"] == 0, rf_end["score"]["categories"]
+
+    row_ok = types.SimpleNamespace(
+        id=1, status="scored", scenario="open", score_total=80,
+        created_at=_dt.utcnow(), updated_at=_dt.utcnow(), ended_at=_dt.utcnow(),
+        score_json=json.dumps({"skills": {}, "feedback": [{"category": "sales", "severity": "major", "text": "Objection not handled: ignored him"}]}),
+    )
+    sm_bad = tapi._chatter_summary("k", "n", [row_ok] * 5, real_fan_required=False)
+    assert sm_bad["ready_checks"]["no_selling_mistakes_last_three"] is False and sm_bad["ready_for_live"] is False
+    row_clean = types.SimpleNamespace(
+        id=2, status="scored", scenario="open", score_total=80,
+        created_at=_dt.utcnow(), updated_at=_dt.utcnow(), ended_at=_dt.utcnow(),
+        score_json=json.dumps({"skills": {}, "feedback": []}),
+    )
+    sm_good = tapi._chatter_summary("k", "n", [row_clean] * 5, real_fan_required=False)
+    assert sm_good["ready_for_live"] is True
+    row_rf_same = types.SimpleNamespace(
+        id=3, status="scored", scenario="custom_rf_one", score_total=80,
+        created_at=_dt.utcnow(), updated_at=_dt.utcnow(), ended_at=_dt.utcnow(),
+        score_json=json.dumps({"skills": {}, "feedback": []}),
+    )
+    sm_dup_rf = tapi._chatter_summary("k", "n", [row_rf_same] * 5, real_fan_required=True)
+    assert sm_dup_rf["ready_checks"]["two_real_fans_passed"] is False
+
+    team_keys = {p["key"] for p in OWNER_A.get(f"{B}/team").json()["people"]}
+    assert not any(k.startswith("applicant:") for k in team_keys), team_keys
+
+    store_blob(a_id, "flags", {"training": False})
+    try:
+        closed_info = anon.get(f"/hire/{key}/api/info").json()
+        assert closed_info["open"] is False and closed_info["applicant"] is None, closed_info
+    finally:
+        store_blob(a_id, "flags", {"training": True})
+        hire._resolve_misses.clear()
+        asyncio.run(store.edit(a_id, lambda d: d.update(hiring=[x for x in d.get("hiring") or [] if x.get("trainee_key") != f"chatter:{ok.json()['chatter_id']}"])))
+        async def clean_atomic():
+            async with get_session() as s:
+                await s.execute(delete(Chatter).where(Chatter.username == "atomic_ok_1"))
+        asyncio.run(clean_atomic())
+
+
+def case_final_check_regressions():
+    import json
+    from datetime import datetime as _dt, timedelta as _td
+    from unittest.mock import patch
+    import httpx
+    import llm_client
+    from db.models import GrokCall
+    from training import refresh
+
+    scrubbed = refresh._chat_text([
+        {"side": "fan", "text": "find me at https://secret.example.com/profile or snapchat: myhandle123", "price": 0, "bought": False},
+    ])
+    assert "secret.example.com" not in scrubbed and "myhandle123" not in scrubbed, scrubbed
+
+    a_id, b_id = IDS["agency_a_owner"], IDS["agency_b_owner"]
+    saved_a, saved_b = _roles_blob(a_id), _roles_blob(b_id)
+    eid_a, eid_b = _mirror("chatter_ab", "agency_a_owner"), _mirror("chatter_ab", "agency_b_owner")
+    custom_trainer = {"id": "trainer", "name": "Trainer", "scope": "all",
+                      "permissions": {"/training": True, "/of-manager/messages": True}}
+    store_blob(a_id, "roles", {"enforce": True, "roles": [], "assignments": {str(eid_a): "trainee"}})
+    store_blob(b_id, "roles", {"enforce": True, "roles": [custom_trainer], "assignments": {str(eid_b): "trainer"}})
+    try:
+        mixed = login_chatter("chatter_ab")
+        assert mixed.get(f"{B}/creators").status_code == 403
+        assert mixed.post(f"{B}/practice/copy-scripts", json={"account_id": IDS["creator_b"]}).status_code == 403
+        store_blob(a_id, "roles", {"enforce": True, "roles": [custom_trainer], "assignments": {str(eid_a): "trainer"}})
+        ok_basic = login_chatter("chatter_ab")
+        assert ok_basic.get(f"{B}/creators").status_code == 200
+    finally:
+        store_blob(a_id, "roles", saved_a)
+        store_blob(b_id, "roles", saved_b)
+
+    rf_sid = OWNER_A.post(f"{B}/sessions", json={"scenario": "scam_refund", "fan_type": "suspicious"}).json()["id"]
+    async def downgrade_legacy_seed():
+        async with get_session() as s:
+            ms = (await s.execute(select(TrainingMessage).where(TrainingMessage.session_id == rf_sid))).scalars().all()
+            for m in ms:
+                m.turn = 0
+    asyncio.run(downgrade_legacy_seed())
+    rf_end = OWNER_A.post(f"{B}/sessions/{rf_sid}/end").json()
+    assert rf_end["score"]["categories"]["sales"]["score"] == 0, rf_end["score"]["categories"]
+
+    secret_phrase = "SENSITIVE_REAL_FAN_TRANSCRIPT_XYZ"
+    class BoomClient:
+        def __init__(self, **_k):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *_a):
+            return False
+        async def post(self, url, **_k):
+            req = httpx.Request("POST", url)
+            return httpx.Response(500, request=req, text=f"provider echoed {secret_phrase}")
+
+    async def fail_redacted_call():
+        with patch.object(llm_client.httpx, "AsyncClient", BoomClient):
+            try:
+                await llm_client.chat(
+                    model="deepseek-v4-flash", purpose="training_reader",
+                    account_id=None, user_id=a_id, api_key="test-key",
+                    messages=[{"role": "user", "content": secret_phrase}],
+                    max_attempts=1, redact_prompt=True,
+                )
+            except llm_client.LLMHTTPError:
+                pass
+        async with get_session() as s:
+            row = (await s.execute(select(GrokCall).where(
+                GrokCall.purpose == "training_reader").order_by(GrokCall.id.desc()).limit(1))).scalar_one()
+        return row.prompt_json, row.error_text
+    pj, et = asyncio.run(fail_redacted_call())
+    assert secret_phrase not in (pj or "") and secret_phrase not in (et or ""), (pj, et)
+    assert json.loads(pj or "{}").get("redacted") is True, pj
 
 
 if __name__ == "__main__":

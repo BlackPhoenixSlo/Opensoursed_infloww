@@ -108,10 +108,47 @@ def case_mixed_chatter_refused_in_every_agency_whatever_creator_it_names():
 
 
 def case_trainee_reaches_only_sign_in_chatter_routes():
-    assert TRAINEE.get("/chatter/me").status_code == 200
+    me = TRAINEE.get("/chatter/me")
+    assert me.status_code == 200
+    body = me.json()
+    assert body["owners"] and all(o["accounts"] == [] and o.get("username", "") == "" for o in body["owners"]), body
     for path in ("/chatter/me/accounts", f"/chatter/me/folder-access?account_id={IDS['creator_a']}"):
         r = TRAINEE.get(path)
         assert r.status_code == 403, (path, r.status_code, r.text[:200])
+
+
+def case_trainee_fence_fails_closed_on_context_lookup_error():
+    from fastapi import HTTPException
+    async def boom(*_a, **_k):
+        raise HTTPException(status_code=503, detail="mirror employee unavailable")
+    with patch.object(permissions, "_route_inputs", boom):
+        r = TRAINEE.get("/admin/messages/1000001/5")
+        assert r.status_code == 503, (r.status_code, r.text[:200])
+
+
+def case_login_preserves_multiple_set_cookie_headers():
+    import actor_token, auth, chatters
+    from _agency_fixtures import PASSWORD
+    old = auth._ACTOR
+    auth._ACTOR = actor_token
+    try:
+        c = _harness.make_client()
+        r = c.post("/chatter/login", json={"username": "chatter_a", "password": PASSWORD})
+        assert r.status_code == 200
+        cookies = r.headers.get_list("set-cookie")
+        assert any(f"{chatters.COOKIE_NAME}=" in x for x in cookies) and any(f"{actor_token.COOKIE}=" in x for x in cookies), cookies
+        body = r.json()
+        assert body["owners"] and all(o["accounts"] == [] and o["username"] == "" for o in body["owners"]), body
+        me = c.get("/chatter/me", headers={"Accept-Encoding": "gzip"})
+        assert me.status_code == 200
+        assert all(o["accounts"] == [] and o["username"] == "" for o in me.json()["owners"])
+        o = _harness.make_client()
+        ro = o.post("/auth/sign-in", json={"username": "agency_a_owner", "password": PASSWORD})
+        assert ro.status_code == 200
+        oc = ro.headers.get_list("set-cookie")
+        assert any(f"{auth.COOKIE_NAME}=" in x for x in oc) and any(f"{actor_token.COOKIE}=" in x for x in oc), oc
+    finally:
+        auth._ACTOR = old
 
 
 def case_trainer_owner_and_regular_chatter_not_fenced():

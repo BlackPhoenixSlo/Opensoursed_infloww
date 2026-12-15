@@ -105,12 +105,17 @@ def _tables():
 
 # has_table guard: Twin creates the same tables under its own revisions; merging either way stays a no-op.
 def upgrade() -> None:
+    insp = sa.inspect(op.get_bind())
     for name, (columns, indexes) in _tables().items():
-        if sa.inspect(op.get_bind()).has_table(name):
-            continue
-        op.create_table(name, *columns)
+        if not insp.has_table(name):
+            op.create_table(name, *columns)
+            existing: set[str] = set()
+        else:
+            get_ix = getattr(insp, "get_indexes", None)
+            existing = {ix["name"] for ix in get_ix(name) if ix.get("name")} if callable(get_ix) else {ix for ix, _ in indexes}
         for ix, cols in indexes:
-            op.create_index(ix, name, cols)
+            if ix not in existing:
+                op.create_index(ix, name, cols)
 
 
 def downgrade() -> None:

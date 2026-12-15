@@ -991,23 +991,20 @@ async def case_grok_refusal_is_marked_even_when_glm_errors():
     aid = _fresh_account()
     await _seed_account(aid)
     await _seed_items(aid, [315])
-    grok = vault_ai_vision.REFRESH_MODEL
+    grok, glm = vault_ai_vision.REFRESH_MODEL, vault_ai_vision.DEFAULT_DESCRIBE_MODEL
     with (patch.object(vault_frames, "collect", AsyncMock(return_value=vault_frames.Collected(["data:image/jpeg;base64,AAAA"], "ok"))),
           patch.object(llm_client, "chat", AsyncMock(side_effect=[_FakeVisionResult(content="I can't help with that.", cost=2),
                                                                   llm_client.LLMError("glm 502")])) as chat):
         out = await vault_ai_vision._describe_one(aid, 315, model=grok)
         assert out["status"] == "error" and [c.kwargs["model"] for c in chat.await_args_list] == [
-            grok, vault_ai_vision.DEFAULT_DESCRIBE_MODEL], out
-        assert json.loads((await _get(aid, 315)).ai_fields_json)["_describe"]["refresh_refused"] == grok
+            grok, glm], out
+        assert json.loads((await _get(aid, 315)).ai_fields_json)["_describe"]["refresh_refused"] == glm
         chat.reset_mock()
+        chat.side_effect = [_FakeVisionResult(content='{"description":"recovered after blip","tags":["ok"]}', cost=1)]
         with _NoJevStop():
             await vault_ai_vision._run_describe_all(aid, "model_refresh", model=grok, ai_media_ids=frozenset({315}))
-        assert [c.kwargs["model"] for c in chat.await_args_list].count(grok) == 0, chat.await_args_list
-        assert (await _get(aid, 315)).describe_status == "failed"
-        async with get_session() as s:
-            assert await s.scalar(select(func.count()).select_from(VaultItem).where(
-                vault_ai_vision_decide.describe_selection(aid, "undescribed", "v2"),
-                VaultItem.media_id == 315)) == 1, "ordinary Describe must still pick the failed row"
+        assert [c.kwargs["model"] for c in chat.await_args_list] == [glm], chat.await_args_list
+        assert (await _get(aid, 315)).describe_status == "described"
 
 
 async def case_grok_miss_is_marked_when_glm_hits_the_cap():

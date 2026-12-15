@@ -40,7 +40,7 @@ import { refusalOf, type Presentation } from "@/lib/capabilityPresentation";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
 import {
   EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, canBeFreePreview, canSend, composerDraft, draftRestorable, isEmptyDraft,
-  composerView, isExpired, quickScriptInsertReason, sameIntent, sendBlocked, sendIntent, type FullDraft, type PendingScriptSend, type ScriptRecipient, type SendArgs,
+  composerView, isExpired, quickScriptInsertReason, sameIntent, sendBlocked, sendIntent, type FullDraft, type PendingScriptSend, type ScriptRecipient, type SendArgs, type SendIntent,
 } from "./composerDraft";
 import { gifPlan, scheduledToast } from "./composerSubmit";
 import { ComposerButtonRow, ComposerToolbar } from "./ComposerToolbar";
@@ -105,7 +105,7 @@ export interface ComposerProps {
   detecting?: boolean;
   detectionFailed?: boolean;
   scriptName?: string | null;
-  priorSend?: (text: string) => PriorSend | null;
+  priorSend?: (text: string, target?: { accountId: string; fanId: FanId }) => PriorSend | null;
 }
 
 
@@ -208,7 +208,8 @@ export const Composer = memo(function Composer({
       text: curText, disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
     };
     const curIntent = sendIntent(draft, {
-      text: curText, allowRich, accountId, fanId, quoteId: quoted?.messageId, target, sendTranslated,
+      text: curText, allowRich, accountId, fanId, quoteId: quoted?.messageId, target,
+      sendTranslated: sendTranslated && outbound.available && onSendAllowed,
       language: outbound.target ?? detected,
       uploadIds: uploads.chips.filter((chip) => chip.status === "uploading").map((chip) => chip.key),
       caps: { lockedText: lockCap.mode === "show", taggedUsers: tagCap.mode === "show" },
@@ -292,8 +293,29 @@ export const Composer = memo(function Composer({
     }
   }
 
+  const confirmingRef = useRef(false);
+
+  async function confirmPriorSend(prior: PriorSend, intent: SendIntent): Promise<boolean> {
+    confirmingRef.current = true;
+    try {
+      const again = await ifConfirm(priorSendQuestion(prior), {
+        body: <PriorSendBody prior={prior} />, confirmLabel: "Send anyway", focusCancel: true,
+      });
+      if (!again) return false;
+      const live = liveRef.current?.() ?? null;
+      if (!live || !sameIntent(live.intent, intent)) {
+        showToast("Draft changed — nothing sent");
+        return false;
+      }
+      return true;
+    } finally {
+      confirmingRef.current = false;
+    }
+  }
+
   async function planSend(opts?: SubmitOpts, preview?: { kind: "preview"; text: string }, inputTs?: number) {
     if (translating) return false;
+    if (confirmingRef.current) return;
     let clickedAt = nowMs();
     const submitQuote = quoted ?? null;
     const { intent, fullDraft: { text: curText }, sendCtx } = readLive();
@@ -308,20 +330,6 @@ export const Composer = memo(function Composer({
       const why = sendBlocked(draft, { ...sendCtx, text: body, now });
       if (why) episodeComposerRefused(why.kind, accountId, fanId);
       return false;
-    }
-    const prior = priorSend?.(body);
-    if (prior) {
-      const again = await ifConfirm(priorSendQuestion(prior), {
-        body: <PriorSendBody prior={prior} />, confirmLabel: "Send anyway", focusCancel: true,
-      });
-      if (!again) return;
-      const live = liveRef.current?.() ?? null;
-      if (!live || !sameIntent(live.intent, intent)) {
-        showToast("Draft changed — nothing sent");
-        return;
-      }
-      clickedAt = nowMs();
-      inputTs = undefined;
     }
     const plan = sendPlan({
       ...(preview ? { target: null, detecting: false, failed: false } : automatic),
@@ -342,6 +350,16 @@ export const Composer = memo(function Composer({
       return;
     }
     if (plan.kind === "blocked") return setOutSend({ kind: "too-long", draft: body, opts: opts ?? {} });
+    let checkedPrior = false;
+    if (plan.kind !== "translate") {
+      const prior = priorSend?.(body);
+      if (prior) {
+        if (!(await confirmPriorSend(prior, intent))) return;
+        checkedPrior = true;
+        clickedAt = nowMs();
+        inputTs = undefined;
+      }
+    }
     if (!args.scheduledAt) {
       args.clickedAt = clickedAt;
       noteSendInput(clickedAt, inputTs);
@@ -349,6 +367,7 @@ export const Composer = memo(function Composer({
     if (plan.kind === "translate") {
       setOutSend({ kind: "translating" });
       const awayId = startAwaySend({ accountId, fanId, fanName });
+      const offerEpoch = readRefusedOffers().epoch;
       let translated: string | null = null;
       const translateAt = nowMs();
       try {
@@ -357,7 +376,8 @@ export const Composer = memo(function Composer({
       } catch {
         translated = null;
       }
-      if (translated) noteSendTranslated(args.clickedAt, nowMs() - translateAt);
+      const translateMs = nowMs() - translateAt;
+      if (translated) noteSendTranslated(args.clickedAt, translateMs);
       const live = liveRef.current?.() ?? null;
       if (!live || live.intent.accountId !== intent.accountId || live.intent.fanId !== intent.fanId) {
         if (live) setOutSend(IDLE);
@@ -367,6 +387,17 @@ export const Composer = memo(function Composer({
           return void dispatchAwaySends({ type: "failed", id: awayId, why: why ?? "the translation failed" });
         }
         if (!stillDrafted(curText)) return void dispatchAwaySends({ type: "ended", id: awayId });
+        if (accountId && priorSend?.(translated, { accountId, fanId })) {
+          const hasExtras = draft.price !== "" || draft.lockedText || draft.attached.length > 0 || draft.pickedGifs.length > 0 || draft.scheduleOpen;
+          if (hasExtras) {
+            writeChatDraft(accountId, fanId, "");
+            writeChatRich(accountId, fanId, null);
+            previews.markSent(draft.attached);
+            previews.forget(offerRefusedSchedule({ text: curText, draft, accountId, fanId, fanName, why: "already sent to this fan", kind: "send" }, offerEpoch, []));
+            return void dispatchAwaySends({ type: "ended", id: awayId });
+          }
+          return void dispatchAwaySends({ type: "failed", id: awayId, why: "already sent to this fan" });
+        }
         args.text = translated;
         return deliver(args, opts, awayId, curText, { quote: submitQuote });
       }
@@ -378,6 +409,16 @@ export const Composer = memo(function Composer({
       }
       if (!translated) return setOutSend({ kind: "failed", draft: body, opts: opts ?? {}, intent });
       args.text = translated;
+      setOutSend(IDLE);
+      const prior = priorSend?.(translated);
+      if (prior) {
+        if (!(await confirmPriorSend(prior, intent))) return;
+        checkedPrior = true;
+        if (!args.scheduledAt) {
+          args.clickedAt = nowMs();
+          noteSendTranslated(args.clickedAt, translateMs);
+        }
+      }
     }
     setOutSend(IDLE);
     if (isExpired(args, Date.now())) {
@@ -385,8 +426,8 @@ export const Composer = memo(function Composer({
       return;
     }
     const live = liveRef.current?.() ?? null;
-    if (plan.kind === "translate" && live &&
-        !canSend(live.fullDraft.draft, { ...live.sendCtx, now: Date.now() })) {
+    if ((plan.kind === "translate" || checkedPrior) && live &&
+        !canSend(live.fullDraft.draft, { ...live.sendCtx, text: preview ? body : live.fullDraft.text.trim(), now: Date.now() })) {
       showToast("Sending is unavailable — nothing sent");
       return;
     }
@@ -518,7 +559,7 @@ export const Composer = memo(function Composer({
   function onAa() {
     if (allowRich && !draft.mode.rich && !richEditorMod) wantRichFocusRef.current = true;
     act({ type: "aa" });
-    setTimeout(focusInput, 0);
+    setTimeout(() => { if (!confirmingRef.current) focusInput(); }, 0);
   }
 
   function onEmoji(em: string) {
@@ -642,7 +683,7 @@ export const Composer = memo(function Composer({
     inputRef.current?.setText(t.text);
     act({ type: "pickTemplate", t, allowRich, sendTo, inputTs });
     if (clickedAt != null) stepAtRef.current = clickedAt;
-    setTimeout(focusInput, 0);
+    setTimeout(() => { if (!confirmingRef.current) focusInput(); }, 0);
   }
   useEffect(() => {
     const at = stepAtRef.current;
@@ -1014,12 +1055,13 @@ function RefusedOfferNotice({ offer, here, onRestore, onDismiss }: {
   offer: RefusedOffer; here: boolean; onRestore: () => void; onDismiss: () => void;
 }) {
   const what = `${offer.why}: “${offer.text || "(no text)"}”`;
+  const verb = offer.kind === "send" ? "Not sent" : "Not scheduled";
   return (
     <div role="alert" className={cn(MP.ours.Composer.notice, "flex items-center bg-err/10 border-err/30 text-err")}>
       <span className="flex-1">
         {here
-          ? `⚠ Not scheduled — ${what}. Restore replaces your current draft with it.`
-          : `⚠ Not scheduled in the chat with ${offer.fanName || "another Fan"} — ${what}. Open that chat to restore it.`}
+          ? `⚠ ${verb} — ${what}. Restore replaces your current draft with it.`
+          : `⚠ ${verb} in the chat with ${offer.fanName || "another Fan"} — ${what}. Open that chat to restore it.`}
       </span>
       {here && (
         <>

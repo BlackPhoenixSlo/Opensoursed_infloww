@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
+import logging
+import os
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -10,8 +15,12 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from auth import assert_account_owned
+from agency_context import read_agency_user_id
+from auth import assert_account_owned, get_request_user
 import cell_mode
+import session_stamps
+import signed_cookie
+from session_stamps import now_ms
 from automations import _reserved_scripts as reserved
 from db.engine import get_session
 from db.models import SavedReply, SavedReplySequence
@@ -24,6 +33,7 @@ from script_links import IN_CHUNK, delete_replies
 from xlsx_io import read_xlsx, write_xlsx
 
 router = APIRouter(prefix="/admin/saved-replies", tags=["scripts"])
+log = logging.getLogger("of-relay.scripts-import")
 
 NAME_MAX = 64
 EXCEL_TEXT_MAX, EXCEL_NOTE_MAX = 1000, 246
@@ -137,6 +147,7 @@ class _CarriedReply(BaseModel):
     notes: str | None = None
     conditional: str | None = None
     price_cents: int | None = 0
+    locked_text: bool = False
     has_media: bool = False
 
 
@@ -155,6 +166,111 @@ class _CopyBody(BaseModel):
     ids: list[int] | None = Field(None, max_length=IDS_MAX)
     replies: list[_CarriedReply] | None = None
     sequences: list[_CarriedSequence] = Field(default_factory=list)
+    filter_agency: bool = False
+    agency_token: str | None = None
+    agency_tokens: list[str] | None = None
+
+
+_COPY_TOKEN_TTL_MS = 15 * 60 * 1000
+
+
+def _copy_token_secret() -> bytes:
+    if cell_mode.cells_on():
+        fleet_secret = os.environ.get("FLEET_SECRET", "").strip()
+        if fleet_secret:
+            return hashlib.sha256(b"copy-token:" + fleet_secret.encode("utf-8")).digest()
+    return session_stamps.SESSION_SECRET
+
+
+def _carry_digest(account_id: str, replies: list[dict[str, Any]], sequences: list[dict[str, Any]]) -> str:
+    norm_r = [_CarriedReply.model_validate(r).model_dump() for r in replies if r.get("account_id") == account_id]
+    norm_s = [_CarriedSequence.model_validate(m).model_dump() for m in sequences if m.get("account_id") == account_id]
+    blob = json.dumps({"a": account_id, "r": norm_r, "s": norm_s}, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
+def _multi_agency_chatter():
+    if get_request_user() is not None:
+        return None
+    try:
+        from chatters import get_request_chatter
+    except ImportError:
+        return None
+    chatter = get_request_chatter()
+    return chatter if chatter is not None and len(chatter.owner_user_ids) > 1 else None
+
+
+async def _require_scripts_route(path: str, account_ids: list[str]) -> None:
+    pages = permissions.route_pages(path, "POST")
+    if not pages or not account_ids:
+        return
+    refusal, _ = await permissions.route_refusal(pages, "POST", path, account_ids)
+    if refusal is not None:
+        raise refusal
+
+
+def _make_copy_token(chatter_id: str, account_id: str, agency_id: str, digest: str) -> str:
+    raw = json.dumps({"c": chatter_id, "a": account_id, "g": agency_id, "h": digest, "t": now_ms()},
+                     separators=(",", ":")).encode()
+    blob = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    return signed_cookie.make(_copy_token_secret(), blob)
+
+
+def _parse_copy_token(token: str, chatter_id: str) -> tuple[str, str, str] | None:
+    fields = signed_cookie.parse(_copy_token_secret(), token, 1)
+    if fields is None:
+        return None
+    try:
+        blob = fields[0]
+        data = json.loads(base64.urlsafe_b64decode(blob + "=" * (-len(blob) % 4)))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("c") != chatter_id:
+        return None
+    account_id, agency_id, digest, issued = data.get("a"), data.get("g"), data.get("h"), data.get("t")
+    if not (isinstance(account_id, str) and isinstance(agency_id, str)
+            and isinstance(digest, str) and isinstance(issued, int)):
+        return None
+    if abs(now_ms() - issued) > _COPY_TOKEN_TTL_MS:
+        return None
+    return account_id, agency_id, digest
+
+
+async def _enforce_same_agency(
+    s: Any, from_ids: list[str], targets: list[str], *,
+    all_creators: bool, filter_agency: bool, carried: bool, tokens: list[str],
+    carried_replies: list[dict[str, Any]] = (), carried_sequences: list[dict[str, Any]] = (),
+) -> list[str]:
+    chatter = _multi_agency_chatter()
+    if chatter is None:
+        return targets
+    if carried:
+        by_acc: dict[str, tuple[str, str]] = {}
+        for tok in tokens:
+            parsed = _parse_copy_token(tok, chatter.id)
+            if parsed is not None:
+                by_acc[parsed[0]] = (parsed[1], parsed[2])
+        if any(a not in by_acc for a in from_ids):
+            raise HTTPException(status_code=403, detail="cannot copy scripts across agencies")
+        for a in from_ids:
+            want_digest = _carry_digest(a, list(carried_replies), list(carried_sequences))
+            if not hmac.compare_digest(by_acc[a][1], want_digest):
+                raise HTTPException(status_code=403, detail="cannot copy scripts across agencies")
+        src_agencies = {by_acc[a][0] for a in from_ids}
+    else:
+        src_agencies = {await read_agency_user_id(a, db_session=s) for a in from_ids}
+    if len(src_agencies) != 1 or None in src_agencies:
+        raise HTTPException(status_code=403, detail="cannot copy scripts across agencies")
+    (agency_id,) = src_agencies
+    if all_creators or filter_agency:
+        same = [t for t in targets if await read_agency_user_id(t, db_session=s) == agency_id]
+        if all_creators and not same:
+            raise HTTPException(status_code=422, detail="no target creators")
+        return same
+    for t in targets:
+        if await read_agency_user_id(t, db_session=s) != agency_id:
+            raise HTTPException(status_code=403, detail="cannot copy scripts across agencies")
+    return targets
 
 
 class _SourceBody(BaseModel):
@@ -184,6 +300,7 @@ async def _copy_sources(s, from_ids: list[str], ids: list[int] | None) -> tuple[
                 "gif_id": r.gif_id, "gif_url": r.gif_url, "script_id": r.script_id,
                 "script_step": r.script_step, "tags_json": r.tags_json, "notes": r.notes,
                 "conditional": r.conditional, "price_cents": r.price_cents,
+                "locked_text": bool(r.locked_text),
                 "has_media": bool(json.loads(r.media_json or "[]"))}
                for r in ordered]
     metas = [{"account_id": m.account_id, "name": m.name, "description": m.description,
@@ -196,12 +313,23 @@ async def _copy_sources(s, from_ids: list[str], ids: list[int] | None) -> tuple[
 @router.post("/copy-source")
 async def copy_source(body: _SourceBody = Body(...)) -> dict[str, Any]:
     assert_account_owned(body.account_id)
+    await _require_scripts_route("/admin/saved-replies/copy-source", [body.account_id])
+    chatter = _multi_agency_chatter()
     async with get_session() as s:
         replies, sequences = await _copy_sources(s, [body.account_id], body.ids)
-    return {"replies": replies, "sequences": sequences}
+        token = None
+        if chatter is not None:
+            agency_id = await read_agency_user_id(body.account_id, db_session=s)
+            if agency_id:
+                digest = _carry_digest(body.account_id, replies, sequences)
+                token = _make_copy_token(chatter.id, body.account_id, agency_id, digest)
+    out: dict[str, Any] = {"replies": replies, "sequences": sequences}
+    if token is not None:
+        out["agency_token"] = token
+    return out
 
 
-async def _land(s, targets: list[str], sources: list[dict], metas: list[dict]) -> dict[str, int]:
+async def _land(targets: list[str], sources: list[dict], metas: list[dict]) -> dict[str, int]:
     copied = skipped = media_dropped = 0
     bringer: dict[str, str] = {}
     for src in sources:
@@ -210,41 +338,42 @@ async def _land(s, targets: list[str], sources: list[dict], metas: list[dict]) -
     src_metas = {(m["account_id"], m["name"]): m for m in metas}
     for target in targets:
         async with _BULK_LOCKS.setdefault(target, asyncio.Lock()):
-            held = (await s.execute(select(SavedReply).where(
-                SavedReply.account_id == target, ~reserved.is_reserved(SavedReply.script_id)))).scalars().all()
-            have = {_key(r.title) if r.title else "\0" + r.text for r in held}
-            held_seqs = {r.script_id for r in held if r.script_id}
-            meta_names = set((await s.execute(select(SavedReplySequence.name).where(
-                SavedReplySequence.account_id == target))).scalars())
-            for src in sources:
-                script_id = src["script_id"]
-                k = _key(src["title"]) if src["title"] else "\0" + src["text"]
-                if script_id:
-                    new = script_id not in held_seqs and bringer[script_id] == src["account_id"]
-                else:
-                    new = k not in have
-                if not new:
-                    skipped += 1
-                    continue
-                have.add(k)
-                if src["has_media"]:
-                    media_dropped += 1
-                s.add(SavedReply(
-                    account_id=target, title=src["title"], text=src["text"],
-                    gif_id=src["gif_id"], gif_url=src["gif_url"],
-                    script_id=script_id, script_step=src["script_step"],
-                    tags_json=src["tags_json"], notes=src["notes"], conditional=src["conditional"],
-                    price_cents=0 if src["has_media"] else (src["price_cents"] or 0),
-                ))
-                copied += 1
-                if script_id and script_id not in meta_names:
-                    meta_names.add(script_id)
-                    sm = src_metas.get((src["account_id"], script_id))
-                    if sm is not None:
-                        s.add(SavedReplySequence(
-                            account_id=target, name=script_id, description=sm["description"],
-                            created_by=sm["created_by"], position=sm["position"]))
-            await s.commit()
+            async with immediate_session() as s:
+                held = (await s.execute(select(SavedReply).where(
+                    SavedReply.account_id == target, ~reserved.is_reserved(SavedReply.script_id)))).scalars().all()
+                have = {_key(r.title) if r.title else "\0" + r.text for r in held}
+                held_seqs = {r.script_id for r in held if r.script_id}
+                meta_names = set((await s.execute(select(SavedReplySequence.name).where(
+                    SavedReplySequence.account_id == target))).scalars())
+                for src in sources:
+                    script_id = src["script_id"]
+                    k = _key(src["title"]) if src["title"] else "\0" + src["text"]
+                    if script_id:
+                        new = script_id not in held_seqs and bringer[script_id] == src["account_id"]
+                    else:
+                        new = k not in have
+                    if not new:
+                        skipped += 1
+                        continue
+                    have.add(k)
+                    if src["has_media"]:
+                        media_dropped += 1
+                    s.add(SavedReply(
+                        account_id=target, title=src["title"], text=src["text"],
+                        gif_id=src["gif_id"], gif_url=src["gif_url"],
+                        script_id=script_id, script_step=src["script_step"],
+                        tags_json=src["tags_json"], notes=src["notes"], conditional=src["conditional"],
+                        price_cents=0 if src["has_media"] else (src["price_cents"] or 0),
+                        locked_text=bool(src.get("locked_text")) and not src["has_media"],
+                    ))
+                    copied += 1
+                    if script_id and script_id not in meta_names:
+                        meta_names.add(script_id)
+                        sm = src_metas.get((src["account_id"], script_id))
+                        if sm is not None:
+                            s.add(SavedReplySequence(
+                                account_id=target, name=script_id, description=sm["description"],
+                                created_by=sm["created_by"], position=sm["position"]))
     return {"copied": copied, "skipped": skipped, "media_dropped": media_dropped}
 
 
@@ -286,13 +415,21 @@ async def copy_scripts(body: _CopyBody = Body(...)) -> dict[str, Any]:
     cell_mode.assert_owned_here(named)
     for acc in set(named):
         assert_account_owned(acc)
+    carried_r = [r.model_dump() for r in body.replies] if carried else []
+    carried_s = [m.model_dump() for m in body.sequences] if carried else []
     async with get_session() as s:
+        tokens = [t for t in [body.agency_token, *(body.agency_tokens or [])] if t]
+        targets = await _enforce_same_agency(s, from_ids, targets, all_creators=body.all_creators,
+                                             filter_agency=body.filter_agency, carried=carried, tokens=tokens,
+                                             carried_replies=carried_r, carried_sequences=carried_s)
+        perm_ids = targets if carried else [*from_ids, *targets]
+        await _require_scripts_route("/admin/saved-replies/copy", list(dict.fromkeys(perm_ids)))
         if carried:
-            sources = [r.model_dump() for r in body.replies if not reserved.is_reserved_name(r.script_id or "")]
-            metas = [m.model_dump() for m in body.sequences if not reserved.is_reserved_name(m.name)]
+            sources = [r for r in carried_r if not reserved.is_reserved_name(r["script_id"] or "")]
+            metas = [m for m in carried_s if not reserved.is_reserved_name(m["name"])]
         else:
             sources, metas = await _copy_sources(s, from_ids, body.ids)
-        return await _land(s, targets, sources, metas)
+    return await _land(targets, sources, metas)
 
 
 @router.get("/overview")

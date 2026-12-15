@@ -35,7 +35,10 @@ export default function VaultAiDescribeButton({ creator, plan, sweep, allowed, p
     : unavailable ? "AI media description plan unavailable."
     : (data.cap?.capped || data.cap?.key_missing) ? data.cap.blocked_reason || "Daily AI cap reached."
     : data.refresh_photos === 0 && data.refresh_videos === 0
-      ? (grok ? "All AI media has been described with Grok or its GLM fallback." : `All AI media has a description. ${data.refresh_note ?? ""}`.trim())
+      ? ((data.undescribed ?? 0) > 0
+        ? "No AI media left to refresh (remaining undescribed items were previously refused)."
+        : grok ? "All AI media has been described with Grok or its GLM fallback."
+        : `All AI media has a description. ${data.refresh_note ?? ""}`.trim())
     : "";
 
   async function describe() {
@@ -63,8 +66,13 @@ export default function VaultAiDescribeButton({ creator, plan, sweep, allowed, p
         withGrok ? "measured on this vault's Grok 4.7 calls only" : undefined);
       if (!(await ifConfirm(message, { confirmLabel: "Describe" }))) return;
       if (!mounted.current) return;
-      const refusal = await sweep.start(
-        { prompt_version: promptVersion, refresh_model: true, ...(limit > 0 ? { limit } : {}) }, "ai_media");
+      const refusal = await sweep.start({
+        prompt_version: promptVersion,
+        refresh_model: true,
+        ...(limit > 0 ? { limit } : {}),
+        ...(typeof counts.model === "string" ? { expected_model: counts.model } : {}),
+        ...(Array.isArray(counts.media_ids) ? { quoted_ids: counts.media_ids } : {}),
+      }, "ai_media");
       if (refusal) setError(refusal);
     } finally {
       pending.current = false;

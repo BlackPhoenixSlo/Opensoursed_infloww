@@ -10,7 +10,7 @@ import { CHAT_HEADER_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUr
 import { messagesPaintKey, useChatMessages } from "@/hooks/useChatMessages";
 import { useMediaReadyRetry } from "@/hooks/useMediaReadyRetry";
 import { fetchOlderSeed, hasRealHistory, mergePendingSeed, mergeSeedIntoMessages, savedRowsOnly, useChatMessagesLocal, useSeedIntoThread } from "@/hooks/useChatMessagesLocal";
-import { msgAttributionKey, useChatAttribution } from "@/hooks/useChatAttribution";
+import { msgAttributionKey, useChatAttribution, type AttributionEntry, type AttributionResponse } from "@/hooks/useChatAttribution";
 import { useChatScreen } from "@/hooks/useChatScreen";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
 import { useSendMessage, type SendStatus } from "@/hooks/useSendMessage";
@@ -456,7 +456,17 @@ export function ChatSurface({
   const onToggleFind = useCallback(() => setSearchOpen((v) => !v), []);
   const onComposeWith = useCallback((t: PickedTemplate) => composerApiRef.current?.applyTemplate(t), []);
   const onClearQuoted = useCallback(() => setQuoted(null), []);
-  const priorSend = useStableHandler((text: string) => findPriorSend(text, mergedMessages, ownerUserId, attributionMap));
+  const priorSend = useStableHandler((text: string, target?: { accountId: string; fanId: FanId }) => {
+    const visible = mergedMessages.length > 0 ? mergedMessages : (handle.isLoading && preview ? [preview] : mergedMessages);
+    if (target) {
+      const same = target.accountId === accountId && sameUserId(target.fanId, fanId);
+      const cached = qc.getQueryData<OFMessage[]>(["messages", target.accountId, target.fanId]);
+      const attr = qc.getQueriesData<AttributionResponse>({ queryKey: msgAttributionKey(target.accountId, target.fanId) })
+        .reduce<Record<string, AttributionEntry>>((acc, [, d]) => (d?.by_msg_id ? { ...acc, ...d.by_msg_id } : acc), {});
+      return findPriorSend(text, cached?.length ? cached : (same ? visible : []), target.accountId, Object.keys(attr).length ? attr : (same ? attributionMap : null));
+    }
+    return findPriorSend(text, visible, ownerUserId, attributionMap);
+  });
   const onLoadOlderMsg = useStableHandler(() => { void loadOlderSeeded().catch(() => {}); });
   const onRetryMsg = useStableHandler(sender.retry);
   const onDiscardMsg = useStableHandler(sender.cancelOptimistic);

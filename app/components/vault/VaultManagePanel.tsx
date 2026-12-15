@@ -210,7 +210,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   const capped = !!plan.data?.cap?.capped;
   const capReason = plan.data?.cap?.blocked_reason ?? "";
 
-  const lists = useVaultLists(accountId, true, true);
+  const lists = useVaultLists(accountId, !ai, true);
   const ofFoldersMirror = useOfFoldersMirror(accountId, useLocal, ai);
   // OF's live folder list drops some folders and miscounts: mirror counts win and its extra folders are added.
   const folders = useMemo<VaultList[]>(() => {
@@ -428,9 +428,10 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           standardRows={standardRail()} standardMobile={standardRail(true)} standardSelected={standardFolderId != null}
           folders={folders}
           allCounts={allCounts}
-          loading={lists.isLoading}
-          error={lists.isError}
-          onRetry={() => lists.refetch()}
+          loading={ai ? ofFoldersMirror.isLoading : lists.isLoading}
+          error={ai ? ofFoldersMirror.isError : lists.isError}
+          onRetry={() => (ai ? ofFoldersMirror.refetch() : lists.refetch())}
+          sortDisabled={ai}
           selectedId={ofFolderId}
           onSelect={(id) => dispatchBrowse({ type: "folder", id })}
           onChanged={refreshAll}

@@ -691,8 +691,8 @@ async def _trainee_refusal(chatter, path: str) -> HTTPException | None:
         return None
     try:
         roles, contexts = await _route_inputs(chatter, [None], _has_trainee)
-    except HTTPException:
-        return None
+    except HTTPException as exc:
+        return exc
     if roles is None or not any(is_trainee(c, roles[c.agency_user_id]) for c in contexts):
         return None
     return HTTPException(status_code=403, detail=TRAINEE_DETAIL)
@@ -830,6 +830,22 @@ def _ai_replies_account_ids(request) -> list[str]:
         return requested
     owned_set = set(owned)
     return [aid for aid in requested if aid in owned_set]
+
+
+async def is_trainee_chatter(chatter_id: str, owner_ids: Iterable[str]) -> bool:
+    ids = [uid for uid in owner_ids if isinstance(uid, str)]
+    if not ids:
+        return False
+    roles = await _role_blobs(ids)
+    if not any(_has_trainee(b) for b in roles.values()):
+        return False
+    from db.models import Employee
+    from sqlalchemy import select
+    async with get_session() as s:
+        emps = (await s.execute(select(Employee.user_id, Employee.id).where(
+            Employee.chatter_id == chatter_id, Employee.user_id.in_(ids),
+            Employee.deleted_at.is_(None)))).all()
+    return any(((_role(roles[uid], eid) or {}).get("id") == "trainee") for uid, eid in emps)
 
 
 async def role_enforcement_middleware(request, call_next):

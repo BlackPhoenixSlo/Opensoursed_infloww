@@ -134,7 +134,14 @@ export function useVaultSweep(opts: VaultSweepOptions): VaultSweep {
           .post(`/admin/vault-ai/${scope === "ai_media" ? "ai-media/describe-all" : kind}`, { account_id: accountId, ...body }, { accountId })
           .catch((e: unknown) => {
             // A 409 already_running is not a refusal: clearing the label then put "Describe all" back over a running sweep.
-            if (!(e instanceof RelayError && e.status === 409)) refusal = refusalText(e);
+            const errCode = e instanceof RelayError
+              ? (e.body as { detail?: { error?: string } } | undefined)?.detail?.error
+              : undefined;
+            if (!(e instanceof RelayError && e.status === 409 && errCode !== "describe_plan_changed")) {
+              refusal = errCode === "describe_plan_changed"
+                ? "The AI media plan changed while the dialog was open. Press Describe all again for a fresh quote."
+                : refusalText(e);
+            }
           });
         await qc
           .refetchQueries({ queryKey: sweepStatusKey(kind, accountId) })

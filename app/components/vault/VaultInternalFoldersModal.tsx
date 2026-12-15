@@ -45,7 +45,7 @@ const TYPES: { value: FolderType; label: string }[] = [
   { value: "video", label: "Videos" },
 ];
 
-const KIND_ICON = { own: Folder, ai: Sparkles, pack: Images, free: Check } as const;
+const KIND_ICON = { own: Folder, ai: Sparkles, pack: Images, free: Check, managed: Folder } as const;
 
 const BAR_BTN =
   "h-8 px-2.5 rounded-md text-[13px] border border-border bg-bg-elev-1 text-fg hover:border-fg-dim disabled:opacity-40 disabled:pointer-events-none";
@@ -255,7 +255,8 @@ export default function VaultInternalFoldersModal({ accountId, onClose, approved
   const items = src.items as Tile[];
   const thumbs = useThumbAutoRefresh(accountId, "mirror");
   const filtered = type !== "all" || !!query;
-  const can = barActions(openId, list.length, filtered);
+  const editableCount = list.filter((f) => f.kind !== "managed").length;
+  const can = barActions(openId, editableCount, filtered, folder?.kind === "managed");
   const selectedIds = useMemo(() => new Set(selected.keys()), [selected]);
 
   useEffect(() => {
@@ -336,7 +337,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose, approved
   const open = (id: OpenId) => dispatch({ type: "open", id });
   const title = openId === ALL ? "All media" : folder?.name ?? "";
   const note = folder ? kindNote(folder.kind) : "";
-  const targets = list.filter((f) => f.id !== openId);
+  const targets = list.filter((f) => f.id !== openId && f.kind !== "managed");
   const refusal = notice?.tone === "err" ? notice.text : "";
 
   return (
@@ -505,7 +506,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose, approved
                         {prices[`vf:${folder.id}`] != null && <PriceMark cents={prices[`vf:${folder.id}`]} />}
                         <OfMark on={folder.of_list_id != null} platform={platform} />
                       </p>
-                      {folder.kind !== "pack" && folder.kind !== "free" && (
+                      {folder.kind !== "pack" && folder.kind !== "free" && folder.kind !== "managed" && (
                         <button type="button" disabled={!!busy} className={BAR_BTN}
                           onClick={() => dispatch({ type: "dialog", dialog: { kind: "rename", folderId: folder.id } })}>
                           <Pencil size={13} aria-hidden className="inline -mt-0.5 mr-1" />Rename
@@ -525,7 +526,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose, approved
                         <Tag size={13} aria-hidden className="inline -mt-0.5 mr-1" />
                         {prices[`vf:${folder.id}`] != null ? "Change price" : "Set price"}
                       </button>}
-                      {folder.kind !== "pack" && folder.kind !== "free" && (
+                      {folder.kind !== "pack" && folder.kind !== "free" && folder.kind !== "managed" && (
                         <button type="button" disabled={!!busy} onClick={() => void remove(folder)}
                           className={cn(BAR_BTN, "border-err/40 text-err hover:border-err")}>
                           <Trash2 size={13} aria-hidden className="inline -mt-0.5 mr-1" />Delete

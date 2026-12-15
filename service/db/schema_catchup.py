@@ -24,6 +24,8 @@ _log = logging.getLogger("of-relay.engine")
 
 PREBUILD_SKIP_COLUMNS = frozenset({("ai_decisions", "offer_attempt_at")})
 PREBUILD_SKIP_INDEXES = frozenset({"uq_promo_keep_one"})
+PREBUILD_YIELD_S = 1.0
+PREBUILD_YIELD_AFTER_S = 0.25
 
 PROMO_KEPT_DEDUPE = (
     "UPDATE promo_campaigns SET auto_reactivate = 0, keep_warning = 'kept_duplicate', "
@@ -87,14 +89,31 @@ def _sqlite_deadline(conn, end: float | None):
         raw.set_progress_handler(None, 0)
 
 
+def _yield_writers(deadline_at: float | None, yield_s: float) -> None:
+    if yield_s <= 0:
+        return
+    pause = min(yield_s, max(0.0, deadline_at - time.monotonic())) if deadline_at is not None else yield_s
+    if pause > 0:
+        time.sleep(pause)
+
+
 def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = False,
                     stmt_timeout_s: float | None = None, deadline_at: float | None = None,
-                    before_index=None) -> set[tuple[str, str]]:
+                    before_index=None, yield_s: float = PREBUILD_YIELD_S,
+                    yield_after_s: float = PREBUILD_YIELD_AFTER_S) -> set[tuple[str, str]]:
     from .models import PerfEventRow
 
     def built(kind: str, name: str, table: str, t0: float) -> None:
         if report is not None:
             report(kind, name, table, time.monotonic() - t0)
+
+    need_yield = False
+
+    def maybe_yield() -> None:
+        nonlocal need_yield
+        if prebuild and need_yield:
+            _yield_writers(deadline_at, yield_s)
+            need_yield = False
 
     inspector = inspect(sync_engine)
     schema_tables = [(t, None) for t in model_tables(perf)]
@@ -135,6 +154,7 @@ def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = Fa
                 if sd_text is not None:
                     default_clause = f" DEFAULT {sd_text}"
             null_clause = "" if col.nullable else " NOT NULL"
+            maybe_yield()
             t0 = time.monotonic()
             end = _statement_end(stmt_timeout_s, deadline_at)
             with sync_engine.begin() as conn, _sqlite_deadline(conn, end):
@@ -142,6 +162,8 @@ def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = Fa
                     f"ALTER TABLE {table_obj.fullname} "
                     f"ADD COLUMN {col.name} {col_type}{default_clause}{null_clause}"
                 ))
+            if prebuild and time.monotonic() - t0 >= yield_after_s:
+                need_yield = True
             added.add((table_name, col.name))
             built("column", col.name, table_name, t0)
 
@@ -182,6 +204,7 @@ def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = Fa
                 continue
             if prebuild and ix.name in PREBUILD_SKIP_INDEXES:
                 continue
+            maybe_yield()
             if before_index is not None:
                 before_index(table_name, schema)
             t0 = time.monotonic()
@@ -192,10 +215,14 @@ def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = Fa
                 _log.info("created missing index %s on %s", ix.name, table_name)
             except Exception:
                 _log.exception("failed to create missing index %s on %s", ix.name, table_name)
+                if prebuild:
+                    need_yield = True
                 built("failed", ix.name, table_name, t0)
                 if deadline_at is not None and time.monotonic() >= deadline_at:
                     return added
                 continue
+            if prebuild and time.monotonic() - t0 >= yield_after_s:
+                need_yield = True
             built("index", ix.name, table_name, t0)
     if not prebuild:
         drop_retired_indexes(sync_engine)

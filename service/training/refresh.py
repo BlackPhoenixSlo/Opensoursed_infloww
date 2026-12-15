@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta
@@ -106,10 +107,19 @@ async def candidates(agency_id: str, days: int, limit: int) -> list[dict]:
     return picked + [c for c in buyers + others if c not in picked][: limit - len(picked)]
 
 
+_CONTACT_SCRUB = re.compile(
+    r"https?://\S+|www\.\S+|\b[\w.+-]+@[\w-]+\.[\w.]+\b|@\w{2,}|\+?\d[\d\s().-]{7,}\d|"
+    r"\b(?:snap(?:chat)?|insta(?:gram)?|telegram|whatsapp|cash ?app|venmo|paypal)\b[^.!?\n]{0,40}",
+    re.I,
+)
+
+
 def _chat_text(lines: list[dict]) -> str:
     out = []
     for ln in lines:
-        t = ln["text"]
+        t = _CONTACT_SCRUB.sub("[redacted]", ln["text"])
+        if realfan.LEAK.search(t):
+            t = "[redacted]"
         if ln["price"]:
             t = f"{t} [LOCKED SET ${ln['price'] // 100}, {'BOUGHT' if ln['bought'] else 'not bought'}]"
         out.append(f"{'CREATOR' if ln['side'] == 'her' else 'FAN'}: {t}")
@@ -193,10 +203,21 @@ def check(c: dict, cd: dict) -> tuple[dict | None, list[str]]:
 
 
 async def add(agency_id: str, recs: list[dict], stamp: str) -> list[str]:
+    if not recs:
+        return []
+    from db.training_models import TrainingAssignment
+    async with get_session() as s:
+        asg_rows = (await s.execute(select(TrainingAssignment.scenario, TrainingAssignment.fan_type).where(
+            TrainingAssignment.agency_user_id == agency_id, TrainingAssignment.status != "done"))).all()
+    keep_sc = {sc for sc, _ in asg_rows if sc}
+    keep_asg_fans = {ft for _, ft in asg_rows if ft}
+
     def change(data: dict) -> list[str]:
         cfg = practice.merged(data)
-        old = {x["id"] for x in cfg["scenarios"] if ((x.get("real") or {}).get("source") or "").startswith(SOURCE)}
-        old_fans = {x.get("fan_type") for x in cfg["scenarios"] if x["id"] in old}
+        old = {x["id"] for x in cfg["scenarios"]
+               if ((x.get("real") or {}).get("source") or "").startswith(SOURCE) and x["id"] not in keep_sc}
+        keep_fans = {x.get("fan_type") for x in cfg["scenarios"] if x["id"] not in old} | keep_asg_fans
+        old_fans = {x.get("fan_type") for x in cfg["scenarios"] if x["id"] in old and x.get("fan_type") not in keep_fans}
         scs = [x for x in cfg["scenarios"] if x["id"] not in old]
         fans = [f for f in cfg["fans"] if f["id"] not in old_fans]
         added = []
@@ -211,6 +232,15 @@ async def add(agency_id: str, recs: list[dict], stamp: str) -> list[str]:
 
 
 async def run(agency_id: str, *, days: int = 7, limit: int = 8, force: bool = False, dry: bool = False) -> dict:
+    import cell_mode
+    from settings_api import applied_blob
+    if cell_mode.cells_on() or cell_mode.role() is not None or any(
+        os.environ.get(k) for k in ("OI_CELL_MAP", "OI_CELL_ROLE", "OI_LEGACY_CELL", "OI_CELL_ID")
+    ):
+        return {"ran": False, "why": "real-chat refresh is disabled in Cells mode"}
+    async with get_session() as s:
+        if (await applied_blob(s, agency_id, "flags")).get("training", True) is not True:
+            return {"ran": False, "why": "Training is disabled for this Agency"}
     on = bool((await store.read(agency_id)).get("weekly_refresh"))
     if not on and not force:
         return {"ran": False, "why": "weekly refresh is off for this Agency (config weekly_refresh); use --force"}
@@ -227,8 +257,8 @@ async def run(agency_id: str, *, days: int = 7, limit: int = 8, force: bool = Fa
             failed[w] = failed.get(w, 0) + 1
         if rec:
             recs.append(rec)
-    added = [] if dry else await add(agency_id, recs, datetime.utcnow().strftime("%Y-%m-%d"))
-    return {"ran": True, "chats": len(cands), "cards": len(recs), "added": added, "failed": failed, "dry_run": dry}
+    added = [] if (dry or not recs) else await add(agency_id, recs, datetime.utcnow().strftime("%Y-%m-%d"))
+    return {"ran": bool(recs) or dry, "chats": len(cands), "cards": len(recs), "added": added, "failed": failed, "dry_run": dry}
 
 
 def main(argv: list[str]) -> int:

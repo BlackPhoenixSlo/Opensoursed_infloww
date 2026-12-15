@@ -214,4 +214,13 @@ describe("MessagingSettingsTab", () => {
     expect(minInput()).toHaveValue(50);
     expect(minInput()).toBeEnabled();
   });
+
+  it("clearing the number restores the saved threshold on blur without sending a PUT", async () => {
+    await mountLoaded();
+    fireEvent.change(minInput(), { target: { value: "" } });
+    fireEvent.blur(minInput());
+    await settle();
+    expect(puts()).toEqual([]);
+    expect(minInput()).toHaveValue(50);
+  });
 });

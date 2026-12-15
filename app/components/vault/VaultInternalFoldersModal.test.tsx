@@ -263,6 +263,24 @@ describe("VaultInternalFoldersModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change price" }));
     expect(screen.getByTestId("price").textContent).toBe("vf:2");
   });
+
+  it("managed folders render read-only and are excluded from move/copy targets", () => {
+    api.list = [
+      ...LIST,
+      { id: 9, name: "U1", items: 2, photos: 2, videos: 0, of_list_id: null, kind: "managed" },
+    ];
+    api.items = [{ id: 11, type: "photo" }, { id: 12, type: "photo" }];
+    renderWithProviders(<VaultInternalFoldersModal accountId="acc-1" onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("if-folder-9"));
+    expect(screen.getByRole("region", { name: "Managed" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    fireEvent.click(screen.getByRole("button", { name: "tile 12" }));
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Move to…" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy to…" })).toBeInTheDocument();
+  });
 });
 
 describe("Internal folders copy names the Creator's platform", () => {

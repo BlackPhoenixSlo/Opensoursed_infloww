@@ -126,12 +126,22 @@ def llm_attempt_outcome(status_or_exc_kind: int | str, attempt: int,
 
 KEY_FIX_URL = "/settings/ai-keys"
 DESCRIBE_BUDGET = "describe"
+TRAINING_BUDGET = "training"
 _DESCRIBE_PURPOSES = frozenset({"describe_media", "describe_flags", "vault_jev_flags"})
+_TRAINING_PURPOSES = frozenset({
+    "training_fan", "training_reader", "training_score", "training_coach",
+    "training_shadow", "training_refresh_card",
+})
+_METADATA_ONLY_AUDIT_PURPOSES = frozenset({"training_refresh_card"})
 
 
 # Vault prep spends its own daily budget row so a vault sweep never starves chats (owner decision).
 def budget_key(purpose: str) -> str:
-    return DESCRIBE_BUDGET if purpose in _DESCRIBE_PURPOSES else "chat"
+    if purpose in _DESCRIBE_PURPOSES:
+        return DESCRIBE_BUDGET
+    if purpose in _TRAINING_PURPOSES:
+        return TRAINING_BUDGET
+    return "chat"
 
 
 PROVIDER_LABELS = {"deepseek": "DeepSeek", "deepinfra": "DeepInfra",
@@ -152,6 +162,9 @@ _FEATURE_LABELS = {
     "full_ai_persona": "Full AI persona draft",
     "ultra_plan": "Ultra planning", "ultra_judge": "Ultra AI pick",
     "support_summary": "Support summary",
+    "training_fan": "Training fan", "training_reader": "Training reader",
+    "training_score": "Training score", "training_coach": "Training coach",
+    "training_shadow": "Training evaluator", "training_refresh_card": "Training refresh",
 }
 
 
@@ -433,7 +446,7 @@ async def _get_cap_cents(account_id: str | None) -> int:
 
 async def cap_state(account_id: str | None, provider: str,
                     model: str | None = None, *, user_id: str | None = None) -> dict[str, Any]:
-    provider = provider if provider == DESCRIBE_BUDGET else "chat"
+    provider = provider if provider in (DESCRIBE_BUDGET, TRAINING_BUDGET) else "chat"
     day = datetime.utcnow().strftime("%Y-%m-%d")
     cap_mc = int(await _get_cap_cents(account_id) * _MILLICENTS_PER_CENT)
     table, col, key = _ledger(account_id, user_id)
@@ -678,6 +691,7 @@ async def chat(
     tool_choice: str | dict | None = None,
     max_tokens: int | None = None,
     api_key: str | None = None,
+    redact_prompt: bool = False,
 ) -> LLMResult:
     if user_id is not None and account_id is not None:
         raise LLMConfigError("chat() bills an account OR an agency, not both")
@@ -736,10 +750,14 @@ async def chat(
                                        provider=budget_key(purpose), now=now,
                                        tools=tools, max_tokens=max_tokens)
 
+            audit_body = (
+                {"redacted": True, "purpose": purpose, "user_id": user_id, "messages": len(messages)}
+                if redact_prompt or purpose in _METADATA_ONLY_AUDIT_PURPOSES else body
+            )
             call_id = await _insert_pending_call(
                 purpose=purpose, provider=prov.name, account_id=account_id, fan_id=fan_id,
                 model=model, endpoint=endpoint, temperature=temperature,
-                request_body=body, now=now,
+                request_body=audit_body, now=now,
             )
 
             headers = llm_anthropic.headers(api_key) if native else {
@@ -750,7 +768,8 @@ async def chat(
 
             data, latency_ms = await _fire(url, headers, body, call_id=call_id, hold=hold,
                                            model=model, purpose=purpose,
-                                           timeout_s=timeout_s, max_attempts=max_attempts)
+                                           timeout_s=timeout_s, max_attempts=max_attempts,
+                                           audit_body=audit_body)
             if native:
                 data = llm_anthropic.to_openai_response(data)
             return await _finalize_ok(data, latency_ms, call_id=call_id, hold=hold,
@@ -824,21 +843,24 @@ async def reserve_external(account_id: str | None, provider: str, model: str,
     return ExternalHold(hold, call_id)
 
 
-async def _give_up(call_id: int | None, hold: _Hold, body: dict, msg: str,
+async def _give_up(call_id: int | None, hold: _Hold, audit_body: dict, msg: str,
                    latency_ms: int) -> None:
     await _finalize_call(call_id, status="error", error_text=msg[:2000],
                          latency_ms=latency_ms,
-                         prompt_json=_redacted_json(body))
+                         prompt_json=_redacted_json(audit_body))
     await hold.refund()
 
 
 async def _fire(url: str, headers: dict, body: dict, *, call_id: int | None,
                 hold: _Hold, model: str, purpose: str,
                 timeout_s: float | None = None,
-                max_attempts: int | None = None) -> tuple[dict, int]:
+                max_attempts: int | None = None,
+                audit_body: dict | None = None) -> tuple[dict, int]:
     provider = MODELS[model].provider
     tries = _LLM_MAX_ATTEMPTS if max_attempts is None else max_attempts
     timeout = _REQUEST_TIMEOUT_S if timeout_s is None else timeout_s
+    stored_body = body if audit_body is None else audit_body
+    redacted = audit_body is not None and audit_body is not body
     for attempt in range(tries):
         t0 = time.monotonic()
         try:
@@ -858,6 +880,8 @@ async def _fire(url: str, headers: dict, body: dict, *, call_id: int | None,
             if isinstance(outcome, KeyErr):
                 # Providers echo part of a refused key in their error body, and this text is stored.
                 snippet = f"API key {outcome.kind} (provider body withheld: it can echo the key)"
+            elif redacted:
+                snippet = "provider error body withheld (redacted prompt)"
             msg = f"{provider} HTTP {status}: {snippet}"
             if isinstance(outcome, Retry):
                 log.warning("llm_client: %s HTTP %s — retry %d/%d model=%s purpose=%s",
@@ -865,7 +889,7 @@ async def _fire(url: str, headers: dict, body: dict, *, call_id: int | None,
                             tries, model, purpose)
                 await asyncio.sleep(outcome.pause_s)
                 continue
-            await _give_up(call_id, hold, body, msg, latency_ms)
+            await _give_up(call_id, hold, stored_body, msg, latency_ms)
             log.warning("llm_client: %s call failed model=%s purpose=%s status=%s latency=%dms",
                         provider, model, purpose, status, latency_ms)
             if isinstance(outcome, KeyErr):
@@ -875,14 +899,14 @@ async def _fire(url: str, headers: dict, body: dict, *, call_id: int | None,
         except (httpx.RequestError, ValueError) as e:
             latency_ms = int(round((time.monotonic() - t0) * 1000))
             outcome = llm_attempt_outcome(type(e).__name__, attempt, tries)
-            msg = f"{provider} request error: {type(e).__name__}: {e}"
+            msg = f"{provider} request error: {type(e).__name__}" if redacted else f"{provider} request error: {type(e).__name__}: {e}"
             if isinstance(outcome, Retry):
                 log.warning("llm_client: %s %s — retry %d/%d model=%s purpose=%s latency=%dms",
                             provider, type(e).__name__, attempt + 1,
                             tries, model, purpose, latency_ms)
                 await asyncio.sleep(outcome.pause_s)
                 continue
-            await _give_up(call_id, hold, body, msg, latency_ms)
+            await _give_up(call_id, hold, stored_body, msg, latency_ms)
             log.warning("llm_client: %s call errored model=%s purpose=%s latency=%dms (%s)",
                         provider, model, purpose, latency_ms, type(e).__name__)
             raise LLMHTTPError(msg) from e

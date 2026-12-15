@@ -141,4 +141,19 @@ describe("ifConfirm with no host", () => {
     await expect(ifConfirm("Go?")).resolves.toBe(true);
     expect(confirm).toHaveBeenCalledOnce();
   });
+
+  it("focusCancel with no host resolves false without calling window.confirm", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    await expect(ifConfirm("Resend?", { focusCancel: true })).resolves.toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("unmounting the host resolves pending asks as canceled", async () => {
+    const { unmount } = render(<IfConfirmHost />);
+    let answer!: Promise<boolean>;
+    act(() => { answer = ifConfirm("Resend?", { focusCancel: true }); });
+    await screen.findByRole("dialog");
+    unmount();
+    await expect(answer).resolves.toBe(false);
+  });
 });

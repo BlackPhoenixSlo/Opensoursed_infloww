@@ -144,7 +144,53 @@ def _topics_or_422(raw: Any) -> list[str]:
                                                       "unknown": e.args[0]}) from None
 
 
-async def _read_of_list_members(client, of_list_id: int) -> set[int]:
+PENDING_OF_LIST_ID = -1
+_PENDING_STALE_S = 120
+_creating_folders: set[int] = set()
+
+
+class UncertainOFListCreate(RuntimeError):
+    pass
+
+
+def _is_pending_list_id(val: int | None) -> bool:
+    return val is not None and int(val) < 0
+
+
+def _pending_claim_token() -> int:
+    import time
+    return -max(2, int(time.time()))
+
+
+def _pending_is_fresh(val: int) -> bool:
+    import time
+    claimed_at = -int(val)
+    return claimed_at > 1 and (time.time() - claimed_at) < _PENDING_STALE_S
+
+
+def _positive_list_id(val: int | None) -> int | None:
+    return int(val) if val and int(val) > 0 else None
+
+
+async def _of_list_exists_by_name(client, name: str) -> bool:
+    want = name[:120].strip()
+    offset = 0
+    for _ in range(_MAX_PAGES):
+        resp = await asyncio.to_thread(client.vault_lists, limit=_PAGE, offset=offset)
+        rows = (resp or {}).get("list") or []
+        if any(isinstance(r, dict) and str(r.get("name") or "").strip() == want for r in rows):
+            return True
+        has_more = (resp or {}).get("hasMore")
+        if not rows:
+            return has_more is True
+        if has_more is False or (has_more is None and len(rows) < _PAGE):
+            return False
+        offset += len(rows)
+        await asyncio.sleep(_PAGE_SLEEP_S)
+    return True
+
+
+async def _read_of_list_members_checked(client, of_list_id: int) -> tuple[set[int], bool]:
     live: set[int] = set()
     offset = 0
     for _ in range(_MAX_PAGES):
@@ -153,15 +199,23 @@ async def _read_of_list_members(client, of_list_id: int) -> set[int]:
             type="all", list_id=int(of_list_id),
         )
         rows = (resp or {}).get("list") or []
+        has_more = (resp or {}).get("hasMore")
         if not rows:
-            break
+            return live, has_more is not True
         for m in rows:
             if m.get("id") is not None:
                 live.add(int(m["id"]))
-        if len(rows) < _PAGE:
-            break
-        offset += _PAGE
+        if has_more is False:
+            return live, True
+        if has_more is None and len(rows) < _PAGE:
+            return live, True
+        offset += len(rows)
         await asyncio.sleep(_PAGE_SLEEP_S)
+    return live, False
+
+
+async def _read_of_list_members(client, of_list_id: int) -> set[int]:
+    live, _ = await _read_of_list_members_checked(client, of_list_id)
     return live
 
 
@@ -186,7 +240,7 @@ async def _apply_list_membership(
 
 
 async def _push_folder_to_of(
-    client, folder_id: int, name: str, media_ids: list[int],
+    client, folder_id: int, name: str, media_ids: list[int], *, pace: Any = None,
 ) -> dict[str, Any]:
     async with get_session() as s:
         folder = await s.get(VaultFolder, folder_id)
@@ -194,35 +248,98 @@ async def _push_folder_to_of(
 
     # Ordering: the list id is bound before the media add, so a failed add re-runs into the same list instead of minting a second one.
     created = False
-    if not of_list_id:
-        of_list_id = await asyncio.shield(_create_and_bind(client, folder_id, name))
+    if not of_list_id or _is_pending_list_id(of_list_id):
+        of_list_id = await asyncio.shield(_create_and_bind(client, folder_id, name, pace=pace))
         created = True
+
+    async def _add(lid: int) -> Any:
+        if pace is not None:
+            return await pace(lambda: client.add_media_to_vault_list(lid, media_ids))
+        return await asyncio.to_thread(client.add_media_to_vault_list, lid, media_ids)
 
     if media_ids:
         try:
-            await asyncio.to_thread(client.add_media_to_vault_list, int(of_list_id), media_ids)
+            await _add(int(of_list_id))
         except OFAPIError as e:
             if created or getattr(e.response, "status_code", None) != 404:
                 raise
-            of_list_id = await asyncio.shield(_create_and_bind(client, folder_id, name))
+            of_list_id = await asyncio.shield(
+                _create_and_bind(client, folder_id, name, pace=pace, expected_of_list_id=int(of_list_id)))
             created = True
-            await asyncio.to_thread(client.add_media_to_vault_list, int(of_list_id), media_ids)
+            await _add(int(of_list_id))
     return {"of_list_id": int(of_list_id), "created": created}
 
 
-async def _create_and_bind(client, folder_id: int, name: str) -> int:
-    res = await asyncio.to_thread(client.create_vault_list, name[:120])
-    of_list_id = (res or {}).get("id")
-    if not of_list_id:
-        raise RuntimeError(f"OF returned no list id: {str(res)[:120]}")
-    async with get_session() as s:
-        await s.execute(
-            update(VaultFolder)
-            .where(VaultFolder.id == folder_id)
-            .values(of_list_id=int(of_list_id))
-        )
-        await s.commit()
-    return int(of_list_id)
+async def _create_and_bind(
+    client, folder_id: int, name: str, *, pace: Any = None, expected_of_list_id: int | None = None,
+) -> int:
+    from db.of_writer import immediate_session
+    if folder_id in _creating_folders:
+        raise UncertainOFListCreate(
+            f"OF list creation for folder {folder_id} ({name}) is already in flight")
+    _creating_folders.add(folder_id)
+    try:
+        async with get_session() as s:
+            folder = await s.get(VaultFolder, folder_id)
+            cur_id = folder.of_list_id if folder else None
+        if _is_pending_list_id(cur_id):
+            if _pending_is_fresh(int(cur_id)):
+                raise UncertainOFListCreate(
+                    f"OF list creation for folder {folder_id} ({name}) is in flight or recently interrupted; retry later or verify OF")
+            try:
+                exists = await _of_list_exists_by_name(client, name)
+            except Exception as exc:
+                raise UncertainOFListCreate(
+                    f"OF list creation for folder {folder_id} ({name}) is uncertain; could not verify OF lists") from exc
+            if exists:
+                raise UncertainOFListCreate(
+                    f"OF list creation for folder {folder_id} ({name}) is uncertain and a list named {name[:120]!r} exists on OF; reconcile before retrying")
+            async with immediate_session() as s:
+                await s.execute(
+                    update(VaultFolder)
+                    .where(VaultFolder.id == folder_id, VaultFolder.of_list_id == int(cur_id))
+                    .values(of_list_id=None)
+                )
+            expected_of_list_id = None
+        claim_token = _pending_claim_token()
+        async with immediate_session() as s:
+            pred = [VaultFolder.id == folder_id, VaultFolder.deleted_at.is_(None)]
+            pred.append(VaultFolder.of_list_id.is_(None) if expected_of_list_id is None
+                        else VaultFolder.of_list_id == expected_of_list_id)
+            res = await s.execute(update(VaultFolder).where(*pred).values(of_list_id=claim_token))
+            if res.rowcount != 1:
+                row = await s.get(VaultFolder, folder_id)
+                if row is not None and row.of_list_id and int(row.of_list_id) > 0:
+                    return int(row.of_list_id)
+                raise UncertainOFListCreate(
+                    f"OF list creation for folder {folder_id} ({name}) is already in flight or uncertain")
+        try:
+            if pace is not None:
+                res = await pace(lambda: client.create_vault_list(name[:120]))
+            else:
+                res = await asyncio.to_thread(client.create_vault_list, name[:120])
+        except Exception as exc:
+            from of_write import _may_have_sent
+            if not _may_have_sent(exc):
+                async with immediate_session() as s:
+                    await s.execute(
+                        update(VaultFolder)
+                        .where(VaultFolder.id == folder_id, VaultFolder.of_list_id == claim_token)
+                        .values(of_list_id=expected_of_list_id)
+                    )
+            raise
+        of_list_id = (res or {}).get("id")
+        if not of_list_id or int(of_list_id) <= 0:
+            raise UncertainOFListCreate(f"OF returned no list id: {str(res)[:120]}")
+        async with immediate_session() as s:
+            await s.execute(
+                update(VaultFolder)
+                .where(VaultFolder.id == folder_id, VaultFolder.of_list_id == claim_token)
+                .values(of_list_id=int(of_list_id))
+            )
+        return int(of_list_id)
+    finally:
+        _creating_folders.discard(folder_id)
 
 
 async def _mirror_ai_folders_to_of(
@@ -278,7 +395,11 @@ async def _readback_membership(client, account_id: str, list_ids: list[int]) -> 
     live_by_list: dict[int, set[int]] = {}
     for lid in list_ids:
         try:
-            live_by_list[lid] = await _read_of_list_members(client, lid)
+            live, complete = await _read_of_list_members_checked(client, lid)
+            if complete:
+                live_by_list[lid] = live
+            else:
+                log.warning("OF membership read-back incomplete list=%s; preserving local membership", lid)
         except Exception:  # noqa: BLE001
             log.warning("OF membership read-back failed list=%s", lid, exc_info=True)
     try:
@@ -360,6 +481,9 @@ async def publish_folder_to_of(folder_id: int, payload: dict = Body(...)) -> dic
     client = await asyncio.to_thread(ax._make_client, account_id)
     try:
         pushed = await _push_folder_to_of(client, folder_id, name, members)
+    except UncertainOFListCreate as e:
+        raise HTTPException(status_code=409, detail={
+            "error": "of_list_create_uncertain", "detail": str(e)[:300]}) from None
     except Exception as e:  # noqa: BLE001
         log.warning("publish failed account=%s folder=%s", account_id, folder_id,
                     exc_info=True)
@@ -370,10 +494,16 @@ async def publish_folder_to_of(folder_id: int, payload: dict = Body(...)) -> dic
 
     synced = 0
     stale_on_of: list[int] = []
+    readback_incomplete = False
     try:
-        live = await _read_of_list_members(client, of_list_id)
-        stale_on_of = sorted(live - set(members))
-        synced = await _apply_list_membership(account_id, {of_list_id: live})
+        live, complete = await _read_of_list_members_checked(client, of_list_id)
+        if complete:
+            stale_on_of = sorted(live - set(members))
+            synced = await _apply_list_membership(account_id, {of_list_id: live})
+        else:
+            readback_incomplete = True
+            log.warning("publish read-back incomplete account=%s folder=%s list=%s",
+                        account_id, folder_id, of_list_id)
     except Exception:  # noqa: BLE001
         log.warning("publish read-back failed account=%s folder=%s list=%s",
                     account_id, folder_id, of_list_id, exc_info=True)
@@ -383,7 +513,7 @@ async def publish_folder_to_of(folder_id: int, payload: dict = Body(...)) -> dic
     except Exception:  # noqa: BLE001
         pass
 
-    return {
+    out = {
         "account_id": account_id,
         "folder_id": folder_id,
         "name": name,
@@ -395,6 +525,9 @@ async def publish_folder_to_of(folder_id: int, payload: dict = Body(...)) -> dic
         "synced": synced,
         "stale_on_of": stale_on_of,
     }
+    if readback_incomplete:
+        out["readback_incomplete"] = True
+    return out
 
 
 @plan_router.post("/admin/vault-ai/folder-plan/apply")
@@ -705,9 +838,12 @@ async def delete_of_folder(
     client = await asyncio.to_thread(ax._make_client, account_id)
     await _folder_write(account_id, "of_delete_failed", client.delete_vault_list, list_id, clear_media)
     async with get_session() as s:
-        await s.execute(delete(VaultFolderItem).where(
-            VaultFolderItem.account_id == account_id, VaultFolderItem.folder_id == list_id))
-        await s.commit()
+        internal = (await s.execute(select(VaultFolder.id).where(
+            VaultFolder.account_id == account_id, VaultFolder.id == list_id))).first()
+        if internal is None:
+            await s.execute(delete(VaultFolderItem).where(
+                VaultFolderItem.account_id == account_id, VaultFolderItem.folder_id == list_id))
+            await s.commit()
     try:
         await vault_cache.invalidate(account_id)
     except Exception:  # noqa: BLE001

@@ -84,6 +84,20 @@ function headCursor(head: ThreadHead | undefined, data: OFMessage[] | undefined)
   return head.continuation ?? (data.some((m) => sameUserId(m.id, head.oldest)) ? head.oldest : null);
 }
 
+export function isHeadMessagesUrl(fanId: FanId, peek: boolean): (name: string) => boolean {
+  const path = `/api/of/v2/chats/${fanId}/messages`;
+  const limit = String(PAGE_SIZE);
+  return (name) => {
+    try {
+      const u = new URL(name, "http://x");
+      return u.pathname === path && u.searchParams.get("limit") === limit && u.searchParams.get("order") === "desc"
+        && !u.searchParams.has("before_id") && (peek ? u.searchParams.get("peek") === "1" : !u.searchParams.has("peek"));
+    } catch {
+      return false;
+    }
+  };
+}
+
 async function fetchHeadPage(
   accountId: string,
   fanId: FanId,
@@ -222,7 +236,7 @@ export function useChatMessages({
           dispatchPager({ type: "head", hasMore: more, settled: oldestCursorRef.current != null || !more });
         }
         perfDelivered(opId, "chat.messages", {
-          count: list.length, hasMore: more, phase, ...wireTiming(`/api/of/v2/chats/${fanId}/messages?`, sentAt),
+          count: list.length, hasMore: more, phase, ...wireTiming(isHeadMessagesUrl(fanId, peek), sentAt),
         });
         // Refetch overwrites the cache: merge the fresh page so load-older pages and optimistic rows survive
         const prev = qc.getQueryData<OFMessage[]>(queryKey) || [];

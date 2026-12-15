@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from sqlalchemy import func, select
 
 from db.engine import get_session
@@ -10,8 +12,9 @@ from . import coach, engine, meter, reader
 from .features import Line, read_turn
 
 MAX_LINES = 160
-MAX_TURNS = 40
+MAX_TURNS = 20
 TEXT_MAX = 400
+RECENT_DAYS = 90
 
 
 def from_queue(m: Message) -> bool:
@@ -19,11 +22,16 @@ def from_queue(m: Message) -> bool:
 
 
 async def recent_fans(account_id: str, limit: int = 30) -> list[dict]:
+    since = datetime.utcnow() - timedelta(days=RECENT_DAYS)
     async with get_session() as s:
+        base = (select(Message.fan_id, func.max(Message.created_at), func.count())
+                .where(Message.account_id == account_id, Message.is_tip.is_(False), Message.mass_run_id.is_(None)))
         rows = (await s.execute(
-            select(Message.fan_id, func.max(Message.created_at), func.count())
-            .where(Message.account_id == account_id, Message.is_tip.is_(False), Message.mass_run_id.is_(None))
+            base.where(Message.created_at >= since)
             .group_by(Message.fan_id).order_by(func.max(Message.created_at).desc()).limit(limit))).all()
+        if not rows:
+            rows = (await s.execute(
+                base.group_by(Message.fan_id).order_by(func.max(Message.created_at).desc()).limit(limit))).all()
         names = dict((await s.execute(
             select(Message.fan_id, func.max(Message.sender_name))
             .where(Message.account_id == account_id, Message.direction == "in",
@@ -88,7 +96,7 @@ async def review(account_id: str, fan_id: int, persona: dict) -> dict | None:
         fan_last = "\n".join(ln["text"] for ln in (hist[-3:] if hist else []) if ln["side"] == "fan")
         t = read_turn([Line(ln["id"], ln["text"], ln["price_cents"], [f"m{ln['id']}"] if ln["price_cents"] else [], None)
                        for ln in g], earlier, fan_last)
-        facts = await reader.read(hist, g)
+        facts = await reader.read(hist, g, redact_prompt=True)
         meter.observe_her_turn(st, facts if facts is not None else reader.facts_from_turn(t))
         st["turn"] = turn
         st["log"].append({"turn": turn, "ids": [ln["id"] for ln in g], "after": {"readiness": meter.readiness(st)},
@@ -103,7 +111,7 @@ async def review(account_id: str, fan_id: int, persona: dict) -> dict | None:
     points = coach.turning_points(st, used)
     for p in points:
         if p["kind"] == "drop":
-            p["better"] = await coach.better_reply(st, persona, used, p)
+            p["better"] = await coach.better_reply(st, persona, used, p, redact_prompt=True)
     sets = [ln for ln in used if ln["side"] == "trainee" and ln["price_cents"]]
     return {"mood_line": coach.mood_line(st), "turning_points": points, "real": None,
             "money": {"you_cents": sum(ln["price_cents"] for ln in sets if ln["bought"]), "budget_cents": 0},

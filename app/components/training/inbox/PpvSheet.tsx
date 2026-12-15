@@ -8,7 +8,7 @@ import { useInflowwPalette } from "@/components/chat/InflowwPalette";
 import { fmtPrice } from "@/lib/format";
 import type { Catalog } from "@/lib/training";
 import { cn } from "@/lib/utils";
-import { canSendPicker, pickerCents, type Action, type ChatState } from "../trainingChat";
+import { canSendPicker, pickerCents, type Action, type ChatState } from "../trainingChatState";
 
 const FIELD = "h-9 w-full rounded-md border border-border bg-bg px-3 text-sm text-fg placeholder:text-muted focus:outline-none focus:border-accent";
 

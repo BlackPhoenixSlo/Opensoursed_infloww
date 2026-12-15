@@ -12,6 +12,7 @@ export interface RefusedOffer extends FullDraft {
   fanId: FanId;
   fanName: string | null;
   why: string;
+  kind?: "schedule" | "send";
 }
 
 export interface RefusedOffersState {

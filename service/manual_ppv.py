@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from sqlalchemy import String, and_, case, cast, exists, func, not_, or_, select, text
 from sqlalchemy.orm import aliased
 
-from db.models import MANUAL_PPV_WHERE, QUEUE_PPV_WHERE, MassRun, Message, from_queue_text, queue_id_text
+from db.models import (
+    MANUAL_PPV_WHERE, QUEUE_PPV_WHERE, MassBroadcastCache, MassRun, Message, from_queue_text, queue_id_text,
+)
 
 
 def levels_enabled() -> bool:
@@ -38,8 +40,8 @@ async def automation_emp() -> int | None:
         return None
 
 
-def _has_queue_key(m, dialect: str):
-    return m.raw_json.op("GLOB")("*queueId*") if dialect == "sqlite" else m.raw_json.like("%queueId%")
+def _has_json_key(m, key: str, dialect: str):
+    return m.raw_json.op("GLOB")(f"*{key}*") if dialect == "sqlite" else m.raw_json.like(f"%{key}%")
 
 
 # As _human_outbound.is_broadcast_copy: OF stamps queueId on 1:1 sends too, so only isFromQueue, a mass_run or another fan's row sharing it makes a copy. The `c` self-join keeps the outer scan index-only and keeps named-human rows off raw_json.
@@ -47,16 +49,20 @@ def queue_copy_clause(dialect: str, automation_emp_id: int | None):
     m, c, o = Message, aliased(Message, name="c"), aliased(Message, name="o")
     qid = queue_id_text(c.raw_json)
     run_qid = MassRun.queue_id if dialect == "sqlite" else cast(MassRun.queue_id, String)
+    cache_qid = MassBroadcastCache.queue_id if dialect == "sqlite" else cast(MassBroadcastCache.queue_id, String)
     unattributed = m.sent_by_employee_id.is_(None)
     if automation_emp_id is not None:
         unattributed = or_(unattributed, m.sent_by_employee_id == automation_emp_id)
     return and_(unattributed, exists().where(
         c.account_id == m.account_id, c.fan_id == m.fan_id, c.message_id == m.message_id,
-        _has_queue_key(c, dialect), qid.is_not(None),
-        or_(from_queue_text(c.raw_json).in_(("1", "true")),
-            exists().where(MassRun.account_id == c.account_id, run_qid == qid),
-            exists().where(o.account_id == c.account_id, queue_id_text(o.raw_json) == qid,
-                           o.fan_id != c.fan_id, text(QUEUE_PPV_WHERE[dialect]))),
+        or_(
+            and_(_has_json_key(c, "isFromQueue", dialect), from_queue_text(c.raw_json).in_(("1", "true"))),
+            and_(_has_json_key(c, "queueId", dialect), qid.is_not(None),
+                 or_(exists().where(MassRun.account_id == c.account_id, run_qid == qid),
+                     exists().where(MassBroadcastCache.account_id == c.account_id, cache_qid == qid),
+                     exists().where(o.account_id == c.account_id, queue_id_text(o.raw_json) == qid,
+                                    o.fan_id != c.fan_id, text(QUEUE_PPV_WHERE[dialect])))),
+        ),
     ))
 
 

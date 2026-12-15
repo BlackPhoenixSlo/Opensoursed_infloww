@@ -85,17 +85,26 @@ async def upsert_page(account_id: str, items: list, run_id: int | None = None, *
     if not written:
         return [], set()
     async with get_session() as s:
-        prev = dict((await s.execute(
-            select(VaultItem.media_id, VaultItem.of_folder_ids).where(
-                VaultItem.account_id == account_id,
-                VaultItem.media_id.in_([v["media_id"] for _, v in written]))
-        )).all())
+        prev = {
+            mid: (fids, raw) for mid, fids, raw in (await s.execute(
+                select(VaultItem.media_id, VaultItem.of_folder_ids, VaultItem.raw_json).where(
+                    VaultItem.account_id == account_id,
+                    VaultItem.media_id.in_([v["media_id"] for _, v in written]))
+            )).all()
+        }
         for m, v in written:
             if m.get("listStates") is None:
-                ids = set(load_json(prev.get(v["media_id"]), []) or [])
+                prev_fids, prev_raw = prev.get(v["media_id"], (None, None))
+                ids = set(load_json(prev_fids, []) or [])
                 if folder_id is not None:
                     ids.add(folder_id)
                 v["of_folder_ids"] = json.dumps(sorted(ids, key=str))
+                old_obj = load_json(prev_raw, {}) or {}
+                if isinstance(old_obj, dict) and old_obj.get("listStates") is not None:
+                    new_obj = load_json(v.get("raw_json"), {}) or {}
+                    if isinstance(new_obj, dict):
+                        new_obj["listStates"] = old_obj["listStates"]
+                        v["raw_json"] = json.dumps(new_obj, default=str)
             await s.execute(vault_mirror.upsert_stmt(v))
         await s.commit()
     return written, set(prev)

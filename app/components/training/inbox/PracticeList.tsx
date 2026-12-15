@@ -66,11 +66,13 @@ export function PracticeList({ currentId, fanLabel, onOpen }: {
         {rows.map((r) => {
           const chat = toChatItem(r, r.fan_name || fanLabel(r.fan_type));
           return (
-            <FanRow key={r.id} chat={chat} accountId={PRACTICE_ACCOUNT} profile={undefined}
-              totalSpendCents={r.sales_cents ?? 0} spendCurrency="USD" subscriptionStatus={null} expiredAt={null}
-              lastPurchase={null} lastPpvPurchase={null}
-              selected={String(r.id) === currentId} oweDot={false} account={null} now={now}
-              onSelect={open} schedulePrefetch={noop} cancelPrefetch={noop} prefetchNow={noop} selectedRowRef={noop} />
+            <div key={r.id} className="contents" onContextMenuCapture={(e) => { e.stopPropagation(); }}>
+              <FanRow chat={chat} accountId={PRACTICE_ACCOUNT} profile={undefined}
+                totalSpendCents={r.sales_cents ?? 0} spendCurrency="USD" subscriptionStatus={null} expiredAt={null}
+                lastPurchase={null} lastPpvPurchase={null}
+                selected={String(r.id) === currentId} oweDot={false} account={null} now={now}
+                onSelect={open} schedulePrefetch={noop} cancelPrefetch={noop} prefetchNow={noop} selectedRowRef={noop} />
+            </div>
           );
         })}
         <div className={cn(MP.fanList.empty, "text-center text-fg-dim")}>

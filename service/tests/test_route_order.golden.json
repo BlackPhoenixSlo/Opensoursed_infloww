@@ -1,4 +1,4 @@
-{"openapi_sha1": "2daa451ed800f9a9592cf85e868472a3d363f0aa",
+{"openapi_sha1": "8ba1536056e8e7432064258e1b5a73b3e51b833b",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -490,8 +490,10 @@
   ["GET", "/admin/training/creators", "real_chat_creators"],
   ["GET", "/admin/training/real-chats", "real_chats"],
   ["POST", "/admin/training/real-review", "real_review"],
+  ["POST", "/admin/training/trainees", "create_trainee_login"],
   ["POST", "/admin/training/hiring", "add_applicant"],
   ["GET", "/admin/training/hiring", "list_applicants"],
+  ["POST", "/admin/training/hiring/finalize", "finalize_expired_hiring"],
   ["POST", "/admin/training/hiring/start", "start_hiring_test"],
   ["POST", "/admin/training/hiring/links", "create_link"],
   ["GET", "/admin/training/hiring/links", "list_links"],

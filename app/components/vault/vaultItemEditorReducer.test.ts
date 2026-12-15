@@ -29,6 +29,7 @@ describe("fieldsFromAi", () => {
   it("falls back to the video description, and blanks for an undescribed item", () => {
     expect(fieldsFromAi({ video_description: "vid" }).desc).toBe("vid");
     expect(Object.values(fieldsFromAi({})).every((v) => v === "")).toBe(true);
+    expect(fieldsFromAi({ tags: "[]" }).tags).toBe("");
   });
 });
 

@@ -219,7 +219,7 @@ describe("Scripts follows the capture's order", () => {
     expect(screen.getByRole("tab", { name: "Tag" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("SCRIPTS_SEQUENCES_ONLY hides the Tag tab and lands on Sequence, also after Manage scripts", async () => {
+  it("SCRIPTS_SEQUENCES_ONLY hides the Tag tab and lands on Sequence, also after Manage scripts and in All creators", async () => {
     const reads = get.getMockImplementation()!;
     get.mockImplementation((path: string, ctx?: { accountId?: string }) =>
       path === "/admin/settings/applied" ? Promise.resolve({ scripts: { sequences_only: true } }) : reads(path, ctx));
@@ -229,6 +229,9 @@ describe("Scripts follows the capture's order", () => {
     fireEvent.click(screen.getByRole("button", { name: "Manage scripts" }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("tab", { name: "Sequence" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "Tag" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^All creators/ }));
+    expect(await screen.findByRole("tab", { name: "Sequence" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("tab", { name: "Tag" })).toBeNull();
   });
 

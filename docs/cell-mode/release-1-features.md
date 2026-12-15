@@ -121,7 +121,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `1e8782104598729c`).
+(short form: `f0d0cd8fda4e4fe4`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -473,7 +473,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Training and hiring links (works; 43 routes)</summary>
+<details><summary>Training and hiring links (works; 45 routes)</summary>
 
 - `DELETE /admin/training/fans/{fid}`
 - `DELETE /admin/training/hiring/links/{link_id}`
@@ -497,6 +497,7 @@ Generated from `service/cell_features.json` by
 - `POST /admin/training/assignments`
 - `POST /admin/training/fans`
 - `POST /admin/training/hiring`
+- `POST /admin/training/hiring/finalize`
 - `POST /admin/training/hiring/links`
 - `POST /admin/training/hiring/start`
 - `POST /admin/training/scenarios`
@@ -511,6 +512,7 @@ Generated from `service/cell_features.json` by
 - `POST /admin/training/sessions/{sid}/skip-wait`
 - `POST /admin/training/shifts`
 - `POST /admin/training/shifts/{shift_id}/end`
+- `POST /admin/training/trainees`
 - `POST /hire/{key}/api/session/end`
 - `POST /hire/{key}/api/session/fan-turn`
 - `POST /hire/{key}/api/session/messages`

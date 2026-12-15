@@ -49,7 +49,7 @@ export function fieldsFromAi(ai: Record<string, unknown>): EditorFields {
   return {
     notes: (ai.notes as string | null) ?? "",
     desc: (ai.description || ai.video_description || "") as string,
-    tags: ((ai.tags as string[] | undefined) ?? []).join(", "),
+    tags: (Array.isArray(ai.tags) ? ai.tags : []).join(", "),
     tier: (ai.explicitness_tier as string | undefined) ?? "",
     cap: (ai.suggested_caption as string | undefined) ?? "",
     script: (ai.suggested_script as string | undefined) ?? "",

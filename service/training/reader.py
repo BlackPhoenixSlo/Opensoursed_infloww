@@ -36,7 +36,7 @@ def _line(ln: dict) -> str:
     return f"{who}: {txt}"
 
 
-async def read(history: list[dict], new: list[dict]) -> dict | None:
+async def read(history: list[dict], new: list[dict], *, redact_prompt: bool = False) -> dict | None:
     if not enabled():
         return None
     from . import agency
@@ -46,7 +46,8 @@ async def read(history: list[dict], new: list[dict]) -> dict | None:
     try:
         r = await llm_client.chat(model=MODEL, purpose=PURPOSE, account_id=None, user_id=agency.current(),
                                   messages=[{"role": "system", "content": PROMPT}, {"role": "user", "content": text}],
-                                  response_format={"type": "json_object"}, temperature=0.0, timeout_s=20, max_attempts=1)
+                                  response_format={"type": "json_object"}, temperature=0.0, timeout_s=20, max_attempts=1,
+                                  redact_prompt=redact_prompt)
         turns = json.loads(r.content or "{}").get("turns") or []
         got = next((t for t in turns if isinstance(t, dict) and t.get("turn") in (1, "1")), None)
         return got if isinstance(got, dict) else None

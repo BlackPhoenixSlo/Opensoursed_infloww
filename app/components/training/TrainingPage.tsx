@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import type { FanForm, ScenarioForm } from "./builderForm";
 import { Dial, Presets } from "./Dials";
 import { FanEditor, ScenarioEditor } from "./LibraryEditors";
-import TrainingChat from "./TrainingChat.tsx";   // the extension: "./TrainingChat" finds trainingChat.ts on a case-insensitive disk
+import TrainingChat from "./TrainingChat";
 import { DemoBanner } from "./DemoBanner";
 import { ResultsFilters } from "./TrainerTools";
 import { ChatterView } from "./ChatterView";
@@ -32,7 +32,7 @@ import s from "./training.module.css";
 
 export default function TrainingPage() {
   const catalog = useTrainingCatalog().data;
-  return <><TrainingView />{catalog && <TrainingTutorial trainer={catalog.me.role !== "trainee"} />}</>;
+  return <><TrainingView />{catalog && <TrainingTutorial trainer={catalog.me.role !== "trainee"} principalKey={catalog.me.key} />}</>;
 }
 
 function TrainingView() {

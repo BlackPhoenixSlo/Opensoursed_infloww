@@ -4,6 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 
+import { csvField } from "@/lib/csv";
 import { relay, RelayError } from "@/lib/relay";
 
 const BASE = "/admin/training";
@@ -228,6 +229,8 @@ export interface Session {
   live_fan?: string;
   plays_fan?: boolean;
   shift?: { id: string; ends_at: string };
+  scoring_stalled?: boolean;
+  expired?: boolean;
   hiring?: boolean;
   done?: boolean;
 }
@@ -324,6 +327,7 @@ export interface ChatterPage {
   skills: Record<string, { label: string; opportunities: number; met: number }>;
   repeat_mistakes: { mistake: string; times: number; chats: number; last_session: number }[];
   ready_checks: Record<"five_scored_chats" | "average_70_last_five" | "two_real_fans_passed" | "no_selling_mistakes_last_three", boolean>;
+  real_fan_required?: boolean;
   ready_for_live: boolean;
   real_chatter_beaten?: number;
   last_active: string | null;
@@ -453,13 +457,10 @@ export function useTeamReport(enabled: boolean) {
 }
 
 export function teamCsv(rows: TeamReportRow[]): string {
-  const esc = (v: unknown) => {
-    const t = v == null ? "" : String(v);
-    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-  };
+  const cell = (v: unknown) => (v == null ? "" : typeof v === "number" ? csvField(v) : csvField(String(v)));
   const head = ["Name", "Role", "Supervisor", "Chats", "Scored", "Average (last 5)", "Best", "Ready for live", "Top repeat mistake", "Last active"];
   const body = rows.map((r) => [r.name, r.role, r.supervisor, r.chats, r.scored, r.average_last_five, r.best,
-    r.ready_for_live ? "yes" : "no", r.top_mistake, r.last_active].map(esc).join(","));
+    r.ready_for_live ? "yes" : "no", r.top_mistake, r.last_active].map(cell).join(","));
   return [head.join(","), ...body].join("\n") + "\n";
 }
 
@@ -495,7 +496,7 @@ export function useTrainingSession(id: string) {
     refetchInterval: (q) => {
       const d = q.state.data;
       if (d?.fan_pending || d?.next_visible_at) return FAN_POLL_MS;
-      if (d?.status === "scoring") return WATCH_POLL_MS;
+      if (d?.status === "scoring" || d?.status === "ending") return WATCH_POLL_MS;
       return d && (d.mine === false || d.live_fan) && d.status === "active" ? WATCH_POLL_MS : false;
     },
   });
@@ -608,8 +609,8 @@ export function parseTrainees(text: string): TraineeRow[] {
 }
 
 export function addTraineeLogin(r: TraineeRow) {
-  return relay.post<{ ok: boolean; employee_id: number | null }>("/admin/employees/login",
-    { username: r.username, password: r.password, display_name: r.name, role_id: "trainee" });
+  return relay.post<{ ok: boolean; employee_id: number }>(`${BASE}/trainees`,
+    { username: r.username, password: r.password, display_name: r.name });
 }
 
 export interface ShiftSummary {
@@ -675,6 +676,7 @@ export interface Applicant {
   created_at: string;
   session_id: number | null;
   status: "not started" | "in progress" | "done";
+  expired?: boolean;
   score: number | null;
   earned_cents: number | null;
   via?: string;
@@ -743,15 +745,25 @@ export function useAddApplicant() {
   return useMutation({
     mutationFn: async (name: string) => {
       const login = applicantLogin(name);
-      const r = await relay.post<{ chatter_id: string }>("/admin/employees/login",
-        { username: login.username, password: login.password, display_name: name, role_id: "trainee" });
-      await relay.post(`${BASE}/hiring`, { trainee_key: `chatter:${r.chatter_id}`, name });
+      await relay.post<{ ok: boolean; chatter_id: string }>(`${BASE}/trainees`,
+        { username: login.username, password: login.password, display_name: name, hiring: true });
       return login;
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: HIRING_KEY });
       void qc.invalidateQueries({ queryKey: TEAM_KEY });
       void qc.invalidateQueries({ queryKey: REPORT_KEY });
+    },
+  });
+}
+
+export function useFinalizeHiring() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => relay.post<{ applicants: Applicant[]; finalized: number; minutes: number }>(`${BASE}/hiring/finalize`),
+    onSuccess: (r) => {
+      qc.setQueryData(HIRING_KEY, { applicants: r.applicants, minutes: r.minutes });
+      void qc.invalidateQueries({ queryKey: SESSIONS_KEY });
     },
   });
 }

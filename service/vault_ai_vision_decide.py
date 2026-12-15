@@ -152,6 +152,7 @@ def refresh_refused() -> ColumnElement[bool]:
 
 BLANK_FRAME = "blank_frame"
 _PAID_MISS = ("blank", "refused", "unusable", BLANK_FRAME)
+_GLM_TERMINAL = ("ok", *_PAID_MISS)
 
 
 def refresh_paid_miss(model: str, attempts: Iterable[Mapping[str, Any]]) -> bool:
@@ -165,7 +166,7 @@ def refresh_mark(model: str, attempts: Iterable[Mapping[str, Any]], resumed: boo
     if not (model == REFRESH_MODEL and resumed) and not refresh_paid_miss(model, attempts):
         return None
     done = any(a.get("outcome") == BLANK_FRAME
-               or (a.get("model") == DESCRIBE_CHAIN[0] and not str(a.get("outcome")).startswith("key_"))
+               or (a.get("model") == DESCRIBE_CHAIN[0] and a.get("outcome") in _GLM_TERMINAL)
                for a in attempts)
     return REFRESH_MODEL if done else DESCRIBE_CHAIN[0]
 

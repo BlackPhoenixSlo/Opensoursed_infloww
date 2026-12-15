@@ -12,12 +12,13 @@ from sqlalchemy import text  # noqa: E402
 from sqlalchemy.dialects import postgresql, sqlite  # noqa: E402
 
 from db.engine import get_session  # noqa: E402
-from db.models import Account, Employee, MassRun, Message  # noqa: E402
+from db.models import Account, Employee, MassBroadcastCache, MassRun, Message  # noqa: E402
 import manual_ppv  # noqa: E402
 
 _A = "mp_a"
-_F1, _F2, _F3, _F4, _F5, _F6 = 91001, 91002, 91003, 91004, 91005, 91006
+_F1, _F2, _F3, _F4, _F5, _F6, _F7 = 91001, 91002, 91003, 91004, 91005, 91006, 91007
 _QUEUE = 555000111
+_CACHED_QUEUE = 555000222
 
 
 def _msg(fan_id, message_id, cents, *, paid=False, purchased=False, **extra):
@@ -33,8 +34,9 @@ async def _seed():
         s.add(Account(id=_A))
         await s.flush()
         run = MassRun(account_id=_A, queue_id=_QUEUE)
+        cached = MassBroadcastCache(account_id=_A, queue_id=_CACHED_QUEUE)
         emp = Employee(display_name="Ana", is_active=True)
-        s.add_all([run, emp])
+        s.add_all([run, cached, emp])
         await s.flush()
         s.add_all([
             _msg(_F1, 1, 1000, paid=True, sent_by_employee_id=None),
@@ -59,6 +61,9 @@ async def _seed():
             _msg(_F6, 61, 500, raw_json=json.dumps({"queueId": 8801})),
             _msg(_F6, 62, 700, raw_json=json.dumps({"queueId": 8800}), sent_by_employee_id=emp.id),
             _msg(_F6, 63, 900, raw_json=json.dumps({"replyToMessage": {"queueId": 8800}})),
+            _msg(_F7, 70, 9900, raw_json=json.dumps({"queueId": _CACHED_QUEUE})),
+            _msg(_F7, 71, 9900, raw_json=json.dumps({"isFromQueue": True})),
+            _msg(_F7, 72, 1100, raw_json=json.dumps({"queueId": 9999111})),
         ])
         await s.commit()
 
@@ -99,6 +104,11 @@ def test_of_queue_id_only_shared_with_another_fan_is_a_copy():
     assert (got.sent, got.highest_cents, got.lowest_cents) == (3, 900, 500), got
 
 
+def test_mass_broadcast_cache_and_idless_is_from_queue_excluded():
+    got = _stats([_F7])[_F7]
+    assert (got.sent, got.bought, got.highest_cents, got.lowest_cents) == (1, 0, 1100, 1100), got
+
+
 def test_plan_uses_manual_ppv_indexes():
     async def go(ids):
         await _seed()
@@ -121,6 +131,7 @@ def test_plan_uses_manual_ppv_indexes():
         assert any(p.startswith("SEARCH o USING INDEX ix_messages_ppv_queue_id (account_id=? AND <expr>=?")
                    for p in plan), plan
         assert any("ix_mass_runs_queue (account_id=? AND queue_id=?)" in p for p in plan), plan
+        assert any("mass_broadcast_cache" in p and "account_id=? AND queue_id=?" in p for p in plan), plan
 
 
 def test_postgres_form_has_no_sqlite_only_sql():
@@ -129,6 +140,7 @@ def test_postgres_form_has_no_sqlite_only_sql():
     for token in ("json_valid", "json_extract", "GLOB", "INDEXED BY", "IS 0", "BIGINT", "~"):
         assert token not in sql, (token, sql)
     assert "CAST(o.raw_json AS JSONB) ->> 'queueId'" in sql and "CAST(mass_runs.queue_id AS VARCHAR)" in sql, sql
+    assert "CAST(mass_broadcast_cache.queue_id AS VARCHAR)" in sql, sql
 
 
 if __name__ == "__main__":

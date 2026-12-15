@@ -56,11 +56,13 @@ export function ChatterView({ chatterKey }: { chatterKey: string }) {
             <section className={s.panel} aria-labelledby="chatter-ready">
               <h2 id="chatter-ready" className={s.sectionTitle}>Ready for live chats</h2>
               <ul className={s.checkList}>
-                {(Object.keys(CHECKS) as (keyof typeof CHECKS)[]).map((k) => (
-                  <li key={k} className={p.ready_checks[k] ? "text-ok" : "text-[var(--ink-2)]"}>
-                    {p.ready_checks[k] ? <Check aria-label="done" /> : <X aria-label="not yet" />} {CHECKS[k]}
-                  </li>
-                ))}
+                {(Object.keys(CHECKS) as (keyof typeof CHECKS)[])
+                  .filter((k) => k !== "two_real_fans_passed" || p.real_fan_required !== false)
+                  .map((k) => (
+                    <li key={k} className={p.ready_checks[k] ? "text-ok" : "text-[var(--ink-2)]"}>
+                      {p.ready_checks[k] ? <Check aria-label="done" /> : <X aria-label="not yet" />} {CHECKS[k]}
+                    </li>
+                  ))}
               </ul>
               <h2 className={s.sectionTitle} style={{ marginTop: 28 }}>Mistakes they repeat</h2>
               {p.repeat_mistakes.length === 0 ? <p className={s.emptyText}>None repeated across chats.</p> : (

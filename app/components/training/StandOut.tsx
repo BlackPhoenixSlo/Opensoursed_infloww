@@ -9,7 +9,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { fmtPrice } from "@/lib/format";
 import { RelayError } from "@/lib/relay";
 import {
-  useAddApplicant, useEndShift, useHiring, useHiringLinkActions, useHiringLinks, useRealChats, useRealReview, useShift,
+  useAddApplicant, useEndShift, useFinalizeHiring, useHiring, useHiringLinkActions, useHiringLinks, useRealChats, useRealReview, useShift,
   useStartHiring, useStartShift, useTrainingCreators, type HiringLink, type Session,
 } from "@/lib/training";
 import { cn } from "@/lib/utils";
@@ -158,9 +158,11 @@ export function YourHiringTest() {
 export function HiringPanel({ owner }: { owner: boolean }) {
   const q = useHiring(true);
   const add = useAddApplicant();
+  const finalize = useFinalizeHiring();
   const [form, dispatch] = useReducer(hiringReducer, INITIAL_HIRING);
   const { login } = form;
   const rows = q.data?.applicants ?? [];
+  const hasExpired = rows.some((a) => a.expired);
   return (
     <section className={cn(s.panel, s.recent)} aria-labelledby="training-hiring-panel">
       <h2 id="training-hiring-panel" className={s.panelTitle}>Hiring test</h2>
@@ -178,7 +180,14 @@ export function HiringPanel({ owner }: { owner: boolean }) {
           <button type="submit" className={cn(s.btn, s.btnBlue, s.btnSm)} disabled={!canAddApplicant(form) || add.isPending}>{add.isPending ? "Adding…" : "Add Applicant"}</button>
         </form>
       )}
-      {add.error && <p role="alert" className={s.alertText}>{add.error.message}</p>}
+      {(add.error || finalize.error) && <p role="alert" className={s.alertText}>{(add.error || finalize.error)?.message}</p>}
+      {hasExpired && (
+        <div className="mt-3 flex items-center gap-2">
+          <button type="button" className={cn(s.btn, s.btnGrey, s.btnSm)} disabled={finalize.isPending} onClick={() => finalize.mutate()}>
+            {finalize.isPending ? "Scoring expired…" : "Score Expired Tests"}
+          </button>
+        </div>
+      )}
       <HiringLinks />
       {login && (
         <div role="status" className={s.loginCard}>
@@ -293,7 +302,8 @@ export function RealReviewView() {
       <h1 className={s.panelTitle} style={{ marginTop: 18 }}>Coach a real chat</h1>
       <p className={s.stepSub} style={{ marginLeft: 0 }}>
         Pick one of your Creators and a fan. Training reads the chatter’s side the way it reads a practice chat: how he
-        warmed or cooled, the turning points, and a better reply for each drop. Nothing is saved or sent.
+        warmed or cooled, the turning points, and a better reply for each drop. Nothing is sent to the fan or saved in
+        Training; analysis uses your agency’s configured AI provider.
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <select aria-label="Creator" className={s.filterSelect} value={account ?? ""} onChange={(e) => { dispatch({ type: "account", id: e.target.value || null }); review.reset(); }}>

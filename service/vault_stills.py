@@ -155,6 +155,8 @@ def _resolve_fresh_sync(client: Any, media_id: int) -> _Resolved:
 
 
 async def _refresh_mirror(account_id: str, media_id: int, media: dict) -> None:
+    import json
+    from jsonsafe import load_json
     async with get_session() as s:
         item = await s.get(VaultItem, (account_id, media_id))
         if item is None:
@@ -162,6 +164,14 @@ async def _refresh_mirror(account_id: str, media_id: int, media: dict) -> None:
         vals = vault_mirror.row_values(account_id, media)
         if vals is None:
             return
+        if media.get("listStates") is None:
+            vals["of_folder_ids"] = item.of_folder_ids
+            old_obj = load_json(item.raw_json, {}) or {}
+            if isinstance(old_obj, dict) and old_obj.get("listStates") is not None:
+                new_obj = load_json(vals.get("raw_json"), {}) or {}
+                if isinstance(new_obj, dict):
+                    new_obj["listStates"] = old_obj["listStates"]
+                    vals["raw_json"] = json.dumps(new_obj, default=str)
         for k in vault_mirror.MIRROR_REFRESH_FIELDS:
             setattr(item, k, vals[k])
         await s.commit()

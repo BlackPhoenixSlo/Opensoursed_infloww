@@ -1077,7 +1077,7 @@ async def plan_ai_folders(
         reuse, stale = _assign_folders([ai_folder_name(f["name"]) for f in folders], owned)
         for f, existing in zip(folders, reuse):
             f["change"] = "new" if existing is None else "keep"
-        retired = [{"folder_id": f.id, "name": f.name, "of_list_id": f.of_list_id}
+        retired = [{"folder_id": f.id, "name": f.name, "of_list_id": f.of_list_id if f.of_list_id and f.of_list_id > 0 else None}
                    for f in stale]
     changes = {
         "create": sum(1 for f in folders if f["change"] == "new"),
@@ -1171,7 +1171,7 @@ async def apply_ai_folders(account_id: str, plan: dict[str, Any], *,
             if existing is not None:
                 if not await _set_deleted_if_ai(s, existing.id, None):
                     adopted.append({"folder_id": existing.id, "name": existing.name,
-                                    "of_list_id": existing.of_list_id})
+                                    "of_list_id": existing.of_list_id if existing.of_list_id and existing.of_list_id > 0 else None})
                     continue
                 folder_id = existing.id
                 reused = True
@@ -1202,7 +1202,8 @@ async def apply_ai_folders(account_id: str, plan: dict[str, Any], *,
         retired: list[dict[str, Any]] = []
         skipped: list[dict[str, Any]] = []
         for folder in stale:
-            entry = {"folder_id": folder.id, "name": folder.name, "of_list_id": folder.of_list_id}
+            entry = {"folder_id": folder.id, "name": folder.name,
+                     "of_list_id": folder.of_list_id if folder.of_list_id and folder.of_list_id > 0 else None}
             if expected_retire is not None and folder.id not in expected_retire:
                 skipped.append(entry)
                 continue

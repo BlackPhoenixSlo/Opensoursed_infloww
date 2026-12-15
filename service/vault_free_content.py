@@ -6,7 +6,7 @@ import re
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 
-from sqlalchemy import exists, insert, literal, select
+from sqlalchemy import delete, exists, insert, literal, select
 
 from db.engine import get_session
 from db.models import VaultFolder, VaultFolderItem, VaultItem
@@ -23,11 +23,14 @@ async def ensure_folder(account_id: str) -> int:
         existing = (await s.execute(select(VaultFolder.id).where(*predicate))).scalar_one_or_none()
         if existing is not None:
             return int(existing)
-        await s.execute(insert(VaultFolder).from_select(
+        res = await s.execute(insert(VaultFolder).from_select(
             ["account_id", "name", "created_by"],
             select(literal(account_id), literal(NAME), literal(CREATED_BY)).where(
                 ~exists(select(VaultFolder.id).where(*predicate)))))
         folder_id = (await s.execute(select(VaultFolder.id).where(*predicate))).scalar_one()
+        if res.rowcount:
+            await s.execute(delete(VaultFolderItem).where(
+                VaultFolderItem.account_id == account_id, VaultFolderItem.folder_id == folder_id))
         await s.commit()
     return int(folder_id)
 

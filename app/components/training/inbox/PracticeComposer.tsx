@@ -9,7 +9,7 @@ import { QuickEmojiRow } from "@/components/chat/EmojiFavourites";
 import { ComposerButtonRow, ComposerToolbar, PILL, PILL_ICON, PILL_LABEL } from "@/components/chat/ComposerToolbar";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
-import { canSend, type Action, type ChatState } from "../trainingChat";
+import { canSend, type Action, type ChatState } from "../trainingChatState";
 
 export function PracticeComposer({ state, dispatch, onSend, scriptsOpen, onScripts, notice, hint, hinting, onHint, onCloseHint }: {
   state: ChatState;

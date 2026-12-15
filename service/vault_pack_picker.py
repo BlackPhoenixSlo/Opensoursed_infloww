@@ -356,7 +356,7 @@ async def _shelf(s, account_id: str, cat: Category,
             "name": cat.folder_name(rung),
             "folder_id": folder.id if folder else None,
             "count": int(counts.get(folder.id, 0)) if folder else 0,
-            "of_list_id": folder.of_list_id if folder else None,
+            "of_list_id": folder.of_list_id if folder and folder.of_list_id and folder.of_list_id > 0 else None,
         })
     return out
 

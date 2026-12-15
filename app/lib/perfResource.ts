@@ -27,19 +27,22 @@ export function watchWire(): void {
 
 const round = (ms: number) => Math.round(ms);
 
-export function wireTimingOf(entries: readonly WireEntry[], match: string, since: number): WireTiming | undefined {
+export type WireMatch = string | ((name: string) => boolean);
+
+export function wireTimingOf(entries: readonly WireEntry[], match: WireMatch, since: number): WireTiming | undefined {
+  const matches = typeof match === "string" ? (name: string) => name.includes(match) : match;
   let e: WireEntry | undefined;
-  for (const x of entries) if (x.startTime >= since && x.name.includes(match) && (!e || x.startTime >= e.startTime)) e = x;
-  if (!e || !(e.requestStart > 0) || e.responseStart < e.requestStart || e.responseEnd < e.responseStart) return undefined;
+  for (const x of entries) if (x.startTime >= since && matches(x.name) && (!e || x.startTime >= e.startTime)) e = x;
+  if (!e || !(e.fetchStart > 0) || !(e.requestStart > 0) || e.responseStart < e.requestStart || e.responseEnd < e.responseStart) return undefined;
   const self = e;
   const overlap = entries.filter((x) => x !== self && x.startTime < self.responseEnd && x.responseEnd > self.startTime).length;
   return {
-    queueMs: round(e.requestStart - e.fetchStart), ttfbMs: round(e.responseStart - e.requestStart),
-    dlMs: round(e.responseEnd - e.responseStart), xferBytes: e.transferSize, overlap,
+    queueMs: Math.max(0, round(e.requestStart - e.fetchStart)), ttfbMs: round(e.responseStart - e.requestStart),
+    dlMs: round(e.responseEnd - e.responseStart), xferBytes: typeof e.transferSize === "number" ? e.transferSize : 0, overlap,
   };
 }
 
-export function wireTiming(match: string, since: number): WireTiming | undefined {
+export function wireTiming(match: WireMatch, since: number): WireTiming | undefined {
   if (po) keep(po.takeRecords());
   return wireTimingOf(recent, match, since);
 }

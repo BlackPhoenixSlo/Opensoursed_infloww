@@ -17,6 +17,9 @@ def turns_of(lines: list[dict]) -> list[dict]:
     for ln in lines:
         if ln["side"] == "system":
             continue
+        if ln.get("turn", 0) < 0:
+            seen.append(ln)
+            continue
         if ln["side"] == "trainee":
             if cur is None:
                 cur = {"ids": [], "lines": [], "before_fan": list(fan_run), "before_all": list(seen)}
@@ -78,7 +81,7 @@ HINTS = {
 def _thread(lines: list[dict]) -> list[dict]:
     th = []
     for ln in lines:
-        txt = ln["text"] or ""
+        txt = (ln["text"] or "")[:400]
         item = {"from": "her" if ln["side"] == "trainee" else "fan", "text": txt,
                 "when": str(ln.get("created_at") or "")}
         if ln.get("price_cents"):
@@ -97,6 +100,16 @@ def _pending(lines: list[dict]) -> str:
 PURPOSE = "training_shadow"
 RESERVE_TOKENS = 8000
 RESERVE_MC = math.ceil(RESERVE_TOKENS * 0.042 / 1e6 * 100 * 100)
+
+
+def _estimate_tokens(st: dict) -> int:
+    import json as _json
+    chars = len(_json.dumps(st, ensure_ascii=False))
+    return max(2000, min(16000, 1500 + chars // 3))
+
+
+def _mc_for(tokens: int) -> int:
+    return math.ceil(tokens * 0.042 / 1e6 * 100 * 100)
 
 
 async def agency_key(agency_id: str | None) -> str:
@@ -128,9 +141,12 @@ async def jev_routes(turns: list[dict], agency_id: str | None) -> list[dict] | N
         st = router.state(fan_now, _thread(older), her_last,
                           f"${bought[-1]['price_cents'] // 100} message" if bought else "none in the last 7 days",
                           _pending(older))
+        est_tokens = _estimate_tokens(st)
+        est_mc = _mc_for(est_tokens)
         try:
-            hold = await llm_client.reserve_external(None, "typesafe", router.MODEL, RESERVE_MC, purpose=PURPOSE,
-                                                     request={"turn": len(out) + 1}, user_id=agency_id)
+            hold = await llm_client.reserve_external(None, "typesafe", router.MODEL, est_mc, purpose=PURPOSE,
+                                                     request={"turn": len(out) + 1, "user_id": agency_id, "est_tokens": est_tokens},
+                                                     user_id=agency_id)
         except llm_client.LLMCapExceeded:
             log.info("training shadow: agency %s is at its AI cap; using fan state", agency_id)
             return None
@@ -138,11 +154,18 @@ async def jev_routes(turns: list[dict], agency_id: str | None) -> list[dict] | N
         try:
             ans = await router.ask(st, None, mode="test", key=key)
         except Exception as e:
-            await hold.done(0, tokens_in=None, ok=False, error=type(e).__name__,
-                            latency_ms=int((time.monotonic() - t0) * 1000))
+            cause = e.__cause__ or e.__context__
+            err_text = f"{type(e).__name__} {e} {type(cause).__name__ if cause else ''} {cause or ''}".lower()
+            pre_dispatch = (
+                any(w in err_text for w in ("connecterror", "connection refused", "name or service", "nodename nor servname", "no api key"))
+                and not any(w in err_text for w in ("timeout", "timed out", "read", "reset", "502", "503", "504"))
+            )
+            billed_mc = 0 if pre_dispatch else est_mc
+            await hold.done(billed_mc, tokens_in=None if pre_dispatch else est_tokens, ok=False,
+                            error=type(e).__name__, latency_ms=int((time.monotonic() - t0) * 1000))
             log.warning("training shadow: Jev failed (%s); using fan state", type(e).__name__)
             return None
-        await hold.done(RESERVE_MC, tokens_in=None, ok=True, latency_ms=int((time.monotonic() - t0) * 1000))
+        await hold.done(est_mc, tokens_in=est_tokens, ok=True, latency_ms=int((time.monotonic() - t0) * 1000))
         fired = router.fired(ans.answers, "test")
         pend = _pending(older) != "none"
         d = decide_turn(Facts(fired=fired, intensity=ans.intensity, pending_offer=pend, pending_tease=False,

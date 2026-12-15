@@ -247,6 +247,7 @@ export interface VaultDescribePlan {
   limit?: number;
   undescribed_photos?: number;
   undescribed_videos?: number;
+  media_ids?: number[];
 }
 
 export function useDescribePlan(accountId: string | null, promptVersion: PromptVersion, aiMedia = false) {
@@ -262,7 +263,7 @@ export function useDescribePlan(accountId: string | null, promptVersion: PromptV
       );
       if (aiMedia && (plan?.scope !== "ai_media" || typeof plan.model !== "string" ||
         !Number.isSafeInteger(plan.refresh_photos) || !Number.isSafeInteger(plan.refresh_videos) ||
-        plan.refresh_photos! < plan.undescribed_photos! || plan.refresh_videos! < plan.undescribed_videos! ||
+        plan.refresh_photos! < 0 || plan.refresh_videos! < 0 ||
         plan.refresh_photos! + plan.refresh_videos! > plan.total ||
         !Number.isSafeInteger(plan.undescribed_photos) || !Number.isSafeInteger(plan.undescribed_videos) ||
         plan.undescribed_photos! < 0 || plan.undescribed_videos! < 0 ||

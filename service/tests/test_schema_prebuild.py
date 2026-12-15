@@ -286,6 +286,81 @@ def test_prebuild_interrupts_over_budget_index_build() -> None:
         assert _cli(_harness.DB_PATH).returncode == 0
 
 
+def test_prebuild_index_cap_stays_under_the_live_relays_write_wait() -> None:
+    from db import prebuild
+    assert prebuild.DEFAULT_STMT_TIMEOUT_S == 15.0 and prebuild.DEFAULT_STMT_TIMEOUT_S < 30
+
+
+def test_prebuild_yields_between_consecutive_index_builds() -> None:
+    from db import schema_catchup
+
+    assert schema_catchup.PREBUILD_YIELD_S >= 1.0
+    ixs = ("ix_runs_account_started", "ix_runs_kind_started")
+    _sql(*(f"DROP INDEX IF EXISTS {ix}" for ix in ixs))
+    eng = schema_catchup.schema_sync_engine(_harness.DB_PATH, busy_timeout_ms=5000)
+    events: list[tuple[str, float]] = []
+    stop = threading.Event()
+    errors: list[str] = []
+    write_ts: list[float] = []
+
+    def writer() -> None:
+        w = sqlite3.connect(str(_harness.DB_PATH), timeout=5, isolation_level=None)
+        try:
+            w.execute("PRAGMA busy_timeout=5000")
+            while not stop.is_set():
+                try:
+                    w.execute("INSERT INTO relay_events (at, kind) VALUES (datetime('now'), 'boot')")
+                    write_ts.append(time.monotonic())
+                except sqlite3.OperationalError as e:
+                    errors.append(str(e))
+                time.sleep(0.01)
+        finally:
+            w.close()
+
+    t = threading.Thread(target=writer)
+    t.start()
+    try:
+        schema_catchup.catch_up_schema(
+            eng,
+            perf=True,
+            prebuild=True,
+            report=lambda kind, name, _tbl, _s: events.append((f"done:{name}", time.monotonic())) if name in ixs else None,
+            before_index=lambda tbl, _sch: events.append((f"before:{tbl}", time.monotonic())) if tbl == "automation_runs" else None,
+            yield_s=0.35,
+            yield_after_s=0.0,
+        )
+    finally:
+        stop.set()
+        t.join()
+        eng.dispose()
+        _sql("DELETE FROM relay_events")
+
+    assert not errors, errors[:3]
+    done_ix = [i for i, (tag, _) in enumerate(events) if tag.startswith("done:")]
+    assert len(done_ix) == 2, events
+    t_after_first = events[done_ix[0]][1]
+    before_second = [ts for tag, ts in events[done_ix[0] + 1:done_ix[1]] if tag.startswith("before:")]
+    assert len(before_second) == 1, events
+    gap = before_second[0] - t_after_first
+    assert gap >= 0.30, f"expected writer yield >=0.30s, got {gap:.3f}s"
+    assert any(t_after_first < ts < before_second[0] for ts in write_ts), "concurrent writer did not commit during yield"
+
+
+def test_prebuild_sets_idle_io_priority_on_linux() -> None:
+    import platform
+    if sys.platform != "linux" or platform.machine() not in ("x86_64", "aarch64"):
+        return
+    get_nr = 252 if platform.machine() == "x86_64" else 31
+    probe = (
+        "import ctypes, subprocess, sys; from db import prebuild; prebuild._set_idle_io(); "
+        f"c = ctypes.CDLL('libc.so.6'); print(c.syscall({get_nr}, 1, 0) >> 13); "
+        f"subprocess.run([sys.executable, '-c', \"import ctypes; print(ctypes.CDLL('libc.so.6').syscall({get_nr}, 1, 0) >> 13)\"], check=True)"
+    )
+    out = subprocess.run([sys.executable, "-c", probe], cwd=SERVICE, capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert out.stdout.strip().splitlines() == ["3", "3"], out.stdout
+
+
 def main() -> int:
     cases = [v for k, v in globals().items() if k.startswith("test_") and callable(v)]
     for case in cases:
@@ -297,8 +372,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-def test_prebuild_index_cap_stays_under_the_live_relays_write_wait():
-    from db import prebuild
-    assert 0 < prebuild.DEFAULT_STMT_TIMEOUT_S < 30

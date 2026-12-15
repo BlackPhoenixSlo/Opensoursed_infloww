@@ -14,13 +14,17 @@ from itertools import count  # noqa: E402
 from sqlalchemy import select, update  # noqa: E402
 
 import auto_mute_wiring  # noqa: E402,F401
+import accounts as account_registry  # noqa: E402
 import automation_executor as ax  # noqa: E402
+import cell_mode  # noqa: E402
 import relay_hooks  # noqa: E402
 from automations import auto_mute_never_buyers as amn  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
-    Account, AutoMute, Fan, MassRun, Message, ScrapeHistory, Transaction, User, UserAccount, UserSetting,
+    Account, AutoMute, Fan, MassRun, Message, ScheduledJob, ScrapeHistory, Transaction, User, UserAccount, UserSetting,
 )
+
+os.environ["MANUAL_PPV_LEVELS"] = "1"
 
 _REAL_PACED = ax.of_write_paced
 _REAL_MAKE_CLIENT = ax._make_client
@@ -28,17 +32,39 @@ _REAL_BUDGET = amn._MAX_WRITES_PER_RUN
 _IDS = count(1)
 _MSG = count(5_000_000)
 PURPOSES: list = []
+TRIES: list = []
 FIRED: list = []
 _PACED = {"in": False}
 BEFORE: list = []
 
 
 class FakeOF:
-    def __init__(self, *, refuse=False, during=None, raise_on=()):
+    def __init__(self, *, refuse=False, during=None, raise_on=(), raise_exc=None,
+                 users=None, chats=None):
         self.calls: list[tuple] = []
         self.refuse = refuse
         self.during = during
         self.raise_on = set(raise_on)
+        self.raise_exc = raise_exc
+        self.users = users
+        self.chats = chats or {}
+
+    def list_users(self, user_ids, *, view="m"):
+        assert view == "x", view
+        if isinstance(self.users, Exception):
+            raise self.users
+        if self.users is not None:
+            return {str(u): self.users[int(u)] for u in user_ids if int(u) in self.users}
+        return {str(u): {"id": int(u), "subscribedOnData": {"totalSumm": 0, "subscribesSumm": 0}}
+                for u in user_ids}
+
+    def get_chat(self, chat_id):
+        val = self.chats.get(int(chat_id), False)
+        if isinstance(val, Exception):
+            raise val
+        if isinstance(val, dict):
+            return val
+        return {"withUser": {"id": int(chat_id)}, "isMutedNotifications": val}
 
     def _call(self, name, fan):
         assert _PACED["in"], f"{name} outside of_write_paced"
@@ -46,8 +72,10 @@ class FakeOF:
         if self.during is not None:
             self.during(name, int(fan))
         if int(fan) in self.raise_on:
-            raise RuntimeError("connection dropped")
+            raise (self.raise_exc if self.raise_exc is not None else RuntimeError("connection dropped"))
         refused = self.refuse is True or (isinstance(self.refuse, set) and int(fan) in self.refuse)
+        if not refused:
+            self.chats[int(fan)] = name == "mute_chat"
         return {"success": False} if refused else {"success": True}
 
     def mute_chat(self, chat_id):
@@ -59,6 +87,7 @@ class FakeOF:
 
 async def _unpaced(account_id, fn, **kw):
     PURPOSES.append(kw.get("send_purpose"))
+    TRIES.append(kw.get("tries"))
     _PACED["in"] = True
     if BEFORE:
         await BEFORE.pop(0)()
@@ -73,9 +102,11 @@ def _record(aid, chat_id, muted):
 
 
 def _use(fake):
+    os.environ["MANUAL_PPV_LEVELS"] = "1"
     ax._make_client = lambda account_id: fake
     ax.of_write_paced = _unpaced
     PURPOSES.clear()
+    TRIES.clear()
     FIRED.clear()
     BEFORE.clear()
     relay_hooks.mute.append(_record)
@@ -269,8 +300,8 @@ async def case_run_line_logged():
         await _run(aid)
         await _fan(aid, 191)
         await _run(aid)
-        assert lines == [f"auto_mute_run account={aid} muted=0 unmuted=0 by_hand=0 failed=0",
-                         f"auto_mute_run account={aid} muted=0 unmuted=0 by_hand=0 failed=0"], lines
+        assert lines == [f"auto_mute_run account={aid} muted=0 unmuted=0 by_hand=0 failed=0 writes=0",
+                         f"auto_mute_run account={aid} muted=0 unmuted=0 by_hand=0 failed=0 writes=0"], lines
         assert fake.calls == []
     finally:
         amn.log.removeHandler(grab)
@@ -278,8 +309,10 @@ async def case_run_line_logged():
         _restore()
 
 
-
-async def case_tick_needs_the_host_env():
+async def case_tick_run_and_hook_need_the_host_env():
+    fake = _use(FakeOF())
+    aid = await _account()
+    await _fan(aid, 201)
     os.environ.pop("MANUAL_PPV_LEVELS", None)
     called: list[str] = []
     real = amn._live_ids
@@ -292,8 +325,79 @@ async def case_tick_needs_the_host_env():
     try:
         assert await amn.tick() == {"live": 0, "enqueued": 0}
         assert called == []
+        stats = await _run(aid)
+        assert stats == {"status": "skipped", "reason": "levels_off"}, stats
+        assert fake.calls == []
+        relay_hooks.fire_mute(201, False, account_id=aid)
+        await _settle()
+        assert await _row(aid, 201) is None
     finally:
         amn._live_ids = real
+        os.environ["MANUAL_PPV_LEVELS"] = "1"
+        _restore()
+
+
+async def case_thread_only_scrape_does_not_re_mute_or_clear_strike():
+    fake = _use(FakeOF(chats={231: True, 232: False}))
+    try:
+        aid = await _account()
+        await _fan(aid, 231, is_muted=False)
+        await _put_row(aid, 231, "pending", attempts=1)
+        await _scraped(aid, 231, False)
+        await _fan(aid, 232, is_muted=True)
+        await _put_row(aid, 232, "muted", strikes=1)
+        await _scraped(aid, 232, True)
+        await _run(aid)
+        assert (await _row(aid, 231)).state == "muted"
+        assert await _muted(aid, 231) is True
+        assert (await _row(aid, 232)).state == "unmuted_by_hand"
+        assert await _muted(aid, 232) is False
+        assert fake.calls == [], fake.calls
+    finally:
+        _restore()
+
+
+async def case_refused_unmutes_cap():
+    fake = _use(FakeOF(refuse={251, 252, 253}))
+    try:
+        aid = await _account()
+        for fid in (251, 252, 253):
+            await _fan(aid, fid, is_muted=True, bought=1)
+            await _put_row(aid, fid, "muted")
+        for _ in range(3):
+            await _run(aid)
+        for fid in (251, 252, 253):
+            assert (await _row(aid, fid)).state == "unmute_failed", fid
+    finally:
+        _restore()
+
+
+async def case_cell_ownership_filters_tick_and_sweep():
+    fake = _use(FakeOF())
+    aid_own = await _account()
+    aid_other = await _account()
+    await _fan(aid_other, 271)
+    real_owned = cell_mode.owned_set
+    real_list = account_registry.list_accounts
+    cell_mode.owned_set = lambda: frozenset({aid_own})
+    account_registry.list_accounts = lambda: [
+        {"id": aid_own, "has_session": True},
+        {"id": aid_other, "has_session": True},
+        {"id": "missing_db_row", "has_session": True},
+    ]
+    try:
+        res = await amn.tick()
+        assert res == {"live": 1, "enqueued": 1}, res
+        async with get_session() as s:
+            kinds = (await s.execute(select(ScheduledJob.account_id).where(
+                ScheduledJob.kind == amn.KIND))).scalars().all()
+        assert kinds == [aid_own], kinds
+        stats = await _run(aid_other)
+        assert stats == {"status": "skipped", "reason": "not_owned"} and fake.calls == [], (stats, fake.calls)
+    finally:
+        cell_mode.owned_set = real_owned
+        account_registry.list_accounts = real_list
+        _restore()
 
 
 _harness.run()

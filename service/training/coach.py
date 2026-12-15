@@ -75,7 +75,7 @@ def real_compare(st: dict, earned_cents: int) -> dict | None:
             "beat": earned_cents > (o.get("spent_cents", 0) or 0)}
 
 
-async def better_reply(st: dict, persona: dict, lines: list[dict], point: dict) -> str | None:
+async def better_reply(st: dict, persona: dict, lines: list[dict], point: dict, *, redact_prompt: bool = False) -> str | None:
     from . import agency, demo
     if demo.on() or not agency.current():
         return None
@@ -105,7 +105,7 @@ async def better_reply(st: dict, persona: dict, lines: list[dict], point: dict) 
         try:
             r = await llm_client.chat(model=model, purpose=PURPOSE, account_id=None, user_id=agency.current(),
                                       messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}],
-                                      temperature=0.6, timeout_s=30, max_attempts=1)
+                                      temperature=0.6, timeout_s=30, max_attempts=1, redact_prompt=redact_prompt)
             text = (r.content or "").strip()
             if text:
                 return "\n".join(x.strip() for x in text.splitlines() if x.strip())[:400]

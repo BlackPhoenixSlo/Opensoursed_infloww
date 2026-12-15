@@ -8,7 +8,7 @@ import { RelayError } from "@/lib/relay";
 import { hirePaths, TrainingPathsContext, useHireInfo, useHireStart, useTrainingSession } from "@/lib/training";
 import { cn } from "@/lib/utils";
 import { buildPayload, hireFormReducer, INITIAL_HIRE_FORM } from "./hireTestForm";
-import TrainingChat from "./TrainingChat.tsx";   // the extension: "./TrainingChat" finds trainingChat.ts on a case-insensitive disk
+import TrainingChat from "./TrainingChat";
 import s from "./training.module.css";
 
 export function hireKey(pathname: string | null): string {

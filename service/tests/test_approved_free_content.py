@@ -227,5 +227,16 @@ async def case_transport_wait_and_retry_recheck_actual_payload():
         assert of_client.OUTBOUND_WRITE_GUARD.get() is None, "guard cannot leak into a manual send"
 
 
+async def case_send_ops_ledger_marks_unapproved_refused_not_uncertain():
+    import send_ops
+    assert send_ops.pre_wire(free.UnapprovedFreeContent())
+    assert send_ops.surely_unsent(free.UnapprovedFreeContent())
+    await approve()
+    with patch.object(send_ops, "ledger_on", return_value=True):
+        outcome, calls, row = await send()
+    assert outcome.outcome == full_ai_ppv.CLEAR and outcome.dropped == "free_content_unapproved", outcome
+    assert calls == [] and row.offer_item_ref is None and row.offer_message_id is None
+
+
 if __name__ == "__main__":
     _harness.run()

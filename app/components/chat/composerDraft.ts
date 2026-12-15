@@ -151,6 +151,13 @@ export type DraftAction =
   | { type: "clear" }
   | { type: "restore"; snapshot: ComposerDraft };
 
+function suggestedTopCents(items: readonly VaultMedia[]): number {
+  return items.reduce((max, m) => {
+    const c = m._ai?.suggested_price_cents;
+    return typeof c === "number" && c > max ? c : max;
+  }, 0);
+}
+
 export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
   switch (a.type) {
     case "pickTemplate": {
@@ -180,21 +187,20 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
       const attached = [
         ...a.picked.map((p) => {
           const had = byId.get(p.id);
-          return had ? { ...p, ...had, files: had.files ?? p.files } : p;
+          return had ? { ...p, ...had, _ai: p._ai ?? had._ai, files: had.files ?? p.files } : p;
         }),
         ...s.attached.filter((m) => m._claim),
       ];
       // A bundle is worth the HIGHEST suggested price in it; a typed price
       // stays.
-      const top = a.picked.reduce((max, m) => {
-        const c = m._ai?.suggested_price_cents;
-        return typeof c === "number" && c > max ? c : max;
-      }, 0);
+      const top = suggestedTopCents(attached);
       const next = { ...s, attached };
       if (unlinked(next, a.text)) next.replyId = null;
-      return top > 0 && (!s.price || s.priceFromPick)
-        ? { ...next, price: (top / 100).toFixed(2), priceFromPick: true, priceOpen: true }
-        : next;
+      if (!s.price || s.priceFromPick) {
+        if (top > 0) return { ...next, price: (top / 100).toFixed(2), priceFromPick: true, priceOpen: true };
+        if (s.priceFromPick) return { ...next, price: "", priceFromPick: false };
+      }
+      return next;
     }
     case "uploaded": {
       const have = new Set(s.attached.map((m) => m.id));
@@ -204,7 +210,12 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
       return { ...s, attached: a.attached };
     case "removeAttachment": {
       const attached = s.attached.filter((m) => m.id !== a.id);
-      return { ...s, attached, replyId: unlinked({ ...s, attached }, a.text) ? null : s.replyId };
+      const next = { ...s, attached, replyId: unlinked({ ...s, attached }, a.text) ? null : s.replyId };
+      if (!s.priceFromPick) return next;
+      const top = suggestedTopCents(attached);
+      return top > 0
+        ? { ...next, price: (top / 100).toFixed(2), priceFromPick: true }
+        : { ...next, price: "", priceFromPick: false };
     }
     case "setPrice":
       return { ...s, price: sanitizePriceInput(a.raw), priceFromPick: false };
@@ -401,7 +412,7 @@ export function sendIntent(draft: ComposerDraft, ctx: SendIntentContext) {
     accountId: ctx.accountId,
     fanId: String(ctx.fanId),
     quoteId: ctx.quoteId === undefined ? undefined : String(ctx.quoteId),
-    language: ctx.language,
+    language: ctx.sendTranslated || ctx.target != null ? ctx.language : null,
     target: ctx.target,
     sendTranslated: ctx.sendTranslated,
     schedule: draft.scheduleOpen ? draft.scheduleAt : "",

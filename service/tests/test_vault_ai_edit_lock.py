@@ -203,8 +203,29 @@ async def case_price_edit_roundtrip() -> None:
     assert item.suggested_price_cents is None, item.suggested_price_cents
 
 
+async def case_write_item_preserves_locked_explicitness_tier_and_edit_returns_tag_list():
+    aid = "acc_edit_tier_tags"
+    async with get_session() as s:
+        s.add(Account(id=aid))
+        s.add(VaultItem(account_id=aid, media_id=9, kind="photo", created_at=datetime.utcnow(), tags="[]"))
+        await s.commit()
+    resp = await api.edit_item(9, {"account_id": aid, "fields": {"notes": "fresh mirror"}})
+    assert resp["item"]["tags"] == [] and isinstance(resp["item"]["tags"], list), resp["item"]
+    await api.edit_item(9, {"account_id": aid, "fields": {"explicitness_tier": "suggestive"}})
+    await vault_ai_vision._write_item(
+        aid, 9,
+        describe_status="described",
+        explicitness_tier="explicit",
+        ai_fields_json=json.dumps({"description": "x", "explicitness_tier": "explicit"}),
+        search_text="x",
+    )
+    row = await _item(aid, 9)
+    assert row.explicitness_tier == "suggestive", row.explicitness_tier
+
+
 _harness.run(
     case_edit_overrides_locks_projects,
     case_rerun_respects_lock,
     case_price_edit_roundtrip,
+    case_write_item_preserves_locked_explicitness_tier_and_edit_returns_tag_list,
 )

@@ -549,6 +549,10 @@ async def _me_response(c: "ChatterIdentity | None") -> ChatterMeResp:
     if c is None:
         raise HTTPException(status_code=500, detail="chatter identity unavailable")
     owners, created = await _owners_and_created_for(c)
+    if owners:
+        from permissions import is_trainee_chatter
+        if await is_trainee_chatter(c.id, [o.user_id for o in owners]):
+            owners = [OwnerDTO(user_id=o.user_id, username="", accounts=[]) for o in owners]
     return ChatterMeResp(
         chatter_id=c.id,
         username=c.username,

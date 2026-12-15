@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { isHeadMessagesUrl } from "@/hooks/useChatMessages";
 import { wireTimingOf, type WireEntry } from "@/lib/perfResource";
 
 const URL_PART = "/api/of/v2/chats/42/messages?";
@@ -32,7 +33,19 @@ describe("wireTimingOf", () => {
     ],
     ["latest read wins", [thread(100, 400), thread(500, 900, { transferSize: 7 })], 0, { queueMs: 10, ttfbMs: 385, dlMs: 5, xferBytes: 7, overlap: 0 }],
     ["no request timing (opaque)", [thread(100, 400, { requestStart: 0, responseStart: 0 })], 0, undefined],
+    ["clamps negative queueMs from clock coarsening", [thread(100, 400, { fetchStart: 105, requestStart: 100 })], 100,
+      { queueMs: 0, ttfbMs: 295, dlMs: 5, xferBytes: 1000, overlap: 0 }],
   ])("%s", (_name, entries, since, want) => {
     expect(wireTimingOf(entries, URL_PART, since)).toEqual(want);
+  });
+
+  it("isHeadMessagesUrl ignores concurrent older-page reads and send POSTs while honoring share tokens", () => {
+    const head = entry("https://x.test/api/of/v2/chats/42/messages?limit=30&order=desc&t=tok", 100, 900, { transferSize: 4000 });
+    const older = entry("https://x.test/api/of/v2/chats/42/messages?limit=30&order=desc&before_id=99&t=tok", 120, 300, { transferSize: 200 });
+    const peek = entry("https://x.test/api/of/v2/chats/42/messages?limit=30&order=desc&peek=1", 130, 310, { transferSize: 300 });
+    const sendPost = entry("https://x.test/api/of/v2/chats/42/messages?t=tok", 140, 250, { transferSize: 150 });
+    expect(wireTimingOf([head, older, peek, sendPost], isHeadMessagesUrl(42, false), 100)).toEqual({
+      queueMs: 10, ttfbMs: 785, dlMs: 5, xferBytes: 4000, overlap: 3,
+    });
   });
 });

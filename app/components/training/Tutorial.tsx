@@ -2,10 +2,14 @@
 
 
 import { usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-export type Track = "chatter" | "team" | "hiring";
+import {
+  activeTrackOf, INITIAL_TUTORIAL, tutorialReducer, tutorialStoreKey, type SavedProgress, type Track,
+} from "./tutorialState";
+
+export type { Track };
 type Ev = "sent" | "fan-replied" | "ppv-sent" | "scored" | "drill-given" | "link-made";
 
 export interface TutorialStep {
@@ -42,19 +46,16 @@ export const TRACKS: Record<Track, TutorialStep[]> = {
 };
 
 
-const STORE = "trainingTutorial";
-type Saved = Partial<Record<Track, number | "done">>;
-
-function load(): Saved {
+function load(key: string): SavedProgress {
   try {
-    const v = JSON.parse(window.localStorage.getItem(STORE) || "{}");
+    const v = JSON.parse(window.localStorage.getItem(key) || "{}");
     return v && typeof v === "object" ? v : {};
   } catch {
     return {};
   }
 }
-function save(v: Saved) {
-  try { window.localStorage.setItem(STORE, JSON.stringify(v)); } catch { }
+function save(key: string, v: SavedProgress) {
+  try { window.localStorage.setItem(key, JSON.stringify(v)); } catch { }
 }
 
 const EVENT = "training-tutorial";
@@ -62,10 +63,12 @@ export function tutorialEvent(e: Ev) {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(EVENT, { detail: e }));
 }
 const REPLAY = "training-tutorial-replay";
-export function replayTutorial(track: Track) {
-  const v = load();
+let lastStoreKey = tutorialStoreKey();
+export function replayTutorial(track: Track, principalKey?: string | null) {
+  const key = principalKey !== undefined ? tutorialStoreKey(principalKey) : lastStoreKey;
+  const v = load(key);
   v[track] = 0;
-  save(v);
+  save(key, v);
   window.dispatchEvent(new CustomEvent(REPLAY, { detail: track }));
 }
 
@@ -96,40 +99,46 @@ const CSS = `
 @media (prefers-reduced-motion: reduce) { .tut-pulse, [class*="tut-bob"] { animation: none; } }
 `;
 
-export function TrainingTutorial({ trainer, applicant = false }: { trainer: boolean; applicant?: boolean }) {
+export function TrainingTutorial({ trainer, applicant = false, principalKey }: { trainer: boolean; applicant?: boolean; principalKey?: string | null }) {
   const path = usePathname() ?? "";
   const params = useSearchParams();
+  const storeKey = tutorialStoreKey(principalKey);
   const here = applicant ? null : trackFor(path, new URLSearchParams(params?.toString() ?? ""), trainer);
-  const [saved, setSaved] = useState<Saved | null>(null);
-  const [active, setActive] = useState<Track | null>(null);
+  const [state, dispatch] = useReducer(tutorialReducer, INITIAL_TUTORIAL);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSaved(load());
-    const onReplay = (e: Event) => { setSaved(load()); setActive((e as CustomEvent<Track>).detail); };
+    lastStoreKey = storeKey;
+    dispatch({ type: "load", saved: load(storeKey) });
+    const onReplay = (e: Event) => {
+      const track = (e as CustomEvent<Track>).detail;
+      const cur = { ...load(storeKey), [track]: 0 };
+      save(storeKey, cur);
+      dispatch({ type: "replay", track, saved: cur });
+    };
     window.addEventListener(REPLAY, onReplay);
     return () => window.removeEventListener(REPLAY, onReplay);
-  }, []);
+  }, [storeKey]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (!saved || !here) { if (saved && !here) setActive(null); return; }
-    const v = saved[here];
-    setActive(v === "done" ? null : here);
-    if (v === undefined) { const n = { ...saved, [here]: 0 }; save(n); setSaved(n); }
-  }, [saved, here]);
+    if (!state.loaded || !here) return;
+    if (state.saved[here] === undefined) {
+      save(storeKey, { ...state.saved, [here]: 0 });
+    }
+    dispatch({ type: "syncRoute", track: here });
+  }, [state.loaded, state.saved, here, storeKey]);
 
-  const at = active && saved ? saved[active] : undefined;
+  const active = activeTrackOf(state, here);
+  const at = active ? state.saved[active] : undefined;
   const idx = typeof at === "number" ? at : -1;
   const steps = active ? TRACKS[active] : [];
   const step = idx >= 0 ? steps[idx] : undefined;
 
   const move = useCallback((to: number | "done") => {
     if (!active) return;
-    const n = { ...load(), [active]: to === "done" || to >= steps.length ? "done" : to } as Saved;
-    save(n);
-    setSaved(n);
-  }, [active, steps.length]);
+    const nextVal: number | "done" = to === "done" || to >= steps.length ? "done" : to;
+    save(storeKey, { ...load(storeKey), [active]: nextVal });
+    dispatch({ type: "move", track: active, to, length: steps.length });
+  }, [active, steps.length, storeKey]);
   const advance = useCallback(() => move(idx + 1 >= steps.length ? "done" : idx + 1), [move, idx, steps.length]);
 
   useEffect(() => {

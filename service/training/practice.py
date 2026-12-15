@@ -78,33 +78,44 @@ def _swap_name(text: str, real: list[str], persona: str) -> str:
 def copy_scripts(scripts: list[dict], real_names: list[str], persona_name: str) -> list[dict]:
     out = []
     k = 0
-    for s in scripts or []:
+    for s in (scripts or [])[:20]:
         if not isinstance(s, dict) or not isinstance(s.get("blocks"), list):
             continue
-        new = {"id": f"practice_{s.get('id') or len(out) + 1}", "blocks": []}
-        for b in s["blocks"]:
-            if not isinstance(b, dict) or not isinstance(b.get("n"), int):
+        raw_id = str(s.get("id") or len(out) + 1).strip()[:50] or str(len(out) + 1)
+        sid = raw_id if raw_id.startswith("practice_") else f"practice_{raw_id}"
+        new = {"id": sid, "blocks": []}
+        for b in s["blocks"][:30]:
+            if not isinstance(b, dict) or not isinstance(b.get("n"), int) or isinstance(b.get("n"), bool):
                 continue
-            nb: dict[str, Any] = {"n": b["n"], "wait": b.get("wait") or "his_reply", "say": []}
-            for line in b.get("say") or []:
+            wait = b.get("wait") if b.get("wait") in ("his_reply", "purchase") else "his_reply"
+            nb: dict[str, Any] = {"n": b["n"], "wait": wait, "say": []}
+            for line in (b.get("say") or [])[:20]:
                 if not isinstance(line, dict):
                     continue
-                nl: dict[str, Any] = {"text": _swap_name(str(line.get("text") or ""), real_names, persona_name)}
+                nl: dict[str, Any] = {"text": _swap_name(str(line.get("text") or "")[:1000], real_names, persona_name)}
                 if line.get("free_media"):
                     nl["free_media"] = ["v6"]
                 nb["say"].append(nl)
             card = b.get("card")
             if isinstance(card, dict):
-                n_media = max(1, min(3, len(card.get("media") or []) or 1))
-                media = [_PAID_IDS[(k + i) % len(_PAID_IDS)] for i in range(n_media)]
-                k += n_media
-                nb["card"] = {"caption": _swap_name(str(card.get("caption") or ""), real_names, persona_name),
-                              "price_cents": int(card.get("price_cents") or 1000),
+                keep_media = valid_media(card.get("media"))
+                if keep_media:
+                    media = keep_media[:3]
+                else:
+                    n_media = max(1, min(3, len(card.get("media") or []) or 1))
+                    media = [_PAID_IDS[(k + i) % len(_PAID_IDS)] for i in range(n_media)]
+                    k += n_media
+                try:
+                    price = max(0, min(20000, int(card.get("price_cents") or 1000)))
+                except (TypeError, ValueError):
+                    price = 1000
+                nb["card"] = {"caption": _swap_name(str(card.get("caption") or "")[:1000], real_names, persona_name),
+                              "price_cents": price,
                               "media": media,
                               "content_note": "; ".join(v["note"] for v in VAULT if v["id"] in media)}
-            if b.get("after"):
-                nb["after"] = [{"text": _swap_name(str(a.get("text") or ""), real_names, persona_name)}
-                               for a in b["after"] if isinstance(a, dict)]
+            if isinstance(b.get("after"), list) and b["after"]:
+                nb["after"] = [{"text": _swap_name(str(a.get("text") or "")[:1000], real_names, persona_name)}
+                               for a in b["after"][:10] if isinstance(a, dict)]
             new["blocks"].append(nb)
         if new["blocks"]:
             out.append(new)

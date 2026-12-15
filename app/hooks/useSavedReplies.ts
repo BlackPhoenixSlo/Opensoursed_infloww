@@ -215,7 +215,7 @@ export interface SavedReplyCopyResult extends CopyCounts {
   cells?: CopyCell[];
 }
 
-interface CopySource { replies: unknown[]; sequences: unknown[] }
+interface CopySource { replies: unknown[]; sequences: unknown[]; agency_token?: string }
 
 async function copyAcrossCells({ fromAccountIds, toAccountIds, allCreators, ids }: SavedReplyCopy): Promise<SavedReplyCopyResult> {
   const m = await loadCellMap();
@@ -226,9 +226,14 @@ async function copyAcrossCells({ fromAccountIds, toAccountIds, allCreators, ids 
     "/admin/saved-replies/copy-source", { account_id: id, ids }, { accountId: id })));
   const replies = read.flatMap((r) => r.replies);
   const sequences = read.flatMap((r) => r.sequences);
+  const agencyTokens = read.map((r) => r.agency_token).filter((t): t is string => !!t);
   const { mergeCopies, writeByCell } = await import("@/lib/cellWrites");
   const results = await writeByCell(m, targets, (cell, accounts) => relay.post<CopyCounts>(
-    "/admin/saved-replies/copy", { from_account_ids: from, to_account_ids: accounts, replies, sequences }, { cellId: cell }));
+    "/admin/saved-replies/copy", {
+      from_account_ids: from, to_account_ids: accounts, replies, sequences,
+      ...(allCreators ? { filter_agency: true } : {}),
+      ...(agencyTokens.length ? { agency_tokens: agencyTokens } : {}),
+    }, { cellId: cell }));
   return mergeCopies(results);
 }
 

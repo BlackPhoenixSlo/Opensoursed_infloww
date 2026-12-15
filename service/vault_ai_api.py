@@ -1102,25 +1102,47 @@ async def reorder(payload: dict = Body(...)) -> dict[str, Any]:
     await assert_media_visible(account_id, *(mid for mid, _ in rows))
     n = 0
     async with get_session() as s:
+        internal_folder = None
+        of_members: set[int] | None = None
         if folder_id is not None:
             from vault_free_content import CREATED_BY as FREE_CREATOR
-            approval_folder = (await s.execute(select(VaultFolder.id).where(
-                VaultFolder.account_id == account_id, VaultFolder.id == int(folder_id),
-                VaultFolder.created_by == FREE_CREATOR))).first()
-            if approval_folder:
+            fid_int = int(folder_id)
+            internal_folder = (await s.execute(select(VaultFolder.id, VaultFolder.created_by).where(
+                VaultFolder.account_id == account_id, VaultFolder.id == fid_int))).first()
+            if internal_folder and internal_folder[1] == FREE_CREATOR:
                 raise HTTPException(status_code=400, detail={"error": "use_approved_free_folder"})
+            if internal_folder is None and rows:
+                from vault_of_folders_decide import parse_folder_ids
+                item_rows = (await s.execute(select(VaultItem.media_id, VaultItem.of_folder_ids).where(
+                    VaultItem.account_id == account_id,
+                    VaultItem.media_id.in_([mid for mid, _ in rows])))).all()
+                of_members = {int(mid) for mid, raw in item_rows if fid_int in parse_folder_ids(raw)}
         for mid, mo in rows:
             # Upsert: an OF-folder item has no membership row, so insert the order row if missing.
             if folder_id is not None:
-                await s.execute(
-                    sqlite_insert(VaultFolderItem)
-                    .values(account_id=account_id, folder_id=int(folder_id),
-                            media_id=mid, manual_order=mo)
-                    .on_conflict_do_update(
-                        index_elements=["account_id", "folder_id", "media_id"],
-                        set_={"manual_order": mo},
+                fid_int = int(folder_id)
+                if internal_folder is not None:
+                    res = await s.execute(
+                        update(VaultFolderItem)
+                        .where(VaultFolderItem.account_id == account_id,
+                               VaultFolderItem.folder_id == fid_int,
+                               VaultFolderItem.media_id == mid)
+                        .values(manual_order=mo)
                     )
-                )
+                    if not res.rowcount:
+                        continue
+                else:
+                    if of_members is not None and mid not in of_members:
+                        continue
+                    await s.execute(
+                        sqlite_insert(VaultFolderItem)
+                        .values(account_id=account_id, folder_id=fid_int,
+                                media_id=mid, manual_order=mo)
+                        .on_conflict_do_update(
+                            index_elements=["account_id", "folder_id", "media_id"],
+                            set_={"manual_order": mo},
+                        )
+                    )
             else:
                 await s.execute(
                     update(VaultItem)
@@ -1465,6 +1487,8 @@ _EDITABLE_FIELDS = (
 
 def _item_edit_view(item: VaultItem, locked: list[str]) -> dict[str, Any]:
     fields = _ai_fields_view(item)
+    raw_tags = effective_value(item, "tags", default=[])
+    tags = raw_tags if isinstance(raw_tags, list) else normalize_tags(raw_tags)
     return {
         "media_id": item.media_id,
         "id": item.media_id,
@@ -1472,7 +1496,7 @@ def _item_edit_view(item: VaultItem, locked: list[str]) -> dict[str, Any]:
         "description": effective_value(item, "description"),
         "notes": item.notes,
         "video_description": item.video_description,
-        "tags": effective_value(item, "tags", default=[]),
+        "tags": tags,
         "explicitness_tier": effective_value(item, "explicitness_tier"),
         "suggested_caption": effective_value(item, "suggested_caption"),
         "suggested_script": effective_value(item, "suggested_script"),

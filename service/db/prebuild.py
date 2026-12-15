@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import logging
 import os
+import platform
 import sqlite3
 import subprocess
 import sys
@@ -24,6 +26,16 @@ for p in sys.argv[1:]:
 """
 
 
+def _set_idle_io() -> None:
+    if sys.platform != "linux":
+        return
+    nr = {"x86_64": 251, "aarch64": 30}.get(platform.machine())
+    if nr is None:
+        return
+    with contextlib.suppress(OSError, AttributeError):
+        ctypes.CDLL("libc.so.6").syscall(nr, 1, 0, 3 << 13)
+
+
 def _env_nonneg(name: str, default: float) -> float:
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
@@ -43,6 +55,7 @@ def main(argv: list[str]) -> int:
     total_s = _env_nonneg("OI_PREBUILD_TOTAL_S", 0.0)
     with contextlib.suppress(OSError):
         os.nice(10)
+    _set_idle_io()
     path = Path(argv[0]).resolve()
     if not path.is_file():
         log.info("prebuild: %s missing, nothing to do", path)
@@ -79,7 +92,12 @@ def main(argv: list[str]) -> int:
             return
         warmed.add(db)
         files = [p for p in (db, db.with_name(db.name + "-wal")) if p.is_file()]
-        left = max(1.0, t0 + total_s - time.monotonic()) if total_s > 0 else None
+        if total_s > 0:
+            left: float | None = t0 + total_s - time.monotonic()
+            if left <= 0:
+                return
+        else:
+            left = None
         w0 = time.monotonic()
         try:
             # A child process: a second fd closed in this one would drop SQLite's POSIX locks on the DB.

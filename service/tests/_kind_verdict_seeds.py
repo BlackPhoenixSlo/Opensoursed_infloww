@@ -203,6 +203,14 @@ class OFStandIn:
         self.calls.append("get_user")
         return {"id": int(fan_id), "subscribePrice": 0}
 
+    def list_users(self, user_ids, *, view="m"):
+        self.calls.append("list_users")
+        return {str(u): {"id": int(u), "subscribedOnData": {"totalSumm": 0, "subscribesSumm": 0}} for u in user_ids}
+
+    def get_chat(self, chat_id):
+        self.calls.append("get_chat")
+        return {"withUser": {"id": int(chat_id)}, "isMutedNotifications": False}
+
     def follow_user(self, fan_id):
         self.calls.append("follow_user")
         return {"success": True}

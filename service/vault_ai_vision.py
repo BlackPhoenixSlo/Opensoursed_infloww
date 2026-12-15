@@ -252,16 +252,18 @@ def _assert_vision_model(model: str) -> None:
 
 
 async def _write_item(account_id: str, media_id: int, *, legacy: bool = False, **vals: Any) -> None:
-    async with get_session() as s:
+    from db.of_writer import immediate_session
+    async with immediate_session() as s:
         if "ai_fields_json" in vals:
-            cur = await s.get(VaultItem, (account_id, media_id), with_for_update=True)
+            cur = await s.get(VaultItem, (account_id, media_id))
             if cur is not None:
                 locked = set(load_json(cur.locked_fields_json, []) or [])
                 vals["ai_fields_json"] = vault_jev_pass.keep_current(
                     cur.ai_fields_json, vals["ai_fields_json"], locked)
                 if not legacy and vals.get("describe_status") == "described":
                     for column, field in (("tags", "tags"), ("description", "description"),
-                                          ("video_description", "description")):
+                                          ("video_description", "description"),
+                                          (vault_jev_flags.TIER_COLUMN, vault_jev_flags.TIER_COLUMN)):
                         if field in locked:
                             vals.pop(column, None)
                     if "search_text" in locked:
@@ -272,7 +274,6 @@ async def _write_item(account_id: str, media_id: int, *, legacy: bool = False, *
         if not legacy and vals.get("describe_status") not in (None, "described"):
             statement = statement.where(VaultItem.describe_status.isnot("described"))
         await s.execute(statement.values(**vals))
-        await s.commit()
     if vals.get("describe_status") == "described":
         from vault_standard_folders import after_analysis
         await after_analysis(account_id, media_id)
@@ -783,6 +784,8 @@ async def _describe_one(account_id: str, media_id: int, model: str = DEFAULT_DES
         attempts.append({"model": attempt_model, "outcome": outcome, "ms": int((time.monotonic() - t0) * 1000)})
         if outcome in ("ok", BLANK_FRAME):
             break
+        if attempt_model == REFRESH_MODEL and refresh_mark(model, attempts, resumed) == DESCRIBE_CHAIN[0]:
+            await _mark_refresh_refused(account_id, media_id, model, attempts, resumed)
 
     if not data and attempts and all(a["outcome"].startswith("key_") for a in attempts):
         raise key_error
@@ -954,13 +957,20 @@ async def describe_one(payload: dict = Body(...)) -> dict[str, Any]:
     if budget["capped"]:
         return {"media_id": media_id, "ok": False, "status": "capped",
                 "detail": budget["blocked_reason"]}
-    plan, _index = await _reuse(account_id, [media_id], flags=False, leads=True, keyless=keyless)
-    res = await _lead(
-        account_id, media_id,
-        _describe_and_flag(account_id, media_id, model=model,
-                           prompt_version=str(payload.get("prompt_version") or "v2"),
-                           frames=payload.get("frames"), keyless=keyless),
-        plan.followers.get(media_id, []), partial(_copy_describe, keyless=keyless), [])
+    item_key = (account_id, media_id)
+    if account_id in _describe_running or item_key in _item_describing:
+        raise HTTPException(status_code=409, detail={"error": "describe_already_running"})
+    _item_describing.add(item_key)
+    try:
+        plan, _index = await _reuse(account_id, [media_id], flags=False, leads=True, keyless=keyless)
+        res = await _lead(
+            account_id, media_id,
+            _describe_and_flag(account_id, media_id, model=model,
+                               prompt_version=str(payload.get("prompt_version") or "v2"),
+                               frames=payload.get("frames"), keyless=keyless),
+            plan.followers.get(media_id, []), partial(_copy_describe, keyless=keyless), [])
+    finally:
+        _item_describing.discard(item_key)
     if res.get("extra"):
         from vault_ai_api import visible_ids
         seen = await visible_ids(account_id, [e["media_id"] for e in res["extra"]])
@@ -969,6 +979,7 @@ async def describe_one(payload: dict = Body(...)) -> dict[str, Any]:
 
 
 _describe_running: set[str] = set()
+_item_describing: set[tuple[str, int]] = set()
 _describe_progress: dict[str, dict[str, Any]] = {}
 # Describe latency is ~24 tok/s of output (~14 s/item), so throughput only scales with parallelism; the global gate still caps total at 8
 _DESCRIBE_CONCURRENCY = 8
@@ -999,7 +1010,8 @@ def _estimate_cents(model: str, images: int) -> float:
     return llm_client._cost_millicents(model, tokens_in, llm_client._ASSUMED_OUTPUT_TOKENS) / llm_client._MILLICENTS_PER_CENT
 
 
-async def _model_rate_cents(account_id: str, model: str, photos: int, videos: int) -> tuple[float, bool]:
+async def _model_rate_cents(account_id: str, model: str, photos: int, videos: int,
+                            video_frames: Collection[int] | None = None) -> tuple[float, bool]:
     from db.models import GrokCall
     since = datetime.utcnow() - timedelta(days=RATE_DAYS)
     async with get_session() as s:
@@ -1008,7 +1020,13 @@ async def _model_rate_cents(account_id: str, model: str, photos: int, videos: in
             GrokCall.model == model, GrokCall.cost_cents.is_not(None), GrokCall.called_at >= since))).one()
     if int(calls or 0) >= RATE_MIN_ITEMS:
         return round(int(units or 0) / llm_client._MILLICENTS_PER_CENT / int(calls), 3), True
-    photo, video = _estimate_cents(model, 1), _estimate_cents(model, _frames_for_duration(None))
+    photo = _estimate_cents(model, 1)
+    if video_frames is not None:
+        v_list = list(video_frames)
+        n = photos + len(v_list)
+        total_cents = photo * photos + sum(_estimate_cents(model, f) for f in v_list)
+        return round(total_cents / n if n else photo, 3), False
+    video = _estimate_cents(model, _frames_for_duration(None))
     n = photos + videos
     return round((photo * photos + video * videos) / n if n else photo, 3), False
 
@@ -1028,7 +1046,8 @@ async def _run_describe_all(account_id: str, mode: DescribeMode,
                             prompt_version: str = "v2",
                             model: str = DEFAULT_DESCRIBE_MODEL, limit: int = 0,
                             target: int = 0,
-                            ai_media_ids: frozenset[int] | None = None, legacy: bool = False) -> None:
+                            ai_media_ids: frozenset[int] | None = None, legacy: bool = False,
+                            quoted_ids: frozenset[int] | None = None) -> None:
     """Background describe sweep over the rows `describe_selection(mode)` picks
     (the modes are documented there); `limit` > 0 walks only the first `limit`
     of them in priority order. `target` > 0 (mode "undescribed"): the Describe
@@ -1037,6 +1056,9 @@ async def _run_describe_all(account_id: str, mode: DescribeMode,
     try:
         keyless = not legacy and (model == KEYLESS_FIRST or await _keyless(account_id))
         walked, ordered = await _walk_order(account_id, mode, prompt_version, ai_media_ids, keyless)
+        if quoted_ids is not None:
+            ordered = [m for m in ordered if m in quoted_ids]
+            walked = set(ordered)
         terminal: set[int] = set()
         remaining = 0
         if target > 0:
@@ -1118,7 +1140,7 @@ def claim_flags(account_id: str) -> bool:
 
 
 async def _claim_describe(account_id: str, model: str) -> dict[str, Any]:
-    if account_id in _describe_running:
+    if account_id in _describe_running or any(aid == account_id for aid, _ in _item_describing):
         raise HTTPException(status_code=409, detail={"error": "describe_already_running"})
     _describe_running.add(account_id)
     try:
@@ -1227,10 +1249,30 @@ async def _start_describe_all(payload: dict, *, ai_media_only: bool) -> dict[str
     elif model == REFRESH_MODEL:
         raise HTTPException(status_code=400, detail={"error": "invalid_model_refresh"})
     model = _effective_model(model, keyless)
+    expected_model = payload.get("expected_model")
+    if expected_model is not None and str(expected_model) != model:
+        raise HTTPException(status_code=409, detail={"error": "describe_plan_changed", "model": model})
+    raw_quoted = payload.get("quoted_ids")
+    quoted_ids: frozenset[int] | None = None
+    if raw_quoted is not None:
+        if not isinstance(raw_quoted, list) or any(type(x) is not int for x in raw_quoted):
+            raise HTTPException(status_code=400, detail={"error": "bad_quoted_ids"})
+        if ai_media_only and len(raw_quoted) > DESCRIBE_MAX_DEFAULT:
+            raise HTTPException(status_code=400, detail={"error": "bad_quoted_ids"})
+        quoted_ids = frozenset(raw_quoted)
     prompt_version = prompt_variant(payload.get("prompt_version"))
+    if quoted_ids is not None and not quoted_ids:
+        out = {"account_id": account_id, "status": "done",
+               "prompt_version": prompt_version, "model": model,
+               "force": force, "restage": restage, "limit": limit}
+        if ai_media_only:
+            out["scope"] = "ai_media"
+        return out
     await _claim_describe(account_id, model)
     try:
-        scope = {"ai_media_ids": frozenset(await vault_ai_media.ids(account_id))} if ai_media_only else {}
+        scope: dict[str, Any] = {"ai_media_ids": frozenset(await vault_ai_media.ids(account_id))} if ai_media_only else {}
+        if quoted_ids is not None:
+            scope["quoted_ids"] = quoted_ids
         asyncio.create_task(_run_describe_all(account_id, mode, prompt_version=prompt_version,
                                               model=model, limit=limit, target=target, **scope))
     except BaseException:
@@ -1303,22 +1345,37 @@ async def _describe_all_plan(account_id: str, prompt_version: str, target: str |
     if ai_media_only:
         out["limit"] = DESCRIBE_MAX_DEFAULT
     if ai_media_only and keyless:
+        _walked, ordered = await _walk_order(account_id, "undescribed", pv, describable, keyless)
+        quoted = ordered[:DESCRIBE_MAX_DEFAULT]
+        async with get_session() as s:
+            all_rows = (await s.execute(select(VaultItem.media_id, VaultItem.kind).where(
+                VaultItem.account_id == account_id, VaultItem.media_id.in_(ordered)))).all() if ordered else []
+        by_kind = {"photo": sum(1 for _, k in all_rows if k == "photo"),
+                   "video": sum(1 for _, k in all_rows if k == "video")}
         out.update(scope="ai_media", model=KEYLESS_FIRST, cost_measured=out["cost_per_item_cents"] is not None,
-                   refresh_photos=missing.get("photo", 0), refresh_videos=missing.get("video", 0),
-                   undescribed_photos=missing.get("photo", 0), undescribed_videos=missing.get("video", 0),
+                   undescribed=by_kind["photo"] + by_kind["video"],
+                   refresh_photos=by_kind["photo"], refresh_videos=by_kind["video"],
+                   undescribed_photos=by_kind["photo"], undescribed_videos=by_kind["video"],
+                   media_ids=quoted,
                    refresh_note=REFRESH_NEEDS_KEY)
     elif ai_media_only:
         _walked, ordered = await _walk_order(account_id, "model_refresh", pv, describable, keyless)
+        quoted = ordered[:DESCRIBE_MAX_DEFAULT]
+        quoted_set = set(quoted)
         async with get_session() as s:
-            pressed = dict((await s.execute(select(VaultItem.kind, func.count()).where(
-                VaultItem.account_id == account_id, VaultItem.media_id.in_(ordered[:DESCRIBE_MAX_DEFAULT]))
-                .group_by(VaultItem.kind))).all())
+            all_rows = (await s.execute(select(VaultItem.media_id, VaultItem.kind, VaultItem.duration_seconds).where(
+                VaultItem.account_id == account_id, VaultItem.media_id.in_(ordered)))).all() if ordered else []
+        ref_photos = sum(1 for _, k, _ in all_rows if k == "photo")
+        ref_videos = sum(1 for _, k, _ in all_rows if k == "video")
+        photo_n = sum(1 for mid, k, _ in all_rows if int(mid) in quoted_set and k == "photo")
+        v_frames = [_frames_for_duration(d) for mid, k, d in all_rows if int(mid) in quoted_set and k == "video"]
         rate, measured = await _model_rate_cents(account_id, REFRESH_MODEL,
-                                                 pressed.get("photo", 0), pressed.get("video", 0))
+                                                 photo_n, len(v_frames), video_frames=v_frames)
         out.update(scope="ai_media", model=REFRESH_MODEL, cost_per_item_cents=rate, cost_measured=measured,
-                   refresh_photos=refresh.get("photo", 0), refresh_videos=refresh.get("video", 0),
+                   refresh_photos=ref_photos, refresh_videos=ref_videos,
                    undescribed_photos=missing.get("photo", 0),
-                   undescribed_videos=missing.get("video", 0))
+                   undescribed_videos=missing.get("video", 0),
+                   media_ids=quoted)
     if goal:
         cov = await describe_coverage(account_id, goal)
         out.update(target=goal, target_remaining=cov["remaining"], coverage=cov)

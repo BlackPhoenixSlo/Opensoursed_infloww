@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { useLazyModuleState } from "@/lib/lazyModule";
@@ -15,7 +15,7 @@ export function ifConfirm(
   opts: { confirmLabel?: string; danger?: boolean; focusCancel?: boolean; body?: ReactNode } = {},
 ): Promise<boolean> {
   const push = enqueue;
-  if (!push) return Promise.resolve(window.confirm(message));
+  if (!push) return Promise.resolve(opts.focusCancel ? false : window.confirm(message));
   return new Promise((resolve) => push({ id: ++nextId, alert: false, message, ...opts, resolve }));
 }
 
@@ -46,34 +46,60 @@ export function ifPrompt(
 
 export function IfConfirmHost() {
   const [queue, setQueue] = useState<Ask[]>([]);
+  const pendingRef = useRef<Ask[]>([]);
   useEffect(() => {
-    const mine = (ask: Ask) => setQueue((q) => [...q, ask]);
+    const mine = (ask: Ask) => {
+      pendingRef.current = [...pendingRef.current, ask];
+      setQueue(pendingRef.current);
+    };
     enqueue = mine;
     const cancel = enqueueIdleChunks([confirmModalMod], 3);
     return () => {
       cancel();
       if (enqueue === mine) enqueue = null;
+      const leftover = pendingRef.current;
+      pendingRef.current = [];
+      for (const a of leftover) a.resolve(false);
     };
   }, []);
   const ask = queue[0];
   const { mod, failed } = useLazyModuleState(confirmModalMod, !!ask, false);
+  const answer = (ok: boolean, value?: string) => {
+    if (!ask) return;
+    pendingRef.current = pendingRef.current.filter((a) => a !== ask);
+    setQueue(pendingRef.current);
+    ask.resolve(ok, value);
+  };
   useEffect(() => {
-    if (!ask || !failed) return;
+    if (!ask || !failed || ask.focusCancel) return;
     if (ask.alert) {
       window.alert(ask.message);
-      ask.resolve(true);
+      answer(true);
     } else if (ask.input) {
       const v = window.prompt(ask.message, ask.input.value);
-      ask.resolve(v !== null, v ?? undefined);
+      answer(v !== null, v ?? undefined);
     } else {
-      ask.resolve(window.confirm(ask.message));
+      answer(window.confirm(ask.message));
     }
-    setQueue((q) => (q[0] === ask ? q.slice(1) : q));
   }, [ask, failed]);
-  if (!ask || !mod) return null;
-  const answer = (ok: boolean, value?: string) => {
-    ask.resolve(ok, value);
-    setQueue((q) => (q[0] === ask ? q.slice(1) : q));
-  };
+  if (!ask) return null;
+  if (failed && ask.focusCancel) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        onClick={(e) => { if (e.target === e.currentTarget) answer(false); }}
+        onKeyDown={(e) => { if (e.key === "Escape") answer(false); }}
+      >
+        <div role="dialog" aria-modal="true" aria-label="Confirm" className="w-full max-w-[416px] rounded-xl bg-surface p-4 shadow-xl">
+          {ask.body ? <div>{ask.body}</div> : <p className="whitespace-pre-line break-words">{ask.message}</p>}
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" autoFocus onClick={() => answer(false)}>Cancel</button>
+            <button type="button" onClick={() => answer(true)}>{ask.confirmLabel ?? "OK"}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (!mod) return null;
   return <mod.AskModalPortal ask={ask} answer={answer} />;
 }

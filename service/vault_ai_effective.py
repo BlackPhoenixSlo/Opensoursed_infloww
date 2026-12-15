@@ -7,7 +7,6 @@ from typing import Any
 from jsonsafe import load_json
 
 TAG_CAP = 12
-U_TIER_TAGS = frozenset({"u1", "u2", "u3", "u4", "u5"})
 
 
 def normalize_tags(v: Any) -> list[str]:
@@ -19,17 +18,14 @@ def normalize_tags(v: Any) -> list[str]:
         parts = []
     out: list[str] = []
     seen: set[str] = set()
-    capped = 0
     for p in parts:
         t = str(p).strip().lower()
         if not t or t in seen:
             continue
-        if t not in U_TIER_TAGS:
-            if capped == TAG_CAP:
-                continue
-            capped += 1
         seen.add(t)
         out.append(t)
+        if len(out) == TAG_CAP:
+            break
     return out
 
 
@@ -70,6 +66,8 @@ def effective_value(item: Any, field: str, config: Any = None, *, default: Any =
         return ai
 
     legacy = getattr(item, field, None)
+    if field == "tags" and isinstance(legacy, str):
+        legacy = load_json(legacy, [])
     if not _is_blank(legacy):
         return legacy
 

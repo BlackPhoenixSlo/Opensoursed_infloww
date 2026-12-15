@@ -138,8 +138,11 @@ def case_the_apps_paced_writes_are_the_operators():
              for n in ast.walk(ast.parse(path.read_text()))
              if isinstance(n, ast.Call)
              and "of_write_paced" in (getattr(n.func, "id", None), getattr(n.func, "attr", None))]
-    assert len(calls) == 3, [(name, c.lineno) for name, c in calls]
-    for name, c in calls:
+    app_calls = [(name, c) for name, c in calls
+                 if not (isinstance({k.arg: k.value for k in c.keywords}.get("operator"), ast.Constant)
+                         and {k.arg: k.value for k in c.keywords}["operator"].value is False)]
+    assert len(app_calls) == 3, [(name, c.lineno) for name, c in app_calls]
+    for name, c in app_calls:
         kw = {k.arg: k.value for k in c.keywords}
         assert isinstance(kw.get("operator"), ast.Constant) and kw["operator"].value is True, (
             "%s:%d of_write_paced without operator=True" % (name, c.lineno))

@@ -183,6 +183,24 @@ describe("composerDraft", () => {
       const swap = { type: "pickVault" as const, text: "", picked: swapCents.map((c, i) => priced(10 + i, c)) };
       expect(run(first, ...between, swap).price).toBe(price);
     });
+    it("recalculates auto-price on removeAttachment, clears on unpriced pick, and keeps retained placeholder metadata", () => {
+      const priced = (id: number, cents: number) => media(id, { _ai: { suggested_price_cents: cents } });
+      const bundle = run(draft({}), { type: "pickVault", text: "", picked: [priced(1, 5000), priced(2, 1000)] });
+      expect(bundle.price).toBe("50.00");
+      const afterRemoveTop = run(bundle, { type: "removeAttachment", id: 1, text: "" });
+      expect(afterRemoveTop.price).toBe("10.00");
+      const afterRemoveAll = run(afterRemoveTop, { type: "removeAttachment", id: 2, text: "" });
+      expect(afterRemoveAll.price).toBe("");
+      const unpricedSwap = run(bundle, { type: "pickVault", text: "", picked: [media(9)] });
+      expect(unpricedSwap.price).toBe("");
+      const placeholderKeep = run(
+        run(draft({}), { type: "pickVault", text: "", picked: [priced(1, 5000)] }),
+        { type: "pickVault", text: "", picked: [media(1), priced(2, 1000)] },
+      );
+      expect(placeholderKeep.price).toBe("50.00");
+      const manualKept = run(bundle, { type: "setPrice", raw: "77" }, { type: "removeAttachment", id: 1, text: "" });
+      expect(manualKept.price).toBe("77");
+    });
   });
 });
 

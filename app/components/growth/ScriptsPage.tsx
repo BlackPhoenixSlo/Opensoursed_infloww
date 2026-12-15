@@ -556,7 +556,7 @@ export default function ScriptsPage() {
         )}
         {!allModels && <PartialCells cells={overviewQ.data?.failedCells} className="px-3 py-2 text-sm sm:px-6" />}
         {allModels ? (
-          <AllModelsView accounts={accounts} />
+          <AllModelsView accounts={accounts} sequencesOnly={seqOnly} />
         ) : (
         <>
         {view === "search" ? (

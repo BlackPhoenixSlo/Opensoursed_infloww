@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import random
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from auth import assert_account_owned, get_request_user
 from chatters import get_request_chatter
@@ -30,8 +30,13 @@ log = logging.getLogger("of-relay.training.api")
 
 MAX_TEXT = 1000
 PRICE_MIN, PRICE_MAX = 300, 20000
+PRACTICE_MSG_CAP = 200
+DAILY_SESSION_CAP = 60
+SCORING_LEASE = timedelta(minutes=3)
+HIRING_CLAIM_LEASE = timedelta(minutes=3)
 TRAINER_ROLES = {"trainer", "admin"}
-_locks: dict[int, asyncio.Lock] = {}
+_locks: dict[int, list] = {}
+_req_actor: ContextVar[Actor | None] = ContextVar("training_req_actor", default=None)
 
 
 @dataclass(frozen=True)
@@ -53,14 +58,29 @@ async def _training_on(agency_id: str) -> None:
             raise HTTPException(403, "Training is not available for this account")
 
 
-async def gate() -> None:
-    await _training_on((await _who()).agency)
+async def gate():
+    a = await _who()
+    await _training_on(a.agency)
+    agency.use(a.agency)
+    await _config(a.agency)
+    tok = _req_actor.set(a)
+    try:
+        yield
+    finally:
+        _req_actor.reset(tok)
 
 
 router = APIRouter(dependencies=[Depends(gate)])
 
 
 async def actor() -> Actor:
+    if (ap := applicant.get()) is not None:
+        await _training_on(ap.agency)
+        agency.use(ap.agency)
+        await _config(ap.agency)
+        return ap
+    if (cached := _req_actor.get()) is not None:
+        return cached
     a = await _who()
     await _training_on(a.agency)
     agency.use(a.agency)
@@ -145,11 +165,15 @@ async def _lines(sid: int) -> list[TrainingMessage]:
                                      .order_by(TrainingMessage.visible_at, TrainingMessage.id))).scalars())
 
 
-def _as_dict(m: TrainingMessage) -> dict:
+def _as_dict(m: TrainingMessage, row: TrainingSession | None = None) -> dict:
+    turn = m.turn
+    if (turn == 0 and row is not None and row.scenario == "scam_refund" and m.visible_at and row.created_at
+            and m.visible_at < row.created_at - timedelta(minutes=1)):
+        turn = -1
     return {"id": m.id, "side": m.side, "text": m.text or "", "media": json.loads(m.media_json or "[]"),
             "price_cents": m.price_cents or 0, "ppv_status": m.ppv_status,
             "block": json.loads(m.block_json) if m.block_json else None, "created_at": m.visible_at,
-            "visible_at": m.visible_at, "turn": m.turn}
+            "visible_at": m.visible_at, "turn": turn}
 
 
 def _wire_msg(d: dict, *, reveal: bool) -> dict:
@@ -179,6 +203,7 @@ async def _wire(row: TrainingSession, a: Actor) -> dict:
         "score": json.loads(row.score_json) if row.score_json else None,
         "mine": row.trainee_key == a.key,
         "hints_used": len(st.get("hints") or []),
+        "scoring_stalled": bool(row.status in ("scoring", "ending") and row.updated_at and row.updated_at < now - SCORING_LEASE),
     }
     if a.trainer and not demo.on() and (row.trainee_key != a.key or scored):
         _add_mood(out["messages"], [d for d in shown], st)
@@ -321,9 +346,10 @@ async def put_practice(body: _PracticeBody = Body(...)) -> dict[str, Any]:
         if persona is not None:
             cur["persona"] = persona
         if body.scripts is not None:
-            cur["scripts"] = practice.copy_scripts(body.scripts, [], cur["persona"]["name"]) \
-                if any(not str(s.get("id", "")).startswith("practice_") for s in body.scripts if isinstance(s, dict)) \
-                else body.scripts
+            norm = practice.copy_scripts(body.scripts, [], cur["persona"]["name"])
+            if body.scripts and not norm:
+                raise HTTPException(422, "scripts must contain valid blocks")
+            cur["scripts"] = norm
         return {"persona": cur["persona"], "scripts": cur["scripts"]}
     return await _edit(a.agency, change)
 
@@ -348,6 +374,7 @@ async def copy_scripts(body: _CopyBody = Body(...)) -> dict[str, Any]:
     a = await actor()
     if not a.trainer:
         raise HTTPException(403, "only a trainer can copy scripts")
+    await _require_live_pages(a, ("/full-ai-chatter",), "/admin/training/practice/copy-scripts", body.account_id)
     assert_account_owned(body.account_id)
     from automations import full_ai_turn
     from db.models import Account, UserAccount
@@ -355,7 +382,8 @@ async def copy_scripts(body: _CopyBody = Body(...)) -> dict[str, Any]:
         async with get_session() as s:
             held = await s.scalar(select(UserAccount.account_id).where(
                 UserAccount.user_id == a.agency, UserAccount.account_id == body.account_id))
-        if held is None:
+            allowed = await _granted_in(s, a.agency)
+        if held is None or not allowed(body.account_id):
             raise HTTPException(403, "not your account")
     stored = await full_ai_turn.stored_config(body.account_id)
     scripts = ((stored or {}).get("checkpoint") or {}).get("scripts") or []
@@ -457,11 +485,69 @@ class _NewBody(BaseModel):
     live_for: str | None = None
 
 
+async def _assert_session_quota_in_tx(s, a: Actor, count: int = 1) -> None:
+    if a.role == "owner" or applicant.get() is not None:
+        return
+    since = _now() - timedelta(hours=24)
+    recent = await s.scalar(select(func.count()).select_from(TrainingSession).where(
+        TrainingSession.agency_user_id == a.agency, TrainingSession.trainee_key == a.key,
+        TrainingSession.created_at >= since))
+    if (recent or 0) + count > DAILY_SESSION_CAP:
+        raise HTTPException(429, "Daily practice chat limit reached. Try again tomorrow")
+
+
+async def _has_pending_hiring(a: Actor) -> bool:
+    if a.trainer or applicant.get() is not None:
+        return False
+    entries, _ = await _hiring(a.agency)
+    mine = next((x for x in entries if x.get("trainee_key") == a.key), None)
+    if mine is None:
+        return False
+    sid = mine.get("session_id")
+    if not sid:
+        return True
+    async with get_session() as s:
+        row = await s.get(TrainingSession, sid)
+    return row is None or row.status != "scored"
+
+
 @router.post("/admin/training/sessions")
 async def new_session(body: _NewBody = Body(...)) -> dict[str, Any]:
     """Built-in or custom (this Agency's) scenario and fan. Difficulty = defaults, then the `preset`, then a
     custom scenario's dials, then the explicit `difficulty` keys."""
+    return await _create_session(body, for_hiring=False)
+
+
+async def _write_opener_safely(sid: int, a: Actor, c_sc: dict | None, st: dict, now: datetime,
+                               cfg: dict, live: dict | None) -> None:
+    opening = (c_sc or {}).get("opening_line")
+    if live is not None:
+        lines, writer = ([opening] if opening else []), "live"
+    elif opening:
+        lines, writer = [opening], fan_writer.mode()
+    else:
+        lines, writer = await fan_writer.write(st, engine.opener_moves(st), [], cfg["persona"])
+    async with _lock(sid):
+        row = await _session(sid, a)
+        cur_st = _state(row)
+        if row.status != "active" or cur_st.get("answered_id", 0) > 0 or cur_st.get("log"):
+            return
+        existing_lines = await _lines(sid)
+        if any(m.side == "fan" or (m.side == "trainee" and m.turn >= 0) for m in existing_lines):
+            return
+        if lines:
+            await _add_fan_lines(sid, 0, lines, now, st, fixed_delay=1.5)
+        if meter.active(st):
+            meter.observe_fan(st, lines)
+        await _save(sid, state_json=json.dumps(st), writer=writer)
+
+
+async def _create_session(body: _NewBody, *, for_hiring: bool = False,
+                          shift_meta: dict | None = None) -> dict[str, Any]:
     a = await actor()
+    if not for_hiring and body.live_for is None:
+        if await _has_pending_hiring(a):
+            raise HTTPException(403, "finish your hiring test first")
     cfg = await _config(a.agency)
     owner_key, owner_name, live = a.key, a.name, None
     if body.live_for is not None:
@@ -470,18 +556,41 @@ async def new_session(body: _NewBody = Body(...)) -> dict[str, Any]:
         if person is None or body.live_for == a.key:
             raise HTTPException(422, "pick someone in this Agency to chat with")
         owner_key, owner_name, live = person["key"], person["name"], {"key": a.key, "name": a.name}
-    assignment = None
-    if body.assignment is not None:
+    asg_id = body.assignment
+    if asg_id is not None:
         _need_full()
-        async with get_session() as s:
-            assignment = await s.get(TrainingAssignment, body.assignment)
-        if assignment is None or assignment.agency_user_id != a.agency or assignment.trainee_key != a.key:
-            raise HTTPException(404, "no such drill for you")
-        if assignment.status == "done":
-            raise HTTPException(409, "this drill is done")
-        body = _NewBody(scenario=assignment.scenario, fan_type=assignment.fan_type,
-                        difficulty=json.loads(assignment.difficulty_json) if assignment.difficulty_json else None,
-                        meter_hidden=bool(assignment.meter_hidden))
+    from db.of_writer import immediate_session
+    now = _now()
+    async with immediate_session() as s:
+        if not for_hiring and body.live_for is None:
+            await _assert_session_quota_in_tx(s, a, 1)
+        if asg_id is not None:
+            assignment = await s.get(TrainingAssignment, asg_id)
+            if assignment is None or assignment.agency_user_id != a.agency or assignment.trainee_key != a.key:
+                raise HTTPException(404, "no such drill for you")
+            if assignment.status == "done":
+                raise HTTPException(409, "this drill is done")
+            if assignment.status == "started" and assignment.session_id:
+                existing = await s.get(TrainingSession, assignment.session_id)
+                if existing is not None and existing.agency_user_id == a.agency:
+                    return await _wire(existing, a)
+            eff = _NewBody(scenario=assignment.scenario, fan_type=assignment.fan_type,
+                           difficulty=json.loads(assignment.difficulty_json) if assignment.difficulty_json else None,
+                           meter_hidden=bool(assignment.meter_hidden))
+            c_sc, fan_id, diff, st = _prepare_session_state(eff, cfg, live=live, asg_id=asg_id,
+                                                            for_hiring=for_hiring, shift_meta=shift_meta)
+            sid = await _insert_session_row(s, a.agency, owner_key, owner_name, eff.scenario, fan_id, diff, st, now)
+            assignment.status, assignment.session_id = "started", sid
+        else:
+            c_sc, fan_id, diff, st = _prepare_session_state(body, cfg, live=live, asg_id=None,
+                                                            for_hiring=for_hiring, shift_meta=shift_meta)
+            sid = await _insert_session_row(s, a.agency, owner_key, owner_name, body.scenario, fan_id, diff, st, now)
+    await _write_opener_safely(sid, a, c_sc, st, now, cfg, live)
+    return await _wire(await _session(sid, a), a)
+
+
+def _prepare_session_state(body: _NewBody, cfg: dict, *, live: dict | None, asg_id: int | None,
+                           for_hiring: bool = False, shift_meta: dict | None = None):
     c_sc = next((s for s in cfg["scenarios"] if s["id"] == body.scenario), None)
     if body.scenario not in SCENARIOS and c_sc is None:
         raise HTTPException(422, "unknown scenario")
@@ -502,43 +611,34 @@ async def new_session(body: _NewBody = Body(...)) -> dict[str, Any]:
         st["readiness"] = engine._readiness(st)
     if body.meter_hidden and not demo.on():
         st["meter_hidden"] = True
-    if assignment is not None:
-        st["assignment_id"] = assignment.id
+    if asg_id is not None:
+        st["assignment_id"] = asg_id
     if live is not None:
         st["live_fan"] = live
-    now = _now()
-    async with get_session() as s:
-        row = TrainingSession(agency_user_id=a.agency, trainee_key=owner_key, trainee_name=owner_name,
-                              scenario=body.scenario, fan_type=fan_id, difficulty_json=json.dumps(diff),
-                              seed=seed, state_json="{}", status="active", created_at=now, updated_at=now)
-        s.add(row)
-        await s.flush()
-        sid = row.id
-        if st["scenario"] == "scam_refund":
-            t0 = now - timedelta(minutes=50)
-            s.add(TrainingMessage(session_id=sid, side="system", text="Earlier today", price_cents=0,
-                                  turn=0, visible_at=t0, created_at=t0))
-            s.add(TrainingMessage(session_id=sid, side="trainee", text="just for you 😘", price_cents=2000,
-                                  media_json=json.dumps(["v1"]), ppv_status="unlocked", turn=0,
-                                  visible_at=t0 + timedelta(seconds=1), created_at=t0))
-    opening = (c_sc or {}).get("opening_line")
-    if live is not None:
-        lines, writer = ([opening] if opening else []), "live"
-    elif opening:
-        lines, writer = [opening], fan_writer.mode()
-    else:
-        lines, writer = await fan_writer.write(st, engine.opener_moves(st), [], cfg["persona"])
-    if lines:
-        await _add_fan_lines(sid, 0, lines, now, st, fixed_delay=1.5)
-    if meter.active(st):
-        meter.observe_fan(st, lines)
+    if shift_meta is not None:
+        st["shift"] = shift_meta
+    if for_hiring:
+        st["hiring"] = True
     st["answered_id"] = 0
-    await _save(sid, state_json=json.dumps(st), writer=writer)
-    if assignment is not None:
-        async with get_session() as s:
-            row = await s.get(TrainingAssignment, assignment.id)
-            row.status, row.session_id = "started", sid
-    return await _wire(await _session(sid, a), a)
+    return c_sc, fan_id, diff, st
+
+
+async def _insert_session_row(s, agency_id: str, owner_key: str, owner_name: str, scenario: str,
+                              fan_id: str, diff: dict, st: dict, now: datetime) -> int:
+    row = TrainingSession(agency_user_id=agency_id, trainee_key=owner_key, trainee_name=owner_name,
+                          scenario=scenario, fan_type=fan_id, difficulty_json=json.dumps(diff),
+                          seed=st["seed"], state_json=json.dumps(st), status="active", created_at=now, updated_at=now)
+    s.add(row)
+    await s.flush()
+    sid = row.id
+    if st["scenario"] == "scam_refund":
+        t0 = now - timedelta(minutes=50)
+        s.add(TrainingMessage(session_id=sid, side="system", text="Earlier today", price_cents=0,
+                              turn=-1, visible_at=t0, created_at=t0))
+        s.add(TrainingMessage(session_id=sid, side="trainee", text="just for you 😘", price_cents=2000,
+                              media_json=json.dumps(["v1"]), ppv_status="unlocked", turn=-1,
+                              visible_at=t0 + timedelta(seconds=1), created_at=t0))
+    return sid
 
 
 @router.get("/admin/training/sessions")
@@ -638,7 +738,8 @@ async def add_message(sid: int, body: _MsgBody = Body(...)) -> dict[str, Any]:
     row = await _session(sid, a, write=True)
     if row.status != "active":
         raise HTTPException(409, "this practice chat is finished")
-    shift = json.loads(row.state_json or "{}").get("shift")
+    st_head = _state(row)
+    shift = st_head.get("shift")
     if shift and _now() > datetime.fromisoformat(shift["ends_at"]):
         raise HTTPException(409, "the shift is over")
     text = (body.text or "").strip()
@@ -668,11 +769,13 @@ async def add_message(sid: int, body: _MsgBody = Body(...)) -> dict[str, Any]:
         if (await s.scalar(select(TrainingSession.status).where(TrainingSession.id == sid))) != "active":
             raise HTTPException(409, "this practice chat is finished")
         sent = await s.scalar(select(func.count()).select_from(TrainingMessage).where(
-            TrainingMessage.session_id == sid, TrainingMessage.side == "trainee"))
+            TrainingMessage.session_id == sid, TrainingMessage.side == "trainee", TrainingMessage.turn >= 0))
         if demo.on() and sent >= demo.MSG_CAP:
             raise HTTPException(409, demo.LIMIT_DETAIL)
-        if row.trainee_key.startswith("applicant:") and sent >= hire.MSG_CAP:
+        if (row.trainee_key.startswith("applicant:") or st_head.get("hiring")) and sent >= hire.MSG_CAP:
             raise HTTPException(409, hire.CAP_DETAIL)
+        if sent >= PRACTICE_MSG_CAP:
+            raise HTTPException(409, f"That's the {PRACTICE_MSG_CAP}-message limit for one practice chat. End and score it when ready")
         m = TrainingMessage(session_id=sid, side="trainee", text=text, media_json=json.dumps(media) if media else None,
                             price_cents=price, ppv_status="locked" if price else None,
                             block_json=json.dumps(block) if block else None, turn=0, visible_at=now, created_at=now)
@@ -682,82 +785,108 @@ async def add_message(sid: int, body: _MsgBody = Body(...)) -> dict[str, Any]:
     return {"message": _wire_msg(out, reveal=False)}
 
 
-def _lock(sid: int) -> asyncio.Lock:
-    return _locks.setdefault(sid, asyncio.Lock())
+@asynccontextmanager
+async def _lock(sid: int):
+    slot = _locks.get(sid)
+    if slot is None:
+        slot = [asyncio.Lock(), 0]
+        _locks[sid] = slot
+    slot[1] += 1
+    try:
+        async with slot[0]:
+            yield
+    finally:
+        slot[1] -= 1
+        if slot[1] <= 0 and _locks.get(sid) is slot:
+            _locks.pop(sid, None)
+
+
+async def _run_fan_turn_locked(sid: int, row: TrainingSession, a: Actor, *, immediate_visible: bool = False,
+                               allow_ending: bool = False) -> dict[str, Any]:
+    if row.status != "active" and not (allow_ending and row.status == "ending"):
+        return {"scheduled": 0, "next_visible_at": None}
+    st = _state(row)
+    if not st or st.get("live_fan"):
+        return {"scheduled": 0, "next_visible_at": None}
+    lines = [_as_dict(m, row) for m in await _lines(sid)]
+    answered = st.get("answered_id", 0)
+    new = [d for d in lines if d["side"] == "trainee" and d["turn"] >= 0 and d["id"] > answered]
+    if not new:
+        return {"scheduled": 0, "next_visible_at": None}
+    now = _now()
+    fl = st["flags"]
+    away_until = fl.get("away_until")
+    fl["away"] = bool(away_until and now < datetime.fromisoformat(away_until))
+    before = [d for d in lines if d["id"] not in {x["id"] for x in new}]
+    tail = []
+    for d in reversed(before):
+        if d["side"] == "trainee":
+            break
+        if d["side"] == "fan":
+            tail.append(d["text"])
+    fan_last = "\n".join(reversed(tail))
+    turn = read_turn([Line(d["id"], d["text"], d["price_cents"], d["media"], d["block"]) for d in new],
+                     [d["text"] for d in before if d["side"] == "trainee" and d["turn"] >= 0], fan_last)
+    used_facts = None
+    if meter.active(st):
+        facts = await reader.read(before, new)
+        if facts is not None:
+            turn = reader.merge(turn, facts)
+        used_facts = facts if facts is not None else reader.facts_from_turn(turn)
+        meter.observe_her_turn(st, used_facts)
+        st["readiness"] = engine._readiness(st)
+    st, moves = engine.step(st, turn, fan_last=fan_last)
+    if used_facts is not None and st["log"]:
+        st["log"][-1]["facts"] = used_facts
+    st["answered_id"] = max(d["id"] for d in new)
+    res = (st["log"][-1].get("ppv") or []) if st["log"] else []
+    if meter.active(st):
+        for p in res:
+            meter.observe_set(st, p.get("outcome") == "unlocked")
+    cfg = await _config(a.agency)
+    history = [d for d in lines if d["visible_at"] <= now or d["side"] != "fan"]
+    texts, writer = await fan_writer.write(st, moves, history, cfg["persona"])
+    ghost = any(m["move"] == "ghost" for m in moves) and not immediate_visible
+    back = (await fan_writer.write(st, [{"move": "return"}], history, cfg["persona"]))[0] if ghost else []
+    if meter.active(st):
+        meter.observe_fan(st, texts + back)
+    async with get_session() as s:
+        for p in res:
+            m = await s.get(TrainingMessage, p["id"])
+            if m is not None and m.session_id == sid:
+                m.ppv_status = p["outcome"]
+        if immediate_visible:
+            last = None
+            for i, text in enumerate(texts):
+                t = now - timedelta(milliseconds=len(texts) - i)
+                s.add(TrainingMessage(session_id=sid, side="fan", text=text, price_cents=0, turn=st["turn"],
+                                      visible_at=t, created_at=now))
+                last = t
+        else:
+            last = await _add_fan_lines(sid, st["turn"], texts, now, st, db=s) if texts else None
+            if ghost:
+                last = await _add_fan_lines(sid, st["turn"], back, now, st, system="A few hours later",
+                                            fixed_delay=cal.RETURN_DELAY_S, db=s)
+                fl["away_until"] = (now + timedelta(seconds=cal.RETURN_DELAY_S)).isoformat()
+        st["log"][-1]["writer"] = writer
+        await _save(sid, db=s, state_json=json.dumps(st), writer=writer if writer != "none" else row.writer)
+    return {"scheduled": len(texts) + (1 if ghost else 0), "next_visible_at": _iso(last)}
 
 
 @router.post("/admin/training/sessions/{sid}/fan-turn")
 async def fan_turn(sid: int) -> dict[str, Any]:
     """The fan answers everything the trainee sent since he last spoke. Idempotent."""
     a = await actor()
+    await _session(sid, a, write=True)
     async with _lock(sid):
         row = await _session(sid, a, write=True)
-        if row.status != "active":
-            return {"scheduled": 0, "next_visible_at": None}
-        st = json.loads(row.state_json)
-        if st.get("live_fan"):
-            return {"scheduled": 0, "next_visible_at": None}
-        lines = [_as_dict(m) for m in await _lines(sid)]
-        answered = st.get("answered_id", 0)
-        new = [d for d in lines if d["side"] == "trainee" and d["id"] > answered]
-        if not new:
-            return {"scheduled": 0, "next_visible_at": None}
-        now = _now()
-        fl = st["flags"]
-        away_until = fl.get("away_until")
-        fl["away"] = bool(away_until and now < datetime.fromisoformat(away_until))
-        before = [d for d in lines if d["id"] not in {x["id"] for x in new}]
-        tail = []
-        for d in reversed(before):
-            if d["side"] == "trainee":
-                break
-            if d["side"] == "fan":
-                tail.append(d["text"])
-        fan_last = "\n".join(reversed(tail))
-        turn = read_turn([Line(d["id"], d["text"], d["price_cents"], d["media"], d["block"]) for d in new],
-                         [d["text"] for d in before if d["side"] == "trainee"], fan_last)
-        used_facts = None
-        if meter.active(st):
-            facts = await reader.read(before, new)
-            if facts is not None:
-                turn = reader.merge(turn, facts)
-            used_facts = facts if facts is not None else reader.facts_from_turn(turn)
-            meter.observe_her_turn(st, used_facts)
-            st["readiness"] = engine._readiness(st)
-        st, moves = engine.step(st, turn, fan_last=fan_last)
-        if used_facts is not None and st["log"]:
-            st["log"][-1]["facts"] = used_facts
-        st["answered_id"] = max(d["id"] for d in new)
-        res = (st["log"][-1].get("ppv") or []) if st["log"] else []
-        if meter.active(st):
-            for p in res:
-                meter.observe_set(st, p.get("outcome") == "unlocked")
-        cfg = await _config(a.agency)
-        history = [d for d in lines if d["visible_at"] <= now or d["side"] != "fan"]
-        texts, writer = await fan_writer.write(st, moves, history, cfg["persona"])
-        ghost = any(m["move"] == "ghost" for m in moves)
-        back = (await fan_writer.write(st, [{"move": "return"}], history, cfg["persona"]))[0] if ghost else []
-        if meter.active(st):
-            meter.observe_fan(st, texts + back)
-        async with get_session() as s:
-            for p in res:
-                m = await s.get(TrainingMessage, p["id"])
-                if m is not None and m.session_id == sid:
-                    m.ppv_status = p["outcome"]
-            last = await _add_fan_lines(sid, st["turn"], texts, now, st, db=s) if texts else None
-            if ghost:
-                last = await _add_fan_lines(sid, st["turn"], back, now, st, system="A few hours later",
-                                            fixed_delay=cal.RETURN_DELAY_S, db=s)
-                fl["away_until"] = (now + timedelta(seconds=cal.RETURN_DELAY_S)).isoformat()
-            st["log"][-1]["writer"] = writer
-            await _save(sid, db=s, state_json=json.dumps(st), writer=writer if writer != "none" else row.writer)
-        return {"scheduled": len(texts) + (1 if any(m["move"] == "ghost" for m in moves) else 0),
-                "next_visible_at": _iso(last)}
+        return await _run_fan_turn_locked(sid, row, a, immediate_visible=False)
 
 
 @router.post("/admin/training/sessions/{sid}/skip-wait")
 async def skip_wait(sid: int) -> dict[str, Any]:
     a = await actor()
+    await _session(sid, a, write=True)
     async with _lock(sid):
         row = await _session(sid, a, write=True)
         now = _now()
@@ -776,7 +905,7 @@ async def skip_wait(sid: int) -> dict[str, Any]:
 
 async def _evaluate(sid: int, row: TrainingSession, agency_id: str) -> dict:
     st = json.loads(row.state_json)
-    lines = [d for d in (_as_dict(m) for m in await _lines(sid))
+    lines = [d for d in (_as_dict(m, row) for m in await _lines(sid))
              if row.status == "scored" or d["visible_at"] <= _now()]
     turns = shadow.turns_of(lines)
     fallback = shadow.state_routes(turns, st.get("log") or [])
@@ -799,36 +928,56 @@ async def _evaluate(sid: int, row: TrainingSession, agency_id: str) -> dict:
     return sc
 
 
-async def _finish(sid: int, row: TrainingSession, agency_id: str) -> dict | None:
+async def _close_and_finish_locked(sid: int, a: Actor) -> dict | None:
     from db.of_writer import immediate_session
+    now = _now()
+    stale = now - SCORING_LEASE
     async with immediate_session() as s:
         claimed = (await s.execute(update(TrainingSession).where(
-            TrainingSession.id == sid, TrainingSession.status == "active").values(status="scoring", updated_at=_now()))).rowcount
+            TrainingSession.id == sid,
+            or_(TrainingSession.status == "active",
+                (TrainingSession.status.in_(("ending", "scoring"))) & (TrainingSession.updated_at < stale)),
+        ).values(status="ending", updated_at=now))).rowcount
     if not claimed:
         return None
     try:
-        sc = await _evaluate(sid, row, agency_id)
+        row = await _session(sid, a)
+        await _run_fan_turn_locked(sid, row, a, immediate_visible=True, allow_ending=True)
+        row = await _session(sid, a)
+        async with immediate_session() as s:
+            await s.execute(update(TrainingSession).where(
+                TrainingSession.id == sid, TrainingSession.status == "ending",
+            ).values(status="scoring", updated_at=_now()))
+        sc = await _evaluate(sid, row, a.agency)
+        aid = _state(row).get("assignment_id")
+        done_at = _now()
+        async with get_session() as s:
+            await _save(sid, db=s, status="scored", score_json=json.dumps(sc), score_total=sc["total"], ended_at=done_at)
+            if aid:
+                asg = await s.get(TrainingAssignment, aid)
+                if asg is not None and asg.session_id == sid:
+                    asg.status, asg.score_total, asg.done_at = "done", sc["total"], done_at
     except BaseException:
-        await _save(sid, status="active")
+        try:
+            await _save(sid, status="active")
+        except Exception:
+            log.exception("training: failed to restore active status after scoring error (sid=%s)", sid)
         raise
-    await _save(sid, status="scored", score_json=json.dumps(sc), score_total=sc["total"], ended_at=_now())
     return sc
 
 
 @router.post("/admin/training/sessions/{sid}/end")
 async def end_session(sid: int) -> dict[str, Any]:
     a = await actor()
+    pre = await _session(sid, a)
+    if pre.trainee_key != a.key and _live_fan_key(pre) != a.key and not (a.trainer and pre.status in ("scoring", "ending")):
+        raise HTTPException(403, "not your practice chat")
     async with _lock(sid):
         row = await _session(sid, a)
-        if row.trainee_key != a.key and _live_fan_key(row) != a.key:
+        if row.trainee_key != a.key and _live_fan_key(row) != a.key and not (a.trainer and row.status in ("scoring", "ending")):
             raise HTTPException(403, "not your practice chat")
-        if row.status == "active" and (sc := await _finish(sid, row, a.agency)) is not None:
-            aid = json.loads(row.state_json or "{}").get("assignment_id")
-            if aid:
-                async with get_session() as s:
-                    asg = await s.get(TrainingAssignment, aid)
-                    if asg is not None and asg.session_id == sid:
-                        asg.status, asg.score_total, asg.done_at = "done", sc["total"], _now()
+        if row.status == "active" or (row.status in ("scoring", "ending") and row.updated_at < _now() - SCORING_LEASE):
+            await _close_and_finish_locked(sid, a)
     return await _wire(await _session(sid, a), a)
 
 
@@ -944,7 +1093,8 @@ async def _team(a: Actor) -> list[dict]:
         seen = (await s.execute(select(TrainingSession.trainee_key, TrainingSession.trainee_name)
                                 .where(TrainingSession.agency_user_id == a.agency).distinct())).all()
     for key, name in seen:
-        people.setdefault(key, {"key": key, "name": name, "role": "trainee"})
+        if not key.startswith("applicant:"):
+            people.setdefault(key, {"key": key, "name": name, "role": "trainee"})
     sup = await _supervisors(a.agency)
     for p in people.values():
         p["supervisor_key"] = sup.get(p["key"])
@@ -1048,13 +1198,19 @@ async def assign_drill(body: _AssignBody = Body(...)) -> dict[str, Any]:
     labels = await _scenario_labels(a.agency)
     if body.scenario not in labels:
         raise HTTPException(422, "unknown scenario")
+    cfg = await _config(a.agency)
+    if body.fan_type is not None:
+        custom_fans = {f["id"] for f in cfg["fans"]}
+        if body.fan_type not in FAN_TYPES and body.fan_type not in custom_fans:
+            raise HTTPException(422, "unknown fan type")
+    diff = partial_dials(body.difficulty) if body.difficulty else None
     async with get_session() as s:
         if body.recheck_of is not None:
             prev = await s.get(TrainingAssignment, body.recheck_of)
             if prev is None or prev.agency_user_id != a.agency:
                 raise HTTPException(422, "no such drill to recheck")
         x = TrainingAssignment(agency_user_id=a.agency, trainee_key=body.trainee_key, scenario=body.scenario,
-                               fan_type=body.fan_type, difficulty_json=json.dumps(body.difficulty) if body.difficulty else None,
+                               fan_type=body.fan_type, difficulty_json=json.dumps(diff) if diff else None,
                                meter_hidden=1 if body.meter_hidden else 0, note=(body.note or "").strip()[:300] or None,
                                recheck_of=body.recheck_of, status="assigned", created_by=a.key, created_at=_now())
         s.add(x)
@@ -1094,14 +1250,14 @@ def _mistake_key(f: dict) -> str:
                                                            "authenticity": "Breaks character"}.get(f.get("category"), f.get("category") or "Other")
 
 
-def _chatter_summary(key: str, name: str, rows: list[TrainingSession]) -> dict:
+def _chatter_summary(key: str, name: str, rows: list[TrainingSession], *, real_fan_required: bool = True) -> dict:
     scored = [r for r in rows if r.status == "scored" and r.score_json]
     scored.sort(key=lambda r: r.ended_at or r.created_at)
     totals = [r.score_total or 0 for r in scored]
     last5 = totals[-5:]
     skills: dict[str, dict] = {}
     mistakes: dict[str, dict] = {}
-    real_good = 0
+    real_good: set[str] = set()
     beaten = 0
     recent_bad = 0
     for i, r in enumerate(scored):
@@ -1118,25 +1274,32 @@ def _chatter_summary(key: str, name: str, rows: list[TrainingSession]) -> dict:
             m["times"] += 1
             m["chats"].add(r.id)
             m["last_session"] = r.id
-            if i >= len(scored) - 3 and mk in ("Pushy pitch with no set", "Too early", "Missed the moment"):
+            if i >= len(scored) - 3 and f.get("category") == "sales":
                 recent_bad += 1
         if r.scenario.startswith("custom_rf_") and (r.score_total or 0) >= 65:
-            real_good += 1
+            real_good.add(r.scenario)
         if ((sc.get("coach") or {}).get("real") or {}).get("beat"):
             beaten += 1
     repeat = sorted(({**m, "chats": len(m["chats"])} for m in mistakes.values() if len(m["chats"]) >= 2),
                     key=lambda m: (-m["chats"], -m["times"]))[:MISTAKE_MAX]
     checks = {"five_scored_chats": len(scored) >= 5,
               "average_70_last_five": bool(last5) and sum(last5) / len(last5) >= 70,
-              "two_real_fans_passed": real_good >= 2,
+              "two_real_fans_passed": len(real_good) >= 2,
               "no_selling_mistakes_last_three": recent_bad == 0}
+    ready = all(v for k, v in checks.items() if k != "two_real_fans_passed" or real_fan_required)
     return {"key": key, "name": name, "chats": len(rows), "scored": len(scored),
             "average_last_five": round(sum(last5) / len(last5)) if last5 else None, "best": max(totals) if totals else None,
-            "skills": skills, "repeat_mistakes": repeat, "ready_checks": checks, "ready_for_live": all(checks.values()),
+            "skills": skills, "repeat_mistakes": repeat, "ready_checks": checks, "real_fan_required": real_fan_required,
+            "ready_for_live": ready,
             "real_chatter_beaten": beaten,
             "last_active": _iso(max((r.updated_at or r.created_at) for r in rows)) if rows else None,
             "recent": [{"id": r.id, "scenario": r.scenario, "score": r.score_total, "at": _iso(r.ended_at or r.created_at)}
                        for r in scored[-10:]][::-1]}
+
+
+async def _has_real_fans(agency_id: str) -> bool:
+    cfg = await _config(agency_id)
+    return sum(1 for s in cfg["scenarios"] if str(s.get("id", "")).startswith("custom_rf_")) >= 2
 
 
 @router.get("/admin/training/chatters/{key}")
@@ -1152,7 +1315,7 @@ async def chatter_page(key: str) -> dict[str, Any]:
                                                                    TrainingSession.trainee_key == key))).scalars())
     people = {p["key"]: p for p in await _team(a)} if a.trainer else {}
     name = people.get(key, {}).get("name") or (rows[0].trainee_name if rows else a.name)
-    out = _chatter_summary(key, name, rows)
+    out = _chatter_summary(key, name, rows, real_fan_required=await _has_real_fans(a.agency))
     labels = await _scenario_labels(a.agency)
     for r in out["recent"]:
         r["scenario_label"] = labels.get(r["scenario"], r["scenario"])
@@ -1165,6 +1328,7 @@ async def team_report() -> dict[str, Any]:
     a = await actor()
     _need_trainer(a)
     people = await _team(a)
+    real_req = await _has_real_fans(a.agency)
     async with get_session() as s:
         rows = list((await s.execute(select(TrainingSession).where(TrainingSession.agency_user_id == a.agency))).scalars())
     by: dict[str, list] = {}
@@ -1175,7 +1339,7 @@ async def team_report() -> dict[str, Any]:
     for p in people:
         if p["role"] in ("owner", "trainer") and p["key"] not in by:
             continue
-        sm = _chatter_summary(p["key"], p["name"], by.get(p["key"], []))
+        sm = _chatter_summary(p["key"], p["name"], by.get(p["key"], []), real_fan_required=real_req)
         out.append({"key": p["key"], "name": p["name"], "role": p["role"], "supervisor": names.get(p.get("supervisor_key")),
                     "supervisor_key": p.get("supervisor_key"), "chats": sm["chats"], "scored": sm["scored"],
                     "average_last_five": sm["average_last_five"], "best": sm["best"], "ready_for_live": sm["ready_for_live"],
@@ -1198,6 +1362,7 @@ async def live_fan_line(sid: int, body: _LiveBody = Body(...)) -> dict[str, Any]
     """The trainer playing him: send one of his lines (shown at once), or buy or pass on one of her locked sets."""
     a = await actor()
     _need_full()
+    await _session(sid, a)
     async with _lock(sid):
         row = await _session(sid, a)
         st = json.loads(row.state_json)
@@ -1264,21 +1429,28 @@ async def start_shift(body: _ShiftBody = Body(...)) -> dict[str, Any]:
     after 5-30 minutes. Each chat is an ordinary practice chat; ending the shift scores them all."""
     a = await actor()
     _need_full()
+    if await _has_pending_hiring(a):
+        raise HTTPException(403, "finish your hiring test first")
     if not SHIFT_FANS[0] <= body.fans <= SHIFT_FANS[1] or not SHIFT_MINUTES[0] <= body.minutes <= SHIFT_MINUTES[1]:
         raise HTTPException(422, f"a shift has {SHIFT_FANS[0]}-{SHIFT_FANS[1]} fans and lasts {SHIFT_MINUTES[0]}-{SHIFT_MINUTES[1]} minutes")
+    cfg = await _config(a.agency)
     shift_id = f"{random.randrange(16**8):08x}"
-    ends = _now() + timedelta(minutes=body.minutes)
+    now = _now()
+    ends = now + timedelta(minutes=body.minutes)
+    shift_meta = {"id": shift_id, "ends_at": ends.isoformat(), "n": body.fans}
     fans = random.sample(sorted(FAN_TYPES), body.fans)
-    ids = []
-    for fan in fans:
-        w = await new_session(_NewBody(scenario="open", fan_type=fan, preset=body.preset))
-        async with _lock(w["id"]):
-            row = await _session(w["id"], a, write=True)
-            st = json.loads(row.state_json)
-            st["shift"] = {"id": shift_id, "ends_at": ends.isoformat(), "n": body.fans}
-            await _save(w["id"], state_json=json.dumps(st))
-        ids.append(w["id"])
-    return {"shift": shift_id, "ends_at": _iso(ends), "sessions": ids}
+    prepared = [_prepare_session_state(_NewBody(scenario="open", fan_type=fan, preset=body.preset),
+                                       cfg, live=None, asg_id=None, shift_meta=shift_meta) for fan in fans]
+    from db.of_writer import immediate_session
+    created = []
+    async with immediate_session() as s:
+        await _assert_session_quota_in_tx(s, a, len(prepared))
+        for c_sc, fan_id, diff, st in prepared:
+            sid = await _insert_session_row(s, a.agency, a.key, a.name, "open", fan_id, diff, st, now)
+            created.append((sid, c_sc, st))
+    for sid, c_sc, st in created:
+        await _write_opener_safely(sid, a, c_sc, st, now, cfg, None)
+    return {"shift": shift_id, "ends_at": _iso(ends), "sessions": [sid for sid, _, _ in created]}
 
 
 @router.get("/admin/training/shifts/{shift_id}")
@@ -1341,11 +1513,30 @@ async def _granted_in(s, agency_id: str):
     return allowed
 
 
+async def _require_live_pages(a: Actor, pages: tuple[str, ...], path: str, account_id: str | None = None) -> None:
+    if get_request_user() is not None:
+        return
+    from agency_context import agency_contexts
+    from permissions import _trainee_refusal, agency_chatter, require_permission
+    from settings_api import applied_blob
+    chatter = agency_chatter()
+    if chatter is not None:
+        if (refusal := await _trainee_refusal(chatter, "/admin/messages")) is not None:
+            raise refusal
+    ctxs = [c for c in await agency_contexts(account_id=account_id) if c.agency_user_id == a.agency]
+    if not ctxs:
+        raise HTTPException(403, "not your account")
+    async with get_session() as s:
+        roles = await applied_blob(s, a.agency, "roles")
+    require_permission(ctxs[0], roles, pages, path)
+
+
 @router.get("/admin/training/creators")
 async def real_chat_creators() -> dict[str, Any]:
     """Trainers: the Agency's Creators to pick a real chat from."""
     a = await actor()
     _need_trainer(a)
+    await _require_live_pages(a, ("/messages-pro", "/of-manager/messages"), "/admin/training/creators")
     accounts = await _agency_accounts(a)
     return {"accounts": [{"id": k, "name": v} for k, v in sorted(accounts.items(), key=lambda kv: kv[1].lower())]}
 
@@ -1355,6 +1546,7 @@ async def real_chats(account_id: str = Query(...)) -> dict[str, Any]:
     """Trainers: one Creator's fans with the newest chats."""
     a = await actor()
     _need_trainer(a)
+    await _require_live_pages(a, ("/messages-pro", "/of-manager/messages"), "/admin/training/real-chats", account_id)
     if account_id not in await _agency_accounts(a):
         raise HTTPException(404, "not one of this Agency's Creators")
     from . import review
@@ -1372,6 +1564,7 @@ async def real_review(body: _ReviewBody = Body(...)) -> dict[str, Any]:
     Stores nothing; the AI calls are billed to the Agency's own keys."""
     a = await actor()
     _need_trainer(a)
+    await _require_live_pages(a, ("/messages-pro", "/of-manager/messages"), "/admin/training/real-review", body.account_id)
     accounts = await _agency_accounts(a)
     if body.account_id not in accounts:
         raise HTTPException(404, "not one of this Agency's Creators")
@@ -1384,6 +1577,88 @@ async def real_review(body: _ReviewBody = Body(...)) -> dict[str, Any]:
     if rep is None:
         raise HTTPException(404, "no chat with both sides to read")
     return {"coach": rep}
+
+
+class _TraineeLoginBody(BaseModel):
+    username: str
+    password: str
+    display_name: str
+    hiring: bool = False
+
+
+@router.post("/admin/training/trainees")
+async def create_trainee_login(body: _TraineeLoginBody = Body(...)) -> dict[str, Any]:
+    a = await actor()
+    _need_trainer(a)
+    if get_request_user() is None:
+        raise HTTPException(403, "sign in as the agency owner")
+    import uuid
+    from sqlalchemy.exc import IntegrityError
+    from auth import _normalize_username, _validate_password, _validate_username
+    from db.models import Chatter, ChatterUser, Employee
+    from db.of_writer import immediate_session
+    import employees
+    import events
+    from settings_api import read_blob, write_blob
+    username = _normalize_username(body.username)
+    _validate_username(username)
+    _validate_password(body.password)
+    name = body.display_name.strip()[:64]
+    if not name:
+        raise HTTPException(422, "display_name is required")
+    await employees.validate_employee_setup(a.agency, {"display_name": name, "role_id": "trainee"})
+    await employees._refuse_while_floor_pending()
+    now = _now()
+    cid = uuid.uuid4().hex
+    async with get_session() as s:
+        s.add(Chatter(id=cid, username=username, password=body.password, display_name=name,
+                      is_active=False, created_at=now, last_seen_at=now))
+        try:
+            await s.flush()
+        except IntegrityError:
+            raise HTTPException(409, "username already taken")
+        s.add(ChatterUser(chatter_id=cid, user_id=a.agency, created_at=now))
+    applicant_entry = None
+    try:
+        emp_id = await employees.get_or_create_mirror_employee(cid, a.agency, display_name=name, color=None)
+        if emp_id is None:
+            raise HTTPException(500, "could not create trainee employee record")
+        if body.hiring:
+            e = {"id": f"h{random.randrange(16**8):08x}", "trainee_key": f"chatter:{cid}", "name": name,
+                 "created_at": _iso(_now()), "session_id": None}
+
+            def add_hire(d: dict) -> None:
+                entries = d.setdefault("hiring", [])
+                if any(x["trainee_key"] == e["trainee_key"] for x in entries):
+                    raise HTTPException(409, "already on the hiring test")
+                entries.append(e)
+            await store.edit(a.agency, add_hire)
+            applicant_entry = e
+        async with immediate_session() as s:
+            emp = await s.get(Employee, emp_id)
+            if emp is not None and emp.deleted_at is not None:
+                emp.deleted_at, emp.is_active = None, True
+            blob = await read_blob(s, a.agency, "roles")
+            assignments = dict(blob.get("assignments") or {})
+            assignments[str(emp_id)] = "trainee"
+            await write_blob(s, a.agency, "roles", {"version": 1, **blob, "assignments": assignments})
+            ch = await s.get(Chatter, cid)
+            if ch is None:
+                raise HTTPException(500, "trainee login missing")
+            ch.is_active = True
+            events.on_commit(s, "permissions_changed", agency=a.agency)
+    except BaseException:
+        if applicant_entry is not None:
+            try:
+                await store.edit(a.agency, lambda d: d.update(
+                    hiring=[x for x in d.get("hiring") or [] if x.get("id") != applicant_entry["id"]]))
+            except Exception:
+                log.exception("create_trainee_login: failed to remove hiring entry (cid=%s)", cid)
+        async with get_session() as s:
+            await s.execute(delete(ChatterUser).where(ChatterUser.chatter_id == cid))
+            await s.execute(delete(Chatter).where(Chatter.id == cid))
+        raise
+    return {"ok": True, "employee_id": emp_id, "chatter_id": cid, "username": username, "applicant": applicant_entry}
 
 
 HIRING_MINUTES = 15
@@ -1420,25 +1695,32 @@ async def add_applicant(body: _HireBody = Body(...)) -> dict[str, Any]:
 
 
 HIRING_GRACE = timedelta(minutes=2)
+FINALIZE_BATCH_MAX = 5
+
+
+def _is_expired_hiring(r: TrainingSession | None, now: datetime) -> bool:
+    if r is None:
+        return False
+    if r.status in ("scoring", "ending"):
+        return bool(r.updated_at and r.updated_at < now - SCORING_LEASE)
+    if r.status != "active":
+        return False
+    shift = _state(r).get("shift")
+    return bool(shift and now > datetime.fromisoformat(shift["ends_at"]) + HIRING_GRACE)
 
 
 async def _hiring_rows(a: Actor, entries: list[dict]) -> list[dict]:
     ids = [e["session_id"] for e in entries if e.get("session_id")]
     async with get_session() as s:
         rows = {r.id: r for r in (await s.execute(select(TrainingSession).where(TrainingSession.id.in_(ids or [-1])))).scalars()}
-    for sid, r in list(rows.items()):
-        shift = json.loads(r.state_json or "{}").get("shift") if r.status == "active" else None
-        if shift and _now() > datetime.fromisoformat(shift["ends_at"]) + HIRING_GRACE:
-            async with _lock(sid):
-                await _finish(sid, r, a.agency)
-            async with get_session() as s:
-                rows[sid] = await s.get(TrainingSession, sid)
+    now = _now()
     out = []
     for e in entries:
         r = rows.get(e.get("session_id"))
         sc = json.loads(r.score_json) if r is not None and r.score_json else None
         e = {k: v for k, v in e.items() if k not in ("token_sha", "ip_sha")}
         out.append({**e, "status": "not started" if r is None else ("done" if r.status == "scored" else "in progress"),
+                    "expired": _is_expired_hiring(r, now),
                     "score": r.score_total if r is not None else None,
                     "earned_cents": sc.get("revenue_cents") if sc else None})
     return sorted(out, key=lambda x: (x["score"] is None, -(x["score"] or 0)))
@@ -1455,20 +1737,49 @@ async def list_applicants() -> dict[str, Any]:
     return {"applicants": await _hiring_rows(a, entries), "minutes": HIRING_MINUTES}
 
 
+@router.post("/admin/training/hiring/finalize")
+async def finalize_expired_hiring() -> dict[str, Any]:
+    a = await actor()
+    _need_trainer(a)
+    entries, _ = await _hiring(a.agency)
+    ids = [e["session_id"] for e in entries if e.get("session_id")]
+    async with get_session() as s:
+        rows = list((await s.execute(select(TrainingSession).where(
+            TrainingSession.id.in_(ids or [-1]), TrainingSession.agency_user_id == a.agency))).scalars())
+    now = _now()
+    finalized = 0
+    for r in rows:
+        if finalized >= FINALIZE_BATCH_MAX:
+            break
+        if _is_expired_hiring(r, now):
+            async with _lock(r.id):
+                if await _close_and_finish_locked(r.id, a) is not None:
+                    finalized += 1
+    return {"applicants": await _hiring_rows(a, entries), "finalized": finalized, "minutes": HIRING_MINUTES}
+
+
 @router.post("/admin/training/hiring/start")
 async def start_hiring_test() -> dict[str, Any]:
     """The applicant starts their test: the same chat for everyone (open chat, big spender, normal), no meter, no
     hints, {HIRING_MINUTES} minutes. Once only."""
     a = await actor()
     _need_full()
+    now = _now()
 
     def claim(d: dict) -> dict:
         x = next((x for x in d.get("hiring") or [] if x["trainee_key"] == a.key), None)
         if x is None:
             raise HTTPException(404, "no hiring test for you")
-        if x.get("session_id") or x.get("started_at"):
+        if x.get("session_id"):
             raise HTTPException(409, "your hiring test has started already")
-        x["started_at"] = _iso(_now())
+        if x.get("started_at"):
+            try:
+                started = datetime.fromisoformat(str(x["started_at"]).rstrip("Z"))
+            except ValueError:
+                started = now
+            if now - started < HIRING_CLAIM_LEASE:
+                raise HTTPException(409, "your hiring test has started already")
+        x["started_at"] = _iso(now)
         return dict(x)
     e = await store.edit(a.agency, claim)
     try:
@@ -1490,13 +1801,6 @@ async def start_hiring_test() -> dict[str, Any]:
 
 
 async def begin_hiring_session(e: dict) -> dict:
-    a = await actor()
-    w = await new_session(_NewBody(meter_hidden=True, **HIRING_SETUP))
-    async with _lock(w["id"]):
-        row = await _session(w["id"], a, write=True)
-        st = json.loads(row.state_json)
-        st["shift"] = {"id": e["id"], "ends_at": (_now() + timedelta(minutes=HIRING_MINUTES)).isoformat(), "n": 1}
-        st["hiring"] = True
-        await _save(w["id"], state_json=json.dumps(st))
-    return await _wire(await _session(w["id"], a), a)
+    shift_meta = {"id": e["id"], "ends_at": (_now() + timedelta(minutes=HIRING_MINUTES)).isoformat(), "n": 1}
+    return await _create_session(_NewBody(meter_hidden=True, **HIRING_SETUP), for_hiring=True, shift_meta=shift_meta)
 

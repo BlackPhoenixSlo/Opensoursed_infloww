@@ -331,8 +331,88 @@ async def case_press_limit_is_the_plans():
             assert seen == ("model_refresh", MODEL, want) and out["limit"] == want, (raw, seen, out)
 
 
+async def case_quoted_ids_and_expected_model_guard_and_single_item_lock():
+    aid = "accAiQuotedLock"
+    async with get_session() as s:
+        s.add(Account(id=aid))
+        s.add(UserAccount(user_id="scope-owner", account_id=aid))
+        s.add_all([_item(aid, 10), _item(aid, 11)])
+        await s.commit()
+    async with _client() as c:
+        plan = (await c.get(PLAN, params={"account_id": aid})).json()
+        assert isinstance(plan.get("media_ids"), list) and len(plan["media_ids"]) == 2, plan
+        r_mismatch = await c.post(START, json={
+            "account_id": aid, "refresh_model": True, "expected_model": "qwen3-vl-30b", "quoted_ids": plan["media_ids"]})
+        assert r_mismatch.status_code == 409 and r_mismatch.json()["detail"]["error"] == "describe_plan_changed", r_mismatch.text
+        seen = []
+
+        async def run(account_id, mode, **kw):
+            seen.append(kw.get("quoted_ids"))
+
+        with patch.object(vision, "_run_describe_all", side_effect=run):
+            r = await c.post(START, json={
+                "account_id": aid, "refresh_model": True, "expected_model": MODEL, "quoted_ids": [plan["media_ids"][0]]})
+            assert r.status_code == 200, r.text
+            async with asyncio.timeout(5):
+                while not seen:
+                    await asyncio.sleep(.01)
+        assert seen == [frozenset({plan["media_ids"][0]})], seen
+        vision._describe_running.add(aid)
+        try:
+            r_item = await c.post("/admin/vault-ai/describe", json={"account_id": aid, "media_id": plan["media_ids"][0]})
+            assert r_item.status_code == 409 and r_item.json()["detail"]["error"] == "describe_already_running", r_item.text
+        finally:
+            vision._describe_running.discard(aid)
+        vision._item_describing.add((aid, plan["media_ids"][0]))
+        try:
+            r_batch = await c.post(START, json={"account_id": aid, "refresh_model": True})
+            assert r_batch.status_code == 409 and r_batch.json()["detail"]["error"] == "describe_already_running", r_batch.text
+        finally:
+            vision._item_describing.discard((aid, plan["media_ids"][0]))
+
+
+async def case_cold_grok_quote_uses_video_durations_and_grok_miss_checkpoints_before_glm():
+    aid = "accAiDurCheckpoint"
+    async with get_session() as s:
+        s.add(Account(id=aid))
+        s.add(UserAccount(user_id="scope-owner", account_id=aid))
+        s.add(VaultItem(account_id=aid, media_id=1, kind="video", duration_seconds=10,
+                        ai_fields_json=json.dumps({"_jev": video_jev()}),
+                        created_at=datetime(2026, 1, 1)))
+        s.add(VaultItem(account_id=aid, media_id=2, kind="video", duration_seconds=240,
+                        ai_fields_json=json.dumps({"_jev": video_jev()}),
+                        created_at=datetime(2026, 1, 2)))
+        await s.commit()
+    short_rate, _ = await vision._model_rate_cents(aid, MODEL, 0, 1, video_frames=[vision._frames_for_duration(10)])
+    long_rate, _ = await vision._model_rate_cents(aid, MODEL, 0, 1, video_frames=[vision._frames_for_duration(240)])
+    assert long_rate > short_rate, (short_rate, long_rate)
+    async with _client() as c:
+        plan = (await c.get(PLAN, params={"account_id": aid})).json()
+    assert plan["cost_per_item_cents"] == long_rate, (plan["cost_per_item_cents"], long_rate)
+
+    class _InterruptGLM(BaseException):
+        pass
+
+    async def fake_chat(*, model, **kw):
+        if model == MODEL:
+            return SimpleNamespace(content="I can't assist with that.", cost_cents=2, call_id=None)
+        raise _InterruptGLM("process killed mid-GLM")
+
+    with (patch.object(vault_frames, "collect", AsyncMock(return_value=vault_frames.Collected(["data:image/jpeg;base64,AAAA"], "ok"))),
+          patch.object(llm_client, "chat", side_effect=fake_chat)):
+        try:
+            await vision._describe_one(aid, 1, model=MODEL)
+        except _InterruptGLM:
+            pass
+    async with get_session() as s:
+        row = await s.get(VaultItem, (aid, 1))
+    assert json.loads(row.ai_fields_json)["_describe"]["refresh_refused"] == vision.DEFAULT_DESCRIBE_MODEL, row.ai_fields_json
+
+
 _harness.run(case_seed, case_plan_and_guards, case_run_freezes_membership_and_bounds_reuse,
              case_refresh_includes_old_captions_and_resumes, case_refresh_price_is_grok_not_the_vault_rate,
              case_keyless_press_describes_missing_only, case_press_limit_is_the_plans,
              case_copy_rechecks_destination_before_writing, case_legacy_tags_only_answer_writes_like_main,
-             case_refresh_price_is_the_pressed_slice)
+             case_refresh_price_is_the_pressed_slice,
+             case_quoted_ids_and_expected_model_guard_and_single_item_lock,
+             case_cold_grok_quote_uses_video_durations_and_grok_miss_checkpoints_before_glm)

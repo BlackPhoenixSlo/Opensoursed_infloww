@@ -102,6 +102,7 @@ async def case_seed():
         s.add(ChatterUser(chatter_id=cid, user_id=uid, created_at=now))
         s.add(ChatterFolderAccess(chatter_id=cid, account_id=AID, folder_id=12, folder_name="f12", created_at=now))
     await seed_pre_enforcement_install()
+    C["owner_uid"] = uid
     C["owner"] = _login("/auth/login", "ownervif")
     C["owner2"] = _login("/auth/login", "ownervif2")
     C["chatter"] = _login("/chatter/login", "cvif")
@@ -602,6 +603,50 @@ def case_pure_tables():
             assert str(e) == "bad_before"
         else:
             raise AssertionError(("bad_before expected", order, moved, before))
+
+
+async def case_reorder_and_of_delete_cannot_corrupt_approved_free():
+    from unittest.mock import patch
+    import vault_of_folders as vof
+    fresh = "accVIFfreeOrphan"
+    async with get_session() as s:
+        s.add(Account(id=fresh))
+        s.add(UserAccount(user_id=C["owner_uid"], account_id=fresh))
+        s.add(VaultItem(account_id=fresh, media_id=55, kind="photo", created_at=T0))
+        await s.flush()
+        max_id = (await s.execute(select(func.coalesce(func.max(VaultFolder.id), 0)))).scalar_one()
+        next_id = int(max_id) + 1
+        s.add(VaultFolderItem(account_id=fresh, folder_id=next_id, media_id=55, manual_order=0))
+        await s.commit()
+    r = C["owner"].post("/admin/vault-ai/reorder", json={
+        "account_id": fresh, "folder_id": next_id + 5, "order": [{"media_id": 55, "manual_order": 0}]})
+    assert r.status_code == 200 and r.json()["updated"] == 0, r.text
+    fid = await free.ensure_folder(fresh)
+    assert await free.approved_ids(fresh) == set(), "orphan row must not auto-approve free media"
+    assert _post(f"/{fid}/add", {"media_ids": [55]}, aid=fresh).status_code == 200
+    assert await free.approved_ids(fresh) == {55}
+    fake = type("C", (), {"delete_vault_list": lambda self, lid, clear=False: {"deleted": True}})()
+    with patch.object(vof.ax, "_make_client", return_value=fake):
+        dr = C["owner"].delete(f"/admin/vault-ai/of-folders/{fid}", params={"account_id": fresh})
+    assert dr.status_code == 200, dr.text
+    assert await free.approved_ids(fresh) == {55}, "OF folder delete must not wipe internal approvals"
+
+
+async def case_pack_to_approved_move_atomic_and_absent_actor_blocked():
+    import vault_settings
+    from unittest.mock import patch
+    fid = await free.ensure_folder(FID)
+    rung = await _mk("feet-tease", items=(4,), aid=FID)
+    await vault_settings.put(FID, hide_standard_folders=True)
+    try:
+        r = _post(f"/{fid}/add", {"media_ids": [4], "move_from": rung}, aid=FID)
+        assert r.status_code == 409, r.text
+        assert 4 not in await free.approved_ids(FID), "failed move must not approve media"
+    finally:
+        await vault_settings.put(FID, hide_standard_folders=False)
+    with patch.object(vif, "current_actor", return_value=None):
+        _err(_post(f"/{fid}/add", {"media_ids": [4]}, aid=FID), 403, "approved_free_owner_only")
+    assert 4 not in await free.approved_ids(FID)
 
 
 _harness.run()

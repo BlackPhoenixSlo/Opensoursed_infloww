@@ -4,7 +4,7 @@ import type { Msg, ScriptBlock } from "@/lib/training";
 import {
   buildPayload, buildPickerPayload, canSend, canSendPicker, cardPrefill, debounceReady, INITIAL_CHAT, scriptLinePayload,
   trainingChatReducer, traineePpvs, type Action, type ChatState, type Picker,
-} from "./trainingChat";
+} from "./trainingChatState";
 import { buildCreatePayload, effectiveForm, INITIAL_NEW_SESSION, newSessionReducer, type FormAction } from "./newSessionForm";
 import type { Catalog } from "@/lib/training";
 

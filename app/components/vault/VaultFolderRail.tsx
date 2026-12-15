@@ -281,9 +281,10 @@ function FolderDeleteModal({ folder, onDelete, onCancel }: {
 export default function VaultFolderRail({
   folders, allCounts = null, loading, error, onRetry, selectedId, onSelect, onChanged, onDownloadFolder,
   downloadFolderGate,
-  standardRows, standardMobile, standardSelected = false, allLabel = "All media",
+  standardRows, standardMobile, standardSelected = false, allLabel = "All media", sortDisabled = false,
 }: {
   allLabel?: string;
+  sortDisabled?: boolean;
   folders: VaultList[];
   allCounts?: VaultTypeCounts | null;
   loading: boolean;
@@ -306,8 +307,11 @@ export default function VaultFolderRail({
   const [folderSort, setFolderSort] = useState<FolderSortState>(() => loadFolderSort(accountId));
   const restoring = useIsRestoring();
   useEffect(() => {
-    if (!restoring) void invalidateVaultQueries(qc, { queryKey: vaultListsKey(accountId) }, { cancelRefetch: false });
-  }, [qc, accountId, restoring]);
+    if (!restoring && !sortDisabled) void invalidateVaultQueries(qc, { queryKey: vaultListsKey(accountId) }, { cancelRefetch: false });
+  }, [qc, accountId, restoring, sortDisabled]);
+  useEffect(() => {
+    if (sortDisabled) dispatchCustomize({ type: "cancel" });
+  }, [sortDisabled]);
   const { open: sortOpen, setOpen: setSortOpen, ref: sortRef } = useOutsideClose();
   const [railSearching, setRailSearching] = useState(false);
   const [railSearch, setRailSearch] = useState("");
@@ -345,7 +349,7 @@ export default function VaultFolderRail({
   async function doneCustomize() {
     const order = customize?.order;
     dispatchCustomize({ type: "cancel" });
-    if (!order) return;
+    if (!order || sortDisabled) return;
     try {
       const saved = await sortOfFolders(accountId, { customOrder: order });
       qc.setQueryData<VaultListsResp>(vaultListsKey(accountId), (d) => d && { ...d, list: applyCustomOrder(d.list ?? [], order) });
@@ -481,59 +485,65 @@ export default function VaultFolderRail({
           ) : (
             <>
               <div ref={sortRef} className="relative flex-1 flex items-center">
-                <button
-                  type="button"
-                  title={sortTitle(platform)}
-                  aria-haspopup="menu"
-                  aria-expanded={sortOpen}
-                  onClick={() => setSortOpen((o) => !o)}
-                  className="group flex items-center"
-                >
-                  <span className="text-[13px] font-medium text-fg group-hover:text-accent">
-                    {FOLDER_SORTS.find((o) => o.value === folderSort.sort)?.label}
-                  </span>
-                  <span className="ml-2 w-6 h-6 grid place-items-center rounded-[20px] text-fg-dim group-hover:text-accent group-hover:bg-accent/10">
-                    <ListFilter size="1em" aria-hidden />
-                  </span>
-                </button>
-                {sortOpen && (
-                  <div role="menu" className={cn(MENU_PANEL, "left-0 top-full w-40")}>
-                    {FOLDER_SORTS.map((o) => (
-                      <button
-                        key={o.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={folderSort.sort === o.value}
-                        onClick={() => onSortFolders({ sort: o.value, order: folderSort.order })}
-                        className={cn(MENU_ITEM, "hover:bg-bg-elev-1", folderSort.sort === o.value && "text-accent")}
-                      >
-                        {o.label}
-                      </button>
-                    ))}
-                    <div className="my-1 border-t border-border" />
-                    {FOLDER_ORDERS.map((o) => (
-                      <button
-                        key={o.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={folderSort.order === o.value}
-                        onClick={() => onSortFolders({ sort: folderSort.sort, order: o.value })}
-                        className={cn(MENU_ITEM, "hover:bg-bg-elev-1", folderSort.order === o.value && "text-accent")}
-                      >
-                        {o.label}
-                      </button>
-                    ))}
-                    <div className="my-1 border-t border-border" />
+                {sortDisabled ? (
+                  <span className="text-[13px] font-medium text-fg">Folders</span>
+                ) : (
+                  <>
                     <button
                       type="button"
-                      role="menuitem"
-                      onClick={startCustomize}
-                      disabled={!!railQuery}
-                      className={cn(MENU_ITEM, "hidden md:block", railQuery ? "text-fg-dim cursor-not-allowed" : "hover:bg-bg-elev-1")}
+                      title={sortTitle(platform)}
+                      aria-haspopup="menu"
+                      aria-expanded={sortOpen}
+                      onClick={() => setSortOpen((o) => !o)}
+                      className="group flex items-center"
                     >
-                      Customize order
+                      <span className="text-[13px] font-medium text-fg group-hover:text-accent">
+                        {FOLDER_SORTS.find((o) => o.value === folderSort.sort)?.label}
+                      </span>
+                      <span className="ml-2 w-6 h-6 grid place-items-center rounded-[20px] text-fg-dim group-hover:text-accent group-hover:bg-accent/10">
+                        <ListFilter size="1em" aria-hidden />
+                      </span>
                     </button>
-                  </div>
+                    {sortOpen && (
+                      <div role="menu" className={cn(MENU_PANEL, "left-0 top-full w-40")}>
+                        {FOLDER_SORTS.map((o) => (
+                          <button
+                            key={o.value}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={folderSort.sort === o.value}
+                            onClick={() => onSortFolders({ sort: o.value, order: folderSort.order })}
+                            className={cn(MENU_ITEM, "hover:bg-bg-elev-1", folderSort.sort === o.value && "text-accent")}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                        <div className="my-1 border-t border-border" />
+                        {FOLDER_ORDERS.map((o) => (
+                          <button
+                            key={o.value}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={folderSort.order === o.value}
+                            onClick={() => onSortFolders({ sort: folderSort.sort, order: o.value })}
+                            className={cn(MENU_ITEM, "hover:bg-bg-elev-1", folderSort.order === o.value && "text-accent")}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                        <div className="my-1 border-t border-border" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={startCustomize}
+                          disabled={!!railQuery}
+                          className={cn(MENU_ITEM, "hidden md:block", railQuery ? "text-fg-dim cursor-not-allowed" : "hover:bg-bg-elev-1")}
+                        >
+                          Customize order
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
               <div className="flex items-center">

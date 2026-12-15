@@ -15,24 +15,39 @@ import s from "./training.module.css";
 import { buildAssignPayload, buildLivePayload, drillFormReducer, drillStart } from "./drillForm";
 import { tutorialEvent } from "./Tutorial";
 
-export function SituationSelect({ catalog, value, onChange, label }: {
-  catalog: Catalog; value: string; label: string; onChange: (scenario: string, fanType: string | null) => void;
+const optKey = (scenario: string, fanType: string | null | undefined) => `${scenario}\0${fanType ?? ""}`;
+
+export function SituationSelect({ catalog, value, fanType, onChange, label }: {
+  catalog: Catalog; value: string; fanType?: string | null; label: string; onChange: (scenario: string, fanType: string | null) => void;
 }) {
   const own = catalog.scenarios.filter((o) => o.custom && !o.real && !o.id.startsWith("custom_rf_"));
   const all = [...(catalog.situations ?? []).flatMap((x) => x.options), ...own.map((o) => ({ scenario: o.id, fan_type: o.scenario?.fan_type ?? null }))];
+  const selected = all.find((x) => x.scenario === value && (fanType == null || x.fan_type === fanType))
+    ?? all.find((x) => x.scenario === value);
+  const current = selected ? optKey(selected.scenario, selected.fan_type) : optKey(value, fanType);
   return (
     <label className={s.editorField}>
       <span className={s.editorLabel}>{label}</span>
-      <select aria-label={label} className={s.filterSelect} value={value}
-        onChange={(e) => { const o = all.find((x) => x.scenario === e.target.value); onChange(e.target.value, o?.fan_type ?? null); }}>
+      <select aria-label={label} className={s.filterSelect} value={current}
+        onChange={(e) => {
+          const [sc, ft] = e.target.value.split("\0");
+          const o = all.find((x) => optKey(x.scenario, x.fan_type) === e.target.value);
+          onChange(o?.scenario ?? sc, o?.fan_type ?? (ft || null));
+        }}>
         {(catalog.situations ?? []).map((x) => (
           <optgroup key={x.id} label={x.label}>
-            {x.options.map((o) => <option key={o.scenario} value={o.scenario}>{o.real ? o.label : `${x.label} (practice fan)`}</option>)}
+            {x.options.map((o) => (
+              <option key={optKey(o.scenario, o.fan_type)} value={optKey(o.scenario, o.fan_type)}>
+                {o.real ? o.label : `${x.label} (practice fan)`}
+              </option>
+            ))}
           </optgroup>
         ))}
         {own.length > 0 && (
           <optgroup label="Your own">
-            {own.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+            {own.map((o) => (
+              <option key={o.id} value={optKey(o.id, o.scenario?.fan_type ?? null)}>{o.label}</option>
+            ))}
           </optgroup>
         )}
       </select>
@@ -129,7 +144,7 @@ export function AssignDrill({ catalog, trainee, recheck, onClose }: {
         </div>
       )}>
       <div className={s.sheet}>
-        <SituationSelect catalog={catalog} label="What to practise" value={form.scenario}
+        <SituationSelect catalog={catalog} label="What to practise" value={form.scenario} fanType={form.fanType}
           onChange={(sc, f) => dispatch({ type: "situation", scenario: sc, fanType: f })} />
         <label className={s.filterCheck}>
           <input type="checkbox" checked={form.hidden} onChange={(e) => dispatch({ type: "hidden", value: e.target.checked })} />
@@ -166,7 +181,7 @@ export function LiveStart({ catalog, trainee, onClose }: { catalog: Catalog; tra
       )}>
       <div className={s.sheet}>
         <p className={s.sheetHint}>You play the fan. {trainee.name} sees the chat in their Training and writes as the creator; you write his lines and decide whether he buys each set. Either of you can end it for the usual score.</p>
-        <SituationSelect catalog={catalog} label="The fan you play" value={form.scenario}
+        <SituationSelect catalog={catalog} label="The fan you play" value={form.scenario} fanType={form.fanType}
           onChange={(sc, f) => dispatch({ type: "situation", scenario: sc, fanType: f })} />
         {create.error && <p role="alert" className={s.alertText}>{create.error.message}</p>}
       </div>

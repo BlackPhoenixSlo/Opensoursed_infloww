@@ -26,6 +26,11 @@ describe("sameIntent", () => {
     expect(sameIntent(sendIntent(draft, ctx), sendIntent(next, nextCtx))).toBe(expected);
   });
 
+  it("ignores detected language changes when outbound translation is off", () => {
+    const off = { ...ctx, language: null, target: null, sendTranslated: false };
+    expect(sameIntent(sendIntent(draft, off), sendIntent(draft, { ...off, language: "de" }))).toBe(true);
+  });
+
   const at = "2026-12-01T03:00";
   it.each<[string, ComposerDraft, ComposerDraft, boolean]>([
     ["scheduled Options with different ids", { ...draft, replyId: 8, scheduleOpen: true, scheduleAt: at },

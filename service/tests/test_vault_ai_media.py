@@ -165,6 +165,23 @@ def case_summary():
     assert c.get("/admin/vault-ai/ai-media/summary", params={"account_id": "nope"}).status_code in (403, 404)
 
 
+async def case_partial_upsert_preserves_custom_list_states():
+    import vault_runs
+    aid = "accVaultAiPartial"
+    async with get_session() as s:
+        s.add(Account(id=aid))
+        await s.commit()
+    full_item = {
+        "id": 701, "type": "photo", "createdAt": "2026-12-10T10:00:00+00:00",
+        "listStates": [{"id": 40, "name": "Customs", "hasMedia": True}],
+    }
+    await vault_runs.upsert_page(aid, [full_item])
+    assert 701 not in await vault_ai_media.ids(aid)
+    partial_item = {"id": 701, "type": "photo", "createdAt": "2026-12-10T10:00:00+00:00"}
+    await vault_runs.upsert_page(aid, [partial_item], folder_id=40)
+    assert 701 not in await vault_ai_media.ids(aid), "partial refresh without listStates must keep Customs exclusion"
+
+
 _harness.run(
     case_seed,
     case_rule,
@@ -173,4 +190,5 @@ _harness.run(
     case_folder_counts,
     case_tag_chips,
     case_summary,
+    case_partial_upsert_preserves_custom_list_states,
 )

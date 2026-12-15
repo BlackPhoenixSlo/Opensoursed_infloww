@@ -1635,12 +1635,12 @@ manual PPVs (50 by default) and never bought one, never tipped and has $0 spent.
 Mass messages do not count. When a muted fan later buys or tips, it unmutes them.
 It sends no message and costs no AI credits. OnlyFans only.
 
-**Where:** **Settings → Messaging settings → "Auto-mute fans who never buy".** A switch
+**Where:** When enabled on the host, **Settings → Messaging settings → "Auto-mute fans who never buy".** A switch
 (on by default) and the number of manual PPVs before a mute (10–1000).
 
-**Buying potential:** each fan row shows a chip "bought/sent" of manual PPVs,
+**Buying potential:** when enabled on the host, each fan row shows a chip "bought/sent" of manual PPVs,
 red = never buys (0 bought after 20+), amber under 5%, blue 5–20%, green over
-20%. Fewer than 5 PPVs sent = no chip. The fan drawer shows the same buy rate.
+20%. Fewer than 5 PPVs sent = no chip. The fan drawer shows the buy rate everywhere.
 
 **Caveats:**
 - A fan a chatter unmuted by hand is never muted again by it; a fan a chatter

@@ -433,7 +433,8 @@ async def case_publish_surfaces_an_of_failure():
     m = await _membership(_AID)
     assert m["feet-nude"] == {101}, f"a failed publish must not touch the shelf: {m}"
     async with get_session() as s:
-        assert (await s.get(VaultFolder, fid)).of_list_id is None
+        lid = (await s.get(VaultFolder, fid)).of_list_id
+        assert lid is None or lid < 0, f"failed create must not bind a positive OF list id: {lid}"
 
 
 

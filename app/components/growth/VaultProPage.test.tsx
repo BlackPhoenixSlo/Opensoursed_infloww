@@ -1192,7 +1192,7 @@ describe("the two sections: OnlyFans media and AI media", () => {
     expect(relayPost).not.toHaveBeenCalled();
     fireEvent.click(within(confirm).getByRole("button", { name: "Describe" }));
     await waitFor(() => expect(relayPost).toHaveBeenCalledExactlyOnceWith(
-      scopedStart, { account_id: A.id, prompt_version: "v2", refresh_model: true }, { accountId: A.id }));
+      scopedStart, { account_id: A.id, prompt_version: "v2", refresh_model: true, expected_model: scopedPlan.model }, { accountId: A.id }));
     await waitFor(() => expect(button).toBeDisabled());
     await control.findByText("All AI media has been described with Grok or its GLM fallback.");
     expect(asked("/admin/vault-ai/ai-media/summary").length).toBeGreaterThan(1);
@@ -1228,8 +1228,8 @@ describe("the two sections: OnlyFans media and AI media", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   });
 
-  it("the confirm count, price and POST use the plan's press limit", async () => {
-    describeFixture(() => ({ ...scopedPlan, limit: 2, cost_per_item_cents: 1, cost_measured: false }));
+  it("the confirm count, price and POST use the plan's press limit and quoted ids", async () => {
+    describeFixture(() => ({ ...scopedPlan, limit: 2, media_ids: [101, 102], cost_per_item_cents: 1, cost_measured: false }));
     await openAiForDescribe();
     const button = await screen.findByRole("button", { name: "Describe all" });
     await waitFor(() => expect(button).toBeEnabled());
@@ -1240,7 +1240,32 @@ describe("the two sections: OnlyFans media and AI media", () => {
     expect(dialog).toHaveTextContent("About $0.02 (about 1.00 cent an item, estimated;");
     fireEvent.click(within(dialog).getByRole("button", { name: "Describe" }));
     await waitFor(() => expect(relayPost).toHaveBeenCalledExactlyOnceWith(
-      scopedStart, { account_id: A.id, prompt_version: "v2", refresh_model: true, limit: 2 }, { accountId: A.id }));
+      scopedStart, { account_id: A.id, prompt_version: "v2", refresh_model: true, limit: 2, expected_model: scopedPlan.model, quoted_ids: [101, 102] }, { accountId: A.id }));
+  });
+
+  it("refused items do not disable the plan for remaining eligible AI media", async () => {
+    describeFixture(() => ({
+      ...scopedPlan, refresh_photos: 1, refresh_videos: 0,
+      undescribed: 2, undescribed_photos: 2, undescribed_videos: 0, media_ids: [105],
+    }));
+    await openAiForDescribe();
+    const button = await screen.findByRole("button", { name: "Describe all" });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.queryByText("AI media description plan unavailable.")).toBeNull();
+  });
+
+  it("AI media rail ignores live OF list errors and hides whole-vault OF sort controls", async () => {
+    withAiMedia();
+    const base = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation((path: string) => {
+      if (path.startsWith("/api/of/v2/vault/lists")) return Promise.reject(new Error("OF offline"));
+      return base(path);
+    });
+    renderWithProviders(<Page />);
+    fireEvent.click(await screen.findByRole("tab", { name: "AI media" }));
+    await waitFor(() => expect(within(aiRail()).getByText("Folder one")).toBeTruthy());
+    expect(within(aiRail()).queryByText(/Couldn't load the folders/)).toBeNull();
+    expect(within(aiRail()).queryByRole("button", { name: /Recent|Name|Media/ })).toBeNull();
   });
 
   it("cancelling a scoped confirmation starts no sweep", async () => {

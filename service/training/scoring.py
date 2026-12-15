@@ -391,7 +391,7 @@ def outcome(st: dict) -> tuple[int, str]:
 
 async def score(lines: list[dict], st: dict, persona: dict, routes: list[dict], route_source: str) -> dict:
     from .shadow import turns_of
-    trainee = [ln for ln in lines if ln["side"] == "trainee"]
+    trainee = [ln for ln in lines if ln["side"] == "trainee" and ln.get("turn", 0) >= 0]
     turns = turns_of(lines)
     lang = await ai_language(trainee, persona)
     method_lang = "ai"

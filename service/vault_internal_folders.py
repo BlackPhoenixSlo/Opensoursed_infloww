@@ -109,9 +109,10 @@ async def _folder(s, account_id: str, folder_id: int) -> VaultFolder:
 
 
 def _approver(*folders: VaultFolder | None) -> None:
+    if not any(f is not None and f.created_by == vault_free_content.CREATED_BY for f in folders):
+        return
     actor = current_actor()
-    if actor is not None and actor.kind == "chatter" and any(
-            f is not None and f.created_by == vault_free_content.CREATED_BY for f in folders):
+    if actor is None or actor.kind != "user":
         raise HTTPException(status_code=403, detail={"error": "approved_free_owner_only",
             "message": "Only the agency can approve or revoke free content."})
 
@@ -237,7 +238,7 @@ async def list_internal_folders(account_id: str = Query(...)) -> dict[str, Any]:
     settings = await vault_settings.load(account_id)
     standard = settings["standard_folders"] and not settings["hide_standard_folders"]
     return {"list": [{"id": i, "name": n, "items": int(c), "photos": int(p), "videos": int(v),
-                      "of_list_id": of, "kind": folder_kind(n, by)}
+                      "of_list_id": of if of and of > 0 else None, "kind": folder_kind(n, by)}
                      for i, n, c, p, v, of, by in rows if standard or not parse_key(by)]}
 
 
@@ -282,7 +283,7 @@ async def delete_internal_folder(folder_id: int, account_id: str = Query(...)) -
         folder = await _folder(s, account_id, folder_id)
         _rung_fixed(folder)
         folder.deleted_at = datetime.utcnow()
-        of_list_id = folder.of_list_id
+        of_list_id = folder.of_list_id if folder.of_list_id and folder.of_list_id > 0 else None
         await s.commit()
     await vault_folder_prices.put(account_id, f"vf:{folder_id}", None)
     log.info("internal folder deleted account=%s folder=%s", account_id, folder_id)
@@ -303,20 +304,25 @@ async def add_to_internal_folder(folder_id: int, payload: dict = Body(...)) -> d
     source_id = payload.get("move_from")
     if source_id is not None and (type(source_id) is not int or source_id == folder_id):
         raise HTTPException(status_code=400, detail={"error": "bad_move_from"})
-    async with get_session() as s:
+    from db.of_writer import immediate_session
+    async with immediate_session() as s:
         target = await _folder(s, account_id, folder_id)
         source = await _folder(s, account_id, source_id) if source_id is not None else None
         _approver(target, source)
         await _in_mirror(s, account_id, media_ids)
         already = await _members(s, account_id, folder_id, media_ids)
-        in_source = len(await _members(s, account_id, source_id, media_ids)) if source is not None else 0
+        in_source_ids = sorted(await _members(s, account_id, source_id, media_ids)) if source is not None else []
+        in_source = len(in_source_ids)
         target_name, source_name = target.name, source.name if source else None
         standard = bool(parse_key(target.created_by) or (source is not None and parse_key(source.created_by)))
         cat = vault_pack_picker.pack_rung_category(target_name)
         src_cat = vault_pack_picker.pack_rung_category(source_name) if source_name is not None else None
+        if source is not None and src_cat is not None and in_source > 0 and cat is not src_cat:
+            await vault_pack_picker.allow_generated_folders(s, account_id)
         added = len(media_ids) - len(already)
         # Add, plain source take-out and adopts commit as ONE unit: split, a rebuild landing between rewrote the still-generated folder over the edit.
         adopted: list[int] = []
+        source_removed = False
         if cat is None:
             try:
                 await vault_standard_folders.remember(s, account_id, target, media_ids, True)
@@ -330,13 +336,21 @@ async def add_to_internal_folder(folder_id: int, payload: dict = Body(...)) -> d
                 adopted.append(folder_id)
             if source is not None and src_cat is None and (await _drop(s, account_id, source, media_ids))[1]:
                 adopted.append(source_id)
-            await s.commit()
+            elif source is not None and src_cat is not None and in_source_ids:
+                rung_folders = await vault_pack_picker._folders_by_name(s, account_id, src_cat)
+                if rung_folders:
+                    await s.execute(delete(VaultFolderItem).where(
+                        VaultFolderItem.account_id == account_id,
+                        VaultFolderItem.folder_id.in_([f.id for f in rung_folders.values()]),
+                        VaultFolderItem.media_id.in_(in_source_ids)))
+                source_removed = True
     if cat is not None:
         # Only the new ones: the picker re-files what it is handed, which would drop a member's place in the rung.
         fresh = [m for m in media_ids if m not in already]
         if fresh:
             await triage_or_400(account_id, cat, dict.fromkeys(fresh, _rung(cat, target_name)))
-    if source_name is not None and not (cat is None and src_cat is None) and not (cat is not None and src_cat is cat):
+    if (source_name is not None and not source_removed
+            and not (cat is None and src_cat is None) and not (cat is not None and src_cat is cat)):
         adopted += (await _take_out(account_id, source_id, source_name, media_ids))[1]
     if standard:
         await vault_standard_folders.sync(account_id, media_ids)

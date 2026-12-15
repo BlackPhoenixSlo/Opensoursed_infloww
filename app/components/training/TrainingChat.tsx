@@ -25,7 +25,7 @@ import { INITIAL_PANE, phonePanes, practicePaneReducer } from "./practicePane";
 import { tutorialEvent } from "./Tutorial";
 import {
   buildPayload, buildPickerPayload, debounceReady, DEBOUNCE_MS, INITIAL_CHAT, trainingChatReducer,
-} from "./trainingChat";
+} from "./trainingChatState";
 
 const noop = () => {};
 const HIDE_HELP_BUBBLE = "[data-assistant-ui]{display:none!important}";
@@ -47,7 +47,8 @@ export default function TrainingChat({ sessionId, applicant = false }: { session
   const trainer = !!catalog && catalog.me.role !== "trainee";
   const full = !!catalog && !catalog.demo?.on;
   const open = !!session && session.status !== "scored" && session.status !== "ended";
-  const scoringNow = session?.status === "scoring";
+  const scoringNow = session?.status === "scoring" || session?.status === "ending";
+  const scoringStalled = scoringNow && !!session?.scoring_stalled;
   const scored = session?.status === "scored" && !!session.score;
   const demo = catalog?.demo?.on ? catalog.demo : null;
   const cap = demo?.msg_cap ?? null;
@@ -185,7 +186,7 @@ export default function TrainingChat({ sessionId, applicant = false }: { session
             </p>
           )}
           <PracticeHeader demo={demo ? DEMO_FAN : undefined} fan={fan} presence={presence} typing={waiting && open} facts={facts} open={open && !watching} watchingLive={watching && open}
-            canSkip={canSkip && !scoringNow} scoring={end.isPending || scoringNow} applicant={applicant} endDisabled={end.isPending || scoringNow || state.inFlight > 0}
+            canSkip={canSkip && !scoringNow} scoring={end.isPending || (scoringNow && !scoringStalled)} applicant={applicant} endDisabled={end.isPending || (scoringNow && !scoringStalled) || state.inFlight > 0}
             insightsOpen={pane.open} onSkip={onSkip}
             onEnd={() => { dispatch({ type: "fanTurnFired" }); end.mutate(); }}
             onToggleInsights={() => paneDispatch({ type: "toggle", phone: narrow })} />
@@ -203,8 +204,16 @@ export default function TrainingChat({ sessionId, applicant = false }: { session
             onLoadOlder={noop} onRetry={noop} highlightId={highlight}
           />
           {open && session.plays_fan && <LiveFanBox sessionId={sessionId} session={session} fan={fan} />}
-          {open && !watching && scoringNow && (
-            <p role="status" className="shrink-0 border-t border-[var(--inf-rule,var(--color-border))] px-5 py-4 text-sm text-fg-dim">Scoring, please wait…</p>
+          {open && (!watching || (trainer && scoringStalled)) && scoringNow && (
+            <p role="status" className="flex shrink-0 items-center gap-3 border-t border-[var(--inf-rule,var(--color-border))] px-5 py-4 text-sm text-fg-dim">
+              <span>{scoringStalled ? "Scoring timed out." : "Scoring, please wait…"}</span>
+              {scoringStalled && (
+                <button type="button" onClick={() => end.mutate()} disabled={end.isPending}
+                  className="font-medium text-[var(--inf-accent-text,var(--color-accent))] hover:underline disabled:opacity-50">
+                  Retry scoring
+                </button>
+              )}
+            </p>
           )}
           {open && !watching && !scoringNow && capped && cap !== null && <DemoLimit cap={cap} />}
           {open && !watching && !scoringNow && state.turnError && (

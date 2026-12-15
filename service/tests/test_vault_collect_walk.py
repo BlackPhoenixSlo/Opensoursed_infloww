@@ -25,7 +25,6 @@ import vault_cache  # noqa: E402
 import vault_collect as vc  # noqa: E402
 import vault_runs  # noqa: E402
 import vault_stills  # noqa: E402
-import vault_u_tiers  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
     Account, AccountHealth, VaultCacheRun, VaultFolder, VaultItem, VaultResponseCache,
@@ -912,38 +911,6 @@ async def case_summary_incomplete_until_full_walk():
     await vc.tick()
     s = await vault_ai_api.cache_summary(account_id="accC")
     assert s["count"] > 0 and s["complete"] is False, s
-
-
-
-async def _u_folders(aid: str) -> list[str]:
-    async with get_session() as s:
-        return sorted((await s.scalars(select(VaultFolder.name).where(
-            VaultFolder.account_id == aid, VaultFolder.created_by.startswith(vault_u_tiers.MARKER)))).all())
-
-
-async def case_walk_end_syncs_u_tiers_only_when_on():
-    os.environ.pop("VAULT_U_TIERS", None)
-    await _reset("accUoff")
-    await vc.tick()
-    assert await _u_folders("accUoff") == []
-    os.environ["VAULT_U_TIERS"] = "1"
-    try:
-        await _reset("accUon")
-        await vc.tick()
-        assert await _u_folders("accUon") == ["U1", "U2", "U3", "U4", "U5"]
-        real = vault_u_tiers.sync
-
-        async def _boom(*_a):
-            raise RuntimeError("sync failed")
-        vault_u_tiers.sync = _boom
-        try:
-            await _reset("accUerr")
-            await vc.tick()
-        finally:
-            vault_u_tiers.sync = real
-        assert [(r.status, r.phase) for r in await _runs("accUerr")] == [("done", "auto:done")]
-    finally:
-        os.environ.pop("VAULT_U_TIERS", None)
 
 
 _harness.run()

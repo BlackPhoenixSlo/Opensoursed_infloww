@@ -292,7 +292,7 @@ async def _ppv_recent(s, account_id: str, fan_id: int, emp: int | None) -> dict[
     return {
         "count": st.sent,
         "bought": st.bought,
-        "buy_rate_pct": round(100 * st.bought / st.sent),
+        "buy_rate_pct": (100 * st.bought + st.sent // 2) // st.sent,
         "highest_cents": st.highest_cents,
         "lowest_cents": st.lowest_cents,
     }

@@ -36,5 +36,7 @@ describe("ppvChip", () => {
     });
     expect(ppvChip({ sent: 8, bought: 3, highestCents: 1500, lowestCents: 700 }, "EUR")?.title)
       .toBe("Often buys: bought 3 of 8 manual PPVs (38%) · highest €15.00 · lowest €7.00");
+    expect(ppvChip({ sent: 8, bought: 1, highestCents: 1000, lowestCents: 1000 }, "USD")?.title)
+      .toBe("Sometimes buys: bought 1 of 8 manual PPVs (13%) · highest $10 · lowest $10");
   });
 });

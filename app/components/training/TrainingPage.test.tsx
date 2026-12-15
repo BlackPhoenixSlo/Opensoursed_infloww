@@ -17,7 +17,7 @@ import TrainingPage from "@/components/training/TrainingPage";
 import { relay, RelayError } from "@/lib/relay";
 import type { Catalog, Msg, Session, SessionRow } from "@/lib/training";
 import { renderWithProviders } from "@/test-utils";
-import { DEBOUNCE_MS } from "./trainingChat";
+import { DEBOUNCE_MS } from "./trainingChatState";
 
 const get = relay.get as unknown as Mock;
 const post = relay.post as unknown as Mock;
@@ -624,6 +624,7 @@ describe("Drills, chatter page and team table (owner 12-05 phase 3)", () => {
     expect(csv.split("\n")[0]).toBe("Name,Role,Supervisor,Chats,Scored,Average (last 5),Best,Ready for live,Top repeat mistake,Last active");
     expect(csv.split("\n")[1]).toBe("Tom,trainee,,6,5,72,88,no,Too early,2026-11-20T10:00:00Z");
     expect(teamCsv([{ ...report[0], name: 'A "B", C' } as never]).split("\n")[1].startsWith('"A ""B"", C"')).toBe(true);
+    expect(teamCsv([{ ...report[0], name: '=HYPERLINK("http://x","click")' } as never]).split("\n")[1].startsWith('"\'=HYPERLINK(')).toBe(true);
   });
 
   it("a trainee starts an assigned drill from Your drills", async () => {
@@ -731,8 +732,8 @@ describe("Live Chat, bulk add and sequences (owner 12-05 phase 5)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
     expect(await screen.findByText("1 ready, 1 with a problem (left out).")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add 1 Trainee" }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/admin/employees/login",
-      { username: "jess.t", password: "welcome1", display_name: "Jess", role_id: "trainee" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/admin/training/trainees",
+      { username: "jess.t", password: "welcome1", display_name: "Jess" }));
     expect(await screen.findByText("1 of 1 added.")).toBeInTheDocument();
     expect(post).toHaveBeenCalledTimes(1);
   });
@@ -817,19 +818,17 @@ describe("Shifts, hiring test, real-chat coaching, beat the real chatter (owner 
       return Promise.resolve({ assignments: [] });
     });
     post.mockImplementation((path: string) => {
-      if (path === "/admin/employees/login") return Promise.resolve({ ok: true, chatter_id: "c9" });
-      if (path.endsWith("/hiring")) {
+      if (path === "/admin/training/trainees") {
         applicants = [{ id: "h1", trainee_key: "chatter:c9", name: "Jess", created_at: "", session_id: null, status: "not started", score: null, earned_cents: null }];
-        return Promise.resolve({ applicant: applicants[0] });
+        return Promise.resolve({ ok: true, chatter_id: "c9", applicant: applicants[0] });
       }
       return Promise.resolve({});
     });
     renderWithProviders(<TrainingPage />);
     fireEvent.change(await screen.findByRole("textbox", { name: "Applicant name" }), { target: { value: "Jess" } });
     fireEvent.click(screen.getByRole("button", { name: "Add Applicant" }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/admin/training/hiring", { trainee_key: "chatter:c9", name: "Jess" }));
-    const call = post.mock.calls.find((c) => c[0] === "/admin/employees/login")!;
-    expect(call[1]).toMatchObject({ display_name: "Jess", role_id: "trainee" });
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/admin/training/trainees", expect.objectContaining({ display_name: "Jess", hiring: true })));
+    const call = post.mock.calls.find((c) => c[0] === "/admin/training/trainees")!;
     expect(call[1].username).toMatch(/^hire-jess-[a-z0-9]{4}$/);
     expect(await screen.findByText(/Login for Jess/)).toBeInTheDocument();
     expect(await within(screen.getByRole("table", { name: "Applicants" })).findByText("not started")).toBeInTheDocument();
@@ -965,5 +964,49 @@ describe("Practice screen (owner 12-06: what do people click?)", () => {
     expect(within(tabs).getByRole("link", { name: "Hiring" })).toHaveAttribute("href", "/training?tab=hiring");
     expect(screen.getByText("Build your own practice chat")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Results" })).toBeNull();
+  });
+
+  it("right-clicking a practice chat row never opens a live Messages Pro context menu", async () => {
+    search = new URLSearchParams("session=7");
+    current = session({ messages: [] });
+    const listRows = [{ ...rows[0], id: 7, fan_name: "Dave" }];
+    get.mockImplementation((path: string) => Promise.resolve(
+      path.endsWith("/catalog") ? catalog() : path.includes("/sessions/7") ? current : { sessions: listRows },
+    ));
+    renderWithProviders(<TrainingPage />);
+    const row = await screen.findByRole("button", { name: /Dave/ });
+    fireEvent.contextMenu(row);
+    expect(screen.queryByRole("button", { name: "Open in a new window" })).toBeNull();
+  });
+
+  it("SituationSelect distinguishes two situations with the same scenario and different fan types", async () => {
+    const { SituationSelect } = await import("@/components/training/Drills");
+    const onChange = vi.fn();
+    const cat = {
+      ...catalog(),
+      situations: [
+        { id: "haggler", label: "He wants it cheaper", line: "", group: "tricky" as const,
+          options: [{ scenario: "objections", fan_type: "bargain_hunter", label: "Cheaper", real: false }] },
+        { id: "bot", label: "Thinks you're a bot", line: "", group: "tricky" as const,
+          options: [{ scenario: "objections", fan_type: "suspicious", label: "Bot", real: false }] },
+      ],
+    };
+    renderWithProviders(<SituationSelect catalog={cat} value="objections" fanType="bargain_hunter" label="Pick" onChange={onChange} />);
+    const sel = screen.getByRole("combobox", { name: "Pick" });
+    fireEvent.change(sel, { target: { value: "objections\0suspicious" } });
+    expect(onChange).toHaveBeenCalledWith("objections", "suspicious");
+  });
+
+  it("shows a retry button when scoring is stalled", async () => {
+    search = new URLSearchParams("session=7");
+    current = session({ status: "scoring", scoring_stalled: true });
+    get.mockImplementation((path: string) => Promise.resolve(
+      path.endsWith("/catalog") ? catalog() : path.includes("/sessions/7") ? current : { sessions: rows },
+    ));
+    post.mockResolvedValue(session({ status: "scored" }));
+    renderWithProviders(<TrainingPage />);
+    const retry = await screen.findByRole("button", { name: "Retry scoring" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/admin/training/sessions/7/end"));
   });
 });

@@ -171,7 +171,7 @@ class _Vault:
         self.solo_sequences = solo_sequences
 
 
-async def _load_vault(account_id: str, s: Any = None) -> _Vault:
+async def _load_vault_raw(account_id: str, s: Any = None):
     got = await fs.load_rows(account_id)
     if isinstance(got, fs.Refusal):
         raise HTTPException(status_code=503, detail={"error": "inventory_unknown"})
@@ -186,8 +186,11 @@ async def _load_vault(account_id: str, s: Any = None) -> _Vault:
         got_live = (await s.execute(query)).all()
     extra = {int(m): (rs, ov, kind, thumb) for m, rs, ov, kind, thumb in got_live}
     switches = await vault_settings.load(account_id)
-    standard = bool(switches.get("standard_folders"))
-    solo = bool(switches.get("solo_sequences", True))
+    return rows, groups, prints, extra, bool(switches.get("standard_folders")), bool(switches.get("solo_sequences", True))
+
+
+def _build_vault(account_id: str, rows: list[dict[str, Any]], groups: list[Any], prints: dict[int, Any],
+                 extra: dict[int, tuple[Any, Any, Any, Any]], standard: bool, solo: bool) -> _Vault:
     items = []
     for r in rows:
         if int(r["media_id"]) not in extra:
@@ -197,6 +200,11 @@ async def _load_vault(account_id: str, s: Any = None) -> _Vault:
                                        "operator_overrides_json": ov}))
     live = {m: (kind, thumb) for m, (_rs, _ov, kind, thumb) in extra.items()}
     return _Vault(items, [[int(m) for m in g] for g in groups], prints, live, standard, solo)
+
+
+async def _load_vault(account_id: str, s: Any = None) -> _Vault:
+    raw = await _load_vault_raw(account_id, s)
+    return await asyncio.to_thread(_build_vault, account_id, *raw)
 
 
 def _vault_media(mid: int, vault: _Vault) -> dict[str, Any]:

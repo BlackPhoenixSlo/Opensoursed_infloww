@@ -5,6 +5,7 @@ import logging
 import random
 import re
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -20,18 +21,29 @@ from .api import Actor
 
 log = logging.getLogger("of-relay.training.hire")
 router = APIRouter(dependencies=[Depends(api.gate)])
-public_router = APIRouter()
+
+
+def _skip_audit(request: Request) -> None:
+    import audit_log
+    audit_log.skip(request)
+
+
+public_router = APIRouter(dependencies=[Depends(_skip_audit)])
 
 LINK_DAYS = 7
+LINK_PRUNE_DAYS = 30
 STARTS_DEFAULT, STARTS_MAX = 20, 100
 LIVE_LINKS_MAX = 10
 MSG_CAP = 80
 CAP_DETAIL = f"That's the {MSG_CAP}-message limit for this test. Finish it when you're ready"
 IP_STARTS, IP_WINDOW_S = 3, 3600
 IP_DAY_STARTS, KEY_DAY_STARTS, DAY_S = 8, 20, 24 * 3600
+MISS_LIMIT, MISS_WINDOW_S, MISS_KEYS_MAX = 20, 300, 2000
 LABEL_MAX, NAME_MAX, CONTACT_MAX = 80, 64, 120
 COOKIE = "hire_"
 _KEY = re.compile(r"^([0-9a-f]{10})\.([A-Za-z0-9_-]{20,64})$")
+_link_index: dict[str, str] = {}
+_resolve_misses: dict[str, list[float]] = {}
 
 
 def _now() -> datetime:
@@ -80,13 +92,19 @@ async def create_link(body: _LinkBody = Body(...)) -> dict[str, Any]:
             "max_starts": body.max_starts, "starts": 0, "revoked_at": None, "created_by": a.key}
 
     def add(data: dict) -> bool:
-        links = data.setdefault("hiring_links", [])
-        if sum(1 for x in links if _status(x, now) == "open") >= LIVE_LINKS_MAX:
+        cutoff = now - timedelta(days=LINK_PRUNE_DAYS)
+        used_links = {x.get("via") for x in _entries(data) if x.get("via")}
+        links = [x for x in (data.get("hiring_links") or [])
+                 if not _link_ok(x) or x["id"] in used_links or _status(x, now) == "open"
+                 or _utc(x["expires_at"]) > cutoff]
+        if sum(1 for x in links if _link_ok(x) and _status(x, now) == "open") >= LIVE_LINKS_MAX:
             return False
         links.append(link)
+        data["hiring_links"] = links
         return True
     if not await store.edit(a.agency, add):
         raise HTTPException(422, f"at most {LIVE_LINKS_MAX} open hiring links: revoke one first")
+    _link_index[link["id"]] = a.agency
     log.info("hiring link made agency=%s id=%s max=%s", a.agency, link["id"], body.max_starts)
     return {"link": _link_out(link, now)}
 
@@ -118,23 +136,73 @@ async def revoke_link(link_id: str) -> dict[str, Any]:
     return {"revoked": link_id}
 
 
-async def _resolve(key: str) -> tuple[str, dict, dict]:
+def _reserve_miss(ip: str) -> float:
+    now = time.monotonic()
+    hits = [t for t in _resolve_misses.get(ip, ()) if now - t < MISS_WINDOW_S]
+    if len(hits) >= MISS_LIMIT:
+        _resolve_misses[ip] = hits
+        raise HTTPException(429, "Too many requests. Try again later")
+    if len(_resolve_misses) >= MISS_KEYS_MAX and ip not in _resolve_misses:
+        for k in list(_resolve_misses):
+            if not any(now - t < MISS_WINDOW_S for t in _resolve_misses[k]):
+                _resolve_misses.pop(k, None)
+        if len(_resolve_misses) >= MISS_KEYS_MAX:
+            _resolve_misses.pop(next(iter(_resolve_misses)), None)
+    hits.append(now)
+    _resolve_misses[ip] = hits
+    return now
+
+
+def _refund_miss(ip: str, stamp: float) -> None:
+    hits = _resolve_misses.get(ip)
+    if not hits:
+        return
+    try:
+        hits.remove(stamp)
+    except ValueError:
+        return
+    if not hits:
+        _resolve_misses.pop(ip, None)
+
+
+def _match_link(r: TrainingConfig, lid: str, secret: str) -> tuple[str, dict, dict] | None:
+    try:
+        data = store.parse(r)
+    except store.BadConfig as e:
+        log.warning("hiring link lookup: skipping %s", e)
+        return None
+    links = data.get("hiring_links")
+    for x in links if isinstance(links, list) else ():
+        if _link_ok(x) and x["id"] == lid and secrets.compare_digest(x["secret"].encode(), secret.encode()):
+            return r.agency_user_id, x, data
+    return None
+
+
+async def _resolve(key: str, request: Request | None = None) -> tuple[str, dict, dict]:
+    from client_addr import client_address
+    ip = str(client_address(request)) if request is not None else ""
+    stamp = _reserve_miss(ip) if ip else None
     m = _KEY.match(key or "")
     if not m:
         raise HTTPException(404, "Not found")
     lid, secret = m.groups()
+    cached_agency = _link_index.get(lid)
+    if cached_agency:
+        async with get_session() as s:
+            row = await s.get(TrainingConfig, cached_agency)
+        if row is not None and (hit := _match_link(row, lid, secret)) is not None:
+            if ip and stamp is not None:
+                _refund_miss(ip, stamp)
+            return hit
+        _link_index.pop(lid, None)
     async with get_session() as s:
         rows = (await s.execute(select(TrainingConfig).where(TrainingConfig.config_json.like(f'%"{lid}"%')))).scalars().all()
     for r in rows:
-        try:
-            data = store.parse(r)
-        except store.BadConfig as e:
-            log.warning("hiring link lookup: skipping %s", e)
-            continue
-        links = data.get("hiring_links")
-        for x in links if isinstance(links, list) else ():
-            if _link_ok(x) and x["id"] == lid and secrets.compare_digest(x["secret"].encode(), secret.encode()):
-                return r.agency_user_id, x, data
+        if (hit := _match_link(r, lid, secret)) is not None:
+            _link_index[lid] = hit[0]
+            if ip and stamp is not None:
+                _refund_miss(ip, stamp)
+            return hit
     raise HTTPException(404, "Not found")
 
 
@@ -196,7 +264,12 @@ def _closed_reason(status: str) -> str:
 @public_router.get("/hire/{key}/api/info")
 async def hire_info(key: str, request: Request) -> dict[str, Any]:
     """What the link page shows before the test: open or not, the minutes, and this browser's own test if any."""
-    agency_id, link, data = await _resolve(key)
+    agency_id, link, data = await _resolve(key, request)
+    try:
+        await api._training_on(agency_id)
+    except HTTPException:
+        return {"label": "", "minutes": api.HIRING_MINUTES, "open": False,
+                "reason": "Training is not available for this account.", "applicant": None}
     status = _status(link, _now())
     e = _mine(request, link, data)
     return {"label": link.get("label") or "", "minutes": api.HIRING_MINUTES, "open": status == "open",
@@ -212,7 +285,7 @@ class _StartBody(BaseModel):
 @public_router.post("/hire/{key}/api/start")
 async def hire_start(key: str, request: Request, response: Response, body: _StartBody = Body(...)) -> dict[str, Any]:
     """Start this browser's test (once). Name required; a way to reach them optional."""
-    agency_id, link, data = await _resolve(key)
+    agency_id, link, data = await _resolve(key, request)
     mine = _mine(request, link, data)
     if mine is not None and mine.get("session_id"):
         tok = _as(agency_id, mine)
@@ -231,6 +304,7 @@ async def hire_start(key: str, request: Request, response: Response, body: _Star
          "created_at": api._iso(_now()), "session_id": None, "via": link["id"],
          "ip_sha": _sha(str(client_address(request)))}
     tok = _as(agency_id, e)
+    claimed = False
     try:
         await api.actor()
         api._need_full()
@@ -251,6 +325,7 @@ async def hire_start(key: str, request: Request, response: Response, body: _Star
             return True
         if not await store.edit(agency_id, claim):
             raise HTTPException(410, "This hiring link is closed.")
+        claimed = True
         w = await api.begin_hiring_session(e)
 
         def keep(d: dict) -> None:
@@ -258,6 +333,22 @@ async def hire_start(key: str, request: Request, response: Response, body: _Star
                 if x.get("id") == hid:
                     x["session_id"] = w["id"]
         await store.edit(agency_id, keep)
+        claimed = False
+    except BaseException:
+        if claimed:
+            def unclaim(d: dict) -> None:
+                hiring = d.get("hiring") or []
+                removed = [x for x in hiring if isinstance(x, dict) and x.get("id") == hid and not x.get("session_id")]
+                if removed:
+                    d["hiring"] = [x for x in hiring if not (isinstance(x, dict) and x.get("id") == hid and not x.get("session_id"))]
+                    for x in d.get("hiring_links") or []:
+                        if _link_ok(x) and x["id"] == link["id"] and x.get("starts", 0) > 0:
+                            x["starts"] = x["starts"] - 1
+            try:
+                await store.edit(agency_id, unclaim)
+            except Exception:
+                log.exception("hire_start: failed to rollback claim (link=%s applicant=%s)", link["id"], hid)
+        raise
     finally:
         api.applicant.reset(tok)
     secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
@@ -268,7 +359,7 @@ async def hire_start(key: str, request: Request, response: Response, body: _Star
 
 
 async def _applicant(key: str, request: Request) -> tuple[str, dict]:
-    agency_id, link, data = await _resolve(key)
+    agency_id, link, data = await _resolve(key, request)
     e = _mine(request, link, data)
     if e is None or not e.get("session_id"):
         raise HTTPException(404, "No test here yet")
@@ -294,15 +385,15 @@ async def hire_catalog(key: str, request: Request) -> dict[str, Any]:
 
 @public_router.get("/hire/{key}/api/session")
 async def hire_session(key: str, request: Request) -> dict[str, Any]:
-    """The applicant's test. Time up and left open (tab closed, say): scored now."""
+    """The applicant's test. Read-only; expired sessions are finished via POST /end."""
     agency_id, e = await _applicant(key, request)
     tok = _as(agency_id, e)
     try:
         w = await api.get_one(e["session_id"])
         ends = (w.get("shift") or {}).get("ends_at")
-        if w["status"] == "active" and ends and _now() > datetime.fromisoformat(ends.rstrip("Z")) + timedelta(seconds=90):
-            w = await api.end_session(e["session_id"])
-        return _public(w)
+        out = _public(w)
+        out["expired"] = bool(w["status"] == "active" and ends and _now() > datetime.fromisoformat(ends.rstrip("Z")))
+        return out
     finally:
         api.applicant.reset(tok)
 
