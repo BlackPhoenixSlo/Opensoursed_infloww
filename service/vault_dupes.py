@@ -100,8 +100,7 @@ def fingerprint_file(path: Path) -> tuple[str, int, int] | None:
 
 
 async def ensure_hashes(account_id: str, *, force: bool = False,
-                        allowed: frozenset[int] | None = None,
-                        media_ids: frozenset[int] | None = None) -> dict[str, int]:
+                        allowed: frozenset[int] | None = None) -> dict[str, int]:
     from vault_stills import thumb_path
 
     async with get_session() as s:
@@ -112,8 +111,6 @@ async def ensure_hashes(account_id: str, *, force: bool = False,
                    VaultItem.removed_at.is_(None),
                    vault_mirror.visible_to(allowed))
         )
-        if media_ids is not None:
-            q = q.where(VaultItem.media_id.in_(media_ids))
         rows = (await s.execute(q)).all()
 
     todo = [int(mid) for mid, h, kind in rows
@@ -216,9 +213,8 @@ def cluster(items: list[dict], threshold: int) -> list[dict]:
     return clusters
 
 
-async def load_fingerprints(account_id: str, allowed: frozenset[int] | None = None, *,
-                            media_ids: frozenset[int] | None = None) -> tuple[list[dict], int]:
-    key = ("vault_fingerprints", str(account_id)) if allowed is None and media_ids is None else None
+async def load_fingerprints(account_id: str, allowed: frozenset[int] | None = None) -> tuple[list[dict], int]:
+    key = ("vault_fingerprints", str(account_id)) if allowed is None else None
     if key is not None:
         hit, cached = read_cache.get(("vault_items",), key, ttl_s=permission_cache.TTL_S)
         if hit:
@@ -233,8 +229,6 @@ async def load_fingerprints(account_id: str, allowed: frozenset[int] | None = No
                    VaultItem.removed_at.is_(None),
                    vault_mirror.visible_to(allowed))
         )
-        if media_ids is not None:
-            q = q.where(VaultItem.media_id.in_(media_ids))
         rows = (await s.execute(q)).all()
     items: list[dict] = []
     unhashed = 0
@@ -266,17 +260,16 @@ def _copy_clusters(res: dict[str, Any]) -> dict[str, Any]:
 
 async def find_duplicates(account_id: str, threshold: int = DEFAULT_THRESHOLD,
                           *, rehash: bool = True,
-                          allowed: frozenset[int] | None = None,
-                          media_ids: frozenset[int] | None = None) -> dict[str, Any]:
+                          allowed: frozenset[int] | None = None) -> dict[str, Any]:
     threshold = max(0, min(MAX_THRESHOLD, int(threshold)))
-    ckey = ("vault_dupes_clusters", str(account_id), threshold) if (not rehash and allowed is None and media_ids is None) else None
+    ckey = ("vault_dupes_clusters", str(account_id), threshold) if (not rehash and allowed is None) else None
     if ckey is not None:
         hit, cached = read_cache.get(("vault_items",), ckey, ttl_s=permission_cache.TTL_S)
         if hit:
             return _copy_clusters(cached)
         st = read_cache.stamp(("vault_items",))
-    hashed = await ensure_hashes(account_id, allowed=allowed, media_ids=media_ids) if rehash else {}
-    items, unhashed = await load_fingerprints(account_id, allowed=allowed, media_ids=media_ids)
+    hashed = await ensure_hashes(account_id, allowed=allowed) if rehash else {}
+    items, unhashed = await load_fingerprints(account_id, allowed=allowed)
     clusters = await asyncio.to_thread(cluster, items, threshold)
     res = {
         "threshold": threshold,
@@ -371,12 +364,10 @@ def backfill_status(account_id: str) -> dict[str, Any] | None:
 
 
 # One describe + flags answer is shared across every set shown at "2 · recommended" (find_duplicates at DEFAULT_THRESHOLD): never looser, no extra full-frame check (owner decision). Accepted risk: a set can hold different frames of one shoot burst.
-async def reuse_groups(account_id: str, want: frozenset[int] | set[int], *,
-                       media_ids: frozenset[int] | None = None) -> list[list[int]]:
+async def reuse_groups(account_id: str, want: frozenset[int] | set[int]) -> list[list[int]]:
     # A sweep must never fail because duplicate detection did: any failure logs and returns [] (every item unique).
     try:
-        scope = {"media_ids": media_ids} if media_ids is not None else {}
-        res = await find_duplicates(account_id, **scope)
+        res = await find_duplicates(account_id)
         groups = [[int(m["media_id"]) for m in (c["original"], *c["dupes"])]
                   for c in res["clusters"]]
         return [g for g in groups if any(m in want for m in g)]

@@ -971,7 +971,6 @@ class VaultAccountSetting(Base):
     )
     folder_price_final: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     standard_folders: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    hide_standard_folders: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="0")
     solo_sequences: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     updated_at: Mapped[datetime] = _ts_now()
 

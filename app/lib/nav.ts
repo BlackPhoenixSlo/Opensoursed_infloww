@@ -6,7 +6,6 @@ import {
   ChartColumn,
   Database,
   FileCheck,
-  GraduationCap,
   PenLine,
   Heart,
   History,
@@ -100,7 +99,6 @@ export type NavNode = NavLink | NavGroup | NavDivider;
 
 const LINK_ICONS: Partial<Record<string, LucideIcon>> = {
   "/": Grid01Line,
-  "/training": GraduationCap,
   "/messages-pro": MessagesProLine,
   "/growth/vault-pro": Images,
   "/settings": Settings04Line,

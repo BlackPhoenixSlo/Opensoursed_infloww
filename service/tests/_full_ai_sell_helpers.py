@@ -26,12 +26,11 @@ import of_client  # noqa: E402
 import ownership  # noqa: E402
 import tenant_keys  # noqa: E402
 import vault_jev_rules  # noqa: E402
-import vault_free_content  # noqa: E402
 from automations import _price_jev, full_ai_sell, full_ai_test  # noqa: E402
 from automations.full_ai_config import DEFAULTS  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
-    AccountAiConfig, AiDecision, AutomationRun, CatalogItem, ContentOffer, Fan, FanLease, Message, Transaction, VaultItem, VaultSend, VaultFolderItem,
+    AccountAiConfig, AiDecision, AutomationRun, CatalogItem, ContentOffer, Fan, FanLease, Message, Transaction, VaultItem, VaultSend,
 )
 
 os.environ.setdefault("NANOGPT_API_KEY", "test-nanogpt-house-key")
@@ -207,25 +206,20 @@ def _jev(lane5: str, tags: dict | None = None) -> dict:
 
 
 @contextlib.contextmanager
-def _vault(items: dict[int, str], *, tags: dict | None = None, approved_free=()):
+def _vault(items: dict[int, str], *, tags: dict | None = None):
     """A's vault for the block: media id -> Jev lane (`review` = unpriced), then removed; `tags`
     are every item's Jev tags (03d: toy photos for the Bundle)."""
     async def add():
-        free_folder = await vault_free_content.ensure_folder(A) if approved_free else None
         async with get_session() as s:
             for mid, lane in items.items():
                 s.add(VaultItem(account_id=A, media_id=mid, kind="photo",
                                 created_at=T0 + timedelta(days=mid), tags="[]",
                                 describe_status="described", of_folder_ids="[]",
                                 ai_fields_json=json.dumps(mapped({**DRESSED, vault_jev_rules.JEV_KEY: _jev(lane, tags)}))))
-            s.add_all(VaultFolderItem(account_id=A, folder_id=free_folder, media_id=mid) for mid in approved_free)
 
     async def drop():
         async with get_session() as s:
             await s.execute(delete(VaultItem).where(VaultItem.account_id == A))
-            if approved_free:
-                await s.execute(delete(VaultFolderItem).where(VaultFolderItem.account_id == A,
-                                                              VaultFolderItem.media_id.in_(approved_free)))
     _db(add)
     try:
         yield

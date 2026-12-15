@@ -15,7 +15,7 @@
  * form self-redirects on submit.
  * /chatter-login renders <ChatterLogin> bare always, signed in or not (the
  * invite form there self-redirects to "/"). /share/* (a share link's public
- * report) renders <ShareReport> bare; /hire/* (a Training hiring link) <HireTest> bare. All other routes: gate behind one of the two
+ * report) renders <ShareReport> bare. All other routes: gate behind one of the two
  * principals; otherwise render <Landing> in place so the URL stays
  * stable. Its sign-in then goes to the Dashboard, except from an Ultra plan page
  * (`SIGN_IN_RETURNS`): an MCP client's open_url, so the owner lands back on that plan.
@@ -49,7 +49,6 @@ import { bootScreen, cookieValue } from "@/lib/screenEntry";
 const Landing = dynamic(() => import("@/components/auth/Landing"));
 const ChatterLogin = dynamic(() => import("@/components/auth/ChatterLogin"));
 const ShareReport = dynamic(() => import("@/components/growth/ShareReport"));
-const HireTest = dynamic(() => import("@/components/training/HireTest"));
 
 /** In-place sign-in that returns to the page asked for (else the Dashboard, Landing's default). */
 const SIGN_IN_RETURNS = ["/ultra/plans/"];
@@ -98,7 +97,6 @@ export default function AuthGate({ children, signedIn = false }: { children: Rea
   if (pathname === "/login") return <Landing />;
   if (pathname === "/chatter-login") return <ChatterLogin />;
   if (pathname?.startsWith("/share/")) return <ShareReport />;
-  if (pathname?.startsWith("/hire/")) return <HireTest />;
   switch (gateScreen({ user, boot, formUp }, { present: !!chatter, loading: chatterLoading, unreachable: chatterUnreachable })) {
     case "loading": return signedIn ? <BootSkeleton pathname={pathname ?? "/"} /> : null;
     case "signed-in": return <>{children}</>;

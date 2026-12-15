@@ -51,7 +51,7 @@ PROMPT = "Fixture translator prompt, never shown to a chatter"
 ALL_OPT_IN = ["/growth/auto-funnel", "/growth/auto-mass", "/growth/auto-post", "/growth/auto-reply",
               "/growth/auto-story", "/growth/gen-info"]
 
-FLAGS_DEFAULT = {"fansly_manager": True, "fanvue_manager": True, "leak_tracker": False, "privacy_manager": True, "training": True}
+FLAGS_DEFAULT = {"fansly_manager": True, "fanvue_manager": True, "leak_tracker": False, "privacy_manager": True}
 FANSLY_OFF = {**FLAGS_DEFAULT, "fansly_manager": False}
 FANVUE_OFF = {**FLAGS_DEFAULT, "fanvue_manager": False}
 PRIVACY_OFF = {**FLAGS_DEFAULT, "privacy_manager": False}

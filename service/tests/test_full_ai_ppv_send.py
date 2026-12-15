@@ -22,13 +22,11 @@ from _of_fixtures import FakeOF, PpvFailOF  # noqa: E402
 import audience_include  # noqa: E402
 import ownership  # noqa: E402
 import side_effect_gate  # noqa: E402
-import vault_free_content  # noqa: E402
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert  # noqa: E402
 from automations import _send_failure, full_ai_ppv, full_ai_test  # noqa: E402
 from automations.full_ai_ppv import CLEAR, SENT, UNCONFIRMED, send_outcome, send_priced  # noqa: E402
 from automations.full_ai_sell import Pick  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, AiDecision, Message, SkipList, VaultFolderItem, VaultItem, VaultSend  # noqa: E402
+from db.models import Account, AiDecision, Message, SkipList, VaultItem, VaultSend  # noqa: E402
 from of_client import OFAPIError  # noqa: E402
 
 A = "86000001"
@@ -114,15 +112,6 @@ async def _reserve(pick: Pick, *, route: str = "sell_now") -> tuple[int, int, di
     async with get_session() as s:
         if await s.get(Account, A) is None:
             s.add(Account(id=A, nickname="acct86"))
-    fid = await vault_free_content.ensure_folder(A)
-    free_ids = pick.previews if pick.price_cents else (*pick.media, *pick.previews)
-    async with get_session() as s:
-        for mid in free_ids:
-            await s.execute(sqlite_insert(VaultItem).values(account_id=A, media_id=mid, kind="photo",
-                created_at=datetime.utcnow()).on_conflict_do_update(
-                index_elements=["account_id", "media_id"], set_={"removed_at": None}))
-            await s.execute(sqlite_insert(VaultFolderItem).values(account_id=A, folder_id=fid,
-                media_id=mid).on_conflict_do_nothing())
     fan = next(_fans)
     row = dict(account_id=A, fan_id=fan, mode="live", trigger_kind="inbound",
                trigger_key=str(next(_keys)), route=route, heat=2, route_row="sell",

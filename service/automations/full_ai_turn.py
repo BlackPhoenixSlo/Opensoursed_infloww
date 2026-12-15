@@ -383,7 +383,7 @@ async def _sell(facts: TurnFacts, d: Decision, choices: dict[str, dict[str, floa
     Overturned if only his last line counts.
     ASSUMPTION: a haggle re-pick asks at the haggle Turn's Heat (capped by that list). Overturned
     if it should reuse the haggled Offer's Heat.
-    make_right draws the Free item (`pick(..., free=True)`): one item at price 0 from Approved free content minus
+    make_right draws the Free item (`pick(..., free=True)`): one item at price 0 from the pool minus
     Owned media and every media an Offer already showed him (`facts.sent`).
     A fresh sell_now Pick (no Chat tease) also skips the open Offer's media (`facts.offer_piece`): a yes
     to it never re-sends the same piece (ticket 90); a tease may still re-tease it.
@@ -409,8 +409,8 @@ async def _sell(facts: TurnFacts, d: Decision, choices: dict[str, dict[str, floa
     Chat tease (config `chat_tease`, `tease_turn`: row chat_tease, or a not-hot offer_moment), on a
     fresh Pick (no Pending tease; with one the teased piece is re-sold at its price as today): first
     the tease price Jev (`_tease_price`, before the pick: the photo count depends on the price),
-    then a ride (`pick(ride=True)`, photos only). Paid rides use soft-lane photos (list at
-    most `LEVEL_CENTS["soft"]`); free rides use only Approved free content, regardless of valuation. None:
+    then always a ride (`pick(ride=True)`, photos only) drawn only from soft-lane photos (list at
+    most `LEVEL_CENTS["soft"]`; at price 0 only ones passing the free guard `_free_safe`; none:
     Refusal("no_match")) of up to `full_ai_sell.tease_photos(cents)` photos (one when free) at Jev's
     price (0 = free, sent unlocked as a Free item; the vault list kept in `facts["vault_list_cents"]`),
     recorded as `reply["ride"]` = True (kept if the Offer is later dropped, as `reply["nearest"]`
@@ -474,11 +474,7 @@ async def _sell(facts: TurnFacts, d: Decision, choices: dict[str, dict[str, floa
         return
     rows, groups, prints = loaded
     try:
-        free_attachment = free or tease_cents == 0
-        if free_attachment:
-            pool = full_ai_sell.free_pool(rows, groups, owned | facts.sent, facts.config["folders"])
-        else:
-            pool = full_ai_sell.pool(rows, groups, owned, facts.config["folders"], ask)
+        pool = full_ai_sell.pool(rows, groups, owned, facts.config["folders"], ask)
         if isinstance(pool, Refusal):
             facts.pick = pool
             return
@@ -488,14 +484,15 @@ async def _sell(facts: TurnFacts, d: Decision, choices: dict[str, dict[str, floa
         else:
             if haggle:
                 pool = [r for r in pool if r["list_cents"] <= teased.list_cents]
-            if tease_cents is not None and not free_attachment:  # paid Chat tease retains its soft lane
-                pool = [r for r in pool if r["list_cents"] <= full_ai_sell.LEVEL_CENTS["soft"]]
+            if tease_cents is not None:     # a Chat tease rides soft photos only; free ones pass the free guard
+                pool = [r for r in pool if r["list_cents"] <= full_ai_sell.LEVEL_CENTS["soft"]
+                        and (tease_cents or full_ai_sell._free_safe(r))]
                 if not pool:
                     facts.pick = Refusal("no_match")
                     return
-            shoots = [] if free_attachment else await full_ai_sell.shoots_for(aid, pool, prints)
+            shoots = await full_ai_sell.shoots_for(aid, pool, prints)
             sell = fresh and d.route == "sell_now"
-            got = full_ai_sell.pick(pool, shoots, ask, free=free_attachment, target=level_target,
+            got = full_ai_sell.pick(pool, shoots, ask, free=free, target=level_target,
                                     seed=full_ai_sell.seed_for(aid, str(facts.fan_id), facts.anchor_key),
                                     nearest=nearest_flag(facts) and sell,
                                     bundle=bundle_of(facts) if sell else "shoot", ride=tease_cents is not None,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test-utils";
 import AboutTab from "@/components/settings/AboutTab";
@@ -28,6 +28,26 @@ describe("AboutTab", () => {
   it("shows \"Version \" plus the app's package.json version", () => {
     renderWithProviders(<AboutTab />);
     expect(screen.getByText(`Version ${version}`, { exact: true })).toBeInTheDocument();
+  });
+
+  it("asks for the admin password before loading dashboards from About", async () => {
+    fetchSpy.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        expect(path).toBe("/auth/system-diagnostics");
+        expect(JSON.parse(String(init.body))).toEqual({ password: "example" });
+        return Response.json({ ok: true });
+      }
+      expect(path).toBe("/auth/system-diagnostics?hours=1");
+      return Response.json({ parts: [{ cell: "s01", errors: [] }], missing: [] });
+    });
+    renderWithProviders(<AboutTab />);
+    fireEvent.click(screen.getByRole("button", { name: "System diagnostics" }));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Admin password"), { target: { value: "example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+    const errors = await screen.findByRole("button", { name: "Errors" });
+    fireEvent.click(errors);
+    expect(await screen.findByText("No errors recorded.")).toBeInTheDocument();
   });
 
   it("shows an 88px Inflowwww logo", () => {

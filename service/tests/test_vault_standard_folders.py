@@ -202,43 +202,4 @@ async def case_saved_price_beats_ai_and_haggling():
     assert sell.folder_price(sell._offer(rows, [], sell.Ask("anything", "photo", 1), free=True)) is None
 
 
-async def case_original_folders_use_only_the_review_hold():
-    import vault_ai_vision
-    import vault_settings
-    import vault_scripts
-    import vault_pack_picker
-    from fastapi import HTTPException
-
-    aid = "originals"
-    async with get_session() as s:
-        s.add(Account(id=aid))
-        await s.flush()
-        for mid in (10, 11):
-            s.add(VaultItem(account_id=aid, media_id=mid, kind="photo",
-                            created_at=datetime.utcnow(), of_folder_ids="[81,92]"))
-    await vault_settings.put(aid, standard_folders=True, hide_standard_folders=True)
-    for mid, tags in [(10, ["beach"]), (11, [])]:
-        await vault_ai_vision._write_item(aid, mid, describe_status="described",
-                                          ai_fields_json=json.dumps({"tags": tags}))
-    assert await folders.listing(aid) == {"list": [], "pending": 0}
-    async with get_session() as s:
-        names = set((await s.scalars(select(VaultFolder.created_by).where(VaultFolder.account_id == aid))).all())
-        assert names == {key("photo", REVIEW), key("video", REVIEW)}
-        held = (await s.scalars(select(VaultFolderItem.media_id).where(VaultFolderItem.account_id == aid))).all()
-        assert held == [11]
-        assert (await s.get(VaultItem, (aid, 10))).of_folder_ids == "[81,92]"
-    for build in (vault_scripts.apply_ai_folders(aid, {"folders": []}),
-                  vault_pack_picker.triage(aid, vault_pack_picker.category("feet"), {})):
-        try:
-            await build
-        except HTTPException as exc:
-            assert exc.status_code == 409
-        else:
-            raise AssertionError("generated folder write was allowed in original-folder mode")
-    await vault_settings.put(aid, hide_standard_folders=False)
-    await folders.sync(aid)
-    standard = (await folders.listing(aid))["list"]
-    assert next(f for f in standard if f["kind"] == "photo" and f["slug"] == "beach")["items"] == 1
-
-
 _harness.run()

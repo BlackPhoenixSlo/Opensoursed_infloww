@@ -194,41 +194,5 @@
   "components/setup/FanvueConnectCard.tsx get /admin/fanvue/link/1": {
     "class": "dynamic",
     "why": "The issued link ID embeds the initiating Cell; the scanner substitutes 1 for the ID"
-  },
-  "lib/training.ts get p.catalog": {
-    "class": "dynamic",
-    "why": "TrainingPaths: /admin/training/catalog and /admin/training/sessions/{id}/..., or the public hiring link's /hire/{key}/api/..., all Control"
-  },
-  "lib/training.ts get p.session(id)": {
-    "class": "dynamic",
-    "why": "TrainingPaths: /admin/training/catalog and /admin/training/sessions/{id}/..., or the public hiring link's /hire/{key}/api/..., all Control"
-  },
-  "lib/training.ts post `${sessionPath(id)}/messages`": {
-    "class": "dynamic",
-    "why": "TrainingPaths: /admin/training/catalog and /admin/training/sessions/{id}/..., or the public hiring link's /hire/{key}/api/..., all Control"
-  },
-  "lib/training.ts post `${sessionPath(id)}/fan-turn`": {
-    "class": "dynamic",
-    "why": "TrainingPaths: /admin/training/catalog and /admin/training/sessions/{id}/..., or the public hiring link's /hire/{key}/api/..., all Control"
-  },
-  "lib/training.ts post `${sessionPath(id)}/skip-wait`": {
-    "class": "dynamic",
-    "why": "TrainingPaths: /admin/training/catalog and /admin/training/sessions/{id}/..., or the public hiring link's /hire/{key}/api/..., all Control"
-  },
-  "lib/training.ts post `${sessionPath(id)}/end`": {
-    "class": "dynamic",
-    "why": "TrainingPaths: /admin/training/catalog and /admin/training/sessions/{id}/..., or the public hiring link's /hire/{key}/api/..., all Control"
-  },
-  "lib/training.ts post `${sessionPath(id)}/fan-line`": {
-    "class": "dynamic",
-    "why": "TrainingPaths: /admin/training/catalog and /admin/training/sessions/{id}/..., or the public hiring link's /hire/{key}/api/..., all Control"
-  },
-  "lib/training.ts post `${sessionPath(id)}/hint`": {
-    "class": "dynamic",
-    "why": "TrainingPaths: /admin/training/catalog and /admin/training/sessions/{id}/..., or the public hiring link's /hire/{key}/api/..., all Control"
-  },
-  "lib/training.ts post /admin/training/real-review": {
-    "class": "feature", "feature": "Training: a Creator's own data",
-    "why": "one Creator's chats live on its Cell; closed on Cells (403)"
   }
 }

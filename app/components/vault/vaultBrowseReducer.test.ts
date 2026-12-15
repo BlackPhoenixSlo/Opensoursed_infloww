@@ -149,35 +149,6 @@ describe("tag chips: toggle, AND, a new view", () => {
 });
 
 
-describe("the section (OnlyFans media / AI media)", () => {
-  it("starts on OnlyFans media", () => {
-    expect(initialBrowseState.section).toBe("of");
-  });
-
-  it("switching goes back to All media and clears the ticks; type, search and chips stay", () => {
-    const from = { ...ticked, folderId: 42, type: "photo" as const, query: "bed", tags: ["feet"] };
-    const s = vaultBrowseReducer(from, { type: "section", value: "ai" });
-    expect(s).toMatchObject({ section: "ai", folderId: null, standardFolderId: null, type: "photo", query: "bed", tags: ["feet"] });
-    expect(s.selected.size).toBe(0);
-    expect(s.selectMode).toBe(true);
-  });
-
-  it("leaves a standard category; re-picking the open section is a no-op", () => {
-    const cat = vaultBrowseReducer(initialBrowseState, { type: "standardFolder", id: 7, kind: "video" });
-    expect(vaultBrowseReducer(cat, { type: "section", value: "ai" })).toMatchObject({ section: "ai", standardFolderId: null });
-    expect(vaultBrowseReducer(ticked, { type: "section", value: "of" })).toBe(ticked);
-  });
-
-  it("a folder picked under AI media stays under AI media; kept per model", () => {
-    const s = run([{ type: "section", value: "ai" }, { type: "folder", id: 9 }]);
-    expect(s).toMatchObject({ section: "ai", folderId: 9 });
-    const map = browseMapReducer({}, { accountId: "A", action: { type: "section", value: "ai" } });
-    expect(browseFor(map, "A").section).toBe("ai");
-    expect(browseFor(map, "B").section).toBe("of");
-  });
-});
-
-
 describe("standard categories keep the internal and OF folder scopes separate", () => {
   it("selects a photo category and clears previous selection and tags", () => {
     const s = vaultBrowseReducer({ ...initialBrowseState, folderId: 42, tags: ["feet"] },

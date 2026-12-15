@@ -281,7 +281,7 @@ def case_free_item_owned_not_sale():
     _live_on()
     fan = 956
     _paid_mass(fan, 95600, [999])              # he has bought before: make_right picks a Free item
-    with _vault({101: "$10", 202: "$50", 303: "$10"}, approved_free=[101, 202, 303]):
+    with _vault({101: "$10", 202: "$50", 303: "$10"}):
         _res, of, _j, _fw, r1 = _turn(fan, 95601, "this is a scam, nothing came", {"complains_now": .9}, intensity=1.0,
                                       writer="ok:omg sorry babe, here's something on me")
     assert r1.route == "make_right" and r1.offer_price_cents == 0, (r1.route, r1.offer_price_cents, reply(r1))

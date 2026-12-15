@@ -45,7 +45,7 @@ const TYPES: { value: FolderType; label: string }[] = [
   { value: "video", label: "Videos" },
 ];
 
-const KIND_ICON = { own: Folder, ai: Sparkles, pack: Images, free: Check, managed: Folder } as const;
+const KIND_ICON = { own: Folder, ai: Sparkles, pack: Images, managed: Folder } as const;
 
 const BAR_BTN =
   "h-8 px-2.5 rounded-md text-[13px] border border-border bg-bg-elev-1 text-fg hover:border-fg-dim disabled:opacity-40 disabled:pointer-events-none";
@@ -197,7 +197,6 @@ function TargetDialog({ title, folders, busy, error, onPick, onCancel }: {
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium line-clamp-2 break-words">{f.name}</span>
                 <span className="block text-xs text-fg-dim">{countsText(f)}</span>
-                {f.kind === "free" && <span className="block text-xs text-fg-dim">Anything you add here may be sent for free.</span>}
               </span>
             </button>
           );
@@ -207,9 +206,7 @@ function TargetDialog({ title, folders, busy, error, onPick, onCancel }: {
   );
 }
 
-export default function VaultInternalFoldersModal({ accountId, onClose, approvedFree = false }: {
-  accountId: string; onClose: () => void; approvedFree?: boolean;
-}) {
+export default function VaultInternalFoldersModal({ accountId, onClose }: { accountId: string; onClose: () => void }) {
   const platform = copyPlatformName(useAccountPlatform(accountId));
   const copy = internalFoldersCopy(platform);
   const qc = useQueryClient();
@@ -218,14 +215,6 @@ export default function VaultInternalFoldersModal({ accountId, onClose, approved
 
   const foldersQ = useInternalFolders(accountId);
   const list = useMemo(() => foldersQ.data?.list ?? [], [foldersQ.data]);
-  const openedFree = useRef(false);
-  useEffect(() => {
-    const free = list.find((f) => f.kind === "free");
-    if (approvedFree && free && !openedFree.current) {
-      openedFree.current = true;
-      dispatch({ type: "open", id: free.id });
-    }
-  }, [approvedFree, list]);
   const prices = useFolderPrices(accountId).data ?? {};
   const [sfw] = useSfw();
   const iconsData = useVaultCategoryIcons(accountId, !sfw).data;
@@ -506,7 +495,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose, approved
                         {prices[`vf:${folder.id}`] != null && <PriceMark cents={prices[`vf:${folder.id}`]} />}
                         <OfMark on={folder.of_list_id != null} platform={platform} />
                       </p>
-                      {folder.kind !== "pack" && folder.kind !== "free" && folder.kind !== "managed" && (
+                      {folder.kind !== "pack" && folder.kind !== "managed" && (
                         <button type="button" disabled={!!busy} className={BAR_BTN}
                           onClick={() => dispatch({ type: "dialog", dialog: { kind: "rename", folderId: folder.id } })}>
                           <Pencil size={13} aria-hidden className="inline -mt-0.5 mr-1" />Rename
@@ -521,12 +510,12 @@ export default function VaultInternalFoldersModal({ accountId, onClose, approved
                           {categoryArtwork(folder.name) ? "Change icon" : "Upload icon"}
                         </button>
                       )}
-                      {folder.kind !== "free" && <button type="button" disabled={!!busy} className={BAR_BTN}
+                      <button type="button" disabled={!!busy} className={BAR_BTN}
                         onClick={() => dispatch({ type: "dialog", dialog: { kind: "price", folderId: folder.id } })}>
                         <Tag size={13} aria-hidden className="inline -mt-0.5 mr-1" />
                         {prices[`vf:${folder.id}`] != null ? "Change price" : "Set price"}
-                      </button>}
-                      {folder.kind !== "pack" && folder.kind !== "free" && folder.kind !== "managed" && (
+                      </button>
+                      {folder.kind !== "pack" && folder.kind !== "managed" && (
                         <button type="button" disabled={!!busy} onClick={() => void remove(folder)}
                           className={cn(BAR_BTN, "border-err/40 text-err hover:border-err")}>
                           <Trash2 size={13} aria-hidden className="inline -mt-0.5 mr-1" />Delete

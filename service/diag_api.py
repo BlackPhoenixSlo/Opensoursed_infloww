@@ -269,16 +269,20 @@ async def admin_errors_list(
 @router.get("/admin/errors/groups")
 async def admin_error_groups(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
     from fastapi import HTTPException
+    if not _principal()[1]:
+        raise HTTPException(status_code=403, detail="master only")
+    return {"list": await read_error_groups(limit)}
+
+
+async def read_error_groups(limit: int = 100) -> list[dict[str, Any]]:
     from db.engine import get_session
     from db.models import ErrorGroup
     from sqlalchemy import select
-    if not _principal()[1]:
-        raise HTTPException(status_code=403, detail="master only")
     async with get_session() as s:
         rows = (await s.execute(select(ErrorGroup).order_by(ErrorGroup.last_seen.desc()).limit(limit))).scalars().all()
-    return {"list": [{"fingerprint": g.fingerprint, "source": g.source, "kind": g.kind, "frame": g.frame,
-                      "message": g.message, "count": g.count, "first_seen": g.first_seen.isoformat() + "Z",
-                      "last_seen": g.last_seen.isoformat() + "Z", "sample": g.sample} for g in rows]}
+    return [{"fingerprint": g.fingerprint, "source": g.source, "kind": g.kind, "frame": g.frame,
+             "message": g.message, "count": g.count, "first_seen": g.first_seen.isoformat() + "Z",
+             "last_seen": g.last_seen.isoformat() + "Z", "sample": g.sample} for g in rows]
 
 
 _PERFLOG_RETAIN_S = int(os.environ.get("PERFLOG_RETAIN_S", str(7 * 24 * 60 * 60)))

@@ -8,7 +8,6 @@ export interface Picked {
 export type PickedAction =
   | { type: "reset"; ids: number[] }
   | { type: "toggle"; media: VaultMedia }
-  | { type: "update"; media: VaultMedia }
   /** Shift/box select: add every one (never removes). */
   | { type: "addMany"; media: VaultMedia[] };
 
@@ -36,8 +35,6 @@ export function pickedReducer(s: Picked, a: PickedAction): Picked {
       else ids.add(a.media.id);
       return { ids, meta: new Map(s.meta).set(a.media.id, a.media) };
     }
-    case "update":
-      return s.ids.has(a.media.id) ? { ...s, meta: new Map(s.meta).set(a.media.id, a.media) } : s;
     case "addMany":
       if (a.media.length === 0) return s;
       return {

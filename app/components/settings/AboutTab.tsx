@@ -2,6 +2,7 @@
 
 
 import { IF_BTN, SettingsPanel } from "@/components/settings/SettingsPanel";
+import AboutDiagnostics from "@/components/settings/AboutDiagnostics";
 import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
 import { REPO_URL } from "@/lib/repoUrl";
 import { version } from "@/package.json";
@@ -43,6 +44,7 @@ export default function AboutTab() {
           <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer" className={LINK}>
             MIT License
           </a>
+          <AboutDiagnostics />
         </div>
       </div>
     </SettingsPanel>

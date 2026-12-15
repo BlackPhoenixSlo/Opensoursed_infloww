@@ -514,9 +514,8 @@ def pre_wire(e: BaseException | None) -> bool:
     from platforms import pre_send_refused
     from of_client import OFDeniedError
     from relay_shim import BroadcastPreparationFailed
-    from vault_free_content import UnapprovedFreeContent
     known = (OFDeniedError, OutboundWordsBlocked, BroadcastPreparationFailed, of_pacing.SendDispatchExpired,
-             send_tripwire.UnclaimedSend, proxies.NoProxyRefused, proxies.EgressRefused, UnapprovedFreeContent)
+             send_tripwire.UnclaimedSend, proxies.NoProxyRefused, proxies.EgressRefused)
     return any(isinstance(cause, known) or lacks_reason(cause) or pre_send_refused(cause)
                for cause in _causes(e))
 

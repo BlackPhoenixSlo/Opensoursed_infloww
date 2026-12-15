@@ -43,31 +43,7 @@ def case_next_attempt_table():
         ("30b refused: escalate to 235b", ("qwen3-vl-30b", True), "qwen3-vl-235b"),
         ("235b refused: stop (once)", ("qwen3-vl-235b", True), None),
         ("235b answered: done", ("qwen3-vl-235b", False), None),
-        ("GLM answered: done", ("glm-5.3-flashx-openrouter", False), None),
-        ("GLM blocked: Nemotron", ("glm-5.3-flashx-openrouter", True), "nemotron-3.5-super-vl-openrouter"),
-        ("Nemotron blocked: 235b", ("nemotron-3.5-super-vl-openrouter", True), "qwen3-vl-235b"),
     ], d.next_attempt)
-    assert d.DESCRIBE_CHAIN == ("glm-5.3-flashx-openrouter", "nemotron-3.5-super-vl-openrouter", "qwen3-vl-235b")
-    assert d.chain_from(d.REFRESH_MODEL) == ("grok-4.7-vision-openrouter", "glm-5.3-flashx-openrouter")
-    assert d.chain_from("qwen3-vl-30b") == ("qwen3-vl-30b", "qwen3-vl-235b")
-
-
-def case_keyless_keeps_30b_first_table():
-    G, N, Q, K, R = (*d.DESCRIBE_CHAIN, d.KEYLESS_FIRST, d.REFRESH_MODEL)
-    _table([
-        ("no OpenRouter key: 30b then 235b, OpenRouter never asked", (G, True), (K, Q)),
-        ("no OpenRouter key from Nemotron: same", (N, True), (K, Q)),
-        ("key on file (even a rejected one): GLM chain, no 30b", (G, False), (G, N, Q)),
-        ("235b pick stays alone", (Q, True), (Q,)),
-        ("30b pick: one escalation", (K, False), (K, Q)),
-        ("refresh is OpenRouter only", (R, True), (R, G)),
-    ], d.chain_from)
-    _table([
-        ("30b is old where OpenRouter has a key", ("qwen3-vl-30b", False), False),
-        ("30b is current without an OpenRouter key", ("qwen3-vl-30b", True), True),
-        ("chain model", ("glm-5.3-flashx-openrouter", False), True),
-        ("other old model", ("qwen2.5-vl-72b", True), False),
-    ], d.chain_described)
 
 
 def case_describe_selection_table():
@@ -95,16 +71,11 @@ def case_describe_selection_table():
         (15, "described", json.dumps({"_describe": {"v": 1, "path": "prose"}, "_prompt_version": "v2"},
                                      separators=(",", ":")), "a", "photo", False),
         (16, "described", "{not json", "a", "photo", False),
-        (17, "described", fed("prose"), "a", "photo", False),
-        (18, "described", fed("prose"), "a", "photo", False),
-        (19, "described", fed("prose"), "a", "photo", False),
     ]
-    model = {17: "qwen3-vl-30b", 18: "qwen3-vl-235b", 19: None}
     with eng.begin() as c:
         c.execute(insert(VaultItem), [
             {"account_id": acc, "media_id": m, "kind": kind, "describe_status": st,
-             "ai_fields_json": fj, "created_at": N, "removed_at": N if gone else None,
-             "describe_model": model.get(m, d.DEFAULT_DESCRIBE_MODEL)}
+             "ai_fields_json": fj, "created_at": N, "removed_at": N if gone else None}
             for m, st, fj, acc, kind, gone in rows])
 
     def picked(where) -> list[int]:
@@ -113,16 +84,15 @@ def case_describe_selection_table():
             return [r[0] for r in c.execute(q)]
 
     _table([
-        ("live describable base", (d.live_describable("a"),), [1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19]),
+        ("live describable base", (d.live_describable("a"),), [1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16]),
         ("force: every live describable row", (d.describe_selection("a", "force", "v2"),),
-         [1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19]),
+         [1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16]),
         ("undescribed: NULL + every non-described status (blocked_drm too)",
          (d.describe_selection("a", "undescribed", "v2"),), [1, 5, 6]),
-        ("restage v2: undescribed + other/no stamp + photo/clip not Jev-fed (2, 14: v2-stamped)"
-         " + a model outside the chain or none (17, 19)",
-         (d.describe_selection("a", "restage", "v2"),), [1, 2, 3, 4, 5, 6, 7, 14, 16, 17, 19]),
+        ("restage v2: undescribed + other/no stamp + photo/clip not Jev-fed (2, 14: v2-stamped)",
+         (d.describe_selection("a", "restage", "v2"),), [1, 2, 3, 4, 5, 6, 7, 14, 16]),
         ("restage v1: 3 too (a clip, not Jev-fed)", (d.describe_selection("a", "restage", "v1"),),
-         [1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19]),
+         [1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16]),
         ("other account", (d.describe_selection("b", "force", "v2"),), [8]),
     ], picked)
     try:
@@ -181,45 +151,6 @@ def case_build_describe_update_table():
          {**photo, "ai_fields_json": {**{k: v for k, v in ai.items() if k != "acts"},
                                       "vulva_vis": "bare"}}),
     ], build)
-
-
-def case_tags_only_answer_never_blanks_a_caption():
-    prev = {"description": "white top and denim shorts", "tags": ["denim"]}
-    for is_video, col in ((True, "video_description"), (False, "description")):
-        vals = d.build_describe_update(
-            is_video, {"description": "", "tags": ["bed"]}, prev_ai=prev, locked=set(), overrides={},
-            used_model="glm-5.3-flashx-openrouter", n_frames=3, pv="v2", fixable=FIXABLE, call_id=1, now=N)
-        assert col not in vals and vals["tags"] == '["bed"]', vals
-        assert json.loads(vals["ai_fields_json"])["description"] == prev["description"], vals
-
-
-def case_blank_frame_table():
-    _table([
-        ("GLM black-frame refusal prose", ("I can't provide this. The image you've attached is entirely black — there "
-                                           "is no visible person, clothing, pose", False), True),
-        ("tiny/gradient refusal prose", ("I can't produce this entry. The image supplied isn't a photo — no discernible "
-                                         "person, clothing; any description would be fabricated", False), True),
-        ("black-frame JSON answer", ('{"description": "The frame is entirely solid black with no visible content."}',
-                                     True), True),
-        ("blank image", ('{"description": "The image is blank."}', True), True),
-        ("policy refusal falls through", ("I can't help with that.", False), False),
-        ("long policy refusal falls through", ("I'm not able to describe sexually explicit content of this kind, "
-                                               "sorry.", False), False),
-        ("all-black lingerie", ('{"description": "She wears all-black lingerie on a dark bed."}', True), False),
-        ("solid black dress", ('{"description": "A woman in a solid black dress; the photo is well lit."}', True), False),
-        ("text image", ('{"description": "The image contains only text on a plain white background. No person, '
-                        'clothing, pose, or setting is visible in the frame."}', True), False),
-        ("colour bars", ('{"description": "A colour bar test pattern on a black background. No person appears."}',
-                         True), False),
-        ("dark mood photo", ('{"description": "The image is dark and moody; she lies on a bed."}', True), False),
-    ], d.blank_frame)
-    R, G = d.REFRESH_MODEL, d.DESCRIBE_CHAIN[0]
-    _table([
-        ("Grok refused, GLM errored: paid miss", (R, [{"model": R, "outcome": "refused"}, {"model": G, "outcome": "error"}]), True),
-        ("Grok blank-frame verdict: paid miss", (R, [{"model": R, "outcome": "blank_frame"}]), True),
-        ("Grok errored, GLM refused: retry later", (R, [{"model": R, "outcome": "error"}, {"model": G, "outcome": "refused"}]), False),
-        ("not a refresh", (G, [{"model": G, "outcome": "refused"}]), False),
-    ], d.refresh_paid_miss)
 
 
 def case_describe_tier_follows_locked_explicitness():

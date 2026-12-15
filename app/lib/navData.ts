@@ -61,7 +61,6 @@ export function withSlotLinks<T extends NavNodeData>(nodes: T[]): T[] {
 
 export const ONLYFANS_NAV_DATA: NavNodeData[] = withSlotLinks<NavNodeData>([
   { label: "Dashboard", href: "/" },
-  { label: "Training", href: "/training", flag: "training" },
   {
     label: "OF Manager",
     children: [

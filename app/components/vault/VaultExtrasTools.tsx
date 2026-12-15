@@ -26,7 +26,7 @@ function readLimitText(): string {
 }
 
 /** The modals the drawer's tools open. */
-export type ExtrasModal = "dupes" | "packPicker" | "aiFolders" | "flagsReview" | "folders" | "freeContent";
+export type ExtrasModal = "dupes" | "packPicker" | "aiFolders" | "flagsReview" | "folders";
 
 function ExtrasDrawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const sheetRef = useRef<HTMLElement>(null);
@@ -70,7 +70,6 @@ export default function VaultExtrasTools({
   onCollect,
   onCollectAnswer,
   onDescribeAll,
-  aiDescribeControl,
   describeSweep,
   describeText,
   describeStopped,
@@ -84,7 +83,6 @@ export default function VaultExtrasTools({
   onOpen,
   foldersAllowed = true,
   removeAllowed,
-  originalFoldersOnly = false,
   settings,
   download,
 }: {
@@ -96,7 +94,6 @@ export default function VaultExtrasTools({
   cachedCount: number;
   onCollect: () => void;
   onCollectAnswer?: (answer: "continue" | "stop") => void;
-  aiDescribeControl?: ReactNode;
   onDescribeAll: (mode: "new" | "restage" | "force", limit: number) => void;
   describeSweep: VaultSweep;
   describeText: { label: string; title: string };
@@ -112,7 +109,6 @@ export default function VaultExtrasTools({
   /** false for a restricted chatter: our own folders are not theirs to see (`allowed_folder_ids_for_chatter`). */
   foldersAllowed?: boolean;
   removeAllowed: boolean;
-  originalFoldersOnly?: boolean;
   /** The Creator's vault switches (`VaultSettingsSwitches`), last in the drawer. */
   settings?: ReactNode;
   /** "Download full vault" (All media) / "Download full folder" (a rail folder open); `reason` non-empty: off, said
@@ -120,7 +116,6 @@ export default function VaultExtrasTools({
   download: { label: string; reason: string; onStart: () => void };
 }) {
   const platform = copyPlatformName(useAccountPlatform(accountId));
-  const nothingLeft = plan?.undescribed === 0;
   // The describe sweep's cap: one value per browser; empty / 0 = all.
   const [limitText, setLimitText] = useState(readLimitText);
   const limit = parseDescribeLimit(limitText);
@@ -172,7 +167,6 @@ export default function VaultExtrasTools({
           >
             {isCollecting ? (collectPaused ? "Paused" : "Collecting…") : cachedCount > 0 ? "Re-collect" : "Collect all"}
           </button>
-        {aiDescribeControl ?? (<>
           <label
             className="inline-flex items-center gap-1 text-xs text-fg-dim"
             title="Max items one Describe all / Re-scan describes, most-sent first (top folders, newest, oldest). Empty or 0 = all."
@@ -193,7 +187,7 @@ export default function VaultExtrasTools({
           <button
             type="button"
             onClick={() => onDescribeAll("new", limit)}
-            disabled={describeSweep.busy || cachedCount === 0 || capped || nothingLeft}
+            disabled={describeSweep.busy || cachedCount === 0 || capped}
             className={cn(
               "px-3 py-1.5 rounded-lg text-sm border disabled:opacity-50",
               capped && !describeSweep.busy
@@ -212,27 +206,19 @@ export default function VaultExtrasTools({
               ? `Describing ${describeText.label}`
               : capped
                 ? "Daily AI cap reached"
-                : nothingLeft
-                  ? "Nothing left to describe"
-                  : `Describe all${plan?.undescribed ? ` (${cappedCount(plan.undescribed, limit)})` : ""}`}
+                : `Describe all${plan?.undescribed ? ` (${cappedCount(plan.undescribed, limit)})` : ""}`}
           </button>
-          {/* Owner 23 Nov: on a phone the button's title never shows; the budget sentence (spent, cap, reset, how to
-              raise it) is written out under it */}
-          {capped && !describeSweep.busy && !!capReason && (
-            <p role="status" className="w-full text-xs text-warn">{capReason}</p>
-          )}
           {!!plan?.restage && !describeSweep.busy && !capped && (
             <button
               type="button"
               onClick={() => onDescribeAll("restage", limit)}
               disabled={cachedCount === 0}
               className="px-3 py-1.5 rounded-lg text-sm border border-warn/50 bg-warn/10 text-warn hover:bg-warn/20 disabled:opacity-50"
-              title={`Re-describe items that were described with the OTHER prompt version or an older describe model. Resumable — already-current rows are skipped.${capNote(plan.restage)}`}
+              title={`Re-describe items that were described with the OTHER prompt version. Resumable — already-current rows are skipped.${capNote(plan.restage)}`}
             >
               Re-scan old ({cappedCount(plan.restage, limit)})
             </button>
           )}
-        </>)}
           <button
             type="button"
             onClick={() => harvestSweep.start()}
@@ -255,43 +241,36 @@ export default function VaultExtrasTools({
               Duplicates
             </button>
           )}
-          <button type="button" onClick={() => onOpen("freeContent")} disabled={!foldersAllowed}
-            className="px-3 py-1.5 rounded-lg text-sm border border-accent bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
-            title="Choose which items Full AI may send for free. Starts empty; only your agency can add items.">
-            Approved free content
+        <button
+          type="button"
+          onClick={() => onOpen("packPicker")}
+          disabled={cachedCount === 0}
+          className="px-3 py-1.5 rounded-lg text-sm border border-ok/50 bg-ok/10 text-ok hover:bg-ok/20 disabled:opacity-50"
+          title="Triage every feet candidate into rungs, then publish the rungs to the OF vault"
+        >
+          Feet pack
+        </button>
+          <button
+            type="button"
+            onClick={() => onOpen("aiFolders")}
+            disabled={cachedCount === 0}
+            className="px-3 py-1.5 rounded-lg text-sm border border-accent/50 bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
+            title="Group the vault into shoots and send lanes — preview first, nothing is created until you confirm"
+          >
+            Build AI folders
           </button>
-          {!originalFoldersOnly && (
-            <>
-              <button
-                type="button"
-                onClick={() => onOpen("packPicker")}
-                disabled={cachedCount === 0}
-                className="px-3 py-1.5 rounded-lg text-sm border border-ok/50 bg-ok/10 text-ok hover:bg-ok/20 disabled:opacity-50"
-                title="Triage every feet candidate into rungs, then publish the rungs to the OF vault"
-              >
-                Feet pack
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpen("aiFolders")}
-                disabled={cachedCount === 0}
-                className="px-3 py-1.5 rounded-lg text-sm border border-accent/50 bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
-                title="Group the vault into shoots and send lanes — preview first, nothing is created until you confirm"
-              >
-                Build AI folders
-              </button>
-              <button
-                type="button"
-                data-testid="vault-extras-folders"
-                onClick={() => onOpen("folders")}
-                disabled={!foldersAllowed}
-                className="px-3 py-1.5 rounded-lg text-sm border border-accent bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
-                title={foldersButtonTitle(foldersAllowed, platform)}
-              >
-                {BRAND_NAME} folders
-              </button>
-            </>
-          )}
+        {/* Our own folders (AI, Feet pack, hand-made), opened and edited like the vault. Needs no cache to open:
+            a new folder can be made first. Off for a restricted chatter, who sees none of them. */}
+        <button
+          type="button"
+          data-testid="vault-extras-folders"
+          onClick={() => onOpen("folders")}
+          disabled={!foldersAllowed}
+          className="px-3 py-1.5 rounded-lg text-sm border border-accent bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
+          title={foldersButtonTitle(foldersAllowed, platform)}
+        >
+          {BRAND_NAME} folders
+        </button>
       </div>
 
       {/* The Collect asks about every 2000 items; unanswered for 30 min it stops on its own (vault_ai_api). */}

@@ -54,7 +54,7 @@ _AUDIT_SKIP_PREFIXES = (
 _AUDIT_SKIP_PATHS = frozenset({"/admin/mcp", "/auth/oauth/register", "/auth/oauth/authorize", "/auth/oauth/token",
                                "/webhooks/fanvue"})
 _AUDIT_NO_BODY_PREFIXES = ("/admin/fanvue/",)
-_AUDIT_NO_BODY_PATHS = frozenset({"/admin/errors"})
+_AUDIT_NO_BODY_PATHS = frozenset({"/admin/errors", "/auth/system-diagnostics"})
 # Note: do NOT include "/" here — every absolute path starts with "/", so
 # `startswith("/")` would silently skip every endpoint. The root path is
 # handled by the static-UI mount which only serves GET anyway.

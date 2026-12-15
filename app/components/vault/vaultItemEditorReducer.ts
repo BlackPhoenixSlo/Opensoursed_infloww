@@ -2,7 +2,6 @@ import { JEV_KEYS, type JevKey, type JevPicks } from "@/components/vault/jevPick
 
 export interface EditorFields {
   desc: string;
-  notes: string;
   tags: string;
   tier: string;
   cap: string;
@@ -13,7 +12,6 @@ export type EditorField = keyof EditorFields;
 
 export const WIRE_KEY: Record<EditorField, string> = {
   desc: "description",
-  notes: "notes",
   tags: "tags",
   tier: "explicitness_tier",
   cap: "suggested_caption",
@@ -47,7 +45,6 @@ export type EditorAction =
 export function fieldsFromAi(ai: Record<string, unknown>): EditorFields {
   const priceCents = ai.suggested_price_cents;
   return {
-    notes: (ai.notes as string | null) ?? "",
     desc: (ai.description || ai.video_description || "") as string,
     tags: (Array.isArray(ai.tags) ? ai.tags : []).join(", "),
     tier: (ai.explicitness_tier as string | undefined) ?? "",

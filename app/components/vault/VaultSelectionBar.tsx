@@ -20,7 +20,6 @@ export default function VaultSelectionBar({
   onMove,
   onNewFolder,
   onDescribe,
-  describeSweepBusy = false,
   onClear,
   onDownload,
   downloadOff = "",
@@ -36,7 +35,6 @@ export default function VaultSelectionBar({
   onMove: () => void;
   onNewFolder: () => void;
   onDescribe: () => void;
-  describeSweepBusy?: boolean;
   onClear: () => void;
   onDownload?: () => void;
   downloadOff?: string;
@@ -102,7 +100,7 @@ export default function VaultSelectionBar({
       <button
         type="button"
         onClick={onDescribe}
-        disabled={!!busy || capped || describeSweepBusy}
+        disabled={!!busy || capped}
         title={capped ? `${EXTRA_LABEL}\n${capReason}` : EXTRA_LABEL}
         className="px-2.5 py-1 rounded-md text-xs border border-ok/50 bg-ok/10 text-ok hover:bg-ok/20 disabled:opacity-50"
       >

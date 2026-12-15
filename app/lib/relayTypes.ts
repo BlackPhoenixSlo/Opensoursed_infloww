@@ -438,9 +438,8 @@ export interface VaultMedia {
   _thumb?: string;
   /** The /items `_ai` overlay's suggested price (set in /vault), which prices
    *  a chat Composer's Vault pick. Screens reading more of it widen it. */
-  _ai?: VaultMediaAi;
+  _ai?: { suggested_price_cents?: number | null };
 }
-export type VaultMediaAi = { notes?: string | null; suggested_price_cents?: number | null };
 export interface VaultAiFields {
   description?: string | null;
   video_description?: string | null;

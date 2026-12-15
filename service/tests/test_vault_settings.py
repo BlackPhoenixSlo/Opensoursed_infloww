@@ -24,8 +24,7 @@ from vault_standard_rules import REVIEW, key  # noqa: E402
 
 AID, OTHER = "accVS", "accVSother"
 URL = "/admin/vault-ai/settings"
-OFF = {"folder_price_final": False, "standard_folders": False, "hide_standard_folders": False,
-       "solo_sequences": True}  # the defaults
+OFF = {"folder_price_final": False, "standard_folders": False, "solo_sequences": True}  # the defaults
 C: dict[str, object] = {}
 
 
@@ -64,11 +63,13 @@ async def case_default_off_and_routes():
     got = C["owner"].get(URL, params={"account_id": AID})
     assert got.status_code == 200 and got.json() == {"account_id": AID, **OFF}, got.text
     r = C["owner"].put(URL, json={"account_id": AID, "folder_price_final": True})
-    assert r.status_code == 200 and r.json() == {"account_id": AID, **OFF, "folder_price_final": True}, r.text
+    assert r.status_code == 200 and r.json() == {"account_id": AID, "folder_price_final": True,
+                                                 "standard_folders": False, "solo_sequences": True}, r.text
     r = C["owner"].put(URL, json={"account_id": AID, "standard_folders": True})
-    assert r.json() == {"account_id": AID, **OFF, "folder_price_final": True, "standard_folders": True}, r.text
+    assert r.json() == {"account_id": AID, "folder_price_final": True, "standard_folders": True,
+                        "solo_sequences": True}, r.text
     r = C["owner"].put(URL, json={"account_id": AID, "solo_sequences": False})
-    assert r.json() == {"account_id": AID, **OFF, "folder_price_final": True, "standard_folders": True,
+    assert r.json() == {"account_id": AID, "folder_price_final": True, "standard_folders": True,
                         "solo_sequences": False}, r.text
     assert C["owner"].get(URL, params={"account_id": AID}).json()["solo_sequences"] is False
     assert await vault_settings.load(OTHER) == OFF, "per Creator"
@@ -130,13 +131,6 @@ async def case_standard_off_is_inert():
     await vault_settings.put(AID, standard_folders=True)
     listed = C["owner"].get(base, params={"account_id": AID}).json()["list"]
     assert rid in {f["id"] for f in listed}, "on: listed again"
-    r = C["owner"].put(URL, json={"account_id": AID, "hide_standard_folders": True})
-    assert r.status_code == 200 and r.json()["standard_folders"] and r.json()["hide_standard_folders"]
-    assert rid not in {f["id"] for f in C["owner"].get(base, params={"account_id": AID}).json()["list"]}
-    rows, _, _ = await sell.load_rows(AID)
-    assert {r["media_id"] for r in rows} == {1}, "the original-folder view keeps Needs Review blocked"
-    assert await vault_settings.load(OTHER) == OFF
-    await vault_settings.put(AID, hide_standard_folders=False)
     async with get_session() as s:
         s.add(VaultItem(account_id=AID, media_id=9, kind="video", created_at=datetime.utcnow()))
     r = C["owner"].post(f"{base}/{rid}/add", json={"account_id": AID, "media_ids": [9]})

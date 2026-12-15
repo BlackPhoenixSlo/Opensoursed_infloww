@@ -86,31 +86,6 @@ const bar = () => within(screen.getByTestId("if-selection-bar"));
 afterEach(() => { cleanup(); vi.clearAllMocks(); api.list = []; api.items = []; api.hasMore = false; api.mirrorOpts = []; api.confirm = true; api.icons = undefined; });
 
 describe("VaultInternalFoldersModal", () => {
-  it("opens Approved free content, explains approval, and removes only the selected membership", async () => {
-    api.list = [...LIST, { id: 8, name: "Approved free content", kind: "free", items: 1, photos: 1, videos: 0, of_list_id: null }];
-    api.items = [{ id: 11, type: "photo" }];
-    renderWithProviders(<VaultInternalFoldersModal accountId="acc-1" approvedFree onClose={() => {}} />);
-    await waitFor(() => expect(api.mirrorOpts.at(-1)).toMatchObject({ internalFolderId: 8, enabled: true }));
-    expect(screen.getByTestId("if-kind-note")).toHaveTextContent("Anything you add here may be sent for free.");
-    for (const name of ["Rename", "Delete", "Set price"]) expect(screen.queryByRole("button", { name })).toBeNull();
-    expect(calls.add).not.toHaveBeenCalled();
-    tick(11);
-    fireEvent.click(bar().getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(calls.take).toHaveBeenCalledWith(8, { account_id: "acc-1", media_ids: [11] }));
-    expect(calls.remove).not.toHaveBeenCalled();
-  });
-
-  it("shows free-use permission before adding selected media to the approved folder", async () => {
-    open("all");
-    api.list = [...LIST, { id: 8, name: "Approved free content", kind: "free", items: 0, photos: 0, videos: 0, of_list_id: null }];
-    tick(13);
-    fireEvent.click(bar().getByRole("button", { name: "Add to folder…" }));
-    const dialog = within(screen.getByRole("dialog", { name: "Add to folder" }));
-    expect(dialog.getByText("Anything you add here may be sent for free.")).toBeInTheDocument();
-    fireEvent.click(dialog.getByText("Approved free content"));
-    await waitFor(() => expect(calls.add).toHaveBeenCalledWith(8, { account_id: "acc-1", media_ids: [13] }));
-  });
-
   it("category thumbnails follow the Creator's standard folders switch: off keeps the name and plain icon", () => {
     const cat = { id: 7, name: "Pricing / 👣 Feet Photos", kind: "own", items: 1, photos: 1, videos: 0, of_list_id: null };
     api.list = [cat];

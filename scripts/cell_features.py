@@ -85,13 +85,6 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/purchase-followup-config"], ["automation:purchase_followup"], ["purchase_followup"]),
     ("Bulk login queue", "off", "Pasting many logins at once is off: the list names new Creators, who have no Cell yet "
      "(ticket 141).", ["/admin/login/remote/queue"], [], []),
-    ("Training: a Creator's own data", "off", "Copying a Creator's Full AI scripts into practice and coaching on a "
-     "real chat are off: the scripts and chats live on the Creator's Cell, the practice setup and the Agency's AI keys "
-     "and budget on the Control cell.",
-     ["POST /admin/training/practice/copy-scripts", "GET /admin/training/real-chats",
-      "POST /admin/training/real-review"], [], []),
-    ("Training and hiring links", None, "Training and its public hiring links run on the Control cell.",
-     ["/admin/training", "/hire"], [], []),
     ("Remote login", "partial", "Logging in again a Creator already in the roster works. Logging in a new Creator is "
      "refused until ticket 141.", ["/admin/login/remote"], [], []),
     ("Fanvue Creator link", None, "Consent starts on the Creator's Cell or on intake for a new Creator. "
@@ -225,6 +218,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/lanes-panel", "/database", "/admin/perflog", "/admin/errors", "/admin/coalesce",
       "/admin/events", "/admin/_debug", "/admin/priority-lanes", "/admin/storyboard", "/admin/img-cache",
       "/admin/streams", "/admin/system", "/admin/secrets", "/admin/automation-kinds", "/img", "GET /api/cell/hold",
+      "GET /fleet/system-diagnostics",
       *ROOT_PATHS],
      ["runtime-switches-load", "storyboard-evictor", "img-cache-evictor", "perflog-evictor",
       "payload-size-cap", "audit-retention-evictor", "sqlite-optimize", "of-learned-words", "wal-trim"], []),

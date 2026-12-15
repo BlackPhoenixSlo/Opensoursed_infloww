@@ -2,10 +2,7 @@ import type { MediaType } from "@/components/vault/VaultMediaToolbar";
 import type { FanId } from "@/lib/fanId";
 import type { VaultMedia } from "@/lib/relay";
 
-export type VaultSection = "of" | "ai";
-
 export interface BrowseState {
-  section: VaultSection;
   type: MediaType;
   folderId: FanId | null;
   standardFolderId: number | null;
@@ -16,7 +13,6 @@ export interface BrowseState {
 }
 
 export type BrowseAction =
-  | { type: "section"; value: VaultSection }
   | { type: "folder"; id: FanId | null }
   | { type: "standardFolder"; id: number; kind: "photo" | "video" }
   | { type: "mediaType"; value: MediaType }
@@ -31,7 +27,6 @@ export type BrowseAction =
 const NONE: ReadonlyMap<number, VaultMedia> = new Map();
 
 export const initialBrowseState: BrowseState = {
-  section: "of",
   type: "all",
   folderId: null,
   standardFolderId: null,
@@ -48,9 +43,6 @@ function view(state: BrowseState, patch: Partial<BrowseState>): BrowseState {
 
 export function vaultBrowseReducer(state: BrowseState, action: BrowseAction): BrowseState {
   switch (action.type) {
-    case "section":
-      return action.value === state.section ? state
-        : view(state, { section: action.value, folderId: null, standardFolderId: null });
     case "folder":
       return action.id === state.folderId && state.standardFolderId === null ? state
         : view(state, { folderId: action.id, standardFolderId: null });

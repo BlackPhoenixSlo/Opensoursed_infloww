@@ -222,7 +222,7 @@ def _buy(pair: str, n: int = 1) -> dict:
 
 def case_free_item_after_buy():
     pair = "f-buy"
-    with _sell_draft(sell_bundle="shoot"), _vault(FREE_VAULT, approved_free=tuple(FREE_VAULT)):
+    with _sell_draft(sell_bundle="shoot"), _vault(FREE_VAULT):
         sold = _buy(pair)
         got, fw, (gift,), _ = _turn(_body(pair, "this is a scam", n=2), f"ok:{SORRY}",
                                     (_hot(complains_now=0.9), 1.0))
@@ -243,7 +243,7 @@ def case_free_item_after_buy():
 
 def case_free_item_needs_a_buy():
     pair = "f-declined"
-    with _sell_draft(), _vault(FREE_VAULT, approved_free=tuple(FREE_VAULT)):
+    with _sell_draft(), _vault(FREE_VAULT):
         sold, _, _, _ = _turn(_body(pair, PICS), "ok:mm ok i have something for u", (_hot(wants_content=0.9), 1.0))
         assert _settle(pair, sold["row_id"], "declined").status_code == 200
         got, fw, picks, _ = _turn(_body(pair, "this is a scam", n=2), "ok:omg im so sorry babe",
@@ -255,7 +255,7 @@ def case_free_item_needs_a_buy():
 
 def case_free_item_exhausted():
     pair = "f-exhausted"
-    with _sell_draft(), _vault(PRICED, approved_free=tuple(PRICED)):
+    with _sell_draft(), _vault(PRICED):
         _buy(pair)
         offered, _, _, _ = _turn(_body(pair, PICS, n=2), "ok:here u go babe", (_hot(wants_content=0.9), 1.0))
         assert offered["offer"]["ref"] == 202, offered
@@ -269,7 +269,7 @@ def case_free_item_exhausted():
 
 def case_free_item_sticker_only_tries_next():
     pair = "f-sticker"
-    with _draft(sell_on=True, gifs=True), _vault(FREE_VAULT, approved_free=tuple(FREE_VAULT)):
+    with _draft(sell_on=True, gifs=True), _vault(FREE_VAULT):
         _buy(pair)
         got, fw, (gift,), _ = _turn(_body(pair, "this is a scam", n=2),
                                     {NANO: f"ok:STICKER: {_GIF_TAG}", OPENROUTER: f"ok:{SORRY}"},
@@ -282,7 +282,7 @@ def case_free_item_sticker_only_tries_next():
 
 def case_settle_refuses_tease_and_free():
     pair = "f-settle"
-    with _sell_draft(sell_bundle="shoot"), _vault(FREE_VAULT, approved_free=tuple(FREE_VAULT)):
+    with _sell_draft(sell_bundle="shoot"), _vault(FREE_VAULT):
         _buy(pair)
         free, _, _, _ = _turn(_body(pair, "this is a scam", n=2), f"ok:{SORRY}", (_hot(complains_now=0.9), 1.0))
         tease, _, _, _ = _turn(_body(pair, HOW_MUCH, n=3), f"ok:{TEASE_TEXT}", (_hot(price=0.9), 1.0))

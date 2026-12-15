@@ -10,7 +10,7 @@ import { useFlags } from "./useFlags";
 
 afterEach(() => vi.unstubAllEnvs());
 
-const ON = { fansly_manager: true, fanvue_manager: true, leak_tracker: true, privacy_manager: true, training: true };
+const ON = { fansly_manager: true, fanvue_manager: true, leak_tracker: true, privacy_manager: true };
 const OFF = NO_FLAGS;
 
 describe("useFlags", () => {
@@ -18,10 +18,9 @@ describe("useFlags", () => {
     ["pending", { isPending: true }, undefined, undefined],
     ["no data", { isPending: false }, undefined, OFF],
     ["previous scope", { isPending: false, isPlaceholderData: true, data: { flags: ON } }, undefined, undefined],
-    ["failed refetch", { isPending: false, isError: true, data: { flags: ON } }, undefined, { ...OFF, fanvue_manager: true, leak_tracker: true, privacy_manager: false, training: true }],
+    ["failed refetch", { isPending: false, isError: true, data: { flags: ON } }, undefined, { ...OFF, fanvue_manager: true, leak_tracker: true, privacy_manager: false }],
     ["stored off", { isPending: false, data: { flags: OFF } }, undefined, OFF],
-    ["fanvue_manager unset reads on", { isPending: false, data: { flags: { fansly_manager: false, leak_tracker: false, privacy_manager: false } } }, undefined, { ...OFF, fanvue_manager: true, training: true }],
-    ["training stored off", { isPending: false, data: { flags: { ...ON, training: false } } }, undefined, { ...ON, training: false }],
+    ["fanvue_manager unset reads on", { isPending: false, data: { flags: { fansly_manager: false, leak_tracker: false, privacy_manager: false } } }, undefined, { ...OFF, fanvue_manager: true }],
     ["no mirror in the build", { isPending: false }, "1", OFF],
     ["no mirror keeps other flags", { isPending: false, data: { flags: ON } }, "1", { ...ON, fansly_manager: false }],
     ["mirror present", { isPending: false, data: { flags: { ...OFF, fansly_manager: true } } }, "", { ...OFF, fansly_manager: true }],

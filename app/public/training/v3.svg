@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 200" width="256" height="200" role="img" aria-label="Clip 1 (practice video)">
-<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d8dde0"/><stop offset="1" stop-color="#c0c8cd"/></linearGradient></defs>
-<rect width="256" height="200" fill="url(#g)"/>
-<rect x="104" y="88" width="40" height="34" rx="6" fill="#fff" fill-opacity=".85"/><path d="M146 98l14-8v30l-14-8z" fill="#fff" fill-opacity=".85"/>
-<text x="16" y="186" font-family="Roboto, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#fff" fill-opacity=".95">Clip 1</text>
-</svg>

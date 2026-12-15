@@ -121,13 +121,12 @@ def _fa_row(ctx, where: str):
 
 async def _fa_ppv_setup(aid: str, wire: Wire):
     from _full_ai_fixtures import _msg
-    from _full_ai_live_helpers import approve_free, seed_live
+    from _full_ai_live_helpers import seed_live
     from automations import full_ai_test
     from automations.full_ai_sell import Pick
     from db.engine import get_session
     from db.models import AiDecision
     await seed_live(aid)
-    await approve_free(aid, (8603,))
     fan, mid = 72004, 72004_01
     at = datetime.utcnow() - timedelta(minutes=5)
     await _msg(aid, fan, mid, "in", "show me something", at)

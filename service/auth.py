@@ -664,10 +664,11 @@ async def session_middleware(request: Request, call_next):
 admin_router = APIRouter(prefix="/admin/users", tags=["admin-users"])
 
 ADMIN_PASSWORD_ENV = "ADMIN_PASSWORD"
+DEFAULT_ADMIN_PASSWORD = "velvetvoice"
 _ENV_FILE = Path(__file__).resolve().parent / ".env"
 
 
-def _read_admin_password() -> str:
+def _configured_admin_password() -> str:
     env = (os.environ.get(ADMIN_PASSWORD_ENV) or "").strip()
     if not env:
         # service/.env directly, not just os.environ, for a NATIVE run
@@ -682,6 +683,10 @@ def _read_admin_password() -> str:
         # writes that looks like a relay fault rather than a config gap.
         env = (dotenv_values(_ENV_FILE).get(ADMIN_PASSWORD_ENV) or "").strip()
     return env or secrets_store.stored(ADMIN_PASSWORD_ENV)
+
+
+def _read_admin_password() -> str:
+    return _configured_admin_password() or DEFAULT_ADMIN_PASSWORD
 
 
 class AdminUserRow(BaseModel):

@@ -257,14 +257,12 @@ def case_a_flag_after_account_delete_files_nothing():
     shutil.copytree(d, keep)
     try:
         account_registry.upsert_account(ACC, nickname="Ava")
-        with patch.object(server, "_spawn_bg", side_effect=lambda coro, name: coro.close()):
-            r = OWNER_A.delete(f"/admin/accounts/{ACC}")
+        r = OWNER_A.delete(f"/admin/accounts/{ACC}")
         assert r.status_code == 200, r.text
         assert asyncio.run(_linked(A)), "the delete is expected to leave the link (else this case proves nothing)"
         filed = asyncio.run(cn.flag(ACC, "NC"))
         assert filed == 0 and _rows() == [], f"a flag after the delete filed {filed} row(s) nothing can remove"
     finally:
-        asyncio.run(account_purge.clear_mark(ACC))
         if d.exists():
             shutil.rmtree(d)
         shutil.move(keep, d)

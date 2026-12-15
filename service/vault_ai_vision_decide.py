@@ -6,11 +6,10 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Literal, NamedTuple
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func
 from sqlalchemy.sql.elements import ColumnElement
 
 import vault_ai_brief
-import vault_ai_media
 import vault_collect_plan
 import vault_describe_jev
 import vault_jev_flags
@@ -48,146 +47,32 @@ def _parse_describe(text: str) -> dict[str, Any]:
 
 ESCALATION_MODEL = "qwen3-vl-235b"
 
-DESCRIBE_CHAIN = ("glm-5.3-flashx-openrouter", "nemotron-3.5-super-vl-openrouter", ESCALATION_MODEL)
-DEFAULT_DESCRIBE_MODEL = DESCRIBE_CHAIN[0]
-REFRESH_MODEL = "grok-4.7-vision-openrouter"
-KEYLESS_FIRST = "qwen3-vl-30b"
-
 
 def next_attempt(model: str, refused_or_blank: bool) -> str | None:
     """The model to try next after one describe attempt on `model`, or None.
 
-    A model of `DESCRIBE_CHAIN`: on a refusal, a blank or a failed call, the next one in the chain;
-    the last one ends it. Any other model (an operator's pick, e.g. 30b): escalate ONCE to 235b.
-    An answer ends it (never overwrite a good existing description with a blank)."""
-    if not refused_or_blank:
+    Try the asked model; on a refusal or a blank answer escalate ONCE to 235b
+    (never overwrite a good existing description with a blank). An answer, or a
+    refusal from 235b itself, ends it."""
+    if not refused_or_blank or model == ESCALATION_MODEL:
         return None
-    if model == REFRESH_MODEL:
-        return DESCRIBE_CHAIN[0]
-    if model in DESCRIBE_CHAIN:
-        i = DESCRIBE_CHAIN.index(model)
-        return DESCRIBE_CHAIN[i + 1] if i + 1 < len(DESCRIBE_CHAIN) else None
-    return None if model == ESCALATION_MODEL else ESCALATION_MODEL
-
-
-class chain_tally:
-
-    def __init__(self) -> None:
-        self.described_by: dict[str, int] = {}
-        self.passed_over: dict[str, dict[str, int]] = {}
-        self.items = 0
-
-    def add(self, res: Any) -> None:
-        if not isinstance(res, dict) or "attempts" not in res:
-            return
-        self.items += 1
-        if res.get("ok") and res.get("describe_model"):
-            m = res["describe_model"]
-            self.described_by[m] = self.described_by.get(m, 0) + 1
-        for a in res["attempts"]:
-            if a.get("outcome") != "ok":
-                d = self.passed_over.setdefault(a["model"], {})
-                d[a["outcome"]] = d.get(a["outcome"], 0) + 1
-
-    def summary(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"items": self.items, "described_by": dict(self.described_by),
-                               "passed_over": {m: dict(d) for m, d in self.passed_over.items()}}
-        why = []
-        keys = {m: sum(n for o, n in d.items() if o.startswith("key_")) for m, d in self.passed_over.items()}
-        if any(keys.values()):
-            skipped = ", ".join(f"{m} on {n}" for m, n in keys.items() if n)
-            why.append(f"models skipped for a missing or rejected API key: {skipped}; the next model of the "
-                       f"chain described those items. Fix the key in Settings > AI keys.")
-        first = DESCRIBE_CHAIN[0]
-        blocked = self.passed_over.get(first, {}).get("blank", 0)
-        if self.items >= 20 and blocked * 20 > self.items:
-            why.append(f"{first} blocked {blocked} of {self.items} items (more than 1 in 20).")
-        if why:
-            out["warning"] = " ".join(why)
-        return out
-
-
-def chain_from(model: str, keyless: bool = False) -> tuple[str, ...]:
-    if model == REFRESH_MODEL:
-        return model, DESCRIBE_CHAIN[0]
-    if keyless and model in DESCRIBE_CHAIN[:-1]:
-        model = KEYLESS_FIRST
-    out = [model]
-    while (nxt := next_attempt(out[-1], True)) is not None:
-        out.append(nxt)
-    return tuple(out)
+    return ESCALATION_MODEL
 
 
 # An audio file has no frame: sweeping it failed every pass, and its MP3 bytes were posted to a vision endpoint as an image.
 _DESCRIBABLE_KINDS = vault_jev_rules.JEV_KINDS
 
-DescribeMode = Literal["force", "restage", "undescribed", "model_refresh"]
+DescribeMode = Literal["force", "restage", "undescribed"]
 
 
-def live_describable(account_id: str, describable: Collection[int] | None = None) -> ColumnElement[bool]:
-    if describable is None:
-        return and_(VaultItem.account_id == account_id,
-                    VaultItem.removed_at.is_(None),
-                    VaultItem.kind.in_(_DESCRIBABLE_KINDS))
-    return and_(VaultItem.kind.in_(_DESCRIBABLE_KINDS),
-                vault_ai_media.member(account_id, describable))
-
-
-def current_grok_caption() -> ColumnElement[bool]:
-    author = VaultItem.describe_model
-    meta = vault_jev_rules.json_or_empty(VaultItem.ai_fields_json)
-    requested = func.coalesce(func.json_extract(meta, f"$.{vault_describe_jev.DESCRIBE_KEY}.requested_model"), "")
-    return or_(author.is_not_distinct_from(REFRESH_MODEL),
-               and_(author.is_not_distinct_from(DESCRIBE_CHAIN[0]), requested == REFRESH_MODEL))
-
-
-REFRESH_REFUSED = "refresh_refused"
-
-
-def refresh_refused() -> ColumnElement[bool]:
-    meta = vault_jev_rules.json_or_empty(VaultItem.ai_fields_json)
-    return func.coalesce(func.json_extract(
-        meta, f"$.{vault_describe_jev.DESCRIBE_KEY}.{REFRESH_REFUSED}"), "") == REFRESH_MODEL
-
-
-BLANK_FRAME = "blank_frame"
-_PAID_MISS = ("blank", "refused", "unusable", BLANK_FRAME)
-_GLM_TERMINAL = ("ok", *_PAID_MISS)
-
-
-def refresh_paid_miss(model: str, attempts: Iterable[Mapping[str, Any]]) -> bool:
-    return model == REFRESH_MODEL and any(
-        a.get("model") == REFRESH_MODEL and a.get("outcome") in _PAID_MISS for a in attempts)
-
-
-# Grok's paid miss is kept as DESCRIBE_CHAIN[0] (resume there, never re-pay Grok) until GLM has had its own go.
-def refresh_mark(model: str, attempts: Iterable[Mapping[str, Any]], resumed: bool = False) -> str | None:
-    attempts = list(attempts)
-    if not (model == REFRESH_MODEL and resumed) and not refresh_paid_miss(model, attempts):
-        return None
-    done = any(a.get("outcome") == BLANK_FRAME
-               or (a.get("model") == DESCRIBE_CHAIN[0] and a.get("outcome") in _GLM_TERMINAL)
-               for a in attempts)
-    return REFRESH_MODEL if done else DESCRIBE_CHAIN[0]
-
-
-_BLANK_SAID = re.compile(
-    r"\b(?:image|frame|picture|photo|screen)s?\b[^.]{0,30}?\b(?:is|are|was|appears?|looks?|seems?)\s+"
-    r"(?:to be\s+)?(?:(?:entirely|completely|totally|fully|almost entirely|purely|uniformly|just|only)\s+"
-    r"(?:solid\s+)?(?:black|dark|blank|empty|white)|solid black|blank|empty)\b", re.I)
-_UNSEEN_SAID = re.compile(
-    r"\bfabricat|\bno (?:discernible|visible) (?:person|subject|content)\b|\bcan(?:'t|not| not) (?:actually )?see\b",
-    re.I)
-
-
-# Every model gets the same frames: past a "blank" verdict the next one invents from Jev facts (live 2026-12-14).
-def blank_frame(text: str, answered: bool) -> bool:
-    return bool(_BLANK_SAID.search(text or "")) or (not answered and bool(_UNSEEN_SAID.search(text or "")))
+def live_describable(account_id: str) -> ColumnElement[bool]:
+    return and_(VaultItem.account_id == account_id,
+                VaultItem.removed_at.is_(None),
+                VaultItem.kind.in_(_DESCRIBABLE_KINDS))
 
 
 def describe_selection(account_id: str, mode: DescribeMode,
-                       pv: str, describable: Collection[int] | None = None,
-                       keyless: bool = False) -> ColumnElement[bool]:
+                       pv: str) -> ColumnElement[bool]:
     """Which rows a describe sweep in `mode` visits — the WHOLE where clause,
     read by BOTH `_run_describe_all` and `describe_all_plan`, so the count on
     the button is the set the sweep walks.
@@ -198,13 +83,10 @@ def describe_selection(account_id: str, mode: DescribeMode,
                       Cheaper than force: rows already on this version are left
                       alone, so an interrupted re-scan resumes instead of
                       starting over. A photo / clip whose describe was not
-                      Jev-fed, or an old model wrote, is stale whatever its version.
+                      Jev-fed is stale whatever its version.
       "undescribed" — only items not yet successfully described.
     """
-    base = live_describable(account_id, describable)
-    if mode == "model_refresh":
-        return and_(base, or_(VaultItem.describe_status.isnot("described"),
-                              ~current_grok_caption()), ~refresh_refused())
+    base = live_describable(account_id)
     if mode == "force":
         return base
     if mode == "restage":
@@ -223,9 +105,7 @@ def describe_selection(account_id: str, mode: DescribeMode,
                     | (VaultItem.describe_status.is_(None))
                     | (VaultItem.ai_fields_json.is_(None))
                     | (key("$._prompt_version") != pv)
-                    | (VaultItem.kind.in_(JEV_KINDS) & ~jev_fed)
-                    | VaultItem.describe_model.is_(None)
-                    | VaultItem.describe_model.notin_(current_models(keyless)))
+                    | (VaultItem.kind.in_(JEV_KINDS) & ~jev_fed))
     if mode == "undescribed":
         # Includes blocked_drm with no cool-off: a button pressed on a shown count must attempt what that count promised.
         return and_(base, VaultItem.describe_status.isnot("described"))
@@ -295,7 +175,7 @@ def build_describe_update(is_video: bool, data: Mapping[str, Any], *,
                           prev_ai: Mapping[str, Any], locked: Collection[str],
                           overrides: Mapping[str, Any], used_model: str,
                           n_frames: int, pv: str, fixable: Collection[str],
-                          call_id: int | None, now: datetime, keep_caption: bool = True) -> dict[str, Any]:
+                          call_id: int | None, now: datetime) -> dict[str, Any]:
     ans = describe_answer(data)
     desc, tags, sellable = ans["description"], ans["tags"], ans["sellable"]
     v2_terms: list[str] = []
@@ -314,9 +194,6 @@ def build_describe_update(is_video: bool, data: Mapping[str, Any], *,
     # ai_fields_json is written whole from `data` (describe answers only): re-describe must carry the flags, _jev and FIXABLE dispute fixes or they vanish; edit_item overrides win at read time instead.
     _put_jev(out, prev_ai.get(JEV_KEY))
     _apply_locked_fixes(out, overrides, locked, fixable)
-    caption = "video_description" if is_video else "description"
-    if keep_caption and not desc.strip() and prev_ai.get("description"):
-        out["description"] = prev_ai["description"]
     vals: dict[str, Any] = {
         "describe_status": "described",
         "describe_model": used_model,
@@ -328,7 +205,7 @@ def build_describe_update(is_video: bool, data: Mapping[str, Any], *,
     _put_unlocked(vals, locked, {
         "tip_vault_flag": sellable, "tags": json.dumps(tags),
         vault_jev_flags.TIER_COLUMN: vault_jev_flags.column_tier(out, ans["explicitness_tier"], locked),
-        **({caption: desc} if desc.strip() or not keep_caption else {}),
+        ("video_description" if is_video else "description"): desc,
         "search_text": search_text})
     return vals
 
@@ -576,24 +453,15 @@ def _jev_failed(f: Mapping[str, Any]) -> bool:
     return isinstance(j, dict) and j.get("status") not in (None, "ok")
 
 
-def current_models(keyless: bool = False) -> tuple[str, ...]:
-    return (*DESCRIBE_CHAIN, REFRESH_MODEL, *((KEYLESS_FIRST,) if keyless else ()))
-
-
-def chain_described(model: str | None, keyless: bool = False) -> bool:
-    return model in current_models(keyless)
-
-
 def reuse_state(rows: Iterable[tuple[int, str | None, Mapping[str, Any], str | None, Any, Any]], *,
-                flags: bool, flags_version: int,
-                old_model: Collection[int] = frozenset()) -> tuple[set[int], set[int]]:
+                flags: bool, flags_version: int) -> tuple[set[int], set[int]]:
     """(done, bad) over (media_id, describe_status, ai_fields, kind, locked_fields_json, explicitness_tier) rows, for
     `reuse_plan`: done = its answer may be copied (described / current flags);
     bad = its last attempt failed. A photo's or clip's flags are a source only when they
     are its current `_jev`'s (`vault_jev_flags.row_in_sync`, locks and tier column included); its describe
     only when Jev-fed and its row still holds the `_jev` it was fed
     (`vault_describe_jev.reusable`): the copy takes that `_jev` along
-    (`jev_for_copy`), so the pair agrees; never an `old_model` member."""
+    (`jev_for_copy`), so the pair agrees."""
     done: set[int] = set()
     bad: set[int] = set()
     for mid, status, f, kind, locked, tier in rows:
@@ -603,8 +471,7 @@ def reuse_state(rows: Iterable[tuple[int, str | None, Mapping[str, Any], str | N
                                           and vault_jev_flags.row_in_sync(f, locked, tier=tier)))
             failed = "_flags_status" in f or (kind in JEV_KINDS and _jev_failed(f))
         else:
-            ok = (status == "described" and int(mid) not in old_model
-                  and vault_describe_jev.reusable(f, kind))
+            ok = status == "described" and vault_describe_jev.reusable(f, kind)
             failed = status in _DESCRIBE_FAILED
         if ok:
             done.add(int(mid))

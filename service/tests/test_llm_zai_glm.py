@@ -187,8 +187,7 @@ def case_glm_bills_the_cached_slice_at_the_hit_rate():
 
 def case_only_the_vision_models_are_cleared_for_an_image():
     cleared = {mid for mid, m in MODELS.items() if m.vision_ok}
-    assert cleared == {"qwen3-vl-30b", "qwen3-vl-235b", "glm-5.3-flashx-openrouter",
-                       "nemotron-3.5-super-vl-openrouter", "grok-4.7-vision-openrouter"}, cleared
+    assert cleared == {"qwen3-vl-30b", "qwen3-vl-235b"}, cleared
 
 
 async def case_both_describe_routes_refuse_a_text_model():
@@ -304,7 +303,6 @@ def case_every_model_carries_its_own_reasoning_body():
         "deepseek-v4-flash": ({"thinking": {"type": "disabled"}}, ()),
         "deepseek-v4-pro": ({"thinking": {"type": "enabled"}}, ("low", "medium", "high")),
         "qwen3-vl-30b": ({}, ()), "qwen3-vl-235b": ({}, ()),
-        "glm-5.3-flashx-openrouter": ({}, ()), "nemotron-3.5-super-vl-openrouter": ({}, ()),
         # The effort string IS the mode here; the thinking object is a 400.
         "glm-5.3-flash": ({}, ("low", "high", "max")),
         "glm-4.5-air": ({"thinking": {"type": "disabled"}}, ()),
@@ -314,7 +312,6 @@ def case_every_model_carries_its_own_reasoning_body():
         "euryale-v2.3": ({}, ()),
         "euryale-v2.2": ({}, ()), "euryale-v2.3-deepinfra": ({}, ()),
         "hermes-4-405b": ({}, ()),
-        "grok-4.7-vision-openrouter": ({}, ()),
     }
     assert set(MODELS) == set(expected), set(MODELS) ^ set(expected)
     for mid, (body, choices) in expected.items():

@@ -240,9 +240,9 @@ def case_vault_describe_without_a_key_is_424_before_any_frame():
         _anon_admin(False)
     assert r.status_code == 424, (r.status_code, r.text)
     d = r.json()["detail"]
-    assert d["error"] == "api_key_missing" and d["provider"] == "openrouter", d
+    assert d["error"] == "api_key_missing" and d["provider"] == "deepinfra", d
     assert d["feature"] == "Vault describe" and d["fix_url"] == "/settings/ai-keys", d
-    assert d["message"] == "Vault describe can't run: no OpenRouter API key is set.", d
+    assert d["message"] == "Vault describe can't run: no DeepInfra API key is set.", d
     assert pulled == [], "frames were pulled for a describe that could never run"
     assert asyncio.run(_describe_status("keyerr_vault_nokey", 1)) is None, "item was stamped"
 

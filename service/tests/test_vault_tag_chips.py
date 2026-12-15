@@ -195,49 +195,6 @@ def case_pure_helpers():
     assert vault_tags.unique_name("b", {"a"}) == "b"
 
 
-async def case_operator_correction_reaches_search_and_seller():
-    old, new = "obsolete label", "black shorts"
-    async with get_session() as session:
-        row = _item(AID, 211, col=[new], ai={"tags": [old], "primary_folder": old,
-                                             "description": old})
-        row.search_text = old
-        row.description = "original description"
-        row.operator_overrides_json = json.dumps({"tags": [new]})
-        row.locked_fields_json = '["tags"]'
-        session.add(row)
-
-    client = _login("/auth/login", "ownert")
-    assert _ids(client, tags=new) == {211}
-    assert _ids(client, tags=old) == set()
-    assert _ids(client, tags=[new, old]) == set()
-    assert _ids(client, query=old) == set()
-    assert old not in {tag["tag"] for tag in _facets(client, tags=new)["tags"]}
-
-    event = client.patch("/admin/vault-ai/items/211", json={
-        "account_id": AID, "fields": {"tags": [new], "description": "approved description"},
-    })
-    assert event.status_code == 200, event.text
-    row = next(row for row in await vault_scripts._load_rows(AID) if row["media_id"] == 211)
-    assert row["fields"]["tags"] == [new]
-    assert row["fields"]["description"] == "approved description"
-    assert _ids(client, query="approved description") == {211}
-    async with get_session() as session:
-        saved = await session.get(VaultItem, (AID, 211))
-        assert new in saved.search_text and old not in saved.search_text
-
-    from vault_ai_vision import _write_item
-    await _write_item(
-        AID, 211, describe_status="described", tags=json.dumps([old]), description=old,
-        search_text=old, ai_fields_json=json.dumps({"tags": [old], "description": old}),
-    )
-    assert _ids(client, tags=new) == {211}
-    assert _ids(client, tags=old) == set()
-    assert _ids(client, query=old) == set()
-    async with get_session() as session:
-        saved = await session.get(VaultItem, (AID, 211))
-        assert new in saved.search_text and old not in saved.search_text
-
-
 _harness.run(
     case_seed,
     case_items_filter_three_sources_and_case,
@@ -246,5 +203,4 @@ _harness.run(
     case_chatter_scope,
     case_escaped_non_ascii_tag_matches,
     case_pure_helpers,
-    case_operator_correction_reaches_search_and_seller,
 )

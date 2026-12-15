@@ -27,7 +27,7 @@ export interface Throughput {
   outbound: { group: string; n: number; per_min: number; n403: number; n429: number; fail: number }[];
 }
 
-const WINDOWS = [
+export const THROUGHPUT_WINDOWS = [
   { hours: 1, label: "Last hour" },
   { hours: 24, label: "Last 24 h" },
 ] as const;
@@ -117,6 +117,15 @@ function Part({ t }: { t: Throughput }) {
   );
 }
 
+export function ThroughputRows({ parts }: { parts: ReadonlyArray<{ cell: string | null; value: Throughput }> }) {
+  return parts.map((p) => (
+    <div key={p.cell ?? ""} data-testid={p.cell ? `throughput-cell-${p.cell}` : "throughput"}>
+      {p.cell && <h4 className={cn("mt-4 mb-2 text-[length:var(--if-fs)]", DIM)}>Cell {p.cell}</h4>}
+      <Part t={p.value} />
+    </div>
+  ));
+}
+
 export default function ThroughputSection() {
   const [hours, setHours] = useState<number>(1);
   const q = useQuery({
@@ -125,11 +134,10 @@ export default function ThroughputSection() {
     refetchInterval: 60_000,
     retry: false,
   });
-  const parts = q.data?.value ?? [];
   return (
     <Section title="Throughput">
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        {WINDOWS.map((w) => (
+        {THROUGHPUT_WINDOWS.map((w) => (
           <button key={w.hours} type="button" className={BTN} aria-pressed={hours === w.hours} onClick={() => setHours(w.hours)}>
             {w.label}
           </button>
@@ -143,12 +151,7 @@ export default function ThroughputSection() {
       </p>
       <LoadError error={q.error} />
       <MissingCells cells={q.data?.missing ?? []} className="mb-3" />
-      {parts.map((p) => (
-        <div key={p.cell ?? ""} data-testid={p.cell ? `throughput-cell-${p.cell}` : "throughput"}>
-          {p.cell && <h4 className={cn("mt-4 mb-2 text-[length:var(--if-fs)]", DIM)}>Cell {p.cell}</h4>}
-          <Part t={p.value} />
-        </div>
-      ))}
+      <ThroughputRows parts={q.data?.value ?? []} />
     </Section>
   );
 }

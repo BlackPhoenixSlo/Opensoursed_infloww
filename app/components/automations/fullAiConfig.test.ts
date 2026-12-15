@@ -103,7 +103,7 @@ describe("sellSwitches / sellSwitchPatch (the Sell group: eight switches, all on
     expect(got.map((s) => [s.key, s.label])).toEqual(KEYS.map((k, i) => [k, LABELS[i]]));
     expect(got.map((s) => s.hint)).toEqual([
       "When he is clearly into it the AI may send a PPV he did not ask for, and answer haggling with a new offer.",
-      "In normal chat the AI may add photos to its normal reply without a word about them: free (only from Approved free content), or locked at a price Jev picks from the JSON list.",
+      "In normal chat the AI may add photos to its normal reply without a word about them: free, or locked at a price Jev picks from the JSON list.",
       "\"send me something fun\" counts as asking for content.",
       NEAREST,
       "A photo offer holds up to 5 photos, filled to 3 with others that match his ask. Off: only photos from the same shoot, up to 4.",

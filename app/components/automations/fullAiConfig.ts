@@ -151,8 +151,8 @@ const SELL_SWITCHES: { key: SellSwitchKey; label: string; on: boolean | string; 
   { key: "draft_questions", label: "Unasked offers", on: true, off: false,
     hint: "When he is clearly into it the AI may send a PPV he did not ask for, and answer haggling with a new offer." },
   { key: "chat_tease", label: "Chat tease", on: true, off: false,
-    hint: "In normal chat the AI may add photos to its normal reply without a word about them: free (only from Approved free "
-      + "content), or locked at a price Jev picks from the JSON list." },
+    hint: "In normal chat the AI may add photos to its normal reply without a word about them: free, or locked at a price Jev "
+      + "picks from the JSON list." },
   { key: "ask_implied", label: "Implied asks", on: true, off: false,
     hint: "\"send me something fun\" counts as asking for content." },
   { key: "sell_nearest", label: "Nearest piece", on: "note", off: "off",

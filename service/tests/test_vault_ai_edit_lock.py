@@ -175,17 +175,10 @@ async def case_price_edit_roundtrip() -> None:
 
     resp = await api.edit_item(3, {
         "account_id": aid,
-        "fields": {"suggested_price_cents": 1250, "notes": "Friday release"},
+        "fields": {"suggested_price_cents": 1250},
     })
     assert resp["item"]["suggested_price_cents"] == 1250, resp["item"]
     assert "suggested_price_cents" in resp["locked"], resp["locked"]
-    page = {"list": [{"id": 3, "type": "photo"}, {"id": 4, "type": "video"}], "hasMore": False}
-    live = await api.with_imported_details(aid, page, None)
-    assert live["list"][0]["_ai"]["notes"] == "Friday release"
-    assert live["list"][0]["_ai"]["suggested_price_cents"] == 1250
-    assert live["list"][1] == page["list"][1]
-    assert await api.with_imported_details(aid, page, set()) == page
-    assert "_ai" not in page["list"][0]
 
     item = await _item(aid, 3)
     assert item.suggested_price_cents == 1250, item.suggested_price_cents
@@ -209,7 +202,7 @@ async def case_write_item_preserves_locked_explicitness_tier_and_edit_returns_ta
         s.add(Account(id=aid))
         s.add(VaultItem(account_id=aid, media_id=9, kind="photo", created_at=datetime.utcnow(), tags="[]"))
         await s.commit()
-    resp = await api.edit_item(9, {"account_id": aid, "fields": {"notes": "fresh mirror"}})
+    resp = await api.edit_item(9, {"account_id": aid, "fields": {"description": "fresh mirror"}})
     assert resp["item"]["tags"] == [] and isinstance(resp["item"]["tags"], list), resp["item"]
     await api.edit_item(9, {"account_id": aid, "fields": {"explicitness_tier": "suggestive"}})
     await vault_ai_vision._write_item(

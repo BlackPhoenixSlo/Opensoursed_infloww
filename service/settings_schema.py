@@ -60,8 +60,6 @@ BUILT_IN_ROLE_DEFAULTS: dict[str, dict[str, Any]] = {
                                       "/of-manager/queue", "/of-manager/collections",
                                       "/of-manager/collections/bookmarks/all", "/of-manager/profile",
                                       "/of-manager/release-forms", "/growth/vault-pro"))},
-    "trainee": {"name": "Trainee", "scope": "self", "pages": ("/training",)},
-    "trainer": {"name": "Trainer", "scope": "all", "pages": ("/training",)},
 }
 BUILT_IN_ROLE_IDS = frozenset({"owner", "admin", *BUILT_IN_ROLE_DEFAULTS})
 
@@ -263,8 +261,8 @@ def _roles(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
     return out
 
 
-FLAGS = ("fansly_manager", "fanvue_manager", "leak_tracker", "privacy_manager", "training")
-DEFAULT_ON_FLAGS = frozenset({"fansly_manager", "fanvue_manager", "privacy_manager", "training"})
+FLAGS = ("fansly_manager", "fanvue_manager", "leak_tracker", "privacy_manager")
+DEFAULT_ON_FLAGS = frozenset({"fansly_manager", "fanvue_manager", "privacy_manager"})
 
 
 def _flags(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:

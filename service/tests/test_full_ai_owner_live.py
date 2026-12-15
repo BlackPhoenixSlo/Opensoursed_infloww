@@ -19,7 +19,7 @@ import llm_client  # noqa: E402
 import webhook_dispatch as wd  # noqa: E402
 from _full_ai_fixtures import KIND, QUIET, _seed  # noqa: E402
 from _full_ai_live_fixtures import LiveOF, live_rows, paused, payload, seed_live, world  # noqa: E402
-from _full_ai_live_helpers import approve_free, reply as _reply  # noqa: E402
+from _full_ai_live_helpers import reply as _reply  # noqa: E402
 from automation_executor import run_once  # noqa: E402
 from automations import autoreply, full_ai_live, full_ai_look, full_ai_test, welcome_turn  # noqa: E402
 from automations import full_ai_owner_io as io  # noqa: E402
@@ -377,7 +377,6 @@ async def case_app_before_ppv():
 async def case_app_reads_clear():
     async def turn(aid, fan, of, pick, withheld=0):
         rid = await _creator(aid, listed=False)
-        await approve_free(aid, PICK.previews)
         mid = await _fan(aid, fan)
         with pick:
             await _job(aid, fan, mid, rid, of)

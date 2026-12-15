@@ -29,8 +29,6 @@ const SUM_SITES: Record<string, [number, keyof typeof DISPOSITIONS]> = {
   "components/stats/ChattingStatsTable.tsx": [4, "subtotals"],
   "components/stats/PerEmployeeTable.tsx": [5, "subtotals"],
   "components/stats/SalesNeedingAttributionCard.tsx": [1, "subtotals"],
-  "components/training/inbox/PracticeInsights.tsx": [1, "creator"],
-  "components/vault/vaultManageActions.ts": [1, "creator"],
   "hooks/useLastPurchases.ts": [1, "creator"],
   "hooks/useReferrals.ts": [2, "of"],
   "lib/cellMerges.ts": [1, "subtotals"],

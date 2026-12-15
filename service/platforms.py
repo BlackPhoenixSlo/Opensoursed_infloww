@@ -32,7 +32,6 @@ class Lack(str, Enum):
     RETURN_DETECTION = "RETURN_DETECTION"
     PROMOTION_TYPE = "PROMOTION_TYPE"
     THREAD_PEEK = "THREAD_PEEK"
-    AI_MEDIA_DESCRIBE = "AI_MEDIA_DESCRIBE"
 
 
 def lack_reason(lack: Lack) -> str:

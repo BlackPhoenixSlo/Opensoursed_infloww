@@ -15,7 +15,7 @@ export interface InternalFolder {
   videos: number;
   of_list_id: string | null;
   /** `ai`: generated, Build AI folders rewrites it · `pack`: a Feet pack rung · `own`: the operator's. */
-  kind: "ai" | "pack" | "own" | "free" | "managed";
+  kind: "ai" | "pack" | "own" | "managed";
 }
 
 export const internalFoldersKey = (accountId: string) => ["vault-internal-folders", accountId] as const;

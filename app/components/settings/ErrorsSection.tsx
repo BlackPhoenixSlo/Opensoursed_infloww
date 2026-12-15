@@ -84,15 +84,24 @@ function Part({ list, cell, open, toggle }: {
   );
 }
 
-export default function ErrorsSection() {
+export function ErrorRows({ parts }: { parts: ReadonlyArray<{ cell: string | null; value: { list: ErrorGroup[] } }> }) {
   const [open, setOpen] = useState<string | null>(null);
+  return parts.map((p) => (
+    <div key={p.cell ?? ""} data-testid={p.cell ? `errors-cell-${p.cell}` : "errors"}>
+      {p.cell && <h4 className={cn("mt-4 mb-2 text-[length:var(--if-fs)]", DIM)}>Cell {p.cell}</h4>}
+      <Part list={p.value.list} cell={p.cell ?? ""} open={open}
+            toggle={(key) => setOpen((cur) => (cur === key ? null : key))} />
+    </div>
+  ));
+}
+
+export default function ErrorsSection() {
   const q = useQuery({
     queryKey: ["system-error-groups"],
     queryFn: async () => partsOf(await perRelay((cellId) => relay.get<{ list: ErrorGroup[] }>("/admin/errors/groups", { cellId }))),
     refetchInterval: 60_000,
     retry: false,
   });
-  const parts = q.data?.value ?? [];
   return (
     <Section title="Errors">
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -105,13 +114,7 @@ export default function ErrorsSection() {
       </div>
       <LoadError error={q.error} />
       <MissingCells cells={q.data?.missing ?? []} className="mb-3" />
-      {parts.map((p) => (
-        <div key={p.cell ?? ""} data-testid={p.cell ? `errors-cell-${p.cell}` : "errors"}>
-          {p.cell && <h4 className={cn("mt-4 mb-2 text-[length:var(--if-fs)]", DIM)}>Cell {p.cell}</h4>}
-          <Part list={p.value.list} cell={p.cell ?? ""} open={open}
-                toggle={(key) => setOpen((cur) => (cur === key ? null : key))} />
-        </div>
-      ))}
+      <ErrorRows parts={q.data?.value ?? []} />
     </Section>
   );
 }

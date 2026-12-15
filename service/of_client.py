@@ -38,7 +38,6 @@ log_of = logging.getLogger("of-client")
 # Automation lane only (set per run_once, copied into to_thread); human sends never set it, the 1:1 composer only warns.
 OUTBOUND_TEXT_GUARD: ContextVar[Callable[[str], str] | None] = ContextVar(
     "of_outbound_text_guard", default=None)
-OUTBOUND_WRITE_GUARD: ContextVar[Callable | None] = ContextVar("of_outbound_write_guard", default=None)
 
 # A person is waiting on this call: server._proxy sets it for an /api/of/* request
 # that is not `X-Priority: background`. Its GETs (and their x-hash warmup) then get
@@ -675,8 +674,6 @@ class _Transport:
                 # back-off pause, telemetry, signing): a refusal sends nothing.
                 if check is not None and (why := check()):
                     raise OFDispatchRefused(why)
-                if guard := OUTBOUND_WRITE_GUARD.get():
-                    guard(self.account_id, method, url, json_body)
                 return send_tripwire.leave(
                     lambda: self.http.request(method, url, json=json_body, headers=headers, timeout=self.timeout_s),
                     delivery=True, before_tunnel=before_tunnel,

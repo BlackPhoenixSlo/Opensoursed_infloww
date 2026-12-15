@@ -53,10 +53,9 @@ os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from typing import Any  # noqa: E402
-from unittest.mock import AsyncMock  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
-from sqlalchemy import func, select, update  # noqa: E402
+from sqlalchemy import update  # noqa: E402
 
 import llm_client  # noqa: E402
 import llm_providers  # noqa: E402
@@ -67,7 +66,7 @@ import vault_ai_vision_decide  # noqa: E402 — the frame ladder
 import vault_frames  # noqa: E402 — the frame-collection seam both of them call
 import vault_describe_jev  # noqa: E402
 import vault_jev_pass  # noqa: E402 — the Jev pass (flags) describe runs first
-from _jev_fixtures import photo_jev, video_jev  # noqa: E402
+from _jev_fixtures import video_jev  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (Account, AccountAiConfig, GrokDailyCost,  # noqa: E402
                        VaultCacheRun, VaultItem)
@@ -249,26 +248,21 @@ class _NoJevStop:
 
 async def case_restage_selects_only_stale_rows() -> None:
     """The re-scan sweep picks up rows from the OTHER prompt version (and rows
-    that predate the stamp, photos not Jev-fed, rows an old model wrote), and
+    that predate the stamp, and photos whose describe was not Jev-fed), and
     leaves already-current rows alone — so an interrupted re-scan resumes
     rather than paying for the whole vault twice."""
     aid = _fresh_account()
     await _seed_account(aid)
     async with get_session() as s:
-        fed = '{"_prompt_version": "v2", "_describe": {"path": "prose"}}'
-        glm = vault_ai_vision.DEFAULT_DESCRIBE_MODEL
-        for mid, blob, model in (
-            (90, '{"_prompt_version": "v1"}', glm),
-            (91, fed, glm),
-            (92, None, glm),
-            (93, '{"_prompt_version": "v2"}', glm),
-            (94, fed, "qwen3-vl-30b"),
-            (95, fed, "qwen3-vl-235b"),
+        for mid, blob in (
+            (90, '{"_prompt_version": "v1"}'),   # stale → re-scan
+            (91, '{"_prompt_version": "v2", "_describe": {"path": "prose"}}'),   # current, Jev-fed → skip
+            (92, None),                          # predates the stamp → re-scan
+            (93, '{"_prompt_version": "v2"}'),   # current version, not Jev-fed (pre-Jev photo) → re-scan
         ):
             s.add(VaultItem(account_id=aid, media_id=mid, kind="photo",
                             created_at=datetime(2026, 6, 1), tags="[]",
-                            describe_status="described", ai_fields_json=blob,
-                            describe_model=model))
+                            describe_status="described", ai_fields_json=blob))
         await s.commit()
 
     described: list[int] = []
@@ -284,95 +278,7 @@ async def case_restage_selects_only_stale_rows() -> None:
             await vault_ai_vision._run_describe_all(aid, "restage", prompt_version="v2")
     finally:
         vault_ai_vision._describe_one = orig
-    assert sorted(described) == [90, 92, 93, 94], described
-
-
-async def case_restage_limit_never_copies_an_old_model_twin() -> None:
-    aid = _fresh_account()
-    await _seed_account(aid)
-    j = photo_jev("$10")
-    fed = json.dumps({"_prompt_version": "v2", "_jev": j,
-                      "_describe": vault_describe_jev.meta("prose", j, "qwen3-vl-30b")})
-    assert vault_describe_jev.reusable(json.loads(fed), "photo")
-    async with get_session() as s:
-        for mid in (96, 97):
-            s.add(VaultItem(account_id=aid, media_id=mid, kind="photo",
-                            created_at=datetime(2026, 6, 1), tags="[]",
-                            describe_status="described", ai_fields_json=fed,
-                            describe_model="qwen3-vl-30b"))
-        await s.commit()
-
-    described: list[int] = []
-
-    async def _spy(_aid, mid, **_k):
-        described.append(int(mid))
-        return {"media_id": mid, "ok": True, "status": "described"}
-
-    async def _groups(_account_id, _order):
-        return [[96, 97]]
-
-    orig, orig_g = vault_ai_vision._describe_one, vault_ai_vision.vault_dupes.reuse_groups
-    vault_ai_vision._describe_one = _spy
-    vault_ai_vision.vault_dupes.reuse_groups = _groups
-    try:
-        with _NoJevStop():
-            await vault_ai_vision._run_describe_all(aid, "restage", prompt_version="v2", limit=1)
-    finally:
-        vault_ai_vision._describe_one, vault_ai_vision.vault_dupes.reuse_groups = orig, orig_g
-    assert len(described) == 1, described
-    async with get_session() as s:
-        for mid in (96, 97):
-            fj = (await s.get(VaultItem, (aid, mid))).ai_fields_json or ""
-            assert "_copied_from" not in fj, (mid, fj)
-
-
-async def case_old_model_rows_redescribe_only_on_a_press() -> None:
-    import ast
-    import pathlib
-    aid = _fresh_account()
-    await _seed_account(aid)
-    j = photo_jev("$10")
-    fed = json.dumps({"_prompt_version": "v2", "_jev": j,
-                      "_describe": vault_describe_jev.meta("prose", j, "qwen3-vl-30b")})
-    async with get_session() as s:
-        s.add(VaultItem(account_id=aid, media_id=98, kind="photo", created_at=datetime(2026, 6, 1), tags="[]",
-                        describe_status="described", ai_fields_json=fed, describe_model="qwen3-vl-30b"))
-        s.add(VaultItem(account_id=aid, media_id=99, kind="photo", created_at=datetime(2026, 6, 1), tags="[]"))
-        await s.commit()
-    seen: list[int] = []
-
-    async def _spy(_aid, mid, **_k):
-        seen.append(int(mid))
-        return {"media_id": mid, "ok": True, "status": "described"}
-
-    orig, orig_keyless = vault_ai_vision._describe_one, vault_ai_vision._keyless
-    vault_ai_vision._describe_one = _spy
-    try:
-        with _NoJevStop():
-            vault_ai_vision._keyless = AsyncMock(return_value=False)
-            await vault_ai_vision._run_describe_all(aid, "undescribed", prompt_version="v2")
-            assert seen == [99], seen
-            seen.clear()
-            await vault_ai_vision._run_describe_all(aid, "restage", prompt_version="v2")
-            assert 98 in seen, seen
-            seen.clear()
-            vault_ai_vision._keyless = AsyncMock(return_value=True)
-            await vault_ai_vision._run_describe_all(aid, "restage", prompt_version="v2")
-            assert 98 not in seen, ("no OpenRouter key: 30b is its current model", seen)
-            plan = await vault_ai_vision._describe_all_plan(aid, "v2", None, ai_media_only=False)
-            assert plan["restage"] == 1, plan
-    finally:
-        vault_ai_vision._describe_one, vault_ai_vision._keyless = orig, orig_keyless
-    service = pathlib.Path(vault_ai_vision.__file__).parent
-    pressed = {"restage", "force", "model_refresh"}
-    for path in [*service.glob("*.py"), *service.glob("automations/*.py")]:
-        if path.name in ("vault_ai_vision.py", "vault_ai_vision_decide.py"):
-            continue
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", "")) in (
-                    "_run_describe_all", "describe_selection", "_claim_describe"):
-                modes = {a.value for a in node.args if isinstance(a, ast.Constant)}
-                assert not modes & pressed, (path.name, node.lineno, modes)
+    assert sorted(described) == [90, 92, 93], described
 
 
 async def case_describe_also_flags():
@@ -795,9 +701,9 @@ async def case_one_item_describe_over_the_cap_fetches_nothing() -> None:
         assert collected == [], f"it fetched frames anyway: {collected}"
 
         assert "$1.00" in out["detail"], out["detail"]
-        key_env = llm_providers.PROVIDERS["openrouter"].api_key_env
+        key_env = llm_providers.PROVIDERS["deepinfra"].api_key_env
         prev_key = os.environ.get(key_env)
-        os.environ[key_env] = "test-openrouter-key"
+        os.environ[key_env] = "test-deepinfra-key"
         try:
             live = await vault_ai_vision._describe_one(aid, 92)
         finally:
@@ -893,7 +799,7 @@ async def case_escalation_cost_is_the_sum_of_both_attempts() -> None:
     orig_imgs, orig_chat = vault_frames.collect, llm_client.chat
     vault_frames.collect, llm_client.chat = _one_frame, _refuse_then_answer
     try:
-        out = await vault_ai_vision._describe_one(aid, 95, model="qwen3-vl-30b")
+        out = await vault_ai_vision._describe_one(aid, 95)
     finally:
         vault_frames.collect, llm_client.chat = orig_imgs, orig_chat
     assert models == ["qwen3-vl-30b", "qwen3-vl-235b"], models
@@ -922,7 +828,7 @@ async def case_escalation_failure_still_reports_the_paid_refusal() -> None:
         orig_imgs, orig_chat = vault_frames.collect, llm_client.chat
         vault_frames.collect, llm_client.chat = _one_frame, _refuse_then_raise
         try:
-            out = await vault_ai_vision._describe_one(aid, 96, model="qwen3-vl-30b")
+            out = await vault_ai_vision._describe_one(aid, 96)
         finally:
             vault_frames.collect, llm_client.chat = orig_imgs, orig_chat
         assert models == ["qwen3-vl-30b", "qwen3-vl-235b"], (status, models)
@@ -934,373 +840,6 @@ async def case_escalation_failure_still_reports_the_paid_refusal() -> None:
                 "capped wrote the row — the retry sweep would skip it")
         else:
             assert row.describe_status == "failed", row.describe_status
-
-
-async def case_grok_refresh_keeps_the_last_good_caption():
-    aid = _fresh_account()
-    await _seed_account(aid)
-    await _seed_items(aid, [313, 314])
-    async with get_session() as s:
-        item = await s.get(VaultItem, (aid, 313))
-        item.describe_status, item.describe_model, item.description = "described", "old-model", "previous caption"
-    from unittest.mock import AsyncMock, patch
-    grok = vault_ai_vision.REFRESH_MODEL
-    reply = _FakeVisionResult(content="", cost=2)
-    with (patch.object(vault_frames, "collect", AsyncMock(return_value=vault_frames.Collected(["data:image/jpeg;base64,AAAA"], "ok"))),
-          patch.object(llm_client, "chat", AsyncMock(return_value=reply)) as chat):
-        result = await vault_ai_vision._describe_one(aid, 313, model=grok)
-        glm = "glm-5.3-flashx-openrouter"
-        assert result["status"] == "refused" and [c.kwargs["model"] for c in chat.await_args_list] == [grok, glm]
-        row = await _get(aid, 313)
-        assert (row.describe_status, row.describe_model, row.description) == ("described", "old-model", "previous caption")
-        assert json.loads(row.ai_fields_json)["_describe"]["refresh_refused"] == grok
-        await vault_ai_vision._describe_one(aid, 314, model=grok)
-        assert (await _get(aid, 314)).describe_status == "refused"
-        async with get_session() as s:
-            assert (await s.scalar(select(func.count()).select_from(VaultItem).where(
-                vault_ai_vision_decide.describe_selection(aid, "model_refresh", "v2", {313, 314})))) == 0
-        chat.reset_mock()
-        with _NoJevStop():
-            await vault_ai_vision._run_describe_all(aid, "model_refresh", model=grok, ai_media_ids=frozenset({313, 314}))
-        assert chat.await_count == 0, "a second press re-paid items Grok and GLM refused"
-        assert not vault_ai_vision._describe_progress.get(aid, {}).get("aborted"), vault_ai_vision._describe_progress[aid]
-        chat.return_value = _FakeVisionResult(content='{"description":"white top and denim shorts","tags":["denim"]}', cost=2)
-        result = await vault_ai_vision._describe_one(aid, 313, model=grok)
-        assert result["ok"] and result["describe_model"] == grok
-        row = await _get(aid, 313)
-        assert row.describe_model == grok and "refresh_refused" not in json.loads(row.ai_fields_json)["_describe"]
-        for primary in ("", "I can't help with that.", "{}", "broken JSON"):
-            chat.reset_mock()
-            chat.side_effect = [_FakeVisionResult(content=primary, cost=2),
-                                _FakeVisionResult(content='{"description":"seated wearing denim shorts"}', cost=1)]
-            result = await vault_ai_vision._describe_one(aid, 313, model=grok)
-            assert [c.kwargs["model"] for c in chat.await_args_list] == [grok, glm]
-            assert result["ok"] and result["cost_millicents"] == 3 and result["describe_model"] == glm, result
-            row = await _get(aid, 313)
-            meta = json.loads(row.ai_fields_json)["_describe"]
-            assert row.describe_model == glm and meta["requested_model"] == grok
-            assert [a["model"] for a in meta["attempts"]] == [grok, glm]
-            async with get_session() as s:
-                remaining = await s.scalar(select(VaultItem.media_id).where(
-                    vault_ai_vision_decide.describe_selection(aid, "model_refresh", "v2", {313})))
-                assert remaining is None
-
-
-async def case_grok_refusal_is_marked_even_when_glm_errors():
-    from unittest.mock import AsyncMock, patch
-    aid = _fresh_account()
-    await _seed_account(aid)
-    await _seed_items(aid, [315])
-    grok, glm = vault_ai_vision.REFRESH_MODEL, vault_ai_vision.DEFAULT_DESCRIBE_MODEL
-    with (patch.object(vault_frames, "collect", AsyncMock(return_value=vault_frames.Collected(["data:image/jpeg;base64,AAAA"], "ok"))),
-          patch.object(llm_client, "chat", AsyncMock(side_effect=[_FakeVisionResult(content="I can't help with that.", cost=2),
-                                                                  llm_client.LLMError("glm 502")])) as chat):
-        out = await vault_ai_vision._describe_one(aid, 315, model=grok)
-        assert out["status"] == "error" and [c.kwargs["model"] for c in chat.await_args_list] == [
-            grok, glm], out
-        assert json.loads((await _get(aid, 315)).ai_fields_json)["_describe"]["refresh_refused"] == glm
-        chat.reset_mock()
-        chat.side_effect = [_FakeVisionResult(content='{"description":"recovered after blip","tags":["ok"]}', cost=1)]
-        with _NoJevStop():
-            await vault_ai_vision._run_describe_all(aid, "model_refresh", model=grok, ai_media_ids=frozenset({315}))
-        assert [c.kwargs["model"] for c in chat.await_args_list] == [glm], chat.await_args_list
-        assert (await _get(aid, 315)).describe_status == "described"
-
-
-async def case_grok_miss_is_marked_when_glm_hits_the_cap():
-    from unittest.mock import AsyncMock, patch
-    aid = _fresh_account()
-    await _seed_account(aid)
-    await _seed_items(aid, [316])
-    grok, glm = vault_ai_vision.REFRESH_MODEL, vault_ai_vision.DEFAULT_DESCRIBE_MODEL
-    with (patch.object(vault_frames, "collect", AsyncMock(return_value=vault_frames.Collected(["data:image/jpeg;base64,AAAA"], "ok"))),
-          patch.object(llm_client, "chat", AsyncMock(side_effect=[_FakeVisionResult(content="I can't help with that.", cost=2),
-                                                                  llm_client.LLMCapExceeded("x", 100, 200)])) as chat):
-        out = await vault_ai_vision._describe_one(aid, 316, model=grok)
-        assert out["status"] == "capped" and out["cost_millicents"] == 2, out
-        assert [(c.kwargs["model"], c.kwargs.get("max_attempts")) for c in chat.await_args_list] == [
-            (grok, 1), (glm, 1)], chat.await_args_list
-        row = await _get(aid, 316)
-        assert row.describe_status is None and json.loads(row.ai_fields_json)["_describe"]["refresh_refused"] == glm
-
-        async def _planned() -> int:
-            async with get_session() as s:
-                return await s.scalar(select(func.count()).select_from(VaultItem).where(
-                    vault_ai_vision_decide.describe_selection(aid, "model_refresh", "v2", {316})))
-
-        assert await _planned() == 1, "a capped GLM fallback dropped the item from the plan"
-        chat.reset_mock()
-        chat.side_effect = [llm_client.LLMCapExceeded("x", 100, 200)]
-        with _NoJevStop():
-            await vault_ai_vision._run_describe_all(aid, "model_refresh", model=grok, ai_media_ids=frozenset({316}))
-        assert [c.kwargs["model"] for c in chat.await_args_list] == [glm], "a second press re-paid the Grok miss"
-        assert json.loads((await _get(aid, 316)).ai_fields_json)["_describe"]["refresh_refused"] == glm
-        chat.reset_mock()
-        chat.side_effect = [_FakeVisionResult(content='{"description":"white top and denim shorts","tags":["denim"]}', cost=1)]
-        with _NoJevStop():
-            await vault_ai_vision._run_describe_all(aid, "model_refresh", model=grok, ai_media_ids=frozenset({316}))
-        assert [c.kwargs["model"] for c in chat.await_args_list] == [glm], chat.await_args_list
-        row = await _get(aid, 316)
-        assert (row.describe_status, row.describe_model) == ("described", glm), (row.describe_status, row.describe_model)
-        assert "denim shorts" in (row.video_description or ""), row.video_description
-        assert await _planned() == 0, "a GLM caption after a Grok miss is the item's refresh"
-
-
-async def case_blank_frame_ends_the_chain_and_keeps_a_caption():
-    from unittest.mock import AsyncMock, patch
-    G, N, _Q = vault_ai_vision_decide.DESCRIBE_CHAIN
-    black_prose = ("I can't provide this. The image you've attached is entirely black — there is no visible person, "
-                   "clothing, pose, or setting. Writing an entry from the fact list would mean fabricating it.")
-    black_json = json.dumps({"description": "The frame is entirely solid black with no visible content.", "tags": []})
-    invented = json.dumps({"description": "The woman is outdoors wearing a black bikini.", "tags": ["bikini"]})
-    tags_only = json.dumps({"description": "", "tags": ["bed"]})
-    for name, glm, prior in (("prose refusal, undescribed", black_prose, None),
-                             ("prose refusal, good caption", black_prose, "white top and denim shorts"),
-                             ("black JSON on a restage", black_json, "white top and denim shorts"),
-                             ("tags-only answer", tags_only, "white top and denim shorts")):
-        aid = _fresh_account()
-        await _seed_account(aid)
-        await _seed_items(aid, [316])
-        if prior:
-            async with get_session() as s:
-                item = await s.get(VaultItem, (aid, 316))
-                item.describe_status, item.describe_model, item.video_description = "described", "qwen2.5-vl-72b", prior
-                item.ai_fields_json = json.dumps({**json.loads(item.ai_fields_json), "description": prior})
-        script = {G: glm, N: invented, _Q: invented}
-
-        async def _chat(**kw):
-            return _FakeVisionResult(content=script[kw["model"]], cost=1)
-
-        with (patch.object(vault_frames, "collect", AsyncMock(return_value=vault_frames.Collected(["data:image/jpeg;base64,AAAA"], "ok"))),
-              patch.object(llm_client, "chat", AsyncMock(side_effect=_chat)) as chat):
-            out = await vault_ai_vision._describe_one(aid, 316, model=G)
-        models = [c.kwargs["model"] for c in chat.await_args_list]
-        row = await _get(aid, 316)
-        if glm is tags_only:
-            assert row.video_description == prior, (name, row.video_description, out)
-            continue
-        assert models == [G], (name, models)
-        assert out["status"] == "refused" and out["attempts"][-1]["outcome"] == "blank_frame", (name, out)
-        assert row.video_description == prior and "bikini" not in (row.ai_fields_json or ""), (name, row.video_description)
-        assert row.describe_status == ("described" if prior else "refused"), (name, row.describe_status)
-
-
-async def case_refresh_model_only_on_the_ai_media_press():
-    aid = _fresh_account()
-    await _seed_account(aid)
-    await _seed_items(aid, [317])
-    grok = vault_ai_vision.REFRESH_MODEL
-    for call in (vault_ai_vision.describe_one({"account_id": aid, "media_id": 317, "model": grok}),
-                 vault_ai_vision.describe_all({"account_id": aid, "model": grok})):
-        try:
-            await call
-            raise AssertionError("Grok refresh ran outside the AI media press")
-        except HTTPException as e:
-            assert e.status_code == 400 and e.detail["error"] == "invalid_model_refresh", e.detail
-    assert aid not in vault_ai_vision._describe_running
-
-
-async def case_describe_chain_never_depends_on_glm_alone() -> None:
-    G, N, Q = vault_ai_vision_decide.DESCRIBE_CHAIN
-    K = vault_ai_vision_decide.KEYLESS_FIRST
-    assert vault_ai_vision.DEFAULT_DESCRIBE_MODEL == G and Q == "qwen3-vl-235b" and K == "qwen3-vl-30b"
-    answer = json.dumps({"description": "a selfie in a white thong", "tags": ["selfie"]})
-
-    async def _one_frame(*_a, **_k):
-        return vault_frames.Collected(["data:image/jpeg;base64,AAAA"], "ok")
-
-    key = llm_client.LLMKeyError("missing", "openrouter", "describe_media")
-    cases = [
-        ("GLM blocked (empty reply): Nemotron answers", {G: "", N: answer}, [G, N], "ok", N, ["blank", "ok"]),
-        ("GLM errors: Nemotron answers", {G: llm_client.LLMError("502"), N: answer}, [G, N], "ok", N, ["error", "ok"]),
-        ("GLM and Nemotron blocked: 235b answers", {G: "", N: "", Q: answer}, [G, N, Q], "ok", Q,
-         ["blank", "blank", "ok"]),
-        ("keyless (no OpenRouter key): 30b on DeepInfra answers as on main, OpenRouter never asked", {K: answer},
-         [K], "ok", K, ["ok"], True),
-        ("keyless, 30b blocked: ONE escalation to 235b", {K: "", Q: answer}, [K, Q], "ok", Q, ["blank", "ok"], True),
-        ("keyless, 30b and 235b blocked: refused, no third DeepInfra call", {K: "", Q: ""}, [K, Q],
-         "refused", Q, ["blank", "blank"], True),
-        ("GLM answers: nobody else is asked", {G: answer}, [G], "ok", G, ["ok"]),
-        ("key on file but missing at call time: Nemotron (same key) not asked, 235b answers, no 30b",
-         {G: key, Q: answer}, [G, Q], "ok", Q, ["key_missing", "key_skipped", "ok"]),
-        ("OpenRouter key rejected: Nemotron (same key) not asked, 235b answers, no 30b",
-         {G: llm_client.LLMKeyError("invalid", "openrouter", "describe_media"), Q: answer}, [G, Q], "ok", Q,
-         ["key_invalid", "key_skipped", "ok"]),
-        ("unusable answer falls through", {G: "not json at all, just words about her", N: answer}, [G, N], "ok", N,
-         ["unusable", "ok"]),
-        ("all three blocked: refused", {G: "", N: "", Q: ""}, [G, N, Q], "refused", Q, ["blank", "blank", "blank"]),
-        ("a block then errors: failed, retried later", {G: "", N: llm_client.LLMError("502"), Q: llm_client.LLMError("503")},
-         [G, N, Q], "error", None, ["blank", "error", "error"]),
-    ]
-    for i, (name, script, want_models, want_status, want_model, want_outcomes, *keyless) in enumerate(cases):
-        aid = _fresh_account()
-        await _seed_account(aid)
-        await _seed_items(aid, [200 + i])
-        models: list[str] = []
-
-        async def _chat(**kw):
-            models.append(kw["model"])
-            got = script[kw["model"]]
-            if isinstance(got, Exception):
-                raise got
-            return _FakeVisionResult(content=got, cost=5, call_id=len(models))
-
-        orig_imgs, orig_chat = vault_frames.collect, llm_client.chat
-        vault_frames.collect, llm_client.chat = _one_frame, _chat
-        try:
-            out = await vault_ai_vision._describe_one(aid, 200 + i, model=G, keyless=bool(keyless))
-        finally:
-            vault_frames.collect, llm_client.chat = orig_imgs, orig_chat
-        assert models == want_models, (name, models)
-        assert out["status"] == ("described" if want_status == "ok" else want_status), (name, out)
-        assert [a["outcome"] for a in out["attempts"]] == want_outcomes, (name, out["attempts"])
-        row = await _get(aid, 200 + i)
-        if want_status == "ok":
-            assert out["describe_model"] == want_model and row.describe_model == want_model, (name, out)
-            meta = json.loads(row.ai_fields_json)["_describe"]
-            assert ("attempts" in meta) == (len(want_models) > 1), (name, meta)
-        elif want_status == "error":
-            assert row.describe_status == "failed", (name, row.describe_status)
-        else:
-            assert row.describe_status == "refused", (name, row.describe_status)
-
-    aid = _fresh_account()
-    await _seed_account(aid)
-    await _seed_items(aid, [298])
-
-    async def _keys(**kw):
-        if kw["model"] in (K, Q):
-            raise llm_client.LLMKeyError("invalid", "deepinfra", "describe_media")
-        raise llm_client.LLMKeyError("missing", "openrouter", "describe_media")
-
-    orig_imgs, orig_chat = vault_frames.collect, llm_client.chat
-    vault_frames.collect, llm_client.chat = _one_frame, _keys
-    try:
-        try:
-            await vault_ai_vision._describe_one(aid, 298, model=G)
-            raise AssertionError("no usable key anywhere must raise")
-        except llm_client.LLMKeyError as e:
-            assert (e.kind, e.provider) == ("invalid", "deepinfra"), (e.kind, e.provider)
-    finally:
-        vault_frames.collect, llm_client.chat = orig_imgs, orig_chat
-
-    seen: list[dict] = []
-    aid = _fresh_account()
-    await _seed_account(aid)
-    await _seed_items(aid, [297])
-
-    async def _record(**kw):
-        seen.append(kw)
-        return _FakeVisionResult(content="" if kw["model"] != Q else answer, cost=1)
-
-    vault_frames.collect, llm_client.chat = _one_frame, _record
-    try:
-        await vault_ai_vision._describe_one(aid, 297, model=G)
-    finally:
-        vault_frames.collect, llm_client.chat = orig_imgs, orig_chat
-    assert [(k["model"], k.get("max_attempts"), k.get("timeout_s")) for k in seen] == [
-        (G, 1, vault_ai_vision.CHAIN_STEP_TIMEOUT_S), (N, 1, vault_ai_vision.CHAIN_STEP_TIMEOUT_S), (Q, None, None)], seen
-
-    t = vault_ai_vision_decide.chain_tally()
-    t.add({"ok": True, "describe_model": Q, "attempts": [{"model": G, "outcome": "key_missing"},
-                                                         {"model": N, "outcome": "key_skipped"},
-                                                         {"model": Q, "outcome": "ok"}]})
-    t.add({"ok": True, "describe_model": N, "attempts": [{"model": G, "outcome": "blank"}, {"model": N, "outcome": "ok"}]})
-    sm = t.summary()
-    assert sm["described_by"] == {Q: 1, N: 1} and sm["passed_over"][G] == {"key_missing": 1, "blank": 1}, sm
-    assert "API key" in sm["warning"] and G in sm["warning"], sm
-    for blocked, warns in ((1, False), (2, True)):
-        t2 = vault_ai_vision_decide.chain_tally()
-        for i in range(20):
-            hit = i < blocked
-            t2.add({"ok": True, "describe_model": N if hit else G,
-                    "attempts": ([{"model": G, "outcome": "blank"}] if hit else []) + [{"model": N if hit else G, "outcome": "ok"}]})
-        assert ("warning" in t2.summary()) is warns, (blocked, t2.summary())
-    aid = _fresh_account()
-    await _seed_account(aid)
-    await _seed_items(aid, [299])
-
-    async def _no_key(**kw):
-        raise llm_client.LLMKeyError("missing", "x", "describe_media")
-
-    orig_imgs, orig_chat = vault_frames.collect, llm_client.chat
-    vault_frames.collect, llm_client.chat = _one_frame, _no_key
-    try:
-        try:
-            await vault_ai_vision._describe_one(aid, 299, model=G)
-            raise AssertionError("no key anywhere must raise")
-        except llm_client.LLMKeyError:
-            pass
-    finally:
-        vault_frames.collect, llm_client.chat = orig_imgs, orig_chat
-    assert (await _get(aid, 299)).describe_status is None
-
-
-async def case_rejected_openrouter_key_rows_are_current() -> None:
-    G, N, Q = vault_ai_vision_decide.DESCRIBE_CHAIN
-    K = vault_ai_vision_decide.KEYLESS_FIRST
-    aid = _fresh_account()
-    await _seed_account(aid)
-    await _seed_items(aid, [330, 331])
-    answer = json.dumps({"description": "a selfie in a white thong", "tags": ["selfie"]})
-    models: list[str] = []
-
-    async def _one_frame(*_a, **_k):
-        return vault_frames.Collected(["data:image/jpeg;base64,AAAA"], "ok")
-
-    async def _chat(**kw):
-        models.append(kw["model"])
-        if kw["model"] != Q:
-            raise llm_client.LLMKeyError("invalid", "openrouter", "describe_media")
-        return _FakeVisionResult(content=answer, cost=5)
-
-    seen: list[int] = []
-
-    async def _spy(_aid, mid, **_k):
-        seen.append(int(mid))
-        return {"media_id": mid, "ok": True, "status": "described"}
-
-    o_imgs, o_chat, o_keyless, o_one = vault_frames.collect, llm_client.chat, vault_ai_vision._keyless, vault_ai_vision._describe_one
-    o_groups = vault_ai_vision.vault_dupes.reuse_groups
-    vault_frames.collect, llm_client.chat = _one_frame, _chat
-    vault_ai_vision._keyless = AsyncMock(return_value=False)
-    try:
-        out = await vault_ai_vision._describe_one(aid, 330, model=G, keyless=await vault_ai_vision._keyless(aid))
-        assert out["describe_model"] == Q and models == [G, Q] and K not in models, (out, models)
-        vault_ai_vision.vault_dupes.reuse_groups = AsyncMock(return_value=[[330, 331]])
-        plan, _ = await vault_ai_vision._reuse(aid, [331], flags=False)
-        assert plan.copy_now == {331: 330}, plan
-        assert (await vault_ai_vision._copy_describe(aid, 330, 331))["status"] == "copied"
-        vault_ai_vision._describe_one = _spy
-        with _NoJevStop():
-            await vault_ai_vision._run_describe_all(aid, "restage", prompt_version="v2")
-        assert seen == [], ("a Re-scan re-paid rows a rejected-key chain wrote", seen)
-        assert not vault_ai_vision._describe_progress.get(aid, {}).get("aborted"), vault_ai_vision._describe_progress[aid]
-    finally:
-        vault_frames.collect, llm_client.chat, vault_ai_vision._keyless = o_imgs, o_chat, o_keyless
-        vault_ai_vision._describe_one, vault_ai_vision.vault_dupes.reuse_groups = o_one, o_groups
-
-
-async def case_describe_rate_is_measured_spend_per_item() -> None:
-    from db.models import GrokDailyCost
-    aid = _fresh_account()
-    await _seed_account(aid)
-    today = datetime.utcnow()
-    async with get_session() as s:
-        s.add(GrokDailyCost(day=today.strftime("%Y-%m-%d"), account_id=aid, provider=llm_client.DESCRIBE_BUDGET,
-                            cost_cents=9990, call_count=615))
-        for mid in range(400, 410):
-            s.add(VaultItem(account_id=aid, media_id=mid, kind="photo", created_at=datetime(2026, 6, 1), tags="[]",
-                            describe_status="described", describe_generated_at=today))
-        await s.commit()
-    assert await vault_ai_vision._describe_rate_cents(aid) is None
-    async with get_session() as s:
-        for mid in range(410, 721):
-            s.add(VaultItem(account_id=aid, media_id=mid, kind="photo", created_at=datetime(2026, 6, 1), tags="[]",
-                            describe_status="described", describe_generated_at=today))
-        await s.commit()
-    rate = await vault_ai_vision._describe_rate_cents(aid)
-    assert rate is not None and abs(rate - 99.9 / 321) < 0.001, rate
 
 
 _harness.run(
@@ -1315,18 +854,9 @@ _harness.run(
     case_refusal_state,
     case_escalation_cost_is_the_sum_of_both_attempts,
     case_escalation_failure_still_reports_the_paid_refusal,
-    case_grok_refresh_keeps_the_last_good_caption,
-    case_grok_refusal_is_marked_even_when_glm_errors,
-    case_grok_miss_is_marked_when_glm_hits_the_cap,
-    case_blank_frame_ends_the_chain_and_keeps_a_caption,
-    case_refresh_model_only_on_the_ai_media_press,
-    case_describe_chain_never_depends_on_glm_alone,
-    case_rejected_openrouter_key_rows_are_current,
     case_frame_ladder_by_duration,
     case_prompt_version_selects_variant,
     case_restage_selects_only_stale_rows,
-    case_restage_limit_never_copies_an_old_model_twin,
-    case_old_model_rows_redescribe_only_on_a_press,
     case_describe_also_flags,
     case_one_exploding_item_does_not_end_the_sweep,
     case_describe_all_attempts_every_undescribed_item,
@@ -1334,5 +864,4 @@ _harness.run(
     case_audio_is_never_a_describe_candidate,
     case_flags_failure_stays_in_todo,
     case_a_dead_collect_stops_claiming_it_is_running,
-    case_describe_rate_is_measured_spend_per_item,
 )

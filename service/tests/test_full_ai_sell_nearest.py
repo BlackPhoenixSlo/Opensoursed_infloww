@@ -6,7 +6,7 @@ sells the nearest piece, the Writer says so ("note"), and selling off never prom
                                    anything; subject kept only in (a); format = the anchor's kind;
                                    facts["asked"] / ["nearest"] recorded; exact match untouched
   case_pick_nearest_off_and_refusals  nearest=False still no_match; a relaxed set with nothing
-                                   priced is no_priced_items; free ignores nearest; an unapproved item is never free
+                                   priced is no_priced_items; free ignores nearest
   case_sell_step_gates             `_sell`: a fresh sell_now relaxes ("plain" / "note"); "off",
                                    Shadow, a Pending tease's re-pick, a haggle and tease Route never
   case_told_format_table           F1a: a final priced Pick of another format than his photo / video
@@ -128,9 +128,7 @@ def case_pick_nearest_off_and_refusals():
     assert _pick(rows, fs.Ask("toy", "video", 1), nearest=False) == Refusal("no_match")
     free = fs.pool([_row(7, "free")], [], set(), ALL, fs.Ask("toy", "video", 1))
     assert fs.pick(free, [], fs.Ask("toy", "video", 1), seed="s", nearest=True) == Refusal("no_priced_items")
-    assert fs.pick(fs.pool(rows, [], set(), ALL, fs.Ask("toy", "video", 1)), [], fs.Ask("toy", "video", 1),
-                   seed="s", free=True) == Refusal("all_owned"), "unapproved: never free"
-    pool = fs.free_pool([{**_row(3), "free_approved": True}], [], set(), ALL)
+    pool = fs.pool(rows, [], set(), ALL, fs.Ask("toy", "video", 1))
     a = fs.pick(pool, [], fs.Ask("toy", "video", 1), seed="s", free=True)
     b = fs.pick(pool, [], fs.Ask("toy", "video", 1), seed="s", free=True, nearest=True)
     assert a == b and "asked" not in a.facts, (a, b)
@@ -194,8 +192,8 @@ def case_sell_step_gates():
 
 
 def case_told_format_table():
-    photo50 = {**_row(4, "$50"), "free_approved": True}
-    rows = [{**_row(3), "free_approved": True}, photo50]
+    photo50 = _row(4, "$50")
+    rows = [_row(3), photo50]
     offer = Teased("anything", "photo", (4,), (), 5000, row_id=1)
     vid = {"asks_subject": {"feet": 0.9}, "asks_format": {"video": 0.9}}
     pic = {"asks_subject": {"feet": 0.9}, "asks_format": {"photo": 0.9}}
@@ -219,10 +217,6 @@ def case_told_format_table():
             assert reply["nearest"] == {"asked_subject": "feet", "asked_format": "video", "step": "format"}, why
         else:
             assert "asked" not in f.pick.facts and "nearest" not in reply, (why, f.pick.facts, reply)
-    f = _facts()
-    with _sell_fakes([_row(3), _row(4, "$50")]):
-        asyncio.run(full_ai_turn._sell(f, Decision("make_right", 1, "complains_now", frozenset()), vid, {}))
-    assert f.pick == Refusal("no_match"), ("unapproved: no Free item", f.pick)
     f = _facts(offer_piece=offer, sell_nearest="off")
     with _sell_fakes(rows):
         asyncio.run(full_ai_turn._sell(f, haggle, vid, {}))

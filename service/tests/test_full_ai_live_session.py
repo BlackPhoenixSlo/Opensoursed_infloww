@@ -18,7 +18,7 @@ import runtime_switches  # noqa: E402
 import vault_jev_rules  # noqa: E402
 from _full_ai_fixtures import QUIET, _msg  # noqa: E402
 from _full_ai_live_fixtures import LINE3  # noqa: E402
-from _full_ai_live_helpers import HOSTS, NANO, approve_free, clear_pause, get_fan, reply, seed_live, world  # noqa: E402
+from _full_ai_live_helpers import HOSTS, NANO, clear_pause, get_fan, reply, seed_live, world  # noqa: E402
 from _of_fixtures import VaultOF  # noqa: E402
 from automations import full_ai_live, full_ai_look  # noqa: E402
 from automations.full_ai_scene import scene_words  # noqa: E402
@@ -479,7 +479,6 @@ async def case_6_complaint_free_item():
     m, aid, mid = Misses(), "fa_sess_6", 8263
     await seed_live(aid, SELL)
     await seed_vault(aid)
-    await approve_free(aid, VAULT)
     rid = await prior_turn(aid, FAN, 8261, 8262, ppv=(1000, [BOUGHT]), text="just for u")
     at = await buy(aid, FAN, 8262, 1000)
     async with get_session() as s:

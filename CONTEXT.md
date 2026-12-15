@@ -1253,14 +1253,6 @@ _Avoid_: tag, caption, analyse, AI describe
 One describe-all run for one Creator under its sweep claim, walking rail folders, then newest, then oldest; its progress lives in memory, its rows in the DB.
 _Avoid_: batch, job, wave (the Rollout driver's run of sweeps across Creators)
 
-**AI media**:
-A Creator's newest 1,000 photos and newest 500 videos still on OnlyFans (`vault_ai_media`, owner 24 Nov), leaving out anything in a vault folder whose name says custom and anything whose description shows another person (the next older item takes its place). Vault Pro shows it as the "AI media" section beside "OnlyFans media", the whole vault, on OnlyFans Creators only. Here it is a view: Describe sweeps and the AI's own picks still read the whole vault.
-_Avoid_: AI vault, recent media, described media (AI media may not be described yet)
-
-**Approved free content**:
-One internal folder per Creator (`vault_free_content`, created_by `agency_approved_free`) the agency fills by hand: the only media Full AI may send for free (chat tease photos, previews on paid cards, apology gifts). Empty means no free attachments; each send rechecks membership before the wire. See `docs/approved-free-content.md`.
-_Avoid_: free folder, free rung (the Feet pack's own)
-
 **Describable item**:
 A live vault item of a kind Describe reads, whether described yet or not.
 _Avoid_: undescribed item (a describable one not yet described), vault size

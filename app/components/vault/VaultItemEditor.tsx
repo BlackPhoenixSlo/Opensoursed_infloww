@@ -440,12 +440,6 @@ export function VaultItemEditor({
             <div className="text-right text-[11px] text-fg-dim">{draft.desc.length} chars</div>
           </div>
           <div>
-            <label className={LABEL}>Agency notes
-              <textarea value={draft.notes} onChange={(e) => set("notes")(e.target.value)} rows={2}
-                className={cn(INPUT, "mt-1 resize-y")} />
-            </label>
-          </div>
-          <div>
             <div className={LABEL}>Suggested price{lockBadge("suggested_price_cents")}</div>
             <div className="relative mt-1">
               <span className="absolute left-2 top-1/2 -translate-y-1/2 text-base md:text-sm text-fg-dim pointer-events-none">
@@ -456,8 +450,7 @@ export function VaultItemEditor({
                 onChange={(e) => set("price")(e.target.value)}
                 inputMode="decimal"
                 placeholder="—"
-                aria-label="Suggested price"
-                title="An empty message can start at the highest suggested price among its attachments. The chatter chooses the total."
+                title="Your price for this media. Attaching media in chat prices the message at the HIGHEST price among the selected items."
                 className={cn(INPUT, "pl-5")}
               />
             </div>

@@ -295,7 +295,7 @@ async def get_applied(request: Request) -> dict[str, Any]:
     `denied_actions` the `<page>#<action>` Function permissions its role denies
     (`permissions.denied_actions`), `denied_cards` the Dashboard cards it
     hides (`permissions.denied_cards`). `flags` holds every `settings_schema.FLAGS`
-    name: a `settings_schema.DEFAULT_ON_FLAGS` name (`fansly_manager`, `fanvue_manager`, `privacy_manager`, `training`) true unless the Agency
+    name: a `settings_schema.DEFAULT_ON_FLAGS` name (`fansly_manager`, `fanvue_manager`, `privacy_manager`) true unless the Agency
     stored it false, any other false unless stored true, except `leak_tracker`, true unless
     stored false (and only where `leak_tracker.page_on` lets the session in).
     `vault.fresh_filter` / `scripts.sequences_only` are present when the host enables them. 401 signed out.

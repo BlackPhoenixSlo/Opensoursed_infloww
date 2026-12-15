@@ -1,6 +1,16 @@
+import { createElement, type ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { appliedQuery } from "./appliedSettings";
+let scopeAccount: string | null = null;
+let principalId = "user:u1";
+vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: scopeAccount }) }));
+vi.mock("@/hooks/useEmployeeKey", () => ({ usePrincipalId: () => principalId }));
+
+import { useFlags } from "@/components/shell/useFlags";
+import { makeTestQueryClient, settled } from "@/test-utils";
+import { appliedQuery, useAppliedSettings, type AppliedSettings, type FeatureFlags } from "./appliedSettings";
 import { resetCellFlagForTests } from "./cellFlag";
 import { forgetCellMap } from "./cellMap";
 import type { CellMap } from "./cellInbox";
@@ -14,6 +24,9 @@ const MAP: CellMap = {
 };
 
 afterEach(() => {
+  cleanup();
+  scopeAccount = null;
+  principalId = "user:u1";
   document.head.querySelector('meta[name="oi-cells"]')?.remove();
   resetCellFlagForTests();
   forgetCellMap();
@@ -81,5 +94,174 @@ describe("Cell mode: the SSR-inlined agency answer", () => {
     const net = await ssrSeed(new Response('{"detail":{"error":"actor_stale"}}', { status: 401 }));
     expect(await appliedQuery("u1", null).queryFn()).toEqual({ net: true });
     expect(appliedCalls(net)).toHaveLength(1);
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+const BASE_FLAGS: FeatureFlags = {
+  fansly_manager: true,
+  fanvue_manager: true,
+  leak_tracker: false,
+  privacy_manager: true,
+};
+
+function applied(flags: Partial<FeatureFlags> = {}, aiTranslation = false): AppliedSettings {
+  return {
+    preferences: { tz: null, report_tz: null, week_start: "monday" },
+    messaging: { ai_translation: aiTranslation },
+    permissions: { enforced: false, pages: null, scope: "all" },
+    flags: { ...BASE_FLAGS, ...flags },
+  };
+}
+
+function makeWrapper() {
+  const client = makeTestQueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client }, children);
+  return { client, wrapper };
+}
+
+function renderHooks(wrapper: ({ children }: { children: ReactNode }) => ReactNode) {
+  return renderHook(() => ({ settings: useAppliedSettings(), flags: useFlags() }), { wrapper });
+}
+
+describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker flag", () => {
+  it("keeps Control's leak_tracker: true while preserving the Creator's messaging gate", async () => {
+    cellsOn();
+    scopeAccount = "10";
+    vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
+      if (path === "/auth/cells") return MAP;
+      if (path === "/admin/settings/applied") {
+        if (ctx?.cellId === "s01") return applied({ leak_tracker: true }, false);
+        if (ctx?.accountId === "10") return applied({ leak_tracker: false }, true);
+      }
+      throw new Error(`unexpected ${path}`);
+    }) as typeof relay.get);
+
+    const { wrapper } = makeWrapper();
+    const { result } = renderHooks(wrapper);
+    await waitFor(() => expect(result.current.flags?.leak_tracker).toBe(true));
+    expect(result.current.settings.data?.flags.leak_tracker).toBe(true);
+    expect(result.current.settings.data?.messaging.ai_translation).toBe(true);
+  });
+
+  it("holds isPending and useFlags() undefined while Control is still in flight after the data Cell resolves", async () => {
+    cellsOn();
+    scopeAccount = "10";
+    const ctl = deferred<AppliedSettings>();
+    let dataResolved = false;
+    vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
+      if (path === "/auth/cells") return MAP;
+      if (path === "/admin/settings/applied") {
+        if (ctx?.cellId === "s01") return ctl.promise;
+        if (ctx?.accountId === "10") {
+          dataResolved = true;
+          return applied({ leak_tracker: false }, true);
+        }
+      }
+      throw new Error(`unexpected ${path}`);
+    }) as typeof relay.get);
+
+    const { wrapper } = makeWrapper();
+    const { result } = renderHooks(wrapper);
+    await waitFor(() => expect(dataResolved).toBe(true));
+    await settled();
+    expect(result.current.settings.isPending).toBe(true);
+    expect(result.current.flags).toBeUndefined();
+    ctl.resolve(applied({ leak_tracker: true }, false));
+    await waitFor(() => expect(result.current.flags?.leak_tracker).toBe(true));
+  });
+
+  it("keeps leak_tracker: false when Control returns leak_tracker: false", async () => {
+    cellsOn();
+    scopeAccount = "10";
+    vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
+      if (path === "/auth/cells") return MAP;
+      if (path === "/admin/settings/applied") {
+        if (ctx?.cellId === "s01") return applied({ leak_tracker: false });
+        if (ctx?.accountId === "10") return applied({ leak_tracker: false });
+      }
+      throw new Error(`unexpected ${path}`);
+    }) as typeof relay.get);
+
+    const { wrapper } = makeWrapper();
+    const { result } = renderHooks(wrapper);
+    await waitFor(() => expect(result.current.flags).toBeDefined());
+    expect(result.current.flags?.leak_tracker).toBe(false);
+  });
+
+  it("falls back to data Cell flags and messaging when Control rejects", async () => {
+    cellsOn();
+    scopeAccount = "10";
+    vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
+      if (path === "/auth/cells") return MAP;
+      if (path === "/admin/settings/applied") {
+        if (ctx?.cellId === "s01") throw new Error("control down");
+        if (ctx?.accountId === "10") return applied({ fansly_manager: true, leak_tracker: false }, true);
+      }
+      throw new Error(`unexpected ${path}`);
+    }) as typeof relay.get);
+
+    const { wrapper } = makeWrapper();
+    const { result } = renderHooks(wrapper);
+    await waitFor(() => expect(result.current.settings.isPending).toBe(false));
+    expect(result.current.settings.data?.flags.leak_tracker).toBe(false);
+    expect(result.current.settings.data?.flags.fansly_manager).toBe(true);
+    expect(result.current.settings.data?.messaging.ai_translation).toBe(true);
+    expect(result.current.flags?.leak_tracker).toBe(false);
+    expect(result.current.flags?.fansly_manager).toBe(true);
+  });
+
+  it("never carries the previous login's leak_tracker across a principal switch", async () => {
+    cellsOn();
+    scopeAccount = "10";
+    const c2Ctl = deferred<AppliedSettings>();
+    const c2Data = deferred<AppliedSettings>();
+    vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
+      if (path === "/auth/cells") return MAP;
+      if (path === "/admin/settings/applied") {
+        if (principalId === "user:u1") {
+          if (ctx?.cellId === "s01") return applied({ leak_tracker: true });
+          if (ctx?.accountId === "10") return applied({ leak_tracker: false }, true);
+        }
+        if (principalId === "chatter:c2") {
+          if (ctx?.cellId === "s01") return c2Ctl.promise;
+          if (ctx?.accountId === "10") return c2Data.promise;
+        }
+      }
+      throw new Error(`unexpected ${path}`);
+    }) as typeof relay.get);
+
+    const { wrapper } = makeWrapper();
+    const { result, rerender } = renderHooks(wrapper);
+    await waitFor(() => expect(result.current.flags?.leak_tracker).toBe(true));
+
+    principalId = "chatter:c2";
+    rerender();
+    c2Data.resolve(applied({ leak_tracker: false }, true));
+    await waitFor(() => expect(result.current.flags).toBeUndefined());
+
+    c2Ctl.resolve(applied({ leak_tracker: false }));
+    await waitFor(() => expect(result.current.flags?.leak_tracker).toBe(false));
+  });
+
+  it("non-cell mode with a single Creator fetches /admin/settings/applied once and never asks /auth/cells", async () => {
+    scopeAccount = "10";
+    const get = vi.spyOn(relay, "get").mockImplementation((async (path: string) => {
+      if (path === "/admin/settings/applied") return applied({ leak_tracker: true }, true);
+      throw new Error(`unexpected ${path}`);
+    }) as typeof relay.get);
+
+    const { wrapper } = makeWrapper();
+    const { result } = renderHooks(wrapper);
+    await waitFor(() => expect(result.current.flags?.leak_tracker).toBe(true));
+    expect(get.mock.calls.filter(([p]) => p === "/admin/settings/applied")).toEqual([["/admin/settings/applied", { accountId: "10" }]]);
+    expect(get.mock.calls.filter(([p]) => p === "/auth/cells")).toEqual([]);
   });
 });

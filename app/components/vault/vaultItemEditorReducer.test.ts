@@ -23,7 +23,7 @@ const redescribed = fieldsFromAi({ ...AI, description: "new desc", tags: ["x", "
 describe("fieldsFromAi", () => {
   it("reads the `_ai` projection into input strings", () => {
     expect(F).toEqual({
-      desc: "old desc", notes: "", tags: "a, b", tier: "suggestive", cap: "", script: "", price: "12.50",
+      desc: "old desc", tags: "a, b", tier: "suggestive", cap: "", script: "", price: "12.50",
     });
   });
   it("falls back to the video description, and blanks for an undescribed item", () => {

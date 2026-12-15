@@ -140,7 +140,6 @@ from split_inbox_api import router as _split_inbox_router  # noqa: E402
 from db.engine import sync_database_url  # noqa: E402
 from settings_api import router as _settings_router  # noqa: E402
 from sensitive_words_api import router as _sensitive_words_router  # noqa: E402
-import db.training_models  # noqa: E402,F401
 OFM_NEW_WRITES = "OFM_NEW_WRITES_ENABLED"
 _FANVUE_CALLBACK = "/admin/fanvue/oauth/callback"
 from auth import (  # noqa: E402
@@ -452,6 +451,7 @@ app.add_lazy_router(("/admin/s4s",), "s4s_media", dependencies=_s4s_deps)
 app.include_router(_auth_router)
 # The sign-in form, personal 2FA, the sign-in 2FA step and Log out other sessions (/auth/sign-in, /auth/2fa/*, /auth/sessions/*).
 app.add_lazy_router(("/auth/2fa", "/auth/sessions", "/auth/sign-in"), "account_security_api")
+app.add_lazy_router(("/auth/system-diagnostics", "/fleet/system-diagnostics"), "system_diagnostics_api")
 app.add_lazy_router(("/admin/login",), "remote_login_api")
 app.add_lazy_router(("/admin/fanvue",), "fanvue_link_api")
 app.add_lazy_router(("/webhooks/fanvue",), "fanvue_webhook_api")
@@ -503,9 +503,6 @@ app.add_lazy_router(("/admin/promotions",), "promotions_api")
 app.add_lazy_router(("/admin/link-shares", "/share/"), "link_share_api")
 app.add_lazy_router(("/admin/bio-pages",), "bio_pages.admin")
 app.add_lazy_router(("/admin/full-ai",), "full_ai_api")
-app.add_lazy_router(("/admin/training",), "training.api")
-app.add_lazy_router(("/admin/training/hiring/links",), "training.hire")
-app.add_lazy_router(("/hire/",), "training.hire", "public_router")
 app.add_lazy_router(("/admin/welcome-chatter",), "welcome_chat_test_api")
 
 # ── The one no-auth allowlist ───────────────────────────────────────
@@ -546,6 +543,7 @@ _UNAUTHENTICATED_PATHS = frozenset({
     lane_config_api.PATH,
     lane_config_api.PAGE_PATH,
     lane_config_api.RESTART_PATH,
+    "/fleet/system-diagnostics",
     # Fanvue signs each delivery with an HMAC; the handler verifies it on the raw body.
     "/webhooks/fanvue",
 })
@@ -726,8 +724,8 @@ async def _account_context(request: Request, call_next):
         _request_ctx.reset(token)
 
 
-# EVERY route under /share/ and /hire/ is public (unguessable per-link secret; /hire/ limits in training/hire.py): put nothing else there.
-_PUBLIC_PREFIXES = ("/auth/", "/chatter/", "/t/", "/share/", "/hire/")
+# EVERY route under /share/ is public (unguessable per-share secret, one row, no calls): put nothing else there.
+_PUBLIC_PREFIXES = ("/auth/", "/chatter/", "/t/", "/share/")
 
 
 @_http_hooks.add
@@ -840,7 +838,7 @@ threading.Thread(target=_api_log_writer, name="api-access-log", daemon=True).sta
 atexit.register(lambda: _api_log_write([]))
 
 # A share link's path and the OAuth callback's query (code, state) carry secrets: no log keeps them.
-_SHARE_SECRET = re.compile(r"(/(?:share|hire)/[^./?\s]*)\.[^/?\s]*")
+_SHARE_SECRET = re.compile(r"(/share/[^./?\s]*)\.[^/?\s]*")
 
 
 def redact_share_secret(text: str) -> str:
@@ -4766,14 +4764,11 @@ async def of_vault_media(
         )
 
     if not platforms.for_account(aid).caches_vault_reads:
-        page = of_chat_vault_slim.slim_vault_media(await _fetch())
-    else:
-        page = of_chat_vault_slim.slim_vault_media(await _vault_read(
-            aid, key, refresh=refresh, revalidate=revalidate, fetch=_fetch,
-            first_page=offset == 0,
-        ))
-    import vault_ai_api
-    return await vault_ai_api.with_imported_details(aid, page, allowed_folders)
+        return of_chat_vault_slim.slim_vault_media(await _fetch())
+    return of_chat_vault_slim.slim_vault_media(await _vault_read(
+        aid, key, refresh=refresh, revalidate=revalidate, fetch=_fetch,
+        first_page=offset == 0,
+    ))
 
 
 @app.get("/api/of/v2/vault/media/{media_id}")

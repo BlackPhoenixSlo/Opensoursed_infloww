@@ -3,12 +3,11 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-import { relay, RelayError, type VaultMedia } from "@/lib/relay";
+import { RelayError, type VaultMedia } from "@/lib/relay";
 import type { FanVaultHistoryResp } from "@/hooks/useFanVaultHistory";
 import { makeTestQueryClient, renderWithProviders, settled } from "@/test-utils";
 import { observerStub, relayGet, relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { VaultPicker } from "./VaultPicker";
-import { buildSendArgs, composerDraft, EMPTY_DRAFT } from "./composerDraft";
 import { NOT_WIRED } from "./NotWired";
 import { SUMMARY_WAIT_MS } from "@/hooks/vaultRefresh";
 
@@ -360,37 +359,6 @@ describe("VaultPicker cards with a Fan in scope", () => {
     expect(within(tags).getAllByRole("listitem").map((t) => t.textContent)).toEqual(["beach", "sunset", "bikini"]);
     expect(within(photo).getByTestId("vault-card-notes")).toBeEmptyDOMElement();
     expect(photo).not.toHaveTextContent("Sunset walk on the beach");
-  });
-
-  it("edits a saved suggestion from chat on an undescribed import and attaches it with that value", async () => {
-    const user = userEvent.setup();
-    const confirm = vi.fn();
-    mirrorCount = 1;
-    let saved = { notes: "For Friday", suggested_price_cents: 1200 };
-    itemsReply = () => ({ list: [{ ...MEDIA[0], _ai: saved }], hasMore: false });
-    renderPicker(42, confirm);
-    const tile = await screen.findByTitle(/^photo · 7001 ·/);
-    await user.click(tile);
-    await user.click(within(card(7001)).getByRole("button", { name: "Media details" }));
-    expect(detailsValue("Notes")).toHaveTextContent("For Friday");
-    expect(detailsValue("Suggested price")).toHaveTextContent("$12");
-    await user.click(screen.getByRole("button", { name: "Edit media details" }));
-    const editor = screen.getByRole("dialog", { name: "Media #7001" });
-    fireEvent.change(within(editor).getByLabelText("Suggested price"), { target: { value: "17.50" } });
-    saved = { ...saved, suggested_price_cents: 1750 };
-    vi.mocked(relay.patch).mockResolvedValueOnce({ item: saved, locked: ["suggested_price_cents"] });
-    await user.click(within(editor).getByRole("button", { name: "Save & lock" }));
-    expect(relay.patch).toHaveBeenCalledWith("/admin/vault-ai/items/7001",
-      { account_id: "acct-1", fields: { suggested_price_cents: 1750 } }, { accountId: "acct-1" });
-    await within(editor).findByText(/Saved — locked/);
-    await user.click(within(editor).getByRole("button", { name: "Close details" }));
-    expect(detailsValue("Suggested price")).toHaveTextContent("$17.50");
-    await user.click(screen.getByRole("button", { name: "Close media details" }));
-    await user.click(screen.getByRole("button", { name: "Attach" }));
-    expect(confirm.mock.calls[0][0][0]._ai.suggested_price_cents).toBe(1750);
-    const draft = composerDraft(EMPTY_DRAFT, { type: "pickVault", picked: confirm.mock.calls[0][0], text: "" });
-    expect(buildSendArgs(draft, { text: "", now: 0, caps: { lockedText: true, taggedUsers: true } }))
-      .toMatchObject({ price: 17.5, attached: [expect.objectContaining({ id: 7001 })] });
   });
 
   it("narrows the loaded cards by length on the client, hiding non-videos", async () => {

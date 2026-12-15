@@ -219,8 +219,6 @@ async def load_rows(account_id: str) -> tuple[list[dict[str, Any]], list[list[in
             refs.setdefault(int(mid), set()).update(_of_refs(raw))
         from vault_standard_rules import parse_key, REVIEW
         needs_review: set[int] = set()
-        from vault_free_content import CREATED_BY as FREE_CREATOR
-        free_ids = {int(mid) for mid, _, _, creator in members if creator == FREE_CREATOR}
         for mid, fid, name, creator in members:
             standard = parse_key(str(creator or ""))
             if standard and not opts["standard_folders"]:
@@ -240,12 +238,10 @@ async def load_rows(account_id: str) -> tuple[list[dict[str, Any]], list[list[in
     out = []
     final = {"folder_final": True} if opts["folder_price_final"] else {}
     for r in rows:
-        if r["media_id"] in needs_review and r["media_id"] not in free_ids:
+        if r["media_id"] in needs_review:
             continue
         rr = refs.get(r["media_id"], set())
         out.append({**r, "refs": rr, "packs": packs.get(r["media_id"], set()),
-                    "free_approved": r["media_id"] in free_ids,
-                    "needs_review": r["media_id"] in needs_review,
                     "folder_cents": vault_folder_prices.highest(rr, prices), **final})
     return out, groups, prints
 
@@ -262,7 +258,7 @@ def pool(rows: list[dict[str, Any]], dupe_groups: list[list[int]], owned: Iterab
          folders: dict[str, Any], ask: Ask) -> list[dict[str, Any]] | Refusal:
     include, exclude = folders.get("include") or [], folders.get("exclude") or []
     # `r["refs"]`, never a default: a row without refs would read as unfiled and slip past exclude.
-    chosen = [r for r in rows if not r.get("needs_review") and in_folders(r["refs"], include, exclude)]
+    chosen = [r for r in rows if in_folders(r["refs"], include, exclude)]
     chosen, _ = vault_scripts.collapse_dupes(chosen, dupe_groups)
     if not chosen:
         return Refusal("no_match")
@@ -282,19 +278,6 @@ def pool(rows: list[dict[str, Any]], dupe_groups: list[list[int]], owned: Iterab
     gone = expand_owned(owned, dupe_groups)
     left = [r for r in priced if r["media_id"] not in gone]
     return left or Refusal("all_owned")
-
-
-def free_pool(rows: list[dict[str, Any]], dupe_groups: list[list[int]], owned: Iterable[int],
-              folders: dict[str, Any]) -> list[dict[str, Any]] | Refusal:
-    chosen = [r for r in rows if r.get("free_approved") is True
-              and r["kind"] in ("photo", "video")
-              and in_folders(r["refs"], [], folders.get("exclude") or [])]
-    chosen, _ = vault_scripts.collapse_dupes(chosen, dupe_groups)
-    if not chosen:
-        return Refusal("no_match")
-    gone = expand_owned(owned, dupe_groups)
-    return [{**r, "list_cents": 0, "folder_cents": None, "folder_final": False}
-            for r in chosen if r["media_id"] not in gone] or Refusal("all_owned")
 
 
 async def shoots_for(account_id: str, pool: list[dict[str, Any]],
@@ -325,6 +308,12 @@ def _matches(row: dict[str, Any], ask: Ask) -> bool:
     jev = vtf.jev_of(fields)
     return jev is not None and any(vtf.split(t, jev, fields) is not None
                                    for t in _TOPICS.get(ask.subject, ()))
+
+
+def _free_safe(row: dict[str, Any]) -> bool:
+    """A free-lane row may go out free: Jev's free guard holds."""
+    jev = vtf.jev_of(row.get("fields") or {})
+    return jev is not None and vtf.free_ok(jev)
 
 
 def _draw(rows: list[dict[str, Any]], rng: random.Random) -> dict[str, Any]:
@@ -415,11 +404,11 @@ def pick(pool: list[dict[str, Any]], shoots: list[dict[str, Any]], ask: Ask, *,
     Feet-pack rungs; the format filters the kind. The lane is the lowest at or above the heat
     target (`target_cents`), else the subject's lowest; one row of it is drawn. A clip is sold
     alone. A photo is sold with up to 3 more matching photos of its shoot (one of `shoots`,
-    priced at or under it) and at most one free preview: an agency-approved free-lane photo of
-    that shoot. The price is the highest list price among the locked items. `target` (cents, the
+    priced at or under it) and at most one free preview: a free-lane photo of that shoot passing
+    `free_ok`. The price is the highest list price among the locked items. `target` (cents, the
     sext scene's `offer_level` lane, `LEVEL_CENTS`) replaces the heat target when given.
 
-    `free=True`: one agency-approved item, price 0, the lowest matching lane; the
+    `free=True` (the make_right free item): one item, price 0, the lowest matching lane; the
     caller passes the pool minus every media already sent to him. No match -> the lowest-lane
     item, its subject "anything" (the Pick never names a subject its media lacks).
     ASSUMPTION: a photo in no shoot (no `outfit_key`: e.g. a nude with nothing on) sells alone,
@@ -455,7 +444,7 @@ def pick(pool: list[dict[str, Any]], shoots: list[dict[str, Any]], ask: Ask, *,
     no free preview. The Pick's `facts["ride"]` = True marks it (`full_ai_writers.is_ride`).
     `ride_max` (ride only, default 2): the most photos a ride holds; Chat tease passes
     `tease_photos` of Jev's price.
-    With `free`, one approved photo, still marked as a ride, with no subject fallback.
+    Ignored with `free`.
 
     `ask.count` (config `sell_count`, his `asked_count`, a fresh sell_now Pick only; a suggestion):
     a clip anchor sells with up to `count - 1` more matching priced clips listed at or under it
@@ -466,21 +455,15 @@ def pick(pool: list[dict[str, Any]], shoots: list[dict[str, Any]], ask: Ask, *,
     Ignored with `free` and `ride`."""
     rng = random.Random(seed)
     if free:
-        if ride:
-            ask = replace(ask, format="photo")
-        unseen = [r for r in pool if r.get("free_approved") is True
-                  and (not ride or r["kind"] == "photo")]
+        unseen = [r for r in pool if r["list_cents"] > 0 or _free_safe(r)]
         if not unseen:
             return Refusal("all_owned")
         cands = [r for r in unseen if _matches(r, ask)]
-        if ride and not cands:
-            return Refusal("no_match")
         subject = None if cands else "anything"
         cands = cands or unseen
         low = min(r["list_cents"] for r in cands)
-        p = _offer([_draw([r for r in cands if r["list_cents"] == low], rng)], [], ask, free=True,
-                   subject=subject)
-        return replace(p, facts={**p.facts, "ride": True}) if ride else p
+        return _offer([_draw([r for r in cands if r["list_cents"] == low], rng)], [], ask, free=True,
+                      subject=subject)
 
     if ride:
         ask = replace(ask, format="photo")
@@ -531,7 +514,7 @@ def pick(pool: list[dict[str, Any]], shoots: list[dict[str, Any]], ask: Ask, *,
         p = _offer(locked, [], ask, free=False, subject=subject)
         return _missed(replace(p, facts={**p.facts, "ride": True}), miss)
     preview = next((by_id[m] for m in in_shoot if m in by_id and by_id[m]["kind"] == "photo"
-                    and by_id[m]["list_cents"] == 0 and by_id[m].get("free_approved") is True), None)
+                    and by_id[m]["list_cents"] == 0 and _free_safe(by_id[m])), None)
     p = _offer(locked, [preview] if preview else [], ask, free=False, subject=subject)
     if counted:
         p = replace(p, facts={**p.facts, "asked_count": count})
@@ -960,7 +943,7 @@ def same_piece(pool: list[dict[str, Any]], locked: Iterable[int], previews: Iter
                ask: Ask) -> Pick | None:
     """A Pending tease's piece re-validated against the current `pool` (`pool()`'s rows): every
     locked id still sellable and priced -> the same piece as a priced Pick at today's list prices,
-    with those of its previews still agency-approved in the pool; else None (the caller re-picks the
+    with those of its previews still free-safe in the pool; else None (the caller re-picks the
     same subject and format, ticket 07 r3). `ask` carries the teased subject. A piece of several
     clips (a video bundle, `ask.count`) lists at their sum again, as `pick` listed it. Pure."""
     by_id = {r["media_id"]: r for r in pool}
@@ -968,7 +951,7 @@ def same_piece(pool: list[dict[str, Any]], locked: Iterable[int], previews: Iter
     if not locked or any(m not in by_id or by_id[m]["list_cents"] <= 0 for m in locked):
         return None
     keep = [by_id[m] for m in previews
-            if m in by_id and by_id[m]["list_cents"] == 0 and by_id[m].get("free_approved") is True]
+            if m in by_id and by_id[m]["list_cents"] == 0 and _free_safe(by_id[m])]
     rows = [by_id[m] for m in locked]
     bundle = len(rows) > 1 and all(r["kind"] == "video" for r in rows)
     return _offer(rows, keep, ask, free=False, price="sum" if bundle else "highest")

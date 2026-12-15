@@ -126,27 +126,17 @@ def llm_attempt_outcome(status_or_exc_kind: int | str, attempt: int,
 
 KEY_FIX_URL = "/settings/ai-keys"
 DESCRIBE_BUDGET = "describe"
-TRAINING_BUDGET = "training"
 _DESCRIBE_PURPOSES = frozenset({"describe_media", "describe_flags", "vault_jev_flags"})
-_TRAINING_PURPOSES = frozenset({
-    "training_fan", "training_reader", "training_score", "training_coach",
-    "training_shadow", "training_refresh_card",
-})
-_METADATA_ONLY_AUDIT_PURPOSES = frozenset({"training_refresh_card"})
 
 
 # Vault prep spends its own daily budget row so a vault sweep never starves chats (owner decision).
 def budget_key(purpose: str) -> str:
-    if purpose in _DESCRIBE_PURPOSES:
-        return DESCRIBE_BUDGET
-    if purpose in _TRAINING_PURPOSES:
-        return TRAINING_BUDGET
-    return "chat"
+    return DESCRIBE_BUDGET if purpose in _DESCRIBE_PURPOSES else "chat"
 
 
 PROVIDER_LABELS = {"deepseek": "DeepSeek", "deepinfra": "DeepInfra",
                     "zai": "Z.ai (GLM)", "anthropic": "Anthropic (Claude)",
-                    "typesafe": "TypeSafe (Jev)", "openrouter": "OpenRouter", "nanogpt": "NanoGPT"}
+                    "typesafe": "TypeSafe (Jev)"}
 _FEATURE_LABELS = {
     "describe_media": "Vault describe", "describe_flags": "Vault describe",
     "describe_inbound_image": "Photo describe",
@@ -162,9 +152,6 @@ _FEATURE_LABELS = {
     "full_ai_persona": "Full AI persona draft",
     "ultra_plan": "Ultra planning", "ultra_judge": "Ultra AI pick",
     "support_summary": "Support summary",
-    "training_fan": "Training fan", "training_reader": "Training reader",
-    "training_score": "Training score", "training_coach": "Training coach",
-    "training_shadow": "Training evaluator", "training_refresh_card": "Training refresh",
 }
 
 
@@ -446,7 +433,7 @@ async def _get_cap_cents(account_id: str | None) -> int:
 
 async def cap_state(account_id: str | None, provider: str,
                     model: str | None = None, *, user_id: str | None = None) -> dict[str, Any]:
-    provider = provider if provider in (DESCRIBE_BUDGET, TRAINING_BUDGET) else "chat"
+    provider = provider if provider == DESCRIBE_BUDGET else "chat"
     day = datetime.utcnow().strftime("%Y-%m-%d")
     cap_mc = int(await _get_cap_cents(account_id) * _MILLICENTS_PER_CENT)
     table, col, key = _ledger(account_id, user_id)
@@ -752,7 +739,7 @@ async def chat(
 
             audit_body = (
                 {"redacted": True, "purpose": purpose, "user_id": user_id, "messages": len(messages)}
-                if redact_prompt or purpose in _METADATA_ONLY_AUDIT_PURPOSES else body
+                if redact_prompt else body
             )
             call_id = await _insert_pending_call(
                 purpose=purpose, provider=prov.name, account_id=account_id, fan_id=fan_id,
@@ -831,11 +818,11 @@ class ExternalHold:
 
 async def reserve_external(account_id: str | None, provider: str, model: str,
                            reserve_mc: int, *, purpose: str, request: dict,
-                           endpoint: str = "", user_id: str | None = None) -> ExternalHold:
+                           endpoint: str = "") -> ExternalHold:
     now = datetime.utcnow()
-    hold = _Hold(now, account_id, user_id, budget_key(purpose), int(reserve_mc))
+    hold = _Hold(now, account_id, None, budget_key(purpose), int(reserve_mc))
     cap_mc = await _get_cap_cents(account_id) * _MILLICENTS_PER_CENT
-    await _reserve(hold.day, account_id, hold.reserve_mc, cap_mc, now, hold.provider, user_id)
+    await _reserve(hold.day, account_id, hold.reserve_mc, cap_mc, now, hold.provider)
     call_id = await _insert_pending_call(
         purpose=purpose, provider=provider, account_id=account_id, fan_id=None,
         model=model, endpoint=endpoint or provider, temperature=0.0,

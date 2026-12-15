@@ -15,7 +15,6 @@ _URL_ALLOWED = {
     ("of_reads.py", "search_chat"): "/messages/search does not mark read (measured 2026-11-22)",
     ("of_sends.py", "prepare_message"): "POST: a send",
     ("of_sends.py", "unpin_all_messages"): "DELETE: unpin",
-    ("vault_free_content.py", "check"): "matches a POST send path to gate it; issues no request",
 }
 _THREAD_URL = re.compile(r"/chats/[^/]+/messages")
 

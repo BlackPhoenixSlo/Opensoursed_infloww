@@ -24,8 +24,8 @@ from db.models import AutomationRule  # noqa: E402
 from llm_models import MODELS  # noqa: E402
 
 # Every Writer-provider model (the page's Writer select), sorted.
-WRITER_MODELS = sorted(m for m, v in MODELS.items() if not v.vision_ok and (v.provider in WRITER_PROVIDERS
-                       or m == "euryale-v2.3-deepinfra"))
+WRITER_MODELS = sorted(m for m, v in MODELS.items() if v.provider in WRITER_PROVIDERS
+                       or m == "euryale-v2.3-deepinfra")
 WRITER_PROVIDERS_OF = {m: MODELS[m].provider for m in WRITER_MODELS}
 PROVIDER_LABELS = {"nanogpt": "NanoGPT", "openrouter": "OpenRouter", "deepseek": "DeepSeek", "deepinfra": "DeepInfra",
                    "zai": "Z.ai (GLM)", "anthropic": "Anthropic (Claude)", "typesafe": "TypeSafe (Jev)"}
@@ -43,14 +43,6 @@ def case_turn_bound_s_table():
     ]
     for cfg, want in table:
         assert turn_bound_s(cfg) == want, (cfg["writers"], cfg["writer_timeout_s"], turn_bound_s(cfg))
-
-
-def case_describe_models_never_writers():
-    from automations.full_ai_config import WRITER_MODELS as served, is_writer
-    for mid in ("glm-5.3-flashx-openrouter", "nemotron-3.5-super-vl-openrouter", "grok-4.7-vision-openrouter",
-                "qwen3-vl-30b", "qwen3-vl-235b"):
-        assert not is_writer(mid) and mid not in served, mid
-    assert is_writer("glm-5.3-flash") and is_writer("deepseek-v4-flash")
 
 
 def case_turn_bound_cap_table():

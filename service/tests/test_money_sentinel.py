@@ -404,11 +404,7 @@ NOT_MONEY = {
     "db_retention.py": "byte sizes",
     "manual_ppv.py": "manual PPV bought counts per fan; prices only as min/max",
     "tracking_stats.py": "click counts",
-    "training/refresh.py": "one fan of one Creator, fed to a Training card",
-    "training/review.py": "one fan of one Creator, fed to the Training review",
     "vault_internal_folders.py": "media counts",
-    "vault_ai_media.py": "described-item counts",
-    "vault_ai_vision.py": "own LLM describe spend, not sales",
 }
 SUM_COUNTS = {
     "assistant_fan_pack.py": 1, "audiences.py": 1, "auto_follow_api.py": 2, "automations/gen_info.py": 3,
@@ -416,9 +412,7 @@ SUM_COUNTS = {
     "convo_review_fetch.py": 8, "customs_api.py": 1, "db_overview.py": 16, "db_retention.py": 3, "fan_data.py": 1, "fan_insights_api.py": 3, "fans.py": 5, "manual_ppv.py": 1,
     "msg_stats.py": 6, "of_stats_daily.py": 2, "of_top_up.py": 7, "report_recipe.py": 1, "smart_lists_api.py": 2,
     "stats_chat_export.py": 5, "stats_employees.py": 1, "stats_fans.py": 5, "stats_ops.py": 12, "stats_per_model.py": 1,
-    "throughput.py": 5, "tracking_stats.py": 2, "training/refresh.py": 1, "training/review.py": 1,
-    "transactions.py": 4, "tx_rollup.py": 21, "vault_ai_media.py": 1,
-    "vault_ai_vision.py": 2, "vault_internal_folders.py": 1,
+    "throughput.py": 5, "tracking_stats.py": 2, "transactions.py": 4, "tx_rollup.py": 21, "vault_internal_folders.py": 1,
 }
 PY_SUM_COUNTS = {
     "automations/full_ai_owned.py": 1, "automations/gen_info.py": 1,

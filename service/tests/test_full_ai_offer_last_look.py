@@ -13,7 +13,6 @@ import os  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
 from _full_ai_live_fixtures import LiveOF, clear_pause, dm, live_rows, payload, seed_live, world  # noqa: E402
-from _full_ai_live_helpers import approve_free  # noqa: E402
 from automations import full_ai_live, full_ai_owned, full_ai_ppv, full_ai_settle, full_ai_test  # noqa: E402
 from automations.full_ai_sell import Pick  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -63,7 +62,6 @@ def _selling(pick: Pick = PICK, n: int = 2):
 
 async def _turn(aid, fan, mid, *, of=None, pick=PICK, n=2, rid=None):
     rid = rid or await seed_live(aid)
-    await approve_free(aid, pick.previews if pick.price_cents else (*pick.media, *pick.previews))
     await dm(aid, fan, mid)
     with _selling(pick, n), world(of) as w:
         res = await full_ai_live.run(aid, payload(fan, mid, rid), run_id=0)

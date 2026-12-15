@@ -10,7 +10,7 @@ import { folderSortAfter, loadFolderSort, saveFolderSort, type FolderSortState }
 import type { PlanChanges } from "@/components/vault/vaultAiFoldersForm";
 import { useSweepStatus } from "@/hooks/useVaultSweep";
 import {
-  applyVaultItemEdit, cacheSummaryKey, invalidateVaultGrid, mirrorItemsKey, mirrorItemsQuery, OF_SEARCH_MIN_CHARS, OF_SEARCH_MS,
+  cacheSummaryKey, invalidateVaultGrid, mirrorItemsKey, mirrorItemsQuery, OF_SEARCH_MIN_CHARS, OF_SEARCH_MS,
   ofFoldersMirrorKey, ofSearchEnabled, searchOf, useMirrorItems, useOfFoldersMirror, useOfSearch, useVaultCacheSummary,
   vaultGridKeys, type MirrorItemsOpts, type MirrorResp, type OfFolderMirror, type OfSearch, type VaultCacheSummary,
 } from "@/hooks/useVaultCacheRead";
@@ -19,7 +19,7 @@ import { type FanId } from "@/lib/fanId";
 import { errText } from "@/lib/errText";
 
 export {
-  applyVaultItemEdit, cacheSummaryKey, invalidateVaultGrid, mirrorItemsKey, mirrorItemsQuery, OF_SEARCH_MIN_CHARS, OF_SEARCH_MS,
+  cacheSummaryKey, invalidateVaultGrid, mirrorItemsKey, mirrorItemsQuery, OF_SEARCH_MIN_CHARS, OF_SEARCH_MS,
   ofFoldersMirrorKey, ofSearchEnabled, searchOf, useMirrorItems, useOfFoldersMirror, useOfSearch, useVaultCacheSummary,
   vaultGridKeys, type MirrorItemsOpts, type OfFolderMirror, type OfSearch, type VaultCacheSummary,
 };
@@ -161,28 +161,6 @@ export async function sortOfFolders(
   return saved;
 }
 
-export interface AiMediaSummary {
-  photos: number;
-  videos: number;
-  total: number;
-  described: number;
-  described_photos?: number;
-  described_videos?: number;
-  photo_limit: number;
-  video_limit: number;
-  left_out_customs?: number;
-  left_out_other_person?: number;
-}
-
-export function useAiMediaSummary(accountId: string | null, enabled = true) {
-  return useQuery<AiMediaSummary>({
-    queryKey: [...mirrorItemsKey(accountId), "ai-media-summary"],
-    enabled: enabled && !!accountId,
-    queryFn: () => relay.get(`/admin/vault-ai/ai-media/summary?account_id=${encodeURIComponent(accountId!)}`),
-    staleTime: 30_000,
-  });
-}
-
 export interface DescribeResult extends Record<string, unknown> {
   media_id: number;
   ok: boolean;
@@ -219,7 +197,6 @@ export function describeAllBody(opts: {
 }
 
 export interface VisionCapState {
-  key_missing?: boolean;
   day: string;
   provider: string;
   cap_millicents: number;
@@ -230,48 +207,22 @@ export interface VisionCapState {
   blocked_reason: string;
 }
 
-export interface VaultDescribePlan {
-  total: number;
-  undescribed: number;
-  cost_per_item_cents?: number | null;
-  cost_measured?: boolean;
-  restage: number;
-  prompt_version: PromptVersion;
-  cap?: VisionCapState;
-  jev?: { ready: boolean; reason: string };
-  scope?: "ai_media";
-  model?: string;
-  refresh_photos?: number;
-  refresh_videos?: number;
-  refresh_note?: string;
-  limit?: number;
-  undescribed_photos?: number;
-  undescribed_videos?: number;
-  media_ids?: number[];
-}
-
-export function useDescribePlan(accountId: string | null, promptVersion: PromptVersion, aiMedia = false) {
-  const baseKey = ["vault-describe-plan", accountId, promptVersion];
-  return useQuery<VaultDescribePlan>({
-    queryKey: aiMedia ? [...baseKey, "ai_media"] : baseKey,
+export function useDescribePlan(accountId: string | null, promptVersion: PromptVersion) {
+  return useQuery<{
+    total: number;
+    undescribed: number;
+    restage: number;
+    prompt_version: PromptVersion;
+    cap?: VisionCapState;
+    jev?: { ready: boolean; reason: string };
+  }>({
+    queryKey: ["vault-describe-plan", accountId, promptVersion],
     enabled: !!accountId,
-    queryFn: async () => {
-      const prefix = aiMedia ? "ai-media/" : "";
-      const plan = await relay.get<VaultDescribePlan>(
-        `/admin/vault-ai/${prefix}describe-all/plan?account_id=${encodeURIComponent(accountId!)}` +
+    queryFn: () =>
+      relay.get(
+        `/admin/vault-ai/describe-all/plan?account_id=${encodeURIComponent(accountId!)}` +
           `&prompt_version=${promptVersion}`,
-      );
-      if (aiMedia && (plan?.scope !== "ai_media" || typeof plan.model !== "string" ||
-        !Number.isSafeInteger(plan.refresh_photos) || !Number.isSafeInteger(plan.refresh_videos) ||
-        plan.refresh_photos! < 0 || plan.refresh_videos! < 0 ||
-        plan.refresh_photos! + plan.refresh_videos! > plan.total ||
-        !Number.isSafeInteger(plan.undescribed_photos) || !Number.isSafeInteger(plan.undescribed_videos) ||
-        plan.undescribed_photos! < 0 || plan.undescribed_videos! < 0 ||
-        plan.undescribed_photos! + plan.undescribed_videos! !== plan.undescribed)) {
-        throw new Error("AI media description counts are unavailable.");
-      }
-      return plan;
-    },
+      ),
     staleTime: 30_000,
   });
 }
@@ -567,18 +518,15 @@ export interface TagFacets {
 export function useTagFacets(opts: {
   accountId: string | null; type: string; query: string; ofFolderId: FanId | null; tags: readonly string[];
   enabled: boolean;
-  aiMedia?: boolean;
 }) {
-  const { accountId, type, ofFolderId, tags, enabled, aiMedia = false } = opts;
+  const { accountId, type, ofFolderId, tags, enabled } = opts;
   const q = opts.query.trim();
   return useQuery({
-    queryKey: [...mirrorItemsKey(accountId), "tag-facets", type, q, ofFolderId, tags.join("\n"),
-      ...(aiMedia ? ["ai"] : [])],
+    queryKey: [...mirrorItemsKey(accountId), "tag-facets", type, q, ofFolderId, tags.join("\n")],
     queryFn: () => {
       const p = new URLSearchParams({ account_id: accountId!, type });
       if (q) p.set("query", q);
       if (ofFolderId != null) p.set("of_folder_id", String(ofFolderId));
-      if (aiMedia) p.set("ai_media", "1");
       for (const t of tags) p.append("tags", t);
       return relay.get<TagFacets>(`/admin/vault-ai/tag-facets?${p.toString()}`);
     },

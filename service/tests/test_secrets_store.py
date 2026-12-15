@@ -184,7 +184,7 @@ def case_the_audit_row_keeps_house_key_names_never_values():
 
 def case_founder_password_bootstraps_from_the_ui_then_locks():
     _reset()
-    assert auth._read_admin_password() == "", "expected no password to start"
+    assert auth._configured_admin_password() == "", "expected no configured password to start"
 
     secrets_store.set_many({"ADMIN_PASSWORD": "founder-pw"})
     assert secrets_store.stored("ADMIN_PASSWORD") == "founder-pw"

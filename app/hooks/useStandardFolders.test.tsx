@@ -113,19 +113,3 @@ describe("setVaultSetting", () => {
     expect(syncCalls()).toBe(want);
   });
 });
-
-describe("setVaultSetting vs a settings read in flight", () => {
-  it("an older GET landing after the PUT does not undo the saved value", async () => {
-    const OLD = { folder_price_final: false, standard_folders: true, hide_standard_folders: false, solo_sequences: false };
-    let land!: (v: unknown) => void;
-    get.mockImplementation((url: string) => url.startsWith("/admin/vault-ai/settings")
-      ? new Promise((r) => { land = r; }) : Promise.resolve({ list: [], pending: 0 }));
-    put.mockResolvedValue({ ...OLD, hide_standard_folders: true });
-    renderHook(() => useVaultSettings(AID), { wrapper });
-    await waitFor(() => expect(land).toBeTypeOf("function"));
-    await act(async () => { await setVaultSetting(client, AID, { hide_standard_folders: true }); });
-    await act(async () => { land(OLD); await new Promise((r) => setTimeout(r, 0)); });
-    expect(client.getQueryData<{ hide_standard_folders: boolean }>(["vault-settings", AID])?.hide_standard_folders)
-      .toBe(true);
-  });
-});

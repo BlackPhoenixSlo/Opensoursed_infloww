@@ -67,16 +67,13 @@ const DEFAULT_ROLES = [
       "/growth/vault-pro",
     ]),
   },
-  { id: "trainee", name: "Trainee", description: "", scope: "self", permissions: only(["/training"]) },
-  { id: "trainer", name: "Trainer", description: "", scope: "all", permissions: only(["/training"]) },
 ];
-/** The seven built-ins' names, in list order. */
-const BUILT_IN_NAMES = ["Owner", "Admin", "Team Leader", "Chatter", "Creator", "Trainee", "Trainer"];
+/** The five built-ins' names, in list order. */
+const BUILT_IN_NAMES = ["Owner", "Admin", "Team Leader", "Chatter", "Creator"];
 /** Their display-only descriptions while none is stored. */
 const BUILT_IN_DESCRIPTIONS = [
   "Full access; owns the Agency", "Full access to every page", "Chatting, creators, employees and reports for their team",
   "Dashboard and chatting pages, own chats only", "OF Manager pages: posts, vault, queue, profile",
-  "Training only, own practice chats", "Training: every trainee's practice chats and scores",
 ];
 const ALPHA = { id: "role-alpha", name: "Alpha Role", description: "Stored", permissions: { "/": false }, scope: "self" };
 const BETA = {
@@ -162,7 +159,7 @@ async function enforceSwitch() {
 }
 
 describe("RoleSettingsTab", () => {
-  it("with an empty blob lists the seven built-ins (Owner, Admin, Team Leader, Chatter, Creator, Trainee, Trainer), shows no not-enforced note, and offers no Learn more or Delete", async () => {
+  it("with an empty blob lists the five built-ins (Owner, Admin, Team Leader, Chatter, Creator), shows no not-enforced note, and offers no Learn more or Delete", async () => {
     mount();
     expect(screen.getByRole("heading", { name: "Role Settings" })).toBeInTheDocument();
     expect(within(screen.getByRole("table", { name: "Roles" })).getAllByRole("columnheader").map((h) => h.textContent))
@@ -367,9 +364,9 @@ describe("RoleSettingsTab", () => {
     expect(addRole()).toBeDisabled();
     const edits = () => within(screen.getByRole("table", { name: "Roles" })).getAllByRole("button", { name: "Edit" });
     const setPerms = () => within(screen.getByRole("table", { name: "Roles" })).getAllByRole("button", { name: "Set Permissions" });
-    expect(edits()).toHaveLength(7);
+    expect(edits()).toHaveLength(5);
     edits().forEach((b) => expect(b).toBeDisabled());
-    expect(setPerms()).toHaveLength(7);
+    expect(setPerms()).toHaveLength(5);
     setPerms().forEach((b) => expect(b).toBeDisabled());
     fireEvent.click(addRole());
     fireEvent.click(edits()[0]);
@@ -435,7 +432,7 @@ describe("RoleSettingsTab", () => {
     expect(confirm).toHaveBeenCalledWith('Delete the role "Beta Role"?');
     await waitFor(() => expect(puts()).toHaveLength(1));
     const body = puts()[0].body as { roles: { id: string }[]; assignments: unknown };
-    expect(body.roles.map((r) => r.id)).toEqual(["owner", "admin", "team-leader", "chatter", "creator", "trainee", "trainer", "role-alpha"]);
+    expect(body.roles.map((r) => r.id)).toEqual(["owner", "admin", "team-leader", "chatter", "creator", "role-alpha"]);
     expect(body.assignments).toEqual({ "1": "role-alpha" });
   });
 

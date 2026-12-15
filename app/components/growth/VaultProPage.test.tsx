@@ -61,7 +61,6 @@ import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { copyPlatformName, PLATFORM_KEY, resetPlatformForTests, setPlatform, type Platform } from "@/lib/platform";
 import { renderWithProviders } from "@/test-utils";
 import { DOWNLOAD_OFF, SHARE_MODE_OFF } from "@/components/vault/vaultDownloadReducer";
-import { IfConfirmHost } from "@/components/ui/ifConfirm";
 
 const Page = () => <VaultDownloadHost><VaultProPage /></VaultDownloadHost>;
 
@@ -614,16 +613,17 @@ describe("folder writes reach the same Vault routes as before", () => {
     ));
   });
 
-  it("on a phone the folder picker shows full names and counts and keeps the picked folder’s menu", async () => {
+  it("on a phone the folders are one select with their counts; the picked folder gets its menu", async () => {
     await mount();
-    expect(screen.queryByRole("button", { name: "Folder actions" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Folder: All media" }));
-    const menu = within(screen.getByRole("menu", { name: "Vault folders" }));
-    await waitFor(() => expect(menu.getAllByRole("menuitem").map((o) => o.textContent)).toEqual([
+    const pick = screen.getByRole("combobox", { name: "Folder" }) as HTMLSelectElement;
+    await waitFor(() => expect([...pick.options].map((o) => o.textContent)).toEqual([
       "All media · 7 photos · 5 videos · 1 audio · 2 GIFs", "Folder one · 3 photos · 1 video", "Folder two · empty",
     ]));
-    fireEvent.click(menu.getByRole("menuitem", { name: /Folder one/ }));
-    expect(await screen.findByRole("button", { name: "Folder: Folder one" })).toHaveTextContent("Folder one");
+    // All media is no folder: nothing to rename.
+    expect(screen.queryByRole("button", { name: "Folder actions" })).toBeNull();
+    fireEvent.change(pick, { target: { value: "11" } });
+    // The rail's selected row follows the select: one selection, two views of it.
+    await waitFor(() => expect(pick.value).toBe("11"));
     fireEvent.click(screen.getByRole("button", { name: "Folder actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
     expect(within(screen.getByRole("dialog", { name: "Rename category" })).getByLabelText("Category")).toHaveValue("Folder one");
@@ -741,15 +741,12 @@ describe("the flags review banner", () => {
       if (String(path) === "/admin/vault-ai/describe-all") sweep = { running: true, progress: { done: 0, total: 5 } };
       return Promise.resolve({});
     });
-    const { queryClient } = renderWithProviders(<><Page /><IfConfirmHost /></>);
+    const { queryClient } = renderWithProviders(<Page />);
     await waitFor(() => expect(within(rail()).getByText("Folder one")).toBeTruthy());
 
     const describe = await within(overflow()).findByRole("button", { name: /^Describe all/ });
     await waitFor(() => expect(describe).toBeEnabled());
     fireEvent.click(describe);
-    const confirm = await screen.findByRole("dialog", { name: "Confirm" });
-    expect(confirm).toHaveTextContent("Describe 5 items?");
-    fireEvent.click(within(confirm).getByRole("button", { name: "OK" }));
     await waitFor(() => expect(relayPost).toHaveBeenCalledWith(
       "/admin/vault-ai/describe-all", expect.objectContaining({ account_id: A.id }), { accountId: A.id },
     ));
@@ -1034,7 +1031,6 @@ describe("Vault pro on a Fansly Creator", () => {
     async (p, shown) => {
       platform.current = p;
       await mountWithMedia();
-      expect(!!screen.queryByRole("tablist", { name: "Vault section" })).toBe(shown);
       const tile = within(grid()).getAllByTitle(/^#501 /)[0];
       fireEvent.click(tile);
       const viewer = await screen.findByRole("dialog", { name: /#501|Media/ });
@@ -1102,192 +1098,5 @@ describe("Vault Pro copy names the Creator's platform", () => {
     ["session dropped", (p) => sessionDroppedText("Ava", p), "privacy", "Ava's privacy.com.br session has dropped — nothing on this page can load until it is re-captured. Pick another model on the left to keep working."],
   ])("%s on %s", (_name, text, p, want) => {
     expect(text(copyPlatformName(p))).toBe(want);
-  });
-});
-
-describe("the two sections: OnlyFans media and AI media", () => {
-  const AI_SUMMARY = { photos: 3, videos: 1, total: 4, described: 2, described_photos: 2, described_videos: 0, photo_limit: 1000, video_limit: 500 };
-  const AI_FOLDERS = [{ id: 11, name: "Folder one", photosCount: 2, videosCount: 1, gifsCount: 0, audiosCount: 0, builtin: false }];
-  const asked = (start: string) => relayGet.mock.calls.map(([p]) => String(p)).filter((p) => p.startsWith(start));
-  const aiRail = () => screen.getAllByText("All AI media").map((el) => el.closest("[data-rail-desk]")).find(Boolean) as HTMLElement;
-
-  function withAiMedia() {
-    const base = relayGet.getMockImplementation()!;
-    relayGet.mockImplementation((path: string) => {
-      const p = String(path);
-      if (p.startsWith("/admin/vault-ai/ai-media/summary")) return Promise.resolve(AI_SUMMARY);
-      if (p.startsWith("/admin/vault-ai/of-folders") && p.includes("ai_media=1")) return Promise.resolve({ list: AI_FOLDERS });
-      return base(path);
-    });
-  }
-
-  it("opens on OnlyFans media: the whole vault, and nothing asks for AI media", async () => {
-    await mount();
-    const tabs = within(screen.getByRole("tablist", { name: "Vault section" })).getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["OnlyFans media", "AI media"]);
-    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
-    expect(tabs[1]).toHaveAttribute("aria-selected", "false");
-    expect(screen.queryByRole("note")).toBeNull();
-    expect(relayGet.mock.calls.some(([p]) => String(p).includes("ai_media"))).toBe(false);
-    expectBefore(screen.getByRole("heading", { level: 1, name: "Vault Pro" }), tabs[0]);
-    expectBefore(tabs[0], rail());
-  });
-
-  it("AI media: the grid, the folder counts and the chips read ai_media=1; the line states the rule and its numbers", async () => {
-    withAiMedia();
-    await mount();
-    fireEvent.click(screen.getByRole("tab", { name: "AI media" }));
-    expect(screen.getByRole("tab", { name: "AI media" })).toHaveAttribute("aria-selected", "true");
-    await waitFor(() => expect(screen.getByRole("note")).toHaveTextContent(
-      "Photos · 2 of 3 described (1 remaining). Videos · 0 of 1 described (1 remaining)."));
-    await waitFor(() => expect(asked("/admin/vault-ai/items?").some((p) => p.includes("ai_media=1"))).toBe(true));
-    expect(asked("/admin/vault-ai/of-folders?").some((p) => p.includes("ai_media=1"))).toBe(true);
-    await waitFor(() => expect(within(aiRail()).getByText("Folder one")).toBeTruthy());
-    expect(within(aiRail()).queryByText("Folder two")).toBeNull();
-    expect(within(aiRail()).queryByText("All media")).toBeNull();
-    expect(within(aiRail()).getByText("All AI media").parentElement).toHaveTextContent("3");
-  });
-
-  const scopedStart = "/admin/vault-ai/ai-media/describe-all";
-  const scopedPlan = { scope: "ai_media", model: "grok-4.7-vision-openrouter", refresh_photos: 4, refresh_videos: 1, total: 5, undescribed: 3, undescribed_photos: 2, undescribed_videos: 1, restage: 1 };
-
-  function describeFixture(planData: () => object, running = false) {
-    withAiMedia();
-    const base = relayGet.getMockImplementation()!;
-    relayGet.mockImplementation((path: string) => {
-      if (path.startsWith(scopedStart + "/plan")) return Promise.resolve(planData());
-      if (path.startsWith("/admin/vault-ai/describe-all/status")) return Promise.resolve({ running });
-      return base(path);
-    });
-  }
-
-  async function openAiForDescribe() {
-    const view = renderWithProviders(<><Page /><IfConfirmHost /></>);
-    fireEvent.click(await screen.findByRole("tab", { name: "AI media" }));
-    return view;
-  }
-
-  it.each(["tab", "Extras"])("the %s refreshes AI media with Grok, even with a saved Max and a stale estimate", async (via) => {
-    let current = { ...scopedPlan };
-    describeFixture(() => current);
-    window.localStorage.setItem("vaultDescribeLimit", "1");
-    relayPost.mockImplementation(async (path: string) => {
-      if (path === scopedStart) current = { ...current, refresh_photos: 0, refresh_videos: 0, undescribed: 0, undescribed_photos: 0, undescribed_videos: 0 };
-      return {};
-    });
-    await openAiForDescribe();
-    const control = via === "tab" ? screen : within(overflow());
-    const button = await control.findByRole("button", { name: "Describe all" });
-    await waitFor(() => expect(button).toBeEnabled());
-    expect(screen.queryByRole("spinbutton", { name: "Max items to describe" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Re-scan old/ })).toBeNull();
-    current = { ...current, refresh_photos: 2, refresh_videos: 3, undescribed: 4, undescribed_photos: 1, undescribed_videos: 3,
-      cost_per_item_cents: 0.32, cap: { cap_millicents: 50000, spent_millicents: 49900, remaining_millicents: 100, capped: false, blocked_reason: "" } } as typeof current;
-    fireEvent.click(button);
-    const confirm = await screen.findByRole("dialog", { name: "Confirm" });
-    expect(confirm).toHaveTextContent("Describe 2 photos and 3 videos in AI media for Creator A with Grok 4.7?");
-    expect(confirm).toHaveTextContent("If it cannot produce a usable caption, GLM-5.3 FlashX gets a turn.");
-    expect(confirm).toHaveTextContent("About $0.02 (about 0.32 cent an item, measured on this vault's Grok 4.7 calls only; retries and fallback models can add a little).");
-    expect(confirm).toHaveTextContent("Today's AI budget left: $0.01 of $5.00 (it resets at midnight UTC). It may not cover every item: the press stops when today's budget runs out.");
-    expect(relayPost).not.toHaveBeenCalled();
-    fireEvent.click(within(confirm).getByRole("button", { name: "Describe" }));
-    await waitFor(() => expect(relayPost).toHaveBeenCalledExactlyOnceWith(
-      scopedStart, { account_id: A.id, prompt_version: "v2", refresh_model: true, expected_model: scopedPlan.model }, { accountId: A.id }));
-    await waitFor(() => expect(button).toBeDisabled());
-    await control.findByText("All AI media has been described with Grok or its GLM fallback.");
-    expect(asked("/admin/vault-ai/ai-media/summary").length).toBeGreaterThan(1);
-  });
-
-  it.each([
-    [() => ({ total: 99, undescribed: 99 }), false, "AI media description plan unavailable."],
-    [() => ({ ...scopedPlan, undescribed_videos: -1 }), false, "AI media description plan unavailable."],
-    [() => ({ ...scopedPlan, cap: { capped: true, blocked_reason: "Daily cap reached." } }), false, "Daily cap reached."],
-    [() => scopedPlan, true, "A description run is in progress."],
-  ] as const)("never starts a paid run for an invalid plan, cap or active run (%#)", async (planData, running, reason) => {
-    describeFixture(planData, running);
-    await openAiForDescribe();
-    const button = await screen.findByRole("button", { name: "Describe all" });
-    await screen.findByText(reason);
-    expect(button).toBeDisabled();
-    fireEvent.click(button);
-    expect(screen.queryByRole("dialog", { name: "Confirm" })).toBeNull();
-    expect(relayPost).not.toHaveBeenCalled();
-  });
-
-  it("without an OpenRouter key the press describes only missing AI media and says why", async () => {
-    const note = "Re-describing captions with Grok 4.7 needs an OpenRouter key (Settings > AI keys).";
-    describeFixture(() => ({ ...scopedPlan, model: "qwen3-vl-30b", refresh_photos: 2, refresh_videos: 1, refresh_note: note }));
-    await openAiForDescribe();
-    const button = await screen.findByRole("button", { name: "Describe all" });
-    await waitFor(() => expect(button).toBeEnabled());
-    fireEvent.click(button);
-    const dialog = await screen.findByRole("dialog", { name: "Confirm" });
-    expect(dialog).toHaveTextContent("Describe 2 photos and 1 video in AI media for Creator A?");
-    expect(dialog).toHaveTextContent(note);
-    expect(dialog).not.toHaveTextContent("Grok goes first");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  });
-
-  it("the confirm count, price and POST use the plan's press limit and quoted ids", async () => {
-    describeFixture(() => ({ ...scopedPlan, limit: 2, media_ids: [101, 102], cost_per_item_cents: 1, cost_measured: false }));
-    await openAiForDescribe();
-    const button = await screen.findByRole("button", { name: "Describe all" });
-    await waitFor(() => expect(button).toBeEnabled());
-    fireEvent.click(button);
-    const dialog = await screen.findByRole("dialog", { name: "Confirm" });
-    expect(dialog).toHaveTextContent("Describe 2 of 4 photos and 1 video in AI media for Creator A with Grok 4.7?");
-    expect(dialog).toHaveTextContent("3 more stay for a later press (Max 2).");
-    expect(dialog).toHaveTextContent("About $0.02 (about 1.00 cent an item, estimated;");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Describe" }));
-    await waitFor(() => expect(relayPost).toHaveBeenCalledExactlyOnceWith(
-      scopedStart, { account_id: A.id, prompt_version: "v2", refresh_model: true, limit: 2, expected_model: scopedPlan.model, quoted_ids: [101, 102] }, { accountId: A.id }));
-  });
-
-  it("refused items do not disable the plan for remaining eligible AI media", async () => {
-    describeFixture(() => ({
-      ...scopedPlan, refresh_photos: 1, refresh_videos: 0,
-      undescribed: 2, undescribed_photos: 2, undescribed_videos: 0, media_ids: [105],
-    }));
-    await openAiForDescribe();
-    const button = await screen.findByRole("button", { name: "Describe all" });
-    await waitFor(() => expect(button).toBeEnabled());
-    expect(screen.queryByText("AI media description plan unavailable.")).toBeNull();
-  });
-
-  it("AI media rail ignores live OF list errors and hides whole-vault OF sort controls", async () => {
-    withAiMedia();
-    const base = relayGet.getMockImplementation()!;
-    relayGet.mockImplementation((path: string) => {
-      if (path.startsWith("/api/of/v2/vault/lists")) return Promise.reject(new Error("OF offline"));
-      return base(path);
-    });
-    renderWithProviders(<Page />);
-    fireEvent.click(await screen.findByRole("tab", { name: "AI media" }));
-    await waitFor(() => expect(within(aiRail()).getByText("Folder one")).toBeTruthy());
-    expect(within(aiRail()).queryByText(/Couldn't load the folders/)).toBeNull();
-    expect(within(aiRail()).queryByRole("button", { name: /Recent|Name|Media/ })).toBeNull();
-  });
-
-  it("cancelling a scoped confirmation starts no sweep", async () => {
-    describeFixture(() => scopedPlan);
-    await openAiForDescribe();
-    const button = await screen.findByRole("button", { name: "Describe all" });
-    await waitFor(() => expect(button).toBeEnabled());
-    fireEvent.click(button);
-    const dialog = await screen.findByRole("dialog", { name: "Confirm" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(button).toBeEnabled());
-    expect(relayPost).not.toHaveBeenCalled();
-  });
-
-  it("back to OnlyFans media: every folder again, All media, no line", async () => {
-    withAiMedia();
-    await mount();
-    fireEvent.click(screen.getByRole("tab", { name: "AI media" }));
-    await waitFor(() => expect(within(aiRail()).getByText("Folder one")).toBeTruthy());
-    fireEvent.click(screen.getByRole("tab", { name: "OnlyFans media" }));
-    await waitFor(() => expect(within(rail()).getByText("Folder two")).toBeTruthy());
-    expect(screen.queryByText("All AI media")).toBeNull();
-    expect(screen.queryByRole("note")).toBeNull();
   });
 });

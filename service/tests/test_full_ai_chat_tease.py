@@ -279,7 +279,7 @@ async def _ride(rows, cents):
 async def case_folder_final_one_clamp_in_sell():
     from automations import full_ai_turn
     final = {"folder_final": True}
-    for cents in (300,):          # a paid tease quote never moves a final $10
+    for cents in (300, 0):          # a tease quote (paid or free) never moves a final $10
         got = await _ride([{**_row(7), "folder_cents": 1000, **final}], cents)
         assert isinstance(got, Pick) and (got.price_cents, got.list_cents) == (1000, 1000), (cents, got)
     rows = [{**_row(8), "folder_cents": 3000, **final}]
@@ -320,20 +320,24 @@ async def case_ride_soft_only():
     assert await _ride([*big, bare], 0) == Refusal("no_match")
     got = await _ride([*big, bare], 300)
     assert isinstance(got, Pick) and got.media == (4,) and got.price_cents == 300, got
-    got = await _ride([*big, {**_row(5, lane="$10"), "free_approved": True}], 0)
+    got = await _ride([*big, _row(5, lane="$10")], 0)
     assert isinstance(got, Pick) and got.media == (5,) and got.price_cents == 0, got
 
 
 async def case_free_ride_bounds():
+    """W30 #1: a free tease quote rides only a free-safe photo listed at most $10 (the soft level)
+    whose price is not a final folder price; every other priced photo stays priced or gives no ride.
+    Spec phase-05 › Send: "price 0 (Free item, free Chat tease photo)" is a designed send."""
     from automations.full_ai_sell import Refusal
-    over = {**_row(1), "folder_cents": 2500}
+    over = {**_row(1), "folder_cents": 2500}                  # a non-final $25 folder: above soft
+    assert await _ride([over], 0) == Refusal("no_match")
     final = {**_row(2), "folder_cents": 1000, "folder_final": True}
-    assert await _ride([over, final], 0) == Refusal("no_match")
-    for row in (over, final):
-        got = await _ride([{**row, "free_approved": True}], 0)
-        assert isinstance(got, Pick) and got.media == (row["media_id"],) and got.price_cents == 0, got
-    got = await _ride([final, over], 300)
+    got = await _ride([final, over], 0)
     assert isinstance(got, Pick) and got.media == (2,) and got.price_cents == 1000, got
+    soft = {**_row(3), "folder_cents": 1000}                  # a non-final $10 folder: free ride OK
+    got = await _ride([soft, over], 0)
+    assert isinstance(got, Pick) and got.media == (3,) and got.price_cents == 0, got
+    assert got.list_cents <= fs.LEVEL_CENTS["soft"], got
 
 
 def _request_sha(questions, state_keys) -> str:
@@ -477,7 +481,7 @@ def case_api_tease():
         n += 1
         return _turn(pair, n, text, answers, **kw)
 
-    with _draft(sext_scene=True) as tj, _vault(MANY, approved_free=MANY):
+    with _draft(sext_scene=True) as tj, _vault(MANY):
         for i in range(4):
             g, call, row, _, _ = turn(f"just chilling {i}")
             assert g["route_row"] == "otherwise", g
@@ -576,14 +580,6 @@ def case_api_prices_from_config():
     got = OWNER_A.get("/admin/full-ai/config", params={"account_id": A}).json()
     assert got["rev"] == cur["rev"] and got["draft"] == cur["draft"], got
     _put_draft(dict(DEFAULTS))
-
-
-def case_api_no_approved_free_content_is_plain_chat():
-    with _draft(sext_scene=False) as tj, _vault(VAULT):
-        tj.verdicts = ["free"]
-        got, _, row, _, picks = _turn("ct-empty-approved", 1, "hey u", TEASE)
-    assert got["offer"] is None and all("ppv" not in part for part in got["parts"]), got
-    assert got["parts"] and row.offer_item_ref is None and not picks
 
 
 def case_api_flag_off():

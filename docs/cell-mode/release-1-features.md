@@ -9,20 +9,15 @@ Measured in the [10b container drill](../../deploy/fleet/tests/platforms-in-cont
 The replay probe boots a sibling Relay using the destination's DB, sessions, proxy registry and placement. The destination's Compose `.env` and `override.yml` are outside the replay check.
 
 Most of the app works as today.
-3 parts are switched off and 14 work with a gap.
+2 parts are switched off and 14 work with a gap.
 
-## Switched off (3)
+## Switched off (2)
 
 **Send vault media to a fan (upload)**
 Uploads that need a temporary feed post are refused until posts have send ids. Uploads linked to a fan use a send id for the message.
 
 **Bulk login queue**
 Pasting many logins at once is off: the list names new Creators, who have no Cell yet (ticket 141).
-
-**Training: a Creator's own data**
-Copying a Creator's Full AI scripts into practice and coaching on a real chat are off: the scripts and chats live on the Creator's Cell, the practice setup and the Agency's AI keys and budget on the Control cell.
-
-1 app call site waits on this.
 
 ## Works with a gap (14)
 
@@ -70,7 +65,7 @@ In Cells, `broadcast_cell_refusal` blocks mass sends for Fansly, Fanvue and Priv
 **Clock-event sales reassignment**
 Control finds the Clock event's time on each Creator; each Creator's Cell moves its own sales and the result shows per Cell. A Cell that does not answer keeps its sales until you try again.
 
-## Works as today (44)
+## Works as today (43)
 
 - Agency calls without a front-door route
 - Public tracking links (/t/...)
@@ -80,7 +75,6 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 - Welcome-for-info message
 - Follow-ups
 - Purchase follow-up
-- Training and hiring links
 - Fanvue Creator link
 - Fanvue webhook
 - Translate
@@ -121,7 +115,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `f0d0cd8fda4e4fe4`).
+(short form: `ef905bcfaadde4df`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -147,14 +141,6 @@ Generated from `service/cell_features.json` by
 - `GET /admin/login/remote/queue/{queue_id}`
 - `POST /admin/login/remote/queue`
 - `POST /admin/login/remote/queue/{queue_id}/cancel`
-
-</details>
-
-<details><summary>Training: a Creator's own data (off; 3 routes)</summary>
-
-- `GET /admin/training/real-chats`
-- `POST /admin/training/practice/copy-scripts`
-- `POST /admin/training/real-review`
 
 </details>
 
@@ -473,56 +459,6 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Training and hiring links (works; 45 routes)</summary>
-
-- `DELETE /admin/training/fans/{fid}`
-- `DELETE /admin/training/hiring/links/{link_id}`
-- `DELETE /admin/training/scenarios/{sid}`
-- `DELETE /admin/training/sessions/{sid}/notes/{nid}`
-- `GET /admin/training/assignments`
-- `GET /admin/training/catalog`
-- `GET /admin/training/chatters/{key}`
-- `GET /admin/training/creators`
-- `GET /admin/training/hiring`
-- `GET /admin/training/hiring/links`
-- `GET /admin/training/sessions`
-- `GET /admin/training/sessions/{sid}`
-- `GET /admin/training/sessions/{sid}/notes`
-- `GET /admin/training/shifts/{shift_id}`
-- `GET /admin/training/team`
-- `GET /admin/training/team/report`
-- `GET /hire/{key}/api/catalog`
-- `GET /hire/{key}/api/info`
-- `GET /hire/{key}/api/session`
-- `POST /admin/training/assignments`
-- `POST /admin/training/fans`
-- `POST /admin/training/hiring`
-- `POST /admin/training/hiring/finalize`
-- `POST /admin/training/hiring/links`
-- `POST /admin/training/hiring/start`
-- `POST /admin/training/scenarios`
-- `POST /admin/training/sessions`
-- `POST /admin/training/sessions/{sid}/end`
-- `POST /admin/training/sessions/{sid}/evaluate`
-- `POST /admin/training/sessions/{sid}/fan-line`
-- `POST /admin/training/sessions/{sid}/fan-turn`
-- `POST /admin/training/sessions/{sid}/hint`
-- `POST /admin/training/sessions/{sid}/messages`
-- `POST /admin/training/sessions/{sid}/notes`
-- `POST /admin/training/sessions/{sid}/skip-wait`
-- `POST /admin/training/shifts`
-- `POST /admin/training/shifts/{shift_id}/end`
-- `POST /admin/training/trainees`
-- `POST /hire/{key}/api/session/end`
-- `POST /hire/{key}/api/session/fan-turn`
-- `POST /hire/{key}/api/session/messages`
-- `POST /hire/{key}/api/session/skip-wait`
-- `POST /hire/{key}/api/start`
-- `PUT /admin/training/practice`
-- `PUT /admin/training/team/supervisor`
-
-</details>
-
 <details><summary>Fanvue Creator link (works; 3 routes)</summary>
 
 - `GET /admin/fanvue/link/{link_id}`
@@ -604,7 +540,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Sign-in and security (works; 26 routes)</summary>
+<details><summary>Sign-in and security (works; 28 routes)</summary>
 
 - `GET /.well-known/oauth-authorization-server`
 - `GET /.well-known/oauth-protected-resource`
@@ -614,6 +550,7 @@ Generated from `service/cell_features.json` by
 - `GET /auth/fleet/whois`
 - `GET /auth/me`
 - `GET /auth/oauth/authorize`
+- `GET /auth/system-diagnostics`
 - `GET /chatter/invite/{token}`
 - `POST /auth/2fa/activate`
 - `POST /auth/2fa/disable`
@@ -629,6 +566,7 @@ Generated from `service/cell_features.json` by
 - `POST /auth/register`
 - `POST /auth/sessions/revoke-others`
 - `POST /auth/sign-in`
+- `POST /auth/system-diagnostics`
 - `POST /chatter/login`
 - `POST /chatter/logout`
 - `POST /chatter/register`
@@ -961,13 +899,11 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Vault library (works; 71 routes, 1 job)</summary>
+<details><summary>Vault library (works; 68 routes, 1 job)</summary>
 
 - `DELETE /admin/vault-ai/category-icons/{category}`
 - `DELETE /admin/vault-ai/internal-folders/{folder_id}`
 - `DELETE /admin/vault-ai/of-folders/{list_id}`
-- `GET /admin/vault-ai/ai-media/describe-all/plan`
-- `GET /admin/vault-ai/ai-media/summary`
 - `GET /admin/vault-ai/cache/summary`
 - `GET /admin/vault-ai/category-icons`
 - `GET /admin/vault-ai/collect/status`
@@ -1000,7 +936,6 @@ Generated from `service/cell_features.json` by
 - `GET /api/of/v2/vault/media`
 - `GET /api/of/v2/vault/media/{media_id}`
 - `PATCH /admin/vault-ai/items/{media_id}`
-- `POST /admin/vault-ai/ai-media/describe-all`
 - `POST /admin/vault-ai/category-icons/{category}`
 - `POST /admin/vault-ai/collect`
 - `POST /admin/vault-ai/collect/continue`
@@ -1324,7 +1259,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Relay health and housekeeping (works; 35 routes, 10 jobs)</summary>
+<details><summary>Relay health and housekeeping (works; 36 routes, 10 jobs)</summary>
 
 - `DELETE /admin/errors`
 - `GET /`
@@ -1345,6 +1280,7 @@ Generated from `service/cell_features.json` by
 - `GET /admin/system/throughput`
 - `GET /api/cell/hold`
 - `GET /database`
+- `GET /fleet/system-diagnostics`
 - `GET /health`
 - `GET /img/by-hash/{h}`
 - `GET /img/scrub`

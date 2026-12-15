@@ -10,7 +10,6 @@ from sqlalchemy import select, update
 import automation_executor as ax
 import send_ops
 import side_effect_gate
-import vault_free_content
 from attribution import write_outbound_attribution
 from automations._send_failure import (
     revive_outcome,
@@ -42,14 +41,12 @@ class _Claimed(Exception):
 class Sent(NamedTuple):
     outcome: str                # SENT | CLEAR | UNCONFIRMED
     message_id: int | None      # OF's id when it returned one (a CLEAR Free item's text too)
-    dropped: str | None         # CLEAR's reason: media | send | free_content_unapproved
+    dropped: str | None         # CLEAR's reason: media | send
 
 
 def send_outcome(msg_id, exc: BaseException | None, readback_id) -> tuple[str, str | None]:
     if exc is None and msg_id:
         return SENT, None
-    if isinstance(exc, vault_free_content.UnapprovedFreeContent):
-        return CLEAR, "free_content_unapproved"
     if exc is not None and is_media_rejected_error(exc):
         return CLEAR, "media"
     if exc is not None and is_unreachable_fan_error(exc):
@@ -109,11 +106,6 @@ async def send_priced(client: Any, *, row_id: int, account_id: str, fan_id: int,
         if res.rowcount != 1:  # conditional UPDATE: a row already attempted sends nothing
             raise _Claimed
         attempted = True
-        if cents > 0:
-            await approved(previews)
-
-    async def approved(media_ids):
-        await vault_free_content.require_approved(str(account_id), media_ids)
 
     if cents > 0:
         def post():
@@ -126,14 +118,12 @@ async def send_priced(client: Any, *, row_id: int, account_id: str, fan_id: int,
             return tuple(await send_ops.automated(
                 account_id, "full_ai_ppv", fan_id, row_id,
                 lambda: send_dropping_bad_media(client, fan_id, text, media, log=log,
-                                                send_purpose=send_purpose, price_cents=0,
-                                                before_send=approved),
+                                                send_purpose=send_purpose, price_cents=0),
                 revive=revive_outcome, inbound_at=inbound_at))
 
     try:
-        with vault_free_content.sending(str(account_id)):
-            result, landed = await ax.of_write_paced(account_id, post, send_purpose=send_purpose, tries=1,
-                                                     dm=True, min_gap_s=min_gap_s, before_write=claim)
+        result, landed = await ax.of_write_paced(account_id, post, send_purpose=send_purpose, tries=1,
+                                                 dm=True, min_gap_s=min_gap_s, before_write=claim)
     except _Claimed:
         log.warning("full_ai_ppv_already_attempted account=%s fan=%s row=%s", account_id, fan_id, row_id)
         return Sent(UNCONFIRMED, None, None)

@@ -112,25 +112,8 @@ automation.)
 
 Describing media runs **on demand**: on **Vault Pro**, **Describe all**
 (or describing one item) has an image-reading AI write down what is in each
-photo or video. It sends nothing to fans, needs an OpenRouter or DeepInfra key
-(OpenRouter models go first; with only a DeepInfra key it uses DeepInfra's), and
-refuses to start once the account's daily AI cap is used up. The confirmation
-shows about what it costs (retries and fallback models can add a little) and
-today's AI budget left; when that may not cover every item, it says so, and the
-press stops when today's budget runs out. A photo or video that is all black or
-blank stays undescribed (a good description it already has is kept).
-
-For OnlyFans, open the creator on **Vault Pro**, pick the **AI media** section and press **Describe all**.
-Re-describing needs an OpenRouter key. The confirmation shows how many photos and videos in
-that creator’s AI media Grok 4.7 will describe: every one without a description
-and every one another model described, so those get re-described (and paid for)
-again. Items Grok (or its fallback) already described are skipped, and so are
-items Grok could not caption on an earlier press. One press describes at most 2,000
-items; the rest wait for the next press, and the confirmation counts and prices only
-those. The price is Grok's own, measured on this account's Grok calls once it has
-enough of them, estimated from Grok's token prices before that. Without an
-OpenRouter key the press only describes AI media that has no description yet
-(with DeepInfra's models) and re-describes nothing; the confirmation says so.
+photo or video. It sends nothing to fans, needs a DeepInfra key, and refuses to
+start once the account's daily AI cap is used up.
 
 ## Removed or operator-only
 

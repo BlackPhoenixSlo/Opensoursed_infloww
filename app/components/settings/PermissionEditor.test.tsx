@@ -84,7 +84,7 @@ describe("PermissionEditor", () => {
     expect([...union].sort()).toEqual([...ALL].sort());
     const titles = within(screen.getByRole("tabpanel")).getAllByRole("heading").map((h) => h.textContent);
     expect(titles).toEqual(["General", "Analytics", "Share for Share", "My Automations", "My AI Chatter", "Creators", "Employees"]);
-    expect(operations.slice(0, 4)).toEqual(["/", "/training", "/messages-pro", "/growth/vault-pro"]);
+    expect(operations.slice(0, 3)).toEqual(["/", "/messages-pro", "/growth/vault-pro"]);
   });
 
   it("keys a role by every SIDEBAR page in nav order, nav.ts's PERMISSION_PAGES being the one list", () => {
@@ -103,7 +103,7 @@ describe("PermissionEditor", () => {
       tabs.find((t) => t.tab === tab)!.groups.find((g) => g.title === title)!.pages.map((p) => p.href);
     expect(pages("Growth", "Growth")).toEqual([...childHrefs("Growth"), "/growth/fake"]);
     expect(pages("Operations", "General")).toEqual([
-      "/", "/training", "/messages-pro", "/growth/vault-pro", "/fake-top",
+      "/", "/messages-pro", "/growth/vault-pro", "/fake-top",
     ]);
   });
 

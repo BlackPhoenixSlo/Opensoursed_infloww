@@ -1,14 +1,13 @@
 "use client";
 
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 
-import VaultItemModal from "@/components/vault/VaultItemModal";
 import VaultPreviewMedia from "@/components/vault/VaultPreviewMedia";
 import { askText, paidText } from "@/components/chat/vaultTileStatus";
 import { type FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import { fmtDateTime, fmtDuration, fmtPrice } from "@/lib/format";
-import { type VaultMedia, type VaultMediaAi } from "@/lib/relay";
+import { type VaultMedia } from "@/lib/relay";
 
 export interface VaultMediaDetailsProps {
   media: VaultMedia;
@@ -18,15 +17,13 @@ export interface VaultMediaDetailsProps {
   wallCents: number;
   tags: string[];
   atHistory: boolean;
-  onSaved: (fields: VaultMediaAi) => void;
   onExpand: () => void;
   onClose: () => void;
 }
 
 export function VaultMediaDetails({
-  media: m, accountId, entry, onWall, wallCents, tags, atHistory, onSaved, onExpand, onClose,
+  media: m, accountId, entry, onWall, wallCents, tags, atHistory, onExpand, onClose,
 }: VaultMediaDetailsProps) {
-  const [editing, setEditing] = useState(false);
   const historyRef = useRef<HTMLElement | null>(null);
   const historyHeadingId = useId();
   useEffect(() => {
@@ -38,8 +35,8 @@ export function VaultMediaDetails({
     ["Duration", fmtDuration(m.duration) || "—"],
     ["Created", fmtDateTime(m.createdAt ?? null)],
     ["Tags", tags.join(", ") || "—"],
-    ["Notes", m._ai?.notes || "—"],
-    ["Suggested price", fmtPrice(m._ai?.suggested_price_cents)],
+    // The relay stores no per-media note.
+    ["Notes", "—"],
   ];
   const history: Array<[string, string]> = [
     ["Purchased", entry === undefined
@@ -78,22 +75,13 @@ export function VaultMediaDetails({
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
         {accountId && <VaultPreviewMedia media={m} accountId={accountId} onExpand={onExpand} />}
         <DetailsList rows={facts} />
-        {accountId && m._ai && (
-          <button type="button" onClick={() => setEditing(true)} className="text-sm text-accent">
-            Edit media details
-          </button>
-        )}
         <section ref={historyRef} aria-labelledby={historyHeadingId} className="space-y-1.5">
           <h4 id={historyHeadingId} className="text-xs font-semibold text-fg-dim uppercase tracking-wide">
             Price history
           </h4>
           <DetailsList rows={history} />
-          {!!entry?.send_count && <p className="text-xs text-fg-dim">Each send price covers the whole message.</p>}
         </section>
       </div>
-      {editing && accountId && <VaultItemModal media={m} accountId={accountId} prev={null} next={null}
-        keysOff={false} onStep={() => {}} onClose={() => setEditing(false)} onEscape={() => setEditing(false)}
-        onExpand={onExpand} onSaved={(item) => onSaved(item as VaultMediaAi)} describeSlot={null} />}
     </aside>
   );
 }

@@ -14,7 +14,6 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 import automation_executor as ax
 import img_wire
 import of_chat_vault_slim
-import vault_ai_media
 import vault_ai_vision
 import vault_cache
 import vault_ai_vision_decide
@@ -42,7 +41,6 @@ from vault_category_icons import router as category_icons_router
 from auth import assert_account_owned
 from chatters import allowed_folder_ids_for_chatter
 from db.engine import get_session
-from db.of_writer import immediate_session
 from db.models import (
     VaultCacheRun, VaultFolder, VaultFolderItem, VaultItem, VaultOfQueryLog,
 )
@@ -463,13 +461,6 @@ async def cache_summary(account_id: str = Query(...)) -> dict[str, Any]:
     }
 
 
-@router.get("/admin/vault-ai/ai-media/summary")
-async def ai_media_summary(account_id: str = Query(...)) -> dict[str, Any]:
-    assert_account_owned(account_id)
-    allowed = await allowed_folder_ids_for_chatter(account_id)
-    return {"account_id": account_id, **await vault_ai_media.summary(account_id, allowed)}
-
-
 _SYNC_MAX_PAGES = 5  # Refresh reads at most 500 media from OF; a bigger change is Collect's job
 
 
@@ -604,9 +595,14 @@ def _ai_fields_view(item: VaultItem) -> dict[str, Any] | None:
     return {k: v for k, v in ai.items() if k not in ("description", "tags")}
 
 
-def _media_details(item: VaultItem, manual_order: int | None = None) -> dict[str, Any]:
-    details = {
-        "notes": item.notes,
+def _overlay(item: VaultItem, manual_order: int | None = None) -> dict[str, Any]:
+    try:
+        base = json.loads(item.raw_json) if item.raw_json else {"id": item.media_id, "type": item.kind}
+    except Exception:  # noqa: BLE001
+        base = {"id": item.media_id, "type": item.kind}
+    has_still = vault_mirror.has_still(item.kind)
+    base = of_chat_vault_slim.slim_media(vault_cache._compact(base), has_stable_thumb=has_still)
+    base["_ai"] = {
         "describe_status": item.describe_status,
         "description": item.description,
         "video_description": item.video_description,
@@ -622,36 +618,9 @@ def _media_details(item: VaultItem, manual_order: int | None = None) -> dict[str
     }
     ai = _ai_fields_view(item)
     if ai is not None:
-        details["fields"] = ai
-    details["jev_picks"] = vault_jev_manual.stored(item.operator_overrides_json)
-    details["jev_ai"] = vault_jev_manual.ai_reading((ai or {}).get(vault_jev_rules.JEV_KEY))
-    return details
-
-
-async def with_imported_details(account_id: str, page: Any, allowed) -> Any:
-    """Use the same agency details when the picker pages OnlyFans during a partial import."""
-    if not isinstance(page, dict) or not isinstance(page.get("list"), list):
-        return page
-    media = page["list"]
-    ids = {int(m["id"]) for m in media if isinstance(m, dict) and str(m.get("id", "")).isdigit()}
-    if not ids:
-        return page
-    async with get_session() as s:
-        rows = await s.scalars(select(VaultItem).where(VaultItem.account_id == account_id,
-            VaultItem.removed_at.is_(None), VaultItem.media_id.in_(ids), vault_mirror.visible_to(allowed)))
-        details = {str(row.media_id): _media_details(row) for row in rows}
-    return {**page, "list": [{**m, "_ai": details[str(m["id"])]}
-                             if isinstance(m, dict) and str(m.get("id")) in details else m for m in media]}
-
-
-def _overlay(item: VaultItem, manual_order: int | None = None) -> dict[str, Any]:
-    try:
-        base = json.loads(item.raw_json) if item.raw_json else {"id": item.media_id, "type": item.kind}
-    except Exception:  # noqa: BLE001
-        base = {"id": item.media_id, "type": item.kind}
-    has_still = vault_mirror.has_still(item.kind)
-    base = of_chat_vault_slim.slim_media(vault_cache._compact(base), has_stable_thumb=has_still)
-    base["_ai"] = _media_details(item, manual_order)
+        base["_ai"]["fields"] = ai
+    base["_ai"]["jev_picks"] = vault_jev_manual.stored(item.operator_overrides_json)
+    base["_ai"]["jev_ai"] = vault_jev_manual.ai_reading((ai or {}).get(vault_jev_rules.JEV_KEY))
     # Stable, signature-free cached-thumb URL (self-heals on miss). Frontend
     # prefers this over the expiring OF url so tiles never break.
     #
@@ -673,13 +642,10 @@ def _listing_where(type: str | None, query: str | None, tags: list[str]) -> list
     if q:
         like = f"%{q}%"
         out.append(
-            func.lower(func.coalesce(vault_tags.corrected_search_text(), "")).like(like)
-            | func.lower(func.coalesce(VaultItem.notes, "")).like(like)
+            func.lower(func.coalesce(VaultItem.search_text, "")).like(like)
             | func.lower(func.coalesce(VaultItem.description, "")).like(like)
             | func.lower(func.coalesce(VaultItem.tags, "")).like(like)
-            | func.lower(func.coalesce(case(
-                (vault_tags._overridden("description"), ""), else_=VaultItem.video_description
-            ), "")).like(like)
+            | func.lower(func.coalesce(VaultItem.video_description, "")).like(like)
             # of_terms = OF's own vault-search matches (harvested by /search-of),
             # folded per item as a JSON array e.g. ["ass","boobs"]. OF indexes
             # hidden caption/content text the media dict never exposes, so this
@@ -712,7 +678,6 @@ async def local_items(
     of_folder_id: int | None = Query(None),
     tags: list[str] | None = Query(None),
     not_nude: bool = Query(False),
-    ai_media: bool = False,
     limit: int = Query(500, ge=1, le=1000),
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
@@ -738,13 +703,11 @@ async def local_items(
         "vault_local_items", account_id, type, query, sort,
         internal_folder_id, of_folder_id, tuple(parsed_tags), not_nude, limit, offset,
     )
-    if not ai_media:
-        hit, cached = read_cache.get(tables, cache_key)
-        if hit:
-            return copy.deepcopy(cached)
+    hit, cached = read_cache.get(tables, cache_key)
+    if hit:
+        return copy.deepcopy(cached)
     st = read_cache.stamp(tables)
-    where = (_listing_where(type, query, parsed_tags) + ([_not_nude()] if not_nude else [])
-             + await _ai_scope(account_id, ai_media))
+    where = _listing_where(type, query, parsed_tags) + ([_not_nude()] if not_nude else [])
 
     def _apply_common(st):
         return st.where(*where) if where else st
@@ -826,21 +789,16 @@ async def local_items(
                 if _shown(item):
                     out.append(_overlay(item))
     res = {"list": out, "hasMore": has_more, "source": "mirror"}
-    if not ai_media:
-        read_cache.store(tables, cache_key, copy.deepcopy(res), st)
+    read_cache.store(tables, cache_key, copy.deepcopy(res), st)
     return res
 
 
 
-async def _ai_scope(account_id: str, ai_media: bool) -> list:
-    return [await vault_ai_media.in_ai_media(account_id)] if ai_media else []
-
-
-async def _chip_scope(account_id: str, of_folder_id: int | None, ai_media: bool = False) -> list:
+def _chip_scope(account_id: str, of_folder_id: int | None) -> list:
     out = [VaultItem.account_id == account_id, VaultItem.removed_at.is_(None)]
     if of_folder_id is not None:
         out.append(in_of_folders([of_folder_id]))
-    return out + await _ai_scope(account_id, ai_media)
+    return out
 
 
 @router.get("/admin/vault-ai/tag-facets")
@@ -850,7 +808,6 @@ async def tag_facets(
     query: str | None = Query(None),
     of_folder_id: int | None = Query(None),
     tags: list[str] | None = Query(None),
-    ai_media: bool = False,
 ) -> dict[str, Any]:
     """The grid's tag chips: the top `vault_tags.FACET_LIMIT` tags with item counts over what the grid
     shows now (type, search, open OF folder, the chips already picked), plus `total`, the items matching
@@ -861,7 +818,7 @@ async def tag_facets(
     picked = vault_tags.parse_tags(tags)
     if allowed is not None and (of_folder_id is None or of_folder_id not in allowed):
         return {"tags": [], "total": 0, "selected": picked}
-    where = await _chip_scope(account_id, of_folder_id, ai_media) + _listing_where(type, query, picked)
+    where = _chip_scope(account_id, of_folder_id) + _listing_where(type, query, picked)
     async with get_session() as s:
         rows = (await s.execute(vault_tags.facet_rows_stmt(where))).all()
     return {"tags": [{"tag": t, "count": n} for t, n in vault_tags.count_facets(rows)],
@@ -897,7 +854,7 @@ async def folder_from_tags(payload: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail={
             "error": "reserved_name",
             "message": f"{name} is a pack rung's name; the Feet pack owns it."})
-    where = await _chip_scope(account_id, of_folder_id, bool(payload.get("ai_media"))) + _listing_where(
+    where = _chip_scope(account_id, of_folder_id) + _listing_where(
         str(payload.get("type") or "all"), payload.get("query"), picked)
     async with get_session() as s:
         ids = [int(m) for m in (await s.execute(
@@ -933,8 +890,7 @@ _BUILTIN_FOLDER_NAMES = {
 
 
 @router.get("/admin/vault-ai/of-folders")
-async def list_of_folders_from_mirror(account_id: str = Query(...),
-                                      ai_media: bool = False) -> dict[str, Any]:
+async def list_of_folders_from_mirror(account_id: str = Query(...)) -> dict[str, Any]:
     """OF folders derived from the mirror's per-item listStates — accurate
     counts (incl. folders the live vault/lists endpoint drops) with no OF call."""
     # OF's live /vault/lists lies: per-folder `hasMedia` is wrong and fresh folders can be missing; the mirror's per-item listStates match the UI.
@@ -945,14 +901,12 @@ async def list_of_folders_from_mirror(account_id: str = Query(...),
         "gif": "gifsCount", "audio": "audiosCount",
     }
     folders: dict[Any, dict[str, Any]] = {}
-    scope = await _ai_scope(account_id, ai_media)
     async with get_session() as s:
         rows = (
             await s.execute(
                 select(VaultItem.raw_json, VaultItem.kind).where(
                     VaultItem.account_id == account_id,
                     VaultItem.removed_at.is_(None),
-                    *scope,
                 )
             )
         ).all()
@@ -1061,9 +1015,6 @@ async def set_folder_price(payload: dict = Body(...)) -> dict[str, Any]:
                 VaultFolder.deleted_at.is_(None)))).first()
         if live is None:
             raise HTTPException(status_code=404, detail="not_found")
-        from vault_free_content import CREATED_BY as FREE_CREATOR
-        if cents is not None and live[1] == FREE_CREATOR:
-            raise HTTPException(status_code=400, detail={"error": "approved_free_not_priceable"})
         from vault_standard_rules import parse_key, REVIEW
         standard = parse_key(live[1])
         if cents is not None and standard and standard[1] == REVIEW:
@@ -1105,12 +1056,9 @@ async def reorder(payload: dict = Body(...)) -> dict[str, Any]:
         internal_folder = None
         of_members: set[int] | None = None
         if folder_id is not None:
-            from vault_free_content import CREATED_BY as FREE_CREATOR
             fid_int = int(folder_id)
             internal_folder = (await s.execute(select(VaultFolder.id, VaultFolder.created_by).where(
                 VaultFolder.account_id == account_id, VaultFolder.id == fid_int))).first()
-            if internal_folder and internal_folder[1] == FREE_CREATOR:
-                raise HTTPException(status_code=400, detail={"error": "use_approved_free_folder"})
             if internal_folder is None and rows:
                 from vault_of_folders_decide import parse_folder_ids
                 item_rows = (await s.execute(select(VaultItem.media_id, VaultItem.of_folder_ids).where(
@@ -1468,7 +1416,7 @@ async def harvest_keywords_status(account_id: str = Query(...)) -> dict[str, Any
 from vault_ai_effective import effective_value, locked_fields as _locked_fields, normalize_tags  # noqa: E402
 
 _EDITABLE_FIELDS = (
-    "description", "tags", "notes", "explicitness_tier", "suggested_caption", "suggested_script",
+    "description", "tags", "explicitness_tier", "suggested_caption", "suggested_script",
     # The exposure flags, editable wherever an item is editable rather than
     # only inside the review modal. They decide the folder, the price and
     # whether something may be mass-sent, so an operator who spots a wrong one
@@ -1479,7 +1427,8 @@ _EDITABLE_FIELDS = (
     *vault_ai_brief.OVER_KEYS.values(),
     # Operator-set PPV price for this media, in CENTS. The AI never writes this
     # (vision classifies explicitness_tier instead — PLAN correction #3); it is
-    # an operator choice. A fresh Composer draft can start at the highest suggestion.
+    # purely an operator choice, and the Composer prices an attachment set at the
+    # MAX suggested price across the selection.
     "suggested_price_cents",
     "jev",
 )
@@ -1494,7 +1443,6 @@ def _item_edit_view(item: VaultItem, locked: list[str]) -> dict[str, Any]:
         "id": item.media_id,
         "kind": item.kind,
         "description": effective_value(item, "description"),
-        "notes": item.notes,
         "video_description": item.video_description,
         "tags": tags,
         "explicitness_tier": effective_value(item, "explicitness_tier"),
@@ -1531,7 +1479,7 @@ async def edit_item(media_id: int, payload: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail={"error": "no_editable_fields"})
     await assert_media_visible(account_id, media_id)
 
-    async with immediate_session() as s:
+    async with get_session() as s:
         item = await s.get(VaultItem, (account_id, media_id))
         if item is None:
             raise HTTPException(
@@ -1543,13 +1491,14 @@ async def edit_item(media_id: int, payload: dict = Body(...)) -> dict[str, Any]:
             .where(VaultItem.account_id == account_id, VaultItem.media_id == media_id)
             .values(**col_vals)
         )
-        # Project this edit while the transaction still owns the row.
+        await s.commit()
+        # Re-read through the ORM so effective_value resolves the fresh columns.
+        item = await s.get(VaultItem, (account_id, media_id))
         await s.refresh(item)
         locked_out = sorted(_locked_fields(item))
         view = _item_edit_view(item, locked_out)
-    if set(fields) - {"suggested_price_cents", "notes"}:
-        from vault_standard_folders import after_analysis
-        await after_analysis(account_id, media_id)
+    from vault_standard_folders import after_analysis
+    await after_analysis(account_id, media_id)
     return {"item": view, "locked": locked_out}
 
 
@@ -1614,8 +1563,6 @@ def _edit_values(item: VaultItem, edits: dict[str, Any]) -> dict[str, Any]:
                   keep_tier=vault_jev_flags.TIER_COLUMN in edits)
     col_vals["operator_overrides_json"] = json.dumps(overrides, ensure_ascii=False)
     col_vals["locked_fields_json"] = json.dumps(sorted(locked))
-    if {"tags", "description", "notes"} & edits.keys():
-        col_vals["search_text"] = vault_tags.rebuild_search_text(item, col_vals)
     return col_vals
 
 
@@ -1667,8 +1614,8 @@ def _import_edits(item: VaultItem, meta: dict[str, Any]) -> dict[str, Any]:
     replacing them — a re-import of media the AI has already described must not
     wipe its tags — and they go FIRST: the stored list is capped at 12, and an
     item that already had 12 tags would otherwise keep all of its own and drop
-    every one the operator just typed. Notes and prices supplied on upload use
-    the same storage as later agency edits."""
+    every one the operator just typed. `notes` is not an edit (it has no
+    override+lock contract); `apply_import_meta` writes it as a plain column."""
     add = [*(meta.get("hashtags") or []),
            *("@" + h for h in (meta.get("tag_creators") or []))]
     edits: dict[str, Any] = {}
@@ -1679,8 +1626,6 @@ def _import_edits(item: VaultItem, meta: dict[str, Any]) -> dict[str, Any]:
         edits["tags"] = [*add, *(have if isinstance(have, list) else [])]
     if meta.get("price_cents") is not None:
         edits["suggested_price_cents"] = meta["price_cents"]
-    if meta.get("notes"):
-        edits["notes"] = meta["notes"]
     return edits
 
 
@@ -1705,6 +1650,8 @@ async def apply_import_meta(account_id: str, metas: dict[int, dict]) -> dict[str
                             media_id, e.detail)
                 why.append(f"a value was refused ({e.detail})")
                 continue
+            if notes := meta.get("notes"):
+                col_vals["notes"] = notes
             if not col_vals:
                 continue
             await s.execute(

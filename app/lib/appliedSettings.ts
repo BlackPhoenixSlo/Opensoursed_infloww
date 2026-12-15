@@ -1,8 +1,8 @@
 "use client";
 
 
-import { useCallback } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+import { keepPreviousData, skipToken, useQuery } from "@tanstack/react-query";
 
 import { cellMode } from "@/lib/cellFlag";
 import { loadCellMap } from "@/lib/cellMap";
@@ -12,8 +12,8 @@ import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { zoneOffsetNow } from "@/lib/creatorClock";
 import { browserTimeZone, type WeekStart } from "@/lib/shiftsClock";
 
-export type FeatureFlag = "fansly_manager" | "fanvue_manager" | "leak_tracker" | "privacy_manager" | "training";
-export type FeatureFlags = Record<Exclude<FeatureFlag, "training">, boolean> & { training?: boolean };
+export type FeatureFlag = "fansly_manager" | "fanvue_manager" | "leak_tracker" | "privacy_manager";
+export type FeatureFlags = Record<FeatureFlag, boolean>;
 
 export interface AppliedSettings {
   /** `null` zones mean "use the browser's". `hide_trial_popup`: Settings › Preferences "Disable free trial popup". */
@@ -44,9 +44,35 @@ export function appliedQuery(principalId: string, accountId: string | null) {
   };
 }
 
+const IDLE_CONTROL_KEY = ["applied-settings-control-idle"] as const;
+
 export function useAppliedSettings() {
+  const principalId = usePrincipalId();
   const { accountId } = useScope();
-  return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId));
+  const q = useQuery<AppliedSettings>(appliedQuery(principalId, accountId));
+  const controlRead = cellMode() && accountId !== null;
+  const control = useQuery<AppliedSettings>({
+    ...(controlRead
+      ? appliedQuery(principalId, null)
+      : { queryKey: IDLE_CONTROL_KEY, queryFn: skipToken }),
+    placeholderData: undefined,
+    enabled: controlRead,
+    subscribed: controlRead,
+  });
+  const leak = controlRead ? control.data?.flags?.leak_tracker : undefined;
+  const qData = controlRead ? q.data : undefined;
+  const data = useMemo(
+    () => (qData && leak !== undefined && leak !== qData.flags?.leak_tracker
+      ? { ...qData, flags: { ...qData.flags, leak_tracker: leak } }
+      : qData),
+    [qData, leak],
+  );
+  return useMemo(() => {
+    if (!controlRead) return q;
+    if (control.isPending) return control;
+    if (!q.data || !data || data === q.data) return q;
+    return { ...q, data };
+  }, [controlRead, q, control, data]);
 }
 
 export function useAppliedSettingsAfterMount(enabled: boolean): { settings?: AppliedSettings; failed: boolean; retry: () => void; key: string } {

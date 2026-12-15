@@ -15,7 +15,7 @@ from automations import full_ai_live
 from automations.full_ai_config import DEFAULTS
 from automations.welcome_chatter_for_info import _EXTRACT_FIELDS
 from db.engine import get_session
-from db.models import AccountAiConfig, AiDecision, AutomationRule, Fan, VaultFolderItem, VaultItem
+from db.models import AccountAiConfig, AiDecision, AutomationRule, Fan
 
 for _k, _v in (("NANOGPT_API_KEY", "test-nanogpt-house-key"), ("OPENROUTER_API_KEY", "test-openrouter-house-key"),
                ("DEEPSEEK_API_KEY", "test-deepseek-house-key")):
@@ -105,19 +105,6 @@ async def fan_row(aid: str, fan: int, **cols) -> None:
 async def get_fan(aid: str, fan: int) -> Fan | None:
     async with get_session() as s:
         return await s.get(Fan, (aid, fan))
-
-
-async def approve_free(aid: str, media_ids) -> None:
-    import vault_free_content
-    from sqlalchemy.dialects.sqlite import insert
-    fid = await vault_free_content.ensure_folder(aid)
-    async with get_session() as s:
-        for mid in media_ids:
-            await s.execute(insert(VaultItem).values(account_id=aid, media_id=mid, kind="photo",
-                                                     created_at=datetime.utcnow()).on_conflict_do_update(
-                index_elements=["account_id", "media_id"], set_={"removed_at": None}))
-            await s.execute(insert(VaultFolderItem).values(account_id=aid, folder_id=fid, media_id=mid)
-                            .on_conflict_do_nothing())
 
 
 async def clear_pause(aid: str, fan: int) -> None:
