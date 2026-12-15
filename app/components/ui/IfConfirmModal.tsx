@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { IfButton, IfInput } from "@/components/ui/ifControls";
@@ -10,6 +10,7 @@ export type Ask = {
   id: number;
   alert: boolean;
   message: string;
+  body?: ReactNode;
   confirmLabel?: string;
   danger?: boolean;
   focusCancel?: boolean;
@@ -64,6 +65,8 @@ function AskModal({ ask, answer }: { ask: Ask; answer: (ok: boolean, value?: str
             onFocus={(e) => e.currentTarget.select()}
           />
         </form>
+      ) : ask.body ? (
+        <div id={msgId}>{ask.body}</div>
       ) : (
         <p id={msgId} className="whitespace-pre-line break-words">{ask.message}</p>
       )}

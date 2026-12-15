@@ -17,8 +17,9 @@ beforeEach(() => resetComposerHarness());
 afterEach(() => cleanup());
 
 const LINE = "mmm gut zu wissen dass du mich das machen lässt";
+const SENT = "Mmm gut zu wissen dass du mich das machen lässt 😘";
 const history: OFMessage[] = [
-  { id: 1, text: `<p>${LINE}</p>`, fromUser: { id: 100 } as OFMessage["fromUser"], createdAt: new Date(Date.now() - 60_000).toISOString(), media: [] },
+  { id: 1, text: `<p>${SENT}</p>`, fromUser: { id: 100 } as OFMessage["fromUser"], createdAt: new Date(Date.now() - 60_000).toISOString(), media: [] },
   { id: 2, text: "ok", fromUser: { id: 100 } as OFMessage["fromUser"], createdAt: new Date().toISOString(), media: [] },
 ];
 const priorSend = (text: string) => findPriorSend(text, history, 100, { 1: {
@@ -38,7 +39,10 @@ describe("Composer: already-sent warning", () => {
     const { user, onSend } = await setup();
     await user.type(textbox(), `${LINE}!!{Enter}`);
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain("Already sent to Anna 1 min ago by 003. Send again?");
+    expect(dialog.querySelector("strong")?.textContent).toBe("Sent");
+    expect(dialog.querySelector("em")?.textContent).toBe(`"${SENT}"`);
+    expect(dialog.textContent).toContain("1 min ago by 003");
+    expect(dialog.textContent).toContain("Send again?");
     await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBe(document.activeElement));
     await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

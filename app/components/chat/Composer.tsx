@@ -70,6 +70,7 @@ import { holdDraftExtras, holdStaleReload } from "@/lib/staleTab";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { priorSendQuestion, type PriorSend } from "./priorSend";
+import { PriorSendBody } from "./PriorSendBody";
 import { useLazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { richTextEditorMod, vaultPickerMod } from "./chatChunks";
 import { gifPickerStripMod, ppvSectionMod } from "./chatSurfaceChunks";
@@ -310,7 +311,9 @@ export const Composer = memo(function Composer({
     }
     const prior = priorSend?.(body);
     if (prior) {
-      const again = await ifConfirm(priorSendQuestion(prior, fanName), { confirmLabel: "Send anyway", focusCancel: true });
+      const again = await ifConfirm(priorSendQuestion(prior), {
+        body: <PriorSendBody prior={prior} />, confirmLabel: "Send anyway", focusCancel: true,
+      });
       if (!again) return;
       const live = liveRef.current?.() ?? null;
       if (!live || !sameIntent(live.intent, intent)) {

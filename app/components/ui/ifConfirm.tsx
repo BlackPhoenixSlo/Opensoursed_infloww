@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { useLazyModuleState } from "@/lib/lazyModule";
@@ -10,7 +10,10 @@ import type { Ask } from "./IfConfirmModal";
 let enqueue: ((ask: Ask) => void) | null = null;
 let nextId = 0;
 
-export function ifConfirm(message: string, opts: { confirmLabel?: string; danger?: boolean; focusCancel?: boolean } = {}): Promise<boolean> {
+export function ifConfirm(
+  message: string,
+  opts: { confirmLabel?: string; danger?: boolean; focusCancel?: boolean; body?: ReactNode } = {},
+): Promise<boolean> {
   const push = enqueue;
   if (!push) return Promise.resolve(window.confirm(message));
   return new Promise((resolve) => push({ id: ++nextId, alert: false, message, ...opts, resolve }));

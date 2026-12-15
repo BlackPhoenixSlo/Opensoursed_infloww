@@ -6,6 +6,7 @@ import { ofPlainText } from "@/lib/ofRichText";
 import { resolveSide } from "./messageListParts";
 
 export interface PriorSend {
+  text: string;
   at: string;
   by: string | null;
 }
@@ -37,12 +38,15 @@ export function findPriorSend(
     const entry = attribution?.[String(m.id)];
     if (entry?.unsent_at) continue;
     if (!m.text || normalize(m.text) !== want) continue;
-    return { at: m.createdAt, by: entry?.display_name || entry?.sender_name || null };
+    return { text: ofPlainText(m.text).trim(), at: m.createdAt, by: entry?.display_name || entry?.sender_name || null };
   }
   return null;
 }
 
-export function priorSendQuestion(prior: PriorSend, fanName: string | null, now = Date.now()): string {
-  const when = fmtAgo(prior.at, now);
-  return `Already sent to ${fanName || "this fan"}${when ? ` ${when}` : ""}${prior.by ? ` by ${prior.by}` : ""}. Send again?`;
+export function priorSendMeta(prior: PriorSend, now = Date.now()): string {
+  return [fmtAgo(prior.at, now), prior.by && `by ${prior.by}`].filter(Boolean).join(" ");
+}
+
+export function priorSendQuestion(prior: PriorSend): string {
+  return `Sent "${prior.text}"\nSend again?`;
 }

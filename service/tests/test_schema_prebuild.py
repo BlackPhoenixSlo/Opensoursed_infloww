@@ -297,3 +297,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def test_prebuild_index_cap_stays_under_the_live_relays_write_wait():
+    from db import prebuild
+    assert 0 < prebuild.DEFAULT_STMT_TIMEOUT_S < 30

@@ -18,8 +18,9 @@ from automations._reserved_scripts import is_reserved_name
 from jsonsafe import load_json
 from vault_ai_vision_decide import DESCRIBE_TARGET, coverage as _coverage
 
-__all__ = ["DESCRIBE_TARGET", "roles", "effective", "fillable", "fillable_rows", "build_shoots", "plan",
-           "plan_over_vault", "plan_from_vault", "sequence_media_ids", "writes", "fingerprint", "undo_check"]
+__all__ = ["DESCRIBE_TARGET", "roles", "effective", "fillable", "fillable_rows", "pickable", "distinct",
+           "build_shoots", "plan", "plan_over_vault", "plan_from_vault", "sequence_media_ids", "writes",
+           "fingerprint", "undo_check"]
 
 CHAT, FREE, PAID = "chat", "free_media", "paid_media"
 MAX_PHOTOS = 4
@@ -150,6 +151,14 @@ def fillable_rows(items: Iterable[Mapping[str, Any]], *, account_id: str,
     return out
 
 
+def pickable(items: Iterable[Mapping[str, Any]], *, account_id: str, standard_folders: bool = True,
+             solo_sequences: bool = True) -> tuple[dict[int, dict[str, Any]], Callable[[int], int | None]]:
+    pool = {int(r["media_id"]): r for r in fillable_rows(items, account_id=account_id,
+                                                          standard_folders=standard_folders,
+                                                          solo_sequences=solo_sequences)}
+    return pool, functools.cache(lambda m: _list_cents(pool[m]))
+
+
 def _run_sync(coro: Any) -> Any:
     try:
         coro.send(None)
@@ -232,6 +241,19 @@ class _Dupes:
         for m in owned:
             out.update(self.of.get(int(m), (int(m),)))
         return out
+
+    def distinct(self, ids: Iterable[int]) -> list[int]:
+        seen: set[int] = set()
+        out = []
+        for m in map(int, ids):
+            if m not in seen:
+                seen |= self.expand([m])
+                out.append(m)
+        return out
+
+
+def distinct(ids: Iterable[int], groups: list[list[int]]) -> list[int]:
+    return _Dupes(groups).distinct(ids)
 
 
 def _list_cents(item: Mapping[str, Any]) -> int | None:
@@ -567,10 +589,8 @@ def plan(rows: Iterable[Mapping[str, Any]], shoots: Iterable[Mapping[str, Any]],
     if all(o["keep"] for o in opts if o["role"] in (FREE, PAID)):
         return done("already_filled")
 
-    pool = {int(r["media_id"]): r for r in fillable_rows(items, account_id=account_id,
-                                                          standard_folders=standard_folders,
-                                                          solo_sequences=solo_sequences)}
-    cents = functools.cache(lambda m: _list_cents(pool[m]))
+    pool, cents = pickable(items, account_id=account_id, standard_folders=standard_folders,
+                           solo_sequences=solo_sequences)
     kept = [m for o in opts if o["keep"] for m in (*o["media"], *o["previews"])]
     dx = _Dupes(groups)
     reserved = dx.expand(kept)
@@ -582,13 +602,9 @@ def plan(rows: Iterable[Mapping[str, Any]], shoots: Iterable[Mapping[str, Any]],
         for m in [int(r["media_id"]) for r in sh.get("items") or []] + [int(m) for m in sh.get("overflow") or []]:
             shoot_of.setdefault(m, n)
         near.update(int(m) for m in sh.get("near_dupes") or [])
-    seen: set[int] = set()
-    rows_in = []
-    for r in sorted((r for m, r in pool.items() if m not in near and r["why"]["rung"] is not None),
-                    key=lambda r: (int(r["media_id"]) not in shoot_of, vault_scripts._script_sort_key(r))):
-        if int(r["media_id"]) not in seen:
-            seen |= dx.expand([r["media_id"]])
-            rows_in.append(r)
+    live_rows = (r for m, r in pool.items() if m not in near and r["why"]["rung"] is not None)
+    rows_in = [pool[m] for m in dx.distinct(int(r["media_id"]) for r in sorted(
+        live_rows, key=lambda r: (int(r["media_id"]) not in shoot_of, vault_scripts._script_sort_key(r))))]
     ordered = sorted(rows_in, key=vault_scripts._script_sort_key)
     reads = functools.cache(lambda m: answers(pool[m]["fields"]))
 

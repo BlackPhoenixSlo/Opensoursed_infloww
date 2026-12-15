@@ -5,7 +5,7 @@ set -uo pipefail
 
 C="${1:-}"
 [ -n "$C" ] || { echo "usage: deploy/prebuild-db.sh <relay container> [image] [db path]" >&2; exit 2; }
-PREBUILD_S="${PREBUILD_S:-600}"
+PREBUILD_S="${PREBUILD_S:-1200}"
 P="oi-prebuild-$C"
 say() { printf 'prebuild %s: %s\n' "$C" "$*"; }
 t0=$(date +%s)
