@@ -300,7 +300,7 @@ def case_18_bearer_to_legacy_cell_reads_and_writes_as_on_box() -> None:
     finally:
         legacy.clear()
     assert "accounts" in got and _ids(got["accounts"], "id") == sorted([x.A, x.B]), (got, asked)
-    assert to02 and not any(h.get("authorization") for h in to02), to02
+    assert to02 and all(h.get("authorization") == f"Bearer {tok}" for h in to02), to02
     assert to03 and not any(h.get("authorization") for h in to03), to03
     claims, why = x.actor_token.verify(cookie.split("=", 1)[1])
     assert claims is not None and claims.accounts == frozenset({x.B}) and claims.tok == (claims.tok[0], "legacy", "full"), (
@@ -455,6 +455,268 @@ def case_18_mcp_bearer() -> None:
             assert r.status_code == 200, r.text
             out[mode] = r.json()["result"]["structuredContent"]
     assert _ids(out["ctl"]["accounts"], "id") == _ids(out["box"]["accounts"], "id") == sorted([x.A, x.B]), out
+
+
+def case_f1_master_bearer_mixed_fleet_stays_agency_scoped() -> None:
+    with x.ENGINE.begin() as c:
+        c.execute(text("UPDATE users SET is_admin = 1 WHERE id = :u"), {"u": x.OWNER})
+        c.execute(text("INSERT OR IGNORE INTO users (id, username, password, created_at, last_seen_at, is_admin)"
+                       " VALUES ('u-other', 'other', 'x', '2026-01-01', '2026-01-01', 0)"))
+        c.execute(text("INSERT OR IGNORE INTO accounts (id, nickname, is_active_default) VALUES ('950839700124344399', 'foreign', 0)"))
+        c.execute(text("INSERT OR IGNORE INTO user_accounts (user_id, account_id, created_at)"
+                       " VALUES ('u-other', '950839700124344399', '2026-01-01')"))
+    (x._SESSIONS["s02"] / "accounts" / "950839700124344399").mkdir(parents=True, exist_ok=True)
+    (x._SESSIONS["s02"] / "accounts" / "950839700124344399" / "meta.json").write_text(
+        json.dumps({"id": "950839700124344399", "nickname": "foreign"}))
+    try:
+        tok = _bearer()
+        def mixed(doc):
+            doc["cells"]["s03"]["legacy"] = True
+            doc["accounts"]["onlyfans:950839700124344399"] = "s02"
+        with _control(), _placed(mixed):
+            with x._env("s02", **{**x._CELL_ENV, "OI_ACCOUNTS": f"onlyfans:{x.A},onlyfans:950839700124344399"}):
+                pass
+            got = _mcp(tok, "creators_list", {})["structuredContent"]
+        assert "950839700124344399" not in _ids(got["accounts"], "id"), got
+    finally:
+        with x.ENGINE.begin() as c:
+            c.execute(text("UPDATE users SET is_admin = 0 WHERE id = :u"), {"u": x.OWNER})
+            c.execute(text("DELETE FROM user_accounts WHERE account_id = '950839700124344399'"))
+            c.execute(text("DELETE FROM accounts WHERE id = '950839700124344399'"))
+
+
+def case_f2_legacy_parts_excludes_revoked_creator() -> None:
+    import report_recipe as rr
+    from agency_context import AgencyContext
+    tok = x.actor_token.mint("user", x.OWNER, ggen=1, accounts=frozenset({x.A}))
+    ctx = AgencyContext(agency_user_id=x.OWNER, employee_id=None, is_owner=True, is_master=False)
+    with x._env("s02", **{**x._CELL_ENV, "OI_ACCOUNTS": f"onlyfans:{x.A},onlyfans:{x.B}"}):
+        token = x.cell_mode._front.set(True)
+        utok = x.auth._request_user.set(x.auth.AuthedUser(x.OWNER, "owner", frozenset({x.A}), False))
+        try:
+            p = asyncio.run(rr.parts(ctx, RECIPE, merge=True))
+        finally:
+            x.auth._request_user.reset(utok)
+            x.cell_mode._front.reset(token)
+    assert p.ids == [x.A] and list(p.names["creator"]) == [x.A], (p.ids, p.names)
+    assert tok
+
+
+def case_f6_control_owned_creator_included_in_fanout_and_reports() -> None:
+    import account_health
+    import shutil
+    asyncio.run(account_health.clear_session_dead(x.B))
+    src = x._SESSIONS["s02"] / "accounts" / x.A
+    dst = x._SESSIONS["ctl"] / "accounts" / x.A
+    if not dst.exists():
+        shutil.copytree(src, dst)
+    def on_ctl(doc):
+        doc["cells"].pop("s02", None)
+        doc["accounts"][f"onlyfans:{x.A}"] = "ctl"
+        doc["cells"]["ctl"] = {"role": "control", "relay": "127.0.0.1:1", "epoch": 1}
+    try:
+        with x._env("ctl", **{**CTL_ENV, "OI_ACCOUNTS": f"onlyfans:{x.A}"}), _placed(on_ctl):
+            x.actor_token.DATA = False
+            asked.clear()
+            accts = _tool("creators_list", {})
+            rep_all = _tool("report_run", {"recipe": RECIPE})
+            asked.clear()
+            rep_one = _tool("report_run", {"recipe": {**RECIPE, "creators": [x.A]}})
+        assert _ids(accts["accounts"], "id") == sorted([x.A, x.B]), accts
+        assert sorted(rep_all["data_only"]["rows"]) == sorted([["n0", 10.0], ["n1", 20.0]]), rep_all
+        assert rep_one["data_only"]["rows"] == [["n0", 10.0]] and asked == [], (rep_one, asked)
+    finally:
+        if dst.exists():
+            shutil.rmtree(dst)
+
+
+def case_f8_active_subs_source_matches_box_on_mixed_cells() -> None:
+    r_a = httpx.Response(200, json={"active_subs_source": "subscription_expires_at",
+                                    "per_model": [{"account_id": x.A, "total_revenue_cents": 1000,
+                                                   "active_subs_count": 5, "arpu_cents": 200, "currency": "USD"}]})
+    r_b = httpx.Response(200, json={"active_subs_source": "transactions_31d",
+                                    "per_model": [{"account_id": x.B, "total_revenue_cents": 2000,
+                                                   "active_subs_count": 4, "arpu_cents": 500, "currency": "USD"}]})
+    merged = cell_fanout.merge("/admin/stats/per-model", [("s02", r_a), ("s03", r_b)]).json()
+    by_id = {r["account_id"]: r for r in merged["per_model"]}
+    assert merged["active_subs_source"] == "subscription_expires_at"
+    assert by_id[x.A]["active_subs_count"] == 5 and by_id[x.A]["arpu_cents"] == 200
+    assert by_id[x.B]["active_subs_count"] == 0 and by_id[x.B]["arpu_cents"] is None, by_id[x.B]
+
+
+def case_f9_f10_report_eur_reask_and_window_mismatch() -> None:
+    import report_cells
+    import report_recipe as rr
+
+    eur = {"frm": x.FROM, "to": x.TO, "tz": "UTC", "ids": [x.A], "currency": "USD", "native_currency": "EUR",
+           "mixed": False, "cells": [], "notes": [], "subtotals": [{"currency": "EUR", "cents": 500}],
+           "names": {"creator": [[x.A, "n0"]]}}
+    empty = {"frm": x.FROM, "to": x.TO, "tz": "UTC", "ids": [], "currency": "USD", "native_currency": "USD",
+             "mixed": False, "cells": [], "notes": [], "subtotals": None, "names": {"creator": []}}
+    skew = {**empty, "frm": "2026-10-31"}
+
+    async def fail_reask(doc, sid, raw, headers, *, merge, **kw):
+        if not merge:
+            raise cell_fanout.CellDown("down on re-ask")
+        return eur if sid == "s02" else empty
+
+    async def skewed(doc, sid, raw, headers, *, merge, **kw):
+        return eur if sid == "s02" else skew
+
+    async def no_actor(_doc):
+        return {}
+
+    real_ask, real_actor = report_cells._ask, cell_fanout.actor_cookie
+    cell_fanout.actor_cookie = no_actor
+    try:
+        report_cells._ask = fail_reask
+        with _control():
+            try:
+                asyncio.run(report_cells.merged(RECIPE))
+                raise AssertionError("expected 503 when EUR one-Creator re-ask fails")
+            except rr.RecipeError as e:
+                assert e.status == 503, e
+        report_cells._ask = skewed
+        with _control():
+            p = asyncio.run(report_cells.merged(RECIPE))
+        assert any("s03" in n for n in p.notes), p.notes
+    finally:
+        report_cells._ask, cell_fanout.actor_cookie = real_ask, real_actor
+
+
+def case_f11_parts_requires_control_token_and_guards_concurrency() -> None:
+    import report_recipe as rr
+    with x._cell("s02", True):
+        x.client.cookies.clear()
+        x.client.cookies.set(x.actor_token.COOKIE, x.actor_token.mint("user", x.OWNER, ggen=1))
+        r = x.client.post("/admin/reports/run", json={"recipe": RECIPE, "format": "parts"})
+        assert r.status_code == 403, (r.status_code, r.text[:200])
+        rr._running.add(f"s02:{x.OWNER}")
+        try:
+            r2 = x.client.post("/admin/reports/run", json={"recipe": RECIPE, "format": "parts"},
+                               headers={"X-Cell-Internal": x.actor_token.mint_service("report_parts")})
+        finally:
+            rr._running.discard(f"s02:{x.OWNER}")
+        assert r2.status_code == 429, (r2.status_code, r2.text[:200])
+
+
+def case_f12_f13_f16_f17_fanout_guards() -> None:
+    seen_timeouts: list[tuple[str, httpx.Timeout]] = []
+    real_ask = cell_fanout.ask
+
+    async def spy_ask(doc, sid, method, path, *, headers, params=None, json=None, timeout=cell_fanout.ASK_TIMEOUT):
+        seen_timeouts.append((path, timeout))
+        return httpx.Response(200, json={"ok": True})
+
+    send_tool = next(t for t in td.TOOLS if t.effect == "send")
+    cell_fanout.ask = spy_ask
+    try:
+        with _control():
+            _tool("fan_chat", {"account_id": x.A, "fan_id": 7})
+            asyncio.run(cell_fanout.send(
+                send_tool,
+                td.Request(send_tool.method, send_tool.path, {}, None, {"X-Account-Id": x.A}),
+                _creds(),
+            ))
+    finally:
+        cell_fanout.ask = real_ask
+    assert seen_timeouts[0][1] == cell_fanout.ASK_TIMEOUT, seen_timeouts
+    assert seen_timeouts[1][1] == cell_fanout.SEND_TIMEOUT, seen_timeouts
+
+    bad_html = httpx.Response(200, text="<html>oops</html>")
+    bad_shape = httpx.Response(200, json={"unexpected": 1})
+    res = cell_fanout.merge("/admin/accounts", [("s02", bad_html), ("s03", bad_shape)])
+    assert res.status_code == 503, (res.status_code, res.text)
+
+    scopes = cell_fanout.cell_mode.scope_rows()
+    for t in td.TOOLS:
+        if "account_id" not in t.args.model_json_schema().get("required", ()):
+            sc = (scopes.get(f"{t.method} {t.path}") or {}).get("scope")
+            assert (sc in ("agency", "public", "cell_local")
+                    or (t.method == "GET" and t.path in cell_fanout.MERGED)
+                    or t.path == "/admin/reports/run"), (t.name, sc)
+
+    doc = {"cells": {"s02": {"role": "data"}, "s03": {"role": "data"}},
+           "accounts": {f"onlyfans:{x.A}": "s02", f"fansly:{x.A}": "s03"}}
+    assert cell_fanout.owner(doc, x.A) == "s02"
+    ambig = {"cells": {"s02": {"role": "data"}, "s03": {"role": "data"}},
+             "accounts": {"fansly:999999999999999999": "s02", "fanvue:999999999999999999": "s03"}}
+    try:
+        cell_fanout.owner(ambig, "999999999999999999")
+        raise AssertionError("expected CellDown on ambiguous multi-platform placement")
+    except cell_fanout.CellDown:
+        pass
+
+
+def case_af1_af4_report_partitions_creators_and_spans_legacy_plus_modern() -> None:
+    import account_health
+    asyncio.run(account_health.clear_session_dead(x.B))
+    def mixed(doc):
+        doc["cells"]["s03"]["legacy"] = True
+    with _control(), _placed(mixed):
+        asked.clear()
+        out = _tool("report_run", {"recipe": {**RECIPE, "creators": [x.A, x.B]}})
+    assert sorted(out["data_only"]["rows"]) == sorted([["n0", 10.0], ["n1", 20.0]]), (out, asked)
+
+
+def case_af2_fanout_enforces_control_grants_before_dispatch_and_on_merge() -> None:
+    utok = x.auth._request_user.set(x.auth.AuthedUser(x.OWNER, "owner", frozenset({x.A}), False))
+    try:
+        with _control():
+            asked.clear()
+            r = asyncio.run(cell_fanout.send(
+                next(t for t in td.TOOLS if t.name == "fan_chat"),
+                td.Request("GET", "/admin/chats/7/messages", {"account_id": x.B}, None, {"X-Account-Id": x.B}),
+                _creds(),
+            ))
+        assert r.status_code == 403 and asked == [], (r.status_code, asked)
+    finally:
+        x.auth._request_user.reset(utok)
+    res = cell_fanout.merge(
+        "/admin/accounts",
+        [("s02", httpx.Response(200, json={"accounts": [{"id": x.A}, {"id": x.B}], "watchers": []}))],
+        allowed=frozenset({x.A}),
+    ).json()
+    assert [a["id"] for a in res["accounts"]] == [x.A], res
+
+
+def case_af8_af9_send_carries_op_id_and_post_connect_write_is_uncertain() -> None:
+    import ultra_decide as ud
+    write_tool = next(t for t in td.TOOLS if t.effect == "write" and t.name == "of_folder_create")
+    real_ask = cell_fanout.ask
+    async def timeout_ask(*a, **kw):
+        raise httpx.ReadTimeout("slow")
+    async def conn_ask(*a, **kw):
+        raise httpx.ConnectError("down")
+    try:
+        cell_fanout.ask = timeout_ask
+        with _control():
+            r_unc = asyncio.run(cell_fanout.send(
+                write_tool, td.Request("POST", write_tool.path, {}, {"name": "x"}, {"X-Account-Id": x.A}), _creds()))
+        assert ud.outcome("write", td.shape_result(write_tool, r_unc.status_code, r_unc.json())) == "uncertain", r_unc.json()
+        cell_fanout.ask = conn_ask
+        with _control():
+            r_fail = asyncio.run(cell_fanout.send(
+                write_tool, td.Request("POST", write_tool.path, {}, {"name": "x"}, {"X-Account-Id": x.A}), _creds()))
+        assert ud.outcome("write", td.shape_result(write_tool, r_fail.status_code, r_fail.json())) == "failed", r_fail.json()
+    finally:
+        cell_fanout.ask = real_ask
+
+    seen_headers: list[dict[str, str]] = []
+    send_tool = next(t for t in td.TOOLS if t.name == "post_create")
+    real_send, real_plan = toolbox._send, toolbox._plan_send
+    async def cap_send(t, req, creds):
+        seen_headers.append(dict(req.headers))
+        return 200, {"id": 1}
+    async def allow_plan(*a, **kw):
+        return True
+    toolbox._send, toolbox._plan_send = cap_send, allow_plan
+    try:
+        asyncio.run(toolbox.call(send_tool, {"account_id": x.A, "text": "hi"}, _creds(),
+                                 plan_step="p1:s1", plan_owner=x.OWNER))
+    finally:
+        toolbox._send, toolbox._plan_send = real_send, real_plan
+    assert seen_headers and seen_headers[0].get("X-Op-Id") == "ultra:p1:s1", seen_headers
 
 
 if __name__ == "__main__":

@@ -79,6 +79,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/health",       destination: `${RELAY_URL}/health` },
       { source: "/livez",        destination: `${RELAY_URL}/livez` },
+      { source: "/readyz",       destination: `${RELAY_URL}/readyz` },
       { source: "/admin/:path*", destination: `${RELAY_URL}/admin/:path*` },
       // Must be reachable before the share-token gate (relay exempts /auth/* and /chatter/* too).
       { source: "/auth/:path*",  destination: `${RELAY_URL}/auth/:path*` },

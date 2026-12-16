@@ -117,7 +117,10 @@ def _env(sw: Switch) -> tuple[Any, bool]:
     if raw is None:
         return sw.default, False
     try:
-        return sw.parse_env(raw), True
+        v = sw.parse_env(raw)
+        if sw.kind != "bool":
+            v = coerce(sw, v)
+        return v, True
     except (TypeError, ValueError, OverflowError):
         if (sw.env, raw) not in _warned_env:
             _warned_env.add((sw.env, raw))

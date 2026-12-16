@@ -14,6 +14,7 @@ from boot_defer import PROBE_PATHS
 from db.engine import get_session
 from employee_groups_api import subtree_employee_ids
 from employees import AgencyContext, agency_contexts, cached_agency_contexts, agency_employee_ids, remember_chatter_employee, teammate_ids
+import send_ops
 from send_ops import cells
 from settings_schema import (  # noqa: F401 (REVENUE_CARD_KEYS: this module's API too)
     BUILT_IN_ROLE_DEFAULTS, BUILT_IN_ROLE_IDS, CARD_KEYS, DASHBOARD_CARDS, RETIRED_FENCED_ROLE_IDS,
@@ -506,7 +507,7 @@ def route_pages(path: str, method: str) -> tuple[str, ...] | None:
         if cell_method is None:
             matches = _matches(prefix, path)
         else:
-            matches = path == prefix and method == cell_method and cells()
+            matches = path == prefix and method == cell_method and (cells() or send_ops.legacy_front())
         if matches:
             if method in _READS:
                 return pages

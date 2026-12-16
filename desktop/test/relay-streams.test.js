@@ -84,6 +84,44 @@ test("stop closes every stream and a late map answer opens none", async () => {
   assert.deepEqual(s.keys(), []);
 });
 
+test("kick replans when placement or actor changes, restarting clients on actor switch", async () => {
+  const { s, made } = harness([
+    { status: 200, body: { actor: "user:a", cells: ["s02"], accounts: [{ account_id: "1", cell: "s02" }] } },
+    { status: 200, body: { actor: "user:b", cells: ["s02", "s03"], accounts: [{ account_id: "2", cell: "s03" }] } },
+    { status: 200, body: { actor: "user:c", cells: ["s03"], accounts: [{ account_id: "3", cell: "s03" }] } },
+  ]);
+  await s.restart();
+  assert.deepEqual(s.keys(), ["s02"]);
+  await s.kick();
+  assert.deepEqual(s.keys(), ["s03"]);
+  assert.equal(made[0].stopped, 1);
+  const s03First = made.find((c) => c.path.endsWith("s03"));
+  await s.kick();
+  assert.deepEqual(s.keys(), ["s03"]);
+  assert.equal(s03First.stopped, 1, "same Cell id must restart when actor changes");
+  assert.equal(made.filter((c) => c.path.endsWith("s03")).length, 2);
+});
+
+test("401/403 stops open streams and clears actor while 503 preserves them", async () => {
+  const { s, made } = harness([
+    { status: 200, body: { actor: "user:a", cells: ["s02"], accounts: [{ account_id: "1", cell: "s02" }] } },
+    { status: 503, body: null },
+    { status: 401, body: null },
+    { status: 200, body: { actor: "user:a", cells: ["s02"], accounts: [{ account_id: "1", cell: "s02" }] } },
+  ]);
+  await s.restart();
+  assert.deepEqual(s.keys(), ["s02"]);
+  await s.replan();
+  assert.deepEqual(s.keys(), ["s02"]);
+  assert.equal(made[0].stopped, 0);
+  await s.replan();
+  assert.deepEqual(s.keys(), []);
+  assert.equal(made[0].stopped, 1);
+  await s.replan();
+  assert.deepEqual(s.keys(), ["s02"]);
+  assert.equal(made.length, 2);
+});
+
 test("the same DM arriving on two Cell streams pings once", () => {
   const seen = new SeenKeys();
   const n = { id: "111:9001" };

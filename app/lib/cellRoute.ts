@@ -121,6 +121,7 @@ export const CONTROL_WRITES = [
   "POST /fleet/proxy-bindings",
   "POST /fleet/public-keys",
   "POST /fleet/public-keys/release",
+  "POST /fleet/push/prune",
   "POST /fleet/reservations",
   "POST /fleet/reservations/takeover",
   "POST /fleet/s4s/claim",

@@ -6,7 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay, toChoice, type TaggedFriendUser, type TaggedFriendUsersResp, type VaultMedia, type VaultUploadResp } from "@/lib/relay";
-import { sendKey, withRetainedOp, withStoredOp, type RetainedOps } from "@/lib/opId";
+import { sendKey, sessionStore, withRetainedOp, withStoredOp, type RetainedOps } from "@/lib/opId";
+import { sendFailureMessage } from "@/lib/sendFailure";
 import { proxyImage } from "@/lib/mediaUrl";
 import { mirrorQuery, plain, rowsOf } from "@/lib/ofMirrorData";
 import { VAULT_LISTS, vaultMediaOf } from "@/lib/ofMirrorDataQueries";
@@ -457,7 +458,7 @@ function bindVault(doc: Document, ctx: PostContext, update: (patch: Partial<Post
       .addVaultStory(vaultStoryBody(ids[0], ctx.vaultItems))
       .then(
         () => note(doc, story, "Added to story"),
-        (e) => note(doc, story, `Could not add: ${message(e)}`, true),
+        (e) => note(doc, story, sendFailureMessage(e, "story") ?? `Could not add: ${message(e)}`, true),
       )
       .finally(() => (story.disabled = false));
   };
@@ -1161,7 +1162,7 @@ export function bindPost(doc: Document, page: string, given: PostContext): () =>
       },
       (e) => {
         sync(textOf(editor));
-        note(doc, post, `Could not ${editing ? "save" : "post"}: ${message(e)}`, true);
+        note(doc, post, sendFailureMessage(e, "post") ?? `Could not ${editing ? "save" : "post"}: ${message(e)}`, true);
       },
     );
   };
@@ -1260,7 +1261,6 @@ export function useOfPost(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   const draftId = accountId && path.startsWith("home/") ? homeDraft(accountId) : undefined;
   const qc = useQueryClient();
   const postOps = useRef<RetainedOps | null>(null);
-  const storyOps = useRef<RetainedOps | null>(null);
   const keep = typeof window === "undefined" ? null : keepOf({ storage: window.sessionStorage, accountId, draftId });
   const { mutateAsync: createPost } = useMutation({
     mutationFn: (body: CreatePostBody) => {
@@ -1288,16 +1288,21 @@ export function useOfPost(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   const labels = useQuery(mirrorQuery<PostLabelsResp>(accountId, LABELS, path === LABEL_PAGE || draftLabels));
   const labelItems = accountId && labels.data ? labelsOf(labels.data) : undefined;
   const labelSort = labels.data && !Array.isArray(labels.data) ? { sort: (labels.data as { sort?: string }).sort, order: (labels.data as { order?: string }).order } : undefined;
-  const { mutateAsync: addVaultStory } = useMutation({
-    mutationFn: (body: VaultStoryBody) =>
-      withRetainedOp(storyOps, sendKey(accountId, body), (opId) =>
-        relay.post(STORIES, body, { accountId, opId }),
-      ),
-    onSuccess: () => refetchOwnStories(qc, accountId),
-  });
   const vaultPage = path === VAULT_DIALOG || path === HOME_VAULT;
   const vault = useQuery(mirrorQuery(accountId, vaultMediaOf(params), vaultPage));
   const vaultItems = accountId ? rowsOf<VaultMedia>(vault.data) : undefined;
+  const { mutateAsync: addVaultStory } = useMutation({
+    mutationFn: (body: VaultStoryBody) => {
+      const stable = "media_files" in body
+        ? body.media_files[0]
+        : (vaultItems?.find((v) => v.files?.full?.url === body.media_url)?.id ?? body.media_url.split("?")[0]);
+      const slot = accountId ? `oi:of-vault-story-op:${accountId}` : null;
+      return withStoredOp(sessionStore(), slot, sendKey(accountId, stable), (opId) =>
+        relay.post(STORIES, body, { accountId, opId }),
+      );
+    },
+    onSuccess: () => refetchOwnStories(qc, accountId),
+  });
   const lists = useQuery(mirrorQuery<{ sort?: string; order?: string }>(accountId, VAULT_LISTS, vaultPage)).data;
   const folderSort = lists ? { sort: lists.sort, order: lists.order } : undefined;
   const me = useQuery(ofMeQuery(accountId)).data;

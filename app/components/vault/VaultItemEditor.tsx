@@ -370,13 +370,14 @@ export function VaultItemEditor({
   const { draft, saved, err, locked } = ed;
   const saving = ed.pending !== null;
   const dirty = isDirty(ed);
+  const badPrice = priceError(ed);
   useEffect(() => {
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
   const set = (field: EditorField) => (value: string) => dispatch({ type: "edit", field, value });
 
   async function onSave() {
-    if (!canSave(ed)) return;
+    if (!canSave(ed) || badPrice) return;
     const fields = buildPatch(ed);
     dispatch({ type: "saveStart" });
     try {
@@ -454,6 +455,7 @@ export function VaultItemEditor({
                 className={cn(INPUT, "pl-5")}
               />
             </div>
+            {badPrice && <div role="alert" className="mt-1 text-[11px] text-err">{badPrice}</div>}
           </div>
 
           <div className="border-t border-border pt-2">
@@ -520,7 +522,7 @@ export function VaultItemEditor({
             <button
               type="button"
               onClick={onSave}
-              disabled={!dirty || saving}
+              disabled={!dirty || saving || !!badPrice}
               className="px-3 py-1.5 rounded-md text-sm border border-accent bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-40"
             >
               {saving ? "Saving…" : "Save & lock"}

@@ -4,7 +4,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { cellMode } from "@/lib/cellFlag";
-import { currentCellMap, eachCellSettled } from "@/lib/cellMap";
+import { cellIsDown, currentCellMap, eachCellSettled } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
 import { resolveShareToken } from "@/lib/shareToken";
 
@@ -41,6 +41,7 @@ export interface S4SProfiles {
   live_posting: boolean;
   profiles: S4SProfile[];
   missing?: string[];
+  control_profile_ids?: Record<string, number | null>;
 }
 
 export type S4SProfileUpdate = Partial<Pick<S4SProfile, "opted_in" | "discovery_visible" | "daily_limit">>;
@@ -57,17 +58,35 @@ export function useS4SProfiles() {
 
 export async function fetchS4SProfiles(): Promise<S4SProfiles> {
   if (!cellMode()) return relay.get<S4SProfiles>("/admin/s4s/profiles");
-  const parts = await eachCellSettled((cellId, signal) =>
-    relay.get<S4SProfiles>("/admin/s4s/profiles", { cellId }, signal), { exclude: true });
+  const [parts, ctlSettled] = await Promise.all([
+    eachCellSettled((cellId, signal) =>
+      relay.get<S4SProfiles>("/admin/s4s/profiles", { cellId }, signal), { exclude: true }),
+    relay.get<S4SProfiles>("/admin/s4s/profiles").then(
+      (value) => ({ ok: true as const, value }),
+      (error) => ({ ok: false as const, error }),
+    ),
+  ]);
   const hard = parts.find((p) => !p.ok && !p.down && !p.late);
   if (hard && !hard.ok) throw hard.error;
+  if (!ctlSettled.ok && !cellIsDown(ctlSettled.error)) throw ctlSettled.error;
   const ok = parts.flatMap((p) => (p.ok ? [p] : []));
-  if (!ok.length && parts[0] && !parts[0].ok) throw parts[0].error;
-  const owner = new Map((currentCellMap()?.accounts ?? []).map((a) => [a.account_id, a.cell]));
+  if (!ok.length && !ctlSettled.ok && parts[0] && !parts[0].ok) throw parts[0].error;
+  const map = currentCellMap();
+  const owner = new Map((map?.accounts ?? []).map((a) => [a.account_id, a.cell]));
+  const controlIds = new Map<string, number | null>(
+    ctlSettled.ok ? ctlSettled.value.profiles.map((p) => [p.account_id, p.profile_id]) : [],
+  );
+  const missing = parts.flatMap((p) => (p.ok ? [] : [p.cell]));
+  if (!ctlSettled.ok) missing.push(map?.control ?? "control");
   return {
-    live_posting: ok.some((p) => p.value.live_posting),
-    profiles: ok.flatMap((p) => p.value.profiles.filter((x) => owner.get(x.account_id) === p.cell)),
-    missing: parts.flatMap((p) => (p.ok ? [] : [p.cell])),
+    live_posting: ctlSettled.ok ? ctlSettled.value.live_posting : ok.some((p) => p.value.live_posting),
+    profiles: ok.flatMap((p) =>
+      p.value.profiles
+        .filter((x) => owner.get(x.account_id) === p.cell)
+        .map((x) => ({ ...x, profile_id: ctlSettled.ok ? (controlIds.get(x.account_id) ?? null) : null })),
+    ),
+    missing,
+    ...(ctlSettled.ok ? { control_profile_ids: Object.fromEntries(controlIds) } : {}),
   };
 }
 

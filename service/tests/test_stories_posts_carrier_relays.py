@@ -187,11 +187,13 @@ def _ops(db: Path, kind: str) -> list[tuple]:
               (AID, kind))
 
 
-def _upload_and_wait(port: int, filename: str, data: bytes, *, fan_id: str = "") -> dict:
+def _upload_and_wait(port: int, filename: str, data: bytes, *, fan_id: str = "", op_id: str | None = None) -> dict:
     raw, ctype = _multipart("files", filename, "image/jpeg", data)
     q = f"?fan_id={fan_id}" if fan_id else ""
-    st, started = _http(port, "POST", f"/api/of/v2/vault/upload/batch{q}",
-                        {"X-Account-Id": AID, "Content-Type": ctype}, raw_body=raw)
+    headers = {"X-Account-Id": AID, "Content-Type": ctype}
+    if op_id is not None:
+        headers["X-Op-Id"] = op_id
+    st, started = _http(port, "POST", f"/api/of/v2/vault/upload/batch{q}", headers, raw_body=raw)
     assert st == 200, (st, started)
     run_id = started["run_id"]
     deadline = time.monotonic() + 30
@@ -279,7 +281,11 @@ def case_cell_manual_post_story_auto_story_and_carrier_on_fakeof():
 
             posts_before = len(fake.posts.get(AID, ()))
             carriers_before = len(fake.upload.carriers.get(AID, ()))
-            run_ok = _upload_and_wait(port, "vault_pic.jpg", JPEG_A)
+            raw_no_op, ctype_no_op = _multipart("files", "no_op.jpg", "image/jpeg", JPEG_A)
+            st_no, body_no = _http(port, "POST", "/api/of/v2/vault/upload/batch",
+                                   {"X-Account-Id": AID, "Content-Type": ctype_no_op}, raw_body=raw_no_op)
+            assert st_no == 409 and body_no.get("detail", {}).get("error") == "no_anchor", (st_no, body_no)
+            run_ok = _upload_and_wait(port, "vault_pic.jpg", JPEG_A, op_id="carrier-op-1")
             item = run_ok["items"][0]
             vault_id = item["vault_id"]
             assert item["status"] == "done" and vault_id and item["carrier_deleted"] is True, run_ok
@@ -297,12 +303,14 @@ def case_cell_manual_post_story_auto_story_and_carrier_on_fakeof():
 
             posts_before_drop = len(fake.posts.get(AID, ()))
             fake.drop_ack[(AID, "POST /api2/v2/posts")] = ["close"]
-            run_unc = _upload_and_wait(port, "vault_drop.jpg", JPEG_B)
+            run_unc = _upload_and_wait(port, "vault_drop.jpg", JPEG_B, op_id="carrier-op-2")
             item_unc = run_unc["items"][0]
             assert item_unc["status"] == "uncertain" and item_unc.get("carrier_intent"), run_unc
             assert len(fake.posts.get(AID, ())) - posts_before_drop == 1
             states = [s for _, s, _ in _ops(db, "feed_post")]
-            assert states == ["sent", "uncertain", "sent", "uncertain"], states
+            assert states == ["sent", "uncertain"], states
+            carrier_states = [s for _, s, _ in _ops(db, "vault_carrier")]
+            assert carrier_states == ["sent", "uncertain"], carrier_states
 
 
 def case_env_unset_box_mode_unchanged_on_fakeof():

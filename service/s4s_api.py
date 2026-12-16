@@ -141,6 +141,7 @@ async def list_profiles() -> dict[str, Any]:
     (`agency_scope.agency_account_ids`). Overturned if the Master should list
     every Creator in the Deployment.
     """
+    from auth import get_request_user
     ctx = await _owner_context()
     async with get_session() as s:
         ids = (await s.execute(
@@ -149,6 +150,11 @@ async def list_profiles() -> dict[str, Any]:
             .where(UserAccount.user_id == ctx.agency_user_id)
             .order_by(func.lower(func.coalesce(Account.nickname, Account.id)), Account.id)
         )).scalars().all()
+    user = get_request_user()
+    if user is not None and (cell_mode.front() or not user.is_admin):
+        ids = [a for a in ids if a in user.account_ids]
+    if (owned := cell_mode.owned_set()) is not None and not cell_mode.is_control():
+        ids = [a for a in ids if a in owned]
     # Read outside the session: no database transaction waits on OnlyFans; a dead session gets no OF call.
     dead = await account_health.dead_session_map()
 

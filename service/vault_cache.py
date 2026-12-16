@@ -288,12 +288,12 @@ async def invalidate(account_id: str) -> int:
         return 0
 
 
-_OFFSET = re.compile(r"\|offset=\d+\|")
+_OFFSET = re.compile(r"\|offset=\d+(?=\||$)")
 
 
 def _view(query_key: str) -> str:
     """A listing key without its offset: the view its pages belong to."""
-    return _OFFSET.sub("|offset=*|", query_key, count=1)
+    return _OFFSET.sub("|offset=*", query_key, count=1)
 
 
 async def drop_view_pages(account_id: str, query_key: str, *, include_self: bool = False) -> int:

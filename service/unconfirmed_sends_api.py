@@ -13,11 +13,11 @@ from automations import send_marker_decide as smd
 from automations import send_marker_store as smst
 from isotime import iso_z, parse_iso
 from permissions import COMPOSER_PAGE, RESOLVE_SEND, UNCONFIRMED_SENDS, opt_in_refusal, require_opt_in_page, route_refusal
-from send_ops import FEED, QUEUE, cells
+from send_ops import FEED, QUEUE, cells, legacy_front
 from side_effect_gate import broadcast_gated
 
 _AUTO_FUNNEL = "/growth/auto-funnel"
-_OP_LINK = dict.fromkeys(QUEUE - FEED, "queue") | {"feed_post": "post", "story": "story"}
+_OP_LINK = dict.fromkeys(QUEUE - FEED, "queue") | {"feed_post": "post", "story": "story", "vault_carrier": "carrier"}
 _SENDERS = {"funnel": rmf, "followup": sf}
 
 router = APIRouter()
@@ -67,7 +67,8 @@ async def _marked_rows(account_id: str) -> list[dict[str, Any]]:
 async def list_unconfirmed_sends(account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
     in_cells = cells()
-    if not in_cells and not broadcast_gated(account_id):
+    ledger = in_cells or legacy_front()
+    if not ledger and not broadcast_gated(account_id):
         await require_opt_in_page(_AUTO_FUNNEL, account_id)
         return {"rows": await _marked_rows(account_id)}
     legacy_denied = await opt_in_refusal((_AUTO_FUNNEL,), account_id)
@@ -79,7 +80,7 @@ async def list_unconfirmed_sends(account_id: str = Query(...)) -> dict[str, Any]
         marked = await _marked_rows(account_id)
         rows.extend([{**r, "retry_allowed": False} for r in marked] if in_cells else marked)
     if composer_denied is None:
-        rows.extend(_op_rows(account_id, mass_only=not in_cells))
+        rows.extend(_op_rows(account_id, mass_only=not ledger))
     if not in_cells:
         return {"rows": rows}
     import cell_hold
@@ -179,18 +180,17 @@ async def resolve_unconfirmed_send(account_id: str = Query(...),
     assert_account_owned(account_id)
     import send_ops
     from chatters import current_actor
-    in_cells = cells()
-    if not in_cells:
-        if not broadcast_gated(account_id):
-            raise HTTPException(404, "no such row for this Creator")
-        denied, _ = await route_refusal((COMPOSER_PAGE,), "POST", RESOLVE_SEND, [account_id])
-        if denied is not None:
-            raise denied
+    ledger = cells() or legacy_front()
+    if not ledger and not broadcast_gated(account_id):
+        raise HTTPException(404, "no such row for this Creator")
+    denied, _ = await route_refusal((COMPOSER_PAGE,), "POST", RESOLVE_SEND, [account_id])
+    if denied is not None:
+        raise denied
     actor = current_actor()
     by = "unknown" if actor is None else f"{actor.kind}:{actor.username}"
     if not send_ops.resolve(account_id, body.op_id, body.outcome == "was_sent", by,
-                            updated_at=body.updated_at, mass_only=not in_cells):
-        if any(row["op_id"] == body.op_id for row in send_ops.uncertain(account_id, mass_only=not in_cells)):
+                            updated_at=body.updated_at, mass_only=not ledger):
+        if any(row["op_id"] == body.op_id for row in send_ops.uncertain(account_id, mass_only=not ledger)):
             raise HTTPException(409, "this row changed since it was listed: refresh")
         raise HTTPException(404, "no such row for this Creator")
     return {"status": body.outcome}

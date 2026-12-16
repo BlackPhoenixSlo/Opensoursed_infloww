@@ -96,4 +96,40 @@ describe("withStoredOp", () => {
     });
     expect(seen[3]).not.toBe(seen[2]);
   });
+
+  it("keeps distinct pending keys across A -> B -> A and falls back when storage.setItem throws", async () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    } as unknown as Storage;
+    const slot = postOpKey("acct-aba");
+    const keyA = sendKey("acct-aba", { text: "draft A" });
+    const keyB = sendKey("acct-aba", { text: "draft B" });
+    const ops: string[] = [];
+
+    await expect(withStoredOp(storage, slot, keyA, async (id) => { ops.push(id); throw new Error("lost A"); })).rejects.toThrow("lost A");
+    await expect(withStoredOp(storage, slot, keyB, async (id) => { ops.push(id); throw new Error("lost B"); })).rejects.toThrow("lost B");
+    await withStoredOp(storage, slot, keyA, async (id) => { ops.push(id); return { id: 1 }; });
+    expect(ops[2]).toBe(ops[0]);
+    expect(ops[1]).not.toBe(ops[0]);
+
+    const broken = {
+      getItem: () => null,
+      setItem: () => { throw new Error("quota"); },
+      removeItem: () => {},
+    } as unknown as Storage;
+    const memOps: string[] = [];
+    await expect(withStoredOp(broken, "oi:broken-slot", keyA, async (id) => { memOps.push(id); throw new Error("net"); })).rejects.toThrow("net");
+    await withStoredOp(broken, "oi:broken-slot", keyA, async (id) => { memOps.push(id); return { id: 2 }; });
+    expect(memOps[1]).toBe(memOps[0]);
+
+    const expOps: string[] = [];
+    const expired = Object.assign(new Error("expired"), { body: { detail: { error: "op_key_expired" } } });
+    await expect(withStoredOp(storage, slot, keyB, async (id) => { expOps.push(id); throw expired; })).rejects.toThrow("expired");
+    await withStoredOp(storage, slot, keyB, async (id) => { expOps.push(id); return { id: 3 }; });
+    expect(expOps[0]).toBe(ops[1]);
+    expect(expOps[1]).not.toBe(expOps[0]);
+  });
 });

@@ -507,6 +507,7 @@ async def _reserve(day: str, account_id: str | None, reserve_cents: int, cap_cen
         )
         .returning(Cost.cost_cents)
     )
+    capped: LLMCapExceeded | None = None
     async with get_session() as s:
         total = (await s.execute(stmt)).scalar_one_or_none()
 
@@ -527,12 +528,12 @@ async def _reserve(day: str, account_id: str | None, reserve_cents: int, cap_cen
                 )
                 .values(is_capped=True, updated_at=now)
             )
-            raise LLMCapExceeded(
+            capped = LLMCapExceeded(
                 account_id, cap_cents, (existing or 0) + reserve_cents
             )
 
         # Fresh-INSERT path only: one call's reserve alone exceeds the cap; back out the inserted row.
-        if total > cap_cents:
+        elif total > cap_cents:
             await s.execute(
                 sa_update(Cost)
                 .where(
@@ -547,8 +548,10 @@ async def _reserve(day: str, account_id: str | None, reserve_cents: int, cap_cen
                     updated_at=now,
                 )
             )
-            raise LLMCapExceeded(account_id, cap_cents, total)
+            capped = LLMCapExceeded(account_id, cap_cents, total)
 
+    if capped is not None:
+        raise capped
     return total
 
 

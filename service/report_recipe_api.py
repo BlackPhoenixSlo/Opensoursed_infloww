@@ -46,11 +46,17 @@ async def run_report(request: Request, body: RunBody) -> Any:
         audit_log.skip(request)
     ctx = await _owner()
     if body.format == "parts":
+        import actor_token
         import cell_mode
         import report_cells
         if not cell_mode.cells_on() or cell_mode.is_control():
             raise HTTPException(status_code=422, detail="format parts is only served by a data Cell")
-        return report_cells.encode(await report_recipe.parts(ctx, body.recipe, merge=body.merge))
+        if not actor_token.verify_service(request.headers.get("x-cell-internal") or "", "report_parts"):
+            raise HTTPException(status_code=403, detail="format parts is Control-internal")
+        return report_cells.encode(await report_recipe.guarded_parts(
+            ctx, body.recipe, merge=body.merge,
+            tz_override=request.headers.get("x-cell-report-tz") or None,
+            week_start_override=request.headers.get("x-cell-report-week-start") or None))
     if body.format == "json":
         return await report_recipe.run(ctx, body.recipe)
     return _download(await report_recipe.build_file(ctx, body.recipe, body.format))

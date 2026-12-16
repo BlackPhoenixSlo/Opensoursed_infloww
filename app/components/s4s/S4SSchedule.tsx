@@ -36,12 +36,17 @@ function detailOf(s: S4SSlot): string {
   return `${utcTime(s.slot_at)} UTC`;
 }
 
-export default function S4SSchedule({ profile, livePosting }: { profile: S4SProfile | null; livePosting?: boolean }) {
+export default function S4SSchedule({ profile, profileId, unavailable, livePosting }: {
+  profile: S4SProfile | null;
+  profileId?: number | null;
+  unavailable?: boolean;
+  livePosting?: boolean;
+}) {
   const today = new Date();
   const [month, setMonth] = useState(() => utcMonthStart(today));
   const [picked, setPicked] = useState(() => utcDay(today));
   const q = useS4SSchedule(month);
-  const pid = profile?.profile_id ?? null;
+  const pid = profileId !== undefined ? profileId : (profile?.profile_id ?? null);
   const slots = (q.data ?? []).filter((s) => pid != null && s.own.profile_id === pid);
 
   const byDay = new Map<string, S4SSlot[]>();
@@ -66,13 +71,18 @@ export default function S4SSchedule({ profile, livePosting }: { profile: S4SProf
         {livePosting === false && (
           <p role="status" className="mt-1 text-[12px] text-[#999]">{BANNER} <ExtraTag /></p>
         )}
+        {unavailable && (
+          <p role="alert" className="mt-4 text-[14px] text-err">
+            This Creator&apos;s Share for Share profile could not be loaded right now.
+          </p>
+        )}
         {q.isError && <p role="alert" className="mt-4 text-[14px] text-err">{message(q.error)}</p>}
         {q.isLoading && (
           <div role="status" aria-label="Loading" className="mt-4 space-y-2">
             {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-12 w-full rounded-lg" />)}
           </div>
         )}
-        {q.isSuccess && daySlots.length === 0 && (
+        {q.isSuccess && !unavailable && daySlots.length === 0 && (
           <EmptyState size="md" className="mt-10 md:mt-[180px]" textClassName="text-[14px] font-semibold text-fg" text="No scheduled Share for Shares" />
         )}
         {daySlots.length > 0 && (

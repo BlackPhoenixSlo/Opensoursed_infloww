@@ -66,3 +66,5 @@ cryptography==50.0.2
 h2==4.3.0
 # slop/run --map only (slop/README.md "Which scenarios to run"): the relay under coverage.py.
 coverage==7.17.2
+# Property-based tests in service/tests/: turn.sh installs only -r requirements.txt (+ pytest/xdist) into founder suite venvs.
+hypothesis==6.177.0

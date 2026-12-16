@@ -8,6 +8,8 @@ export interface SendFailure {
 }
 
 export const UNCERTAIN_REASON = "May have sent — check the chat before sending again";
+export const UNCERTAIN_POST_REASON = "May have posted — check Unconfirmed Sends before posting again";
+export const UNCERTAIN_STORY_REASON = "May have added to story — check Unconfirmed Sends before trying again";
 export const UNCERTAIN: SendFailure = { reason: UNCERTAIN_REASON, uncertain: true };
 export const PAUSED_REASON = "Nothing went out. Try again in a minute.";
 export const PAUSED: SendFailure = { reason: PAUSED_REASON, paused: true };
@@ -65,6 +67,22 @@ export function parseSendFailure(body: unknown): SendFailure {
     reason: typeof error?.message === "string" ? error.message : undefined,
     refusedMediaIds: numericIds(error?.payload?.removeFromInputMediaIds),
   };
+}
+
+export type SendSurface = "chat" | "post" | "story";
+
+const SURFACE_UNCERTAIN: Record<SendSurface, string> = {
+  chat: UNCERTAIN_REASON,
+  post: UNCERTAIN_POST_REASON,
+  story: UNCERTAIN_STORY_REASON,
+};
+
+export function sendFailureMessage(error: unknown, surface: SendSurface = "chat"): string | null {
+  const body = error && typeof error === "object" && "body" in error ? (error as { body?: unknown }).body : undefined;
+  if (body === undefined) return null;
+  const parsed = parseSendFailure(body);
+  if (parsed.uncertain) return SURFACE_UNCERTAIN[surface];
+  return parsed.reason ?? null;
 }
 
 function numericIds(raw: unknown): number[] | undefined {

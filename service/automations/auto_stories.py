@@ -69,27 +69,43 @@ def _posted_at(story: object, fallback: datetime) -> datetime:
     return dt.replace(tzinfo=None) if dt.tzinfo is None else dt.astimezone(timezone.utc).replace(tzinfo=None)
 
 
-async def _cleanup_scheduled(account_id: str, story_id: int | None, hide_tgt: dict | None) -> bool:
-    if story_id is None and hide_tgt is None:
-        return False
+async def _load_cleanup_payloads(account_id: str) -> list[dict]:
     async with get_session() as s:
-        payloads = (await s.execute(
+        raws = (await s.execute(
             select(ScheduledJob.payload_json).where(
                 ScheduledJob.account_id == str(account_id),
                 ScheduledJob.kind == "unsend_messages",
             )
         )).scalars().all()
-    for raw in payloads:
+    docs: list[dict] = []
+    for raw in raws:
         try:
-            targets = json.loads(raw or "{}").get("targets") or []
+            doc = json.loads(raw or "{}")
         except ValueError:
             continue
-        for t in targets:
-            if not isinstance(t, dict):
-                continue
-            if story_id is not None and t.get("story_id") == int(story_id):
+        if isinstance(doc, dict):
+            docs.append(doc)
+    return docs
+
+
+async def _cleanup_scheduled(
+    account_id: str, story_id: int | None, hide_tgt: dict | None, *,
+    story_op: str | None = None, hours_to_live: float | None = None,
+    existing: list[dict] | None = None,
+) -> bool:
+    if story_id is None and hide_tgt is None and story_op is None:
+        return False
+    docs = existing if existing is not None else await _load_cleanup_payloads(account_id)
+    for doc in docs:
+        if story_op is not None and doc.get("story_op") == story_op:
+            return True
+        targets = doc.get("targets") or []
+        if hours_to_live and story_id is not None:
+            if any(isinstance(t, dict) and t.get("story_id") == int(story_id) for t in targets):
                 return True
-            if hide_tgt is not None and t.get("hide_upload") == hide_tgt["hide_upload"]:
+        elif hide_tgt is not None and doc.get("story_op") is None:
+            if (not any(isinstance(t, dict) and t.get("story_id") is not None for t in targets)
+                    and any(isinstance(t, dict) and t.get("hide_upload") == hide_tgt["hide_upload"] for t in targets)):
                 return True
     return False
 
@@ -112,6 +128,7 @@ async def _record_story(
     account_id: str, mid: int | None, result: object, *,
     remove_dupe: bool, hours_to_live: float | None, now: datetime,
     employee_id: int | None, replayed: bool,
+    story_op: str | None = None, existing_cleanups: list[dict] | None = None,
 ) -> dict:
     if isinstance(result, dict) and "story" in result:
         story = result.get("story")
@@ -137,31 +154,49 @@ async def _record_story(
             "exclude_ids": [int(mid)],
         }}
 
-    if replayed and await _cleanup_scheduled(account_id, story_id, hide_tgt):
+    if replayed and await _cleanup_scheduled(
+        account_id, story_id, hide_tgt,
+        story_op=story_op, hours_to_live=hours_to_live, existing=existing_cleanups,
+    ):
         return entry
     base_at = _posted_at(story, now) if replayed else now
+    extra = {"story_op": story_op} if story_op is not None else {}
     if story_id and hours_to_live:
         delete_at = base_at + timedelta(hours=hours_to_live)
         targets: list[dict] = [{"story_id": int(story_id)}]
         if hide_tgt:
             targets.append(hide_tgt)
+        job_payload = {"targets": targets, **extra}
         entry["delete_job_id"] = await ax.enqueue_job(
             account_id, "unsend_messages",
-            payload={"targets": targets},
+            payload=job_payload,
             run_at=delete_at,
             created_by_employee_id=employee_id,
         )
+        if existing_cleanups is not None:
+            existing_cleanups.append(job_payload)
         entry["delete_at"] = delete_at.isoformat() + "Z"
     elif hide_tgt:
         hide_at = base_at + timedelta(minutes=_HIDE_DELAY_MINUTES)
+        job_payload = {"targets": [hide_tgt], **extra}
         entry["hide_job_id"] = await ax.enqueue_job(
             account_id, "unsend_messages",
-            payload={"targets": [hide_tgt]},
+            payload=job_payload,
             run_at=hide_at,
             created_by_employee_id=employee_id,
         )
+        if existing_cleanups is not None:
+            existing_cleanups.append(job_payload)
         entry["hide_at"] = hide_at.isoformat() + "Z"
     return entry
+
+
+def _saved_vault_id(sent: send_ops.Sent | None, meta: dict | None) -> int | None:
+    if sent is not None and isinstance(sent.result, dict) and sent.result.get("vault_id") is not None:
+        return int(sent.result["vault_id"])
+    if isinstance(meta, dict) and meta.get("vault_id") is not None:
+        return int(meta["vault_id"])
+    return None
 
 
 @register("auto_stories")
@@ -202,26 +237,44 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     dry_run = payload.get("dry_run")
     anchor = send_anchor(payload)
+    in_cells = send_ops.cells()
     saved: list[send_ops.Sent | None] = []
-    if not dry_run and send_ops.cells():
+    saved_meta: list[dict | None] = []
+    if not dry_run and in_cells:
         saved = await asyncio.to_thread(
             send_ops.completed_automated_parts, account_id, _KIND, _TARGET, anchor, count, body=payload)
-        if any(s is None for s in saved):
-            await asyncio.to_thread(send_ops.preflight_automated, account_id, _KIND, _TARGET)
+        if any(s is not None and send_ops.is_reconciled(s.result) for s in saved):
+            saved_meta = await asyncio.to_thread(
+                send_ops.automated_part_meta, account_id, _KIND, _TARGET, anchor, count, body=payload)
+        else:
+            saved_meta = [None] * len(saved)
+
+    def _op_for(part: int) -> str | None:
+        return send_ops.automated_op_id(account_id, _KIND, _TARGET, anchor, part=part) if in_cells and anchor else None
 
     employee_id = None
-    if saved and all(s is not None for s in saved):
+    now = datetime.utcnow()
+    entries: dict[int, dict] = {}
+    existing_cleanups: list[dict] | None = None
+    if any(s is not None for s in saved):
         try:
             from employees import get_automation_employee_id
             employee_id = await get_automation_employee_id()
         except Exception:
             log.debug("automation employee lookup failed; attribution NULL", exc_info=True)
-        now = datetime.utcnow()
-        posted = [
-            await _record_story(account_id, None, s.result, remove_dupe=remove_dupe,
-                                hours_to_live=hours_to_live, now=now, employee_id=employee_id, replayed=True)
-            for s in saved if s is not None
-        ]
+        existing_cleanups = await _load_cleanup_payloads(account_id)
+        for idx, s in enumerate(saved):
+            if s is None:
+                continue
+            mid = _saved_vault_id(s, saved_meta[idx] if idx < len(saved_meta) else None)
+            entries[idx] = await _record_story(
+                account_id, mid, s.result, remove_dupe=remove_dupe,
+                hours_to_live=hours_to_live, now=now, employee_id=employee_id, replayed=True,
+                story_op=_op_for(idx), existing_cleanups=existing_cleanups,
+            )
+
+    if saved and all(s is not None for s in saved):
+        posted = [entries[i] for i in sorted(entries)]
         return {
             "status": "ok",
             "folder_id": folder_id,
@@ -231,6 +284,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             "hours_to_live": hours_to_live,
             **({"reconciled": True} if any(e.get("reconciled") for e in posted) else {}),
         }
+
+    if not dry_run and in_cells and any(s is None for s in saved):
+        await asyncio.to_thread(send_ops.preflight_automated, account_id, _KIND, _TARGET)
 
     client = await asyncio.to_thread(ax._make_client, account_id)
 
@@ -243,6 +299,17 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         if url:
             resolved.append((mid, url, bool(cached_url)))
     if not resolved:
+        if entries:
+            posted = [entries[i] for i in sorted(entries)]
+            return {
+                "status": "ok",
+                "folder_id": folder_id,
+                "posted": len(posted),
+                "failed": 0,
+                "stories": posted,
+                "hours_to_live": hours_to_live,
+                **({"reconciled": True} if any(e.get("reconciled") for e in posted) else {}),
+            }
         return {"status": "skipped", "reason": "no_usable_photos",
                 "folder_id": folder_id}
 
@@ -254,38 +321,33 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             "posted": 0,
         }
 
-    try:
-        from employees import get_automation_employee_id
-        employee_id = await get_automation_employee_id()
-    except Exception:
-        log.debug("automation employee lookup failed; attribution NULL", exc_info=True)
+    if employee_id is None and not entries:
+        try:
+            from employees import get_automation_employee_id
+            employee_id = await get_automation_employee_id()
+        except Exception:
+            log.debug("automation employee lookup failed; attribution NULL", exc_info=True)
 
-    posted = []
     failed = 0
-    now = datetime.utcnow()
     stopped = None
     holding = False
     posted_mids = {
-        int(s.result["vault_id"])
-        for s in saved
-        if s is not None and isinstance(s.result, dict) and s.result.get("vault_id") is not None
+        mid
+        for idx, s in enumerate(saved)
+        if (mid := _saved_vault_id(s, saved_meta[idx] if idx < len(saved_meta) else None)) is not None
     }
     remaining = iter(item for item in resolved if item[0] not in posted_mids)
     limit = min(len(saved), count) if saved else len(resolved)
     try:
         for idx in range(limit):
-            if idx < len(saved) and saved[idx] is not None:
-                posted.append(await _record_story(
-                    account_id, None, saved[idx].result, remove_dupe=remove_dupe,
-                    hours_to_live=hours_to_live, now=now, employee_id=employee_id, replayed=True,
-                ))
+            if idx in entries:
                 continue
             picked = next(remaining, None)
             if picked is None:
                 break
             mid, url, from_cache = picked
             if not ax.begin_send():
-                if not posted and not failed:
+                if not entries and not failed:
                     raise send_ops.SendRefused(503, "draining")
                 stopped = "draining"
                 break
@@ -296,21 +358,21 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
             def _post(u: str, *, _idx: int = idx, _mid: int = mid, _mention: str | None = mention):
                 kw: dict = {"watermark_text": watermark_text, "mention": _mention, "return_upload": remove_dupe}
-                if send_ops.cells():
+                if in_cells:
                     def _replay(stored):
                         nonlocal replayed
                         replayed = True
                         return stored
                     kw["gate"] = lambda thunk: send_ops.automated_sync(
                         account_id, _KIND, _TARGET, anchor, lambda: _checked_story(thunk(), _mid),
-                        part=_idx, body=payload, revive=_replay,
+                        part=_idx, body=payload, revive=_replay, meta={"vault_id": _mid},
                     )
                 return client.post_story_from_url(u, **kw)
 
             try:
                 result = await asyncio.to_thread(_post, url)
             except Exception as e:  # noqa: BLE001 — one bad pick shouldn't strand the rest
-                if send_ops.cells() and any(send_ops.outcome(e)):
+                if in_cells and any(send_ops.outcome(e)):
                     raise
                 from of_client import OFAPIError
                 retry_ok = False
@@ -324,7 +386,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                             result = await asyncio.to_thread(_post, fresh_url)
                             retry_ok = True
                         except Exception as e2:  # noqa: BLE001
-                            if send_ops.cells() and any(send_ops.outcome(e2)):
+                            if in_cells and any(send_ops.outcome(e2)):
                                 raise
                             e = e2
                 if not retry_ok:
@@ -333,16 +395,21 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     ax.end_send()
                     holding = False
                     continue
-            posted.append(await _record_story(
+            if replayed and existing_cleanups is None:
+                existing_cleanups = await _load_cleanup_payloads(account_id)
+            entries[idx] = await _record_story(
                 account_id, mid, result, remove_dupe=remove_dupe,
                 hours_to_live=hours_to_live, now=now, employee_id=employee_id, replayed=replayed,
-            ))
+                story_op=_op_for(idx), existing_cleanups=existing_cleanups,
+            )
             ax.end_send()
             holding = False
 
     finally:
         if holding:
             ax.end_send()
+
+    posted = [entries[i] for i in sorted(entries)]
 
     return {
         "status": "ok" if posted else "error",

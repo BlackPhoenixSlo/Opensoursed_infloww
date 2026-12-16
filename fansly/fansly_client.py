@@ -69,7 +69,7 @@ fansly-session-id header) and `accountId` (us). Nothing else is needed.
 """
 
 
-DELIVERIES = frozenset({"/message", "/message/broadcast"})
+DELIVERIES = frozenset({"/message", "/message/broadcast", "/post"})
 
 
 class FanslyAPIError(Exception):

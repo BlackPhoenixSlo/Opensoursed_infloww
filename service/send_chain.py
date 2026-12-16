@@ -28,14 +28,13 @@ def chain(raw: str, words: list[str], strip_emoji: bool, *, restrict: bool = Tru
     text = (raw or "").strip()
     if not text:
         return _refuse("empty", "the text is empty")
-    final = apply_word_restriction(text, restrict=restrict)
-    if strip_emoji:
-        final = strip_emojis(final)
-    final = final.strip()
+    raw_seen = of_plain(text).strip()
+    final = strip_emojis(text) if strip_emoji else text
+    final = apply_word_restriction(final, restrict=restrict).strip()
     seen = of_plain(final).strip()
     if not final or not seen:
         return _refuse("empty", "nothing a fan would read is left (after the emoji strip or the markup)")
-    forms = list(dict.fromkeys([text, final, seen]))
+    forms = list(dict.fromkeys(f for f in (text, raw_seen, final, seen) if f))
     if any(strip_narration(f).strip() != f.strip() for f in forms):
         return _refuse("narration", "the text has a *stage direction* (or *emphasis*); write it without stars")
     leaks = list(dict.fromkeys(label for f in forms for label in scan_offplatform(f, rivals=rivals)))

@@ -97,6 +97,8 @@ async def call(t: td.Tool, args: Mapping[str, Any], creds: Creds, *,
     except td.ArgsError as e:
         return {**td.error(422, {"detail": "invalid arguments", "errors": e.errors}),
                 "open_url": td.open_url(base, t.open, raw_args, None)}
+    if t.effect == "send" and plan_step:
+        req = td.Request(req.method, req.path, req.query, req.json, {**req.headers, "X-Op-Id": f"ultra:{plan_step}"})
     if live is not None and not live():
         return {**td.error(409, NOT_LIVE), "open_url": td.open_url(base, t.open, raw_args, None)}
     try:

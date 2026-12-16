@@ -44,6 +44,10 @@ class FanslyUnsupported(FanslyAPIError):
         self.reason = reason
 
 
+class FanslyInputRefused(FanslyAPIError):
+    status_code = 400
+
+
 class FanslyBroadcastPreparationFailed(FanslyAPIError, relay_shim.BroadcastPreparationFailed):
     pass
 
@@ -1876,7 +1880,33 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         return wid
 
     def create_post(self, text: str = "", *, media_files: Any = None,
-                    scheduled_for: Any = None, **_ignored: Any) -> dict:
+                    scheduled_for: Any = None, posted_at: Any = None,
+                    save_for_later: bool = False, expire_days: Any = None,
+                    **_ignored: Any) -> dict:
+        if save_for_later:
+            raise FanslyUnsupported(
+                "Saving a draft post for later is not supported on Fansly.",
+                reason="platform_lacks:create_post:save_for_later")
+        if expire_days is not None:
+            raise FanslyUnsupported(
+                "Post expiration is not supported on Fansly.",
+                reason="platform_lacks:create_post:expire_days")
+        if scheduled_for is None and posted_at:
+            if isinstance(posted_at, (int, float)) and not isinstance(posted_at, bool):
+                scheduled_for = float(posted_at)
+            elif isinstance(posted_at, str):
+                cleaned = posted_at.strip()
+                try:
+                    dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+                except ValueError as e:
+                    raise FanslyInputRefused(f"Invalid posted_at timestamp: {posted_at!r}") from e
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                scheduled_for = dt.timestamp()
+            else:
+                raise FanslyInputRefused(f"Invalid posted_at timestamp: {posted_at!r}")
+            if scheduled_for <= time.time():
+                raise FanslyInputRefused(f"posted_at must be in the future: {posted_at!r}")
         if _os.environ.get("OI_CELL_MAP"):
             import send_tripwire
             send_tripwire.check("fansly.create_post")
@@ -1915,7 +1945,10 @@ class FanslyShimClient(VaultMixin, FanslyClient):
                 "scheduled": bool(body["scheduledFor"])}
 
     create_post.platform_blocked_branches = {
-        "media": "media files, a media folder, preview media or a price: the wall-post grant shape is uncaptured"}
+        "media": "media files, a media folder, preview media or a price: the wall-post grant shape is uncaptured",
+        "save_for_later": "saving a draft post for later is not supported on this platform",
+        "expire_days": "post expiration is not supported on this platform",
+    }
 
     def delete_post(self, post_id: str | int, **_ignored: Any) -> dict:
         # On a scheduled post this 422s (code 99): use cancel_scheduled

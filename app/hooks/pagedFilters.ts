@@ -10,14 +10,21 @@ export type PagedAction<F> =
   | { type: "page"; page: number }
   | { type: "clamp"; pages: number };
 
+function normalizePage(page: number): number {
+  return Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1;
+}
+
 export function pagedReducer<F extends object>(s: Paged<F>, a: PagedAction<F>): Paged<F> {
   switch (a.type) {
     case "set":
       return { ...s, ...a.patch, page: 1 };
-    case "page":
-      return a.page === s.page ? s : { ...s, page: a.page };
+    case "page": {
+      const page = normalizePage(a.page);
+      return page === s.page ? s : { ...s, page };
+    }
     case "clamp": {
-      const page = Math.min(s.page, Math.max(1, a.pages));
+      const maxPage = normalizePage(a.pages);
+      const page = Math.min(normalizePage(s.page), maxPage);
       return page === s.page ? s : { ...s, page };
     }
   }
@@ -33,7 +40,7 @@ export function usePagedFilters<F extends object>(init: F) {
 
 export function usePagedRows<T>(rows: readonly T[], size: number, paged: { page: number; clamp: (pages: number) => void }) {
   const pages = Math.max(1, Math.ceil(rows.length / size));
-  const current = Math.min(paged.page, pages);
+  const current = Math.min(normalizePage(paged.page), pages);
   const { clamp } = paged;
   useEffect(() => clamp(pages), [clamp, pages]);
   return { current, pages, shown: rows.slice((current - 1) * size, current * size) };

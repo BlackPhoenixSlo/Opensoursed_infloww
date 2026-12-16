@@ -64,10 +64,16 @@ export function initialEditorState(fields: EditorFields, picks: JevPicks = {}): 
 export function parsePriceCents(raw: string): number | null | undefined {
   const t = raw.trim();
   if (t === "") return null;
-  const digits = t.replace(/[^0-9.]/g, "");
-  if (digits === "") return undefined;
-  const n = Number(digits);
-  return Number.isFinite(n) ? Math.round(n * 100) : undefined;
+  const clean = t.replace(/^\$\s*|\s*\$$/g, "").replace(/^(\d+),(\d{1,2})$/, "$1.$2");
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(clean)) return undefined;
+  const cents = Math.round(Number(clean) * 100);
+  return Number.isSafeInteger(cents) ? cents : undefined;
+}
+
+export function priceError(state: EditorState): string | null {
+  const v = state.draft.price.trim();
+  if (v === state.base.price || parsePriceCents(v) !== undefined) return null;
+  return "Enter a valid non-negative price (e.g. 12.50).";
 }
 
 function sendable(state: EditorState): Partial<EditorFields> {

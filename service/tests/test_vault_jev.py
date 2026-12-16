@@ -266,7 +266,7 @@ async def case_cap_respected():
         assert await _fields(aid) == {"description": "kept"}
     async with get_session() as s:
         rows = (await s.execute(select(GrokDailyCost).where(GrokDailyCost.account_id == aid))).scalars().all()
-    assert all(r.provider == "typesafe" and r.cost_cents == 0 for r in rows), rows
+    assert all(r.cost_cents == 0 and (r.provider == "typesafe" or (r.call_count == 0 and r.is_capped)) for r in rows), [(r.provider, r.cost_cents, r.call_count, r.is_capped) for r in rows]
 
 
 async def case_jev_cap_skips_jev_not_the_sweep():

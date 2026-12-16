@@ -115,6 +115,31 @@ def mint(kind: str, pid: str, *, ggen: int, eff_id: str | None = None, now: floa
     return f"{_b64(payload)}.{_b64(_private.sign(payload))}"
 
 
+def mint_service(scope: str, *, ttl: int = 120, now: float | None = None) -> str:
+    if _private is None:
+        raise RuntimeError("only the Control cell mints service tokens")
+    iat = int(now if now is not None else time.time())
+    body = {"v": VERSION, "agency": _agency, "svc": scope, "iat": iat, "exp": iat + ttl}
+    payload = json.dumps(body, separators=(",", ":"), sort_keys=True).encode()
+    return f"{_b64(payload)}.{_b64(_private.sign(payload))}"
+
+
+def verify_service(raw: str, scope: str, now: float | None = None) -> bool:
+    if _public is None or not raw:
+        return False
+    try:
+        p64, s64 = raw.split(".")
+        payload = _unb64(p64)
+        _public.verify(_unb64(s64), payload)
+        d = json.loads(payload)
+    except (ValueError, InvalidSignature):
+        return False
+    t = now if now is not None else time.time()
+    return (isinstance(d, dict) and d.get("v") == VERSION and d.get("agency") == _agency and d.get("svc") == scope
+            and _int(d.get("iat")) and _int(d.get("exp")) and 0 < d["exp"] - d["iat"] <= LEGACY_TTL_S
+            and d["iat"] <= t + SKEW_S and t < d["exp"])
+
+
 def _int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 

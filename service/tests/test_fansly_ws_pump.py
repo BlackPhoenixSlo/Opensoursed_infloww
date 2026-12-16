@@ -30,6 +30,7 @@ from db.engine import get_session  # noqa: E402
 from db.models import Account, Fan, Message, Transaction  # noqa: E402
 from fansly_client import FanslyAPIError  # noqa: E402
 from fansly_ws import FanslyWebSocket  # noqa: E402
+from of_ws import SessionDead  # noqa: E402
 
 _TMP = tempfile.TemporaryDirectory(prefix="fansly_ws_pump_")
 account_registry.SESSIONS_DIR = Path(_TMP.name)
@@ -298,6 +299,90 @@ async def case_auth_refusal_parks_the_pump():
         assert (await account_health.dead_session_map())[_AID].reason == "session_expired"
 
 
+async def case_dead_token_stops_reconnecting_while_transient_drop_recovers():
+    class Socket:
+        def __init__(self, *frames):
+            self.frames = iter(frames)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def send(self, raw):
+            assert json.loads(raw)["t"] == 1
+
+        async def recv(self):
+            if (frame := next(self.frames, None)) is not None:
+                return frame
+            raise ConnectionClosedError(None, None)
+
+    def api_error(status):
+        response = Response()
+        response.status_code = status
+        response._content = b'{"success":false,"error":{}}'
+        return FanslyAPIError("GET /account/me failed", response)
+
+    async def run_until_dead(ws):
+        try:
+            async for _ in ws.events():
+                pass
+        except SessionDead as exc:
+            return exc.reason
+        return None
+
+    for make_attempt in (
+        lambda: InvalidStatus(UpgradeResponse(401, "Unauthorized", Headers())),
+        lambda: Socket(),
+    ):
+        client = _FakeClient()
+        client.me = Mock(side_effect=api_error(401))
+        ws = FanslyWebSocket(client)
+        attempts = 0
+
+        def fake_connect(*_a, **_kw):
+            nonlocal attempts
+            attempts += 1
+            if attempts >= 5:
+                ws.stop()
+            result = make_attempt()
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+        with (
+            patch("fansly_ws.websockets.connect", side_effect=fake_connect),
+            patch("fansly_ws.RECONNECT_MIN_S", 0.001),
+            patch("fansly_ws.RECONNECT_MAX_S", 0.001),
+        ):
+            reason = await asyncio.wait_for(run_until_dead(ws), timeout=2)
+        assert reason == "session_expired", (reason, attempts)
+        assert attempts == 1, f"expected 1 connect attempt on dead token, got {attempts}"
+
+    client = _FakeClient()
+    client.me = Mock(return_value={"id": _AID})
+    ws = FanslyWebSocket(client)
+    inbound_wire = json.dumps(_wire(5, _INBOUND))
+    scripted = [
+        OSError("transient network drop"),
+        Socket(),
+        Socket('{"t":1,"d":"{}"}', inbound_wire),
+    ]
+    with (
+        patch("fansly_ws.websockets.connect", side_effect=scripted) as connect,
+        patch("fansly_ws.RECONNECT_MIN_S", 0.001),
+        patch("fansly_ws.RECONNECT_MAX_S", 0.001),
+    ):
+        got = None
+        async for ev in ws.events():
+            got = ev
+            ws.stop()
+            break
+    assert connect.call_count == 3, connect.call_count
+    assert got is not None and got["api2_chat_message"]["id"] == _MID, got
+
+
 if __name__ == "__main__":
     _harness.run(
         case_inbound_frame_persists_and_triggers,
@@ -307,4 +392,5 @@ if __name__ == "__main__":
         case_onlyfans_tip_frame_still_banks,
         case_inbound_frame_logs_once,
         case_auth_refusal_parks_the_pump,
+        case_dead_token_stops_reconnecting_while_transient_drop_recovers,
     )

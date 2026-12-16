@@ -255,6 +255,7 @@ async def top_tippers(
                 Message,
                 and_(
                     Message.account_id == Transaction.account_id,
+                    Message.fan_id == Transaction.fan_id,
                     Message.message_id == Transaction.message_id,
                 ),
             ).where(Message.sent_by_employee_id == emp_filter)

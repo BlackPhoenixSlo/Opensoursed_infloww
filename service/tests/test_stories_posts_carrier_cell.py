@@ -441,13 +441,17 @@ class _CarrierHttp(cell.FakeHttp):
         return super().request(method, url, json=json, headers=headers, timeout=timeout)
 
 
-async def _run_carrier_batch(http: _CarrierHttp):
+_carrier_seq = iter(range(1, 1000))
+
+
+async def _run_carrier_batch(http: _CarrierHttp, *, op_id: str | None = None):
     _vault_spool()
     of_write._write_gates.pop(cell.AID, None)
     c = cell.client(http)
     c.upload_claim = lambda path: of_client.UploadClaim(
         media={"processId": f"p-{Path(path).name}"}, dedupe_key=Path(path).name, size=16)
-    req = cell.request({})
+    anchor = op_id if op_id is not None else (f"cb-{next(_carrier_seq)}" if send_ops.cells() else None)
+    req = cell.request({"x-op-id": anchor} if anchor else {})
     spawned: list = []
     f = UploadFile(file=io.BytesIO(b"x" * 16), filename="carrier.jpg",
                    headers=Headers({"content-type": "image/jpeg"}))
@@ -461,7 +465,7 @@ async def _run_carrier_batch(http: _CarrierHttp):
                 await coro
     finally:
         auth._request_user.reset(tok)
-    return out["run_id"], (vault_upload.latest_run(cell.AID) or {}).get("items", [{}])[0]
+    return (anchor or out["run_id"]), (vault_upload.latest_run(cell.AID) or {}).get("items", [{}])[0]
 
 
 async def case_vault_carrier_throttle_retry_and_uncertain_stop():
@@ -477,21 +481,21 @@ async def case_vault_carrier_throttle_retry_and_uncertain_stop():
     with cell.cells(), patch.object(of_client, "_CARRIER_MIN_GAP_S", 0), patch.object(ax, "of_write_with_retry", quick_retry):
         h_retry = _CarrierHttp(ten_s, cell.accept)
         run_id, item = await _run_carrier_batch(h_retry)
-        op = send_ops.op_id("onlyfans", cell.AID, "feed_post", "feed", run_id, 0)
+        op = send_ops.op_id("onlyfans", cell.AID, "vault_carrier", "vault_carrier", run_id, 0)
         assert item["status"] == "done" and item["vault_id"] == 901 and item["carrier_deleted"] is True, item
         assert len(h_retry.accepts) == 1 and len(h_retry.deletes) == 1
         assert _rows("SELECT state FROM send_ops WHERE account=? AND op_id=?", (cell.AID, op)) == [("sent",)]
 
         h_to = _CarrierHttp(cell.raises(curl.exceptions.Timeout("lost carrier", CurlECode.OPERATION_TIMEDOUT)))
         run_to, item_to = await _run_carrier_batch(h_to)
-        op_to = send_ops.op_id("onlyfans", cell.AID, "feed_post", "feed", run_to, 0)
+        op_to = send_ops.op_id("onlyfans", cell.AID, "vault_carrier", "vault_carrier", run_to, 0)
         posts = [c for c in h_to.calls if c[0] == "POST"]
         assert len(posts) == 1 and item_to["status"] == "uncertain" and item_to.get("carrier_intent"), (posts, item_to)
         assert _rows("SELECT state FROM send_ops WHERE account=? AND op_id=?", (cell.AID, op_to)) == [("uncertain",)]
 
         h_500 = _CarrierHttp(cell.status(500))
         run_500, item_500 = await _run_carrier_batch(h_500)
-        op_500 = send_ops.op_id("onlyfans", cell.AID, "feed_post", "feed", run_500, 0)
+        op_500 = send_ops.op_id("onlyfans", cell.AID, "vault_carrier", "vault_carrier", run_500, 0)
         assert len([c for c in h_500.calls if c[0] == "POST"]) == 1 and item_500["status"] == "uncertain", item_500
         assert _rows("SELECT state FROM send_ops WHERE account=? AND op_id=?", (cell.AID, op_500)) == [("uncertain",)]
 
@@ -500,9 +504,9 @@ async def case_vault_carrier_throttle_retry_and_uncertain_stop():
         res = c_rep.materialize_to_vault(
             [{"processId": "p-carrier.jpg"}],
             create_gate=lambda thunk: send_ops.dispatch(
-                "onlyfans", cell.AID, op, "feed_post", "feed",
-                send_ops.digest({"run_id": run_id, "part": 0, "media": ["carrier.jpg"]}),
-                thunk, manual=True).result,
+                "onlyfans", cell.AID, op, "vault_carrier", "vault_carrier",
+                send_ops.digest({"anchor": run_id, "part": 0}),
+                thunk).result,
         )
         assert res["carrier_post_id"] == h_retry.accepts[0]["id"] and res["carrier_deleted"] is True
         assert not [c for c in h_replay.calls if c[0] == "POST"] and len(h_replay.deletes) == 1
@@ -643,9 +647,346 @@ async def case_missing_upstream_id_marks_uncertain_on_manual_post_story_and_carr
 
         h_car = _CarrierHttp(empty)
         run_id, item = await _run_carrier_batch(h_car)
-        op_c = send_ops.op_id("onlyfans", cell.AID, "feed_post", "feed", run_id, 0)
+        op_c = send_ops.op_id("onlyfans", cell.AID, "vault_carrier", "vault_carrier", run_id, 0)
         assert item["status"] == "uncertain" and len([c for c in h_car.calls if c[0] == "POST"]) == 1, item
         assert _rows("SELECT state FROM send_ops WHERE account=? AND op_id=?", (cell.AID, op_c)) == [("uncertain",)]
+
+
+async def case_carrier_survives_empty_spool_and_never_holds_feed():
+    import shutil
+    await cell._seed()
+    cell.restart()
+    with sqlite3.connect(str(_harness.DB_PATH)) as c:
+        c.execute("DELETE FROM send_ops WHERE account=?", (cell.AID,))
+    with cell.cells():
+        h_to = _CarrierHttp(cell.raises(curl.exceptions.Timeout("lost carrier", CurlECode.OPERATION_TIMEDOUT)))
+        run_to, item_to = await _run_carrier_batch(h_to)
+        op_to = send_ops.op_id("onlyfans", cell.AID, "vault_carrier", "vault_carrier", run_to, 0)
+        assert item_to["status"] == "uncertain"
+        assert _rows("SELECT state FROM send_ops WHERE account=? AND op_id=?", (cell.AID, op_to)) == [("uncertain",)]
+
+        send_ops.preflight_automated(cell.AID, "feed_post", "feed")
+
+        shutil.rmtree(vault_upload.SPOOL_ROOT, ignore_errors=True)
+        class _OrphanHttp(_CarrierHttp):
+            def get(self, url, headers=None, timeout=None):
+                tail = url.split("/api2/v2")[-1]
+                self.calls.append(("GET", tail, None))
+                return cell.Resp(200, {"list": [{
+                    "id": 99, "type": "post",
+                    "entity": {"id": 8881, "text": f"tmp {of_client.VAULT_MARKER}"},
+                }], "hasMore": False}, url)
+        h_sweep = _OrphanHttp()
+        out = vault_upload.sweep(lambda _aid: cell.client(h_sweep))
+        assert out["carriers_deleted"] == 1 and out["carriers_failed"] == 0, out
+        assert "/posts/8881" in h_sweep.deletes, h_sweep.deletes
+        assert _rows("SELECT state, resolved_by FROM send_ops WHERE account=? AND op_id=?",
+                     (cell.AID, op_to)) == [("resolved_not_sent", "vault-sweep")]
+
+        op_live = send_ops.op_id("onlyfans", cell.AID, "vault_carrier", "vault_carrier", "unretired-1", 0)
+        dig = send_ops.digest({"anchor": "unretired-1", "part": 0, "media": ["a.jpg"]})
+        send_ops.dispatch("onlyfans", cell.AID, op_live, "vault_carrier", "vault_carrier", dig,
+                          lambda: {"id": 7772})
+        assert _rows("SELECT state, resolved_at, resolved_by FROM send_ops WHERE account=? AND op_id=?",
+                     (cell.AID, op_live)) == [("sent", None, None)]
+        shutil.rmtree(vault_upload.SPOOL_ROOT, ignore_errors=True)
+        h_live = _CarrierHttp()
+        out2 = vault_upload.sweep(lambda _aid: cell.client(h_live))
+        assert out2["carriers_deleted"] == 1 and "/posts/7772" in h_live.deletes, (out2, h_live.deletes)
+        got = _rows("SELECT state, json_extract(result, '$.carrier_deleted'), resolved_by FROM send_ops WHERE account=? AND op_id=?",
+                    (cell.AID, op_live))
+        assert got == [("sent", 1, None)], got
+
+        op_rs = send_ops.op_id("onlyfans", cell.AID, "vault_carrier", "vault_carrier", "resolved-sent-1", 0)
+        dig_rs = send_ops.digest({"anchor": "resolved-sent-1", "part": 0})
+        claim_rs = send_ops.begin("onlyfans", cell.AID, op_rs, "vault_carrier", "vault_carrier", dig_rs)
+        assert isinstance(claim_rs, send_ops.Claim)
+        claim_rs._finish("uncertain")
+        assert send_ops.resolve(cell.AID, op_rs, True, "owner") is True
+        h_rs = _OrphanHttp()
+        out3 = vault_upload.sweep(lambda _aid: cell.client(h_rs))
+        assert out3["carriers_deleted"] == 1 and "/posts/8881" in h_rs.deletes, (out3, h_rs.deletes)
+        assert _rows("SELECT json_extract(result, '$.carrier_deleted') FROM send_ops WHERE account=? AND op_id=?",
+                     (cell.AID, op_rs)) == [(1,)]
+
+        op_rec = send_ops.op_id("onlyfans", cell.AID, "vault_carrier", "vault_carrier", "reclaim-1", 0)
+        dig_rec = send_ops.digest({"anchor": "reclaim-1", "part": 0})
+        c_rec = send_ops.begin("onlyfans", cell.AID, op_rec, "vault_carrier", "vault_carrier", dig_rec)
+        c_rec._finish("uncertain")
+        assert send_ops.resolve(cell.AID, op_rec, False, "owner") is True
+        send_ops.dispatch("onlyfans", cell.AID, op_rec, "vault_carrier", "vault_carrier", dig_rec,
+                          lambda: {"id": 7773})
+        assert _rows("SELECT resolved_at, resolved_by FROM send_ops WHERE account=? AND op_id=?",
+                     (cell.AID, op_rec)) == [(None, None)]
+        h_rec = _CarrierHttp()
+        out4 = vault_upload.sweep(lambda _aid: cell.client(h_rec))
+        assert out4["carriers_deleted"] == 1 and "/posts/7773" in h_rec.deletes, (out4, h_rec.deletes)
+
+
+async def case_vault_batch_op_id_dedupes_resubmission_and_conflicts():
+    import shutil
+    await cell._seed()
+    cell.restart()
+    _vault_spool()
+    with cell.cells():
+        h1 = _CarrierHttp(cell.accept)
+        h2 = _CarrierHttp(cell.accept)
+        of_write._write_gates.pop(cell.AID, None)
+
+        async def submit(http, op_id, filename, payload: bytes = b"x" * 16):
+            c = cell.client(http)
+            c.upload_claim = lambda path: of_client.UploadClaim(
+                media={"processId": f"p-{Path(path).name}"}, dedupe_key=Path(path).name, size=len(payload))
+            req = cell.request({"x-op-id": op_id})
+            spawned: list = []
+            f = UploadFile(file=io.BytesIO(payload), filename=filename,
+                           headers=Headers({"content-type": "image/jpeg"}))
+            tok = auth._request_user.set(auth.AuthedUser("u_spc", "owner", frozenset({cell.AID})))
+            try:
+                with cell.route(req, c), patch.object(server, "_spawn_bg", lambda coro, name: spawned.append(coro)):
+                    out = await vault_import_api.of_vault_upload_batch(
+                        req, files=[f], drive_links="", list_id="", meta="",
+                        fan_username="", fan_id="", keep_open=False)
+                    for coro in spawned:
+                        await coro
+                    return out
+            finally:
+                auth._request_user.reset(tok)
+
+        first = await submit(h1, "batch-op-1", "a.jpg")
+        again = await submit(h2, "batch-op-1", "a.jpg")
+        assert again["run_id"] == first["run_id"] and not h2.accepts, (first, again, h2.calls)
+        for label, fn, data in (("diff_name", "b.jpg", b"x" * 16), ("diff_bytes", "a.jpg", b"y" * 16)):
+            try:
+                await submit(h2, "batch-op-1", fn, data)
+            except HTTPException as e:
+                assert e.status_code == 409 and e.detail.get("error") == "op_conflict", (label, e.detail)
+            else:
+                raise AssertionError(f"{label} with same X-Op-Id must 409")
+
+        shutil.rmtree(vault_upload.SPOOL_ROOT, ignore_errors=True)
+        h3 = _CarrierHttp(cell.accept)
+        await submit(h3, "batch-op-1", "a.jpg")
+        assert not [c for c in h3.calls if c[0] == "POST"], h3.calls
+
+
+async def case_auto_stories_reconciled_preserves_vault_id_and_empty_folder_schedules_cleanup():
+    aid = "acc_story_f678"
+    cell.restart()
+    with cell.cells(accounts=f"onlyfans:{aid}"), patch.object(ax, "_CELLS", True):
+        jid = await _enqueue(aid, {"media_files": [11, 22], "per_run": 2, "hours_to_live": 4, "remove_vault_dupe": False})
+        c1 = StoryClient(fail=curl.exceptions.Timeout("lost ack", CurlECode.OPERATION_TIMEDOUT))
+        _client(c1)
+        await ax.run_once(aid, KIND)
+        anchor = _jobs(aid)[-1][3]
+        assert anchor, _jobs(aid)
+        op0 = send_ops.automated_op_id(aid, "story", "story", anchor, part=0)
+        assert send_ops.resolve(aid, op0, True, "owner") is True
+        _repend(jid)
+        c2 = StoryClient()
+        _client(c2)
+        await ax.run_once(aid, KIND)
+        assert len(c2.calls) == 1 and c2.calls[0] != c1.calls[0] and set(c1.calls + c2.calls) == {
+            "https://cdn.invalid/11.jpg", "https://cdn.invalid/22.jpg"
+        }, (c1.calls, c2.calls)
+
+        jid2 = await _enqueue(aid, {"media_files": [31, 32], "per_run": 2, "hours_to_live": 3, "remove_vault_dupe": False})
+        payload2 = {"media_files": [31, 32], "per_run": 2, "hours_to_live": 3, "remove_vault_dupe": False,
+                    "send_anchor": f"job:{jid2}"}
+        with sqlite3.connect(str(_harness.DB_PATH)) as c:
+            c.execute("UPDATE scheduled_jobs SET payload_json=? WHERE id=?", (json.dumps(payload2), jid2))
+        op_p0 = send_ops.automated_op_id(aid, "story", "story", f"job:{jid2}", part=0)
+        send_ops.dispatch(
+            "onlyfans", aid, op_p0, "story", "story", send_ops.digest(payload2),
+            lambda: {"story": {"id": 55501, "createdAt": "2026-12-16T07:00:00Z"}, "vault_id": 31},
+        )
+        c3 = StoryClient()
+        _client(c3)
+        with patch.object(automations.auto_stories, "pick_media_with_urls", return_value=([], {})):
+            await ax.run_once(aid, KIND)
+        jobs = _rows("SELECT payload_json FROM scheduled_jobs WHERE account_id=? AND kind='unsend_messages'", (aid,))
+        sids = [t.get("story_id") for (raw,) in jobs for t in (json.loads(raw).get("targets") or [])]
+        assert 55501 in sids, sids
+
+
+async def case_auto_stories_old_hide_upload_does_not_suppress_new_story_delete():
+    aid = "acc_story_f8"
+    cell.restart()
+    with cell.cells(accounts=f"onlyfans:{aid}"), patch.object(ax, "_CELLS", True):
+        await _enqueue(aid, {"media_files": [11], "per_run": 1, "hours_to_live": 4, "remove_vault_dupe": True})
+        c1 = StoryClient()
+        _client(c1)
+        await ax.run_once(aid, KIND)
+        jid2 = await _enqueue(aid, {"media_files": [11], "per_run": 1, "hours_to_live": 4, "remove_vault_dupe": True})
+        anchor2 = f"job:{jid2}"
+        payload2 = {"media_files": [11], "per_run": 1, "hours_to_live": 4, "remove_vault_dupe": True,
+                    "send_anchor": anchor2}
+        with sqlite3.connect(str(_harness.DB_PATH)) as c:
+            c.execute("UPDATE scheduled_jobs SET payload_json=? WHERE id=?", (json.dumps(payload2), jid2))
+        op2 = send_ops.automated_op_id(aid, "story", "story", anchor2, part=0)
+        send_ops.dispatch(
+            "onlyfans", aid, op2, "story", "story", send_ops.digest(payload2),
+            lambda: {"story": {"id": 999888, "createdAt": "2026-12-16T08:00:00Z"},
+                     "upload": {"md5": "abc", "size": 123}, "vault_id": 11},
+        )
+        c2 = StoryClient()
+        _client(c2)
+        await ax.run_once(aid, KIND)
+        jobs = _rows("SELECT payload_json FROM scheduled_jobs WHERE account_id=? AND kind='unsend_messages'", (aid,))
+        sids = [t.get("story_id") for (raw,) in jobs for t in (json.loads(raw).get("targets") or []) if "story_id" in t]
+        assert 999888 in sids and len(sids) == 2, sids
+
+
+async def case_fansly_create_post_schedule_refusals_and_deliveries():
+    import fansly_client
+    import fansly_shim
+    import platforms
+
+    fid = "fansly_f2_post"
+    assert "/post" in fansly_client.DELIVERIES
+    await cell._seed()
+    cell.restart()
+    sent_bodies: list[dict] = []
+
+    class _FakeFanslyHttp:
+        def __init__(self, status_code: int = 200):
+            self._status = status_code
+
+        def request(self, method, url, *, params=None, json=None, headers=None, timeout=None):
+            path = url.split("/api/v1")[-1]
+            sent_bodies.append({"method": method, "path": path, "body": json})
+            if self._status >= 400:
+                return cell.Resp(self._status, {"success": False, "error": {"code": 99, "details": "bad"}}, url)
+            resp = {} if (json or {}).get("scheduledFor") else {"id": "7001"}
+            return cell.Resp(200, {"success": True, "response": resp}, url)
+
+    def _make_fansly(status_code: int = 200):
+        import types
+        c = object.__new__(fansly_shim.FanslyShimClient)
+        c.session = types.SimpleNamespace(account_id=fid)
+        c._wall_id = "w1"
+        c.timeout = 5
+        c.dry_run = False
+        c.http = _FakeFanslyHttp(status_code)
+        c._headers = lambda *_a, **_k: {}
+        return c
+
+    orig_platform = accounts.get_platform
+    orig_reg_platform = server.account_registry.get_platform
+    accounts.get_platform = lambda aid: "fansly" if aid == fid else orig_platform(aid)
+    server.account_registry.get_platform = lambda aid: "fansly" if aid == fid else orig_reg_platform(aid)
+    try:
+        with cell.cells(accounts=f"fansly:{fid}"):
+            req_sched = cell.request({"x-account-id": fid, "x-op-id": "f-sched-1"})
+            with cell.route(req_sched, _make_fansly()):
+                out = await server.of_create_post(
+                    req_sched, server._CreatePostBody(text="later", posted_at="2099-01-01T10:00:00Z"))
+            assert out["scheduled"] is True and out["id"] is None, out
+            assert sent_bodies[-1]["body"]["scheduledFor"] > 0, sent_bodies[-1]
+            op_s = send_ops.op_id("fansly", fid, "feed_post", "feed", "f-sched-1")
+            assert _rows("SELECT state FROM send_ops WHERE account=? AND op_id=?", (fid, op_s)) == [("sent",)]
+
+            for label, body_kw in (
+                ("media", {"text": "pic", "media_files": [1]}),
+                ("save_for_later", {"text": "draft", "save_for_later": True}),
+                ("expire_days", {"text": "temp", "expire_days": 7}),
+            ):
+                req_b = cell.request({"x-account-id": fid, "x-op-id": f"f-blk-{label}"})
+                with cell.route(req_b, _make_fansly()):
+                    try:
+                        await server.of_create_post(req_b, server._CreatePostBody(**body_kw))
+                    except HTTPException as e:
+                        assert e.status_code == 501, (label, e.status_code, e.detail)
+                    else:
+                        raise AssertionError(f"{label} must 501 before claim")
+                op_b = send_ops.op_id("fansly", fid, "feed_post", "feed", f"f-blk-{label}")
+                assert _rows("SELECT state FROM send_ops WHERE account=? AND op_id=?", (fid, op_b)) == []
+
+            for label, bad_at in (("bad_iso", "not-a-date"), ("past", "2020-01-01T00:00:00Z")):
+                req_bad = cell.request({"x-account-id": fid, "x-op-id": f"f-bad-{label}"})
+                with cell.route(req_bad, _make_fansly()):
+                    try:
+                        await server.of_create_post(req_bad, server._CreatePostBody(text="nope", posted_at=bad_at))
+                    except HTTPException as e:
+                        assert e.status_code == 400, (label, e.status_code, e.detail)
+                    else:
+                        raise AssertionError(f"{label} must 400 before claim")
+                op_bad = send_ops.op_id("fansly", fid, "feed_post", "feed", f"f-bad-{label}")
+                assert _rows("SELECT state FROM send_ops WHERE account=? AND op_id=?", (fid, op_bad)) == []
+
+            req_422 = cell.request({"x-account-id": fid, "x-op-id": "f-422-1"})
+            with cell.route(req_422, _make_fansly(422)):
+                try:
+                    await server.of_create_post(req_422, server._CreatePostBody(text="nope"))
+                except (HTTPException, fansly_client.FanslyAPIError) as e:
+                    assert not send_ops.is_uncertain(e), e
+                else:
+                    raise AssertionError("422 must fail")
+            op_422 = send_ops.op_id("fansly", fid, "feed_post", "feed", "f-422-1")
+            assert _rows("SELECT state FROM send_ops WHERE account=? AND op_id=?", (fid, op_422)) == [("refused",)]
+    finally:
+        accounts.get_platform = orig_platform
+        server.account_registry.get_platform = orig_reg_platform
+
+
+async def case_legacy_front_validates_id_and_lists_resolves_uncertain():
+    await cell._seed()
+    cell.restart()
+    empty = lambda fake, url, body: cell.Resp(200, {"ok": True}, url)
+    with cell.cells(on=False), patch.object(send_ops, "legacy_front", return_value=True), \
+            patch.object(usa, "legacy_front", return_value=True):
+        h_post = cell.FakeHttp(empty)
+        req_p = cell.request({"x-op-id": "leg-post-1"})
+        with cell.route(req_p, cell.client(h_post)):
+            try:
+                await server.of_create_post(req_p, server._CreatePostBody(text="no id"))
+            except HTTPException as e:
+                assert e.status_code == 502 and e.detail.get("op_state") == "uncertain", e.detail
+            else:
+                raise AssertionError("legacy front missing id must be uncertain")
+        op_p = send_ops.op_id("onlyfans", cell.AID, "feed_post", "feed", "leg-post-1")
+        tok = auth._request_user.set(auth.AuthedUser("u_leg", "owner", frozenset({cell.AID})))
+        try:
+            listed = await usa.list_unconfirmed_sends(cell.AID)
+            hit = next((r for r in listed["rows"] if r.get("op_id") == op_p), None)
+            assert hit is not None and hit["link"] == "post", listed
+            res = await usa.resolve_unconfirmed_send(
+                cell.AID, usa.ResolveBody(op_id=op_p, updated_at=hit["updated_at"], outcome="not_sent"))
+            assert res == {"status": "not_sent"}, res
+        finally:
+            auth._request_user.reset(tok)
+        import permissions
+        assert permissions.route_pages(permissions.UNCONFIRMED_SENDS, "GET") == (permissions.COMPOSER_PAGE, "/growth/auto-funnel")
+        assert permissions.route_pages(permissions.RESOLVE_SEND, "POST") == (permissions.COMPOSER_PAGE,)
+
+        req_car = cell.request({})
+        f_leg = UploadFile(file=io.BytesIO(b"x" * 16), filename="leg.jpg",
+                           headers=Headers({"content-type": "image/jpeg"}))
+        tok2 = auth._request_user.set(auth.AuthedUser("u_leg", "owner", frozenset({cell.AID})))
+        try:
+            with cell.route(req_car, cell.client(_CarrierHttp())):
+                try:
+                    await vault_import_api.of_vault_upload_batch(
+                        req_car, files=[f_leg], drive_links="", list_id="", meta="",
+                        fan_username="", fan_id="", keep_open=False)
+                except HTTPException as e:
+                    assert e.status_code == 409 and e.detail.get("error") == "no_anchor", e.detail
+                else:
+                    raise AssertionError("keyless legacy carrier batch must 409 no_anchor")
+        finally:
+            auth._request_user.reset(tok2)
+
+    with cell.cells():
+        h_s = _StoryHttp(cell.accept)
+        req_s1 = cell.request({"x-op-id": "sig-rot-1"})
+        with cell.route(req_s1, _story_client(h_s)):
+            r1 = await server.of_create_story(server._CreateStoryBody(
+                media_url="https://cdn.example/photo-9.jpg?Policy=old&Signature=aaa"))
+        req_s2 = cell.request({"x-op-id": "sig-rot-1"})
+        with cell.route(req_s2, _story_client(h_s)):
+            r2 = await server.of_create_story(server._CreateStoryBody(
+                media_url="https://cdn.example/photo-9.jpg?Policy=new&Signature=bbb"))
+        assert r2 == r1 and len(h_s.accepts) == 1, (r1, r2, h_s.calls)
 
 
 _harness.run()

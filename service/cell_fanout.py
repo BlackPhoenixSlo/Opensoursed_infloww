@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from typing import Any, Callable
 
@@ -63,11 +64,33 @@ def legacy(doc: dict, sid: str) -> bool:
     return doc["cells"][sid].get("legacy") is True
 
 
+def _owner_sid(doc: dict, account_id: str) -> str | None:
+    hits = [(k.partition(":")[0], sid) for k, sid in doc["accounts"].items() if k.partition(":")[2] == account_id]
+    if len(hits) == 1:
+        sid = hits[0][1]
+    elif len(hits) > 1:
+        import accounts
+        sid = doc["accounts"].get(f"{accounts.get_platform(account_id)}:{account_id}")
+        if sid is None:
+            raise CellDown(f"ambiguous placement for account {account_id}")
+    else:
+        sid = doc.get("intake")
+    return sid if isinstance(sid, str) and isinstance(doc["cells"].get(sid), dict) else None
+
+
 def owner(doc: dict, account_id: str) -> str | None:
-    key = next((k for k in doc["accounts"] if k.partition(":")[2] == account_id), None)
-    sid = doc["accounts"][key] if key is not None else doc.get("intake")
+    sid = _owner_sid(doc, account_id)
     row = doc["cells"].get(sid) if isinstance(sid, str) else None
     return sid if isinstance(row, dict) and row.get("role") == "data" else None
+
+
+def control_owns(doc: dict, account_id: str | None = None) -> bool:
+    cid = os.environ.get("OI_CELL_ID", "")
+    if not cid:
+        return False
+    if account_id is not None:
+        return _owner_sid(doc, account_id) == cid
+    return cid in doc["accounts"].values()
 
 
 def _client(base: str, timeout: httpx.Timeout) -> httpx.AsyncClient:
@@ -78,7 +101,7 @@ async def ask(doc: dict, sid: str, method: str, path: str, *, headers: dict[str,
               params: dict[str, Any] | None = None, json: Any = None,
               timeout: httpx.Timeout = ASK_TIMEOUT) -> httpx.Response:
     row = doc["cells"][sid]
-    relay = str(row["relay"])
+    relay = str(row.get("control_relay") or row["relay"])
     base = relay if "://" in relay else f"http://{relay}"
     # X-Cell-Expect: a Creator moved since this placement was read is refused there, not served twice.
     pin = {"X-Cell-Id": sid, "X-Cell-Expect": f"{sid}.{row.get('epoch')}"}
@@ -103,24 +126,29 @@ async def actor_cookie(doc: dict, tok: tuple[int, str, str] | None = None) -> di
     return {"Cookie": f"{actor_token.COOKIE}={token}"}
 
 
-async def _identity(creds, doc: dict, sids: list[str], method: str) -> dict[str, str] | httpx.Response:
+async def _identities(creds, doc: dict, sids: list[str], method: str) -> dict[str, dict[str, str]] | httpx.Response:
     import auth
     import toolbox
-    if creds.authorization and not any(legacy(doc, sid) for sid in sids):
-        return {"Authorization": creds.authorization}
     if creds.authorization:
-        tok = auth.get_request_token() if (doc.get("min_cell_proto") or 1) >= actor_token.TOKEN_CLAIM_PROTO else None
-        # A legacy Cell refuses bearers; without the `tok` claim an Actor cookie would drop the token's write limits.
-        if method != "GET" and tok is None:
-            return _fail(503, "legacy_cell_token_write", cells=[s for s in sids if legacy(doc, s)])
-        try:
-            return await actor_cookie(doc, tok)
-        except CellDown as e:
-            return _fail(401, "session_required", why=str(e))
+        olds = [sid for sid in sids if legacy(doc, sid)]
+        legacy_hdr: dict[str, str] | None = None
+        if olds:
+            tok = auth.get_request_token() if (doc.get("min_cell_proto") or 1) >= actor_token.TOKEN_CLAIM_PROTO else None
+            # A legacy Cell refuses bearers; without the `tok` claim an Actor cookie would drop the token's write limits.
+            if method != "GET" and tok is None:
+                return _fail(503, "legacy_cell_token_write", cells=olds)
+            try:
+                legacy_hdr = await actor_cookie(doc, tok)
+            except CellDown as e:
+                return _fail(401, "session_required", why=str(e))
+        return {sid: (legacy_hdr if legacy(doc, sid) else {"Authorization": creds.authorization}) for sid in sids}
     r = await toolbox.raw(td.Request("POST", "/auth/actor", {}, None, {}), creds)
     prefix = f"{actor_token.COOKIE}="
     token = next((v.split(";", 1)[0][len(prefix):] for v in r.headers.get_list("set-cookie") if v.startswith(prefix)), "")
-    return {"Cookie": prefix + token} if r.status_code == 200 and token else r
+    if not (r.status_code == 200 and token):
+        return r
+    cookie = {"Cookie": prefix + token}
+    return {sid: cookie for sid in sids}
 
 
 def _fail(status: int, error: str, **extra: Any) -> httpx.Response:
@@ -128,40 +156,55 @@ def _fail(status: int, error: str, **extra: Any) -> httpx.Response:
 
 
 async def send(t: td.Tool, req: td.Request, creds) -> httpx.Response:
+    import auth
     import toolbox
     aid = req.headers.get("X-Account-Id")
     scope = (cell_mode.scope_rows().get(f"{t.method} {t.path}") or {}).get("scope")
     single = bool(aid) and scope != "agency"
     if not single and not (t.method == "GET" and t.path in MERGED):
         return await toolbox.raw(req, creds)
+    user = auth.get_request_user()
+    if single and user is not None and aid not in user.account_ids:
+        return _fail(403, "not your account")
     try:
         doc = placement()
-    except CellDown:
-        return _fail(503, "placement_unavailable")
-    targets = [owner(doc, aid)] if single else data_cells(doc)
+        targets = [owner(doc, aid)] if single else data_cells(doc)
+    except CellDown as e:
+        return _fail(503, "placement_unavailable", why=str(e))
     if None in targets:
         return await toolbox.raw(req, creds)
-    ident = await _identity(creds, doc, targets, req.method)
-    if isinstance(ident, httpx.Response):
-        return ident
-    headers = {**ident, **req.headers}
-    for k, v in (("X-Forwarded-Host", creds.forwarded_host), ("X-Forwarded-Proto", creds.forwarded_proto)):
-        if v:
-            headers[k] = v
+    local = not single and control_owns(doc)
+    idents = await _identities(creds, doc, targets, req.method) if targets else {}
+    if isinstance(idents, httpx.Response):
+        return idents
+    extra_hdrs = {k: v for k, v in (("X-Forwarded-Host", creds.forwarded_host), ("X-Forwarded-Proto", creds.forwarded_proto)) if v}
     if single:
+        headers = {**idents[targets[0]], **req.headers, **extra_hdrs}
+        timeout = SEND_TIMEOUT if t.effect == "send" else ASK_TIMEOUT
         try:
             return await ask(doc, targets[0], req.method, req.path, headers=headers, params=req.query, json=req.json,
-                             timeout=SEND_TIMEOUT)
+                             timeout=timeout)
         except httpx.HTTPError as e:
             log.warning("Cells: Cell %s did not answer %s %s (%s)", targets[0], req.method, req.path, e)
+            if t.effect in ("write", "send") and not isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+                return _fail(503, "cell_outcome_uncertain", cells=[targets[0]])
             return _fail(503, "cell_unavailable", cells=[targets[0]])
-    got = await asyncio.gather(*(ask(doc, sid, req.method, req.path, headers=headers, params=req.query)
+    local_ans: list[tuple[str, Any]] = []
+    if local:
+        try:
+            local_ans.append((os.environ.get("OI_CELL_ID", "control"), await toolbox.raw(req, creds)))
+        except Exception as e:
+            local_ans.append((os.environ.get("OI_CELL_ID", "control"), e))
+    got = await asyncio.gather(*(ask(doc, sid, req.method, req.path,
+                                     headers={**idents[sid], **req.headers, **extra_hdrs}, params=req.query)
                                  for sid in targets), return_exceptions=True)
-    return merge(t.path, list(zip(targets, got)))
+    return merge(t.path, [*local_ans, *zip(targets, got)],
+                 allowed=user.account_ids if user is not None else None)
 
 
-def merge(path: str, answers: list[tuple[str, Any]]) -> httpx.Response:
+def merge(path: str, answers: list[tuple[str, Any]], *, allowed: frozenset[str] | None = None) -> httpx.Response:
     keys, order = MERGED[path]
+    primary = keys[0]
     ok: list[dict] = []
     unavailable: list[dict[str, Any]] = []
     first_refusal = None
@@ -172,26 +215,37 @@ def merge(path: str, answers: list[tuple[str, Any]]) -> httpx.Response:
                 body = r.json()
             except ValueError:
                 pass
-        if isinstance(body, dict):
+        if isinstance(body, dict) and isinstance(body.get(primary), list):
             ok.append(body)
             continue
-        if isinstance(r, httpx.Response):
+        if isinstance(r, httpx.Response) and 400 <= r.status_code < 500:
             first_refusal = first_refusal or r
         log.warning("Cells: Cell %s left out of %s (%s)", sid, path, r.status_code if isinstance(r, httpx.Response) else r)
         unavailable.append({"cell": sid, "status": r.status_code if isinstance(r, httpx.Response) else None})
     if not ok:
-        return first_refusal if first_refusal is not None and first_refusal.status_code < 500 else _fail(
+        return first_refusal if first_refusal is not None else _fail(
             503, "cell_unavailable", cells=[u["cell"] for u in unavailable])
     out = dict(ok[0])
+    best_subs = (min((b.get("active_subs_source") for b in ok), key=lambda s: _SUBS.get(s, 2))
+                 if "active_subs_source" in out else None)
+    id_field = "id" if path == "/admin/accounts" else "account_id"
     for key in keys:
         rows: list = []
         seen: set = set()
         for body in ok:
+            drop_fallback = (key == "per_model" and best_subs == "subscription_expires_at"
+                             and body.get("active_subs_source") != best_subs)
             for row in body.get(key) or []:
+                if allowed is not None and isinstance(row, dict) and key != "partial":
+                    aid = row.get(id_field)
+                    if aid is not None and str(aid) not in allowed:
+                        continue
                 ident = row.get("id") if key == "watchers" and isinstance(row, dict) else None
                 if ident is not None and ident in seen:
                     continue
                 seen.add(ident)
+                if drop_fallback and isinstance(row, dict):
+                    row = {**row, "active_subs_count": 0, "arpu_cents": None}
                 rows.append(row)
         if key in out or rows:
             out[key] = order(rows) if order else rows
@@ -199,8 +253,8 @@ def merge(path: str, answers: list[tuple[str, Any]]) -> httpx.Response:
         ids = [a.get("id") for a in out.get("accounts") or []]
         actives = [b.get("active_account_id") for b in ok if b.get("active_account_id") in ids]
         out["active_account_id"] = actives[0] if actives else (ids[0] if ids else None)
-    if "active_subs_source" in out:
-        out["active_subs_source"] = min((b.get("active_subs_source") for b in ok), key=lambda s: _SUBS.get(s, 2))
+    if best_subs is not None:
+        out["active_subs_source"] = best_subs
     if "overall_status" in out:
         worst = max((b.get("overall_status") for b in ok), key=lambda s: _TIER.get(s, 2))
         out["overall_status"] = "red" if unavailable else worst

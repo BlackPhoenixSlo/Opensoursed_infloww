@@ -45,25 +45,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("reads each Creator's S4S profile from its own Cell, owning Cell wins", async () => {
+it("reads each Creator's S4S profile from its own Cell and overlays Control profile_id", async () => {
   stub((cell) => {
-    if (cell === "s02") return json({ live_posting: true, profiles: [profile("1", [post(11)]), profile("2", [post(null)])] });
-    if (cell === "s03") return json({ live_posting: true, profiles: [profile("2", [post(22)])] });
-    return json({ live_posting: true, profiles: [profile("1", [post(null)]), profile("2", [post(null)])] });
+    if (cell === "s02") return json({ live_posting: true, profiles: [{ ...profile("1", [post(11)]), profile_id: 1 }, profile("2", [post(null)])] });
+    if (cell === "s03") return json({ live_posting: true, profiles: [{ ...profile("2", [post(22)]), profile_id: 1 }] });
+    return json({ live_posting: true, profiles: [{ ...profile("1", [post(null)]), profile_id: 101 }, { ...profile("2", [post(null)]), profile_id: 202 }] });
   });
   const got = await fetchS4SProfiles();
-  expect(got.profiles.map((p) => [p.account_id, p.posts.map((x) => x.id)])).toEqual([["1", [11]], ["2", [22]]]);
+  expect(got.profiles.map((p) => [p.account_id, p.profile_id, p.posts.map((x) => x.id)])).toEqual([["1", 101, [11]], ["2", 202, [22]]]);
+  expect(got.control_profile_ids).toEqual({ "1": 101, "2": 202 });
   expect(got.missing).toEqual([]);
-  expect(asks.filter(([u]) => u.startsWith("/admin/s4s/profiles")).map(([, c]) => c).sort()).toEqual(["s02", "s03"]);
+  expect(asks.filter(([u]) => u.startsWith("/admin/s4s/profiles")).map(([, c]) => c ?? "ctl").sort()).toEqual(["ctl", "s02", "s03"]);
 });
 
-it("marks a down Cell missing instead of dropping it silently", async () => {
+it("marks a down Cell missing while keeping Control profile_id available", async () => {
   stub((cell) => cell === "s03"
     ? new Response("bad gateway", { status: 502 })
-    : json({ live_posting: false, profiles: [profile("1", [post(11)])] }));
+    : cell === "s02"
+      ? json({ live_posting: false, profiles: [{ ...profile("1", [post(11)]), profile_id: 1 }] })
+      : json({ live_posting: false, profiles: [{ ...profile("1", [post(null)]), profile_id: 101 }, { ...profile("2", [post(null)]), profile_id: 202 }] }));
   const got = await fetchS4SProfiles();
-  expect(got.profiles.map((p) => p.account_id)).toEqual(["1"]);
+  expect(got.profiles.map((p) => [p.account_id, p.profile_id])).toEqual([["1", 101]]);
+  expect(got.control_profile_ids).toEqual({ "1": 101, "2": 202 });
   expect(got.missing).toEqual(["s03"]);
+});
+
+it("Control down clears profile_id instead of trusting local Cell ids and marks Control missing", async () => {
+  stub((cell) => cell === null
+    ? new Response("bad gateway", { status: 502 })
+    : cell === "s02"
+      ? json({ live_posting: true, profiles: [{ ...profile("1", [post(11)]), profile_id: 1 }] })
+      : json({ live_posting: true, profiles: [{ ...profile("2", [post(22)]), profile_id: 1 }] }));
+  const got = await fetchS4SProfiles();
+  expect(got.profiles.map((p) => [p.account_id, p.profile_id])).toEqual([["1", null], ["2", null]]);
+  expect(got.missing).toEqual(["s01"]);
 });
 
 it("Box media URL names its Creator only", () => {

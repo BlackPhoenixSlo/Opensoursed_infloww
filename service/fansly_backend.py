@@ -21,7 +21,7 @@ if str(_FANSLY_PKG) not in sys.path:
 
 from fansly_client import FanslyAPIError as APIError  # noqa: E402,F401
 from fansly_client import FanslySession  # noqa: E402
-from fansly_shim import FanslyBlocked, FanslyShimClient, FanslyUnsupported  # noqa: E402
+from fansly_shim import FanslyBlocked, FanslyInputRefused, FanslyShimClient, FanslyUnsupported  # noqa: E402
 from fansly_shim import check_sendable  # noqa: E402,F401
 from fansly_ws import FanslyWebSocket  # noqa: E402
 
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("of-relay")
 
 Shim = FanslyShimClient
+PRE_SEND_REFUSALS = (FanslyUnsupported, FanslyBlocked, FanslyInputRefused)
 
 SESSION_FILENAME = FANSLY.session_file
 
@@ -177,7 +178,7 @@ def _json_body(response) -> bool:
 
 
 def write_refused(exc: BaseException) -> bool:
-    if isinstance(exc, (FanslyUnsupported, FanslyBlocked)):
+    if isinstance(exc, PRE_SEND_REFUSALS):
         return True
     if not isinstance(exc, APIError):
         return False

@@ -332,7 +332,18 @@ export function badgeUnreadView(view: UnreadView | null, onUnreadChip: boolean, 
 export function compareChats(a: OFChatItem, b: OFChatItem): number {
   const ta = a.lastMessage?.createdAt ?? "";
   const tb = b.lastMessage?.createdAt ?? "";
-  if (ta && tb && ta !== tb) return tb.localeCompare(ta);
+  if (!ta !== !tb) return ta ? -1 : 1;
+  if (ta && tb && ta !== tb) {
+    const ma = Date.parse(ta);
+    const mb = Date.parse(tb);
+    if (Number.isFinite(ma) && Number.isFinite(mb)) {
+      if (ma !== mb) return mb - ma;
+    } else if (Number.isFinite(ma) !== Number.isFinite(mb)) {
+      return Number.isFinite(ma) ? -1 : 1;
+    } else {
+      return tb.localeCompare(ta);
+    }
+  }
   // Never b.id - a.id: NaN on a Fansly string snowflake.
   return compareFanIds(b.withUser?.id, a.withUser?.id);
 }

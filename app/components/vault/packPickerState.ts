@@ -158,7 +158,10 @@ export function keyAction(
     case "ArrowUp": return step(-Math.max(1, cols));
   }
   if (!focused) return null;
-  if (key === "Enter") return { type: "confirm", item: focused, order };
+  if (key === "Enter") {
+    if (focused.rung === null && focused.suggested && !canFile(focused, focused.suggested, rungs)) return null;
+    return { type: "confirm", item: focused, order };
+  }
   if (key === "x" || key === "X") return { type: "rule", mediaId: focused.media_id, rung: null, order };
   const n = Number(key);
   if (Number.isInteger(n) && n >= 1 && n <= rungs.length && key.length === 1) {

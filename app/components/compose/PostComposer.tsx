@@ -9,7 +9,8 @@ import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { usePaidPage, PAID_PAGE_NOTE } from "@/hooks/usePaidPage";
 import { relay } from "@/lib/relay";
-import { sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
+import { clearStoredOp, sendKey, sessionStore, withStoredOp } from "@/lib/opId";
+import { sendFailureMessage } from "@/lib/sendFailure";
 import { VaultPicker } from "@/components/chat/VaultPicker";
 import { EmojiQuickRow } from "@/components/chat/EmojiBar";
 import { EmojiPickerButton } from "@/components/chat/EmojiPickerButton";
@@ -61,7 +62,6 @@ export function PostComposer({
   const setAccountId = useCallback((id: string) => dispatch({ type: "setAccount", id }), [dispatch]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const textRef = useRef<ComposeTextBoxHandle | null>(null);
-  const postOps = useRef<RetainedOps | null>(null);
   const allowRich = useCanOrFallback(allModels ? activeAccounts[0]?.id : accountId, "rich_text");
   const { isPaidPage } = usePaidPage(accountId);
 
@@ -83,11 +83,19 @@ export function PostComposer({
       if (invalid) throw new Error(invalid);
       const body = buildPostBody(form, isPaidPage);
       const postTo = async (aid: string) => {
-        const resp = await withRetainedOp(postOps, sendKey(aid, body), (opId) =>
-          relay.post<CreatePostResp>("/api/of/v2/posts", body, { accountId: aid, opId }),
-        );
-        if (schedule) recordSchedule(aid, schedule);
-        return resp;
+        try {
+          const resp = await withStoredOp(
+            sessionStore(), `oi:post-composer-op:${aid}`, sendKey(aid, body),
+            (opId) => relay.post<CreatePostResp>("/api/of/v2/posts", body, { accountId: aid, opId }),
+            { keepOnSuccess: allModels },
+          );
+          if (schedule) recordSchedule(aid, schedule);
+          return resp;
+        } catch (e) {
+          const pretty = sendFailureMessage(e, "post");
+          if (pretty) throw new Error(pretty);
+          throw e;
+        }
       };
       if (!allModels) {
         await postTo(accountId!);
@@ -97,7 +105,14 @@ export function PostComposer({
       const round = await runFanOut(targets, postTo, (p) => rawDispatch({ type: "progress", ...p }));
       rawDispatch({ type: "results", v: round });
       if (round.some((r) => r.ok)) posted();
-      return round.every((r) => r.ok);
+      const allOk = round.every((r) => r.ok);
+      if (allOk) {
+        const store = sessionStore();
+        for (const aid of new Set([...(results ?? []).map((r) => r.accountId), ...targets])) {
+          clearStoredOp(store, `oi:post-composer-op:${aid}`, sendKey(aid, body));
+        }
+      }
+      return allOk;
     },
     onSuccess: (mayClose) => {
       if (mayClose) onClose();
@@ -244,7 +259,12 @@ export function PostComposer({
           {results && (
             <FanOutResults
               results={results} noun="post" locked={locked} busy={create.isPending}
-              onStartOver={() => dispatch({ type: "discardResults" })}
+              onStartOver={() => {
+                const body = buildPostBody(form, isPaidPage);
+                const store = sessionStore();
+                for (const r of results) clearStoredOp(store, `oi:post-composer-op:${r.accountId}`, sendKey(r.accountId, body));
+                dispatch({ type: "discardResults" });
+              }}
             />
           )}
         </div>

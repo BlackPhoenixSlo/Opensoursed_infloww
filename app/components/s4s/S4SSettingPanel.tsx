@@ -43,7 +43,12 @@ function useSaveProfile(accountId: string) {
     try {
       const saved = await updateS4SProfile(accountId, body);
       qc.setQueryData<S4SProfiles>(S4S_PROFILES_KEY, (d) => d && {
-        ...d, profiles: d.profiles.map((p) => (p.account_id === accountId ? { ...p, ...saved } : p)),
+        ...d,
+        profiles: d.profiles.map((p) => (
+          p.account_id === accountId
+            ? { ...p, ...saved, profile_id: d.control_profile_ids ? (d.control_profile_ids[accountId] ?? null) : saved.profile_id }
+            : p
+        )),
       });
       await qc.invalidateQueries({ queryKey: S4S_PROFILES_KEY });
       setSt({ busy: null, saved: key, error: null });

@@ -693,11 +693,19 @@ export async function perRelay<T>(read: (cellId: string | null) => Promise<T>): 
 
 export async function creatorAndControl<T>(accountId: string, read: (cellId: string | null) => Promise<T>,
 ): Promise<RelayPart<T>[]> {
-  const m = await loadCellMap();
+  let m = await loadCellMap();
+  let placed = m.accounts.find((a) => a.account_id === accountId)?.cell ?? null;
+  if (!placed) {
+    m = await refreshCellMap().catch(() => m);
+    placed = m.accounts.find((a) => a.account_id === accountId)?.cell ?? null;
+  }
   const control = m.control ?? null;
-  const placed = m.accounts.find((a) => a.account_id === accountId)?.cell ?? null;
   const cells = [...new Set([placed, control].filter((c): c is string => !!c))];
-  return settleReads(cells, control, read);
+  const parts = await settleReads(cells, control, read);
+  if (!placed) {
+    parts.push({ cell: "unknown", control: false, ok: false, error: new Error(`Creator ${accountId} is not in the Cell map`) });
+  }
+  return parts;
 }
 
 export function perCreatorCell<T>(read: (cellId: string | null) => Promise<T>): Promise<RelayPart<T>[]> {

@@ -339,7 +339,8 @@ def assert_owned_here(account_ids) -> None:
 async def _body_account(conn: HTTPConnection) -> str | None:
     if not isinstance(conn, Request) or conn.method in _SAFE or _route_key(conn) in _CAPPED_BODY_ROUTES:
         return None
-    if not conn.headers.get("content-type", "").startswith("application/json"):
+    media = conn.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media != "application/json" and not media.endswith("+json"):
         return None
     try:
         body = json.loads(await conn.body() or b"null")
@@ -425,7 +426,7 @@ async def route_guard(conn: HTTPConnection) -> None:
     q = conn.query_params
     header_account = conn.headers.get("x-account-id")
     body_account = await _body_account(conn)
-    named = {v for v in (header_account, q.get("account_id"), q.get("account"),
+    named = {v for v in (header_account, *q.getlist("account_id"), *q.getlist("account"),
                          conn.path_params.get("account_id"), body_account) if v}
     if len(named) > 1:
         raise refusal(400, "account_conflict", accounts=sorted(named))
@@ -440,7 +441,8 @@ async def route_guard(conn: HTTPConnection) -> None:
         raise refusal(403, "cell_scope_target_required")
     if scope == "fanin" and key in FANIN:
         conn.scope.setdefault("state", {})[_FANIN_KEY] = key
-    named.update(a.strip() for a in q.get("accounts", "").split(",") if a.strip())
+    for raw in q.getlist("accounts"):
+        named.update(a.strip() for a in raw.split(",") if a.strip())
     if not named:
         return
     if (platform := PASTED_SESSION_PLATFORMS.get(key)) and body_account:

@@ -176,6 +176,50 @@ def case_mixed_versions_copy_clean_both_ways() -> None:
             assert _credit(cell) == [(None, SALE_CENTS, "unassigned")], (name, fmt)
 
 
+def case_format1_rollback_clock_only_bumps_version_and_clears_open_shift() -> None:
+    ctl, cell = _fresh("ctl-rb1", "control"), _fresh("cell-rb1", "data")
+    with _old():
+        ac.install(f"sqlite:///{ctl}", "control")
+    _seed_control(ctl)
+    with contextlib.closing(_db(ctl)) as db:
+        db.execute("INSERT INTO clock_events (agency_user_id, employee_id, account_id, in_utc) VALUES ('u1', 7, ?, ?)",
+                   (NOVA, IN))
+    ac.install(f"sqlite:///{ctl}", "control")
+    _round(ctl, cell, _new, _new, 1, None)
+    assert _credit(cell) == [(7, SALE_CENTS, "shift")]
+    before = ac.meta_at(cell)
+    with _old():
+        ac.install(f"sqlite:///{ctl}", "control")
+        with contextlib.closing(_db(ctl)) as db:
+            db.execute("UPDATE clock_events SET out_utc = ?, close_reason = 'manual'", ("2026-12-10 10:00:00",))
+            after_ver = ac._current(db)[:2]
+    assert after_ver != (before["epoch"], before["version"]), (after_ver, before)
+    _round(ctl, cell, _old, _new, 1, None)
+    assert _q(cell, "SELECT COUNT(*) FROM clock_events") == [(0,)]
+    assert _credit(cell) == [(None, SALE_CENTS, "unassigned")]
+
+
+def case_format1_data_cell_upgrade_forces_repair_on_same_version() -> None:
+    ctl, cell = _fresh("ctl-up1", "control"), _fresh("cell-up1", "data")
+    _seed_control(ctl)
+    with contextlib.closing(_db(ctl)) as db:
+        db.execute("INSERT INTO clock_events (agency_user_id, employee_id, account_id, in_utc) VALUES ('u1', 7, ?, ?)",
+                   (NOVA, IN))
+    with _old():
+        ac.install(f"sqlite:///{cell}", "data")
+    _round(ctl, cell, _new, _old, 1, None)
+    assert _q(cell, "SELECT COUNT(*) FROM clock_events") == [(0,)]
+    ac.install(f"sqlite:///{cell}", "data")
+    assert ac.meta_at(cell)["repair_needed"], "policy upgrade on data Cell must trigger repair"
+    snap = ac.read_snapshot(ctl)
+    empty_fmt1 = {"format": 1, "epoch": snap["epoch"], "version": snap["version"],
+                  "grant_gen": snap["grant_gen"], "sections": {}}
+    assert not ac.confirm(cell, empty_fmt1), "same-version format-1 confirmation must not clear pending repair"
+    res = ac.apply(cell, json.loads(ac.answer(snap, {})), repair=True)
+    assert res["applied"] and not ac.meta_at(cell)["repair_needed"]
+    assert _credit(cell) == [(7, SALE_CENTS, "shift")]
+
+
 def case_reused_ids_swap_open_events() -> None:
     for fmt in (1, 2):
         ctl, cell = _fresh(f"ctl-swap-{fmt}", "control"), _fresh(f"cell-swap-{fmt}", "data")

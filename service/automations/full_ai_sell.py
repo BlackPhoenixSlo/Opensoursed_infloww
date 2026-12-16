@@ -63,6 +63,7 @@ import logging
 import random
 import re
 from dataclasses import dataclass, replace
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 from typing import Any, Iterable, Literal, NamedTuple
 
 from sqlalchemy import select
@@ -869,9 +870,19 @@ _AMOUNT = _amount_re("$€£", "dollars?|bucks?|usd|euros?")
 _FREE = re.compile(r"\bfree\b", re.I)
 
 
+def _dollar_cents(raw: str) -> int | None:
+    try:
+        v = Decimal(raw) * 100
+    except (InvalidOperation, ValueError):
+        return None
+    if not v.is_finite() or v > 10**15:
+        return None
+    return int(v.to_integral_value(rounding=ROUND_HALF_EVEN))
+
+
 # A priced PPV is never called free; any whole word 'free' fails (one rewrite, then the fallback caption).
 def price_ok(text: str, price_cents: int | None) -> bool:
-    named = {round(float(a or b) * 100) for a, b in _AMOUNT.findall(text)}
+    named = {_dollar_cents(a or b) for a, b in _AMOUNT.findall(text)}
     if not price_cents:
         return not named
     return named <= {price_cents} and not _FREE.search(text)
@@ -890,7 +901,7 @@ def quoted_cents(text: str) -> int | None:
     if len(found) != 1 or _next_to_tip(text, found[0]):
         return None
     m = found[0]
-    return round(float(m.group(1) or m.group(2)) * 100)
+    return _dollar_cents(m.group(1) or m.group(2))
 
 
 def _ceil_dollar(cents: int) -> int:
@@ -901,7 +912,7 @@ def clamp_quote(list_cents: int, asked_cents: int | None) -> int:
     """The haggle price: at least max($10, 67 % of list rounded up to a dollar), at most list,
     whole dollars, always against the row's list price (never an earlier quote, so discounts
     never compound); no amount -> the floor. Integer math (0.67 * 10000 drifts to $68). Pure."""
-    floor = max(MIN_CENTS, _ceil_dollar(-(-67 * list_cents // 100)))
+    floor = min(list_cents, max(MIN_CENTS, _ceil_dollar(-(-67 * list_cents // 100))))
     if asked_cents is None:
         return floor
     return min(list_cents, max(floor, _ceil_dollar(asked_cents)))

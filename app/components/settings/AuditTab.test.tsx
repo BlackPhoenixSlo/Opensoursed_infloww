@@ -142,6 +142,16 @@ describe("AuditTab", () => {
     expect(auditCalls()).toEqual([{ cellId: "ctl" }]);
   });
 
+  it("Creator missing from Cell map → refreshes once and marks missing instead of empty", async () => {
+    cells.on = true;
+    get.mockImplementation(async (p: string) => (p === "/auth/cells"
+      ? { actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02"], control: "ctl", accounts: [] }
+      : { limit: 50, offset: 0, actions: [] }));
+    await pickRuby();
+    expect(await screen.findByTestId("missing-cells")).toHaveTextContent("unknown");
+    expect(screen.queryByText("No audit entries for this filter.")).not.toBeInTheDocument();
+  });
+
   it("dayBound ignores an empty or partial day", () => {
     expect(dayBound("", 0)).toBe("");
     expect(dayBound("2026-10", 1)).toBe("");

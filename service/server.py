@@ -6586,6 +6586,18 @@ async def _refuse_paid_post_on_paid_page(request: Request, price: float | int | 
 async def of_create_post(request: Request, body: _CreatePostBody = Body(...)):
     account_id = _resolve_account_id(request)
     side_effect_gate.refuse_up_front(account_id, "create_post", "create post", body.model_dump())
+    if body.media_files or body.previews or (body.price and float(body.price) > 0):
+        side_effect_gate.raise_if_refused(
+            side_effect_gate.branch_refusal(account_id, "create_post", "media"),
+            "create post", account_id=account_id)
+    if body.save_for_later:
+        side_effect_gate.raise_if_refused(
+            side_effect_gate.branch_refusal(account_id, "create_post", "save_for_later"),
+            "create post", account_id=account_id)
+    if body.expire_days is not None:
+        side_effect_gate.raise_if_refused(
+            side_effect_gate.branch_refusal(account_id, "create_post", "expire_days"),
+            "create post", account_id=account_id)
     await _refuse_paid_post_on_paid_page(request, body.price)
     def send():
         return _proxy(lambda: _get_client().create_post(
@@ -6600,16 +6612,32 @@ async def of_create_post(request: Request, body: _CreatePostBody = Body(...)):
             tagged_users=body.tagged_users,
             giphy_id=body.giphy_id,
         ))
+    import time as _time
     import send_ops
     anchor = send_ops.anchor(request, "feed_post", manual=True)
+    name = account_registry.get_platform(account_id)
+    non_of = platforms.for_account(account_id).backend is not None
     if anchor:
-        name = account_registry.get_platform(account_id)
-        checked = (lambda: send_ops.require_id(send(), "create_post")) if send_ops.cells() else send
+        op = send_ops.op_id(name, account_id, "feed_post", "feed", anchor, send_ops.part(request.headers))
+        dig = send_ops.digest(body.model_dump())
+        if (done := await asyncio.to_thread(send_ops.completed, account_id, op, dig)) is not None:
+            return send_ops.manual_json(done.result)
+        if body.posted_at and non_of:
+            ms = side_effect_gate.scheduled_for_ms(body.posted_at)
+            if ms is None or ms <= _time.time() * 1000 + 5000:
+                raise HTTPException(400, "posted_at must be a future ISO timestamp")
+        def checked():
+            res = send()
+            if non_of and isinstance(res, dict) and res.get("scheduled") is True and res.get("success") is True:
+                return res
+            return send_ops.require_id(res, "create_post")
         outcome = await asyncio.to_thread(
-            send_ops.dispatch, name, account_id,
-            send_ops.op_id(name, account_id, "feed_post", "feed", anchor, send_ops.part(request.headers)),
-            "feed_post", "feed", send_ops.digest(body.model_dump()), checked, manual=True)
+            send_ops.dispatch, name, account_id, op, "feed_post", "feed", dig, checked, manual=True)
         return send_ops.manual_json(outcome.result)
+    if body.posted_at and non_of:
+        ms = side_effect_gate.scheduled_for_ms(body.posted_at)
+        if ms is None or ms <= _time.time() * 1000 + 5000:
+            raise HTTPException(400, "posted_at must be a future ISO timestamp")
     send_ops.check_admission()
     return await asyncio.to_thread(send)
 
@@ -6957,7 +6985,7 @@ async def _dispatch_manual_story(account_id: str, req, digest_body: Any, run_fn)
         claim = send_ops.begin(name, account_id, op, "story", "story", dig, manual=True)
         if isinstance(claim, send_ops.Sent):
             return send_ops.manual_json(claim.result)
-        wire = (lambda fn: claim.wire(lambda: send_ops.require_id(fn(), "create_story"))) if send_ops.cells() else claim.wire
+        wire = lambda fn: claim.wire(lambda: send_ops.require_id(fn(), "create_story"))
         try:
             with claim.preparing():
                 result = run_fn(wire)
@@ -6994,8 +7022,9 @@ async def of_create_story(body: _CreateStoryBody = Body(...)):
     if not body.media_url:
         raise HTTPException(400, "provide media_url or media_files")
     side_effect_gate.refuse_if_platform_lacks(account_id, "post_story_from_url", "create story")
+    digest_body = {**body.model_dump(), "media_url": body.media_url.split("?", 1)[0]}
     return await _dispatch_manual_story(
-        account_id, req, body.model_dump(),
+        account_id, req, digest_body,
         lambda gate: _proxy(lambda: _get_client().post_story_from_url(
             body.media_url, watermark_text=body.watermark_text,
             caption=body.caption, mention=body.mention, question=body.question,

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
+import os
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, AsyncIterator, Awaitable, Callable
@@ -90,6 +92,7 @@ class Parts:
     names: dict[str, dict[Any, str]]
     notes: list[str]
     subtotals: list[dict[str, Any]] | None
+    native_currency: str = tx_rollup.USD
 
 
 def _zone(name: Any) -> ZoneInfo | None:
@@ -249,7 +252,7 @@ async def table(ctx: AgencyContext, raw: Any, *, now: datetime | None = None) ->
     import cell_fanout
     if cell_fanout.on():
         import report_cells
-        return finish(await report_cells.merged(raw))
+        return finish(await report_cells.merged(raw, ctx, now=now))
     return finish(await parts(ctx, raw, now=now))
 
 
@@ -260,30 +263,48 @@ def parse(raw: Any) -> rd.Recipe:
     return recipe
 
 
-async def parts(ctx: AgencyContext, raw: Any, *, now: datetime | None = None, merge: bool = False) -> Parts:
+def allowed_creators(nicknames: dict[str, str]) -> set[str]:
+    import auth
+    allowed = set(nicknames)
+    user = auth.get_request_user()
+    if user is not None and (cell_mode.front() or not user.is_admin):
+        allowed &= set(user.account_ids)
+    return allowed
+
+
+async def parts(ctx: AgencyContext, raw: Any, *, now: datetime | None = None, merge: bool = False,
+                tz_override: str | None = None, week_start_override: str | None = None,
+                local_only: bool = False) -> Parts:
     recipe = parse(raw)
+    when = now or datetime.utcnow()
     async with get_session() as s:
-        ag = await agency_scope(s, ctx.agency_user_id, now or datetime.utcnow())
-    days, err = rd.resolve_window(recipe, ag.today, ag.week_start)
+        ag = await agency_scope(s, ctx.agency_user_id, when)
+    zone = _zone(None if tz_override == "UTC" else tz_override) if tz_override is not None else ag.zone
+    week_start = week_start_override if week_start_override is not None else ag.week_start
+    today = rd.today_in(zone, when) if tz_override is not None else ag.today
+    days, err = rd.resolve_window(recipe, today, week_start)
     if days is None:
         raise RecipeError({"window": err})
-    ids, err = rd.clamp_creators(recipe.creators, set(ag.nicknames), co_owned=ag.co_owned,
+    ids, err = rd.clamp_creators(recipe.creators, allowed_creators(ag.nicknames), co_owned=ag.co_owned,
                                  refuse_co_owned=rd.CATALOGUE[recipe.dataset].refuses_co_owned)
     if ids is None:
         raise RecipeError({"creators": err})
     ids = await live_only(ids)
-    if (owned := cell_mode.owned_set()) is not None and not cell_mode.is_control():
+    if (owned := cell_mode.owned_set()) is not None and (local_only or not cell_mode.is_control()):
         ids = [a for a in ids if a in owned]
     if foreign := [e for e in recipe.employees if e not in ag.employees]:
         raise RecipeError({"employees": f"not one of your Employees: {foreign[0]}"})
     frm, to = days
-    zone = ag.zone
     async with get_session() as s:
         book = await tx_rollup.ledger(s, ids) if ids else tx_rollup.Ledger({})
+    native = book.scope(ids)
     sc = _Scope(ids=ids, start=parse_bound(frm.isoformat(), "from", zone), end=parse_bound(to.isoformat(), "to", zone),
-                zone=zone, week_start=ag.week_start, employees=ag.employees, book=book,
-                currency=tx_rollup.USD if merge else book.scope(ids), merge=merge)
-    names: dict[str, dict[Any, str]] = {"creator": dict(ag.nicknames), "employee": dict(ag.employees)}
+                zone=zone, week_start=week_start, employees=ag.employees, book=book,
+                currency=tx_rollup.USD if merge else native, merge=merge)
+    names: dict[str, dict[Any, str]] = {
+        "creator": {a: ag.nicknames[a] for a in ids if a in ag.nicknames},
+        "employee": dict(ag.employees),
+    }
     cells: list[dict[str, Any]] = []
     notes: list[str] = []
     subtotals = None
@@ -292,7 +313,7 @@ async def parts(ctx: AgencyContext, raw: Any, *, now: datetime | None = None, me
         names.update(more)
     return Parts(recipe=recipe, frm=frm, to=to, tz=zone.key if zone else "UTC", ids=ids, currency=sc.currency,
                  mixed=any(book.of(a) is None for a in ids), cells=cells, names=names, notes=notes,
-                 subtotals=subtotals)
+                 subtotals=subtotals, native_currency=native)
 
 
 def finish(p: Parts) -> Table:
@@ -327,14 +348,29 @@ class ReportFile:
     body: bytes
 
 
-async def _guarded_table(ctx: AgencyContext, recipe: Any, now: datetime | None) -> Table:
-    if ctx.agency_user_id in _running:
+@contextlib.asynccontextmanager
+async def _run_slot(agency_user_id: str) -> AsyncIterator[None]:
+    cid = os.environ.get("OI_CELL_ID", "")
+    key = f"{cid}:{agency_user_id}" if cid else agency_user_id
+    if key in _running:
         raise RecipeError({"run": "a report is already running for your Agency; try again when it ends"}, 429)
-    _running.add(ctx.agency_user_id)
+    _running.add(key)
     try:
-        return await table(ctx, recipe, now=now)
+        yield
     finally:
-        _running.discard(ctx.agency_user_id)
+        _running.discard(key)
+
+
+async def _guarded_table(ctx: AgencyContext, recipe: Any, now: datetime | None) -> Table:
+    async with _run_slot(ctx.agency_user_id):
+        return await table(ctx, recipe, now=now)
+
+
+async def guarded_parts(ctx: AgencyContext, raw: Any, *, now: datetime | None = None, merge: bool = False,
+                        tz_override: str | None = None, week_start_override: str | None = None) -> Parts:
+    async with _run_slot(ctx.agency_user_id):
+        return await parts(ctx, raw, now=now, merge=merge, tz_override=tz_override,
+                           week_start_override=week_start_override)
 
 
 async def build_file(ctx: AgencyContext, recipe: Any, fmt: str, *, now: datetime | None = None) -> ReportFile:

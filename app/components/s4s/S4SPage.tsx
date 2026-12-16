@@ -38,22 +38,35 @@ function OwnerBody({ section }: { section: S4SSection }) {
   const profilesQ = useS4SProfiles();
   const receivedQ = useS4SRequests("received");
   const profiles = profilesQ.data?.profiles;
+  const controlIds = profilesQ.data?.control_profile_ids;
   const profile = profiles?.find((p) => p.account_id === accountId) ?? null;
+  const controlProfileId = controlIds
+    ? (accountId ? (controlIds[accountId] ?? null) : null)
+    : (profile?.profile_id ?? null);
+  const profileUnavailable = Boolean(
+    profilesQ.isError || (controlProfileId == null && (profilesQ.data?.missing?.length ?? 0) > 0),
+  );
 
   const marks = useMemo(() => {
     const out: Record<string, S4SMark> = {};
     for (const p of profiles ?? []) {
-      const pending = (receivedQ.data ?? []).filter((r) => r.status === "pending" && p.profile_id != null && r.to.profile_id === p.profile_id).length;
+      const pid = controlIds ? (controlIds[p.account_id] ?? null) : p.profile_id;
+      const pending = (receivedQ.data ?? []).filter((r) => r.status === "pending" && pid != null && r.to.profile_id === pid).length;
       out[p.account_id] = { optedIn: p.opted_in, pending };
     }
+    for (const [aid, pid] of Object.entries(controlIds ?? {})) {
+      if (aid in out) continue;
+      const pending = (receivedQ.data ?? []).filter((r) => r.status === "pending" && pid != null && r.to.profile_id === pid).length;
+      out[aid] = { optedIn: false, pending };
+    }
     return out;
-  }, [profiles, receivedQ.data]);
+  }, [profiles, controlIds, receivedQ.data]);
 
   let body;
   if (!accountId) body = accountsLoading ? <TableSkeleton rows={6} /> : <EmptyState kind="creator" text="No creator connected yet" className="py-24" />;
   else if (section === "discover-creators") body = <DiscoverCreators from={profile} />;
-  else if (section === "requests") body = <S4SRequests profile={profile} accountId={accountId} />;
-  else if (section === "schedule") body = <S4SSchedule profile={profile} livePosting={profilesQ.data?.live_posting} />;
+  else if (section === "requests") body = <S4SRequests profile={profile} profileId={controlProfileId} unavailable={profileUnavailable} accountId={accountId} />;
+  else if (section === "schedule") body = <S4SSchedule profile={profile} profileId={controlProfileId} unavailable={profileUnavailable} livePosting={profilesQ.data?.live_posting} />;
   else body = <S4SSettingPanel key={accountId} accountId={accountId} query={profilesQ} profile={profile} />;
 
   return (

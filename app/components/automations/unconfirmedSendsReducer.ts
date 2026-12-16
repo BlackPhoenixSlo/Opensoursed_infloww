@@ -24,7 +24,7 @@ export interface OpRow {
   since: string;
   state: "UNCONFIRMED";
   retry_allowed: false;
-  link: "chat" | "queue" | "post" | "story";
+  link: "chat" | "queue" | "post" | "story" | "carrier";
 }
 
 export type ListedRow = UnconfirmedRow | OpRow;
@@ -93,6 +93,8 @@ export const OP_LINK = {
     sentNote: " If this post had an auto-delete time, delete it manually." },
   story: { href: () => "/growth/auto-story", label: "Open stories", what: () => "this story",
     sentNote: " If this story had an auto-delete time, delete it manually." },
+  carrier: { href: () => "/of-manager/queue", label: "Open scheduled posts", what: () => "this vault upload carrier",
+    sentNote: " Delete the temporary scheduled post if it is still in the queue." },
   chat: { href: (accountId: string, fanId: string) => `/messages-pro/${encodeURIComponent(accountId)}/${encodeURIComponent(fanId)}`,
     label: "Open chat", what: (fanId: string) => `this send to fan ${fanId}`, sentNote: "" },
 };

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Body, Header, Query
 from fastapi.responses import JSONResponse, Response
 
 log = logging.getLogger(__name__)
@@ -269,7 +269,10 @@ def install(sync_url: str, role: str) -> dict[str, int]:
                 db.execute("CREATE TABLE IF NOT EXISTS agency_copy_version (epoch INTEGER NOT NULL,"
                            " version INTEGER NOT NULL, grant_gen INTEGER NOT NULL)")
                 db.execute("CREATE TABLE IF NOT EXISTS agency_copy_policy (revision INTEGER PRIMARY KEY)")
-                if db.execute("INSERT OR IGNORE INTO agency_copy_policy VALUES (?)", (COPY_POLICY,)).rowcount:
+                have = [r[0] for r in db.execute("SELECT revision FROM agency_copy_policy")]
+                if have != [COPY_POLICY]:
+                    db.execute("DELETE FROM agency_copy_policy")
+                    db.execute("INSERT INTO agency_copy_policy VALUES (?)", (COPY_POLICY,))
                     db.execute("UPDATE agency_copy_version SET version = version + 1")
                 db.execute("INSERT INTO agency_copy_version SELECT ?, 1, 1"
                            " WHERE NOT EXISTS (SELECT 1 FROM agency_copy_version)", (int(time.time()),))
@@ -282,6 +285,14 @@ def install(sync_url: str, role: str) -> dict[str, int]:
                 db.execute("INSERT INTO agency_copy_gate SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM agency_copy_gate)")
                 _sections_table(db)
                 db.execute("CREATE TABLE IF NOT EXISTS agency_copy_repair (pending INTEGER PRIMARY KEY)")
+                db.execute("CREATE TABLE IF NOT EXISTS agency_copy_policy (revision INTEGER PRIMARY KEY)")
+                have = [r[0] for r in db.execute("SELECT revision FROM agency_copy_policy")]
+                if have != [COPY_POLICY]:
+                    db.execute("DELETE FROM agency_copy_policy")
+                    db.execute("INSERT INTO agency_copy_policy VALUES (?)", (COPY_POLICY,))
+                    if "cell_meta" in _tables(db) and db.execute(
+                            "SELECT 1 FROM cell_meta WHERE copy_epoch IS NOT NULL").fetchone():
+                        db.execute("INSERT OR IGNORE INTO agency_copy_repair VALUES (1)")
                 db.execute(f"CREATE TABLE IF NOT EXISTS {MISSING} (user_id TEXT PRIMARY KEY, since TEXT NOT NULL)")
                 n = {"dropped_version": _sync(db, _VER, {}), "dropped_floor": _sync(db, _FLOOR, {}),
                      "read_only": _sync(db, _RO, read_only_triggers(db))}
@@ -512,6 +523,19 @@ def _format_for(accept: int) -> int:
     if accept < FORMAT2:
         return FORMAT
     return FORMAT2 if all(_asked.get(c, FORMAT) >= FORMAT2 for c in placement_data_cells()) else FORMAT
+
+
+@router.post("/fleet/push/prune")
+async def take_push_prune(body: Annotated[dict, Body()], authorization: Annotated[str | None, Header()] = None):
+    if caller(authorization) is None:
+        return JSONResponse({"detail": "forbidden"}, status_code=403)
+    sid, ep, gone_ms = body.get("id"), body.get("endpoint"), body.get("gone_ms")
+    if not (isinstance(sid, str) and sid and isinstance(ep, str) and ep) or (gone_ms is not None and (not isinstance(gone_ms, int) or isinstance(gone_ms, bool) or gone_ms <= 0)):
+        return JSONResponse({"detail": "invalid body"}, status_code=400)
+    import push_send
+    await push_send.prune_gone(push_send.Sub(sid, ep, "", "", "", "", 0, frozenset(), {}, push_send.push_native.parse(ep)), str(body.get("why") or "cell prune"), gone_ms)
+    bump_cache()
+    return {"ok": True}
 
 
 @router.get("/fleet/agency-copy")

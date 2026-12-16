@@ -135,7 +135,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/shifts", "POST /fleet/creator-names"], ["clock-in-missed", "creator-names-to-control"], []),
     ("Agency settings and alerts", None, "Works as today.",
      ["/admin/settings", "/admin/sensitive-words", "/admin/agency-notifications", "/push", "/admin/owner-tokens",
-      "/admin/mcp", "/admin/my-llm-keys", "/admin/ai-key-status", "POST /fleet/notices"],
+      "/admin/mcp", "/admin/my-llm-keys", "/admin/ai-key-status", "POST /fleet/notices", "POST /fleet/push/prune"],
      ["push-send", "bell-notices-to-control"], []),
     ("Proxies", "partial", "The list reads every Cell; a down Cell's Creators show as \"Cell down\". "
      "Add proxies through a Creator to choose its Cell. Existing proxy rows test and delete on the Cell where they are stored.",

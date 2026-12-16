@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 
 from db.engine import get_session
 from db.models import Fan
+import of_learned_words
+from of_restricted_words import EN_RESTRICTED_RE, ES_RESTRICTED_RE
 
 from .fan_state import fan_state, put_fan_state
 from ._prompt_rules import STYLE_MAX_BUBBLES
@@ -22,7 +24,17 @@ _VOWELS_PT = _VOWELS + "áàâãéêíóôõúüÁÀÂÃÉÊÍÓÔÕÚÜ"
 
 def _typo_eligible(word: str, protect: set[str]) -> bool:
     # Alpha-only: prices, ages, handles and links must never mutate.
-    return len(word) >= 4 and word.isalpha() and word.lower() not in protect
+    return (len(word) >= 4 and word.isalpha() and word.lower() not in protect
+            and not of_learned_words._is_rewrite(word))
+
+
+def _restricted_hits(text: str) -> int:
+    lre = of_learned_words.learned_re()
+    return sum(
+        len(rx.findall(text))
+        for rx in (EN_RESTRICTED_RE, ES_RESTRICTED_RE, lre)
+        if rx is not None
+    )
 
 
 def _mutate_word(word: str, rng) -> str | None:
@@ -126,8 +138,12 @@ def _humanize_typos_impl(parts: list[str], rng, *, protect=(),
     if slipped is None:
         return list(parts), False
 
+    candidate = parts[bi][:start] + slipped + parts[bi][end:]
+    if _restricted_hits(candidate) > _restricted_hits(parts[bi]):
+        return list(parts), False
+
     out = list(parts)
-    out[bi] = out[bi][:start] + slipped + out[bi][end:]
+    out[bi] = candidate
 
     fix_p = _TYPO_FIX_P_UGLY if _slip_is_ugly(word, slipped, lang) else _TYPO_FIX_P_BASE
     emitted = False

@@ -54,19 +54,29 @@ function useAct() {
   return { act, busy, error };
 }
 
-export default function S4SRequests({ profile, accountId }: { profile: S4SProfile | null; accountId: string }) {
+export default function S4SRequests({ profile, profileId, unavailable, accountId }: {
+  profile: S4SProfile | null;
+  profileId?: number | null;
+  unavailable?: boolean;
+  accountId: string;
+}) {
   const [box, setBox] = useState<S4SRequestBox>("received");
   const [scheduled, setScheduled] = useState<S4SRequest | null>(null);
   const [review, setReview] = useState<S4SRequest | null>(null);
-  const pid = profile?.profile_id ?? null;
+  const pid = profileId !== undefined ? profileId : (profile?.profile_id ?? null);
 
   return (
     <div className="p-6">
+      {unavailable && (
+        <p role="alert" className="mb-4 text-[14px] text-err">
+          This Creator&apos;s Share for Share profile could not be loaded right now.
+        </p>
+      )}
       <LatestRequest profileId={pid} accountId={accountId} onAccepted={setScheduled} />
       <section aria-label="Your requests">
         <h2 className="text-[16px] font-medium text-fg">Your requests</h2>
         <IfTabs aria-label="Your requests" tabs={TABS} value={box} onChange={setBox} className="px-0" />
-        <RequestTable key={box} box={box} profileId={pid} accountId={accountId} onReview={setReview} />
+        <RequestTable key={box} box={box} profileId={pid} unavailable={unavailable} accountId={accountId} onReview={setReview} />
       </section>
       {review && (
         <IfModal title="Review request" width={560} onClose={() => setReview(null)}>
@@ -171,9 +181,10 @@ function ScheduledModal({ request: r, accountId, onClose }: { request: S4SReques
   );
 }
 
-function RequestTable({ box, profileId, accountId, onReview }: {
+function RequestTable({ box, profileId, unavailable, accountId, onReview }: {
   box: S4SRequestBox;
   profileId: number | null;
+  unavailable?: boolean;
   accountId: string;
   onReview: (r: S4SRequest) => void;
 }) {
@@ -200,7 +211,7 @@ function RequestTable({ box, profileId, accountId, onReview }: {
             </tr>
           </thead>
           <tbody>
-            {q.isSuccess && mine.length === 0 && (
+            {q.isSuccess && !unavailable && mine.length === 0 && (
               <tr>
                 <td colSpan={4} className="py-10">
                   <EmptyState size="md" textClassName="text-[12px] text-[#666]"

@@ -783,7 +783,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 anchor_in = fresh["in"] if fresh["in"] is not None else send_ops.NO_INBOUND
                 try:
                     outcome = await send_ops.automated(
-                        account_id, "followup", fid, f"{e.sending_ctx.get('cycle')}:{due.step}",
+                        account_id, "followup", fid, f"{e.cycle}:{due.step}",
                         lambda: send_dropping_bad_media(client, fid, text, media_files, log=log,
                                                         send_purpose="gated"),
                         revive=revive_outcome, inbound_at=anchor_in)

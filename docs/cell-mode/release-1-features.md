@@ -109,7 +109,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `3800482fbdf310da`).
+(short form: `9dd18e54695351f5`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -638,7 +638,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Agency settings and alerts (works; 31 routes, 2 jobs)</summary>
+<details><summary>Agency settings and alerts (works; 32 routes, 2 jobs)</summary>
 
 - `DELETE /admin/mcp`
 - `DELETE /admin/owner-tokens/{token_id}`
@@ -665,6 +665,7 @@ Generated from `service/cell_features.json` by
 - `POST /admin/sensitive-words/import`
 - `POST /admin/sensitive-words/update`
 - `POST /fleet/notices`
+- `POST /fleet/push/prune`
 - `POST /push/test`
 - `PUT /admin/mcp`
 - `PUT /admin/my-llm-keys`

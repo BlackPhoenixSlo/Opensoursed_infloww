@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test-utils";
 import { PostComposer } from "@/components/compose/PostComposer";
+import { RelayError } from "@/lib/relay";
 
 const postSpy = vi.fn(async (..._a: unknown[]) => ({}));
 vi.mock("@/lib/relay", async (importOriginal) => {
@@ -40,6 +41,7 @@ vi.mock("@/components/chat/TagCreatorsPicker", async (importOriginal) => ({
 
 afterEach(() => {
   cleanup();
+  window.sessionStorage.clear();
   postSpy.mockReset();
   postSpy.mockImplementation(async () => ({}));
   vi.restoreAllMocks();
@@ -275,5 +277,53 @@ describe("PostComposer — a Creator that can't post holds Post with the reason"
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(confirmSpy).toHaveBeenCalledWith("Post from 1 model?");
     expect(posted().map((p) => p[0])).toEqual(["acct2"]);
+  });
+
+  it("reuses the persisted opId across remount and renders structured uncertain guidance instead of raw JSON", async () => {
+    const uncertainErr = new RelayError(
+      502,
+      { detail: { upstream_status: 500, upstream_body: "internal", op_state: "uncertain", op_id: "x" } },
+      '{"upstream_status":500,"op_state":"uncertain"}',
+    );
+    postSpy.mockRejectedValueOnce(uncertainErr);
+    renderWithProviders(<PostComposer open onClose={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText(TEXT), { target: { value: "same draft" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Post$/ }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("May have posted — check Unconfirmed Sends before posting again"));
+    const firstOp = (postSpy.mock.calls[0][2] as { opId?: string }).opId;
+    expect(firstOp).toBeTruthy();
+
+    cleanup();
+    postSpy.mockResolvedValueOnce({ id: 99 });
+    const onClose = vi.fn();
+    renderWithProviders(<PostComposer open onClose={onClose} />);
+    fireEvent.change(screen.getByPlaceholderText(TEXT), { target: { value: "same draft" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Post$/ }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect((postSpy.mock.calls[1][2] as { opId?: string }).opId).toBe(firstOp);
+  });
+
+  it("retains creator opIds across reload after partial all-models fan-out so A is not double-posted", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    postSpy.mockResolvedValueOnce({ id: 1 }).mockRejectedValueOnce(new Error("acct2 down"));
+    renderWithProviders(<PostComposer open onClose={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText(TEXT), { target: { value: "broadcast" } });
+    fireEvent.click(screen.getByLabelText(/Post from ALL models/));
+    fireEvent.click(screen.getByRole("button", { name: /^Post$/ }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(2));
+    const opA1 = (postSpy.mock.calls[0][2] as { opId?: string }).opId;
+    const opB1 = (postSpy.mock.calls[1][2] as { opId?: string }).opId;
+
+    cleanup();
+    postSpy.mockResolvedValueOnce({ id: 1 }).mockResolvedValueOnce({ id: 2 });
+    const onClose = vi.fn();
+    renderWithProviders(<PostComposer open onClose={onClose} />);
+    fireEvent.change(screen.getByPlaceholderText(TEXT), { target: { value: "broadcast" } });
+    fireEvent.click(screen.getByLabelText(/Post from ALL models/));
+    fireEvent.click(screen.getByRole("button", { name: /^Post$/ }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect((postSpy.mock.calls[2][2] as { opId?: string }).opId).toBe(opA1);
+    expect((postSpy.mock.calls[3][2] as { opId?: string }).opId).toBe(opB1);
+    confirmSpy.mockRestore();
   });
 });

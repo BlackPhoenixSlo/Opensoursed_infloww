@@ -1,4 +1,5 @@
 import { relay, type RelayContext } from "@/lib/relay";
+import { sendKey, sessionStore, withStoredOp } from "@/lib/opId";
 
 const BATCH = "/api/of/v2/vault/upload/batch";
 const APPEND = `${BATCH}/append`;
@@ -35,7 +36,17 @@ export async function sendVaultBatch(
     form.append("fan_id", String(batch.fan.id));
   }
   if (rest.length) form.append("keep_open", "1");
-  const r = await relay.uploadForm<{ run_id?: string }>(BATCH, form, ctx);
+  const slot = ctx.accountId ? `oi:vault-batch-op:${ctx.accountId}` : null;
+  const key = sendKey(
+    ctx.accountId ?? "",
+    files.map((f) => [f.name, f.size, f.lastModified]),
+    batch.driveLinks ?? "",
+    batch.folder ?? "",
+    batch.fan?.id ?? null,
+  );
+  const r = await withStoredOp(sessionStore(), slot, key, (opId) =>
+    relay.uploadForm<{ run_id?: string }>(BATCH, form, { ...ctx, opId }),
+  );
   const runId = r?.run_id;
   onTaken(first ?? null, runId);
   if (!rest.length) return runId;

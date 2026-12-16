@@ -51,6 +51,7 @@ class Sub:
     platforms: dict
     native: tuple[str, str, str] | None = None
     seen: pd.Seen = field(default_factory=pd.Seen)
+    updated_at: str = ""
 
     @property
     def provider(self) -> str | None:
@@ -58,6 +59,7 @@ class Sub:
 
 
 _subs: dict[str, Sub] = {}
+_dead: dict[tuple[str, str], str] = {}
 _inbox: asyncio.Queue | None = None
 _workers: list[asyncio.Queue] = []
 _tasks: set[asyncio.Task] = set()
@@ -437,10 +439,13 @@ def sub_from_row(r: Any) -> Sub:
     except (ValueError, TypeError):
         platforms = {}
     return Sub(r.id, r.endpoint, r.p256dh, r.auth, r.principal_kind, r.principal_id, int(r.issued_ms),
-               types, platforms if isinstance(platforms, dict) else {}, push_native.parse(r.endpoint))
+               types, platforms if isinstance(platforms, dict) else {}, push_native.parse(r.endpoint), updated_at=str(getattr(r, "updated_at", None) or ""))
 
 
 def upsert(sub: Sub) -> None:
+    if _dead.get((sub.id, sub.endpoint)) == sub.updated_at:
+        return
+    _dead.pop((sub.id, sub.endpoint), None)
     if (old := owned(sub.id, sub.kind, sub.principal_id)) is not None:
         sub.seen = old.seen
     _subs[sub.id] = sub
@@ -467,6 +472,25 @@ async def prune(sub_id: str, why: str, bound: Binding) -> None:
 
 
 async def prune_gone(sub: Sub, why: str, gone_ms: int | None = None) -> None:
+    import cell_mode
+    if cell_mode.cells_on() and not cell_mode.is_control():
+        with contextlib.suppress(ValueError):
+            if gone_ms is not None and sub.updated_at and datetime.fromisoformat(sub.updated_at) > datetime.fromtimestamp(gone_ms / 1000, timezone.utc).replace(tzinfo=None):
+                return
+        if len(_dead) >= 4096: _dead.clear()
+        _dead[(sub.id, sub.endpoint)] = sub.updated_at
+        _subs.pop(sub.id, None)
+        _count(sub.provider, "pruned")
+        log.info("push sub pruned id=%s (%s)", sub.id, why)
+        if url := os.environ.get("OI_CELL_CONTROL_URL", "").rstrip("/"):
+            import httpx
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as c:
+                    (await c.post(f"{url}/fleet/push/prune", json={"id": sub.id, "endpoint": sub.endpoint, "gone_ms": gone_ms, "why": why},
+                                  headers={"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"})).raise_for_status()
+            except Exception:
+                log.warning("push prune on control failed sub=%s", sub.id, exc_info=True)
+        return
     from db.models import PushSubscription as P
     where = (P.id == sub.id, P.endpoint == sub.endpoint)
     if gone_ms is not None:
@@ -682,6 +706,7 @@ async def stop() -> None:
     _tasks.clear()
     _retries.clear()
     _workers.clear()
+    _dead.clear()
     if _client is not None:
         with contextlib.suppress(Exception):
             await _client.aclose()

@@ -25,6 +25,7 @@ class RelayStreams {
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.clients = new Map();
+    this.actor = undefined;
     this.running = false;
     this.gen = 0;
     this.timer = null;
@@ -42,6 +43,7 @@ class RelayStreams {
 
   stop() {
     this.running = false;
+    this.actor = undefined;
     this.gen++;
     this.clearTimer(this.timer);
     this.timer = null;
@@ -51,26 +53,42 @@ class RelayStreams {
 
   kick() {
     for (const c of this.clients.values()) c.kick();
-    if (this.running && !this.clients.size) this.replan();
+    if (this.running) return this.replan();
   }
 
   async replan() {
     const gen = ++this.gen;
     this.clearTimer(this.timer);
     this.timer = null;
+    let status = 0;
     let plan = null;
+    let actor = null;
     try {
-      const { status, body } = await this.readCells();
+      const resp = await this.readCells();
+      status = resp && resp.status;
+      const body = resp && resp.body;
       plan = streamPlan(status, body);
+      if (body && typeof body.actor === "string" && body.actor) actor = body.actor;
     } catch (err) {
       this.log(`[relay-streams] cell map read failed: ${err && err.message}`);
     }
     if (!this.running || gen !== this.gen) return;
-    if (plan) this.apply(plan);
+    if (status === 401 || status === 403) {
+      for (const c of this.clients.values()) c.stop();
+      this.clients.clear();
+      this.actor = undefined;
+    } else if (plan) {
+      this.apply(plan, actor);
+    }
     this.timer = this.setTimer(() => this.replan(), plan ? this.replanMs : this.retryMs);
   }
 
-  apply(plan) {
+  apply(plan, actor = null) {
+    if (this.actor !== undefined && actor !== null && this.actor !== actor) {
+      for (const c of this.clients.values()) c.stop();
+      this.clients.clear();
+    }
+    if (actor !== null) this.actor = actor;
     const want = new Set(plan);
     for (const [key, c] of this.clients) {
       if (!want.has(key)) {

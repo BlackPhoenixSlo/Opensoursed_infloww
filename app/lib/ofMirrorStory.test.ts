@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bindStory } from "./ofMirrorPost";
 import { bindWrites, READ_ONLY, SELECT_MODEL } from "./ofMirrorWrites";
+import { RelayError } from "./relay";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -198,6 +199,18 @@ describe("Add to story (story strip)", () => {
     expect(addStory.mock.calls).toEqual([[file]]);
     await flush();
     expect(d.getElementById("oi-note")?.textContent).toBe("Added to story");
+    unbind();
+  });
+
+  it("shows structured uncertain guidance instead of raw JSON when story upload is uncertain", async () => {
+    const d = load("home/index");
+    const err = new RelayError(502, { detail: { op_state: "uncertain", upstream_status: "uncertain", op_id: "op-s" } }, '{"op_state":"uncertain"}');
+    const addStory = vi.fn(() => Promise.reject(err));
+    const unbind = bindStory(d, { addStory });
+    const [picker] = d.querySelectorAll<HTMLInputElement>(PICKER);
+    pick(picker, [png()]);
+    await flush();
+    expect(d.getElementById("oi-note")?.textContent).toBe("May have added to story — check Unconfirmed Sends before trying again");
     unbind();
   });
 

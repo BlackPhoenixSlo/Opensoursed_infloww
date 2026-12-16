@@ -1,11 +1,12 @@
 "use client";
 
 
-import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { useEffect, useMemo, type RefObject } from "react";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay, type VaultMedia } from "@/lib/relay";
-import { sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
+import { sendKey, sessionStore, withStoredOp } from "@/lib/opId";
+import { sendFailureMessage } from "@/lib/sendFailure";
 import { proxyImage } from "@/lib/mediaUrl";
 import { rowsOf } from "@/lib/ofMirrorData";
 import { openViewer, viewerItem, type StoryAuthor, type ViewerItem } from "@/lib/ofMirrorVault";
@@ -120,7 +121,7 @@ export function bindStory(doc: Document, handlers: StoryHandlers | null): () => 
       .addStory(file)
       .then(
         () => note(doc, strip, "Added to story"),
-        (e) => note(doc, strip, `Could not add: ${message(e)}`, true),
+        (e) => note(doc, strip, sendFailureMessage(e, "story") ?? `Could not add: ${message(e)}`, true),
       )
       .finally(() => {
         own.disabled = false;
@@ -140,12 +141,13 @@ export function bindStory(doc: Document, handlers: StoryHandlers | null): () => 
 export function useOfStory(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
   const { accountId } = useScope();
   const qc = useQueryClient();
-  const storyOps = useRef<RetainedOps | null>(null);
   const { mutateAsync: addStory } = useMutation({
-    mutationFn: (file: File) =>
-      withRetainedOp(storyOps, sendKey(accountId, file.name, file.size, file.lastModified), (opId) =>
+    mutationFn: (file: File) => {
+      const slot = accountId ? `oi:of-story-op:${accountId}` : null;
+      return withStoredOp(sessionStore(), slot, sendKey(accountId, file.name, file.size, file.lastModified), (opId) =>
         relay.uploadFile("/api/of/v2/stories/upload", file, "file", { accountId, opId }),
-      ),
+      );
+    },
     onSuccess: () => refetchOwnStories(qc, accountId),
   });
 

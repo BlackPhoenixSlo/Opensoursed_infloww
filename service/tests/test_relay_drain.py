@@ -251,6 +251,20 @@ async def case_no_sigterm_releases_claims() -> None:
     assert woke, "release did not wake the supervisor"
 
 
+async def case_repeated_drain_renews_the_release_window() -> None:
+    _reset(cap_s=1.0, release_s=0.4)
+    async with _client() as c:
+        assert (await c.post(PATH)).json()["drained"]
+        await asyncio.sleep(0.3)
+        again = (await c.post(PATH)).json()
+        await asyncio.sleep(0.25)
+        held = (await c.get(PATH)).json()
+        await asyncio.sleep(0.3)
+        later = (await c.get(PATH)).json()
+    assert again["release_in_s"] >= 0.3, again
+    assert held["state"] == "drained" and later["state"] == "released", (held, later)
+
+
 async def case_sigterm_after_drain_keeps_shutdown_path() -> None:
     _reset(cap_s=0.3, release_s=0.3)
     run = _fake_run(30, send=True)

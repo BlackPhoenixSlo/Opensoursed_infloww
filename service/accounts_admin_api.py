@@ -359,7 +359,7 @@ async def admin_accounts_list(response: Response) -> dict[str, Any]:
         # Anonymous: expose nothing; leaking the registry here poisoned client caches across owners.
         return {"accounts": [], "active_account_id": None, "watchers": []}
     tok = get_request_token()
-    ro = tok is not None and tok[2] != "full"
+    ro = (tok is not None and tok[2] != "full") or cell_mode.front()
     mine = [a for a in account_registry.list_accounts(include_watchers=True) if a.get("id") in user.account_ids]
     all_accounts = [a for a in mine if a.get("role") != account_registry.ROLE_WATCHER]
     watchers = [a for a in mine if a.get("role") == account_registry.ROLE_WATCHER]

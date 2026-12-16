@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { relay, type VaultList } from "@/lib/relay";
+import { sendKey, sessionStore, withStoredOp } from "@/lib/opId";
 import { addToOfFolder, createOfFolder, deleteOfFolder, invalidateVaultGrid, removeFromOfFolder, renameOfFolder, sortOfFolders } from "@/hooks/useVaultCache";
 import { GREY, message, note, NOTE_STYLE, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 import { closeMenu, showMenu } from "@/lib/ofMirrorMenu";
@@ -980,7 +981,12 @@ export function useOfVault(frameRef: RefObject<HTMLIFrameElement | null>, src: s
                 const form = new FormData();
                 for (const f of files) form.append("files", f, f.name);
                 if (listId) form.append("list_id", listId);
-                const { run_id } = await relay.uploadForm<{ run_id: string }>("/api/of/v2/vault/upload/batch", form, ctx);
+                const { run_id } = await withStoredOp(
+                  sessionStore(),
+                  `oi:vault-batch-op:${accountId}`,
+                  sendKey(accountId, files.map((f) => [f.name, f.size, f.lastModified]), listId ?? null),
+                  (opId) => relay.uploadForm<{ run_id: string }>("/api/of/v2/vault/upload/batch", form, { ...ctx, opId }),
+                );
                 return pollUpload(() => relay.get<UploadRun & { running?: boolean }>(`/api/of/v2/vault/upload/status?run_id=${encodeURIComponent(run_id)}`, ctx));
               })(),
             ),

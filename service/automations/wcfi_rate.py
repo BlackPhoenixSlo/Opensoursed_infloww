@@ -258,9 +258,12 @@ def first_discount_of(close: dict, st: dict, settings,
                       caption: str | None = None) -> tuple[list[int], int, str, int] | None:
     offer, quoted = close_discount(close, settings, caption), int(st.get("quoted_cents") or 0)
     price, media = int(close.get("price_cents") or 0), [int(x) for x in close.get("media_ids") or []]
-    if not quoted or not media or quoted >= price or offer is not None and offer[1] <= quoted:
+    if (not quoted or not media or quoted < PRICE_FLOOR_CENTS or quoted >= price
+            or offer is not None and offer[1] <= quoted):
         return offer
     pct = round((price - quoted) * 100 / price)
+    if pct <= 0:
+        return offer
     return media, quoted, _caption(settings, caption, pct), pct
 
 

@@ -157,6 +157,18 @@ def latest_run(account_id: str) -> dict | None:
     return latest_of(account_runs(account_id))
 
 
+def find_by_op(account_id: str, client_op_id: str, *, is_fan: bool = False) -> dict | None:
+    if not client_op_id:
+        return None
+    matches = [
+        st for st in account_runs(account_id)
+        if st.get("client_op_id") == client_op_id
+        and (st.get("fan_id") is not None) == is_fan
+        and (st.get("items") or st.get("status") == "running")
+    ]
+    return latest_of(matches)
+
+
 def carriers_outstanding(account_id: str, runs: list[dict]) -> tuple[int, int]:
     undeletable = unrecorded = 0
     cache: dict[str, bool] = {}
@@ -340,12 +352,15 @@ def _release_lock(path: Path | None, run_id: str | None = None) -> None:
 
 
 def _new_state(run_id: str, aid: str, list_id: int | None,
-               fan_id: int | None = None) -> dict:
+               fan_id: int | None = None, client_op_id: str | None = None,
+               client_digest: str | None = None) -> dict:
     return {
         "run_id": run_id, "account_id": aid, "status": "running",
         "phase": "collecting", "created_at": _now(), "finished_at": None,
         "list_id": list_id, "error": None, "filing_error": None,
         "fan_id": fan_id,
+        "client_op_id": client_op_id,
+        "client_digest": client_digest,
         "filed_into_list": None, "spool_cleared_bytes": None,
         "terminal_status": None,
         "admitted": 0,
@@ -365,7 +380,8 @@ def _landed(it: Any) -> bool:
 
 def begin(account_id: str, *, list_id: int | None = None,
           fan_id: int | None = None, keep_open: bool = False,
-          stage_dir: str | None = None) -> str:
+          stage_dir: str | None = None, client_op_id: str | None = None,
+          client_digest: str | None = None) -> str:
     aid = str(account_id)
     run_id = f"{aid}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:6]}"
     # In-process claim FIRST: taking the file lock first made a same-process second run see its own pid as stale, clear it, then release the lock the first run held.
@@ -378,7 +394,7 @@ def begin(account_id: str, *, list_id: int | None = None,
         lock_path = _acquire_lock(aid, run_id)
         # Inside the claim, so a read-only or full spool volume releases it instead of locking the account out until restart.
         _run_dir(run_id).mkdir(parents=True, exist_ok=True)
-        _save(_new_state(run_id, aid, list_id, fan_id))
+        _save(_new_state(run_id, aid, list_id, fan_id, client_op_id, client_digest))
         if keep_open:
             with _lock:
                 _inbox[run_id] = _Inbox(stage_dir=stage_dir)
@@ -577,22 +593,30 @@ class _Uploader:
         else:
             self.batch, self._deliver = limits.carrier_batch, self._carry
         self.staged: list[_Staged] = []
+        self._slot: int | None = None
         self._carried_at: float | None = None
 
     def add(self, item: dict) -> None:
+        import send_ops
+        fixed = send_ops.ledger_on()
+        slot = next((i for i, it in enumerate(self.state["items"]) if it is item), 0) // max(1, self.batch) if fixed else None
+        if fixed and self._slot is not None and slot != self._slot and self.staged:
+            self.flush()
         staged = _upload_one(self.state, item, self.client, self.limits)
         _save(self.state)
         if staged is not None:
+            if fixed:
+                self._slot = slot
             self.staged.append(staged)
             if len(self.staged) >= self.batch:
                 self.flush()
 
     def flush(self) -> None:
-        batch, self.staged = self.staged, []
+        batch, slot, self.staged, self._slot = self.staged, self._slot, [], None
         if not batch:
             return
         try:
-            self._deliver(batch)
+            self._deliver(batch, slot or 0)
         except BaseException:
             try:
                 _save(self.state)
@@ -602,17 +626,17 @@ class _Uploader:
             raise
         _save(self.state)
 
-    def _send(self, batch: list[_Staged]) -> None:
+    def _send(self, batch: list[_Staged], _slot: int = 0) -> None:
         (staged,) = batch
         gate, part = self.send_gate, next(i for i, it in enumerate(self.state["items"]) if it is staged.item)
         _send(self.state, staged, self.client, (lambda thunk: gate(thunk, part)) if gate else self.gate)
 
-    def _carry(self, batch: list[_Staged]) -> None:
+    def _carry(self, batch: list[_Staged], slot: int = 0) -> None:
         if self.limits.pace_s and self._carried_at is not None:
             wait = self.limits.pace_s - (time.monotonic() - self._carried_at)
             if wait > 0:
                 time.sleep(wait)
-        if _carry(self.state, batch, self.client, self.gate):
+        if _carry(self.state, batch, self.client, self.gate, slot=slot):
             self._carried_at = time.monotonic()
 
     @contextmanager
@@ -787,6 +811,12 @@ def _carrier_hooks(state: dict, items: list[dict]):
             it["carrier_post_id"] = post_id
             it["carrier_deleted"] = True
         _save(state)
+        import send_ops
+        if send_ops.ledger_on():
+            try:
+                send_ops.retire_carrier(str(state["account_id"]), post_id=post_id)
+            except Exception:  # noqa: BLE001
+                log.warning("vault: failed to retire carrier %s in send_ops", post_id, exc_info=True)
 
     return note_carrier_intent, remember_carrier, carrier_gone
 
@@ -922,27 +952,26 @@ def _send(state: dict, staged: _Staged, client, gate) -> None:
     _land(state, item)
 
 
-def _carry(state: dict, batch: list[_Staged], client, gate) -> bool:
+def _carry(state: dict, batch: list[_Staged], client, gate, *, slot: int = 0) -> bool:
     import send_ops
 
     items = [s.item for s in batch]
     intent, remember, gone = _carrier_hooks(state, items)
     create_gate = None
-    if send_ops.cells():
+    if send_ops.ledger_on():
         run = _gate(gate)
-        aid, run_id = str(state["account_id"]), str(state["run_id"])
-        part = next((i for i, it in enumerate(state.get("items") or ()) if it is batch[0].item), 0)
-        media = [s.claim.dedupe_key for s in batch]
+        aid = str(state["account_id"])
+        anchor = str(state.get("client_op_id") or state["run_id"])
 
         def create_gate(thunk):
             def send():
                 import accounts
                 platform = accounts.get_platform(aid)
-                op = send_ops.op_id(platform, aid, "feed_post", "feed", run_id, part)
-                dig = send_ops.digest({"run_id": run_id, "part": part, "media": media})
+                op = send_ops.op_id(platform, aid, "vault_carrier", "vault_carrier", anchor, slot)
+                dig = send_ops.digest({"anchor": anchor, "part": slot})
                 return send_ops.dispatch(
-                    platform, aid, op, "feed_post", "feed", dig,
-                    lambda: send_ops.require_id(thunk(), "create_post"), manual=True,
+                    platform, aid, op, "vault_carrier", "vault_carrier", dig,
+                    lambda: send_ops.require_id(thunk(), "create_post"),
                 ).result
             return run(send)
     try:
@@ -958,7 +987,7 @@ def _carry(state: dict, batch: list[_Staged], client, gate) -> bool:
         log.exception("vault carrier for %d files failed", len(items))
         for it in items:
             _fail(it, e)
-            if send_ops.cells() and send_ops.is_uncertain(e):
+            if send_ops.ledger_on() and send_ops.is_uncertain(e):
                 it.update(status="uncertain",
                           error="Carrier post unconfirmed. Check scheduled posts before re-importing this file.")
             elif isinstance(e, _MAYBE_WRITTEN):
@@ -1219,6 +1248,16 @@ def sweep(client_for: Callable[[str], Any], *, keep_hours: int = 48) -> dict:
         if any(_intent_unresolved(i) for i in items):
             scan.add(aid)
 
+    import send_ops
+    ledger_active = send_ops.ledger_on()
+    unc_cutoffs: dict[str, str] = {}
+    live_ops: list[tuple[str, str, str]] = []
+    if ledger_active:
+        unc_cutoffs, live_ops = send_ops.pending_carriers()
+        for aid in unc_cutoffs:
+            if not _account_is_live(aid, live_cache):
+                scan.add(aid)
+
     scanned: set[str] = set()
     for aid in sorted(scan):
         def _recheck(aid=aid) -> set | None:
@@ -1239,6 +1278,12 @@ def sweep(client_for: Callable[[str], Any], *, keep_hours: int = 48) -> dict:
             scanned.add(aid)
 
     now_cache: dict[str, bool] = {}
+    if ledger_active and scanned:
+        for aid in sorted(scanned):
+            if aid in unc_cutoffs and not _account_is_live(aid, now_cache):
+                send_ops.resolve_carriers_scanned(aid, before=unc_cutoffs[aid])
+
+    retired_pids: set[tuple[str, str]] = set()
     for d, state, changed in dead:
         aid = str(state.get("account_id"))
         if _account_is_live(aid, now_cache):
@@ -1257,6 +1302,13 @@ def sweep(client_for: Callable[[str], Any], *, keep_hours: int = 48) -> dict:
                 fixed += got
                 failed += lost
                 changed = changed or bool(got or gone)
+                if ledger_active and (got or gone):
+                    for it in items:
+                        if it.get("carrier_deleted") and it.get("carrier_post_id"):
+                            pid = str(it["carrier_post_id"])
+                            if (aid, pid) not in retired_pids:
+                                retired_pids.add((aid, pid))
+                                send_ops.retire_carrier(aid, post_id=pid)
         # An intent is only retired by a scan that actually completed; a failed, unpaged or abandoned listing leaves it.
         if aid in scanned:
             for it in items:
@@ -1277,6 +1329,22 @@ def sweep(client_for: Callable[[str], Any], *, keep_hours: int = 48) -> dict:
         if state.get("finished_at") and stale and not unresolved:
             shutil.rmtree(d, ignore_errors=True)
             removed += 1
+
+    if ledger_active and live_ops:
+        for aid, op_id, pid in live_ops:
+            if (aid, str(pid)) in retired_pids or _account_is_live(aid, now_cache):
+                continue
+            try:
+                client = client_for(aid)
+                of_client.remove_carrier(client, pid)
+                fixed += 1
+            except Exception as e:  # noqa: BLE001
+                if not of_client.post_is_gone(e):
+                    failed += 1
+                    log.error("VAULT CARRIER LEFT BEHIND: post %s (%s) — %s", pid, aid, e)
+                    continue
+            retired_pids.add((aid, str(pid)))
+            send_ops.retire_carrier(aid, op_id=op_id)
 
     if fixed or failed or removed:
         log.info("vault sweep: %d carriers deleted, %d still live, %d dirs removed",

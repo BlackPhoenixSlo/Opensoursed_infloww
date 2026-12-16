@@ -280,12 +280,14 @@ def digest(plan_json: Mapping[str, Any], plan_id: str) -> str:
 
 # An unanswered send or 5xx (e.g. failed echo check) may have landed, so never retry it.
 def outcome(effect: str, result: Mapping[str, Any] | None) -> StepState:
-    status = None if result is None else (result.get("error") or {}).get("status")
+    err = None if result is None else result.get("error")
+    status = err.get("status") if isinstance(err, Mapping) else None
+    detail = err.get("detail") if isinstance(err, Mapping) else None
     if result is not None and status is None:
         return "done"
     if effect == "send" and (status is None or status >= 500):
         return "uncertain"
-    if effect == "write" and result is None:
+    if effect == "write" and (result is None or (isinstance(detail, Mapping) and detail.get("error") == "cell_outcome_uncertain")):
         return "uncertain"
     return "failed"
 

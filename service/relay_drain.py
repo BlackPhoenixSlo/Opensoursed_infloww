@@ -63,7 +63,10 @@ async def _with_ledger() -> dict:
 
 
 async def drain() -> dict:
-    global _state, _drained, _wait
+    global _state, _drained, _wait, _release
+    if _state == "drained" and _release is not None:
+        _release.cancel()
+        _release = asyncio.get_running_loop().call_later(RELEASE_S, _release_claims)
     if _state in ("idle", "released"):
         ax.stop_claiming(final=False)
         _state, _drained = "draining", False

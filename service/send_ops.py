@@ -43,19 +43,20 @@ T = TypeVar("T")
 CAPABILITY = {"composer": "send_message", "welcome_closing_ppv": "send_message", "native_schedule": "schedule_message",
               "publish_now": "publish_schedule", "manual_mass_send": "send_mass_message",
               "manual_mass_schedule": "schedule_mass_message", "vault_send": "send_message",
-              "feed_post": "create_post", "story": "create_story",
+              "vault_carrier": "create_post", "feed_post": "create_post", "story": "create_story",
               **dict.fromkeys(("mass_premade", "mass_job"), "send_mass_message"),
               **dict.fromkeys(("scheduled_send", "priority_mass", "lifecycle", "lifecycle_initial",
                                "funnel", "full_ai_live", "full_ai_ppv", "send_welcome",
                                "autoreply", "nudge", "purchase_followup", "followup", "welcome_chatter"),
                               "send_message")}
 MANUAL = frozenset({"composer", "manual_mass_send", "manual_mass_schedule", "native_schedule", "publish_now",
-                    "vault_send", "restrict_ack"})
+                    "vault_send", "vault_carrier", "restrict_ack"})
 HUMAN_SENT = frozenset({"scheduled_send", "priority_mass", "mass_job"})
 FEED = frozenset({"feed_post", "story"})
 NOT_REPLY_CONTROLLED = MANUAL | HUMAN_SENT | FEED
 REPLY_CONTROLLED = frozenset(CAPABILITY) - NOT_REPLY_CONTROLLED
-QUEUE = frozenset({"manual_mass_send", "manual_mass_schedule", "native_schedule", "mass_job", "mass_premade"}) | FEED
+QUEUE = frozenset({"manual_mass_send", "manual_mass_schedule", "native_schedule", "mass_job", "mass_premade",
+                   "vault_carrier"}) | FEED
 _HELD = "state IN ('uncertain','claimed')"
 _KEY_UNDER_24H_RETENTION = "-23 hours"
 _UNCONFIRMED = f"({_HELD} AND (state='uncertain' OR updated_at <= datetime('now','-1 hour')))"
@@ -416,13 +417,14 @@ def _db_timed(fn):
 
 @_db_timed
 def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-           epoch: int | None, *, manual: bool | None = None) -> Sent | None:
+           epoch: int | None, *, manual: bool | None = None, meta: Any = None) -> Sent | None:
     import cell_hold
     import cell_mode
     import platforms
     from of_write import in_run
 
     is_manual = (kind in MANUAL) if manual is None else manual
+    pending_json = None if meta is None else json.dumps(meta, default=str)
     try:
         db = _connect()
     except sqlite3.Error as e:
@@ -451,12 +453,13 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
                 raise SendRefused(409, "fan_held", target=target)
             if row is None:
                 db.execute(f"INSERT INTO send_ops (account, op_id, kind, target, digest, epoch, data_gen, state,"
-                           f" attempts, created_at, updated_at, boot_id)"
-                           f" VALUES (?,?,?,?,?,?,?,'claimed',0,{_NOW},{_NOW},?)",
-                           (account, op, kind, target, dig, epoch, cell_mode.data_gen(), BOOT_ID))
+                           f" result, attempts, created_at, updated_at, boot_id)"
+                           f" VALUES (?,?,?,?,?,?,?,'claimed',?,0,{_NOW},{_NOW},?)",
+                           (account, op, kind, target, dig, epoch, cell_mode.data_gen(), pending_json, BOOT_ID))
             elif again:
-                db.execute(f"UPDATE send_ops SET state='claimed', digest=?, epoch=?, boot_id=?, updated_at={_ADVANCE}"
-                           " WHERE account=? AND op_id=?", (dig, epoch, BOOT_ID, account, op))
+                db.execute(f"UPDATE send_ops SET state='claimed', digest=?, epoch=?, result=?, boot_id=?,"
+                           f" resolved_by=NULL, resolved_at=NULL, updated_at={_ADVANCE}"
+                           " WHERE account=? AND op_id=?", (dig, epoch, pending_json, BOOT_ID, account, op))
                 if row[0] == "resolved_not_sent" and platforms.get(platform).unsends_mass_by_record \
                         and CAPABILITY.get(kind) == "send_mass_message":
                     db.execute("INSERT OR IGNORE INTO mass_send_proofs (account, op_id, recipients) VALUES (?,?,NULL)",
@@ -584,8 +587,9 @@ def _finish(account: str, op: str, state: str, budget: send_tripwire.Budget, res
         head = head["story"]
     upstream = head.get("id") if isinstance(head, dict) else None
     try:
+        res_sql = "COALESCE(?, result)" if state == "uncertain" and result is None else "?"
         with contextlib.closing(_connect()) as db:
-            db.execute(f"UPDATE send_ops SET state=?, upstream_id=?, result=?, attempts=attempts+?, updated_at={_ADVANCE}"
+            db.execute(f"UPDATE send_ops SET state=?, upstream_id=?, result={res_sql}, attempts=attempts+?, updated_at={_ADVANCE}"
                        " WHERE account=? AND op_id=? AND state='claimed'",
                        (state, None if upstream is None else str(upstream),
                         None if result is None else json.dumps(result, default=str), budget.sent, account, op))
@@ -727,7 +731,7 @@ class Claim:
 
 
 def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-          *, ledger: bool = False, manual: bool | None = None) -> Claim | Sent:
+          *, ledger: bool = False, manual: bool | None = None, meta: Any = None) -> Claim | Sent:
     account, target = str(account), str(target)
     is_manual = (kind in MANUAL) if manual is None else manual
     epoch = None if not cells() and (ledger or is_manual and legacy_front()) else _owner_epoch(platform, account)
@@ -736,17 +740,17 @@ def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str
         check_admission()
     else:
         check_permit()
-        return _automated_claim(platform, account, op, kind, target, dig, epoch)
-    return _claim_or_replay(platform, account, op, kind, target, dig, epoch, manual=True)
+        return _automated_claim(platform, account, op, kind, target, dig, epoch, meta=meta)
+    return _claim_or_replay(platform, account, op, kind, target, dig, epoch, manual=True, meta=meta)
 
 
 def _automated_claim(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-                     epoch: int | None) -> Claim | Sent:
+                     epoch: int | None, *, meta: Any = None) -> Claim | Sent:
     import automation_executor as ax
     with _counted_claim():
         if ax.draining() and not ax.send_admitted():
             raise SendRefused(503, "draining")
-        claim = _claim_or_replay(platform, account, op, kind, target, dig, epoch, manual=False)
+        claim = _claim_or_replay(platform, account, op, kind, target, dig, epoch, manual=False, meta=meta)
         if isinstance(claim, Claim):
             with _claims_lock:
                 _open_claims.add(claim)
@@ -754,16 +758,17 @@ def _automated_claim(platform: str, account: str, op: str, kind: str, target: st
 
 
 def _claim_or_replay(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-                     epoch: int | None, *, manual: bool | None = None) -> Claim | Sent:
-    if (replay := _claim(platform, account, op, kind, target, dig, epoch, manual=manual)) is not None:
+                     epoch: int | None, *, manual: bool | None = None, meta: Any = None) -> Claim | Sent:
+    if (replay := _claim(platform, account, op, kind, target, dig, epoch, manual=manual, meta=meta)) is not None:
         log.info("send_ops: replay %s op=%s account=%s target=%s", kind, op, account, target)
         return replay
     return Claim(account, op, dig)
 
 
 def dispatch(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-             send_fn: Callable[[], Any], *, ledger: bool = False, manual: bool | None = None) -> Sent:
-    claim = begin(platform, account, op, kind, target, dig, ledger=ledger, manual=manual)
+             send_fn: Callable[[], Any], *, ledger: bool = False, manual: bool | None = None,
+             meta: Any = None) -> Sent:
+    claim = begin(platform, account, op, kind, target, dig, ledger=ledger, manual=manual, meta=meta)
     if isinstance(claim, Sent):
         return claim
     result = claim.wire(send_fn)
@@ -894,8 +899,8 @@ def _automated_op(account: str, kind: str, target: Any, anchor: Any, part: int,
             digest({"kind": kind, "anchor": anchor, "part": part} if body is None else body))
 
 
-def automated_op_id(account: str, kind: str, target: Any, anchor: Any) -> str:
-    return _automated_op(str(account), kind, target, anchor, 0, None)[1]
+def automated_op_id(account: str, kind: str, target: Any, anchor: Any, *, part: int = 0) -> str:
+    return _automated_op(str(account), kind, target, anchor, part, None)[1]
 
 
 async def sent_broadcast_run(session, account: str, kind: str, anchor: str, body: Any) -> int | None:
@@ -951,21 +956,99 @@ def require_id(result: Any, what: str) -> Any:
     return result
 
 
+def retire_carrier(account: str, *, post_id: Any = None, op_id: str | None = None) -> int:
+    if _path is None or (post_id is None and op_id is None):
+        return 0
+    where, val = ("op_id=?", op_id) if op_id is not None else ("upstream_id=?", str(post_id))
+    with contextlib.closing(_connect()) as db:
+        return db.execute(
+            f"UPDATE send_ops SET result=json_set(COALESCE(result, '{{}}'), '$.carrier_deleted', 1), updated_at={_ADVANCE}"
+            f" WHERE account=? AND kind='vault_carrier' AND state IN ('sent', 'resolved_sent')"
+            f" AND COALESCE(json_extract(result, '$.carrier_deleted'), 0) = 0 AND {where}",
+            (str(account), val),
+        ).rowcount
+
+
+def pending_carriers() -> tuple[dict[str, str], list[tuple[str, str, str]]]:
+    if _path is None:
+        return {}, []
+    with contextlib.closing(_connect()) as db:
+        unc = {a: ts for a, ts in db.execute(
+            "SELECT account, MAX(updated_at) FROM send_ops WHERE kind='vault_carrier'"
+            " AND (state='uncertain' OR (state='resolved_sent' AND upstream_id IS NULL"
+            " AND COALESCE(json_extract(result, '$.carrier_deleted'), 0) = 0))"
+            " GROUP BY account")}
+        live = [(a, op, up) for a, op, up in db.execute(
+            "SELECT account, op_id, upstream_id FROM send_ops"
+            " WHERE kind='vault_carrier' AND state IN ('sent', 'resolved_sent')"
+            " AND upstream_id IS NOT NULL AND COALESCE(json_extract(result, '$.carrier_deleted'), 0) = 0")]
+    return unc, live
+
+
+def resolve_carriers_scanned(account: str, *, before: str | None = None, by: str = "vault-sweep") -> int:
+    if _path is None:
+        return 0
+    bound = " AND updated_at <= ?" if before is not None else ""
+    args_unc = (by, str(account), before) if before is not None else (by, str(account))
+    args_res = (str(account), before) if before is not None else (str(account),)
+    with contextlib.closing(_connect()) as db:
+        n1 = db.execute(
+            f"UPDATE send_ops SET state='resolved_not_sent', resolved_by=?, resolved_at={_NOW}, updated_at={_ADVANCE}"
+            f" WHERE account=? AND kind='vault_carrier' AND state='uncertain'{bound}",
+            args_unc,
+        ).rowcount
+        n2 = db.execute(
+            f"UPDATE send_ops SET result=json_set(COALESCE(result, '{{}}'), '$.carrier_deleted', 1), updated_at={_ADVANCE}"
+            f" WHERE account=? AND kind='vault_carrier' AND state='resolved_sent' AND upstream_id IS NULL"
+            f" AND COALESCE(json_extract(result, '$.carrier_deleted'), 0) = 0{bound}",
+            args_res,
+        ).rowcount
+    return n1 + n2
+
+
 def completed_automated_parts(account: str, kind: str, target: str, anchor: str | None,
                               count: int, *, body: Any = None) -> list[Sent | None]:
     if count <= 0:
         return []
     pairs = [(_automated_op(account, kind, target, anchor, p, body)[1::2]) for p in range(count)]
     ops = [op for op, _ in pairs]
+    found: dict[tuple[str, str], tuple[str, str | None]] = {}
     try:
         with contextlib.closing(_connect()) as db:
-            found = {(op, dig): (state, res) for op, dig, state, res in db.execute(
-                f"SELECT op_id, digest, state, result FROM send_ops WHERE account=?"
-                f" AND state IN ('sent', 'resolved_sent') AND op_id IN ({','.join('?' * len(ops))})",
-                (str(account), *ops))}
+            for i in range(0, len(ops), 200):
+                chunk = ops[i:i + 200]
+                for op, dig, state, res in db.execute(
+                    f"SELECT op_id, digest, state, result FROM send_ops WHERE account=?"
+                    f" AND state IN ('sent', 'resolved_sent') AND op_id IN ({','.join('?' * len(chunk))})",
+                    (str(account), *chunk),
+                ):
+                    found[(op, dig)] = (state, res)
     except sqlite3.Error as e:
         raise SendRefused(503, "claim_failed", op_id=ops[0]) from e
     return [_replayed_send(*found[pair]) if pair in found else None for pair in pairs]
+
+
+def automated_part_meta(account: str, kind: str, target: str, anchor: str | None,
+                        count: int, *, body: Any = None) -> list[dict[str, Any] | None]:
+    if count <= 0 or _path is None:
+        return []
+    pairs = [(_automated_op(account, kind, target, anchor, p, body)[1::2]) for p in range(count)]
+    ops = [op for op, _ in pairs]
+    found: dict[tuple[str, str], dict[str, Any] | None] = {}
+    with contextlib.closing(_connect()) as db:
+        for i in range(0, len(ops), 200):
+            chunk = ops[i:i + 200]
+            for op, dig, res in db.execute(
+                f"SELECT op_id, digest, result FROM send_ops WHERE account=?"
+                f" AND state='resolved_sent' AND result IS NOT NULL AND op_id IN ({','.join('?' * len(chunk))})",
+                (str(account), *chunk),
+            ):
+                try:
+                    parsed = json.loads(res)
+                except ValueError:
+                    parsed = None
+                found[(op, dig)] = parsed if isinstance(parsed, dict) else None
+    return [found.get(pair) for pair in pairs]
 
 
 def preflight_automated(account: str, kind: str, target: str) -> None:
@@ -1126,7 +1209,7 @@ def automated_begin(account: Any, kind: str, target: Any, anchor: Any, *, part: 
 def automated_sync(account: Any, kind: str, target: Any, anchor: Any,
                    send_fn: Callable[[], T], *, part: int = 0, body: Any = None,
                    revive: Callable[[Any], T] | None = None, ledger: bool = False, inbound_at: Any = None,
-                   force_reply_control: bool = False) -> T:
+                   force_reply_control: bool = False, meta: Any = None) -> T:
     check_reply_control(account, kind, target, inbound_at, force_reply_control=force_reply_control)
     with reply_guard(account, kind, target, inbound_at, force_reply_control=force_reply_control):
         if not cells() and not ledger:
@@ -1136,5 +1219,5 @@ def automated_sync(account: Any, kind: str, target: Any, anchor: Any,
         platform, op, target, dig = _automated_op(str(account), kind, target, anchor, part, body)
         import restore_reconcile
         restore_reconcile.before_send(platform, str(account), kind, target)
-        sent = dispatch(platform, str(account), op, kind, target, dig, send_fn, ledger=ledger)
+        sent = dispatch(platform, str(account), op, kind, target, dig, send_fn, ledger=ledger, meta=meta)
     return revive(sent.result) if sent.replay and revive else sent.result

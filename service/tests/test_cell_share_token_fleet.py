@@ -36,6 +36,7 @@ FLEET_ROUTES = {
     "POST /fleet/s4s/sync": "_cell_or_403(authorization)",
     "POST /fleet/s4s/claim": "_cell_or_403(authorization)",
     "POST /fleet/creator-names": "caller(authorization)",
+    "POST /fleet/push/prune": "caller(authorization)",
     "GET /fleet/public-keys/held": "actor_token.call_ok(authorization, AUD)",
     "GET /fleet/vault-stills/{account_id}/{media_id}": "actor_token.call_ok(authorization, VAULT_AUD)",
     "GET /fleet/s4s/stills/{account_id}/{vault_media_id}": "actor_token.call_ok(authorization, STILL_AUD)",

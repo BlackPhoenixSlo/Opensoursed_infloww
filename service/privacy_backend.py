@@ -113,17 +113,20 @@ def _current(client: PrivacyShimClient) -> bool:
         return loaded is None or _saves.get(loaded[0], 0) == loaded[1]
 
 
-def drop(account_id: str | None = None) -> None:
+def drop(account_id: str | None = None, *, only: PrivacyShimClient | None = None) -> bool:
     with _lock:
         if account_id is None:
             retired = list(_pool.values())
             _pool.clear()
+        elif only is not None and _pool.get(account_id) not in (None, only):
+            return False
         else:
             old = _pool.pop(account_id, None)
             retired = [old] if old is not None else []
         for client in retired:
             client.retire_http()
         _stop_sockets_on_evicted_clients()
+    return True
 
 
 def write_refused(exc: BaseException) -> bool:

@@ -180,10 +180,45 @@ async def of_vault_upload_batch(
     assert_account_owned(aid)
     side_effect_gate.refuse_up_front(
         aid, "materialize_via_message" if fan_username or fan_id else "materialize_to_vault", "vault import")
-    if fan_username or fan_id:
-        import send_ops
-        if send_ops.legacy_front():
-            raise send_ops.SendRefused(409, "no_anchor")
+    import hashlib
+    import send_ops
+    in_ledger = send_ops.ledger_on()
+    client_op_id = request.headers.get("x-op-id") if in_ledger else None
+    is_fan = bool(fan_username or fan_id)
+    if is_fan and send_ops.legacy_front():
+        raise send_ops.SendRefused(409, "no_anchor")
+    links_in = [s.strip() for s in re.split(r"[\n,]+", drive_links or "") if s.strip()]
+    has_files = any(bool(f.filename) for f in files or [])
+    if in_ledger and not client_op_id and (has_files or links_in):
+        raise send_ops.SendRefused(409, "no_anchor")
+    file_fps: list[tuple[str, str, str]] = []
+    if client_op_id:
+        for f in files or []:
+            if not f.filename:
+                continue
+            h = hashlib.sha256()
+            pos = f.file.tell()
+            f.file.seek(0)
+            while chunk := f.file.read(65536):
+                h.update(chunk)
+            f.file.seek(pos)
+            file_fps.append((f.filename, f.content_type or "", h.hexdigest()))
+    client_digest = (
+        send_ops.digest({
+            "fan_username": fan_username or "",
+            "fan_id": fan_id or "",
+            "list_id": list_id or "",
+            "keep_open": bool(keep_open),
+            "drive_links": links_in,
+            "files": file_fps,
+            "meta": meta or "",
+        })
+        if client_op_id else None
+    )
+    if client_op_id and (existing := vault_upload.find_by_op(aid, client_op_id, is_fan=is_fan)) is not None:
+        if existing.get("client_digest") and existing.get("client_digest") != client_digest:
+            raise send_ops.SendRefused(409, "op_conflict", op_id=client_op_id)
+        return {"run_id": existing["run_id"], "status": existing["status"]}
     client = relay_host.get_client()
     fan = await asyncio.to_thread(_vault_resolve_fan, client, fan_username)
     mismatch = vault_import_decide.fan_mismatch(fan, fan_id)
@@ -206,7 +241,9 @@ async def of_vault_upload_batch(
     try:
         run_id = vault_upload.begin(aid, list_id=int(list_id) if list_id else None,
                                     fan_id=fan["id"] if fan else None,
-                                    keep_open=keep_open, stage_dir=stage_dir)
+                                    keep_open=keep_open, stage_dir=stage_dir,
+                                    client_op_id=client_op_id,
+                                    client_digest=client_digest)
     except Exception as e:  # noqa: BLE001
         shutil.rmtree(stage_dir, ignore_errors=True)
         raise HTTPException(status_code=409, detail=str(e))
@@ -256,9 +293,10 @@ async def of_vault_upload_batch(
                     return before_send_at, thunk(), False
                 import accounts
                 name, target = accounts.get_platform(aid), str(fan["id"])
+                anchor = client_op_id or run_id
                 result, replay = send_ops.dispatch(
-                    name, aid, send_ops.op_id(name, aid, "vault_send", target, run_id, part), "vault_send", target,
-                    send_ops.digest({"run_id": run_id, "part": part, "fan": target}), thunk)
+                    name, aid, send_ops.op_id(name, aid, "vault_send", target, anchor, part), "vault_send", target,
+                    send_ops.digest({"run_id": anchor, "part": part, "fan": target}), thunk)
                 return before_send_at, result, replay
 
             before_send_at, result, replay = await of_write_paced(aid, send, send_purpose="manual", operator=True)

@@ -161,6 +161,17 @@ describe("UnconfirmedSends · Cell mode (retry_allowed:false)", () => {
     confirm.mockRestore();
   });
 
+  it("a vault carrier op links to scheduled posts with carrier copy", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    rows = [{ ...OP, kind: "vault_carrier", fan_id: "vault_carrier", link: "carrier" }];
+    const row = await mount();
+    expect(row.getByTestId("unconfirmed-send-link").getAttribute("href")).toBe("/of-manager/queue");
+    expect(row.getByRole("link").textContent).toBe("Open scheduled posts");
+    await click(row.getByRole("button", { name: "Was sent" }));
+    expect(confirm.mock.calls.at(-1)?.[0]).toMatch(/^Mark this vault upload carrier as sent\?/);
+    confirm.mockRestore();
+  });
+
   it.each([["Not sent", "not_sent"], ["Was sent", "was_sent"]] as const)(
     "%s confirms, POSTs resolve and drops the row", async (label, outcome) => {
       const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);

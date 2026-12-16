@@ -17,7 +17,7 @@ from _send_kill_cell import AID, FakeHttp, accept, cells, client, err, restart a
 KINDS = ("manual_mass_send", "manual_mass_schedule", "native_schedule", "publish_now", "vault_send",
          "manual_post", "manual_story", "vault_carrier")
 _VAULT_KINDS = ("vault_send", "vault_carrier")
-_OP_KIND = {"manual_post": "feed_post", "vault_carrier": "feed_post", "manual_story": "story"}
+_OP_KIND = {"manual_post": "feed_post", "manual_story": "story"}
 LATER = "2099-01-01T10:00:00+00:00"
 _fans = iter(range(74001, 75000))
 _sids = iter(range(5001, 6000))
@@ -127,8 +127,10 @@ def vault_accept(fake: FakeHttp, url: str, body: dict):
 def _target_key(kind: str, target: int) -> str:
     if kind.startswith("manual_mass"):
         return "mass"
-    if kind in ("manual_post", "vault_carrier"):
+    if kind == "manual_post":
         return "feed"
+    if kind == "vault_carrier":
+        return "vault_carrier"
     if kind == "manual_story":
         return "story"
     return str(target)
@@ -139,7 +141,8 @@ def anchor_of(kind: str, target: int, anchor: str | None) -> str:
         return str(target)
     if kind == "vault_carrier" and anchor is None:
         import vault_upload
-        return str((vault_upload.latest_run(AID) or {}).get("run_id") or "")
+        run = vault_upload.latest_run(AID) or {}
+        return str(run.get("client_op_id") or run.get("run_id") or "")
     return anchor or ""
 
 
@@ -316,7 +319,7 @@ async def vault_retry_replays() -> list[Check]:
     async def quick(fn, *, tries=2, pause_s=0):
         return await of_write_with_retry(fn, tries=tries, pause_s=0)
     with patch.object(relay_host, "record_fan_send", spy), patch.object(ax, "of_write_with_retry", quick):
-        st, body = await send("vault_send", http, fan, None)
+        st, body = await send("vault_send", http, fan, "vault-10s")
     r = rows("vault_send", fan)
     return [("vault: OF's 10 s refusal then a retry stays one op; 1 accept, 1 fan-send record",
              st == 200 and len(http.accepts) == 1 and [x["state"] for x in r] == ["sent"] and recorded == [fan],
