@@ -435,7 +435,7 @@ NO_NEW_RUN_AFTER_PREDRAIN = {
     "automations/priority_mass.py:_leg": (1, "priority mass"),
     "automations/purchase_followup.py:run": (1, "purchase follow-up"),
     "automations/reply_mass_funnel.py:_send_step": (1, "mass funnel reply"),
-    "automations/auto_stories.py:run": (1, "story batch (ax.begin_send per story)"),
+    "automations/auto_stories.py:run": (2, "story batch (ax.begin_send + send_ops.automated_sync per story)"),
     "automations/scheduled_send.py:run": (2, "scheduled send job (ax.begin_send before the write)"),
     "automations/send_followup.py:run": (1, "follow-up"),
     "automations/send_mass_message.py:_run": (2, "mass job"),
@@ -447,10 +447,13 @@ NO_NEW_RUN_AFTER_PREDRAIN = {
 
 COMPOSER = {
     "mass_queue_api.py:of_send_or_schedule_mass": (1, "POST /api/of/v2/messages/queue: chatter mass send"),
+    "server.py:_dispatch_manual_story": (1, "POST /api/of/v2/stories[/upload]: chatter manual story"),
+    "server.py:of_create_post": (1, "POST /api/of/v2/posts: chatter manual post"),
     "server.py:send_message": (1, "POST /api/of/v2/chats/{id}/messages: chatter composer"),
     "server.py:of_publish_schedule": (1, "PUT /api/of/v2/schedules/{id}/publish: chatter Post now"),
     "server.py:of_schedule_message": (1, "POST /api/of/v2/chats/{id}/messages/scheduled: chatter schedule, OF queue delivers"),
     "vault_import_api.py:of_vault_upload_batch": (1, "POST vault import: chatter-started vault send to a fan"),
+    "vault_upload.py:_carry": (1, "POST vault import: carrier post for temp-post vault upload"),
 }
 
 

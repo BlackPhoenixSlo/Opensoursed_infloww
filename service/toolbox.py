@@ -77,8 +77,9 @@ def body_of(r: httpx.Response) -> Any:
         return r.text
 
 
-async def _send(req: td.Request, creds: Creds) -> tuple[int, Any]:
-    r = await raw(req, creds)
+async def _send(t: td.Tool, req: td.Request, creds: Creds) -> tuple[int, Any]:
+    import cell_fanout
+    r = await (cell_fanout.send(t, req, creds) if cell_fanout.on() else raw(req, creds))
     return r.status_code, body_of(r)
 
 
@@ -99,7 +100,7 @@ async def call(t: td.Tool, args: Mapping[str, Any], creds: Creds, *,
     if live is not None and not live():
         return {**td.error(409, NOT_LIVE), "open_url": td.open_url(base, t.open, raw_args, None)}
     try:
-        status, body = await _send(req, creds)
+        status, body = await _send(t, req, creds)
     except (ValueError, httpx.InvalidURL):
         return {**td.error(422, {"detail": "invalid arguments", "errors": {"args": UNSENDABLE}}),
                 "open_url": td.open_url(base, t.open, raw_args, None)}

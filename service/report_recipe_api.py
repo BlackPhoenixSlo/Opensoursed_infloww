@@ -29,7 +29,8 @@ def _download(f: report_recipe.ReportFile | report_files.File) -> Response:
 
 class RunBody(BaseModel):
     recipe: dict[str, Any]
-    format: Literal["csv", "xlsx", "json"] = "csv"
+    format: Literal["csv", "xlsx", "json", "parts"] = "csv"
+    merge: bool = True
 
 
 async def _owner():
@@ -41,9 +42,15 @@ async def _owner():
 
 @router.post("/admin/reports/run", response_model=None)
 async def run_report(request: Request, body: RunBody) -> Any:
-    if body.format == "json":
+    if body.format in ("json", "parts"):
         audit_log.skip(request)
     ctx = await _owner()
+    if body.format == "parts":
+        import cell_mode
+        import report_cells
+        if not cell_mode.cells_on() or cell_mode.is_control():
+            raise HTTPException(status_code=422, detail="format parts is only served by a data Cell")
+        return report_cells.encode(await report_recipe.parts(ctx, body.recipe, merge=body.merge))
     if body.format == "json":
         return await report_recipe.run(ctx, body.recipe)
     return _download(await report_recipe.build_file(ctx, body.recipe, body.format))

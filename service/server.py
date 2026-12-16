@@ -6449,20 +6449,34 @@ async def _refuse_paid_post_on_paid_page(request: Request, price: float | int | 
 
 @app.post("/api/of/v2/posts")
 async def of_create_post(request: Request, body: _CreatePostBody = Body(...)):
-    side_effect_gate.refuse_up_front(_resolve_account_id(request), "create_post", "create post", body.model_dump())
+    account_id = _resolve_account_id(request)
+    side_effect_gate.refuse_up_front(account_id, "create_post", "create post", body.model_dump())
     await _refuse_paid_post_on_paid_page(request, body.price)
-    return await asyncio.to_thread(_proxy, lambda: _get_client().create_post(
-        text=body.text, media_files=body.media_files,
-        price=body.price, previews=body.previews, posted_at=body.posted_at,
-        save_for_later=body.save_for_later, expire_days=body.expire_days,
-        fund_raising_target=body.fund_raising_target,
-        fund_raising_presets=body.fund_raising_presets,
-        voting_type=body.voting_type, voting_options=body.voting_options,
-        voting_due=body.voting_due, voting_correct_index=body.voting_correct_index,
-        label_ids=body.label_ids,
-        tagged_users=body.tagged_users,
-        giphy_id=body.giphy_id,
-    ))
+    def send():
+        return _proxy(lambda: _get_client().create_post(
+            text=body.text, media_files=body.media_files,
+            price=body.price, previews=body.previews, posted_at=body.posted_at,
+            save_for_later=body.save_for_later, expire_days=body.expire_days,
+            fund_raising_target=body.fund_raising_target,
+            fund_raising_presets=body.fund_raising_presets,
+            voting_type=body.voting_type, voting_options=body.voting_options,
+            voting_due=body.voting_due, voting_correct_index=body.voting_correct_index,
+            label_ids=body.label_ids,
+            tagged_users=body.tagged_users,
+            giphy_id=body.giphy_id,
+        ))
+    import send_ops
+    anchor = send_ops.anchor(request, "feed_post", manual=True)
+    if anchor:
+        name = account_registry.get_platform(account_id)
+        checked = (lambda: send_ops.require_id(send(), "create_post")) if send_ops.cells() else send
+        outcome = await asyncio.to_thread(
+            send_ops.dispatch, name, account_id,
+            send_ops.op_id(name, account_id, "feed_post", "feed", anchor, send_ops.part(request.headers)),
+            "feed_post", "feed", send_ops.digest(body.model_dump()), checked, manual=True)
+        return send_ops.manual_json(outcome.result)
+    send_ops.check_admission()
+    return await asyncio.to_thread(send)
 
 @app.put("/api/of/v2/posts/{post_id}")
 async def of_edit_post(post_id: int, request: Request, body: _EditPostBody = Body(...)):
@@ -6793,6 +6807,33 @@ class _CreateStoryBody(BaseModel):
     mention: str | None = Field(None, description="@username tag (with or without @)")
     question: str | None = Field(None, description="Question sticker prompt")
 
+async def _dispatch_manual_story(account_id: str, req, digest_body: Any, run_fn):
+    import send_ops
+    import send_tripwire
+    anchor = send_ops.anchor(req, "story", manual=True)
+    if not anchor:
+        send_tripwire.check("create_story")
+        send_ops.check_admission()
+        return await asyncio.to_thread(run_fn, None)
+    name = account_registry.get_platform(account_id)
+    op = send_ops.op_id(name, account_id, "story", "story", anchor, send_ops.part(req.headers))
+    dig = send_ops.digest(digest_body)
+    def run():
+        claim = send_ops.begin(name, account_id, op, "story", "story", dig, manual=True)
+        if isinstance(claim, send_ops.Sent):
+            return send_ops.manual_json(claim.result)
+        wire = (lambda fn: claim.wire(lambda: send_ops.require_id(fn(), "create_story"))) if send_ops.cells() else claim.wire
+        try:
+            with claim.preparing():
+                result = run_fn(wire)
+        except Exception:
+            claim.abort()
+            raise
+        claim.done(result)
+        return result
+    return await asyncio.to_thread(run)
+
+
 @app.post("/api/of/v2/stories")
 async def of_create_story(body: _CreateStoryBody = Body(...)):
     """Publish an image as a story, optionally with a caption / @mention tag /
@@ -6804,33 +6845,50 @@ async def of_create_story(body: _CreateStoryBody = Body(...)):
       • media_files → already-prepared claim from POST /api/of/v2/upload
                      (its `send_with`); posted as-is.
     """
+    account_id = _current_aid()
+    req = _request_ctx.get()
     if body.media_files:
-        side_effect_gate.refuse_if_platform_lacks(_current_aid(), "create_story", "create story")
-        return _proxy(lambda: _get_client().create_story(
-            body.media_files,
-            caption=body.caption, mention=body.mention, question=body.question,
-        ))
+        side_effect_gate.refuse_if_platform_lacks(account_id, "create_story", "create story")
+        return await _dispatch_manual_story(
+            account_id, req, body.model_dump(),
+            lambda gate: (gate or (lambda fn: fn()))(lambda: _proxy(lambda: _get_client().create_story(
+                body.media_files,
+                caption=body.caption, mention=body.mention, question=body.question,
+            ))),
+        )
     if not body.media_url:
         raise HTTPException(400, "provide media_url or media_files")
-    side_effect_gate.refuse_if_platform_lacks(_current_aid(), "post_story_from_url", "create story")
-    return _proxy(lambda: _get_client().post_story_from_url(
-        body.media_url, watermark_text=body.watermark_text,
-        caption=body.caption, mention=body.mention, question=body.question,
-    ))
+    side_effect_gate.refuse_if_platform_lacks(account_id, "post_story_from_url", "create story")
+    return await _dispatch_manual_story(
+        account_id, req, body.model_dump(),
+        lambda gate: _proxy(lambda: _get_client().post_story_from_url(
+            body.media_url, watermark_text=body.watermark_text,
+            caption=body.caption, mention=body.mention, question=body.question,
+            **({"gate": gate} if gate is not None else {}),
+        )),
+    )
 
 @app.post("/api/of/v2/stories/upload")
 async def of_create_story_upload(file: UploadFile = File(...)):
     """Publish a directly-uploaded file as a story. Multipart field: `file`."""
-    import tempfile, shutil
-    side_effect_gate.refuse_if_platform_lacks(_current_aid(), "post_story", "create story")
+    import hashlib, tempfile
+    account_id = _current_aid()
+    req = _request_ctx.get()
+    side_effect_gate.refuse_if_platform_lacks(account_id, "post_story", "create story")
     suffix = os.path.splitext(file.filename or "story.jpg")[1] or ".jpg"
+    h = hashlib.sha256()
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        shutil.copyfileobj(file.file, tmp)
+        while chunk := file.file.read(1024 * 1024):
+            h.update(chunk)
+            tmp.write(chunk)
         tmp_path = tmp.name
     try:
-        return _proxy(lambda: _get_client().post_story(
-            tmp_path, content_type=file.content_type,
-        ))
+        return await _dispatch_manual_story(
+            account_id, req, {"filename": file.filename, "content_type": file.content_type, "sha256": h.hexdigest()},
+            lambda gate: _proxy(lambda: _get_client().post_story(
+                tmp_path, content_type=file.content_type, **({"gate": gate} if gate is not None else {}),
+            )),
+        )
     finally:
         try: os.unlink(tmp_path)
         except OSError: pass

@@ -16,9 +16,9 @@ import _send_kill_jobs
 import _send_kill_markers
 
 ANCHORED = ("mass_premade", "mass_job", "scheduled_send", "priority_mass", "lifecycle_initial", "lifecycle",
-            "funnel", "full_ai_live", "full_ai_ppv", "send_welcome", "feed_post", "autoreply", "nudge",
+            "funnel", "full_ai_live", "full_ai_ppv", "send_welcome", "feed_post", "story", "autoreply", "nudge",
             "purchase_followup", "followup", "welcome_chatter")
-ONE_SHOT = ("scheduled_send", "mass_job", "mass_premade", "feed_post")
+ONE_SHOT = ("scheduled_send", "mass_job", "mass_premade", "feed_post", "story")
 _ALL = {d.kind: d for d in (*_send_kill_http.DRIVERS, *_send_kill_jobs.DRIVERS, *_send_kill_markers.DRIVERS,
                             *_send_kill_chat.DRIVERS)}
 Check = cell.Check
@@ -62,7 +62,7 @@ def _real_sends(http: _WireHttp):
         return send
     with contextlib.ExitStack() as stack:
         for name in ("send_message", "schedule_message", "schedule_mass_message", "send_mass_message",
-                     "publish_schedule", "create_post"):
+                     "publish_schedule", "create_post", "create_story"):
             stack.enter_context(patch.object(sk.WireOF, name, via(name)))
         yield
 
@@ -358,6 +358,7 @@ MUTANTS = {
     "anchor_per_run": ("scheduled_send: finished job run again replays its saved anchor, 0 more accepts",
                        "send_welcome: kill after accept → uncertain, rerun replays nothing, ≤1 accept per op",
                        "feed_post: finished job run again replays its saved anchor, 0 more accepts",
+                       "story: finished job run again replays its saved anchor, 0 more accepts",
                        *(f"{k}: kill after accept → uncertain, rerun replays nothing, ≤1 accept per op"
                          for k in ("autoreply", "nudge", "welcome_chatter")),
                        "welcome_chatter: uncertain bubble → same turn and the fan's next turn send 0 more",

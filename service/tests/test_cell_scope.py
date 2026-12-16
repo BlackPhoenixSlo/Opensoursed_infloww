@@ -298,9 +298,9 @@ def case_every_route_job_and_send_kind_sits_in_exactly_one_feature():
 
 
 def case_no_feature_is_better_than_its_worst_member_and_the_scope_hash_is_current():
+    from unittest.mock import patch
     doc, scope, kinds = _features()
-    for member, kind, low in (("GET /admin/login/remote/queue", "routes", "off"), ("GET /admin/stats/per-employee", "routes", "partial"),
-                              ("vault_send", "send_kinds", "off")):
+    for member, kind, low in (("GET /admin/login/remote/queue", "routes", "off"), ("GET /admin/stats/per-employee", "routes", "partial")):
         bad = json.loads(json.dumps(doc))
         home = _home(doc, kind, member)
         bad["features"][home]["state"] = "works"
@@ -313,8 +313,9 @@ def case_no_feature_is_better_than_its_worst_member_and_the_scope_hash_is_curren
     kind_only["features"][_home(doc, "send_kinds", "vault_send")]["send_kinds"].remove("vault_send")
     kind_only["features"]["Auto clock-out"] = {"state": "works", "why": "x", "routes": [], "jobs": [],
                                                "send_kinds": ["vault_send"]}
-    assert "better than worst member: 'Auto clock-out' says works, send_kind vault_send is off" in _problems(
-        kind_only, scope, kinds)
+    with patch.object(feat, "ANCHORLESS", {"vault_send": "synthetic anchorless test"}):
+        assert "better than worst member: 'Auto clock-out' says works, send_kind vault_send is off" in _problems(
+            kind_only, scope, kinds)
     stale = json.loads(json.dumps(doc)) | {"scope_sha256": "0" * 64}
     assert any(p.startswith("stale: scope_sha256") for p in _problems(stale, scope, kinds))
     page = feat.PAGE.read_text().replace("Translate", "Translation")
@@ -356,10 +357,12 @@ def case_draft_states_name_what_release_1_switches_off():
     assert f["Proxies"]["state"] == "partial" and f["Proxies"]["calls"]
     assert state("routes", "GET /admin/shifts/timesheet") == "partial"
     assert f["Auto clock-out"]["state"] == "works"
-    assert {k for k in kinds if state("send_kinds", k) == "off"} == set(feat.ANCHORLESS) == {"vault_send"}
+    assert {k for k in kinds if state("send_kinds", k) == "off"} == set(feat.ANCHORLESS) == set()
     assert [state("send_kinds", k) for k in ("autoreply", "purchase_followup", "nudge")] == ["works", "works", "partial"]
     assert state("routes", "PUT /admin/nudge-config/bulk") == "partial"
-    assert state("routes", "POST /api/of/v2/posts") == state("routes", "POST /api/of/v2/stories") == "partial"
+    assert state("routes", "POST /api/of/v2/posts") == state("routes", "POST /api/of/v2/stories") == "works"
+    assert state("send_kinds", "story") == state("send_kinds", "vault_send") == state("send_kinds", "vault_carrier") == "works"
+    assert f["S4S profiles and promo posts"]["state"] == "works"
     assert state("send_kinds", "composer") == state("routes", "GET /admin/full-ai/config") == "works"
 
 

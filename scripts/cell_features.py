@@ -20,9 +20,7 @@ MEMBERS = ("routes", "jobs", "send_kinds")
 FEATURE_KEYS = {"state", "why", *MEMBERS}
 DOC_KEYS = {"schema", "scope_sha256", "signed", "features"}
 
-ANCHORLESS = {
-    "vault_send": "vault items have no id",
-}
+ANCHORLESS: dict[str, str] = {}
 
 ROOT_PATHS = ("/livez", "/health", "/")
 CROSS = "Reads several Creators at once. A down Cell's Creators show as \"Cell down\" with a retry."
@@ -75,9 +73,8 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "Works as today. Each follow-up keys its send on the fan, cycle and step, so a crash never sends it twice.",
      [], ["automation:send_followup"], ["followup"]),
     ("Send vault media to a fan (upload)", None,
-     "Uploads that need a temporary feed post are refused until posts have send ids. "
-     "Uploads linked to a fan use a send id for the message.",
-     ["/api/of/v2/vault/upload"], ["vault-sweep"], ["vault_send"]),
+     "Works as today. Uploads linked to a fan use a send id for the message, and temporary feed-post uploads use a send id for the carrier post.",
+     ["/api/of/v2/vault/upload"], ["vault-sweep"], ["vault_send", "vault_carrier"]),
     ("Online nudge", None, "Nudges when a fan comes online work; each keys on its queued job, so a crash never sends one twice. "
      "Bulk config edits name several Creators: a down Cell's Creators are marked missing.",
      ["/admin/nudge-config"], ["automation:nudge_online", "automation:nudge_online_fire"], ["nudge"]),
@@ -119,14 +116,13 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "Shift history shows Cells with unavailable or delayed sales health.",
      ["/admin/shifts/records", "/admin/shifts/timesheet", "POST /admin/stats/shift-sales", "/admin/ingest/transactions/attribute",
       "/admin/ingest/transactions/{tx_id}/attribute"], [], []),
-    ("Feed posts and stories", "partial",
-     "Auto posts go out once with a send id. Stories and posts made by hand are refused in Cell mode "
-     "until they have send ids.",
+    ("Feed posts and stories", None,
+     "Works per Creator, as today. Posts and stories each go out once with a send id.",
      ["/api/of/v2/posts", "/api/of/v2/stories", "/api/of/v2/queue/posts", "/api/of/v2/users/settings/story"],
-     ["automation:auto_posts", "automation:auto_stories"], ["feed_post"]),
-    ("S4S profiles and promo posts", "partial",
+     ["automation:auto_posts", "automation:auto_stories"], ["feed_post", "story", "manual_post", "manual_story"]),
+    ("S4S profiles and promo posts", None,
      "Profiles work. Promo posts go out once with a send id after the Control cell hands the slot to the Cell.",
-     ["/admin/s4s"], ["automation:s4s_post"], ["feed_post"]),
+     ["/admin/s4s"], ["automation:s4s_post"], []),
     ("Sign-in and security", None, "Works as today.",
      ["/auth", "/chatter/login", "/chatter/logout", "/chatter/register", "/chatter/invite", "/.well-known"], [], []),
     ("Team and access", None,

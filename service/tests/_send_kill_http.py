@@ -92,6 +92,16 @@ async def _publish_now(ctx):
     await _call_route(ctx, lambda srv: asyncio.to_thread(srv.of_publish_schedule, ctx["sid"]))
 
 
+async def _manual_post(ctx):
+    import server
+    await _call_route(ctx, lambda srv: srv.of_create_post(ctx["req"], server._CreatePostBody(text="one manual post")))
+
+
+async def _manual_story(ctx):
+    import server
+    await _call_route(ctx, lambda srv: srv.of_create_story(server._CreateStoryBody(media_files=[{"processId": "p1"}])))
+
+
 def _mass(later: bool):
     async def send(ctx):
         import mass_queue_api as mq
@@ -170,6 +180,45 @@ async def _vault_sweep(ctx):
     await asyncio.to_thread(vault_upload.sweep, lambda aid: ctx["client"])
 
 
+async def _vault_carrier_setup(aid: str, wire: Wire):
+    import of_client
+    _vault_spool()
+    await seed_account(aid)
+
+    def reads(method, path):
+        if method == "GET" and "/posts/" in path:
+            return {"id": 1, "media": [{"id": 901, "isReady": True}]}
+        if method == "GET" and "/schedules" in path:
+            return {"list": []}
+        return {}
+    c = wire.of_client(aid, reads=reads)
+    c.upload_claim = lambda path: of_client.UploadClaim(
+        media={"processId": f"p-{Path(path).name}"}, dedupe_key=Path(path).name, size=16)
+    return {"aid": aid, "req": _req(aid), "client": c}
+
+
+async def _vault_carrier_send(ctx):
+    import auth
+    import server
+    import vault_import_api
+    from starlette.datastructures import Headers, UploadFile
+    import of_write
+    of_write._write_gates.pop(ctx["aid"], None)
+    spawned: list = []
+    f = UploadFile(file=io.BytesIO(b"x" * 16), filename="c.jpg",
+                   headers=Headers({"content-type": "image/jpeg"}))
+    tok = auth._request_user.set(auth.AuthedUser("u_kill", "kill_owner", frozenset({ctx["aid"]})))
+    try:
+        with patch.object(server, "_spawn_bg", lambda coro, name: spawned.append(coro)):
+            await _call_route(ctx, lambda srv: vault_import_api.of_vault_upload_batch(
+                ctx["req"], files=[f], drive_links="", list_id="", meta="",
+                fan_username="", fan_id="", keep_open=False))
+            for coro in spawned:
+                await _call_route(ctx, lambda srv: coro)
+    finally:
+        auth._request_user.reset(tok)
+
+
 DRIVERS = [
     Driver(
         kind="composer",
@@ -236,5 +285,32 @@ DRIVERS = [
         resend=_vault_send,
         pre_write=lambda ctx: _vault_item(ctx).get("status") == "uploading",
         post_update=lambda ctx: _vault_item(ctx).get("message_id") is not None,
+    ),
+    Driver(
+        kind="manual_post",
+        setup=_plain_setup,
+        first=_manual_post,
+        tick=_nothing,
+        resend=_manual_post,
+        pre_write="OF path is one _proxy POST /posts, no local write",
+        post_update="returns OF's answer, writes no local row",
+    ),
+    Driver(
+        kind="manual_story",
+        setup=_plain_setup,
+        first=_manual_story,
+        tick=_nothing,
+        resend=_manual_story,
+        pre_write="OF path is one _proxy POST /stories, no local write",
+        post_update="returns OF's answer, writes no local row",
+    ),
+    Driver(
+        kind="vault_carrier",
+        setup=_vault_carrier_setup,
+        first=_vault_carrier_send,
+        tick=_vault_sweep,
+        resend=_vault_carrier_send,
+        pre_write=lambda ctx: _vault_item(ctx).get("carrier_intent") is not None,
+        post_update=lambda ctx: _vault_item(ctx).get("carrier_post_id") is not None,
     ),
 ]

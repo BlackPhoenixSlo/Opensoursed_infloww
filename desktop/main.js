@@ -22,6 +22,7 @@ const { SETTINGS_KEY, shouldPing, noticesFor, freshDm, relayClock, SeenKeys, cre
 const { ClockPause } = require("./lib/clock-pause");
 const { registerCaptureIpc, openOfCaptureFlow } = require("./capture/of-capture");
 const { createGoLive, goLiveRefusal } = require("./lib/of-live-window");
+const { createRenewingFetch } = require("./lib/actor-renew");
 const { chromeMajor } = require("./lib/of-ua");
 const { BRAND } = require("./lib/brand");
 
@@ -745,8 +746,12 @@ ipcMain.handle("app:quit", (event) => {
 
 ipcMain.handle("shell:add-of-account", (event) => {
   if (!isAppOrigin(event.senderFrame ? event.senderFrame.url : "", originOf(currentConfig().base))) return;
-  openOfCaptureFlow(() => currentConfig(), reloadMainAfterCapture);
+  openAddOfAccount();
 });
+
+function openAddOfAccount() {
+  return openOfCaptureFlow(() => currentConfig(), reloadMainAfterCapture, relayFetch);
+}
 
 const openGoLive = createGoLive({
   BrowserWindow,
@@ -789,12 +794,17 @@ const notifier = registerNotifyIpc({
   onClick: (appPath) => (appPath ? openInMessagesPro(appPath) || openRoute(appPath) : showMain()),
 });
 
+const appFetch = createRenewingFetch(
+  (url, init) => session.fromPartition(PARTITION).fetch(url, init),
+  () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
+);
+
 function relayFetch(pathname, init = {}) {
   const { base, token } = currentConfig();
   if (!base) return Promise.reject(new Error("no server configured"));
   const u = new URL(pathname, base);
   if (token) u.searchParams.set("t", token);
-  return session.fromPartition(PARTITION).fetch(u.toString(), init);
+  return appFetch(u.toString(), init);
 }
 
 async function relayJson(pathname, init = {}) {
@@ -957,7 +967,7 @@ function buildMenu() {
   const logout = { label: "Log Out / Clear Session", click: () => clearSession() };
   const addOfAccount = {
     label: "Add OnlyFans Account…",
-    click: () => openOfCaptureFlow(() => currentConfig(), reloadMainAfterCapture),
+    click: () => openAddOfAccount(),
   };
 
   const template = [

@@ -6,7 +6,7 @@ import { useMemo, useReducer, useState } from "react";
 
 import { MissingCells } from "@/components/ui/MissingCells";
 import { cellMode } from "@/lib/cellFlag";
-import { perRelay } from "@/lib/cellMap";
+import { creatorAndControl, perRelay } from "@/lib/cellMap";
 import { relay, type AccountMeta, type AuditAction, type Employee } from "@/lib/relay";
 import { AUDIT_LIMIT_MAX, auditAcross, mergeAudit, type Merged, type Tagged } from "@/lib/relayParts";
 import { useRoster } from "@/hooks/useRoster";
@@ -37,25 +37,26 @@ export default function AuditTab() {
   const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
   const query = buildAuditQuery(f);
-  const across = cellMode() && !f.accountId;
+  const merged = cellMode();
   const auditQ = useQuery<AuditParts>({
     queryKey: ["audit", query],
     queryFn: async () => {
-      if (!across) {
+      if (!merged) {
         const one = await relay.get<AuditResp>(`/admin/audit?${query}`, { cellAccountId: f.accountId });
         return { value: { ...one, actions: one.actions.map((a) => ({ ...a, cell: null })) }, missing: [] };
       }
       const all = auditAcross(query, f.offset, AUDIT_PAGE);
-      return mergeAudit<AuditAction>(await perRelay((cellId) => relay.get<AuditResp>(`/admin/audit?${all}`, { cellId })), f.offset,
-        AUDIT_PAGE);
+      const read = (cellId: string | null) => relay.get<AuditResp>(`/admin/audit?${all}`, { cellId });
+      const parts = f.accountId ? await creatorAndControl(f.accountId, read) : await perRelay(read);
+      return mergeAudit<AuditAction>(parts, f.offset, AUDIT_PAGE);
     },
     staleTime: 5_000,
   });
 
   const rows = auditQ.data?.value.actions ?? [];
   const missing = auditQ.data?.missing ?? [];
-  const capped = across && f.offset + AUDIT_PAGE >= AUDIT_LIMIT_MAX && rows.length === AUDIT_PAGE;
-  const canPaginate = (!across || f.offset + AUDIT_PAGE < AUDIT_LIMIT_MAX)
+  const capped = merged && f.offset + AUDIT_PAGE >= AUDIT_LIMIT_MAX && rows.length === AUDIT_PAGE;
+  const canPaginate = (!merged || f.offset + AUDIT_PAGE < AUDIT_LIMIT_MAX)
     && (rows.length === AUDIT_PAGE || missing.length > 0);
 
   return (

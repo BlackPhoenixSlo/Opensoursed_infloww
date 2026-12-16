@@ -448,11 +448,13 @@ class UploadMixin:
                              on_carrier=None,
                              on_carrier_intent=None,
                              on_carrier_deleted=None,
-                             gate=None) -> dict:
+                             gate=None,
+                             create_gate=None) -> dict:
         import time as _time
         from datetime import datetime, timedelta, timezone
 
         run = gate or (lambda thunk: thunk())
+        create = create_gate or run
         posted_at = (datetime.now(timezone.utc)
                      + timedelta(days=carrier_days)).isoformat()
         # Deliberately not wrapped in try/except: this is the only record if the create response is lost, so a failure must stop the import rather than post an unrecorded carrier.
@@ -461,7 +463,7 @@ class UploadMixin:
         resp = None
         for attempt in range(4):
             try:
-                resp = run(lambda: self.create_post(
+                resp = create(lambda: self.create_post(
                     self._VAULT_MARKER, media_files=send_with,
                     carrier_posted_at=posted_at, auto_tag=False))
                 break

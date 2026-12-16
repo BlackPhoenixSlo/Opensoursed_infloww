@@ -57,6 +57,18 @@ def _posted(ctx) -> bool:
     return bool(db_row("SELECT 1 FROM posts WHERE account_id=?", (ctx["aid"],)))
 
 
+async def _stories_setup(aid: str, wire: Wire):
+    from automation_executor import enqueue_job
+    from automations import auto_stories  # noqa: F401
+    await seed_account(aid)
+    job = await enqueue_job(aid, "auto_stories", payload={"media_files": [11], "per_run": 1, "hours_to_live": 6})
+    return {"aid": aid, "of": WireOF(wire, aid), "kind": "auto_stories", "job": job}
+
+
+def _story_cleanup(ctx) -> bool:
+    return bool(db_row("SELECT 1 FROM scheduled_jobs WHERE account_id=? AND kind='unsend_messages'", (ctx["aid"],)))
+
+
 async def _mass_setup(aid: str, wire: Wire, *, premade: bool = False):
     from automation_executor import enqueue_job
     from automations import mass_premade, send_mass_message  # noqa: F401
@@ -180,6 +192,15 @@ DRIVERS = [
         resend=None,
         pre_write=lambda ctx: _job_status(ctx) == "running",
         post_update=_posted,
+    ),
+    Driver(
+        kind="story",
+        setup=_stories_setup,
+        first=_run_job,
+        tick=_job_due,
+        resend=None,
+        pre_write=lambda ctx: _job_status(ctx) == "running",
+        post_update=_story_cleanup,
     ),
     Driver(
         kind="mass_job",

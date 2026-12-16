@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import cell_mode
 import csv_export
 import msg_stats
 import of_stats_daily
@@ -73,6 +74,22 @@ class _Scope:
     employees: dict[int, str]
     book: tx_rollup.Ledger
     currency: str
+    merge: bool = False
+
+
+@dataclass
+class Parts:
+    recipe: rd.Recipe
+    frm: date
+    to: date
+    tz: str
+    ids: list[str]
+    currency: str
+    mixed: bool
+    cells: list[dict[str, Any]]
+    names: dict[str, dict[Any, str]]
+    notes: list[str]
+    subtotals: list[dict[str, Any]] | None
 
 
 def _zone(name: Any) -> ZoneInfo | None:
@@ -110,10 +127,10 @@ def history_note(gaps: int) -> str:
             "stored: totals there are our ledger's only and may be low")
 
 
-def _money_notes(sc: _Scope, subtotals: list[dict[str, Any]] | None) -> list[str]:
-    notes = [f"{s['currency']} {s['cents'] / 100:.2f} is left out: report money is {sc.currency} only"
-             for s in subtotals or [] if s["currency"] != sc.currency]
-    if any(sc.book.of(a) is None for a in sc.ids):
+def _money_notes(currency: str, mixed: bool, subtotals: list[dict[str, Any]] | None) -> list[str]:
+    notes = [f"{s['currency']} {s['cents'] / 100:.2f} is left out: report money is {currency} only"
+             for s in subtotals or [] if s["currency"] != currency]
+    if mixed:
         notes.append("Creators banking more than one currency are left out")
     return notes
 
@@ -123,7 +140,7 @@ def _money_source(r: rd.Recipe) -> str:
 
 
 def _subtotals(r: rd.Recipe, sc: _Scope, cells: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
-    if len(sc.ids) == 1:
+    if len(sc.ids) == 1 and not sc.merge:
         return None
     by: dict[str | None, int] = {}
     for c in cells:
@@ -210,7 +227,7 @@ async def _fan_spend(r: rd.Recipe, sc: _Scope) -> Cells:
          .limit(min(r.limit or rd.MAX_LIMIT + 1, rd.MAX_LIMIT + 1)))
     async with get_session() as s:
         rows = (await s.execute(q)).all()
-        totals = [] if len(sc.ids) == 1 else [
+        totals = [] if len(sc.ids) == 1 and not sc.merge else [
             {"currency": code, "total_cents": (await s.execute(select(func.sum(t.c.total_cents)))).scalar() or 0}
             for code in sorted({tx_rollup.USD, *filter(None, sc.book.codes.values())})
             for t in [fan_spend_q(sc.ids, sc.start, sc.end, book=sc.book, currency=code, kinds=kinds).subquery()]]
@@ -229,9 +246,22 @@ ENGINES: dict[str, Callable[[rd.Recipe, _Scope], Awaitable[Cells]]] = {
 
 
 async def table(ctx: AgencyContext, raw: Any, *, now: datetime | None = None) -> Table:
+    import cell_fanout
+    if cell_fanout.on():
+        import report_cells
+        return finish(await report_cells.merged(raw))
+    return finish(await parts(ctx, raw, now=now))
+
+
+def parse(raw: Any) -> rd.Recipe:
     recipe, errors = rd.parse_recipe(raw)
     if recipe is None:
         raise RecipeError(errors)
+    return recipe
+
+
+async def parts(ctx: AgencyContext, raw: Any, *, now: datetime | None = None, merge: bool = False) -> Parts:
+    recipe = parse(raw)
     async with get_session() as s:
         ag = await agency_scope(s, ctx.agency_user_id, now or datetime.utcnow())
     days, err = rd.resolve_window(recipe, ag.today, ag.week_start)
@@ -242,6 +272,8 @@ async def table(ctx: AgencyContext, raw: Any, *, now: datetime | None = None) ->
     if ids is None:
         raise RecipeError({"creators": err})
     ids = await live_only(ids)
+    if (owned := cell_mode.owned_set()) is not None and not cell_mode.is_control():
+        ids = [a for a in ids if a in owned]
     if foreign := [e for e in recipe.employees if e not in ag.employees]:
         raise RecipeError({"employees": f"not one of your Employees: {foreign[0]}"})
     frm, to = days
@@ -249,7 +281,8 @@ async def table(ctx: AgencyContext, raw: Any, *, now: datetime | None = None) ->
     async with get_session() as s:
         book = await tx_rollup.ledger(s, ids) if ids else tx_rollup.Ledger({})
     sc = _Scope(ids=ids, start=parse_bound(frm.isoformat(), "from", zone), end=parse_bound(to.isoformat(), "to", zone),
-                zone=zone, week_start=ag.week_start, employees=ag.employees, book=book, currency=book.scope(ids))
+                zone=zone, week_start=ag.week_start, employees=ag.employees, book=book,
+                currency=tx_rollup.USD if merge else book.scope(ids), merge=merge)
     names: dict[str, dict[Any, str]] = {"creator": dict(ag.nicknames), "employee": dict(ag.employees)}
     cells: list[dict[str, Any]] = []
     notes: list[str] = []
@@ -257,14 +290,21 @@ async def table(ctx: AgencyContext, raw: Any, *, now: datetime | None = None) ->
     if ids:
         cells, more, notes, subtotals = await ENGINES[recipe.dataset](recipe, sc)
         names.update(more)
-    if any(m.unit == "money" for m in rd.CATALOGUE[recipe.dataset].metrics.values()):
-        cells = [c for c in cells if c["currency"] == sc.currency]
-        notes = _money_notes(sc, subtotals) + notes
-    cols, rows = rd.shape(recipe, cells, names)
-    if sc.currency != tx_rollup.USD:
-        cols = [c.replace("($)", f"({sc.currency})") for c in cols]
-    return Table(columns=cols, rows=rows, frm=frm, to=to, tz=zone.key if zone else "UTC",
-                 dataset=recipe.dataset, notes=notes, currency=sc.currency, subtotals=subtotals)
+    return Parts(recipe=recipe, frm=frm, to=to, tz=zone.key if zone else "UTC", ids=ids, currency=sc.currency,
+                 mixed=any(book.of(a) is None for a in ids), cells=cells, names=names, notes=notes,
+                 subtotals=subtotals)
+
+
+def finish(p: Parts) -> Table:
+    cells, notes = p.cells, p.notes
+    if any(m.unit == "money" for m in rd.CATALOGUE[p.recipe.dataset].metrics.values()):
+        cells = [c for c in cells if c["currency"] == p.currency]
+        notes = _money_notes(p.currency, p.mixed, p.subtotals) + notes
+    cols, rows = rd.shape(p.recipe, cells, p.names)
+    if p.currency != tx_rollup.USD:
+        cols = [c.replace("($)", f"({p.currency})") for c in cols]
+    return Table(columns=cols, rows=rows, frm=p.frm, to=p.to, tz=p.tz, dataset=p.recipe.dataset, notes=notes,
+                 currency=p.currency, subtotals=p.subtotals)
 
 
 async def _aiter(rows: list[list[Any]]) -> AsyncIterator[list[Any]]:

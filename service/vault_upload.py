@@ -923,19 +923,45 @@ def _send(state: dict, staged: _Staged, client, gate) -> None:
 
 
 def _carry(state: dict, batch: list[_Staged], client, gate) -> bool:
+    import send_ops
+
     items = [s.item for s in batch]
     intent, remember, gone = _carrier_hooks(state, items)
+    create_gate = None
+    if send_ops.cells():
+        run = _gate(gate)
+        aid, run_id = str(state["account_id"]), str(state["run_id"])
+        part = next((i for i, it in enumerate(state.get("items") or ()) if it is batch[0].item), 0)
+        media = [s.claim.dedupe_key for s in batch]
+
+        def create_gate(thunk):
+            def send():
+                import accounts
+                platform = accounts.get_platform(aid)
+                op = send_ops.op_id(platform, aid, "feed_post", "feed", run_id, part)
+                dig = send_ops.digest({"run_id": run_id, "part": part, "media": media})
+                return send_ops.dispatch(
+                    platform, aid, op, "feed_post", "feed", dig,
+                    lambda: send_ops.require_id(thunk(), "create_post"), manual=True,
+                ).result
+            return run(send)
     try:
+        if create_gate is not None:
+            send_ops.check_admission()
         res = client.materialize_to_vault(
             [s.claim.media for s in batch], on_carrier=remember,
-            on_carrier_intent=intent, on_carrier_deleted=gone, gate=gate)
+            on_carrier_intent=intent, on_carrier_deleted=gone, gate=gate,
+            **({"create_gate": create_gate} if create_gate is not None else {}))
         placed = vault_carrier.attribute(
             client, res["media"], [(s.claim.dedupe_key, s.claim.size) for s in batch])
     except BaseException as e:
         log.exception("vault carrier for %d files failed", len(items))
         for it in items:
             _fail(it, e)
-            if isinstance(e, _MAYBE_WRITTEN):
+            if send_ops.cells() and send_ops.is_uncertain(e):
+                it.update(status="uncertain",
+                          error="Carrier post unconfirmed. Check scheduled posts before re-importing this file.")
+            elif isinstance(e, _MAYBE_WRITTEN):
                 # A carrier that loses the race still creates the post, so this intent cannot be scanned for: a scan now would find nothing and wrongly conclude it never existed.
                 it["carrier_write_pending"] = True
         if not isinstance(e, Exception):

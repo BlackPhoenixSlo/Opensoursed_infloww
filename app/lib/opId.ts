@@ -24,3 +24,29 @@ export async function withRetainedOp<T>(
   if (ops.get(key) === op) ops.delete(key);
   return result;
 }
+
+export async function withStoredOp<T>(
+  storage: Storage | null | undefined, slot: string | null, key: string, fn: (opId: string) => Promise<T>,
+): Promise<T> {
+  let opId = "";
+  if (storage && slot) {
+    try {
+      const saved = JSON.parse(storage.getItem(slot) || "null") as { key?: string; opId?: string } | null;
+      if (saved?.key === key && saved.opId) opId = saved.opId;
+    } catch {}
+  }
+  if (!opId) {
+    opId = newOpId();
+    if (storage && slot) {
+      try { storage.setItem(slot, JSON.stringify({ key, opId })); } catch {}
+    }
+  }
+  const result = await fn(opId);
+  if (storage && slot) {
+    try {
+      const cur = JSON.parse(storage.getItem(slot) || "null") as { opId?: string } | null;
+      if (cur?.opId === opId) storage.removeItem(slot);
+    } catch {}
+  }
+  return result;
+}

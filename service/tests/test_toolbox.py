@@ -229,9 +229,9 @@ def _spy_send():
     sent = []
     real = toolbox._send
 
-    async def spy(req, creds):
+    async def spy(t, req, creds):
         sent.append(req)
-        return await real(req, creds)
+        return await real(t, req, creds)
     toolbox._send = spy
     return sent, real
 

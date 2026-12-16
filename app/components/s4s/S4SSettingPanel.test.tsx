@@ -3,6 +3,8 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 
 import { jsonRes, renderWithProviders } from "@/test-utils";
 import S4SSettingPanel, { PARTNER_PROFILE_LINE } from "@/components/s4s/S4SSettingPanel";
+import { resetCellFlagForTests } from "@/lib/cellFlag";
+import { forgetCellMap } from "@/lib/cellMap";
 import { useS4SProfiles, type S4SProfile, type S4SProfiles } from "@/lib/s4s";
 
 const pick = vi.hoisted(() => ({ ids: [] as number[] }));
@@ -75,7 +77,7 @@ afterEach(() => {
 
 function Harness({ id }: { id: string }) {
   const q = useS4SProfiles();
-  return <S4SSettingPanel query={q} profile={q.data?.profiles.find((p) => p.account_id === id) ?? null} />;
+  return <S4SSettingPanel accountId={id} query={q} profile={q.data?.profiles.find((p) => p.account_id === id) ?? null} />;
 }
 
 async function mount(id: string, name: string) {
@@ -113,7 +115,7 @@ describe("S4SSettingPanel", () => {
     const table = within(screen.getByRole("table", { name: "S4S posts" }));
     const primaryRow = within(table.getByRole("row", { name: /Promo eleven/ }));
     expect(primaryRow.getByText("Primary")).toBeInTheDocument();
-    expect(primaryRow.getByRole("img", { name: "S4S photo" })).toHaveAttribute("src", "/admin/s4s/media/70");
+    expect(primaryRow.getByRole("img", { name: "S4S photo" })).toHaveAttribute("src", "/admin/s4s/media/70?account_id=7000002");
     expect(table.queryAllByRole("button")).toEqual([]);
     expect(writes()).toEqual([]);
   });
@@ -240,11 +242,11 @@ describe("S4SSettingPanel", () => {
 
   it("Manage posts sets a post's media from the vault, at most 5, showing the Relay's copies", async () => {
     const page = await mount("7000002", "Fixture Two");
-    expect(within(page).getByRole("img", { name: "S4S photo" })).toHaveAttribute("src", "/admin/s4s/media/70");
+    expect(within(page).getByRole("img", { name: "S4S photo" })).toHaveAttribute("src", "/admin/s4s/media/70?account_id=7000002");
     fireEvent.click(within(page).getByRole("button", { name: "Manage posts" }));
     const manage = screen.getByRole("region", { name: "Manage posts" });
     const row = within(manage).getByText("Promo eleven").closest("tr")!;
-    expect(within(row).getByRole("img", { name: "S4S photo" })).toHaveAttribute("src", "/admin/s4s/media/70");
+    expect(within(row).getByRole("img", { name: "S4S photo" })).toHaveAttribute("src", "/admin/s4s/media/70?account_id=7000002");
     pick.ids = [501, 502, 503, 504, 505, 506];
     fireEvent.click(within(row).getByRole("button", { name: "Add from Vault (1/5)" }));
     expect(within(manage).getByText("picked: 501")).toBeInTheDocument();
@@ -284,5 +286,38 @@ describe("S4SSettingPanel", () => {
     profiles = { live_posting: false, profiles: [] };
     renderWithProviders(<Harness id="7000001" />);
     expect(await screen.findByText("No creator connected yet")).toBeInTheDocument();
+  });
+});
+
+describe("S4SSettingPanel in Cell mode", () => {
+  beforeEach(() => {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.append(meta);
+    resetCellFlagForTests();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const cell = new Headers(init?.headers).get("X-Cell-Id");
+      if (url.startsWith("/auth/actor")) return jsonRes({ ok: true });
+      if (url.startsWith("/auth/cells")) {
+        return jsonRes({ actor: "u", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
+          accounts: [{ platform: "onlyfans", account_id: "7000001", cell: "s02" }, { platform: "onlyfans", account_id: "7000002", cell: "s03" }] });
+      }
+      if (url === "/admin/s4s/profiles" && cell === "s02") return jsonRes({ live_posting: false, profiles: [] });
+      return new Response("bad gateway", { status: 502 });
+    }));
+  });
+  afterEach(() => {
+    document.querySelector('meta[name="oi-cells"]')?.remove();
+    resetCellFlagForTests();
+    forgetCellMap();
+  });
+
+  it("warns only when the selected Creator's own Cell did not answer", async () => {
+    renderWithProviders(<Harness id="7000002" />);
+    expect(await screen.findByTestId("missing-cells")).toHaveTextContent("Cell s03 did not answer");
+    cleanup();
+    renderWithProviders(<Harness id="7000001" />);
+    expect(await screen.findByText("No creator connected yet")).toBeInTheDocument();
+    expect(screen.queryByTestId("missing-cells")).toBeNull();
   });
 });

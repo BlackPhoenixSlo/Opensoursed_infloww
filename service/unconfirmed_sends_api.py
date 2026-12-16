@@ -17,7 +17,7 @@ from send_ops import FEED, QUEUE, cells
 from side_effect_gate import broadcast_gated
 
 _AUTO_FUNNEL = "/growth/auto-funnel"
-_OP_LINK = dict.fromkeys(QUEUE - FEED, "queue") | dict.fromkeys(FEED, "post")
+_OP_LINK = dict.fromkeys(QUEUE - FEED, "queue") | {"feed_post": "post", "story": "story"}
 _SENDERS = {"funnel": rmf, "followup": sf}
 
 router = APIRouter()

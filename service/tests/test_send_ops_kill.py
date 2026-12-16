@@ -53,6 +53,7 @@ SITE_DRIVERS = {
     "automations/lifecycle_messages.py:sweep:send_dropping_bad_media_sync": ("lifecycle_initial",),
     "automations/autoreply.py:run:send_message": ("autoreply",),
     "automations/auto_posts.py:run:create_post": ("feed_post",),
+    "automations/auto_stories.py:run._post:post_story_from_url": ("story",),
     "automations/full_ai_live.py:_dm:send_message": ("full_ai_live",),
     "automations/full_ai_live.py:send_ppv:send_priced": ("full_ai_ppv",),
     "automations/full_ai_ppv.py:send_priced.post:send_dropping_bad_media": ("full_ai_ppv",),
@@ -72,9 +73,12 @@ SITE_DRIVERS = {
     "mass_queue_api.py:_send_or_schedule_mass:send_mass_message": ("manual_mass_send",),
     "server.py:send_message.send:send_message": ("composer_shim",),
     "server.py:send_message.send:post_message": ("composer",),
+    "server.py:of_create_post.send:create_post": ("manual_post",),
+    "server.py:of_create_story:create_story": ("manual_story",),
     "server.py:of_publish_schedule.send:publish_schedule": ("publish_now",),
     "server.py:of_restrict_user:send_message": ("restrict_ack",),
     "server.py:of_schedule_message.send:schedule_message": ("native_schedule",),
+    "vault_upload.py:_carry:materialize_to_vault": ("vault_carrier",),
     "vault_upload.py:_send:materialize_via_message": ("vault_send",),
 }
 SITE_EXCEPTIONS = {
@@ -86,10 +90,13 @@ SITE_EXCEPTIONS = {
     "automations/send_welcome.py:_send_bubble:send_message": (1, "GIF branch of the welcome driver"),
     "automations/welcome_chatter_for_info.py:_turn_send_sticker:send_message": (1, "sticker variant of the chatter welcome"),
     "mass_queue_api.py:of_save_mass_for_later:of_send_or_schedule_mass": (1, "delegates to the manual schedule route"),
+    "of_sends.py:post_story:create_story": (1, "shared OF story transport"),
+    "of_sends.py:post_story_from_url:post_story": (1, "shared OF story transport"),
     "of_sends.py:send_message:post_message": (1, "shared OF transport"),
+    "of_upload.py:materialize_to_vault:create_post": (1, "transport driven by the vault carrier driver"),
     "of_upload.py:materialize_via_message:send_message": (1, "transport driven by the vault send driver"),
-    "of_upload.py:materialize_to_vault:create_post": (1, "upload temp post: refused unclaimed in Cell mode (ticket 142)"),
-    "server.py:of_create_post:create_post": (1, "manual post: refused unclaimed in Cell mode (ticket 142)"),
+    "server.py:of_create_story:post_story_from_url": (1, "URL branch of the manual story driver"),
+    "server.py:of_create_story_upload:post_story": (1, "upload branch of the manual story driver"),
 }
 
 

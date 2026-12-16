@@ -14,11 +14,34 @@ import _send_kill_cell as cell
 from _send_kill import Killed, _durable_send_state
 from _send_kill_cell import AID, FakeHttp, accept, cells, client, err, restart as cell_restart, status
 
-KINDS = ("manual_mass_send", "manual_mass_schedule", "native_schedule", "publish_now", "vault_send")
+KINDS = ("manual_mass_send", "manual_mass_schedule", "native_schedule", "publish_now", "vault_send",
+         "manual_post", "manual_story", "vault_carrier")
+_VAULT_KINDS = ("vault_send", "vault_carrier")
+_OP_KIND = {"manual_post": "feed_post", "vault_carrier": "feed_post", "manual_story": "story"}
 LATER = "2099-01-01T10:00:00+00:00"
 _fans = iter(range(74001, 75000))
 _sids = iter(range(5001, 6000))
 Check = tuple[str, bool, dict]
+
+
+class CarrierHttp(FakeHttp):
+    def get(self, url, headers=None, timeout=None):
+        tail = url.split("/api2/v2")[-1]
+        self.calls.append(("GET", tail, None))
+        body = {"id": 1, "media": [{"id": 901, "isReady": True}]} if "/posts/" in tail else {"list": []}
+        return cell.Resp(200, body, url)
+
+    def request(self, method, url, json=None, headers=None, timeout=None):
+        tail = url.split("/api2/v2")[-1]
+        if method == "DELETE":
+            self.calls.append((method, tail, json))
+            return cell.Resp(200, {"success": True}, url)
+        return super().request(method, url, json=json, headers=headers, timeout=timeout)
+
+
+def _http(kind: str, *steps) -> FakeHttp:
+    cls = CarrierHttp if kind == "vault_carrier" else FakeHttp
+    return cls(*steps)
 
 
 def _op_headers(anchor: str | None, part: int) -> dict:
@@ -57,10 +80,17 @@ async def send(kind: str, http: FakeHttp, target: int, anchor: str | None, *, pa
                 target, req, server._ScheduleMessageBody(text=text, scheduled_date=LATER)))
         if kind == "publish_now":
             return await _answer(asyncio.to_thread(server.of_publish_schedule, target))
+        if kind == "manual_post":
+            return await _answer(server.of_create_post(req, server._CreatePostBody(text=text)))
+        if kind == "manual_story":
+            return await _answer(server.of_create_story(server._CreateStoryBody(
+                media_files=[{"processId": f"p-{target}"}], caption=text)))
+        if kind == "vault_carrier":
+            return await _answer(_vault(req, None))
         return await _answer(_vault(req, target))
 
 
-async def _vault(req, fan: int):
+async def _vault(req, fan: int | None):
     import auth
     import server
     import of_write
@@ -71,13 +101,15 @@ async def _vault(req, fan: int):
     _vault_spool()
     of_write._write_gates.pop(AID, None)
     spawned: list = []
-    f = UploadFile(file=io.BytesIO(b"x" * 16), filename=f"v{fan}.jpg", headers=Headers({"content-type": "image/jpeg"}))
+    name = f"v{fan}.jpg" if fan is not None else f"c{next(_fans)}.jpg"
+    f = UploadFile(file=io.BytesIO(b"x" * 16), filename=name, headers=Headers({"content-type": "image/jpeg"}))
     tok = auth._request_user.set(auth.AuthedUser("u_manual", "manual_owner", frozenset({AID})))
     try:
         with patch.object(server, "_spawn_bg", lambda coro, name: spawned.append(coro)):
             out = await vault_import_api.of_vault_upload_batch(
-                req, files=[f], drive_links="", list_id="", meta="", fan_username=f"fan{fan}",
-                fan_id=str(fan), keep_open=False)
+                req, files=[f], drive_links="", list_id="", meta="",
+                fan_username=f"fan{fan}" if fan is not None else "",
+                fan_id=str(fan) if fan is not None else "", keep_open=False)
             for coro in spawned:
                 await coro
     finally:
@@ -92,28 +124,44 @@ def vault_accept(fake: FakeHttp, url: str, body: dict):
     return r
 
 
+def _target_key(kind: str, target: int) -> str:
+    if kind.startswith("manual_mass"):
+        return "mass"
+    if kind in ("manual_post", "vault_carrier"):
+        return "feed"
+    if kind == "manual_story":
+        return "story"
+    return str(target)
+
+
 def anchor_of(kind: str, target: int, anchor: str | None) -> str:
-    return str(target) if kind == "publish_now" else anchor or ""
+    if kind == "publish_now":
+        return str(target)
+    if kind == "vault_carrier" and anchor is None:
+        import vault_upload
+        return str((vault_upload.latest_run(AID) or {}).get("run_id") or "")
+    return anchor or ""
 
 
 def rows(kind: str, target: int, anchor: str | None = None, part: int | None = None) -> list[dict]:
     import send_ops
-    tgt = "mass" if kind.startswith("manual_mass") else str(target)
+    op_kind = _OP_KIND.get(kind, kind)
+    tgt = _target_key(kind, target)
     with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as c:
         try:
             got = c.execute("SELECT op_id, state, attempts, result FROM send_ops WHERE account=? AND kind=? AND target=?"
-                            " ORDER BY created_at", (AID, kind, tgt)).fetchall()
+                            " ORDER BY created_at", (AID, op_kind, tgt)).fetchall()
         except sqlite3.OperationalError:
             return []
-    if anchor is not None or kind == "publish_now":
-        want = {send_ops.op_id("onlyfans", AID, kind, tgt, anchor_of(kind, target, anchor), p)
+    if anchor is not None or kind in ("publish_now", "vault_carrier"):
+        want = {send_ops.op_id("onlyfans", AID, op_kind, tgt, anchor_of(kind, target, anchor), p)
                 for p in ([part] if part is not None else range(8))}
         got = [r for r in got if r[0] in want]
     return [{"state": s, "attempts": a, "result": json.loads(r) if r else None} for _o, s, a, r in got]
 
 
 def wire_calls(http: FakeHttp) -> list:
-    return [c[:2] for c in http.calls if c[0] != "GET"]
+    return [c[:2] for c in http.calls if c[0] not in ("GET", "DELETE")]
 
 
 def restart() -> int:
@@ -138,15 +186,21 @@ def _unsend_jobs() -> int:
 
 async def clean(kind: str) -> list[Check]:
     target, anchor = _target(kind), f"clean-{kind}"
-    http = FakeHttp(_step(kind))
+    http = _http(kind, _step(kind))
     st, body = await send(kind, http, target, anchor)
-    r = rows(kind, target, anchor if kind != "vault_send" else None)
+    r = rows(kind, target, anchor if kind not in _VAULT_KINDS else None)
     out: list[Check] = [(f"{kind}: clean run = 1 accept + 1 sent row", st == 200 and len(http.accepts) == 1
                          and len(wire_calls(http)) == 1 and [x["state"] for x in r] == ["sent"],
                          {"status": st, "body": body, "calls": http.calls, "rows": r})]
     if kind == "vault_send":
         out.append(("vault: item landed with the sent message", isinstance(body, dict)
                     and body["item"].get("message_id") == http.accepts[0]["id"], {"body": body}))
+        return out
+    if kind == "vault_carrier":
+        deletes = [c for c in http.calls if c[0] == "DELETE"]
+        out.append(("vault carrier: item landed with vault id and 1 carrier delete", isinstance(body, dict)
+                    and body["item"].get("vault_id") == 901 and body["item"].get("carrier_deleted") is True
+                    and len(deletes) == 1, {"body": body, "calls": http.calls}))
         return out
     before = _durable_send_state(AID)
     st2, body2 = await send(kind, http, target, anchor)
@@ -221,9 +275,9 @@ async def pre_wire_refusal() -> list[Check]:
 
 async def unclaimed() -> list[Check]:
     out: list[Check] = []
-    for kind in ("manual_mass_send", "manual_mass_schedule", "native_schedule"):
+    for kind in ("manual_mass_send", "manual_mass_schedule", "native_schedule", "manual_post", "manual_story"):
         target = next(_fans)
-        http = FakeHttp()
+        http = _http(kind)
         st, body = await send(kind, http, target, None)
         out.append((f"{kind}: no X-Op-Id in Cell mode → unclaimed_send, 0 wire calls",
                     (st, err(body)) == (409, "unclaimed_send") and not wire_calls(http),
@@ -285,6 +339,9 @@ def _after_wire_patch(kind: str, at_kill: dict, probe):
         return patch.object(mq, "_close_mass_run", die_async)
     if kind == "vault_send":
         return patch.object(relay_host, "record_fan_send", die_async)
+    if kind == "vault_carrier":
+        import vault_upload
+        return patch.object(vault_upload, "_land", die_sync)
     return patch.object(send_ops.Claim, "done", lambda self, result: die_sync())
 
 
@@ -293,7 +350,7 @@ async def kill(kind: str, point: str) -> list[Check]:
     at_kill: dict = {}
 
     def probe():
-        r = rows(kind, target, anchor if kind != "vault_send" else None)
+        r = rows(kind, target, anchor if kind not in _VAULT_KINDS else None)
         return r[0] if r else None
 
     def die_before(fake, url, body):
@@ -305,21 +362,21 @@ async def kill(kind: str, point: str) -> list[Check]:
         at_kill["row"] = probe()
         raise Killed()
 
-    http = FakeHttp({"after_claim": die_before, "accepted": die_after_accept, "after_wire": _step(kind)}[point])
+    http = _http(kind, {"after_claim": die_before, "accepted": die_after_accept, "after_wire": _step(kind)}[point])
     killed = False
     with _after_wire_patch(kind, at_kill, probe) if point == "after_wire" else contextlib.nullcontext():
         try:
             await send(kind, http, target, anchor)
         except Killed:
             killed = True
-    want_at_kill = "sent" if (point, kind) == ("after_wire", "vault_send") else "claimed"
+    want_at_kill = "sent" if (point == "after_wire" and kind in _VAULT_KINDS) else "claimed"
     out: list[Check] = [(f"{kind} kill {point}: kill point reached (claim row {want_at_kill})",
                          killed and (at_kill.get("row") or {}).get("state") == want_at_kill,
                          {"killed": killed, "row": at_kill.get("row"), "calls": http.calls})]
     restart()
     after = probe()
-    again = FakeHttp(_step(kind))
-    if kind == "vault_send":
+    again = _http(kind, _step(kind))
+    if kind in _VAULT_KINDS:
         import vault_upload
         await asyncio.to_thread(vault_upload.sweep, lambda aid: _vault_client(again))
         ok = not wire_calls(again) and (after or {}).get("state") == want_at_kill.replace("claimed", "uncertain")
@@ -334,10 +391,11 @@ async def kill(kind: str, point: str) -> list[Check]:
     accepts = len(http.accepts) + len(again.accepts)
     out.append((f"{kind} kill {point}: after restart {want}; ≤1 accept for the op", ok and accepts <= 1,
                 {"row_after_restart": after, "resubmit": answer, "accepts": accepts, "resubmit_calls": again.calls}))
-    if point == "accepted" and kind != "vault_send":
+    if point == "accepted" and kind not in _VAULT_KINDS:
         import send_ops
-        target_key = "mass" if kind.startswith("manual_mass") else str(target)
-        op = send_ops.op_id("onlyfans", AID, kind, target_key, anchor_of(kind, target, anchor))
+        op_kind = _OP_KIND.get(kind, kind)
+        target_key = _target_key(kind, target)
+        op = send_ops.op_id("onlyfans", AID, op_kind, target_key, anchor_of(kind, target, anchor))
         resolved = send_ops.resolve(AID, op, True, "owner")
         replay = await send(kind, again, target, anchor)
         out.append((f"{kind}: confirmed-sent replay returns JSON null without another send",
@@ -351,11 +409,11 @@ async def env_unset() -> list[Check]:
     with cells(on=False):
         for kind in KINDS:
             target = _target(kind)
-            plain, tagged = FakeHttp(_step(kind)), FakeHttp(_step(kind))
+            plain, tagged = _http(kind, _step(kind)), _http(kind, _step(kind))
             s1, _ = await send(kind, plain, target, None)
             if kind == "publish_now":
                 target = next(_sids)
-            s2, _ = await send(kind, tagged, target if kind != "vault_send" else next(_fans), "op-env", part=1)
+            s2, _ = await send(kind, tagged, target if kind not in _VAULT_KINDS else next(_fans), "op-env", part=1)
             same = [c[0] for c in wire_calls(plain)] == [c[0] for c in wire_calls(tagged)] and len(wire_calls(plain)) == 1
             out.append((f"env unset: {kind} with/without X-Op-Id = one wire call, as main", s1 == s2 == 200 and same,
                         {"answers": [s1, s2], "plain": plain.calls, "tagged": tagged.calls}))
@@ -365,10 +423,11 @@ async def env_unset() -> list[Check]:
 
 
 def _has_rows() -> bool:
+    op_kinds = tuple(sorted({_OP_KIND.get(k, k) for k in KINDS}))
     with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as c:
         try:
-            return c.execute("SELECT 1 FROM send_ops WHERE kind IN (%s)" % ",".join("?" * len(KINDS)),
-                             KINDS).fetchone() is not None
+            return c.execute("SELECT 1 FROM send_ops WHERE kind IN (%s)" % ",".join("?" * len(op_kinds)),
+                             op_kinds).fetchone() is not None
         except sqlite3.OperationalError:
             return False
 
@@ -383,7 +442,7 @@ async def run_all() -> list[Check]:
             checks += await clean(kind)
         checks += await mass_side_effects()
         checks += await mass_gifs()
-        for kind in ("manual_mass_send", "native_schedule", "publish_now"):
+        for kind in ("manual_mass_send", "native_schedule", "publish_now", "manual_post", "manual_story"):
             checks += await refused_resubmit(kind)
         checks += await pre_wire_refusal()
         checks += await unclaimed()
@@ -405,7 +464,8 @@ def _mutant(name: str):
 
 MUTANTS = {
     "tripwire_bypass": tuple(f"{k}: no X-Op-Id in Cell mode → unclaimed_send, 0 wire calls"
-                             for k in ("manual_mass_send", "manual_mass_schedule", "native_schedule")),
+                             for k in ("manual_mass_send", "manual_mass_schedule", "native_schedule",
+                                       "manual_post", "manual_story")),
     "claim_after_wire": tuple(f"{k} kill after_claim: kill point reached (claim row claimed)" for k in KINDS),
     "one_part": ("manual mass + 2 extra GIFs: 3 parts, each accepted once",),
 }

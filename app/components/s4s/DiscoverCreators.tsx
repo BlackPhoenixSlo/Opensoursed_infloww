@@ -184,7 +184,7 @@ function PostThumb({ media = [] }: { media?: S4SMedia[] }) {
   return (
     <span className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-bg-elev-1">
       {/* eslint-disable-next-line @next/next/no-img-element -- a Relay-served still, not a Next asset */}
-      <img src={s4sMediaUrl(m.id)} alt={`${media.length > 1 ? `1 of ${media.length}, ` : ""}S4S ${m.media_type}`}
+      <img src={s4sMediaUrl(null, m.id)} alt={`${media.length > 1 ? `1 of ${media.length}, ` : ""}S4S ${m.media_type}`}
         loading="lazy" decoding="async" // each still is a live read on its Creator's session
         onError={() => setBroken(true)} className="h-full w-full object-cover" />
       {m.media_type === "video" && (

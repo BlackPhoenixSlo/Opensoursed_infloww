@@ -1,10 +1,11 @@
 "use client";
 
 
-import { useEffect, useMemo, type RefObject } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay, type VaultMedia } from "@/lib/relay";
+import { sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
 import { proxyImage } from "@/lib/mediaUrl";
 import { rowsOf } from "@/lib/ofMirrorData";
 import { openViewer, viewerItem, type StoryAuthor, type ViewerItem } from "@/lib/ofMirrorVault";
@@ -139,8 +140,12 @@ export function bindStory(doc: Document, handlers: StoryHandlers | null): () => 
 export function useOfStory(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
   const { accountId } = useScope();
   const qc = useQueryClient();
+  const storyOps = useRef<RetainedOps | null>(null);
   const { mutateAsync: addStory } = useMutation({
-    mutationFn: (file: File) => relay.uploadFile("/api/of/v2/stories/upload", file, "file", { accountId }),
+    mutationFn: (file: File) =>
+      withRetainedOp(storyOps, sendKey(accountId, file.name, file.size, file.lastModified), (opId) =>
+        relay.uploadFile("/api/of/v2/stories/upload", file, "file", { accountId, opId }),
+      ),
     onSuccess: () => refetchOwnStories(qc, accountId),
   });
 

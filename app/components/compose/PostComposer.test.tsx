@@ -103,6 +103,8 @@ describe("PostComposer — all-models fan-out", () => {
     fireEvent.click(btn);
     await waitFor(() => expect(screen.getByText("1/2 succeeded")).toBeTruthy());
     expect(posted().map((p) => p[0])).toEqual(["acct1", "acct2"]);
+    const firstOp = (postSpy.mock.calls[1][2] as { opId?: string }).opId;
+    expect(firstOp).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
     expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(screen.getByPlaceholderText(TEXT).matches(":disabled")).toBe(true);
@@ -115,6 +117,7 @@ describe("PostComposer — all-models fan-out", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(confirmSpy).toHaveBeenLastCalledWith("Post from 1 model?");
     expect(posted()).toEqual([["acct2", { text: "hello all", media_files: [], price: 0, posted_at: null }]]);
+    expect((postSpy.mock.calls[0][2] as { opId?: string }).opId).toBe(firstOp);
     expect(onSuccess).toHaveBeenCalledTimes(2);
   });
 

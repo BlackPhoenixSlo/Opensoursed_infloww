@@ -288,7 +288,7 @@ def case_cell_publication_waits_for_control_before_media_work():
     observed = [(job.kind, job.status, run.status, job.last_error) for job, run in zip(jobs, runs)]
     assert len(rows(Post, account_id=B)) == previous_posts and state(mine.id)[0] == "scheduled"
     (story_obs, post_obs) = observed
-    assert story_obs[1] == story_obs[2] == "error" and "unclaimed_send" in story_obs[3], observed
+    assert story_obs[1:3] == ("pending", "skipped"), observed
     assert post_obs[1:3] == ("done", "ok") and not wire, (observed, wire)
     retry = [j for j in rows(ScheduledJob, account_id=B, kind="s4s_post", status="pending")
              if json.loads(j.payload_json) == {"slot_id": mine.id}]

@@ -268,7 +268,7 @@ function MediaGroup({ label, media }: { label: string; media: S4SMedia[] }) {
   return (
     <div role="group" aria-label={label} className="flex items-center gap-2 text-[12px] text-[#999]">
       <span>{label}:</span>
-      <S4SMediaStrip media={media} />
+      <S4SMediaStrip media={media} accountId={null} />
     </div>
   );
 }

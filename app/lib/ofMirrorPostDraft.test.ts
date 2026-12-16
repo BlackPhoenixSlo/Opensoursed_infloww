@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { collectPost, type CreatePostBody, type PostDraft } from "./ofMirrorPostDraft";
+import { clearDraft, collectPost, postOpKey, type CreatePostBody, type PostDraft } from "./ofMirrorPostDraft";
+import { sendKey, withStoredOp } from "./opId";
 
 const NOW = new Date("2026-10-13T12:00:00.000Z");
 const at = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
@@ -46,5 +47,53 @@ describe("collectPost table (fixed now)", () => {
     ["edit_id not sent", "Synthetic post", { edit_id: "q-42", posted_at: at(3_600_000) }, body({ posted_at: at(3_600_000) })],
   ])("%s", (_name, text, patch, want) => {
     expect(collectPost(text, draft(patch), NOW)).toStrictEqual(want);
+  });
+});
+
+describe("withStoredOp", () => {
+  const memStorage = (): Storage => {
+    const map = new Map<string, string>();
+    return {
+      get length() { return map.size; },
+      clear: () => map.clear(),
+      getItem: (k: string) => map.get(k) ?? null,
+      key: (i: number) => Array.from(map.keys())[i] ?? null,
+      removeItem: (k: string) => { map.delete(k); },
+      setItem: (k: string, v: string) => { map.set(k, v); },
+    };
+  };
+
+  it("persists opId across reload for the same draft and clears on success or discard", async () => {
+    const storage = memStorage();
+    const slot = postOpKey("acct1");
+    const key = sendKey("acct1", body());
+    const seen: string[] = [];
+
+    await expect(withStoredOp(storage, slot, key, async (opId) => {
+      seen.push(opId);
+      throw new Error("lost ack");
+    })).rejects.toThrow("lost ack");
+
+    await withStoredOp(storage, slot, key, async (opId) => {
+      seen.push(opId);
+      return { id: 1 };
+    });
+    expect(seen[0]).toBeTruthy();
+    expect(seen[1]).toBe(seen[0]);
+    expect(storage.getItem(slot)).toBeNull();
+
+    await expect(withStoredOp(storage, slot, key, async (opId) => {
+      seen.push(opId);
+      throw new Error("lost ack 2");
+    })).rejects.toThrow("lost ack 2");
+    expect(seen[2]).not.toBe(seen[0]);
+    clearDraft(storage, "acct1");
+    expect(storage.getItem(slot)).toBeNull();
+
+    await withStoredOp(storage, slot, key, async (opId) => {
+      seen.push(opId);
+      return { id: 2 };
+    });
+    expect(seen[3]).not.toBe(seen[2]);
   });
 });

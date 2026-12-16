@@ -110,6 +110,7 @@ class FakeOF:
         self.sends: dict[str, list[dict]] = {}
         self.queue: dict[str, list[dict]] = {}
         self.posts: dict[str, list[dict]] = {}
+        self.stories: dict[str, list[dict]] = {}
         self.unsends: dict[str, list[dict]] = {}
         self.sent_counts: dict[int, int] = {}
         self.vault: dict[str, dict[int, dict]] = {}
@@ -251,6 +252,7 @@ class FakeOF:
                     "sends": {a: len(v) for a, v in self.sends.items()},
                     "queue": {a: len(v) for a, v in self.queue.items()},
                     "posts": {a: len(v) for a, v in self.posts.items()},
+                    "stories": {a: len(v) for a, v in self.stories.items()},
                     "unsends": {a: len(v) for a, v in self.unsends.items()},
                     "ws_connects": len(self.ws_connects),
                     "by_route": {f"{a} {r} {s}": n for (a, r, s), n in sorted(per.items())}}
@@ -496,6 +498,13 @@ class FakeOF:
                         return self._record(uid, route, 200, page)
                     if members is None:
                         return self._record(uid, route, 404, {"error": {"code": 0, "message": "List not found"}})
+                if method == "POST" and u.path == "/api2/v2/stories":
+                    body = json.loads(raw or b"{}")
+                    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+                    with fake.lock:
+                        mid = next(fake._ids)
+                        fake.stories.setdefault(uid, []).append({"t": time.time(), "id": mid, **body})
+                    return self._record(uid, route, 200, {"id": mid, "createdAt": now})
                 if method == "POST" and u.path in ("/api2/v2/messages/queue", "/api2/v2/posts"):
                     body = json.loads(raw or b"{}")
                     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")

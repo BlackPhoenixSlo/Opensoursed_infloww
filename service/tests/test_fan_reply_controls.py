@@ -399,7 +399,7 @@ def case_migration_downgrade_leaves_twins_table_alone():
 
 _ENTRIES = {"automated", "automated_sync", "automated_begin", "dispatch", "reply_guard"}
 _WRAP_ENTRIES = {"automated", "automated_sync"}
-_UNGATED_OK = {"scheduled_send", "priority_mass", "mass_job", "feed_post"}
+_UNGATED_OK = {"scheduled_send", "priority_mass", "mass_job", "feed_post", "story"}
 _DYNAMIC = {("welcome_chatter_for_info.py", "kind"): {"welcome_chatter"},
             ("send_mass_message.py", "op_kind"): {*send_mass_message._OP_KIND.values(), "mass_job"}}
 _NOT_TO_A_FAN = {"create_story"}

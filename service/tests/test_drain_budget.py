@@ -466,7 +466,7 @@ def case_every_composer_class_sender_checks_admission() -> None:
             missing.append(site)
     assert not missing, f"composer-class senders skip the SIGTERM admission check: {missing}"
     import inspect
-    assert re.search(r"if kind in MANUAL:\s+check_admission\(\)\s+else:\s+check_permit\(\)",
+    assert re.search(r"if (?:kind in MANUAL|is_manual):\s+check_admission\(\)\s+else:\s+check_permit\(\)",
                      inspect.getsource(send_ops.begin)), "begin must refuse manual kinds only after SIGTERM"
     assert "check_admission" not in inspect.getsource(send_ops.Claim), "admission leaked into the per-wire re-check"
 

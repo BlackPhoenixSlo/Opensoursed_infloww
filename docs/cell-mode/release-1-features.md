@@ -9,17 +9,14 @@ Measured in the [10b container drill](../../deploy/fleet/tests/platforms-in-cont
 The replay probe boots a sibling Relay using the destination's DB, sessions, proxy registry and placement. The destination's Compose `.env` and `override.yml` are outside the replay check.
 
 Most of the app works as today.
-2 parts are switched off and 14 work with a gap.
+1 parts are switched off and 12 work with a gap.
 
-## Switched off (2)
-
-**Send vault media to a fan (upload)**
-Uploads that need a temporary feed post are refused until posts have send ids. Uploads linked to a fan use a send id for the message.
+## Switched off (1)
 
 **Bulk login queue**
 Pasting many logins at once is off: the list names new Creators, who have no Cell yet (ticket 141).
 
-## Works with a gap (14)
+## Works with a gap (12)
 
 **Bio pages (link-in-bio sites)**
 Bio sites load from the Control cell at the app's /p address, and edits land there. Vault photos come from the Creator's Cell. A bio site's own web address (custom domain) does not load yet.
@@ -45,12 +42,6 @@ Group edits save on each Creator's Cell; if a Cell is down, its Creators are lis
 **Payroll and shift records**
 Records, timesheets, and Recorded earnings include available Cell sales and flag earnings when a Cell is delayed. Shift history shows Cells with unavailable or delayed sales health.
 
-**Feed posts and stories**
-Auto posts go out once with a send id. Stories and posts made by hand are refused in Cell mode until they have send ids.
-
-**S4S profiles and promo posts**
-Profiles work. Promo posts go out once with a send id after the Control cell hands the slot to the Cell.
-
 **Proxies**
 The list reads every Cell; a down Cell's Creators show as "Cell down". Add proxies through a Creator to choose its Cell. Existing proxy rows test and delete on the Cell where they are stored.
 
@@ -65,7 +56,7 @@ In Cells, `broadcast_cell_refusal` blocks mass sends for Fansly, Fanvue and Priv
 **Clock-event sales reassignment**
 Control finds the Clock event's time on each Creator; each Creator's Cell moves its own sales and the result shows per Cell. A Cell that does not answer keeps its sales until you try again.
 
-## Works as today (43)
+## Works as today (46)
 
 - Agency calls without a front-door route
 - Public tracking links (/t/...)
@@ -74,6 +65,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 - Auto-reply
 - Welcome-for-info message
 - Follow-ups
+- Send vault media to a fan (upload)
 - Purchase follow-up
 - Fanvue Creator link
 - Fanvue webhook
@@ -83,6 +75,8 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 - API docs pages
 - Creator list (roster)
 - All inbox
+- Feed posts and stories
+- S4S profiles and promo posts
 - Sign-in and security
 - Team and access
 - Shifts and clock-in
@@ -115,25 +109,13 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `fbb2ad2077ddc7ba`).
+(short form: `fd06c2080fe023e0`).
 Any change to the table needs a new yes.
 
 ## What is in each part
 
 Generated from `service/cell_features.json` by
 `scripts/cell_scope_scan.py --features`. Do not edit by hand.
-
-<details><summary>Send vault media to a fan (upload) (off; 5 routes, 1 job, 1 send kind)</summary>
-
-- `GET /api/of/v2/vault/upload/drive/list`
-- `GET /api/of/v2/vault/upload/fan`
-- `GET /api/of/v2/vault/upload/status`
-- `POST /api/of/v2/vault/upload/batch`
-- `POST /api/of/v2/vault/upload/batch/append`
-- `vault-sweep`
-- `vault_send`
-
-</details>
 
 <details><summary>Bulk login queue (off; 4 routes)</summary>
 
@@ -257,60 +239,6 @@ Generated from `service/cell_features.json` by
 - `POST /admin/ingest/transactions/attribute`
 - `POST /admin/ingest/transactions/{tx_id}/attribute`
 - `POST /admin/stats/shift-sales`
-
-</details>
-
-<details><summary>Feed posts and stories (partial; 32 routes, 2 jobs, 1 send kind)</summary>
-
-- `DELETE /api/of/v2/posts/{post_id}`
-- `DELETE /api/of/v2/posts/{post_id}/like`
-- `DELETE /api/of/v2/posts/{post_id}/pin`
-- `GET /api/of/v2/posts`
-- `GET /api/of/v2/posts/bookmarks/all`
-- `GET /api/of/v2/posts/buyers`
-- `GET /api/of/v2/posts/chart`
-- `GET /api/of/v2/posts/likes`
-- `GET /api/of/v2/posts/search`
-- `GET /api/of/v2/posts/stats`
-- `GET /api/of/v2/posts/tagged-friend-users`
-- `GET /api/of/v2/posts/tips`
-- `GET /api/of/v2/posts/top`
-- `GET /api/of/v2/posts/{post_id}`
-- `GET /api/of/v2/posts/{post_id}/comments`
-- `GET /api/of/v2/stories`
-- `GET /api/of/v2/stories/archive`
-- `GET /api/of/v2/stories/chart`
-- `GET /api/of/v2/stories/highlights/{highlight_id}`
-- `GET /api/of/v2/stories/top`
-- `GET /api/of/v2/stories/viewers`
-- `GET /api/of/v2/users/settings/story`
-- `PATCH /api/of/v2/users/settings/story`
-- `POST /api/of/v2/posts`
-- `POST /api/of/v2/posts/{post_id}/archive`
-- `POST /api/of/v2/posts/{post_id}/comments`
-- `POST /api/of/v2/posts/{post_id}/like`
-- `POST /api/of/v2/posts/{post_id}/pin`
-- `POST /api/of/v2/stories`
-- `POST /api/of/v2/stories/upload`
-- `PUT /api/of/v2/posts/{post_id}`
-- `PUT /api/of/v2/queue/posts/{post_id}`
-- `automation:auto_posts`
-- `automation:auto_stories`
-- `feed_post`
-
-</details>
-
-<details><summary>S4S profiles and promo posts (partial; 8 routes, 1 job)</summary>
-
-- `DELETE /admin/s4s/profiles/{account_id}/posts/{post_id}`
-- `GET /admin/s4s/media/{media_id}`
-- `GET /admin/s4s/profiles`
-- `PATCH /admin/s4s/profiles/{account_id}/posts/{post_id}`
-- `POST /admin/s4s/profiles/{account_id}/posts`
-- `POST /admin/s4s/profiles/{account_id}/posts/{post_id}/primary`
-- `PUT /admin/s4s/profiles/{account_id}`
-- `PUT /admin/s4s/profiles/{account_id}/posts/{post_id}/media`
-- `automation:s4s_post`
 
 </details>
 
@@ -450,6 +378,19 @@ Generated from `service/cell_features.json` by
 
 </details>
 
+<details><summary>Send vault media to a fan (upload) (works; 5 routes, 1 job, 2 send kinds)</summary>
+
+- `GET /api/of/v2/vault/upload/drive/list`
+- `GET /api/of/v2/vault/upload/fan`
+- `GET /api/of/v2/vault/upload/status`
+- `POST /api/of/v2/vault/upload/batch`
+- `POST /api/of/v2/vault/upload/batch/append`
+- `vault-sweep`
+- `vault_carrier`
+- `vault_send`
+
+</details>
+
 <details><summary>Purchase follow-up (works; 2 routes, 1 job, 1 send kind)</summary>
 
 - `GET /admin/purchase-followup-config`
@@ -537,6 +478,63 @@ Generated from `service/cell_features.json` by
 - `GET /admin/chats/recent`
 - `GET /admin/screens/inbox`
 - `POST /admin/view-lease`
+
+</details>
+
+<details><summary>Feed posts and stories (works; 32 routes, 2 jobs, 4 send kinds)</summary>
+
+- `DELETE /api/of/v2/posts/{post_id}`
+- `DELETE /api/of/v2/posts/{post_id}/like`
+- `DELETE /api/of/v2/posts/{post_id}/pin`
+- `GET /api/of/v2/posts`
+- `GET /api/of/v2/posts/bookmarks/all`
+- `GET /api/of/v2/posts/buyers`
+- `GET /api/of/v2/posts/chart`
+- `GET /api/of/v2/posts/likes`
+- `GET /api/of/v2/posts/search`
+- `GET /api/of/v2/posts/stats`
+- `GET /api/of/v2/posts/tagged-friend-users`
+- `GET /api/of/v2/posts/tips`
+- `GET /api/of/v2/posts/top`
+- `GET /api/of/v2/posts/{post_id}`
+- `GET /api/of/v2/posts/{post_id}/comments`
+- `GET /api/of/v2/stories`
+- `GET /api/of/v2/stories/archive`
+- `GET /api/of/v2/stories/chart`
+- `GET /api/of/v2/stories/highlights/{highlight_id}`
+- `GET /api/of/v2/stories/top`
+- `GET /api/of/v2/stories/viewers`
+- `GET /api/of/v2/users/settings/story`
+- `PATCH /api/of/v2/users/settings/story`
+- `POST /api/of/v2/posts`
+- `POST /api/of/v2/posts/{post_id}/archive`
+- `POST /api/of/v2/posts/{post_id}/comments`
+- `POST /api/of/v2/posts/{post_id}/like`
+- `POST /api/of/v2/posts/{post_id}/pin`
+- `POST /api/of/v2/stories`
+- `POST /api/of/v2/stories/upload`
+- `PUT /api/of/v2/posts/{post_id}`
+- `PUT /api/of/v2/queue/posts/{post_id}`
+- `automation:auto_posts`
+- `automation:auto_stories`
+- `feed_post`
+- `manual_post`
+- `manual_story`
+- `story`
+
+</details>
+
+<details><summary>S4S profiles and promo posts (works; 8 routes, 1 job)</summary>
+
+- `DELETE /admin/s4s/profiles/{account_id}/posts/{post_id}`
+- `GET /admin/s4s/media/{media_id}`
+- `GET /admin/s4s/profiles`
+- `PATCH /admin/s4s/profiles/{account_id}/posts/{post_id}`
+- `POST /admin/s4s/profiles/{account_id}/posts`
+- `POST /admin/s4s/profiles/{account_id}/posts/{post_id}/primary`
+- `PUT /admin/s4s/profiles/{account_id}`
+- `PUT /admin/s4s/profiles/{account_id}/posts/{post_id}/media`
+- `automation:s4s_post`
 
 </details>
 

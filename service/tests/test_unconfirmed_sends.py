@@ -601,6 +601,7 @@ async def case_cell_mode_lists_every_uncertain_op_kind_with_its_link_and_no_retr
     with _cells_on(aid) as so:
         _op(so, aid, "op-composer", "composer", "62")
         _op(so, aid, "op-feed", "feed_post", "feed")
+        _op(so, aid, "op-story", "story", "story")
         _op(so, aid, "op-mass", "mass_job", "mass:7")
         _op(so, aid, "op-sched", "scheduled_send", "63")
         _op(so, aid, "op-sent", "composer", "64", state="sent")
@@ -610,7 +611,8 @@ async def case_cell_mode_lists_every_uncertain_op_kind_with_its_link_and_no_retr
     assert ops == [("composer", "62", "chat", "2026-11-26T10:00:00Z"),
                    ("feed_post", "feed", "post", "2026-11-26T10:00:00Z"),
                    ("mass_job", "mass:7", "queue", "2026-11-26T10:00:00Z"),
-                   ("scheduled_send", "63", "chat", "2026-11-26T10:00:00Z")], ops
+                   ("scheduled_send", "63", "chat", "2026-11-26T10:00:00Z"),
+                   ("story", "story", "story", "2026-11-26T10:00:00Z")], ops
     assert all(r["retry_allowed"] is False and r["state"] == "UNCONFIRMED" for r in rows), rows
     assert [r["fan_id"] for r in rows if "op_id" not in r] == ["61"], "the funnel marker stays listed"
 

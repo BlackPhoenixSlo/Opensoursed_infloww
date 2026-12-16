@@ -72,7 +72,7 @@ def _is_send(method: str, path: str) -> bool:
     if method == "POST" and (tail.startswith("/chats/") and tail.endswith("/messages")
                              or tail == "/messages/queue"):
         return True
-    if method == "POST" and tail == "/posts":
+    if method == "POST" and tail in ("/posts", "/stories"):
         return True
     return method == "PUT" and tail.startswith("/schedules/") and tail.endswith("/publish")
 
@@ -101,6 +101,19 @@ class WireOF(VaultOF):
 
     def create_post(self, text, **kw) -> dict:
         return {**self.wire.hit("create_post", "feed"), "rawText": text, "media": []}
+
+    def vault_media_by_id(self, media_id) -> dict:
+        return {"id": int(media_id), "files": {"full": {"url": f"https://cdn.example/{media_id}.jpg"}}}
+
+    def create_story(self, media_files, **kw) -> dict:
+        return {**self.wire.hit("create_story", "story"), "mediaFiles": media_files}
+
+    def post_story_from_url(self, media_url, *, return_upload=False, gate=None, **kw) -> dict:
+        run = gate or (lambda thunk: thunk())
+        wrap = (lambda s: {"story": s, "upload": {"md5": "abc", "size": 16}}) if return_upload else (lambda s: s)
+        return run(lambda: wrap(self.create_story([{"processId": "p-story"}],
+                                                  caption=kw.get("caption"), mention=kw.get("mention"),
+                                                  question=kw.get("question"))))
 
     def get_user(self, user_id) -> dict:
         return {"id": int(user_id), "subscribedOn": True}

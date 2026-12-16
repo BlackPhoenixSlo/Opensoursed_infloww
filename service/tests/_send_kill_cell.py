@@ -421,13 +421,14 @@ def _late_claim():
     real_claim, real_finish = send_ops._claim, send_ops._finish
     pending: dict = {}
 
-    def late_claim(account, op, kind, target, dig, epoch):
-        pending[(account, op)] = (kind, target, dig, epoch)
+    def late_claim(platform, account, op, kind, target, dig, epoch, *, manual=None):
+        pending[(account, op)] = (platform, kind, target, dig, epoch, manual)
         return None
 
     def late_finish(account, op, state, budget, result=None):
         if (args := pending.pop((account, op), None)) is not None:
-            real_claim(account, op, *args)
+            platform, kind, target, dig, epoch, manual = args
+            real_claim(platform, account, op, kind, target, dig, epoch, manual=manual)
         real_finish(account, op, state, budget, result)
     return _patches((send_ops, "_claim", late_claim), (send_ops, "_finish", late_finish))
 

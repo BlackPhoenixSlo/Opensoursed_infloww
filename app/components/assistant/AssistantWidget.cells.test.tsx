@@ -201,7 +201,7 @@ describe("AssistantWidget in Cells mode", () => {
     ));
   });
 
-  it("refuses multi-Cell report exports cleanly instead of throwing account_required", async () => {
+  it("sends multi-Cell report exports to Control, which merges the Cells", async () => {
     relayPost.mockResolvedValue({
       id: "d2", flow: "report_export", account_id: null, summary: "",
       slots: {
@@ -212,12 +212,16 @@ describe("AssistantWidget in Cells mode", () => {
       },
       assumptions: [], unresolved: [], answer: "", error: null,
     });
+    relayFile.mockResolvedValue({ blob: new Blob(["x"]), name: "sales.csv" });
     await openPanel();
     await userEvent.click(await screen.findByRole("button", { name: /Do it for me\s*Opens the page and fills it in/ }));
     await userEvent.type(screen.getByPlaceholderText("What should I set up?"), "export all sales");
     await userEvent.click(screen.getByRole("button", { name: "Ask" }));
     await userEvent.click(within(await screen.findByTestId("do-export-plan")).getByRole("button", { name: "Download" }));
-    expect(await screen.findByText(/Reports across multiple Cells aren't supported yet/)).toBeTruthy();
-    expect(relayFile).not.toHaveBeenCalled();
+    await waitFor(() => expect(relayFile).toHaveBeenCalledWith(
+      "/admin/reports/run",
+      { employeeId: 7, cellId: "s01" },
+      { recipe: { dataset: "sales", window: { from: "2026-12-01", to: "2026-12-02" }, creators: [] }, format: "csv" },
+    ));
   });
 });

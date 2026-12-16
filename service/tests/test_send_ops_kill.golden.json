@@ -59,6 +59,16 @@
   "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {"mass_runs": ["interrupted"]}, "tick": {"mass_runs": ["interrupted"]}, "retry_refused": []},
   "after_update": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {"mass_runs": ["ok"]}, "tick": {"mass_runs": ["ok"]}, "retry_refused": []}
  },
+ "manual_post": {
+  "pre_write": {"mark": "n/a: OF path is one _proxy POST /posts, no local write", "accepts": 1, "by": {"first": 0, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []},
+  "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []},
+  "after_update": {"mark": "n/a: returns OF's answer, writes no local row", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []}
+ },
+ "manual_story": {
+  "pre_write": {"mark": "n/a: OF path is one _proxy POST /stories, no local write", "accepts": 1, "by": {"first": 0, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []},
+  "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []},
+  "after_update": {"mark": "n/a: returns OF's answer, writes no local row", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []}
+ },
  "mass_job": {
   "pre_write": {"mark": "reached", "accepts": 0, "by": {"first": 0, "tick": 0, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"], "mass_runs": ["interrupted"], "scheduled_jobs": ["error"]}, "tick": {"automation_runs": ["error"], "mass_runs": ["interrupted"], "scheduled_jobs": ["error"]}, "retry_refused": []},
   "accepted": {"mark": "reached", "accepts": 1, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"], "mass_runs": ["interrupted"], "scheduled_jobs": ["error"]}, "tick": {"automation_runs": ["error"], "mass_runs": ["interrupted"], "scheduled_jobs": ["error"]}, "retry_refused": []},
@@ -108,6 +118,16 @@
   "pre_write": {"mark": "reached", "accepts": 1, "by": {"first": 0, "tick": 1, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"]}, "tick": {"automation_runs": ["error", "ok"]}, "retry_refused": []},
   "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 1, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"]}, "tick": {"automation_runs": ["error", "ok"]}, "retry_refused": []},
   "after_update": {"mark": "reached", "accepts": 1, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"]}, "tick": {"automation_runs": ["error", "ok"]}, "retry_refused": []}
+ },
+ "story": {
+  "pre_write": {"mark": "reached", "accepts": 1, "by": {"first": 0, "tick": 1, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"], "scheduled_jobs": ["pending"]}, "tick": {"automation_runs": ["error", "ok"], "scheduled_jobs": ["done", "pending"]}, "retry_refused": []},
+  "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 1, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"], "scheduled_jobs": ["pending"]}, "tick": {"automation_runs": ["error", "ok"], "scheduled_jobs": ["done", "pending"]}, "retry_refused": []},
+  "after_update": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 1, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"], "scheduled_jobs": ["pending", "pending"]}, "tick": {"automation_runs": ["error", "ok"], "scheduled_jobs": ["done", "pending", "pending"]}, "retry_refused": []}
+ },
+ "vault_carrier": {
+  "pre_write": {"mark": "reached", "accepts": 1, "by": {"first": 0, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []},
+  "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []},
+  "after_update": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []}
  },
  "vault_send": {
   "pre_write": {"mark": "reached", "accepts": 1, "by": {"first": 0, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []},

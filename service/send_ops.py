@@ -41,7 +41,7 @@ T = TypeVar("T")
 CAPABILITY = {"composer": "send_message", "welcome_closing_ppv": "send_message", "native_schedule": "schedule_message",
               "publish_now": "publish_schedule", "manual_mass_send": "send_mass_message",
               "manual_mass_schedule": "schedule_mass_message", "vault_send": "send_message",
-              "feed_post": "create_post",
+              "feed_post": "create_post", "story": "create_story",
               **dict.fromkeys(("mass_premade", "mass_job"), "send_mass_message"),
               **dict.fromkeys(("scheduled_send", "priority_mass", "lifecycle", "lifecycle_initial",
                                "funnel", "full_ai_live", "full_ai_ppv", "send_welcome",
@@ -50,7 +50,7 @@ CAPABILITY = {"composer": "send_message", "welcome_closing_ppv": "send_message",
 MANUAL = frozenset({"composer", "manual_mass_send", "manual_mass_schedule", "native_schedule", "publish_now",
                     "vault_send", "restrict_ack"})
 HUMAN_SENT = frozenset({"scheduled_send", "priority_mass", "mass_job"})
-FEED = frozenset({"feed_post"})
+FEED = frozenset({"feed_post", "story"})
 NOT_REPLY_CONTROLLED = MANUAL | HUMAN_SENT | FEED
 REPLY_CONTROLLED = frozenset(CAPABILITY) - NOT_REPLY_CONTROLLED
 QUEUE = frozenset({"manual_mass_send", "manual_mass_schedule", "native_schedule", "mass_job", "mass_premade"}) | FEED
@@ -324,12 +324,13 @@ def _db_timed(fn):
 
 @_db_timed
 def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-           epoch: int | None) -> Sent | None:
+           epoch: int | None, *, manual: bool | None = None) -> Sent | None:
     import cell_hold
     import cell_mode
     import platforms
     from of_write import in_run
 
+    is_manual = (kind in MANUAL) if manual is None else manual
     try:
         db = _connect()
     except sqlite3.Error as e:
@@ -337,7 +338,7 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
     with contextlib.closing(db):
         try:
             db.execute("BEGIN IMMEDIATE")
-            if hold := cell_hold.blocking(cell_hold.holds(db), platform, account, kind not in MANUAL or in_run()):
+            if hold := cell_hold.blocking(cell_hold.holds(db), platform, account, not is_manual or in_run()):
                 raise send_tripwire.CellHeld(hold)
             row = db.execute("SELECT state, digest, result, created_at <= strftime('%Y-%m-%d %H:%M:%f', 'now', ?)"
                              " FROM send_ops WHERE account=? AND op_id=?", (_KEY_UNDER_24H_RETENTION, account, op)).fetchone()
@@ -347,10 +348,10 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
                     "op_key_expired" if row[0] == "resolved_not_sent" and row[3] else None):
                 db.execute("ROLLBACK")
                 raise SendRefused(409, reason, op_id=op)
-            if row is None or again:
+            if (row is None or again) and not is_manual:
                 import restore_reconcile
                 restore_reconcile.refuse_queue(platform, kind, db)
-            fan_hold = kind not in MANUAL or kind in MANUAL_MASS and platforms.get(platform).manual_mass_fan_hold
+            fan_hold = not is_manual or kind in MANUAL_MASS and platforms.get(platform).manual_mass_fan_hold
             if (row is None or again) and fan_hold and db.execute(
                     f"SELECT 1 FROM send_ops WHERE account=? AND target=? AND {_HELD} LIMIT 1",
                     (account, target)).fetchone():
@@ -486,6 +487,8 @@ def record_uncertain(db: sqlite3.Connection, platform: str, account: str, kind: 
 @_db_timed
 def _finish(account: str, op: str, state: str, budget: send_tripwire.Budget, result: Any = None) -> None:
     head = result[0] if isinstance(result, (list, tuple)) and result else result
+    if isinstance(head, dict) and head.get("id") is None and isinstance(head.get("story"), dict):
+        head = head["story"]
     upstream = head.get("id") if isinstance(head, dict) else None
     try:
         with contextlib.closing(_connect()) as db:
@@ -536,10 +539,11 @@ def ledger_on() -> bool:
     return cells() or legacy_front()
 
 
-def anchor(request, kind: str, *, ledger: bool = False) -> str | None:
+def anchor(request, kind: str, *, ledger: bool = False, manual: bool | None = None) -> str | None:
     front = legacy_front()
-    value = request.headers.get("x-op-id") if ledger or ledger_on() else None
-    if front and kind in MANUAL and not value:
+    is_manual = (kind in MANUAL) if manual is None else manual
+    value = request.headers.get("x-op-id") if request is not None and (ledger or ledger_on()) else None
+    if front and is_manual and not value:
         raise SendRefused(409, "no_anchor")
     return value
 
@@ -630,16 +634,17 @@ class Claim:
 
 
 def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-          *, ledger: bool = False) -> Claim | Sent:
+          *, ledger: bool = False, manual: bool | None = None) -> Claim | Sent:
     account, target = str(account), str(target)
-    epoch = None if not cells() and (ledger or kind in MANUAL and legacy_front()) else _owner_epoch(platform, account)
+    is_manual = (kind in MANUAL) if manual is None else manual
+    epoch = None if not cells() and (ledger or is_manual and legacy_front()) else _owner_epoch(platform, account)
     _capable(account, kind, target)
-    if kind in MANUAL:
+    if is_manual:
         check_admission()
     else:
         check_permit()
         return _automated_claim(platform, account, op, kind, target, dig, epoch)
-    return _claim_or_replay(platform, account, op, kind, target, dig, epoch)
+    return _claim_or_replay(platform, account, op, kind, target, dig, epoch, manual=True)
 
 
 def _automated_claim(platform: str, account: str, op: str, kind: str, target: str, dig: str,
@@ -648,7 +653,7 @@ def _automated_claim(platform: str, account: str, op: str, kind: str, target: st
     with _counted_claim():
         if ax.draining() and not ax.send_admitted():
             raise SendRefused(503, "draining")
-        claim = _claim_or_replay(platform, account, op, kind, target, dig, epoch)
+        claim = _claim_or_replay(platform, account, op, kind, target, dig, epoch, manual=False)
         if isinstance(claim, Claim):
             with _claims_lock:
                 _open_claims.add(claim)
@@ -656,16 +661,16 @@ def _automated_claim(platform: str, account: str, op: str, kind: str, target: st
 
 
 def _claim_or_replay(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-                     epoch: int | None) -> Claim | Sent:
-    if (replay := _claim(platform, account, op, kind, target, dig, epoch)) is not None:
+                     epoch: int | None, *, manual: bool | None = None) -> Claim | Sent:
+    if (replay := _claim(platform, account, op, kind, target, dig, epoch, manual=manual)) is not None:
         log.info("send_ops: replay %s op=%s account=%s target=%s", kind, op, account, target)
         return replay
     return Claim(account, op, dig)
 
 
 def dispatch(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-             send_fn: Callable[[], Any], *, ledger: bool = False) -> Sent:
-    claim = begin(platform, account, op, kind, target, dig, ledger=ledger)
+             send_fn: Callable[[], Any], *, ledger: bool = False, manual: bool | None = None) -> Sent:
+    claim = begin(platform, account, op, kind, target, dig, ledger=ledger, manual=manual)
     if isinstance(claim, Sent):
         return claim
     result = claim.wire(send_fn)
@@ -723,8 +728,10 @@ def resolve(account: str, op: str, sent: bool, by: str, *, updated_at: str | Non
 
 
 async def adispatch(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-                    send_fn: Callable[[], Awaitable[Any]], *, ledger: bool = False) -> Sent:
-    pending = asyncio.create_task(asyncio.to_thread(begin, platform, account, op, kind, target, dig, ledger=ledger))
+                    send_fn: Callable[[], Awaitable[Any]], *, ledger: bool = False,
+                    manual: bool | None = None) -> Sent:
+    pending = asyncio.create_task(asyncio.to_thread(begin, platform, account, op, kind, target, dig,
+                                                    ledger=ledger, manual=manual))
     try:
         claim = await asyncio.shield(pending)
     except asyncio.CancelledError:
@@ -837,8 +844,61 @@ async def jobs_with_run(session, ops: dict[int, tuple[str, str]], status: str) -
     return {job: arun for account, op, job, arun in rows if ops.get(job) == (account, op)}
 
 
-def completed_automated(account: str, kind: str, target: str, anchor: str, *, body: Any) -> Sent | None:
-    _, op, _, dig = _automated_op(account, kind, target, anchor, 0, body)
+def require_id(result: Any, what: str) -> Any:
+    head = result.get("story") if isinstance(result, dict) and "story" in result and result.get("id") is None else result
+    val = head.get("id") if isinstance(head, dict) else None
+    if isinstance(val, bool) or not isinstance(val, (int, str)):
+        raise ValueError(f"{what} returned no usable id")
+    try:
+        uid = int(val)
+    except ValueError as e:
+        raise ValueError(f"{what} returned no usable id") from e
+    if not (0 < uid <= 2**63 - 1):
+        raise ValueError(f"{what} returned no usable id")
+    return result
+
+
+def completed_automated_parts(account: str, kind: str, target: str, anchor: str | None,
+                              count: int, *, body: Any = None) -> list[Sent | None]:
+    if count <= 0:
+        return []
+    pairs = [(_automated_op(account, kind, target, anchor, p, body)[1::2]) for p in range(count)]
+    ops = [op for op, _ in pairs]
+    try:
+        with contextlib.closing(_connect()) as db:
+            found = {(op, dig): (state, res) for op, dig, state, res in db.execute(
+                f"SELECT op_id, digest, state, result FROM send_ops WHERE account=?"
+                f" AND state IN ('sent', 'resolved_sent') AND op_id IN ({','.join('?' * len(ops))})",
+                (str(account), *ops))}
+    except sqlite3.Error as e:
+        raise SendRefused(503, "claim_failed", op_id=ops[0]) from e
+    return [_replayed_send(*found[pair]) if pair in found else None for pair in pairs]
+
+
+def preflight_automated(account: str, kind: str, target: str) -> None:
+    import accounts
+    import cell_hold
+    import restore_reconcile
+
+    account, target = str(account), str(target)
+    platform = accounts.get_platform(account)
+    _owner_epoch(platform, account)
+    _capable(account, kind, target)
+    check_permit()
+    try:
+        with contextlib.closing(_connect()) as db:
+            if hold := cell_hold.blocking(cell_hold.holds(db), platform, account, True):
+                raise send_tripwire.CellHeld(hold)
+            restore_reconcile.refuse_queue(platform, kind, db)
+            if db.execute(f"SELECT 1 FROM send_ops WHERE account=? AND target=? AND {_HELD} LIMIT 1",
+                          (account, target)).fetchone():
+                raise SendRefused(409, "fan_held", target=target)
+    except sqlite3.Error as e:
+        raise SendRefused(503, "claim_failed") from e
+
+
+def completed_automated(account: str, kind: str, target: str, anchor: str, *, part: int = 0, body: Any) -> Sent | None:
+    _, op, _, dig = _automated_op(account, kind, target, anchor, part, body)
     return completed(account, op, dig)
 
 

@@ -11,8 +11,7 @@ import { useAccounts } from "@/hooks/useAccounts";
 import { useTheme } from "@/hooks/useTheme";
 import { useFlags } from "@/components/shell/useFlags";
 import { cellMode } from "@/lib/cellFlag";
-import { groupByCell } from "@/lib/cellInbox";
-import { controlCell, loadCellMap, perRelay } from "@/lib/cellMap";
+import { controlCell, perRelay } from "@/lib/cellMap";
 import { relay, relayFile, type AccountMeta, type RelayContext } from "@/lib/relay";
 import { saveBlob } from "@/lib/saveFile";
 import { fanDeepLinkHref, isPopoutRoute } from "@/lib/popoutRoute";
@@ -77,21 +76,12 @@ export interface AssistantState extends Pick<AssistantCore, "hydrated" | "open" 
 // Not crypto.randomUUID: it needs a secure context and a phone on the LAN over http has none.
 const newThreadId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
-async function reportTarget(
-  recipe: Record<string, unknown>,
-  employeeId: number | null,
-): Promise<{ ctx: RelayContext } | { error: string }> {
-  if (!cellMode()) return { ctx: { employeeId } };
+async function reportTarget(recipe: Record<string, unknown>, employeeId: number | null): Promise<RelayContext> {
+  if (!cellMode()) return { employeeId };
   const creators = Array.isArray(recipe.creators)
     ? recipe.creators.filter((c): c is string => typeof c === "string" && c.length > 0) : [];
-  if (creators.length === 1) return { ctx: { employeeId, accountId: creators[0] } };
-  const m = await loadCellMap();
-  const groups = creators.length > 1 ? groupByCell(creators, m) : [];
-  const cellId = creators.length > 1 && groups.length === 1 && groups[0][1].length === creators.length
-    ? groups[0][0]
-    : creators.length === 0 && m.cells.length === 1 ? m.cells[0] : null;
-  if (cellId) return { ctx: { employeeId, cellId } };
-  return { error: "Reports across multiple Cells aren't supported yet — ask for one Creator at a time." };
+  if (creators.length === 1) return { employeeId, accountId: creators[0] };
+  return { employeeId, cellId: await controlCell() };
 }
 
 const AssistantContext = createContext<AssistantState | null>(null);
@@ -241,10 +231,7 @@ export function AssistantProvider({
     if (!slots || !body) { doDispatch({ type: "fail", msg: "Some names didn't match — fix them and ask again" }); return; }
     Promise.resolve()
       .then(() => reportTarget(body.recipe, employeeId))
-      .then((target) => {
-        if ("error" in target) throw new Error(target.error);
-        return relayFile("/admin/reports/run", target.ctx, body);
-      })
+      .then((ctx) => relayFile("/admin/reports/run", ctx, body))
       .then(async ({ blob, name }) => {
         const file = name || slots.filename;
         await saveBlob(file, blob);

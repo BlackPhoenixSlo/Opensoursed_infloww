@@ -3,6 +3,8 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
+import { cellMode } from "@/lib/cellFlag";
+import { currentCellMap, eachCellSettled } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
 import { resolveShareToken } from "@/lib/shareToken";
 
@@ -38,6 +40,7 @@ export interface S4SProfile {
 export interface S4SProfiles {
   live_posting: boolean;
   profiles: S4SProfile[];
+  missing?: string[];
 }
 
 export type S4SProfileUpdate = Partial<Pick<S4SProfile, "opted_in" | "discovery_visible" | "daily_limit">>;
@@ -47,9 +50,25 @@ export const S4S_PROFILES_KEY = ["s4s", "profiles"] as const;
 export function useS4SProfiles() {
   return useQuery<S4SProfiles>({
     queryKey: S4S_PROFILES_KEY,
-    queryFn: () => relay.get<S4SProfiles>("/admin/s4s/profiles"),
+    queryFn: fetchS4SProfiles,
     refetchOnWindowFocus: false,
   });
+}
+
+export async function fetchS4SProfiles(): Promise<S4SProfiles> {
+  if (!cellMode()) return relay.get<S4SProfiles>("/admin/s4s/profiles");
+  const parts = await eachCellSettled((cellId, signal) =>
+    relay.get<S4SProfiles>("/admin/s4s/profiles", { cellId }, signal), { exclude: true });
+  const hard = parts.find((p) => !p.ok && !p.down && !p.late);
+  if (hard && !hard.ok) throw hard.error;
+  const ok = parts.flatMap((p) => (p.ok ? [p] : []));
+  if (!ok.length && parts[0] && !parts[0].ok) throw parts[0].error;
+  const owner = new Map((currentCellMap()?.accounts ?? []).map((a) => [a.account_id, a.cell]));
+  return {
+    live_posting: ok.some((p) => p.value.live_posting),
+    profiles: ok.flatMap((p) => p.value.profiles.filter((x) => owner.get(x.account_id) === p.cell)),
+    missing: parts.flatMap((p) => (p.ok ? [] : [p.cell])),
+  };
 }
 
 const profilePath = (accountId: string) => `/admin/s4s/profiles/${encodeURIComponent(accountId)}`;
@@ -67,9 +86,10 @@ export const setPrimaryS4SPost = (accountId: string, postId: number) =>
   relay.post<S4SPost>(`${postPath(accountId, postId)}/primary`);
 export const putS4SPostMedia = (accountId: string, postId: number, vaultMediaIds: number[]) =>
   relay.put<S4SPost["media"]>(`${postPath(accountId, postId)}/media`, { vault_media_ids: vaultMediaIds });
-export function s4sMediaUrl(id: number): string {
+export function s4sMediaUrl(accountId: string | null, id: number): string {
   const tok = resolveShareToken();
-  return `/admin/s4s/media/${id}${tok ? `?${new URLSearchParams({ t: tok })}` : ""}`;
+  const qs = new URLSearchParams({ ...(accountId ? { account_id: accountId } : {}), ...(tok ? { t: tok } : {}) });
+  return `/admin/s4s/media/${id}${qs.size ? `?${qs}` : ""}`;
 }
 
 export interface S4SDiscoveryItem {

@@ -4,6 +4,7 @@
 const { BrowserWindow, session, ipcMain } = require("electron");
 const ofUa = require("../lib/of-ua");
 const { BRAND } = require("../lib/brand");
+const { captureHeaders, saveOutcome } = require("../lib/actor-renew");
 const { chromeMajor } = ofUa;
 
 const OF_URL = "https://onlyfans.com/";
@@ -190,30 +191,39 @@ function maybeAutoSave() {
   submitToRelay().catch(() => {});
 }
 
-function saveErrorMessage(status, text) {
-  let detail = "";
-  try {
-    const d = JSON.parse(text).detail;
-    detail = typeof d === "string" ? d : (d && d.message) || "";
-  } catch {
+function refuseSave(f, status, text) {
+  const s = f.state;
+  s.diag.lastRelayError = `HTTP ${status}: ${text.slice(0, 300)}`;
+  const out = saveOutcome(status, text);
+  s.status = out.status;
+  if (out.error) s.error = out.error;
+  if (out.rearm) {
+    s.appSignedIn = false;
+    f.autoSaveTried = false;
   }
-  if (status === 403) return `${BRAND.name} refused to save this account to you. It may belong to another agency.`;
-  if (status === 400 || status === 422) {
-    return `OnlyFans' session wasn't accepted${detail ? ` (${detail})` : ""}. Open your Messages again, then Retry save.`;
-  }
-  if (status >= 500) return `The ${BRAND.name} server had a problem saving. Wait a moment, then Retry save.`;
-  return `Saving failed (HTTP ${status}). Retry save, or see Technical details.`;
+  pushState();
 }
 
 async function submitToRelay() {
-  const s = flow.state;
+  const f = flow;
+  const s = f.state;
   if (!isReady(s)) {
     s.status = "error";
     s.error = "Not ready yet — sign in and open your Messages so OnlyFans signs a request.";
     pushState();
     return;
   }
-  const { base, token } = flow.getConfig();
+  const cfg = f.getConfig();
+  const { base } = cfg;
+  const stale = () => {
+    if (flow !== f) return true;
+    const now = f.getConfig();
+    if (now.base === cfg.base && now.token === cfg.token) return false;
+    s.status = "error";
+    s.error = "Server settings changed while saving. Retry save.";
+    pushState();
+    return true;
+  };
   if (!base) {
     s.status = "error";
     s.error = "No server configured. Set it in Settings first.";
@@ -237,28 +247,30 @@ async function submitToRelay() {
   s.diag.lastRelayError = "";
   pushState();
 
-  const curl = buildCurl(s, flow.cookieList || []);
-  const url = `${base}/admin/session/bootstrap${token ? `?t=${encodeURIComponent(token)}` : ""}`;
+  const curl = buildCurl(s, f.cookieList || []);
   try {
-    // Node's fetch sends no cookies ("Relay 401: sign in required"): the app partition's fetch carries the session
-    const resp = await session.fromPartition(registerCaptureIpc._paths.appPartition).fetch(url, {
+    const account = await captureHeaders(f.relayFetch, s.headers["user-id"]);
+    if (stale()) return;
+    if (!account) {
+      s.status = "error";
+      s.error = `Couldn't check your ${BRAND.name} accounts for this Creator. Wait a moment, then Retry save.`;
+      pushState();
+      return;
+    }
+    if (account.refused) {
+      refuseSave(f, account.refused.status, account.refused.text);
+      return;
+    }
+    const resp = await f.relayFetch("/admin/session/bootstrap", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...account },
       body: JSON.stringify({ mode: "paste-curl", curl, make_active: true, nickname: null }),
-      signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
+      signal: AbortSignal.any([f.abort.signal, AbortSignal.timeout(SAVE_TIMEOUT_MS)]),
     });
     const text = await resp.text();
+    if (stale()) return;
     if (!resp.ok) {
-      s.diag.lastRelayError = `HTTP ${resp.status}: ${text.slice(0, 300)}`;
-      if (resp.status === 401) {
-        s.status = "ready";
-        s.appSignedIn = false;
-        if (flow) flow.autoSaveTried = false;
-      } else {
-        s.status = "error";
-        s.error = saveErrorMessage(resp.status, text);
-      }
-      pushState();
+      refuseSave(f, resp.status, text);
       return;
     }
     let parsed = null;
@@ -285,6 +297,7 @@ async function submitToRelay() {
       }, 1400);
     }
   } catch (err) {
+    if (flow !== f) return;
     s.status = "error";
     s.diag.lastRelayError = String((err && err.message) || err);
     s.error =
@@ -304,6 +317,7 @@ function closeOfWindow() {
 
 function teardown() {
   if (!flow) return;
+  flow.abort.abort();
   clearInterval(flow.pollTimer);
   closeOfWindow();
   session
@@ -444,7 +458,7 @@ function registerCaptureIpc(paths) {
   });
 }
 
-async function openOfCaptureFlow(getConfig, onSaved) {
+async function openOfCaptureFlow(getConfig, onSaved, relayFetch) {
   if (flow) {
     if (flow.statusWindow && !flow.statusWindow.isDestroyed()) {
       flow.statusWindow.show();
@@ -456,6 +470,8 @@ async function openOfCaptureFlow(getConfig, onSaved) {
   flow = {
     getConfig,
     onSaved,
+    relayFetch,
+    abort: new AbortController(),
     state: freshState(),
     ofWindow: null,
     statusWindow: null,

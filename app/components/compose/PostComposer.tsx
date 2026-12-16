@@ -9,6 +9,7 @@ import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { usePaidPage, PAID_PAGE_NOTE } from "@/hooks/usePaidPage";
 import { relay } from "@/lib/relay";
+import { sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
 import { VaultPicker } from "@/components/chat/VaultPicker";
 import { EmojiQuickRow } from "@/components/chat/EmojiBar";
 import { EmojiPickerButton } from "@/components/chat/EmojiPickerButton";
@@ -60,6 +61,7 @@ export function PostComposer({
   const setAccountId = useCallback((id: string) => dispatch({ type: "setAccount", id }), [dispatch]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const textRef = useRef<ComposeTextBoxHandle | null>(null);
+  const postOps = useRef<RetainedOps | null>(null);
   const allowRich = useCanOrFallback(allModels ? activeAccounts[0]?.id : accountId, "rich_text");
   const { isPaidPage } = usePaidPage(accountId);
 
@@ -81,7 +83,9 @@ export function PostComposer({
       if (invalid) throw new Error(invalid);
       const body = buildPostBody(form, isPaidPage);
       const postTo = async (aid: string) => {
-        const resp = await relay.post<CreatePostResp>("/api/of/v2/posts", body, { accountId: aid });
+        const resp = await withRetainedOp(postOps, sendKey(aid, body), (opId) =>
+          relay.post<CreatePostResp>("/api/of/v2/posts", body, { accountId: aid, opId }),
+        );
         if (schedule) recordSchedule(aid, schedule);
         return resp;
       };

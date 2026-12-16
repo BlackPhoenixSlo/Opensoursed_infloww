@@ -857,19 +857,19 @@ class SendsMixin:
                    caption: str | None = None,
                    mention: str | None = None,
                    question: str | None = None,
-                   return_upload: bool = False) -> Any:
+                   return_upload: bool = False,
+                   gate=None) -> Any:
         up = self.upload_media(
             file_path, content_type=content_type,
             check_dedupe=False, watermark_text=watermark_text,
         )
         if not up.get("ready") or not up.get("send_with"):
             raise OFAPIError(f"story media not ready: {up.get('note')}")
-        story = self.create_story(
+        run = gate or (lambda thunk: thunk())
+        wrap = (lambda s: {"story": s, "upload": {"md5": up.get("md5"), "size": up.get("size")}}) if return_upload else (lambda s: s)
+        return run(lambda: wrap(self.create_story(
             up["send_with"], caption=caption, mention=mention, question=question,
-        )
-        if return_upload:
-            return {"story": story, "upload": {"md5": up.get("md5"), "size": up.get("size")}}
-        return story
+        )))
 
     def post_story_from_url(self, media_url: str, *,
                             content_type: str | None = None,
@@ -877,7 +877,8 @@ class SendsMixin:
                             caption: str | None = None,
                             mention: str | None = None,
                             question: str | None = None,
-                            return_upload: bool = False) -> Any:
+                            return_upload: bool = False,
+                            gate=None) -> Any:
         import tempfile, os, mimetypes
         r = self._proxy_retry(
             lambda: self.http.get(media_url, timeout=max(self.timeout_s, 60)),
@@ -899,7 +900,7 @@ class SendsMixin:
             return self.post_story(
                 tmp_path, content_type=ct, watermark_text=watermark_text,
                 caption=caption, mention=mention, question=question,
-                return_upload=return_upload,
+                return_upload=return_upload, gate=gate,
             )
         finally:
             if tmp_path:

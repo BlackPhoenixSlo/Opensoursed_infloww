@@ -54,7 +54,7 @@ function OwnerBody({ section }: { section: S4SSection }) {
   else if (section === "discover-creators") body = <DiscoverCreators from={profile} />;
   else if (section === "requests") body = <S4SRequests profile={profile} accountId={accountId} />;
   else if (section === "schedule") body = <S4SSchedule profile={profile} livePosting={profilesQ.data?.live_posting} />;
-  else body = <S4SSettingPanel key={accountId} query={profilesQ} profile={profile} />;
+  else body = <S4SSettingPanel key={accountId} accountId={accountId} query={profilesQ} profile={profile} />;
 
   return (
     <div className="flex flex-1" style={{ ["--shell-top" as string]: "calc(var(--chrome-top) + 48px)" }}>

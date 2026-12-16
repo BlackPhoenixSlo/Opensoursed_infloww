@@ -12,7 +12,7 @@ export const INTAKE_PATHS = [
 ] as const;
 export const RELAY_PATHS = ["/api/of/*", "/img", "/img/*", "/events", "/auth/*", "/chatter/*", "/livez"] as const;
 export const ACCOUNT_PATH_RES = [
-  String.raw`^/admin/(?:accounts|copilot|fans|messages|of-consent|ofm-writes|roster`
+  String.raw`^/admin/(?:accounts|copilot|fan-replies|fans|messages|of-consent|ofm-writes|roster`
     + String.raw`|funnels/[^/]+/media|s4s/profiles)`
     + String.raw`/([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:/|$)`,
   String.raw`^/admin/ingest/transactions/([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`
@@ -169,6 +169,7 @@ export const CONTROL_READS = [
   "GET /admin/mcp",
   "GET /admin/my-llm-keys",
   "GET /admin/owner-tokens",
+  "GET /admin/reports/files/{file_id}",
   "GET /admin/s4s/blocks",
   "GET /admin/s4s/discover",
   "GET /admin/s4s/profiles",

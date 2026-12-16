@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
 
 import automation_executor as ax
 import send_ops
-import send_tripwire
 import media_cotag
 import platforms
 from automation_registry import register
+from db.engine import get_session
+from db.models import ScheduledJob
+from job_queue import send_anchor
 from ._common import bool_knob
 from automations._pools import has_media_source, pick_media_with_urls
 
@@ -17,6 +22,8 @@ log = logging.getLogger("of-relay.automation.auto_stories")
 
 # The vault dupe is hash-findable only after OF finishes transcoding the upload.
 _HIDE_DELAY_MINUTES = 15
+_KIND, _TARGET = "story", "story"
+_MAX_STORIES_PER_RUN = 50
 
 
 def _pos_float(raw: object) -> float | None:
@@ -29,6 +36,62 @@ def _pos_int(raw: object, default: int) -> int:
     if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw >= 1:
         return int(raw)
     return default
+
+
+def _story_id(result: object) -> int | None:
+    value = result.get("id") if isinstance(result, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    try:
+        sid = int(value)
+    except ValueError:
+        return None
+    return sid if 0 < sid <= 2**63 - 1 else None
+
+
+def _checked_story(result: object, mid: int):
+    if not send_ops.cells():
+        return result
+    send_ops.require_id(result, "create_story")
+    if isinstance(result, dict) and "story" in result:
+        return {**result, "vault_id": mid}
+    return {"story": result, "vault_id": mid}
+
+
+def _posted_at(story: object, fallback: datetime) -> datetime:
+    raw = story.get("createdAt") if isinstance(story, dict) else None
+    if not isinstance(raw, str) or not raw:
+        return fallback
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return fallback
+    return dt.replace(tzinfo=None) if dt.tzinfo is None else dt.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+async def _cleanup_scheduled(account_id: str, story_id: int | None, hide_tgt: dict | None) -> bool:
+    if story_id is None and hide_tgt is None:
+        return False
+    async with get_session() as s:
+        payloads = (await s.execute(
+            select(ScheduledJob.payload_json).where(
+                ScheduledJob.account_id == str(account_id),
+                ScheduledJob.kind == "unsend_messages",
+            )
+        )).scalars().all()
+    for raw in payloads:
+        try:
+            targets = json.loads(raw or "{}").get("targets") or []
+        except ValueError:
+            continue
+        for t in targets:
+            if not isinstance(t, dict):
+                continue
+            if story_id is not None and t.get("story_id") == int(story_id):
+                return True
+            if hide_tgt is not None and t.get("hide_upload") == hide_tgt["hide_upload"]:
+                return True
+    return False
 
 
 # create_story rejects a bare vault id: resolve to the full-res non-DRM CDN url, skip urlless/DRM items.
@@ -45,6 +108,62 @@ def _photo_url(client, media_id: int) -> str | None:
     return None
 
 
+async def _record_story(
+    account_id: str, mid: int | None, result: object, *,
+    remove_dupe: bool, hours_to_live: float | None, now: datetime,
+    employee_id: int | None, replayed: bool,
+) -> dict:
+    if isinstance(result, dict) and "story" in result:
+        story = result.get("story")
+        upload = result.get("upload") or {}
+        if mid is None and result.get("vault_id") is not None:
+            mid = int(result["vault_id"])
+    else:
+        story, upload = result, {}
+    if send_ops.is_reconciled(story):
+        entry: dict = {"vault_id": mid, "story_id": None, "reconciled": True}
+        if hours_to_live:
+            entry["delete_skipped"] = "story_id_unknown"
+        return entry
+    story_id = _story_id(story) if send_ops.cells() else (story.get("id") if isinstance(story, dict) else None)
+    entry = {"vault_id": mid, "story_id": story_id}
+
+    hide_tgt = None
+    if remove_dupe and mid is not None and upload.get("md5") and upload.get("size"):
+        hide_tgt = {"hide_upload": {
+            "md5": upload["md5"],
+            "size": int(upload["size"]),
+            # the source id is excluded so the original is never hidden.
+            "exclude_ids": [int(mid)],
+        }}
+
+    if replayed and await _cleanup_scheduled(account_id, story_id, hide_tgt):
+        return entry
+    base_at = _posted_at(story, now) if replayed else now
+    if story_id and hours_to_live:
+        delete_at = base_at + timedelta(hours=hours_to_live)
+        targets: list[dict] = [{"story_id": int(story_id)}]
+        if hide_tgt:
+            targets.append(hide_tgt)
+        entry["delete_job_id"] = await ax.enqueue_job(
+            account_id, "unsend_messages",
+            payload={"targets": targets},
+            run_at=delete_at,
+            created_by_employee_id=employee_id,
+        )
+        entry["delete_at"] = delete_at.isoformat() + "Z"
+    elif hide_tgt:
+        hide_at = base_at + timedelta(minutes=_HIDE_DELAY_MINUTES)
+        entry["hide_job_id"] = await ax.enqueue_job(
+            account_id, "unsend_messages",
+            payload={"targets": [hide_tgt]},
+            run_at=hide_at,
+            created_by_employee_id=employee_id,
+        )
+        entry["hide_at"] = hide_at.isoformat() + "Z"
+    return entry
+
+
 @register("auto_stories")
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     """Post `per_run` random stories from a media POOL, scheduling each delete.
@@ -56,8 +175,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     if reason := platforms.lacks_reason(account_id, "post_story_from_url"):
         return {"status": "skipped", "reason": reason}
     payload = payload or {}
-    if not payload.get("dry_run"):
-        send_tripwire.check("create_story")
 
     folder_id = payload.get("media_folder_id")
     if folder_id is None:
@@ -69,6 +186,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     per_run = _pos_int(payload.get("per_run"), 1)
     count = _pos_int(payload.get("media_count"), 0) or per_run
+    if send_ops.cells():
+        count = min(count, _MAX_STORIES_PER_RUN)
     hours_to_live = _pos_float(payload.get("hours_to_live"))
     watermark_text = payload.get("watermark_text") or None
     remove_dupe = bool_knob(payload, "remove_vault_dupe", True)
@@ -80,6 +199,38 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     }
     if not has_media_source(pool_spec):
         return {"status": "skipped", "reason": "no_media_source"}
+
+    dry_run = payload.get("dry_run")
+    anchor = send_anchor(payload)
+    saved: list[send_ops.Sent | None] = []
+    if not dry_run and send_ops.cells():
+        saved = await asyncio.to_thread(
+            send_ops.completed_automated_parts, account_id, _KIND, _TARGET, anchor, count, body=payload)
+        if any(s is None for s in saved):
+            await asyncio.to_thread(send_ops.preflight_automated, account_id, _KIND, _TARGET)
+
+    employee_id = None
+    if saved and all(s is not None for s in saved):
+        try:
+            from employees import get_automation_employee_id
+            employee_id = await get_automation_employee_id()
+        except Exception:
+            log.debug("automation employee lookup failed; attribution NULL", exc_info=True)
+        now = datetime.utcnow()
+        posted = [
+            await _record_story(account_id, None, s.result, remove_dupe=remove_dupe,
+                                hours_to_live=hours_to_live, now=now, employee_id=employee_id, replayed=True)
+            for s in saved if s is not None
+        ]
+        return {
+            "status": "ok",
+            "folder_id": folder_id,
+            "posted": len(posted),
+            "failed": 0,
+            "stories": posted,
+            "hours_to_live": hours_to_live,
+            **({"reconciled": True} if any(e.get("reconciled") for e in posted) else {}),
+        }
 
     client = await asyncio.to_thread(ax._make_client, account_id)
 
@@ -95,7 +246,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         return {"status": "skipped", "reason": "no_usable_photos",
                 "folder_id": folder_id}
 
-    if payload.get("dry_run"):
+    if dry_run:
         return {
             "dry_run": True, "folder_id": folder_id,
             "would_post": [mid for mid, _, _ in resolved],
@@ -103,20 +254,36 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             "posted": 0,
         }
 
-    employee_id = None
     try:
         from employees import get_automation_employee_id
         employee_id = await get_automation_employee_id()
     except Exception:
         log.debug("automation employee lookup failed; attribution NULL", exc_info=True)
 
-    posted: list[dict] = []
+    posted = []
     failed = 0
     now = datetime.utcnow()
     stopped = None
     holding = False
+    posted_mids = {
+        int(s.result["vault_id"])
+        for s in saved
+        if s is not None and isinstance(s.result, dict) and s.result.get("vault_id") is not None
+    }
+    remaining = iter(item for item in resolved if item[0] not in posted_mids)
+    limit = min(len(saved), count) if saved else len(resolved)
     try:
-        for mid, url, from_cache in resolved:
+        for idx in range(limit):
+            if idx < len(saved) and saved[idx] is not None:
+                posted.append(await _record_story(
+                    account_id, None, saved[idx].result, remove_dupe=remove_dupe,
+                    hours_to_live=hours_to_live, now=now, employee_id=employee_id, replayed=True,
+                ))
+                continue
+            picked = next(remaining, None)
+            if picked is None:
+                break
+            mid, url, from_cache = picked
             if not ax.begin_send():
                 if not posted and not failed:
                     raise send_ops.SendRefused(503, "draining")
@@ -125,13 +292,26 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             holding = True
             # of_client can't auto-tag a story (OF re-uploads, no vault id in the body), so the release-form mention is decided here.
             mention = media_cotag.story_mention(account_id, [mid])
+            replayed = False
+
+            def _post(u: str, *, _idx: int = idx, _mid: int = mid, _mention: str | None = mention):
+                kw: dict = {"watermark_text": watermark_text, "mention": _mention, "return_upload": remove_dupe}
+                if send_ops.cells():
+                    def _replay(stored):
+                        nonlocal replayed
+                        replayed = True
+                        return stored
+                    kw["gate"] = lambda thunk: send_ops.automated_sync(
+                        account_id, _KIND, _TARGET, anchor, lambda: _checked_story(thunk(), _mid),
+                        part=_idx, body=payload, revive=_replay,
+                    )
+                return client.post_story_from_url(u, **kw)
+
             try:
-                result = await asyncio.to_thread(
-                    lambda u=url, mn=mention: client.post_story_from_url(
-                        u, watermark_text=watermark_text, mention=mn,
-                        return_upload=remove_dupe)
-                )
+                result = await asyncio.to_thread(_post, url)
             except Exception as e:  # noqa: BLE001 — one bad pick shouldn't strand the rest
+                if send_ops.cells() and any(send_ops.outcome(e)):
+                    raise
                 from of_client import OFAPIError
                 retry_ok = False
                 if (from_cache and isinstance(e, OFAPIError)
@@ -141,13 +321,11 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     fresh_url = await asyncio.to_thread(_photo_url, client, mid)
                     if fresh_url:
                         try:
-                            result = await asyncio.to_thread(
-                                lambda u=fresh_url, mn=mention: client.post_story_from_url(
-                                    u, watermark_text=watermark_text, mention=mn,
-                                    return_upload=remove_dupe)
-                            )
+                            result = await asyncio.to_thread(_post, fresh_url)
                             retry_ok = True
                         except Exception as e2:  # noqa: BLE001
+                            if send_ops.cells() and any(send_ops.outcome(e2)):
+                                raise
                             e = e2
                 if not retry_ok:
                     failed += 1
@@ -155,45 +333,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     ax.end_send()
                     holding = False
                     continue
-            if remove_dupe and isinstance(result, dict) and "story" in result:
-                story = result.get("story")
-                upload = result.get("upload") or {}
-            else:
-                story, upload = result, {}
-            story_id = story.get("id") if isinstance(story, dict) else None
-            entry = {"vault_id": mid, "story_id": story_id}
-
-            hide_tgt = None
-            if remove_dupe and upload.get("md5") and upload.get("size"):
-                hide_tgt = {"hide_upload": {
-                    "md5": upload["md5"],
-                    "size": int(upload["size"]),
-                    # the source id is excluded so the original is never hidden.
-                    "exclude_ids": [int(mid)],
-                }}
-
-            if story_id and hours_to_live:
-                delete_at = now + timedelta(hours=hours_to_live)
-                targets: list[dict] = [{"story_id": int(story_id)}]
-                if hide_tgt:
-                    targets.append(hide_tgt)
-                entry["delete_job_id"] = await ax.enqueue_job(
-                    account_id, "unsend_messages",
-                    payload={"targets": targets},
-                    run_at=delete_at,
-                    created_by_employee_id=employee_id,
-                )
-                entry["delete_at"] = delete_at.isoformat() + "Z"
-            elif hide_tgt:
-                hide_at = now + timedelta(minutes=_HIDE_DELAY_MINUTES)
-                entry["hide_job_id"] = await ax.enqueue_job(
-                    account_id, "unsend_messages",
-                    payload={"targets": [hide_tgt]},
-                    run_at=hide_at,
-                    created_by_employee_id=employee_id,
-                )
-                entry["hide_at"] = hide_at.isoformat() + "Z"
-            posted.append(entry)
+            posted.append(await _record_story(
+                account_id, mid, result, remove_dupe=remove_dupe,
+                hours_to_live=hours_to_live, now=now, employee_id=employee_id, replayed=replayed,
+            ))
             ax.end_send()
             holding = False
 
@@ -208,5 +351,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         "failed": failed,
         "stories": posted,
         "hours_to_live": hours_to_live,
+        **({"reconciled": True} if any(e.get("reconciled") for e in posted) else {}),
         **({"stopped": stopped, "left": len(resolved) - len(posted) - failed} if stopped else {}),
     }

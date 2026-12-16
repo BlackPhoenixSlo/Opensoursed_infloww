@@ -90,7 +90,7 @@ class RunWrites:
 
 # Kinds whose run is ONE send OF must never get twice (composer deferred DM, ready-made broadcast, one-shot mass); sweeps re-read who is owed, so a requeue is safe. Not s4s_post: it guards itself.
 ONE_SHOT_KINDS: frozenset[str] = frozenset({"scheduled_send", "mass_premade", "send_mass_message"})
-ANCHORED_KINDS: frozenset[str] = ONE_SHOT_KINDS | {"auto_posts", "nudge_online_fire"}
+ANCHORED_KINDS: frozenset[str] = ONE_SHOT_KINDS | {"auto_posts", "auto_stories", "nudge_online_fire"}
 
 MAY_HAVE_SENT = "may have sent"
 ORPHAN_REASON = f"interrupted, {MAY_HAVE_SENT}"
@@ -150,7 +150,7 @@ def one_shot_family() -> tuple[str, ...]:
 
 
 def restore_family(*, in_cells: bool) -> tuple[str, ...]:
-    return one_shot_family() + (kind_family("auto_posts") if in_cells else ())
+    return one_shot_family() + (kind_family("auto_posts") + kind_family("auto_stories") if in_cells else ())
 
 
 def outcome(kind: RunKind, guard_status: str | None, err: str | None = None, *,

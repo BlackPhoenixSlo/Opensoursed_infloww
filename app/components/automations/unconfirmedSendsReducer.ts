@@ -24,7 +24,7 @@ export interface OpRow {
   since: string;
   state: "UNCONFIRMED";
   retry_allowed: false;
-  link: "chat" | "queue" | "post";
+  link: "chat" | "queue" | "post" | "story";
 }
 
 export type ListedRow = UnconfirmedRow | OpRow;
@@ -91,6 +91,8 @@ export const OP_LINK = {
   queue: { href: () => "/growth/smart-messages", label: "Open queue", what: () => "this queued send", sentNote: "" },
   post: { href: () => "/growth/auto-post", label: "Open posts", what: () => "this feed post",
     sentNote: " If this post had an auto-delete time, delete it manually." },
+  story: { href: () => "/growth/auto-story", label: "Open stories", what: () => "this story",
+    sentNote: " If this story had an auto-delete time, delete it manually." },
   chat: { href: (accountId: string, fanId: string) => `/messages-pro/${encodeURIComponent(accountId)}/${encodeURIComponent(fanId)}`,
     label: "Open chat", what: (fanId: string) => `this send to fan ${fanId}`, sentNote: "" },
 };

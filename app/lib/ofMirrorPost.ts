@@ -1,11 +1,12 @@
 "use client";
 
 
-import { useEffect, useMemo, type RefObject } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay, toChoice, type TaggedFriendUser, type TaggedFriendUsersResp, type VaultMedia, type VaultUploadResp } from "@/lib/relay";
+import { sendKey, withRetainedOp, withStoredOp, type RetainedOps } from "@/lib/opId";
 import { proxyImage } from "@/lib/mediaUrl";
 import { mirrorQuery, plain, rowsOf } from "@/lib/ofMirrorData";
 import { VAULT_LISTS, vaultMediaOf } from "@/lib/ofMirrorDataQueries";
@@ -21,7 +22,7 @@ import { GREY, localIso, message, note, NOTE_STYLE, QUEUE, READ_ONLY, schedulePi
 import { markNotYet, markWired } from "@/lib/ofMirrorTooltip";
 import { useAgencyZone, wallClock } from "@/lib/ofMirrorFeedsShared";
 import { ofPrice } from "@/lib/ofMirrorPostCard";
-import { bindSchedule, clearDraft, clock, collectPost, COMPOSER, type CreatePostBody, draftOf, EMPTY_TEXT, keepOf, loadDraft, mergeSendWith, MONTHS, type PostContext, type PostDraft, type PostHandlers, type PriceLimits, saveDraft, type SearchPost, type SearchUser, type UploadsInFlight, VOTING_DAYS, WEEKDAYS } from "@/lib/ofMirrorPostDraft";
+import { bindSchedule, clearDraft, clock, collectPost, COMPOSER, type CreatePostBody, draftOf, EMPTY_TEXT, keepOf, loadDraft, mergeSendWith, MONTHS, type PostContext, type PostDraft, type PostHandlers, postOpKey, type PriceLimits, saveDraft, type SearchPost, type SearchUser, type UploadsInFlight, VOTING_DAYS, WEEKDAYS } from "@/lib/ofMirrorPostDraft";
 import { bindLabels, bindTags, labelsOf, type PostLabelsResp, tagsRoute, type TagView, tagViewOf } from "@/lib/ofMirrorPostTags";
 import { refetchOwnStories, vaultStoryBody, type VaultStoryBody } from "@/lib/ofMirrorStory";
 import { lock, RECORD_POPUP, recordPopup, toast } from "@/lib/ofMirrorToast";
@@ -1258,8 +1259,17 @@ export function useOfPost(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   const path = /^\/of-mirror\/pages\/((?:new-post|home)\/(?:index|state-[^/]+))\.html$/.exec(src)?.[1] ?? "";
   const draftId = accountId && path.startsWith("home/") ? homeDraft(accountId) : undefined;
   const qc = useQueryClient();
+  const postOps = useRef<RetainedOps | null>(null);
+  const storyOps = useRef<RetainedOps | null>(null);
+  const keep = typeof window === "undefined" ? null : keepOf({ storage: window.sessionStorage, accountId, draftId });
   const { mutateAsync: createPost } = useMutation({
-    mutationFn: (body: CreatePostBody) => relay.post("/api/of/v2/posts", body, { accountId }),
+    mutationFn: (body: CreatePostBody) => {
+      const key = sendKey(accountId, body);
+      const emit = (opId: string) => relay.post("/api/of/v2/posts", body, { accountId, opId });
+      return keep
+        ? withStoredOp(keep.storage, postOpKey(keep.accountId), key, emit)
+        : withRetainedOp(postOps, key, emit);
+    },
   });
   const { mutateAsync: savePost } = useMutation({
     mutationFn: ({ id, body }: { id: string; body: CreatePostBody }) => relay.put(`/api/of/v2/queue/posts/${encodeURIComponent(id)}`, body, { accountId }),
@@ -1274,13 +1284,15 @@ export function useOfPost(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   const tagView = tagViewOf(tagPage ? params : new URLSearchParams());
   const tags = useQuery(mirrorQuery<TaggedFriendUsersResp>(accountId, tagsRoute(tagView), tagPage));
   const tagItems = accountId ? (tags.data?.items ?? rowsOf<TaggedFriendUser>(tags.data)) : undefined;
-  const keep = typeof window === "undefined" ? null : keepOf({ storage: window.sessionStorage, accountId, draftId });
   const draftLabels = !!path && !!keep && !!loadDraft(keep.storage, keep.accountId).label_ids?.length;
   const labels = useQuery(mirrorQuery<PostLabelsResp>(accountId, LABELS, path === LABEL_PAGE || draftLabels));
   const labelItems = accountId && labels.data ? labelsOf(labels.data) : undefined;
   const labelSort = labels.data && !Array.isArray(labels.data) ? { sort: (labels.data as { sort?: string }).sort, order: (labels.data as { order?: string }).order } : undefined;
   const { mutateAsync: addVaultStory } = useMutation({
-    mutationFn: (body: VaultStoryBody) => relay.post(STORIES, body, { accountId }),
+    mutationFn: (body: VaultStoryBody) =>
+      withRetainedOp(storyOps, sendKey(accountId, body), (opId) =>
+        relay.post(STORIES, body, { accountId, opId }),
+      ),
     onSuccess: () => refetchOwnStories(qc, accountId),
   });
   const vaultPage = path === VAULT_DIALOG || path === HOME_VAULT;

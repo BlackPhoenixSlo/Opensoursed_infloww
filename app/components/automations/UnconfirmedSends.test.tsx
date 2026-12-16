@@ -147,6 +147,20 @@ describe("UnconfirmedSends · Cell mode (retry_allowed:false)", () => {
     confirm.mockRestore();
   });
 
+  it("a story op links to the stories page and names no fan", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    rows = [{ ...OP, kind: "story", fan_id: "story", link: "story" }];
+    const row = await mount();
+    expect(row.getByTestId("unconfirmed-send-link").getAttribute("href")).toBe("/growth/auto-story");
+    expect(row.getByRole("link").textContent).toBe("Open stories");
+    expect(row.getByText("Story")).toBeTruthy();
+    expect(row.queryByText(/fan story/)).toBeNull();
+    await click(row.getByRole("button", { name: "Was sent" }));
+    expect(confirm.mock.calls.at(-1)?.[0]).toMatch(/^Mark this story as sent\?/);
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain("If this story had an auto-delete time, delete it manually.");
+    confirm.mockRestore();
+  });
+
   it.each([["Not sent", "not_sent"], ["Was sent", "was_sent"]] as const)(
     "%s confirms, POSTs resolve and drops the row", async (label, outcome) => {
       const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);

@@ -49,6 +49,18 @@ describe("mirror of the Front door in fleet.py", () => {
     expect(routeOf("/admin/errors", h())).toBeNull();
     expect(routeOf("/admin/errors?cell=s02", h())).toBe("cell");
   });
+  it("routes every cell_scope path like the Front door table in test_fleet.py", () => {
+    const { routes } = JSON.parse(readFileSync(resolve(__dirname, "../../service/cell_scope.json"), "utf8"));
+    for (const [key, spec] of Object.entries<{ scope: string; key?: string }>(routes)) {
+      const [method, path] = key.split(" ");
+      if (["HEAD", "OPTIONS"].includes(method) || /^\/(fleet|auth|chatter)\//.test(path)) continue;
+      if (spec.scope !== "agency" && (spec.scope !== "model" || spec.key !== "path")) continue;
+      const sample = path.replace("{account_id}", "80000112").replace(/\{[^}]+\}/g, "x");
+      const want = spec.scope === "agency" ? "control" : "account";
+      expect([key, routeOf(sample, h(), method)]).toEqual([key, want]);
+      if (want === "account") expect([key, accountOf(sample, h())]).toEqual([key, "80000112"]);
+    }
+  });
   it("account path regexes match", () => {
     const body = /^ACCOUNT_PATH_RES = \(([\s\S]*?)\n\)\n/m.exec(FLEET)?.[1] ?? "";
     const res = [...body.matchAll(/\("acct_\w+", ((?:\s*r"[^"]*")+)\)/g)]

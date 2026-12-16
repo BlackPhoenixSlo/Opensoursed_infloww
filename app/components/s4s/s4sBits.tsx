@@ -47,13 +47,13 @@ export function ProjectionAvatar({ item, px, round }: { item: Pick<S4SProjection
   );
 }
 
-export function S4SMediaStrip({ media }: { media: S4SMedia[] }) {
+export function S4SMediaStrip({ media, accountId }: { media: S4SMedia[]; accountId: string | null }) {
   if (media.length === 0) return null;
   return (
     <div className="flex flex-wrap gap-1">
       {media.map((m) => (
         // eslint-disable-next-line @next/next/no-img-element -- a Relay-served still, not a Next asset
-        <img key={m.id} src={s4sMediaUrl(m.id)} alt={`S4S ${m.media_type}`} className="h-10 w-10 rounded object-cover" />
+        <img key={m.id} src={s4sMediaUrl(accountId, m.id)} alt={`S4S ${m.media_type}`} className="h-10 w-10 rounded object-cover" />
       ))}
     </div>
   );
@@ -77,7 +77,7 @@ export function S4SMediaCarousel({ media, className }: { media: S4SMedia[]; clas
       ) : (
         <>
           {/* eslint-disable-next-line @next/next/no-img-element -- a Relay-served still, not a Next asset */}
-          <img key={m.id} src={s4sMediaUrl(m.id)} alt={`S4S ${m.media_type} ${at + 1} of ${media.length}`}
+          <img key={m.id} src={s4sMediaUrl(null, m.id)} alt={`S4S ${m.media_type} ${at + 1} of ${media.length}`}
             onError={() => setBroken((b) => new Set(b).add(m.id))} className="h-full w-full object-cover" />
           {m.media_type === "video" && (
             <span aria-hidden className="absolute left-1/2 top-1/2 grid h-12 w-12 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/50 text-white">

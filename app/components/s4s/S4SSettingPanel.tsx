@@ -9,8 +9,10 @@ import { VaultPicker } from "@/components/chat/VaultPicker";
 import { Field, FieldTextarea } from "@/components/settings/SettingsPanel";
 import { EmptyState, IF_TABLE, IfButton, IfModal, IfSelect, IfSwitch, type IfOption } from "@/components/ui/infloww";
 import { TableSkeleton } from "@/components/ui/Skeleton";
+import { MissingCells } from "@/components/ui/MissingCells";
 import { ExtraTag } from "@/components/ui/primitives";
 import { ProjectionAvatar, S4SMediaStrip, message } from "@/components/s4s/s4sBits";
+import { useCellMap } from "@/lib/cellMap";
 import { vaultTileThumb } from "@/lib/mediaUrl";
 import {
   S4S_DAILY_LIMITS, S4S_MAX_CAPTION, S4S_MAX_MEDIA, S4S_MAX_POSTS, S4S_PROFILES_KEY,
@@ -52,14 +54,20 @@ function useSaveProfile(accountId: string) {
   return { save, ...st };
 }
 
-export default function S4SSettingPanel({ query, profile }: {
-  query: Pick<UseQueryResult<S4SProfiles>, "isPending" | "error">;
+export default function S4SSettingPanel({ accountId, query, profile }: {
+  accountId: string;
+  query: Pick<UseQueryResult<S4SProfiles>, "isPending" | "error" | "data">;
   profile: S4SProfile | null;
 }) {
   const [managing, setManaging] = useState(false);
+  const cell = useCellMap()?.accounts.find((a) => a.account_id === accountId)?.cell;
   if (query.isPending) return <div className="p-6"><TableSkeleton rows={4} /></div>;
   if (query.error) return <p role="alert" className="p-6 text-[14px] text-err">{message(query.error)}</p>;
-  if (!profile) return <EmptyState kind="creator" text="No creator connected yet" className="py-24" />;
+  if (!profile) {
+    return cell && query.data?.missing?.includes(cell)
+      ? <MissingCells cells={[cell]} className="p-6 text-[14px]" />
+      : <EmptyState kind="creator" text="No creator connected yet" className="py-24" />;
+  }
   return managing
     ? <ManagePosts profile={profile} onBack={() => setManaging(false)} />
     : <Settings profile={profile} onManage={() => setManaging(true)} />;
@@ -103,7 +111,7 @@ function Settings({ profile, onManage }: { profile: S4SProfile; onManage: () => 
           <div className="relative p-6">
             <span className="absolute left-0 top-0 rounded-tl-lg rounded-br-lg bg-[#2ad4ac] px-2 py-0.5 text-[12px] font-medium text-[#151515]">Primary</span>
             <p className="mt-3 whitespace-pre-wrap break-words text-[14px] text-fg-dim line-clamp-3">{primary.caption}</p>
-            <div className="mt-2"><S4SMediaStrip media={primary.media} /></div>
+            <div className="mt-2"><S4SMediaStrip media={primary.media} accountId={profile.account_id} /></div>
           </div>
         ) : (
           <div className="flex flex-col items-center pt-20 pb-10">
@@ -226,7 +234,7 @@ function ManagePosts({ profile, onBack }: {
                 return (
                   <tr key={`mirror-${index}`} className={IF_TABLE.row}>
                     {caption}
-                    <td className={IF_TABLE.td}><S4SMediaStrip media={p.media} /></td>
+                    <td className={IF_TABLE.td}><S4SMediaStrip media={p.media} accountId={profile.account_id} /></td>
                     <td className={IF_TABLE.td}>{primary}</td>
                     <td className={IF_TABLE.td} />
                   </tr>
@@ -236,7 +244,7 @@ function ManagePosts({ profile, onBack }: {
                 <tr key={id} className={IF_TABLE.row}>
                   {caption}
                   <td className={cn(IF_TABLE.td, "space-y-1")}>
-                    <S4SMediaStrip media={p.media} />
+                    <S4SMediaStrip media={p.media} accountId={profile.account_id} />
                     <IfButton variant="link" disabled={busy} onClick={() => setPicking({ ...p, id })}>
                       {`Add from Vault (${p.media.length}/${S4S_MAX_MEDIA})`}
                     </IfButton>
@@ -359,7 +367,7 @@ function PostModal({ accountId, post, onClose }: {
             </div>
           )
         ) : (
-          <S4SMediaStrip media={saved} />
+          <S4SMediaStrip media={saved} accountId={accountId} />
         )}
         <IfButton variant="link" disabled={busy} onClick={() => setPicking(true)}>
           {`Add from Vault (${ids.length}/${S4S_MAX_MEDIA})`}

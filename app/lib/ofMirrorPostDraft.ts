@@ -145,8 +145,11 @@ export function saveDraft(storage: Storage, accountId: string, draft: PostDraft)
   storage.setItem(draftKey(accountId), JSON.stringify(draft));
 }
 
+export const postOpKey = (accountId: string) => `oi:of-post-op:${accountId}`;
+
 export function clearDraft(storage: Storage, accountId: string): void {
   storage.removeItem(draftKey(accountId));
+  storage.removeItem(postOpKey(accountId));
 }
 
 const keepOf = ({ storage, accountId, draftId }: Pick<PostContext, "storage" | "accountId" | "draftId">) => (storage && accountId ? { storage, accountId: draftId ?? accountId } : null);
