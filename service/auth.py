@@ -26,6 +26,7 @@ import cell_mode
 import events
 import login_throttle
 import owner_tokens
+from boot_defer import PROBE_PATHS
 import token_auth
 from account_security import TwoFactorChallenge, password_sign_in
 from agency_scope import agency_account_ids
@@ -633,6 +634,8 @@ async def session_middleware(request: Request, call_next):
     _request_user.set(None)
     _impersonation.set(None)
     _request_token.set(None)
+    if request.url.path in PROBE_PATHS:
+        return await call_next(request)
     if _ACTOR is not None and (aged := _ACTOR.aged_refusal(request)):
         return aged
     token = owner_tokens.bearer(request.headers.get("authorization"))
@@ -640,8 +643,6 @@ async def session_middleware(request: Request, call_next):
         if _ACTOR is not None and cell_mode.front():
             return _ACTOR.refusal_response("actor_missing")
         return await _token_request(request, call_next, token)
-    if request.url.path == "/livez":
-        return await call_next(request)
     clears = _CookieClears() if _ACTOR is not None and _ACTOR.data() else await _resolve_session(request)
     if (_ACTOR is not None and cell_mode.cells_on() and _request_user.get() is None
             and (refused := await _ACTOR.resolve(request))):

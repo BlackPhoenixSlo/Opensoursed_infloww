@@ -10,6 +10,7 @@ from contextlib import suppress
 from urllib.parse import unquote_plus
 
 import cell_stats
+from boot_defer import PROBE_PATHS
 import throughput
 from auth import get_request_user
 from chatters import get_request_chatter
@@ -17,7 +18,7 @@ from of_client import READ_TIMING
 from request_priority import request_priority
 
 log = logging.getLogger("of-relay")
-_SKIP = frozenset({"/livez", "/health"})
+_SKIP = frozenset({*PROBE_PATHS, "/health"})
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 _QUERY_BYTES = 8192

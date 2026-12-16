@@ -22,7 +22,7 @@ DOC_KEYS = {"schema", "scope_sha256", "signed", "features"}
 
 ANCHORLESS: dict[str, str] = {}
 
-ROOT_PATHS = ("/livez", "/health", "/")
+ROOT_PATHS = ("/livez", "/readyz", "/health", "/")
 CROSS = "Reads several Creators at once. A down Cell's Creators show as \"Cell down\" with a retry."
 DOWN_CELL_GREY = {
     "GET /admin/accounts": "app/components/setup/AccountsTable.cells.test.tsx",
@@ -130,7 +130,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/employees", "/admin/employee-groups", "/admin/chatters", "/admin/users", "/admin/impersonate",
       "/chatter/me", "/admin/audit", "GET /fleet/agency-copy"], ["agency-copy-poll", "control-grant-gen", "grant-age-watch"], []),
     ("Shifts and clock-in", None, "Works as today.",
-     ["/admin/shifts"], ["clock-in-missed"], []),
+     ["/admin/shifts", "POST /fleet/creator-names"], ["clock-in-missed", "creator-names-to-control"], []),
     ("Agency settings and alerts", None, "Works as today.",
      ["/admin/settings", "/admin/sensitive-words", "/admin/agency-notifications", "/push", "/admin/owner-tokens",
       "/admin/mcp", "/admin/my-llm-keys", "/admin/ai-key-status", "POST /fleet/notices"],

@@ -114,6 +114,7 @@ export const CONTROL_WRITES = [
   "POST /auth/system-diagnostics",
   "POST /chatter/register",
   "POST /fleet/accounts/left",
+  "POST /fleet/creator-names",
   "POST /fleet/leak-watches/drop",
   "POST /fleet/notices",
   "POST /fleet/proxy-bindings",

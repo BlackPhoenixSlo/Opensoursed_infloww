@@ -33,7 +33,9 @@ def _livez(query: str = "", env: dict | None = None) -> dict:
     with patch.dict(os.environ, env or {}):
         r = client.get(f"/livez{query}")
     assert r.status_code == 200, r.text
-    return r.json()
+    body = r.json()
+    assert isinstance(body.pop("leader"), bool), body
+    return body
 
 
 def case_plain_livez_unchanged():

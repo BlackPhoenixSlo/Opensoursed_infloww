@@ -11,6 +11,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 import os
 
 import accounts as account_registry
+import cell_mode
 import events
 from account_security import revoke_unenrolled_employees
 from auth import require_user
@@ -147,6 +148,8 @@ async def give_role_to_unroled(agency_user_id: str, employee_ids: list[int]) -> 
 
 
 async def migrate_role_enforcement_once() -> int:
+    if cell_mode.role() == "data":
+        return 0
     marker = {"n": _ENFORCE_DEFAULT_MIGRATION}
     async with get_session() as s:
         await s.execute(text(_DATA_MIGRATIONS_DDL))
@@ -181,6 +184,8 @@ async def migrate_fanvue_pages_once() -> int:
 
 
 async def _widen_roles_once(name: str, implied_by: dict[str, str]) -> int:
+    if cell_mode.role() == "data":
+        return 0
     marker = {"n": name}
     async with get_session() as s:
         await s.execute(text(_DATA_MIGRATIONS_DDL))

@@ -1,0 +1,68 @@
+x-relay-env: &relay-env
+  DATABASE_URL: sqlite+aiosqlite:////app/service/data/chatterly.db
+  CHATTERLY_DB_URL: sqlite:////app/service/data/chatterly.db
+  SESSION_SECRET: swap-proof-session-not-for-prod
+  CHATTER_SESSION_SECRET: swap-proof-chatter-not-for-prod
+  ADMIN_PASSWORD: swap-proof-admin-not-for-prod
+  SHARE_TOKEN: ""
+  DEMO_SHOTS_TMP: /sp/tmp
+  DEMO_SHOTS_ALLOW_HOSTS: ofstub
+  DEMO_SHOTS_CURL_GUARD: "1"
+  SP_STUB: http://ofstub:8080
+
+services:
+  openinflowwww-relay:
+    image: ${SP_RELAY_IMAGE}
+    container_name: ${SP_NAME}-relay
+    command: ["python3", "/src/deploy/swap-proof/relay.py"]
+    stop_grace_period: 120s
+    mem_limit: 4g
+    cpus: 2.0
+    ports: ["127.0.0.1:${SP_RELAY_PORT}:8787"]
+    environment: *relay-env
+    volumes:
+      - ${SP_DIR}/data:/app/service/data
+      - ${SP_DIR}/sessions:/app/service/sessions
+      - ${SP_DIR}/secrets:/app/service/secrets
+      - ${SP_DIR}/logs:/sp/logs
+      - ${SP_DIR}/tmp:/sp/tmp
+      - ${SP_SRC}:/src:ro
+    depends_on: [ofstub]
+
+  openinflowwww-app:
+    image: ${SP_APP_IMAGE}
+    container_name: ${SP_NAME}-app
+    mem_limit: 1g
+    ports: ["127.0.0.1:${SP_APP_PORT}:3001"]
+    environment:
+      RELAY_URL: http://openinflowwww-relay:8787
+      NEXT_TELEMETRY_DISABLED: "1"
+    volumes:
+      - app-static:/app/static-keep
+    depends_on: [openinflowwww-relay]
+
+  ofstub:
+    image: ${SP_RELAY_IMAGE}
+    container_name: ${SP_NAME}-stub
+    entrypoint: ["python3", "/src/deploy/swap-proof/stub.py"]
+    ports: ["127.0.0.1:${SP_STUB_PORT}:8080"]
+    volumes:
+      - ${SP_SRC}:/src:ro
+
+  traefik:
+    image: traefik:v3.7
+    container_name: ${SP_NAME}-traefik
+    network_mode: host
+    command:
+      - --entrypoints.websecure.address=127.0.0.1:${SP_TLS_PORT}
+      - --providers.file.directory=/dyn
+      - --providers.file.watch=true
+      - --accesslog=true
+      - --log.level=INFO
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+    volumes:
+      - ${SP_DIR}/traefik:/dyn:ro
+
+volumes:
+  app-static: {}

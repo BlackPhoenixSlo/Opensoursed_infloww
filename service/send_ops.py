@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import functools
 import hashlib
 import json
@@ -10,6 +11,7 @@ import os
 import sqlite3
 import threading
 import time
+import uuid
 import weakref
 from collections.abc import Iterable
 from enum import Enum
@@ -63,6 +65,8 @@ SENT_STATES = ("sent", "resolved_sent")
 MANUAL_MASS = frozenset({"manual_mass_send", "manual_mass_schedule"})
 
 _path: str | None = None
+BOOT_ID = uuid.uuid4().hex
+_boot_locks: dict[str, int] = {}
 _db_failed = False
 _claims_lock = threading.Lock()
 _claiming = 0
@@ -136,26 +140,110 @@ def _connect() -> sqlite3.Connection:
     return db
 
 
-def install(sync_url: str) -> int:
+def _boot_dir() -> str:
+    db = os.path.abspath(_path or "")
+    return os.path.join(os.path.dirname(db), "relay-boot", os.path.basename(db))
+
+
+def _hold_boot_lock() -> None:
+    d = _boot_dir()
+    if d in _boot_locks:
+        return
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, f"{BOOT_ID}.tmp")
+    fd = os.open(tmp, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.rename(tmp, os.path.join(d, f"{BOOT_ID}.lock"))
+    except BaseException:
+        os.close(fd)
+        raise
+    _boot_locks[d] = fd
+
+
+def _take_dead(d: str, boot: str) -> int | None:
+    try:
+        fd = os.open(os.path.join(d, f"{boot}.lock"), os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def siblings_alive() -> bool:
+    if _path is None:
+        return False
+    d = _boot_dir()
+    try:
+        names = [n for n in os.listdir(d) if n.endswith(".lock") and n[:-5] != BOOT_ID]
+    except OSError:
+        log.warning("boot locks in %s unreadable; treating a sibling relay as alive", d, exc_info=True)
+        return True
+    for name in names:
+        try:
+            fd = os.open(os.path.join(d, name), os.O_RDONLY)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            log.warning("boot lock %s unreadable; treating its relay as alive", name, exc_info=True)
+            return True
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        finally:
+            os.close(fd)
+    return False
+
+
+def install(sync_url: str) -> None:
     global _path
     _path = sync_url.split("sqlite:///", 1)[1]
     try:
         with contextlib.closing(_connect()) as db:
             db.execute(DDL)
             have = {c[1] for c in db.execute("PRAGMA table_info(send_ops)")}
-            for col in ("mass_run_id", "job_id", "automation_run_id"):
+            for col, typ in (("mass_run_id", "INTEGER"), ("job_id", "INTEGER"), ("automation_run_id", "INTEGER"),
+                             ("boot_id", "TEXT")):
                 if col not in have:
-                    db.execute(f"ALTER TABLE send_ops ADD COLUMN {col} INTEGER")
+                    db.execute(f"ALTER TABLE send_ops ADD COLUMN {col} {typ}")
             db.execute(PROOF_DDL)
             db.execute(_PRIVACY_MASS_DDL)
             db.execute(_HELD_IDX)
             db.execute(_UPSTREAM_IDX)
             db.execute("DROP INDEX IF EXISTS send_ops_uncertain")
-            return db.execute(f"UPDATE send_ops SET state='uncertain', updated_at={_ADVANCE}"
-                              " WHERE state='claimed'").rowcount
+        _hold_boot_lock()
     except BaseException:
         _path = None
         raise
+
+
+def recover_orphans() -> int:
+    d = _boot_dir()
+    try:
+        names = {n[:-5] for n in os.listdir(d) if n.endswith(".lock")}
+    except OSError:
+        names = set()
+    taken: dict[str, int] = {}
+    try:
+        for boot in sorted(names - {BOOT_ID}):
+            if boot.isalnum() and (fd := _take_dead(d, boot)) is not None:
+                taken[boot] = fd
+        dead = sorted(taken)
+        with contextlib.closing(_connect()) as db:
+            n = db.execute(f"UPDATE send_ops SET state='uncertain', updated_at={_ADVANCE} WHERE state='claimed'"
+                           f" AND (boot_id IS NULL OR boot_id IN ({','.join('?' * len(dead))}))", dead).rowcount
+        for boot in taken:
+            with contextlib.suppress(OSError):
+                os.unlink(os.path.join(d, f"{boot}.lock"))
+    finally:
+        for fd in taken.values():
+            os.close(fd)
+    return n
 
 
 def _owner_epoch(platform: str, account: str) -> int:
@@ -250,6 +338,10 @@ _terminating = False
 def stop_admitting() -> None:
     global _terminating
     _terminating = True
+
+
+def terminating() -> bool:
+    return _terminating
 
 
 def check_admission() -> None:
@@ -359,11 +451,12 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
                 raise SendRefused(409, "fan_held", target=target)
             if row is None:
                 db.execute(f"INSERT INTO send_ops (account, op_id, kind, target, digest, epoch, data_gen, state,"
-                           f" attempts, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'claimed',0,{_NOW},{_NOW})",
-                           (account, op, kind, target, dig, epoch, cell_mode.data_gen()))
+                           f" attempts, created_at, updated_at, boot_id)"
+                           f" VALUES (?,?,?,?,?,?,?,'claimed',0,{_NOW},{_NOW},?)",
+                           (account, op, kind, target, dig, epoch, cell_mode.data_gen(), BOOT_ID))
             elif again:
-                db.execute(f"UPDATE send_ops SET state='claimed', digest=?, epoch=?, updated_at={_ADVANCE}"
-                           " WHERE account=? AND op_id=?", (dig, epoch, account, op))
+                db.execute(f"UPDATE send_ops SET state='claimed', digest=?, epoch=?, boot_id=?, updated_at={_ADVANCE}"
+                           " WHERE account=? AND op_id=?", (dig, epoch, BOOT_ID, account, op))
                 if row[0] == "resolved_not_sent" and platforms.get(platform).unsends_mass_by_record \
                         and CAPABILITY.get(kind) == "send_mass_message":
                     db.execute("INSERT OR IGNORE INTO mass_send_proofs (account, op_id, recipients) VALUES (?,?,NULL)",

@@ -11,6 +11,7 @@ import json  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
+import boot_defer  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import mcp_api  # noqa: E402
 import report_files  # noqa: E402
@@ -281,7 +282,7 @@ def case_every_other_route_refused() -> None:
         path = re.sub(r"\{[^}]+\}", "1", route.path)
         for method in sorted(route.methods):
             template, _ = token_auth.matched({"type": "http", "path": path, "method": method}, server.app.routes)
-            if (method, template) in allow:
+            if (method, template) in allow or route.path in boot_defer.PROBE_PATHS:
                 continue
             body = {} if method in ("GET", "HEAD") else {"content": b"{}"}
             r = ANON.request(method, path, headers={**RA, "Content-Type": "application/json"}, **body)

@@ -24,6 +24,7 @@ import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 from sqlalchemy import select, update  # noqa: E402
 
@@ -155,6 +156,13 @@ async def _call(fn, *a):
 
 def _ticks() -> dict:
     import account_health
+    import accounts
+    import error_groups
+    import fanvue_webhook_api
+    import leak_tracker
+    import of_learned_words
+    import online_ids
+    import proxies
     import badge_reads
     import db_retention
     import diag_api
@@ -177,12 +185,16 @@ def _ticks() -> dict:
     import vault_upload
     from automation_executor import _drain_due_jobs_once
     from automations import auto_mute_never_buyers, full_ai_catchup
+    from db import account_purge
     from db.engine import optimize
     from seeds.funnels import seed_defaults_once
 
     async def fast_poll():
         for aid in await transaction_ingest.live_account_ids():
             await purchase_poll._poll_once(aid, "fast")
+
+    async def purge_resume():
+        await accounts.resume_removals(await account_purge.load_pending(), wait=True)
 
     return {
         "tracking-click-classify": lambda: tracking_stats.classify_old_rows_background(sync_database_url()),
@@ -210,6 +222,15 @@ def _ticks() -> dict:
         "badge-reads": badge_reads.tick,
         "full-ai-catchup-boot": full_ai_catchup.boot,
         "push-send": push_send._prune_sent,
+        "account-purge-resume": purge_resume,
+        "error-groups-flush": error_groups._flush_step,
+        "fanvue-webhook-replay": lambda: fanvue_webhook_api.replay_unapplied(datetime.utcnow()),
+        "leak-watch-sync": leak_tracker.sync_all,
+        "leak-watch-tombstones": leak_tracker.land_tombstones,
+        "of-learned-words": of_learned_words.load,
+        "online-ids-warm": online_ids.warm_tick,
+        "proxy-external-poll": lambda: asyncio.to_thread(proxies.poll_external),
+        "proxy-rebalance": lambda: proxy_health._rebalance_pass(proxy_health._now()),
         "boot:load-write-gate": account_health.load_write_gate,
         "boot:seed-funnels": seed_defaults_once,
         "boot:role-enforcement": settings_api.migrate_role_enforcement_once,
@@ -219,7 +240,8 @@ def _ticks() -> dict:
     }
 
 
-NOT_TICKED = {"persist-worker": "queue consumer with no timer: drained per inbound event, which the event tests drive"}
+NOT_TICKED = {"persist-worker": "queue consumer with no timer: drained per inbound event, which the event tests drive",
+              **dict.fromkeys(cell_probe.CELL_MODE_ONLY_JOBS, "Cell mode only: the Cell relay tests drive it")}
 
 
 @contextmanager
@@ -246,6 +268,12 @@ def _loopback_only():
 
 
 def case_every_registered_job_tick_runs_once_with_its_label():
+    import proxies
+    with patch.object(proxies, "REGISTRY_PATH", Path(tempfile.mkdtemp(prefix="probe_proxies_")) / "proxies.json"):
+        _every_registered_job_tick_runs_once_with_its_label()
+
+
+def _every_registered_job_tick_runs_once_with_its_label():
     ticks = _ticks()
     with _loopback_only():
         uncovered = cell_probe.registered_jobs(server) - ticks.keys() - NOT_TICKED.keys()

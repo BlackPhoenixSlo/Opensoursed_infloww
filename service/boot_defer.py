@@ -10,7 +10,8 @@ from typing import Any, Callable
 log = logging.getLogger("of-relay.boot_defer")
 
 _OFF = ("0", "false", "no", "off")
-_IGNORE_PREFIXES = ("/livez", "/health", "/healthz", "/readyz", "/events", "/api/events", "/metrics")
+PROBE_PATHS = ("/livez", "/readyz")
+_IGNORE_PREFIXES = (*PROBE_PATHS, "/health", "/healthz", "/events", "/api/events", "/metrics")
 _SCREEN_PREFIXES = (
     "/admin/screens/",
     "/admin/chats/",

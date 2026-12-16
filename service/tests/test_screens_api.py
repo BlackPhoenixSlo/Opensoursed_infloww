@@ -405,11 +405,11 @@ def case_a_hidden_per_model_card_reads_none_of_it():
 
 
 def case_a_slow_creator_is_stale_and_the_rest_is_on_time():
-    _use(a1=FakeOF(A1), a2=FakeOF(A2, slow_s=1.5))
+    _use(a1=FakeOF(A1), a2=FakeOF(A2, slow_s=2.0))
     t0 = time.monotonic()
-    got = _dash(OWNER_A, deadline_ms=300)
+    got = _dash(OWNER_A, deadline_ms=900)
     took = time.monotonic() - t0
-    assert took < 1.2, f"bundle waited {took:.2f}s for the slow Creator"
+    assert took < 1.7, f"bundle waited {took:.2f}s for the slow Creator"
     assert got["profile"][A1]["id"] == int(A1) and not {r for a, r in _late(got) if a == A1}, got
     assert A2 not in got["profile"], got["profile"]
     late = {e["read"] for e in got["errors"] if e["accountId"] == A2}

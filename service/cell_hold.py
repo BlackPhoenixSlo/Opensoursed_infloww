@@ -53,16 +53,21 @@ def install(sync_url: str) -> list[tuple[str, str]]:
     return [] if bump is None else bump[0]
 
 
-def _install(sync_url: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]], bool] | None:
+def open_store(sync_url: str) -> None:
     global _path
     _path = sync_url.split("sqlite:///", 1)[1]
-    gen = cell_mode.data_gen()
     with contextlib.closing(_connect()) as db:
         db.execute(DDL)
         if "last_data_gen" not in {r[1] for r in db.execute("PRAGMA table_info(cell_meta)")}:
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("ALTER TABLE cell_meta ADD COLUMN last_data_gen INTEGER")
+
+
+def _install(sync_url: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]], bool] | None:
+    open_store(sync_url)
+    gen = cell_mode.data_gen()
+    with contextlib.closing(_connect()) as db:
         last = db.execute("SELECT COALESCE(last_data_gen, 1) FROM cell_meta").fetchone()[0]
         if gen is None or gen <= last:
             return None
@@ -86,22 +91,26 @@ def _install(sync_url: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]
 _queue_check = None
 
 
+def _mark_gen(gen: int) -> None:
+    with contextlib.closing(_connect()) as db:
+        db.execute("UPDATE cell_meta SET last_data_gen=?", (gen,))
+
+
 async def boot(sync_url: str) -> list[tuple[str, str]]:
     global _queue_check
+    import asyncio
     cutoff = datetime.utcnow()
     gen = cell_mode.data_gen()
-    if bump := _install(sync_url):
+    if bump := await asyncio.to_thread(_install, sync_url):
         held, owned, peek = bump
         import automation_executor
         n = await automation_executor.park_restore([a for _, a in owned], cutoff, data_gen=gen)
         log.warning("Cells: %d due job(s) parked as may have sent (restore)", n)
         if peek:
-            import asyncio
             import restore_reconcile
             _queue_check = asyncio.create_task(restore_reconcile.boot_queue_check(owned))
         return held
-    with contextlib.closing(_connect()) as db:
-        db.execute("UPDATE cell_meta SET last_data_gen=?", (gen,))
+    await asyncio.to_thread(_mark_gen, gen)
     return []
 
 

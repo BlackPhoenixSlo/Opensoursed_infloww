@@ -5,7 +5,11 @@ import _harness  # MUST be first: binds temp DB
 _harness.bootstrap()
 
 import base64
+import contextlib
 import io
+import json
+import os
+import tempfile
 
 from PIL import Image
 
@@ -15,6 +19,32 @@ from db.models import Account, User, UserAccount
 import vault_settings
 
 BASE = "/admin/vault-ai/category-icons"
+
+
+@contextlib.contextmanager
+def _control_cell():
+    path = os.path.join(tempfile.mkdtemp(), "placement.json")
+    with open(path, "w") as fh:
+        json.dump({"schema": 1, "agency": "acme", "min_cell_proto": 1,
+                   "cells": {"s01": {"role": "control"}, "s02": {"role": "data"}},
+                   "accounts": {"onlyfans:creator-c1": "s02"}}, fh)
+    keys = ("OI_CELL_MAP", "OI_CELL_ROLE", "OI_CELL_ID")
+    saved = {k: os.environ.get(k) for k in keys}
+    os.environ.update(OI_CELL_MAP=path, OI_CELL_ROLE="control", OI_CELL_ID="s01")
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _png() -> dict:
+    with io.BytesIO() as output:
+        Image.new("RGB", (64, 64), (10, 40, 220)).save(output, "PNG")
+        return {"file": ("picture.png", output.getvalue(), "image/png")}
 
 
 def _login(username: str):
@@ -77,6 +107,27 @@ async def case_upload_crop_share_within_agency_and_reset():
     assert owner.get(BASE, params={"account_id": "creator-a2"}).json() == {"enabled": False, "can_edit": False, "icons": {}}
     assert "covered-breast" in owner.get(BASE, params=account).json()["icons"]
     assert _harness.make_client().get(BASE, params=account).status_code == 401
+
+
+async def case_control_cell_edits_without_local_vault_settings():
+    async with get_session() as session:
+        session.add_all([
+            User(id="c-icons", username="agency_icons_c", password="test password"),
+            Account(id="creator-c1", nickname="Creator C1"),
+        ])
+    async with get_session() as session:
+        session.add(UserAccount(user_id="c-icons", account_id="creator-c1"))
+    await seed_pre_enforcement_install()
+    owner = _login("agency_icons_c")
+    account = {"account_id": "creator-c1"}
+    endpoint = BASE + "/feet"
+    assert owner.post(endpoint, params=account, files=_png()).status_code == 404
+    with _control_cell():
+        response = owner.post(endpoint, params=account, files=_png())
+        assert response.status_code == 200, response.text
+        response = owner.delete(endpoint, params=account)
+        assert response.status_code == 200, response.text
+    assert owner.delete(endpoint, params=account).status_code == 404
 
 
 if __name__ == "__main__":

@@ -334,7 +334,7 @@ async def case_a_wire_receipt_without_its_run_update_is_healed_at_boot_and_never
                 pass
         [(run_id, status, queue_id, stamped)] = await _run_rows(text)
         assert (status, queue_id, stamped) == ("running", None, False)
-        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        _harness.send_restart(f"sqlite:///{_harness.DB_PATH}")
         await ax._reconcile_orphans()
         [(healed, status, queue_id, stamped)] = await _run_rows(text)
         assert (healed, status, stamped) == (run_id, "ok", True) and queue_id > 0
@@ -391,7 +391,7 @@ async def case_boot_completes_only_the_job_that_bound_the_ok_run_and_closes_its_
     start = len(FAKE.requests)
     with patch.object(ax, "of_write_paced", _unpaced), patch.dict(os.environ, _grant(key, FAN)):
         run_id = await _crashed_send(mine, payload)
-        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        _harness.send_restart(f"sqlite:///{_harness.DB_PATH}")
         await ax._reconcile_orphans()
         assert [st for _i, st, _q, _s in await _run_rows(text)] == ["ok"]
         assert await _job_rows(mine, other) == [("done", None), ("error", ax.run_decide.ORPHAN_REASON)]
@@ -408,7 +408,7 @@ async def case_a_ready_made_mass_completes_on_the_send_paths_kind_whatever_its_o
     job = await _running_job(payload, "mass_premade")
     with patch.object(ax, "of_write_paced", _unpaced), patch.dict(os.environ, _grant(key, FAN)):
         await _crashed_send(job, payload, "mass_premade")
-        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        _harness.send_restart(f"sqlite:///{_harness.DB_PATH}")
         await ax._reconcile_orphans()
     assert [st for _i, st, _q, _s in await _run_rows(text)] == ["ok"]
     assert await _job_rows(job) == [("done", None)]
@@ -422,7 +422,7 @@ async def case_a_ready_made_mass_with_drip_steps_left_parks_as_on_main():
     job = await _running_job(payload, "mass_premade")
     with patch.object(ax, "of_write_paced", _unpaced), patch.dict(os.environ, _grant(key, FAN)):
         await _crashed_send(job, payload, "mass_premade")
-        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        _harness.send_restart(f"sqlite:///{_harness.DB_PATH}")
         await ax._reconcile_orphans()
     assert [st for _i, st, _q, _s in await _run_rows(text)] == ["ok"]
     assert await _job_rows(job) == [("error", ax.run_decide.ORPHAN_REASON)]
@@ -440,7 +440,7 @@ async def case_a_pending_job_whose_bound_run_is_ok_is_claimed_then_completed_by_
         await _crashed_send(job, payload)
         async with get_session() as s:
             await s.execute(update(ScheduledJob).where(ScheduledJob.id == job).values(status="pending"))
-        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        _harness.send_restart(f"sqlite:///{_harness.DB_PATH}")
         await ax._reconcile_orphans()
         assert [st for _i, st, _q, _s in await _run_rows(text)] == ["ok"]
         assert (await _claim_due_job(A, "send_mass_message")).id == job
@@ -461,7 +461,7 @@ async def _unlinked_stranded(text: str, anchor: str) -> dict:
     with sqlite3.connect(_harness.DB_PATH) as db:
         db.execute("UPDATE send_ops SET mass_run_id=NULL WHERE account=? AND upstream_id=?",
                    (A, str(first["queue_id"])))
-    send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+    _harness.send_restart(f"sqlite:///{_harness.DB_PATH}")
     return {**first, "key": key}
 
 
@@ -489,7 +489,7 @@ async def case_a_lost_wire_receipt_stays_uncertain_and_is_never_reposted():
                 await automation._run(A, payload, run_id=0)
             except RuntimeError:
                 pass
-    send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+    _harness.send_restart(f"sqlite:///{_harness.DB_PATH}")
     await ax._reconcile_orphans()
     with patch.object(ax, "of_write_paced", _unpaced), patch.dict(os.environ, _grant(key, FAN)):
         assert (await automation._run(A, payload, run_id=0)) == {"status": "skipped", "reason": "fan_held"}

@@ -294,14 +294,21 @@ def _placement_gen() -> int | None:
     return gen if isinstance(gen, int) and not isinstance(gen, bool) else None
 
 
-@router.post("/api/cell/reservations/handoff")
-def take_handoff(body: _Handoff, authorization: Annotated[str | None, Header()] = None):
-    import platforms
+HANDOFF_PATH = "/api/cell/reservations/handoff"
+
+
+def handoff_caller(authorization: str | None) -> bool:
     token = (authorization or "").removeprefix("Bearer ").strip()
     keys = os.environ.get("OI_CELL_HANDOFF_KEYS", "").split(",")
-    if (matching_digest(token, keys) is None
-            or hmac.compare_digest(token.encode(), os.environ.get("FLEET_SECRET", "").strip().encode())
-            or caller(authorization) is not None):
+    return not (matching_digest(token, keys) is None
+                or hmac.compare_digest(token.encode(), os.environ.get("FLEET_SECRET", "").strip().encode())
+                or caller(authorization) is not None)
+
+
+@router.post(HANDOFF_PATH)
+def take_handoff(body: _Handoff, authorization: Annotated[str | None, Header()] = None):
+    import platforms
+    if not handoff_caller(authorization):
         return JSONResponse({"detail": "forbidden"}, status_code=403)
     parsed = [tuple(a.split(":", 1)) for a in body.accounts]
     if (not body.op or not body.from_cell or not body.to_cell or body.from_cell == body.to_cell or not parsed

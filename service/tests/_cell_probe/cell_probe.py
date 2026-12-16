@@ -21,16 +21,17 @@ COPIED = frozenset({
     "user_accounts", "chatter_account_access", "chatter_folder_access", "employee_account_access",
     "shift_assignments", "user_settings", "settings_versions", "sensitive_words", "owner_tokens",
     "user_llm_keys", "shifts", "mass_message_funnels", "blacklist",
-    "push_subscriptions", "runtime_switches", "left_creators",
+    "push_subscriptions", "runtime_switches", "left_creators", "clock_events",
 })
 CONTROL = frozenset({
-    "clock_events", "chatters_invites", "ultra_plans", "grok_user_daily_cost",
+    "chatters_invites", "ultra_plans", "grok_user_daily_cost",
     "push_sent", "accounts", "proxies", "leak_tracker_tenant", "leak_watch",
     "leak_watch_tombstone", "leak_watch_opt_out", "leak_watch_auto_skip", "creator_sales_archive",
 })
 CONTROL_PREFIX = "bio_"
 CELL_MODE_ONLY_JOBS = frozenset({"agency-copy-poll", "bell-notices-to-control", "control-grant-gen", "grant-age-watch", "public-link-backfill",
-                                 "reservation-activation-retry", "s4s-sync", "creator-leave-resend", "proxy-binding-inventory"})
+                                 "reservation-activation-retry", "s4s-sync", "creator-leave-resend", "proxy-binding-inventory",
+                                 "creator-names-to-control"})
 LOCAL_BUT_REQUIRED = frozenset({"actions", "agency_notifications"})
 MODES = ("block", "record")
 OPS = ("INSERT", "UPDATE", "DELETE")
@@ -91,10 +92,15 @@ def is_required(h: dict, table: str, op: str, func: str) -> bool:
     return h["table"] == table and h["op"] == op and any(f.endswith(":" + func) for f in h["frames"])
 
 
+def startup(server):
+    return next(h for h in server.app.router.on_startup if h.__name__ == "_start_event_pumps")
+
+
 def registered_jobs(server) -> set[str]:
     import inspect
 
-    src = inspect.getsource(server._start_event_pumps)
+    boot = (startup(server), server._boot_always, server._boot_recover, server._boot_leader)
+    src = "".join(map(inspect.getsource, boot))
     direct = set(re.findall(r'name="([a-z0-9-]+)"', src)) | set(re.findall(r', "([a-z0-9-]+)"\)', src))
     observed = asyncio.run(_observe_jobs(server))
     missing = direct - observed - CELL_MODE_ONLY_JOBS
@@ -103,27 +109,29 @@ def registered_jobs(server) -> set[str]:
     return observed | direct
 
 
-async def _observe_jobs(server) -> set[str]:
+@contextlib.contextmanager
+def boot_stubs(server, names: set[str], *, lock: str | None = None, executor: bool = False):
     from unittest.mock import patch
     import badge_reads
     import leak_tracker
     import push_send
+    import relay_leader
     import runtime_switches
     import shared_refresher
     import vault_collect
     from automations import _common
     from db import of_writer, write_telemetry
 
-    names, unnamed = set(), []
-    push_label: list[str] = []
+    unnamed: list[str] = []
+    label: list[str] = []
     loop = asyncio.get_running_loop()
     create_task = loop.create_task
 
     def capture(coro, *, name=None, **kwargs):
         module = coro.cr_frame.f_globals["__name__"]
-        if module.startswith(("sqlalchemy.", "asyncio.")):
+        if module.startswith(("sqlalchemy.", "asyncio.", "relay_leader")):
             return create_task(coro, name=name, **kwargs)
-        name = name or (push_label[0] if push_label else None)
+        name = name or (label[0] if label else None)
         if name is None:
             unnamed.append(coro.__qualname__)
         else:
@@ -141,11 +149,12 @@ async def _observe_jobs(server) -> set[str]:
         overrides = (
             (asyncio, "create_task", capture),
             (loop, "create_task", capture),
-            (loop, "run_in_executor", lambda *a: None),
             (server, "_sync_proxy_pool", lambda: None),
             (server, "db_init", skip_init),
             (server.account_registry, "list_accounts", lambda: []),
             (_common, "test_mode", lambda: False),
+            (relay_leader, "lock_path", lambda _url: lock),
+            (relay_leader, "_leader", relay_leader._leader),
             (vault_collect, "ENABLED", True),
             (leak_tracker, "jobs_on", lambda: True),
             (badge_reads, "ENABLED", True),
@@ -160,23 +169,33 @@ async def _observe_jobs(server) -> set[str]:
         )
         for obj, attr, value in overrides:
             stack.enter_context(patch.object(obj, attr, value))
+        if not executor:
+            stack.enter_context(patch.object(loop, "run_in_executor", lambda *a: None))
         for attr in ("_main_loop", "_supervisor_task", "_tx_ingest_task", "_tx_fast_task", "_automation_exec_task"):
             stack.enter_context(patch.object(server, attr, getattr(server, attr)))
         import events_persist
         stack.enter_context(patch.object(events_persist, "_persist_worker_task", None))
         stack.enter_context(patch.object(events_persist, "_persist_queue", None))
         stack.enter_context(patch.object(shared_refresher, "_task", None))
-        await server._start_event_pumps()
-        push_label.append("push-send")
+        yield label
+    if unnamed:
+        raise AssertionError(f"unnamed startup tasks: {unnamed}")
+
+
+async def _observe_jobs(server) -> set[str]:
+    import push_send
+
+    names: set[str] = set()
+    with boot_stubs(server, names) as label:
+        await startup(server)()
+        label.append("push-send")
         try:
             await push_send.start()
         finally:
-            push_label.clear()
+            label.clear()
             for task in push_send._tasks:
                 task.cancel()
             await push_send.stop()
-    if unnamed:
-        raise AssertionError(f"unnamed startup tasks: {unnamed}")
     return names
 
 

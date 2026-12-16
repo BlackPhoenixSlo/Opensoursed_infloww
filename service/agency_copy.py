@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 FORMAT = 1
 FORMAT2 = 2
-COPY_POLICY = 2
+COPY_POLICY = 3
 # Failover runs `python -I agency_copy.py --bump-epoch`; -I drops the script dir, so sibling imports would fail there.
 if __name__ != "__main__":
     from cell_activity import ACTIVITY_MARGIN_S, ACTIVITY_WINDOW_S, connect as _connect
@@ -52,6 +52,8 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "shifts": ("id", "agency_user_id", "start_utc", "end_utc", "tz", "repeat_days", "repeat_until",
                "cancelled_dates", "status", "created_by", "created_at", "updated_at", "cancelled_at"),
     "shift_assignments": ("shift_id", "employee_id", "account_id"),
+    "clock_events": ("id", "agency_user_id", "employee_id", "account_id", "shift_id", "in_utc", "out_utc",
+                     "close_reason"),
     "user_settings": ("user_id", "tab", "config_json", "updated_at"),
     "settings_versions": ("id", "user_id", "tab", "effective_from", "config_json", "created_at"),
     "sensitive_words": ("id", "agency_user_id", "word", "word_key", "created_at"),
@@ -69,7 +71,8 @@ FIELDS: dict[str, tuple[str, ...]] = {
 }
 COPIED = tuple(FIELDS)
 SECRET = frozenset({"password", "totp_secret", "totp_enabled_at", "totp_recovery", "totp_last_step"})
-LOCAL = {"users": ("last_seen_at",), "chatters": ("last_seen_at",), "owner_tokens": ("last_used_at",)}
+LOCAL = {"users": ("last_seen_at",), "chatters": ("last_seen_at",), "owner_tokens": ("last_used_at",),
+         "clock_events": ("last_seen_utc",)}
 # NOT NULL columns a Cell never receives, filled only when a row is first inserted; '!' is never a valid hash.
 _FILL = {"password": lambda r: "!", "last_seen_at": lambda r: r.get("created_at")}
 GRANT_ANY = ("user_accounts", "chatter_account_access", "chatter_folder_access", "employee_account_access",
@@ -87,7 +90,7 @@ GRANTS = "grants/"
 _UNMATERIALIZED = "unmaterialized:"
 _HIST_N = 64
 _ACCOUNT_FK = ("user_accounts", "chatter_account_access", "chatter_folder_access", "employee_account_access",
-               "shift_assignments")
+               "shift_assignments", "clock_events")
 _RO = "cell_copy_ro_"
 _VER = "cell_copy_v_"
 _FLOOR = "cell_floor_"
@@ -660,6 +663,10 @@ def _apply_section(db: sqlite3.Connection, schema: _Schema, t: str, rows: list[d
         for aid in {r["account_id"] for r in rows if r.get("account_id") is not None}:
             db.execute("INSERT INTO accounts (id, is_active_default) SELECT ?, 0"
                        " WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?)", (aid, aid))
+    if t == "clock_events":
+        db.executemany("DELETE FROM clock_events WHERE out_utc IS NULL AND employee_id = ? AND id IS NOT ?",
+                       [(r["employee_id"], r["id"]) for r in rows
+                        if r.get("out_utc") is None and r.get("employee_id") is not None])
     db.executemany(sql, ([r.get(c) for c in cols] + [_FILL[c](r) for c in fill] for r in rows))
 
 
@@ -738,6 +745,10 @@ def _apply_tx(db: sqlite3.Connection, doc: dict, repair: bool) -> dict[str, Any]
     schema = _Schema(db)
     for n in drop_people:
         _apply_person(db, schema, n, {}, refs, changes, touched)
+    for n in sorted(drop):
+        if n in COPIED and n not in PEOPLE and n in schema.tables:
+            _apply_section(db, schema, n, [], refs, changes)
+            touched.add(n)
     for n in changed:
         rows = sections[n]["rows"]
         sha = sections[n]["sha256"]

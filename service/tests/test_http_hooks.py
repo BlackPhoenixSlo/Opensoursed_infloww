@@ -321,7 +321,7 @@ def case_gzip_still_compresses_a_large_reply_and_leaves_a_small_one_whole():
     assert r.status_code == 200 and r.json() == _BIG, r.status_code
     assert r.headers.get("content-encoding") == "gzip", dict(r.headers)
     small = OWNER_A.get("/livez", headers={"Accept-Encoding": "gzip"})
-    assert small.json() == {"ok": True}
+    assert small.json()["ok"] is True
     assert "content-encoding" not in small.headers, dict(small.headers)
 
 

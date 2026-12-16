@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from auth import get_request_user, split_account_ids
 from chatters import get_request_chatter
 import permission_cache
+from boot_defer import PROBE_PATHS
 from db.engine import get_session
 from employee_groups_api import subtree_employee_ids
 from employees import AgencyContext, agency_contexts, cached_agency_contexts, agency_employee_ids, remember_chatter_employee, teammate_ids
@@ -394,7 +395,7 @@ UNMAPPED: dict[str, str] = {
     "/t": "public tracking-link redirect",
     "/share": "a share link's public report, read by its secret",
     "/.well-known/": "MCP sign-in discovery (public JSON, names no account)",
-    "/health": "health check", "/livez": "liveness check",
+    "/health": "health check", **dict.fromkeys(PROBE_PATHS, "liveness / readiness probe"),
     "/docs": "API docs", "/openapi.json": "API schema", "/redoc": "API docs",
     "/events": "the shell's live event stream",
     "/push": "the session's own Web Push subscriptions (OS notifications), no Creator data",

@@ -133,6 +133,9 @@ services:
       traefik.http.routers.openinflowwww.rule: "Host(\`$DOMAIN\`)"
       traefik.http.routers.openinflowwww.entrypoints: "websecure"
       traefik.http.routers.openinflowwww.tls.certresolver: "$CR"
+      traefik.http.routers.openinflowwww.middlewares: "openinflowwww-retry"
+      traefik.http.middlewares.openinflowwww-retry.retry.attempts: "8"
+      traefik.http.middlewares.openinflowwww-retry.retry.initialinterval: "250ms"
       traefik.http.services.openinflowwww.loadbalancer.server.port: "3001"
   # The relay's own paths (same list as docker-compose.yml) go straight to it;
   # without this its router keeps the base file's placeholder host.
@@ -146,6 +149,9 @@ services:
       traefik.http.routers.openinflowwww-relay.rule: "Host(\`$DOMAIN\`) && (PathPrefix(\`/api/of/\`) || (PathPrefix(\`/admin/\`) && !Path(\`/admin/manage\`)) || Path(\`/img\`) || PathPrefix(\`/img/\`) || Path(\`/events\`) || PathPrefix(\`/auth/\`) || PathPrefix(\`/chatter/\`))"
       traefik.http.routers.openinflowwww-relay.entrypoints: "websecure"
       traefik.http.routers.openinflowwww-relay.tls.certresolver: "$CR"
+      traefik.http.routers.openinflowwww-relay.middlewares: "openinflowwww-retry"
+      traefik.http.middlewares.openinflowwww-retry.retry.attempts: "8"
+      traefik.http.middlewares.openinflowwww-retry.retry.initialinterval: "250ms"
 networks:
   $TNET:
     external: true

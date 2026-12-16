@@ -385,6 +385,16 @@ def bootstrap() -> None:
     asyncio.run(_load_switches())
 
 
+def send_restart(url: str) -> int:
+    import send_ops
+    for fd in send_ops._boot_locks.values():
+        os.close(fd)
+    send_ops._boot_locks.clear()
+    send_ops.BOOT_ID = uuid.uuid4().hex
+    send_ops.install(url)
+    return send_ops.recover_orphans()
+
+
 async def call_route(fn, *args, **kwargs):
     from starlette.background import BackgroundTasks
     later = BackgroundTasks()

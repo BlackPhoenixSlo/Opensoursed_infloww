@@ -53,6 +53,7 @@ let off: () => void;
 
 function mount() {
   const qc = makeTestQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, gcTime: Infinity } });
   renderHook(() => useAccessChangeNotices(), {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={qc}>{children}</QueryClientProvider>

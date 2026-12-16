@@ -737,7 +737,7 @@ def case_a_process_crash_between_the_post_and_the_ledger_write_never_posts_again
     assert seen["status"] == 201 and seen["recipients"] == [FAN] and seen["answer"]["uuid"] == seen["mass"], seen
     op = send_ops.op_id("fanvue", A, "manual_mass_send", "mass", "op-crash")
     assert dict(_ledger())[op] == "claimed"
-    send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+    _harness.send_restart(f"sqlite:///{_harness.DB_PATH}")
     asyncio.run(_boot())
     assert dict(_ledger())[op] == "uncertain"
     start = len(FAKE.requests)

@@ -6,7 +6,7 @@ import { setPerfIdentity } from "@/lib/perfIdentity";
 import { RELOAD_CAUSE_KEY } from "@/lib/reloadCause";
 import { clearSendStash, sendStash } from "@/lib/sendStash";
 import {
-  holdDraftExtras, holdStaleReload, STALE_CHECK_MS, STALE_FETCH_GAP_MS, STALE_INPUT_IDLE_MS, STALE_RELOAD_GAP_MS, STALE_WRITE_IDLE_MS,
+  holdDraftExtras, holdStaleReload, reloadHeld, STALE_CHECK_MS, STALE_FETCH_GAP_MS, STALE_INPUT_IDLE_MS, STALE_RELOAD_GAP_MS, STALE_WRITE_IDLE_MS,
   staleVerdict, watchStaleBuild, type LiveBuild, type StaleInput,
 } from "@/lib/staleTab";
 import { postLease, VIEW_LEASE_RENEW_MS } from "@/lib/viewLease";
@@ -401,5 +401,22 @@ describe("hidden idle tab with a view lease running (ticket 34)", () => {
     expect(lease.posts()).toBeGreaterThan(0);
     expect(reload).not.toHaveBeenCalled();
     expect(vi.mocked(dispatchDeployNotice)).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reloadHeld", () => {
+  it.each([
+    ["a failed send in the stash", () => {
+      sendStash.set(1, { input: { text: "x" }, opId: "o", files: [] });
+      return () => clearSendStash();
+    }],
+    ["a draft with more than text", () => holdDraftExtras()],
+    ["a pending send", () => holdStaleReload()],
+  ])("%s holds it", (_, setup) => {
+    expect(reloadHeld()).toBe(false);
+    const release = setup();
+    expect(reloadHeld()).toBe(true);
+    release();
+    expect(reloadHeld()).toBe(false);
   });
 });

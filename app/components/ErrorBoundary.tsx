@@ -3,7 +3,10 @@
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
+import { flushChatDrafts } from "@/lib/chatDrafts";
+import { reloadOnStaleChunk } from "@/lib/chunkReload";
 import { reportError } from "@/lib/errorReporter";
+import { reloadHeld } from "@/lib/staleTab";
 
 interface Props {
   children: ReactNode;
@@ -31,6 +34,7 @@ export class ErrorBoundary extends Component<Props, State> {
       scope: this.props.scope ?? "root",
       componentStack: info.componentStack ?? null,
     });
+    reloadOnStaleChunk(err, { flush: flushChatDrafts, held: reloadHeld });
   }
 
   componentDidUpdate(prevProps: Props): void {

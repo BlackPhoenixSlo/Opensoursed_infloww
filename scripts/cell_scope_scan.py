@@ -39,6 +39,7 @@ PROFILES = {"default": {}, "fleet": {"FLEET_SECRET": "x" * 40}, "cells": "data",
 
 PUBLIC = {
     "/livez": ("cell_local", "none", "liveness of this Relay"),
+    "/readyz": ("cell_local", "none", "readiness of this Relay: red once it drains or got SIGTERM"),
     "/health": ("cell_local", "header", "health of this Relay and the named Creator"),
     "/events": ("cell_local", "none", "per-Cell SSE stream; the Front door fans out per Cell (ticket 08)"),
     "/": ("cell_local", "none", "Relay banner"),
@@ -108,6 +109,8 @@ JOBS = {
     "bell-notices-to-control": ("cell_local", "none", "data Cell posts its agency_notifications rows to control's bell; reads only that table"),
     "s4s-sync": ("cell_local", "none", "data Cell sends its S4S profiles and slot outcomes to control and takes "
                                        "its Creators' S4S orders (ticket 137)"),
+    "creator-names-to-control": ("cell_local", "none", "data Cell posts its owned Creators' meta nickname + role to "
+                                                       "control when they change and every minute; reads only its meta.json files"),
     "control-grant-gen": ("cell_local", "none", "Control reads its own agency_copy_version.grant_gen into memory; writes nothing"),
     "grant-age-watch": ("cell_local", "none", "data Cell past its Grant age ends open streams; reads only memory"),
     "public-link-backfill": ("agency", "none", "Control asks every Cell for its tracking slugs and share keys and "

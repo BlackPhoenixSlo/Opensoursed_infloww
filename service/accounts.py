@@ -452,10 +452,14 @@ async def resume_removals(ids: list[str], *, wait: bool = False) -> None:
         retry = []
         for aid in ids:
             try:
-                remove_pending_session(aid)
-                await clear_creator_files(aid)
-                if await account_purge.purge_account(aid, final_sweep_delay=OFClient.SIGNED_WAIT_S + 1) is None:
-                    raise RuntimeError(f"Creator {aid} cleanup is already running")
+                async with account_purge.purge_lock(aid):
+                    if not await account_purge.still_marked(aid):
+                        log.info("account purge of %s skipped: no longer marked for removal", aid)
+                        continue
+                    remove_pending_session(aid)
+                    await clear_creator_files(aid)
+                    if await account_purge.purge_account(aid, final_sweep_delay=OFClient.SIGNED_WAIT_S + 1) is None:
+                        raise RuntimeError(f"Creator {aid} cleanup is already running")
             except Exception:
                 log.exception("account purge of %s failed", aid)
                 if wait and attempt == max_wait_attempts:
@@ -500,21 +504,22 @@ async def tear_down(account_id: str, *, wait: bool = False, tell_control: bool =
             remove_pending_session(account_id)
     finally:
         if not watches_ready and not keep_mark:
-            if drop_sales_left_at is not None:
-                from sqlalchemy import text as sa_text
-                from db.engine import engine as db_engine
-                from db.models import CreatorSalesArchive
+            async with account_purge.purge_lock(account_id):
+                if drop_sales_left_at is not None:
+                    from sqlalchemy import text as sa_text
+                    from db.engine import engine as db_engine
+                    from db.models import CreatorSalesArchive
 
-                async with db_engine.begin() as conn:
-                    await conn.execute(sa_text(f"DELETE FROM {account_purge.TOMBSTONE} WHERE account_id = :a"),
-                                       {"a": account_id})
-                    await conn.execute(CreatorSalesArchive.__table__.delete().where(
-                        CreatorSalesArchive.account_id == account_id,
-                        CreatorSalesArchive.left_at == drop_sales_left_at,
-                    ))
-                account_purge._pending.discard(account_id)
-            else:
-                await account_purge.clear_mark(account_id)
+                    async with db_engine.begin() as conn:
+                        await conn.execute(sa_text(f"DELETE FROM {account_purge.TOMBSTONE} WHERE account_id = :a"),
+                                           {"a": account_id})
+                        await conn.execute(CreatorSalesArchive.__table__.delete().where(
+                            CreatorSalesArchive.account_id == account_id,
+                            CreatorSalesArchive.left_at == drop_sales_left_at,
+                        ))
+                    account_purge._pending.discard(account_id)
+                else:
+                    await account_purge.clear_mark(account_id)
         elif wait:
             await resume_removals([account_id], wait=True)
         else:

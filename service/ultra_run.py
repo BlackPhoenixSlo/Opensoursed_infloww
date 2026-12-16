@@ -27,6 +27,8 @@ STEP_TIMEOUT_S = 180.0
 _TASKS: dict[str, asyncio.Task | None] = {}
 _CANCEL: set[str] = set()
 _WAIT: dict[str, asyncio.Event] = {}
+RECOVER_RETRY_S = 30.0
+_recover_retry: asyncio.Task | None = None
 
 
 def _plan(row: UltraPlan) -> ud.Plan:
@@ -377,9 +379,37 @@ async def _notify(owner_user_id: str, plan_id: str, text: str, kind: str = "ultr
 
 
 async def recover() -> int:
+    global _recover_retry
+    import relay_leader
+    import send_ops
+    if relay_leader.enabled() and await asyncio.to_thread(send_ops.siblings_alive):
+        log.warning("ultra: another relay is still running; its plans are recovered once it exits")
+        if _recover_retry is None or _recover_retry.done():
+            _recover_retry = asyncio.create_task(_recover_when_alone(), name="ultra-recover-retry")
+        return 0
+    return await _recover_rows()
+
+
+async def _recover_when_alone() -> None:
+    import send_ops
+    while True:
+        await asyncio.sleep(RECOVER_RETRY_S)
+        try:
+            if await asyncio.to_thread(send_ops.siblings_alive):
+                continue
+            if n := await _recover_rows():
+                log.warning("ultra: %d running plan(s) marked interrupted", n)
+            return
+        except Exception:
+            log.exception("ultra plan recovery failed; retrying")
+
+
+async def _recover_rows() -> int:
+    import ultra_plan
+    mine = [*_TASKS, *ultra_plan._TASKS]
     async with get_session() as s:
         rows = (await s.execute(select(UltraPlan).where(
-            UltraPlan.status.in_(sorted(ud.LIVE))))).scalars().all()
+            UltraPlan.status.in_(sorted(ud.LIVE)), UltraPlan.id.not_in(mine)))).scalars().all()
         for row in rows:
             row.status, states = ud.recovered(row.status, json.loads(row.step_states))
             row.step_states, row.finished_at = json.dumps(states), datetime.utcnow()

@@ -9,7 +9,7 @@ vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: scopeA
 vi.mock("@/hooks/useEmployeeKey", () => ({ usePrincipalId: () => principalId }));
 
 import { useFlag, useFlags } from "@/components/shell/useFlags";
-import { makeTestQueryClient, settled } from "@/test-utils";
+import { makeTestQueryClient } from "@/test-utils";
 import { appliedQuery, useAppliedSettings, type AppliedSettings, type FeatureFlags } from "./appliedSettings";
 import { resetCellFlagForTests } from "./cellFlag";
 import { forgetCellMap } from "./cellMap";
@@ -157,12 +157,10 @@ describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker 
     cellsOn();
     scopeAccount = "10";
     const ctl = deferred<AppliedSettings>();
-    let dataResolved = false;
     vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
       if (path === "/auth/cells") return MAP;
       if (path === "/admin/settings/applied?scope_account=10" && ctx?.cellId === "s01") return ctl.promise;
       if (path === "/admin/settings/applied" && ctx?.accountId === "10") {
-        dataResolved = true;
         return {
           ...applied({ leak_tracker: false }, true),
           permissions: { enforced: true, pages: ["chat"], scope: "self", denied_actions: ["chat#send"] },
@@ -173,9 +171,7 @@ describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker 
 
     const { wrapper } = makeWrapper();
     const { result } = renderHooks(wrapper);
-    await waitFor(() => expect(dataResolved).toBe(true));
-    await settled();
-    expect(result.current.settings.isPending).toBe(false);
+    await waitFor(() => expect(result.current.settings.isPending).toBe(false));
     expect(result.current.settings.data?.permissions.denied_actions).toEqual(["chat#send"]);
     expect(result.current.settings.data?.messaging.ai_translation).toBe(true);
     expect(result.current.fanslyFlag).toBe(true);

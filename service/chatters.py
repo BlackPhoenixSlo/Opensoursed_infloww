@@ -23,6 +23,7 @@ import chatter_identity_cache as identity_cache
 import events
 import platforms
 import shared_refresher
+from boot_defer import PROBE_PATHS
 from account_security import (
     TwoFactorChallenge,
     challenge_for,
@@ -746,7 +747,7 @@ def _chatter_allowed_admin(path: str, method: str) -> bool:
 
 async def chatter_session_middleware(request: Request, call_next):
     _request_chatter.set(None)
-    if request.url.path == "/livez":
+    if request.url.path in PROBE_PATHS:
         return await call_next(request)
     from auth import _ACTOR
     cookie = None if _ACTOR is not None and _ACTOR.data() else request.cookies.get(COOKIE_NAME)

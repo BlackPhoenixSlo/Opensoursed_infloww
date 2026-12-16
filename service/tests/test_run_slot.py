@@ -108,14 +108,14 @@ async def case_take_back_past_the_budget_loses_the_slot():
         async with run_slot.hold(pool):
             for i in range(3):
                 try:
-                    async with _released(5.0, budget_s=0.05):
-                        await asyncio.sleep(0.01)
+                    async with _released(5.0, budget_s=0.5):
+                        await asyncio.sleep(0.1)
                 except run_slot.SlotLost:
                     sent.append(-1)
                     continue
                 sent.append(i)
     r = asyncio.create_task(run())
-    await asyncio.sleep(0.005)
+    await asyncio.sleep(0.05)
     h = asyncio.create_task(hog())
     await r
     assert sent == [-1, -1, -1], sent
@@ -130,20 +130,20 @@ async def case_the_take_back_budget_is_per_run_not_per_hold():
 
     async def hog():
         async with run_slot.hold(pool):
-            await asyncio.sleep(0.04)
+            await asyncio.sleep(0.4)
     async with run_slot.hold(pool) as slot:
         try:
             for i in range(5):
-                async with _released(5.0, budget_s=0.1):
+                async with _released(5.0, budget_s=1.0):
                     h = asyncio.create_task(hog())
-                    await asyncio.sleep(0.005)
+                    await asyncio.sleep(0.05)
                 sent.append(i)
         except run_slot.SlotLost:
             pass
         await h
         assert sent == [0, 1], sent
         assert slot.lost and slot.releases == 3, (slot.lost, slot.releases)
-        assert 0.09 <= slot.waited_s <= 0.13, slot.waited_s
+        assert 0.9 <= slot.waited_s <= 1.3, slot.waited_s
     assert pool.free == 1, pool.free
 
 

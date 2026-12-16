@@ -18,6 +18,7 @@ SCRAPE_GRACE_S = 60
 SOURCE = "full_ai_catchup"
 BOOT_DELAY_S = 60
 RECONNECT_DELAY_S = 10
+RESCAN_S = 60
 
 _sleep = asyncio.sleep
 _tasks: dict[str, asyncio.Task] = {}
@@ -148,7 +149,19 @@ def stop(account_id: str) -> None:
         task.cancel()
 
 
-async def boot() -> None:
+async def boot(delay_s: float = BOOT_DELAY_S) -> None:
     from automations import full_ai_live
     for aid in sorted(await full_ai_live.live_accounts()):
-        start(aid, BOOT_DELAY_S)
+        if aid not in _tasks:
+            start(aid, delay_s)
+
+
+async def run() -> None:
+    delay = BOOT_DELAY_S
+    while True:
+        try:
+            await boot(delay)
+        except Exception:
+            log.warning("full_ai_catchup_scan_failed", exc_info=True)
+        delay = 0
+        await _sleep(RESCAN_S)

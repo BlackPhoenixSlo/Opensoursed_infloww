@@ -17,6 +17,7 @@ from starlette.routing import Mount, WebSocketRoute  # noqa: E402
 
 import accounts as account_registry  # noqa: E402
 import auth  # noqa: E402
+import boot_defer  # noqa: E402
 import chatters  # noqa: E402
 import owner_tokens  # noqa: E402
 import server  # noqa: E402
@@ -300,7 +301,8 @@ def case_every_route_refused() -> None:
             pairs = [("GET", route.path + "/x")]
         else:
             path = _PARAM.sub(lambda m: _SAMPLE.get(m.group(2) or "", "x1"), route.path)
-            pairs = [(m, path) for m in sorted(route.methods) if (m, route.path) not in allowed]
+            pairs = [(m, path) for m in sorted(route.methods)
+                     if (m, route.path) not in allowed and route.path not in boot_defer.PROBE_PATHS]
         for method, path in pairs:
             body = None if method in ("GET", "HEAD", "DELETE") else b"{}"
             r = client.request(method, path, content=body, headers=_bearer(tok))

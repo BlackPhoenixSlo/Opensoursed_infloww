@@ -77,6 +77,7 @@ const sends = guardCounter();
 const drafts = guardCounter();
 export const holdStaleReload = sends.hold;
 export const holdDraftExtras = drafts.hold;
+export const reloadHeld = () => sends.active() || drafts.active() || sendStash.size() > 0;
 
 export function staleGuards(now = Date.now(), checkDialog = true) {
   return {

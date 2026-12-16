@@ -476,6 +476,7 @@ if _LEGACY or (_CELLS and cell_mode.role() == "data"):
     app.include_router(public_links.cell_router)
 if _CELLS and cell_mode.is_control():
     import agency_copy  # noqa: E402
+    import cell_creator_names  # noqa: E402
     import cell_notices  # noqa: E402
     import creator_reservations  # noqa: E402
     import leak_cells  # noqa: E402
@@ -483,6 +484,7 @@ if _CELLS and cell_mode.is_control():
     import proxy_binding_control  # noqa: E402
     import public_links  # noqa: E402
     app.include_router(agency_copy.router)
+    app.include_router(cell_creator_names.router)
     app.include_router(cell_notices.router)
     app.include_router(creator_reservations.router)
     app.include_router(leak_cells.router)
@@ -729,12 +731,23 @@ async def _account_context(request: Request, call_next):
 _PUBLIC_PREFIXES = ("/auth/", "/chatter/", "/t/", "/share/")
 
 
+def _cell_bearer(request: Request) -> bool:
+    if not (_CELLS and cell_mode.is_control()):
+        return False
+    import agency_copy
+    import creator_reservations
+    path, authorization = request.url.path, request.headers.get("authorization")
+    if path.startswith("/fleet/"):
+        return agency_copy.caller(authorization) is not None
+    return path == creator_reservations.HANDOFF_PATH and creator_reservations.handoff_caller(authorization)
+
+
 @_http_hooks.add
 async def _share_token_gate(request: Request, call_next):
     share_token = _effective_share_token()
     if not share_token or (_CELLS and request.url.path == "/api/cell/hold"):
         return await call_next(request)
-    if request.url.path == "/health" or request.url.path == "/livez":
+    if request.url.path == "/health" or request.url.path in boot_defer.PROBE_PATHS:
         return await call_next(request)
     # The hub and /database check their own cookie / token on every route.
     if _support_or_db_owns(request.url.path):
@@ -756,6 +769,8 @@ async def _share_token_gate(request: Request, call_next):
     if _LEGACY and cell_mode.front() and actor_token.verify(request.cookies.get(actor_token.COOKIE) or "")[0]:
         return await call_next(request)
     if _owner_tokens.bearer(request.headers.get("authorization")):
+        return await call_next(request)
+    if _cell_bearer(request):
         return await call_next(request)
     if request.query_params.get("t") == share_token:
         resp = await call_next(request)
@@ -1068,6 +1083,7 @@ class _PumpRun:
     started: float
     restarts: int = 0
     due: float | None = None
+    session: tuple[int, int] | None = None
 
 
 _pump_runs: dict[str, _PumpRun] = {}
@@ -1197,7 +1213,8 @@ def _start_account_pump(account_id: str) -> None:
 
 
 def _do_start_account_pump(account_id: str) -> None:
-    if _CELLS and str(account_id) not in cell_mode.owned_ids():
+    import relay_leader
+    if relay_leader.is_follower() or (_CELLS and str(account_id) not in cell_mode.owned_ids()):
         return
     task = _account_pumps.get(account_id)
     if task and not task.done():
@@ -1207,8 +1224,17 @@ def _do_start_account_pump(account_id: str) -> None:
             _ws_pump_for_account(account_id), name=f"ws-pump-{account_id}",
         )
     old = _pump_runs.get(account_id)
-    _pump_runs[account_id] = _PumpRun(_time_mod.monotonic(), old.restarts if old else 0)
+    _pump_runs[account_id] = _PumpRun(_time_mod.monotonic(), old.restarts if old else 0,
+                                      session=_session_stamp(account_id))
     task.add_done_callback(functools.partial(_on_pump_exit, account_id))
+
+
+def _session_stamp(account_id: str) -> tuple[int, int] | None:
+    try:
+        st = (account_registry.account_dir(account_id) / platforms.ONLYFANS.session_file).stat()
+    except (OSError, ValueError):
+        return None
+    return st.st_mtime_ns, st.st_size
 
 
 def _on_pump_exit(account_id: str, task: asyncio.Task) -> None:
@@ -1318,6 +1344,11 @@ async def _reconcile_pumps() -> None:
     if _CELLS:
         with_session = cell_mode.owned_only(with_session)
     parked = set(await account_health.dead_session_map())
+    for aid, run in list(_pump_runs.items()):
+        if run.session != _session_stamp(aid):
+            log.info("ws-pump[%s]: session changed on disk, reloading the client", aid)
+            _invalidate_client(aid)
+            _do_stop_account_pump(aid)
     done = {aid: t.done() for aid, t in _account_pumps.items()}
     now = _time_mod.monotonic()
     for act in pump_reconcile.reconcile(with_session, off, parked, done):
@@ -1389,40 +1420,56 @@ async def _park_deactivated_proxies(off: frozenset[str]) -> None:
             log.exception("could not park proxy for deactivated Creator %s", aid)
 
 
+@dataclass
+class _Boot:
+    is_test: bool
+    error_groups_on: bool = False
+    db_ok: bool = False
+    ledger: bool = False
+    purges: list[str] | None = None
+    gate_loaded: bool = False
+
+
 @app.on_event("startup")
 async def _start_event_pumps() -> None:
-    global _supervisor_task, _tx_ingest_task, _tx_fast_task, _automation_exec_task, _main_loop
+    import relay_leader
+    b = await _boot_always()
+    lock = None if b.is_test else relay_leader.lock_path(sync_database_url())
+
+    async def _lead() -> None:
+        if lock is not None:
+            try:
+                b.purges = await account_purge.reload_pending()
+            except Exception:
+                b.purges = None
+                log.exception("pending Creator purges not re-read: removed Creators keep their rows until the next start")
+        await _boot_recover(b)
+        await _boot_leader(b)
+
+    if lock is None:
+        relay_leader.lead_now()
+        await _lead()
+    else:
+        relay_leader.start(lock, _lead)
+
+
+@app.on_event("shutdown")
+async def _stop_leader_wait() -> None:
+    import relay_leader
+    relay_leader.stop()
+
+
+async def _boot_always() -> _Boot:
+    global _main_loop
     _main_loop = asyncio.get_running_loop()
     from of_session_registry import Registry
     Registry.instance()
     _sse_events.STATS["started_at"] = _time_mod.time()
 
     try:
-        _sync_proxy_pool()
-    except Exception:
-        log.exception("Inflowwww proxy pool sync failed — pool unchanged")
-    try:
         proxy_registry.seed_external()
     except Exception:
         log.exception("proxy registry seed failed")
-
-    # Boot alone is not a schedule (carriers are 30 days out, the container runs for weeks): also hourly. Best-effort: a sweep failure must never stop boot.
-    async def _vault_sweep_once() -> None:
-        try:
-            import vault_upload
-            res = await asyncio.to_thread(vault_upload.sweep, _load_client)
-            if res.get("carriers_failed"):
-                log.error("vault sweep: %d orphaned carrier(s) could NOT be "
-                          "deleted — check scheduled posts", res["carriers_failed"])
-        except Exception as e:  # noqa: BLE001
-            log.warning("vault sweep failed: %s", e)
-
-    async def _vault_sweep_loop(gate_loaded: bool) -> None:
-        while True:
-            if gate_loaded and (off := account_health.write_gate_snapshot()):
-                await _park_deactivated_proxies(off)
-            await _vault_sweep_once()
-            await asyncio.sleep(3600)
 
     # /img holds one thread per open stream; the default ~40-thread pool exhausted into ECONNRESET storms.
     try:
@@ -1444,15 +1491,14 @@ async def _start_event_pumps() -> None:
         log.exception("could not resize asyncio default executor — default is min(32, cpus+4)")
 
     from automations._common import test_mode
-    is_test = test_mode()
+    b = _Boot(is_test=test_mode())
     import error_groups
-    error_groups_on = not is_test and error_groups.install()
-    if not is_test:
+    b.error_groups_on = not b.is_test and error_groups.install()
+    if not b.is_test:
         boot_defer.arm()
 
     # Must precede pump spawn: the SSE writer inserts event_inbox rows from the first event.
     import send_ops
-    replay_before = None
     try:
         try:
             await db_init()
@@ -1460,18 +1506,15 @@ async def _start_event_pumps() -> None:
             send_ops.mark_db_failed()
             raise
         log.info("db ready (DATABASE_URL=%s)", _redact(os.environ.get("DATABASE_URL", "(default)")))
-        import tracking_stats
-        _spawn_bg(boot_defer.after_ready(tracking_stats.classify_old_rows_background, sync_database_url()), "tracking-click-classify")
-        if not _CELLS or not cell_mode.is_control():
-            replay_before = datetime.utcnow()
+        b.db_ok = True
     except Exception:
         log.exception("db_init failed — relay will run but SSE/inbox writes will error")
     if not sync_database_url().startswith("sqlite:///"):
         log.warning("Send ledger not installed: the database is not SQLite, so every ledger claim refuses")
     else:
         try:
-            n = await asyncio.to_thread(send_ops.install, sync_database_url())
-            log.info("Send ledger: %d open Send claims turned uncertain at boot", n)
+            await asyncio.to_thread(send_ops.install, sync_database_url())
+            b.ledger = True
         except Exception:
             log.critical("SEND LEDGER INSTALL FAILED: every ledger claim refuses 503 claim_failed; "
                          "it retries on the next start", exc_info=True)
@@ -1480,19 +1523,19 @@ async def _start_event_pumps() -> None:
         import cell_hold
         import restore_reconcile
         restore_reconcile.install(sync_database_url())
-        await cell_hold.boot(sync_database_url())
+        cell_hold.open_store(sync_database_url())
         import agency_copy
+        import cell_creator_names
         import creator_links
         import creator_reservations
-        import left_creators
         role = cell_mode.role()
         creator_links.install(sync_database_url())
         if role == "control":
             import public_links
             creator_reservations.install(sync_database_url())
+            cell_creator_names.install(agency_copy.db_path(sync_database_url()))
             proxy_binding_control.install(agency_copy.db_path(sync_database_url()))
             public_links.install(sync_database_url())
-            _spawn_bg(public_links.backfill_forever(), "public-link-backfill")
         log.info("Cells: agency copy %s triggers %s", role, agency_copy.install(sync_database_url(), role))
         if role == "control":
             agency_copy.read_control_gen(agency_copy.db_path(sync_database_url()))
@@ -1511,30 +1554,16 @@ async def _start_event_pumps() -> None:
             log.info("Cells: grant age %s (max %.0f s)", "none (no confirmed copy)" if age is None else f"{age:.0f} s",
                      agency_copy.max_grant_age_s())
             _spawn_bg(agency_copy.watch_grant_age(), "grant-age-watch")
-            if os.environ.get("OI_CELL_CONTROL_URL"):
-                _spawn_bg(agency_copy.poll_forever(agency_copy.db_path(sync_database_url())), "agency-copy-poll")
-                _spawn_bg(creator_reservations.retry_activations(), "reservation-activation-retry")
-                _spawn_bg(proxy_registry.sync_bindings_forever(), "proxy-binding-inventory")
-                _spawn_bg(left_creators.resend_legacy_leaves(agency_copy.db_path(sync_database_url())), "creator-leave-resend")
-                import cell_notices
-                _spawn_bg(cell_notices.forward_forever(), "bell-notices-to-control")
-                import s4s_cells
-                _spawn_bg(s4s_cells.sync_forever(), "s4s-sync")
-            else:
+            if not os.environ.get("OI_CELL_CONTROL_URL"):
                 log.error("Cells: OI_CELL_CONTROL_URL unset: this data Cell never receives the Agency copy")
 
-    if replay_before is not None:
-        import fanvue_webhook_api as _fanvue_webhook_api
-        _spawn_bg(boot_defer.after_ready(_fanvue_webhook_api.replay_unapplied, replay_before), "fanvue-webhook-replay")
-
     try:
-        purges = await account_purge.load_pending()
+        b.purges = await account_purge.load_pending()
     except Exception:
         log.exception("pending Creator purges not loaded: removed Creators keep their rows until the next start")
         if _CELL_BOOT:
             await asyncio.to_thread(chat_window.drop_snapshot)
     else:
-        _spawn_bg(boot_defer.after_ready(account_registry.resume_removals, purges), "account-purge-resume")
         await _restore_chat_list_windows()
 
     import runtime_switches
@@ -1548,10 +1577,8 @@ async def _start_event_pumps() -> None:
         await account_health.load_write_gate()
     except Exception:
         log.exception("deactivated Creators not loaded: their OF writes are NOT refused until a restart")
-        gate_loaded = False
     else:
-        gate_loaded = True
-    _spawn_bg(boot_defer.after_ready(_vault_sweep_loop, gate_loaded), "vault-sweep")
+        b.gate_loaded = True
 
     try:
         from seeds.funnels import seed_defaults_once
@@ -1582,6 +1609,59 @@ async def _start_event_pumps() -> None:
         log.critical("FANVUE PAGES MIGRATION FAILED: stored roles hide the Fanvue Manager links their "
                      "OnlyFans pages showed; it retries on the next start", exc_info=True)
 
+    if _CELLS:
+        import cell_stats
+        cell_stats.instrument(importlib.import_module("db.engine")._SpillQueuePool)
+
+    if b.is_test:
+        return b
+
+    # Before pumps spawn, else the first event burst takes the unbounded create_task fallback in events.handle_event.
+    _start_persist_worker()
+
+    if b.error_groups_on:
+        _spawn_bg(boot_defer.after_ready(error_groups.flush_forever), "error-groups-flush")
+
+    loop_now = asyncio.get_running_loop()
+    boot_defer.on_ready("live-rev-refresh", lambda: loop_now.run_in_executor(None, live_rev.refresh))
+
+    import of_learned_words
+    if of_learned_words.enabled():
+        asyncio.create_task(boot_defer.after_ready(of_learned_words.reload_loop), name="of-learned-words")
+    return b
+
+
+async def _boot_recover(b: _Boot) -> None:
+    replay_before = datetime.utcnow()
+    try:
+        _sync_proxy_pool()
+    except Exception:
+        log.exception("Inflowwww proxy pool sync failed — pool unchanged")
+    try:
+        proxy_registry.seed_external()
+    except Exception:
+        log.exception("proxy registry seed failed")
+
+    if b.ledger:
+        import send_ops
+        try:
+            n = await asyncio.to_thread(send_ops.recover_orphans)
+            log.info("Send ledger: %d open Send claims turned uncertain at boot", n)
+        except Exception:
+            log.critical("SEND LEDGER RECOVERY FAILED: open Send claims of dead relays stay claimed; "
+                         "it retries on the next start", exc_info=True)
+    if _CELLS:
+        import cell_hold
+        await cell_hold.boot(sync_database_url())
+
+    if b.db_ok and (not _CELLS or not cell_mode.is_control()):
+        import fanvue_webhook_api as _fanvue_webhook_api
+        _spawn_bg(boot_defer.after_ready(_fanvue_webhook_api.replay_unapplied, replay_before),
+                  "fanvue-webhook-replay")
+
+    if b.purges is not None:
+        _spawn_bg(boot_defer.after_ready(account_registry.resume_removals, b.purges), "account-purge-resume")
+
     try:
         import ultra_run
         n = await ultra_run.recover()
@@ -1590,24 +1670,79 @@ async def _start_event_pumps() -> None:
     except Exception:
         log.exception("ultra plan recovery failed: running plans stay running until the next start")
 
+    async def _promo_notices() -> None:
+        try:
+            import promo_create_guard
+            await promo_create_guard.fence_notices()
+            await promo_create_guard.duplicate_notices()
+        except Exception:
+            log.exception("promo fence notices failed")
+
+    await boot_defer.run_or_defer("promo-fence-notices", _promo_notices)
+
+
+async def _boot_leader(b: _Boot) -> None:
+    global _supervisor_task, _tx_ingest_task, _tx_fast_task, _automation_exec_task
+
+    # Boot alone is not a schedule (carriers are 30 days out, the container runs for weeks): also hourly. Best-effort: a sweep failure must never stop boot.
+    async def _vault_sweep_once() -> None:
+        try:
+            import vault_upload
+            res = await asyncio.to_thread(vault_upload.sweep, _load_client)
+            if res.get("carriers_failed"):
+                log.error("vault sweep: %d orphaned carrier(s) could NOT be "
+                          "deleted — check scheduled posts", res["carriers_failed"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("vault sweep failed: %s", e)
+
+    async def _vault_sweep_loop(gate_loaded: bool) -> None:
+        while True:
+            if gate_loaded and (off := account_health.write_gate_snapshot()):
+                await _park_deactivated_proxies(off)
+            await _vault_sweep_once()
+            await asyncio.sleep(3600)
+
+    if b.db_ok:
+        import tracking_stats
+        _spawn_bg(boot_defer.after_ready(tracking_stats.classify_old_rows_background, sync_database_url()), "tracking-click-classify")
+    if _CELLS:
+        role = cell_mode.role()
+        if role == "control":
+            import public_links
+            _spawn_bg(public_links.backfill_forever(), "public-link-backfill")
+        if role == "data" and os.environ.get("OI_CELL_CONTROL_URL"):
+            import agency_copy
+            import creator_reservations
+            import left_creators
+            _spawn_bg(agency_copy.poll_forever(agency_copy.db_path(sync_database_url())), "agency-copy-poll")
+            _spawn_bg(creator_reservations.retry_activations(), "reservation-activation-retry")
+            _spawn_bg(proxy_registry.sync_bindings_forever(), "proxy-binding-inventory")
+            _spawn_bg(left_creators.resend_legacy_leaves(agency_copy.db_path(sync_database_url())), "creator-leave-resend")
+            import cell_notices
+            _spawn_bg(cell_notices.forward_forever(), "bell-notices-to-control")
+            import cell_creator_names
+            _spawn_bg(cell_creator_names.push_forever(), "creator-names-to-control")
+            import s4s_cells
+            _spawn_bg(s4s_cells.sync_forever(), "s4s-sync")
+
+    _spawn_bg(boot_defer.after_ready(_vault_sweep_loop, b.gate_loaded), "vault-sweep")
+
+    if _CELLS:
+        import cell_stats
+        from sqlalchemy.engine import make_url
+        url = make_url(importlib.import_module("db.engine").DATABASE_URL)
+        if url.get_backend_name() == "sqlite" and url.database:
+            cell_stats.start(Path(url.database).parent / cell_stats.FILE)
+
     # MUST stay AFTER db_init: everything below is spawn/network work tests skip, and moving this above leaves the schema uninitialized.
-    if is_test:
+    if b.is_test:
         log.info("CHATTERLY_TEST_MODE=1 — skipping pump/supervisor/network spawns")
         return
-
-    # Before pumps spawn, else the first event burst takes the unbounded create_task fallback in events.handle_event.
-    _start_persist_worker()
-
-    if error_groups_on:
-        _spawn_bg(boot_defer.after_ready(error_groups.flush_forever), "error-groups-flush")
 
     _supervisor_task = asyncio.create_task(_pump_supervisor(), name="pump-supervisor")
 
     import shared_refresher
     shared_refresher.start()
-
-    loop_now = asyncio.get_running_loop()
-    boot_defer.on_ready("live-rev-refresh", lambda: loop_now.run_in_executor(None, live_rev.refresh))
 
     from storyboard import _storyboard_evictor_loop
     asyncio.create_task(boot_defer.after_ready(_storyboard_evictor_loop), name="storyboard-evictor")
@@ -1617,10 +1752,6 @@ async def _start_event_pumps() -> None:
 
     from diag_api import _perflog_evictor_loop
     asyncio.create_task(boot_defer.after_ready(_perflog_evictor_loop), name="perflog-evictor")
-
-    import of_learned_words
-    if of_learned_words.enabled():
-        asyncio.create_task(boot_defer.after_ready(of_learned_words.reload_loop), name="of-learned-words")
 
     import db_retention
     asyncio.create_task(boot_defer.after_ready(db_retention._payload_size_cap_loop), name="payload-size-cap")
@@ -1680,19 +1811,6 @@ async def _start_event_pumps() -> None:
                                      first_after_s=online_ids.WARM_TICK_S), "online-ids-warm")
 
 
-if _CELLS:
-    @app.on_event("startup")
-    async def _start_cell_stats() -> None:
-        import importlib
-        import cell_stats
-        from sqlalchemy.engine import make_url
-        eng = importlib.import_module("db.engine")
-        cell_stats.instrument(eng._SpillQueuePool)
-        url = make_url(eng.DATABASE_URL)
-        if url.get_backend_name() == "sqlite" and url.database:
-            cell_stats.start(Path(url.database).parent / cell_stats.FILE)
-
-
 @app.on_event("startup")
 async def _start_push() -> None:
     async def _run() -> None:
@@ -1703,19 +1821,6 @@ async def _start_push() -> None:
             log.exception("push_send start failed; push off")
 
     await boot_defer.run_or_defer("push-start", _run)
-
-
-@app.on_event("startup")
-async def _promo_fence_notices() -> None:
-    async def _run() -> None:
-        try:
-            import promo_create_guard
-            await promo_create_guard.fence_notices()
-            await promo_create_guard.duplicate_notices()
-        except Exception:
-            log.exception("promo fence notices failed")
-
-    await boot_defer.run_or_defer("promo-fence-notices", _run)
 
 
 @app.on_event("startup")
@@ -2827,10 +2932,19 @@ def livez(cell: str | None = None):
     auth required (same exemption as /health from the share-token gate).
 
     `?cell=` asks whether this Cell can send now; the plain probe answers before egress opens."""
+    import relay_leader
     if cell is None:
-        return {"ok": True}
+        return {"ok": True, "leader": relay_leader.is_leader()}
     import send_ops
-    return {"ok": True, **send_ops.readiness(cell)}
+    return {"ok": True, "leader": relay_leader.is_leader(), **send_ops.readiness(cell)}
+
+
+@app.get("/readyz")
+def readyz():
+    import send_ops
+    if relay_drain.draining() or send_ops.terminating():
+        return JSONResponse({"ok": False}, status_code=503)
+    return {"ok": True}
 
 
 # The budget is not a cancel: c.me() blocks in a worker thread and outlives task cancellation, so asyncio.wait(timeout=) only stops WAITING; each probe frees its slot when it really finishes. Deliberately not near a healthy probe's 0.60s: OFClient.timeout_s is 30s with retries, and a tight budget would flag slow-but-fine sessions.

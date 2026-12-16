@@ -151,11 +151,10 @@ def has_table() -> bool:
 
 
 def restart() -> int:
-    import send_ops
     import sends_inflight
     with sends_inflight._lock:
         sends_inflight._open.clear()
-    return send_ops.install(SYNC_URL)
+    return _harness.send_restart(SYNC_URL)
 
 
 def err(body) -> str | None:

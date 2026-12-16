@@ -4,10 +4,16 @@ import "./globals.css";
 import { useEffect } from "react";
 
 import { EmptyState } from "@/components/ui/EmptyState";
+import { flushChatDrafts } from "@/lib/chatDrafts";
+import { reloadOnStaleChunk } from "@/lib/chunkReload";
 import { reportError } from "@/lib/errorReporter";
+import { reloadHeld } from "@/lib/staleTab";
 
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  useEffect(() => { reportError(error, "react-render", { scope: "global" }); }, [error]);
+  useEffect(() => {
+    reportError(error, "react-render", { scope: "global" });
+    reloadOnStaleChunk(error, { flush: flushChatDrafts, held: reloadHeld });
+  }, [error]);
   let theme: "light" | undefined;
   try { if (localStorage.getItem("chatterly:theme") === "light") theme = "light"; } catch { /* no storage (server, blocked): dark */ }
   return (

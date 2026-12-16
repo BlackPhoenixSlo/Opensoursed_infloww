@@ -1,4 +1,4 @@
-{"openapi_sha1": "f3616155a3dc24f9927afeb6353e19d7e3c6d041",
+{"openapi_sha1": "33a41b285cffb314bf31979f552d31db7a2d5bce",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -466,6 +466,7 @@
   ["GET", "/admin/secrets", "admin_secrets_status"],
   ["PUT", "/admin/secrets", "admin_secrets_set"],
   ["GET", "/livez", "livez"],
+  ["GET", "/readyz", "readyz"],
   ["GET", "/health", "health"],
   ["GET", "/api/of/v2/users/me", "users_me"],
   ["GET", "/admin/streams", "admin_streams"],

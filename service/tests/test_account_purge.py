@@ -399,7 +399,7 @@ async def case_data_cell_leaves_control_owned_grants_and_blanks_the_stub():
         await account_purge.mark(aid)
         await account_purge.purge_account(aid, final_sweep_delay=0)
         left = _refs(aid)
-        frozen = {t for t in agency_copy.COPIED if t in account_purge.PURGE}
+        frozen = {t for t in agency_copy.COPIED if t in account_purge.PURGE or t in account_purge.NULL}
         assert set(left) - frozen == {"accounts"}, left
         assert left["user_accounts"] == grants, left
         with contextlib.closing(_db()) as db:

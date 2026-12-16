@@ -253,3 +253,4 @@ scripts/assistant_draft_eval/results/
 .scratch/fansly-mirror-check/
 .pytest_cache/
 .ruff_cache/
+service/relay-boot/

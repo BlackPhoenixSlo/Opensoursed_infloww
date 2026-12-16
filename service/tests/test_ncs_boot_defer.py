@@ -11,6 +11,7 @@ from unittest.mock import patch  # noqa: E402
 
 import badge_reads  # noqa: E402
 import push_send  # noqa: E402
+import relay_leader  # noqa: E402
 import server  # noqa: E402
 import shared_refresher  # noqa: E402
 import vault_upload  # noqa: E402
@@ -102,6 +103,7 @@ def case_no_pump_or_warmer_starts_before_first_screen():
 
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(_common, "test_mode", lambda: False))
+            stack.enter_context(patch.object(relay_leader, "lock_path", lambda _url: None))
             stack.enter_context(patch.object(server, "_sync_proxy_pool", lambda: None))
             stack.enter_context(patch.object(server.account_registry, "list_accounts",
                                              lambda include_watchers=False: [{"id": "acc1", "has_session": True}]))
@@ -134,7 +136,6 @@ def case_no_pump_or_warmer_starts_before_first_screen():
             try:
                 await _hook("_start_event_pumps")()
                 await _hook("_start_push")()
-                await _hook("_promo_fence_notices")()
                 await asyncio.sleep(0.05)
 
                 assert events == [], f"background work ran before first screen: {events}"

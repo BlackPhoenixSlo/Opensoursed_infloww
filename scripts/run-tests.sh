@@ -41,11 +41,17 @@ checks() {
     echo "no comment budget in this repo; skipped"
   fi
 
+  echo "──────── Index gate ────────"
+  "$CPY" "$ROOT/scripts/index_gate.py" --check || rc=1
+
   echo "──────── Cell scope ────────"
   "$CPY" "$ROOT/scripts/cell_scope_check.py" || rc=1
 
   echo "──────── Scripts (scripts/tests) ────────"
-  "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "$ROOT/scripts/tests/test_alerting.py" "$ROOT/scripts/tests/test_dm_peak_rates.py" "$ROOT/scripts/tests/test_laptop_guards.py" "$ROOT/scripts/tests/test_run_tests_parallel.py" "$ROOT/scripts/verify-app/test_verify_app_fanvue.py" || rc=1
+  "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "$ROOT/scripts/tests/test_alerting.py" "$ROOT/scripts/tests/test_dm_peak_rates.py" "$ROOT/scripts/tests/test_index_gate.py" "$ROOT/scripts/tests/test_laptop_guards.py" "$ROOT/scripts/tests/test_run_tests_parallel.py" "$ROOT/scripts/verify-app/test_verify_app_fanvue.py" || rc=1
+
+  echo "──────── Deploy (deploy/tests) ────────"
+  "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "$ROOT/deploy/tests" || rc=1
 
   [ -n "$PATTERN" ] && return "$rc"
   if [ ! -x "$PY" ]; then

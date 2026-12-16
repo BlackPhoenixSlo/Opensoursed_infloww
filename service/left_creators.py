@@ -267,18 +267,22 @@ async def leave_via_control(account_id: str, platform: str, by_user_id: str) -> 
                 raise cell_mode.refusal(409, "stale", account_id=account_id)
             wire = {**sales, "csv_gz": base64.b64encode(sales["csv_gz"]).decode()}
         await _ask_control(account_id, platform, by_user_id, gen, wire)
-        async with account_purge.write_guard(account_id, require_registered=False):
-            here = accounts.get_account(account_id) is not None
-            if not here:
+        try:
+            async with account_purge.write_guard(account_id, require_registered=False):
+                here = accounts.get_account(account_id) is not None
+                if not here:
+                    return Leave(account_id=account_id, platform=platform, by_user_id=by_user_id,
+                                 here=False, data_cell=True)
+                if watermark is not None:
+                    cur_wm = await _current_watermark(account_id)
+                    if cur_wm != watermark and any(cur_wm):
+                        continue
+                await account_purge.mark(account_id)
                 return Leave(account_id=account_id, platform=platform, by_user_id=by_user_id,
-                             here=False, data_cell=True)
-            if watermark is not None:
-                cur_wm = await _current_watermark(account_id)
-                if cur_wm != watermark and any(cur_wm):
-                    continue
-            await account_purge.mark(account_id)
+                             here=True, data_cell=True)
+        except account_purge.AccountWriteConflict:
             return Leave(account_id=account_id, platform=platform, by_user_id=by_user_id,
-                         here=True, data_cell=True)
+                         here=False, data_cell=True)
     raise cell_mode.refusal(409, "sales_changed", account_id=account_id)
 
 

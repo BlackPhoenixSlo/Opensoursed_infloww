@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert
 from starlette.concurrency import run_in_threadpool
 
+import cell_mode
 import vault_settings
 from agency_context import AgencyContext, agency_context
 from chatters import allowed_folder_ids_for_chatter
@@ -31,7 +32,7 @@ async def _context(account_id: str, *, edit: bool = False) -> AgencyContext:
     ctx = await agency_context(account_id=account_id)
     if (edit and not ctx.is_owner) or await allowed_folder_ids_for_chatter(account_id) is not None:
         raise HTTPException(403, "Category icons are outside your folder permissions")
-    if edit and not await vault_settings.on(account_id, "standard_folders"):
+    if edit and not cell_mode.is_control() and not await vault_settings.on(account_id, "standard_folders"):
         raise HTTPException(404, "Standard folders are off for this Creator")
     return ctx
 

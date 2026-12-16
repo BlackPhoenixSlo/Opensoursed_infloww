@@ -782,6 +782,25 @@ async def case_manual_mass_claim_covers_auto_exclude():
         assert [(r["state"], r["attempts"]) for r in row] == [("sent", 1)], row
 
 
+async def case_boot_waits_off_the_loop_for_a_write_that_needs_the_loop_to_commit():
+    import asyncio
+    import cell_hold
+    import cell_mode
+    from sqlalchemy import text
+    from _send_kill_cell import restart
+    from db.engine import get_session
+
+    with cells():
+        restart()
+        cell_mode.install_meta(SYNC_URL)
+        async with get_session() as s:
+            await s.execute(text("UPDATE cell_meta SET last_data_gen = last_data_gen"))
+            boot = asyncio.create_task(cell_hold.boot(SYNC_URL))
+            await asyncio.sleep(0.5)
+            assert not boot.done(), boot.exception()
+        await asyncio.wait_for(boot, 10)
+
+
 async def case_restore_commit_survives_restart_before_boot_returns():
     from datetime import datetime, timedelta
     import automation_executor as ax

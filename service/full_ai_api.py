@@ -143,6 +143,7 @@ import full_ai_prepare
 import full_ai_revenue
 import inbound_describe
 import llm_client
+import relay_leader
 import runtime_switches
 import tenant_keys
 from auth import assert_account_owned, require_actor_account_ids
@@ -281,7 +282,8 @@ async def full_ai_mode_write(body: ModeWrite) -> dict[str, Any]:
             raise HTTPException(409, "Can't go Live: " + "; ".join(blockers))
         async with get_session() as s:
             action = await ensure_kind_rule(s, aid, KIND, enable=True, trigger=LIVE_TRIGGER)
-        full_ai_catchup.start(aid)
+        if not relay_leader.is_follower():
+            full_ai_catchup.start(aid)
     else:
         # Off also cancels every pending job of the kind (a rule-less enqueue one-shot): Off then Live never runs one
         full_ai_catchup.stop(aid)

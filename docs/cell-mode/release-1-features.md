@@ -109,7 +109,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `fd06c2080fe023e0`).
+(short form: `26671fce95dd6700`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -615,7 +615,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Shifts and clock-in (works; 13 routes, 1 job)</summary>
+<details><summary>Shifts and clock-in (works; 14 routes, 2 jobs)</summary>
 
 - `DELETE /admin/shifts/clock-events/{clock_event_id}`
 - `GET /admin/shifts`
@@ -630,7 +630,9 @@ Generated from `service/cell_features.json` by
 - `POST /admin/shifts/clock-in`
 - `POST /admin/shifts/clock-out`
 - `POST /admin/shifts/{shift_id}/cancel`
+- `POST /fleet/creator-names`
 - `clock-in-missed`
+- `creator-names-to-control`
 
 </details>
 
@@ -1263,7 +1265,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Relay health and housekeeping (works; 36 routes, 10 jobs)</summary>
+<details><summary>Relay health and housekeeping (works; 37 routes, 10 jobs)</summary>
 
 - `DELETE /admin/errors`
 - `GET /`
@@ -1292,6 +1294,7 @@ Generated from `service/cell_features.json` by
 - `GET /lanes-panel/config`
 - `GET /lanes-panel/restart`
 - `GET /livez`
+- `GET /readyz`
 - `POST /admin/errors`
 - `POST /admin/perflog/ingest`
 - `POST /database/login`

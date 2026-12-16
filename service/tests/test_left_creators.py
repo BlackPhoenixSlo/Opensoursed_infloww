@@ -682,6 +682,29 @@ def case_control_refuses_a_claim_while_the_leave_purges():
     assert status == 409 and detail["error"] == "left"
 
 
+def case_control_leave_purges_under_the_purge_lock():
+    aid = "2000024"
+    _place(aid)
+    _creator(aid, "owner-1", folder=False)
+    held = asyncio.run(account_purge._flock(account_purge.lock_path(aid)))
+    got = []
+    try:
+        with _env(CONTROL):
+            t = threading.Thread(target=lambda: got.append(_take(KEYS["s02"], aid)))
+            t.start()
+            time.sleep(0.5)
+            assert t.is_alive() and not got, "/leave purged while another relay held the purge lock"
+            assert _q("SELECT 1 FROM accounts WHERE id = ?", (aid,)) == [(1,)]
+            os.close(held)
+            held = None
+            t.join(15)
+    finally:
+        if held is not None:
+            os.close(held)
+    assert got and got[0].status_code == 200, got and got[0].text
+    assert _q("SELECT 1 FROM accounts WHERE id = ?", (aid,)) == []
+
+
 def case_control_leave_is_durable_before_the_first_purge_chunk():
     import leak_tracker
 
@@ -1448,6 +1471,32 @@ def case_control_authenticates_before_decoding_csv_gz_and_bounds_expansion():
             r = _take(KEYS["s02"], aid, sales=_wire(aid))
             assert r.status_code == 422, (r.status_code, r.text)
     assert _left(aid) == [] and _archived(aid) == []
+
+
+def case_data_cell_leave_succeeds_when_the_copied_tombstone_sweep_marks_first():
+    real = left_creators._ask_control
+    for aid, full_sweep in (("2000110", False), ("2000111", True)):
+        uid = uuid.uuid4().hex
+        _creator(aid, uid)
+        _sale(aid, 700)
+
+        async def ask_then_sweep(account_id, *a, _aid=aid, _full=full_sweep, **kw):
+            out = await real(account_id, *a, **kw)
+            _tomb(_aid, None)
+            if _full:
+                assert _aid in await left_creators.sweep(DB)
+            else:
+                await account_purge.mark(_aid)
+            return out
+
+        with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
+                _control_answers(_approve()), patch.object(left_creators, "_ask_control", ask_then_sweep):
+            spawned = asyncio.run(_remove(aid, uid))
+            assert spawned == {}, spawned
+            if not full_sweep:
+                with _relay_quiet():
+                    asyncio.run(account_registry.tear_down(aid, wait=True, tell_control=False, keep_mark=True))
+        assert not account_registry.is_account(aid), aid
 
 
 def case_data_cell_rebuilds_archive_if_sale_commits_before_purge_mark():
