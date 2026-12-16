@@ -32,7 +32,7 @@ const SUM_SITES: Record<string, [number, keyof typeof DISPOSITIONS]> = {
   "hooks/useLastPurchases.ts": [1, "creator"],
   "hooks/useReferrals.ts": [2, "of"],
   "lib/cellMerges.ts": [1, "subtotals"],
-  "lib/cellReads.ts": [1, "cells"],
+  "lib/cellReads.ts": [6, "cells"],
   "lib/cellStats.ts": [1, "cells"],
   "lib/fanvueFixtures.ts": [1, "creator"],
   "lib/format.ts": [1, "subtotals"],

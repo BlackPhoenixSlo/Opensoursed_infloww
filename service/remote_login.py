@@ -856,10 +856,12 @@ def _poll(job: RemoteLoginJob, page, context) -> decide.Poll:
         return decide.Poll(now, uid=uid, otp=True, code=job.take_otp(), shown=job.state)
     if uid:
         return decide.Poll(now, uid=uid)
+    if detect_challenge(page):
+        return decide.Poll(now, challenge=True, shown=job.state)
     refused = login.login_error(page)
     if refused:
         return decide.Poll(now, refused=refused)
-    return decide.Poll(now, challenge=detect_challenge(page), shown=job.state)
+    return decide.Poll(now, challenge=False, shown=job.state)
 
 
 def page_state(page, login: LoginDriver) -> str:

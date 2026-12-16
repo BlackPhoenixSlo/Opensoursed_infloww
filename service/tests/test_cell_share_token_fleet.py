@@ -38,11 +38,13 @@ FLEET_ROUTES = {
     "POST /fleet/creator-names": "caller(authorization)",
     "GET /fleet/public-keys/held": "actor_token.call_ok(authorization, AUD)",
     "GET /fleet/vault-stills/{account_id}/{media_id}": "actor_token.call_ok(authorization, VAULT_AUD)",
+    "GET /fleet/s4s/stills/{account_id}/{vault_media_id}": "actor_token.call_ok(authorization, STILL_AUD)",
     "GET /fleet/leak-creators": "_caller_ok(authorization)",
     "GET /fleet/leak-creators/{account_id}": "_caller_ok(authorization)",
     "GET /fleet/system-diagnostics": "actor_token.call_ok(request.headers.get(\"authorization\"), audience)",
 }
 DATA_CELL_ROUTES = {"GET /fleet/public-keys/held", "GET /fleet/vault-stills/{account_id}/{media_id}",
+                    "GET /fleet/s4s/stills/{account_id}/{vault_media_id}",
                     "GET /fleet/leak-creators", "GET /fleet/leak-creators/{account_id}",
                     "GET /fleet/system-diagnostics"}
 _ROUTES = r"""
@@ -185,7 +187,7 @@ def _wait(pred, limit: float = 15.0) -> None:
 
 def _concrete(route: str) -> tuple[str, str]:
     method, path = route.split(" ", 1)
-    path = path.replace("{account_id}", NOVA_A).replace("{media_id}", "1")
+    path = path.replace("{account_id}", NOVA_A).replace("{media_id}", "1").replace("{vault_media_id}", "1")
     return method, path + ("?platform=onlyfans" if path.startswith("/fleet/leak-creators/") else "")
 
 

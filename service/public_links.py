@@ -371,7 +371,7 @@ async def held(authorization: Annotated[str | None, Header()] = None):
     return {"keys": await held_here()}
 
 
-async def _call_cell(cell: str, aud: str, path: str) -> httpx.Response:
+async def call_cell(cell: str, aud: str, path: str) -> httpx.Response:
     import actor_token
     c = cell_mode.read_placement()["cells"][cell]
     async with httpx.AsyncClient(timeout=CALL_TIMEOUT_S) as client:
@@ -409,7 +409,7 @@ async def backfill_once() -> dict[str, Any]:
             if cell == me:
                 keys = await held_here()
             else:
-                r = await _call_cell(cell, AUD, "/fleet/public-keys/held")
+                r = await call_cell(cell, AUD, "/fleet/public-keys/held")
                 r.raise_for_status()
                 keys = r.json()["keys"]
                 if not isinstance(keys, list) or not all(
@@ -454,7 +454,7 @@ async def vault_still(account_id: str, media_id: int) -> bytes | None:
         cell = _cell_of(str(account_id))
         if cell is None:
             raise HTTPException(404, "That vault item is gone.")
-        r = await _call_cell(cell, VAULT_AUD, f"/fleet/vault-stills/{account_id}/{media_id}")
+        r = await call_cell(cell, VAULT_AUD, f"/fleet/vault-stills/{account_id}/{media_id}")
     except (KeyError, OSError, ValueError, TypeError, RuntimeError, httpx.HTTPError) as e:
         log.warning("Cells: vault still %s/%s: the Creator's Cell did not answer (%s)", account_id, media_id,
                     type(e).__name__)

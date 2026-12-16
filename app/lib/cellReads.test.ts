@@ -4,10 +4,13 @@ import { resetCellFlagForTests } from "@/lib/cellFlag";
 import type { CellMap } from "./cellInbox";
 import { forgetCellMap } from "./cellMap";
 import {
-  CELL_PAGE_LIMIT, type CellCursor, type CellPart, type CustomsResp, mergeByAccount,
-  mergeCustoms, mergeNewestFirst, mergeReportRevenue, mergeScriptsOverview, mergeTopFans, mergeTopTippers, PAID_MESSAGES, type PagedRoute, pagedAcrossCells, type ReportRevResp, SALES_RECORDS,
-  TIPS_LIST,
+  CELL_PAGE_LIMIT, type CellCursor, type CellPart, chargebackLabel, chargebackPct, type CustomsResp, type FanInsightsPart,
+  mergeByAccount, mergeCustoms, mergeFanInsights, mergeNewestFirst, mergeReportRevenue, mergeScriptsOverview,
+  mergeTopFans, mergeTopTippers, PAID_MESSAGES, type PagedRoute, pagedAcrossCells, readFanInsightsCells, type ReportRevResp,
+  SALES_RECORDS, spendingPowerLabel, sumFanInsightParts, TIPS_LIST,
 } from "./cellReads";
+import LABELS from "./__fixtures__/fan-insight-labels.json";
+import type { FanInsights } from "@/hooks/useFanInsights";
 import { acrossCells, oneOrAcrossCellsPartial } from "./cellStats";
 import { relay } from "./relay";
 
@@ -388,5 +391,94 @@ describe("oneOrAcrossCellsPartial", () => {
     expect(out.ids).not.toContain("s03");
     expect(out.ids.length).toBeGreaterThan(0);
     expect(out.failedCells).toEqual(["s03"]);
+  });
+});
+
+describe("fan insights across Cells", () => {
+  const part = (spend: number, held: boolean, population: number, paid: number, rev = 0): FanInsightsPart =>
+    ({ spend_30d_cents: spend, held, population, has_history: true, paid_cents: paid, reversed_cents: rev });
+  const local = (currency = "USD"): FanInsights => ({
+    spending_power: { label: "Insufficient Data", spend_30d_cents: 6000, population: 2 },
+    chargeback_risk: { label: "Low", pct: 0, paid_cents: 6000, reversed_cents: 0, currency },
+    ppv_recent: { count: 0, bought: 0, buy_rate_pct: null, highest_cents: null, lowest_cents: null, currency },
+  });
+
+  it.each(LABELS.spending_power.map((c) => [c.args, c.label] as const))("spending power %j is %s like the relay", (args, label) => {
+    expect(spendingPowerLabel(...(args as [number, number, number, boolean]))).toBe(label);
+  });
+
+  it.each(LABELS.chargeback.map((c) => [c.args, c.pct, c.label] as const))("chargeback %j is %s%% %s like the relay", (args, pct, label) => {
+    expect(chargebackPct(...(args as [number, number]))).toBe(pct);
+    expect(chargebackLabel(pct)).toBe(label);
+  });
+
+  it.each([
+    ["sweep fixture equals the Box", [part(6000, true, 2, 6000), part(8000, true, 2, 8500, 500)], 14000, 3, 14500, 500],
+    ["fan on one Cell keeps every Cell's population", [part(3500, true, 2, 3500), part(0, false, 2, 0)], 3500, 4, 3500, 0],
+    ["no Cell holds the fan", [part(0, false, 5, 0), part(0, false, 7, 0)], 0, 12, 0, 0],
+  ])("%s", (_n, parts, spend, population, paid, rev) => {
+    expect(sumFanInsightParts(parts)).toEqual({ spend_30d_cents: spend, held: spend > 0, population, has_history: true,
+      paid_cents: paid, reversed_cents: rev });
+  });
+
+  it("merged numbers and labels replace the local ones", () => {
+    const m = mergeFanInsights(local(), { sum: sumFanInsightParts([part(6000, true, 14, 6000), part(8000, true, 14, 8500, 500)]), above: 10 });
+    expect(m.spending_power).toEqual({ label: "Top 50%", spend_30d_cents: 14000, population: 27 });
+    expect(m.chargeback_risk).toEqual({ label: "Low", pct: 3.4, paid_cents: 14500, reversed_cents: 500, currency: "USD" });
+    expect(m.failedCells).toBeUndefined();
+  });
+
+  it("a failed Cell keeps the local numbers and flags it", () => {
+    expect(mergeFanInsights(local(), { failedCells: ["s03"] })).toEqual({ ...local(), failedCells: ["s03"] });
+    expect(mergeFanInsights(local(), undefined)).toEqual(local());
+  });
+
+  it("non-USD keeps local spending power and sums chargebacks", () => {
+    const m = mergeFanInsights(local("EUR"), { sum: sumFanInsightParts([part(0, false, 0, 1000), part(0, false, 0, 3000, 2000)]) });
+    expect(m.spending_power).toEqual(local("EUR").spending_power);
+    expect(m.chargeback_risk).toMatchObject({ pct: 50, label: "Medium", paid_cents: 4000, reversed_cents: 2000 });
+  });
+
+  const cellParts: Record<string, FanInsightsPart> = { s02: part(6000, true, 14, 6000), s03: part(8000, true, 14, 8500, 500) };
+  const route = (down?: string) => ((path: string, ctx?: { cellId?: string }) => {
+    if (path === "/auth/cells") return Promise.resolve(MAP);
+    if (ctx?.cellId === down) return Promise.reject(new TypeError("Failed to fetch"));
+    return Promise.resolve(path.includes("total=") ? { above: ctx?.cellId === "s02" ? 4 : 6 } : cellParts[ctx!.cellId!]);
+  }) as typeof relay.get;
+
+  it("Cell mode: one ask per Cell, then one rank ask per Cell for the merged total", async () => {
+    cellsOn(true);
+    const get = vi.spyOn(relay, "get").mockImplementation(route());
+    const out = await readFanInsightsCells(1001, "USD");
+    expect(get.mock.calls.map(([p, c]) => `${p}@${(c as { cellId?: string } | undefined)?.cellId ?? ""}`)).toEqual([
+      "/auth/cells@", "/admin/fan-insights/1001?currency=USD@s02", "/admin/fan-insights/1001?currency=USD@s03",
+      "/admin/fan-insights/1001?currency=USD&total=14000@s02", "/admin/fan-insights/1001?currency=USD&total=14000@s03",
+    ]);
+    expect(get.mock.calls.slice(1).every(([, c]) => (c as { priority?: string }).priority === "background")).toBe(true);
+    expect(out).toEqual({ sum: sumFanInsightParts(Object.values(cellParts)), above: 10 });
+  });
+
+  it.each([
+    ["round 1", (p: string) => !p.includes("total=")],
+    ["round 2", (p: string) => p.includes("total=")],
+  ])("every Cell down in %s: no throw, every Cell named", async (_n, fails) => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) =>
+      path !== "/auth/cells" && fails(path) ? Promise.reject(new TypeError("Failed to fetch")) : route()(path, ctx)) as typeof relay.get);
+    await expect(readFanInsightsCells(1001, "USD")).resolves.toEqual({ failedCells: ["s02", "s03"] });
+  });
+
+  it("a Cell error that is not down rejects instead of flagging Cells", async () => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) =>
+      path !== "/auth/cells" && ctx?.cellId === "s03" ? Promise.reject(new Error("merge bug")) : route()(path, ctx)) as typeof relay.get);
+    await expect(readFanInsightsCells(1001, "USD")).rejects.toThrow("merge bug");
+  });
+
+  it("one Cell down: no throw, no rank ask, the failed Cell is named", async () => {
+    cellsOn(true);
+    const get = vi.spyOn(relay, "get").mockImplementation(route("s03"));
+    await expect(readFanInsightsCells(1001, "USD")).resolves.toEqual({ failedCells: ["s03"] });
+    expect(get.mock.calls.some(([p]) => (p as string).includes("total="))).toBe(false);
   });
 });

@@ -391,7 +391,7 @@ app.add_lazy_router(("/admin/audit", "/admin/employees"), "employees")
 app.include_router(_fans_router)
 app.add_lazy_router(("/admin/clara",), "clara_reads_api")
 app.include_router(_fan_reply_router)
-app.add_lazy_router(("/admin/fans",), "fan_insights_api")
+app.add_lazy_router(("/admin/fans", "/admin/fan-insights"), "fan_insights_api")
 app.include_router(_messages_router)
 app.add_lazy_router(("/admin/stats",), "stats")
 app.add_lazy_router(("/admin/tips-list", "/admin/top-tippers"), "transactions")
@@ -474,6 +474,8 @@ if _LEGACY or (_CELLS and cell_mode.role() == "data"):
     app.include_router(shift_sales_router)
     app.include_router(leak_cells.cell_router)
     app.include_router(public_links.cell_router)
+    import s4s_cells  # noqa: E402
+    app.include_router(s4s_cells.cell_router)
 if _CELLS and cell_mode.is_control():
     import agency_copy  # noqa: E402
     import cell_creator_names  # noqa: E402
@@ -2949,6 +2951,7 @@ def readyz():
 
 # The budget is not a cancel: c.me() blocks in a worker thread and outlives task cancellation, so asyncio.wait(timeout=) only stops WAITING; each probe frees its slot when it really finishes. Deliberately not near a healthy probe's 0.60s: OFClient.timeout_s is 30s with retries, and a tight budget would flag slow-but-fine sessions.
 _HEALTH_PROBE_BUDGET_S = max(1.0, float(os.environ.get("HEALTH_ALL_BUDGET_S", "20")))
+_HEALTH_PROBE_TTL_S = 60.0
 
 # Strong refs: the loop may collect a task nobody holds, mid-OF-call.
 _health_probes_running: set[asyncio.Task] = set()
@@ -2978,15 +2981,31 @@ def _probe_account_blocking(aid: str) -> dict[str, Any]:
         return {"ok": False, "error": _pool_safe_error(aid, f"{type(e).__name__}: {e}")}
 
 
+class _ProbeFailed(Exception):
+    def __init__(self, row: dict[str, Any]) -> None:
+        super().__init__(row.get("error") or "probe_failed")
+        self.row = row
+
+
 async def _probe_account(aid: str) -> dict[str, Any]:
-    async with admission.HEALTH_PROBE:
-        return await asyncio.to_thread(_probe_account_blocking, aid)
+    async def _run() -> dict[str, Any]:
+        async with admission.HEALTH_PROBE:
+            row = await asyncio.to_thread(_probe_account_blocking, aid)
+        if not row.get("ok"):
+            raise _ProbeFailed(row)
+        return row
+
+    try:
+        return await relay_cache.get_or_fetch("health_probe", aid, (), _HEALTH_PROBE_TTL_S, _run)
+    except _ProbeFailed as e:
+        return e.row
 
 
 async def _health_all_accounts() -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     probes: dict[asyncio.Task, dict[str, Any]] = {}
     off = await account_health.deactivated_ids()
+    dead = await account_health.dead_session_map()
     for meta in account_registry.list_accounts():
         aid = meta["id"]
         row: dict[str, Any] = {
@@ -3001,6 +3020,8 @@ async def _health_all_accounts() -> dict[str, Any]:
         if aid in off:
             row.update({"ok": False, "error": "deactivated"})
             continue
+        if aid in dead and (cached := relay_cache.peek_fresh("health_probe", aid, ())) and cached.get("ok"):
+            relay_cache.invalidate("health_probe", aid)
         probes[asyncio.create_task(_probe_account(aid))] = row
 
     if probes:

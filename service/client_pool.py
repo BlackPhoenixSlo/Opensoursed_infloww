@@ -63,6 +63,30 @@ def peek(account_id: str) -> OFClient | None:
     return _POOL.get(account_id)
 
 
+_SESSION_CACHE_NAMESPACES = ("users_me", "health_probe")
+
+
+def _invalidate_session_caches(account_id: str | None) -> None:
+    import relay_cache
+    if account_id is None:
+        for ns in _SESSION_CACHE_NAMESPACES:
+            aids = {
+                k[1]
+                for k in (
+                    *list(relay_cache._cache),
+                    *list(relay_cache._held),
+                    *list(relay_cache._active_fetches.values()),
+                )
+                if k[0] == ns
+            }
+            for aid in aids:
+                relay_cache.invalidate(ns, aid)
+    else:
+        sid = str(account_id)
+        for ns in _SESSION_CACHE_NAMESPACES:
+            relay_cache.invalidate(ns, sid)
+
+
 # `only`: evict only while the pool still holds that exact client, so a failure on an already-replaced client can't retire the fresh one. `is None`, not truthiness: a falsy typo must not dump every account's client.
 def evict(account_id: str | None = None, *, only: object | None = None) -> bool:
     owner = next((b for b in platforms.backends() if only is not None and isinstance(only, b.Shim)), None)
@@ -71,8 +95,7 @@ def evict(account_id: str | None = None, *, only: object | None = None) -> bool:
             return False
         relay_coalesce.forget(account_id)
         if account_id is not None:
-            import relay_cache
-            relay_cache.invalidate("users_me", str(account_id))
+            _invalidate_session_caches(account_id)
         return True
     global _ALL_GEN
     with _LOCK:
@@ -90,12 +113,7 @@ def evict(account_id: str | None = None, *, only: object | None = None) -> bool:
         for client in retired:
             client.close_signed_sessions()
     relay_coalesce.forget(account_id)
-    import relay_cache
-    if account_id is None:
-        for aid in {k[1] for k in list(relay_cache._cache) if k[0] == "users_me"}:
-            relay_cache.invalidate("users_me", aid)
-    else:
-        relay_cache.invalidate("users_me", str(account_id))
+    _invalidate_session_caches(account_id)
     for backend in platforms.backends():
         backend.drop(account_id)
     return True

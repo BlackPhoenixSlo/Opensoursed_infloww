@@ -16,7 +16,7 @@ from starlette.routing import Match
 
 from platform_metadata import PASTED_SESSION_PLATFORMS
 
-CELL_PROTO = 2
+CELL_PROTO = 3
 LEGACY_PLACEMENT_PATH = Path("/oi/cell/placement.json")
 
 

@@ -6,9 +6,9 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 
 | # | Cell | Kind | Ticket | Proof | Status |
 |---|---|---|---|---|---|
-| 1 | C79 | 1 PR | `/health?all_accounts=1` makes a live OF `/users/me` call per creator on every /creators open: add a TTL / reuse last session check | mock OF call count per open before→after | open |
-| 2 | C72 | 1 PR | Browserbase OF login: implement `login_error` so a bad password fails fast instead of polling 225 s | test: bad-password fixture fails <10 s | open |
-| 3 | C14 | 1 PR | Wall-post sweep calls `poll_purchases(50)` every tick for 14 days after a ppv_post: skip when already stamped | mock call count per hour before→after | open |
+| 1 | C79 | 1 PR | `/health?all_accounts=1` makes a live OF `/users/me` call per creator on every /creators open: add a TTL / reuse last session check | mock OF call count per open before→after | done #2674 |
+| 2 | C72 | 1 PR | Browserbase OF login: implement `login_error` so a bad password fails fast instead of polling 225 s | test: bad-password fixture fails <10 s | done #2679 |
+| 3 | C14 | 1 PR | Wall-post sweep calls `poll_purchases(50)` every tick for 14 days after a ppv_post: skip when already stamped | mock call count per hour before→after | done #2681 |
 | 4 | C04 | 1 PR | Fansly WS: raise `SessionDead` on dead token, stop reconnect loop | test: dead token → no reconnect after N | open |
 | 5 | C60 | 1 PR (bug) | Data Cells can't delete 410 push tokens, so they're resent every event: route delete to Control / mark dead | test: 410 → token not resent | open |
 | 6 | C54 | 1 PR | Push: honour `urgency` (priority hardcoded); stop `syncPush` PUT on every visibility change | PUT count per 10 app switches before→after | open |

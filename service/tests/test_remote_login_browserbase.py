@@ -1566,4 +1566,190 @@ def case_retry_during_initial_await_form_reloads_instead_of_failing():
     assert page.fields[ofl._PASSWORD_FIELD].value == OF_PW
 
 
+def case_of_bad_password_fails_fast():
+    class _BadPasswordPage(_FormPage):
+        url = ofl.HOME
+
+        def __init__(self):
+            super().__init__()
+            self.fields[ofl.OTP_FIELD] = _Field(self.log, "otp", visible=False)
+
+        def cookies(self, _urls=None):
+            return []
+
+        def evaluate(self, script, *_a):
+            if "relayPreSubmit ===" in script:
+                if ("click", "submit") in self.log:
+                    return "Log in\nWrong email or password\nLOG IN"
+                return "Log in\nEmail\nPassword\nLOG IN"
+            return False
+
+        def wait_for_timeout(self, ms):
+            time.sleep(min(ms / 1000.0, 0.05))
+
+    _set_env()
+    _NAV_ERRORS.clear()
+    _, urlopen = _fake_browserbase()
+    page, order = _BadPasswordPage(), []
+    restore = _persist_fakes(order)
+    orig_init = _FakeBrowserCtx.__init__
+
+    def _ctx_init(self, cdp_url):
+        self.pages = [page]
+        self.cookies = page.cookies
+
+    tap = _LogTap()
+    logging.getLogger().addHandler(tap)
+    _FakeBrowserCtx.__init__ = _ctx_init
+    t0 = time.monotonic()
+    try:
+        def _run():
+            r = client.post("/admin/login/remote/start", json={
+                "email": "bad@x.com", "password": OF_PW, "backend": "browserbase", "proxy": "none"})
+            assert r.status_code == 200, r.text
+            job = rl.get_job(r.json()["id"])
+            try:
+                _until(job.is_terminal, timeout=5.0)
+            finally:
+                if not job.is_terminal():
+                    rl.cancel(job)
+                    _until(job.is_terminal, timeout=5.0)
+            return job
+
+        job = _with_fakes(urlopen, _run)
+    finally:
+        _FakeBrowserCtx.__init__ = orig_init
+        logging.getLogger().removeHandler(tap)
+        restore()
+    elapsed = time.monotonic() - t0
+    assert elapsed < 10.0, f"bad password took {elapsed:.2f}s"
+    assert job.state == rl.STATE_ERROR, (job.state, job.error)
+    assert "OnlyFans refused the login: Wrong email or password" in job.error, job.error
+    assert any("kind=refused" in line for line in tap.lines), tap.lines
+    assert order == [], order
+    blob = json.dumps(job.public()) + "\n".join(tap.lines)
+    assert OF_PW not in blob, "password leaked into status or log"
+
+
+def case_of_login_error_variants_and_non_errors():
+    class _TextPage(_FormPage):
+        url = ofl.HOME
+
+        def __init__(self, text, *, pw_visible=True, otp_visible=False, challenge=False):
+            super().__init__()
+            self._text = text
+            self._challenge = challenge
+            self.fields[ofl._PASSWORD_FIELD].visible = pw_visible
+            self.fields[ofl.OTP_FIELD] = _Field(self.log, "otp", visible=otp_visible)
+
+        def evaluate(self, script, *_a):
+            if "just a moment" in script:
+                return self._challenge
+            if "relayPreSubmit ===" in script:
+                return self._text
+            return False
+
+    for line in (
+        "Wrong email or password",
+        "Incorrect password",
+        "Invalid credentials",
+        "The email or password you entered is incorrect.",
+        "Email is not valid",
+        "Account not found",
+    ):
+        got = ofl.login_error(_TextPage(f"Log in\n{line}\nLOG IN"))
+        assert got == line, (line, got)
+
+    for benign in (
+        "Log in\nEmail\nPassword\nForgot password?\nSign up for OnlyFans",
+        "Entered the wrong email?",
+        "Forgot or entered the wrong password?",
+        "Please complete the captcha\nreCAPTCHA verification failed",
+        "Just a moment...\nVerify you are human",
+        "Enter your 2FA code\nWrong code",
+    ):
+        assert ofl.login_error(_TextPage(benign)) is None, benign
+
+    assert ofl.login_error(_TextPage("Wrong email or password", pw_visible=False)) is None
+    assert ofl.login_error(_TextPage("Wrong email or password", challenge=True)) is None
+
+    assert 'document.body.innerText' not in ofl._LOGIN_ERROR_JS
+    assert '[role="alert"]' in ofl._LOGIN_ERROR_JS and "relayPreSubmit" in ofl._LOGIN_ERROR_JS
+
+    class _StaleRetryPage(_FormPage):
+        url = ofl.HOME
+
+        def __init__(self):
+            super().__init__()
+            self.banner = "Wrong email or password"
+            self.marked = None
+
+        def evaluate(self, script, *_a):
+            if "just a moment" in script:
+                return False
+            if "relayPreSubmit ===" in script:
+                return "" if self.marked == self.banner else self.banner
+            if "relayPreSubmit =" in script:
+                self.marked = self.banner
+                return None
+            return False
+
+    retry_page = _StaleRetryPage()
+    assert ofl.login_error(retry_page) == "Wrong email or password"
+    ofl.submit_login_form(retry_page)
+    assert ofl.login_error(retry_page) is None, "stale banner from prior attempt must not kill retry"
+    retry_page.banner = "Incorrect password"
+    assert ofl.login_error(retry_page) == "Incorrect password"
+
+    job = _job()
+    challenge_poll = rl._poll(job, _TextPage("Wrong email or password", challenge=True), _NoCookies())
+    assert challenge_poll.refused is None and challenge_poll.challenge is True, challenge_poll
+
+    otp_poll = rl._poll(job, _TextPage("Wrong email or password", otp_visible=True), _NoCookies())
+    assert otp_poll.refused is None and otp_poll.otp is True, otp_poll
+
+    good_poll = rl._poll(job, _TextPage("Log in"), _Ctx())
+    assert good_poll.refused is None and good_poll.uid == "777", good_poll
+
+
+def case_of_login_error_real_dom_hidden_and_stale():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.set_content("""
+                <form>
+                  <input type="email" name="email" value="a@b.com">
+                  <input type="password" name="password" value="pw">
+                  <button type="submit">Log in</button>
+                  <p>Wrong email or password</p>
+                  <div role="alert">
+                    <span style="display:none">Incorrect password</span>
+                    <span style="visibility:hidden">Invalid credentials</span>
+                    <a href="#reset">Entered the wrong email?</a>
+                    <span>Signing in...</span>
+                  </div>
+                </form>
+            """)
+            assert ofl.login_error(page) is None, "hidden error children, help links, and body copy must not trigger refusal"
+
+            page.set_content("""
+                <form onsubmit="event.preventDefault()">
+                  <input type="email" name="email" value="a@b.com">
+                  <input type="password" name="password" value="pw">
+                  <button type="submit">Log in</button>
+                  <div role="alert" id="err">Wrong email or password <a href="#reset">Forgot password?</a></div>
+                </form>
+            """)
+            assert ofl.login_error(page) == "Wrong email or password"
+            ofl.submit_login_form(page)
+            assert ofl.login_error(page) is None, "unchanged pre-submit banner must be suppressed during submit"
+            page.evaluate("() => { document.getElementById('err').textContent = 'Incorrect password'; }")
+            assert ofl.login_error(page) == "Incorrect password"
+        finally:
+            browser.close()
+
+
 _harness.run()

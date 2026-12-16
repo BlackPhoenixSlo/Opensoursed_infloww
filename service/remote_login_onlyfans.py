@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import time
 from pathlib import Path
@@ -27,6 +28,11 @@ _OTP_SELECTORS = (
 OTP_FIELD = ", ".join(f"{s}:visible" for s in _OTP_SELECTORS)
 OTP_SUBMIT_BUTTON = f"{_SUBMIT_BUTTON}:visible"
 _SIGNED = ("user-id", "x-bc", "x-of-rev", "sign", "time")
+_REFUSED = re.compile(
+    r"\b(invalid|incorrect|wrong)\b[^.\n]{0,40}\b(password|e-?mail|credentials|login)\b"
+    r"|\b(password|e-?mail|credentials|login|account)\b[^.\n]{0,40}\b(invalid|incorrect|wrong|not valid|not found)\b",
+    re.I,
+)
 
 _CAPTURE_LISTENER_JS = r"""
 (function () {
@@ -75,7 +81,66 @@ def _dismiss_cookie_banner(page) -> None:
         pass
 
 
+_ERROR_SELECTOR = (
+    '[role="alert"], [aria-live="assertive"], [aria-live="polite"], '
+    '.v-messages__message, [class*="error" i], [class*="alert" i], '
+    '[class*="invalid" i], [class*="toast" i]'
+)
+_ERROR_SKIP = "a, button, input, select, textarea, label, script, style"
+_VISIBLE_TEXT_FN = """const visibleText = (el) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    let node;
+    while ((node = w.nextNode())) {
+      const p = node.parentElement;
+      if (!p || p.closest(skip)) continue;
+      const cs = getComputedStyle(p);
+      if (cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0 || p.getClientRects().length === 0) continue;
+      const s = (node.nodeValue || '').trim();
+      if (s) parts.push(s);
+    }
+    return parts.join(' ').trim();
+  };"""
+_MARK_STALE_ERROR_JS = f"""() => {{
+  const sel = {_ERROR_SELECTOR!r};
+  const skip = {_ERROR_SKIP!r};
+  {_VISIBLE_TEXT_FN}
+  window.__relayPreSubmitAt = Date.now();
+  for (const el of document.querySelectorAll(sel)) {{
+    if (el.closest(skip)) continue;
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    if (r.width <= 0 || r.height <= 0 || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
+    const t = visibleText(el);
+    if (t && el.dataset) el.dataset.relayPreSubmit = t;
+  }}
+}}"""
+_LOGIN_ERROR_JS = f"""() => {{
+  const sel = {_ERROR_SELECTOR!r};
+  const skip = {_ERROR_SKIP!r};
+  {_VISIBLE_TEXT_FN}
+  const busy = !!document.querySelector('button[type="submit"]:disabled, button[type="submit"][aria-busy="true"]');
+  const fresh = busy || (Date.now() - (window.__relayPreSubmitAt || 0)) < 10000;
+  const out = [];
+  for (const el of document.querySelectorAll(sel)) {{
+    if (el.closest(skip)) continue;
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    if (r.width <= 0 || r.height <= 0 || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
+    const t = visibleText(el);
+    if (!t) continue;
+    if (fresh && el.dataset && el.dataset.relayPreSubmit === t) continue;
+    out.push(t);
+  }}
+  return out.join('\\n');
+}}"""
+
+
 def submit_login_form(page) -> None:
+    try:
+        page.evaluate(_MARK_STALE_ERROR_JS)
+    except Exception:  # noqa: BLE001
+        pass
     try:
         page.locator(_SUBMIT_BUTTON).first.click(timeout=rl.FIELD_TIMEOUT_MS)
         return
@@ -88,6 +153,18 @@ def submit_login_form(page) -> None:
 
 
 def login_error(page) -> str | None:
+    if not rl.visible(page, _PASSWORD_FIELD) or rl.detect_challenge(page):
+        return None
+    try:
+        text = page.evaluate(_LOGIN_ERROR_JS)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(text, str):
+        return None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line and not line.endswith("?") and _REFUSED.search(line):
+            return line[:120]
     return None
 
 

@@ -37,11 +37,13 @@ class _FakeClient:
 
 @contextmanager
 def _fleet(accounts: list[dict], *, me_fn=None, load_fn=None,
-           concurrency: int | None = None, budget_s: float | None = None):
+           concurrency: int | None = None, budget_s: float | None = None,
+           ttl_s: float | None = None):
     old_list = server.account_registry.list_accounts
     old_load = server._load_client
     old_conc = admission.HEALTH_PROBE.cap
     old_budget = server._HEALTH_PROBE_BUDGET_S
+    old_ttl = getattr(server, "_HEALTH_PROBE_TTL_S", None)
     server.account_registry.list_accounts = lambda *a, **k: list(accounts)
     if load_fn is not None:
         server._load_client = load_fn
@@ -51,7 +53,10 @@ def _fleet(accounts: list[dict], *, me_fn=None, load_fn=None,
         admission.HEALTH_PROBE.cap = concurrency
     if budget_s is not None:
         server._HEALTH_PROBE_BUDGET_S = budget_s
+    if ttl_s is not None and old_ttl is not None:
+        server._HEALTH_PROBE_TTL_S = ttl_s
     server.relay_coalesce.reset_for_tests()
+    server.relay_cache._cache.clear()
     try:
         yield
     finally:
@@ -59,7 +64,10 @@ def _fleet(accounts: list[dict], *, me_fn=None, load_fn=None,
         server._load_client = old_load
         admission.HEALTH_PROBE.cap = old_conc
         server._HEALTH_PROBE_BUDGET_S = old_budget
+        if old_ttl is not None:
+            server._HEALTH_PROBE_TTL_S = old_ttl
         server.relay_coalesce.reset_for_tests()
+        server.relay_cache._cache.clear()
 
 
 def _accts(n: int, *, has_session: bool = True) -> list[dict]:
@@ -388,6 +396,137 @@ def case_the_single_account_branch_still_answers() -> None:
     assert body == {"ok": True, "account_id": "acct0", "user_id": 7, "name": "Ava",
                     "proxy": {"label": "proxy-acct0", "url": "http://proxy/acct0",
                               "egress_ip": "1.2.3.4"}}, body
+
+
+def case_repeat_open_reuses_probe_until_ttl_or_evict() -> None:
+    import client_pool
+    calls: list[str] = []
+    dead: set[str] = set()
+
+    class _Resp:
+        status_code = 401
+        text = "unauthorized"
+
+    def me(aid: str) -> dict[str, Any]:
+        calls.append(aid)
+        if aid in dead:
+            raise OFAPIError("401 from OF", response=_Resp())
+        return {"id": aid, "name": f"name-{aid}"}
+
+    with _fleet(_accts(5), me_fn=me, ttl_s=0.12):
+        r1 = OWNER.get("/health?all_accounts=1")
+        assert r1.status_code == 200 and r1.json()["ok"] is True, r1.text
+        assert len(calls) == 5, calls
+
+        r2 = OWNER.get("/health?all_accounts=1")
+        assert r2.status_code == 200 and r2.json() == r1.json(), r2.text
+        assert len(calls) == 5, f"repeat open within TTL made {len(calls) - 5} live OF calls"
+
+        dead.add("acct1")
+        client_pool.evict("acct1")
+        r3 = OWNER.get("/health?all_accounts=1")
+        assert r3.status_code == 200, r3.text
+        assert calls[5:] == ["acct1"], calls[5:]
+        rows3 = _rows(r3.json())
+        assert rows3["acct1"]["ok"] is False and rows3["acct1"]["upstream_status"] == 401, rows3["acct1"]
+        assert rows3["acct0"]["ok"] is True, rows3["acct0"]
+
+        dead.clear()
+        dead.add("acct2")
+        time.sleep(0.15)
+        r4 = OWNER.get("/health?all_accounts=1")
+        assert r4.status_code == 200, r4.text
+        rows4 = _rows(r4.json())
+        assert rows4["acct2"]["ok"] is False and rows4["acct2"]["upstream_status"] == 401, rows4["acct2"]
+        assert rows4["acct1"]["ok"] is True, rows4["acct1"]
+
+
+async def case_global_evict_fences_cold_inflight_probe() -> None:
+    import client_pool
+    entered = threading.Event()
+    release = threading.Event()
+    calls: list[str] = []
+    proxy_label = ["old-proxy"]
+
+    def load(aid: str):
+        label = proxy_label[0]
+        c = _FakeClient(aid, lambda a: (
+            calls.append(f"{a}:{label}"),
+            entered.set(),
+            release.wait(5) if label == "old-proxy" else None,
+            {"id": a, "name": f"{a}-{label}"},
+        )[-1])
+        c.proxy_label = label
+        return c
+
+    with _fleet(_accts(1), load_fn=load, ttl_s=60.0):
+        t = asyncio.create_task(server._health_all_accounts())
+        assert await asyncio.to_thread(entered.wait, 5.0), "cold probe never started"
+        proxy_label[0] = "new-proxy"
+        client_pool.evict()
+        release.set()
+        first = _rows(await t)
+        assert first["acct0"]["proxy"]["label"] == "old-proxy", first
+        second = _rows(await server._health_all_accounts())
+        assert second["acct0"]["proxy"]["label"] == "new-proxy", second
+        assert calls == ["acct0:old-proxy", "acct0:new-proxy"], calls
+
+
+async def case_session_dead_invalidates_cached_health_without_evict() -> None:
+    import account_health
+    dead: set[str] = set()
+    calls: list[str] = []
+
+    class _Resp:
+        status_code = 401
+        text = "unauthorized"
+
+    def me(aid: str) -> dict[str, Any]:
+        calls.append(aid)
+        if aid in dead:
+            raise OFAPIError("401 from OF", response=_Resp())
+        return {"id": aid, "name": f"name-{aid}"}
+
+    with _fleet(_accts(2), me_fn=me, ttl_s=60.0):
+        r1 = _rows(await server._health_all_accounts())
+        assert r1["acct0"]["ok"] is True and r1["acct1"]["ok"] is True, r1
+        assert len(calls) == 2, calls
+
+        dead.add("acct1")
+        await account_health.mark_session_dead("acct1", "wrong_user")
+        try:
+            r2 = _rows(await server._health_all_accounts())
+            assert r2["acct1"]["ok"] is False and r2["acct1"]["upstream_status"] == 401, r2["acct1"]
+            assert r2["acct0"]["ok"] is True, r2["acct0"]
+            assert calls[2:] == ["acct1"], calls
+        finally:
+            await account_health.clear_session_dead("acct1")
+
+
+async def case_transient_probe_failure_recovers_before_ttl() -> None:
+    calls: list[str] = []
+    failing = {"acct0"}
+
+    class _Resp:
+        status_code = 502
+        text = "bad gateway"
+
+    def me(aid: str) -> dict[str, Any]:
+        calls.append(aid)
+        if aid in failing:
+            raise OFAPIError("502 from OF", response=_Resp())
+        return {"id": aid, "name": f"name-{aid}"}
+
+    with _fleet(_accts(2), me_fn=me, ttl_s=60.0):
+        r1 = _rows(await server._health_all_accounts())
+        assert r1["acct0"]["ok"] is False and r1["acct0"]["upstream_status"] == 502, r1["acct0"]
+        assert r1["acct1"]["ok"] is True, r1["acct1"]
+
+        failing.clear()
+        r2 = _rows(await server._health_all_accounts())
+        assert r2["acct0"]["ok"] is True, r2["acct0"]
+        assert r2["acct1"]["ok"] is True, r2["acct1"]
+        assert calls == ["acct0", "acct1", "acct0"] or sorted(calls[:2]) == ["acct0", "acct1"] and calls[2:] == ["acct0"], calls
 
 
 if __name__ == "__main__":

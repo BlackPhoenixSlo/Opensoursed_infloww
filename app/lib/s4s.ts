@@ -86,9 +86,15 @@ export const setPrimaryS4SPost = (accountId: string, postId: number) =>
   relay.post<S4SPost>(`${postPath(accountId, postId)}/primary`);
 export const putS4SPostMedia = (accountId: string, postId: number, vaultMediaIds: number[]) =>
   relay.put<S4SPost["media"]>(`${postPath(accountId, postId)}/media`, { vault_media_ids: vaultMediaIds });
-export function s4sMediaUrl(accountId: string | null, id: number): string {
+export function s4sMediaUrl(accountId: null, id: number): string;
+export function s4sMediaUrl(accountId: string | null, id: number): string | null;
+export function s4sMediaUrl(accountId: string | null, id: number): string | null {
   const tok = resolveShareToken();
-  const qs = new URLSearchParams({ ...(accountId ? { account_id: accountId } : {}), ...(tok ? { t: tok } : {}) });
+  const cell = accountId ? currentCellMap()?.accounts.find((a) => a.account_id === accountId)?.cell : undefined;
+  if (accountId && !cell && cellMode()) return null;
+  const qs = new URLSearchParams({
+    ...(accountId ? { account_id: accountId } : {}), ...(cell ? { cell } : {}), ...(tok ? { t: tok } : {}),
+  });
   return `/admin/s4s/media/${id}${qs.size ? `?${qs}` : ""}`;
 }
 

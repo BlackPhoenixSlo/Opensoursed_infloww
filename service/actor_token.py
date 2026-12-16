@@ -20,10 +20,13 @@ log = logging.getLogger("of-relay.actor-token")
 
 COOKIE = "oi_actor"
 VERSION = 1
+# A relay older than TOKEN_CLAIM_PROTO ignores `tok`; a new version makes it refuse the cookie instead of dropping the limits.
+TOK_VERSION = 2
 TTL_S = 86400
 # A legacy Cell never sees Control's grant_gen and a stopped impersonation only drops its cookie, so expiry is their only revocation.
 LEGACY_TTL_S = 900
 SKEW_S = 60
+TOKEN_CLAIM_PROTO = 3
 # Only data cells hard-refuse a bad token; these stay as without a cookie so probes, share links and the Agency copy work.
 _AGED_OPEN = ("/livez", "/readyz", "/fleet/", "/t/", "/share/", "/api/cell/hold", "/.well-known/")
 _OPEN = (*_AGED_OPEN, "/auth/", "/chatter/")
@@ -90,20 +93,24 @@ class Claims:
     ggen: int
     accounts: frozenset[str] = frozenset()
     iat_ms: int = 0
+    tok: tuple[int, str, str] | None = None
 
 
 def mint(kind: str, pid: str, *, ggen: int, eff_id: str | None = None, now: float | None = None,
-         until: int | None = None, accounts: frozenset[str] = frozenset()) -> str:
+         until: int | None = None, accounts: frozenset[str] = frozenset(),
+         tok: tuple[int, str, str] | None = None) -> str:
     if _private is None:
         raise RuntimeError("only the Control cell mints Actor tokens")
     iat_ms = int((now if now is not None else time.time()) * 1000)
     iat = iat_ms // 1000
     eff = eff_id or pid
     exp = iat + (LEGACY_TTL_S if accounts or eff != pid else TTL_S)
-    body = {"v": VERSION, "agency": _agency, "kind": kind, "id": pid, "eff_id": eff, "ro": eff != pid,
+    body = {"v": VERSION if tok is None else TOK_VERSION, "agency": _agency, "kind": kind, "id": pid, "eff_id": eff, "ro": eff != pid,
             "iat": iat, "iat_ms": iat_ms, "exp": min(exp, until if until is not None else exp), "ggen": int(ggen)}
     if accounts:
         body["accounts"] = sorted(accounts)
+    if tok is not None:
+        body["tok"] = {"id": tok[0], "name": tok[1], "access": tok[2]}
     payload = json.dumps(body, separators=(",", ":"), sort_keys=True).encode()
     return f"{_b64(payload)}.{_b64(_private.sign(payload))}"
 
@@ -122,13 +129,16 @@ def verify(raw: str, now: float | None = None) -> tuple[Claims | None, str]:
         d = json.loads(payload)
     except (ValueError, InvalidSignature):
         return None, "actor_invalid"
-    ok = (isinstance(d, dict) and d.get("v") == VERSION and d.get("agency") == _agency
+    ok = (isinstance(d, dict) and d.get("v") == (VERSION if "tok" not in d else TOK_VERSION) and d.get("agency") == _agency
           and d.get("kind") in ("user", "chatter") and all(isinstance(d.get(k), str) and d[k] for k in ("id", "eff_id"))
           and isinstance(d.get("ro"), bool) and d["ro"] == (d["eff_id"] != d["id"])
           and (d["kind"] == "user" or not d["ro"])
           and isinstance(d.get("accounts", []), list)
           and all(isinstance(a, str) for a in d.get("accounts", []))
           and all(_int(d.get(k)) for k in ("iat", "exp", "ggen"))
+          and ("tok" not in d or (d["kind"] == "user" and not d["ro"] and isinstance(d["tok"], dict)
+                                  and _int(d["tok"].get("id"))
+                                  and all(isinstance(d["tok"].get(k), str) for k in ("name", "access"))))
           and ("iat_ms" not in d or (_int(d["iat_ms"]) and d["iat_ms"] // 1000 == d["iat"]))
           and 0 < d["exp"] - d["iat"] <= (LEGACY_TTL_S if d.get("accounts") or d["ro"] else TTL_S))
     if not ok:
@@ -139,7 +149,8 @@ def verify(raw: str, now: float | None = None) -> tuple[Claims | None, str]:
     if t >= d["exp"]:
         return None, "actor_expired"
     return Claims(d["agency"], d["kind"], d["id"], d["eff_id"], d["ro"], d["iat"], d["exp"], d["ggen"],
-                  frozenset(d.get("accounts", [])), d.get("iat_ms", d["iat"] * 1000)), ""
+                  frozenset(d.get("accounts", [])), d.get("iat_ms", d["iat"] * 1000),
+                  (d["tok"]["id"], d["tok"]["name"], d["tok"]["access"]) if "tok" in d else None), ""
 
 
 _CALL_DOMAIN = b"oi-control-call\n"

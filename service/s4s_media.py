@@ -14,6 +14,7 @@ from sqlalchemy import and_, delete, or_, select, update
 
 from agency_scope import agency_account_ids
 import automation_executor as ax
+import cell_mode
 from db.engine import get_session
 from db.models import S4SMedia, S4SPost, S4SProfile, S4SRequest, S4SSlot, ScheduledJob
 from s4s_common import _json_object, _owner_context, listed_to
@@ -321,7 +322,10 @@ async def get_media(media_id: str) -> Response:
     if not allowed:
         raise HTTPException(status_code=404, detail="media not found")
     try:
-        still = await asyncio.to_thread(_still, row.account_id, row.vault_media_id)
+        if s4s_cells.control() and row.account_id not in cell_mode.owned_ids():
+            still = await s4s_cells.still_from_cell(row.account_id, row.vault_media_id)
+        else:
+            still = await asyncio.to_thread(_still, row.account_id, row.vault_media_id)
     except Exception:  # noqa: BLE001 — a preview that cannot be read is absent, not an error page
         log.warning("s4s_media: still of media %s could not be read", mid, exc_info=True)
         still = None

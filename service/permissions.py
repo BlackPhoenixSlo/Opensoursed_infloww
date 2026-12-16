@@ -201,7 +201,7 @@ _PICKER = (
     "/api/of/v2/vault/media",
 )
 _MASS = (
-    "/admin/fans", "/admin/funnels", "/admin/saved-replies", "/admin/smart-lists",
+    "/admin/fans", "/admin/fan-insights", "/admin/funnels", "/admin/saved-replies", "/admin/smart-lists",
     "/admin/smart-lists/", "/api/of/v2/lists", "/api/of/v2/messages/queue",
     "/api/of/v2/subscribers",
     "/api/of/v2/messages/templates", "/api/of/v2/posts/tagged-friend-users", *_PICKER,
@@ -293,7 +293,7 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "/analytics/chat-export": ("Chat export", ("/admin/stats/chat-export",)),
     "/analytics/message-dashboard": ("Message dashboard", (
         "/admin/customs", "/admin/tips-list", "/admin/top-tippers", "/admin/paid-messages",
-        "/admin/messages", "/admin/fans", "/admin/saved-replies", *_PICKER, "/api/of/v2/posts",
+        "/admin/messages", "/admin/fans", "/admin/fan-insights", "/admin/saved-replies", *_PICKER, "/api/of/v2/posts",
         "/api/of/v2/posts/top", "/api/of/v2/posts/tagged-friend-users",
         "/api/of/v2/messages/templates", _ME)),
     "/analytics/sales-records": ("Sales records", ("/admin/stats/sales-records", _BATCH_REASSIGN)),
@@ -341,7 +341,7 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
         *_PICKER, "/admin/account-config",
         "/admin/automation", "/admin/automation-kinds",
         "/admin/automation-rules", "/admin/autoreply-config",
-        "/admin/fans", "/admin/funnels",
+        "/admin/fans", "/admin/fan-insights", "/admin/funnels",
         "/admin/nudge-config",
         "/admin/saved-replies",
         "/admin/stats/automation-runs", "/admin/style-config",

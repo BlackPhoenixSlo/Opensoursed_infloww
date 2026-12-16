@@ -22,10 +22,10 @@ Pasting many logins at once is off: the list names new Creators, who have no Cel
 Bio sites load from the Control cell at the app's /p address, and edits land there. Vault photos come from the Creator's Cell. A bio site's own web address (custom domain) does not load yet.
 
 **Reads across every Creator**
-Reads every Cell at once. A failed Cell leaves roster counts unknown and fails totals. Chatting stats leave clocked hours and rates per clocked hour blank in Cell mode. Clock-ins live on Control.
+Reads every Cell at once. A failed Cell leaves roster counts unknown and fails totals. Chatting stats leave clocked hours and rates per clocked hour blank in Cell mode. Clock-ins live on Control. The Fan Drawer's Spending Power and Chargeback Risk add up every Cell; a failed Cell keeps this Cell's numbers, flagged partial.
 
 **S4S requests between Creators**
-Requests, blocks and the schedule live on the Control cell; each Creator's Cell posts its own side once. Swaps between Creators on different Cells are text only: a request where either side's primary post has media is refused. Discovery shows no media previews, and a finished slot shows Completed once its removal time passes.
+Requests, blocks and the schedule live on the Control cell; each Creator's Cell posts its own side once. Swaps between Creators on different Cells are text only: a request where either side's primary post has media is refused. Discovery and request previews come from each Creator's own Cell, and a finished slot shows Completed once its removal time passes.
 
 **Online nudge**
 Nudges when a fan comes online work; each keys on its queued job, so a crash never sends one twice. Bulk config edits name several Creators: a down Cell's Creators are marked missing.
@@ -109,7 +109,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `26671fce95dd6700`).
+(short form: `3800482fbdf310da`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -155,9 +155,10 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Reads across every Creator (partial; 11 routes)</summary>
+<details><summary>Reads across every Creator (partial; 12 routes)</summary>
 
 - `GET /admin/accounts/roster-counts`
+- `GET /admin/fan-insights/{fan_id}`
 - `GET /admin/full-ai/rules`
 - `GET /admin/proxies`
 - `GET /admin/rev/live`
@@ -171,7 +172,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>S4S requests between Creators (partial; 15 routes, 2 jobs)</summary>
+<details><summary>S4S requests between Creators (partial; 16 routes, 2 jobs)</summary>
 
 - `DELETE /admin/s4s/blocks/{profile_id}`
 - `GET /admin/s4s/blocks`
@@ -179,6 +180,7 @@ Generated from `service/cell_features.json` by
 - `GET /admin/s4s/requests`
 - `GET /admin/s4s/requests/proposal`
 - `GET /admin/s4s/schedule`
+- `GET /fleet/s4s/stills/{account_id}/{vault_media_id}`
 - `POST /admin/s4s/blocks`
 - `POST /admin/s4s/requests`
 - `POST /admin/s4s/requests/{request_id}/accept`

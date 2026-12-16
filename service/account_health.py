@@ -125,6 +125,9 @@ async def _claim_session_dead(account_id: str, reason: str, current: Callable[[]
         )).rowcount == 1
         if newly:
             _announce(s, "session_dead", account_id, dead=True, reason=reason)
+    if newly:
+        import relay_cache
+        relay_cache.invalidate("health_probe", str(account_id))
     if newly and current():
         from notifications_api import notify_session_dead
         await notify_session_dead(account_id, reason, now)
@@ -141,6 +144,9 @@ async def clear_session_dead(account_id: str, *, reasons: frozenset[str] | None 
         )).rowcount == 1
         if cleared:
             _announce(s, "session_dead", account_id, dead=False, reason=None)
+    if cleared:
+        import relay_cache
+        relay_cache.invalidate("health_probe", str(account_id))
     return cleared
 
 

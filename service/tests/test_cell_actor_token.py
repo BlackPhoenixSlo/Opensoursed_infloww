@@ -75,6 +75,13 @@ def case_round_trip_and_claims() -> None:
         assert actor_token.verify(signed(accounts=["a1"]), now)[1] == "actor_invalid", "long pass with legacy accounts"
         assert actor_token.verify(signed(eff_id="u2", ro=True), now)[1] == "actor_invalid", "long impersonation pass"
         assert actor_token.verify(signed(accounts=["a1"], exp=int(now) + 900), now)[0] is not None
+        held, _ = actor_token.verify(actor_token.mint("user", "u1", ggen=7, now=now, tok=(3, "mcp", "read")), now)
+        assert held.tok == (3, "mcp", "read"), held
+        assert json.loads(actor_token._unb64(tok.split(".")[0]))["v"] == 1, "plain cookies keep the old version"
+        claim = {"tok": {"id": 3, "name": "mcp", "access": "read"}}
+        assert actor_token.verify(signed(**claim), now)[1] == "actor_invalid", "tok on the old version"
+        assert actor_token.verify(signed(v=actor_token.TOK_VERSION), now)[1] == "actor_invalid", "new version, no tok"
+        assert actor_token.verify(signed(v=actor_token.TOK_VERSION, **claim), now)[0].tok == (3, "mcp", "read")
         assert actor_token.verify(tok, int(now) + 86399)[0] is not None, "a chatter pass lasts a day"
         assert actor_token.verify(tok, int(now) + 86400)[1] == "actor_expired"
         assert actor_token.verify(tok, now - 120)[1] == "actor_invalid", "issued in the future"

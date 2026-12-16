@@ -1,4 +1,4 @@
-{"openapi_sha1": "33a41b285cffb314bf31979f552d31db7a2d5bce",
+{"openapi_sha1": "a1fe7501129ca13a5d9de173f6f68264dadc5204",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -26,6 +26,7 @@
   ["GET", "/admin/fan-replies/{account_id}", "read_controls"],
   ["PUT", "/admin/fan-replies/{account_id}", "write_controls"],
   ["GET", "/admin/fans/{account_id}/{fan_id}/insights", "fan_insights"],
+  ["GET", "/admin/fan-insights/{fan_id}", "fan_insights_part"],
   ["GET", "/admin/paid-messages", "list_paid_messages"],
   ["GET", "/admin/messages/{account_id}/{fan_id}", "list_messages"],
   ["GET", "/admin/messages/{account_id}/{fan_id}/attribution", "list_message_attribution"],

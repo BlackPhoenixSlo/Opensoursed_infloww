@@ -9,7 +9,7 @@ import { Loader2, Search, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type IfOption<T extends string = string> = {
-  value: T; label: ReactNode; text?: string; disabled?: boolean; title?: string;
+  value: T; label: ReactNode; text?: string; disabled?: boolean; title?: string; ariaLabel?: string;
 };
 
 export type IconProp = { icon?: LucideIcon };
@@ -105,7 +105,7 @@ export function IfSegmented<T extends string>({ options, value, onChange, "aria-
     <div role="radiogroup" aria-label={ariaLabel}
       className={cn("inline-flex rounded-[4px] border border-border bg-bg-elev-1 p-1", className)}>
       {options.map((o) => (
-        <button key={o.value} {...meta} type="button" role="radio" aria-checked={o.value === value} disabled={o.disabled}
+        <button key={o.value} {...meta} type="button" role="radio" aria-checked={o.value === value} aria-label={o.ariaLabel} disabled={o.disabled}
           onClick={(e) => {
             optionProps?.onClick?.(e);
             if (!e.defaultPrevented) onChange(o.value);

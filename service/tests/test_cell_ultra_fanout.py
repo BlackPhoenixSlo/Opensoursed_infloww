@@ -38,6 +38,7 @@ with x.ENGINE.begin() as _c:
 asked: list[tuple[str, str, str]] = []
 heard: list[tuple[str, httpx.Headers]] = []
 down: set[str] = set()
+legacy: set[str] = set()
 _locks: dict[int, asyncio.Lock] = {}
 
 
@@ -53,7 +54,7 @@ class _CellTransport(httpx.AsyncBaseTransport):
         await request.aread()
 
         async def go() -> httpx.Response:
-            with x._cell(self.sid, True):
+            with _legacy_cell(self.sid) if self.sid in legacy else x._cell(self.sid, True):
                 inner = httpx.ASGITransport(app=server.app, raise_app_exceptions=False)
                 r = await inner.handle_async_request(request)
                 body = await r.aread()
@@ -61,6 +62,18 @@ class _CellTransport(httpx.AsyncBaseTransport):
                 return httpx.Response(r.status_code, headers=hdrs, content=body)
         async with _locks.setdefault(id(asyncio.get_running_loop()), asyncio.Lock()):
             return await asyncio.create_task(go(), context=contextvars.Context())
+
+
+@contextlib.contextmanager
+def _legacy_cell(sid: str):
+    accts = ",".join(f"onlyfans:{a}" for a in x.CELLS[sid])
+    with x._env(sid, OI_CELL_ID=sid, OI_ACCOUNTS=accts, OI_EPOCH="1"):
+        x.actor_token.DATA = False
+        front = x.cell_mode._front.set(True)
+        try:
+            yield
+        finally:
+            x.cell_mode._front.reset(front)
 
 
 cell_fanout._client = lambda base, timeout: httpx.AsyncClient(base_url=base, timeout=timeout,
@@ -237,25 +250,142 @@ def _mcp(tok: str, name: str, args: dict) -> dict:
     return r.json()["result"]
 
 
-def case_18_bearer_to_legacy_cell_reads_as_actor_writes_refused() -> None:
-    tok = _bearer()
-
-    def old(doc):
+def _old(proto: int):
+    def edit(doc):
         doc["cells"]["s03"]["legacy"] = True
-    with _control(), _placed(old):
-        asked.clear()
-        heard.clear()
-        got = _mcp(tok, "creators_list", {})["structuredContent"]
-        to03 = [h for sid, h in heard if sid == "s03"]
-        to02 = [h for sid, h in heard if sid == "s02"]
-        asked.clear()
-        wrote = _mcp(tok, "of_folder_create", {"account_id": x.B, "name": "Legacy"})
+        doc["min_cell_proto"] = proto
+    return edit
+
+
+class _Vault:
+    def create_vault_list(self, name):
+        return {"id": 7, "name": name}
+
+
+@contextlib.contextmanager
+def _of_ok():
+    import vault_of_folders
+    real = vault_of_folders.ax._make_client
+    vault_of_folders.ax._make_client = lambda _aid: _Vault()
+    try:
+        yield
+    finally:
+        vault_of_folders.ax._make_client = real
+
+
+def _vias() -> list:
+    with x.ENGINE.begin() as c:
+        return [r[0] for r in c.execute(text("SELECT via FROM actions WHERE action LIKE 'POST /admin/vault-ai/of-folders%'"
+                                             " ORDER BY id"))]
+
+
+def case_18_bearer_to_legacy_cell_reads_and_writes_as_on_box() -> None:
+    tok = _bearer()
+    with _box(), _of_ok():
+        box = _mcp(tok, "of_folder_create", {"account_id": x.B, "name": "Legacy"})
+    box_vias = _vias()
+    legacy.add("s03")
+    try:
+        with _control(), _placed(_old(3)), _of_ok():
+            asked.clear()
+            heard.clear()
+            got = _mcp(tok, "creators_list", {})["structuredContent"]
+            to03 = [h for sid, h in heard if sid == "s03"]
+            to02 = [h for sid, h in heard if sid == "s02"]
+            asked.clear()
+            heard.clear()
+            wrote = _mcp(tok, "of_folder_create", {"account_id": x.B, "name": "Legacy"})
+            wrote_to = [(a[0], a[1]) for a in asked]
+            cookie = next(h for sid, h in heard if sid == "s03")["cookie"]
+    finally:
+        legacy.clear()
     assert "accounts" in got and _ids(got["accounts"], "id") == sorted([x.A, x.B]), (got, asked)
     assert to02 and not any(h.get("authorization") for h in to02), to02
     assert to03 and not any(h.get("authorization") for h in to03), to03
-    claims, why = x.actor_token.verify(to03[0]["cookie"].split("=", 1)[1])
-    assert claims is not None and claims.accounts == frozenset({x.B}), (claims, why)
-    assert asked == [] and "legacy_cell_token_write" in json.dumps(wrote), (asked, wrote)
+    claims, why = x.actor_token.verify(cookie.split("=", 1)[1])
+    assert claims is not None and claims.accounts == frozenset({x.B}) and claims.tok == (claims.tok[0], "legacy", "full"), (
+        claims, why)
+    assert wrote_to == [("s03", "POST")] and wrote == box and "error" not in wrote["structuredContent"], (wrote_to, wrote, box)
+    assert _vias()[len(box_vias):] == box_vias[-1:] == ["token legacy"], (box_vias, _vias())
+
+
+def case_18_old_proto_legacy_cell_refuses_token_writes() -> None:
+    tok = _bearer()
+    for edit in (_old(1), _old(2)):
+        with _control(), _placed(edit):
+            asked.clear()
+            wrote = _mcp(tok, "of_folder_create", {"account_id": x.B, "name": "Legacy"})
+        assert asked == [] and "legacy_cell_token_write" in json.dumps(wrote), (asked, wrote)
+
+
+@contextlib.contextmanager
+def _old_relay():
+    real = x.actor_token.verify
+
+    def old(raw, now=None):
+        try:
+            v = json.loads(x.actor_token._unb64(raw.split(".")[0])).get("v")
+        except ValueError:
+            v = None
+        return (None, "actor_invalid") if v != 1 else real(raw, now)
+    x.actor_token.verify = old
+    try:
+        yield
+    finally:
+        x.actor_token.verify = real
+
+
+def case_18_old_relay_refuses_tok_cookie_keeps_plain() -> None:
+    folder = {"account_id": x.B, "name": "Legacy"}
+    got = {}
+    for name, tok in (("tok", (1, "legacy", "full")), ("plain", None)):
+        actor = x.actor_token.mint("user", x.OWNER, ggen=1, accounts=frozenset({x.B}), tok=tok)
+        with _legacy_cell("s03"), _old_relay(), _of_ok():
+            x.client.cookies.clear()
+            got[name] = x.client.post("/admin/vault-ai/of-folders", json=folder,
+                                      headers={"X-Account-Id": x.B, "Cookie": f"{x.actor_token.COOKIE}={actor}"})
+    assert got["tok"].status_code == 401 and "actor_invalid" in got["tok"].text, got["tok"].text
+    assert got["plain"].status_code == 200, got["plain"].text
+
+
+def _token(access: str) -> tuple[str, tuple[int, str, str]]:
+    with _box():
+        x.client.cookies.clear()
+        x.client.cookies.set(x.auth.COOKIE_NAME, x.auth._make_cookie(x.OWNER))
+        r = x.client.post("/admin/owner-tokens", json={"name": access, "access": access})
+        assert r.status_code == 200, r.text
+        rows = x.client.get("/admin/owner-tokens").json()
+    row = next(t for t in (rows.get("tokens") if isinstance(rows, dict) else rows) if t["name"] == access)
+    return r.json()["token"], (row["id"], access, access)
+
+
+def _same(method: str, path: str, body: dict | None, access: str = "full", user: str = x.OWNER):
+    raw, tok = _token(access)
+    if user != x.OWNER:
+        with x.ENGINE.begin() as c:
+            c.execute(text("UPDATE owner_tokens SET user_id = :u WHERE id = :i"), {"u": user, "i": tok[0]})
+    hdr = {"X-Account-Id": x.B} if body is not None else {}
+    with _box():
+        x.client.cookies.clear()
+        box = x.client.request(method, path, json=body, headers={**hdr, "Authorization": f"Bearer {raw}"})
+    with _legacy_cell("s03"):
+        x.client.cookies.clear()
+        actor = x.actor_token.mint("user", user, ggen=1, accounts=frozenset({x.B}), tok=tok)
+        cell = x.client.request(method, path, json=body, headers={**hdr, "Cookie": f"{x.actor_token.COOKIE}={actor}"})
+    return box, cell
+
+
+def case_18_legacy_cell_token_limits_as_on_box() -> None:
+    import token_auth
+    folder = {"account_id": x.B, "name": "Legacy"}
+    for why, args, want in (
+            ("read-only", ("POST", "/admin/vault-ai/of-folders", folder, "read"), token_auth.REFUSED),
+            ("shape", ("POST", "/admin/vault-ai/of-folders", {**folder, "extra": 1}), token_auth.WRITE_REFUSED),
+            ("token-refused route", ("POST", "/api/of/live-window/session", {}), None),
+            ("admin-only route", ("GET", "/admin/users", None, "full", x.MASTER), token_auth.REFUSED)):
+        box, cell = _same(*args)
+        assert box.status_code == cell.status_code == 403, (why, box.status_code, box.text, cell.status_code, cell.text)
+        assert box.json() == cell.json() and (want is None or want in json.dumps(cell.json())), (why, box.text, cell.text)
 
 
 def _report_asks() -> list[str]:

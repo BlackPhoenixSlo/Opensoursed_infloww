@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Header
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import and_, or_, select, text, update
 
 import cell_mode
@@ -19,9 +19,11 @@ from db.models import Post, S4SMedia, S4SPost, S4SProfile, S4SRequest, S4SSlot
 
 log = logging.getLogger("of-relay.s4s_cells")
 router = APIRouter()
+cell_router = APIRouter()
 
 SYNC = "/fleet/s4s/sync"
 CLAIM = "/fleet/s4s/claim"
+STILL_AUD = "s4s-still"
 TICK_S = 3.0
 IDLE_TICK_S = 30.0
 CALL_TIMEOUT_S = 10.0
@@ -467,3 +469,27 @@ async def take_claim(body: Annotated[dict, Body()], authorization: Annotated[str
         if slot.status == "posting":
             return {"claimed": True}
         return {"claimed": False, "reason": slot.reason or slot.status}
+
+
+async def still_from_cell(account_id: str, vault_media_id: int) -> tuple[bytes, str] | None:
+    from public_links import call_cell
+    r = await call_cell(cell_of(account_id), STILL_AUD, f"/fleet/s4s/stills/{account_id}/{vault_media_id}")
+    return (r.content, r.headers.get("content-type") or "image/jpeg") if r.status_code == 200 else None
+
+
+@cell_router.get("/fleet/s4s/stills/{account_id}/{vault_media_id}")
+async def still_here(account_id: str, vault_media_id: int, authorization: Annotated[str | None, Header()] = None):
+    import actor_token
+    from s4s_media import _still
+    if not actor_token.call_ok(authorization, STILL_AUD):
+        return JSONResponse({"detail": "forbidden"}, status_code=403)
+    if account_id not in cell_mode.owned_ids():
+        return JSONResponse({"detail": {"error": "not_owner"}}, status_code=409)
+    try:
+        still = await asyncio.to_thread(_still, account_id, vault_media_id)
+    except Exception:  # noqa: BLE001
+        log.warning("s4s_cells: still %s/%s could not be read", account_id, vault_media_id, exc_info=True)
+        still = None
+    if still is None:
+        return JSONResponse({"detail": "media not found"}, status_code=404)
+    return Response(content=still[0], media_type=still[1])

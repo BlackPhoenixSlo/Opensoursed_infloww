@@ -86,7 +86,7 @@ async def ask(doc: dict, sid: str, method: str, path: str, *, headers: dict[str,
         return await c.request(method, path, params=params or None, json=json, headers={**headers, **pin})
 
 
-async def actor_cookie(doc: dict) -> dict[str, str]:
+async def actor_cookie(doc: dict, tok: tuple[int, str, str] | None = None) -> dict[str, str]:
     import auth
     from db.engine import get_session
     user, imp = auth.get_request_user(), auth.get_impersonation()
@@ -99,20 +99,22 @@ async def actor_cookie(doc: dict) -> dict[str, str]:
     held = frozenset(user.account_ids) & frozenset(a.partition(":")[2] for a, sid in doc["accounts"].items() if sid in olds)
     token = (actor_token.mint("user", imp.real_user_id, ggen=gen, eff_id=imp.impersonated_user_id, until=until,
                               accounts=held)
-             if imp is not None else actor_token.mint("user", user.id, ggen=gen, until=until, accounts=held))
+             if imp is not None else actor_token.mint("user", user.id, ggen=gen, until=until, accounts=held, tok=tok))
     return {"Cookie": f"{actor_token.COOKIE}={token}"}
 
 
 async def _identity(creds, doc: dict, sids: list[str], method: str) -> dict[str, str] | httpx.Response:
+    import auth
     import toolbox
     if creds.authorization and not any(legacy(doc, sid) for sid in sids):
         return {"Authorization": creds.authorization}
     if creds.authorization:
-        # A legacy Cell refuses bearers, and an Actor cookie would drop the token's write limits: only reads go there.
-        if method != "GET":
+        tok = auth.get_request_token() if (doc.get("min_cell_proto") or 1) >= actor_token.TOKEN_CLAIM_PROTO else None
+        # A legacy Cell refuses bearers; without the `tok` claim an Actor cookie would drop the token's write limits.
+        if method != "GET" and tok is None:
             return _fail(503, "legacy_cell_token_write", cells=[s for s in sids if legacy(doc, s)])
         try:
-            return await actor_cookie(doc)
+            return await actor_cookie(doc, tok)
         except CellDown as e:
             return _fail(401, "session_required", why=str(e))
     r = await toolbox.raw(td.Request("POST", "/auth/actor", {}, None, {}), creds)

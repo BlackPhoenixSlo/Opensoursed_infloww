@@ -174,6 +174,7 @@ export const CONTROL_READS = [
   "GET /admin/reports/files/{file_id}",
   "GET /admin/s4s/blocks",
   "GET /admin/s4s/discover",
+  "GET /admin/s4s/media/{media_id}",
   "GET /admin/s4s/profiles",
   "GET /admin/s4s/requests",
   "GET /admin/s4s/requests/proposal",

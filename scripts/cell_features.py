@@ -49,7 +49,9 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/bio-pages", "/fleet/vault-stills"], [], []),
     (CROSS_READS, None,
      "Reads every Cell at once. A failed Cell leaves roster counts unknown and fails totals. "
-     "Chatting stats leave clocked hours and rates per clocked hour blank in Cell mode. Clock-ins live on Control.",
+     "Chatting stats leave clocked hours and rates per clocked hour blank in Cell mode. Clock-ins live on Control. "
+     "The Fan Drawer's Spending Power and Chargeback Risk add up every Cell; a failed Cell keeps this Cell's numbers, "
+     "flagged partial.",
      ["GET /admin/rev/live", "GET /admin/accounts/roster-counts", "POST /admin/stats/xlsx"], [], []),
     ("Auto clock-out", None,
      "Control clocks out an idle chatter from every Cell's activity: each Cell reports its chatters' last "
@@ -58,8 +60,8 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
     ("S4S requests between Creators", "partial",
      "Requests, blocks and the schedule live on the Control cell; each Creator's Cell posts its own side once. "
      "Swaps between Creators on different Cells are text only: a request where either side's primary post has "
-     "media is refused. Discovery shows no media previews, and a finished slot shows Completed once its removal "
-     "time passes.",
+     "media is refused. Discovery and request previews come from each Creator's own Cell, and a finished slot "
+     "shows Completed once its removal time passes.",
      ["/admin/s4s/requests", "/admin/s4s/discover", "/admin/s4s/blocks", "/admin/s4s/slots", "/admin/s4s/schedule",
       "/fleet/s4s"],
      ["automation:s4s_check", "s4s-sync"], []),

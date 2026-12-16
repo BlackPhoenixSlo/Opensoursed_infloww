@@ -1,5 +1,7 @@
-import { withCellRead } from "@/lib/cellMap";
-import { revenueSubtotals, type RevenueSubtotal } from "@/lib/cellStats";
+import type { FanInsights } from "@/hooks/useFanInsights";
+import { eachCellSettled, withCellRead } from "@/lib/cellMap";
+import { type CellPartial, revenueSubtotals, type RevenueSubtotal } from "@/lib/cellStats";
+import { type FanId } from "@/lib/fanId";
 import { codeOf, currencyOf, sameCurrencyParts, subtotalsOf, type Subtotal } from "@/lib/format";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -195,5 +197,81 @@ export function mergeTopFans<F extends { total_cents?: number | null }>(limit: n
       ...subtotalsOf(parts),
       ...currencyOf(parts),
     };
+  };
+}
+
+export interface FanInsightsPart {
+  spend_30d_cents: number; held: boolean; population: number; has_history: boolean;
+  paid_cents: number; reversed_cents: number;
+}
+
+export interface FanInsightsCells extends CellPartial { sum?: FanInsightsPart; above?: number }
+
+const SPEND_TIERS: [number, string][] = [[0.01, "Top 1%"], [0.05, "Top 5%"], [0.10, "Top 10%"], [0.25, "Top 25%"], [0.50, "Top 50%"]];
+const MIN_POPULATION = 20;
+
+export function spendingPowerLabel(spend: number, rank: number, population: number, hasHistory: boolean): string {
+  if (!hasHistory) return "No Spending History";
+  if (population < MIN_POPULATION) return "Insufficient Data";
+  if (spend <= 0) return "Bottom";
+  return SPEND_TIERS.find(([cut]) => rank / population <= cut)?.[1] ?? "Bottom";
+}
+
+function roundTenthHalfEvenLikePython(x: number): number {
+  if (!Number.isInteger(x * 4) || (x * 4) % 2 === 0) return Number(x.toFixed(1));
+  const n = Math.floor(x * 10);
+  return (n % 2 ? n + 1 : n) / 10;
+}
+
+export function chargebackPct(paid: number, reversed: number): number | null {
+  return paid ? roundTenthHalfEvenLikePython((100 * reversed) / paid) : null;
+}
+
+export function chargebackLabel(pct: number | null): string | null {
+  return pct == null ? null : pct > 66 ? "High" : pct > 33 ? "Medium" : "Low";
+}
+
+export function sumFanInsightParts(parts: FanInsightsPart[]): FanInsightsPart {
+  const held = parts.filter((p) => p.held).length;
+  const sum = (k: "spend_30d_cents" | "population" | "paid_cents" | "reversed_cents") => parts.reduce((n, p) => n + p[k], 0);
+  return {
+    spend_30d_cents: sum("spend_30d_cents"), held: held > 0, population: sum("population") - Math.max(0, held - 1),
+    has_history: parts.some((p) => p.has_history), paid_cents: sum("paid_cents"), reversed_cents: sum("reversed_cents"),
+  };
+}
+
+const needsCellRank = (s: FanInsightsPart) => s.has_history && s.population >= MIN_POPULATION && s.spend_30d_cents > 0;
+
+async function fanInsightsRound<T>(path: string): Promise<{ values: T[]; failedCells?: string[] }> {
+  const parts = await eachCellSettled((cellId, signal) =>
+    relay.get<T>(path, { cellId, priority: "background" }, signal), { exclude: true });
+  const hard = parts.find((p) => !p.ok && !p.down && !p.late);
+  if (hard && !hard.ok) throw hard.error;
+  const failedCells = parts.flatMap((p) => (p.ok ? [] : [p.cell]));
+  return failedCells.length ? { values: [], failedCells } : { values: parts.flatMap((p) => (p.ok ? [p.value] : [])) };
+}
+
+export async function readFanInsightsCells(fanId: FanId, currency: string): Promise<FanInsightsCells> {
+  const path = `/admin/fan-insights/${fanId}?currency=${encodeURIComponent(currency)}`;
+  const first = await fanInsightsRound<FanInsightsPart>(path);
+  if (first.failedCells) return { failedCells: first.failedCells };
+  const sum = sumFanInsightParts(first.values);
+  if (!needsCellRank(sum)) return { sum };
+  const r = await fanInsightsRound<{ above: number }>(`${path}&total=${sum.spend_30d_cents}`);
+  return r.failedCells ? { failedCells: r.failedCells } : { sum, above: r.values.reduce((n, p) => n + p.above, 0) };
+}
+
+export function mergeFanInsights(local: FanInsights, cells: FanInsightsCells | undefined): FanInsights & CellPartial {
+  if (cells?.failedCells?.length) return { ...local, failedCells: cells.failedCells };
+  const s = cells?.sum;
+  if (!s) return local;
+  const pct = chargebackPct(s.paid_cents, s.reversed_cents);
+  return {
+    ...local,
+    spending_power: local.chargeback_risk.currency !== "USD" ? local.spending_power : {
+      label: spendingPowerLabel(s.spend_30d_cents, 1 + (cells.above ?? 0), s.population, s.has_history),
+      spend_30d_cents: s.spend_30d_cents, population: s.population,
+    },
+    chargeback_risk: { ...local.chargeback_risk, label: chargebackLabel(pct), pct, paid_cents: s.paid_cents, reversed_cents: s.reversed_cents },
   };
 }

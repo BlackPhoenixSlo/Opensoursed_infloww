@@ -254,16 +254,31 @@ async def _apply_list_membership(
 
 async def _push_folder_to_of(
     client, folder_id: int, name: str, media_ids: list[int], *, pace: Any = None,
+    adopt_existing: bool = False, adopted_created_by: str | None = None,
 ) -> dict[str, Any]:
     async with get_session() as s:
         folder = await s.get(VaultFolder, folder_id)
         of_list_id = folder.of_list_id if folder else None
+        if folder is not None and of_list_id and int(of_list_id) > 0:
+            other = (await s.scalars(
+                select(VaultFolder.id).where(
+                    VaultFolder.account_id == folder.account_id,
+                    VaultFolder.deleted_at.is_(None),
+                    VaultFolder.id != folder_id,
+                    VaultFolder.of_list_id == int(of_list_id),
+                ).limit(1)
+            )).first()
+            if other is not None:
+                raise UncertainOFListCreate(
+                    f"OF list {of_list_id} for folder {folder_id} ({name}) is also bound to folder {other}")
 
     # Ordering: the list id is bound before the media add, so a failed add re-runs into the same list instead of minting a second one.
     created = False
     if not of_list_id or _is_pending_list_id(of_list_id):
-        of_list_id = await asyncio.shield(_create_and_bind(client, folder_id, name, pace=pace))
-        created = True
+        of_list_id, adopted = await asyncio.shield(
+            _create_and_bind(client, folder_id, name, pace=pace,
+                             adopt_existing=adopt_existing, adopted_created_by=adopted_created_by))
+        created = not adopted
 
     async def _add(lid: int) -> Any:
         if pace is not None:
@@ -276,16 +291,65 @@ async def _push_folder_to_of(
         except OFAPIError as e:
             if created or getattr(e.response, "status_code", None) != 404:
                 raise
-            of_list_id = await asyncio.shield(
-                _create_and_bind(client, folder_id, name, pace=pace, expected_of_list_id=int(of_list_id)))
-            created = True
+            of_list_id, adopted = await asyncio.shield(
+                _create_and_bind(client, folder_id, name, pace=pace,
+                                 expected_of_list_id=int(of_list_id),
+                                 adopt_existing=adopt_existing, adopted_created_by=adopted_created_by))
+            created = not adopted
             await _add(int(of_list_id))
     return {"of_list_id": int(of_list_id), "created": created}
 
 
+async def _bind_adopted_list(
+    folder_id: int, account_id: str, expected_id: int, found: int, name: str, *,
+    restore_on_conflict: int | None = None, has_restore: bool = False,
+    adopted_created_by: str | None = None,
+) -> int:
+    from db.of_writer import immediate_session
+    conflict_other: int | None = None
+    async with immediate_session() as s:
+        other = (await s.scalars(
+            select(VaultFolder.id).where(
+                VaultFolder.account_id == account_id,
+                VaultFolder.deleted_at.is_(None),
+                VaultFolder.id != folder_id,
+                VaultFolder.of_list_id == int(found),
+            ).limit(1)
+        )).first()
+        if other is not None:
+            conflict_other = int(other)
+            if has_restore:
+                await s.execute(
+                    update(VaultFolder)
+                    .where(VaultFolder.id == folder_id, VaultFolder.of_list_id == expected_id)
+                    .values(of_list_id=restore_on_conflict)
+                )
+        else:
+            vals: dict[str, Any] = {"of_list_id": int(found)}
+            if adopted_created_by is not None:
+                vals["created_by"] = adopted_created_by
+            res = await s.execute(
+                update(VaultFolder)
+                .where(VaultFolder.id == folder_id, VaultFolder.deleted_at.is_(None),
+                       VaultFolder.of_list_id == expected_id)
+                .values(**vals)
+            )
+            if res.rowcount == 1:
+                return int(found)
+            row = await s.get(VaultFolder, folder_id)
+            if row is not None and row.deleted_at is None and row.of_list_id and int(row.of_list_id) == int(found):
+                return int(found)
+    if conflict_other is not None:
+        raise UncertainOFListCreate(
+            f"OF list {found} for folder {folder_id} ({name}) is already bound to folder {conflict_other}")
+    raise UncertainOFListCreate(
+        f"OF list adoption for folder {folder_id} ({name}) lost its claim or folder was deleted")
+
+
 async def _create_and_bind(
     client, folder_id: int, name: str, *, pace: Any = None, expected_of_list_id: int | None = None,
-) -> int:
+    adopt_existing: bool = False, adopted_created_by: str | None = None,
+) -> tuple[int, bool]:
     from db.of_writer import immediate_session
     if folder_id in _creating_folders:
         raise UncertainOFListCreate(
@@ -295,6 +359,7 @@ async def _create_and_bind(
         async with get_session() as s:
             folder = await s.get(VaultFolder, folder_id)
             cur_id = folder.of_list_id if folder else None
+            account_id = folder.account_id if folder else ""
         if _is_pending_list_id(cur_id):
             if _pending_is_fresh(int(cur_id)):
                 raise UncertainOFListCreate(
@@ -304,14 +369,21 @@ async def _create_and_bind(
             except Exception as exc:
                 raise UncertainOFListCreate(
                     f"OF list creation for folder {folder_id} ({name}) is uncertain; could not verify OF lists") from exc
+            if found:
+                if not adopt_existing:
+                    raise UncertainOFListCreate(
+                        f"OF list creation for folder {folder_id} ({name}) is uncertain and a list named {name[:120]!r} exists on OF; reconcile before retrying")
+                return await _bind_adopted_list(
+                    folder_id, account_id, int(cur_id), int(found), name,
+                    adopted_created_by=adopted_created_by,
+                ), True
             async with immediate_session() as s:
                 await s.execute(
                     update(VaultFolder)
-                    .where(VaultFolder.id == folder_id, VaultFolder.of_list_id == int(cur_id))
-                    .values(of_list_id=found)
+                    .where(VaultFolder.id == folder_id, VaultFolder.deleted_at.is_(None),
+                           VaultFolder.of_list_id == int(cur_id))
+                    .values(of_list_id=None)
                 )
-            if found:
-                return found
             expected_of_list_id = None
         claim_token = _pending_claim_token()
         async with immediate_session() as s:
@@ -321,8 +393,8 @@ async def _create_and_bind(
             res = await s.execute(update(VaultFolder).where(*pred).values(of_list_id=claim_token))
             if res.rowcount != 1:
                 row = await s.get(VaultFolder, folder_id)
-                if row is not None and row.of_list_id and int(row.of_list_id) > 0:
-                    return int(row.of_list_id)
+                if row is not None and row.deleted_at is None and row.of_list_id and int(row.of_list_id) > 0:
+                    return int(row.of_list_id), bool(row.created_by and row.created_by.endswith(":adopted"))
                 raise UncertainOFListCreate(
                     f"OF list creation for folder {folder_id} ({name}) is already in flight or uncertain")
         try:
@@ -332,20 +404,24 @@ async def _create_and_bind(
                 res = await asyncio.to_thread(client.create_vault_list, name[:120])
         except Exception as exc:
             from of_write import _may_have_sent
-            found = None
-            if _is_name_taken(exc):
+            if adopt_existing and _is_name_taken(exc):
                 try:
                     found = await _of_list_id_by_name(client, name)
-                except Exception:
-                    log.warning("OF list lookup after name clash failed folder=%s", folder_id, exc_info=True)
-            if found:
-                async with immediate_session() as s:
-                    await s.execute(
-                        update(VaultFolder)
-                        .where(VaultFolder.id == folder_id, VaultFolder.of_list_id == claim_token)
-                        .values(of_list_id=found)
+                except Exception as lookup_exc:
+                    async with immediate_session() as s:
+                        await s.execute(
+                            update(VaultFolder)
+                            .where(VaultFolder.id == folder_id, VaultFolder.of_list_id == claim_token)
+                            .values(of_list_id=expected_of_list_id)
+                        )
+                    raise lookup_exc from exc
+                if found:
+                    bound = await _bind_adopted_list(
+                        folder_id, account_id, claim_token, int(found), name,
+                        restore_on_conflict=expected_of_list_id, has_restore=True,
+                        adopted_created_by=adopted_created_by,
                     )
-                return found
+                    return bound, True
             if not _may_have_sent(exc):
                 async with immediate_session() as s:
                     await s.execute(
@@ -363,7 +439,7 @@ async def _create_and_bind(
                 .where(VaultFolder.id == folder_id, VaultFolder.of_list_id == claim_token)
                 .values(of_list_id=int(of_list_id))
             )
-        return int(of_list_id)
+        return int(of_list_id), False
     finally:
         _creating_folders.discard(folder_id)
 

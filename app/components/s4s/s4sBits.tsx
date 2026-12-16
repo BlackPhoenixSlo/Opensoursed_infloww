@@ -51,10 +51,18 @@ export function S4SMediaStrip({ media, accountId }: { media: S4SMedia[]; account
   if (media.length === 0) return null;
   return (
     <div className="flex flex-wrap gap-1">
-      {media.map((m) => (
-        // eslint-disable-next-line @next/next/no-img-element -- a Relay-served still, not a Next asset
-        <img key={m.id} src={s4sMediaUrl(accountId, m.id)} alt={`S4S ${m.media_type}`} className="h-10 w-10 rounded object-cover" />
-      ))}
+      {media.map((m) => {
+        const src = s4sMediaUrl(accountId, m.id);
+        return src ? (
+          // eslint-disable-next-line @next/next/no-img-element -- a Relay-served still, not a Next asset
+          <img key={m.id} src={src} alt={`S4S ${m.media_type}`} className="h-10 w-10 rounded object-cover" />
+        ) : (
+          <span key={m.id} role="img" aria-label={`S4S ${m.media_type}, preview unavailable`}
+            className="grid h-10 w-10 place-items-center rounded bg-bg-elev-1 text-[#999]">
+            <ImageOff className="h-4 w-4" aria-hidden />
+          </span>
+        );
+      })}
     </div>
   );
 }

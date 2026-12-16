@@ -615,6 +615,10 @@ async def _token_request(request: Request, call_next, token: str):
             headers={"Cache-Control": "no-store",
                      "WWW-Authenticate": token_auth.challenge(request.headers, request.url.scheme)},
         )
+    return await _token_call(request, call_next, owner)
+
+
+async def _token_call(request: Request, call_next, owner):
     template, params = token_auth.matched(request.scope, request.app.router.routes)
     if not token_auth.allowed(request.method, template, owner.access):
         return JSONResponse({"detail": token_auth.REFUSED}, status_code=403,
@@ -647,6 +651,9 @@ async def session_middleware(request: Request, call_next):
     if (_ACTOR is not None and cell_mode.cells_on() and _request_user.get() is None
             and (refused := await _ACTOR.resolve(request))):
         return refused
+    if (tok := getattr(getattr(request.state, "oi_actor", None), "tok", None)) is not None:
+        user = _request_user.get()
+        return await _token_call(request, call_next, token_auth.Owner(user.id, user.username, user.account_ids, *tok))
 
     if session_stamps.blocks_write(
         request.method, request.url.path, _impersonation.get() is not None,

@@ -29,6 +29,7 @@ import { MP, PINNED_INSIGHTS } from "@/lib/messagesPro";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { useReorder } from "@/hooks/useReorder";
 import { useOutsideClose } from "@/components/ui/Menu";
+import { PartialCells } from "@/components/ui/PartialCells";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
@@ -393,7 +394,7 @@ export const FanDrawer = memo(function FanDrawer({
       </InsightsBlock>
     ),
     org: (
-      <InsightsBlock title={BLOCK_TITLE.org} card={card("org")}>
+      <InsightsBlock title={BLOCK_TITLE.org} card={card("org")} trail={<PartialCells cells={insights?.failedCells} className="text-xs" />}>
         <InsightsRow
           term={<>Spending power<InfoIcon title="This fan's spend over the last 30 days on all your creators, ranked against every fan who spent" /></>}
           value={<Badge>{insights?.spending_power?.label ?? "—"}</Badge>}

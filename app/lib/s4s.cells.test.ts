@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { forgetCellMap } from "@/lib/cellMap";
+import { forgetCellMap, loadCellMap } from "@/lib/cellMap";
+import { routeOf } from "@/lib/cellRoute";
 import { fetchS4SProfiles, s4sMediaUrl, type S4SProfile } from "@/lib/s4s";
 
 const json = (body: unknown, status = 200) =>
@@ -65,7 +66,26 @@ it("marks a down Cell missing instead of dropping it silently", async () => {
   expect(got.missing).toEqual(["s03"]);
 });
 
-it("media URL names its Creator so the front door can route it", () => {
+it("Box media URL names its Creator only", () => {
+  document.querySelector('meta[name="oi-cells"]')?.remove();
+  resetCellFlagForTests();
   expect(s4sMediaUrl("1", 9)).toBe("/admin/s4s/media/9?account_id=1");
   expect(s4sMediaUrl(null, 9)).toBe("/admin/s4s/media/9");
+});
+
+it("Cell media URL: own Creator's id goes to its Cell, a Control mirror id goes to Control", async () => {
+  stub(() => json({}));
+  await loadCellMap();
+  const own = s4sMediaUrl("1", 9)!;
+  expect(own).toBe("/admin/s4s/media/9?account_id=1&cell=s02");
+  expect(routeOf(own, new Headers())).toBe("account");
+  expect(s4sMediaUrl(null, 9)).toBe("/admin/s4s/media/9");
+  expect(routeOf(s4sMediaUrl(null, 9), new Headers())).toBe("control");
+});
+
+it("Cell media URL fails closed for a Creator the Cell map does not place", async () => {
+  expect(s4sMediaUrl("1", 9)).toBeNull();
+  stub(() => json({}));
+  await loadCellMap();
+  expect(s4sMediaUrl("999", 9)).toBeNull();
 });
