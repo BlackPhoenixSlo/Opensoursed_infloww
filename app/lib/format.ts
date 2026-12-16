@@ -9,10 +9,10 @@ export function fmtCents(c: number | null | undefined): string {
 
 export const isLoss = (c: number): boolean => fmtCents(c).startsWith("-");
 
-export function fmtPrice(cents: number | null | undefined): string {
+export function fmtPrice(cents: number | null | undefined, exact = false): string {
   if (cents == null || Number.isNaN(cents)) return "—";
   const c = Math.sign(cents) * Math.round(Math.abs(cents));
-  const digits = c % 100 === 0 ? 0 : 2;
+  const digits = exact || c % 100 !== 0 ? 2 : 0;
   const s = priceFormats[digits].format(Math.abs(c) / 100);
   return `${c < 0 ? "-" : ""}$${s}`;
 }

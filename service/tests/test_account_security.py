@@ -148,8 +148,8 @@ def case_a_cookie_minted_before_revoke_support_still_reads_its_seconds():
     assert issued_ms("1700000000") == 1_700_000_000_000
     assert issued_ms("1700000000123") == 1_700_000_000_123
     later = datetime.fromtimestamp(1_700_000_001)
-    assert session_revoked(issued_ms("1700000000"), later)
-    assert not session_revoked(issued_ms("1700000000"), None)
+    assert session_revoked(issued_ms("1700000000"), later, False)
+    assert not session_revoked(issued_ms("1700000000"), None, False)
 
 
 def case_reactivating_a_shared_login_at_an_agency_that_requires_2fa_signs_it_out():

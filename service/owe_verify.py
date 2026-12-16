@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import time
+from datetime import datetime
+
+from sqlalchemy import select
+
+import of_pacing
+import of_ws
+import platforms
+from db.engine import get_session
+from db.models import Chat
+from owed_chats import owed_filter
+
+log = logging.getLogger("of-relay.owe_verify")
+
+ENABLED = os.environ.get("OWE_VERIFY", "1").strip().lower() not in ("0", "off", "false", "no")
+SUSPECTS = 10
+PEEK_GAP_S = 5.0
+TICK_S = 1.0
+READ_BUDGET_S = 2.0
+RETRY_S = 300.0
+
+_confirmed: dict[str, dict[int, tuple[float, int]]] = {}
+_retry_at: dict[str, dict[int, float]] = {}
+_next_at: dict[str, float] = {}
+_task: asyncio.Task | None = None
+
+
+async def _suspects(aid: str) -> list[tuple[int, int]]:
+    stmt = owed_filter(select(Chat.fan_id, Chat.last_message_id).where(Chat.account_id == aid), datetime.utcnow())
+    async with get_session() as s:
+        rows = await s.execute(stmt.order_by(Chat.last_message_at.desc()).limit(SUSPECTS))
+        return [(int(f), int(h)) for f, h in rows]
+
+
+async def _still_owed(aid: str, fan: int) -> int | None:
+    stmt = owed_filter(select(Chat.last_message_id).where(Chat.account_id == aid, Chat.fan_id == fan),
+                       datetime.utcnow())
+    async with get_session() as s:
+        return (await s.execute(stmt)).scalar_one_or_none()
+
+
+class _Yield(Exception):
+    pass
+
+
+class _Peek:
+    def __init__(self, client, admit):
+        self._client, self._admit, self.user_id, self.head = client, admit, client.user_id, None
+
+    def get_messages(self, chat_id, **kw):
+        if not self._admit():
+            raise _Yield()
+        kw.pop("peek", None)
+        page = self._client.get_messages(chat_id, peek=True, **kw)
+        self.head = max((int(m["id"]) for m in page.get("list") or [] if m.get("id") is not None), default=None)
+        return page
+
+
+def _idle(aid: str, epoch: float | None) -> bool:
+    return (epoch is not None and of_ws.connected_since(aid) == epoch
+            and not of_pacing.user_active(aid) and not of_pacing.cooling(aid))
+
+
+async def _verify_one(aid: str) -> bool:
+    epoch = of_ws.connected_since(aid)
+    if not _idle(aid, epoch) or platforms.Lack.THREAD_PEEK in platforms.for_account(aid).lacks:
+        return False
+    suspects = await _suspects(aid)
+    seen = {f: v for f, v in _confirmed.get(aid, {}).items() if v[0] == epoch}
+    _confirmed[aid] = seen
+    now = time.monotonic()
+    backoff = {f: t for f, t in _retry_at.get(aid, {}).items() if t > now}
+    _retry_at[aid] = backoff
+    fan, was = next(((f, h) for f, h in suspects if seen.get(f) != (epoch, h) and f not in backoff), (None, None))
+    if fan is None or not _idle(aid, epoch):
+        return False
+    import automation_executor as ax
+    from automations.scrape_chats import _scrape_one_chat
+    from messages import _of_user_gone, mark_fan_gone
+    try:
+        client = _Peek(await asyncio.to_thread(ax._make_client, aid), lambda: _idle(aid, epoch))
+        with of_pacing.read_budget(READ_BUDGET_S):
+            await of_pacing.walk(aid, "owe_verify", lambda: _scrape_one_chat(
+                aid, client.user_id, client, fan, None, page_size=10, max_pages=1, mode="peek", fill_gap=False))
+    except asyncio.CancelledError:
+        raise
+    except _Yield:
+        return False
+    except Exception as exc:  # noqa: BLE001 — a failed peek backs off this fan only; the other suspects keep moving
+        gone = _of_user_gone(exc)
+        if gone:
+            seen[fan] = (epoch, was)
+            await mark_fan_gone(aid, fan)
+        else:
+            backoff[fan] = time.monotonic() + RETRY_S
+        log.info("owe_verify_failed account=%s fan=%s error=%s gone=%d", aid, fan, type(exc).__name__, int(gone))
+        return True
+    head = await _still_owed(aid, fan)
+    seen.pop(fan, None)
+    if head is not None and head == client.head:
+        seen[fan] = (epoch, int(head))
+    elif head is not None:
+        backoff[fan] = time.monotonic() + RETRY_S
+    log.info("owe_verify account=%s fan=%s verdict=%s", aid, fan, "dropped" if head is None else "confirmed")
+    return True
+
+
+async def tick() -> None:
+    for aid in list(of_ws._LIVE_PUMPS):
+        if time.monotonic() < _next_at.get(aid, 0.0):
+            continue
+        try:
+            peeked = await _verify_one(aid)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — one Creator's failed peek never stops the others
+            log.info("owe_verify_failed account=%s error=%s", aid, type(exc).__name__)
+            peeked = True
+        if peeked:
+            _next_at[aid] = time.monotonic() + PEEK_GAP_S
+
+
+async def _loop() -> None:
+    import boot_defer
+    await boot_defer.wait_ready()
+    while True:
+        try:
+            await tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.warning("owe_verify_tick_failed", exc_info=True)
+        await asyncio.sleep(TICK_S)
+
+
+def start() -> asyncio.Task | None:
+    global _task
+    if not ENABLED:
+        return None
+    if _task is None or _task.done():
+        _task = asyncio.create_task(_loop(), name="owe-verify")
+    return _task

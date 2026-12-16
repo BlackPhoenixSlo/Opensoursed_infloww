@@ -42,7 +42,7 @@ import { WINDOW_HEADER_ACTIONS } from "@/lib/chatUiSlots";
 import { MP } from "@/lib/messagesPro";
 import { FAN_TAB_PARAM, setFanTabOpener } from "@/lib/notificationLink";
 import { cn } from "@/lib/utils";
-import { onIdle } from "@/lib/idle";
+import { afterDelayThenIdle } from "@/lib/idle";
 import { nextUnread } from "@/lib/chatUnread";
 import { relay, setRelayFocus, type OFChatItem } from "@/lib/relay";
 import { deepLinkChat } from "@/lib/deepLinkChat";
@@ -367,15 +367,6 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       </div>
     </InflowwPalette>
   );
-}
-
-function afterDelayThenIdle(ms: number, run: () => void): () => void {
-  let cancelIdle: (() => void) | null = null;
-  const t = window.setTimeout(() => { cancelIdle = onIdle(run, 2000); }, ms);
-  return () => {
-    window.clearTimeout(t);
-    cancelIdle?.();
-  };
 }
 
 function stripSearchParam(name: string) {

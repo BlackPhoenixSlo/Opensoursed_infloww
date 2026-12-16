@@ -1,4 +1,4 @@
-{"openapi_sha1": "11ae9cee7390e1ce127b4879bb25f1e549ede86b",
+{"openapi_sha1": "3d31bcaddbc38916632a9ff5e2d162205dbc8f29",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -13,6 +13,8 @@
   ["POST", "/admin/employees/login", "create_employee_login"],
   ["PUT", "/admin/employees/{employee_id}/setup", "put_employee_setup"],
   ["POST", "/admin/employees/{employee_id}/password", "reset_employee_password"],
+  ["GET", "/admin/employees/{employee_id}/sessions", "list_employee_sessions"],
+  ["POST", "/admin/employees/{employee_id}/sessions/{sid}/logout", "log_out_employee_session"],
   ["POST", "/admin/employees/{employee_id}/2fa/reset", "reset_employee_two_factor"],
   ["GET", "/admin/audit", "list_audit"],
   ["GET", "/admin/fans/{account_id}/by-ids", "fans_by_ids"],
@@ -342,6 +344,8 @@
   ["POST", "/auth/2fa/login", "two_factor_login"],
   ["POST", "/auth/2fa/disable", "two_factor_disable"],
   ["POST", "/auth/2fa/recovery-codes", "two_factor_new_codes"],
+  ["GET", "/auth/sessions", "list_sessions"],
+  ["POST", "/auth/sessions/{sid}/logout", "log_out_session"],
   ["POST", "/auth/sessions/revoke-others", "revoke_other_sessions"],
   ["POST", "/auth/system-diagnostics", "unlock_diagnostics"],
   ["GET", "/fleet/system-diagnostics", "cell_diagnostics"],

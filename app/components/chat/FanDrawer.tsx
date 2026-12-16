@@ -15,12 +15,15 @@ import { useFanChatMedia } from "@/hooks/useFanChatMedia";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
 import { useSplitInboxConfig } from "@/hooks/useSplitInbox";
 import { errorCode } from "@/lib/refusalText";
+import { useDefaultFanNote } from "@/lib/appliedSettings";
+import { isChatterOnly } from "@/lib/session";
+import { useOptionalUser } from "@/contexts/UserContext";
+import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { DEFAULT_PLATFORM, PLATFORM_NAME, platformRow } from "@/lib/platform";
 import { useFanInsights } from "@/hooks/useFanInsights";
 import { cachedSpendBatch, useFanSpendEntry } from "@/hooks/useFanSpend";
 import { findFanChatRow } from "@/hooks/useInboxRealtime";
 import { decodeChatsKey, keyHoldsAccount } from "@/lib/chatsCache";
-import { fmtCents } from "@/lib/messageFormat";
 import { currencySign, fmtPrice, minorDigits, money } from "@/lib/format";
 import { relay, SALARY_FREQUENCIES, type OFChatItem } from "@/lib/relay";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
@@ -30,6 +33,7 @@ import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { useReorder } from "@/hooks/useReorder";
 import { useOutsideClose } from "@/components/ui/Menu";
 import { PartialCells } from "@/components/ui/PartialCells";
+import { IfButton } from "@/components/ui/ifControls";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
@@ -37,14 +41,15 @@ import { fanName, fanSources } from "@/lib/fanName";
 import { fanInboxGroup } from "@/lib/splitInbox";
 import { FanOnlineDot } from "./OnlineDot";
 import { drawerSpend, storedSpendCents, totalSpendOf } from "./totalSpend";
-import { useInsightsBlocks, type InsightsBlockId } from "./useInsightsBlocks";
+import { useInsightsBlocks } from "./useInsightsBlocks";
+import type { InsightsBlockId } from "./insightsLayout";
 import { type PickedTemplate } from "./TemplatePicker";
 import {
   botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickToPush,
   tagsPatch,
 } from "./fanDrawerForm";
 import {
-  fmtSummDollars, ledgerHasMore, PPV_LEDGER_MAX, PPV_WINDOW, ppvTimeline, salesSummary,
+  fmtChartDate, fmtSummDollars, ledgerHasMore, PPV_LEDGER_MAX, PPV_WINDOW, ppvTimeline, salesSummary,
   spendDetail, tipAvgCents, totalSpendText, unsoldOf, type LightboxMedia,
 } from "./fanDrawerSales";
 import { UnsoldPpvsSection } from "./FanDrawerUnsoldSection";
@@ -52,7 +57,7 @@ import { PpvTimelineChart } from "./PpvTimelineChart";
 import {
   autoRenewal, Badge, BLOCK_TITLE, BlurEdit, InfoIcon, INLINE_EDIT, INSIGHTS_TABS, InsightsBlock, InsightsRow, LANGUAGE_OPTIONS,
   languageHint, LocalTime,
-  InsightsHead, MassExcludeToggle, MM_DD, NickEdit, RULE, TAB_HINT, TAB_ICON, TAB_LABEL, toneClass, useFocusRequest,
+  InsightsHead, MassExcludeToggle, birthdayField, birthdayFromField, NickEdit, RULE, TAB_HINT, TAB_ICON, TAB_LABEL, toneClass, useFocusRequest,
   type BlockCard, type InsightsTab,
 } from "./FanDrawerParts";
 
@@ -67,6 +72,9 @@ function touchesFanCaches(e: QueryCacheNotifyEvent, accountId: string): boolean 
 const salesViewMod = lazyModule(() => import("./FanDrawerSalesView"));
 const profileCardMod = lazyModule(() => import("./FanDrawerProfileCard"));
 const personaClaimsMod = lazyModule(() => import("./PersonaClaims"));
+const creatorNotesMod = lazyModule(() => import("./CreatorNotes"));
+const saveToListsMod = lazyModule(() => import("./SaveToListsModal"));
+const editDefaultNotesMod = lazyModule(() => import("./EditDefaultNotesModal"));
 
 export const FanDrawer = memo(function FanDrawer({
   open, onClose, accountId, fanId, chat, name,
@@ -98,6 +106,7 @@ export const FanDrawer = memo(function FanDrawer({
   const activity = useFanActivity(lastPurchaseAccountIds, !defer);
   const recentSpend = activity.recentSpend.get(`${accountId}:${fanId}`) ?? 0;
   const [salesLimit, setSalesLimit] = useState(PPV_WINDOW);
+  const [chartOpen, setChartOpen] = useState(false);
   const ppvHistoryQ = useFanPpvHistory(accountId, fanId, salesLimit);
   const insights = useFanInsights(accountId, fanId, open).data;
   const [tab, setTab] = useState<InsightsTab>("insights");
@@ -153,6 +162,9 @@ export const FanDrawer = memo(function FanDrawer({
   const { effectiveNickname, effectiveNotes } = effectiveFields(profile, chat.withUser, fan);
 
   const [form, dispatch] = useReducer(fanDrawerFormReducer, INITIAL_FORM);
+  const noteTemplate = useDefaultFanNote(accountId);
+  const notesKnown = ofUserQ.isSuccess;
+  const ownerSession = !isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
   const { open: addOpen, setOpen: setAddOpen, ref: addRef } = useOutsideClose();
   const platform = useAccountPlatform(accountId);
@@ -192,7 +204,7 @@ export const FanDrawer = memo(function FanDrawer({
     focusNotesRequest, showInsights, notesShown ? fan : null);
   const { ref: nicknameRef, asked: nicknameAsked } = useFocusRequest<HTMLInputElement>(
     focusNicknameRequest, showInsights, profileShown ? fan : null);
-  const addBlock = blocks.add;
+  const addBlock = blocks.show;
   useEffect(() => { if (notesAsked) addBlock("notes"); }, [notesAsked, addBlock]);
   useEffect(() => { if (nicknameAsked) addBlock("profile"); }, [nicknameAsked, addBlock]);
 
@@ -200,9 +212,9 @@ export const FanDrawer = memo(function FanDrawer({
     if (!fan) return;
     dispatch({
       type: "adopt", nick: effectiveNickname, notes: effectiveNotes, tags: (fan.tags ?? []).join(", "),
-      bot: fan.nickname_for_bot ?? "",
+      bot: fan.nickname_for_bot ?? "", template: notesKnown ? noteTemplate : undefined,
     });
-  }, [fan, effectiveNickname, effectiveNotes]);
+  }, [fan, effectiveNickname, effectiveNotes, notesKnown, noteTemplate]);
 
   // While the media lightbox is open it owns Esc: no listener here, so one Esc closes one layer
   useEffect(() => {
@@ -225,12 +237,19 @@ export const FanDrawer = memo(function FanDrawer({
 
   useEffect(() => {
     if (!open) return;
-    return enqueueIdleChunks([salesViewMod, profileCardMod, personaClaimsMod], 2);
+    return enqueueIdleChunks([salesViewMod, creatorNotesMod, profileCardMod, personaClaimsMod], 2);
   }, [open]);
 
   const salesUi = useLazyModule(salesViewMod, tab === "sales" || lightbox != null);
-  const profileUi = useLazyModule(profileCardMod, tab === "notes");
-  const personaUi = useLazyModule(personaClaimsMod, tab === "notes");
+  const notesUi = useLazyModule(creatorNotesMod, tab === "notes");
+  const [listsFor, setListsFor] = useState<string | null>(null);
+  const listsOpen = listsFor === fanKey;
+  const listsUi = useLazyModule(saveToListsMod, listsOpen);
+  const [notesGearFor, setNotesGearFor] = useState<string | null>(null);
+  const notesGearOpen = notesGearFor === fanKey && noteTemplate !== undefined;
+  const notesGearUi = useLazyModule(editDefaultNotesMod, notesGearOpen);
+  const profileUi = useLazyModule(profileCardMod, tab === "notes" && blocks.notes.includes("aiProfile"));
+  const personaUi = useLazyModule(personaClaimsMod, tab === "notes" && blocks.notes.includes("personaClaims"));
 
   if (!open) return null;
 
@@ -257,7 +276,7 @@ export const FanDrawer = memo(function FanDrawer({
   });
   const handle = chat.withUser.username || listHandle || fan?.of_username;
   const summ = ppvHistoryQ.data?.summary;
-  const spendText = spendFromLedger ? (spendCents ? fmtCents(spendCents) : "—") : totalSpendText(spendCents, summ, currency, held);
+  const spendText = spendFromLedger ? (spendCents ? fmtPrice(spendCents) : "—") : totalSpendText(spendCents, summ, currency, held);
   const lastSpend = summ?.last ?? null;
   const lastSpendAt = spendFromLedger ? ledgerLast : lastSpend?.at;
   const lastSpendDetail = spendDetail(lastSpend, currency, "amount");
@@ -277,12 +296,11 @@ export const FanDrawer = memo(function FanDrawer({
   const hasOlder = canMedia && !!allHasMore;
   const moreLedger = ledgerHasMore(ledgerItems, salesLimit);
   const ledgerFailed = ppvHistoryQ.isError && salesLimit > PPV_WINDOW;
-  const chart = (compact: boolean) => (
+  const chart = (
     <PpvTimelineChart
       points={bought}
       currency={currency}
       accountId={accountId}
-      compact={compact}
       loading={chartLoading}
       failed={!!mediaFailed}
       onRetry={retryMedia}
@@ -304,7 +322,6 @@ export const FanDrawer = memo(function FanDrawer({
       onMove: (dir) => drag.onKeyboardMove(i, dir),
       dragging: dragging === i,
       over: dragging !== null && dragging !== i && drag.dragOverIndex === i,
-      onRemove: () => blocks.remove(id),
     };
   };
 
@@ -313,27 +330,6 @@ export const FanDrawer = memo(function FanDrawer({
       <InsightsBlock
         card={card("spending")}
         title={BLOCK_TITLE.spending}
-        titleNote={displayName}
-        trail={
-          <>
-            <hr className={RULE} />
-            <div className={cn(MP.insights.metric, MP.ours.FanDrawer.sparkRow, "flex items-start justify-between")}>
-              <span className={cn(MP.insights.metricKey, "text-fg-dim")}>PPV timeline</span>
-              <button
-                type="button"
-                title="Open the full sales history"
-                onPointerEnter={() => { preloadQuietly(salesViewMod); warmSales(); }}
-                onFocus={() => { preloadQuietly(salesViewMod); warmSales(); }}
-                onPointerDown={() => { preloadQuietly(salesViewMod); warmSales(); }}
-                onClick={() => setTab("sales")}
-                className={cn(MP.insights.metricPlain, "shrink-0 text-[var(--inf-accent-text,var(--color-accent))] hover:underline")}
-              >
-                Full history ↗
-              </button>
-            </div>
-            {chart(true)}
-          </>
-        }
         lead={
           <>
             <dl className={cn(MP.insights.spendTop, "grid grid-cols-2")}>
@@ -361,7 +357,7 @@ export const FanDrawer = memo(function FanDrawer({
             <>
               <span className={MP.insights.metricValue}>{fmtSummDollars(spendFromLedger ? undefined : sub?.messagesSumm, summ?.messages_cents, currency)}</span> Total
               <br />
-              <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>{summ?.count ? money(summ.avg_cents, currency) : "—"} Avg</span>
+              <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>{summ?.count ? money(summ.avg_cents, currency) : "-"} Avg</span>
             </>
           }
         />
@@ -371,7 +367,7 @@ export const FanDrawer = memo(function FanDrawer({
             <>
               <span className={MP.insights.metricValue}>{fmtSummDollars(spendFromLedger ? undefined : sub?.tipsSumm, summ?.tips_cents, currency)}</span> Total
               <br />
-              <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>{tipAvg != null ? money(tipAvg, currency) : "—"} Avg</span>
+              <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>{tipAvg != null ? money(tipAvg, currency) : "-"} Avg</span>
             </>
           }
         />
@@ -386,10 +382,6 @@ export const FanDrawer = memo(function FanDrawer({
               </>
             ) : "—"
           }
-        />
-        <InsightsRow
-          term={<>Unbought streak<InfoIcon title="Manual PPVs sent in a row since the last one bought (excludes mass messages)" /></>}
-          value={recent?.unbought_streak != null ? recent.unbought_streak : "—"}
         />
       </InsightsBlock>
     ),
@@ -413,11 +405,11 @@ export const FanDrawer = memo(function FanDrawer({
       <InsightsBlock title={BLOCK_TITLE.subscription} card={card("subscription")}>
         <InsightsRow
           term="Status"
-          value={<span className={toneClass(subStatus.tone)}>{subStatus.short}</span>}
+          value={<span className={toneClass(subStatus.tone)}>{subStatus.expired ? `Expired: ${fmtChartDate(sub?.expiredAt ?? null)}` : subStatus.short}</span>}
         />
         <InsightsRow
           term="Cost"
-          value={typeof sub?.price === "number" ? fmtPrice(Math.round(sub.price * 100)) : "—"}
+          value={typeof sub?.price === "number" ? (sub.price ? `$${Number(sub.price.toFixed(2))}/month` : "free") : "—"}
         />
         <InsightsRow term="Duration" value={sub?.duration || "—"} />
         <InsightsRow term="Auto-renewal" value={autoRenewal(subStatus)} />
@@ -429,27 +421,55 @@ export const FanDrawer = memo(function FanDrawer({
         key={`nickname-${nicknameAsked}`}
         title={BLOCK_TITLE.profile}
         trail={
-          <div
-            role="group"
-            aria-label="Location"
-            className={cn(MP.insights.location, "flex items-center border-border")}
-          >
-            <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
-                 className={cn(MP.insights.locationIcon, "shrink-0 text-fg-dim")}>
-              <path d="M12 21s7-5.2 7-11a7 7 0 1 0-14 0c0 5.8 7 11 7 11z" /><circle cx="12" cy="10" r="2.4" />
-            </svg>
-            <span className="min-w-0 truncate">
-              {[fan.home_city, fan.home_country].filter(Boolean).join(", ") || "—"}
-            </span>
-          </div>
+          <>
+            <hr className={RULE} />
+            <dl>
+              <InsightsRow
+                term={<label htmlFor={`${uid}-salary`}>Salary</label>}
+                value={
+                  <span className={cn(MP.ours.FanDrawer.salary, "flex items-center justify-end")}>
+                    {currencyPrefix && <span className="text-fg-dim">{currencyPrefix}</span>}
+                    <BlurEdit
+                      key={fan.salary ?? ""}
+                      id={`${uid}-salary`}
+                      saved={fan.salary ?? null}
+                      placeholder="0"
+                      onSave={(salary) => update.mutate({ salary })}
+                    />
+                    <select
+                      id={`${uid}-salary-frequency`}
+                      aria-label="Salary frequency"
+                      value={fan.salary_frequency ?? ""}
+                      onChange={(e) => update.mutate({
+                        salary_frequency: SALARY_FREQUENCIES.find((f) => f.value === e.target.value)?.value ?? null,
+                      })}
+                      className={cn(INLINE_EDIT, "flex-none max-w-full appearance-none cursor-pointer [text-align-last:right] supports-[appearance:base-select]:[appearance:base-select] [&::picker-icon]:hidden")}
+                    >
+                      <option value="" disabled hidden>Monthly</option>
+                      {SALARY_FREQUENCIES.map((f) => (
+                        <option key={f.value} value={f.value}>{f.label}</option>
+                      ))}
+                    </select>
+                  </span>
+                }
+              />
+              <InsightsRow
+                term={<label htmlFor={`${uid}-last-pay-date`}>Last pay date</label>}
+                value={
+                  <BlurEdit
+                    key={fan.last_pay_date ?? ""}
+                    id={`${uid}-last-pay-date`}
+                    type="date"
+                    placeholder="Select date"
+                    saved={fan.last_pay_date ?? null}
+                    onSave={(last_pay_date) => update.mutate({ last_pay_date })}
+                  />
+                }
+              />
+            </dl>
+          </>
         }
       >
-        {inboxGroup != null && (
-          <InsightsRow
-            term="Split inbox"
-            value={<span data-inbox-group={inboxGroup}><Badge>Inbox {inboxGroup}</Badge></span>}
-          />
-        )}
         <InsightsRow
           term={
             <>
@@ -483,6 +503,172 @@ export const FanDrawer = memo(function FanDrawer({
             </NickEdit>
           }
         />
+        {/* OF has no birthday field: ours, "MM-DD", read by Smart Messages' Birthday Trigger. */}
+        <InsightsRow
+          term={<label htmlFor={`${uid}-birthday`}>Birthday</label>}
+          value={
+            <BlurEdit
+              key={fan.birthday ?? ""}
+              id={`${uid}-birthday`}
+              type="date"
+              saved={birthdayField(fan.birthday ?? null)}
+              placeholder="Select date"
+              title="Smart Messages' Birthday Trigger greets the fan on this day"
+              onSave={(day) => update.mutate({ birthday: birthdayFromField(day) })}
+            />
+          }
+        />
+        <InsightsRow
+          term={
+            <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+                 className={cn(MP.insights.locationIcon, "shrink-0")}>
+              <path d="M12 21s7-5.2 7-11a7 7 0 1 0-14 0c0 5.8 7 11 7 11z" /><circle cx="12" cy="10" r="2.4" />
+            </svg>
+          }
+          value={
+            <span role="group" aria-label="Location" className={cn(MP.insights.location, "flex min-w-0 border-border")}>
+              {[fan.home_city, fan.home_country].filter(Boolean).join(", ") || "Unknown"}
+            </span>
+          }
+        />
+        <InsightsRow term="Local time" value={<LocalTime zone={fan.local_timezone ?? null} />} />
+        {/* FanRecord.source is a relationship class, not how the Fan was acquired. */}
+        <InsightsRow term="Source" value="Unknown" />
+      </InsightsBlock>
+    ),
+    lists: (
+      <>
+      <InsightsBlock
+        card={card("lists")}
+        title={BLOCK_TITLE.lists}
+        onSettings={() => setListsFor(fanKey)}
+        trail={
+          fanLists.length ? (
+            <ul className="flex flex-wrap gap-1">
+              {fanLists.map((l) => (
+                <li key={l.id} className={cn(MP.ours.FanDrawer.listChip, "bg-bg-elev-1 border-border")}>
+                  {l.name}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className={MP.insights.metricPlain}>—</p>
+          )
+        }
+      />
+      {listsOpen && listsUi && (
+        <listsUi.SaveToListsModal accountId={accountId} fanId={fanId} states={ofUserQ.data?.listsStates ?? []} onClose={() => setListsFor(null)} />
+      )}
+      </>
+    ),
+    notes: (
+      <>
+      <InsightsBlock
+        card={card("notes")}
+        key={`notes-${notesAsked}`}
+        title={BLOCK_TITLE.notes}
+        onSettings={ownerSession && noteTemplate !== undefined ? () => setNotesGearFor(fanKey) : undefined}
+        trail={
+          <textarea
+            ref={notesRef}
+            aria-label="Fan notes"
+            title={`Synced with ${site}'s private note. Anything the AI should know later goes here.`}
+            value={form.notes}
+            onChange={(e) => dispatch({ type: "edit", field: "notes", value: e.target.value })}
+            onFocus={refreshBeforeEdit}
+            onBlur={() => {
+              const patch = notesPatch(form.notes, effectiveNotes, form.applied.notes);
+              if (!patch) return;
+              dispatch({ type: "clearError" });
+              update.mutate(patch);
+              void writeOFNotice(accountId, fanId, form.notes).catch((err) => {
+                console.warn("[fan-drawer] OF notice write failed", err);
+                dispatch({ type: "ofWriteFailed", field: "notes", site, code: errorCode(err) ?? undefined });
+              });
+            }}
+            placeholder={`loves bondage, German, paid ${currencyPrefix}500 last week…`}
+            className={cn(MP.insights.note, "block w-full bg-bg border-border focus:outline-none focus:border-accent resize-y")}
+          />
+        }
+      />
+      {notesGearOpen && notesGearUi && (
+        <notesGearUi.EditDefaultNotesModal key={fanKey} initial={noteTemplate} onClose={() => setNotesGearFor(null)} />
+      )}
+      </>
+    ),
+    fan: (
+      <InsightsBlock
+        card={card("fan")}
+        title={BLOCK_TITLE.fan}
+        trail={
+          <div title={extraTitle("Fan identity")} className="flex items-start gap-3">
+            <div className="relative shrink-0">
+              <div className="w-12 h-12 rounded-full bg-bg-elev-1 overflow-hidden grid place-items-center">
+                {avatar ? (
+                  <img
+                    src={avatar}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className="text-base">
+                    {displayName.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <FanOnlineDot accountId={accountId} fanId={fanId} row={chat} profile={ofUserQ.data} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold truncate">{displayName}</div>
+              {handle && (
+                <div className={cn(MP.ours.FanDrawer.extrasHandle, "text-fg-dim truncate")}>@{handle}</div>
+              )}
+              <div className={cn(MP.ours.FanDrawer.extrasMeta, "text-fg-dim")}>
+                {accountLabel}{platformRow(platform)?.aliasFanIds ? null : ` · id ${fanId}`}
+              </div>
+            </div>
+          </div>
+        }
+      />
+    ),
+    massExclude: (
+      <InsightsBlock
+        card={card("massExclude")}
+        title={BLOCK_TITLE.massExclude}
+        trail={
+          <MassExcludeToggle accountId={accountId} fanId={fanId}
+            title="MASSdmEXCLUDE" hint="Never include in any mass send." />
+        }
+      />
+    ),
+    unsoldPpvs: (
+      <InsightsBlock
+        card={card("unsoldPpvs")}
+        title={BLOCK_TITLE.unsoldPpvs}
+        trail={
+          <UnsoldPpvsSection
+            items={unsoldPpvs}
+            loading={allMediaQ.isLoading || allMediaQ.isPlaceholderData}
+            failed={!!mediaFailed}
+            onRetry={retryMedia}
+            accountId={accountId}
+            currency={currency}
+            digits={digits}
+            onComposeWith={onComposeWith}
+          />
+        }
+      />
+    ),
+    fanExtras: (
+      <InsightsBlock card={card("fanExtras")} title={BLOCK_TITLE.fanExtras}>
+        {inboxGroup != null && (
+          <InsightsRow
+            term="Split inbox"
+            value={<span data-inbox-group={inboxGroup}><Badge>Inbox {inboxGroup}</Badge></span>}
+          />
+        )}
         <InsightsRow
           term={
             <>
@@ -561,186 +747,14 @@ export const FanDrawer = memo(function FanDrawer({
             </NickEdit>
           }
         />
-        {/* OF has no birthday field: ours, "MM-DD", read by Smart Messages' Birthday Trigger. */}
         <InsightsRow
-          term={<label htmlFor={`${uid}-birthday`}>Birthday</label>}
-          value={
-            <BlurEdit
-              key={fan.birthday ?? ""}
-              id={`${uid}-birthday`}
-              saved={fan.birthday ?? null}
-              pattern={MM_DD}
-              inputMode="numeric"
-              maxLength={5}
-              placeholder="MM-DD"
-              title="Smart Messages' Birthday Trigger greets the fan on this day"
-              onSave={(birthday) => update.mutate({ birthday })}
-            />
-          }
-        />
-        {/* FanRecord.source is a relationship class, not how the Fan was acquired. */}
-        <InsightsRow term="Source" value="—" />
-        <InsightsRow term="Local time" value={<LocalTime zone={fan.local_timezone ?? null} />} />
-        <InsightsRow
-          term={<label htmlFor={`${uid}-salary`}>Salary</label>}
-          value={
-            <BlurEdit
-              key={fan.salary ?? ""}
-              id={`${uid}-salary`}
-              saved={fan.salary ?? null}
-              placeholder={`${currencyPrefix}4k / month`}
-              onSave={(salary) => update.mutate({ salary })}
-            />
-          }
-        />
-        <InsightsRow
-          term={<label htmlFor={`${uid}-salary-frequency`}>Salary frequency</label>}
-          value={
-            <NickEdit fieldId={`${uid}-salary-frequency`}>
-              <select
-                id={`${uid}-salary-frequency`}
-                value={fan.salary_frequency ?? ""}
-                onChange={(e) => update.mutate({
-                  salary_frequency:
-                    SALARY_FREQUENCIES.find((f) => f.value === e.target.value)?.value ?? null,
-                })}
-                className={cn(INLINE_EDIT, "flex-none max-w-full appearance-none cursor-pointer [text-align-last:right] supports-[appearance:base-select]:[appearance:base-select] [&::picker-icon]:hidden")}
-              >
-                <option value="">—</option>
-                {SALARY_FREQUENCIES.map((f) => (
-                  <option key={f.value} value={f.value}>{f.label}</option>
-                ))}
-              </select>
-            </NickEdit>
-          }
-        />
-        <InsightsRow
-          term={<label htmlFor={`${uid}-last-pay-date`}>Last pay date</label>}
-          value={
-            <BlurEdit
-              key={fan.last_pay_date ?? ""}
-              id={`${uid}-last-pay-date`}
-              type="date"
-              saved={fan.last_pay_date ?? null}
-              onSave={(last_pay_date) => update.mutate({ last_pay_date })}
-            />
-          }
+          term={<>Unbought streak<InfoIcon title="Manual PPVs sent in a row since the last one bought (excludes mass messages)" /></>}
+          value={recent?.unbought_streak != null ? recent.unbought_streak : "—"}
         />
       </InsightsBlock>
     ),
-    lists: (
-      <InsightsBlock
-        card={card("lists")}
-        title={BLOCK_TITLE.lists}
-        trail={
-          fanLists.length ? (
-            <ul className="flex flex-wrap gap-1">
-              {fanLists.map((l) => (
-                <li key={l.id} className={cn(MP.ours.FanDrawer.listChip, "bg-bg-elev-1 border-border")}>
-                  {l.name}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className={MP.insights.metricPlain}>—</p>
-          )
-        }
-      />
-    ),
-    notes: (
-      <InsightsBlock
-        card={card("notes")}
-        key={`notes-${notesAsked}`}
-        title={BLOCK_TITLE.notes}
-        trail={
-          <textarea
-            ref={notesRef}
-            aria-label="Fan notes"
-            title={`Synced with ${site}'s private note. Anything the AI should know later goes here.`}
-            value={form.notes}
-            onChange={(e) => dispatch({ type: "edit", field: "notes", value: e.target.value })}
-            onFocus={refreshBeforeEdit}
-            onBlur={() => {
-              const patch = notesPatch(form.notes, effectiveNotes);
-              if (!patch) return;
-              dispatch({ type: "clearError" });
-              update.mutate(patch);
-              void writeOFNotice(accountId, fanId, form.notes).catch((err) => {
-                console.warn("[fan-drawer] OF notice write failed", err);
-                dispatch({ type: "ofWriteFailed", field: "notes", site, code: errorCode(err) ?? undefined });
-              });
-            }}
-            placeholder={`loves bondage, German, paid ${currencyPrefix}500 last week…`}
-            className={cn(MP.insights.note, "block w-full bg-bg border-border focus:outline-none focus:border-accent resize-y")}
-          />
-        }
-      />
-    ),
-    fan: (
-      <InsightsBlock
-        card={card("fan")}
-        title={BLOCK_TITLE.fan}
-        trail={
-          <div title={extraTitle("Fan identity")} className="flex items-start gap-3">
-            <div className="relative shrink-0">
-              <div className="w-12 h-12 rounded-full bg-bg-elev-1 overflow-hidden grid place-items-center">
-                {avatar ? (
-                  <img
-                    src={avatar}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span className="text-base">
-                    {displayName.slice(0, 1).toUpperCase()}
-                  </span>
-                )}
-              </div>
-              <FanOnlineDot accountId={accountId} fanId={fanId} row={chat} profile={ofUserQ.data} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold truncate">{displayName}</div>
-              {handle && (
-                <div className={cn(MP.ours.FanDrawer.extrasHandle, "text-fg-dim truncate")}>@{handle}</div>
-              )}
-              <div className={cn(MP.ours.FanDrawer.extrasMeta, "text-fg-dim")}>
-                {accountLabel}{platformRow(platform)?.aliasFanIds ? null : ` · id ${fanId}`}
-              </div>
-            </div>
-          </div>
-        }
-      />
-    ),
-    massExclude: (
-      <InsightsBlock
-        card={card("massExclude")}
-        title={BLOCK_TITLE.massExclude}
-        trail={
-          <MassExcludeToggle accountId={accountId} fanId={fanId}
-            title="MASSdmEXCLUDE" hint="Never include in any mass send." />
-        }
-      />
-    ),
-    unsoldPpvs: (
-      <InsightsBlock
-        card={card("unsoldPpvs")}
-        title={BLOCK_TITLE.unsoldPpvs}
-        trail={
-          <UnsoldPpvsSection
-            items={unsoldPpvs}
-            loading={allMediaQ.isLoading || allMediaQ.isPlaceholderData}
-            failed={!!mediaFailed}
-            onRetry={retryMedia}
-            accountId={accountId}
-            currency={currency}
-            digits={digits}
-            onComposeWith={onComposeWith}
-          />
-        }
-      />
-    ),
+    aiProfile: null,
+    personaClaims: null,
   } satisfies Record<InsightsBlockId, React.ReactNode>) : null;
 
   const panel = (
@@ -757,7 +771,13 @@ export const FanDrawer = memo(function FanDrawer({
       }
     >
         <InsightsHead uid={uid} tab={tab} setTab={setTab} blocks={blocks} onClose={onClose}
-                      addOpen={addOpen} setAddOpen={setAddOpen} addRef={addRef} />
+                      addOpen={addOpen} setAddOpen={setAddOpen} addRef={addRef}
+                      action={fan && tab === "sales" ? (
+                        <IfButton variant="primary" className={MP.ours.FanDrawer.seeChart} aria-expanded={chartOpen}
+                                  onClick={() => setChartOpen((o) => !o)}>
+                          See chart
+                        </IfButton>
+                      ) : tab === "notes" && notesUi && <notesUi.CreatorAvatar accountId={accountId} nickname={accountLabel} />} />
 
         <div
           role="tabpanel"
@@ -771,61 +791,57 @@ export const FanDrawer = memo(function FanDrawer({
           )}
 
           {fan && tab === "sales" && (
-            <>
-              <InsightsBlock title="PPV timeline" trail={chart(false)} />
-              <InsightsBlock
-                title="Sales"
-                plainTitle
-                trail={
-                  salesUi && (
-                    <salesUi.PpvSalesSection
-                      points={points}
-                      currency={currency}
-                      accountId={accountId}
-                      fetching={allMediaQ.isFetching || chatMediaQ.isFetching}
-                      updatedAt={allMediaQ.dataUpdatedAt}
-                      canLoadMore={hasOlder || moreLedger || ledgerFailed}
-                      loadMoreFailed={ledgerFailed}
-                      loadingMore={allFetching || ppvHistoryQ.isFetching}
-                      onLoadMore={() => {
-                        if (ledgerFailed) {
-                          void ppvHistoryQ.refetch();
-                          return;
-                        }
-                        if (moreLedger) setSalesLimit(Math.min(salesLimit + PPV_WINDOW, PPV_LEDGER_MAX));
-                        olderPage();
-                      }}
-                      onRefresh={canMedia ? refreshChatMedia : undefined}
-                      onOpenMedia={setLightbox}
-                    />
-                  )
-                }
-              >
-                <InsightsRow
-                  term={<>Buy rate<InfoIcon title="% of manually sent PPV messages purchased" /></>}
-                  value={
-                    buyRate ? (
-                      <span title={`${buyRate.bought} of ${buyRate.all} manual PPVs bought`}>
-                        {buyRate.bought}/{buyRate.all} ({buyRate.pct}%)
-                      </span>
-                    ) : "—"
-                  }
+            <section aria-label="Sales" className="flex flex-col gap-3">
+              {chartOpen && chart}
+              <p className={cn(MP.insights.blockTitle, MP.insights.titleRow, "flex items-center")}>
+                <span>
+                  Buy rate: {buyRate ? (
+                    <span title={`${buyRate.bought} of ${buyRate.all} manual PPVs bought`}>
+                      {buyRate.bought}/{buyRate.all} ({buyRate.pct}%)
+                    </span>
+                  ) : "—"}
+                </span>
+                <InfoIcon title="% of manually sent PPV messages purchased" />
+              </p>
+              <dl className="grid grid-cols-2 gap-2">
+                {([["Highest price", priceRange?.max], ["Lowest price", priceRange?.min]] as const).map(([term, cents]) => (
+                  <div key={term} className={cn(MP.insights.block, "flex flex-col-reverse bg-[var(--inf-card,var(--color-bg-elev-1))] border-[var(--inf-card-border,var(--color-border))]")}>
+                    <dt className={cn(MP.insights.metricKey, "text-fg-dim")}>{term}</dt>
+                    <dd className={MP.insights.spendBig}>{cents != null ? money(cents, priceRangeCurrency) : "—"}</dd>
+                  </div>
+                ))}
+              </dl>
+              {salesUi && (
+                <salesUi.PpvSalesSection
+                  points={points}
+                  currency={currency}
+                  accountId={accountId}
+                  fetching={allMediaQ.isFetching || chatMediaQ.isFetching}
+                  updatedAt={allMediaQ.dataUpdatedAt}
+                  canLoadMore={hasOlder || moreLedger || ledgerFailed}
+                  loadMoreFailed={ledgerFailed}
+                  loadingMore={allFetching || ppvHistoryQ.isFetching}
+                  onLoadMore={() => {
+                    if (ledgerFailed) {
+                      void ppvHistoryQ.refetch();
+                      return;
+                    }
+                    if (moreLedger) setSalesLimit(Math.min(salesLimit + PPV_WINDOW, PPV_LEDGER_MAX));
+                    olderPage();
+                  }}
+                  onRefresh={canMedia ? refreshChatMedia : undefined}
+                  onOpenMedia={setLightbox}
+                  onComposeWith={onComposeWith}
                 />
-                <InsightsRow
-                  term={<>Unbought streak<InfoIcon title="Manual PPVs sent in a row since the last one bought (excludes mass messages)" /></>}
-                  value={recent?.unbought_streak != null ? recent.unbought_streak : "—"}
-                />
-                <InsightsRow term="Highest price" value={priceRange ? money(priceRange.max, priceRangeCurrency) : "—"} />
-                <InsightsRow term="Lowest price" value={priceRange ? money(priceRange.min, priceRangeCurrency) : "—"} />
-              </InsightsBlock>
-            </>
+              )}
+            </section>
           )}
 
           {fan && tab === "notes" && (
             <>
-              <InsightsBlock title="Creator notes" trail={<p className={MP.insights.metricPlain}>—</p>} />
-              {profileUi && <profileUi.ProfileCard fan={fan} />}
-              {personaUi && (
+              {notesUi && <notesUi.CreatorNotes accountId={accountId} />}
+              {profileUi && blocks.notes.includes("aiProfile") && <profileUi.ProfileCard fan={fan} />}
+              {personaUi && blocks.notes.includes("personaClaims") && (
                 <div title={extraTitle("Persona claims")}>
                   <personaUi.PersonaClaims accountId={accountId} fan={fan}
                                  onSave={(patch) => update.mutate(patch)} />
@@ -859,15 +875,15 @@ export const FanDrawer = memo(function FanDrawer({
               title={TAB_HINT[t]}
               onPointerEnter={() => {
                 if (t === "sales") { preloadQuietly(salesViewMod); warmSales(); }
-                else if (t === "notes") { preloadQuietly(profileCardMod); preloadQuietly(personaClaimsMod); }
+                else if (t === "notes") { preloadQuietly(creatorNotesMod); preloadQuietly(profileCardMod); preloadQuietly(personaClaimsMod); }
               }}
               onFocus={() => {
                 if (t === "sales") { preloadQuietly(salesViewMod); warmSales(); }
-                else if (t === "notes") { preloadQuietly(profileCardMod); preloadQuietly(personaClaimsMod); }
+                else if (t === "notes") { preloadQuietly(creatorNotesMod); preloadQuietly(profileCardMod); preloadQuietly(personaClaimsMod); }
               }}
               onPointerDown={() => {
                 if (t === "sales") { preloadQuietly(salesViewMod); warmSales(); }
-                else if (t === "notes") { preloadQuietly(profileCardMod); preloadQuietly(personaClaimsMod); }
+                else if (t === "notes") { preloadQuietly(creatorNotesMod); preloadQuietly(profileCardMod); preloadQuietly(personaClaimsMod); }
               }}
               onClick={() => setTab(t)}
               className={cn(

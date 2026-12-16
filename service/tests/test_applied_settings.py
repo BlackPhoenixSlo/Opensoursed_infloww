@@ -388,6 +388,23 @@ def case_owner_saves_the_creator_columns_and_every_session_reads_them():
         _put(OWNER_A, "reports", {})
 
 
+def case_owner_saves_a_default_fan_note_and_its_chatters_read_it():
+    note = "Age:\nJob:"
+    _put(OWNER_A, "messaging", {"ai_translation": False, "prompt": PROMPT, "default_fan_note": note})
+    try:
+        assert OWNER_A.get("/admin/settings/messaging").json()["config"]["default_fan_note"] == note
+        assert _applied(OWNER_A)["messaging"] == {"ai_translation": False, "default_fan_note": note}
+        assert _applied(CHATTER_A, "creator_a")["messaging"]["default_fan_note"] == note
+        assert _applied(CHATTER_AB, "creator_a")["messaging"]["default_fan_note"] == note
+        assert "default_fan_note" not in _applied(CHATTER_AB, "creator_b")["messaging"]
+        assert "default_fan_note" not in _applied(OWNER_B)["messaging"]
+        r = OWNER_A.put("/admin/settings/messaging", json={"default_fan_note": "x" * 2001})
+        assert r.status_code == 400, f"{r.status_code} {r.text}"
+        assert CHATTER_A.put("/admin/settings/messaging", json={"default_fan_note": note}).status_code == 401
+    finally:
+        _put(OWNER_A, "messaging", {"ai_translation": False, "prompt": PROMPT})
+
+
 def case_signed_out_is_401():
     r = _harness.make_client().get(APPLIED)
     assert r.status_code == 401, f"{r.status_code} {r.text}"
@@ -557,6 +574,16 @@ def case_sales_archive_needs_the_host_env():
         assert _applied(OWNER_B)["sales_archive"] is True
     finally:
         os.environ.pop("LEFT_CREATOR_SALES", None)
+
+
+def case_login_devices_needs_the_host_env():
+    os.environ.pop("LOGIN_DEVICES", None)
+    assert "login_devices" not in _applied(OWNER_B)
+    os.environ["LOGIN_DEVICES"] = "1"
+    try:
+        assert _applied(OWNER_B)["login_devices"] is True
+    finally:
+        os.environ.pop("LOGIN_DEVICES", None)
 
 
 def case_translate_on_send_needs_the_host_env():

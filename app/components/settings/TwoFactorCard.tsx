@@ -8,6 +8,7 @@ import { relay } from "@/lib/relay";
 import { BackupCodes, TwoFactorSetup } from "@/components/auth/TwoFactorStep";
 import { Card, IF_BTN, IF_BTN_PRIMARY } from "@/components/settings/SettingsPanel";
 import { IfModal } from "@/components/ui/infloww";
+import { LOGIN_DEVICES_KEY } from "@/components/settings/LoginDevicesCard";
 
 const TIP = "text-[length:var(--if-fs-sm)] leading-5 text-[var(--if-fg-2)]";
 const INPUT = "block h-8 w-full rounded-[6px] border border-[var(--if-line)] bg-transparent px-3 text-sm text-[var(--if-fg)]";
@@ -109,7 +110,11 @@ export function TwoFactorCard() {
 }
 
 export function OtherSessionsCard() {
-  const m = useMutation({ mutationFn: () => relay.post("/auth/sessions/revoke-others", {}) });
+  const qc = useQueryClient();
+  const m = useMutation({
+    mutationFn: () => relay.post("/auth/sessions/revoke-others", {}),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: LOGIN_DEVICES_KEY }); },
+  });
   return (
     <Card
       title="Other sessions"

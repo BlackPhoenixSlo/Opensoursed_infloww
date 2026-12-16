@@ -49,7 +49,11 @@ export function renewActorOutcome(): Promise<RenewOutcome> {
     signal: AbortSignal.timeout(10_000),
   })
     .then((r): RenewOutcome => {
-      if (!r.ok) return r.status === 401 || r.status === 403 ? "denied" : "retry";
+      if (!r.ok) {
+        if (r.status !== 401 && r.status !== 403) return "retry";
+        void import("./authSnapshot").then((m) => m.broadcastAuthChange("actor-denied"));
+        return "denied";
+      }
       due(undefined);
       void r.json().then((b) => { if (typeof b?.exp === "number") due(b.exp); }, () => {});
       for (const fn of renewed) heard(fn);

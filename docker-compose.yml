@@ -169,6 +169,7 @@ services:
       MANUAL_PPV_LEVELS: "${MANUAL_PPV_LEVELS:-}"
       VAULT_FRESH_FILTER: "${VAULT_FRESH_FILTER:-}"
       SCRIPTS_SEQUENCES_ONLY: "${SCRIPTS_SEQUENCES_ONLY:-}"
+      LOGIN_DEVICES: "${LOGIN_DEVICES:-}"
       IMG_RESIZE_DISABLED: "${IMG_RESIZE_DISABLED:-}"
       # Founder second factor (auth._read_admin_password), and the ONE key where
       # the environment outranks the Setup → Keys store — which is what makes

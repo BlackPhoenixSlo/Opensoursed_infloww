@@ -11,7 +11,7 @@ import { EmptyState, IfButton, IfInput, IfModal, IfPager, IfSelect, IF_TABLE, ty
 import { GateNoteText, type GateNote } from "@/components/settings/StickySaveBar";
 import type { PermissionRole } from "@/components/settings/PermissionEditor";
 import {
-  AccessLimitsModal, EmployeeFormModal, InviteLinkModal, ManageRolesLink, ResetPasswordModal, RoleModal, RowMenu,
+  AccessLimitsModal, DevicesModal, EmployeeFormModal, InviteLinkModal, ManageRolesLink, ResetPasswordModal, RoleModal, RowMenu,
   type InviteResp,
 } from "@/components/employees/EmployeeModals";
 import GroupTree, { useAgencyName } from "@/components/employees/GroupTree";
@@ -21,7 +21,7 @@ import { GROUPS_KEY, groupsInTreeOrder, useEmployeeGroups, type EmployeeGroup } 
 import { useRoster } from "@/hooks/useRoster";
 import { useAccounts } from "@/hooks/useAccounts";
 import { useSettingsBlob } from "@/lib/settingsBlob";
-import { useAppliedSettings } from "@/lib/appliedSettings";
+import { useAppliedSettings, useLoginDevices } from "@/lib/appliedSettings";
 import { monthRange } from "@/lib/dateRange";
 import { fmtCents, otherSubtotals } from "@/lib/format";
 import { RECORDED_EARNINGS_TIP, useTimesheet, type TimesheetRow } from "@/lib/shifts";
@@ -221,6 +221,7 @@ export default function EmployeesTab() {
   });
 
   const applied = useAppliedSettings();
+  const loginDevices = useLoginDevices();
   const [monthStart, monthEnd] = monthRange(applied.data?.preferences?.tz ?? null);
   const sheet = useTimesheet(monthStart, monthEnd, "employee", !applied.isPending).data;
 
@@ -344,6 +345,7 @@ export default function EmployeesTab() {
               </button>
               <RowMenu items={[
                 { label: "Reset password", onClick: () => open({ kind: "password", e }) },
+                ...(loginDevices ? [{ label: "Devices", onClick: () => open({ kind: "devices", e }) }] : []),
                 {
                   label: "Access limits", onClick: () => open({ kind: "access", e }), disabled: !e.is_active,
                   title: e.is_active ? undefined : "activate this employee first",
@@ -519,6 +521,7 @@ export default function EmployeesTab() {
       )}
       {openModal?.kind === "password" && <ResetPasswordModal employee={openModal.e} onClose={() => close(openModal)} />}
       {openModal?.kind === "access" && <AccessLimitsModal employee={openModal.e} onClose={() => close(openModal)} />}
+      {openModal?.kind === "devices" && <DevicesModal employee={openModal.e} onClose={() => close(openModal)} />}
       {openModal?.kind === "invite" && (
         <InviteLinkModal key={openModal.invite.token} invite={openModal.invite} onClose={() => close(openModal)} />
       )}

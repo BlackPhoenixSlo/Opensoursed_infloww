@@ -72,6 +72,7 @@ beforeEach(() => {
   ppvSummary = { max_cents: 0, avg_cents: 0 };
   nickname = null;
   ppv.items = [];
+  window.localStorage.setItem("chatterly:fan-insights-blocks:v3", JSON.stringify({ order: [], hidden: [], seen: ["fan"] }));
   chatMediaMock.mockReset();
   chatMediaMock.mockImplementation(() => ({ data: { pages: [] }, isLoading: false, fetchNextPage: vi.fn(), hasNextPage: false }));
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -102,7 +103,7 @@ describe("FanDrawer example placeholders follow the Creator's currency", () => {
     await screen.findAllByText("Fan Seven");
     const placeholders = [...container.querySelectorAll("[placeholder]")].map((e) => e.getAttribute("placeholder"));
     expect(placeholders).toContain(`loves bondage, German, paid ${sign}500 last week…`);
-    expect(placeholders).toContain(`${sign}4k / month`);
+    expect(screen.getByRole("textbox", { name: "Salary" }).closest("dd")!.textContent!.startsWith(sign)).toBe(true);
   });
 });
 
@@ -218,6 +219,7 @@ describe("FanDrawer fan activity on a Creator whose Platform lacks it", () => {
 
 describe("FanDrawer handle line", () => {
   beforeEach(() => {
+    window.localStorage.setItem("chatterly:fan-insights-blocks:v3", JSON.stringify({ order: [], hidden: [], seen: ["fan"] }));
     qc.setQueryData(["chatter", "self", "accounts"], ACCOUNTS.map((a) => ({ account_id: a.id, platform: a.platform ?? "onlyfans" })));
   });
   const BARE = { withUser: { id: 7, name: "Fan Seven", avatar: null, displayName: "", notice: "" } } as never;
@@ -276,7 +278,8 @@ describe("FanDrawer chat_media OF diet", () => {
 });
 
 describe("FanDrawer split inbox tag", () => {
-  it("shows Split inbox row in Profile when the Creator is split and hides it when unsplit", async () => {
+  it("shows Split inbox row in Fan extras when the Creator is split and hides it when unsplit", async () => {
+    window.localStorage.setItem("chatterly:fan-insights-blocks:v3", JSON.stringify({ order: [], hidden: [], seen: ["fanExtras"] }));
     let groupCount = 2;
     relayGet.mockImplementation((path: string) => {
       if (path.startsWith("/admin/split-inbox")) {

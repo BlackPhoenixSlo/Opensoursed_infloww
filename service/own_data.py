@@ -115,7 +115,7 @@ TABLES = {
         ""),
     "chatters": ("",
         "id username password display_name color is_active created_at last_seen_at sessions_valid_after "
-        "totp_secret totp_enabled_at totp_recovery totp_last_step",
+        "actors_valid_after totp_secret totp_enabled_at totp_recovery totp_last_step",
         ""),
     "chatters_invites": ("",
         "token user_id created_at expires_at used_at used_by_chatter_id setup_json",
@@ -281,6 +281,9 @@ TABLES = {
         "",
         "account_id queue_id sent_at body_text raw_text giphy_id is_free is_tip media_count media_json "
         "previews_json sent_count viewed_count is_canceled can_unsend unsend_seconds template fetched_at"),
+    "login_sessions": ("",
+        "sid kind principal_id issued_ms created_at last_seen_at ip country user_agent revoked_at",
+        ""),
     "mass_message_funnels": ("",
         "id user_id name description opening_message vault_folder media_indices opening_vault_folder "
         "opening_media_indices steps_json created_at updated_at",
@@ -493,8 +496,8 @@ TABLES = {
         "user_id tab config_json updated_at",
         ""),
     "users": ("",
-        "id username password created_at last_seen_at is_admin sessions_valid_after totp_secret "
-        "totp_enabled_at totp_recovery totp_last_step",
+        "id username password created_at last_seen_at is_admin sessions_valid_after actors_valid_after "
+        "totp_secret totp_enabled_at totp_recovery totp_last_step",
         ""),
     "vault_account_settings": ("account_id",
         "account_id folder_price_final standard_folders solo_sequences updated_at",

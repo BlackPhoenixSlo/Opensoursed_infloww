@@ -10,6 +10,7 @@ export type EmployeesModal =
   | { kind: "role"; e: Employee }
   | { kind: "password"; e: Employee }
   | { kind: "access"; e: Employee }
+  | { kind: "devices"; e: Employee }
   | { kind: "batch"; action: BatchAction }
   | { kind: "invite"; invite: InviteResp };
 

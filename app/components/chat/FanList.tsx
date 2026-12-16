@@ -62,6 +62,7 @@ import { INTENT_EVENTS, mayAutoPage, scrollGesture, type IntentEvent, type ListC
 import { FAN_ROW_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
 import { excludedFromBadges, isUnreadChat, owesReply } from "@/lib/chatUnread";
+import { mergeOwed } from "./fanListOwe";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
 import { AiRepliesList } from "./AiRepliesList";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
@@ -351,14 +352,13 @@ export function FanList({
   // other accounts' chats. Enabled only while pending so the seed
   // query doesn't keep running once the real list is in cache.
   const seedAccountId = scope.kind === "model" ? scope.accountId : null;
-  const { canUseSeed } = q;
-  const seedQ = useRecentChatsLocal({
-    enabled: !aiReplies && canUseSeed,
-    accountId: seedAccountId,
-  });
-
+  const { canUseSeed, eligibleFallbackRows } = q;
   // Owe-reply uses the relay's amber rule (`owesReply`) so the chip and the Creator tab agree.
   const oweReplyActive = active.kind === "builtin" && active.key === "owe-reply";
+  const seedQ = useRecentChatsLocal({
+    enabled: !aiReplies && canUseSeed && !oweReplyActive,
+    accountId: seedAccountId,
+  });
   const oldestAllowed = oweReplyActive || (active.kind === "builtin" && active.key === "unread");
   const sortMode = sortModeFor(storedSortMode, oldestAllowed);
   // The row's owe dot belongs to the Owe reply extra (ADR-0003; spec, Rows):
@@ -367,10 +367,22 @@ export function FanList({
   const isUnresponded = useCallback((c: OFChatItem) => owesReply(c, chatAccountOf(c, singleAcctId) ?? ""), [singleAcctId]);
   // Badge-excluded chats (relay stamp withUser.badgeExcluded) never count as
   // owe-reply: the same predicate as the server-side roster-badge fold.
+  const owesNow = useCallback((c: OFChatItem) => isUnresponded(c) && !excludedFromBadges(c), [isUnresponded]);
   const chipRows = useMemo(() => {
     if (!oweReplyActive) return allRows;
-    return allRows.filter((c) => isUnresponded(c) && !excludedFromBadges(c));
-  }, [allRows, oweReplyActive, isUnresponded]);
+    return allRows.filter(owesNow);
+  }, [allRows, oweReplyActive, owesNow]);
+  const owedQ = useRecentChatsLocal({
+    enabled: !aiReplies && oweReplyActive && !query,
+    owed: true,
+    limit: OWE_REPLY_SCAN_CAP,
+    accountId: seedAccountId,
+  });
+  const owedRows = useMemo(() => {
+    const accountOf = (c: OFChatItem) => chatAccountOf(c, singleAcctId) ?? "";
+    const dbOwed = query ? [] : eligibleFallbackRows(owedQ.rows);
+    return mergeOwed(allRows, dbOwed, owesNow, accountOf);
+  }, [allRows, query, eligibleFallbackRows, owedQ.rows, owesNow, singleAcctId]);
   // The Split Inbox group ANDs with the chip or folder and the search.
   const rows = useMemo(
     () => scopeRows(chipRows),
@@ -394,12 +406,13 @@ export function FanList({
   // visual overflow — otherwise loadMore would never fire even when
   // the real list is empty and `hasMore` is true.
   const seedRows = useMemo(() => q.eligibleFallbackRows(seedQ.rows), [q.eligibleFallbackRows, seedQ.rows]);
-  const isFromSeed = canUseSeed && allRows.length === 0 && seedRows.length > 0;
+  const isFromSeed = !oweReplyActive && canUseSeed && allRows.length === 0 && seedRows.length > 0;
   const displayRows: OFChatItem[] = useMemo(() => {
-    if (!isFromSeed) return rows;
-    const seed = oweReplyActive ? seedRows.filter(isUnresponded) : seedRows;
-    return scopeRows(seed);
-  }, [isFromSeed, rows, oweReplyActive, seedRows, isUnresponded, scopeRows]);
+    if (oweReplyActive) return scopeRows(owedRows);
+    return isFromSeed ? scopeRows(seedRows) : rows;
+  }, [isFromSeed, rows, oweReplyActive, owedRows, seedRows, scopeRows]);
+  const oweReplyMatches = oweReplyActive ? displayRows.length : 0;
+  const shownFromDb = isFromSeed || (oweReplyActive && rows.length === 0);
 
   // The rail on screen. Paint attribution is keyed by it.
   const listKey = listPaintKey(scope, serverFilter, serverListId, query || null);
@@ -412,9 +425,9 @@ export function FanList({
     if (displayRows.length === 0) return;
     perfPaintOnce(listKey, "chat.list", {
       count: displayRows.length,
-      fromSeed: isFromSeed,
+      fromSeed: shownFromDb,
     });
-  }, [displayRows, isFromSeed, listKey, q.dataUpdatedAt]);
+  }, [displayRows, shownFromDb, listKey, q.dataUpdatedAt]);
 
   // Chip counts — derived from already-cached data, zero new fetches. The
   // All and Unread lists' entries are subscribed to (useCachedChatPages): a
@@ -508,7 +521,7 @@ export function FanList({
   }, [freshness, shownCreators, groupChipBase, groupUnreadView, isUnresponded, singleAcctId, badgeIsReady, query, inbox.inGroup,
     q.rereading]);
   const unreadCount = unreadBadge.n;
-  const oweChipCount = (inbox.inGroup || query ? null : serverAmber(freshness, shownCreators)) ?? oweReplyCount;
+  const oweChipCount = (inbox.inGroup || query ? null : serverAmber(freshness, shownCreators)) ?? (oweReplyActive ? oweReplyMatches : oweReplyCount);
   const elsewhereUnread = useMemo(() => {
     if (!inbox.inGroup) return 0;
     const whole = badgeUnread(freshness, shownCreators, () => 0, { ready: badgeIsReady, search: false, rereading: q.rereading });
@@ -677,7 +690,6 @@ export function FanList({
   // (100 raw rows). OF has no native "fan sent last" or group filter, so we
   // have to walk the chat list ourselves; the cap keeps that walk bounded.
   const oweReplyScanned = oweReplyActive ? q.scanned : 0;
-  const oweReplyMatches = oweReplyActive ? rows.length : 0;
   useEffect(() => {
     if (aiReplies || fillDone) return;
     if (q.isFetching) return;
@@ -1020,7 +1032,7 @@ export function FanList({
             ? <LoadMoreConversations loaded={allRows.length} onClick={loadMoreClick} />
             : oweReplyActive
             ? (q.isFetchingMore
-                ? `Scanning… ${oweReplyMatches} found in ${oweReplyScanned}`
+                ? `Scanning… ${oweReplyMatches} owed · scanned ${oweReplyScanned}`
                 : fillDone && q.hasMore && !q.isFetching
                   ? (
                     <button

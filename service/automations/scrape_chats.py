@@ -719,6 +719,7 @@ async def _scrape_one_chat(
     deadline: float | None = None,
     last_message: dict | None = None,
     prefetched_hist: Any = _UNSET,
+    fill_gap: bool = True,
 ) -> ScrapeChunk:
     fan_id = int(chat_id)
     lacks = platforms.for_account(account_id).lacks
@@ -793,7 +794,7 @@ async def _scrape_one_chat(
             gap = (0, min(int(m["id"]) for m in collected))
     elif not walk.reached and collected:
         gap = (gap[0] if gap else last_seen_id, min(int(m["id"]) for m in collected))
-    elif gap and not rate_limited:
+    elif gap and not rate_limited and fill_gap:
         filled = await _fetch_recent_end(
             client, chat_id, last_seen_id=gap[0], before_id=gap[1], page_size=page_size,
             cap=recent_cap, max_pages=max_pages, stop_on_429=mode == "pull", deadline=deadline,

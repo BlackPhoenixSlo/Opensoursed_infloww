@@ -14,12 +14,16 @@ MAX_ENTRIES = 4096
 
 class CachedIdentity:
 
-    __slots__ = ("identity", "sessions_valid_after", "last_seen_at", "loaded_at", "grant_gen")
+    __slots__ = ("identity", "sessions_valid_after", "actors_valid_after", "last_seen_at", "revoked", "loaded_at",
+                 "grant_gen")
 
-    def __init__(self, identity: "ChatterIdentity", sessions_valid_after: datetime | None, last_seen_at: datetime):
+    def __init__(self, identity: "ChatterIdentity", sessions_valid_after: datetime | None,
+                 actors_valid_after: datetime | None, last_seen_at: datetime, revoked: frozenset[int]):
         self.identity = identity
         self.sessions_valid_after = sessions_valid_after
+        self.actors_valid_after = actors_valid_after
         self.last_seen_at = last_seen_at
+        self.revoked = revoked
         self.loaded_at = time.monotonic()
         self.grant_gen: int | None = None
 

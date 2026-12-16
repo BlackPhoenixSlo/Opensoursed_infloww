@@ -27,6 +27,7 @@ export const IfDateInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes
     else if (ref) ref.current = el;
   }, [ref]);
   const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const mod = useLazyModule(ifDatePopoverMod, open);
 
@@ -37,25 +38,39 @@ export const IfDateInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes
   };
 
   const value = rest.value != null ? String(rest.value) : input.current?.value ?? "";
+  const showCopy = !!rest.placeholder && !value && !focused;
+
+  const field = (
+    <input
+      ref={setRef}
+      type={type}
+      {...rest}
+      className={cn("if-date", className, !bare && "if-date-icon pr-7", showCopy && "text-transparent")}
+      onPointerEnter={(e) => { onPointerEnter?.(e); if (!rest.disabled && !rest.readOnly) preloadPopover(); }}
+      onPointerDown={(e) => { onPointerDown?.(e); if (!rest.disabled && !rest.readOnly) preloadPopover(); }}
+      onFocus={(e) => { setFocused(true); onFocus?.(e); if (!rest.disabled && !rest.readOnly) preloadPopover(); }}
+      onClick={(e) => { onClick?.(e); openPanel(); }}
+      onKeyDown={(e) => {
+        onKeyDown?.(e);
+        if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
+        else if (e.key === "Enter" && open) setOpen(false);
+      }}
+      onBlur={(e) => { setFocused(false); onBlur?.(e); setOpen(false); }}
+    />
+  );
 
   return (
     <>
-      <input
-        ref={setRef}
-        type={type}
-        {...rest}
-        className={cn("if-date", className, !bare && "if-date-icon pr-7")}
-        onPointerEnter={(e) => { onPointerEnter?.(e); if (!rest.disabled && !rest.readOnly) preloadPopover(); }}
-        onPointerDown={(e) => { onPointerDown?.(e); if (!rest.disabled && !rest.readOnly) preloadPopover(); }}
-        onFocus={(e) => { onFocus?.(e); if (!rest.disabled && !rest.readOnly) preloadPopover(); }}
-        onClick={(e) => { onClick?.(e); openPanel(); }}
-        onKeyDown={(e) => {
-          onKeyDown?.(e);
-          if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
-          else if (e.key === "Enter" && open) setOpen(false);
-        }}
-        onBlur={(e) => { onBlur?.(e); setOpen(false); }}
-      />
+      {rest.placeholder ? (
+        <span className="relative inline-block">
+          {field}
+          {showCopy && (
+            <span aria-hidden className={cn(className, !bare && "pr-7", "pointer-events-none absolute inset-0 grid content-center border-transparent bg-transparent text-muted")}>
+              {rest.placeholder}
+            </span>
+          )}
+        </span>
+      ) : field}
       {open && mod && (
         <mod.IfDatePopover
           type={type}

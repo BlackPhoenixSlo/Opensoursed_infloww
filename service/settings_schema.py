@@ -189,7 +189,7 @@ def _shifts(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
 
 def _messaging(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
     return _fields(raw, {"ai_translation": _bool, "prompt": _text(2000), "auto_mute_never_buyers": _bool,
-                         "auto_mute_min_ppvs": _whole(10, 1000)}, "messaging", errors)
+                         "auto_mute_min_ppvs": _whole(10, 1000), "default_fan_note": _text(2000)}, "messaging", errors)
 
 
 def _security(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:

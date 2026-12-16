@@ -2,7 +2,7 @@
 
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
 import { loadGateNote, type SaveControl } from "@/components/settings/StickySaveBar";
@@ -25,6 +25,20 @@ interface BlobResponse {
   history?: SettingsVersion[];
 }
 
+const blobKey = (tab: BlobTab) => ["settings-blob", tab];
+
+function adoptSaved(qc: QueryClient, tab: BlobTab, reply: BlobResponse) {
+  qc.setQueryData(blobKey(tab), reply);
+  void qc.invalidateQueries({ queryKey: APPLIED_SETTINGS_KEY });
+}
+
+export async function patchSettingsBlob(qc: QueryClient, tab: BlobTab, patch: Record<string, unknown>): Promise<BlobResponse> {
+  const { config } = await relay.get<BlobResponse>(`/admin/settings/${tab}`);
+  const reply = await relay.put<BlobResponse>(`/admin/settings/${tab}`, { ...config, ...patch });
+  adoptSaved(qc, tab, reply);
+  return reply;
+}
+
 export function useSettingsBlob<T extends object>(tab: BlobTab, defaults: T): {
   value: T;
   set: (patch: Partial<T>) => void;
@@ -38,7 +52,7 @@ export function useSettingsBlob<T extends object>(tab: BlobTab, defaults: T): {
   history: SettingsVersion[];
 } {
   const qc = useQueryClient();
-  const queryKey = ["settings-blob", tab];
+  const queryKey = blobKey(tab);
   const q = useQuery<BlobResponse>({
     queryKey,
     queryFn: () => relay.get<BlobResponse>(`/admin/settings/${tab}`),
@@ -55,8 +69,7 @@ export function useSettingsBlob<T extends object>(tab: BlobTab, defaults: T): {
     mutationFn: ({ config, at }) => relay.put<BlobResponse>(
       `/admin/settings/${tab}${at ? `?effective_from=${encodeURIComponent(at)}` : ""}`, config),
     onSuccess: (reply) => {
-      qc.setQueryData(queryKey, reply);
-      void qc.invalidateQueries({ queryKey: APPLIED_SETTINGS_KEY });
+      adoptSaved(qc, tab, reply);
       setEdits({});
       setEffectiveFrom(null);
     },

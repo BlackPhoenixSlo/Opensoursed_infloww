@@ -18,7 +18,9 @@ export type FeatureFlags = Record<FeatureFlag, boolean>;
 export interface AppliedSettings {
   /** `null` zones mean "use the browser's". `hide_trial_popup`: Settings › Preferences "Disable free trial popup". */
   preferences: { tz: string | null; report_tz: string | null; week_start: WeekStart; hide_trial_popup?: boolean };
-  messaging: { ai_translation: boolean; manual_only?: boolean; translate_on_send?: boolean; ppv_levels?: boolean };
+  messaging: {
+    ai_translation: boolean; manual_only?: boolean; translate_on_send?: boolean; ppv_levels?: boolean; default_fan_note?: string;
+  };
   permissions: {
     enforced: boolean; pages: string[] | null; scope: "all" | "self"; opt_in?: string[]; denied_actions?: string[];
     denied_cards?: string[];
@@ -27,6 +29,7 @@ export interface AppliedSettings {
   vault?: { fresh_filter?: boolean };
   scripts?: { sequences_only?: boolean };
   sales_archive?: boolean;
+  login_devices?: boolean;
   reports?: { creator_cols: string[] | null };
 }
 
@@ -129,12 +132,23 @@ export function usePpvLevels(accountId: string | null): boolean {
   return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.messaging?.ppv_levels === true;
 }
 
+export const DEFAULT_FAN_NOTE = "Age:\nJob:\nPreferences:\nHobbies:\nNationality:\nGender:\nGF:\nOthers:";
+
+export function useDefaultFanNote(accountId: string | null): string | undefined {
+  const data = useQuery<AppliedSettings>({ ...appliedQuery(usePrincipalId(), accountId), placeholderData: undefined }).data;
+  return data && (data.messaging?.default_fan_note ?? DEFAULT_FAN_NOTE);
+}
+
 export function useScriptsSequencesOnly(accountId: string | null): boolean {
   return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.scripts?.sequences_only === true;
 }
 
 export function useLeftCreatorSalesEnabled(): boolean {
   return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), null)).data?.sales_archive === true;
+}
+
+export function useLoginDevices(): boolean {
+  return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), null)).data?.login_devices === true;
 }
 
 export function useReportTimeZone(accountId: string | null): string | null {

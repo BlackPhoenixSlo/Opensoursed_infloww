@@ -26,7 +26,7 @@ COPIED = frozenset({
 CONTROL = frozenset({
     "chatters_invites", "ultra_plans", "grok_user_daily_cost",
     "push_sent", "accounts", "proxies", "leak_tracker_tenant", "leak_watch",
-    "leak_watch_tombstone", "leak_watch_opt_out", "leak_watch_auto_skip", "creator_sales_archive",
+    "leak_watch_tombstone", "leak_watch_opt_out", "leak_watch_auto_skip", "creator_sales_archive", "login_sessions",
 })
 CONTROL_PREFIX = "bio_"
 CELL_MODE_ONLY_JOBS = frozenset({"agency-copy-poll", "bell-notices-to-control", "control-grant-gen", "grant-age-watch", "public-link-backfill",

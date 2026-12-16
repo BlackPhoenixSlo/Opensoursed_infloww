@@ -19,11 +19,13 @@ async function loadRoute(siteUrl = SITE): Promise<Post> {
 }
 
 function mockRelay(replies: Record<string, Reply>) {
-  const calls: { path: string; body: unknown; forwarded?: string }[] = [];
+  const calls: { path: string; body: unknown; forwarded?: string; userAgent?: string }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
     const forwarded = (init.headers as Record<string, string>)["X-Forwarded-For"];
-    calls.push({ path, body: JSON.parse(String(init.body)), ...(forwarded ? { forwarded } : {}) });
+    const userAgent = (init.headers as Record<string, string>)["User-Agent"];
+    calls.push({ path, body: JSON.parse(String(init.body)), ...(forwarded ? { forwarded } : {}),
+      ...(userAgent ? { userAgent } : {}) });
     const r = replies[path];
     if (!r) throw new Error(`unexpected relay call ${path}`);
     const headers = new Headers({ "Content-Type": "application/json" });
@@ -78,6 +80,15 @@ describe("POST /site-auth", () => {
       expect(res.headers.get("location")).toBe("/");
       expect(res.headers.getSetCookie()).toEqual([cookie]);
       expect(calls).toEqual([{ path: "/auth/sign-in", body: { username: "alice", password: PASSWORD }, forwarded: "203.0.113.9" }]);
+    }
+  });
+
+  it("forwards the browser's User-Agent so the device row names the browser", async () => {
+    const ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1";
+    for (const [mode, path] of [["login", "/auth/sign-in"], ["register", "/auth/register"]]) {
+      const calls = mockRelay({ [path]: { status: 200, cookies: [COOKIE] } });
+      await post({ mode, username: "alice", password: PASSWORD }, ORIGIN, { "User-Agent": ua });
+      expect(calls).toEqual([{ path, body: { username: "alice", password: PASSWORD }, userAgent: ua }]);
     }
   });
 

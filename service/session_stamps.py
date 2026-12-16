@@ -24,16 +24,26 @@ def now_ms() -> int:
 
 
 # Stored stamps are naive UTC; reading them as host-local breaks on non-UTC hosts (and in the DST gap).
-def session_revoked(issued: int, valid_after: datetime | None) -> bool:
-    return valid_after is not None and issued < int(valid_after.replace(tzinfo=timezone.utc).timestamp() * 1000)
+def session_revoked(issued: int, valid_after: datetime | None, device_revoked: bool) -> bool:
+    return device_revoked or (
+        valid_after is not None and issued < int(valid_after.replace(tzinfo=timezone.utc).timestamp() * 1000))
+
+
+def actor_revoked(issued: int, sessions_valid_after: datetime | None, actors_valid_after: datetime | None) -> bool:
+    return (session_revoked(issued, sessions_valid_after, False)
+            or session_revoked(issued, actors_valid_after, False))
+
+
+def sets_cookie(response, name: str) -> bool:
+    return any(h.startswith(f"{name}=") for h in response.headers.getlist("set-cookie"))
 
 
 def session_verdict(
     issued: int, valid_after: datetime | None, last_seen: datetime, now: datetime,
-    *, max_idle_s: float, touch_s: float,
+    *, max_idle_s: float, touch_s: float, device_revoked: bool,
 ) -> Literal["ok", "expired", "touch"]:
     age = (now - last_seen).total_seconds()
-    if age > max_idle_s or session_revoked(issued, valid_after):
+    if age > max_idle_s or session_revoked(issued, valid_after, device_revoked):
         return "expired"
     return "touch" if age > touch_s else "ok"
 

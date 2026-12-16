@@ -15,6 +15,7 @@ const EDIT_X: EmployeesModal = { kind: "edit", e: E };
 const EDIT_Y: EmployeesModal = { kind: "edit", e: { ...E, id: 8 } };
 const ROLE: EmployeesModal = { kind: "role", e: E };
 const ACCESS: EmployeesModal = { kind: "access", e: E };
+const DEVICES: EmployeesModal = { kind: "devices", e: E };
 const ASSIGN: EmployeesModal = { kind: "batch", action: "Assign" };
 const SHOWN = (invite: typeof INV_A): EmployeesModal => ({ kind: "invite", invite });
 const open = (modal: EmployeesModal): EmployeesModalAction => ({ type: "open", modal });
@@ -30,6 +31,9 @@ describe("employeesModalReducer — one dialog at a time", () => {
     ["a Batch dialog replaces a row modal", [open(ACCESS), open(ASSIGN)], { modal: ASSIGN, queued: null }],
     ["a row modal replaces a Batch dialog", [open(ASSIGN), open(ADD)], { modal: ADD, queued: null }],
     ["close closes", [open(ADD), close(ADD)], { modal: null, queued: null }],
+    ["open Devices shows it", [open(DEVICES)], { modal: DEVICES, queued: null }],
+    ["close Devices closes it", [open(DEVICES), close(DEVICES)], { modal: null, queued: null }],
+    ["Devices replaces a row modal", [open(ACCESS), open(DEVICES)], { modal: DEVICES, queued: null }],
     ["close with nothing open is a no-op", [close(EDIT_X)], { modal: null, queued: null }],
     ["late Edit X close leaves Edit Y open", [open(EDIT_X), open(EDIT_Y), close(EDIT_X)],
       { modal: EDIT_Y, queued: null }],

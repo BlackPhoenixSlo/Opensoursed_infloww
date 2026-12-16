@@ -125,9 +125,23 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(handleImage(req, url));
 });
 
+let renewing = null;
+
+async function fetchRenewing(req) {
+  const resp = await fetch(req);
+  if (resp.status !== 401) return resp;
+  const body = await resp.clone().json().catch(() => null);
+  const error = body && body.detail && body.detail.error;
+  if (typeof error !== "string" || !error.startsWith("actor_")) return resp;
+  renewing = renewing || fetch("/auth/actor", {
+    method: "POST", credentials: "same-origin", headers: { Accept: "application/json" },
+  }).then((r) => r.ok, () => false).finally(() => { renewing = null; });
+  return (await renewing) ? fetch(req) : resp;
+}
+
 async function handleImage(req, url) {
   const keyReq = buildKeyRequest(req, url);
-  if (!keyReq) return fetch(req);
+  if (!keyReq) return fetchRenewing(req);
   const cache = await openCache();
 
   const cached = await cache.match(keyReq);
@@ -145,7 +159,7 @@ async function handleImage(req, url) {
   }
 
   try {
-    const resp = await fetch(req);
+    const resp = await fetchRenewing(req);
     if (resp.ok || resp.status === 206) {
       // 206 happens on Safari's video preflight (Range request). Cache
       // only complete 200s — 206s would poison the cache with partials.
@@ -166,7 +180,7 @@ function event_revalidate(req, cache, keyReq) {
   // Fire-and-forget background refresh. Errors are swallowed: the cached
   // entry is already serving the user, no need to surface a refresh
   // failure.
-  fetch(req)
+  fetchRenewing(req)
     .then((resp) => {
       if (resp.status === 200) {
         return putWithStamp(cache, keyReq, resp);

@@ -312,7 +312,7 @@ async def chatter_identity(claims: Claims):
     import cell_mode
     import chatters
     import chatter_identity_cache as identity_cache
-    from session_stamps import session_revoked
+    from session_stamps import actor_revoked
     entry = identity_cache.get(claims.id)
     if entry is None:
         gen = identity_cache.generation()
@@ -320,7 +320,7 @@ async def chatter_identity(claims: Claims):
         if entry is None:
             return None
         identity_cache.store(claims.id, entry, gen)
-    if session_revoked(claims.iat_ms, entry.sessions_valid_after):
+    if actor_revoked(claims.iat_ms, entry.sessions_valid_after, entry.actors_valid_after):
         return None
     return entry.identity.scoped(claims.accounts) if cell_mode.front() else entry.identity
 

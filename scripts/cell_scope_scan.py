@@ -126,6 +126,7 @@ JOBS = {
     "online-ids-warm": ("model", "db", "per-Creator online fans warm read from live_account_ids"),
     "shared-refresher": ("model", "db", "per-Creator shared fetch refresher"),
     "amber-shadow": ("model", "none", "shadow DB owe-reply count beside the window count; reads only this Cell's chats/messages/fans"),
+    "owe-verify": ("model", "registry", "idle peeks of DB-owed chats per Creator with a live socket; reads/writes only this Cell's chats/messages/fans"),
     "badge-reads": ("model", "registry", "per-Creator unread badge"),
     "full-ai-catchup-boot": ("model", "db", "per-Creator Full AI catch-up after boot"),
     "fanvue-webhook-replay": ("model", "db", "per-Creator Fanvue webhook replay after boot on the owning Cell"),

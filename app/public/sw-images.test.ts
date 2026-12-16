@@ -89,6 +89,28 @@ describe("sw-images", () => {
     expect(await sw.cache.entries.get(keyFor("s"))!.clone().text()).toBe("fresh");
   });
 
+  it("an actor 401 renews oi_actor once and retries; other 401s and a denied renew pass through", async () => {
+    const path = (r: Request | string) => (typeof r === "string" ? r : r.url).replace(ORIGIN, "");
+    let img = 0;
+    const sw = load(async (req) => {
+      if (path(req) === "/auth/actor") return new Response("{}", { status: 200 });
+      return img++ ? new Response("net") : Response.json({ detail: { error: "actor_revoked" } }, { status: 401 });
+    });
+    const ok = await sw.request("/img/by-hash/r1?account_id=A");
+    expect(ok!.status).toBe(200);
+    expect(sw.fetch.mock.calls.map(([r]) => path(r))).toEqual(
+      ["/img/by-hash/r1?account_id=A", "/auth/actor", "/img/by-hash/r1?account_id=A"]);
+
+    const plain = load(async () => Response.json({ detail: "sign in required" }, { status: 401 }));
+    expect((await plain.request("/img/by-hash/r2?account_id=A"))!.status).toBe(401);
+    expect(plain.fetch).toHaveBeenCalledTimes(1);
+
+    const denied = load(async (req) => (path(req) === "/auth/actor"
+      ? new Response("{}", { status: 401 }) : Response.json({ detail: { error: "actor_revoked" } }, { status: 401 })));
+    expect((await denied.request("/img/by-hash/r3?account_id=A"))!.status).toBe(401);
+    expect(denied.fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("does not intercept /img/scrub", () => {
     const sw = load(async () => new Response("net"));
     expect(sw.request("/img/scrub?u=x")).toBeUndefined();

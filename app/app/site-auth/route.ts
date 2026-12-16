@@ -61,6 +61,8 @@ function relay(req: Request, path: string, username: string, password: string): 
   // The sign-in throttle keys on the client address: pass X-Forwarded-For through unchanged.
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) headers["X-Forwarded-For"] = forwarded;
+  const userAgent = req.headers.get("user-agent");
+  if (userAgent) headers["User-Agent"] = userAgent;
   return fetch(`${RELAY_URL}${path}`, {
     method: "POST",
     headers,

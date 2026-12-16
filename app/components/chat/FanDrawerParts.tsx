@@ -1,7 +1,8 @@
 "use client";
 
 
-import { type ChangeEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { type ChangeEvent, type FocusEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { Settings } from "lucide-react";
 
 import { useMassExclude } from "@/hooks/useMassExclude";
 import { now as ageClockNow, subscribe as ageClockSubscribe } from "@/lib/ageClock";
@@ -9,8 +10,8 @@ import { type FanId } from "@/lib/fanId";
 import { MP } from "@/lib/messagesPro";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { cn, type SubStatusDisplay } from "@/lib/utils";
-import { MENU, MENU_ITEM, MENU_ROW } from "./MenuParts";
-import { type InsightsBlockId } from "./useInsightsBlocks";
+import { MENU, MENU_ITEM } from "./MenuParts";
+import { NOTES_TAB_BLOCKS, type InsightsBlockId } from "./insightsLayout";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { IfDateInput } from "@/components/ui/ifDateInput";
 
@@ -75,6 +76,7 @@ export const BLOCK_TITLE: Record<InsightsBlockId, string> = {
   spending: "Spending behavior", org: "Organization metrics", subscription: "Subscription",
   profile: "Profile", lists: "Lists", notes: "Notes",
   fan: "Fan", massExclude: "Mass exclude", unsoldPpvs: "Unsold PPVs sent",
+  fanExtras: "Fan extras", aiProfile: "AI profile", personaClaims: "Creator facts",
 };
 
 export type InsightsTab = "insights" | "sales" | "notes";
@@ -85,7 +87,7 @@ export const TAB_HINT: Record<InsightsTab, string> = {
   sales: "Sales: this fan's PPVs and purchases",
   notes: "Notes about this fan",
 };
-const TAB_TITLE: Record<InsightsTab, string> = { insights: "Fan insights", sales: "Sales", notes: "Notes" };
+const TAB_TITLE: Record<InsightsTab, string> = { insights: "Fan insights", sales: "PPV timeline", notes: "Creator notes" };
 export const TAB_ICON: Record<InsightsTab, React.ReactNode> = {
   insights: (
     <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className={MP.insights.tabIcon}>
@@ -105,14 +107,15 @@ export const TAB_ICON: Record<InsightsTab, React.ReactNode> = {
   ),
 };
 
-export function InsightsHead({ uid, tab, setTab, blocks, onClose, addOpen, setAddOpen, addRef }: {
-  uid: string; tab: InsightsTab; setTab: (t: InsightsTab) => void;
-  blocks: { removed: InsightsBlockId[]; add: (id: InsightsBlockId) => void }; onClose: () => void;
+export function InsightsHead({ uid, tab, setTab, blocks, onClose, addOpen, setAddOpen, addRef, action }: {
+  uid: string; tab: InsightsTab; setTab: (t: InsightsTab) => void; action?: React.ReactNode;
+  blocks: { menu: { id: InsightsBlockId; on: boolean }[]; toggle: (id: InsightsBlockId) => void }; onClose: () => void;
   addOpen: boolean; setAddOpen: React.Dispatch<React.SetStateAction<boolean>>; addRef: React.RefObject<HTMLDivElement | null>;
 }) {
   return (
     <header className={cn(MP.insights.head, MP.ours.FanDrawer.head, "flex items-center")}>
-      <h2 className="flex-1 min-w-0 truncate leading-6">{TAB_TITLE[tab]}</h2>
+      <h2 className="flex-1 whitespace-nowrap leading-6">{TAB_TITLE[tab]}</h2>
+      {action}
       <div ref={addRef} className="relative shrink-0">
         <button
           type="button"
@@ -121,7 +124,7 @@ export function InsightsHead({ uid, tab, setTab, blocks, onClose, addOpen, setAd
           aria-haspopup="menu"
           aria-controls={addOpen ? `${uid}-add` : undefined}
           aria-label="Add block"
-          title="Add a removed block back"
+          title="Show or hide blocks"
           className={cn(
             "grid place-items-center w-11 h-11 md:w-6 md:h-6 -my-2 md:my-0 rounded-md text-2xl md:text-lg font-normal leading-none hover:text-fg",
             addOpen ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim",
@@ -131,16 +134,19 @@ export function InsightsHead({ uid, tab, setTab, blocks, onClose, addOpen, setAd
         </button>
         {addOpen && (
           <div id={`${uid}-add`} role="menu" aria-label="Add block" className={cn(MENU, MP.ours.FanDrawer.addMenu)}>
-            {blocks.removed.length === 0 ? (
-              <div className={cn(MENU_ROW, "text-fg-dim")}>Every block is shown</div>
-            ) : blocks.removed.map((id) => (
+            {blocks.menu.map(({ id, on }) => (
               <button
                 key={id}
                 type="button"
-                role="menuitem"
-                onClick={() => { blocks.add(id); setTab("insights"); setAddOpen(false); }}
-                className={MENU_ITEM}
+                role="menuitemcheckbox"
+                aria-checked={on}
+                onClick={() => { blocks.toggle(id); setTab(NOTES_TAB_BLOCKS.includes(id) ? "notes" : "insights"); setAddOpen(false); }}
+                className={cn(MENU_ITEM, MP.insights.menuRow, "flex items-center")}
               >
+                <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                     className={cn("w-4 h-4 shrink-0", !on && "invisible")}>
+                  <path d="M5 12l5 5 9-10" />
+                </svg>
                 {BLOCK_TITLE[id]}
               </button>
             ))}
@@ -184,30 +190,28 @@ export const INLINE_EDIT = cn(
   "min-w-0 flex-1 bg-transparent text-right focus:outline-none focus:ring-1 focus:ring-accent",
 );
 
-export const MM_DD = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const MM_DD = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
-export function BlurEdit({ id, saved, type = "text", pattern, inputMode, maxLength, placeholder, title, onSave }: {
-  id: string; saved: string | null; type?: "text" | "date"; pattern?: RegExp;
-  inputMode?: "numeric"; maxLength?: number; placeholder?: string; title?: string;
+export const birthdayField = (mmdd: string | null) => (mmdd && MM_DD.test(mmdd) ? `2000-${mmdd}` : null);
+export const birthdayFromField = (day: string | null) => (day ? day.slice(5) : null);
+
+export function BlurEdit({ id, saved, type = "text", placeholder, title, onSave }: {
+  id: string; saved: string | null; type?: "text" | "date"; placeholder?: string; title?: string;
   onSave: (value: string | null) => void;
 }) {
   const [value, setValue] = useState(saved ?? "");
   const field = {
-    id, inputMode, maxLength, value, placeholder, title,
+    id, value, placeholder, title,
     onChange: (e: ChangeEvent<HTMLInputElement>) => setValue(e.target.value),
-    onBlur: () => {
+    onBlur: (e: FocusEvent<HTMLInputElement>) => {
+      if (e.currentTarget.validity.badInput) return;
       const v = value.trim();
       if (v === (saved ?? "")) return;
-      if (v && pattern && !pattern.test(v)) { setValue(saved ?? ""); return; }
       onSave(v || null);
     },
     className: INLINE_EDIT,
   };
-  return (
-    <NickEdit fieldId={id}>
-      {type === "date" ? <IfDateInput type="date" {...field} /> : <input type="text" {...field} />}
-    </NickEdit>
-  );
+  return type === "date" ? <IfDateInput type="date" {...field} /> : <input type="text" {...field} />;
 }
 
 const noopSubscribe = () => () => {};
@@ -215,7 +219,7 @@ const noopSubscribe = () => () => {};
 export function LocalTime({ zone }: { zone: string | null }) {
   const read = () => (zone ? new Date(ageClockNow()).toLocaleTimeString([], { timeZone: zone, hour: "numeric", minute: "2-digit" }) : "");
   const label = useSyncExternalStore(zone ? ageClockSubscribe : noopSubscribe, read, read);
-  if (!zone) return <>—</>;
+  if (!zone) return <>Unknown</>;
   return (
     <span title={zone}>
       {label}
@@ -240,11 +244,10 @@ export type BlockCard = {
   onMove: (dir: -1 | 1) => void;
   dragging: boolean;
   over: boolean;
-  onRemove: () => void;
 };
 
 export function InsightsBlock({
-  title, titleNote, plainTitle, lead, children, trail, card,
+  title, titleNote, plainTitle, lead, children, trail, card, onSettings,
 }: {
   title: string;
   titleNote?: string;
@@ -253,6 +256,7 @@ export function InsightsBlock({
   children?: React.ReactNode;
   trail?: React.ReactNode;
   card?: BlockCard;
+  onSettings?: () => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const id = useId();
@@ -304,18 +308,9 @@ export function InsightsBlock({
           ? <span id={`${id}-title`} className={cn(MP.insights.blockTitle, "min-w-0 truncate", !titleNote && "flex-1")}>{title}</span>
           : <h3 id={`${id}-title`} className={cn(MP.insights.blockTitle, "min-w-0 truncate", !titleNote && "flex-1")}>{title}</h3>}
         {titleNote && <span title={titleNote} className="flex-1 min-w-0 truncate text-right text-xs text-fg-dim">{titleNote}</span>}
-        {card && (
-          <button
-            type="button"
-            onClick={card.onRemove}
-            aria-label={`Remove ${title}`}
-            title={`Remove ${title} (the head's + adds it back)`}
-            className="shrink-0 text-fg-dim hover:text-fg"
-          >
-            <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"
-                 className={MP.insights.chevron}>
-              <path d="M7 7l10 10M17 7L7 17" />
-            </svg>
+        {onSettings && (
+          <button type="button" onClick={onSettings} aria-label={`${title} settings`} title={`${title} settings`} className="shrink-0 text-fg-dim hover:text-fg">
+            <Settings aria-hidden className={MP.insights.chevron} />
           </button>
         )}
         <button

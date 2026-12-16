@@ -22,6 +22,9 @@ let rolesGetFails: boolean;
 let accessRefusal: string | null;
 let passwordRefusal: string | null;
 let invites: Record<string, unknown>[];
+let loginDevices: boolean;
+let devices: { sid: string; device: { kind: string; os: string; browser: string }; country: string | null;
+  created_at: string | null; last_seen_at: string | null; current: boolean }[];
 const PENDING = {
   token: "pend1", expires_at: "2026-10-19T12:00:00Z", accept_path: "/chatter-login?token=pend1",
   created_at: "2026-10-18T12:00:00Z", display_name: "Pending Pat", role_id: "chatter", account_ids: ["902"], group_id: 10,
@@ -88,6 +91,13 @@ beforeEach(() => {
   accessRefusal = null;
   passwordRefusal = null;
   invites = [];
+  loginDevices = false;
+  devices = [
+    { sid: "d1", device: { kind: "desktop", os: "Mac", browser: "Chrome" }, country: "SI", created_at: null,
+      last_seen_at: new Date().toISOString(), current: false },
+    { sid: "d2", device: { kind: "phone", os: "iPhone", browser: "Safari" }, country: "AT", created_at: null,
+      last_seen_at: new Date().toISOString(), current: false },
+  ];
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url === "/auth/me") {
@@ -136,6 +146,7 @@ beforeEach(() => {
         preferences: { tz: agencyTz, report_tz: null, week_start: "monday" },
         messaging: { ai_translation: true },
         permissions: { enforced: false, pages: null, scope: "all" },
+        ...(loginDevices ? { login_devices: true } : {}),
       });
     }
     if (url.startsWith("/admin/shifts/timesheet?")) return jsonRes(TIMESHEET);
@@ -162,6 +173,12 @@ beforeEach(() => {
       const patch = Object.fromEntries(Object.entries(body).filter(([k]) => k !== "role_id"));
       roster = roster.map((r) => (r.id === Number(setup[1]) ? { ...r, ...patch } : r));
       return jsonRes({ ok: true, employee_id: Number(setup[1]) });
+    }
+    if (url === "/admin/employees/1/sessions" && method === "GET") return jsonRes({ sessions: devices });
+    const devLogout = /^\/admin\/employees\/1\/sessions\/([^/]+)\/logout$/.exec(url);
+    if (devLogout && method === "POST") {
+      devices = devices.filter((d) => d.sid !== devLogout[1]);
+      return jsonRes({ ok: true, employee_id: 1 });
     }
     const password = /^\/admin\/employees\/(\d+)\/password$/.exec(url);
     if (password && method === "POST") {
@@ -796,6 +813,39 @@ describe("ManageEmployees", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(writes()).toEqual([{ method: "PUT", url: "/admin/employees/4/setup", body: { role_id: "chatter" } }]);
+  });
+
+  const appliedLoaded = () => waitFor(() =>
+    expect(calls().some((c) => c.url.startsWith("/admin/shifts/timesheet?"))).toBe(true));
+
+  it("hides Devices from the More menu when login devices is off", async () => {
+    await loaded();
+    await appliedLoaded();
+    expect(openMore("Alpha One").queryByRole("menuitem", { name: "Devices" })).toBeNull();
+  });
+
+  it("Devices lists the Employee's devices and logs one out with one POST, then refetches", async () => {
+    loginDevices = true;
+    await loaded();
+    await appliedLoaded();
+    expect(openMore("Alpha One").getAllByRole("menuitem").map((i) => i.textContent))
+      .toEqual(["Reset password", "Devices", "Access limits", "Deactivate", "Delete"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Devices" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Devices" }));
+    const list = await dialog.findByRole("list", { name: "Where you're logged in" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items.map((i) => i.textContent)).toEqual([
+      expect.stringContaining("Chrome on Mac · SI · Active now"),
+      expect.stringContaining("Safari on iPhone · AT · Active now"),
+    ]);
+    const gets = () => calls().filter((c) => c.method === "GET" && c.url === "/admin/employees/1/sessions").length;
+    const before = gets();
+    const logout = within(items[1]).getByRole("button", { name: "Log out" });
+    fireEvent.click(logout);
+    fireEvent.click(logout);
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+    expect(writes()).toEqual([{ method: "POST", url: "/admin/employees/1/sessions/d2/logout", body: {} }]);
+    expect(gets()).toBeGreaterThan(before);
   });
 
   it("Reset password sets the new password once it is confirmed, and shows the Relay's refusal", async () => {

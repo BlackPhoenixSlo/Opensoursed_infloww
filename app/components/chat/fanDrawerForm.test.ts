@@ -46,6 +46,32 @@ describe("fanDrawerFormReducer", () => {
   });
 });
 
+describe("default fan note template", () => {
+  const T = "Age:\nJob:";
+  const adoptT = (notes: string, template: string | undefined = T): Action => ({ type: "adopt", nick: "", notes, tags: "", template });
+  it.each<[string, Action[], string, string]>([
+    ["empty note shows the template", [adoptT("")], T, T],
+    ["a fan note beats the template", [adoptT("hers")], "hers", "hers"],
+    ["template not loaded yet, then loaded", [adoptT("", undefined), adoptT("")], T, T],
+    ["template saved while the card is open replaces the untouched template", [adoptT(""), adoptT("", "Age:")], "Age:", "Age:"],
+    ["typing before the template lands is kept", [adoptT("", undefined), edit("notes", "mine"), adoptT("")], "mine", T],
+    ["an edited template is kept through a new template", [adoptT(""), edit("notes", `${T} 30`), adoptT("", "Age:")], `${T} 30`, "Age:"],
+    ["empty template shows nothing", [adoptT("", "")], "", ""],
+  ])("%s", (_name, actions, notes, shown) => {
+    const s = run(actions);
+    expect([s.notes, s.applied.notes]).toEqual([notes, shown]);
+  });
+
+  it.each<[string, unknown, unknown]>([
+    ["blur on the untouched template → no patch", notesPatch(T, "", T), null],
+    ["edited template → patch once with the text", notesPatch(`${T} 30`, "", T), { notes: `${T} 30` }],
+    ["template cleared on an empty fan note → no patch", notesPatch("", "", T), null],
+    ["shown defaults to saved", notesPatch("n", "n"), null],
+  ])("%s", (_name, got, want) => {
+    expect(got).toEqual(want);
+  });
+});
+
 describe("effectiveFields", () => {
   type Of = Parameters<typeof effectiveFields>[0];
   const resolved = (displayName: string | null, notice: string | null): Of => ({ displayName, notice });

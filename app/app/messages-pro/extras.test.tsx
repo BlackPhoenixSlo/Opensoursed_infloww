@@ -41,6 +41,7 @@ import { resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
 import { observerStub, resetComposerHarness, routeRelay } from "@/components/chat/composerTestHarness";
 import { openGroupTab } from "@/lib/groupChannel";
 import { EXTRA_LABEL, EXTRAS, EXTRAS_OVERFLOW_LABEL, type ExtraName } from "@/lib/openinflowwwwExtras";
+import { INSIGHTS_BLOCKS } from "@/components/chat/insightsLayout";
 import DeepLinkPage from "./[accountId]/[fanId]/page";
 
 
@@ -154,6 +155,7 @@ beforeEach(() => {
   resetRosterCountsModuleState();
   serveFixture();
   stubDesktop();
+  window.localStorage.setItem("chatterly:fan-insights-blocks:v3", JSON.stringify({ order: [], hidden: [], seen: INSIGHTS_BLOCKS }));
   vi.mocked(openGroupTab).mockClear();
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("IntersectionObserver", observerStub);

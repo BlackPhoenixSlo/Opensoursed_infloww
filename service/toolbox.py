@@ -60,7 +60,7 @@ async def _raw(req: td.Request, creds: Creds) -> httpx.Response:
     import server
     transport = httpx.ASGITransport(app=server.app, raise_app_exceptions=False,
                                     client=(creds.client_host or "127.0.0.1", 0))
-    async with httpx.AsyncClient(transport=transport, base_url="http://relay.internal", timeout=None) as c:
+    async with httpx.AsyncClient(transport=transport, base_url=f"http://{client_addr.INTERNAL_HOST}", timeout=None) as c:
         return await c.request(req.method, req.path, params=req.query or None, json=req.json,
                                headers={**creds.headers(), **req.headers})
 

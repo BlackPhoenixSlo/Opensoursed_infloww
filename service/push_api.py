@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
+import login_sessions
 import platforms
 import push_decide as pd
 import push_native
@@ -36,19 +37,6 @@ _endpoint_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakVa
 _signed_out: dict[tuple[str, str, int], float] = {}
 
 
-def _cookie_principals(request: Request) -> list[tuple[str, str, int]]:
-    import auth
-    import chatters
-    out = []
-    for kind, name, parse in (("user", auth.COOKIE_NAME, auth.parse_cookie_issued),
-                              ("chatter", chatters.COOKIE_NAME, chatters.parse_cookie_issued)):
-        raw = request.cookies.get(name)
-        parsed = parse(raw) if raw else None
-        if parsed:
-            out.append((kind, parsed[0], int(parsed[1])))
-    return out
-
-
 def _principal(request: Request) -> tuple[str, str, int]:
     import auth
     import chatters
@@ -57,7 +45,7 @@ def _principal(request: Request) -> tuple[str, str, int]:
     actor = chatters.current_actor()
     if actor is None:
         raise HTTPException(status_code=401, detail="sign in required")
-    for kind, pid, issued in _cookie_principals(request):
+    for kind, pid, issued in login_sessions.cookie_principals(request):
         if kind == actor.kind and pid == actor.id:
             return kind, pid, issued
     raise HTTPException(status_code=401, detail="sign in required")
@@ -318,7 +306,7 @@ async def forget_cookies(request: Request) -> int:
         for k, t in list(_signed_out.items()):
             if now - t > SIGNED_OUT_S:
                 del _signed_out[k]
-        for kind, pid, issued in _cookie_principals(request):
+        for kind, pid, issued in login_sessions.cookie_principals(request):
             _signed_out[(kind, pid, issued)] = now
             async with get_session() as s:
                 ids = (await s.execute(delete(PushSubscription).where(

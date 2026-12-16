@@ -199,7 +199,8 @@ describe("FanDrawer edit-freshness", () => {
     expect(screen.getByRole("button", { name: "Collapse Notes" })).toHaveAttribute("aria-expanded", "true");
     await waitFor(() => expect(fanNotes()).toHaveFocus());
 
-    await user.click(screen.getByRole("button", { name: "Remove Notes" }));
+    await user.click(screen.getByRole("button", { name: "Add block" }));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Notes" }));
     expect(screen.queryByRole("textbox", { name: "Fan notes" })).not.toBeInTheDocument();
     ask(3);
     await waitFor(() => expect(fanNotes()).toHaveFocus());

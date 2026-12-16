@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { useUser } from "@/contexts/UserContext";
 import { Card, IF_BTN, SettingsPanel } from "@/components/settings/SettingsPanel";
+import { LoginDevicesCard } from "@/components/settings/LoginDevicesCard";
 import { OtherSessionsCard, TwoFactorCard } from "@/components/settings/TwoFactorCard";
 
 const TIP = "text-[length:var(--if-fs-sm)] leading-5 text-[var(--if-fg-2)]";
@@ -31,6 +32,7 @@ export default function SecurityPersonalTab() {
         >
           <p className={TIP}>You are signed in as {user?.username || "—"}.</p>
         </Card>
+        <LoginDevicesCard />
         <OtherSessionsCard />
         <TwoFactorCard />
       </div>

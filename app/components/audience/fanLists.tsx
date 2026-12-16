@@ -4,16 +4,14 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
+import type { UserList } from "@/lib/ofMirrorDataLists";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/utils";
 
 
-export interface FanList {
-  id: number | string;
-  name?: string;
+export interface FanList extends UserList {
   // OF tags lists 'custom' or 'build-in' (sic); spelling varies.
   type?: string;
-  usersCount?: number;
 }
 
 export type ListsResp = { list?: FanList[]; hasMore?: boolean } | FanList[];

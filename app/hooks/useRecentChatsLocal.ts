@@ -49,18 +49,20 @@ export function useRecentChatsLocal(opts: {
   enabled?: boolean;
   limit?: number;
   accountId?: string | null;
+  owed?: boolean;
 } = {}): { rows: OFChatItem[]; isLoading: boolean } {
-  const { enabled = true, limit = 25, accountId = null } = opts;
+  const { enabled = true, limit = 25, accountId = null, owed = false } = opts;
   const cells = cellMode();
   const m = useCellMap();
   const qc = useQueryClient();
   const q = useQuery<RecentChatsResp>({
-    queryKey: cells ? ["chats-local-seed", limit, accountId, m ? cellToken(m) : ""] : ["chats-local-seed", limit, accountId],
+    queryKey: cells ? ["chats-local-seed", limit, accountId, owed, m ? cellToken(m) : ""] : ["chats-local-seed", limit, accountId, owed],
     enabled: enabled && (!cells || !!m),
     queryFn: ({ queryKey }) => {
       const qs = new URLSearchParams();
       qs.set("limit", String(limit));
       if (accountId) qs.set("account_id", accountId);
+      if (owed) qs.set("owed", "true");
       if (cells && m && !accountId) return cellsSeed(m, qs, limit, qc.getQueryData<RecentChatsResp>(queryKey)?.list ?? []);
       return relay.get<RecentChatsResp>(`/admin/chats/recent?${qs.toString()}`);
     },

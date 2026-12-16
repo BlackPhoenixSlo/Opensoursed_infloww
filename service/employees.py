@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, desc, func, or_, select, text
 
 import events
+import login_sessions
 from account_security import clear_two_factor_values, link_login, revoke_if_unlinked, revoke_sessions
 from db.engine import get_session
 from db.models import (
@@ -697,6 +698,29 @@ async def reset_employee_password(employee_id: int, body: _PasswordBody = Body(.
         c = await _sole_agency_login(s, employee_id, "password")
         c.password = body.password
         await revoke_sessions(s, "chatter", c.id)
+    return {"ok": True, "employee_id": employee_id}
+
+
+@router.get("/admin/employees/{employee_id}/sessions")
+async def list_employee_sessions(employee_id: int) -> dict[str, Any]:
+    """`{sessions}`: the devices an Employee's login is signed in on. Owner-only,
+    refused like Reset password for a login another Agency shares."""
+    login_sessions.require_enabled()
+    _owner_or_403()
+    async with get_session() as s:
+        c = await _sole_agency_login(s, employee_id, "devices")
+        return {"sessions": await login_sessions.listed(s, "chatter", c.id, c.sessions_valid_after, None)}
+
+
+@router.post("/admin/employees/{employee_id}/sessions/{sid}/logout")
+async def log_out_employee_session(employee_id: int, sid: str) -> dict[str, Any]:
+    """Log out one device of an Employee's login; their other devices stay signed in."""
+    login_sessions.require_enabled()
+    _owner_or_403()
+    async with get_session() as s:
+        c = await _sole_agency_login(s, employee_id, "devices")
+        if not await login_sessions.log_out(s, "chatter", c.id, sid=sid):
+            raise HTTPException(status_code=404, detail="no such device")
     return {"ok": True, "employee_id": employee_id}
 
 

@@ -1,9 +1,12 @@
-import { fmtCents, money } from "@/lib/format";
+import { fmtPrice, money } from "@/lib/format";
 import { videoSrc } from "@/lib/videoQuality";
 import { stripOFHtml } from "@/lib/ofHtml";
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 import { type FanInsights } from "@/hooks/useFanInsights";
 import { type PpvHistoryItem, type PpvHistoryResp, type SpendEvent } from "@/hooks/useFanPpvHistory";
+import { type VaultMedia } from "@/lib/relay";
+import { vaultFilesFromChat } from "@/lib/vaultFiles";
+import { type PickedTemplate } from "./pickedTemplate";
 
 const UNSOLD_SHOWN = 2;
 
@@ -43,14 +46,12 @@ export interface LightboxMedia {
   isVideo: boolean;
 }
 
-// OF reports 0 for long-tenure/hidden accounts even with activity, so 0 counts as missing.
+// OF reports 0 for long-tenure/hidden accounts even with activity, so OF's 0 counts as missing.
 export function fmtSummDollars(
   ofDollars: number | null | undefined, dbCents: number | null | undefined, currency: string | null,
 ): string {
-  if (currency !== "USD") return typeof dbCents === "number" && dbCents > 0 ? money(dbCents, currency) : "—";
-  if (typeof ofDollars === "number" && ofDollars > 0) return `$${Math.round(ofDollars).toLocaleString("en-US")}`;
-  if (typeof dbCents === "number" && dbCents > 0) return `$${Math.round(dbCents / 100).toLocaleString("en-US")}`;
-  return "—";
+  if (currency === "USD" && typeof ofDollars === "number" && ofDollars > 0) return fmtPrice(Math.round(ofDollars * 100));
+  return typeof dbCents === "number" ? money(dbCents, currency) : "—";
 }
 
 // Relay stamps can be tz-naive UTC.
@@ -77,12 +78,46 @@ export function fmtFullDateTime(iso: string | null): string {
   return `${datePart} at ${timePart}`;
 }
 
+const SALE_MONTH = new Intl.DateTimeFormat("en-US", { month: "short" });
+const SALE_MONTH_FULL = new Intl.DateTimeFormat("en-US", { month: "long" });
+
+export function fmtSaleCardDate(iso: string | null): string {
+  const t = parseUtcMs(iso);
+  if (t == null) return "—";
+  const d = new Date(t);
+  const short = SALE_MONTH.format(d);
+  const month = short === SALE_MONTH_FULL.format(d) ? short : `${short}.`;
+  const h = d.getHours();
+  return `${month} ${d.getDate()}, ${d.getFullYear()} at ${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+export function ppvDraft(item: FanChatMediaItem): PickedTemplate {
+  const media: VaultMedia[] = item.media.map((mm) => ({
+    id: mm.id,
+    type: (mm.type as VaultMedia["type"]) || "photo",
+    duration: mm.duration,
+    files: vaultFilesFromChat(mm.files),
+  }));
+  return {
+    source: "of",
+    text: stripOFHtml(item.text),
+    displayText: item.text,
+    mediaCount: item.mediaCount ?? media.length,
+    price: item.price ?? 0,
+    lockedText: false,
+    isWelcome: false,
+    media,
+    previews: [],
+    taggedUsers: [],
+  };
+}
+
 export function totalSpendText(
   storedCents: number, summary: PpvHistoryResp["summary"] | undefined, currency: string | null,
   heldCurrency: string | null = null,
 ): string {
-  if (!summary) return heldCurrency ? money(storedCents, heldCurrency, fmtCents) : "—";
-  if (currency === "USD") return storedCents ? fmtCents(storedCents) : "$0";
+  if (!summary) return heldCurrency ? money(storedCents, heldCurrency) : "—";
+  if (currency === "USD") return storedCents ? fmtPrice(storedCents) : "$0";
   return money(summary.total_cents, currency);
 }
 
@@ -215,6 +250,7 @@ export interface PpvPoint extends PpvSaleRowData {
   at: string | null;
   bought: boolean;
   counts: MediaCounts;
+  item?: FanChatMediaItem;
 }
 
 function countsOf(media: FanChatMediaItem["media"] | undefined): MediaCounts {
@@ -257,6 +293,7 @@ export function ppvTimeline(
       bought: isBought(m),
       thumbs: pickThumbs(m.media),
       counts: countsOf(m.media),
+      item: m,
       netCents: sale?.netCents ?? null,
       feeCents: sale?.feeCents ?? null,
       vatCents: sale?.vatCents ?? null,

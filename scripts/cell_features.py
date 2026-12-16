@@ -211,7 +211,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/api/of/v2/users", "/api/of/v2/subscriptions", "/api/of/v2/subscribers", "/api/of/v2/guests",
       "/api/of/v2/countries", "/api/of/v2/release-forms", "/api/of/v2/streams"], ["online-ids-warm"], []),
     ("Live updates", None, "Each Cell streams its own updates; the app listens to every Cell it needs.",
-     ["/events"], ["badge-reads", "chat-sweep-cadence", "shared-refresher", "persist-worker"], []),
+     ["/events"], ["badge-reads", "chat-sweep-cadence", "shared-refresher", "persist-worker", "owe-verify"], []),
     ("Relay health and housekeeping", None,
      "Per-Relay tools. Perf beacons are stored on the Control Cell in cell mode.",
      ["/lanes-panel", "/database", "/admin/perflog", "/admin/errors", "/admin/coalesce",

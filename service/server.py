@@ -3252,10 +3252,14 @@ async def admin_chats_recent(
     ai_replies: Annotated[bool, Query(description="Threads with a recorded Full AI reply in the last 24 hours")] = False,
     offset: Annotated[int, Query(ge=0)] = 0,
     account_ids: Annotated[str | None, Query(description="Narrow AI replies to the currently shown accounts")] = None,
+    owed: Annotated[bool, Query(description="Read chats whose last message is the fan's, last 7 days")] = False,
 ) -> dict[str, Any]:
     from db.engine import get_session
     from db.models import Account as _Account, Chat as _Chat, Fan as _Fan
+    from owed_chats import owed_filter
     from sqlalchemy import select, union_all
+    owed = owed and not ai_replies
+    now = datetime.utcnow()
     allowed_ids = clamp_account_filter(account_id)
     if ai_replies and account_ids is not None:
         requested = set(account_ids.split(","))
@@ -3302,7 +3306,7 @@ async def admin_chats_recent(
             )
             if b_scope is not None:
                 stmt = stmt.where(b_scope)
-            return stmt
+            return owed_filter(stmt, now) if owed else stmt
         chat_cols = (
             _Chat.account_id, _Chat.fan_id, _Chat.last_message_id, _Chat.last_message_at,
             _Chat.last_message_preview, _Chat.unread_count,
@@ -3312,6 +3316,8 @@ async def admin_chats_recent(
             branch = select(*chat_cols).where(_Chat.hidden_locally == False, _Chat.account_id == aid)  # noqa: E712
             if b_scope is not None:
                 branch = branch.where(b_scope)
+            if owed:
+                branch = owed_filter(branch, now)
             branches.append(
                 select(branch.order_by(_Chat.last_message_at.desc().nullslast()).limit(limit).subquery())
             )
@@ -3398,6 +3404,7 @@ async def admin_chats_recent(
             "lastMessage": {
                 "id": js_safe_id(r.last_message_id), "text": r.last_message_preview or "",
                 "createdAt": r.last_message_at.isoformat() + "Z" if r.last_message_at else None,
+                **({"fromUser": {"id": js_safe_id(r.fan_id)}} if owed else {}),
             } if r.last_message_id else None,
             "hasUnread": (r.unread_count or 0) > 0,
             "unreadMessagesCount": r.unread_count or 0,
@@ -3408,6 +3415,8 @@ async def admin_chats_recent(
     key = ("chats_recent", limit, None if allowed_ids is None else tuple(sorted(allowed_ids)), sig)
     if ai_replies:
         key += ("ai_replies", offset)
+    if owed:
+        key += ("owed",)
     rows = await relay_coalesce.coalesce(key, _read)
     if chatter_id is not None:
         keeps = {aid: await split_inbox.filter_for(chatter_id, aid) for aid in {r["__accountId"] for r in rows}}

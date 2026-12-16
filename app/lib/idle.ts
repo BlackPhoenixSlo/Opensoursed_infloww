@@ -56,3 +56,12 @@ export function onIdle(cb: () => void, timeout: number): () => void {
   const t = setTimeout(cb, timeout);
   return () => clearTimeout(t);
 }
+
+export function afterDelayThenIdle(ms: number, run: () => void): () => void {
+  let cancelIdle: (() => void) | null = null;
+  const t = window.setTimeout(() => { cancelIdle = onIdle(run, 2000); }, ms);
+  return () => {
+    window.clearTimeout(t);
+    cancelIdle?.();
+  };
+}

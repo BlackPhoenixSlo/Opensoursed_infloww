@@ -42,10 +42,11 @@ _AUDIT_EVICT_INTERVAL_S = int(os.environ.get("AUDIT_EVICT_INTERVAL_S", str(24 * 
 
 
 async def evict_audit_logs_once() -> dict[str, int]:
+    import auth
     import throughput
     from db.engine import get_session
     from db.models import (Action, AiDecision, AppError, AutomationRun, ErrorGroup, FanvueWebhookEvent, GrokCall,
-                           ScheduledJob, ThroughputMinute)
+                           LoginSession, ScheduledJob, ThroughputMinute)
     from sqlalchemy import delete as sa_delete, select, text
 
     now = datetime.utcnow()
@@ -63,6 +64,8 @@ async def evict_audit_logs_once() -> dict[str, int]:
         (AppError, AppError.id, AppError.occurred_at, _ERRORS_RETAIN_S, None, ()),
         (ErrorGroup, ErrorGroup.id, ErrorGroup.last_seen, _ERRORS_RETAIN_S, None, ()),
         (ThroughputMinute, ThroughputMinute.id, ThroughputMinute.minute, throughput.retain_s(), None, ()),
+        (LoginSession, LoginSession.sid, LoginSession.last_seen_at, auth.SESSION_INACTIVITY_SECONDS,
+         LoginSession.revoked_at.is_(None), ()),
     ]
     out: dict[str, int] = {}
     for model, pk, col, retain_s, extra, order_by in plan:
@@ -88,7 +91,33 @@ async def evict_audit_logs_once() -> dict[str, int]:
         out[model.__tablename__] = total
     if _FULL_AI_JSON_RETAIN_S > 0:
         out["ai_decisions_json"] = await _null_full_ai_json(now - timedelta(seconds=_FULL_AI_JSON_RETAIN_S))
+    out["login_sessions_revoked"] = await _evict_dead_revoked_logins(batch)
     return out
+
+
+# The server never checks a cookie's age (max-age is browser-only) and idleness is per principal, so a revoked row may go only once sessions_valid_after kills its cookie: a missing row is recreated as live on touch.
+async def _evict_dead_revoked_logins(batch: int) -> int:
+    from account_security import MODELS
+    from db.engine import get_session
+    from db.models import LoginSession
+    from session_stamps import session_revoked
+    from sqlalchemy import delete, select
+    total = 0
+    for kind, model in MODELS.items():
+        async with get_session() as s:
+            rows = (await s.execute(
+                select(LoginSession.sid, LoginSession.issued_ms, model.sessions_valid_after)
+                .join(model, model.id == LoginSession.principal_id)
+                .where(LoginSession.kind == kind, LoginSession.revoked_at.is_not(None),
+                       model.sessions_valid_after.is_not(None)))).all()
+        sids = [r.sid for r in rows if session_revoked(r.issued_ms, r.sessions_valid_after, False)]
+        for i in range(0, len(sids), batch):
+            async with get_session() as s:
+                await s.execute(delete(LoginSession).where(LoginSession.sid.in_(sids[i:i + batch])))
+                await s.commit()
+            total += len(sids[i:i + batch])
+            await asyncio.sleep(0)
+    return total
 
 
 async def _null_full_ai_json(cutoff: datetime) -> int:

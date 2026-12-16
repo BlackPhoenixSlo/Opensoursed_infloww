@@ -42,7 +42,26 @@ TABLE = [
 def case_table():
     bad = []
     for label, issued, valid_after, last_seen, want in TABLE:
-        got = session_verdict(issued, valid_after, last_seen, NOW, max_idle_s=IDLE, touch_s=TOUCH)
+        got = session_verdict(issued, valid_after, last_seen, NOW, max_idle_s=IDLE, touch_s=TOUCH, device_revoked=False)
+        if got != want:
+            bad.append(f"{label}: {got!r} != {want!r}")
+    assert not bad, "\n".join(bad)
+
+
+REVOKED_TABLE = [
+    ("this device revoked: expired", ISSUED, None, NOW, True, "expired"),
+    ("this device revoked, stale stamp: expired", ISSUED, None, ago(hours=1), True, "expired"),
+    ("not revoked: ok", ISSUED, None, NOW, False, "ok"),
+    ("not revoked, stale stamp: touch", ISSUED, None, ago(hours=1), False, "touch"),
+    ("device ok, login revoked after: expired", ISSUED, ago(hours=1), NOW, False, "expired"),
+    ("this device revoked and idle: expired", ISSUED, None, ago(days=31), True, "expired"),
+]
+
+
+def case_revoked_device_table():
+    bad = []
+    for label, issued, valid_after, last_seen, revoked, want in REVOKED_TABLE:
+        got = session_verdict(issued, valid_after, last_seen, NOW, max_idle_s=IDLE, touch_s=TOUCH, device_revoked=revoked)
         if got != want:
             bad.append(f"{label}: {got!r} != {want!r}")
     assert not bad, "\n".join(bad)

@@ -92,6 +92,14 @@ def edge(request: Request) -> tuple[Addr | str, str]:
     return (hop if hop is not None else peer), country
 
 
+# toolbox's in-process ASGI calls carry this as scope["server"]; uvicorn fills it from the bound socket, so no client can send it.
+INTERNAL_HOST = "relay.internal"
+
+
+def internal(request: Request) -> bool:
+    return (request.scope.get("server") or (None,))[0] == INTERNAL_HOST
+
+
 def client_address(request: Request) -> Addr | str:
     return edge(request)[0]
 

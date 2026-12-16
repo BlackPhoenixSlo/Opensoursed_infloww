@@ -13,7 +13,7 @@ import {
 } from "./fanDrawerSales";
 
 const pct = (n: number) => `${n}%`;
-const LABEL_ROOM = { full: 32, compact: 22 };
+const LABEL_ROOM = 32;
 const STATUS_TEXT = {
   failed: "Couldn't load PPVs.",
   loading: "Loading PPVs…",
@@ -23,7 +23,7 @@ const STATUS_TEXT = {
 const OLDEST_EDGE_PX = 24;
 const MIN_SLOT_PX = 60;
 const MIN_PER_PAGE = 3;
-const lastPerPage = { full: PPV_PER_PAGE, compact: PPV_PER_PAGE };
+let lastPerPage = PPV_PER_PAGE;
 
 function countsText(c: MediaCounts): string {
   return ([["Photo", c.photo], ["Video", c.video], ["Audio", c.audio], ["GIF", c.gif]] as const)
@@ -31,12 +31,11 @@ function countsText(c: MediaCounts): string {
 }
 
 export function PpvTimelineChart({
-  points, currency, accountId, compact = false, loading, failed, onRetry, hasOlder, fetching, onOlder, onOpenMedia,
+  points, currency, accountId, loading, failed, onRetry, hasOlder, fetching, onOlder, onOpenMedia,
 }: {
   points: PpvPoint[];
   currency: string | null;
   accountId: string;
-  compact?: boolean;
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
@@ -50,7 +49,7 @@ export function PpvTimelineChart({
   const fromRight = useRef(0);
   const drag = useRef<{ x: number; left: number } | null>(null);
   const moved = useRef(false);
-  const [perPage, setPerPage] = useState(() => (compact ? lastPerPage.compact : lastPerPage.full));
+  const [perPage, setPerPage] = useState(() => lastPerPage);
   const empty = points.length === 0;
   useEffect(() => {
     const el = scroller.current;
@@ -58,7 +57,7 @@ export function PpvTimelineChart({
     const fit = (w: number) => {
       if (w > 0) {
         const next = Math.max(MIN_PER_PAGE, Math.min(PPV_PER_PAGE, Math.floor(w / MIN_SLOT_PX)));
-        lastPerPage[compact ? "compact" : "full"] = next;
+        lastPerPage = next;
         setPerPage(next);
       }
     };
@@ -68,7 +67,7 @@ export function PpvTimelineChart({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [empty, compact]);
+  }, [empty]);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || points.length <= perPage) return;
@@ -78,8 +77,8 @@ export function PpvTimelineChart({
 
   const status = chartStatus({ empty, loading, failed, hasOlder });
   const prices = points.map((p) => p.priceCents);
-  const geo = chartGeometry(points, { perPage, padTop: compact ? LABEL_ROOM.compact : LABEL_ROOM.full });
-  const plot = cn(compact ? MP.ours.FanDrawer.ppvChartPlotCompact : MP.ours.FanDrawer.ppvChartPlot, "relative");
+  const geo = chartGeometry(points, { perPage, padTop: LABEL_ROOM });
+  const plot = cn(MP.ours.FanDrawer.ppvChartPlot, "relative");
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
@@ -166,24 +165,22 @@ export function PpvTimelineChart({
                   <div key={p.key} style={{ left: pct(at.xPct), top: pct(at.yPct) }} className="absolute" title={tip}>
                     <span className={cn(MP.ours.FanDrawer.ppvChartPoint, "absolute block bg-white border-[var(--inf-glyph-stroke,var(--color-accent))]")} />
                     <span className={cn(MP.ours.FanDrawer.ppvChartLabel, "absolute flex flex-col items-center")}>
-                      {!compact && (
-                        <button
-                          type="button"
-                          disabled={!thumb}
-                          onClick={(e) => thumb && (!moved.current || e.detail === 0) && onOpenMedia({
-                            proxiedUrl: proxyImage(thumb.isVideo ? (thumb.rawVideoUrl || thumb.rawFullUrl) : (thumb.rawFullUrl || thumb.rawUrl), accountId),
-                            isVideo: thumb.isVideo,
-                          })}
-                          aria-label={`Preview the ${price} PPV`}
-                          className={cn(MP.ours.FanDrawer.ppvChartThumb, "relative block overflow-hidden bg-bg-elev-2 text-fg-dim grid place-items-center")}
-                        >
-                          {thumb?.rawUrl ? (
-                            <img src={proxyImage(thumb.rawUrl, accountId, null, thumbWidth(36), "cover")} alt="" loading="lazy" decoding="async" draggable={false}
-                                 className={cn("absolute inset-0 w-full h-full object-cover", blurImageClass(blurMode))} />
-                          ) : "—"}
-                          {thumb?.isVideo && <span className="absolute inset-0 grid place-items-center bg-black/20 text-white pointer-events-none">▶</span>}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={!thumb}
+                        onClick={(e) => thumb && (!moved.current || e.detail === 0) && onOpenMedia({
+                          proxiedUrl: proxyImage(thumb.isVideo ? (thumb.rawVideoUrl || thumb.rawFullUrl) : (thumb.rawFullUrl || thumb.rawUrl), accountId),
+                          isVideo: thumb.isVideo,
+                        })}
+                        aria-label={`Preview the ${price} PPV`}
+                        className={cn(MP.ours.FanDrawer.ppvChartThumb, "relative block overflow-hidden bg-bg-elev-2 text-fg-dim grid place-items-center")}
+                      >
+                        {thumb?.rawUrl ? (
+                          <img src={proxyImage(thumb.rawUrl, accountId, null, thumbWidth(36), "cover")} alt="" loading="lazy" decoding="async" draggable={false}
+                               className={cn("absolute inset-0 w-full h-full object-cover", blurImageClass(blurMode))} />
+                        ) : "—"}
+                        {thumb?.isVideo && <span className="absolute inset-0 grid place-items-center bg-black/20 text-white pointer-events-none">▶</span>}
+                      </button>
                       <span className={cn(
                         MP.ours.FanDrawer.ppvChartPill, "whitespace-nowrap text-white bg-[var(--inf-ppv-bought,var(--color-ok))]",
                       )}>

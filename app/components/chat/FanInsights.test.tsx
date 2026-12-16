@@ -121,6 +121,7 @@ vi.mock("@/hooks/useInboxRealtime", async (orig) => {
 vi.mock("./PersonaClaims",() => ({ PersonaClaims: () => "Persona claims" }));
 
 import { FanDrawer } from "./FanDrawer";
+import { INSIGHTS_BLOCKS } from "./insightsLayout";
 
 const CHAT = {
   withUser: { id: 7, name: "Fan Seven", username: "fan7", avatar: null, displayName: "", notice: "" },
@@ -208,6 +209,7 @@ const tags = () => screen.getByPlaceholderText("whale, EU, kink:feet") as HTMLIn
 
 describe("Fan insights avatar", () => {
   it("loads OF's signed avatar through the relay's /img for the chat's account", () => {
+    showEveryBlock();
     const chat = { withUser: { id: 7, name: "Fan Seven", username: "fan7", avatar: "https://cdn.example.invalid/av.jpg" } } as never;
     const { container } = render(
       <QueryClientProvider client={qc}>
@@ -223,6 +225,8 @@ describe("Fan insights avatar", () => {
 });
 
 describe("Fan insights edits", () => {
+  beforeEach(showEveryBlock);
+
   it("leaving the Nickname saves the custom nickname to our mirror and writes it to OnlyFans", async () => {
     const user = userEvent.setup();
     renderInsights();
@@ -269,18 +273,14 @@ describe("Fan insights edits", () => {
     expect(update.mutate).toHaveBeenCalledWith({ tags: ["vip", "whale"] });
   });
 
-  it("leaving Birthday saves an MM-DD day, clears on empty, and drops anything else", async () => {
-    const user = userEvent.setup();
+  it("leaving Birthday saves the picked day as MM-DD", () => {
     renderInsights();
-    const birthday = () => screen.getByRole("textbox", { name: "Birthday" }) as HTMLInputElement;
+    const birthday = screen.getByLabelText("Birthday") as HTMLInputElement;
+    expect(birthday.type).toBe("date");
 
-    await user.type(birthday(), "13-40");
-    await user.tab();
-    expect(update.mutate).not.toHaveBeenCalled();
-    expect(birthday().value).toBe("");
-
-    await user.type(birthday(), "02-29");
-    await user.tab();
+    fireEvent.focus(birthday);
+    fireEvent.change(birthday, { target: { value: "1996-02-29" } });
+    fireEvent.blur(birthday);
     expect(update.mutate).toHaveBeenCalledWith({ birthday: "02-29" });
   });
 
@@ -515,11 +515,11 @@ describe("Fan insights head, tabs and Extras overflow", () => {
 
     await user.click(within(pane).getByRole("tab", { name: "Sales" }));
     expect(within(pane).getByRole("tab", { name: "Sales" }).getAttribute("aria-selected")).toBe("true");
-    expect(within(pane).getByRole("heading", { name: "Sales" })).toBeTruthy();
+    expect(within(pane).getByRole("heading", { name: "PPV timeline" })).toBeTruthy();
     expect(within(pane).queryByRole("heading", { name: "Fan insights" })).toBeNull();
 
     await user.click(within(pane).getByRole("tab", { name: "Notes" }));
-    expect(within(pane).getByRole("heading", { name: "Notes" })).toBeTruthy();
+    expect(within(pane).getByRole("heading", { name: "Creator notes" })).toBeTruthy();
 
     await user.click(within(pane).getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -542,6 +542,7 @@ describe("Fan insights head, tabs and Extras overflow", () => {
   });
 
   it("the Fan block shows the Fan's name, @username and Creator · id as the Fan identity extra, and the extra Fan stats are gone", () => {
+    showEveryBlock();
     renderInsights({ lastSeen: new Date().toISOString(), sub: { status: "active", postsSumm: 42 } });
     const pane = screen.getByRole("dialog", { name: "Fan insights" });
     const block = within(pane).getByRole("region", { name: "Fan" });
@@ -557,6 +558,7 @@ describe("Fan insights head, tabs and Extras overflow", () => {
   });
 
   it("the Mass exclude block holds the one MASSdmEXCLUDE switch, for every mass send", () => {
+    showEveryBlock();
     renderInsights();
     const block = screen.getByRole("region", { name: "Mass exclude" });
     expect(within(block).getAllByRole("switch")).toHaveLength(1);
@@ -569,6 +571,7 @@ describe("Fan insights head, tabs and Extras overflow", () => {
     const user = userEvent.setup();
     const onComposeWith = vi.fn();
     sales.unsold = true;
+    showEveryBlock();
     renderInsights({ onComposeWith });
 
     const block = screen.getByRole("region", { name: "Unsold PPVs sent" });
@@ -583,6 +586,7 @@ describe("Fan insights head, tabs and Extras overflow", () => {
   });
 
   it("the Unsold PPVs block shows with none, saying so", () => {
+    showEveryBlock();
     renderInsights();
     const block = screen.getByRole("region", { name: "Unsold PPVs sent" });
     expect(within(block).getByText("No unsold PPVs sent.")).toBeTruthy();
@@ -590,8 +594,9 @@ describe("Fan insights head, tabs and Extras overflow", () => {
   });
 });
 
-const LAYOUT_KEY = "chatterly:fan-insights-blocks:v2";
-const showEveryBlock = () => window.localStorage.setItem(LAYOUT_KEY, JSON.stringify({ order: [], hidden: [] }));
+const LAYOUT_KEY = "chatterly:fan-insights-blocks:v3";
+const showEveryBlock = () =>
+  window.localStorage.setItem(LAYOUT_KEY, JSON.stringify({ order: [], hidden: [], seen: INSIGHTS_BLOCKS }));
 
 function rowsOf(block: HTMLElement): [string, string][] {
   const terms = within(block).getAllByRole("term");
@@ -614,7 +619,7 @@ describe("Fan insights blocks", () => {
     expect(expand.getAttribute("aria-expanded")).toBe("false");
     expect(within(block).queryAllByRole("term")).toHaveLength(0);
     expect(within(block).queryByText("Auto-renewal")).toBeNull();
-    expect(rowsOf(screen.getByRole("region", { name: "Spending behavior" }))).toHaveLength(6);
+    expect(rowsOf(screen.getByRole("region", { name: "Spending behavior" }))).toHaveLength(5);
 
     await user.click(expand);
     expect(within(block).getByRole("button", { name: "Collapse Subscription" }).getAttribute("aria-expanded")).toBe("true");
@@ -624,7 +629,7 @@ describe("Fan insights blocks", () => {
     expect(within(block).queryByTitle("not wired")).toBeNull();
   });
 
-  it("Insights blocks read in the selling order with Organization metrics removed; shown, a sparse Fan's metrics read —; Subscription's rows in order", () => {
+  it("Insights blocks read in Infloww's order with Organization metrics hidden; shown, a sparse Fan's metrics read —; Subscription's rows in order", () => {
     renderInsights();
     let pane = screen.getByRole("dialog", { name: "Fan insights" });
 
@@ -660,9 +665,9 @@ describe("Fan insights blocks", () => {
   it("Auto-renewal reads On, Off and — for an active, a set-to-expire and an unknown status; Duration shows the seeded duration", () => {
     const cases: [Record<string, unknown> | undefined, string[]][] = [
       [{ status: "active", price: 9.99, duration: "3 months" },
-        ["Active", "$9.99", "3 months", "On"]],
+        ["Active", "$9.99/month", "3 months", "On"]],
       [{ status: "Set to Expire", price: 4.5, duration: "1 month" },
-        ["Won't renew", "$4.50", "1 month", "Off"]],
+        ["Won't renew", "$4.5/month", "1 month", "Off"]],
       [undefined, ["—", "—", "—", "—"]],
     ];
     for (const [sub, values] of cases) {
@@ -678,15 +683,14 @@ describe("Fan insights blocks", () => {
 });
 
 describe("Fan insights Spending behavior", () => {
-  it("Spending behavior follows the Fan block, with Total spend, Last spend, PPV, Tip and Highest spend, and Total spend shows the seeded value", () => {
+  it("Spending behavior leads the blocks, with Total spend, Last spend, PPV, Tip and Highest spend, and Total spend shows the seeded value", () => {
     renderInsights({ sub: { totalSumm: 123.45, messagesSumm: 40, tipsSumm: 12 } });
     const pane = screen.getByRole("dialog", { name: "Fan insights" });
 
-    expect(within(pane).getAllByRole("heading", { level: 3 }).map((h) => h.textContent).slice(0, 3))
-      .toEqual(["Fan", "Spending behavior", "Unsold PPVs sent"]);
+    expect(within(pane).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)[0]).toBe("Spending behavior");
     const rows = rowsOf(within(pane).getByRole("region", { name: "Spending behavior" }));
-    expect(rows.map(([k]) => k)).toEqual(["Total spend", "Last spend", "PPV", "Tip", "Highest spend", "Unbought streak"]);
-    expect(rows[0]).toEqual(["Total spend", "$123"]);
+    expect(rows.map(([k]) => k)).toEqual(["Total spend", "Last spend", "PPV", "Tip", "Highest spend"]);
+    expect(rows[0]).toEqual(["Total spend", "$123.45"]);
     expect(rows[2][1]).toMatch(/^\$40 Total/);
     expect(rows[3][1]).toMatch(/^\$12 Total/);
     expect(within(pane).getByText("Last spend", { selector: "dt" }).parentElement).toHaveClass("border-l", "border-border");
@@ -739,32 +743,32 @@ describe("Fan insights Spending behavior", () => {
     expect(chatRowScans).toHaveBeenCalled();
   });
 
-  it("the Spending behavior header names the fan beside its title, and the region keeps its plain name", () => {
+  it("the Spending behavior header shows only its title, and the region keeps its plain name", () => {
     renderInsights();
     const block = screen.getByRole("region", { name: "Spending behavior" });
     const head = within(block).getByRole("heading", { level: 3 }).parentElement!;
-    expect(within(head).getByText("Old Nick")).toHaveAttribute("title", "Old Nick");
+    expect(within(head).queryByText("Old Nick")).toBeNull();
   });
 
-  it("on a sparse Fan, Last spend and Tip's Avg read —", () => {
+  it("on a sparse Fan, Last spend reads — and Tip's Avg reads -", () => {
     renderInsights();
     const block = screen.getByRole("region", { name: "Spending behavior" });
 
     const rows = rowsOf(block);
     expect(rows[1]).toEqual(["Last spend", "—"]);
     const tip = within(block).getAllByRole("definition")[3];
-    expect(within(tip).getByText(/Avg$/).textContent).toBe("— Avg");
+    expect(within(tip).getByText(/Avg$/).textContent).toBe("- Avg");
   });
 
-  it("with no purchase-history items, Highest spend and PPV Avg read —, never $0", () => {
+  it("with no purchase-history items, Highest spend reads — and PPV Avg -, never $0", () => {
     renderInsights();
     const block = screen.getByRole("region", { name: "Spending behavior" });
 
     const rows = rowsOf(block);
-    expect(rows.map(([k]) => k)).toEqual(["Total spend", "Last spend", "PPV", "Tip", "Highest spend", "Unbought streak"]);
+    expect(rows.map(([k]) => k)).toEqual(["Total spend", "Last spend", "PPV", "Tip", "Highest spend"]);
     expect(rows[4]).toEqual(["Highest spend", "—"]);
     const ppv = within(block).getAllByRole("definition")[2];
-    expect(within(ppv).getByText(/Avg$/).textContent).toBe("— Avg");
+    expect(within(ppv).getByText(/Avg$/).textContent).toBe("- Avg");
   });
 
   it("PPV Avg, Tip Avg, Highest spend and Last spend read the whole-ledger summary, with the spend's type", () => {
@@ -802,6 +806,15 @@ function purchase(id: number, cents: number, at: string | null) {
   return { ...SALE, transaction_id: id, message_id: null, price_cents: cents, purchased_at: at };
 }
 
+async function openChart() {
+  await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
+  await userEvent.click(screen.getByRole("button", { name: "See chart" }));
+}
+
+function salesStats(block: HTMLElement): string[][] {
+  return [[within(block).getByText(/^Buy rate:/).textContent ?? ""], ...rowsOf(block)];
+}
+
 function pillsOf(chart: HTMLElement): string[] {
   return within(chart).queryAllByTitle(/^(Bought|Locked) /).map((p) => p.getAttribute("title")!.split("\n")[0]);
 }
@@ -824,6 +837,7 @@ describe("Fan drawer media paging", () => {
   ] as const)("opening with %s fetches only the first page", async (_name, list, hasMore, expectOlder) => {
     const fetches = mockGallery([...list], hasMore);
     renderInsights();
+    await openChart();
     await screen.findByText(expectOlder ? "No bought PPVs loaded yet." : "No PPVs bought yet.");
     expect(fetches).toHaveBeenCalledTimes(1);
     expect(screen.queryAllByRole("button", { name: "Older" })).toHaveLength(Number(expectOlder));
@@ -839,6 +853,7 @@ describe("Fan drawer media paging", () => {
     });
     sales.items = [{ ...SALE, message_id: 99, price_cents: 6900, purchased_at: "2025-11-01T00:00:00Z" }];
     renderInsights();
+    await openChart();
     const chart = (await screen.findAllByRole("group", { name: "PPV timeline" }))[0];
     await within(chart).findByRole("button", { name: "Older" });
     expect(pillsOf(chart)).toEqual(["Bought $69.00"]);
@@ -848,6 +863,7 @@ describe("Fan drawer media paging", () => {
   it("fetches the next cursor when Older is clicked", async () => {
     const fetches = mockGallery([UNSOLD_MEDIA, { ...UNSOLD_MEDIA, id: 602 }], true);
     renderInsights();
+    await openChart();
     await userEvent.click(await screen.findByRole("button", { name: "Older" }));
     expect(fetches).toHaveBeenCalledTimes(2);
     expect(fetches.mock.calls[1][0]).toContain("last_id=older");
@@ -858,15 +874,15 @@ describe("Fan drawer media paging", () => {
     sales.currency = null;
     insights.current = { ppv_recent: { count: 4, bought: 1, buy_rate_pct: 25, highest_cents: 30, lowest_cents: 5, currency: "CLP" } };
     renderInsights();
+    await openChart();
     await userEvent.click(await screen.findByRole("button", { name: "Older" }));
     await screen.findByText(/Couldn't load PPVs/);
     expect(fetches).toHaveBeenCalledTimes(2);
-    await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
     const chart = screen.getByRole("group", { name: "PPV timeline" });
     expect(within(chart).queryByText("Max:")).toBeNull();
     expect(pillsOf(chart)).toEqual([]);
-    expect(rowsOf(screen.getByRole("region", { name: "Sales" }))).toEqual([
-      ["Buy rate", "1/4 (25%)"], ["Unbought streak", "—"], ["Highest price", "CLP\u00a030"], ["Lowest price", "CLP\u00a05"],
+    expect(salesStats(screen.getByRole("region", { name: "Sales" }))).toEqual([
+      ["Buy rate: 1/4 (25%)"], ["Highest price", "CLP\u00a030"], ["Lowest price", "CLP\u00a05"],
     ]);
     await userEvent.click(within(chart).getByRole("button", { name: "Retry" }));
     await within(chart).findByText(/Couldn't load PPVs/);
@@ -881,10 +897,10 @@ describe("Fan drawer media paging", () => {
     });
     relayGet.mockImplementation((path: string) => path.includes("/media?") ? fetches(path) : Promise.resolve({}));
     renderInsights();
+    await openChart();
     await screen.findByRole("button", { name: "Older" });
     expect(fetches).toHaveBeenCalledTimes(1);
     expect(fetches.mock.calls[0][0]).toContain("limit=50");
-    await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
     await userEvent.click(screen.getByRole("button", { name: "Load more from server" }));
     expect(fetches).toHaveBeenCalledTimes(2);
   });
@@ -914,30 +930,31 @@ describe("Fan drawer media paging", () => {
 });
 
 describe("Fan insights PPV timeline", () => {
-  it.each([true, false])("charts no locked PPV and no sent-price range (history loaded=%s)", (historyLoaded) => {
+  it.each([true, false])("charts no locked PPV and no sent-price range (history loaded=%s)", async (historyLoaded) => {
     sales.unsold = true;
     sales.historyLoaded = historyLoaded;
     sales.currency = null;
     insights.current = { ppv_recent: { count: 1, bought: 0, buy_rate_pct: 0, highest_cents: 15, lowest_cents: 15, currency: "CLP" } };
     renderInsights();
+    await openChart();
     const chart = screen.getByRole("group", { name: "PPV timeline" });
     expect(pillsOf(chart)).toEqual([]);
     expect(within(chart).queryByText("Max:")).toBeNull();
   });
 
-  it("the Spending card charts only bought PPVs under their Max and Min; with nothing bought the empty text shows", () => {
+  it("the Sales chart plots only bought PPVs under their Max and Min; with nothing bought the empty text shows", async () => {
     sales.seeded = true;
     sales.unsold = true;
     renderInsights();
-    const block = screen.getByRole("region", { name: "Spending behavior" });
-    const chart = within(block).getByRole("group", { name: "PPV timeline" });
+    await openChart();
+    const chart = screen.getByRole("group", { name: "PPV timeline" });
 
     expect(pillsOf(chart)).toEqual(["Bought $10.00"]);
     expect(within(chart).getByText("Max:").textContent).toBe("Max: $10");
     expect(within(chart).getByText("Min:").textContent).toBe("Min: $10");
     expect(within(chart).getByText("Jan 2, 2026")).toBeTruthy();
     expect(within(chart).queryByText("Jan 5, 2026")).toBeNull();
-    expect(within(chart).queryByRole("button", { name: /^Preview/ })).toBeNull();
+    expect(within(chart).getByRole("button", { name: "Preview the $10.00 PPV" })).toBeTruthy();
     cleanup();
     qc.clear();
 
@@ -945,26 +962,11 @@ describe("Fan insights PPV timeline", () => {
     sales.seeded = false;
     sales.unsold = false;
     renderInsights();
-    const empty = screen.getByRole("region", { name: "Spending behavior" });
-    const emptyChart = within(empty).getByRole("group", { name: "PPV timeline" });
+    expect(within(screen.getByRole("region", { name: "Spending behavior" })).queryByRole("group", { name: "PPV timeline" })).toBeNull();
+    await openChart();
+    const emptyChart = screen.getByRole("group", { name: "PPV timeline" });
     expect(within(emptyChart).getByText("No PPVs bought yet.")).toBeTruthy();
     expect(within(emptyChart).queryByTestId("ppv-chart-scroll")).toBeNull();
-  });
-
-  it("Full history ↗ selects the Sales tab, whose first block is the PPV timeline with thumbs", async () => {
-    const user = userEvent.setup();
-    sales.seeded = true;
-    renderInsights();
-    const pane = screen.getByRole("dialog", { name: "Fan insights" });
-
-    await user.click(within(pane).getByRole("button", { name: "Full history ↗" }));
-
-    expect(within(pane).getByRole("tab", { name: "Sales" }).getAttribute("aria-selected")).toBe("true");
-    expect(within(pane).getByRole("heading", { name: "Sales" })).toBeTruthy();
-    const first = within(within(pane).getByRole("tabpanel")).getAllByRole("region")[0];
-    expect(within(first).getByRole("heading", { level: 3 }).textContent).toBe("PPV timeline");
-    const chart = within(first).getByRole("group", { name: "PPV timeline" });
-    expect(within(chart).getByRole("button", { name: "Preview the $10.00 PPV" })).toBeTruthy();
   });
 });
 
@@ -979,16 +981,19 @@ describe("Fan insights Sales tab", () => {
     sales.items = [{ ...SALE, net_cents: 800, employee_name: "Fixture Chatter" }];
     sales.seeded = true;
     sales.unsold = true;
+    showEveryBlock();
     renderInsights();
-    expect(rowsOf(screen.getByRole("region", { name: "Spending behavior" }))).toContainEqual(["Unbought streak", "82"]);
+    expect(rowsOf(screen.getByRole("region", { name: "Fan extras" }))).toContainEqual(["Unbought streak", "82"]);
     await user.click(screen.getByRole("tab", { name: "Sales" }));
     const block = screen.getByRole("region", { name: "Sales" });
 
-    expect(rowsOf(block)).toEqual([["Buy rate", "0/82 (0%)"], ["Unbought streak", "82"], ["Highest price", "$15"], ["Lowest price", "$10"]]);
+    expect(salesStats(block)).toEqual([["Buy rate: 0/82 (0%)"], ["Highest price", "$15"], ["Lowest price", "$10"]]);
     expect(within(block).getByTitle("0 of 82 manual PPVs bought")).toBeTruthy();
     expect(within(block).queryByRole("table")).toBeNull();
-    expect(within(block).getByText("Fixture Chatter")).toBeTruthy();
-    expect(within(block).getByText("Locked")).toBeTruthy();
+    expect(within(block).queryByText("Fixture Chatter")).toBeNull();
+    expect(within(block).queryAllByText("Locked").filter((e) => e.className !== "sr-only")).toEqual([]);
+    for (const more of within(block).getAllByRole("button", { name: "Read more" })) await user.click(more);
+    expect(within(block).getByText("· Fixture Chatter")).toBeTruthy();
     expect(within(block).queryByText(/loading media/i)).toBeNull();
   });
 
@@ -996,8 +1001,8 @@ describe("Fan insights Sales tab", () => {
     const user = userEvent.setup();
     renderInsights();
     await user.click(screen.getByRole("tab", { name: "Sales" }));
-    expect(rowsOf(screen.getByRole("region", { name: "Sales" })))
-      .toEqual([["Buy rate", "—"], ["Unbought streak", "—"], ["Highest price", "—"], ["Lowest price", "—"]]);
+    expect(salesStats(screen.getByRole("region", { name: "Sales" })))
+      .toEqual([["Buy rate: —"], ["Highest price", "—"], ["Lowest price", "—"]]);
   });
 
   it.each([["USD", "$34", "$5"], ["EUR", "€34.00", "€5.00"]])("without the chat gallery (%s), Buy rate, Highest and Lowest price come from manual PPV insights in the Creator's currency", async (currency, hi, lo) => {
@@ -1013,7 +1018,7 @@ describe("Fan insights Sales tab", () => {
     await user.click(screen.getByRole("tab", { name: "Sales" }));
     const block = screen.getByRole("region", { name: "Sales" });
 
-    expect(rowsOf(block)).toEqual([["Buy rate", "10/30 (33%)"], ["Unbought streak", "4"], ["Highest price", hi], ["Lowest price", lo]]);
+    expect(salesStats(block)).toEqual([["Buy rate: 10/30 (33%)"], ["Highest price", hi], ["Lowest price", lo]]);
     expect(within(block).getByTitle("10 of 30 manual PPVs bought")).toBeTruthy();
   });
 
@@ -1083,20 +1088,19 @@ describe("Fan insights Sales tab", () => {
 });
 
 describe("Fan insights Profile, Lists and Notes", () => {
-  it("Insights blocks run Spending behavior to Notes, Profile's rows run Nickname to Last pay date, and a sparse Fan's Birthday is empty and Source and Local time read —", () => {
+  it("Insights blocks run Spending behavior to Notes, Profile's rows run Nickname to Last pay date, and a sparse Fan's Birthday is empty and Location, Local time and Source read Unknown", () => {
     renderInsights();
     const pane = screen.getByRole("dialog", { name: "Fan insights" });
 
     const profile = within(pane).getByRole("region", { name: "Profile" });
     const rows = rowsOf(profile);
-    expect(rows.map(([k]) => k)).toEqual([
-      "Nickname", "Nickname for bot", "Tags", "Language", "Birthday", "Source", "Local time", "Salary", "Salary frequency", "Last pay date",
-    ]);
-    expect(rows[5]).toEqual(["Source", "—"]);
-    expect(rows[6]).toEqual(["Local time", "—"]);
-    const birthday = within(profile).getByRole("textbox", { name: "Birthday" }) as HTMLInputElement;
+    expect(rows.map(([k]) => k)).toEqual(["Nickname", "Birthday", "", "Local time", "Source", "Salary", "Last pay date"]);
+    expect(rows[2]).toEqual(["", "Unknown"]);
+    expect(rows[3]).toEqual(["Local time", "Unknown"]);
+    expect(rows[4]).toEqual(["Source", "Unknown"]);
+    const birthday = within(profile).getByLabelText("Birthday") as HTMLInputElement;
     expect(birthday.value).toBe("");
-    expect(birthday.placeholder).toBe("MM-DD");
+    expect(birthday.parentElement!.textContent).toBe("Select date");
     expect(within(profile).getByRole("textbox", { name: "Nickname" })).toBe(nick());
     expect(within(profile).getByRole("img", { name: /^Synced with OnlyFans/ })).toBeTruthy();
     expect(within(within(pane).getByRole("region", { name: "Notes" })).getByRole("textbox", { name: "Fan notes" }))
@@ -1107,7 +1111,7 @@ describe("Fan insights Profile, Lists and Notes", () => {
   const locationCases: [string, { home_city?: string; home_country?: string } | undefined, string][] = [
     ["city, country when both are seeded", { home_city: "Testville", home_country: "Fakeland" }, "Testville, Fakeland"],
     ["the one known part alone", { home_country: "Fakeland" }, "Fakeland"],
-    ["— when neither is known", undefined, "—"],
+    ["Unknown when neither is known", undefined, "Unknown"],
   ];
   it.each(locationCases)("Location shows %s", (_label, location, shown) => {
     renderInsights({ location });
@@ -1139,25 +1143,37 @@ describe("Fan insights Notes tab", () => {
   const extraOf = (el: HTMLElement, name: string) => el.closest(`[title="Inflowwww extra — ${name}"]`);
   const cancelChip = () => screen.queryByTitle("Cancel the AI offer and take over");
 
-  it("the Notes tab opens with a Creator notes block that reads —", async () => {
+  it("the Notes tab heads Creator notes and holds the creator's Model info, not a — card", async () => {
+    relayGet.mockImplementation((path: string) => Promise.resolve(String(path).startsWith("/admin/account-config")
+      ? { config: { model_notes: "Name: Mia" }, model_notes_template: "Name:" } : {}));
     const user = userEvent.setup();
     renderInsights();
     await user.click(screen.getByRole("tab", { name: "Notes" }));
     const pane = screen.getByRole("dialog", { name: "Fan insights" });
 
-    expect(within(pane).getAllByRole("heading", { level: 3 })[0].textContent).toBe("Creator notes");
-    const creator = within(pane).getByRole("region", { name: "Creator notes" });
-    expect(within(creator).getByText("—")).toBeTruthy();
+    expect(within(pane).getByRole("heading", { level: 2 }).textContent).toBe("Creator notes");
+    const creator = await within(pane).findByRole("region", { name: "Creator notes" });
+    expect((within(creator).getByRole("textbox", { name: "Creator notes" }) as HTMLTextAreaElement).value).toBe("Name: Mia");
+    expect(within(pane).queryByText("—")).toBeNull();
   });
 
-  it("AI profile then Persona claims follow Creator notes, each titled Inflowwww extra; no AI seller chip", async () => {
+  it("AI profile and Creator facts start hidden; the head's + shows each on the Notes tab after Creator notes, titled Inflowwww extra; no AI seller chip", async () => {
     const user = userEvent.setup();
     renderInsights();
     expect(cancelChip()).toBeNull();
     await user.click(screen.getByRole("tab", { name: "Notes" }));
-    const creator = screen.getByRole("region", { name: "Creator notes" });
-    const profile = screen.getByText("AI profile");
-    const claims = screen.getByText("Persona claims");
+    await settled();
+    expect(screen.queryByText("AI profile")).toBeNull();
+    expect(screen.queryByText("Persona claims")).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Insights" }));
+    for (const name of ["AI profile", "Creator facts"]) {
+      await user.click(screen.getByRole("button", { name: "Add block" }));
+      await user.click(screen.getByRole("menuitemcheckbox", { name }));
+      expect(screen.getByRole("tab", { name: "Notes" }).getAttribute("aria-selected")).toBe("true");
+    }
+    const creator = await screen.findByRole("region", { name: "Creator notes" });
+    const profile = await screen.findByText("AI profile");
+    const claims = await screen.findByText("Persona claims");
     for (const [el, name] of [[profile, "Generated profile note"], [claims, "Persona claims"]] as const) {
       expect(extraOf(el, name)).not.toBeNull();
       expect(creator.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -1166,47 +1182,46 @@ describe("Fan insights Notes tab", () => {
   });
 });
 
-const BLOCK_ORDER = [
-  "Fan", "Spending behavior", "Unsold PPVs sent", "Notes", "Mass exclude",
-  "Subscription", "Profile", "Lists",
-];
+const BLOCK_ORDER = ["Spending behavior", "Subscription", "Profile", "Lists", "Notes"];
+const EVERY_BLOCK = [...BLOCK_ORDER, "Organization metrics", "Fan", "Mass exclude", "Unsold PPVs sent", "Fan extras"];
+const MENU_ORDER = [...EVERY_BLOCK, "AI profile", "Creator facts"];
 
 const headings = (pane: HTMLElement) =>
   within(pane).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
 
+async function toggleBlock(user: ReturnType<typeof userEvent.setup>, pane: HTMLElement, name: string) {
+  await user.click(within(pane).getByRole("button", { name: "Add block" }));
+  await user.click(within(within(pane).getByRole("menu", { name: "Add block" })).getByRole("menuitemcheckbox", { name }));
+}
+
 describe("Fan insights block layout", () => {
-  it("× removes a block; the head's + lists it and adds it back at its old place", async () => {
+  it("cards have no remove ×; the head's + lists every block checked as shown, with only Infloww's cards on", async () => {
     const user = userEvent.setup();
     renderInsights();
     const pane = screen.getByRole("dialog", { name: "Fan insights" });
-
-    await user.click(within(pane).getByRole("button", { name: "Remove Subscription" }));
-    await user.click(within(pane).getByRole("button", { name: "Remove Unsold PPVs sent" }));
-    expect(headings(pane)).toEqual(BLOCK_ORDER.filter((h) => h !== "Subscription" && h !== "Unsold PPVs sent"));
+    expect(within(pane).queryByRole("button", { name: /^Remove / })).toBeNull();
 
     await user.click(within(pane).getByRole("button", { name: "Add block" }));
-    const menu = within(pane).getByRole("menu", { name: "Add block" });
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent))
-      .toEqual(["Unsold PPVs sent", "Subscription", "Organization metrics"]);
-    await user.click(within(menu).getByRole("menuitem", { name: "Subscription" }));
-
-    expect(within(pane).queryByRole("menu")).toBeNull();
-    expect(headings(pane)).toEqual(BLOCK_ORDER.filter((h) => h !== "Unsold PPVs sent"));
+    const rows = within(within(pane).getByRole("menu", { name: "Add block" })).getAllByRole("menuitemcheckbox");
+    expect(rows.map((m) => m.textContent)).toEqual(MENU_ORDER);
+    expect(rows.filter((m) => m.getAttribute("aria-checked") === "true").map((m) => m.textContent)).toEqual(BLOCK_ORDER);
   });
 
-  it("Organization metrics starts removed: the head's + lists only it, and adds it back last; then every block is shown", async () => {
+  it("the head's + hides a shown block and shows it back at its old place, on the Insights tab", async () => {
     const user = userEvent.setup();
     renderInsights();
     const pane = screen.getByRole("dialog", { name: "Fan insights" });
 
-    await user.click(within(pane).getByRole("button", { name: "Add block" }));
-    const menu = within(pane).getByRole("menu", { name: "Add block" });
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Organization metrics"]);
-    await user.click(within(menu).getByRole("menuitem", { name: "Organization metrics" }));
-    expect(headings(pane)).toEqual([...BLOCK_ORDER, "Organization metrics"]);
+    await toggleBlock(user, pane, "Subscription");
+    expect(headings(pane)).toEqual(BLOCK_ORDER.filter((h) => h !== "Subscription"));
+    await user.click(within(pane).getByRole("tab", { name: "Sales" }));
+    await toggleBlock(user, pane, "Subscription");
+    expect(within(pane).queryByRole("menu")).toBeNull();
+    expect(within(pane).getByRole("tab", { name: "Insights" }).getAttribute("aria-selected")).toBe("true");
+    expect(headings(pane)).toEqual(BLOCK_ORDER);
 
-    await user.click(within(pane).getByRole("button", { name: "Add block" }));
-    expect(within(pane).getByRole("menu", { name: "Add block" }).textContent).toBe("Every block is shown");
+    await toggleBlock(user, pane, "Organization metrics");
+    expect(headings(pane)).toEqual([...BLOCK_ORDER, "Organization metrics"]);
   });
 
   it("the grip moves a block with ↑/↓ and by drag and drop", async () => {
@@ -1216,15 +1231,14 @@ describe("Fan insights block layout", () => {
 
     within(pane).getByRole("button", { name: "Move Spending behavior" }).focus();
     await user.keyboard("{ArrowDown}");
-    expect(headings(pane).slice(0, 3)).toEqual(["Fan", "Unsold PPVs sent", "Spending behavior"]);
+    expect(headings(pane).slice(0, 2)).toEqual(["Subscription", "Spending behavior"]);
 
-    const grip = within(pane).getByRole("button", { name: "Move Mass exclude" });
-    const first = within(pane).getByRole("region", { name: "Fan" });
+    const grip = within(pane).getByRole("button", { name: "Move Notes" });
+    const first = within(pane).getByRole("region", { name: "Subscription" });
     fireEvent.dragStart(grip, { dataTransfer: { setData: () => {}, setDragImage: () => {} } });
     fireEvent.dragOver(first, { dataTransfer: {} });
     fireEvent.drop(first, { dataTransfer: {} });
-    expect(headings(pane).slice(0, 4)).toEqual(["Mass exclude", "Fan", "Unsold PPVs sent", "Spending behavior"]);
-    expect(headings(pane)).not.toContain("Organization metrics");
+    expect(headings(pane)).toEqual(["Notes", "Subscription", "Spending behavior", "Profile", "Lists"]);
   });
 
   it("the layout is saved: a later Fan insights opens with it, and its twin follows at once", async () => {
@@ -1234,7 +1248,7 @@ describe("Fan insights block layout", () => {
       screen.getByRole("dialog", { name: "Fan insights" }),
       screen.getByRole("complementary", { name: "Fan insights" }),
     ];
-    await user.click(within(slideOver).getByRole("button", { name: "Remove Lists" }));
+    await toggleBlock(user, slideOver, "Lists");
     expect(headings(pinned)).not.toContain("Lists");
     cleanup();
 
@@ -1242,19 +1256,20 @@ describe("Fan insights block layout", () => {
     expect(headings(screen.getByRole("dialog", { name: "Fan insights" }))).toEqual(BLOCK_ORDER.filter((h) => h !== "Lists"));
   });
 
-  it("a layout saved before a block existed shows that block, after the saved ones", () => {
+  it("a layout saved before a block existed gives that block its default, after the saved ones", () => {
     window.localStorage.setItem(LAYOUT_KEY, JSON.stringify({
       order: ["notes", "spending", "org", "subscription", "profile", "lists", "gone-block"], hidden: ["profile"],
+      seen: ["notes", "spending", "org", "subscription", "profile", "lists"],
     }));
     renderInsights();
     expect(headings(screen.getByRole("dialog", { name: "Fan insights" }))).toEqual([
-      "Notes", "Spending behavior", "Organization metrics", "Subscription", "Lists", "Fan", "Unsold PPVs sent", "Mass exclude",
+      "Notes", "Spending behavior", "Organization metrics", "Subscription", "Lists",
     ]);
   });
 
-  it("a layout saved under the first key is reset once: the new defaults apply", () => {
-    window.localStorage.setItem("chatterly:fan-insights-blocks", JSON.stringify({
-      order: ["spending", "org", "subscription", "profile", "lists", "notes", "fan", "massExclude", "unsoldPpvs"], hidden: [],
+  it("a layout saved under an older key is reset once: the Infloww defaults apply", () => {
+    window.localStorage.setItem("chatterly:fan-insights-blocks:v2", JSON.stringify({
+      order: ["fan", "spending", "org", "subscription", "profile", "lists", "notes", "massExclude", "unsoldPpvs"], hidden: [],
     }));
     renderInsights();
     expect(headings(screen.getByRole("dialog", { name: "Fan insights" }))).toEqual(BLOCK_ORDER);
@@ -1265,31 +1280,32 @@ describe("Fan insights on a Fansly Creator", () => {
   it("shows no Unsold PPVs block, and a grip move keeps its slot for OnlyFans", async () => {
     platform.current = "fansly";
     sales.unsold = true;
+    showEveryBlock();
     const user = userEvent.setup();
     renderInsights();
     let pane = screen.getByRole("dialog", { name: "Fan insights" });
-    expect(headings(pane)).toEqual(BLOCK_ORDER.filter((h) => h !== "Unsold PPVs sent"));
+    expect(headings(pane)).toEqual(EVERY_BLOCK.filter((h) => h !== "Unsold PPVs sent"));
 
-    within(pane).getByRole("button", { name: "Move Spending behavior" }).focus();
+    within(pane).getByRole("button", { name: "Move Mass exclude" }).focus();
     await user.keyboard("{ArrowDown}");
-    expect(headings(pane).slice(0, 3)).toEqual(["Fan", "Notes", "Spending behavior"]);
+    expect(headings(pane).slice(-3)).toEqual(["Fan", "Fan extras", "Mass exclude"]);
 
     cleanup();
     platform.current = "onlyfans";
     renderInsights();
     pane = screen.getByRole("dialog", { name: "Fan insights" });
-    expect(headings(pane)).toEqual(["Fan", "Notes", "Unsold PPVs sent", "Spending behavior", "Mass exclude", "Subscription", "Profile", "Lists"]);
+    expect(headings(pane).slice(-4)).toEqual(["Fan", "Fan extras", "Unsold PPVs sent", "Mass exclude"]);
   });
 
   it("the head's + does not offer a removed Unsold PPVs block back", async () => {
     platform.current = "fansly";
-    window.localStorage.setItem(LAYOUT_KEY, JSON.stringify({ order: [], hidden: ["org", "unsoldPpvs"] }));
     const user = userEvent.setup();
     renderInsights();
     const pane = screen.getByRole("dialog", { name: "Fan insights" });
     await user.click(within(pane).getByRole("button", { name: "Add block" }));
     const menu = within(pane).getByRole("menu", { name: "Add block" });
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Organization metrics"]);
+    expect(within(menu).getAllByRole("menuitemcheckbox").map((m) => m.textContent))
+      .toEqual(MENU_ORDER.filter((h) => h !== "Unsold PPVs sent"));
   });
 
   it("the Sales tab lists ledger sales without the gallery refresh", async () => {
@@ -1299,7 +1315,7 @@ describe("Fan insights on a Fansly Creator", () => {
     renderInsights();
     await user.click(screen.getByRole("tab", { name: "Sales" }));
     const block = screen.getByRole("region", { name: "Sales" });
-    expect(within(block).getByText(/Jan 2, 2026/)).toBeTruthy();
+    expect(within(block).getByText(/Jan\. 2, 2026/)).toBeTruthy();
     expect(within(block).queryByRole("button", { name: "Refresh gallery" })).toBeNull();
   });
 });

@@ -2,6 +2,7 @@
 
 
 import { useEffect, useState } from "react";
+import { CircleDollarSign, Lock } from "lucide-react";
 
 import { blurGroupClass, blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { HOVER_DELAY_MS, scrubCountdownSec, SCRUB_FRAMES, useHoverPreview } from "@/hooks/useHoverPreview";
@@ -10,16 +11,18 @@ import { proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { cn, fmtRelTime } from "@/lib/utils";
 import {
-  fmtFullDateTime, formatAccounting,
+  fmtSaleCardDate, formatAccounting, ppvDraft,
   type LightboxMedia, type PpvPoint, type PpvSaleThumb,
 } from "./fanDrawerSales";
 import { PricePill } from "./FanDrawerUnsoldSection";
+import { type PickedTemplate } from "./pickedTemplate";
 
 const INITIAL_SALE_ROWS = 3;
+const SALE_THUMB_PX = 120;
 
 export function PpvSalesSection({
   points, currency, accountId,
-  fetching, updatedAt, canLoadMore, loadMoreFailed, loadingMore, onLoadMore, onRefresh, onOpenMedia,
+  fetching, updatedAt, canLoadMore, loadMoreFailed, loadingMore, onLoadMore, onRefresh, onOpenMedia, onComposeWith,
 }: {
   points: PpvPoint[];
   currency: string | null;
@@ -32,6 +35,7 @@ export function PpvSalesSection({
   onLoadMore: () => void;
   onRefresh?: () => void;
   onOpenMedia: (m: LightboxMedia) => void;
+  onComposeWith?: (t: PickedTemplate) => void;
 }) {
   const rows = [...points].reverse();
   const [showAll, setShowAll] = useState(false);
@@ -85,6 +89,7 @@ export function PpvSalesSection({
               expanded={expandedKeys.has(row.key)}
               onToggle={() => toggleExpanded(row.key)}
               onOpenMedia={onOpenMedia}
+              onComposeWith={onComposeWith}
             />
           ))}
           {hiddenCount > 0 && !showAll && (
@@ -122,7 +127,7 @@ export function PpvSalesSection({
 }
 
 function PpvSaleRow({
-  row, currency, accountId, expanded, onToggle, onOpenMedia,
+  row, currency, accountId, expanded, onToggle, onOpenMedia, onComposeWith,
 }: {
   row: PpvPoint;
   currency: string | null;
@@ -130,120 +135,133 @@ function PpvSaleRow({
   expanded: boolean;
   onToggle: () => void;
   onOpenMedia: (m: LightboxMedia) => void;
+  onComposeWith?: (t: PickedTemplate) => void;
 }) {
   const accounting = formatAccounting(row, currency);
   const [blurMode] = useBlurMode();
+  const PillIcon = row.bought ? CircleDollarSign : Lock;
+  const item = row.item;
   return (
-    <div className="rounded-md bg-[var(--inf-card,var(--color-bg-elev-1))] border border-[var(--inf-card-border,var(--color-border))] overflow-hidden">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
-        className="w-full flex items-center gap-2 px-2 py-1.5 text-left hover:bg-bg-elev-2/40"
-      >
+    <article className={MP.ours.FanDrawer.saleItem}>
+      <div className={cn(MP.ours.FanDrawer.saleHead, "flex items-center")}>
         <span className={cn(
           MP.ours.FanDrawer.pricePill, "inline-flex items-center text-white",
           row.bought ? "bg-[var(--inf-ppv-bought,var(--color-ok))]" : "bg-[var(--inf-ppv-locked,var(--color-err))]",
         )}>
-          <PricePill cents={row.priceCents} currency={currency} />
+          <PillIcon aria-hidden className={MP.ours.FanDrawer.pillIcon} />
+          <span className="sr-only">{row.bought ? "Bought" : "Locked"}</span>
+          <span><PricePill cents={row.priceCents} currency={currency} exact /></span>
         </span>
         <span className={cn(MP.ours.FanDrawer.rowDate, "text-fg-dim flex-1 min-w-0 truncate")}>
-          {fmtFullDateTime(row.purchasedAt ?? row.at)}
+          {fmtSaleCardDate(row.purchasedAt ?? row.at)}
         </span>
-        {row.bought ? (
-          <span className={cn(MP.ours.FanDrawer.rowDate, "shrink-0 text-fg-dim truncate")}>
-            {row.netCents != null && `net ${money(row.netCents, currency)}`}
-            {row.netCents != null && row.employeeName && " · "}
-            {row.employeeName && <span style={row.employeeColor ? { color: row.employeeColor } : undefined}>{row.employeeName}</span>}
-          </span>
-        ) : (
-          <span className={cn(MP.ours.FanDrawer.rowDate, "shrink-0 text-fg-dim")}>Locked</span>
+      </div>
+      <div className={cn(MP.ours.FanDrawer.saleCard, "bg-[var(--inf-card,var(--color-bg-elev-1))] border-[var(--inf-card-border,var(--color-border))] overflow-hidden")}>
+        {row.thumbs.length > 0 && (
+          <div className={MP.ours.FanDrawer.saleGrid}>
+            {row.thumbs.map((t, i) => {
+              const openInLightbox = () => {
+                if (!t.rawFullUrl && !t.rawUrl && !t.rawVideoUrl) return;
+                onOpenMedia({
+                  proxiedUrl: proxyImage(
+                    t.isVideo ? (t.rawVideoUrl || t.rawFullUrl || t.rawUrl)
+                              : (t.rawFullUrl || t.rawUrl),
+                    accountId,
+                  ),
+                  isVideo: t.isVideo,
+                });
+              };
+              return (
+                <div key={i} className="relative">
+                  {t.isVideo && t.rawVideoUrl ? (
+                    <VideoScrubThumb thumb={t} accountId={accountId} onClick={openInLightbox} />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); openInLightbox(); }}
+                      className={cn(MP.ours.FanDrawer.saleThumb, "relative block bg-bg-elev-2 border-border overflow-hidden group")}
+                      title="Click to preview"
+                    >
+                      {t.rawUrl ? (
+                        <img
+                          src={proxyImage(t.rawUrl, accountId, null, thumbWidth(SALE_THUMB_PX), "cover")}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          className={cn(
+                            "w-full h-full object-cover transition-transform group-hover:scale-105",
+                            blurImageClass(blurMode),
+                            blurMode === "hover" && "transition-[transform,translate,scale,rotate,filter]",
+                          )}
+                        />
+                      ) : (
+                        <div className={cn(MP.ours.FanDrawer.thumbEmpty, "w-full h-full grid place-items-center text-fg-dim")}>—</div>
+                      )}
+                      {t.isVideo && (
+                        <span className="absolute inset-0 grid place-items-center bg-black/20 text-white text-lg pointer-events-none">
+                          ▶
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  {!row.bought && (
+                    <span aria-label="Locked media" className={cn(MP.ours.FanDrawer.thumbLock, "absolute grid place-items-center bg-black/60 text-white pointer-events-none")}>
+                      <Lock aria-hidden className={MP.ours.FanDrawer.pillIcon} />
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
-        <span className={cn(MP.ours.FanDrawer.rowChevron, "text-fg-dim transition-transform", expanded && "rotate-180")}>
-          ▾
-        </span>
-      </button>
 
-      {row.thumbs.length > 0 && (
-        <div className="flex gap-1.5 overflow-x-auto px-2 pb-2 -mt-0.5 scrollbar-thin">
-          {row.thumbs.map((t, i) => {
-            const openInLightbox = () => {
-              if (!t.rawFullUrl && !t.rawUrl && !t.rawVideoUrl) return;
-              onOpenMedia({
-                proxiedUrl: proxyImage(
-                  t.isVideo ? (t.rawVideoUrl || t.rawFullUrl || t.rawUrl)
-                            : (t.rawFullUrl || t.rawUrl),
-                  accountId,
-                ),
-                isVideo: t.isVideo,
-              });
-            };
-            return t.isVideo && t.rawVideoUrl ? (
-              <VideoScrubThumb
-                key={i}
-                thumb={t}
-                accountId={accountId}
-                onClick={openInLightbox}
-              />
+        {expanded && (
+          <div className={MP.ours.FanDrawer.saleBody}>
+            {row.text ? (
+              <div className="text-fg whitespace-pre-wrap break-words">{row.text}</div>
+            ) : row.thumbs.length > 0 ? (
+              null
             ) : (
-              <button
-                key={i}
-                type="button"
-                onClick={(e) => { e.stopPropagation(); openInLightbox(); }}
-                className="relative shrink-0 w-20 h-20 rounded-md bg-bg-elev-2 border border-border overflow-hidden group"
-                title="Click to preview"
-              >
-                {t.rawUrl ? (
-                  <img
-                    src={proxyImage(t.rawUrl, accountId, null, thumbWidth(80), "cover")}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    className={cn(
-                      "w-full h-full object-cover transition-transform group-hover:scale-105",
-                      blurImageClass(blurMode),
-                      blurMode === "hover" && "transition-[transform,translate,scale,rotate,filter]",
-                    )}
-                  />
-                ) : (
-                  <div className={cn(MP.ours.FanDrawer.thumbEmpty, "w-full h-full grid place-items-center text-fg-dim")}>—</div>
-                )}
-                {t.isVideo && (
-                  <span className="absolute inset-0 grid place-items-center bg-black/20 text-white text-lg pointer-events-none">
-                    ▶
+              <div className="text-fg-dim italic">
+                No matching OnlyFans gallery item — try Load more, or the
+                original message may have been deleted.
+              </div>
+            )}
+            {(accounting || row.employeeName) && (
+              <div className={cn(MP.ours.FanDrawer.saleAccounting, "text-fg-dim flex flex-wrap border-border/60")}>
+                {accounting && <span>{accounting}</span>}
+                {row.employeeName && (
+                  <span style={row.employeeColor ? { color: row.employeeColor } : undefined}>
+                    · {row.employeeName}
                   </span>
                 )}
-              </button>
-            );
-          })}
-        </div>
-      )}
+              </div>
+            )}
+          </div>
+        )}
 
-      {expanded && (
-        <div className={MP.ours.FanDrawer.saleBody}>
-          {row.text ? (
-            <div className="text-fg whitespace-pre-wrap break-words">{row.text}</div>
-          ) : row.thumbs.length > 0 ? (
-            null
-          ) : (
-            <div className="text-fg-dim italic">
-              No matching OnlyFans gallery item — try Load more, or the
-              original message may have been deleted.
-            </div>
-          )}
-          {(accounting || row.employeeName) && (
-            <div className={cn(MP.ours.FanDrawer.saleAccounting, "text-fg-dim flex flex-wrap border-border/60")}>
-              {accounting && <span>{accounting}</span>}
-              {row.employeeName && (
-                <span style={row.employeeColor ? { color: row.employeeColor } : undefined}>
-                  · {row.employeeName}
-                </span>
-              )}
-            </div>
+        <div className={cn(MP.ours.FanDrawer.saleFoot, "flex items-center justify-between")}>
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={expanded}
+            className={cn(MP.ours.FanDrawer.readMore, "text-[var(--inf-accent-text,var(--color-accent))] hover:underline")}
+          >
+            Read more
+          </button>
+          {onComposeWith && item && (
+            <button
+              type="button"
+              onClick={() => onComposeWith(ppvDraft(item))}
+              className={cn(MP.ours.FanDrawer.copyDraft, "bg-bg-elev-2 hover:bg-bg-elev-2/70 text-fg")}
+              title="Load this PPV into the composer"
+            >
+              Copy as draft
+            </button>
           )}
         </div>
-      )}
-    </div>
+      </div>
+    </article>
   );
 }
 
@@ -274,12 +292,12 @@ export function VideoScrubThumb({
       onClick={(e) => { e.stopPropagation(); onClick(); }}
       onMouseEnter={canHover ? () => hover.start(0, thumb.durationSec, thumb.rawVideoUrl, accountId) : undefined}
       onMouseLeave={canHover ? () => hover.stop() : undefined}
-      className="relative shrink-0 w-20 h-20 rounded-md bg-bg-elev-2 border border-border overflow-hidden group"
+      className={cn(MP.ours.FanDrawer.saleThumb, "relative block bg-bg-elev-2 border-border overflow-hidden group")}
       title={canHover ? "Hover to scrub, click to play" : "Tap to play"}
     >
       {thumb.rawUrl ? (
         <img
-          src={proxyImage(thumb.rawUrl, accountId, null, thumbWidth(80), "cover")}
+          src={proxyImage(thumb.rawUrl, accountId, null, thumbWidth(SALE_THUMB_PX), "cover")}
           alt=""
           loading="lazy"
           decoding="async"

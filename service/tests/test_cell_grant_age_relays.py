@@ -615,7 +615,7 @@ def case_cookie_stream_gen_is_taken_before_the_identity_load() -> None:
     async def load(chatter_id: str):
         agency_copy._control = (time.monotonic(), 6)
         ident = chatters.ChatterIdentity(chatter_id, "ann", None, None, frozenset({"o1"}), frozenset({"a1"}))
-        return ic.CachedIdentity(ident, None, datetime.utcnow())
+        return ic.CachedIdentity(ident, None, None, datetime.utcnow(), frozenset())
 
     seen: dict = {}
 

@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useIsFetching, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useIsFetching, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -73,15 +73,14 @@ export interface AiSpendToday {
   providers: { provider: string; spent_millicents: number; flagged: boolean }[];
 }
 
+const fetchAccountConfig = (accountId: string) =>
+  relay.get<AccountConfigResp>(`/admin/account-config?account_id=${encodeURIComponent(accountId)}`, BG_CTX);
+
 export function useAccountConfig(accountId: string | null) {
   return useQuery<AccountConfigResp>({
     queryKey: ["account-config", accountId],
     enabled: !!accountId,
-    queryFn: () =>
-      relay.get<AccountConfigResp>(
-        `/admin/account-config?account_id=${encodeURIComponent(accountId!)}`,
-        BG_CTX,
-      ),
+    queryFn: () => fetchAccountConfig(accountId!),
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
@@ -90,19 +89,38 @@ export function useAccountConfig(accountId: string | null) {
 // `cap`: only the cap card sends the cap (server: absent = unchanged), so a stale echoed cap can't undo a limit set elsewhere.
 export function useSaveAccountConfig(accountId: string | null, { cap = false }: { cap?: boolean } = {}) {
   const qc = useQueryClient();
-  return useMutation<{ account_id: string; config: BrainConfig }, Error, BrainConfig>({
+  return useMutation<SavedConfig, Error, BrainConfig>({
     mutationKey: ["account-config", accountId],
-    mutationFn: (config) => {
-      const { daily_cost_cap_cents, ...rest } = config;
-      return relay.put("/admin/account-config",
-        { account_id: accountId, config: cap ? { ...rest, daily_cost_cap_cents } : rest }, { cellAccountId: accountId });
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["account-config", accountId] });
-      qc.invalidateQueries({ queryKey: ["ai-key-status", accountId] });
-      qc.invalidateQueries({ queryKey: ["fan", accountId] });
-    },
+    scope: configScope(accountId),
+    mutationFn: (config) => putConfig(accountId, config, cap),
+    onSuccess: () => invalidateConfig(qc, accountId),
   });
+}
+
+export function useSaveModelNotes(accountId: string | null) {
+  const qc = useQueryClient();
+  return useMutation<SavedConfig, Error, string>({
+    mutationKey: ["account-config", accountId],
+    scope: configScope(accountId),
+    mutationFn: async (text) => putConfig(accountId, { ...(await fetchAccountConfig(accountId!)).config, model_notes: text }, false),
+    onSuccess: () => invalidateConfig(qc, accountId),
+  });
+}
+
+const configScope = (accountId: string | null) => ({ id: `account-config:${accountId}` });
+
+type SavedConfig = { account_id: string; config: BrainConfig };
+
+function putConfig(accountId: string | null, config: BrainConfig, cap: boolean): Promise<SavedConfig> {
+  const { daily_cost_cap_cents, ...rest } = config;
+  return relay.put("/admin/account-config",
+    { account_id: accountId, config: cap ? { ...rest, daily_cost_cap_cents } : rest }, { cellAccountId: accountId });
+}
+
+function invalidateConfig(qc: QueryClient, accountId: string | null) {
+  qc.invalidateQueries({ queryKey: ["account-config", accountId] });
+  qc.invalidateQueries({ queryKey: ["ai-key-status", accountId] });
+  qc.invalidateQueries({ queryKey: ["fan", accountId] });
 }
 
 // Each PUT replaces the whole brain: two Saves on one page wait on this, or one lands on the other's stale copy.

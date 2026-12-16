@@ -9,6 +9,7 @@ from sqlalchemy import or_, update
 
 import auth
 import chatters
+import login_sessions
 import login_throttle
 from account_security import (
     ACCOUNT_DEACTIVATED,
@@ -38,11 +39,11 @@ _BAD_CODE = {"code": "invalid_code", "message": "That code is not right. Try the
 REQUIRED_MESSAGE = "Two-factor authentication required by your organization"
 
 
-def set_session_cookie(kind: Kind, response: Response, principal_id: str) -> None:
+async def set_session_cookie(kind: Kind, request: Request, response: Response, principal_id: str) -> None:
     if kind == "user":
-        auth._set_session_cookie(response, principal_id)
+        await auth._set_session_cookie(request, response, principal_id)
     else:
-        chatters._set_session_cookie(response, principal_id)
+        await chatters._set_session_cookie(request, response, principal_id)
 
 
 def _principal() -> tuple[Kind, str]:
@@ -61,7 +62,8 @@ async def _ticket_principal(s, ticket: str, purpose: Literal["verify", "setup"])
         raise HTTPException(status_code=401, detail=_EXPIRED)
     kind = parsed.kind
     row = await s.get(MODELS[kind], parsed.principal_id)
-    if row is None or session_revoked(parsed.issued, row.sessions_valid_after):
+    if row is None or session_revoked(parsed.issued, row.sessions_valid_after,
+                                      await login_sessions.device_revoked(s, kind, row.id, parsed.issued)):
         raise HTTPException(status_code=401, detail=_EXPIRED)
     if kind == "chatter" and not row.is_active:
         raise HTTPException(status_code=403, detail=ACCOUNT_DEACTIVATED)
@@ -146,7 +148,7 @@ async def sign_in(
     if isinstance(result, TwoFactorChallenge):
         return result
     kind, row = result
-    set_session_cookie(kind, response, row.id)
+    await set_session_cookie(kind, request, response, row.id)
     return SignInResp(kind=kind)
 
 
@@ -212,7 +214,7 @@ async def two_factor_activate(
         await revoke_sessions(s, kind, row.id)
         principal_id = row.id
     attempt.succeeded()
-    set_session_cookie(kind, response, principal_id)
+    await set_session_cookie(kind, request, response, principal_id)
     return {"recovery_codes": codes, "enabled_at": _utc_iso(now), "kind": kind}
 
 
@@ -231,7 +233,7 @@ async def two_factor_login(
         await s.execute(update(model).where(model.id == row.id).values(last_seen_at=datetime.utcnow()))
         principal_id = row.id
     attempt.succeeded()
-    set_session_cookie(kind, response, principal_id)
+    await set_session_cookie(kind, request, response, principal_id)
     return SignInResp(kind=kind)
 
 
@@ -256,7 +258,7 @@ async def two_factor_disable(
         await s.execute(update(model).where(model.id == pid).values(**clear_two_factor_values()))
         await revoke_sessions(s, kind, pid)
     attempt.succeeded()
-    set_session_cookie(kind, response, pid)
+    await set_session_cookie(kind, request, response, pid)
     return {"ok": True}
 
 
@@ -278,12 +280,38 @@ async def two_factor_new_codes(request: Request, body: _CodeBody = Body(...)) ->
     return {"recovery_codes": codes}
 
 
+@router.get("/sessions")
+async def list_sessions(request: Request) -> dict[str, Any]:
+    """`{sessions}`: this login's signed-in devices, newest activity first; `current` marks this one."""
+    login_sessions.require_enabled()
+    kind, pid = _principal()
+    async with get_session() as s:
+        row = await s.get(MODELS[kind], pid)
+        if row is None:
+            raise HTTPException(status_code=401, detail="sign in required")
+        return {"sessions": await login_sessions.listed(
+            s, kind, pid, row.sessions_valid_after, login_sessions.cookie_issued(request, kind, pid))}
+
+
+@router.post("/sessions/{sid}/logout")
+async def log_out_session(sid: str) -> dict[str, bool]:
+    """Log out one of this login's devices; 404 when it is not one of them or already logged out."""
+    login_sessions.require_enabled()
+    kind, pid = _principal()
+    async with get_session() as s:
+        if not await login_sessions.log_out(s, kind, pid, sid=sid):
+            raise HTTPException(status_code=404, detail="no such device")
+    return {"ok": True}
+
+
 @router.post("/sessions/revoke-others")
-async def revoke_other_sessions(response: Response) -> dict[str, bool]:
+async def revoke_other_sessions(request: Request, response: Response) -> dict[str, bool]:
     """Log out other sessions: every cookie this principal holds stops working,
     and this caller gets a fresh one so it stays signed in."""
     kind, pid = _principal()
     async with get_session() as s:
         await revoke_sessions(s, kind, pid)
-    set_session_cookie(kind, response, pid)
+        await login_sessions.log_out(s, kind, pid, keep_issued=login_sessions.cookie_issued(request, kind, pid),
+                                     notify=False)
+    await set_session_cookie(kind, request, response, pid)
     return {"ok": True}

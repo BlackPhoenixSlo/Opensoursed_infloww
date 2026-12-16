@@ -65,24 +65,27 @@ async def accounts_for(kind: str, principal_id: str, issued_ms: int) -> frozense
     return accounts
 
 
-def _alive(issued: int, valid_after: datetime | None, last_seen: datetime | None, max_idle_s: float) -> bool:
+def _alive(issued: int, valid_after: datetime | None, last_seen: datetime | None, max_idle_s: float,
+           device_revoked: bool) -> bool:
     from session_stamps import session_verdict
     if last_seen is None:
         return False
     return session_verdict(issued, valid_after, last_seen, datetime.utcnow(),
                            # Read-only: touch is never reached, so a push never extends a session.
-                           max_idle_s=max_idle_s, touch_s=float("inf")) != "expired"
+                           max_idle_s=max_idle_s, touch_s=float("inf"), device_revoked=device_revoked) != "expired"
 
 
 async def _owner(user_id: str, issued: int) -> frozenset | None:
     import auth
+    import login_sessions
     from sqlalchemy import select
     from db.engine import get_session
     from db.models import User
     async with get_session() as s:
         row = (await s.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
         if row is None or not _alive(issued, row.sessions_valid_after, row.last_seen_at,
-                                     auth.SESSION_INACTIVITY_SECONDS):
+                                     auth.SESSION_INACTIVITY_SECONDS,
+                                     await login_sessions.device_revoked(s, "user", user_id, issued)):
             return None
         return await auth.account_ids_for(s, user_id, bool(getattr(row, "is_admin", False)))
 
@@ -92,6 +95,6 @@ async def _chatter(chatter_id: str, issued: int) -> frozenset | None:
     import chatters
     entry = chatter_identity_cache.get(chatter_id) or await chatters.load_identity(chatter_id)
     if entry is None or not _alive(issued, entry.sessions_valid_after, entry.last_seen_at,
-                                   chatters.SESSION_INACTIVITY_SECONDS):
+                                   chatters.SESSION_INACTIVITY_SECONDS, issued in entry.revoked):
         return None
     return entry.identity.account_ids

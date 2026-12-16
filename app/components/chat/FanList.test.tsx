@@ -832,6 +832,66 @@ describe("FanList", () => {
     expect(chatRequests().map(([path]) => path)).toEqual([pageUrl(0), pageUrl(0), pageUrl(25), pageUrl(25)]);
   });
 
+  describe("Owe reply with the DB's owed chats", () => {
+    const dbOwed = (c: OFChatItem) => ({ ...readChat(c), lastMessage: { ...c.lastMessage, fromUser: { id: c.withUser.id } }, __accountId: ACCOUNT_ID }) as OFChatItem;
+    const owedAsked = () => relayGet.mock.calls.filter(([path]) => String(path).includes("owed=true")).map(([path]) => path);
+    function serveOwed(list: OFChatItem[]) {
+      routeRelay("/admin/chats/recent?", (path) => ({ list: path.includes("owed=true") ? list : [], source: "local-db" }));
+    }
+
+    it("lists them beside live ones: a live answered twin drops its DB row, the chip counts the rows shown", async () => {
+      serveOwed([dbOwed(CHATS[2]), dbOwed(answered(FAN_FOUR, 300))]);
+      serveChats([CHATS[2]]);
+      const user = userEvent.setup();
+      renderFanList();
+      await rowOf("Fixture Fan Three");
+      expect(owedAsked()).toEqual([]);
+
+      await user.click(screen.getByRole("button", { name: /^Owe reply/ }));
+
+      expect(await rowOf("Fixture Fan Four")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Fixture Fan Three/ })).not.toBeInTheDocument();
+      expect(screen.queryByText(/No replies needed/)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Owe reply 1" })).toHaveAttribute("aria-pressed", "true");
+      expect(owedAsked()).toEqual(["/admin/chats/recent?limit=100&account_id=100000001&owed=true"]);
+    });
+
+    it("a Split Inbox group narrows the DB rows too, and the chip counts the group's rows", async () => {
+      serveSplit(2, { [FANS[2].id]: 1, [FAN_FOUR.id]: 1, [FAN_FIVE.id]: 2 });
+      serveOwed([dbOwed(answered(FAN_FOUR, 300)), dbOwed(answered(FAN_FIVE, 301))]);
+      serveChats([CHATS[2]]);
+      const user = userEvent.setup();
+      renderFanList();
+      await rowOf("Fixture Fan Three");
+
+      await chooseInbox(user, "Inbox 2");
+      await user.click(screen.getByRole("button", { name: /^Owe reply/ }));
+
+      expect(await rowOf("Fixture Fan Five")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Fixture Fan Four/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Owe reply 1" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("a DB row leaves once our reply lands live", async () => {
+      serveOwed([dbOwed(answered(FAN_FOUR, 300))]);
+      serveChats([CHATS[2]]);
+      serveAccounts();
+      const user = userEvent.setup();
+      renderWithProviders(withRealtime(), new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+      await rowOf("Fixture Fan Three");
+      await user.click(screen.getByRole("button", { name: /^Owe reply/ }));
+      await rowOf("Fixture Fan Four");
+
+      act(() => emitEvent("api2_chat_message", {
+        __account_id: ACCOUNT_ID,
+        __fan_id: FAN_FOUR.id,
+        api2_chat_message: { id: 800000900, text: "on it", fromUser: { id: CREATOR.id }, createdAt: new Date().toISOString() },
+      }));
+
+      await vi.waitFor(() => expect(screen.queryByRole("button", { name: /Fixture Fan Four/ })).not.toBeInTheDocument());
+    });
+  });
+
   it("shows the owe dot only while Owe reply is the active filter", async () => {
     const chats = [CHATS[0], readChat(CHATS[1]), CHATS[2]];
     const oweDots = () => screen.queryAllByRole("img", { name: "Read · awaiting your reply" });

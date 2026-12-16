@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 
 import cell_mode
 import events
+import login_sessions
 import login_throttle
 import owner_tokens
 from boot_defer import PROBE_PATHS
@@ -216,8 +217,8 @@ def split_account_ids(*raw: str | None) -> list[str]:
 
 
 
-def _make_cookie(user_id: str) -> str:
-    return signed_cookie.make(session_stamps.SESSION_SECRET, user_id, str(now_ms()))
+def _make_cookie(user_id: str, issued_ms: int | None = None) -> str:
+    return signed_cookie.make(session_stamps.SESSION_SECRET, user_id, str(now_ms() if issued_ms is None else issued_ms))
 
 
 def _parse_cookie(value: str) -> str | None:
@@ -276,10 +277,11 @@ def cookie_secure() -> bool:
     return os.environ.get("SESSION_COOKIE_SECURE", "").lower() in {"1", "true", "yes"}
 
 
-def _set_session_cookie(response: Response, user_id: str) -> None:
+async def _set_session_cookie(request: Request, response: Response, user_id: str) -> None:
+    issued = now_ms()
     response.set_cookie(
         COOKIE_NAME,
-        _make_cookie(user_id),
+        _make_cookie(user_id, issued),
         max_age=COOKIE_MAX_AGE_SECONDS,
         httponly=True,
         samesite="lax",
@@ -287,6 +289,7 @@ def _set_session_cookie(response: Response, user_id: str) -> None:
     )
     if _ACTOR is not None:
         _ACTOR.clear(response)
+    await login_sessions.signed_in("user", user_id, issued, request)
 
 
 def _clear_session_cookie(response: Response) -> None:
@@ -385,7 +388,7 @@ async def register(request: Request, response: Response, body: RegisterBody = Bo
         except Exception:
             log.exception("Cells: owner %s has no Mirror Employee or role presets until the next start", new_id)
 
-    _set_session_cookie(response, new_id)
+    await _set_session_cookie(request, response, new_id)
     return AuthResp(user_id=new_id, username=username, created_at=_utc(datetime.utcnow()))
 
 
@@ -404,7 +407,7 @@ async def login(
     if isinstance(result, TwoFactorChallenge):
         return result
     _, row = result
-    _set_session_cookie(response, row.id)
+    await _set_session_cookie(request, response, row.id)
     return AuthResp(user_id=row.id, username=row.username, is_admin=bool(row.is_admin),
                     created_at=_utc(row.created_at))
 
@@ -413,6 +416,7 @@ async def login(
 async def logout(request: Request, response: Response) -> dict[str, bool]:
     import push_api
     await push_api.forget_cookies(request)
+    await login_sessions.signed_out(request)
     clear_all_principal_cookies(response)
     return {"ok": True}
 
@@ -482,6 +486,7 @@ class _OwnerSession(NamedTuple):
     last_seen_at: datetime
     created_at: datetime | None
     db_account_ids: frozenset[str]
+    device_revoked: bool
 
 
 def _owner_account_ids(entry: _OwnerSession) -> frozenset[str]:
@@ -491,11 +496,12 @@ def _owner_account_ids(entry: _OwnerSession) -> frozenset[str]:
     return entry.db_account_ids
 
 
-async def _get_owner_session(user_id: str) -> _OwnerSession | None:
+async def _get_owner_session(user_id: str, issued: int | None = None) -> _OwnerSession | None:
     all_accounts_sq = select(func.json_group_array(UserAccount.account_id)).scalar_subquery()
     own_accounts_sq = select(func.json_group_array(UserAccount.account_id)).where(
         UserAccount.user_id == User.id
     ).scalar_subquery()
+    on = issued is not None and login_sessions.enabled()
     async with get_session() as s:
         row = (await s.execute(
             select(
@@ -506,6 +512,8 @@ async def _get_owner_session(user_id: str) -> _OwnerSession | None:
                 User.last_seen_at,
                 User.created_at,
                 case((User.is_admin.is_(True), all_accounts_sq), else_=own_accounts_sq).label("accounts_json"),
+                *([login_sessions.revoked_exists("user", User.id, issued).label("device_revoked")]
+                  if on else []),
             ).where(User.id == user_id)
         )).first()
     if row is None:
@@ -519,6 +527,7 @@ async def _get_owner_session(user_id: str) -> _OwnerSession | None:
         last_seen_at=row.last_seen_at,
         created_at=row.created_at,
         db_account_ids=frozenset(str(a) for a in raw_ids if a is not None),
+        device_revoked=bool(on and row.device_revoked),
     )
 
 
@@ -533,18 +542,20 @@ async def _resolve_session(request: Request) -> _CookieClears:
     if not parsed:
         return _CookieClears()
     user_id, issued = parsed
-    entry = await _get_owner_session(user_id)
+    entry = await _get_owner_session(user_id, issued)
     if entry is None:
         return _CookieClears()
     now = datetime.utcnow()
     verdict = session_verdict(
         issued, entry.sessions_valid_after, entry.last_seen_at, now,
         max_idle_s=SESSION_INACTIVITY_SECONDS, touch_s=LAST_SEEN_TOUCH_S,
+        device_revoked=entry.device_revoked,
     )
     if verdict == "expired":
         return _CookieClears(session=True)
     if verdict == "touch":
         await _touch_last_seen(user_id, now)
+    await login_sessions.touched("user", user_id, issued, request)
     _request_user.set(AuthedUser(
         entry.id, entry.username, _owner_account_ids(entry), entry.is_admin, entry.created_at,
     ))
@@ -581,7 +592,8 @@ async def _apply_impersonation(imp_cookie: str | None, entry: _OwnerSession, now
 async def apply_actor(s, claims) -> bool:
     rows = {r.id: r for r in (await s.execute(select(User).where(User.id.in_({claims.id, claims.eff_id})))).scalars()}
     real, eff = rows.get(claims.id), rows.get(claims.eff_id)
-    if real is None or eff is None or session_stamps.session_revoked(claims.iat_ms, real.sessions_valid_after):
+    if real is None or eff is None or session_stamps.actor_revoked(
+            claims.iat_ms, real.sessions_valid_after, real.actors_valid_after):
         return False
     import agency_copy
     if not cell_mode.front() and await agency_copy.owner_missing(s, {real.id, eff.id}):
@@ -664,7 +676,7 @@ async def session_middleware(request: Request, call_next):
         )
 
     response = await call_next(request)
-    if clears.session:
+    if clears.session and not session_stamps.sets_cookie(response, COOKIE_NAME):
         _clear_session_cookie(response)
     if clears.impersonate:
         _clear_impersonate_cookie(response)

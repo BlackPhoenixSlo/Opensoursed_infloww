@@ -10,7 +10,7 @@ export interface FanDrawerForm extends Values {
 }
 
 export type Action =
-  | { type: "adopt"; nick: string; notes: string; tags: string; bot?: string }
+  | { type: "adopt"; nick: string; notes: string; tags: string; bot?: string; template?: string }
   | { type: "edit"; field: FormField; value: string }
   | { type: "ofWriteFailed"; field: "nick" | "notes"; site?: string; code?: string }
   | { type: "clearError" };
@@ -31,7 +31,7 @@ export function fanDrawerFormReducer(state: FanDrawerForm, action: Action): FanD
   switch (action.type) {
     case "adopt": {
       const prev = state.applied;
-      const fresh: Values = { nick: action.nick, notes: action.notes, tags: action.tags, bot: action.bot ?? "" };
+      const fresh: Values = { nick: action.nick, notes: action.notes || (action.template ?? ""), tags: action.tags, bot: action.bot ?? "" };
       // Only untouched fields adopt the fresh value: a late OF read must not clobber an in-progress edit.
       const next: Values = {
         nick: state.nick === prev.nick ? fresh.nick : state.nick,
@@ -94,8 +94,8 @@ export function ofNickToPush(
   return name && savedNick === name ? name : null;
 }
 
-export function notesPatch(notes: string, saved: string): { notes: string | null } | null {
-  if (notes === saved) return null;
+export function notesPatch(notes: string, saved: string, shown: string = saved): { notes: string | null } | null {
+  if (notes === saved || notes === shown) return null;
   return { notes: notes || null };
 }
 

@@ -52,7 +52,7 @@ export interface FanState extends OFUserMini {
 }
 
 // OF's automatic lists are never "added" by the Creator, so they do not light the star.
-const AUTO_LISTS = new Set(["fans", "following", "rebill_on", "rebill_off", "tagged", "recent", "purchased"]);
+export const AUTO_LISTS = new Set(["fans", "following", "rebill_on", "rebill_off", "tagged", "recent", "purchased"]);
 
 export function addedLists(fan: FanState | undefined): ListState[] {
   const seen = new Set<string>();

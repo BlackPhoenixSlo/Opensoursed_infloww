@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
 
 import { MEDIA_HASH_CAP, MediaTile, mediaHashCount, rememberMediaHash } from "@/components/chat/MediaTile";
+import { resetActorRenewal } from "@/lib/actorRenew";
+import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { runIdentityResets } from "@/lib/identityReset";
 import { cachedImg, imgIdentity, resetImgBlobs } from "@/lib/imgBlobs";
 
@@ -76,6 +78,34 @@ describe("MediaTile skeleton", () => {
     expect(img.getAttribute("src")).toBe("blob:obj-1");
     expect(img.className).toContain("object-cover");
     expect(img.className).not.toContain("aspect-[4/5]");
+  });
+
+  it("Cells: an actor 401 (sibling device logged out) renews oi_actor once and paints, not failed", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.appendChild(meta);
+    resetCellFlagForTests();
+    const blob = new Blob(["x"], { type: "image/jpeg" });
+    const painted = { ok: true, status: 200, headers: { get: () => null }, blob: async () => blob } as unknown as Response;
+    let imgCalls = 0;
+    const fetchSpy = vi.fn(async (u: string) => {
+      if (u === "/auth/actor") return Response.json({ exp: 9e9 });
+      return imgCalls++ ? painted : Response.json({ detail: { error: "actor_revoked" } }, { status: 401 });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    (URL as unknown as { createObjectURL: () => string }).createObjectURL = () => "blob:renewed";
+    (URL as unknown as { revokeObjectURL: (u: string) => void }).revokeObjectURL = () => {};
+    try {
+      const { container } = render(<MediaTile mediaId={31} proxiedUrl="/img?u=https%3A%2F%2Fcdn.test%2Fr.jpg" eager />);
+      await waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:renewed"));
+      expect(container.textContent).not.toContain("failed");
+      expect(fetchSpy.mock.calls.map(([u]) => u)).toEqual(
+        ["/auth/actor", "/img?u=https%3A%2F%2Fcdn.test%2Fr.jpg", "/img?u=https%3A%2F%2Fcdn.test%2Fr.jpg"]);
+    } finally {
+      meta.remove();
+      resetCellFlagForTests();
+      resetActorRenewal();
+    }
   });
 
   it("revokes its blob: URL on unmount and reuses the cached Blob on remount without refetching", async () => {

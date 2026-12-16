@@ -21,6 +21,7 @@ import accounts as account_registry
 import cell_mode
 import chatter_identity_cache as identity_cache
 import events
+import login_sessions
 import platforms
 import shared_refresher
 from boot_defer import PROBE_PATHS
@@ -50,7 +51,7 @@ from auth import (
 )
 import signed_cookie
 from session_secret import load_secret
-from session_stamps import now_ms, session_verdict
+from session_stamps import now_ms, session_verdict, sets_cookie
 
 
 
@@ -115,8 +116,8 @@ def _sign(payload: str) -> str:
     return signed_cookie.sign(_SESSION_SECRET, payload)
 
 
-def _make_cookie(chatter_id: str) -> str:
-    return signed_cookie.make(_SESSION_SECRET, chatter_id, str(now_ms()))
+def _make_cookie(chatter_id: str, issued_ms: int | None = None) -> str:
+    return signed_cookie.make(_SESSION_SECRET, chatter_id, str(now_ms() if issued_ms is None else issued_ms))
 
 
 def _parse_cookie(value: str) -> str | None:
@@ -128,11 +129,12 @@ def parse_cookie_issued(value: str) -> tuple[str, int] | None:
     return signed_cookie.parse_issued(_SESSION_SECRET, value)
 
 
-def _set_session_cookie(response: Response, chatter_id: str) -> None:
+async def _set_session_cookie(request: Request, response: Response, chatter_id: str) -> None:
     from auth import _ACTOR
+    issued = now_ms()
     response.set_cookie(
         COOKIE_NAME,
-        _make_cookie(chatter_id),
+        _make_cookie(chatter_id, issued),
         max_age=COOKIE_MAX_AGE_SECONDS,
         httponly=True,
         samesite="lax",
@@ -140,6 +142,7 @@ def _set_session_cookie(response: Response, chatter_id: str) -> None:
     )
     if _ACTOR is not None:
         _ACTOR.clear(response)
+    await login_sessions.signed_in("chatter", chatter_id, issued, request)
 
 
 def _clear_session_cookie(response: Response) -> None:
@@ -199,9 +202,12 @@ async def allowed_folder_ids_for_chatter(account_id: str) -> "frozenset[int] | N
 
 async def load_identity(chatter_id: str) -> "identity_cache.CachedIdentity | None":
     async with get_session() as s:
-        row = (await s.execute(
-            select(Chatter).where(Chatter.id == chatter_id)
-        )).scalar_one_or_none()
+        on = login_sessions.enabled()
+        found = (await s.execute(
+            select(Chatter, *([login_sessions.revoked_subquery("chatter", Chatter.id)] if on else []))
+            .where(Chatter.id == chatter_id)
+        )).first()
+        row = found[0] if found is not None else None
         if row is None or not row.is_active:
             return None
 
@@ -232,7 +238,9 @@ async def load_identity(chatter_id: str) -> "identity_cache.CachedIdentity | Non
             owner_user_ids=frozenset(owner_ids),
             account_ids=frozenset(account_ids),
         )
-        return identity_cache.CachedIdentity(identity, row.sessions_valid_after, row.last_seen_at)
+        return identity_cache.CachedIdentity(identity, row.sessions_valid_after, row.actors_valid_after,
+                                             row.last_seen_at,
+                                             login_sessions.parse_revoked(found[1]) if on else frozenset())
 
 
 LAST_SEEN_TOUCH_S = 300
@@ -252,7 +260,8 @@ async def _session_identity(chatter_id: str, issued: int,
         identity_cache.store(chatter_id, entry, gen)
     now = datetime.utcnow()
     verdict = session_verdict(issued, entry.sessions_valid_after, entry.last_seen_at, now,
-                              max_idle_s=SESSION_INACTIVITY_SECONDS, touch_s=LAST_SEEN_TOUCH_S)
+                              max_idle_s=SESSION_INACTIVITY_SECONDS, touch_s=LAST_SEEN_TOUCH_S,
+                              device_revoked=issued in entry.revoked)
     if verdict == "expired":
         return None, True
     if verdict == "touch":
@@ -357,6 +366,7 @@ async def invite_preview(token: str) -> InvitePreviewResp:
 
 @router.post("/register", response_model=ChatterMeResp | TwoFactorChallenge)
 async def register(
+    request: Request,
     response: Response,
     body: _RegisterBody = Body(...),
     token: str = Query(..., description="invite token from /admin/chatters/invite"),
@@ -432,9 +442,10 @@ async def register(
         challenge = await challenge_for(s, "chatter", row)
     if challenge is not None:
         return challenge
-    _set_session_cookie(response, new_id)
     entry = await load_identity(new_id)
-    return await _me_response(entry.identity if entry else None)
+    out = await _me_response(entry.identity if entry else None)
+    await _set_session_cookie(request, response, new_id)
+    return out
 
 
 @router.post("/login", response_model=ChatterMeResp | TwoFactorChallenge)
@@ -453,9 +464,10 @@ async def login(
     if isinstance(result, TwoFactorChallenge):
         return result
     _, row = result
-    _set_session_cookie(response, row.id)
     entry = await load_identity(row.id)
-    return await _me_response(entry.identity if entry else None)
+    out = await _me_response(entry.identity if entry else None)
+    await _set_session_cookie(request, response, row.id)
+    return out
 
 
 @router.post("/logout")
@@ -463,6 +475,7 @@ async def logout(request: Request, response: Response) -> dict[str, bool]:
     import push_api
     # Before the cookies go: their sessions' push subs.
     await push_api.forget_cookies(request)
+    await login_sessions.signed_out(request)
     from auth import clear_all_principal_cookies
     clear_all_principal_cookies(response)
     return {"ok": True}
@@ -758,6 +771,7 @@ async def chatter_session_middleware(request: Request, call_next):
             gen = request.state.chatter_gen = _ACTOR.held_gen() if _ACTOR is not None else None
             identity, expired = await _session_identity(*parsed, gen)
             if identity is not None:
+                await login_sessions.touched("chatter", *parsed, request)
                 _request_chatter.set(identity)
     claims = getattr(request.state, "oi_actor", None) if _ACTOR is not None else None
     if claims is not None and claims.kind == "chatter" and _request_chatter.get() is None:
@@ -780,7 +794,7 @@ async def chatter_session_middleware(request: Request, call_next):
             )
 
     response = await call_next(request)
-    if expired:
+    if expired and not sets_cookie(response, COOKIE_NAME):
         _clear_session_cookie(response)
     return response
 

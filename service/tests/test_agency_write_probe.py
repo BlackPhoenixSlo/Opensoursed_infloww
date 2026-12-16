@@ -185,6 +185,7 @@ def _ticks() -> dict:
     import vault_collect
     import vault_upload
     import amber_shadow
+    import owe_verify
     from automation_executor import _drain_due_jobs_once
     from automations import auto_mute_never_buyers, full_ai_catchup
     from db import account_purge
@@ -223,6 +224,7 @@ def _ticks() -> dict:
         "shared-refresher": shared_refresher.tick,
         "badge-reads": badge_reads.tick,
         "amber-shadow": amber_shadow.tick,
+        "owe-verify": owe_verify.tick,
         "full-ai-catchup-boot": full_ai_catchup.boot,
         "push-send": push_send._prune_sent,
         "account-purge-resume": purge_resume,

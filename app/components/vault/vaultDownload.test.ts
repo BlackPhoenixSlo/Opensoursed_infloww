@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn() } }));
 vi.mock("@/lib/shareToken", () => ({ resolveShareToken: () => "tok" }));
+vi.mock("@/lib/cellFlag", () => ({ cellMode: vi.fn(() => false) }));
 
+import { resetActorRenewal } from "@/lib/actorRenew";
+import { cellMode } from "@/lib/cellFlag";
 import { relay, type VaultMedia } from "@/lib/relay";
 
 import {
@@ -150,6 +153,23 @@ describe("source chain", () => {
     expect(calls.every((u) => u.startsWith("/admin/vault-ai/download?"))).toBe(true);
     expect(get).not.toHaveBeenCalled();
     expect(summarize2(s)).toEqual(["relay", "relay"]);
+  });
+
+  it("Cells: a relay actor 401 (device logout bump) renews oi_actor once and the retry downloads", async () => {
+    vi.mocked(cellMode).mockReturnValue(true);
+    let relayCalls = 0;
+    try {
+      const { s, calls } = await go([media(1)], false, async (u) => {
+        if (u === "/auth/actor") return Response.json({ exp: 9e9 });
+        return relayCalls++ ? body(5) : Response.json({ detail: { error: "actor_revoked" } }, { status: 401 });
+      });
+      expect(calls.map((u) => u.split("?")[0])).toEqual(
+        ["/admin/vault-ai/download", "/auth/actor", "/admin/vault-ai/download"]);
+      expect(s.items[0]).toMatchObject({ status: "done", source: "relay", bytes: 5 });
+    } finally {
+      vi.mocked(cellMode).mockReturnValue(false);
+      resetActorRenewal();
+    }
   });
 
   it("relay busy (503): a failed item that Retry requeues", async () => {

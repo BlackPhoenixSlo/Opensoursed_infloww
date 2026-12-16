@@ -103,7 +103,11 @@ describe("Creator money reads in its native currency, USD path unchanged", () =>
   it("fan totals and spend details follow the response currency", () => {
     expect(fmtSummDollars(null, 26100, "USD")).toBe("$261");
     expect(fmtSummDollars(null, 26100, "EUR")).toBe("€261.00");
-    expect(fmtSummDollars(12, 0, "EUR")).toBe("—");
+    expect(fmtSummDollars(12, 0, "EUR")).toBe("€0.00");
+    expect(fmtSummDollars(12, undefined, "EUR")).toBe("—");
+    expect(fmtSummDollars(144.67, 0, "USD")).toBe("$144.67");
+    expect(fmtSummDollars(0, 0, "USD")).toBe("$0");
+    expect(fmtSummDollars(0, undefined, "USD")).toBe("—");
     expect(fmtSummDollars(null, 26100, null)).toBe("—");
     expect(spendDetail({ kind: "tip", cents: 1234, at: null }, "USD", "amount")).toBe("Tip | $12.34");
     expect(spendDetail({ kind: "tip", cents: 1234, at: null }, "CLP", "amount")!.replace(/\u00a0/g, " ")).toBe("Tip | CLP 1,234");

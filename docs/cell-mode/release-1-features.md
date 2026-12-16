@@ -109,7 +109,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `b8fa44f85e683364`).
+(short form: `eb3aeeefdbbe96af`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -540,7 +540,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Sign-in and security (works; 28 routes)</summary>
+<details><summary>Sign-in and security (works; 30 routes)</summary>
 
 - `GET /.well-known/oauth-authorization-server`
 - `GET /.well-known/oauth-protected-resource`
@@ -550,6 +550,7 @@ Generated from `service/cell_features.json` by
 - `GET /auth/fleet/whois`
 - `GET /auth/me`
 - `GET /auth/oauth/authorize`
+- `GET /auth/sessions`
 - `GET /auth/system-diagnostics`
 - `GET /chatter/invite/{token}`
 - `POST /auth/2fa/activate`
@@ -565,6 +566,7 @@ Generated from `service/cell_features.json` by
 - `POST /auth/oauth/token`
 - `POST /auth/register`
 - `POST /auth/sessions/revoke-others`
+- `POST /auth/sessions/{sid}/logout`
 - `POST /auth/sign-in`
 - `POST /auth/system-diagnostics`
 - `POST /chatter/login`
@@ -573,7 +575,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Team and access (works; 36 routes, 3 jobs)</summary>
+<details><summary>Team and access (works; 38 routes, 3 jobs)</summary>
 
 - `DELETE /admin/chatters/invites/{token}`
 - `DELETE /admin/employee-groups/{group_id}`
@@ -587,6 +589,7 @@ Generated from `service/cell_features.json` by
 - `GET /admin/employee-groups`
 - `GET /admin/employees`
 - `GET /admin/employees/{employee_id}/access`
+- `GET /admin/employees/{employee_id}/sessions`
 - `GET /admin/users`
 - `GET /admin/users/{user_id}/llm-keys`
 - `GET /chatter/me`
@@ -603,6 +606,7 @@ Generated from `service/cell_features.json` by
 - `POST /admin/employees/login`
 - `POST /admin/employees/{employee_id}/2fa/reset`
 - `POST /admin/employees/{employee_id}/password`
+- `POST /admin/employees/{employee_id}/sessions/{sid}/logout`
 - `POST /admin/impersonate`
 - `POST /admin/users/{user_id}/accounts`
 - `PUT /admin/chatters/{chatter_id}/account-access`
@@ -1259,12 +1263,13 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Live updates (works; 1 route, 5 jobs)</summary>
+<details><summary>Live updates (works; 1 route, 6 jobs)</summary>
 
 - `GET /events`
 - `amber-shadow`
 - `badge-reads`
 - `chat-sweep-cadence`
+- `owe-verify`
 - `persist-worker`
 - `shared-refresher`
 

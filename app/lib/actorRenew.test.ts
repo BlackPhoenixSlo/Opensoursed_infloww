@@ -3,6 +3,7 @@ import {
   ACTOR_RENEW_MS, RETRY_CAP_MS, WAKE_SPREAD_MS, fetchRenewing, onActorRenewed, renewActor, renewActorOutcome, renewGap,
   resetActorRenewal, retryGap, spread, wakeDelay,
 } from "./actorRenew";
+import { onAuthChange } from "./authSnapshot";
 
 beforeEach(() => { vi.spyOn(Math, "random").mockReturnValue(0.5); });
 
@@ -87,6 +88,22 @@ it.each(["/auth/cells", "/admin/example"])("sends %s without waiting for a stall
   await vi.advanceTimersByTimeAsync(10_000);
   await expect(renewal).resolves.toBe(false);
 });
+
+it.each([[401, true], [403, true], [503, false]])(
+  "renew %s: denied re-checks this tab's identity (revoked device lands on login) = %s",
+  async (status, recheck) => {
+    const heard = vi.fn();
+    const off = onAuthChange(heard);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status })));
+    try {
+      await expect(renewActorOutcome()).resolves.toBe(recheck ? "denied" : "retry");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(heard).toHaveBeenCalledTimes(recheck ? 1 : 0);
+    } finally {
+      off();
+    }
+  },
+);
 
 it("reload while Control is down: a cached actor reaches the Cell, no wait on POST /auth/actor", async () => {
   vi.stubGlobal("window", {});

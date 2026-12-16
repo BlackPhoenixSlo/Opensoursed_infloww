@@ -39,8 +39,9 @@ _ACTIVITY_COVERED_AT = "X-Activity-Covered-At"
 
 # Allowlist, not denylist: a new column stays on control until listed here. Password/TOTP/recovery never leave it.
 FIELDS: dict[str, tuple[str, ...]] = {
-    "users": ("id", "username", "created_at", "is_admin", "sessions_valid_after"),
-    "chatters": ("id", "username", "display_name", "color", "is_active", "created_at", "sessions_valid_after"),
+    "users": ("id", "username", "created_at", "is_admin", "sessions_valid_after", "actors_valid_after"),
+    "chatters": ("id", "username", "display_name", "color", "is_active", "created_at", "sessions_valid_after",
+                 "actors_valid_after"),
     "chatter_users": ("chatter_id", "user_id", "created_at"),
     "employee_groups": ("id", "agency_user_id", "parent_id", "name", "created_at"),
     "employees": ("id", "display_name", "color", "is_active", "created_at", "user_id", "chatter_id", "group_id",
@@ -78,7 +79,8 @@ _FILL = {"password": lambda r: "!", "last_seen_at": lambda r: r.get("created_at"
 GRANT_ANY = ("user_accounts", "chatter_account_access", "chatter_folder_access", "employee_account_access",
              "chatter_users")
 # Revokes on the principal rows move grant_gen too, so a token minted before a deactivate or sign-out-everywhere is old.
-GRANT_REVOKE = {"users": ("sessions_valid_after",), "chatters": ("is_active", "sessions_valid_after")}
+GRANT_REVOKE = {"users": ("sessions_valid_after", "actors_valid_after"),
+                "chatters": ("is_active", "sessions_valid_after", "actors_valid_after")}
 # Role and admin edits change what a pass may read without touching a grant row.
 GRANT_ROWS = {"user_settings": "\"tab\" IN ('roles', 'split_inbox_default')"}
 GRANT_COLS = {"users": ("is_admin",)}
@@ -387,6 +389,19 @@ def _dump(rows: list[dict]) -> bytes:
     return json.dumps(rows, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode()
 
 
+# A null added column hashes as absent, so the first copy after its deploy leaves every section hash (and SSE) alone.
+_HASH_NULL_AS_ABSENT = ("actors_valid_after",)
+
+
+def _hashed(rows: list[dict]) -> list[dict]:
+    return [{k: v for k, v in r.items() if v is not None or k not in _HASH_NULL_AS_ABSENT} for r in rows]
+
+
+def _sha(rows: list[dict] | dict[str, list[dict]]) -> str:
+    rows = {t: _hashed(rs) for t, rs in rows.items()} if isinstance(rows, dict) else _hashed(rows)
+    return hashlib.sha256(_dump(rows)).hexdigest()
+
+
 def read_snapshot(path: str) -> dict[str, Any]:
     with contextlib.closing(_connect(path)) as db:
         db.execute("BEGIN")
@@ -407,8 +422,7 @@ def read_snapshot(path: str) -> dict[str, Any]:
                 for r in rows:
                     if any(isinstance(v, bytes) for v in r.values()):
                         raise ValueError(f"{t}: binary value, not copyable")
-                raw = _dump(rows)
-                sections[t] = {"sha256": hashlib.sha256(raw).hexdigest(), "raw": raw}
+                sections[t] = {"sha256": _sha(rows), "raw": _dump(rows)}
                 if t in PEOPLE:
                     kind, col = PEOPLE[t]
                     for r in rows:
@@ -417,8 +431,7 @@ def read_snapshot(path: str) -> dict[str, Any]:
             db.execute("COMMIT")
     sections2 = {t: sec for t, sec in sections.items() if t not in PEOPLE}
     for name in sorted(people):
-        raw = _dump(people[name])
-        sections2[name] = {"sha256": hashlib.sha256(raw).hexdigest(), "raw": raw}
+        sections2[name] = {"sha256": _sha(people[name]), "raw": _dump(people[name])}
     shas2 = {n: sec["sha256"] for n, sec in sections2.items()}
     return {"epoch": epoch, "version": version, "grant_gen": grant_gen, "sections": sections,
             "sections2": sections2, "shas2": shas2, "root": root_of(shas2)}
@@ -665,8 +678,9 @@ def _apply_section(db: sqlite3.Connection, schema: _Schema, t: str, rows: list[d
     if t in GRANT_REVOKE:
         cols_r = GRANT_REVOKE[t]
         sel = ", ".join(f'"{c}"' for c in cols_r)
-        old = {r[0]: r[1:] for r in db.execute(f'SELECT id, {sel} FROM "{t}"{only}', args)}
-        new = {r["id"]: tuple(r.get(c) for c in cols_r) for r in rows}
+        sent = [i for i, c in enumerate(cols_r) if present is None or c in present]
+        old = {r[0]: tuple(r[1 + i] for i in sent) for r in db.execute(f'SELECT id, {sel} FROM "{t}"{only}', args)}
+        new = {r["id"]: tuple(r.get(cols_r[i]) for i in sent) for r in rows}
         changes.setdefault("revoked", []).extend(
             (t, pid) for pid, was in old.items() if pid not in new or new[pid] != was)
     if t == "users":

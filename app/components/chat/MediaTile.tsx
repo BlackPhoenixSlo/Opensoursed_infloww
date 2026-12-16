@@ -2,6 +2,8 @@
 
 
 import { useEffect, useReducer, useRef } from "react";
+import { fetchRenewing } from "@/lib/actorRenew";
+import { cellMode } from "@/lib/cellFlag";
 import { sameUserId } from "@/lib/fanId";
 import { registerIdentityReset } from "@/lib/identityReset";
 import { cachedImg, imgIdentity, isCacheableImgResp, rememberImgResult } from "@/lib/imgBlobs";
@@ -126,7 +128,7 @@ export function MediaTile({
     let stopObserving: (() => void) | null = null;
 
     const fetchOnce = async (urlToFetch: string, allowFallback: boolean): Promise<{ blob: Blob; cacheable: boolean } | null> => {
-      const resp = await fetch(urlToFetch, {
+      const resp = await (cellMode() ? fetchRenewing : fetch)(urlToFetch, {
         signal: ctrl.signal,
         priority: eager ? "high" : "low",
         headers: { Accept: "image/webp,*/*" },

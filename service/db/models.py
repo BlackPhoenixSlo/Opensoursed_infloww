@@ -2273,6 +2273,7 @@ class User(_LoginSecurity, Base):
     created_at: Mapped[datetime] = _ts_now()
     last_seen_at: Mapped[datetime] = _ts_now()
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"), default=False)
+    actors_valid_after: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class UserAccount(Base):
@@ -2785,6 +2786,26 @@ class Chatter(_LoginSecurity, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = _ts_now()
     last_seen_at: Mapped[datetime] = _ts_now()
+    actors_valid_after: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+
+    sid: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    principal_id: Mapped[str] = mapped_column(String, nullable=False)
+    issued_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = _ts_now()
+    last_seen_at: Mapped[datetime] = _ts_now()
+    ip: Mapped[str | None] = mapped_column(String)
+    country: Mapped[str | None] = mapped_column(String)
+    user_agent: Mapped[str | None] = mapped_column(String(512))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    __table_args__ = (
+        Index("uq_login_sessions_principal_issued", "kind", "principal_id", "issued_ms", unique=True),
+    )
 
 
 class ChatterUser(Base):

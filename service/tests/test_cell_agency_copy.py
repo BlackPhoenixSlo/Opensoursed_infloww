@@ -117,6 +117,68 @@ def case_control_version_and_grant_gen() -> None:
         assert _ver(ctl)[2] == g1 + 2
 
 
+def case_actors_valid_after_is_a_revoke_and_reaches_cells() -> None:
+    ctl, cell = _fresh("ctl-actors", "control"), _fresh("cell-actors", "data")
+    _seed(ctl)
+    ac.apply(cell, _doc(ctl))
+    for t, pid in (("users", "u1"), ("chatters", "c1")):
+        g = _ver(ctl)[2]
+        with contextlib.closing(_db(ctl)) as db:
+            db.execute(f"UPDATE {t} SET actors_valid_after = '2026-12-16 10:00:00.500000' WHERE id = ?", (pid,))
+        assert _ver(ctl)[2] == g + 1, f"{t} device logout did not move grant_gen"
+        res = ac.apply(cell, _doc(ctl, ac.meta_at(cell)["section_sha"]))
+        assert res["applied"] and (t, pid) in res["revoked"], res
+        with contextlib.closing(_db(cell)) as db:
+            got = db.execute(f"SELECT actors_valid_after FROM {t} WHERE id = ?", (pid,)).fetchone()
+        assert got == ("2026-12-16 10:00:00.500000",), got
+        assert ac.meta_at(cell)["grant_gen"] == _ver(ctl)[2]
+
+
+def _without_actors() -> dict:
+    return {t: tuple(c for c in ac.FIELDS[t] if c != "actors_valid_after") for t in ("users", "chatters")}
+
+
+def case_null_actors_valid_after_keeps_old_section_hashes() -> None:
+    from unittest.mock import patch
+
+    ctl = _people_control("ctl-actors-hash")
+    with patch.dict(ac.FIELDS, _without_actors()):
+        before = ac.read_snapshot(ctl)
+    after = ac.read_snapshot(ctl)
+    assert after["shas2"] == before["shas2"] and after["root"] == before["root"]
+    assert {t: s["sha256"] for t, s in after["sections"].items()} == {
+        t: s["sha256"] for t, s in before["sections"].items()}
+    assert b'"actors_valid_after":null' in after["sections2"]["grants/user:u1"]["raw"]
+    with contextlib.closing(_db(ctl)) as db:
+        db.execute("UPDATE users SET actors_valid_after = '2026-12-16 10:00:00' WHERE id = 'u1'")
+    bumped = ac.read_snapshot(ctl)
+    assert bumped["shas2"]["grants/user:u1"] != before["shas2"]["grants/user:u1"]
+    assert bumped["shas2"]["grants/chatter:c1"] == before["shas2"]["grants/chatter:c1"]
+
+
+def case_old_control_without_actors_valid_after_is_no_revoke() -> None:
+    from unittest.mock import patch
+
+    for fmt in ("f1", "f2"):
+        ctl, cell = _people_control(f"ctl-actors-old-{fmt}"), _fresh(f"cell-actors-old-{fmt}", "data")
+        with contextlib.closing(_db(ctl)) as db:
+            db.execute("UPDATE users SET actors_valid_after = '2026-12-16 10:00:00' WHERE id = 'u1'")
+            db.execute("UPDATE chatters SET actors_valid_after = '2026-12-16 10:00:00' WHERE id = 'c1'")
+        assert ac.apply(cell, _doc2(ac.read_snapshot(ctl)))["applied"]
+        with contextlib.closing(_db(ctl)) as db:
+            db.execute("UPDATE users SET username = 'renamed' WHERE id = 'u1'")
+            db.execute("UPDATE chatters SET display_name = 'renamed' WHERE id = 'c1'")
+        with patch.dict(ac.FIELDS, _without_actors()):
+            snap = ac.read_snapshot(ctl)
+            doc = _doc(ctl, ac.meta_at(cell)["section_sha"]) if fmt == "f1" else _doc2(snap)
+        res = ac.apply(cell, doc)
+        assert res["applied"] and not res.get("revoked"), (fmt, res)
+        with contextlib.closing(_db(cell)) as db:
+            got = [db.execute(f"SELECT username, actors_valid_after FROM {t} WHERE id = ?", (pid,)).fetchone()
+                   for t, pid in (("users", "u1"), ("chatters", "c1"))]
+        assert got == [("renamed", "2026-12-16 10:00:00"), ("chat", "2026-12-16 10:00:00")], (fmt, got)
+
+
 def case_answer_holds_no_secret_and_skips_matching_sections() -> None:
     ctl = _fresh("ctl-ans", "control")
     _seed(ctl)

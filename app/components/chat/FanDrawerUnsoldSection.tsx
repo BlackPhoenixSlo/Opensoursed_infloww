@@ -2,19 +2,17 @@
 
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
-import { money } from "@/lib/format";
+import { fmtPrice, money } from "@/lib/format";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { stripOFHtml } from "@/lib/ofHtml";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
-import { type VaultMedia } from "@/lib/relay";
 import { cn } from "@/lib/utils";
-import { vaultFilesFromChat } from "@/lib/vaultFiles";
-import { fmtFullDateTime, ofPriceMinor, pickThumbs } from "./fanDrawerSales";
+import { fmtFullDateTime, ofPriceMinor, pickThumbs, ppvDraft } from "./fanDrawerSales";
 import { type PickedTemplate } from "./TemplatePicker";
 
-export function PricePill({ cents, currency }: { cents: number; currency: string | null }) {
-  const text = money(cents, currency);
+export function PricePill({ cents, currency, exact = false }: { cents: number; currency: string | null; exact?: boolean }) {
+  const text = money(cents, currency, (c) => fmtPrice(c, exact));
   return text.startsWith("$") ? <><span className="opacity-90">$</span>{text.slice(1)}</> : <>{text}</>;
 }
 
@@ -69,27 +67,7 @@ function UnsoldPpvRow({
   const priceCents = ofPriceMinor(item.price, digits);
   const thumbs = pickThumbs(item.media);
   const [blurMode] = useBlurMode();
-  const handleSend = () => {
-    if (!onComposeWith) return;
-    const media: VaultMedia[] = item.media.map((mm) => ({
-      id: mm.id,
-      type: (mm.type as VaultMedia["type"]) || "photo",
-      duration: mm.duration,
-      files: vaultFilesFromChat(mm.files),
-    }));
-    onComposeWith({
-      source: "of",
-      text,
-      displayText: item.text,
-      mediaCount: item.mediaCount ?? media.length,
-      price: item.price ?? 0,
-      lockedText: false,
-      isWelcome: false,
-      media,
-      previews: [],
-      taggedUsers: [],
-    });
-  };
+  const handleSend = () => onComposeWith?.(ppvDraft(item));
   return (
     <div className="rounded-md bg-[var(--inf-card,var(--color-bg-elev-1))] border border-[var(--inf-card-border,var(--color-border))] overflow-hidden">
       <div className="flex items-center gap-2 px-2 py-1.5">

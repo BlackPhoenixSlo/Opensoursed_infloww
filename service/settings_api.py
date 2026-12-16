@@ -20,6 +20,7 @@ from db.models import SETTINGS_EPOCH, VERSIONED_SETTINGS_TABS, Employee, Setting
 from employees import AgencyContext, agency_contexts, is_login
 from isotime import iso_z
 import leak_tracker
+import login_sessions
 import manual_ppv
 import sales_archive
 from permissions import (
@@ -240,8 +241,10 @@ async def _applied_in(s, ctx: AgencyContext) -> dict[str, Any]:
     roles = await applied_blob(s, ctx.agency_user_id, "roles")
     flags = await applied_blob(s, ctx.agency_user_id, "flags")
     reports = await applied_blob(s, ctx.agency_user_id, "reports")
+    messaging = await applied_blob(s, ctx.agency_user_id, "messaging")
     pages = granted_pages(ctx, roles)
     return {
+        "messaging": {k: messaging[k] for k in ("default_fan_note",) if k in messaging},
         "preferences": {
             "tz": prefs.get("tz"),
             "report_tz": prefs.get("report_tz"),
@@ -293,7 +296,7 @@ def scripts_sequences_only() -> bool:
 
 @router.get("/applied")
 async def get_applied(request: Request) -> dict[str, Any]:
-    """`{preferences: {tz, report_tz, week_start, hide_trial_popup}, messaging: {ai_translation, manual_only?, translate_on_send?},
+    """`{preferences: {tz, report_tz, week_start, hide_trial_popup}, messaging: {ai_translation, manual_only?, translate_on_send?, default_fan_note?},
     permissions: {enforced, pages, scope, opt_in, denied_actions, denied_cards}, flags:
     {<name>: bool}, vault?: {fresh_filter}, scripts?: {sequences_only}, reports: {creator_cols}}` for the caller's session; `null` zones mean the browser's,
     `pages: null` every page, `opt_in` the My Automations pages it may use
@@ -339,7 +342,7 @@ async def get_applied(request: Request) -> dict[str, Any]:
     if chatter is not None and await is_retired_fenced_chatter(chatter.id, chatter.owner_user_ids):
         out["permissions"] = {**out["permissions"], "pages": [], "opt_in": []}
         out["flags"][leak_tracker.FLAG] = False
-    out["messaging"] = {"ai_translation": allowed}
+    out["messaging"] = {"ai_translation": allowed, **parts[0]["messaging"]}
     if manual_only:
         out["messaging"]["manual_only"] = True
     if fresh_filter_enabled():
@@ -350,6 +353,8 @@ async def get_applied(request: Request) -> dict[str, Any]:
         out["messaging"]["ppv_levels"] = True
     if sales_archive.enabled():
         out["sales_archive"] = True
+    if login_sessions.enabled():
+        out["login_devices"] = True
     if allowed and translate_on_send_enabled():
         out["messaging"]["translate_on_send"] = True
     return out

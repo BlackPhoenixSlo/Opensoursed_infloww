@@ -225,6 +225,8 @@ const EXPECTED = {
     dragIcon: "size-3.5",
     blockTitle: "text-[14px] font-semibold",
     chevron: "size-3.75",
+    titleRow: "gap-1.5",
+    menuRow: "gap-2",
     metric: "py-1.5",
     metricKey: "text-[13.5px]",
     metricValue: "text-[13.5px] font-semibold",

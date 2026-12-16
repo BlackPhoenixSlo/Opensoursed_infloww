@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IfDateInput } from "./ifDateInput";
 
 function Controlled({ type, initial, onValue, ...rest }: {
-  type: "date" | "time" | "datetime-local"; initial: string; onValue: (v: string) => void; min?: string; step?: number;
+  type: "date" | "time" | "datetime-local"; initial: string; onValue: (v: string) => void; min?: string; step?: number; placeholder?: string;
 }) {
   const [v, setV] = useState(initial);
   return <IfDateInput aria-label="When" type={type} value={v} {...rest} onChange={(e) => { setV(e.target.value); onValue(e.target.value); }} />;
@@ -75,6 +75,23 @@ describe("IfDateInput", () => {
     expect(fireEvent.keyDown(input, { key: "F4" })).toBe(true);
     expect(fireEvent.keyDown(input, { key: "ArrowDown", altKey: true })).toBe(true);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a placeholder sits over the empty, unfocused field as a click-through label; the type stays date throughout", () => {
+    const onValue = vi.fn();
+    render(<Controlled type="date" initial="" onValue={onValue} placeholder="Select date" />);
+    const input = screen.getByLabelText("When") as HTMLInputElement;
+    const label = () => input.parentElement!.querySelector("[aria-hidden]") as HTMLElement | null;
+    expect([input.type, label()?.textContent, label()?.className]).toEqual(["date", "Select date", expect.stringContaining("pointer-events-none")]);
+    expect(input.className).toContain("text-transparent");
+
+    fireEvent.focus(input);
+    expect([input.type, label(), input.className.includes("text-transparent")]).toEqual(["date", null, false]);
+    fireEvent.blur(input);
+    expect(label()?.textContent).toBe("Select date");
+
+    fireEvent.change(input, { target: { value: "2026-11-20" } });
+    expect([input.type, label()]).toEqual(["date", null]);
   });
 
   it("stays shut when disabled", () => {

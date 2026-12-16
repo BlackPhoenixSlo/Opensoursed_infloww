@@ -10,6 +10,7 @@ import { EllipsisVertical } from "lucide-react";
 import { IfButton, IfHelp, IfInput, IfLabel, IfModal, IfNativeSelect, IfSegmented } from "@/components/ui/infloww";
 import { EditorFooter } from "@/components/ui/ifModal";
 import { AccessEditor } from "@/components/employees/EmployeeAccess";
+import { DeviceList, useDevices } from "@/components/settings/LoginDevicesCard";
 import {
   buildEmployeeRequest, canSaveEmployee, picksNoCreators, type SignIn,
 } from "@/components/employees/employeeRequest";
@@ -353,6 +354,20 @@ function PasswordForm({ employee, onDone }: { employee: Employee; onDone: () => 
       <Footer form={formId} error={saveM.error} saving={saveM.isPending} canSave={pw.length >= 6 && pw === again}
         label="Reset password" onCancel={onDone} />
     </form>
+  );
+}
+
+export function DevicesModal({ employee, onClose }: { employee: Employee; onClose: () => void }) {
+  const { q, m, error, logout } = useDevices(employee.id, ["employees", employee.id, "sessions"]);
+  return (
+    <Modal open onOpenChange={onClose} title="Devices">
+      <p className="mb-2 text-fg-dim">{employee.display_name}{employee.username ? ` (@${employee.username})` : ""}</p>
+      {q.data ? (q.data.sessions.length
+        ? <DeviceList sessions={q.data.sessions} onLogout={logout} disabled={m.isPending} />
+        : <p className="text-fg-dim">Not logged in anywhere.</p>)
+        : !error && <p className="text-fg-dim">…</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-err">{error.message}</p>}
+    </Modal>
   );
 }
 

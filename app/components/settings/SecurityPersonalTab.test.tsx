@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import { jsonRes, renderWithProviders } from "@/test-utils";
 import { UserProvider } from "@/contexts/UserContext";
@@ -8,6 +8,8 @@ import SecurityPersonalTab from "@/components/settings/SecurityPersonalTab";
 let fetchMock: ReturnType<typeof vi.fn>;
 let replace: ReturnType<typeof vi.fn>;
 const realLocation = window.location;
+
+const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
 
 const calls = () =>
   fetchMock.mock.calls.map(([url, init]) => ({
@@ -108,25 +110,31 @@ describe("SecurityPersonalTab", () => {
   it("Sign out posts {} to /auth/logout once, wipes the query cache and replaces the page with /", async () => {
     const { queryClient } = mount();
     await screen.findByText("You are signed in as alphaone.");
+    await waitFor(() => expect(calls().some((c) => c.url.startsWith("/admin/settings/applied"))).toBe(true));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     queryClient.setQueryDefaults(["employees", "all"], { gcTime: Infinity });
     queryClient.setQueryData(["employees", "all"], [{ id: 1, display_name: "Alpha One" }]);
     await new Promise((r) => setTimeout(r, 20));
     expect(queryClient.getQueryCache().getAll().map((q) => q.queryKey)).toContainEqual(["employees", "all"]);
+    const settingsBefore = calls().filter((c) => c.url.includes("/admin/settings/"));
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+    await settle();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(replace).toHaveBeenCalledTimes(1);
     expect(calls().filter((c) => c.method !== "GET")).toEqual([
       { method: "POST", url: "/auth/logout", body: "{}" },
     ]);
     expect(queryClient.getQueryCache().getAll().map((q) => q.queryKey).filter((k) => k[0] !== "auth")).toEqual([]);
-    expect(calls().filter((c) => c.url.includes("/admin/settings/"))).toEqual([]);
+    expect(calls().filter((c) => c.url.includes("/admin/settings/"))).toEqual(settingsBefore);
   });
 
   it("disables Sign out while the POST is in flight", async () => {
     let release: (r: Response) => void = () => {};
     fetchMock.mockImplementation(async (url: string) => {
       if (url === "/auth/me") return jsonRes({ user_id: "u1", username: "alphaone" });
-      return new Promise<Response>((r) => { release = r; });
+      if (url === "/auth/logout") return new Promise<Response>((r) => { release = r; });
+      return jsonRes({ detail: "unmocked" }, 404);
     });
     mount();
     const b = screen.getByRole("button", { name: "Sign out" });

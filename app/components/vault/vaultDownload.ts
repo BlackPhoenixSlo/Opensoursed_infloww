@@ -1,4 +1,6 @@
 import { type VaultSource } from "@/hooks/vaultRefresh";
+import { fetchRenewing } from "@/lib/actorRenew";
+import { cellMode } from "@/lib/cellFlag";
 import { relay, type VaultMedia, type VaultMediaResp } from "@/lib/relay";
 import { resolveShareToken } from "@/lib/shareToken";
 import { withinMs } from "@/lib/withinMs";
@@ -409,7 +411,8 @@ async function one(d: RunDeps, it: DlItem, attempt: number, accountId: string): 
     if (!r) {
       src = "relay";
       w.kick(HEAD_MS);
-      r = await fetch(relayUrl(accountId, it), { signal, credentials: "include", cache: "no-store" });
+      const get = cellMode() ? fetchRenewing : fetch;
+      r = await get(relayUrl(accountId, it), { signal, credentials: "include", cache: "no-store" });
       if (!r.ok) {
         const drm = r.status === 422;
         const why = drm ? "no downloadable file (DRM-protected video)"

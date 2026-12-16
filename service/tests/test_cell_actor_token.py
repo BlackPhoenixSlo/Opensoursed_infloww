@@ -207,8 +207,8 @@ def case_pass_revocation_splits_the_same_second_by_ms() -> None:
         before, _ = actor_token.verify(actor_token.mint("user", "u1", ggen=1, now=t - 0.2), t)
         after, _ = actor_token.verify(actor_token.mint("user", "u1", ggen=1, now=t + 0.2), t)
         assert before.iat == after.iat, (before, after)
-        assert session_stamps.session_revoked(before.iat_ms, stamp), "pass minted before the revoke in its second lived"
-        assert not session_stamps.session_revoked(after.iat_ms, stamp), "pass minted after the revoke in its second refused"
+        assert session_stamps.session_revoked(before.iat_ms, stamp, False), "pass minted before the revoke in its second lived"
+        assert not session_stamps.session_revoked(after.iat_ms, stamp, False), "pass minted after the revoke in its second refused"
 
 
 def case_pass_revocation_ignores_the_host_timezone() -> None:
@@ -220,12 +220,12 @@ def case_pass_revocation_ignores_the_host_timezone() -> None:
     try:
         revoked_at = datetime.utcnow()
         iat = int(time.time()) - 1800
-        assert session_stamps.session_revoked(iat * 1000, revoked_at), "a pass minted before revocation outlived it (UTC+1 host)"
-        assert not session_stamps.session_revoked((iat + 3600) * 1000, revoked_at)
+        assert session_stamps.session_revoked(iat * 1000, revoked_at, False), "a pass minted before revocation outlived it (UTC+1 host)"
+        assert not session_stamps.session_revoked((iat + 3600) * 1000, revoked_at, False)
         spring = datetime(2026, 3, 29, 3, 10)
         before = int(datetime(2026, 3, 29, 2, 30, tzinfo=timezone.utc).timestamp())
-        assert session_stamps.session_revoked(before * 1000, spring), "DST spring-forward hour: a pass from before the revoke lived"
-        assert not session_stamps.session_revoked((before + 3600) * 1000, spring)
+        assert session_stamps.session_revoked(before * 1000, spring, False), "DST spring-forward hour: a pass from before the revoke lived"
+        assert not session_stamps.session_revoked((before + 3600) * 1000, spring, False)
     finally:
         os.environ.pop("TZ", None)
         if old is not None:
@@ -250,7 +250,7 @@ def case_renew_reloads_a_chatter_cached_at_an_older_gen() -> None:
         return 6
 
     async def load(_cid):
-        return ic.CachedIdentity(ident({"a2"}), None, datetime(2026, 1, 1))
+        return ic.CachedIdentity(ident({"a2"}), None, None, datetime(2026, 1, 1), frozenset())
     doc = {"accounts": {"onlyfans:a1": "L", "onlyfans:a2": "L"}, "cells": {"L": {"legacy": True}}}
     with _role("control", key=True):
         actor_token.configure("acme")
@@ -264,6 +264,92 @@ def case_renew_reloads_a_chatter_cached_at_an_older_gen() -> None:
         tok = resp.headers["set-cookie"].split(";")[0].partition("=")[2]
         claims, _ = actor_token.verify(tok)
         assert body["ggen"] == 6 and claims.accounts == frozenset({"a2"}), (body, claims)
+
+
+def _iat_split():
+    from datetime import datetime, timezone
+    stamp = datetime(2026, 12, 16, 10, 0, 0, 500000)
+    t = stamp.replace(tzinfo=timezone.utc).timestamp()
+    return stamp, t
+
+
+def case_chatter_pass_before_actors_valid_after_refused() -> None:
+    import asyncio
+    from datetime import datetime
+    from unittest.mock import patch
+
+    import chatter_identity_cache as ic
+    import chatters
+    stamp, t = _iat_split()
+    with _role("control", key=True):
+        actor_token.configure("acme")
+        old, _ = actor_token.verify(actor_token.mint("chatter", "c1", ggen=1, now=t - 0.2), t)
+        new, _ = actor_token.verify(actor_token.mint("chatter", "c1", ggen=1, now=t + 0.2), t)
+    ident = chatters.ChatterIdentity("c1", "ann", None, None, frozenset({"o1"}), frozenset({"a1"}))
+
+    def seen(valid_after):
+        async def load(_cid):
+            return ic.CachedIdentity(ident, None, valid_after, datetime(2026, 1, 1), frozenset())
+        out = []
+        with patch.object(chatters, "load_identity", load):
+            for claims in (old, new):
+                ic.invalidate()
+                out.append(asyncio.run(actor_token.chatter_identity(claims)) is not None)
+        ic.invalidate()
+        return out
+    assert seen(stamp) == [False, True], "pass minted before the device logout lived, or a fresh renew was refused"
+    assert seen(None) == [True, True], "no actors_valid_after must refuse nothing"
+
+
+def case_owner_pass_before_actors_valid_after_refused() -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import agency_copy
+    import auth
+    stamp, t = _iat_split()
+    with _role("control", key=True):
+        actor_token.configure("acme")
+        old, _ = actor_token.verify(actor_token.mint("user", "u1", ggen=1, now=t - 0.2), t)
+        new, _ = actor_token.verify(actor_token.mint("user", "u1", ggen=1, now=t + 0.2), t)
+
+    def applied(valid_after, claims) -> bool:
+        row = SimpleNamespace(id="u1", username="own", sessions_valid_after=None, actors_valid_after=valid_after,
+                              is_admin=False, created_at=stamp)
+
+        class _S:
+            async def execute(self, _q):
+                return SimpleNamespace(scalars=lambda: [row])
+
+        async def ids(*_a):
+            return frozenset({"a1"})
+
+        async def missing(*_a):
+            return False
+        with patch.object(auth, "account_ids_for", ids), patch.object(agency_copy, "owner_missing", missing):
+            return asyncio.run(auth.apply_actor(_S(), claims))
+    assert not applied(stamp, old), "owner pass minted before the device logout lived"
+    assert applied(stamp, new), "fresh renew after the device logout refused"
+    assert applied(None, old), "no actors_valid_after must refuse nothing"
+
+
+def case_bump_actors_sets_actors_valid_after() -> None:
+    import asyncio
+    import login_sessions
+
+    class _S:
+        def __init__(self):
+            self.sent = []
+
+        async def execute(self, q):
+            self.sent.append(q)
+
+    for kind, table in (("user", "users"), ("chatter", "chatters")):
+        s = _S()
+        asyncio.run(login_sessions.bump_actors(s, kind, "p1"))
+        assert len(s.sent) == 1 and s.sent[0].table.name == table, s.sent
+        assert "actors_valid_after" in s.sent[0].compile().params, s.sent[0].compile().params
 
 
 _harness.run()
