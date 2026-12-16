@@ -5,9 +5,11 @@ import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { chatListAccountKey } from "@/hooks/useChatList";
 import { QueryClient } from "@tanstack/react-query";
 import { relay, RelayError, STALE_CELL_GEN_EVENT } from "./relay";
-import { askCells, currentCellMap, eachCell, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useInboxCellStatus } from "./cellMap";
+import { askCells, creatorAndControl, currentCellMap, eachCell, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useInboxCellStatus } from "./cellMap";
 import { fetchAccounts, ownerAccountsQuery, type AccountsResp } from "./ownerAccounts";
 import type { CellMap } from "./cellInbox";
+import { routeOf } from "./cellRoute";
+import { mergeAudit } from "./relayParts";
 import { setCellQuietMsForTests } from "@/lib/cellMap";
 
 beforeEach(() => setCellQuietMsForTests(0));
@@ -490,5 +492,23 @@ describe("a refused Cell stream with the real Cell map", () => {
       await vi.advanceTimersByTimeAsync(900);
     }
     expect(get).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("single-Creator audit", () => {
+  it("reads her Cell and Control once each through the front door: no doubled rows, Control rows included", async () => {
+    vi.spyOn(relay, "get").mockResolvedValue({ ...MAP, control: "s01" });
+    const rows: Record<string, { id: number; at: string; action: string }[]> = {
+      s02: [{ id: 1, at: "2026-12-15T10:00:00Z", action: "POST /api/of/v2/chats/1/messages" }],
+      s01: [{ id: 1, at: "2026-12-15T09:00:00Z", action: "clock.in" }],
+    };
+    const url = "/admin/audit?account_id=10&offset=0&limit=50";
+    const parts = await creatorAndControl("10", async (cellId) => {
+      const route = routeOf(url, new Headers(cellId ? { "X-Cell-Id": cellId } : {}));
+      const at = route === "cell" ? cellId! : "s02";
+      return { actions: rows[at], limit: 50, offset: 0 };
+    });
+    const got = mergeAudit(parts, 0, 50).value.actions.map((a) => [a.cell, a.action]);
+    expect(got).toEqual([["s02", "POST /api/of/v2/chats/1/messages"], ["s01", "clock.in"]]);
   });
 });

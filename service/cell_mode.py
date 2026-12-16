@@ -351,6 +351,7 @@ async def _body_account(conn: HTTPConnection) -> str | None:
 
 
 _SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
+_CONTROL_ROWS_OF_ANY_CREATOR = frozenset({"GET /admin/audit"})
 _CAPPED_BODY_ROUTES = frozenset({"POST /admin/perflog/ingest"})
 
 
@@ -445,7 +446,7 @@ async def route_guard(conn: HTTPConnection) -> None:
     if (platform := PASTED_SESSION_PLATFORMS.get(key)) and body_account:
         _assert_paste_owner(platform, body_account)
         named.discard(body_account)
-    if named and (scope != "agency" or not is_control()):
+    if named and not (is_control() and (scope == "agency" or key in _CONTROL_ROWS_OF_ANY_CREATOR)):
         if stray := sorted(named - owned_ids()):
             raise refusal(409, "not_owner", accounts=stray)
     conn.scope.setdefault("state", {})[_STATE_KEY] = _data_gen

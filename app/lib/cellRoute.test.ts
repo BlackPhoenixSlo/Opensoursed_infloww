@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  ACCOUNT_PATH_RES, CELL_PATHS, CONTROL_PATHS, CONTROL_READS, CONTROL_WRITES, INTAKE_PATHS, RELAY_PATHS, accountOf, routeOf,
+  ACCOUNT_PATH_RES, CELL_FIRST_PATHS, CELL_PATHS, CONTROL_PATHS, CONTROL_READS, CONTROL_WRITES, INTAKE_PATHS, RELAY_PATHS, accountOf, routeOf,
 } from "@/lib/cellRoute";
 
 const FLEET = readFileSync(resolve(__dirname, "../../deploy/fleet/fleet.py"), "utf8");
@@ -19,6 +19,7 @@ describe("mirror of the Front door in fleet.py", () => {
     expect([...CONTROL_PATHS]).toEqual(pyTuple("CONTROL_PATHS"));
     expect([...RELAY_PATHS]).toEqual(pyTuple("RELAY_PATHS"));
     expect([...CELL_PATHS]).toEqual(pyTuple("CELL_PATHS"));
+    expect([...CELL_FIRST_PATHS]).toEqual(pyTuple("CELL_FIRST_PATHS"));
   });
   it("onboarding paths match", () => {
     expect([...INTAKE_PATHS]).toEqual(pyTuple("INTAKE_PATHS"));
@@ -95,6 +96,9 @@ describe("routeOf", () => {
     [`/admin/accounts/${FANVUE.replaceAll("-", "")}/profile`, {}, null],
     [`/admin/accounts/${FANVUE}0/profile`, {}, null],
     ["/admin/sales?account_id=42", {}, "account"],
+    ["/admin/audit?account_id=42", {}, "account"],
+    ["/admin/audit?account_id=42", { "X-Cell-Id": "s01" }, "cell"],
+    ["/admin/sales?account_id=42", { "X-Cell-Id": "s01" }, "account"],
     ["/admin/x?account=42", {}, "account"],
     ["/api/of/v2/users/me", { "X-Account-Id": "42" }, "account"],
     ["/admin/screens/inbox?cell=s02", {}, "cell"],

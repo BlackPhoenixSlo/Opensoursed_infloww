@@ -33,7 +33,7 @@ import accounts as account_registry  # noqa: E402
 import cell_mode  # noqa: E402
 import leak_tracker  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, Chat  # noqa: E402
+from db.models import Account, Action, Chat  # noqa: E402
 
 client = _harness.make_client()
 import server  # noqa: E402
@@ -41,6 +41,7 @@ import auth  # noqa: E402
 import fansly_backend  # noqa: E402
 import privacy_backend  # noqa: E402
 import accounts_admin_api  # noqa: E402
+import employees  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import cell_scope_scan as scan  # noqa: E402
@@ -202,6 +203,25 @@ def case_agency_write_on_data_cell_refused_control_allowed():
     os.environ["OI_CELL_ROLE"] = "control"
     try:
         assert _error(client.post(path, json={})) not in ("agency_write_on_data_cell", "cell_scope_closed")
+    finally:
+        os.environ["OI_CELL_ROLE"] = "data"
+
+
+async def case_control_answers_audit_for_a_creator_it_does_not_hold():
+    assert _DOC["routes"]["GET /admin/audit"]["scope"] == "model"
+    async with get_session() as s:
+        s.add(Action(account_id=STRAY, action="clock.in", target_type="clock_event", target_id="1"))
+    path = f"/admin/audit?account_id={STRAY}"
+    r = client.get(path)
+    assert r.status_code == 409 and _error(r) == "not_owner", "a data Cell still answers only its own Creators"
+    os.environ["OI_CELL_ROLE"] = "control"
+    try:
+        r = client.get(path)
+        assert r.status_code == 200 and [a["action"] for a in r.json()["actions"]] == ["clock.in"], r.text[:300]
+        assert _error(client.get(f"/admin/automation-rules?account_id={STRAY}")) == "not_owner"
+        with MonkeyPatch.context() as mp:
+            mp.setattr(employees, "get_request_user", lambda: SimpleNamespace(id="u1", is_admin=False, account_ids={OWNED}))
+            assert client.get(path).json()["actions"] == [], "Control keeps the agency's own Creator scope"
     finally:
         os.environ["OI_CELL_ROLE"] = "data"
 

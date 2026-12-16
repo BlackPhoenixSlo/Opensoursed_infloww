@@ -6,6 +6,7 @@ export const CONTROL_PATHS = [
   "/admin/clock", "/admin/clock/*", "/admin/impersonate", "/admin/support/*",
 ] as const;
 export const CELL_PATHS = ["/health"] as const;
+export const CELL_FIRST_PATHS = ["/chatter/me/accounts", "/admin/audit"] as const;
 export const INTAKE_PATHS = [
   "/admin/login/remote/*", "/admin/session/bootstrap", "/admin/fanvue/link/start",
   "/admin/session/fansly", "/admin/session/privacy",
@@ -247,7 +248,7 @@ export function routeOf(url: string, headers: Headers, method = "GET"): Route {
   const cell = !!(u.searchParams.get("cell") || headers.get("X-Cell-Id"));
   const verb = method === "HEAD" ? "GET" : method;
   const creatorSettings = u.pathname === "/admin/settings/applied" && !!headers.get("X-Account-Id");
-  if (cell && verb === "GET" && (u.pathname === "/livez" || u.pathname === "/chatter/me/accounts")) return "cell";
+  if (cell && verb === "GET" && (u.pathname === "/livez" || (CELL_FIRST_PATHS as readonly string[]).includes(u.pathname))) return "cell";
   if (controlRoutes.some((r) => r.method === verb && (verb !== "GET" || (!cell && !creatorSettings)) && r.path.test(u.pathname))) return "control";
   if (CONTROL_PATHS.some((p) => matches(u.pathname, p))) return "control";
   if (CELL_PATHS.some((p) => matches(u.pathname, p))) {
