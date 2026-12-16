@@ -5,13 +5,12 @@ import _harness  # noqa: F401
 
 import asyncio  # noqa: E402
 import collections  # noqa: E402
-import os  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import given, strategies as st  # noqa: E402
 from starlette.datastructures import QueryParams  # noqa: E402
 
 import badge_reads_decide as brd  # noqa: E402
@@ -24,23 +23,7 @@ import stats_window  # noqa: E402
 import unread_total_decide as utd  # noqa: E402
 import vault_of_folders  # noqa: E402
 
-settings.register_profile(
-    "npt_ci",
-    max_examples=50,
-    derandomize=True,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.register_profile(
-    "deep",
-    max_examples=500,
-    derandomize=False,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "npt_ci"))
+import _hypo  # noqa: E402,F401
 
 _SAFE_WORD = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789", min_size=1, max_size=14)
 

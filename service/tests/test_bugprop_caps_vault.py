@@ -4,11 +4,10 @@ from __future__ import annotations
 import _harness  # noqa: F401
 
 import json  # noqa: E402
-import os  # noqa: E402
 from datetime import datetime  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import given, strategies as st  # noqa: E402
 
 import of_pacing  # noqa: E402
 import relay_cache  # noqa: E402
@@ -16,23 +15,7 @@ import vault_ai_vision_decide as vavd  # noqa: E402
 import vault_jev_rules as vjr  # noqa: E402
 import vault_topic_folders as vtf  # noqa: E402
 
-settings.register_profile(
-    "npt_ci",
-    max_examples=50,
-    derandomize=True,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.register_profile(
-    "deep",
-    max_examples=500,
-    derandomize=False,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "npt_ci"))
+import _hypo  # noqa: E402,F401
 
 _SAFE_KEY = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789_-", min_size=1, max_size=16)
 

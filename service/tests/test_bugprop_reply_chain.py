@@ -4,32 +4,15 @@ from __future__ import annotations
 import _harness  # noqa: F401
 
 import asyncio  # noqa: E402
-import os  # noqa: E402
 import random  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import given, strategies as st  # noqa: E402
 
 from automations import _bubbles, _outbound, _reply_shape, _textutil, _typos, full_ai_sell, pic_rating  # noqa: E402
 
-settings.register_profile(
-    "npt_ci",
-    max_examples=50,
-    derandomize=True,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.register_profile(
-    "deep",
-    max_examples=500,
-    derandomize=False,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "npt_ci"))
+import _hypo  # noqa: E402,F401
 
 _WORD = st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=2, max_size=8)
 

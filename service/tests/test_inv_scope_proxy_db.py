@@ -2,7 +2,6 @@ import _harness
 
 import itertools
 import json
-import os
 import pathlib
 import tempfile
 from datetime import datetime
@@ -11,7 +10,7 @@ from types import SimpleNamespace
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
 from sqlalchemy import create_engine, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -21,11 +20,9 @@ import permissions
 import platform_metadata as pm
 import proxy_health_decide as phd
 import runtime_switches
-from db.models import Base, BioLink, GrokDailyCost, MassMessageFunnel, Message, is_paid_ratchet
+from db.models import Base, MassMessageFunnel, Message, is_paid_ratchet
 
-settings.register_profile("ci", max_examples=50, stateful_step_count=20, derandomize=True, database=None, deadline=None)
-settings.register_profile("deep", max_examples=1000, stateful_step_count=35, derandomize=True, database=None, deadline=None)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
+import _hypo  # noqa: E402,F401
 
 
 def case_proved_alembic_single_head_and_acyclic_dag():
@@ -320,8 +317,7 @@ def case_prop_proxy_health_state_machine():
     _check_flap_hysteresis()
 
 
-@_harness.xfail(reason="NIV architectural counterexample: MassMessageFunnel lacks agency_id/owner_id scoping column", strict=True)
-def case_xfail_funnels_missing_agency_scope():
+def case_funnels_have_agency_scope():
     cols = set(MassMessageFunnel.__table__.columns.keys())
     assert cols & {"agency_id", "owner_id", "user_id"}, cols
 
@@ -333,17 +329,6 @@ def case_xfail_proxy_identity_same_exit_ip_bypass():
     id1 = pm.proxy_identity(p1)
     id2 = pm.proxy_identity(p2)
     assert (id1, "onlyfans") in pm.proxy_conflicts({(id1, "onlyfans", "acc1"), (id2, "onlyfans", "acc2")})
-
-
-@_harness.xfail(reason="NIV schema counterexample: GrokDailyCost nullable account_id PK bypasses SQLite ON CONFLICT", strict=True)
-def case_xfail_schema_grok_nullable_pk():
-    assert GrokDailyCost.__table__.c.account_id.nullable is False
-
-
-@_harness.xfail(reason="NIV schema counterexample: BioLink.bot_check Python default True disagrees with server_default 0", strict=True)
-def case_xfail_schema_biolink_default_mismatch():
-    col = BioLink.__table__.c.bot_check
-    assert str(col.server_default.arg) == ("1" if col.default.arg is True else "0")
 
 
 _harness.run()

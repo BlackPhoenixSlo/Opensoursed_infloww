@@ -140,7 +140,7 @@ type CreatorRange = ReturnType<typeof useCreatorRange>;
 function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Frame }) {
   const { preset, from, to, fromIso, toIso, reportTz, selectedIds, gran, dispatch } = range;
   const [chanPick, setChanPick] = useState<Set<Chan>>(() => new Set());
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tabParam, setTab] = useState<Tab>("overview");
   useTabParam("tab", isTab, setTab);
   const [extrasOpen, setExtrasOpen] = useState(false);
   const [colKeys, setColKeys, retryCols] = useCreatorCols();
@@ -160,6 +160,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const isOwner = Boolean(useOptionalUser()?.user);
   const leftSalesOn = useLeftCreatorSalesEnabled();
   const leftTabShown = isOwner && leftSalesOn;
+  const tab: Tab = tabParam === "left" && !leftTabShown ? "overview" : tabParam;
   const tabs = leftTabShown ? TABS : TABS.filter((t) => t.key !== "left");
   const pickTab = (t: Tab) => {
     setTab(t);
@@ -494,7 +495,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
         />
       )}
 
-      {tab === "left" && leftTabShown && <LeftCreators />}
+      {tab === "left" && <LeftCreators />}
 
       {tab === "overview" && (
         <CreatorOverview

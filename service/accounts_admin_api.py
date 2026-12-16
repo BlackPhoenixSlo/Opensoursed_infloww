@@ -500,14 +500,25 @@ async def fold_held_roster_window(account_id: str, me: str, restored: bool = Fal
     return out
 
 
-def _amber_set(aid: str, resp: dict[str, Any]) -> int:
+def _amber_inputs(aid: str, resp: dict[str, Any]) -> tuple[list[dict], str, frozenset[int], Any]:
     import badge_reads
-    import unread_total
     me, exclude = _amber_ctx[aid]
     view = badge_reads.unread_set(aid)
     rows = unread_total_decide.overlay(unread_total_decide.window_rows(resp), badge_reads.arrivals(aid),
                                        resp.get("asked_at"), me)
-    n = unread_total_decide.amber_count(rows, me, exclude, None if view is None else view.fans)
+    return rows, me, exclude, None if view is None else view.fans
+
+
+def _amber_now(aid: str) -> tuple[list[dict], str, frozenset[int], Any] | None:
+    resp = held_window(aid) or provisional_window(aid)
+    return None if resp is None or aid not in _amber_ctx else _amber_inputs(aid, resp)
+
+
+def _amber_set(aid: str, resp: dict[str, Any]) -> int:
+    import amber_shadow
+    import unread_total
+    n = unread_total_decide.amber_count(*_amber_inputs(aid, resp))
+    amber_shadow.mark(aid, lambda: _amber_now(aid))
     at = resp.get("fetched_at")
     if unread_total.ENABLED and at is not None:
         unread_total.set_amber(aid, n, at)

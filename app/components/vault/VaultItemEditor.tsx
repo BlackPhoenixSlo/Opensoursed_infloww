@@ -378,7 +378,7 @@ export function VaultItemEditor({
   const set = (field: EditorField) => (value: string) => dispatch({ type: "edit", field, value });
 
   async function onSave() {
-    if (!canSave(ed) || badPrice) return;
+    if (!canSave(ed)) return;
     const fields = buildPatch(ed);
     dispatch({ type: "saveStart" });
     try {
@@ -523,7 +523,7 @@ export function VaultItemEditor({
             <button
               type="button"
               onClick={onSave}
-              disabled={!dirty || saving || !!badPrice}
+              disabled={!canSave(ed)}
               className="px-3 py-1.5 rounded-md text-sm border border-accent bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-40"
             >
               {saving ? "Saving…" : "Save & lock"}

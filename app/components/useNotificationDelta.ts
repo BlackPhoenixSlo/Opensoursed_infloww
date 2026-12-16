@@ -56,6 +56,7 @@ import {
   type PurchaseNotified,
 } from "./toastStore";
 
+const PUSH_REFRESH_MS = 10 * 60_000;
 const isBuy = (a: Arrival) => a.typeKey === "purchases";
 
 const stOf = (env: EventEnvelope): number | undefined =>
@@ -351,10 +352,16 @@ export function useNotificationDelta(): void {
   useEffect(() => {
     if (!ready || !pushSupported()) return;
     void syncPush(settings);
-    const onVisible = () => { if (document.visibilityState === "visible") void syncPush(settings); };
+    let forcedAt = Date.now();
+    const force = () => { forcedAt = Date.now(); void syncPush(settings, { force: true }); };
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - forcedAt >= PUSH_REFRESH_MS) force();
+      else void syncPush(settings);
+    };
     let was: boolean | null = null;
     const offStream = eventBus.onStateChange((up) => {
-      if (up && was === false && document.visibilityState === "visible") void syncPush(settings, { force: true });
+      if (up && was === false && document.visibilityState === "visible") force();
       was = up;
     });
     document.addEventListener("visibilitychange", onVisible);

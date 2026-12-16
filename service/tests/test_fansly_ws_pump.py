@@ -363,6 +363,12 @@ async def case_dead_token_stops_reconnecting_while_transient_drop_recovers():
     client = _FakeClient()
     client.me = Mock(return_value={"id": _AID})
     ws = FanslyWebSocket(client)
+
+    async def first_event():
+        async for ev in ws.events():
+            ws.stop()
+            return ev
+
     inbound_wire = json.dumps(_wire(5, _INBOUND))
     scripted = [
         OSError("transient network drop"),
@@ -374,11 +380,7 @@ async def case_dead_token_stops_reconnecting_while_transient_drop_recovers():
         patch("fansly_ws.RECONNECT_MIN_S", 0.001),
         patch("fansly_ws.RECONNECT_MAX_S", 0.001),
     ):
-        got = None
-        async for ev in ws.events():
-            got = ev
-            ws.stop()
-            break
+        got = await asyncio.wait_for(first_event(), timeout=2)
     assert connect.call_count == 3, connect.call_count
     assert got is not None and got["api2_chat_message"]["id"] == _MID, got
 

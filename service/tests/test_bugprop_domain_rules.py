@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import given, strategies as st  # noqa: E402
 
 import _harness  # noqa: E402
 import env_knob  # noqa: E402
@@ -21,23 +21,7 @@ import transaction_ingest_decide as tid  # noqa: E402
 import ultra_decide as ud  # noqa: E402
 import vault_of_folders_decide as vfd  # noqa: E402
 
-settings.register_profile(
-    "npt_ci",
-    max_examples=50,
-    derandomize=True,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.register_profile(
-    "deep",
-    max_examples=500,
-    derandomize=False,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "npt_ci"))
+import _hypo  # noqa: E402,F401
 
 _SAFE_ID = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789_-", min_size=1, max_size=16)
 

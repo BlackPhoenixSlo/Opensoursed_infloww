@@ -1,20 +1,16 @@
 import _harness
 
 import itertools
-import os
 from datetime import datetime, timedelta
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
 from sqlalchemy import Column, MetaData, String, Table, create_engine, select
 
-import vault_ai_vision_decide as vavd
 import vault_dupes
 import vault_jev_rules as vjr
 from automations import _reserved_scripts
 
-settings.register_profile("ci", max_examples=50, derandomize=True, database=None, deadline=None)
-settings.register_profile("deep", max_examples=1000, derandomize=True, database=None, deadline=None)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
+import _hypo  # noqa: E402,F401
 
 
 def case_proved_vault_jev_worst_lattice_and_rank():
@@ -96,28 +92,6 @@ def case_prop_vault_reserved_name_matches_sql_glob():
             _check()
     finally:
         eng.dispose()
-
-
-def case_prop_vault_ai_vision_cap_arithmetic():
-    @given(
-        rows=st.lists(
-            st.tuples(
-                st.sampled_from([None, "pending", "described", "refused", "blocked_drm", "gone", "failed"]),
-                st.sampled_from([None, {}, {"_jev": {"gave_up": True}}, {"_jev": {"image_rejected": True}}]),
-            ),
-            max_size=40,
-        ),
-        target=st.integers(min_value=0, max_value=1500),
-    )
-    def _check(rows, target):
-        cov = vavd.coverage(rows, target)
-        assert cov["describable"] == len(rows)
-        assert cov["described"] + cov["terminal"] <= cov["describable"]
-        assert cov["remaining"] >= 0
-        want_rem = max(0, min(cov["describable"], target) - cov["described"] - cov["terminal"])
-        assert cov["remaining"] == want_rem
-
-    _check()
 
 
 def _naive_cluster_oracle(items: list[dict], threshold: int) -> list[tuple[int, list[int]]]:

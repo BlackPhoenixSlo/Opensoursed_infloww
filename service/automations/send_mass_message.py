@@ -70,20 +70,30 @@ async def _opener_media(funnel_id: int, account_id: str, s=None) -> tuple[list[i
     return (smd.opener_media_of(row.opening_media_ids) if row is not None else []), []
 
 
-async def _resolve_funnel(s, payload: dict) -> MassMessageFunnel | None:
+async def _resolve_funnel(s, payload: dict, account_id: str | None = None) -> MassMessageFunnel | None:
+    from funnels_api import account_owner_ids, funnel_visible_to_account
+
     fid = payload.get("funnel_id")
     if fid is not None:
         try:
-            return await s.get(MassMessageFunnel, int(fid))
+            fn = await s.get(MassMessageFunnel, int(fid))
         except (TypeError, ValueError):
             return None
+        if account_id is not None and not await funnel_visible_to_account(s, fn, account_id):
+            return None
+        return fn
     name = payload.get("funnel_name") or payload.get("funnel")
     if name:
-        return (
-            await s.execute(
-                select(MassMessageFunnel).where(MassMessageFunnel.name == str(name))
-            )
-        ).scalar_one_or_none()
+        q = select(MassMessageFunnel).where(MassMessageFunnel.name == str(name))
+        if account_id is not None:
+            owners = await account_owner_ids(s, account_id)
+            if owners:
+                from sqlalchemy import or_
+                q = q.where(or_(MassMessageFunnel.user_id.is_(None), MassMessageFunnel.user_id.in_(owners)))
+                q = q.order_by(MassMessageFunnel.user_id.is_(None))
+            else:
+                q = q.where(MassMessageFunnel.user_id.is_(None))
+        return (await s.execute(q)).scalars().first()
     return None
 
 
@@ -269,7 +279,7 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
             return refused
     list_ids, exclude_list_ids = smd.list_ids_of(payload)
     async with get_session() as s:
-        funnel_row = await _resolve_funnel(s, payload)
+        funnel_row = await _resolve_funnel(s, payload, account_id)
         funnel = (smd.Funnel(id=int(funnel_row.id), opening_message=funnel_row.opening_message)
                   if funnel_row is not None else None)
         list_members = await _members_of_lists(s, list_ids)

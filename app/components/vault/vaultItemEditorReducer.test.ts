@@ -118,9 +118,9 @@ describe("save", () => {
     expect(s.saved).toEqual(["tags", "suggested_price_cents"]);
   });
 
-  it("a garbage price is not sent, and stays out of the saved list", () => {
+  it("a garbage price blocks the save", () => {
     const s = run([edit("desc", "mine"), edit("price", "abc"), { type: "saveStart" }]);
-    expect(s.pending).toEqual({ desc: "mine" });
+    expect(s.pending).toBeNull();
   });
 
   it("saveFail keeps the edits and shows the error; saveStart clears it", () => {

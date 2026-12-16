@@ -64,7 +64,7 @@ describe("useNotificationDelta push sync on visibility changes", () => {
   let activeSub: ReturnType<typeof makeSub>;
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.stubEnv("NODE_ENV", "production");
     resetPushForTests();
     stateListeners = new Set();
@@ -142,6 +142,36 @@ describe("useNotificationDelta push sync on visibility changes", () => {
     });
     expect(puts()).toHaveLength(2);
     expect(puts()[1].body).toMatchObject({ endpoint: "https://fcm.googleapis.com/fcm/send/sub-rotated" });
+  });
+
+  it("a visibility switch re-PUTs an unchanged subscription once the refresh window has passed", async () => {
+    await primePush();
+    mount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SYNC_DEBOUNCE_MS);
+      await settle();
+    });
+    const puts = () => calls.filter((c) => c.method === "PUT" && c.path === "/push/subscription");
+    expect(puts()).toHaveLength(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      setVisibility("hidden");
+      setVisibility("visible");
+      await vi.advanceTimersByTimeAsync(SYNC_DEBOUNCE_MS);
+      await settle();
+    });
+    expect(puts()).toHaveLength(2);
+
+    for (let i = 0; i < 10; i++) {
+      await act(async () => {
+        setVisibility("hidden");
+        setVisibility("visible");
+        await vi.advanceTimersByTimeAsync(SYNC_DEBOUNCE_MS);
+        await settle();
+      });
+    }
+    expect(puts()).toHaveLength(2);
   });
 
   it("SSE reconnect (down -> up while visible) still forces a PUT", async () => {

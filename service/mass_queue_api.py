@@ -469,6 +469,12 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
                 side_effect_gate.broadcast_reread, client, _aid, body.user_lists[0], body.excluded_users,
                 method=method, require_recipients=False, excluded_lists=drops)):
             raise HTTPException(status_code=501, detail=reason)
+        if body.funnel_id is not None:
+            from funnels_api import _get_scoped_funnel, funnel_visible_to_account
+            async with get_session() as s:
+                fn = await _get_scoped_funnel(s, body.funnel_id)
+                if not await funnel_visible_to_account(s, fn, _aid):
+                    raise HTTPException(404, "funnel not found")
         account_id, employee_id, mass_run_id = await _open_mass_run(
             request,
             user_lists=body.user_lists,

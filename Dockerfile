@@ -50,7 +50,7 @@ ENV NUDENET_640M_PATH=/app/models/nudenet-640m.onnx
 
 # Install deps first so the layer caches across code edits.
 COPY requirements.txt ./
-RUN pip install -r requirements.txt
+RUN grep -v '^hypothesis==' requirements.txt > /tmp/req.txt && pip install -r /tmp/req.txt
 
 # Copy the whole service package in one shot. The synced tree is already
 # curated: dev/live-test drivers (_drive_*/_test_*/_send_*), capture scripts,

@@ -163,6 +163,19 @@ describe("CompetitorReports Left creators tab", () => {
     await screen.findByRole("tab", { name: "Creator performance" });
     expect(screen.queryByRole("tab", { name: "Left creators" })).toBeNull();
   });
+
+  it("?tab=left without the Left creators tab falls back to Overview, controls shown", async () => {
+    window.history.replaceState(null, "", "/?tab=left");
+    try {
+      relayWith([], KIND_ROWS, { ...APPLIED, sales_archive: true });
+      renderCard();
+      const overview = await screen.findByRole("tab", { name: "Overview" });
+      await waitFor(() => expect(overview.getAttribute("aria-selected")).toBe("true"));
+      expect(screen.getByRole("group", { name: "Report controls" })).toBeTruthy();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
 });
 
 describe("CompetitorReports frame (#41)", () => {

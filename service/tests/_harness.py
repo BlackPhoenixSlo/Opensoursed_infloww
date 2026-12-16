@@ -181,10 +181,11 @@ def _make_loop_pool(old_pool):
                 _close_dead_record(record)
                 return
             lid = id(loop)
+            fresh = (weakref.ref(loop), [record])
             with self._mu:
                 entry = self._idle.get(lid)
                 if entry is None or entry[0]() is not loop:
-                    self._idle[lid] = (weakref.ref(loop), [record])
+                    self._idle[lid] = fresh
                     return
                 if len(entry[1]) < 4:
                     entry[1].append(record)
@@ -202,10 +203,10 @@ def _make_loop_pool(old_pool):
                     await _close_live_record(rec)
 
         def dispose(self) -> None:
+            empty: dict[int, tuple[weakref.ref, list]] = {}
             with self._mu:
-                entries = list(self._idle.values())
-                self._idle.clear()
-            for _lref, recs in entries:
+                old, self._idle = self._idle, empty
+            for _lref, recs in old.values():
                 for rec in recs:
                     _close_dead_record(rec)
             if _ANCHOR_ON:

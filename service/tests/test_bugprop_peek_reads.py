@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import _harness  # noqa: F401
 
-import os  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import given, strategies as st  # noqa: E402
 
 import badge_reads_decide as brd  # noqa: E402
 import badge_watch  # noqa: E402
@@ -16,23 +15,7 @@ import read_flip  # noqa: E402
 import unread_total_decide as utd  # noqa: E402
 import watch_decide  # noqa: E402
 
-settings.register_profile(
-    "npt_ci",
-    max_examples=50,
-    derandomize=True,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.register_profile(
-    "deep",
-    max_examples=500,
-    derandomize=False,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "npt_ci"))
+import _hypo  # noqa: E402,F401
 
 
 def _iso_ms(ms: int) -> str:

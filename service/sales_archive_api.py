@@ -71,7 +71,7 @@ def _parse_utc(raw: str, field: str) -> datetime:
     return dt
 
 
-async def _owner_live_ids(user, account_id: str | None) -> list[str]:
+async def _owner_ids(user, account_id: str | None) -> list[str]:
     async with get_session() as s:
         owned = await agency_account_ids(s, user.id)
     if user.account_ids is not None:
@@ -88,6 +88,13 @@ async def _owner_live_ids(user, account_id: str | None) -> list[str]:
     return scoped
 
 
+async def _creator_states(ids: list[str]) -> dict[str, str]:
+    live = set(await live_only(ids))
+    gone = [a for a in ids if a not in live]
+    off = await account_health.deactivated_ids() if gone else set()
+    return {a: "live" if a in live else "deactivated" if a in off else "disconnected" for a in ids}
+
+
 def _csv_stream_response(
     chunks: Iterator[bytes] | AsyncIterator[bytes], filename: str, *, owner_tag: str | None = None,
 ) -> StreamingResponse:
@@ -101,7 +108,7 @@ def _csv_stream_response(
 
 
 async def _live_csv_chunks(
-    kind: str, ids: list[str], as_of: datetime | None = None, chunk_size: int = 65536,
+    kind: str, states: dict[str, str], as_of: datetime | None = None, chunk_size: int = 65536,
 ) -> AsyncIterator[bytes]:
     writer = _BACKUP_WRITERS[kind]
     cutoff = as_of or datetime.utcnow()
@@ -120,20 +127,20 @@ async def _live_csv_chunks(
     header = next(iter(writer([])))
     if (chunk := write_row(header)) is not None:
         yield chunk
-    if ids:
+    if states:
         async with engine.connect() as conn:
-            for aid in sorted(ids):
+            for aid in sorted(states):
                 if kind == "sales":
                     async with sales_archive._one_read_snapshot(conn):
                         name = (await conn.execute(select(Account.nickname).where(Account.id == aid))).scalar()
-                        prefix = [aid, name, account_registry.get_platform(aid), "live", ""]
+                        prefix = [aid, name, account_registry.get_platform(aid), states[aid], ""]
                         async for row in sales_archive.stream_live_sales_rows(conn, aid, cutoff, prefix):
                             if (chunk := write_row(row)) is not None:
                                 yield chunk
                 else:
                     archive = await sales_archive.build(conn, aid, now=cutoff, include_csv=False)
                     archive["platform"] = account_registry.get_platform(aid)
-                    archive["state"] = "live"
+                    archive["state"] = states[aid]
                     archive["left_at"] = None
                     rows = iter(writer([archive]))
                     next(rows, None)
@@ -281,9 +288,9 @@ async def download_live_sales_backup_csv(
     user = _require_owner()
     _backup_writer(kind)
     cutoff = _parse_utc(as_of, "as_of") if as_of is not None else None
-    ids = await _owner_live_ids(user, account_id)
+    states = await _creator_states(await _owner_ids(user, account_id))
     return _csv_stream_response(
-        _live_csv_chunks(kind, ids, cutoff),
+        _live_csv_chunks(kind, states, cutoff),
         f"sales-backup-{kind}.csv",
         owner_tag=_backup_owner_tag(user.id),
     )
@@ -293,10 +300,8 @@ async def download_live_sales_backup_csv(
 async def list_disconnected_creator_sales() -> dict[str, Any]:
     _require_enabled()
     user = _require_owner()
-    owned = await _owner_live_ids(user, None)
-    live = set(await live_only(owned))
-    gone = [a for a in owned if a not in live]
-    off = await account_health.deactivated_ids() if gone else set()
+    states = await _creator_states(await _owner_ids(user, None))
+    gone = [a for a, st in states.items() if st != "live"]
     now = datetime.utcnow()
     creators: list[dict[str, Any]] = []
     if gone:
@@ -309,7 +314,7 @@ async def list_disconnected_creator_sales() -> dict[str, Any]:
                 creators.append({
                     **a,
                     "platform": account_registry.get_platform(aid),
-                    "state": "deactivated" if aid in off else "disconnected",
+                    "state": states[aid],
                     "left_at": None,
                     "tx_count": a["totals"]["sales"],
                     "gross_cents": a["totals"]["gross_cents"],

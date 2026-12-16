@@ -208,6 +208,8 @@ def case_live_backup_each_kind_and_isolation():
         assert r.headers.get("cache-control") == "no-store", r.headers
         _, rows = _parse_csv(r.text)
         assert {row["account_id"] for row in rows} == {LIVE_A, DEAD_A, OFF_A}, rows
+        assert {(row["account_id"], row["state"]) for row in rows} == {
+            (LIVE_A, "live"), (DEAD_A, "disconnected"), (OFF_A, "deactivated")}, rows
         rows = [row for row in rows if row["account_id"] == LIVE_A]
         assert all(row["state"] == "live" and row["left_at"] == "" and row["platform"] == "onlyfans" for row in rows), rows
         by_month = {row["month"]: row for row in rows}
@@ -225,7 +227,8 @@ def case_live_backup_each_kind_and_isolation():
         header, rows = _parse_csv(r.text)
         assert "raw_json" not in header and "status" in header, header
         assert "live_secret_a" not in r.text and "private_chat_text" not in r.text
-        assert {row["account_id"] for row in rows} == {LIVE_A, DEAD_A, OFF_A}, rows
+        assert {(row["account_id"], row["state"]) for row in rows} == {
+            (LIVE_A, "live"), (DEAD_A, "disconnected"), (OFF_A, "deactivated")}, rows
         rows = [row for row in rows if row["account_id"] == LIVE_A]
         assert sorted((row["kind"], row["status"]) for row in rows) == [
             ("ppv_message", "cleared"), ("ppv_message", "refunded"), ("tip", "pending")], rows
@@ -246,7 +249,7 @@ def case_live_backup_account_id_filter():
         r = owner_a.get("/admin/backup/sales/sales.csv", params={"account_id": DEAD_A})
         assert r.status_code == 200, (r.status_code, r.text)
         _, rows = _parse_csv(r.text)
-        assert rows and {row["account_id"] for row in rows} == {DEAD_A}, rows
+        assert rows and {(row["account_id"], row["state"]) for row in rows} == {(DEAD_A, "disconnected")}, rows
 
 
 def case_disconnected_list_shows_dead_and_deactivated_only():

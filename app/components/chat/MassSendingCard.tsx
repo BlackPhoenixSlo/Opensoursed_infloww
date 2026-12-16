@@ -89,7 +89,7 @@ function MassSendingCard({ q, now, pending, error, onUnsend }: {
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-fg">
-            <span>{q.total ? `Message sent to ${q.total} people` : "Sending message…"}</span>
+            <span>{q.total ? `Message sent to ${q.total} ${q.total === 1 ? "person" : "people"}` : "Sending message…"}</span>
             {" "}
             <span className="text-fg-dim">{fmtAgo(new Date(q.startedAt).toISOString(), now)}</span>
           </p>

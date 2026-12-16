@@ -2,20 +2,17 @@ import _harness
 
 import ast
 import asyncio
-import os
 import pathlib
 import random
 import re
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
 
 import of_rich_text
 import send_chain
 from automations import _outbound, _reply_shape, _typos, _welcome_pace
 
-settings.register_profile("ci", max_examples=50, derandomize=True, database=None, deadline=None)
-settings.register_profile("deep", max_examples=1000, derandomize=True, database=None, deadline=None)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
+import _hypo  # noqa: E402,F401
 
 _SAFE_WORD = st.from_regex(r"[a-z]{3,8}", fullmatch=True)
 _ALLOWED_TAGS = frozenset({"p", "strong", "em", "span", "br"})

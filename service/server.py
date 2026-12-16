@@ -1844,6 +1844,8 @@ async def _boot_leader(b: _Boot) -> None:
     asyncio.create_task(boot_defer.after_ready(proxy_health.probe_loop), name="proxy-health-probe")
     asyncio.create_task(boot_defer.after_ready(proxy_health.rebalance_loop), name="proxy-rebalance")
     asyncio.create_task(boot_defer.after_ready(_proxy_external_loop), name="proxy-external-poll")
+    import amber_shadow
+    asyncio.create_task(boot_defer.after_ready(amber_shadow.loop), name="amber-shadow")
 
     boot_defer.on_ready("sign-rules-bg", sign_rules.enable_background)
 

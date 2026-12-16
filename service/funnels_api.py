@@ -8,18 +8,93 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, distinct, func, select
+from sqlalchemy import and_, case, distinct, func, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
-from auth import assert_account_owned
+from auth import assert_account_owned, get_request_user
 from db.engine import get_session
 from db.models import MASS_RUN_OK, FunnelAccountMedia, FunnelState, MassMessageFunnel, MassRun
 from permissions import require_opt_in_page
 
 # Only Auto Funnel writes funnels, so every write needs that page (opt-in for a chatter); reads stay open.
-# Funnels are GLOBAL (no account_id): these routes gate on owner auth and do not scope by account, unlike the account-scoped /media routes.
 _AUTO_FUNNEL = "/growth/auto-funnel"
+
+
+def _actor_agency_scope() -> frozenset[str] | None:
+    user = get_request_user()
+    if user is not None:
+        return None if user.is_admin else frozenset({user.id})
+    try:
+        from chatters import get_request_chatter
+    except ImportError:
+        return None
+    chatter = get_request_chatter()
+    if chatter is not None:
+        return frozenset(chatter.owner_user_ids)
+    return None
+
+
+async def _resolve_create_owner_id(requested_owner: str | None = None) -> str | None:
+    user = get_request_user()
+    if user is not None:
+        if user.is_admin and requested_owner:
+            return requested_owner
+        return user.id
+    try:
+        from chatters import get_request_chatter
+    except ImportError:
+        return None
+    chatter = get_request_chatter()
+    if chatter is None:
+        return None
+    import permissions
+    roles = await permissions._role_blobs(chatter.owner_user_ids)
+    granted: list[str] = []
+    for ctx in await permissions.agency_contexts():
+        if _AUTO_FUNNEL in permissions.opt_in_granted(ctx, roles[ctx.agency_user_id]):
+            granted.append(ctx.agency_user_id)
+    granted = sorted(dict.fromkeys(granted))
+    if len(granted) == 1:
+        if requested_owner and requested_owner != granted[0]:
+            raise HTTPException(403, "not allowed to create funnels for that agency")
+        return granted[0]
+    if len(granted) > 1:
+        if requested_owner and requested_owner in granted:
+            return requested_owner
+        raise HTTPException(400, "owner_user_id is required when multiple agencies allow Auto Funnel")
+    return sorted(chatter.owner_user_ids)[0] if chatter.owner_user_ids else None
+
+
+async def account_owner_ids(s, account_id: str) -> set[str]:
+    from db.models import UserAccount
+    return set((await s.scalars(
+        select(UserAccount.user_id).where(UserAccount.account_id == str(account_id))
+    )).all())
+
+
+async def funnel_visible_to_account(s, fn: MassMessageFunnel | None, account_id: str) -> bool:
+    if fn is None:
+        return False
+    if fn.user_id is None:
+        return True
+    return fn.user_id in await account_owner_ids(s, account_id)
+
+
+async def _get_scoped_funnel(s, funnel_id: int, *, write: bool = False) -> MassMessageFunnel:
+    fn = await s.get(MassMessageFunnel, funnel_id)
+    if fn is None:
+        raise HTTPException(404, "funnel not found")
+    scope = _actor_agency_scope()
+    if scope is None:
+        return fn
+    if fn.user_id is None:
+        if write:
+            raise HTTPException(403, "only an admin can modify a shared funnel")
+        return fn
+    if fn.user_id not in scope:
+        raise HTTPException(404, "funnel not found")
+    return fn
 
 log = logging.getLogger("of-relay.funnels_api")
 
@@ -249,6 +324,7 @@ class FunnelCreate(BaseModel):
     media_indices: Any | None = None
     opening_vault_folder: str | None = None
     opening_media_indices: Any | None = None
+    owner_user_id: str | None = None
 
 
 class FunnelUpdate(BaseModel):
@@ -260,6 +336,7 @@ class FunnelUpdate(BaseModel):
     media_indices: Any | None = None
     opening_vault_folder: str | None = None
     opening_media_indices: Any | None = None
+    owner_user_id: str | None = None
 
 
 
@@ -287,10 +364,12 @@ async def list_funnels(account_id: str | None = None) -> dict[str, Any]:
     """`?account_id=` adds that model's `stats` to every funnel (never-started → zeros)."""
     if account_id:
         assert_account_owned(account_id)
+    scope = _actor_agency_scope()
     async with get_session() as s:
-        rows = (await s.execute(
-            select(MassMessageFunnel).order_by(MassMessageFunnel.name)
-        )).scalars().all()
+        q = select(MassMessageFunnel).order_by(MassMessageFunnel.name)
+        if scope is not None:
+            q = q.where(or_(MassMessageFunnel.user_id.is_(None), MassMessageFunnel.user_id.in_(scope)))
+        rows = (await s.execute(q)).scalars().all()
         if not account_id:
             return {"funnels": [_summary(fn) for fn in rows]}
         stats = await _account_stats(s, account_id)
@@ -301,9 +380,7 @@ async def list_funnels(account_id: str | None = None) -> dict[str, Any]:
 @router.get("/admin/funnels/{funnel_id}")
 async def get_funnel(funnel_id: int) -> dict[str, Any]:
     async with get_session() as s:
-        fn = await s.get(MassMessageFunnel, funnel_id)
-        if fn is None:
-            raise HTTPException(404, "funnel not found")
+        fn = await _get_scoped_funnel(s, funnel_id)
         return _full(fn)
 
 
@@ -329,8 +406,10 @@ async def create_funnel(body: FunnelCreate = Body(...)) -> dict[str, Any]:
         raise HTTPException(422, "opening_message cannot be blank")
     steps = _validate_steps(body.steps)
 
+    owner_id = await _resolve_create_owner_id(body.owner_user_id)
     async with get_session() as s:
         fn = MassMessageFunnel(
+            user_id=owner_id,
             name=name,
             description=(body.description.strip() if body.description else None),
             opening_message=opening,
@@ -355,9 +434,7 @@ async def create_funnel(body: FunnelCreate = Body(...)) -> dict[str, Any]:
 async def update_funnel(funnel_id: int, body: FunnelUpdate = Body(...)) -> dict[str, Any]:
     await require_opt_in_page(_AUTO_FUNNEL)
     async with get_session() as s:
-        fn = await s.get(MassMessageFunnel, funnel_id)
-        if fn is None:
-            raise HTTPException(404, "funnel not found")
+        fn = await _get_scoped_funnel(s, funnel_id, write=True)
         if body.name is not None:
             nm = body.name.strip()
             if not nm:
@@ -394,9 +471,7 @@ async def update_funnel(funnel_id: int, body: FunnelUpdate = Body(...)) -> dict[
 async def delete_funnel(funnel_id: int) -> dict[str, Any]:
     await require_opt_in_page(_AUTO_FUNNEL)
     async with get_session() as s:
-        fn = await s.get(MassMessageFunnel, funnel_id)
-        if fn is None:
-            raise HTTPException(404, "funnel not found")
+        fn = await _get_scoped_funnel(s, funnel_id, write=True)
         # Don't orphan live funnel_state: a mass_run anchored here is still being walked by reply_mass_funnel.
         refs = (await s.execute(
             select(func.count()).select_from(MassRun).where(MassRun.funnel_id == funnel_id)
@@ -476,8 +551,7 @@ class FunnelMediaBody(BaseModel):
 async def get_funnel_media(funnel_id: int, account_id: str) -> dict[str, Any]:
     assert_account_owned(account_id)
     async with get_session() as s:
-        if await s.get(MassMessageFunnel, funnel_id) is None:
-            raise HTTPException(404, "funnel not found")
+        await _get_scoped_funnel(s, funnel_id)
         row = await s.get(FunnelAccountMedia, (funnel_id, account_id))
     return _media_payload(row, funnel_id, account_id)
 
@@ -494,8 +568,7 @@ async def put_funnel_media(
     opening_json = json.dumps(opening)
     steps_json = json.dumps(steps_media)
     async with get_session() as s:
-        if await s.get(MassMessageFunnel, funnel_id) is None:
-            raise HTTPException(404, "funnel not found")
+        await _get_scoped_funnel(s, funnel_id, write=True)
         await s.execute(
             sqlite_insert(FunnelAccountMedia)
             .values(funnel_id=funnel_id, account_id=account_id,
@@ -518,6 +591,7 @@ async def delete_funnel_media(funnel_id: int, account_id: str) -> dict[str, Any]
     assert_account_owned(account_id)
     await require_opt_in_page(_AUTO_FUNNEL, account_id)
     async with get_session() as s:
+        await _get_scoped_funnel(s, funnel_id, write=True)
         row = await s.get(FunnelAccountMedia, (funnel_id, account_id))
         if row is not None:
             await s.delete(row)

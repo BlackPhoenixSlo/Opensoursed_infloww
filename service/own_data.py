@@ -282,7 +282,7 @@ TABLES = {
         "account_id queue_id sent_at body_text raw_text giphy_id is_free is_tip media_count media_json "
         "previews_json sent_count viewed_count is_canceled can_unsend unsend_seconds template fetched_at"),
     "mass_message_funnels": ("",
-        "id name description opening_message vault_folder media_indices opening_vault_folder "
+        "id user_id name description opening_message vault_folder media_indices opening_vault_folder "
         "opening_media_indices steps_json created_at updated_at",
         ""),
     "mass_runs": ("account_id",

@@ -5,7 +5,6 @@ import _harness  # noqa: F401
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
-import os  # noqa: E402
 import sqlite3  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
@@ -15,7 +14,7 @@ from types import SimpleNamespace  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 from fastapi.responses import HTMLResponse  # noqa: E402
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import given, strategies as st  # noqa: E402
 
 import accounts  # noqa: E402
 import agency_copy  # noqa: E402
@@ -27,23 +26,7 @@ from employees import AgencyContext  # noqa: E402
 from settings_schema import RETIRED_FENCED_ROLE_IDS, RETIRED_ROLE_IDS  # noqa: E402
 from tenant_key_providers import NON_LLM_PROVIDERS  # noqa: E402
 
-settings.register_profile(
-    "npt_ci",
-    max_examples=50,
-    derandomize=True,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.register_profile(
-    "deep",
-    max_examples=500,
-    derandomize=False,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "npt_ci"))
+import _hypo  # noqa: E402,F401
 
 _SAFE_SEG = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789_-", min_size=1, max_size=16)
 

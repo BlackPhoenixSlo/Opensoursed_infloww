@@ -50,7 +50,7 @@ class ReadsMixin:
         params: dict[str, Any] = {"limit": limit, "order": order, "skip_users": "all"}
         if before_id is not None:
             params["id"] = before_id
-        elif peek and offset is None and order == "desc":
+        elif peek and not offset and order == "desc":
             params["id"] = PEEK_CURSOR
         if offset is not None:
             params["offset"] = offset

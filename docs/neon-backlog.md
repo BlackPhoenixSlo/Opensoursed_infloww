@@ -16,7 +16,7 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 | 8 | C08 | 1 PR | Privacy earnings `window()` re-pages 30 days every 5-min tick: incremental watermark | mock calls per tick | done #2548 |
 | 9 | C99 | 1 PR | Tracking redirect: don't await click INSERT+UPDATE before 302; reuse sqlite conn + pooled httpx | p99 redirect ms under write lock | done #2764 |
 | 10 | C94 | 1 PR | Bio page assets served `max-age=0`, no gzip/ETag: cache headers + gzip | bytes first + repeat visit | done #2774 |
-| 11 | C82 | 1 PR | `top_tippers` with `employee_id` joins messages without fan_id (same bug as #2451) | EXPLAIN + ms on whale seed | open |
+| 11 | C82 | 1 PR | `top_tippers` with `employee_id` joins messages without fan_id (same bug as #2451) | EXPLAIN + ms on whale seed | done #2699 |
 | 15 | C41 | 1 PR | Mirror chat 1 Hz DOM scan keeps running when hidden: gate on visibility | scans/min hidden | open |
 | 16 | C31 | 1 PR | `/admin/agency-notifications` no ETag; dead sessions over-fetch | bytes per poll before→after | open |
 | 17 | C77 | 1 PR | `useGrowth`→`createPromotionForm`→`ofMirrorOffers` pulls mirror writes into growth routes: split import | gz KB on growth + smart-messages | open |

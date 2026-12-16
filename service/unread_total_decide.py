@@ -346,7 +346,12 @@ UNREAD_VIEW_KEY = (WINDOW, 0, "recent", "unread", None, None)
 
 
 def amber_count(rows: Any, me: Any, restricted_ids: AbstractSet[int], unread_fans: AbstractSet[int] | None) -> int:
-    n, seen = 0, set()
+    return len(amber_fans(rows, me, restricted_ids, unread_fans))
+
+
+def amber_fans(rows: Any, me: Any, restricted_ids: AbstractSet[int], unread_fans: AbstractSet[int] | None,
+               ) -> set[int]:
+    owed, seen = set(), set()
     for row in rows or ():
         fan = window_fan_id(row)
         if fan is None or fan in seen:
@@ -359,8 +364,8 @@ def amber_count(rows: Any, me: Any, restricted_ids: AbstractSet[int], unread_fan
                 and row.get("isMutedNotifications") is not True
                 and not excluded_from_badges(fan, row, restricted_ids)
                 and (unread_fans is None or fan not in unread_fans)):
-            n += 1
-    return n
+            owed.add(fan)
+    return owed
 
 
 # OF names a Restricted chat's reason "muted" (not notification mute), and its counter counts it.

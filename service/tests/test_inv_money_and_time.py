@@ -1,12 +1,11 @@
 import _harness
 
 import math
-import os
 import sqlite3
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
 
 import attribution_pair
 import event_transcode_decide as etd
@@ -16,9 +15,7 @@ import tx_rollup
 import vault_folder_prices as vfp
 from automations import _price_jev, full_ai_sell as fs
 
-settings.register_profile("ci", max_examples=50, derandomize=True, database=None, deadline=None)
-settings.register_profile("deep", max_examples=1000, derandomize=True, database=None, deadline=None)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
+import _hypo  # noqa: E402,F401
 
 
 def case_proved_tx_rollup_net_or_80_sql_exact_integer_floor():

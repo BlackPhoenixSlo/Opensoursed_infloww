@@ -53,9 +53,9 @@ afterEach(() => {
 describe("MassSendingCards", () => {
   it("shows count, relative time and In progress…, ticking on one shared interval", () => {
     const spy = vi.spyOn(window, "setInterval");
-    show([q(), q({ queueId: 8, total: 5 })]);
+    show([q(), q({ queueId: 8, total: 1 })]);
     expect(screen.getByText("Message sent to 42 people")).toBeInTheDocument();
-    expect(screen.getByText("Message sent to 5 people")).toBeInTheDocument();
+    expect(screen.getByText("Message sent to 1 person")).toBeInTheDocument();
     expect(screen.getAllByText("12s ago")).toHaveLength(2);
     expect(screen.getAllByText("In progress…")).toHaveLength(2);
     expect(spy.mock.calls.filter(([, ms]) => ms === 1000)).toHaveLength(1);

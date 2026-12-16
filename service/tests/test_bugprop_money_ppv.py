@@ -3,34 +3,17 @@ from __future__ import annotations
 
 import _harness  # noqa: F401
 
-import os  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import given, strategies as st  # noqa: E402
 
 import fanvue_revenue_decide as frd  # noqa: E402
 import of_promos  # noqa: E402
 import purchase_poll_decide as ppd  # noqa: E402
 import script_fill_decide as sfd  # noqa: E402
 
-settings.register_profile(
-    "npt_ci",
-    max_examples=50,
-    derandomize=True,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.register_profile(
-    "deep",
-    max_examples=500,
-    derandomize=False,
-    database=None,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "npt_ci"))
+import _hypo  # noqa: E402,F401
 
 _BASE_DT = datetime(2026, 12, 1, 12, 0, 0)
 

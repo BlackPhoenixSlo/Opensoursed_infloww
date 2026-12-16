@@ -1,6 +1,7 @@
 "use client";
 
 import type { OFUserMini } from "@/lib/relay";
+import { fanGrey, type StatementUser } from "@/lib/ofMirrorFanInfo";
 import { dayOf, dropClass, fill, handleOf, linkUser, make, nameOf, otherAvatar, setIcon, stamp, track, userHref, valid } from "@/lib/ofMirrorDom";
 
 export interface MirrorNotification {
@@ -9,8 +10,8 @@ export interface MirrorNotification {
   replacePairs?: Record<string, string>;
   createdAt?: string;
   isRead?: boolean;
-  user?: OFUserMini;
-  fromUser?: OFUserMini;
+  user?: OFUserMini & StatementUser;
+  fromUser?: OFUserMini & StatementUser;
 }
 
 export const NOTIFICATIONS: Record<string, string> = {
@@ -76,7 +77,7 @@ export function applyNotifications(doc: Document, items: MirrorNotification[], i
     const el = make(tpl);
     el.style.removeProperty("display");
     const u = n.user ?? n.fromUser;
-    const live = !!u && !(u as { isDeleted?: boolean }).isDeleted;
+    const live = !!u && !fanGrey(u);
     if (live) liven(doc, el);
     el.querySelector("[data-index]")?.setAttribute("data-index", String(i));
     el.querySelector(".b-notifications__list__item")?.classList.toggle("m-unread", n.isRead === false);

@@ -64,7 +64,10 @@ export function initialEditorState(fields: EditorFields, picks: JevPicks = {}): 
 export function parsePriceCents(raw: string): number | null | undefined {
   const t = raw.trim();
   if (t === "") return null;
-  const clean = t.replace(/^\$\s*|\s*\$$/g, "").replace(/^(\d+),(\d{1,2})$/, "$1.$2");
+  const bare = t.replace(/^\$\s*|\s*\$$/g, "");
+  const clean = /^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(bare)
+    ? bare.replace(/,/g, "")
+    : bare.replace(/^(\d+),(\d{1,2})$/, "$1.$2");
   if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(clean)) return undefined;
   const cents = Math.round(Number(clean) * 100);
   return Number.isSafeInteger(cents) ? cents : undefined;
@@ -120,7 +123,7 @@ function withPatch(picks: JevPicks, patch: JevPatch): JevPicks {
 }
 
 export function canSave(state: EditorState): boolean {
-  return state.pending === null && isDirty(state);
+  return state.pending === null && isDirty(state) && priceError(state) === null;
 }
 
 export function vaultItemEditorReducer(state: EditorState, action: EditorAction): EditorState {

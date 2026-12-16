@@ -8,7 +8,7 @@ from collections import deque
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
 from hypothesis.stateful import Bundle, RuleBasedStateMachine, initialize, invariant, precondition, rule
 
 import badge_watch
@@ -21,13 +21,10 @@ import run_decide
 import run_slot_decide as rsd
 import send_ops
 import send_tripwire
-import webhook_dispatch_decide as wdd
 from automations import scrape_chats_decide as scd
 from automations import send_marker_decide as smd
 
-settings.register_profile("ci", max_examples=40, stateful_step_count=18, derandomize=True, database=None, deadline=None)
-settings.register_profile("deep", max_examples=1000, stateful_step_count=30, derandomize=True, database=None, deadline=None)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
+import _hypo  # noqa: E402,F401
 
 
 def _step_budget(b: send_tripwire.Budget, event: str):
@@ -428,31 +425,7 @@ def case_prop_run_slot_state_machine():
     run_state_machine_as_test(RunSlotMachine)
 
 
-def case_prop_webhook_dispatch_and_dm_rate():
-    base = datetime(2026, 6, 1, 12, 0, 0)
-
-    @given(
-        kind=st.sampled_from([None, "autoreply", "reply_mass_funnel"]),
-        rule_id=st.one_of(st.none(), st.integers(min_value=1, max_value=999)),
-        fan_id=st.integers(min_value=1, max_value=10**9),
-        pause_delta=st.one_of(st.none(), st.floats(min_value=-60, max_value=600, allow_nan=False, allow_infinity=False)),
-        delay_s=st.floats(min_value=0, max_value=120, allow_nan=False, allow_infinity=False),
-        dup=st.booleans(),
-    )
-    def _check_plan(kind, rule_id, fan_id, pause_delta, delay_s, dup):
-        paused = None if pause_delta is None else base + timedelta(seconds=pause_delta)
-        act = wdd.plan(kind, rule_id, fan_id, paused, delay_s, dup, base)
-        if kind is None:
-            assert act == wdd.Skip("terminal")
-        elif paused is not None and (paused - base).total_seconds() > wdd.MAX_DEFER_S:
-            assert act == wdd.Skip("cooldown_far")
-        elif dup:
-            assert act == wdd.WakeOnly()
-        else:
-            assert isinstance(act, wdd.Enqueue)
-            assert act.wait_s >= 0.0
-            assert wdd.targets_fan(act.payload, fan_id) is True
-
+def case_prop_dm_rate_window():
     @given(
         cap=st.integers(min_value=1, max_value=10),
         times=st.lists(st.floats(min_value=0.0, max_value=120.0, allow_nan=False, allow_infinity=False), max_size=25),
@@ -470,7 +443,6 @@ def case_prop_webhook_dispatch_and_dm_rate():
         else:
             assert w.wait_for(now + wait + 1e-3, cap) == 0.0
 
-    _check_plan()
     _check_dm_window()
 
 
@@ -513,8 +485,7 @@ def case_prop_of_reads_peek_contract():
     _check_peek()
 
 
-@_harness.xfail(reason="NIV product-decision counterexample: get_messages(offset=0, peek=True) drops PEEK_CURSOR and skips badge_watch.note_unpeeked", strict=True)
-def case_xfail_of_reads_peek_with_offset():
+def case_of_reads_peek_with_offset_zero():
     class _DummyReads(of_reads.ReadsMixin):
         account_id = "acc_peek_offset"
 

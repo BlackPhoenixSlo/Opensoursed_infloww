@@ -318,15 +318,19 @@ async def _active_mass_runs(
     return out
 
 
-async def _load_funnel_steps(funnel_id: int) -> list[dict]:
+async def _load_funnel_steps(funnel_id: int, account_id: str | None = None) -> list[dict]:
     """Parse `mass_message_funnels.steps_json` → list of step dicts (or [])."""
-    key = ("rmf_funnel_steps", int(funnel_id))
+    key = ("rmf_funnel_steps", str(account_id or ""), int(funnel_id))
     hit, cached = read_cache.get(("mass_message_funnels",), key, ttl_s=permission_cache.TTL_S)
     if hit:
         return copy.deepcopy(cached)
     stamp = read_cache.stamp(("mass_message_funnels",))
     async with get_session() as s:
         fn = await s.get(MassMessageFunnel, funnel_id)
+        if fn is not None and account_id is not None:
+            from funnels_api import funnel_visible_to_account
+            if not await funnel_visible_to_account(s, fn, account_id):
+                fn = None
     if fn is None or not fn.steps_json:
         out: list[dict] = []
     else:
@@ -461,6 +465,10 @@ async def _opener_texts(account_id: str, funnel_id: int, queue_id: int | None) -
     out: set[str] = set()
     async with get_session() as s:
         fn = await s.get(MassMessageFunnel, int(funnel_id))
+        if fn is not None:
+            from funnels_api import funnel_visible_to_account
+            if not await funnel_visible_to_account(s, fn, account_id):
+                fn = None
         if fn is not None and fn.opening_message:
             out.add(_norm_body(fn.opening_message))
         if queue_id is not None:
@@ -664,9 +672,9 @@ def _keys(mass_run_id: int, fan_id: int) -> dict:
 
 async def _run_steps(mass_run_id: int) -> list[dict]:
     async with get_session() as s:
-        funnel_id = (await s.execute(
-            select(MassRun.funnel_id).where(MassRun.id == int(mass_run_id)))).scalar()
-    return await _load_funnel_steps(int(funnel_id)) if funnel_id is not None else []
+        row = (await s.execute(
+            select(MassRun.funnel_id, MassRun.account_id).where(MassRun.id == int(mass_run_id)))).first()
+    return await _load_funnel_steps(int(row[0]), str(row[1])) if row and row[0] is not None else []
 
 
 async def _replay_landed(account_id: str, cs: FunnelState, now: datetime, *,
@@ -809,7 +817,7 @@ async def needs_llm(account_id: str) -> bool:
             MassRun.funnel_id.is_not(None),
             MassRun.started_at >= now - timedelta(days=DISCOVERY_WINDOW_DAYS)))).scalars().all()
     for fid in dict.fromkeys(fids):
-        if any(_is_generated(st) for st in await _load_funnel_steps(int(fid))):
+        if any(_is_generated(st) for st in await _load_funnel_steps(int(fid), account_id)):
             return True
     return False
 
@@ -1458,7 +1466,7 @@ async def _walk_fan(t: _Tick, f: _Funnel, cs: FunnelState, *, controls: dict | N
 async def _walk_anchor(t: _Tick, a: _Anchor) -> bool:
     """One funnel broadcast: adopt, discover, walk its due states (up to the per-run
     send cap). True = stop sweeping (LLM cap or send cap); a stepless one is skipped."""
-    steps = await _load_funnel_steps(a.funnel_id)
+    steps = await _load_funnel_steps(a.funnel_id, t.account_id)
     if not steps:
         log.info("reply_mass_funnel run=%s funnel=%s has no steps — skipping",
                  a.mass_run_id, a.funnel_id)

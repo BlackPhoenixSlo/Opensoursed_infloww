@@ -1,19 +1,16 @@
 import _harness
 
-import os
 import time
 from datetime import datetime, timedelta
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
 
 import event_transcode_decide as etd
 import events_decide as ed
 import relay_cache
 
-settings.register_profile("ci", max_examples=50, stateful_step_count=20, derandomize=True, database=None, deadline=None)
-settings.register_profile("deep", max_examples=1000, stateful_step_count=35, derandomize=True, database=None, deadline=None)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
+import _hypo  # noqa: E402,F401
 
 
 def _reset_relay_cache():

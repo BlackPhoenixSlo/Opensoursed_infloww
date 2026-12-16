@@ -107,6 +107,7 @@ async def seed() -> list[tuple[int, str]]:
                 sqlite_insert(MassMessageFunnel).values(**vals)
                 .on_conflict_do_update(
                     index_elements=["name"],
+                    index_where=MassMessageFunnel.user_id.is_(None),
                     set_={k: v for k, v in vals.items() if k != "name"})
             )
     return await _list()
@@ -135,7 +136,9 @@ async def seed_defaults_once() -> list[str]:
                 continue
             res = await s.execute(
                 sqlite_insert(MassMessageFunnel).values(**_row(f, now))
-                .on_conflict_do_nothing(index_elements=["name"]))
+                .on_conflict_do_nothing(
+                    index_elements=["name"],
+                    index_where=MassMessageFunnel.user_id.is_(None)))
             if res.rowcount:
                 added.append(f["name"])
         await s.execute(text("INSERT INTO data_migrations (name) VALUES (:n)"),

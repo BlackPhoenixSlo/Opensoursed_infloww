@@ -1369,9 +1369,22 @@ class AccountAiConfig(Base):
 
 class MassMessageFunnel(Base):
     __tablename__ = "mass_message_funnels"
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_mass_message_funnels_user_name"),
+        Index(
+            "uq_mass_message_funnels_global_name",
+            "name",
+            unique=True,
+            sqlite_where=text("user_id IS NULL"),
+            postgresql_where=text("user_id IS NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True,
+    )
+    name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     opening_message: Mapped[str] = mapped_column(Text, nullable=False)
     vault_folder: Mapped[str | None] = mapped_column(String)

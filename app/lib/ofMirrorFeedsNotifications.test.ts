@@ -93,7 +93,8 @@ describe("notifications: the Creator's notifications", () => {
       notifications: [
         { type: "subscribed", text: "Your subscription to Atown.6 has expired", user: fan(401, "Atown.6", "atown6") },
         { type: "subscribed", text: 'Renewed by <a href="https://onlyfans.com/atown6">Atown.6</a>, Atown.6 again', user: fan(401, "Atown.6", "atown6") },
-        { type: "message", text: "Gone Fan sent you a message", user: { ...fan(402, "Gone Fan", "gonefan"), isDeleted: true } as MirrorNotification["user"] },
+        { type: "message", text: "Gone Fan sent you a message", user: { ...fan(402, "Gone Fan", "gonefan"), isDeleted: true } },
+        { type: "message", text: "Off Fan sent you a message", user: { ...fan(403, "Off Fan", "offfan"), isActive: false } },
       ],
     });
     const text = notifs(doc).map((r) => r.querySelector(".b-notifications__list__item__text .g-truncated-text")!.innerHTML);
@@ -101,11 +102,13 @@ describe("notifications: the Creator's notifications", () => {
       'Your subscription to <a href="https://onlyfans.com/atown6" target="_blank" rel="noopener noreferrer">Atown.6</a> has expired',
       'Renewed by <a href="https://onlyfans.com/atown6" target="_blank" rel="noopener noreferrer">Atown.6</a>, Atown.6 again',
       "Gone Fan sent you a message",
+      "Off Fan sent you a message",
     ]);
-    const gone = notifs(doc)[2];
     const disabled = ["notifications/favorited", "notifications/message", "notifications/deactivated_media"].includes(p);
-    expect(gone.querySelectorAll("a.b-username").length).toBe(disabled ? 0 : 1);
-    expect(!!gone.querySelector(".b-username.m-disabled-username")).toBe(disabled);
+    for (const gone of notifs(doc).slice(2)) {
+      expect(gone.querySelectorAll("a.b-username").length).toBe(disabled ? 0 : 1);
+      expect(!!gone.querySelector(".b-username.m-disabled-username")).toBe(disabled);
+    }
   });
 
   it("no example row; Creator A's rows then Creator B's leave only B's; no data restores the page byte for byte", () => {

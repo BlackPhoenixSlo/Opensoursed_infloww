@@ -109,7 +109,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `6adb9d351a02d017`).
+(short form: `b8fa44f85e683364`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -1259,9 +1259,10 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Live updates (works; 1 route, 4 jobs)</summary>
+<details><summary>Live updates (works; 1 route, 5 jobs)</summary>
 
 - `GET /events`
+- `amber-shadow`
 - `badge-reads`
 - `chat-sweep-cadence`
 - `persist-worker`
