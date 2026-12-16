@@ -10,6 +10,8 @@ Rebuilding the full Infloww UI on top of this base is in progress; see
 
 ![Inflowwww dashboard on desktop and phone](web/public/img/dashboard-combo.webp)
 
+The author is open to work: [CV.pdf](CV.pdf).
+
 ## Quick start
 
 Requires Docker Engine 25+ with Compose 2.20+ (the healthchecks use `start_interval`).
