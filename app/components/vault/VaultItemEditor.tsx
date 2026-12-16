@@ -12,6 +12,7 @@ import {
   fieldsFromAi,
   initialEditorState,
   isDirty,
+  priceError,
   vaultItemEditorReducer,
   type EditorField,
 } from "@/components/vault/vaultItemEditorReducer";
