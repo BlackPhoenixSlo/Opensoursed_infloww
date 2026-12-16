@@ -462,27 +462,27 @@ def case_f1_master_bearer_mixed_fleet_stays_agency_scoped() -> None:
         c.execute(text("UPDATE users SET is_admin = 1 WHERE id = :u"), {"u": x.OWNER})
         c.execute(text("INSERT OR IGNORE INTO users (id, username, password, created_at, last_seen_at, is_admin)"
                        " VALUES ('u-other', 'other', 'x', '2026-01-01', '2026-01-01', 0)"))
-        c.execute(text("INSERT OR IGNORE INTO accounts (id, nickname, is_active_default) VALUES ('950839700124344399', 'foreign', 0)"))
+        c.execute(text("INSERT OR IGNORE INTO accounts (id, nickname, is_active_default) VALUES ('1000099', 'foreign', 0)"))
         c.execute(text("INSERT OR IGNORE INTO user_accounts (user_id, account_id, created_at)"
-                       " VALUES ('u-other', '950839700124344399', '2026-01-01')"))
-    (x._SESSIONS["s02"] / "accounts" / "950839700124344399").mkdir(parents=True, exist_ok=True)
-    (x._SESSIONS["s02"] / "accounts" / "950839700124344399" / "meta.json").write_text(
-        json.dumps({"id": "950839700124344399", "nickname": "foreign"}))
+                       " VALUES ('u-other', '1000099', '2026-01-01')"))
+    (x._SESSIONS["s02"] / "accounts" / "1000099").mkdir(parents=True, exist_ok=True)
+    (x._SESSIONS["s02"] / "accounts" / "1000099" / "meta.json").write_text(
+        json.dumps({"id": "1000099", "nickname": "foreign"}))
     try:
         tok = _bearer()
         def mixed(doc):
             doc["cells"]["s03"]["legacy"] = True
-            doc["accounts"]["onlyfans:950839700124344399"] = "s02"
+            doc["accounts"]["onlyfans:1000099"] = "s02"
         with _control(), _placed(mixed):
-            with x._env("s02", **{**x._CELL_ENV, "OI_ACCOUNTS": f"onlyfans:{x.A},onlyfans:950839700124344399"}):
+            with x._env("s02", **{**x._CELL_ENV, "OI_ACCOUNTS": f"onlyfans:{x.A},onlyfans:1000099"}):
                 pass
             got = _mcp(tok, "creators_list", {})["structuredContent"]
-        assert "950839700124344399" not in _ids(got["accounts"], "id"), got
+        assert "1000099" not in _ids(got["accounts"], "id"), got
     finally:
         with x.ENGINE.begin() as c:
             c.execute(text("UPDATE users SET is_admin = 0 WHERE id = :u"), {"u": x.OWNER})
-            c.execute(text("DELETE FROM user_accounts WHERE account_id = '950839700124344399'"))
-            c.execute(text("DELETE FROM accounts WHERE id = '950839700124344399'"))
+            c.execute(text("DELETE FROM user_accounts WHERE account_id = '1000099'"))
+            c.execute(text("DELETE FROM accounts WHERE id = '1000099'"))
 
 
 def case_f2_legacy_parts_excludes_revoked_creator() -> None:
@@ -640,9 +640,9 @@ def case_f12_f13_f16_f17_fanout_guards() -> None:
            "accounts": {f"onlyfans:{x.A}": "s02", f"fansly:{x.A}": "s03"}}
     assert cell_fanout.owner(doc, x.A) == "s02"
     ambig = {"cells": {"s02": {"role": "data"}, "s03": {"role": "data"}},
-             "accounts": {"fansly:999999999999999999": "s02", "fanvue:999999999999999999": "s03"}}
+             "accounts": {"fansly:1000098": "s02", "fanvue:1000098": "s03"}}
     try:
-        cell_fanout.owner(ambig, "999999999999999999")
+        cell_fanout.owner(ambig, "1000098")
         raise AssertionError("expected CellDown on ambiguous multi-platform placement")
     except cell_fanout.CellDown:
         pass

@@ -40,7 +40,7 @@ OWNER_A = fx.login_owner("agency_a_owner")
 OWNER_ID, OWNER_ISSUED = auth.parse_cookie_issued(OWNER_A.cookies.get(auth.COOKIE_NAME))
 
 DEAD_FCM_EP = "native:fcm:com.inflowwww.app:" + "f" * 40
-DEAD_APNS_EP = "native:apns:tech.rawfocus.app:" + "a" * 64
+DEAD_APNS_EP = "native:apns:com.example.app:" + "a" * 64
 LIVE_FCM_EP = "native:fcm:com.inflowwww.app:" + "b" * 40
 
 _PLACEMENT_DIR = Path(tempfile.mkdtemp())
