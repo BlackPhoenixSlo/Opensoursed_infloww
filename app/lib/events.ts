@@ -1004,7 +1004,7 @@ class EventBus implements Host {
 }
 
 const MAP_SHOWN_GAP_MS = 5_000;
-const NOT_NATIVE = new Set(["*", "__error", "ping"]);
+const NOT_NATIVE = new Set(["*", "__error", "ping", "mass_queue_seed"]);
 
 function parse(raw: string): EventEnvelope {
   try {

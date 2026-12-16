@@ -77,6 +77,8 @@ import { relay, RelayError, type OFMessage } from "@/lib/relay";
 import MessagesProPage from "./page";
 import DeepLinkPage from "./[accountId]/[fanId]/page";
 
+beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_CHAT_TOGGLES_IN_SETTINGS", "0"); });
+
 
 const ACCOUNT_ID = "100000001";
 const OTHER_ACCOUNT_ID = "100000002";

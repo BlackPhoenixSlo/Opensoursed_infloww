@@ -24,7 +24,7 @@ const streamListeners = new Set<StreamFn>();
 const fire = (type: string, env: Record<string, unknown>) =>
   act(() => handlers.get(type)?.forEach((fn) => fn(env)));
 
-import { useMassMessages, useMassQueueProgress } from "@/hooks/useMassMessages";
+import { useMassMessages, useMassQueueProgress, type MassQueueSending } from "@/hooks/useMassMessages";
 import { relay } from "@/lib/relay";
 
 const relayGet = relay.get as unknown as Mock;
@@ -77,54 +77,102 @@ describe("useMassMessages", () => {
 });
 
 describe("useMassQueueProgress", () => {
-  it("tracks a listed Creator's queue from its updates, and its finish drops it and refreshes that Creator", async () => {
-    relayPost.mockResolvedValue({ account_id: "acct-1", days_back: 30, items: [], written: 1 });
+  const wrap = () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const wrapper = ({ children }: { children: ReactNode }) =>
+    const Wrapper = ({ children }: { children: ReactNode }) =>
       <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    const { result } = renderHook(() => useMassQueueProgress(["acct-1"], 30), { wrapper });
+    return Wrapper;
+  };
+  const idsOf = (list: MassQueueSending[]) => list.map((q) => [q.queueId, q.accountId, q.total, q.done]);
+
+  it("tracks a listed Creator's queue with its count, and its finish marks it done and refreshes that Creator", async () => {
+    relayPost.mockResolvedValue({ account_id: "acct-1", days_back: 30, items: [], written: 1 });
+    const { result } = renderHook(() => useMassQueueProgress(["acct-1"], { daysBack: 30 }), { wrapper: wrap() });
 
     fire("chat_queue_update", { __account_id: "acct-1", chat_queue_update: { id: 7, total: -1, pending: 23 } });
-    expect(result.current).toEqual([{ queueId: 7, accountId: "acct-1" }]);
+    expect(idsOf(result.current.sending)).toEqual([[7, "acct-1", null, false]]);
+    const startedAt = result.current.sending[0].startedAt;
     fire("chat_queue_update", { __account_id: "acct-1", chat_queue_update: { id: 7, total: 23, pending: 5 } });
-    expect(result.current).toEqual([{ queueId: 7, accountId: "acct-1" }]);
+    expect(idsOf(result.current.sending)).toEqual([[7, "acct-1", 23, false]]);
+    expect(result.current.sending[0].startedAt).toBe(startedAt);
     fire("chat_queue_update", { __account_id: "acct-9", chat_queue_update: { id: 8, total: 3, pending: 1 } });
-    expect(result.current).toHaveLength(1);
+    expect(result.current.sending).toHaveLength(1);
 
     fire("chat_queue_finish", { __account_id: "acct-1", chat_queue_finish: { id: 7, total: 23, pending: 0 } });
-    expect(result.current).toEqual([]);
+    expect(idsOf(result.current.sending)).toEqual([[7, "acct-1", 23, true]]);
+    expect(result.current.sending[0].doneAt).toEqual(expect.any(Number));
     await waitFor(() => expect(relayPost).toHaveBeenCalledWith(
       "/admin/mass-messages/refresh?account_id=acct-1&days_back=30&limit=100", undefined));
+    act(() => result.current.dispatch({ type: "dismissed", queueId: 7 }));
+    expect(result.current.sending).toEqual([]);
 
     fire("chat_queue_update", { __account_id: "acct-1", chat_queue_update: { id: 9, total: 4, pending: 4 } });
     fire("chat_queue_update", { __account_id: "acct-1", chat_queue_update: { id: 9, isCanceled: true } });
-    expect(result.current).toEqual([]);
+    expect(result.current.sending).toEqual([]);
     expect(relayPost).toHaveBeenCalledTimes(1);
 
     fire("chat_queue_update", { __account_id: "acct-1", chat_queue_update: { id: 10 } });
     fire("resync", {});
-    expect(result.current).toEqual([]);
+    expect(result.current.sending).toEqual([]);
     fire("chat_queue_update", { __account_id: "acct-1", chat_queue_update: { id: 11 } });
     act(() => streamListeners.forEach((fn) => fn({ connected: false, accounts: null })));
-    expect(result.current).toEqual([]);
+    expect(result.current.sending).toEqual([]);
+  });
+
+  it("a compose seed lists the queue before any frame; the first frame keeps one entry and its start", () => {
+    const { result } = renderHook(() => useMassQueueProgress(["acct-1"]), { wrapper: wrap() });
+    fire("mass_queue_seed", { __account_id: "acct-9", mass_queue_seed: { id: 6 } });
+    fire("mass_queue_seed", { __account_id: "acct-1", mass_queue_seed: { id: "7" } });
+    expect(result.current.sending).toEqual([]);
+    fire("mass_queue_seed", { __account_id: "acct-1", mass_queue_seed: { id: 7 } });
+    expect(idsOf(result.current.sending)).toEqual([[7, "acct-1", null, false]]);
+    const startedAt = result.current.sending[0].startedAt;
+    fire("chat_queue_update", { __account_id: "acct-1", chat_queue_update: { id: 7, total: -1, pending: 9 } });
+    expect(idsOf(result.current.sending)).toEqual([[7, "acct-1", null, false]]);
+    expect(result.current.sending[0].startedAt).toBe(startedAt);
+  });
+
+  it("without the refresh option a finish does not refresh the Creator", async () => {
+    const { result } = renderHook(() => useMassQueueProgress(["acct-1"]), { wrapper: wrap() });
+    fire("chat_queue_update", { __account_id: "acct-1", chat_queue_update: { id: 7, total: 2 } });
+    fire("chat_queue_finish", { __account_id: "acct-1", chat_queue_finish: { id: 7, total: 2 } });
+    expect(idsOf(result.current.sending)).toEqual([[7, "acct-1", 2, true]]);
+    await Promise.resolve();
+    expect(relayPost).not.toHaveBeenCalled();
   });
 
   it("a Cell's resync or drop clears only its Creators' queues", () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    const { result } = renderHook(() => useMassQueueProgress(["a1", "b1"], 30), { wrapper });
+    const { result } = renderHook(() => useMassQueueProgress(["a1", "b1"]), { wrapper: wrap() });
     const both = () => {
       fire("chat_queue_update", { __account_id: "a1", chat_queue_update: { id: 1 } });
       fire("chat_queue_update", { __account_id: "b1", chat_queue_update: { id: 2 } });
     };
     both();
     fire("resync", { accounts: ["b1"], cell: "s02", data_gen: 3 });
-    expect(result.current).toEqual([{ queueId: 1, accountId: "a1" }]);
+    expect(idsOf(result.current.sending)).toEqual([[1, "a1", null, false]]);
     both();
     act(() => streamListeners.forEach((fn) => fn({ connected: false, accounts: ["a1"] })));
-    expect(result.current).toEqual([{ queueId: 2, accountId: "b1" }]);
+    expect(idsOf(result.current.sending)).toEqual([[2, "b1", null, false]]);
     act(() => streamListeners.forEach((fn) => fn({ connected: true, accounts: ["b1"] })));
-    expect(result.current).toEqual([{ queueId: 2, accountId: "b1" }]);
+    expect(idsOf(result.current.sending)).toEqual([[2, "b1", null, false]]);
+  });
+
+  it("a canceled finish frame drops the queue instead of marking it sent", () => {
+    const { result } = renderHook(() => useMassQueueProgress(["a1"]), { wrapper: wrap() });
+    fire("chat_queue_update", { __account_id: "a1", chat_queue_update: { id: 7, total: 2 } });
+    fire("chat_queue_finish", { __account_id: "a1", chat_queue_finish: { id: 7, total: 2, isCanceled: true } });
+    expect(result.current.sending).toEqual([]);
+  });
+
+  it("switching Creator scope drops the old scope's queues", () => {
+    const { result, rerender } = renderHook(({ ids }: { ids: string[] }) => useMassQueueProgress(ids), {
+      wrapper: wrap(), initialProps: { ids: ["a1", "b1"] },
+    });
+    fire("chat_queue_update", { __account_id: "a1", chat_queue_update: { id: 1, total: 3 } });
+    fire("chat_queue_update", { __account_id: "b1", chat_queue_update: { id: 2, total: 4 } });
+    rerender({ ids: ["b1"] });
+    expect(idsOf(result.current.sending)).toEqual([[2, "b1", 4, false]]);
+    rerender({ ids: ["a1", "b1"] });
+    expect(idsOf(result.current.sending)).toEqual([[2, "b1", 4, false]]);
   });
 });

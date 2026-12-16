@@ -8,11 +8,16 @@ import {
   type QueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, type Dispatch } from "react";
 
-import { eventBus, type EventEnvelope } from "@/lib/events";
+import { eventBus } from "@/lib/events";
 import { relay, type VaultFiles } from "@/lib/relay";
 import { CREATOR_POOL, settlePool } from "@/lib/settlePool";
+
+import {
+  INITIAL_PROGRESS, massQueueProgressReducer, queueFrameAction, queueSeedAction, sendingList,
+  type Action, type MassQueueSending,
+} from "./massQueueProgress";
 
 const KEY_PREFIX = "mass-messages";
 
@@ -152,70 +157,65 @@ export function useRefreshMassMessages() {
   });
 }
 
-export interface MassQueueSending {
-  queueId: number;
-  accountId: string;
-}
+export type { MassQueueSending } from "./massQueueProgress";
 
-interface QueueFrame {
-  id?: number;
-  isCanceled?: boolean;
-}
-
-export function useMassQueueProgress(accountIds: string[], daysBack: number, limit = 100): MassQueueSending[] {
+export function useMassQueueProgress(
+  accountIds: readonly string[],
+  refresh?: { daysBack: number; limit?: number },
+): { sending: MassQueueSending[]; dispatch: Dispatch<Action> } {
   const qc = useQueryClient();
-  const [inFlight, setInFlight] = useState<Map<number, MassQueueSending>>(() => new Map());
-  const scope = useRef({ accountIds, daysBack, limit });
+  const [state, dispatch] = useReducer(massQueueProgressReducer, INITIAL_PROGRESS);
+  const scope = useRef({ accountIds, refresh });
   useEffect(() => {
-    scope.current = { accountIds, daysBack, limit };
+    scope.current = { accountIds, refresh };
   });
 
   useEffect(() => {
-    const frameOf = (env: EventEnvelope, type: string) => {
-      const accountId = env.__account_id;
-      const f = env[type] as QueueFrame | undefined;
-      if (!accountId || !scope.current.accountIds.includes(accountId) || typeof f?.id !== "number") return null;
-      return { accountId, queueId: f.id, f };
-    };
-    const drop = (queueId: number) => setInFlight((m) => {
-      if (!m.has(queueId)) return m;
-      const next = new Map(m);
-      next.delete(queueId);
-      return next;
-    });
-    // No count while sending: an update frame's total/pending are untrustworthy (the first carries total -1).
-    const offUpdate = eventBus.on("chat_queue_update", (env) => {
-      const got = frameOf(env, "chat_queue_update");
-      if (!got) return;
-      if (got.f.isCanceled) return drop(got.queueId);
-      setInFlight((m) => (m.has(got.queueId)
-        ? m
-        : new Map(m).set(got.queueId, { queueId: got.queueId, accountId: got.accountId })));
-    });
-    const offFinish = eventBus.on("chat_queue_finish", (env) => {
-      const got = frameOf(env, "chat_queue_finish");
-      if (!got) return;
-      drop(got.queueId);
-      const { daysBack: days, limit: max } = scope.current;
-      void refreshAccount(got.accountId, days, max)
+    const onFrame = (kind: "chat_queue_update" | "chat_queue_finish") => eventBus.on(kind, (env) => {
+      const action = queueFrameAction(env, kind, scope.current.accountIds, Date.now());
+      if (!action) return;
+      dispatch(action);
+      const opt = scope.current.refresh;
+      if (action.type !== "finished" || !opt) return;
+      void refreshAccount(action.accountId, opt.daysBack, opt.limit ?? 100)
         .catch(() => undefined)
-        .then(() => qc.invalidateQueries({ queryKey: [KEY_PREFIX, got.accountId] }));
+        .then(() => qc.invalidateQueries({ queryKey: [KEY_PREFIX, action.accountId] }));
     });
-    const clear = (accounts: readonly string[] | null) => setInFlight((m) => {
-      const next = new Map([...m].filter(([, q]) => accounts !== null && !accounts.includes(q.accountId)));
-      return next.size === m.size ? m : next;
+    const offUpdate = onFrame("chat_queue_update");
+    const offFinish = onFrame("chat_queue_finish");
+    const offSeed = eventBus.on("mass_queue_seed", (env) => {
+      const action = queueSeedAction(env, scope.current.accountIds, Date.now());
+      if (action) dispatch(action);
     });
+    const clear = (accounts: readonly string[] | null) => dispatch({ type: "cleared", accounts });
     const offResync = eventBus.on("resync", (env) => clear(Array.isArray(env.accounts) ? env.accounts.map(String) : null));
     const offState = eventBus.onStreamState((c) => { if (!c.connected) clear(c.accounts); });
     return () => {
       offUpdate();
       offFinish();
+      offSeed();
       offResync();
       offState();
     };
   }, [qc]);
 
-  return [...inFlight.values()];
+  const scopeKey = accountIds.join("\n");
+  useEffect(() => {
+    dispatch({ type: "scoped", accounts: scopeKey ? scopeKey.split("\n") : [] });
+  }, [scopeKey]);
+
+  const expiring = state.queues.size > 0;
+  useEffect(() => {
+    if (!expiring) return;
+    const id = window.setInterval(() => dispatch({ type: "expired", at: Date.now() }), 60_000);
+    return () => window.clearInterval(id);
+  }, [expiring]);
+
+  const sending = useMemo(
+    () => sendingList(state).filter((q) => scopeKey.split("\n").includes(q.accountId)),
+    [state, scopeKey],
+  );
+  return { sending, dispatch };
 }
 
 export async function cancelMassMessage(

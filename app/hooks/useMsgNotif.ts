@@ -14,6 +14,7 @@ import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { resolveChatTarget, type ChatMessageEvent } from "@/hooks/useInboxRealtime";
 import { alertFresh } from "@/lib/alertFresh";
+import { chatTogglesInSettings } from "@/lib/chatToggles";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { INBOX_GROUP_EVENT, inboxGroupStorageKey } from "@/lib/inboxGroupPicks";
@@ -21,13 +22,18 @@ import { platformOn } from "@/lib/notifSettings";
 import { splitInboxKey } from "@/lib/splitInbox";
 import { createStoredValue, readStored, subscribeToStorage } from "@/lib/storageSync";
 
-export const { read: readMsgNotifOn, use: useMsgNotifOn } = createStoredValue<boolean>(
+const msgNotifStored = createStoredValue<boolean>(
   "chatterly:msg-notif:v1",
   "chatterly-msg-notif-change",
   true,
   (raw) => raw !== "0",
   (on) => (on ? "1" : "0"),
 );
+export const readMsgNotifOn = (): boolean => chatTogglesInSettings() || msgNotifStored.read();
+export function useMsgNotifOn(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = msgNotifStored.use();
+  return [chatTogglesInSettings() || on, setOn];
+}
 
 function chatOpen(qc: QueryClient, aid: string, fanId: FanId): boolean {
   return qc.getQueryCache().findAll({ queryKey: ["messages", aid] })

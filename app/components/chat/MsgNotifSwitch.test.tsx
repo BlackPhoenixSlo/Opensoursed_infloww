@@ -1,7 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
+import { readMsgNotifOn } from "@/hooks/useMsgNotif";
 import { MsgNotifSwitch } from "./MsgNotifSwitch";
+
+beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_CHAT_TOGGLES_IN_SETTINGS", "0"); });
 
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
@@ -18,5 +21,13 @@ describe("MsgNotifSwitch", () => {
     unmount();
     render(<MsgNotifSwitch />);
     expect(screen.getByRole("switch", { name: "Pop notifications" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("with the toggles in Settings, PopNotif reads on even if this browser switched it off", () => {
+    window.localStorage.setItem("chatterly:msg-notif:v1", "0");
+    vi.stubEnv("NEXT_PUBLIC_CHAT_TOGGLES_IN_SETTINGS", "");
+    expect(readMsgNotifOn()).toBe(true);
+    render(<MsgNotifSwitch />);
+    expect(screen.getByRole("switch", { name: "Pop notifications" })).toHaveAttribute("aria-checked", "true");
   });
 });

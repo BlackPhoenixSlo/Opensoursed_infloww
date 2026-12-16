@@ -86,6 +86,8 @@ import { CreatorTabs as CreatorTabsView } from "./CreatorTabs";
 import { WindowHeader } from "./WindowHeader";
 import { STREAM_REOPEN_GRACE_MS, useCreatorTabs, useShownCreatorTabs, useTwoRows } from "./useCreatorTabs";
 
+beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_CHAT_TOGGLES_IN_SETTINGS", "0"); });
+
 /* ── fixtures ───────────────────────────────────────────────────────────── */
 
 // The relay's account order is Zed, Amy, Max. It is neither alphabetical nor
@@ -180,6 +182,13 @@ const fanListReads = (accountId: string) =>
     path.startsWith("/api/of/v2/chats?") && ctx?.accountId === accountId);
 
 describe("CreatorTabs", () => {
+  it("hides the sort button once Order models lives in Settings", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CHAT_TOGGLES_IN_SETTINGS", "");
+    renderStrip();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    expect(screen.queryByRole("button", { name: "Sort creator tabs" })).toBeNull();
+  });
+
   it("scrolls inside itself and contains its sr-only text, so a long strip never widens the page", async () => {
     renderStrip();
     const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread" });

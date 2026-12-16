@@ -56,7 +56,7 @@ export default function MassMessagesTab() {
   const { rows: loaded, perCreator, isLoading, isFetching, error, queries, limit } = useMassMessages(accountIds, { daysBack });
   const cancelM = useCancelMassMessage();
   const refreshM = useRefreshMassMessages();
-  const sending = useMassQueueProgress(accountIds, daysBack);
+  const { sending } = useMassQueueProgress(accountIds, { daysBack });
   const reportTz = useAppliedSettings().data?.preferences?.report_tz ?? null;
   const rows = useMemo(() => filterMassRows(loaded, filter.applied, reportTz), [loaded, filter.applied, reportTz]);
 
@@ -244,7 +244,7 @@ export default function MassMessagesTab() {
           <FailLine text={LOAD_FAILED} detail={error.message} onRetry={() => queries.forEach((q) => q.refetch())} />
         )}
         {refreshM.error && <FailLine text={REFRESH_FAILED} detail={refreshM.error.message} onRetry={refresh} />}
-        {sending.map((q) => (
+        {sending.filter((q) => !q.done).map((q) => (
           <div key={q.queueId} role="status" className="text-[14px] text-fg-dim mb-3">
             {accountName(q.accountId)}: Sending…
           </div>

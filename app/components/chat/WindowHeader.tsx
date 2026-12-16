@@ -15,6 +15,7 @@ import { useTwoRows } from "./useCreatorTabs";
 import type { RowsPref } from "./stripLayout";
 import { HeaderTranslate } from "./HeaderTranslate";
 import { MsgNotifSwitch } from "./MsgNotifSwitch";
+import { chatTogglesInSettings } from "@/lib/chatToggles";
 import { AllModelsTab } from "./MessagesProExtras";
 
 const G = MP.windowHeader;
@@ -106,7 +107,7 @@ function HeaderControls({ actions, translate, rows }: {
       <div data-testid="mp-header-toggles"
         className={stacked ? cn(O.toggleGrid, "grid grid-cols-2 justify-items-center") : cn(G.right, "flex items-center")}>
         {rows && <RowsSwitch pref={rows.pref} twoRows={rows.twoRows} setTwoRows={rows.setTwoRows} />}
-        {stacked ? (
+        {chatTogglesInSettings() ? <SfwSwitch /> : stacked ? (
           <>
             <RailSwitch />
             <SfwSwitch />

@@ -19,6 +19,7 @@ import { useSettingsBlob } from "@/lib/settingsBlob";
 import { BlobNotes, Field, FieldSelect, Section, SettingsPanel, ToggleRow } from "@/components/settings/SettingsPanel";
 import { SaveRow } from "@/components/settings/StickySaveBar";
 import PlatformSwitches from "@/components/settings/PlatformSwitches";
+import ChatTogglesSection from "@/components/settings/ChatTogglesSection";
 
 type Preferences = {
   report_tz: string;
@@ -115,6 +116,7 @@ export default function PreferencesTab() {
           onChange={(hide_trial_popup) => blob.set({ hide_trial_popup })}
         />
       </Section>
+      <ChatTogglesSection />
       <PlatformSwitches />
       <BlobNotes note={blob.save.gateNote} q={blob.query} />
     </SettingsPanel>

@@ -33,6 +33,7 @@ export type CreatorSort = "custom" | "unread" | "az" | "za";
 
 const SORTS: readonly CreatorSort[] = ["custom", "unread", "az", "za"];
 
+
 export function sortTabs(open: AccountMeta[], sort: CreatorSort, unreadOf: (id: string) => number): AccountMeta[] {
   if (sort === "custom") return open;
   const name = (a: AccountMeta) => a.nickname || a.id;
@@ -146,6 +147,14 @@ export function useTwoRows() {
   }, [update]);
   const pref: RowsPref = saved.oneRow ? "one" : saved.twoRows ? "two" : "auto";
   return { pref, setTwoRows };
+}
+
+export function useCreatorSort(): { sort: CreatorSort; setSort: (sort: CreatorSort) => void; ready: boolean } {
+  const { saved, update, storageKey } = useSavedTabs();
+  const setSort = useCallback((sort: CreatorSort) => {
+    update(({ sort: _sort, ...rest }) => (sort === "custom" ? rest : { ...rest, sort }));
+  }, [update]);
+  return { sort: saved.sort ?? "custom", setSort, ready: storageKey !== null };
 }
 
 export function useCreatorTabs(): CreatorTabsStore {

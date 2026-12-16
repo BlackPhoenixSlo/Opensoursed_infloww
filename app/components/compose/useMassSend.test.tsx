@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 
+import { eventBus } from "@/lib/events";
 import { makeTestQueryClient } from "@/test-utils";
 
 import { initMassForm, type MassForm } from "./massMessageReducer";
@@ -112,4 +113,58 @@ it.each([
     employeeId: 1, onClose: vi.fn(), isEligible: () => true,
   }), { wrapper });
   await expect(act(() => result.current.mutateAsync(["fv1"]))).rejects.toThrow(want);
+});
+
+describe("useMassSend seeds the in-flight queue", () => {
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={makeTestQueryClient()}>{children}</QueryClientProvider>
+  );
+  const run = async (form: MassForm, targets: string[]) => {
+    const seeds: { __account_id: string; mass_queue_seed: { id: number } }[] = [];
+    const off = eventBus.on("mass_queue_seed", (env) => { seeds.push(env as (typeof seeds)[number]); });
+    const onClose = vi.fn();
+    const { result } = renderHook(() => useMassSend({
+      form, dispatch: vi.fn(), online: false, invalid: null, employeeId: 1, onClose, isEligible: () => true,
+    }), { wrapper });
+    const ok = await act(() => result.current.mutateAsync(targets));
+    off();
+    return { seeds, ok, onClose };
+  };
+  const seed = (acct: string, id: number) => ({ __account_id: acct, mass_queue_seed: { id } });
+  const numberedIds = () => {
+    let next = 100;
+    postSpy.mockImplementation(async () => ({ id: next++ }));
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("one Creator with an extra GIF seeds each part's queue id", async () => {
+    numberedIds();
+    const gifs = ["g0", "g1"].map((id) => ({ id, title: id })) as MassForm["pickedGifs"];
+    const { seeds } = await run({ ...initMassForm("of1"), text: "hi", pickedGifs: gifs }, ["of1"]);
+    expect(seeds).toEqual([seed("of1", 100), seed("of1", 101)]);
+  });
+
+  it("All-models seeds once per Creator", async () => {
+    postSpy.mockImplementation(async (_p, _b, ctx) => ({ id: (ctx as { accountId: string }).accountId === "of1" ? 1 : 2 }));
+    const { seeds } = await run({ ...initMassForm(), allModels: true, text: "hi" }, ["of1", "of2"]);
+    expect([...seeds].sort((a, b) => a.mass_queue_seed.id - b.mass_queue_seed.id)).toEqual([seed("of1", 1), seed("of2", 2)]);
+  });
+
+  it.each<[string, Partial<MassForm>, object]>([
+    ["scheduled", { schedule: "2099-01-01T10:00" }, { id: 5 }],
+    ["missing id", {}, {}],
+    ["non-numeric id", {}, { id: "5" }],
+  ])("%s does not seed", async (_n, patch, resp) => {
+    postSpy.mockImplementation(async () => resp);
+    expect((await run({ ...initMassForm("of1"), text: "hi", ...patch }, ["of1"])).seeds).toEqual([]);
+  });
+
+  it("a throwing seed never fails the paid send", async () => {
+    numberedIds();
+    vi.spyOn(eventBus, "emit").mockImplementation(() => { throw new Error("listener blew up"); });
+    const { ok, onClose } = await run({ ...initMassForm("of1"), text: "hi" }, ["of1"]);
+    expect(ok).toBe(true);
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalled();
+  });
 });

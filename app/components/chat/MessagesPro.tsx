@@ -15,6 +15,7 @@ import { createPressHold } from "@/components/chat/pressHold";
 import { FAN_TABS_FULL_LABEL, fanTabKey, useFanTabs, useFanTabsCloseRule, type FanTab } from "@/components/chat/useFanTabs";
 import { ThreadEmptyState } from "@/components/chat/ThreadEmptyState";
 import { MsgNotifSwitch } from "@/components/chat/MsgNotifSwitch";
+import { chatTogglesInSettings } from "@/lib/chatToggles";
 import { WindowHeader } from "@/components/chat/WindowHeader";
 import { useCreatorTabs } from "@/components/chat/useCreatorTabs";
 import { ScopeSelect } from "@/components/shell/ScopeSelect";
@@ -317,7 +318,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       {!desktop && !selected && (
         <div className="shrink-0 px-2 py-1.5 border-b border-[var(--inf-rule,var(--color-border))] flex items-center gap-2">
           <div className="min-w-0 flex-1"><ScopeSelect accounts={accounts} pickAll={pickAll} /></div>
-          <MsgNotifSwitch />
+          {!chatTogglesInSettings() && <MsgNotifSwitch />}
         </div>
       )}
       <div className="flex-1 min-h-0 lg:flex">

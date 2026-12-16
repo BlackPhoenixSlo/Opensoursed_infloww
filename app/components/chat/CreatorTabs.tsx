@@ -26,6 +26,8 @@ import { CreatorList, MarkDot } from "./CreatorList";
 import { circleTitle, type RedCircle } from "./redCircle";
 import { OweMiniBadge, UnreadMiniBadge } from "./UnreadMiniBadge";
 import { useCreatorTabs, useShownCreatorTabs, type CreatorSort, type CreatorTabsStore } from "./useCreatorTabs";
+import { chatTogglesInSettings } from "@/lib/chatToggles";
+import { CREATOR_SORT_LABEL } from "./creatorSort";
 import { useFanListMenu } from "./useFanListMenu";
 import { NO_CHATTER_TITLE, NO_MARK, NOBODY_TITLE, type WatchMark } from "./watchMark";
 import { stripLayout, TAB_MAX_PX, useStripWidth, type Density, type RowsPref } from "./stripLayout";
@@ -141,9 +143,11 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
   return (
     <>
       {missing?.length > 0 && <MissingCells cells={missing} />}
-      <div data-testid="mp-tab-tools" className={cn("self-center flex items-center", rows === 2 && O.tabToolsStacked)}>
-        <SortTabs sort={sort} onSort={setSort} />
-      </div>
+      {!chatTogglesInSettings() && (
+        <div data-testid="mp-tab-tools" className={cn("self-center flex items-center", rows === 2 && O.tabToolsStacked)}>
+          <SortTabs sort={sort} onSort={setSort} />
+        </div>
+      )}
       <div ref={strip.ref} role="tablist" aria-label="Creator tabs" data-density={density} data-rows={rows}
         data-more={strip.more || undefined}
         onScroll={strip.measure}
@@ -341,12 +345,7 @@ const CreatorTab = memo(function CreatorTab({
   );
 }, sameTabProps);
 
-const SORT_LABEL: Record<CreatorSort, string> = {
-  custom: "Custom order",
-  unread: "Most unread first",
-  az: "A – Z",
-  za: "Z – A",
-};
+const SORT_LABEL = CREATOR_SORT_LABEL;
 
 function SortTabs({ sort, onSort }: { sort: CreatorSort; onSort: (sort: CreatorSort) => void }) {
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();

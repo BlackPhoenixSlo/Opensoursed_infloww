@@ -53,3 +53,17 @@ describe("WindowHeader data-strip-rows", () => {
     expect(region.className).toContain("h-11");
   });
 });
+
+describe("WindowHeader toggles", () => {
+  it("drops BoxNotif and PopNotif once they live in Settings; the flag set to 0 brings them back", () => {
+    vi.stubEnv("NEXT_PUBLIC_CHAT_TOGGLES_IN_SETTINGS", "");
+    const { unmount } = render(<WindowHeader actions={null} accountId={null} />);
+    expect(screen.queryByRole("switch", { name: "Box notifications" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Notifications switches" })).toBeNull();
+    unmount();
+    vi.stubEnv("NEXT_PUBLIC_CHAT_TOGGLES_IN_SETTINGS", "0");
+    render(<WindowHeader actions={null} accountId={null} />);
+    expect(screen.getByRole("switch", { name: "Box notifications" })).toBeTruthy();
+    vi.unstubAllEnvs();
+  });
+});

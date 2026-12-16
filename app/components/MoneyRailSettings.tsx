@@ -11,7 +11,7 @@ import {
   type Surface,
 } from "@/lib/moneyRailStorage";
 
-const SURFACE_LABELS: Record<Surface, string> = {
+export const SURFACE_LABELS: Record<Surface, string> = {
   inbox: "Inbox",
   popup: "Solo chat",
   group: "Group tab",

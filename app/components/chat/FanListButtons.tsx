@@ -7,11 +7,14 @@ import { Users } from "lucide-react";
 import { NotificationBell, type OpenNotificationFan } from "@/components/NotificationBell";
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
 import { useScope } from "@/contexts/ScopeContext";
+import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { useCanOrFallback } from "@/hooks/useCan";
 import { useOnlineCapableIds } from "@/hooks/useOnlineSubscribers";
+import { cellMode } from "@/lib/cellFlag";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
+import { MassSendingCards } from "./MassSendingCard";
 import type { FanTab } from "./useFanTabs";
 
 const onlineFansPanelMod = lazyModule(() => import("./OnlineFansPanel"));
@@ -32,6 +35,9 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
   const creatorId = scope.kind === "model" ? scope.accountId : null;
   const canMassMessage = useCanOrFallback(creatorId, "mass_message");
   const accountIds = useMemo(() => creatorId ? [creatorId] : rowAccountIds, [creatorId, rowAccountIds]);
+  const accounts = usePlatformAccounts(undefined, cellMode());
+  const scopedSig = creatorId ?? accounts.map((a) => a.id).join("\n");
+  const scopedIds = useMemo(() => (scopedSig ? scopedSig.split("\n") : []), [scopedSig]);
   const canReadOnline = useOnlineCapableIds(accountIds).length > 0;
   const canMessageAll = creatorId && canReadOnline && canMassMessage;
   const open = canReadOnline && shown === "online";
@@ -52,38 +58,41 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
   }, [open]);
 
   return (
-    <div className={cn(G.buttons, "relative flex")}>
-      <div ref={ref} className="flex flex-1">
-        {canReadOnline && <button
-          type="button"
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          onPointerEnter={() => preloadQuietly(onlineFansPanelMod)}
-          onFocus={() => preloadQuietly(onlineFansPanelMod)}
-          onClick={() => setShown(open ? null : "online")}
-          title="Fans online now"
-          className={cn(
-            G.button, open && G.buttonPressed,
-            "relative flex flex-1 items-center justify-center bg-accent text-white hover:bg-accent-hover ring-fg",
+    <div>
+      <MassSendingCards accountIds={scopedIds} />
+      <div className={cn(G.buttons, "relative flex")}>
+        <div ref={ref} className="flex flex-1">
+          {canReadOnline && <button
+            type="button"
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            onPointerEnter={() => preloadQuietly(onlineFansPanelMod)}
+            onFocus={() => preloadQuietly(onlineFansPanelMod)}
+            onClick={() => setShown(open ? null : "online")}
+            title="Fans online now"
+            className={cn(
+              G.button, open && G.buttonPressed,
+              "relative flex flex-1 items-center justify-center bg-accent text-white hover:bg-accent-hover ring-fg",
+            )}
+          >
+            <Users aria-hidden className={G.buttonIcon} />
+            Online Fans
+          </button>}
+          {open && onlinePanel && (
+            <onlinePanel.OnlineFansPanel
+              className={PANEL}
+              accountIds={accountIds}
+              showCreator={!creatorId}
+              onOpenFan={(tab) => { setShown(null); onOpenOnlineFan(tab); }}
+              onMessageAll={canMessageAll ? () => setShown("compose") : undefined}
+            />
           )}
-        >
-          <Users aria-hidden className={G.buttonIcon} />
-          Online Fans
-        </button>}
-        {open && onlinePanel && (
-          <onlinePanel.OnlineFansPanel
-            className={PANEL}
-            accountIds={accountIds}
-            showCreator={!creatorId}
-            onOpenFan={(tab) => { setShown(null); onOpenOnlineFan(tab); }}
-            onMessageAll={canMessageAll ? () => setShown("compose") : undefined}
-          />
+        </div>
+        <NotificationBell variant="messages-pro" onOpenFan={onOpenFan} classNames={BELL} />
+        {shown === "compose" && creatorId && canMessageAll && (
+          <LazyMassMessageComposer mode="online" forcedAccountId={creatorId} onClose={() => setShown(null)} />
         )}
       </div>
-      <NotificationBell variant="messages-pro" onOpenFan={onOpenFan} classNames={BELL} />
-      {shown === "compose" && creatorId && canMessageAll && (
-        <LazyMassMessageComposer mode="online" forcedAccountId={creatorId} onClose={() => setShown(null)} />
-      )}
     </div>
   );
 }

@@ -11,6 +11,8 @@ import {
   type NotifSettings,
 } from "@/lib/notifSettings";
 
+beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_CHAT_TOGGLES_IN_SETTINGS", "0"); });
+
 let readNotifHistory: typeof readFirstHistory = readFirstHistory;
 
 let mockSettings: NotifSettings;

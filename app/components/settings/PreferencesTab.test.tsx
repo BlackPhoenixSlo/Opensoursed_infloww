@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
+vi.mock("@/components/settings/ChatTogglesSection", () => ({ default: () => null }));
 import { jsonRes, renderWithProviders } from "@/test-utils";
 import PreferencesTab from "@/components/settings/PreferencesTab";
 

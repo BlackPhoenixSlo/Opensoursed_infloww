@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { resolveSmartLists } from "@/hooks/useSmartLists";
 import { newOpId } from "@/lib/opId";
+import { eventBus } from "@/lib/events";
 import { PLATFORM_NAME } from "@/lib/platformTable";
 import { relay } from "@/lib/relay";
 import { recordSchedule } from "@/lib/scheduleHistory";
@@ -15,6 +16,15 @@ import {
 
 const listGap = (platform: string) =>
   `${platform} won't let us read one of the lists you picked, so nothing was sent. Pick other lists and try again.`;
+
+function seedQueue(accountId: string, resp: unknown) {
+  const id = (resp as { id?: unknown } | null)?.id;
+  if (typeof id !== "number") return;
+  // The POST already landed: a throw here would read as a failed send and invite a paid double-send.
+  try {
+    eventBus.emit("mass_queue_seed", { __account_id: accountId, mass_queue_seed: { id } });
+  } catch { }
+}
 
 export function useMassSend({
   form, dispatch, online, invalid, employeeId, onClose, isEligible,
@@ -44,6 +54,7 @@ export function useMassSend({
       throw e;
     });
     if (schedule) recordSchedule(forAccountId, schedule);
+    else seedQueue(forAccountId, resp);
     return resp;
   }
 
