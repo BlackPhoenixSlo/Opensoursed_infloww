@@ -17,6 +17,7 @@ import assistant_api
 import assistant_edit
 import assistant_full_ai
 import llm_client
+import relay_cache
 import relay_hooks
 import report_recipe_decide as rd
 from assistant_report import (EXPORT_NOT_ALLOWED_ANSWER, REPORT_WORD, ReportCtx, export_summary, report_ctx,
@@ -60,6 +61,8 @@ NAME_MAX = 80
 NOTE_MAX = 200
 MAX_NOTES = 6
 LISTS_TIMEOUT_S = 8.0
+LISTS_CACHE_NS = "assistant_lists"
+LISTS_CACHE_TTL_S = 120.0
 DEFAULT_NAME = "Auto mass"
 
 SYSTEM_IDS = ("fans", "following")
@@ -1132,9 +1135,14 @@ async def _read_lists(account_id: str) -> list[dict] | None:
         client = client_pool.get(account_id)
         return of_paging.page_all(
             lambda off: client.get_lists(limit=of_paging.LIST_PAGE, offset=off))
-    try:
+
+    async def _fetch() -> list[dict]:
         rows = await asyncio.wait_for(asyncio.to_thread(_blocking), LISTS_TIMEOUT_S)
         return [r for r in rows if isinstance(r, dict)]
+
+    try:
+        return await relay_cache.get_or_fetch(
+            LISTS_CACHE_NS, account_id, (), LISTS_CACHE_TTL_S, _fetch)
     except Exception:
         log.warning("assistant_draft: lists read failed account=%s", account_id, exc_info=True)
         return None

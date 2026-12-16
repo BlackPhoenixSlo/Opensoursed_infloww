@@ -115,13 +115,18 @@ export function createWebPushRuntime(
     }
   }
 
+  function subKey(sub: PushSubscription, prefs: ReturnType<typeof pushBody>): string {
+    const keys = sub.toJSON().keys ?? {};
+    return JSON.stringify([sub.endpoint, keys.p256dh, keys.auth, prefs]);
+  }
+
   function putSub(sub: PushSubscription, settings: NotifSettings, gen: number): Promise<string> {
     if (gen !== generation) return Promise.reject(new Error(LOGGED_OUT));
     const keys = sub.toJSON().keys ?? {};
     const prefs = pushBody(settings);
     return put(relay.put<{ id: string }>("/push/subscription", {
       endpoint: sub.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, ...prefs,
-    }), JSON.stringify(prefs), gen);
+    }), subKey(sub, prefs), gen);
   }
 
   const applicationServerKey = (k: Uint8Array<ArrayBuffer>) => ({ userVisibleOnly: true, applicationServerKey: k });
@@ -132,7 +137,7 @@ export function createWebPushRuntime(
     set({ id: null, failed: reason });
   }
 
-  async function syncNow(settings: NotifSettings, gen: number): Promise<void> {
+  async function syncNow(settings: NotifSettings, gen: number, forced: boolean): Promise<void> {
     const k = await ready();
     let sub = await k.reg.pushManager.getSubscription();
     stale = staleOf(sub, k.key);
@@ -141,6 +146,7 @@ export function createWebPushRuntime(
       return;
     }
     sub ??= await k.reg.pushManager.subscribe(applicationServerKey(k.key));
+    if (!forced && current(subKey(sub, pushBody(settings)))) return;
     await putSub(sub, settings, gen);
   }
 
@@ -178,8 +184,7 @@ export function createWebPushRuntime(
     },
     async sync(settings, gen, forced) {
       if (Notification.permission !== "granted") return;
-      if (!forced && current(JSON.stringify(pushBody(settings)))) return;
-      await syncNow(settings, gen);
+      await syncNow(settings, gen, forced);
     },
     async show(title, options) {
       await (await registration()).showNotification(title, options);

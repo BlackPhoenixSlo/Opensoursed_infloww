@@ -77,7 +77,7 @@ def call(kind: str, method: str, path: str, *, port=None, body=None, headers=Non
 def send(kind: str, text: str, *, port=None, extra=None):
     anchor = f"{kind}-{uuid.uuid4().hex}"
     h = {"x-account-id": ACCOUNT, "x-op-id": anchor, **(extra or {})}
-    status, _ = call(kind, "POST", SEND, port=port, body={"text": text}, headers=h, anchor=anchor)
+    status, _ = call(kind, "POST", SEND, port=port, body={"text": f"{text} [op:{anchor}]"}, headers=h, anchor=anchor)
     return anchor, status
 
 

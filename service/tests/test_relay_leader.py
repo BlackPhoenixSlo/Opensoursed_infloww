@@ -468,3 +468,114 @@ def test_recovery_rereads_purges_at_acquisition(tmp_path):
         await account_purge.clear_mark(still)
 
     asyncio.run(run())
+
+
+def test_lock_path_scopes_non_default_dbs_and_keeps_chatterly_compat(tmp_path):
+    assert relay_leader.lock_path(f"sqlite:///{tmp_path / 'chatterly.db'}") == str(tmp_path / relay_leader.FILE)
+    a = relay_leader.lock_path(f"sqlite:///{tmp_path / 'a.db'}")
+    b = relay_leader.lock_path(f"sqlite:///{tmp_path / 'b.db'}")
+    assert a != b and a.endswith("relay-leader-a.db.lock") and b.endswith("relay-leader-b.db.lock")
+
+
+def test_leader_flag_stays_false_until_takeover_completes(tmp_path):
+    lock = tmp_path / relay_leader.FILE
+    seen_during: list[tuple[bool, bool]] = []
+
+    async def on_acquire():
+        seen_during.append((relay_leader.is_leader(), relay_leader.is_follower()))
+
+    async def run():
+        relay_leader.start(str(lock), on_acquire)
+        await asyncio.wait_for(relay_leader._task, 5)
+        assert seen_during == [(False, False)]
+        assert relay_leader.is_leader() is True and relay_leader.is_follower() is False
+
+    asyncio.run(run())
+
+
+def test_readyz_goes_red_when_boot_or_db_failed():
+    async def run():
+        async with _client() as c:
+            assert (await c.get("/readyz")).status_code == 200
+            server._boot_failed = True
+            try:
+                assert (await c.get("/readyz")).status_code == 503
+            finally:
+                server._boot_failed = False
+            send_ops.mark_db_failed()
+            try:
+                assert (await c.get("/readyz")).status_code == 503
+            finally:
+                send_ops._db_failed = False
+            assert (await c.get("/readyz")).status_code == 200
+
+    asyncio.run(run())
+
+
+def test_cross_process_stamp_propagates_kill_switch_and_deactivation():
+    import account_health
+    import runtime_switches
+    aid = f"xproc{uuid.uuid4().hex[:8]}"
+
+    async def run():
+        await server.db_init()
+        await runtime_switches.load()
+        await account_health.load_write_gate()
+        assert runtime_switches.on("FULL_AI_CHAT_OFF") is False
+        assert account_health.refuses_writes(aid) is False
+        with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as c, c:
+            c.execute("INSERT OR REPLACE INTO runtime_switches (name, value_json, updated_by, updated_at)"
+                      " VALUES ('FULL_AI_CHAT_OFF', 'true', 'sibling', '2026-12-16T00:00:00')")
+            c.execute("INSERT OR REPLACE INTO account_health (account_id, deactivated_at)"
+                      " VALUES (?, '2026-12-16 00:00:00')", (aid,))
+        try:
+            with patch.object(send_ops, "has_other_boot_locks", lambda: True):
+                assert runtime_switches.on("FULL_AI_CHAT_OFF") is True
+                assert account_health.refuses_writes(aid) is True
+                assert await account_health.is_deactivated(aid) is True
+        finally:
+            await runtime_switches.set_override("FULL_AI_CHAT_OFF", None, by="test")
+            await account_health.activate(aid)
+
+    asyncio.run(run())
+
+
+def test_takeover_reloads_switches_write_gate_and_resyncs_sse(tmp_path):
+    import account_health
+    import events
+    import runtime_switches
+    aid = f"take{uuid.uuid4().hex[:8]}"
+
+    async def run():
+        await server.db_init()
+        await runtime_switches.load()
+        await account_health.load_write_gate()
+        sub = events._register("all", frozenset({aid}), frozenset(), tab=True)
+        with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as c, c:
+            c.execute("INSERT OR REPLACE INTO runtime_switches (name, value_json, updated_by, updated_at)"
+                      " VALUES ('FULL_AI_CHAT_OFF', 'true', 'sibling', '2026-12-16T00:00:00')")
+            c.execute("INSERT OR REPLACE INTO account_health (account_id, deactivated_at)"
+                      " VALUES (?, '2026-12-16 00:00:00')", (aid,))
+        b = server._Boot(is_test=False, db_ok=True, purges=[])
+
+        async def always():
+            return b
+
+        async def leader(_b):
+            events.mark_all_resync()
+
+        try:
+            with patch.object(server, "_boot_always", always), patch.object(server, "_boot_leader", leader), \
+                    patch.object(server, "_boot_recover", lambda _b: asyncio.sleep(0)), \
+                    patch.object(relay_leader, "lock_path", lambda _url: str(tmp_path / relay_leader.FILE)):
+                await server._start_event_pumps()
+                await asyncio.wait_for(relay_leader._task, 10)
+            assert runtime_switches.on("FULL_AI_CHAT_OFF") is True
+            assert account_health.refuses_writes(aid) is True
+            assert sub.lost is True
+        finally:
+            await events.unsubscribe("all", sub.q)
+            await runtime_switches.set_override("FULL_AI_CHAT_OFF", None, by="test")
+            await account_health.activate(aid)
+
+    asyncio.run(run())

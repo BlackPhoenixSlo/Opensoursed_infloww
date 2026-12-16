@@ -11,8 +11,8 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 | 3 | C14 | 1 PR | Wall-post sweep calls `poll_purchases(50)` every tick for 14 days after a ppv_post: skip when already stamped | mock call count per hour before→after | done #2681 |
 | 4 | C04 | 1 PR | Fansly WS: raise `SessionDead` on dead token, stop reconnect loop | test: dead token → no reconnect after N | done #2685 |
 | 5 | C60 | 1 PR (bug) | Data Cells can't delete 410 push tokens, so they're resent every event: route delete to Control / mark dead | test: 410 → token not resent | done #2700 |
-| 6 | C54 | 1 PR | Push: honour `urgency` (priority hardcoded); stop `syncPush` PUT on every visibility change | PUT count per 10 app switches before→after | open |
-| 7 | C33 | 1 PR | Assistant draft makes a live OF `get_lists` call every draft: cache per account | mock call count per 5 drafts | open |
+| 6 | C54 | 1 PR | Push: honour `urgency` (priority hardcoded); stop `syncPush` PUT on every visibility change | PUT count per 10 app switches before→after | done #2734 (native urgency dropped: spec keeps HIGH/10) |
+| 7 | C33 | 1 PR | Assistant draft makes a live OF `get_lists` call every draft: cache per account | mock call count per 5 drafts | done #2750 |
 | 8 | C08 | 1 PR | Privacy earnings `window()` re-pages 30 days every 5-min tick: incremental watermark | mock calls per tick | open |
 | 9 | C99 | 1 PR | Tracking redirect: don't await click INSERT+UPDATE before 302; reuse sqlite conn + pooled httpx | p99 redirect ms under write lock | open |
 | 10 | C94 | 1 PR | Bio page assets served `max-age=0`, no gzip/ETag: cache headers + gzip | bytes first + repeat visit | open |

@@ -36,13 +36,16 @@ def is_leader() -> bool:
 
 
 def is_follower() -> bool:
-    return _task is not None and not _leader
+    return _task is not None and not _leader and _fd is None
 
 
 def lock_path(sync_url: str) -> str | None:
     if not enabled() or not sync_url.startswith("sqlite:///"):
         return None
-    return os.path.join(os.path.dirname(os.path.abspath(sync_url.split("sqlite:///", 1)[1])), FILE)
+    db = os.path.abspath(sync_url.split("sqlite:///", 1)[1])
+    name = os.path.basename(db)
+    lock_file = FILE if name == "chatterly.db" else f"relay-leader-{name}.lock"
+    return os.path.join(os.path.dirname(db), lock_file)
 
 
 def lead_now() -> None:
@@ -120,7 +123,6 @@ async def _lead(path: str, on_acquire: Callable[[], Awaitable[None]]) -> None:
     if fd is None:
         return
     _fd = fd
-    lead_now()
     log.info("relay_leader acquired %s", _who())
     try:
         await on_acquire()
@@ -133,6 +135,7 @@ async def _lead(path: str, on_acquire: Callable[[], Awaitable[None]]) -> None:
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(STARTUP_FAILURE)
+    lead_now()
 
 
 def start(path: str, on_acquire: Callable[[], Awaitable[None]]) -> None:
@@ -144,7 +147,7 @@ def start(path: str, on_acquire: Callable[[], Awaitable[None]]) -> None:
 def stop() -> None:
     global _stopping
     _stopping = True
-    if _task is not None and not _task.done() and not _leader:
+    if _task is not None and not _task.done() and not _leader and _fd is None:
         _task.cancel()
 
 

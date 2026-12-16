@@ -7,6 +7,8 @@ from urllib.parse import parse_qs, urlsplit
 _lock = threading.Lock()
 _held: dict[str, threading.Event] = {}
 _seen = {"sends": 0}
+_ops: dict[str, int] = {}
+_OP_RE = re.compile(r"\[op:([^\]]+)\]")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -23,7 +25,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         with _lock:
-            self._reply({"held": sorted(m for m, e in _held.items() if not e.is_set()), **_seen})
+            self._reply({"held": sorted(m for m, e in _held.items() if not e.is_set()), **_seen, "ops": dict(_ops)})
 
     def do_POST(self):
         url = urlsplit(self.path)
@@ -33,8 +35,11 @@ class Handler(BaseHTTPRequestHandler):
             ev.set()
             return self._reply({"ok": True})
         content = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}").get("content", "")
+        op_m = _OP_RE.search(content)
         with _lock:
             _seen["sends"] += 1
+            if op_m:
+                _ops[op_m.group(1)] = _ops.get(op_m.group(1), 0) + 1
         if m := re.search(r"HOLD-[a-z]+\d+", content):
             with _lock:
                 ev = _held.setdefault(m.group(0), threading.Event())

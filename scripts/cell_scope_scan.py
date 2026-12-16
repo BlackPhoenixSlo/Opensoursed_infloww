@@ -112,6 +112,7 @@ JOBS = {
     "creator-names-to-control": ("cell_local", "none", "data Cell posts its owned Creators' meta nickname + role to "
                                                        "control when they change and every minute; reads only its meta.json files"),
     "control-grant-gen": ("cell_local", "none", "Control reads its own agency_copy_version.grant_gen into memory; writes nothing"),
+    "send-ops-sibling-recover": ("cell_local", "none", "marks departed sibling relays' open send_ops claims uncertain on this DB"),
     "grant-age-watch": ("cell_local", "none", "data Cell past its Grant age ends open streams; reads only memory"),
     "public-link-backfill": ("agency", "none", "Control asks every Cell for its tracking slugs and share keys and "
                                                "fills its public_keys index and records clashes in public_key_conflicts"),

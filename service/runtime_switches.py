@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
 import os
+import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Literal
@@ -110,6 +113,102 @@ _overrides: dict[str, dict[str, Any]] = {}
 _lock: asyncio.Lock | None = None
 _loaded = False
 _warned_env: set[tuple[str, str]] = set()
+_dv_lock = threading.Lock()
+_dv_conn: sqlite3.Connection | None = None
+_dv_key: tuple[str, int] | None = None
+_dv_seen: int | None = None
+_had_siblings = False
+
+
+def _db_file() -> str | None:
+    from sqlalchemy.engine import make_url
+    from db.engine import sync_database_url
+    url = sync_database_url()
+    if not url.startswith("sqlite"):
+        return None
+    db = make_url(url).database
+    return None if not db or db == ":memory:" else db
+
+
+def _dv_handle() -> sqlite3.Connection | None:
+    global _dv_conn, _dv_key, _dv_seen
+    db = _db_file()
+    if db is None:
+        return None
+    try:
+        key = (db, os.stat(db).st_ino)
+    except OSError:
+        return None
+    if _dv_conn is not None and _dv_key == key:
+        return _dv_conn
+    if _dv_conn is not None:
+        with contextlib.suppress(Exception):
+            _dv_conn.close()
+    _dv_conn = sqlite3.connect(db, timeout=5, isolation_level=None, check_same_thread=False)
+    _dv_key = key
+    _dv_seen = None
+    return _dv_conn
+
+
+def _peek_dv() -> int | None:
+    with _dv_lock:
+        conn = _dv_handle()
+        if conn is None:
+            return None
+        try:
+            return conn.execute("PRAGMA data_version").fetchone()[0]
+        except sqlite3.Error:
+            return None
+
+
+def _parse_rows(rows) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for name, value_json, updated_by, updated_at in rows:
+        base, sep, aid = name.partition(SCOPE_SEP)
+        sw = BY_NAME.get(base)
+        if sw is None or (sep and not (sw.off_only and aid)):
+            continue
+        try:
+            v = coerce(sw, json.loads(value_json))
+        except (ValueError, TypeError):
+            log.warning("runtime_switches: stored %s=%r is not legal — ignored", name, value_json)
+            continue
+        at_s = updated_at.isoformat() if isinstance(updated_at, datetime) else updated_at
+        out[name] = {"value": v, "updated_by": updated_by, "updated_at": at_s}
+    return out
+
+
+def _sync_if_stale() -> bool:
+    global _overrides, _loaded, _dv_seen, _had_siblings
+    if not _loaded:
+        return True
+    import send_ops
+    other = send_ops.has_other_boot_locks()
+    if not other and not _had_siblings:
+        return True
+    with _dv_lock:
+        conn = _dv_handle()
+        if conn is None:
+            _had_siblings = other
+            return True
+        try:
+            dv = conn.execute("PRAGMA data_version").fetchone()[0]
+        except sqlite3.Error:
+            log.warning("runtime_switches: data_version check failed", exc_info=True)
+            return False
+        if dv == _dv_seen:
+            _had_siblings = other
+            return True
+        try:
+            rows = conn.execute("SELECT name, value_json, updated_by, updated_at FROM runtime_switches").fetchall()
+        except sqlite3.Error:
+            log.warning("runtime_switches: cross-process refresh failed", exc_info=True)
+            return False
+        _overrides = _parse_rows(rows)
+        _loaded = True
+        _dv_seen = dv
+        _had_siblings = other
+        return True
 
 
 def _env(sw: Switch) -> tuple[Any, bool]:
@@ -133,12 +232,14 @@ def scoped(name: str, account_id: str) -> str:
 
 
 def creator_override(name: str, account_id: str) -> dict[str, Any] | None:
+    _sync_if_stale()
     return _overrides.get(scoped(name, account_id))
 
 
 def value(name: str, account_id: str | None = None) -> Any:
+    fresh = _sync_if_stale()
     sw = BY_NAME[name]
-    if sw.off_only and not _loaded:
+    if sw.off_only and (not _loaded or not fresh):
         return False  # fail closed: the unread table may hold a force-off
     o = _overrides.get(name)  # DB override > env > default, on purpose the reverse of lane_config
     v = o["value"] if o is not None and not (sw.off_only and o["value"]) else _env(sw)[0]
@@ -193,6 +294,7 @@ def _disagrees(sw: Switch, o: dict[str, Any] | None) -> bool:
 
 
 def describe(name: str) -> dict[str, Any]:
+    _sync_if_stale()
     sw = BY_NAME[name]
     env_value, from_env = _env(sw)
     o = _overrides.get(name)
@@ -223,21 +325,10 @@ async def _read_rows() -> dict[str, dict[str, Any]]:
     from db.engine import get_session
     from db.models import RuntimeSwitch
 
-    out: dict[str, dict[str, Any]] = {}
     async with get_session() as s:
-        for r in (await s.execute(select(RuntimeSwitch))).scalars():
-            base, sep, aid = r.name.partition(SCOPE_SEP)
-            sw = BY_NAME.get(base)
-            if sw is None or (sep and not (sw.off_only and aid)):
-                continue
-            try:
-                v = coerce(sw, json.loads(r.value_json))
-            except (ValueError, TypeError):
-                log.warning("runtime_switches: stored %s=%r is not legal — ignored", r.name, r.value_json)
-                continue
-            out[r.name] = {"value": v, "updated_by": r.updated_by,
-                           "updated_at": r.updated_at.isoformat() if r.updated_at else None}
-    return out
+        rows = [(r.name, r.value_json, r.updated_by, r.updated_at)
+                for r in (await s.execute(select(RuntimeSwitch))).scalars()]
+    return _parse_rows(rows)
 
 
 def _get_lock() -> asyncio.Lock:
@@ -248,10 +339,13 @@ def _get_lock() -> asyncio.Lock:
 
 
 async def load() -> None:
-    global _overrides, _loaded
+    global _overrides, _loaded, _dv_seen
     async with _get_lock():
+        before = _peek_dv()
         _overrides = await _read_rows()
         _loaded = True
+        with _dv_lock:
+            _dv_seen = before
     if _overrides:
         log.info("runtime switch overrides: %s", {k: v["value"] for k, v in _overrides.items()})
     for name, o in _overrides.items():
@@ -296,8 +390,11 @@ async def set_override(name: str, v: Any, *, by: str | None, account_id: str | N
             published[key] = {"value": clean, "updated_by": by, "updated_at": at.isoformat()}
         _overrides = published
         try:
+            before = _peek_dv()
             _overrides = await _read_rows()
             _loaded = True
+            with _dv_lock:
+                _dv_seen = before
         except Exception:
             log.exception("runtime switch %s: saved, but the re-read failed; the cache holds the saved value", key)
     log.info("runtime switch %s override=%r by=%s", key, clean, by)

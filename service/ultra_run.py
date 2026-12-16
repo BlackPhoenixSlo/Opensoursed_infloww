@@ -406,11 +406,16 @@ async def _recover_when_alone() -> None:
 
 async def _recover_rows() -> int:
     import ultra_plan
-    mine = [*_TASKS, *ultra_plan._TASKS]
+    mine = [*_TASKS, *ultra_plan._TASKS, *ultra_plan._STARTING]
+    recovered = 0
     async with get_session() as s:
         rows = (await s.execute(select(UltraPlan).where(
             UltraPlan.status.in_(sorted(ud.LIVE)), UltraPlan.id.not_in(mine)))).scalars().all()
+        live_now = set(_TASKS) | set(ultra_plan._TASKS) | set(ultra_plan._STARTING)
         for row in rows:
+            if row.id in live_now:
+                continue
             row.status, states = ud.recovered(row.status, json.loads(row.step_states))
             row.step_states, row.finished_at = json.dumps(states), datetime.utcnow()
-    return len(rows)
+            recovered += 1
+    return recovered

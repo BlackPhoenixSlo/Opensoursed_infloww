@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
+import hashlib
 import json
 import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
@@ -32,11 +35,57 @@ BROADCAST_DEFAULT_INBOUND_H = 2.0
 BROADCAST_LISTS: tuple[str, ...] = ("fans", "following")
 
 # One lock per account: concurrent broadcasts rewriting the same OF list would attach each other's exclude sets; process-wide (relay runs executor and API).
-_broadcast_locks: dict[str, asyncio.Lock] = {}
+class _BroadcastLock:
+    __slots__ = ("_aid", "_lock", "_fd")
+
+    def __init__(self, aid: str) -> None:
+        self._aid = aid
+        self._lock = asyncio.Lock()
+        self._fd: int | None = None
+
+    def locked(self) -> bool:
+        return self._lock.locked()
+
+    async def __aenter__(self):
+        from db.engine import sidecar_path
+        await self._lock.acquire()
+        try:
+            side = sidecar_path(".broadcast-locks")
+            if side is not None:
+                os.makedirs(side, exist_ok=True)
+                path = str(side / f"{hashlib.sha256(self._aid.encode()).hexdigest()[:32]}.lock")
+                fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+                try:
+                    while True:
+                        try:
+                            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            self._fd = fd
+                            break
+                        except BlockingIOError:
+                            await asyncio.sleep(0.05)
+                except BaseException:
+                    os.close(fd)
+                    raise
+        except BaseException:
+            self._lock.release()
+            raise
+        return self
+
+    async def __aexit__(self, *exc):
+        fd, self._fd = self._fd, None
+        try:
+            if fd is not None:
+                os.close(fd)
+        finally:
+            self._lock.release()
 
 
-def broadcast_lock(account_id: str) -> asyncio.Lock:
-    return _broadcast_locks.setdefault(str(account_id), asyncio.Lock())
+_broadcast_locks: dict[str, _BroadcastLock] = {}
+
+
+def broadcast_lock(account_id: str) -> _BroadcastLock:
+    aid = str(account_id)
+    return _broadcast_locks.setdefault(aid, _BroadcastLock(aid))
 
 
 async def recent_chat_fan_ids(

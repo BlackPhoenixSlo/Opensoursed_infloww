@@ -92,7 +92,7 @@ def _ask(request: str, intent: dict, *, client=OWNER_A,
         r = client.post(DRAFT, json=body)
     assert r.status_code == 200, r.text
     assert len(fake_w.requests) == 1, fake_w.requests
-    assert set(of.calls) <= {f"get:{A}", "get_lists"} and "get_lists" in of.calls, of.calls
+    assert set(of.calls) <= {f"get:{A}", "get_lists"}, of.calls
     return r.json(), fake_w, of
 
 

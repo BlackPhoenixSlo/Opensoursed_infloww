@@ -1231,12 +1231,53 @@ def _do_start_account_pump(account_id: str) -> None:
     task.add_done_callback(functools.partial(_on_pump_exit, account_id))
 
 
-def _session_stamp(account_id: str) -> tuple[int, int] | None:
+_session_stamp_cache: dict[str, tuple[tuple[int, int], object]] = {}
+
+
+def _of_auth_fingerprint(path: Path) -> object:
     try:
-        st = (account_registry.account_dir(account_id) / platforms.ONLYFANS.session_file).stat()
+        data = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    return st.st_mtime_ns, st.st_size
+    if not isinstance(data, dict):
+        return None
+    if "session" in data and "cookies" not in data:
+        return ("ptr", data.get("session"), data.get("ts"))
+    from of_client import CF_COOKIES
+    cookies = data.get("cookies")
+    if isinstance(cookies, list):
+        kept = sorted(
+            (c.get("name"), c.get("value"))
+            for c in cookies if isinstance(c, dict) and c.get("name") not in CF_COOKIES
+        )
+    elif isinstance(cookies, dict):
+        kept = sorted((k, v) for k, v in cookies.items() if k not in CF_COOKIES)
+    else:
+        kept = None
+    return ("auth", tuple(kept) if kept is not None else None,
+            data.get("user_agent"), data.get("x_bc"), data.get("captured_at"))
+
+
+def _session_stamp(account_id: str) -> object:
+    p = platforms.for_account(account_id)
+    if not p.session_file or not p.login:
+        return None
+    try:
+        path = account_registry.account_dir(account_id) / p.session_file
+        st = path.stat()
+    except (OSError, ValueError):
+        _session_stamp_cache.pop(account_id, None)
+        return None
+    raw = (st.st_mtime_ns, st.st_size)
+    if not p.pointer_session:
+        return raw
+    cached = _session_stamp_cache.get(account_id)
+    if cached is not None and cached[0] == raw:
+        return cached[1]
+    fp = _of_auth_fingerprint(path)
+    val = raw if fp is None else fp
+    _session_stamp_cache[account_id] = (raw, val)
+    return val
 
 
 def _on_pump_exit(account_id: str, task: asyncio.Task) -> None:
@@ -1346,8 +1387,13 @@ async def _reconcile_pumps() -> None:
     if _CELLS:
         with_session = cell_mode.owned_only(with_session)
     parked = set(await account_health.dead_session_map())
+    import privacy_backend
     for aid, run in list(_pump_runs.items()):
-        if run.session != _session_stamp(aid):
+        stamp = _session_stamp(aid)
+        if run.session != stamp:
+            if stamp is not None and privacy_backend.is_own_refresh(aid, stamp):
+                run.session = stamp
+                continue
             log.info("ws-pump[%s]: session changed on disk, reloading the client", aid)
             _invalidate_client(aid)
             _do_stop_account_pump(aid)
@@ -1432,6 +1478,9 @@ class _Boot:
     gate_loaded: bool = False
 
 
+_boot_failed = False
+
+
 @app.on_event("startup")
 async def _start_event_pumps() -> None:
     import relay_leader
@@ -1445,6 +1494,18 @@ async def _start_event_pumps() -> None:
             except Exception:
                 b.purges = None
                 log.exception("pending Creator purges not re-read: removed Creators keep their rows until the next start")
+            import runtime_switches
+            try:
+                await runtime_switches.load()
+            except Exception:
+                log.exception("runtime switch overrides not re-read on takeover")
+            try:
+                await account_health.load_write_gate()
+            except Exception:
+                log.exception("deactivated Creators not re-read on takeover")
+            else:
+                b.gate_loaded = True
+            _invalidate_client(None)
         await _boot_recover(b)
         await _boot_leader(b)
 
@@ -1520,6 +1581,8 @@ async def _boot_always() -> _Boot:
         except Exception:
             log.critical("SEND LEDGER INSTALL FAILED: every ledger claim refuses 503 claim_failed; "
                          "it retries on the next start", exc_info=True)
+    global _boot_failed
+    _boot_failed = not b.db_ok or (sync_database_url().startswith("sqlite:///") and not b.ledger)
     if _CELLS:
         log.info("Cells: %s data_gen %d", os.environ["OI_CELL_ID"], cell_mode.install_meta(sync_database_url()))
         import cell_hold
@@ -1742,6 +1805,23 @@ async def _boot_leader(b: _Boot) -> None:
         return
 
     _supervisor_task = asyncio.create_task(_pump_supervisor(), name="pump-supervisor")
+    _sse_events.mark_all_resync()
+
+    async def _recover_departed_siblings() -> None:
+        if not b.ledger:
+            return
+        import send_ops
+        while True:
+            await asyncio.sleep(15)
+            if not await asyncio.to_thread(send_ops.has_other_boot_locks):
+                continue
+            try:
+                if m := await asyncio.to_thread(send_ops.recover_orphans):
+                    log.info("Send ledger: %d departed-sibling Send claim(s) turned uncertain", m)
+            except Exception:
+                log.exception("Send ledger departed-sibling recovery failed; retrying")
+
+    _spawn_bg(_recover_departed_siblings(), "send-ops-sibling-recover")
 
     import shared_refresher
     shared_refresher.start()
@@ -2942,9 +3022,10 @@ def livez(cell: str | None = None):
 
 
 @app.get("/readyz")
-def readyz():
+async def readyz():
     import send_ops
-    if relay_drain.draining() or send_ops.terminating():
+    ledger_broken = send_ops.ledger_on() and send_ops._path is None
+    if relay_drain.draining() or send_ops.terminating() or send_ops._db_failed or _boot_failed or ledger_broken:
         return JSONResponse({"ok": False}, status_code=503)
     return {"ok": True}
 

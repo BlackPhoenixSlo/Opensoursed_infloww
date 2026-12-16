@@ -9,6 +9,8 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+PUBLIC_SYNC_SKILL = ROOT / ".claude/skills/public-sync/SKILL.md"
+_PRIVATE_RUNBOOK = pytest.mark.skipif(not PUBLIC_SYNC_SKILL.exists(), reason="private runbook absent in public export")
 sys.path.insert(0, str(ROOT / "deploy"))
 import traefik_stack  # noqa: E402
 
@@ -88,13 +90,13 @@ def test_traefik_relay_rule_equals_compose_and_deploy_here():
         assert traefik_stack.relay_rule(h) == here_rule.replace("\\`", "`").replace("$DOMAIN", h)
 
 
-@pytest.mark.parametrize("path", ["deploy/deploy-here.sh", "docker-compose.yml"])
-def test_traefik_label_routers_carry_the_retry_middleware(path):
-    text = (ROOT / path).read_text()
+def test_traefik_label_routers_carry_the_retry_middleware():
+    text = (ROOT / "deploy/deploy-here.sh").read_text()
     for router in ("openinflowwww", "openinflowwww-relay"):
         assert f'traefik.http.routers.{router}.middlewares: "openinflowwww-retry"' in text
     assert re.search(r'traefik\.http\.middlewares\.openinflowwww-retry\.retry\.attempts: "\d+"', text)
     assert "traefik.http.middlewares.openinflowwww-retry.retry.initialinterval:" in text
+    assert "openinflowwww-retry" not in (ROOT / "docker-compose.yml").read_text()
 
 
 def label_blocks(path):
@@ -104,8 +106,8 @@ def label_blocks(path):
     return {k: v.get("labels") or {} for k, v in yaml.safe_load(text)["services"].items()}
 
 
-@pytest.mark.parametrize("path", ["deploy/deploy-here.sh", "docker-compose.yml"])
-def test_traefik_every_label_block_using_retry_defines_it_identically(path):
+def test_traefik_every_label_block_using_retry_defines_it_identically():
+    path = "deploy/deploy-here.sh"
     prefix = "traefik.http.middlewares.openinflowwww-retry."
     defs = []
     for svc, labels in label_blocks(path).items():
@@ -131,12 +133,20 @@ def test_traefik_docstring_example_names_its_own_file():
     assert os.path.basename(m.group(2)) not in {"opensource.yml", "inflowwww.yml", "twin.yml"}
 
 
+@_PRIVATE_RUNBOOK
 def test_traefik_public_sync_gates_install_and_rollback_on_readyz():
-    skill = (ROOT / ".claude/skills/public-sync/SKILL.md").read_text()
+    skill = PUBLIC_SYNC_SKILL.read_text()
     install = skill[skill.index("**Retry + two-server routing"):skill.index("## Verify")]
     assert install.index("curl -fsS http://127.0.0.1:8789/readyz") < install.index("python3 deploy/traefik_stack.py")
     rollback = skill[skill.index("## Roll back"):skill.index("**DB restore**")]
     assert "/readyz" in rollback and "rm -f /root/traefik-dynamic/opensource-swap.yml" in rollback
+    assert "--servers relay,app" in rollback and "opensource-relay-next" in rollback
+    assert rollback.rindex("if docker inspect opensource-relay-next") > rollback.index("--servers relay,app")
+    assert "\n  if docker inspect opensource-relay-next" in rollback
+    assert rollback.index("! [ -e service/relay_leader.py ]") < rollback.index("docker compose up -d --no-build openinflowwww-relay")
+    assert 'd.get(\\"drained\\")' in rollback
+    db_restore = skill[skill.index("**DB restore**"):]
+    assert "docker stop opensource-relay-next" in db_restore
 
 
 def cli(tmp_path, *extra):
@@ -179,8 +189,9 @@ def swap_install_block(skill):
     return [b for b in re.findall(r"```bash\n(.*?)```", section, re.S) if "deploy/traefik_stack.py" in b]
 
 
+@_PRIVATE_RUNBOOK
 def test_traefik_public_sync_preflight_and_install_are_one_chained_block():
-    skill = (ROOT / ".claude/skills/public-sync/SKILL.md").read_text()
+    skill = PUBLIC_SYNC_SKILL.read_text()
     [block] = swap_install_block(skill)
     assert block.count("ssh root@") == 1
     body = block.split("ssh root@", 1)[1]
@@ -193,11 +204,19 @@ def test_traefik_public_sync_preflight_and_install_are_one_chained_block():
     assert "exit 1" in collision
 
 
+@_PRIVATE_RUNBOOK
 def test_traefik_public_sync_rollback_needs_both_backups_before_removing_swap():
-    skill = (ROOT / ".claude/skills/public-sync/SKILL.md").read_text()
+    skill = PUBLIC_SYNC_SKILL.read_text()
     rollback = skill[skill.index("## Roll back"):skill.index("**DB restore**")]
     swap = rollback[rollback.index("opensource-swap.yml"):]
     assert "[ ! -e $B ] ||" not in swap
     guard = swap.index("traefik-inflowwww.yml.pre-swap")
     assert guard < swap.index("rm -f /root/traefik-dynamic/opensource-swap.yml")
     assert "exit 1" in swap[:swap.index("rm -f /root/traefik-dynamic/opensource-swap.yml")]
+
+
+def test_deploy_here_gates_retry_on_traefik_37_and_compose_passes_leader_lock():
+    here = (ROOT / "deploy/deploy-here.sh").read_text()
+    assert "traefik version" in here and 'traefik.http.routers.openinflowwww-relay.middlewares: ""' in here
+    compose = (ROOT / "docker-compose.yml").read_text()
+    assert 'RELAY_LEADER_LOCK: "${RELAY_LEADER_LOCK:-1}"' in compose

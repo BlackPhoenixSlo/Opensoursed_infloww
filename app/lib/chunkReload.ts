@@ -4,6 +4,7 @@ export const CHUNK_RELOAD_GUARD_KEY = "chatterly:chunk-reload-attempted";
 export const CHUNK_RELOAD_COUNT_KEY = "chatterly:chunk-reload-count";
 export const CHUNK_RELOAD_MAX = 3;
 export const CHUNK_RELOAD_COOLDOWN_MS = 60_000;
+export const CHUNK_RELOAD_RESET_MS = 30 * 60_000;
 export const STALE_CHUNK_MESSAGES = [
   "Loading chunk",
   "Failed to load chunk",
@@ -32,8 +33,10 @@ export function reloadOnStaleChunk(err: unknown, deps: {
   if (held?.() || !store) return false;
   try {
     const last = store.getItem(CHUNK_RELOAD_GUARD_KEY);
-    if (last && now - Number(last) < CHUNK_RELOAD_COOLDOWN_MS) return false;
-    const count = Number(store.getItem(CHUNK_RELOAD_COUNT_KEY) || "0");
+    const lastMs = last ? Number(last) : 0;
+    if (last && now - lastMs < CHUNK_RELOAD_COOLDOWN_MS) return false;
+    const rawCount = Number(store.getItem(CHUNK_RELOAD_COUNT_KEY) || "0");
+    const count = last && now - lastMs >= CHUNK_RELOAD_RESET_MS ? 0 : rawCount;
     if (count >= CHUNK_RELOAD_MAX) return false;
     store.setItem(CHUNK_RELOAD_GUARD_KEY, String(now));
     store.setItem(CHUNK_RELOAD_COUNT_KEY, String(count + 1));

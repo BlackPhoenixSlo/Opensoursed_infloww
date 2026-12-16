@@ -175,6 +175,7 @@ def _ticks() -> dict:
     import push_send
     import runtime_switches
     import settings_api
+    import send_ops
     import shared_refresher
     import storyboard
     import sweep_cadence
@@ -231,6 +232,8 @@ def _ticks() -> dict:
         "online-ids-warm": online_ids.warm_tick,
         "proxy-external-poll": lambda: asyncio.to_thread(proxies.poll_external),
         "proxy-rebalance": lambda: proxy_health._rebalance_pass(proxy_health._now()),
+        "send-ops-sibling-recover": lambda: asyncio.to_thread(
+            lambda: send_ops.recover_orphans() if send_ops.has_other_boot_locks() else 0),
         "boot:load-write-gate": account_health.load_write_gate,
         "boot:seed-funnels": seed_defaults_once,
         "boot:role-enforcement": settings_api.migrate_role_enforcement_once,

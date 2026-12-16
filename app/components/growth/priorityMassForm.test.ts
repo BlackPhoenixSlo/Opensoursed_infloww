@@ -12,14 +12,23 @@ const run = (actions: PriorityMassAction[], s = initPriorityMass("a")): Priority
   actions.reduce(priorityMassReducer, s);
 
 describe("priorityMassReducer", () => {
-  it("a real account switch resets the audience only; the message stays", () => {
+  it("a real account switch resets audience and clears attached vault media; text and price stay", () => {
     const s = run([
-      { type: "setText", text: "hi" }, { type: "setAttached", attached: [m(1)] }, { type: "setPrice", price: "5" },
-      { type: "toggleExclude", id: "9" }, { type: "setAccount", id: "b" },
+      { type: "setText", text: "hi" }, { type: "setAttached", attached: [m(1)] }, { type: "setPreviewCount", n: 1 },
+      { type: "setPrice", price: "5" }, { type: "toggleExclude", id: "9" }, { type: "setAccount", id: "b" },
     ]);
-    expect(s).toMatchObject({ accountId: "b", text: "hi", attached: [m(1)], price: "5", seededFor: null });
+    expect(s).toMatchObject({ accountId: "b", text: "hi", attached: [], previewCount: 0, price: "5", seededFor: null });
     expect([...s.includes]).toEqual(["fans", "following"]);
     expect([...s.excludes]).toEqual([]);
+  });
+
+  it("same-account setAccount keeps attached media", () => {
+    const s = run([
+      { type: "setAttached", attached: [m(1)] }, { type: "setPreviewCount", n: 1 },
+      { type: "setAccount", id: "a" },
+    ]);
+    expect(s.attached).toEqual([m(1)]);
+    expect(s.previewCount).toBe(1);
   });
 });
 

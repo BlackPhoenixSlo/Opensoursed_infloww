@@ -54,6 +54,12 @@ _sessions: weakref.WeakValueDictionary[str, PrivacySession] = weakref.WeakValueD
 _saves: dict[str, int] = {}
 _loaded_at: weakref.WeakKeyDictionary[PrivacyShimClient, tuple[str, int]] = weakref.WeakKeyDictionary()
 _sockets: weakref.WeakKeyDictionary[PrivacyWebSocket, asyncio.AbstractEventLoop] = weakref.WeakKeyDictionary()
+_own_refresh_stamp: dict[str, tuple[int, int]] = {}
+_disk_stamp: dict[str, tuple[int, int]] = {}
+
+
+def is_own_refresh(account_id: str, stamp: tuple[int, int]) -> bool:
+    return _own_refresh_stamp.get(str(account_id)) == stamp
 
 
 class SessionRefused(ValueError):
@@ -78,13 +84,33 @@ def get_client(account_id: str) -> PrivacyShimClient:
             raise FileNotFoundError(f"account {account_id} has no privacy.com.br session at {path.name}")
 
         loaded = PrivacySession(json.loads(path.read_text()))
+        try:
+            st0 = path.stat()
+            _disk_stamp[str(account_id)] = (st0.st_mtime_ns, st0.st_size)
+        except OSError:
+            pass
         current = _sessions.get(account_id)
         session = current if current is not None and current.token == loaded.token else loaded
 
         def persist(token: str) -> None:
             with _lock:
                 if _sessions.get(account_id) is session and path.exists():
+                    try:
+                        st_now = path.stat()
+                        expected = _disk_stamp.get(str(account_id))
+                        if expected is not None and (st_now.st_mtime_ns, st_now.st_size) != expected:
+                            _pool.pop(account_id, None)
+                            return
+                    except OSError:
+                        return
                     write_atomic(path, session_blob(token=token))
+                    try:
+                        st = path.stat()
+                        stamp = (st.st_mtime_ns, st.st_size)
+                        _own_refresh_stamp[str(account_id)] = stamp
+                        _disk_stamp[str(account_id)] = stamp
+                    except OSError:
+                        pass
 
         def check_send_route() -> None:
             with _lock:

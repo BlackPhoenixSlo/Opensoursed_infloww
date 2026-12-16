@@ -133,7 +133,7 @@ export function previewAfterDelete(list: OFMessage[] | undefined, gone: FanId): 
   let best: OFMessage | undefined;
   let bestT = -Infinity;
   for (const m of list ?? []) {
-    if (String(m.id) === String(gone) || m._tempId != null || m._pending || m._failed || m._isFutureScheduled) continue;
+    if (String(m.id) === String(gone) || (m._tempId != null && !settled(m, m._tempId)) || m._pending || m._failed || m._isFutureScheduled) continue;
     const t = Date.parse(toUtcIso(m.createdAt));
     if (t >= bestT) { best = m; bestT = t; }
   }

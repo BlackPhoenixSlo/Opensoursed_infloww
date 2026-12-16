@@ -160,3 +160,34 @@ def test_seamless_controls_pass_only_on_their_failure(tmp_path):
     assert report.main(stack(tmp_path / "b", GOOD) + ["--mode", "classic", "--handovers", "1"]) != 0
     assert report.main(stack(tmp_path / "c", GOOD + [paused]) + ["--mode", "no-markout", "--handovers", "1"]) == 0
     assert report.main(stack(tmp_path / "d", GOOD + [direct, bad]) + ["--mode", "no-markout", "--handovers", "1"]) != 0
+
+
+def test_seamless_ungated_protected_loop_and_duplicate_stub_delivery_fail(tmp_path):
+    d = logs(tmp_path / "u", {
+        "a.log": [line("04:00:01", "acquired", "A"), tick("04:00:02", "A", "pump-supervisor", 1),
+                  tick("04:00:03", "A", "automation-exec", 0), line("04:00:10", "released", "A")],
+        "b.log": [line("04:00:10", "acquired", "B"), tick("04:00:12", "B", "pump-supervisor", 1),
+                  tick("04:00:13", "B", "automation-exec", 0)],
+    })
+    iv, tk = report.leader_intervals(d), report.ticks(d)
+    assert report.stray_ticks(iv, tk) == 2
+
+    a = stack(tmp_path / "s", GOOD)
+    stub = tmp_path / "stub.json"
+    stub.write_text(json.dumps({"sends": 3, "ops": {"s1": 1, "h1": 1, "h2": 1}}))
+    assert report.main(a + ["--handovers", "1", "--held", "h1,h2", "--expect-held", "2", "--stub-stats", str(stub)]) == 0
+    stub.write_text(json.dumps({"sends": 4, "ops": {"s1": 2, "h1": 1, "h2": 1}}))
+    assert report.main(a + ["--handovers", "1", "--held", "h1,h2", "--expect-held", "2", "--stub-stats", str(stub)]) != 0
+    stub.write_text(json.dumps({"sends": 2, "ops": {"s1": 1, "h1": 1}}))
+    assert report.main(a + ["--handovers", "1", "--held", "h1,h2", "--expect-held", "2", "--stub-stats", str(stub)]) != 0
+
+
+def test_seamless_cut_markout_patches_real_overlap_swap(tmp_path):
+    import subprocess
+    out = tmp_path / "overlap-swap.sh"
+    p = subprocess.run([sys.executable, str(ROOT / "deploy/swap-proof/cut_markout.py"),
+                        str(ROOT / "deploy/overlap-swap.sh"), str(out)], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    text = out.read_text()
+    assert 'render relay-alt,app-alt || drop_temp "mark-out of $RELAY/$APP failed" 1' not in text
+    assert 'predrain "$RELAY" || keep_temp "predrain of $RELAY did not finish"' in text

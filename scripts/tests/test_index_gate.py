@@ -82,7 +82,26 @@ def test_index_gate_reads_raw_sql():
 
 
 def test_index_gate_reads_alembic_create_index():
-    src = ('    op.create_index("ix_a", "messages", ["x"])\n'
-           "    op.create_index(\n        op.f('ix_b'),\n        'fans',\n        ['y'],\n    )\n"
-           '    batch_op.create_index("ix_c", ["z"], unique=False)\n')
-    assert index_gate.raw_indexes(src) == {("messages", "ix_a"), ("fans", "ix_b")}
+    src = (
+        '_TABLE = "perf_events"\n'
+        '_INDEX = "ix_perf_c"\n'
+        '_INDEXES = (("ix_perf_e", ["a"]), ("ix_perf_f", ["b"]))\n'
+        'def upgrade():\n'
+        '    op.create_index("ix_a", "messages", ["x"])\n'
+        "    op.create_index(\n        op.f('ix_b'),\n        'fans',\n        ['y'],\n    )\n"
+        '    op.create_index(_INDEX, _TABLE, ["z"])\n'
+        '    for name, cols in _INDEXES:\n'
+        '        op.create_index(name, _TABLE, cols)\n'
+        '    with op.batch_alter_table("chats") as batch_op:\n'
+        '        batch_op.create_index("ix_d", ["w"], unique=False)\n'
+        'def downgrade():\n'
+        '    op.create_index("ix_old_downgrade", "chats", ["w"])\n'
+    )
+    assert index_gate.raw_indexes(src) == {
+        ("messages", "ix_a"),
+        ("fans", "ix_b"),
+        ("perf_events", "ix_perf_c"),
+        ("perf_events", "ix_perf_e"),
+        ("perf_events", "ix_perf_f"),
+        ("chats", "ix_d"),
+    }

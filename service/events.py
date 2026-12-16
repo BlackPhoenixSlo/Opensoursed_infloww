@@ -156,6 +156,15 @@ def _register(scope: str, accounts: frozenset[str] | None,
     return sub
 
 
+def mark_all_resync() -> int:
+    n = 0
+    for sub in list(_subs.values()):
+        if not sub.ended:
+            sub.lost = True
+            n += 1
+    return n
+
+
 def is_app_tab(lease: str | None, referer: str | None) -> bool:
     return lease is not None or bool(referer)
 

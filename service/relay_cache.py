@@ -131,8 +131,9 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
     for k in list(_failed):
         if k not in _locks and _failed[k][1] + _failure_hold.get(k.key[0], 0.0) <= now:
             _failed.pop(k, None)
+    active_keys = set(_active_fetches.values())
     for k in list(_written):
-        if k not in _cache:
+        if k not in _cache and k not in active_keys:
             _written.pop(k, None)
     _unconfirmed.intersection_update(_cache.keys())
     low_water = int(_MAX_ENTRIES * _LOW_WATER_RATIO)

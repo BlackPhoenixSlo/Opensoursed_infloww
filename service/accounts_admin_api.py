@@ -959,17 +959,22 @@ async def admin_accounts_remove(account_id: str) -> dict[str, Any]:
         account_purge.check_write(account_id, require_registered=False)
         platform = await _leaving_platform(account_id, user.id, placeholder=True)
         leave = await left_creators.leave_via_control(account_id, platform, user.id)
+        await leave.finish()
     else:
-        async with account_purge.write_guard(account_id, require_registered=False):
-            platform = await _leaving_platform(account_id, user.id, placeholder=False)
-            sales = await left_creators.build_sales(account_id, with_watermark=True) if sales_archive.enabled() else None
-            leave = await left_creators.begin(
-                account_id, platform, user.id, sales,
-                before_mark=lambda: _fenced_delete(account_id),
-            )
-            if leave is None:
-                return {"ok": False}
-    await leave.finish()
+        spawn_purge = False
+        async with account_purge.purge_lock(account_id):
+            async with account_purge.write_guard(account_id, require_registered=False):
+                platform = await _leaving_platform(account_id, user.id, placeholder=False)
+                sales = await left_creators.build_sales(account_id, with_watermark=True) if sales_archive.enabled() else None
+                leave = await left_creators.begin(
+                    account_id, platform, user.id, sales,
+                    before_mark=lambda: _fenced_delete(account_id),
+                )
+                if leave is None:
+                    return {"ok": False}
+            spawn_purge = await leave.finish(defer_purge=True)
+        if spawn_purge:
+            account_registry.spawn_removal(account_id)
     if platform == "fanvue":
         import fanvue_webhook_api
         try:

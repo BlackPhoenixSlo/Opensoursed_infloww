@@ -34,7 +34,9 @@ export class ErrorBoundary extends Component<Props, State> {
       scope: this.props.scope ?? "root",
       componentStack: info.componentStack ?? null,
     });
-    reloadOnStaleChunk(err, { flush: flushChatDrafts, held: reloadHeld });
+    if (this.props.fallback === undefined) {
+      reloadOnStaleChunk(err, { flush: flushChatDrafts, held: reloadHeld });
+    }
   }
 
   componentDidUpdate(prevProps: Props): void {

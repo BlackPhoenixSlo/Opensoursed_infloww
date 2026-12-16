@@ -109,7 +109,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `9dd18e54695351f5`).
+(short form: `6adb9d351a02d017`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -1057,8 +1057,9 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Stats and reports per Creator (works; 54 routes, 1 job)</summary>
+<details><summary>Stats and reports per Creator (works; 55 routes, 1 job)</summary>
 
+- `GET /admin/backup/sales/disconnected`
 - `GET /admin/backup/sales/{kind}.csv`
 - `GET /admin/left-creators/backup/{kind}.csv`
 - `GET /admin/left-creators/sales`
@@ -1268,7 +1269,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Relay health and housekeeping (works; 37 routes, 10 jobs)</summary>
+<details><summary>Relay health and housekeeping (works; 37 routes, 11 jobs)</summary>
 
 - `DELETE /admin/errors`
 - `GET /`
@@ -1314,6 +1315,7 @@ Generated from `service/cell_features.json` by
 - `payload-size-cap`
 - `perflog-evictor`
 - `runtime-switches-load`
+- `send-ops-sibling-recover`
 - `sqlite-optimize`
 - `storyboard-evictor`
 - `wal-trim`

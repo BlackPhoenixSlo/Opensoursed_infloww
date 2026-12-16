@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { createElement } from "react";
 
-import { isStaleChunkError, reloadOnStaleChunk } from "./chunkReload";
+import {
+  CHUNK_RELOAD_RESET_MS, isStaleChunkError, reloadOnStaleChunk,
+} from "./chunkReload";
+import { CHUNK_ERROR_BOOT_SCRIPT } from "./chunkReloadScript";
 
 const reloadOnStale = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/errorReporter", () => ({ reportError: () => {} }));
@@ -70,12 +73,14 @@ describe("reloadOnStaleChunk", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("blocks the 4th reload in a session", () => {
+  it("blocks the 4th reload in a session, then resets after a healthy window", () => {
     const reload = vi.fn();
     const s = store({ "chatterly:chunk-reload-count": "2" });
     expect(reloadOnStaleChunk(stale, { store: s, now: 1_000_000, reload, flush: () => {} })).toBe(true);
     expect(reloadOnStaleChunk(stale, { store: s, now: 2_000_000, reload, flush: () => {} })).toBe(false);
-    expect(reload).toHaveBeenCalledTimes(1);
+    expect(reloadOnStaleChunk(stale, { store: s, now: 1_000_000 + CHUNK_RELOAD_RESET_MS, reload, flush: () => {} })).toBe(true);
+    expect(s.m.get("chatterly:chunk-reload-count")).toBe("1");
+    expect(reload).toHaveBeenCalledTimes(2);
   });
 
   it("does nothing when sessionStorage is blocked", () => {
@@ -103,5 +108,42 @@ describe("boundaries call it on catch", () => {
     reloadOnStale.mockClear();
     render(createElement(GlobalError, { error: err, reset: () => {} }), { container: document.createElement("div") });
     expect(reloadOnStale).toHaveBeenCalledWith(err, { flush: expect.any(Function), held: expect.any(Function) });
+  });
+
+  it("ErrorBoundary with fallback={null} keeps optional widget failure local", async () => {
+    vi.resetModules();
+    vi.doMock("./chunkReload", async (orig) => ({ ...(await orig<object>()), reloadOnStaleChunk: reloadOnStale }));
+    reloadOnStale.mockClear();
+    const { ErrorBoundary } = await import("@/components/ErrorBoundary");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const err = Object.assign(new Error("x"), { name: "ChunkLoadError" });
+    function Boom(): never { throw err; }
+    render(createElement(ErrorBoundary, { scope: "toaster", fallback: null, children: createElement(Boom) }));
+    expect(reloadOnStale).not.toHaveBeenCalled();
+  });
+
+  it("inline CHUNK_ERROR_BOOT_SCRIPT honors window.__oiReloadHeld and flushes drafts", () => {
+    const listeners: Record<string, (ev: unknown) => void> = {};
+    const reload = vi.fn();
+    const flush = vi.fn();
+    let held = true;
+    const s = store();
+    const win = {
+      __oiReloadHeld: () => held,
+      __oiFlushDrafts: flush,
+    };
+    const fn = new Function(
+      "window", "sessionStorage", "location", "addEventListener", "console",
+      CHUNK_ERROR_BOOT_SCRIPT,
+    );
+    fn(win, s, { reload }, (t: string, cb: (ev: unknown) => void) => { listeners[t] = cb; }, console);
+    const err = Object.assign(new Error("Failed to load chunk /a.js"), { name: "ChunkLoadError" });
+    listeners.unhandledrejection({ reason: err });
+    expect(reload).not.toHaveBeenCalled();
+    expect(flush).not.toHaveBeenCalled();
+    held = false;
+    listeners.unhandledrejection({ reason: err });
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });

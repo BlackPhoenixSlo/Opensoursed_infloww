@@ -263,6 +263,7 @@ services:
       # Cloudflare Turnstile). Both unset = the option is off and a gated link is a plain 302.
       TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY:-}"
       TURNSTILE_SECRET_KEY: "${TURNSTILE_SECRET_KEY:-}"
+      RELAY_LEADER_LOCK: "${RELAY_LEADER_LOCK:-1}"
     volumes:
       # The SQLite event store: a DIRECTORY, not the file. SQLite keeps its
       # -wal and -shm beside the DB; with only the file mounted (until
@@ -340,9 +341,6 @@ services:
       traefik.http.routers.openinflowwww-relay.rule: "Host(`your-host.example.com`) && (PathPrefix(`/api/of/`) || (PathPrefix(`/admin/`) && !Path(`/admin/manage`)) || Path(`/img`) || PathPrefix(`/img/`) || Path(`/events`) || PathPrefix(`/auth/`) || PathPrefix(`/chatter/`))"
       traefik.http.routers.openinflowwww-relay.entrypoints: "websecure"
       traefik.http.routers.openinflowwww-relay.tls.certresolver: "mytlschallenge"
-      traefik.http.routers.openinflowwww-relay.middlewares: "openinflowwww-retry"
-      traefik.http.middlewares.openinflowwww-retry.retry.attempts: "8"
-      traefik.http.middlewares.openinflowwww-retry.retry.initialinterval: "250ms"
       traefik.http.services.openinflowwww-relay.loadbalancer.server.port: "8787"
     # Bounded either way, no options (each driver rejects the other's). Default
     # `local`: 5 x 20 MB compressed, works everywhere (Docker Desktop has no
@@ -494,9 +492,6 @@ services:
       traefik.http.routers.openinflowwww.rule: "Host(`your-host.example.com`)"
       traefik.http.routers.openinflowwww.entrypoints: "websecure"
       traefik.http.routers.openinflowwww.tls.certresolver: "mytlschallenge"
-      traefik.http.routers.openinflowwww.middlewares: "openinflowwww-retry"
-      traefik.http.middlewares.openinflowwww-retry.retry.attempts: "8"
-      traefik.http.middlewares.openinflowwww-retry.retry.initialinterval: "250ms"
       traefik.http.services.openinflowwww.loadbalancer.server.port: "3001"
     logging:
       driver: json-file

@@ -175,6 +175,15 @@ def _take_dead(d: str, boot: str) -> int | None:
     return fd
 
 
+def has_other_boot_locks() -> bool:
+    if _path is None:
+        return False
+    try:
+        return any(n.endswith(".lock") and n[:-5] != BOOT_ID for n in os.listdir(_boot_dir()))
+    except OSError:
+        return False
+
+
 def siblings_alive() -> bool:
     if _path is None:
         return False
@@ -245,6 +254,17 @@ def recover_orphans() -> int:
         for fd in taken.values():
             os.close(fd)
     return n
+
+
+def recover_foreign() -> int:
+    if _path is None:
+        return 0
+    with contextlib.closing(_connect()) as db:
+        return db.execute(
+            f"UPDATE send_ops SET state='uncertain', updated_at={_ADVANCE} WHERE state='claimed'"
+            " AND (boot_id IS NULL OR boot_id != ?)",
+            (BOOT_ID,),
+        ).rowcount
 
 
 def _owner_epoch(platform: str, account: str) -> int:
@@ -639,7 +659,8 @@ def ledger_on() -> bool:
 def anchor(request, kind: str, *, ledger: bool = False, manual: bool | None = None) -> str | None:
     front = legacy_front()
     is_manual = (kind in MANUAL) if manual is None else manual
-    value = request.headers.get("x-op-id") if request is not None and (ledger or ledger_on()) else None
+    overlapping = bool(_path) and not cells() and siblings_alive()
+    value = request.headers.get("x-op-id") if request is not None and (ledger or ledger_on() or overlapping) else None
     if front and is_manual and not value:
         raise SendRefused(409, "no_anchor")
     return value
@@ -884,7 +905,11 @@ def readiness(cell: str) -> dict[str, Any]:
     gated = cells() and bool(os.environ.get("OI_CELL_OWNER_MARK"))
     ledger = ledger_on()
     broken = ledger and _path is None
-    ready = (cell == own and not _db_failed and not broken and not _terminating
+    holds_ok = True
+    if cells():
+        import cell_hold
+        holds_ok = cell_hold.boot_ready()
+    ready = (cell == own and not _db_failed and not broken and not _terminating and holds_ok
              and (not gated or _gate_opened_since_boot()) and not paused())
     return {"cell": own, "ready": ready, "ledger": "failed" if broken else "on" if ledger else "off"}
 

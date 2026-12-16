@@ -120,8 +120,15 @@ if [ -n "$DOMAIN" ]; then
   TNET="${TNET:-n8n_default}"
   CR=$(docker inspect "$TNAME" --format '{{json .Args}}' 2>/dev/null | grep -oE 'certificatesresolvers\.[A-Za-z0-9_-]+' | head -1 | cut -d. -f2)
   CR="${CR:-mytlschallenge}"
+  RETRY_OK=0
+  if docker exec "$TNAME" traefik version 2>/dev/null | grep -qE 'Version: +v?(3\.([7-9]|[1-9][0-9])|[4-9]\.)'; then
+    RETRY_OK=1
+  else
+    say "warning: Traefik '$TNAME' is < 3.7 (or version unreadable) — disabling retry middleware to avoid write replays"
+  fi
   say "routing the dashboard through Traefik '$TNAME' on https://$DOMAIN (network=$TNET, certresolver=$CR)"
-  cat > docker-compose.override.yml <<YAML
+  if [ "$RETRY_OK" = 1 ]; then
+    cat > docker-compose.override.yml <<YAML
 services:
   openinflowwww-app:
     networks:
@@ -156,6 +163,37 @@ networks:
   $TNET:
     external: true
 YAML
+  else
+    cat > docker-compose.override.yml <<YAML_NORETRY
+services:
+  openinflowwww-app:
+    networks:
+      - default
+      - $TNET
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "$TNET"
+      traefik.http.routers.openinflowwww.rule: "Host(\`$DOMAIN\`)"
+      traefik.http.routers.openinflowwww.entrypoints: "websecure"
+      traefik.http.routers.openinflowwww.tls.certresolver: "$CR"
+      traefik.http.routers.openinflowwww.middlewares: ""
+      traefik.http.services.openinflowwww.loadbalancer.server.port: "3001"
+  openinflowwww-relay:
+    networks:
+      - default
+      - $TNET
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "$TNET"
+      traefik.http.routers.openinflowwww-relay.rule: "Host(\`$DOMAIN\`) && (PathPrefix(\`/api/of/\`) || (PathPrefix(\`/admin/\`) && !Path(\`/admin/manage\`)) || Path(\`/img\`) || PathPrefix(\`/img/\`) || Path(\`/events\`) || PathPrefix(\`/auth/\`) || PathPrefix(\`/chatter/\`))"
+      traefik.http.routers.openinflowwww-relay.entrypoints: "websecure"
+      traefik.http.routers.openinflowwww-relay.tls.certresolver: "$CR"
+      traefik.http.routers.openinflowwww-relay.middlewares: ""
+networks:
+  $TNET:
+    external: true
+YAML_NORETRY
+  fi
   say "docker compose up -d --build (first build takes a few minutes)"
   docker compose up -d --build --remove-orphans
   docker compose ps

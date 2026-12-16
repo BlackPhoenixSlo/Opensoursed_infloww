@@ -28,6 +28,12 @@ _NOW = "strftime('%Y-%m-%d %H:%M:%f','now')"
 _COLS = "id, scope, platform, account, why, blocks, op, set_by, set_at"
 
 _path: str | None = None
+_booted = True
+_boot_cutoff: datetime | None = None
+
+
+def boot_ready() -> bool:
+    return _path is None or _booted
 
 
 class Hold(NamedTuple):
@@ -49,13 +55,17 @@ def _connect() -> sqlite3.Connection:
 
 
 def install(sync_url: str) -> list[tuple[str, str]]:
+    global _booted
     bump = _install(sync_url)
+    _booted = True
     return [] if bump is None else bump[0]
 
 
 def open_store(sync_url: str) -> None:
-    global _path
+    global _path, _booted, _boot_cutoff
     _path = sync_url.split("sqlite:///", 1)[1]
+    _booted = False
+    _boot_cutoff = datetime.utcnow()
     with contextlib.closing(_connect()) as db:
         db.execute(DDL)
         if "last_data_gen" not in {r[1] for r in db.execute("PRAGMA table_info(cell_meta)")}:
@@ -97,20 +107,24 @@ def _mark_gen(gen: int) -> None:
 
 
 async def boot(sync_url: str) -> list[tuple[str, str]]:
-    global _queue_check
+    global _queue_check, _booted
     import asyncio
-    cutoff = datetime.utcnow()
+    cutoff = _boot_cutoff or datetime.utcnow()
     gen = cell_mode.data_gen()
     if bump := await asyncio.to_thread(_install, sync_url):
         held, owned, peek = bump
+        import send_ops
+        await asyncio.to_thread(send_ops.recover_foreign)
         import automation_executor
         n = await automation_executor.park_restore([a for _, a in owned], cutoff, data_gen=gen)
         log.warning("Cells: %d due job(s) parked as may have sent (restore)", n)
         if peek:
             import restore_reconcile
             _queue_check = asyncio.create_task(restore_reconcile.boot_queue_check(owned))
+        _booted = True
         return held
     await asyncio.to_thread(_mark_gen, gen)
+    _booted = True
     return []
 
 
@@ -168,7 +182,11 @@ def refuse_writes() -> None:
 
 def held(account_id) -> Hold | None:
     platform = cell_mode._owned_platforms().get(str(account_id))
-    return None if platform is None else blocking(holds(), platform, str(account_id), True)
+    if platform is None:
+        return None
+    if not boot_ready():
+        return Hold(0, "cell", None, None, "restore", "automations", "boot", "boot", "")
+    return blocking(holds(), platform, str(account_id), True)
 
 
 _RESTORE_MATCH = "scope='creator' AND why='restore' AND platform=? AND account=? AND released_at IS NULL"

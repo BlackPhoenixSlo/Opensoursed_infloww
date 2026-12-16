@@ -351,16 +351,16 @@ export function useNotificationDelta(): void {
   useEffect(() => {
     if (!ready || !pushSupported()) return;
     void syncPush(settings);
-    const again = () => { if (document.visibilityState === "visible") void syncPush(settings, { force: true }); };
+    const onVisible = () => { if (document.visibilityState === "visible") void syncPush(settings); };
     let was: boolean | null = null;
     const offStream = eventBus.onStateChange((up) => {
-      if (up && was === false) again();
+      if (up && was === false && document.visibilityState === "visible") void syncPush(settings, { force: true });
       was = up;
     });
-    document.addEventListener("visibilitychange", again);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       offStream();
-      document.removeEventListener("visibilitychange", again);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [ready, settings]);
 }

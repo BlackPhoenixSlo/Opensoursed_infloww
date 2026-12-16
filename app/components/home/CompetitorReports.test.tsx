@@ -7,6 +7,11 @@ vi.mock("@/lib/relay", async (importOriginal) => {
   return { ...mod, relay: { ...mod.relay, get: vi.fn() } };
 });
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: null }) }));
+const ownerUser = vi.hoisted(() => ({ current: null as { user: { user_id: string } } | null }));
+vi.mock("@/contexts/UserContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/UserContext")>()),
+  useOptionalUser: () => ownerUser.current,
+}));
 const { saveBlob } = vi.hoisted(() => ({ saveBlob: vi.fn() }));
 vi.mock("@/lib/saveFile", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/saveFile")>()),
@@ -128,6 +133,35 @@ describe("CompetitorReports labels", () => {
     expect(trends.compareDocumentPosition(channel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(channel.compareDocumentPosition(breakdown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(channel.closest('[title="Inflowwww extra"]')).toBeNull();
+  });
+});
+
+describe("CompetitorReports Left creators tab", () => {
+  afterEach(() => { ownerUser.current = null; });
+
+  it("sits next to Creator performance for owners and lists left Creators without the date controls", async () => {
+    ownerUser.current = { user: { user_id: "u1" } };
+    relayWith([], KIND_ROWS, { ...APPLIED, sales_archive: true });
+    renderCard(<CompetitorReports frame="page" />);
+    const tab = await screen.findByRole("tab", { name: "Left creators" });
+    const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
+    expect(tabs).toEqual(["Overview", "Creator performance", "Left creators"]);
+    fireEvent.click(tab);
+    expect(await screen.findByText("No left or disconnected Creators.")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Report controls" })).toBeNull();
+  });
+
+  it("is hidden for chatters and when left-creator sales is off", async () => {
+    relayWith([], KIND_ROWS, { ...APPLIED, sales_archive: true });
+    renderCard();
+    await screen.findByRole("tab", { name: "Creator performance" });
+    expect(screen.queryByRole("tab", { name: "Left creators" })).toBeNull();
+    cleanup();
+    ownerUser.current = { user: { user_id: "u1" } };
+    relayWith([]);
+    renderCard();
+    await screen.findByRole("tab", { name: "Creator performance" });
+    expect(screen.queryByRole("tab", { name: "Left creators" })).toBeNull();
   });
 });
 

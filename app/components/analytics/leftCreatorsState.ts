@@ -41,7 +41,9 @@ export interface LeftCreatorArchive {
   platform: string;
   currency?: string | null;
   by_currency?: LeftCreatorCurrencySubtotal[];
-  left_at: string;
+  left_at: string | null;
+  state?: "left" | "disconnected" | "deactivated";
+  cell?: string | null;
   built_at: string | null;
   tx_count: number;
   gross_cents: number;
@@ -117,7 +119,7 @@ export function leftCreatorsReducer(
 }
 
 export function archiveKey(c: Pick<LeftCreatorArchive, "account_id" | "left_at">): string {
-  return `${c.account_id}::${c.left_at}`;
+  return `${c.account_id}::${c.left_at ?? "live"}`;
 }
 
 export function canDownload(state: LeftCreatorsState, key: string): boolean {
@@ -127,6 +129,16 @@ export function canDownload(state: LeftCreatorsState, key: string): boolean {
 export function leftCreatorCsvPath(accountId: string, leftAt: string): string {
   const qs = new URLSearchParams({ left_at: leftAt }).toString();
   return `/admin/left-creators/${encodeURIComponent(accountId)}/sales.csv?${qs}`;
+}
+
+export function creatorCsvPath(c: Pick<LeftCreatorArchive, "account_id" | "left_at">): string {
+  if (c.left_at) return leftCreatorCsvPath(c.account_id, c.left_at);
+  return `/admin/backup/sales/sales.csv?${new URLSearchParams({ account_id: c.account_id }).toString()}`;
+}
+
+export function creatorStatusLabel(c: Pick<LeftCreatorArchive, "left_at" | "state">): string {
+  if (c.left_at) return `Left ${c.left_at.slice(0, 10)}`;
+  return c.state === "deactivated" ? "Deactivated" : "Disconnected";
 }
 
 export function creatorDisplayName(c: Pick<LeftCreatorArchive, "account_id" | "name">): string {

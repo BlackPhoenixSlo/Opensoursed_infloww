@@ -238,6 +238,77 @@ def test_boot_always_leaves_holds_and_plans_for_recover():
     asyncio.run(run())
 
 
+def test_cell_hold_blocks_readiness_and_automations_until_boot_completes_and_recovers_foreign(tmp_path):
+    import cell_hold
+    import cell_mode
+    from _send_kill_cell import AID, SYNC_URL, cells
+
+    async def run():
+        with _ledger(tmp_path) as db:
+            _insert_claim(db, "op-restored-nolock", "deadboot999")
+            with cells(), patch.dict(os.environ, OI_CELL_ID="c1", OI_CELL_OWNER_MARK=""):
+                cell_mode.install_meta(f"sqlite:///{db}")
+                cell_hold.open_store(f"sqlite:///{db}")
+                try:
+                    assert cell_hold.boot_ready() is False
+                    assert send_ops.readiness("c1")["ready"] is False
+                    assert cell_hold.held(AID) is not None
+                    with contextlib.closing(sqlite3.connect(db)) as c, c:
+                        c.execute("UPDATE cell_meta SET data_gen=2, last_data_gen=1")
+                    cell_mode.install_meta(f"sqlite:///{db}")
+                    await cell_hold.boot(f"sqlite:///{db}")
+                    assert cell_hold.boot_ready() is True
+                    assert send_ops.readiness("c1")["ready"] is True
+                    assert _state(db, "op-restored-nolock") == "uncertain"
+                finally:
+                    cell_hold._path = None
+                    cell_hold._booted = True
+
+    asyncio.run(run())
+
+
+def test_ultra_recover_spares_plan_started_during_query_await():
+    import ultra_run
+    from db.engine import get_session
+    from db.models import UltraPlan
+    import server
+
+    plan_id = f"race-{uuid.uuid4().hex[:8]}"
+
+    async def run():
+        await server.db_init()
+        async with get_session() as s:
+            s.add(UltraPlan(id=plan_id, owner_user_id=OWNER, source="ui", status="running", plan_json="{}",
+                            plan_sha256="x", step_states=json.dumps([])))
+        orig_get = ultra_run.get_session
+
+        @contextlib.asynccontextmanager
+        async def racing_session():
+            async with orig_get() as s:
+                orig_exec = s.execute
+                async def exec_and_register(*a, **kw):
+                    res = await orig_exec(*a, **kw)
+                    ultra_run._TASKS[plan_id] = object()
+                    return res
+                s.execute = exec_and_register
+                yield s
+
+        try:
+            with patch.object(ultra_run, "get_session", racing_session):
+                n = await ultra_run._recover_rows()
+            assert n == 0
+            async with get_session() as s:
+                assert (await s.get(UltraPlan, plan_id)).status == "running"
+        finally:
+            ultra_run._TASKS.pop(plan_id, None)
+            async with get_session() as s:
+                row = await s.get(UltraPlan, plan_id)
+                if row is not None:
+                    await s.delete(row)
+
+    asyncio.run(run())
+
+
 def test_ultra_recover_skips_this_processes_running_and_planning_plans():
     import server
     import ultra_plan

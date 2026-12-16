@@ -47,10 +47,11 @@ export const SUMMARY_TEXT: Record<Wait, string> = { loading: "Loading…", error
 export const TREND_TEXT: Record<Wait, string> = { loading: "Loading earnings trend…", error: "Earnings trend unavailable" };
 export const CHANNEL_TEXT: Record<Wait, string> = { loading: "", error: "Earnings by channel unavailable" };
 export const NO_CREATORS = "No creators in this selection";
-export type Tab = "overview" | "performance";
+export type Tab = "overview" | "performance" | "left";
 export const TABS: readonly { key: Tab; label: string }[] = [
   { key: "overview", label: "Overview" },
   { key: "performance", label: "Creator performance" },
+  { key: "left", label: "Left creators" },
 ];
 export const isTab = (v: string): v is Tab => TABS.some((t) => t.key === v);
 

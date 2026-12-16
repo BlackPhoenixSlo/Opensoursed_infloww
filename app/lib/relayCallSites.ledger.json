@@ -198,5 +198,13 @@
   "components/setup/FanvueConnectCard.tsx get /admin/fanvue/link/1": {
     "class": "dynamic",
     "why": "The issued link ID embeds the initiating Cell; the scanner substitutes 1 for the ID"
+  },
+  "components/analytics/LeftCreators.tsx get /admin/backup/sales/disconnected": {
+    "class": "cross",
+    "why": "env-unset branch only; Cell mode reads each Creator Cell via perCreatorCell"
+  },
+  "components/analytics/LeftCreators.tsx file creatorCsvPath(creator)": {
+    "class": "dynamic",
+    "why": "left Creator: Control archive path; disconnected Creator: /admin/backup/sales/sales.csv?account_id= with its Cell's cellId"
   }
 }

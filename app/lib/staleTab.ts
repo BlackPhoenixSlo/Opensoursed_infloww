@@ -78,6 +78,11 @@ const drafts = guardCounter();
 export const holdStaleReload = sends.hold;
 export const holdDraftExtras = drafts.hold;
 export const reloadHeld = () => sends.active() || drafts.active() || sendStash.size() > 0;
+if (typeof window !== "undefined") {
+  const w = window as Window & { __oiReloadHeld?: () => boolean; __oiFlushDrafts?: () => void };
+  w.__oiReloadHeld = reloadHeld;
+  w.__oiFlushDrafts = flushChatDrafts;
+}
 
 export function staleGuards(now = Date.now(), checkDialog = true) {
   return {

@@ -172,17 +172,19 @@ class Leave:
     data_cell: bool
     left_at: datetime | None = None
 
-    async def finish(self) -> None:
+    async def finish(self, *, defer_purge: bool = False) -> bool:
         import accounts
         from db import account_purge
 
+        needs_spawn = False
         if self.here:
             try:
-                await accounts.tear_down(
+                needs_spawn = await accounts.tear_down(
                     self.account_id,
                     tell_control=not self.data_cell,
                     keep_mark=self.data_cell,
                     drop_sales_left_at=None if self.data_cell else self.left_at,
+                    spawn_purge=not defer_purge,
                 )
             except BaseException as exc:
                 if not account_purge.pending(self.account_id):
@@ -191,12 +193,15 @@ class Leave:
                     raise
                 if not isinstance(exc, Exception):
                     raise
+                if defer_purge:
+                    needs_spawn = True
                 log.exception("Local cleanup of %s:%s will resume", self.platform, self.account_id)
         if not self.data_cell and not _LEGACY:
             try:
                 await record(self.account_id, self.platform, self.by_user_id, self.left_at)
             except Exception:
                 log.exception("Could not record departure of Creator %s:%s", self.platform, self.account_id)
+        return needs_spawn
 
 
 class _AbortedLeave(Exception):

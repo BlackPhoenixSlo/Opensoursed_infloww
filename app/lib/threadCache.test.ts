@@ -298,8 +298,9 @@ describe("previewAfterDelete", () => {
     ["newest left after the gone one", [m(1, "2026-12-10T09:00:00Z"), m(2, "2026-12-10T10:00:00Z"), m(3, "2026-12-10T17:00:00Z")], 3, 2],
     ["order-independent", [m(2, "2026-12-10T10:00:00Z"), m(1, "2026-12-10T09:00:00Z"), m(3, "2026-12-10T17:00:00Z")], 3, 2],
     ["string snowflake id", [m("900000000000000001", "2026-12-10T09:00:00Z"), m("900000000000000002", "2026-12-10T10:00:00Z")], "900000000000000002", "900000000000000001"],
-    ["skips optimistic/failed/scheduled", [m(1, "2026-12-10T09:00:00Z"), m(4, "2026-12-10T11:00:00Z", { _tempId: 9 }),
+    ["skips optimistic/failed/scheduled", [m(1, "2026-12-10T09:00:00Z"), m(-9, "2026-12-10T11:00:00Z", { _tempId: -9 }),
       m(5, "2026-12-10T12:00:00Z", { _failed: true }), m(6, "2026-12-10T13:00:00Z", { _isFutureScheduled: true }), m(3, "2026-12-10T17:00:00Z")], 3, 1],
+    ["keeps reconciled messages that still carry _tempId", [m(1, "2026-12-10T09:00:00Z"), m(4, "2026-12-10T11:00:00Z", { _tempId: -9 }), m(3, "2026-12-10T17:00:00Z")], 3, 4],
     ["only the gone one", [m(3, "2026-12-10T17:00:00Z")], 3, undefined],
     ["no thread", undefined, 3, undefined],
   ] as const)("%s", (_, list, gone, want) => {

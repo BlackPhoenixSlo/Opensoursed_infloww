@@ -456,6 +456,8 @@ async def resume_removals(ids: list[str], *, wait: bool = False) -> None:
                     if not await account_purge.still_marked(aid):
                         log.info("account purge of %s skipped: no longer marked for removal", aid)
                         continue
+                    import leak_tracker
+                    await leak_tracker.drop_watches(account_id=aid)
                     remove_pending_session(aid)
                     await clear_creator_files(aid)
                     if await account_purge.purge_account(aid, final_sweep_delay=OFClient.SIGNED_WAIT_S + 1) is None:
@@ -471,8 +473,13 @@ async def resume_removals(ids: list[str], *, wait: bool = False) -> None:
         ids = [aid for aid in retry if account_purge.pending(aid)]
 
 
+def spawn_removal(account_id: str) -> None:
+    import relay_host
+    relay_host.spawn_bg(resume_removals([account_id]), f"account-purge:{account_id}")
+
+
 async def tear_down(account_id: str, *, wait: bool = False, tell_control: bool = True,
-                    keep_mark: bool = False, drop_sales_left_at=None) -> None:
+                    keep_mark: bool = False, drop_sales_left_at=None, spawn_purge: bool = True) -> bool:
     import leak_tracker
     import notifications_api
     import of_ws
@@ -522,8 +529,9 @@ async def tear_down(account_id: str, *, wait: bool = False, tell_control: bool =
                     await account_purge.clear_mark(account_id)
         elif wait:
             await resume_removals([account_id], wait=True)
-        else:
-            relay_host.spawn_bg(resume_removals([account_id]), f"account-purge:{account_id}")
+        elif spawn_purge:
+            spawn_removal(account_id)
+    return watches_ready and not wait and not spawn_purge
 
 
 def _read_active_unlocked() -> str | None:

@@ -23,6 +23,7 @@ import auth  # noqa: E402
 import llm_client  # noqa: E402
 
 REAL_CHAT = llm_client.chat
+REAL_READ_LISTS = assistant_draft._read_lists
 from assistant_draft import (  # noqa: E402
     DraftBody, FolderStat, Intent, draft, do_caps, folder_stats, match_named,
     interpret, pick_sfw, rank_sfw, resolve, vetoed,
@@ -1868,6 +1869,80 @@ def case_user_block_carries_the_full_ai_draft_only_on_a_config_word():
     assert json.loads(line.removeprefix("Full AI draft: "))["reply_speed"] == "0-15-60", line
     assert "Full AI draft" not in off and "Full AI draft" not in none, (off, none)
     assert on.endswith("<request>\nreply slower\n</request>"), on
+
+
+async def case_draft_caches_of_get_lists_per_account():
+    import client_pool
+    import relay_cache
+
+    aid_a, aid_b, aid_err = "acc_lists_cache_a", "acc_lists_cache_b", "acc_lists_cache_err"
+    for aid in (aid_a, aid_b, aid_err):
+        await _owned(aid)
+        relay_cache.invalidate("assistant_lists", aid)
+
+    calls: dict[str, int] = {}
+    err_once = {"done": False}
+    payloads = {
+        aid_a: [{"id": 601, "name": "VIP-A", "type": "custom"}],
+        aid_b: [{"id": 602, "name": "VIP-B", "type": "custom"}],
+        aid_err: [{"id": 603, "name": "VIP-ERR", "type": "custom"}],
+    }
+
+    class _FakeOF:
+        def __init__(self, aid: str):
+            self.aid = aid
+
+        def get_lists(self, *, limit=20, offset=0):
+            calls[self.aid] = calls.get(self.aid, 0) + 1
+            if self.aid == aid_err and not err_once["done"]:
+                err_once["done"] = True
+                raise RuntimeError("OF 503")
+            return {"list": payloads[self.aid] if offset == 0 else [], "hasMore": False}
+
+    spy = _Spy(json.dumps(_pilot_intent()))
+    real_get = client_pool.get
+    real_read_lists = assistant_draft._read_lists
+    llm_client.chat = spy
+    assistant_draft._read_lists = REAL_READ_LISTS
+    client_pool.get = lambda aid: _FakeOF(aid)
+    try:
+        for _ in range(5):
+            out = await draft(DraftBody(request=PILOT, account_id=aid_a))
+            assert out["error"] is None, out
+        assert calls.get(aid_a, 0) == 1, f"expected 1 get_lists call over 5 drafts, got {calls.get(aid_a, 0)}"
+        assert all("VIP-A" in c["messages"][1]["content"] for c in spy.calls[-5:])
+
+        out_b = await draft(DraftBody(request=PILOT, account_id=aid_b))
+        assert out_b["error"] is None, out_b
+        assert calls.get(aid_b, 0) == 1, calls
+        prompt_b = spy.calls[-1]["messages"][1]["content"]
+        assert "VIP-B" in prompt_b and "VIP-A" not in prompt_b, prompt_b
+
+        out_e1 = await draft(DraftBody(request=PILOT, account_id=aid_err))
+        assert out_e1["error"] is None, out_e1
+        assert "(could not be read)" in spy.calls[-1]["messages"][1]["content"]
+        assert calls.get(aid_err, 0) == 1, calls
+
+        out_e2 = await draft(DraftBody(request=PILOT, account_id=aid_err))
+        assert out_e2["error"] is None, out_e2
+        assert "VIP-ERR" in spy.calls[-1]["messages"][1]["content"]
+        assert calls.get(aid_err, 0) == 2, calls
+
+        out_e3 = await draft(DraftBody(request=PILOT, account_id=aid_err))
+        assert out_e3["error"] is None, out_e3
+        assert calls.get(aid_err, 0) == 2, calls
+
+        key_a = ("assistant_lists", aid_a, ())
+        val_a, _ = relay_cache._cache[key_a]
+        relay_cache._cache[key_a] = (val_a, 0.0)
+        out_a_exp = await draft(DraftBody(request=PILOT, account_id=aid_a))
+        assert out_a_exp["error"] is None, out_a_exp
+        assert calls.get(aid_a, 0) == 2, calls
+    finally:
+        client_pool.get = real_get
+        assistant_draft._read_lists = real_read_lists
+        for aid in (aid_a, aid_b, aid_err):
+            relay_cache.invalidate("assistant_lists", aid)
 
 
 _harness.run()

@@ -56,8 +56,30 @@ out = {"svc": (cfg.get("Labels") or {}).get("com.docker.compose.service", ""), "
 for k, v in out.items():
     print(f"{pre}{k}={shlex.quote(str(v))}")'
 
-CLONE_PY='import json, subprocess, sys, urllib.parse
-c, name, alt, cport, relay, rsvc = (sys.argv[1:] + ["", ""])[:6]
+TARGET_PY='import json, os, shlex, subprocess, sys
+rsvc, asvc, out_env = sys.argv[1:4]
+p = subprocess.run(["docker", "compose", "config", "--format", "json"], capture_output=True, text=True)
+if p.returncode or not p.stdout.strip():
+    sys.exit(1)
+cfg = json.loads(p.stdout)
+svcs = cfg.get("services") or {}
+r = svcs.get(rsvc) or {}
+def to_env(e):
+    if isinstance(e, list):
+        return {k: v.replace("$$", "$") for x in e if "=" in x for k, v in [x.split("=", 1)]}
+    return {k: str(v).replace("$$", "$") for k, v in (e or {}).items() if v is not None}
+renv, aenv = to_env(r.get("environment")), to_env((svcs.get(asvc) or {}).get("environment"))
+db = renv.get("DATABASE_URL", "").partition(":///")[2] or "/app/service/data/chatterly.db"
+m = next((v for v in r.get("volumes") or [] if isinstance(v, dict) and v.get("target") == os.path.dirname(db)), {})
+with open(out_env, "w") as f:
+    json.dump({"relay": renv, "app": aenv}, f)
+out = {"db": db, "data_type": m.get("type", ""), "data_src": m.get("source", ""),
+       "lock": renv.get("RELAY_LEADER_LOCK", "1")}
+for k, v in out.items():
+    print(f"T_{k}={shlex.quote(str(v))}")'
+
+CLONE_PY='import json, os, subprocess, sys, urllib.parse
+c, name, alt, cport, relay, rsvc, env_file, role = (sys.argv[1:] + ["", "", "", ""])[:8]
 def j(*a):
     return json.loads(subprocess.run(["docker", *a], check=True, capture_output=True, text=True).stdout)[0]
 d = j("inspect", c)
@@ -66,7 +88,12 @@ img = j("image", "inspect", d["Image"]).get("Config") or {}
 base = set(img.get("Env") or [])
 ip = next((b.get("HostIp") or "127.0.0.1" for k, bs in (hc.get("PortBindings") or {}).items() if k.split("/")[0] == cport for b in bs or []), "127.0.0.1")
 a = ["create", "--name", name, "-p", f"{ip}:{alt}:{cport}"]
-a += [x for e in cfg.get("Env") or [] if e not in base for x in ("-e", e)]
+env_map = dict(e.split("=", 1) for e in cfg.get("Env") or [] if "=" in e and e not in base)
+if env_file and role and os.path.exists(env_file):
+    target_env = (json.load(open(env_file)) or {}).get(role)
+    if isinstance(target_env, dict):
+        env_map = target_env
+a += [x for k, v in env_map.items() for x in ("-e", f"{k}={v}")]
 for m in d.get("Mounts") or []:
     if m.get("Type") in ("bind", "volume"):
         src = m["Source"] if m["Type"] == "bind" else m["Name"]
@@ -86,6 +113,7 @@ rp = hc.get("RestartPolicy") or {}
 if rp.get("Name") not in (None, "", "no"):
     a += ["--restart", rp["Name"] + (":%d" % rp["MaximumRetryCount"] if rp.get("MaximumRetryCount") else "")]
 env = dict(e.split("=", 1) for e in cfg.get("Env") or [] if "=" in e)
+env.update(env_map)
 link = ["--link", "%s:%s" % (relay, urllib.parse.urlsplit(env.get("RELAY_URL", "")).hostname or rsvc)] if relay else []
 nets = list(((d.get("NetworkSettings") or {}).get("Networks") or {}))
 if nets:
@@ -97,7 +125,7 @@ subprocess.run(["docker", *a], check=True, stdout=subprocess.DEVNULL)
 for n in nets[1:]:
     subprocess.run(["docker", "network", "connect", *link, n, name], check=True)'
 
-DRAIN_PY='import json, sys, urllib.request as u; d = json.load(u.urlopen(u.Request("http://127.0.0.1:%s/_local/drain" % sys.argv[1], data=b"", method="POST"), timeout=110)); print("drained=%d inflight=%s" % (bool(d.get("drained")), d.get("runs_inflight")))'
+DRAIN_PY='import json, sys, urllib.request as u; d = json.load(u.urlopen(u.Request("http://127.0.0.1:%s/_local/drain" % sys.argv[1], data=b"", method="POST"), timeout=110)); ok = bool(d.get("drained")); print("drained=%d inflight=%s" % (ok, d.get("runs_inflight"))); sys.exit(0 if ok else 1)'
 CKPT_PY='import sqlite3, sys; print(sqlite3.connect(sys.argv[1], timeout=30).execute("pragma wal_checkpoint(TRUNCATE)").fetchone())'
 
 T="$(mktemp -d)"
@@ -142,6 +170,12 @@ on_down() {
     copies) drop_temp "$why";;
     routed) drop_temp "$why" 1;;
     alt) keep_temp "$why";;
+    back)
+      PHASE=done
+      say "abort: $why during final handover; restoring $NEXT_R/$NEXT_A"
+      docker start "$NEXT_R" "$NEXT_A" >/dev/null 2>&1
+      render relay-alt,app-alt >/dev/null 2>&1 || true
+      finish 4;;
   esac
 }
 trap on_down USR1
@@ -167,10 +201,13 @@ ready() {
 }
 
 predrain() {
-  local r
-  r="$(timeout -k 10 120 docker exec "$1" python3 -c "$DRAIN_PY" "$R_cport" 2>&1)" \
-    || r="drain failed, SIGTERM drains: $(printf %s "$r" | tr '\n' ' ')"
-  say "predrain $1: $r"
+  local r rc=0
+  r="$(timeout -k 10 120 docker exec "$1" python3 -c "$DRAIN_PY" "$R_cport" 2>&1)" || rc=$?
+  say "predrain $1: $(printf %s "$r" | tr '\n' ' ')"
+  if [ "$rc" != 0 ]; then
+    return "$rc"
+  fi
+  case "$r" in *drained=1*) return 0;; *) return 1;; esac
 }
 
 classic() {
@@ -180,7 +217,18 @@ classic() {
   timeout -k 10 300 docker compose stop "$R_svc" || return
   timeout -k 10 600 docker compose up -d "$R_svc" "$A_svc" || return
   if docker compose config --services 2>/dev/null | grep -qx "$BIO_SVC"; then
-    timeout -k 10 300 docker compose up -d --no-build "$BIO_SVC"
+    timeout -k 10 300 docker compose up -d --no-build "$BIO_SVC" || return
+  fi
+  local probe_path=/readyz code
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$RPORT/readyz" 2>/dev/null)"
+  [ "$code" != 404 ] || probe_path=/livez
+  ready "http://127.0.0.1:$RPORT$probe_path" && ready "http://127.0.0.1:$APORT/login" || {
+    say "classic replacement $RELAY/$APP never ready"
+    return 1
+  }
+  if curl -fsS --max-time 3 "http://127.0.0.1:$RPORT/livez" 2>/dev/null \
+     | python3 -I -c 'import json, sys; sys.exit("leader" not in json.load(sys.stdin))' 2>/dev/null; then
+    leads || { say "classic replacement $RELAY never became leader"; return 1; }
   fi
 }
 
@@ -236,6 +284,11 @@ why=
 pb="$("$HERE/prebuild-db.sh" "$RELAY" ${R_img:+"$R_img"} 2>&1)"
 printf '%s\n' "$pb"
 
+T_ok=0 T_db= T_data_type= T_data_src= T_lock=1
+if tf="$(python3 -I -c "$TARGET_PY" "$R_svc" "$A_svc" "$T/target-env.json" 2>/dev/null)"; then
+  eval "$tf"
+  T_ok=1
+fi
 avail_kb="$(awk '/^MemAvailable:/ {print $2}' "$MEMINFO" 2>/dev/null)"
 if [ "$R_running" != 1 ] || [ "$A_running" != 1 ]; then why="$RELAY or $APP not running"
 elif [ ! -e "$OUT" ]; then why="no traefik swap file $OUT (public-sync: Retry + two-server routing)"
@@ -245,21 +298,32 @@ elif ! curl -fsS --max-time 5 "http://127.0.0.1:$RPORT/livez" 2>/dev/null \
      | python3 -I -c 'import json, sys; sys.exit("leader" not in json.load(sys.stdin))' 2>/dev/null; then
   why="running relay has no leader lock (/livez without leader)"
 elif [ "$R_lock" = 0 ]; then why="RELAY_LEADER_LOCK=0"
-elif ! docker run --rm --network none --entrypoint python3 "$R_img" \
-     -c 'import os, sys; sys.exit(not os.path.exists("/app/service/relay_leader.py"))' >/dev/null 2>&1; then
-  why="new image $R_img has no leader lock"
 elif [ "$R_data_type" != bind ] || [ -z "$R_data_src" ]; then why="DB dir $(dirname "$R_db") is not a bind mount (${R_data_type:-none})"
-elif [ -z "$R_cport" ] || [ -z "$A_cport" ]; then why="no host port $RPORT/$APORT on $RELAY/$APP"
-elif [ "$R_mem" = 0 ]; then why="relay has no mem_limit"
-elif [ -z "$avail_kb" ] || [ $(( avail_kb * 1024 )) -lt $(( R_mem + 1073741824 )) ]; then
-  why="MemAvailable ${avail_kb:-?} kB < relay mem_limit $(( R_mem / 1048576 )) MiB + 1 GiB"
+elif [ "$T_ok" != 1 ]; then why="could not resolve target compose config"
+elif [ "$T_lock" = 0 ]; then why="target compose sets RELAY_LEADER_LOCK=0"
+elif [ "$T_db" != "$R_db" ]; then why="target compose DB path $T_db != $R_db"
+elif [ "$T_data_type" != bind ] || [ "$T_data_src" != "$R_data_src" ]; then
+  why="target compose DB mount ${T_data_type:-none}:${T_data_src:-?} != $R_data_src"
+else
+  LOCK_PY="import sys; sys.path.insert(0, '/app/service'); import relay_leader; print(relay_leader.lock_path('sqlite:///$R_db') or '')"
+  N_lock_path="$(docker run --rm --network none --entrypoint python3 "$R_img" -c "$LOCK_PY" 2>/dev/null)" || N_lock_path=""
+  R_lock_path="$(docker exec "$RELAY" python3 -c "$LOCK_PY" 2>/dev/null)" || R_lock_path=""
+  if [ -z "$N_lock_path" ]; then why="new image $R_img has no leader lock"
+  elif [ -z "$R_lock_path" ]; then why="could not read running relay leader lock path"
+  elif [ "$R_lock_path" != "$N_lock_path" ]; then
+    why="leader lock path changed ($R_lock_path != $N_lock_path)"
+  elif [ -z "$R_cport" ] || [ -z "$A_cport" ]; then why="no host port $RPORT/$APORT on $RELAY/$APP"
+  elif [ "$R_mem" = 0 ]; then why="relay has no mem_limit"
+  elif [ -z "$avail_kb" ] || [ $(( avail_kb * 1024 )) -lt $(( R_mem + 1073741824 )) ]; then
+    why="MemAvailable ${avail_kb:-?} kB < relay mem_limit $(( R_mem / 1048576 )) MiB + 1 GiB"
+  fi
 fi
 if [ -n "$why" ]; then PHASE=classic; classic "$why"; finish $?; fi
 
 say "overlap: $NEXT_R :$RALT, $NEXT_A :$AALT from $R_img"
 PHASE=copies
-python3 -I -c "$CLONE_PY" "$RELAY" "$NEXT_R" "$RALT" "$R_cport" || drop_temp "could not create $NEXT_R"
-python3 -I -c "$CLONE_PY" "$APP" "$NEXT_A" "$AALT" "$A_cport" "$NEXT_R" "$R_svc" || drop_temp "could not create $NEXT_A"
+python3 -I -c "$CLONE_PY" "$RELAY" "$NEXT_R" "$RALT" "$R_cport" "" "" "$T/target-env.json" relay || drop_temp "could not create $NEXT_R"
+python3 -I -c "$CLONE_PY" "$APP" "$NEXT_A" "$AALT" "$A_cport" "$NEXT_R" "$R_svc" "$T/target-env.json" app || drop_temp "could not create $NEXT_A"
 N_data_type= N_data_src=
 facts "$NEXT_R" "" N_
 if [ "$N_data_type" != bind ] || [ "$N_data_src" != "$R_data_src" ]; then
@@ -271,28 +335,49 @@ fi
 docker start "$NEXT_R" "$NEXT_A" >/dev/null || drop_temp "could not start $NEXT_R/$NEXT_A"
 ready "http://127.0.0.1:$RALT/readyz" && ready "http://127.0.0.1:$AALT/login" || drop_temp "$NEXT_R/$NEXT_A never ready"
 PHASE=routed
-render "$BOTH" || drop_temp "render with both servers failed" 1
+render relay,relay-alt,app-alt || drop_temp "render with both relays failed" 1
 # Traefik applies file changes async (2 s throttle); mark-out + predrain before it health-checks the new server left 0 UP servers (swap-proof, 0.8 s of 503s).
 sleep "$MARKOUT_S"
 render relay-alt,app-alt || drop_temp "mark-out of $RELAY/$APP failed" 1
 PHASE=alt
-predrain "$RELAY"
+predrain "$RELAY" || keep_temp "predrain of $RELAY did not finish"
 sleep "$MARKOUT_S"
 bio=
 if docker compose config --services 2>/dev/null | grep -qx "$BIO_SVC"; then bio="$BIO_SVC"; fi
 timeout -k 10 600 docker compose up -d --no-deps --no-build --force-recreate "$R_svc" "$A_svc" $bio || keep_temp "compose up failed"
-ready "http://127.0.0.1:$RPORT/readyz" && ready "http://127.0.0.1:$APORT/login" || keep_temp "$RELAY/$APP never ready"
+ready "http://127.0.0.1:$RPORT/readyz" && ready "http://127.0.0.1:$APORT/login" || {
+  docker stop "$RELAY" "$APP" >/dev/null 2>&1
+  keep_temp "$RELAY/$APP never ready"
+}
+C_data_type= C_data_src= C_lock=1
+facts "$RELAY" "$RPORT" C_
+if [ "$C_data_type" != bind ] || [ "$C_data_src" != "$R_data_src" ] || [ "$C_lock" = 0 ]; then
+  docker stop "$RELAY" "$APP" >/dev/null 2>&1
+  keep_temp "recreated $RELAY mount/lock diverged (${C_data_type:-none}:${C_data_src:-?}, lock=$C_lock)"
+fi
+if ! curl -fsS --max-time 5 "http://127.0.0.1:$RPORT/livez" 2>/dev/null \
+   | python3 -I -c 'import json, sys; sys.exit(json.load(sys.stdin).get("leader") is not False)' 2>/dev/null; then
+  docker stop "$RELAY" "$APP" >/dev/null 2>&1
+  keep_temp "recreated $RELAY is not a follower while $NEXT_R leads"
+fi
 render "$BOTH" || keep_temp "render with both servers failed"
 sleep "$MARKOUT_S"
 render relay,app || keep_temp "mark-out of $NEXT_R/$NEXT_A failed"
 PHASE=back
-predrain "$NEXT_R"
+predrain "$NEXT_R" || {
+  say "abort: predrain of $NEXT_R did not finish; $RELAY/$APP serving, $NEXT_R/$NEXT_A kept alive out of rotation"
+  finish 1
+}
 sleep "$MARKOUT_S"
 rc=0
 timeout -k 10 300 docker stop "$NEXT_R" "$NEXT_A" >/dev/null || rc=1
 if ! leads || ! ready "http://127.0.0.1:$RPORT/readyz"; then
   docker start "$NEXT_R" "$NEXT_A" >/dev/null
-  say "$RELAY not leader + ready after $NEXT_R stopped: $NEXT_R/$NEXT_A started again out of rotation; check $RELAY, roll back"
+  if ready "http://127.0.0.1:$RALT/readyz" && ready "http://127.0.0.1:$AALT/login" && render relay-alt,app-alt; then
+    say "$RELAY not leader + ready after $NEXT_R stopped: $NEXT_R/$NEXT_A restarted and routed back; check $RELAY, roll back"
+  else
+    say "$RELAY not leader + ready after $NEXT_R stopped: could not restore $NEXT_R/$NEXT_A into rotation; fix $OUT and roll back"
+  fi
   finish 1
 fi
 docker rm "$NEXT_R" "$NEXT_A" >/dev/null || rc=1

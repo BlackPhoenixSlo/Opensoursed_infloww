@@ -9,6 +9,8 @@ import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { useLeftCreatorSalesEnabled } from "@/lib/appliedSettings";
+import { cellMode } from "@/lib/cellFlag";
+import { perCreatorCell } from "@/lib/cellMap";
 import { fmtMoney, fmtPrice } from "@/lib/format";
 import { relay, relayFile } from "@/lib/relay";
 import { saveBlob } from "@/lib/saveFile";
@@ -17,7 +19,9 @@ import {
   INITIAL_LEFT_CREATORS_STATE,
   archiveKey,
   canDownload,
+  creatorCsvPath,
   creatorDisplayName,
+  creatorStatusLabel,
   creatorTotals,
   isForbiddenError,
   leftCreatorsReducer,
@@ -26,9 +30,16 @@ import {
 } from "./leftCreatorsState";
 
 const ROUTE = "/admin/left-creators/sales";
+const DISCONNECTED_ROUTE = "/admin/backup/sales/disconnected";
 
-function formatLeftDate(iso: string): string {
-  return iso.length >= 10 ? iso.slice(0, 10) : iso;
+async function readDisconnected(signal: AbortSignal): Promise<{ creators: LeftCreatorArchive[]; partial: boolean }> {
+  if (!cellMode()) {
+    const r = await relay.get<LeftCreatorSalesResponse>(DISCONNECTED_ROUTE, undefined, signal);
+    return { creators: r.creators ?? [], partial: false };
+  }
+  const parts = await perCreatorCell((cellId) => relay.get<LeftCreatorSalesResponse>(DISCONNECTED_ROUTE, { cellId }, signal));
+  const creators = parts.flatMap((p) => (p.ok ? (p.value.creators ?? []).map((c) => ({ ...c, cell: p.cell })) : []));
+  return { creators, partial: parts.some((p) => !p.ok) };
 }
 
 function fmtNative(cents: number | null | undefined, currency: string | null | undefined): string {
@@ -68,17 +79,20 @@ export default function LeftCreators() {
     enabled: !isChatter && salesArchiveEnabled,
     retry: (failureCount, err) => !isForbiddenError(err) && failureCount < 2,
   });
+  const disconnected = useQuery({
+    queryKey: ["left-creators", "disconnected", principalId],
+    queryFn: ({ signal }) => readDisconnected(signal),
+    enabled: !isChatter && salesArchiveEnabled,
+    retry: (failureCount, err) => !isForbiddenError(err) && failureCount < 2,
+  });
 
   const handleDownload = useCallback(async (creator: LeftCreatorArchive) => {
     const key = archiveKey(creator);
     if (!canDownload(state, key)) return;
     dispatch({ type: "downloadStart", key });
     try {
-      const qs = new URLSearchParams({ left_at: creator.left_at }).toString();
-      const { blob, name } = await relayFile(
-        `/admin/left-creators/${encodeURIComponent(creator.account_id)}/sales.csv?${qs}`,
-      );
-      const fallback = `left-creator-${creator.account_id}-sales.csv`;
+      const { blob, name } = await relayFile(creatorCsvPath(creator), creator.cell ? { cellId: creator.cell } : undefined);
+      const fallback = `${creator.left_at ? "left" : "disconnected"}-creator-${creator.account_id}-sales.csv`;
       await saveBlob(name ?? fallback, blob);
       dispatch({ type: "downloadDone", key });
     } catch (err) {
@@ -102,15 +116,22 @@ export default function LeftCreators() {
       </section>
     );
   }
-  if (!query.data?.creators?.length) return null;
+  if (query.isPending) return null;
 
-  const creators = query.data.creators;
+  const creators = [...(query.data?.creators ?? []), ...(disconnected.data?.creators ?? [])];
+  const disconnectedMissing = disconnected.isError || disconnected.data?.partial;
 
   return (
     <section aria-label="Left Creators" className="max-w-shell mx-auto px-6 pb-8 pt-2">
       <div className="mb-4 flex items-center justify-between gap-4">
         <h2 className="text-[16px] font-semibold text-fg">Left Creators</h2>
       </div>
+      {disconnectedMissing && (
+        <p role="status" className="mb-3 text-[13px] text-fg-dim">Some disconnected Creators could not be loaded.</p>
+      )}
+      {creators.length === 0 && !disconnected.isPending && (
+        <p className="text-[13px] text-fg-dim">No left or disconnected Creators.</p>
+      )}
       <div className="space-y-4">
         {creators.map((creator) => {
           const key = archiveKey(creator);
@@ -129,7 +150,7 @@ export default function LeftCreators() {
                     {creator.platform}
                   </span>
                   <span className="text-[12px] font-normal text-fg-dim">
-                    Left {formatLeftDate(creator.left_at)}
+                    {creatorStatusLabel(creator)}
                   </span>
                 </span>
               }

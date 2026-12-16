@@ -426,3 +426,118 @@ def test_cancelled_purge_lock_waiter_leaves_the_lock_free():
         await asyncio.sleep(0.2)
         await asyncio.wait_for(take(), 2)
     asyncio.run(run())
+
+
+def test_session_stamp_watches_fansly_privacy_and_ignores_privacy_own_refresh(tmp_path):
+    import platforms
+    import privacy_backend
+    aid_o, aid_f, aid_p = f"o{uuid.uuid4().hex[:8]}", f"f{uuid.uuid4().hex[:8]}", f"p{uuid.uuid4().hex[:8]}"
+    do, df, dp = tmp_path / aid_o, tmp_path / aid_f, tmp_path / aid_p
+    do.mkdir()
+    df.mkdir()
+    dp.mkdir()
+    fo = do / platforms.ONLYFANS.session_file
+    ff = df / platforms.FANSLY.session_file
+    fp = dp / platforms.PRIVACY.session_file
+    fo.write_text(json.dumps({
+        "cookies": [{"name": "sess", "value": "s1"}, {"name": "__cf_bm", "value": "cf1"}],
+        "user_agent": "ua", "x_bc": "bc", "captured_at": "t1", "signing": {"signed_ok_at": "a"},
+    }))
+    ff.write_text('{"token":"a"}')
+    fp.write_text('{"token":"b"}')
+    dirs = {aid_o: do, aid_f: df, aid_p: dp}
+    plats = {aid_o: "onlyfans", aid_f: "fansly", aid_p: "privacy"}
+    with patch.object(server.account_registry, "account_dir", lambda a: dirs[a]), \
+            patch.object(server.account_registry, "get_platform", lambda a: plats[a]):
+        so1 = server._session_stamp(aid_o)
+        fo.write_text(json.dumps({
+            "cookies": [{"name": "sess", "value": "s1"}, {"name": "__cf_bm", "value": "cf2-rotated"}],
+            "user_agent": "ua", "x_bc": "bc", "captured_at": "t1", "signing": {"signed_ok_at": "b-longer"},
+        }))
+        so2 = server._session_stamp(aid_o)
+        assert so1 == so2
+        fo.write_text(json.dumps({
+            "cookies": [{"name": "sess", "value": "s2-new-login"}, {"name": "__cf_bm", "value": "cf2-rotated"}],
+            "user_agent": "ua", "x_bc": "bc", "captured_at": "t2", "signing": {"signed_ok_at": "b-longer"},
+        }))
+        so3 = server._session_stamp(aid_o)
+        assert so3 != so1
+        s1 = server._session_stamp(aid_f)
+        ff.write_text('{"token":"relogged-longer"}')
+        s2 = server._session_stamp(aid_f)
+        assert s1 is not None and s2 is not None and s1 != s2
+        sp1 = server._session_stamp(aid_p)
+        fp.write_text('{"token":"refreshed-longer"}')
+        st = fp.stat()
+        sp2 = server._session_stamp(aid_p)
+        assert sp1 != sp2
+        privacy_backend._own_refresh_stamp[aid_p] = (st.st_mtime_ns, st.st_size)
+        assert privacy_backend.is_own_refresh(aid_p, sp2) is True
+        privacy_backend._own_refresh_stamp.pop(aid_p, None)
+        server._session_stamp_cache.pop(aid_o, None)
+
+
+def test_remove_holds_purge_lock_through_failed_watch_removal_rollback():
+    import accounts_admin_api
+    import leak_tracker
+    aid = f"roll{uuid.uuid4().hex[:8]}"
+    _registered(aid)
+    account_registry.save_meta(aid, {"id": aid, "platform": "onlyfans"})
+    started = asyncio.Event()
+    resume_saw_marked: list[bool] = []
+
+    @contextlib.asynccontextmanager
+    async def fail_watches(_aid, **_kw):
+        started.set()
+        await asyncio.sleep(0.25)
+        raise RuntimeError("watch removal failed")
+        yield
+
+    async def run():
+        with patch.object(leak_tracker, "removing_watches", fail_watches), \
+                patch.object(accounts_admin_api, "_get_request_user", lambda: type("U", (), {"id": "u1"})()), \
+                patch.object(accounts_admin_api, "assert_account_owned", lambda _a: None), \
+                patch.object(accounts_admin_api.leak_cells, "data_cell", lambda: False), \
+                patch.object(accounts_admin_api.sales_archive, "enabled", lambda: False):
+            rm_task = asyncio.create_task(accounts_admin_api.admin_accounts_remove(aid))
+            await asyncio.wait_for(started.wait(), 5)
+            async def sibling_takeover():
+                async with account_purge.purge_lock(aid):
+                    resume_saw_marked.append(await account_purge.still_marked(aid))
+            sib = asyncio.create_task(sibling_takeover())
+            with pytest.raises(RuntimeError, match="watch removal failed"):
+                await rm_task
+            await asyncio.wait_for(sib, 5)
+        assert resume_saw_marked == [False]
+        assert not await account_purge.still_marked(aid)
+        assert account_registry.is_account(aid)
+
+    asyncio.run(run())
+
+
+def test_remove_still_spawns_purge_when_local_cleanup_fails_after_watches():
+    import accounts_admin_api
+    import leak_tracker
+    aid = f"postw{uuid.uuid4().hex[:8]}"
+    _registered(aid)
+    account_registry.save_meta(aid, {"id": aid, "platform": "onlyfans"})
+    spawned: list[str] = []
+
+    @contextlib.asynccontextmanager
+    async def ok_watches(_aid, **_kw):
+        yield
+
+    async def run():
+        with patch.object(leak_tracker, "removing_watches", ok_watches), \
+                patch.object(accounts_admin_api, "_get_request_user", lambda: type("U", (), {"id": "u1"})()), \
+                patch.object(accounts_admin_api, "assert_account_owned", lambda _a: None), \
+                patch.object(accounts_admin_api.leak_cells, "data_cell", lambda: False), \
+                patch.object(accounts_admin_api.sales_archive, "enabled", lambda: False), \
+                patch.object(server, "_stop_account_pump", lambda _a: (_ for _ in ()).throw(RuntimeError("boom"))), \
+                patch.object(account_registry, "spawn_removal", spawned.append):
+            res = await accounts_admin_api.admin_accounts_remove(aid)
+        assert res == {"ok": True}
+        assert spawned == [aid]
+        await account_purge.clear_mark(aid)
+
+    asyncio.run(run())

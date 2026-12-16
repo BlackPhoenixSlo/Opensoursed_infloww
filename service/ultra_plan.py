@@ -21,6 +21,7 @@ from llm_models import MODELS
 log = logging.getLogger("of-relay.ultra")
 
 _TASKS: dict[str, asyncio.Task] = {}
+_STARTING: set[str] = set()
 
 CRASHED = "Planning failed — try again."
 IDLE = "The planner gave no plan — rephrase the request and try again."
@@ -37,10 +38,14 @@ async def start(request: str, owner_user_id: str, owned: frozenset[str], creds: 
     if (await llm_client.cap_state(None, provider, upd.MODEL, user_id=owner_user_id))["capped"]:
         raise ultra_run.Refused(429, upd.DAILY_CAPPED)
     pid = secrets.token_hex(16)
-    async with get_session() as s:
-        s.add(UltraPlan(id=pid, owner_user_id=owner_user_id, source="ui", plan_json=_body(upd.progress(0, None)),
-                        plan_sha256="", status="planning", created_at=datetime.utcnow(), step_states="[]"))
-    _TASKS[pid] = asyncio.create_task(_loop(pid, request, owner_user_id, owned, creds))
+    _STARTING.add(pid)
+    try:
+        async with get_session() as s:
+            s.add(UltraPlan(id=pid, owner_user_id=owner_user_id, source="ui", plan_json=_body(upd.progress(0, None)),
+                            plan_sha256="", status="planning", created_at=datetime.utcnow(), step_states="[]"))
+        _TASKS[pid] = asyncio.create_task(_loop(pid, request, owner_user_id, owned, creds))
+    finally:
+        _STARTING.discard(pid)
     return pid
 
 

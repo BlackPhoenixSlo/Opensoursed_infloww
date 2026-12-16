@@ -13,6 +13,12 @@ STAMP = r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3}) "
 LEADER = re.compile(STAMP + r".*relay_leader (acquired|released) .*boot_id=(\S+)")
 TICK = re.compile(STAMP + r".*sp_tick boot_id=(\S+) gated=([01]) task=(\S+)")
 SENDS = ("send", "held1", "held2", "out1", "out2")
+PROTECTED_TASKS = frozenset({
+    "pump-supervisor", "automation-exec", "tx-ingest-supervisor", "tx-ingest-fast-poll",
+    "vault-sweep", "sqlite-optimize", "wal-trim", "proxy-rebalance",
+    "account-purge-resume", "fanvue-webhook-replay",
+})
+PROTECTED_PREFIXES = ("ws-pump-",)
 SERVICE = Path(__file__).resolve().parents[2] / "service"
 
 
@@ -56,12 +62,19 @@ def double_ticks(intervals: list[tuple[str, float, float]]) -> int:
     return sum(1 for i, (_, _, end) in enumerate(iv) for _, start, _ in iv[i + 1:] if start < end)
 
 
+def _is_protected(name: str, observed_gated: set[str]) -> bool:
+    return name in observed_gated or name in PROTECTED_TASKS or name.startswith(PROTECTED_PREFIXES)
+
+
 def stray_ticks(intervals, tk) -> int:
     gated = {name for _, _, g, name in tk if g}
     own = collections.defaultdict(list)
     for boot, s, e in intervals:
         own[boot].append((s, e))
-    return sum(1 for t, boot, _, name in tk if name in gated and not any(s <= t <= e for s, e in own[boot]))
+    return sum(
+        1 for t, boot, g, name in tk
+        if _is_protected(name, gated) and (not g or not any(s <= t <= e for s, e in own[boot]))
+    )
 
 
 def gated_ticks(tk) -> dict[str, int]:
@@ -72,6 +85,7 @@ def request_errors(path: Path) -> dict:
     total = errored = paused = routed = 0
     kinds: collections.Counter = collections.Counter()
     ok_ops: list[str] = []
+    ok_anchors: list[str] = []
     for raw in Path(path).read_text().splitlines():
         if not raw.strip():
             continue
@@ -83,11 +97,12 @@ def request_errors(path: Path) -> dict:
             errored += 1
         elif r.get("anchor") and r["kind"] in SENDS:
             ok_ops.append(op_of(r["anchor"]))
+            ok_anchors.append(r["anchor"])
         if status == 503 and "writes_paused" in (r.get("body") or ""):
             paused += 1
             routed += r.get("via") != "direct"
     return {"total": total, "errored": errored, "writes_paused": paused, "routed_writes_paused": routed,
-            "kinds": dict(kinds), "ok_ops": ok_ops}
+            "kinds": dict(kinds), "ok_ops": ok_ops, "ok_anchors": ok_anchors}
 
 
 def _ro(db: Path) -> sqlite3.Connection:
@@ -121,13 +136,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--held", default="")
     p.add_argument("--expect-held", type=int, default=0)
     p.add_argument("--kinds", default="inbox,page,send")
+    p.add_argument("--stub-stats")
     a = p.parse_args(argv)
     req = request_errors(Path(a.requests))
     iv, tk = leader_intervals(Path(a.logs)), ticks(Path(a.logs))
     dt = double_ticks(iv) + stray_ticks(iv, tk)
     per_boot = gated_ticks(tk)
     delta = uncertain_count(Path(a.db)) - a.uncertain_before
-    held_ops = [op_of(h) for h in a.held.split(",") if h]
+    held_anchors = [h for h in a.held.split(",") if h]
+    held_ops = [op_of(h) for h in held_anchors]
     held = op_states(Path(a.db), held_ops)
     sends = op_states(Path(a.db), req["ok_ops"])
     not_sent = sorted(op for op, st in sends.items() if st != "sent")
@@ -138,6 +155,10 @@ def main(argv: list[str] | None = None) -> int:
         problems.append("no relay_leader lines in the relay logs")
     if not per_boot:
         problems.append("no leader-gated loop tick observed")
+    if a.mode == "overlap":
+        missing_boot_ticks = sorted({b for b, _, _ in iv} - set(per_boot))
+        if missing_boot_ticks:
+            problems.append(f"leader boot(s) without gated ticks: {','.join(b[:8] for b in missing_boot_ticks)}")
     if handovers != a.handovers:
         problems.append(f"{handovers} leader acquisitions since load start, expected {a.handovers}")
     if len(set(held_ops)) != a.expect_held:
@@ -145,6 +166,15 @@ def main(argv: list[str] | None = None) -> int:
     problems += [f"held {op} ended {st}" for op, st in held.items() if st != "sent"]
     if not_sent:
         problems.append(f"{len(not_sent)} sends answered 200 but not sent in the ledger: {','.join(not_sent[:3])}")
+    if a.stub_stats:
+        stub_ops = (json.loads(Path(a.stub_stats).read_text()) or {}).get("ops") or {}
+        dupes = sorted(k for k, c in stub_ops.items() if c > 1)
+        if dupes:
+            problems.append(f"{len(dupes)} duplicate upstream deliveries at stub: {','.join(dupes[:3])}")
+        expected_anchors = set(req["ok_anchors"]) | set(held_anchors)
+        bad_delivery = sorted(an for an in expected_anchors if stub_ops.get(an, 0) != 1)
+        if bad_delivery:
+            problems.append(f"{len(bad_delivery)} sends did not deliver once at stub: {','.join(bad_delivery[:3])}")
 
     print(f"requests={req['total']} kinds={','.join(f'{k}:{n}' for k, n in sorted(req['kinds'].items()))} "
           f"writes_paused={req['writes_paused']} routed_writes_paused={req['routed_writes_paused']} "

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -13,16 +14,136 @@ from comment_lang import ROOT, git
 
 BASELINE = ROOT / "scripts" / "index_gate_baseline.json"
 BASELINE_REL = "scripts/index_gate_baseline.json"
-RAW = re.compile(r"CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w.]+)\s+ON\s+([\w.]+)", re.I)
-ALEMBIC = re.compile(r"\bop\.create_index\(\s*(?:op\.f\(\s*)?[\"'](\w+)[\"']\s*\)?\s*,\s*[\"'](\w+)[\"']")
+RAW = re.compile(
+    r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?([\w.]+)["`\]]?\s+ON\s+["`\[]?([\w.]+)["`\]]?',
+    re.I,
+)
 TEACHER = ("{key}: new index {name} on big table {table}. SQLite builds it under the write lock "
            "(live writers wait busy_timeout 30 s; prebuild caps 15 s/index). Make it partial/small or "
            "measure it with prebuild on an AE copy, then "
            "`scripts/index_gate.py --allow {key} --reason \"partial/small\" | \"prebuild-measured N s on AE copy\"`.")
 
 
+def _str_val(node: ast.AST | None, env: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return env.get(node.id)
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "f" and node.args):
+        return _str_val(node.args[0], env)
+    return None
+
+
+def _seq_val(node: ast.AST | None, env: dict[str, object]) -> list | None:
+    if isinstance(node, (ast.Tuple, ast.List)):
+        out = []
+        for el in node.elts:
+            if (sv := _str_val(el, env)) is not None:
+                out.append(sv)
+            elif (lv := _seq_val(el, env)) is not None:
+                out.append(tuple(lv))
+            else:
+                out.append(None)
+        return out
+    if isinstance(node, ast.Name) and isinstance(env.get(node.id), list):
+        return env[node.id]
+    return None
+
+
+def _collect_assigns(stmts: list[ast.stmt], env: dict[str, object]) -> dict[str, object]:
+    out = dict(env)
+    for st in stmts:
+        if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name):
+            if (v := _str_val(st.value, out)) is not None:
+                out[st.targets[0].id] = v
+            elif (lv := _seq_val(st.value, out)) is not None:
+                out[st.targets[0].id] = lv
+        elif isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name) and st.value is not None:
+            if (v := _str_val(st.value, out)) is not None:
+                out[st.target.id] = v
+            elif (lv := _seq_val(st.value, out)) is not None:
+                out[st.target.id] = lv
+    return out
+
+
+def _bind_target(target: ast.AST, val: object, env: dict[str, object]) -> dict[str, object]:
+    out = dict(env)
+    if isinstance(target, ast.Name) and isinstance(val, str):
+        out[target.id] = val
+    elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(val, tuple) and len(target.elts) == len(val):
+        for t_el, v_el in zip(target.elts, val):
+            if isinstance(t_el, ast.Name) and isinstance(v_el, str):
+                out[t_el.id] = v_el
+    return out
+
+
+def _ast_indexes(text: str) -> set[tuple[str, str]]:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    found: set[tuple[str, str]] = set()
+    mod_env = _collect_assigns(tree.body, {})
+
+    def walk(stmts: list[ast.stmt], env: dict[str, object], batches: dict[str, str]) -> None:
+        cur = _collect_assigns(stmts, env)
+        for st in stmts:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if st.name != "downgrade":
+                    walk(st.body, cur, batches)
+                continue
+            if isinstance(st, ast.For):
+                seq = _seq_val(st.iter, cur)
+                if seq is not None:
+                    for item in seq:
+                        walk(st.body, _bind_target(st.target, item, cur), batches)
+                else:
+                    walk(st.body, cur, batches)
+                if st.orelse:
+                    walk(st.orelse, cur, batches)
+                continue
+            if isinstance(st, (ast.With, ast.AsyncWith)):
+                nb = dict(batches)
+                for item in st.items:
+                    call = item.context_expr
+                    if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                            and call.func.attr == "batch_alter_table"
+                            and isinstance(item.optional_vars, ast.Name)):
+                        tbl_node = call.args[0] if call.args else next(
+                            (kw.value for kw in call.keywords if kw.arg == "table_name"), None)
+                        if (tbl := _str_val(tbl_node, cur)) is not None:
+                            nb[item.optional_vars.id] = tbl
+                walk(st.body, cur, nb)
+                continue
+            for node in ast.walk(st):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "create_index" and isinstance(node.func.value, ast.Name)):
+                    recv = node.func.value.id
+                    kw = {k.arg: k.value for k in node.keywords}
+                    name_node = node.args[0] if node.args else kw.get("index_name")
+                    name = _str_val(name_node, cur)
+                    if recv in batches:
+                        table = batches[recv]
+                    elif recv == "op":
+                        tbl_node = node.args[1] if len(node.args) > 1 else kw.get("table_name")
+                        table = _str_val(tbl_node, cur)
+                    else:
+                        continue
+                    if table and name:
+                        found.add((table.split(".")[-1], name.split(".")[-1]))
+            for child in (getattr(st, "body", None), getattr(st, "orelse", None), getattr(st, "finalbody", None)):
+                if isinstance(child, list):
+                    walk(child, cur, batches)
+            for handler in getattr(st, "handlers", ()):
+                walk(handler.body, cur, batches)
+
+    walk(tree.body, mod_env, {})
+    return found
+
+
 def raw_indexes(text: str) -> set[tuple[str, str]]:
-    return {(t.split(".")[-1], n.split(".")[-1]) for n, t in RAW.findall(text) + ALEMBIC.findall(text)}
+    return {(t.split(".")[-1], n.split(".")[-1]) for n, t in RAW.findall(text)} | _ast_indexes(text)
 
 
 def collect() -> set[tuple[str, str]]:

@@ -189,6 +189,7 @@ describe("<LeftCreators />", () => {
           }),
         );
       }
+      if (url === "/admin/backup/sales/disconnected") return Promise.resolve(jsonRes({ creators: [] }));
       return Promise.resolve(jsonRes({}, 404));
     });
 
@@ -196,6 +197,7 @@ describe("<LeftCreators />", () => {
 
     const section = await screen.findByRole("region", { name: "Left Creators" });
     expect(within(section).getByText("Ella Rose")).toBeTruthy();
+    expect(within(section).getByText("Left 2026-12-15")).toBeTruthy();
     expect(within(section).getByText("2026-11")).toBeTruthy();
     expect(within(section).getByText("2026-12")).toBeTruthy();
     expect(within(section).getByText("MTD")).toBeTruthy();
@@ -217,14 +219,33 @@ describe("<LeftCreators />", () => {
     expect(csvCall?.[0]).toBe("/admin/left-creators/acct_1/sales.csv?left_at=2026-12-15T10%3A00%3A00");
 
     const requestedUrls = fetchMock.mock.calls.map(([u]) => String(u));
-    expect(requestedUrls.every((u) => u.startsWith("/admin/left-creators/"))).toBe(true);
+    expect(requestedUrls.every((u) => u.startsWith("/admin/left-creators/") || u === "/admin/backup/sales/disconnected")).toBe(true);
   });
 
-  it("hides section when list is empty", async () => {
-    fetchMock.mockResolvedValue(jsonRes({ creators: [] }));
-    const { container } = renderWithProviders(<LeftCreators />);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/admin/left-creators/sales", expect.anything()));
-    expect(container.firstChild).toBeNull();
+  it("lists disconnected Creators with their live sales CSV", async () => {
+    const dead: LeftCreatorArchive = { ...ARCHIVE_ONE, account_id: "acct_dead", name: "Sienna", left_at: null, state: "disconnected" };
+    fetchMock.mockImplementation((url: string) => {
+      if (url === "/admin/left-creators/sales") return Promise.resolve(jsonRes({ creators: [] }));
+      if (url === "/admin/backup/sales/disconnected") return Promise.resolve(jsonRes({ creators: [dead] }));
+      if (url.startsWith("/admin/backup/sales/sales.csv")) {
+        return Promise.resolve(new Response("account_id\nacct_dead\n", { status: 200, headers: { "content-type": "text/csv" } }));
+      }
+      return Promise.resolve(jsonRes({}, 404));
+    });
+    renderWithProviders(<LeftCreators />);
+    const section = await screen.findByRole("region", { name: "Left Creators" });
+    expect(within(section).getByText("Sienna")).toBeTruthy();
+    expect(within(section).getByText("Disconnected")).toBeTruthy();
+    fireEvent.click(within(section).getByRole("button", { name: /download csv/i }));
+    await waitFor(() => expect(saveBlobMock).toHaveBeenCalledTimes(1));
+    const csvCall = fetchMock.mock.calls.find(([u]) => String(u).includes("sales.csv"));
+    expect(csvCall?.[0]).toBe("/admin/backup/sales/sales.csv?account_id=acct_dead");
+  });
+
+  it("shows an empty state when nobody left or disconnected", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(jsonRes({ creators: [] })));
+    renderWithProviders(<LeftCreators />);
+    expect(await screen.findByText("No left or disconnected Creators.")).toBeTruthy();
   });
 
   it("renders nothing on 403", async () => {
@@ -250,18 +271,20 @@ describe("<LeftCreators />", () => {
   });
 
   it("caps retries on 500 and surfaces an error alert with Retry", async () => {
-    fetchMock.mockImplementation(() => Promise.resolve(jsonRes({ detail: "boom" }, 500)));
+    fetchMock.mockImplementation((url: string) => Promise.resolve(
+      url === "/admin/left-creators/sales" ? jsonRes({ detail: "boom" }, 500) : jsonRes({ creators: [] })));
+    const leftCalls = () => fetchMock.mock.calls.filter(([u]) => u === "/admin/left-creators/sales").length;
     const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
     render(
       <QueryClientProvider client={qc}>
         <LeftCreators />
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(leftCalls()).toBe(3));
     expect(await screen.findByRole("alert")).toHaveTextContent(/could not load left creator sales/i);
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     await new Promise((r) => setTimeout(r, 30));
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(leftCalls()).toBe(3);
   });
 
   it("renders native EUR currency and marks missing net amounts instead of showing $0", async () => {
@@ -306,7 +329,8 @@ describe("<LeftCreators />", () => {
         },
       ],
     };
-    fetchMock.mockResolvedValue(jsonRes({ creators: [eurArchive] }));
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(jsonRes({ creators: url === "/admin/left-creators/sales" ? [eurArchive] : [] })));
     renderWithProviders(<LeftCreators />);
     const section = await screen.findByRole("region", { name: "Left Creators" });
     expect(within(section).getAllByText("€12.00").length).toBeGreaterThan(0);

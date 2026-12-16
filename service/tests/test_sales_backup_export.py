@@ -207,7 +207,8 @@ def case_live_backup_each_kind_and_isolation():
         assert "attachment;" in r.headers.get("content-disposition", ""), r.headers
         assert r.headers.get("cache-control") == "no-store", r.headers
         _, rows = _parse_csv(r.text)
-        assert rows and {row["account_id"] for row in rows} == {LIVE_A}, rows
+        assert {row["account_id"] for row in rows} == {LIVE_A, DEAD_A, OFF_A}, rows
+        rows = [row for row in rows if row["account_id"] == LIVE_A]
         assert all(row["state"] == "live" and row["left_at"] == "" and row["platform"] == "onlyfans" for row in rows), rows
         by_month = {row["month"]: row for row in rows}
         assert by_month["2026-10"]["gross_cents"] == "1500" and by_month["2026-10"]["of_net_cents"] == "1000", by_month
@@ -215,7 +216,7 @@ def case_live_backup_each_kind_and_isolation():
         r = owner_a.get("/admin/backup/sales/chatter_months.csv")
         assert r.status_code == 200, (r.status_code, r.text)
         _, rows = _parse_csv(r.text)
-        assert rows and {row["account_id"] for row in rows} == {LIVE_A}, rows
+        assert {row["account_id"] for row in rows} == {LIVE_A, DEAD_A, OFF_A}, rows
         assert any(row["employee_name"] == "Ana" and row["month"] == "2026-10" and row["gross_cents"] == "1000"
                    for row in rows), rows
 
@@ -224,7 +225,8 @@ def case_live_backup_each_kind_and_isolation():
         header, rows = _parse_csv(r.text)
         assert "raw_json" not in header and "status" in header, header
         assert "live_secret_a" not in r.text and "private_chat_text" not in r.text
-        assert rows and {row["account_id"] for row in rows} == {LIVE_A}, rows
+        assert {row["account_id"] for row in rows} == {LIVE_A, DEAD_A, OFF_A}, rows
+        rows = [row for row in rows if row["account_id"] == LIVE_A]
         assert sorted((row["kind"], row["status"]) for row in rows) == [
             ("ppv_message", "cleared"), ("ppv_message", "refunded"), ("tip", "pending")], rows
 
@@ -243,8 +245,26 @@ def case_live_backup_account_id_filter():
 
         r = owner_a.get("/admin/backup/sales/sales.csv", params={"account_id": DEAD_A})
         assert r.status_code == 200, (r.status_code, r.text)
-        header, rows = _parse_csv(r.text)
-        assert header[:5] == sales_archive.PREFIX and rows == [], (header, rows)
+        _, rows = _parse_csv(r.text)
+        assert rows and {row["account_id"] for row in rows} == {DEAD_A}, rows
+
+
+def case_disconnected_list_shows_dead_and_deactivated_only():
+    _seed()
+    anon = _client()
+    chatter = _client("/chatter/login", "bk_chat_a")
+    owner_a = _client("/auth/login", "bk_owner_a")
+    with patch.dict(os.environ, {"LEFT_CREATOR_SALES": "1"}):
+        assert anon.get("/admin/backup/sales/disconnected").status_code == 401
+        assert chatter.get("/admin/backup/sales/disconnected").status_code == 403
+        r = owner_a.get("/admin/backup/sales/disconnected")
+        assert r.status_code == 200, (r.status_code, r.text)
+        got = {c["account_id"]: c for c in r.json()["creators"]}
+        assert set(got) == {DEAD_A, OFF_A}, got
+        assert got[DEAD_A]["state"] == "disconnected" and got[OFF_A]["state"] == "deactivated", got
+        dead = got[DEAD_A]
+        assert dead["left_at"] is None and dead["platform"] == "onlyfans" and dead["name"] == "DeadMila", dead
+        assert dead["tx_count"] == 3 and dead["months"] and "days" not in dead and "csv_gz" not in dead, dead
 
 
 def case_live_backup_is_read_only():
@@ -317,7 +337,7 @@ def case_live_monthly_backup_skips_csv_gz():
             r = owner_a.get(f"/admin/backup/sales/{kind}.csv")
             assert r.status_code == 200, (kind, r.status_code, r.text)
             _, rows = _parse_csv(r.text)
-            assert rows and {row["account_id"] for row in rows} == {LIVE_A}, (kind, rows)
+            assert rows and {row["account_id"] for row in rows} == {LIVE_A, DEAD_A, OFF_A}, (kind, rows)
 
 
 def case_backup_csv_escapes_formula_cells():

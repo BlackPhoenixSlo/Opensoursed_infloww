@@ -6,6 +6,7 @@ import { useId, useMemo, useReducer, useState } from "react";
 import { keepPreviousData, useQueries, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 
+import LeftCreators from "@/components/analytics/LeftCreators";
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import { granShown } from "@/components/stats/chart";
 import { type ExportChoice } from "@/components/stats/ExportMenu";
@@ -15,7 +16,8 @@ import IngestHealthBanner from "@/components/stats/IngestHealthBanner";
 import PerModelKpiGrid from "@/components/stats/PerModelKpiGrid";
 import { usePerModel, useStatsRefresh } from "@/hooks/useStats";
 import { useTabParam } from "@/hooks/useTabParam";
-import { useAppliedSettings } from "@/lib/appliedSettings";
+import { useOptionalUser } from "@/contexts/UserContext";
+import { useAppliedSettings, useLeftCreatorSalesEnabled } from "@/lib/appliedSettings";
 import { cellMode } from "@/lib/cellFlag";
 import { groupByCell } from "@/lib/cellInbox";
 import { loadCellMap, withCellRead } from "@/lib/cellMap";
@@ -155,6 +157,10 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
     perfHeatmap: `${sectionId}-perf-heatmap`, perfChargebacks: `${sectionId}-perf-chargebacks`,
   };
 
+  const isOwner = Boolean(useOptionalUser()?.user);
+  const leftSalesOn = useLeftCreatorSalesEnabled();
+  const leftTabShown = isOwner && leftSalesOn;
+  const tabs = leftTabShown ? TABS : TABS.filter((t) => t.key !== "left");
   const pickTab = (t: Tab) => {
     setTab(t);
     writeTabParam(t);
@@ -420,7 +426,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
 
       <div className={styles.toolbar}>
       <div role="tablist" aria-label="Creator reports" className="flex px-4 mb-4">
-        {TABS.map((t) => {
+        {tabs.map((t) => {
           const on = tab === t.key;
           return (
             <button
@@ -441,7 +447,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
         })}
       </div>
 
-      <div role="group" aria-label="Report controls" className={styles.toolbarControls}>
+      {tab !== "left" && <div role="group" aria-label="Report controls" className={styles.toolbarControls}>
         <DateRangePill
           from={from}
           to={to}
@@ -464,7 +470,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           models={allModels.map((m) => ({ id: m.account_id, name: creatorName(m) }))}
           selected={selectedIds} onChange={(ids) => dispatch({ type: "select", ids })} onReset={reset}
         />
-      </div>
+      </div>}
       </div>
       {netMissing > 0 && (
         <p title={EXTRA_LABEL} className="px-4 pb-2 text-[12px] leading-[17px]" style={{ color: "var(--color-fg-dim)" }}>
@@ -487,6 +493,8 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           perfRefsShown={referralsShown(perfRefs)} perfRefsGap={referralsGap(perfRefs)} cur={perfOne.cur}
         />
       )}
+
+      {tab === "left" && leftTabShown && <LeftCreators />}
 
       {tab === "overview" && (
         <CreatorOverview

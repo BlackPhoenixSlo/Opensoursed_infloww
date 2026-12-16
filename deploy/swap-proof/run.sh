@@ -144,11 +144,12 @@ for r in [r for r in rows if r.get("error") or r["status"] != 200][:12]:
     print("  errored:", json.dumps(r)[:300])
 EOF
 grep -h 'relay_leader \(acquired\|released\)' "$SP_DIR"/logs/*.log | sort
+curl -fsS --max-time 5 "http://127.0.0.1:$SP_STUB_PORT/" > "$W/stub.json" || echo '{}' > "$W/stub.json"
 hold=()
 [ -s "$W/held.txt" ] && hold=(--held "$(sed 's/missing//g; s/,,*/,/g; s/^,//; s/,$//' "$W/held.txt")")
 in_img /src/deploy/swap-proof/report.py --mode "$MODE" --logs /w/logs --requests /w/out/req.jsonl \
   --db /w/data/chatterly.db --uncertain-before "$before" --since "$since" --handovers "$handovers" \
-  --expect-held "$expect_held" "${hold[@]}"
+  --expect-held "$expect_held" --stub-stats /w/out/stub.json "${hold[@]}"
 rc=$?
 [ "$lrc" = 0 ] || { say "load driver rc=$lrc"; rc=1; }
 say "rc=$rc"

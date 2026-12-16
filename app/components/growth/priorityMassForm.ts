@@ -32,6 +32,10 @@ export function priorityMassReducer(s: PriorityMassState, a: PriorityMassAction)
     case "setPrice": return { ...s, price: a.price };
     case "setPreviewCount": return { ...s, previewCount: a.n };
     case "setLockedText": return { ...s, lockedText: a.on };
+    case "setAccount": {
+      const next = audienceReducer(s, a);
+      return next === s ? s : { ...next, attached: [], previewCount: 0 };
+    }
     default: return audienceReducer(s, a);
   }
 }

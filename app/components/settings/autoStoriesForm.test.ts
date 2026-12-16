@@ -34,6 +34,8 @@ describe("saveGap / canSubmit", () => {
     ["a folder is enough", withFolder, null],
     ["an image pool is enough", { ...DEFAULT_FORM, mediaIds: [5] }, null],
     ["clock mode needs a time", { ...withFolder, times: [] }, "Add at least one time."],
+    ["clock mode rejects empty time", { ...withFolder, times: [""] }, "Enter a valid time (HH:MM)."],
+    ["clock mode rejects malformed time", { ...withFolder, times: ["09:00", "25:00"] }, "Enter a valid time (HH:MM)."],
     ["interval mode needs none", { ...withFolder, mode: "interval", times: [] }, null],
   ])("%s", (_name, form, gap) => {
     expect(saveGap(form)).toBe(gap);

@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
+import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, NamedTuple
@@ -28,6 +32,7 @@ _health_cache = permission_cache.TableCache(frozenset({"account_health"}))
 
 
 async def _health_snapshot() -> dict[str, _HealthRow]:
+    _sync_gate_if_stale()
     key = ("all",)
     if (hit := _health_cache.get(key)) is not None:
         return hit
@@ -158,19 +163,109 @@ def _announce(s, event_type: str, account_id: str, **fields: object) -> None:
 
 # In-process mirror: OFClient._http_call runs in worker threads and cannot await the DB.
 _writes_off: frozenset[str] = frozenset()
+_gate_loaded = False
+_dv_lock = threading.Lock()
+_dv_conn: sqlite3.Connection | None = None
+_dv_key: tuple[str, int] | None = None
+_dv_seen: int | None = None
+_had_siblings = False
+
+
+def _db_file() -> str | None:
+    from sqlalchemy.engine import make_url
+    from db.engine import sync_database_url
+    url = sync_database_url()
+    if not url.startswith("sqlite"):
+        return None
+    db = make_url(url).database
+    return None if not db or db == ":memory:" else db
+
+
+def _dv_handle() -> sqlite3.Connection | None:
+    global _dv_conn, _dv_key, _dv_seen
+    db = _db_file()
+    if db is None:
+        return None
+    try:
+        key = (db, os.stat(db).st_ino)
+    except OSError:
+        return None
+    if _dv_conn is not None and _dv_key == key:
+        return _dv_conn
+    if _dv_conn is not None:
+        with contextlib.suppress(Exception):
+            _dv_conn.close()
+    _dv_conn = sqlite3.connect(db, timeout=5, isolation_level=None, check_same_thread=False)
+    _dv_key = key
+    _dv_seen = None
+    return _dv_conn
+
+
+def _peek_dv() -> int | None:
+    with _dv_lock:
+        conn = _dv_handle()
+        if conn is None:
+            return None
+        try:
+            return conn.execute("PRAGMA data_version").fetchone()[0]
+        except sqlite3.Error:
+            return None
+
+
+def _sync_gate_if_stale() -> bool:
+    global _writes_off, _dv_seen, _had_siblings
+    if not _gate_loaded:
+        return True
+    import send_ops
+    other = send_ops.has_other_boot_locks()
+    if not other and not _had_siblings:
+        return True
+    with _dv_lock:
+        conn = _dv_handle()
+        if conn is None:
+            _had_siblings = other
+            return True
+        try:
+            dv = conn.execute("PRAGMA data_version").fetchone()[0]
+        except sqlite3.Error:
+            log.warning("account_health: data_version check failed", exc_info=True)
+            return False
+        if dv == _dv_seen:
+            _had_siblings = other
+            return True
+        try:
+            rows = conn.execute("SELECT account_id FROM account_health WHERE deactivated_at IS NOT NULL").fetchall()
+        except sqlite3.Error:
+            log.warning("account_health: cross-process write-gate refresh failed", exc_info=True)
+            return False
+        new_off = frozenset(str(r[0]) for r in rows)
+        if new_off != _writes_off:
+            _writes_off = new_off
+            _health_cache.invalidate()
+        _dv_seen = dv
+        _had_siblings = other
+        return True
 
 
 def refuses_writes(account_id: str) -> bool:
+    if not _sync_gate_if_stale():
+        return True
     return str(account_id) in _writes_off
 
 
 def write_gate_snapshot() -> frozenset[str]:
+    _sync_gate_if_stale()
     return _writes_off
 
 
 async def load_write_gate() -> None:
-    global _writes_off
+    global _writes_off, _gate_loaded, _dv_seen
+    before = _peek_dv()
+    _health_cache.invalidate()
     _writes_off = frozenset(await deactivated_ids())
+    _gate_loaded = True
+    with _dv_lock:
+        _dv_seen = before
 
 
 async def deactivated_since(account_id: str) -> datetime | None:

@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
+import account_health
 import accounts as account_registry
 import cell_mode
 import sales_archive
@@ -84,7 +85,7 @@ async def _owner_live_ids(user, account_id: str | None) -> list[str]:
         scoped = requested
     else:
         scoped = sorted(owned)
-    return await live_only(scoped)
+    return scoped
 
 
 def _csv_stream_response(
@@ -286,6 +287,35 @@ async def download_live_sales_backup_csv(
         f"sales-backup-{kind}.csv",
         owner_tag=_backup_owner_tag(user.id),
     )
+
+
+@router.get("/admin/backup/sales/disconnected")
+async def list_disconnected_creator_sales() -> dict[str, Any]:
+    _require_enabled()
+    user = _require_owner()
+    owned = await _owner_live_ids(user, None)
+    live = set(await live_only(owned))
+    gone = [a for a in owned if a not in live]
+    off = await account_health.deactivated_ids() if gone else set()
+    now = datetime.utcnow()
+    creators: list[dict[str, Any]] = []
+    if gone:
+        async with engine.connect() as conn:
+            for aid in gone:
+                a = await sales_archive.build(conn, aid, now=now, include_csv=False)
+                if not a["totals"].get("sales"):
+                    continue
+                a.pop("days", None)
+                creators.append({
+                    **a,
+                    "platform": account_registry.get_platform(aid),
+                    "state": "deactivated" if aid in off else "disconnected",
+                    "left_at": None,
+                    "tx_count": a["totals"]["sales"],
+                    "gross_cents": a["totals"]["gross_cents"],
+                    "net_cents": a["totals"]["net_cents"],
+                })
+    return {"creators": creators}
 
 
 @router.get("/admin/left-creators/backup/{kind}.csv")

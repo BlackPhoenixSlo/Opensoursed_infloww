@@ -28,6 +28,7 @@ GATED = contextvars.ContextVar("sp_gated", default=False)
 _tick_log = logging.getLogger("sp")
 _last_tick: dict[str, float] = {}
 _real_sleep = asyncio.sleep
+_real_wait_for = asyncio.wait_for
 
 
 def _tick() -> None:
@@ -52,13 +53,37 @@ async def _sleep(delay, result=None):
     return r
 
 
+async def _wait_for(fut, timeout):
+    try:
+        r = await _real_wait_for(fut, timeout)
+    except asyncio.TimeoutError:
+        if timeout and timeout > 0:
+            _tick()
+        raise
+    if timeout and timeout > 0:
+        _tick()
+    return r
+
+
 asyncio.sleep = _sleep
+asyncio.wait_for = _wait_for
 
 os.chdir("/app")
 sys.path.insert(0, "/app/service")
 import server  # noqa: E402
+import automation_executor  # noqa: E402
 import relay_leader  # noqa: E402
 import send_ops  # noqa: E402
+
+_real_drain = automation_executor._drain_due_jobs_once
+
+
+async def _tracked_drain():
+    _tick()
+    return await _real_drain()
+
+
+automation_executor._drain_due_jobs_once = _tracked_drain
 
 _real_start = relay_leader.start
 

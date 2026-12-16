@@ -22,7 +22,10 @@ a = sys.argv[1:]
 def log(s):
     open(os.environ["CALLS"], "a").write(s + "\n")
 def save():
-    json.dump(st, open(st_path, "w"))
+    tmp = st_path + f".{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f)
+    os.replace(tmp, st_path)
 if a[0] == "inspect":
     c = st["containers"].get(a[-1])
     if c is None:
@@ -35,6 +38,14 @@ if a[:2] == ["image", "inspect"]:
 if a[:3] == ["compose", "config", "--services"]:
     print("\n".join(st["services"]))
     sys.exit(0)
+if a[:4] == ["compose", "config", "--format", "json"]:
+    if st.get("target_compose") is None:
+        sys.exit(1)
+    print(json.dumps(st["target_compose"]))
+    sys.exit(0)
+if a[0] == "exec" and "relay_leader.lock_path" in " ".join(a):
+    print(st.get("running_lock_path", "/app/service/data/relay-leader.lock"))
+    sys.exit(0)
 log("docker " + " ".join(a))
 if a[0] == "create":
     name = a[a.index("--name") + 1]
@@ -46,15 +57,35 @@ if a[0] == "create":
         c["Mounts"][0]["Source"] = st["next_data_src"]
     st["containers"][name] = c
     save()
+elif a[0] == "start":
+    for n in a[1:]:
+        if n in st["containers"]:
+            st["containers"][n]["State"]["Running"] = True
+    save()
+elif a[0] == "stop":
+    for n in a[1:]:
+        if n in st["containers"]:
+            st["containers"][n]["State"]["Running"] = False
+    save()
 elif a[0] == "rm":
     for n in a[1:]:
         st["containers"].pop(n, None)
     save()
 elif a[0] == "run":
-    sys.exit(st.get("new_image_rc", 0))
+    rc = st.get("new_image_rc", 0)
+    if rc == 0 and "relay_leader.lock_path" in " ".join(a):
+        print(st.get("new_lock_path", "/app/service/data/relay-leader.lock"))
+    sys.exit(rc)
 elif a[:2] == ["compose", "up"] and "--no-deps" in a:
+    if st.get("recreate_data_src"):
+        st["containers"]["oi-relay"]["Mounts"][0]["Source"] = st["recreate_data_src"]
+        save()
     sys.exit(st.get("compose_up_rc", 0))
 elif a[0] == "exec" and "_local/drain" in " ".join(a):
+    target = a[1]
+    if target in st.get("drain_fail", []):
+        print("drained=0 inflight=2")
+        sys.exit(1)
     print("drained=1 inflight=0")
 '''
 
@@ -70,8 +101,24 @@ if url.startswith("https://"):
     sys.exit(0)
 open(os.environ["CALLS"], "a").write("curl " + url + "\n")
 port = int(url.split(":")[2].split("/")[0])
+if "-w" in sys.argv[1:]:
+    if port == 8789 and not st.get("canon_ready", True):
+        print("503", end="")
+    else:
+        print(st.get("readyz_code", "200"), end="")
+    sys.exit(0)
 if url.endswith("/livez"):
-    print(json.dumps(st.get("livez", {"ok": True, "leader": True})))
+    calls_so_far = open(os.environ["CALLS"]).read().splitlines()
+    recreated = any(c.startswith("docker compose up") for c in calls_so_far)
+    if port == 8789 and recreated and not st.get("canon_ready", True):
+        sys.exit(22)
+    next_up = bool((st["containers"].get("oi-relay-next") or {}).get("State", {}).get("Running"))
+    if port == 8789 and next_up and "canon_overlap_livez" in st:
+        print(json.dumps(st["canon_overlap_livez"]))
+    elif port == 8789 and next_up and "livez" not in st:
+        print(json.dumps({"ok": True, "leader": False}))
+    else:
+        print(json.dumps(st.get("livez", {"ok": True, "leader": True})))
 elif port in (8889, 3103) and not st.get("temp_ready", True):
     sys.exit(22)
 elif port in (8789, 3003) and not st.get("canon_ready", True):
@@ -132,8 +179,8 @@ def container(name, svc, image, host_port, ctr_port, data_type="bind", env=()):
 def make_box(tmp_path: Path, *, mem_avail_kb=12 * 1024 * 1024, data_type="bind", **state):
     d = tmp_path / "deploy"
     b = tmp_path / "bin"
-    d.mkdir()
-    b.mkdir()
+    d.mkdir(parents=True)
+    b.mkdir(parents=True)
     shutil.copy(ROOT / "deploy" / "overlap-swap.sh", d / "overlap-swap.sh")
     shutil.copy(ROOT / "deploy" / "traefik_stack.py", d / "traefik_stack.py")
     stubs = {d / "prebuild-db.sh": PREBUILD, b / "sleep": SLEEP, b / "flock": FLOCK, b / "timeout": TIMEOUT,
@@ -147,7 +194,16 @@ def make_box(tmp_path: Path, *, mem_avail_kb=12 * 1024 * 1024, data_type="bind",
     st = {"containers": {"oi-relay": container("oi-relay", "openinflowwww-relay", "oi-relay:latest", 8789, 8787, data_type),
                          "oi-app": container("oi-app", "openinflowwww-app", "oi-app:latest", 3003, 3001, data_type,
                                                      ["RELAY_URL=http://openinflowwww-relay:8787"])},
-          "services": ["openinflowwww-relay", "openinflowwww-app", "openinflowwww-bio"]}
+          "services": ["openinflowwww-relay", "openinflowwww-app", "openinflowwww-bio"],
+          "target_compose": {"services": {
+              "openinflowwww-relay": {
+                  "environment": {"DATABASE_URL": "sqlite+aiosqlite:////app/service/data/chatterly.db", "X": "1"},
+                  "volumes": [{"type": data_type, "source": "/root/oi/service/data", "target": "/app/service/data"}],
+              },
+              "openinflowwww-app": {
+                  "environment": {"RELAY_URL": "http://openinflowwww-relay:8787", "X": "1"},
+              },
+          }}}
     st.update(state)
     (tmp_path / "state.json").write_text(json.dumps(st))
     return tmp_path
@@ -234,7 +290,8 @@ def test_overlap_swap_call_order_never_kills_a_routed_server(tmp_path):
     rc, out, calls, f = run_swap(make_box(tmp_path))
     assert rc == 0, out
     assert events(calls) == [
-        "up oi-relay-next", "up oi-app-next", "start oi-relay-next oi-app-next", "health 8889", "health 3103", BOTH,
+        "up oi-relay-next", "up oi-app-next", "start oi-relay-next oi-app-next", "health 8889", "health 3103",
+        "render app-alt,relay,relay-alt",
         "wait", ALT, "drain oi-relay", "wait", "compose up openinflowwww-relay openinflowwww-app openinflowwww-bio",
         "health 8789", "health 3003", BOTH,
         "wait", CANON, "drain oi-relay-next", "wait", "stop oi-relay-next oi-app-next", "health 8789",
@@ -404,13 +461,69 @@ def test_overlap_swap_restore_render_failed_keeps_routed_copies(tmp_path):
 
 
 def test_overlap_swap_canonical_not_leader_after_handoff_restarts_copies(tmp_path):
-    rc, out, calls, _ = run_swap(make_box(tmp_path, livez={"ok": True, "leader": False}))
+    rc, out, calls, f = run_swap(make_box(tmp_path, livez={"ok": True, "leader": False}))
     assert rc == 1 and "leader" in out
     stop = calls.index("docker stop oi-relay-next oi-app-next")
     assert "docker start oi-relay-next oi-app-next" in calls[stop:]
+    assert "render relay-alt,app-alt" in calls[stop:]
+    assert "8889" in f.read_text() and "8789" not in f.read_text()
     assert not any(c.startswith("docker rm") for c in calls)
 
 
+def test_overlap_swap_target_compose_divergence_goes_classic(tmp_path):
+    target_lock_off = {"services": {"openinflowwww-relay": {
+        "environment": {"DATABASE_URL": "sqlite+aiosqlite:////app/service/data/chatterly.db", "RELAY_LEADER_LOCK": "0"},
+        "volumes": [{"type": "bind", "source": "/root/oi/service/data", "target": "/app/service/data"}],
+    }}}
+    assert_classic(*run_swap(make_box(tmp_path / "a", target_compose=target_lock_off))[:3], "RELAY_LEADER_LOCK=0")
+    target_mount_moved = {"services": {"openinflowwww-relay": {
+        "environment": {"DATABASE_URL": "sqlite+aiosqlite:////app/service/data/chatterly.db"},
+        "volumes": [{"type": "bind", "source": "/other/data", "target": "/app/service/data"}],
+    }}}
+    assert_classic(*run_swap(make_box(tmp_path / "b", target_compose=target_mount_moved))[:3], "DB mount")
+
+
+def test_overlap_swap_recreated_canonical_leader_split_brain_keeps_copies(tmp_path):
+    rc, out, calls, f = run_swap(make_box(tmp_path, canon_overlap_livez={"ok": True, "leader": True}))
+    assert rc == 1 and "not a follower" in out
+    assert "docker stop oi-relay oi-app" in calls
+    assert not any(c.startswith("docker stop oi-relay-next") or c.startswith("docker rm") for c in calls)
+    assert "8889" in f.read_text() and "8789" not in f.read_text()
+
+
+def test_overlap_swap_lock_path_mismatch_and_missing_target_compose_go_classic(tmp_path):
+    assert_classic(*run_swap(make_box(tmp_path / "a", target_compose=None))[:3], "target compose config")
+    assert_classic(*run_swap(make_box(tmp_path / "b", new_lock_path="/app/service/data/relay-leader-other.db.lock"))[:3],
+                   "leader lock path changed")
+
+
+def test_overlap_swap_unescapes_compose_dollar_and_drops_removed_env(tmp_path):
+    tc = {"services": {
+        "openinflowwww-relay": {
+            "environment": {"DATABASE_URL": "sqlite+aiosqlite:////app/service/data/chatterly.db", "SECRET": "pa$$wd"},
+            "volumes": [{"type": "bind", "source": "/root/oi/service/data", "target": "/app/service/data"}],
+        },
+        "openinflowwww-app": {"environment": {"RELAY_URL": "http://openinflowwww-relay:8787"}},
+    }}
+    rc, out, calls, _ = run_swap(make_box(tmp_path, target_compose=tc))
+    assert rc == 0, out
+    create = next(c for c in calls if c.startswith("docker create --name oi-relay-next")).split()
+    assert "SECRET=pa$wd" in create and "X=1" not in create
+
+
+def test_overlap_swap_failed_drain_does_not_retire_relay(tmp_path):
+    rc, out, calls, f = run_swap(make_box(tmp_path, drain_fail=["oi-relay"]))
+    assert rc == 1 and "predrain" in out
+    assert not any(c.startswith("docker compose up") for c in calls)
+    assert "8889" in f.read_text() and "8789" not in f.read_text()
+
+
+def test_overlap_swap_classic_fails_when_replacement_unhealthy(tmp_path):
+    rc, out, _, _ = run_swap(make_box(tmp_path, data_type="volume", canon_ready=False))
+    assert rc != 0 and "never ready" in out
+
+
+@pytest.mark.skipif(not SKILL.exists(), reason="private runbook absent in public export")
 @pytest.mark.parametrize("needle", ["deploy/overlap-swap.sh --relay opensource-relay --app opensource-app"])
 def test_overlap_public_sync_step_calls_the_script(needle):
     text = SKILL.read_text()

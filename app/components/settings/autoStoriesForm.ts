@@ -76,9 +76,14 @@ export function ruleToForm(rule: AutomationRule): FormState {
   };
 }
 
+const CLOCK_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 export function saveGap(f: FormState): string | null {
   if (!f.folderId && f.mediaIds.length === 0) return "Pick a vault folder or an image pool first.";
-  if (f.mode === "clock" && f.times.length === 0) return "Add at least one time.";
+  if (f.mode === "clock") {
+    if (f.times.length === 0) return "Add at least one time.";
+    if (f.times.some((t) => !CLOCK_TIME_RE.test(t.trim()))) return "Enter a valid time (HH:MM).";
+  }
   return null;
 }
 
