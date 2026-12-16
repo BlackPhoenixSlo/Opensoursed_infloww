@@ -509,5 +509,47 @@ def case_env_unset_calls_nothing():
         assert seen == []
 
 
+def case_resolve_reuses_sqlite_conn_and_httpx_client():
+    import sqlite3
+    _reset()
+    public_links.take(DB, "slug", "pool-slug", "onlyfans", A2)
+    if hasattr(public_links, "_DB_LOCAL"):
+        public_links._DB_LOCAL.__dict__.clear()
+    connects, clients = [0], [0]
+    real_connect = sqlite3.connect
+    real_client = httpx.AsyncClient
+
+    def count_connect(*a, **kw):
+        connects[0] += 1
+        return real_connect(*a, **kw)
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "https://example.com/p",
+                                            "X-Public-Link-Owner-Verified": f"onlyfans:{A2}"})
+
+    def count_client(**kw):
+        clients[0] += 1
+        return real_client(**{**kw, "transport": httpx.MockTransport(handler)})
+
+    async def go():
+        app = FastAPI()
+        app.include_router(tracking_links_api.router)
+        async with real_client(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            for _ in range(5):
+                r = await c.get("/t/pool-slug", follow_redirects=False)
+                assert r.status_code == 302, (r.status_code, r.text)
+
+    sqlite3.connect = count_connect
+    public_links.httpx.AsyncClient = count_client
+    try:
+        with _env(CONTROL):
+            asyncio.run(go())
+    finally:
+        sqlite3.connect = real_connect
+        public_links.httpx.AsyncClient = real_client
+    assert connects[0] <= 2, f"expected reused sqlite conn, got {connects[0]} connects for 5 requests"
+    assert clients[0] == 1, f"expected 1 pooled httpx client, got {clients[0]} for 5 requests"
+
+
 if __name__ == "__main__":
     _harness.run()

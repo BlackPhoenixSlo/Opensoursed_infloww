@@ -158,7 +158,7 @@ function renderToaster(Comp: () => ReactElement) {
 
 function findToastByText(container: HTMLElement, text: string): HTMLElement | null {
   const cards = Array.from(
-    container.querySelectorAll<HTMLElement>("div.bg-panel"),
+    container.querySelectorAll<HTMLElement>("[data-testid$=notif-toast]"),
   );
   return cards.find((c) => c.textContent?.includes(text)) ?? null;
 }
@@ -242,7 +242,7 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
     });
 
     expect(findToastByText(container, "outbound case3")).toBeNull();
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
   });
 
   it("case 4: toast.message:false → NO toast, but history still mirrored", async () => {
@@ -257,7 +257,7 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
     });
 
     expect(findToastByText(container, "history case4")).toBeNull();
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
 
     const hist = readNotifHistory();
     const entries = hist["103"] ?? [];
@@ -374,7 +374,7 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
     });
 
     expect(findToastByText(container, "scope case5")).toBeNull();
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
     const hist = readNotifHistory();
     expect(hist["104"]).toBeUndefined();
   });
@@ -516,7 +516,7 @@ describe("NotificationToaster — arrivals seed the money lists, never refetch t
         }],
       });
 
-      expect(container.querySelector("div.bg-panel")).toBeNull();
+      expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
       expect(readNotifHistory()["700"]?.length).toBe(1);
       const list = qc.getQueryData<{ id: unknown; user?: { id?: unknown } }[]>(["notif-list", "700", "tip"]);
       expect(list?.map((r) => String(r.id))).toEqual(["7001", "1"]);
@@ -684,7 +684,7 @@ describe("NotificationToaster — another accessible Creator's money, in a tab s
       purchase_notified: { notif_id: "7151", fan_id: 783, message_id: 9, amount_cents: 500, created_at: RECENT_OF_TS, name: "Away" },
     });
 
-    expect(container.querySelector("div.bg-panel")).not.toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).not.toBeNull();
     expect(mockPlayAlertOnce.mock.calls).toEqual([["715:7151", "s3", SALE_SOUND_FRESH_MS]]);
     expect(readNotifHistory()["715"]?.map((e) => e.id)).toEqual(["7151"]);
     expect(qc.getQueryData<{ id: unknown }[]>(["notif-list", "715", "purchases"])?.map((r) => String(r.id)))
@@ -705,7 +705,7 @@ describe("NotificationToaster — another accessible Creator's money, in a tab s
       purchase_notified: { notif_id: "7172", fan_id: 784, message_id: 9, amount_cents: 500, created_at: RECENT_OF_TS, name: "Hidden" },
     });
 
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
     expect(mockPlayAlertOnce).not.toHaveBeenCalled();
     expect(readNotifHistory()["717"]?.map((e) => e.id).sort()).toEqual(["7171", "7172"]);
   });
@@ -723,7 +723,7 @@ describe("NotificationToaster — another accessible Creator's money, in a tab s
     });
 
     expect(findToastByText(container, "dm on the other creator")).toBeNull();
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
   });
 });
 
@@ -743,7 +743,7 @@ describe("NotificationToaster — money alert gate (real model group + split inb
       account_id: aid, href: `/messages-pro/${aid}/${fan}?refresh=media&fanTab=Buyer` }); });
     return took;
   };
-  const panels = (c: HTMLElement) => c.querySelectorAll("div.bg-panel").length;
+  const panels = (c: HTMLElement) => c.querySelectorAll("[data-testid$=notif-toast]").length;
 
   beforeEach(() => {
     mockAccountId = "720";
@@ -990,11 +990,11 @@ describe("NotificationToaster — per-platform switches", () => {
     const { container } = renderToaster(Comp);
 
     tip("710", 7101);
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
     expect(readNotifHistory()["710"]?.length).toBe(1);
 
     tip("711", 7111);
-    expect(container.querySelector("div.bg-panel")).not.toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).not.toBeNull();
   });
 
   it("OnlyFans switched off mutes an account with no platform set", async () => {
@@ -1005,7 +1005,7 @@ describe("NotificationToaster — per-platform switches", () => {
     const { container } = renderToaster(Comp);
 
     tip("712", 7121);
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
     expect(readNotifHistory()["712"]?.length).toBe(1);
   });
 
@@ -1017,7 +1017,7 @@ describe("NotificationToaster — per-platform switches", () => {
     const { container } = renderToaster(Comp);
 
     tip("713", 7131);
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
     expect(readNotifHistory()["713"]?.length).toBe(1);
   });
 });
@@ -1120,7 +1120,7 @@ describe("NotificationToaster — purchase_notified PPV unlock", () => {
 
     fireBuy("999", unlock({ notif_id: "555" }));
 
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
     expect(readNotifHistory()["999"]).toBeUndefined();
   });
 
@@ -1148,7 +1148,7 @@ describe("NotificationToaster — purchase_notified PPV unlock", () => {
 
     fireBuy("406", unlock({ notif_id: undefined }));
 
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
     expect(readNotifHistory()["406"]).toBeUndefined();
   });
 });
@@ -1178,7 +1178,7 @@ describe("NotificationToaster — a sale in the first seconds after the window o
     act(() => { took = pushNotice!(raw); });
     return took;
   };
-  const cards = (c: HTMLElement) => c.querySelectorAll("div.bg-panel").length;
+  const cards = (c: HTMLElement) => c.querySelectorAll("[data-testid$=notif-toast]").length;
 
   it("purchase_notified 200 ms after mount → toast + sale sound", async () => {
     const { container } = await openedWindow();
@@ -1378,7 +1378,7 @@ describe("NotificationToaster — Web Push", () => {
     href: "/messages-pro/900/777?fanTab=Pushy", type: "message", account_id: "900",
   });
   const count = (c: HTMLElement, text: string) =>
-    Array.from(c.querySelectorAll("div.bg-panel")).filter((d) => d.textContent?.includes(text)).length;
+    Array.from(c.querySelectorAll("[data-testid$=notif-toast]")).filter((d) => d.textContent?.includes(text)).length;
 
   beforeEach(() => {
     mockAccountId = "900";
@@ -1706,9 +1706,8 @@ describe("PopNotif on Messages Pro / Focus", () => {
     expect(cards(container)[0].textContent).toContain("New message");
     msg(5001, "hi from fan");
     expect(cards(container)).toHaveLength(1);
-    expect(cards(container)[0].className).toContain("ring-red-500");
     expect(cards(container)[0].textContent).toContain("hi from fan");
-    expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
+    expect(container.querySelectorAll("[data-testid$=notif-toast]")).toHaveLength(1);
     expect(mockOsNotify).not.toHaveBeenCalled();
     expect(mockPlayAlertOnce).not.toHaveBeenCalled();
   });
@@ -1732,7 +1731,7 @@ describe("PopNotif on Messages Pro / Focus", () => {
     mockSettings = settingsWith({ toastMessage: true, bubbleMessage: true });
     const { container } = renderToaster(await loadScreen());
     msg(5002, "only once");
-    expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
+    expect(container.querySelectorAll("[data-testid$=notif-toast]")).toHaveLength(1);
     expect(cards(container)).toHaveLength(1);
   });
 
@@ -1751,7 +1750,7 @@ describe("PopNotif on Messages Pro / Focus", () => {
     act(() => pushNotice?.({ tag: "100:m5013", account_id: "100", type: "message", body: "push first" }));
     expect(findToastByText(container, "push first")).not.toBeNull();
     msg(5013, "full message");
-    expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
+    expect(container.querySelectorAll("[data-testid$=notif-toast]")).toHaveLength(1);
     expect(cards(container)[0]?.textContent).toContain("full message");
   });
 
@@ -2539,7 +2538,7 @@ describe("PopNotif on Messages Pro / Focus", () => {
     const { container } = renderToaster(await loadScreen());
     bump("5008");
     msg(5008, "seen already");
-    expect(container.querySelectorAll("div.bg-panel")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-testid$=notif-toast]")).toHaveLength(0);
   });
 
   it("window in background → no red toast", async () => {
@@ -2675,7 +2674,7 @@ describe("purchase.toast + tab.alerts telemetry", () => {
       mockSettings = { ...s, osPing: false };
       const { container } = renderToaster(await load());
       sale("100", "31005", 777);
-      expect(container.querySelector("div.bg-panel")).toBeNull();
+      expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
       expect(of("purchase.toast").map((m) => [m.outcome, m.why])).toEqual([["rail", "off"]]);
     });
 
@@ -2686,7 +2685,7 @@ describe("purchase.toast + tab.alerts telemetry", () => {
       const { container } = renderToaster(await load());
       sale("721", "31006", 790);
       await waitFor(() => expect(of("purchase.toast").map((m) => [m.outcome, m.why])).toEqual([["rail", "inbox"]]));
-      expect(container.querySelector("div.bg-panel")).toBeNull();
+      expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
     });
 
     it("picked split leaves the fan out → rail / inbox; the fan in it → toast", async () => {
@@ -2697,7 +2696,7 @@ describe("purchase.toast + tab.alerts telemetry", () => {
       sale("100", "31008", 790);
       await waitFor(() => expect(of("purchase.toast")).toHaveLength(2));
       expect(of("purchase.toast").map((m) => [m.outcome, m.why])).toEqual([["rail", "inbox"], ["toast", undefined]]);
-      expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
+      expect(container.querySelectorAll("[data-testid$=notif-toast]")).toHaveLength(1);
     });
 
     it("a split read still loading: emits once it settles", async () => {
@@ -2723,7 +2722,7 @@ describe("purchase.toast + tab.alerts telemetry", () => {
       expect(of("purchase.toast")).toEqual([]);
       sale("100", "31010", 777, { source: "live", tier: "slow" }, { __st: Date.now() - 500 });
       sale("100", "31010", 777, { source: "poll" });
-      expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
+      expect(container.querySelectorAll("[data-testid$=notif-toast]")).toHaveLength(1);
       const rowsOut = of("purchase.toast");
       expect(rowsOut.map((m) => [m.outcome, m.why, m.source, m.tier])).toEqual([["toast", undefined, "live", "slow"]]);
       expect(rowsOut[0].announceMs).toBeGreaterThanOrEqual(500);
@@ -2734,7 +2733,7 @@ describe("purchase.toast + tab.alerts telemetry", () => {
       const { container } = renderToaster(await load());
       act(() => { pushNotice?.(buyPush("31011", 777)); });
       sale("100", "31011", 777, { source: "poll", tier: "fast" });
-      expect(container.querySelector("div.bg-panel")).toBeNull();
+      expect(container.querySelector("[data-testid$=notif-toast]")).toBeNull();
       expect(of("purchase.toast").map((m) => [m.outcome, m.why, m.tier])).toEqual([["rail", "off", "fast"]]);
     });
 
@@ -2742,7 +2741,7 @@ describe("purchase.toast + tab.alerts telemetry", () => {
       const { container } = renderToaster(await load());
       sale("100", "31012", 777, { source: "live" });
       act(() => { pushNotice?.(buyPush("31012", 777)); });
-      expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
+      expect(container.querySelectorAll("[data-testid$=notif-toast]")).toHaveLength(1);
       expect(of("purchase.toast").map((m) => [m.outcome, m.source])).toEqual([["toast", "live"]]);
     });
   });

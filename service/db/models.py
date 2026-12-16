@@ -1930,6 +1930,16 @@ class TxDaily(Base):
 
 class GrokDailyCost(Base):
     __tablename__ = "grok_daily_cost"
+    __table_args__ = (
+        Index(
+            "uq_grok_daily_cost_house",
+            "day",
+            "provider",
+            unique=True,
+            sqlite_where=text("account_id IS NULL"),
+            postgresql_where=text("account_id IS NULL"),
+        ),
+    )
 
     day: Mapped[str] = mapped_column(String, primary_key=True)
     account_id: Mapped[str | None] = mapped_column(
@@ -1948,7 +1958,6 @@ class GrokUserDailyCost(Base):
     __tablename__ = "grok_user_daily_cost"
 
     day: Mapped[str] = mapped_column(String, primary_key=True)
-    # Separate from grok_daily_cost: its account_id NULL rollup row never conflicts (NULLs are distinct in a composite PK), so it can't cap.
     user_id: Mapped[str] = mapped_column(
         String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )

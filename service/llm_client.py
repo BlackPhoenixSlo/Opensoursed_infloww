@@ -485,6 +485,11 @@ async def _reserve(day: str, account_id: str | None, reserve_cents: int, cap_cen
                    now: datetime, provider: str, user_id: str | None = None) -> int:
     Cost, scope, key = _ledger(account_id, user_id)
     # One INSERT ... ON CONFLICT DO UPDATE is the read-check-write: a plain read-then-decide lets concurrent workers all pass and blow the cap.
+    conflict_kwargs = (
+        {"index_elements": ["day", "provider"], "index_where": Cost.account_id.is_(None)}
+        if key is None
+        else {"index_elements": ["day", scope.key, "provider"]}
+    )
     stmt = (
         sqlite_insert(Cost)
         .values(
@@ -497,7 +502,7 @@ async def _reserve(day: str, account_id: str | None, reserve_cents: int, cap_cen
             updated_at=now,
         )
         .on_conflict_do_update(
-            index_elements=["day", scope.key, "provider"],
+            **conflict_kwargs,
             set_={
                 "cost_cents": Cost.cost_cents + reserve_cents,
                 "call_count": Cost.call_count + 1,

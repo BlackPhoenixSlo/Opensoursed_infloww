@@ -6,17 +6,17 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { moreLabel } from "@/components/chat/msgNotif";
-import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useAccessChangeNotices } from "@/hooks/useAccessChangeNotices";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
+import { pickAvatarUrl, useAccountAvatar } from "@/hooks/useAccountAvatar";
 import { useCachedSplitInboxConfig } from "@/hooks/useSplitInbox";
 import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { proxyImage } from "@/lib/mediaUrl";
 import { onNotice } from "@/lib/notices";
 import { onNotificationClick } from "@/lib/notificationLink";
-import { labelFor, stickerFor } from "@/lib/notifText";
+import { actionText, labelFor } from "@/lib/notifText";
 import { dispatchNotifCleared } from "@/lib/notifSettings";
 import { fanInboxGroup } from "@/lib/splitInbox";
 import {
@@ -42,75 +42,56 @@ function InboxRealtimeListener() {
 function ToastCard({ t }: { t: Toast }) {
   const splitConfig = useCachedSplitInboxConfig(t.accountId);
   const inboxGroup = fanInboxGroup(t.user?.id, splitConfig);
-  const avatar = proxyImage(t.user?.avatar ?? null, t.accountId, null, 120);
-  const ring = t.msgNotif
-    ? "ring-2 ring-red-500 shadow-lg"
-    : t.bubble
-      ? "ring-1 ring-accent shadow-lg"
-      : "ring-1 ring-border";
-  const sticker = t.bubble ? "text-base" : "text-xs";
+  const { data: creatorProfile } = useAccountAvatar(t.accountId, false);
+  const creatorAvatar = proxyImage(pickAvatarUrl(creatorProfile), t.accountId, null, 64);
+  const creator = t.msgNotif ? moreLabel(t.msgNotif.creator, t.msgNotif.more) : creatorProfile?.name || null;
+  const ring = t.bubble ? "ring-1 ring-accent shadow-xl" : "ring-1 ring-border shadow-lg";
   const body = (
     <div
       className={
-        "pointer-events-auto w-auto sm:w-[320px] bg-panel rounded-lg overflow-hidden flex items-start gap-2.5 p-2.5 " +
+        "group relative pointer-events-auto w-auto sm:w-[340px] bg-bg-elev-1 rounded-xl overflow-hidden px-4 pt-3 pb-2.5 " +
         ring
       }
       data-testid={t.msgNotif ? "msg-notif-toast" : "notif-toast"}
       title={t.msgNotif ? "Turn off with PopNotif (top right)" : undefined}
     >
-      <div className="relative shrink-0">
-        <div className="w-9 h-9 rounded-full bg-bg-elev-1 overflow-hidden grid place-items-center relative">
-          {avatar ? (
-            <img src={avatar} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
-          ) : (
-            <span className="text-[11px] text-fg-dim">
-              {(t.user?.name || t.user?.username || "?").slice(0, 1).toUpperCase()}
-            </span>
-          )}
-          <span className={`absolute -bottom-1 -right-1 ${sticker}`} aria-hidden>
-            {stickerFor(t.typeKey)}
-          </span>
+      <div className="min-w-0 pr-5">
+        <div className="text-[15px] leading-snug truncate">
+          {t.user?.name && <span className="font-medium text-fg">{t.user.name}</span>}
+          {t.user?.username && <span className="text-fg-dim"> @{t.user.username}</span>}
         </div>
-        {t.user?.id != null && <FanOnlineDot accountId={t.accountId} fanId={t.user.id} className={ONLINE_DOT_TOP_RIGHT} />}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="text-[12px] text-fg leading-snug">
-          {t.user?.name && <span className="font-medium">{t.user.name} </span>}
-          <span className="text-fg-dim">{t.text}</span>
-        </div>
-        <div className="text-[10px] text-fg-dim mt-0.5 flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1.5 min-w-0">
-            <span className="truncate">{t.msgNotif ? moreLabel(t.msgNotif.creator, t.msgNotif.more) : labelFor(t.typeKey, t.rawType)}</span>
-            {inboxGroup != null && (
-              <span
-                data-inbox-group={inboxGroup}
-                title={`Split Inbox: Inbox ${inboxGroup}`}
-                className="shrink-0 px-1 rounded bg-bg-elev-1 border border-border tabular-nums"
-              >
-                Inbox {inboxGroup}
-              </span>
-            )}
-          </span>
-          {t.href && (
-            <span className="text-fg-dim/80 hover:text-fg underline underline-offset-2">
-              Open chat ↗
-            </span>
-          )}
+        <div className="text-[14px] text-fg/85 leading-snug mt-0.5 line-clamp-3">
+          {t.user?.name || t.user?.username ? actionText(t.text, t.user) : t.text}
         </div>
       </div>
-      {t.action && (
-        <button
-          type="button"
-          onClick={() => { t.action?.run(); dismissToast(t.accountId, t.id); }}
-          className="text-[11px] px-2 h-10 sm:h-6 rounded border border-border hover:bg-bg-elev-1 shrink-0"
-        >
-          {t.action.label}
-        </button>
-      )}
+      <div className="mt-2.5 pt-2 border-t border-border/70 flex items-center gap-2 text-[13px] text-fg-dim min-w-0">
+        {creatorAvatar && (
+          <img src={creatorAvatar} alt="" loading="lazy" decoding="async" className="w-5 h-5 rounded object-cover shrink-0" />
+        )}
+        <span className="truncate">{creator ?? labelFor(t.typeKey, t.rawType)}</span>
+        {inboxGroup != null && (
+          <span
+            data-inbox-group={inboxGroup}
+            title={`Split Inbox: Inbox ${inboxGroup}`}
+            className="shrink-0 px-1 rounded border border-border tabular-nums text-[11px]"
+          >
+            Inbox {inboxGroup}
+          </span>
+        )}
+        {t.action && (
+          <button
+            type="button"
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); t.action?.run(); dismissToast(t.accountId, t.id); }}
+            className="ml-auto text-[11px] px-2 h-10 sm:h-6 rounded border border-border hover:bg-panel shrink-0 text-fg"
+          >
+            {t.action.label}
+          </button>
+        )}
+      </div>
       <button
         type="button"
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); dismissToast(t.accountId, t.id); }}
-        className="text-fg-dim hover:text-fg text-[11px] w-10 h-10 sm:w-5 sm:h-5 grid place-items-center rounded hover:bg-bg-elev-1"
+        className="absolute top-1.5 right-1.5 text-fg-dim hover:text-fg text-[11px] w-10 h-10 sm:w-5 sm:h-5 grid place-items-center rounded hover:bg-panel sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
         aria-label="Dismiss"
       >
         ✕

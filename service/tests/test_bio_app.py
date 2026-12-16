@@ -615,4 +615,34 @@ def case_request_target_cap():
     assert call("GET", "/" + "a" * 16_384).status_code == 431
 
 
+def case_cache_headers_etag_and_gzip():
+    for path, raw_len in (("/style.css", len(bio_app.ASSETS["style.css"])),
+                          ("/script.js", len(bio_app.ASSETS["script.js"])),
+                          ("/alice", 0), ("/api/profiles/alice.json", 0), ("/", 0)):
+        r = call("GET", path, accept_encoding="gzip")
+        assert r.status_code == 200 and r.headers.get("content-encoding") == "gzip", (path, r.headers)
+        assert r.headers.get("vary") == "Accept-Encoding" and r.headers.get("etag"), (path, r.headers)
+        assert r.headers["cache-control"] == bio_app.MR, path
+        assert int(r.headers["content-length"]) < (raw_len or len(r.content)), path
+        etag = r.headers["etag"]
+        for inm in (etag, f"W/{etag}", f'"other", {etag}', "*"):
+            r304 = call("GET", path, accept_encoding="gzip", if_none_match=inm)
+            assert r304.status_code == 304 and r304.content == b"", (path, inm, r304.status_code)
+            assert r304.headers.get("etag") == etag and "content-encoding" not in r304.headers, (path, r304.headers)
+        assert call("HEAD", path, accept_encoding="gzip", if_none_match=etag).status_code == 304, path
+        assert call("GET", path, accept_encoding="gzip", if_none_match='"stale"').status_code == 200, path
+        for ae in ("identity", "gzip;q=0"):
+            plain = call("GET", path, accept_encoding=ae)
+            assert plain.status_code == 200 and "content-encoding" not in plain.headers, (path, ae, plain.headers)
+            assert plain.headers.get("vary") == "Accept-Encoding", (path, ae)
+    css_hash = bio_app.ASSET_ETAGS["style.css"].strip('"')
+    assert call("GET", f"/style.css?v={css_hash}").headers["cache-control"] == bio_app.IMM
+    assert call("GET", "/style.css?v=wrong").headers["cache-control"] == bio_app.MR
+    img = call("GET", "/images/igicon.webp", accept_encoding="gzip")
+    assert img.status_code == 200 and "content-encoding" not in img.headers and "vary" not in img.headers
+    assert img.headers.get("etag") and call("GET", "/images/igicon.webp", if_none_match=img.headers["etag"]).status_code == 304
+    rv = call("GET", f"/.netlify/functions/reveal?id={KEY}", accept_encoding="gzip", sec_fetch_site="same-origin")
+    assert rv.status_code == 200 and "etag" not in rv.headers and "content-encoding" not in rv.headers
+
+
 _harness.run()

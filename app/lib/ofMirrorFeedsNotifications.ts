@@ -1,6 +1,5 @@
 "use client";
 
-
 import type { OFUserMini } from "@/lib/relay";
 import { dayOf, dropClass, fill, handleOf, linkUser, make, nameOf, otherAvatar, setIcon, stamp, track, userHref, valid } from "@/lib/ofMirrorDom";
 
@@ -77,6 +76,8 @@ export function applyNotifications(doc: Document, items: MirrorNotification[], i
     const el = make(tpl);
     el.style.removeProperty("display");
     const u = n.user ?? n.fromUser;
+    const live = !!u && !(u as { isDeleted?: boolean }).isDeleted;
+    if (live) liven(doc, el);
     el.querySelector("[data-index]")?.setAttribute("data-index", String(i));
     el.querySelector(".b-notifications__list__item")?.classList.toggle("m-unread", n.isRead === false);
     const name = el.querySelector(".b-username .g-user-name");
@@ -93,7 +94,7 @@ export function applyNotifications(doc: Document, items: MirrorNotification[], i
     if (icon && badge) setIcon(badge, icon);
     else badge?.remove();
     const text = el.querySelector(".b-notifications__list__item__text .g-truncated-text");
-    if (text) text.replaceChildren(...notificationText(doc, Object.entries(n.replacePairs ?? {}).reduce((t, [k, v]) => t.split(k).join(v), n.text ?? "")));
+    if (text) text.replaceChildren(...notificationText(doc, Object.entries(n.replacePairs ?? {}).reduce((t, [k, v]) => t.split(k).join(v), n.text ?? ""), live ? u : null));
     const date = el.querySelector(".g-date > span");
     const at = valid(n.createdAt);
     if (date && at) {
@@ -108,6 +109,33 @@ export function applyNotifications(doc: Document, items: MirrorNotification[], i
   fill(doc, [...views, ...empty], clones);
 }
 
+function liven(doc: Document, row: Element) {
+  for (const from of row.querySelectorAll(".b-available-users__round-img span.g-avatar, div.b-username, div.g-user-username")) {
+    const a = doc.createElement("a");
+    for (const at of from.attributes) a.setAttribute(at.name, at.value);
+    a.classList.remove("m-disabled-username");
+    a.append(...from.childNodes);
+    from.replaceWith(a);
+  }
+  row.querySelector(".b-notifications__list__item__text")?.classList.remove("m-disable-links");
+}
+
+function linkName(doc: Document, out: Node[], u: OFUserMini) {
+  const href = userHref(u);
+  if (!href || out.some((n) => n.nodeType === Node.ELEMENT_NODE && (n as Element).getAttribute("href") === href)) return;
+  for (const name of [u.name?.trim(), u.username ? `@${u.username}` : "", u.username].filter((n): n is string => !!n)) {
+    const i = out.findIndex((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.includes(name));
+    if (i < 0) continue;
+    const t = out[i].textContent!;
+    const at = t.indexOf(name);
+    const a = doc.createElement("a");
+    a.textContent = name;
+    linkUser([a], href);
+    out.splice(i, 1, doc.createTextNode(t.slice(0, at)), a, doc.createTextNode(t.slice(at + name.length)));
+    return;
+  }
+}
+
 function notificationHref(raw: string | null): { href: string; here: boolean } | null {
   let url: URL;
   try {
@@ -120,7 +148,7 @@ function notificationHref(raw: string | null): { href: string; here: boolean } |
   return chat ? { href: `/of-manager/messages/chat?chat=${chat}`, here: true } : { href: url.href, here: false };
 }
 
-export function notificationText(doc: Document, html: string): Node[] {
+export function notificationText(doc: Document, html: string, user?: OFUserMini | null): Node[] {
   const out: Node[] = [];
   const walk = (n: Node) => {
     if (n.nodeType === Node.TEXT_NODE) return void out.push(doc.createTextNode(n.textContent ?? ""));
@@ -135,6 +163,7 @@ export function notificationText(doc: Document, html: string): Node[] {
     out.push(a);
   };
   new DOMParser().parseFromString(html, "text/html").body.childNodes.forEach(walk);
+  if (user) linkName(doc, out, user);
   const [first, last] = [out[0], out[out.length - 1]];
   if (first?.nodeType === Node.TEXT_NODE) first.textContent = first.textContent!.trimStart();
   if (last?.nodeType === Node.TEXT_NODE) last.textContent = last.textContent!.trimEnd();

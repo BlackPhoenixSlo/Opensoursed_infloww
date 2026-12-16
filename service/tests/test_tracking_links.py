@@ -350,8 +350,64 @@ def case_create_and_patch_bot_check():
     assert _client.patch(f"/admin/tracking-links/{lid}", json={}).status_code == 422
 
 
+def case_redirect_does_not_wait_on_db_write_lock():
+    import socket, sqlite3, threading, time, uvicorn
+    from fastapi import FastAPI
+    import tracking_links_api as tl
+
+    target = "https://onlyfans.com/lock-target"
+    asyncio.run(_seed_link("tl_lock", "lock-slug", target))
+
+    async def go():
+        app = FastAPI()
+        app.include_router(tl.router)
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+        srv_task = asyncio.create_task(srv.serve())
+        while not srv.started:
+            await asyncio.sleep(0.01)
+        base = f"http://127.0.0.1:{port}"
+        try:
+            async with httpx.AsyncClient(base_url=base) as c:
+                assert (await c.get("/t/lock-slug", follow_redirects=False)).status_code == 302
+            held, release = threading.Event(), threading.Event()
+
+            def hold():
+                conn = sqlite3.connect(str(_harness.DB_PATH), isolation_level=None, timeout=30)
+                conn.execute("BEGIN IMMEDIATE")
+                held.set()
+                release.wait(timeout=5.0)
+                conn.execute("ROLLBACK")
+                conn.close()
+
+            t = threading.Thread(target=hold, daemon=True)
+            t.start()
+            assert await asyncio.to_thread(held.wait, 2.0), "write lock not acquired"
+            rel = asyncio.create_task(asyncio.sleep(0.35))
+            rel.add_done_callback(lambda _f: release.set())
+            async with httpx.AsyncClient(base_url=base) as c:
+                t0 = time.perf_counter()
+                r = await c.get("/t/lock-slug", follow_redirects=False)
+                dt_ms = (time.perf_counter() - t0) * 1000.0
+            await rel
+            await asyncio.to_thread(t.join, 2.0)
+            assert r.status_code == 302 and r.headers["location"] == target, (r.status_code, r.headers)
+            assert dt_ms < 200.0, f"302 waited on DB write lock: {dt_ms:.1f} ms"
+        finally:
+            release.set()
+            srv.should_exit = True
+            await srv_task
+
+    asyncio.run(go())
+    assert asyncio.run(_link_state("lock-slug")) == (2, 2), asyncio.run(_link_state("lock-slug"))
+
+
 _harness.run(
     case_redirect_survives_a_failed_click_write,
+    case_redirect_does_not_wait_on_db_write_lock,
     case_click_records_and_redirects,
     case_unknown_slug_404,
     case_crud_and_analytics,

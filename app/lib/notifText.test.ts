@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { relayNow, setRelayOffset } from "@/lib/ageClock";
 
-import { MONEY_ROWS_CAP, MONEY_TYPES, fmtMoneyAge, fmtNotifDate, fmtTime, isMoney, moneyArrivalOf, noteMoneyArrival, labelFor, moneyListKey, notifPath, notifTextParts, parseList, renderText, stickerFor } from "@/lib/notifText";
+import { MONEY_ROWS_CAP, MONEY_TYPES, actionText, fmtMoneyAge, fmtNotifDate, fmtTime, isMoney, moneyArrivalOf, noteMoneyArrival, labelFor, moneyListKey, notifPath, notifTextParts, parseList, renderText, stickerFor } from "@/lib/notifText";
 
 describe("renderText", () => {
   const html = 'Hi <a href="x">{NAME}</a><b>sent</b>  you   a <i>$5</i> tip';
@@ -173,4 +173,15 @@ describe("money types", () => {
     expect([...MONEY_TYPES].sort()).toEqual(["purchases", "tip"]);
     expect(MONEY_ROWS_CAP).toBe(50);
   });
+});
+
+describe("actionText", () => {
+  it.each([
+    ["Juan juan @u207252302 subscribed to your profile!", { name: "Juan juan", username: "u207252302" }, "subscribed to your profile!"],
+    ["Juan juan subscribed", { name: "Juan juan" }, "subscribed"],
+    ["hey there", { name: "Juan" }, "hey there"],
+    ["Ann", { name: "Ann" }, "Ann"],
+    ["tipped you $5", null, "tipped you $5"],
+    ["A.b (x) liked", { name: "A.b (x)" }, "liked"],
+  ])("%s", (text, user, want) => expect(actionText(text, user)).toBe(want));
 });

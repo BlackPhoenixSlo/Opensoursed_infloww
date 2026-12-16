@@ -12,7 +12,7 @@ import {
   lockedOn,
 } from "@/components/growth/lifecycleForm";
 import {
-  initialBellState,
+  initPerTabBell,
   notificationBellReducer,
 } from "@/components/notificationBellReducer";
 import {
@@ -160,31 +160,25 @@ describe("automations, settings, lifecycle, bell, cache, and slotGate bug proper
     );
   });
 
-  it("65c8c3bb1d notificationBellReducer ignores arrivals on visible filter and clears tabArrivals on scopeChanged", () => {
-    const filters: FilterId[] = ["all", "subscribed", "tip", "purchases", "commented"];
+  it("65c8c3bb1d notificationBellReducer: arrivals while the list shows never badge; per-tab reads only on a revisit", () => {
+    const filters: FilterId[] = ["all", "subscribed", "tip", "purchases"];
     fc.assert(
       fc.property(
-        fc.constantFrom(...filters),
-        fc.constantFrom(...filters),
-        fc.integer({ min: 0, max: 200 }),
+        fc.array(fc.constantFrom(...filters), { maxLength: 12 }),
         fc.integer({ min: 1, max: 5 }),
-        (activeFilter, otherFilter, _agencyUnread, hits) => {
-          fc.pre(activeFilter !== otherFilter);
-          let s = notificationBellReducer(initialBellState, { type: "open", agencyUnread: 0 });
-          s = notificationBellReducer(s, { type: "filter", id: activeFilter });
-
-          const sSame = notificationBellReducer(s, { type: "arrived", tabs: [activeFilter] });
-          expect(sSame.tabArrivals[activeFilter]).toBeUndefined();
-          expect(sSame.arrivals).toBe(0);
-
-          let sOther = s;
-          for (let i = 0; i < hits; i++) {
-            sOther = notificationBellReducer(sOther, { type: "arrived", tabs: [otherFilter] });
+        (picks, hits) => {
+          let s = notificationBellReducer(initPerTabBell(filters), { type: "open", agencyUnread: 0 });
+          const seen = new Set<FilterId>([s.filter]);
+          const want = new Set<FilterId>();
+          for (const id of picks) {
+            if (id !== s.filter && seen.has(id)) want.add(id);
+            seen.add(id);
+            s = notificationBellReducer(s, { type: "filter", id });
           }
-          expect(sOther.tabArrivals[otherFilter]).toBe(hits);
-
-          const sScoped = notificationBellReducer(sOther, { type: "scopeChanged" });
-          expect(sScoped.tabArrivals).toEqual({});
+          expect(new Set(s.readsDue)).toEqual(want);
+          for (let i = 0; i < hits; i++) s = notificationBellReducer(s, { type: "arrived" });
+          expect(s.arrivals).toBe(0);
+          expect(notificationBellReducer(s, { type: "scopeChanged" }).readsDue).toEqual([]);
         },
       ),
       FC_OPTS,

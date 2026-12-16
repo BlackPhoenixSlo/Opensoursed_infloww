@@ -26,7 +26,7 @@ describe("mirror of the Front door in fleet.py", () => {
   });
   it("matches fleet control reads and writes by method and path", () => {
     const { routes } = JSON.parse(readFileSync(resolve(__dirname, "../../service/cell_scope.json"), "utf8"));
-    const agency = Object.keys(routes).filter((key) => routes[key].scope === "agency");
+    const agency = Object.keys(routes).filter((key) => routes[key].scope === "agency" && !key.split(" ")[1].startsWith("/fleet/"));
     expect([...CONTROL_READS]).toEqual(agency.filter((key) => key.startsWith("GET ")));
     expect([...CONTROL_WRITES]).toEqual(agency.filter((key) => !/^(GET|HEAD|OPTIONS) /.test(key)));
     expect(routeOf("/admin/users/42/accounts", h(), "POST")).toBe("control");
@@ -36,6 +36,8 @@ describe("mirror of the Front door in fleet.py", () => {
     expect(accountOf("/admin/users/u1/accounts/80000112", h())).toBeNull();
     expect(routeOf("/admin/my-llm-keys", h(), "PUT")).toBe("control");
     expect(routeOf("/push/native", h(), "PUT")).toBe("control");
+    expect(routeOf("/fleet/push/prune", h(), "POST")).toBe("control");
+    expect(routeOf("/fleet/agency-copy?cell=s02", h())).toBe("control");
     expect(routeOf("/admin/settings/applied", h({ "X-Account-Id": "42" }))).toBe("account");
     expect(routeOf("/admin/settings/applied?cell=s02", h())).toBe("cell");
     expect(routeOf("/admin/s4s/media/9", h())).toBe("control");

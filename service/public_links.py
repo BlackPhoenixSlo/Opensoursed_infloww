@@ -6,6 +6,7 @@ import hashlib
 import logging
 import os
 import sqlite3
+import threading
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from enum import Enum, auto
@@ -77,11 +78,33 @@ def _db_path() -> str:
     return db_path(sync_database_url())
 
 
+_DB_LOCAL = threading.local()
+_http: tuple[Any, Any, httpx.AsyncClient] | None = None
+
+def _http_client() -> httpx.AsyncClient:
+    global _http
+    loop, cls = asyncio.get_running_loop(), httpx.AsyncClient
+    if not _http or _http[0] is not loop or _http[1] is not cls or _http[2].is_closed:
+        _http = (loop, cls, cls(timeout=CALL_TIMEOUT_S, limits=httpx.Limits(max_connections=64, max_keepalive_connections=32)))
+    return _http[2]
+
 @contextlib.contextmanager
 def _db(path: str):
-    with contextlib.closing(sqlite3.connect(path, timeout=30, isolation_level=None)) as db:
+    conns = _DB_LOCAL.__dict__.setdefault("conns", {})
+    ino = os.stat(path).st_ino if os.path.exists(path) else None
+    cached = conns.get(path)
+    if not cached or cached[0] != ino or ino is None:
+        if cached:
+            with contextlib.suppress(Exception): cached[1].close()
+        db = sqlite3.connect(path, timeout=30, isolation_level=None)
         db.execute("PRAGMA busy_timeout=30000")
+        conns[path] = (os.stat(path).st_ino if os.path.exists(path) else None, db)
+    db = conns[path][1]
+    try:
         yield db
+    finally:
+        if db.in_transaction:
+            with contextlib.suppress(sqlite3.Error): db.rollback()
 
 
 def install(sync_url: str) -> None:
@@ -212,9 +235,7 @@ async def _to_control(path: str, body: dict) -> httpx.Response:
     if not url:
         raise cell_mode.refusal(503, "control_unreachable", account_id=body["account_id"])
     try:
-        async with httpx.AsyncClient(timeout=CALL_TIMEOUT_S) as c:
-            return await c.post(f"{url}{path}", json=body,
-                                headers={"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"})
+        return await _http_client().post(f"{url}{path}", json=body, headers={"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"})
     except httpx.HTTPError as e:
         log.error("Cells: Control unreachable for public key %s of %s: %s", body["kind"], body["account_id"], e)
         raise cell_mode.refusal(503, "control_unreachable", account_id=body["account_id"]) from None
@@ -335,9 +356,7 @@ async def resolve(request: Request, kind: str, key: str, load: Callable[[], Awai
     if "x-forwarded-for" not in request.headers and request.client:
         headers["X-Forwarded-For"] = request.client.host
     try:
-        async with httpx.AsyncClient(timeout=CALL_TIMEOUT_S) as client:
-            r = await client.request(request.method, _relay_base(c) + request.url.path, params=request.url.query,
-                                     content=await request.body(), headers=headers)
+        r = await _http_client().request(request.method, _relay_base(c) + request.url.path, params=request.url.query, content=await request.body(), headers=headers)
     except httpx.HTTPError as e:
         return _down(request, kind, f"Cell {cell} did not answer ({type(e).__name__})")
     if r.status_code == 409:
@@ -374,8 +393,7 @@ async def held(authorization: Annotated[str | None, Header()] = None):
 async def call_cell(cell: str, aud: str, path: str) -> httpx.Response:
     import actor_token
     c = cell_mode.read_placement()["cells"][cell]
-    async with httpx.AsyncClient(timeout=CALL_TIMEOUT_S) as client:
-        return await client.get(_relay_base(c) + path, headers={"Authorization": f"Bearer {actor_token.mint_call(aud)}"})
+    return await _http_client().get(_relay_base(c) + path, headers={"Authorization": f"Bearer {actor_token.mint_call(aud)}"})
 
 
 def _scan_target(placement: dict, cell: str) -> tuple[str, int | None, frozenset[str]]:

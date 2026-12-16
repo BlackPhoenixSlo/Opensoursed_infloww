@@ -81,7 +81,7 @@ type GearSettings = {
 };
 
 export function FanListFilters({
-  active, onActiveChange, unreadCount, unreadAge, unreadAgeSources, deadCreators, activeCount, oweReplyCount,
+  active, onActiveChange, unreadCount, unreadAge, unreadAgeSources, deadCreators, activeCount, oweReplyCount, elsewhereUnread = 0,
   pinnedFolders, hasLists, onOpenFolderPicker,
   showInboxSelector, groupCount, group, groupCustom = false, groupLocked = false, onGroupChange,
   inboxModels, onModelGroupChange, onOpenSplitInbox,
@@ -95,6 +95,7 @@ export function FanListFilters({
   deadCreators?: ReadonlySet<string>;
   activeCount: number;
   oweReplyCount: number;
+  elsewhereUnread?: number;
   pinnedFolders: ChatFolder[];
   hasLists: boolean;
   onOpenFolderPicker: () => void;
@@ -204,6 +205,11 @@ export function FanListFilters({
           )}
         </div>
       </div>
+      {elsewhereUnread > 0 && (
+        <p data-testid="elsewhere-unread" className="px-3 pb-1 text-xs text-fg-dim">
+          {elsewhereUnread >= 9 ? "9+" : elsewhereUnread} unread in other inboxes
+        </p>
+      )}
     </>
   );
 }

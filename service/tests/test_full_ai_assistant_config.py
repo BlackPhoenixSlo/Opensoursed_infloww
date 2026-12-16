@@ -18,6 +18,7 @@ from _full_ai_fixtures import FakeWriterHTTP  # noqa: E402
 import assistant_draft  # noqa: E402
 import assistant_full_ai as af  # noqa: E402
 import employees  # noqa: E402
+import relay_cache  # noqa: E402
 from automations import full_ai_config  # noqa: E402
 from automations.full_ai_config import DEFAULTS  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -88,11 +89,12 @@ def _ask(request: str, intent: dict, *, client=OWNER_A,
          previous: dict | None = None) -> tuple[dict, FakeWriterHTTP, _OF]:
     fake_w = FakeWriterHTTP({DEEPSEEK: "ok:" + json.dumps(intent)})
     body = {"request": request, "account_id": A, **({"previous": previous} if previous else {})}
+    relay_cache.invalidate(assistant_draft.LISTS_CACHE_NS, A)
     with _agency_keys({"deepseek": "test-deepseek-agency-key"}), _guarded(), fake_w.on(), _of_fake() as of:
         r = client.post(DRAFT, json=body)
     assert r.status_code == 200, r.text
     assert len(fake_w.requests) == 1, fake_w.requests
-    assert set(of.calls) <= {f"get:{A}", "get_lists"}, of.calls
+    assert set(of.calls) <= {f"get:{A}", "get_lists"} and "get_lists" in of.calls, of.calls
     return r.json(), fake_w, of
 
 

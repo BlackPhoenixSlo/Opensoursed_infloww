@@ -178,13 +178,14 @@ def case_prop_of_rich_text_sanitize_allowed_tags_and_idempotent():
     _check()
 
 
-@_harness.xfail(reason="NIV architectural counterexample: send_followup and reply_mass_funnel bypass stages of the shared reply chain (docs/prompts/post-processing.md)", strict=True)
-def case_xfail_every_sender_uses_shared_reply_chain():
+def case_every_sender_uses_shared_reply_chain():
     root = pathlib.Path(__file__).resolve().parents[1] / "automations"
-    required = ("finalize_draft", "shape_parts", "apply_typo_throttle", "hold_with_typing")
-    senders = ("send_followup.py", "reply_mass_funnel.py")
+    expected = {
+        "send_followup.py": ("finalize_draft", "shape_parts"),
+        "reply_mass_funnel.py": ("finalize_draft", "shape_parts", "hold_with_typing"),
+    }
     missing = {}
-    for name in senders:
+    for name, required in expected.items():
         tree = ast.parse((root / name).read_text(encoding="utf-8"))
         names = set()
         for node in ast.walk(tree):

@@ -754,7 +754,7 @@ async def case_owe_reply_uses_amber_guards():
     _forget(aid)
     try:
         out, calls = await _held_route_counts(aid, _guard_rows())
-        assert _bare(out) == {"unread": 1, "owe_reply": 2} and calls == 1, (out, calls)
+        assert _bare(out) == {"unread": 1, "owe_reply": 3} and calls == 1, ("mute unknown owes; muted True never", out, calls)
     finally:
         _forget(aid)
 
@@ -767,11 +767,11 @@ async def case_owe_reply_excludes_latest_unread_set():
     _forget(aid)
     try:
         out, _ = await _held_route_counts(aid, _guard_rows())
-        assert _bare(out) == {"unread": 1, "owe_reply": 1}, out
+        assert _bare(out) == {"unread": 1, "owe_reply": 2}, out
         badge_reads.unread_set = real
         _forget(aid)
         out, _ = await _held_route_counts(aid, _guard_rows())
-        assert _bare(out) == {"unread": 1, "owe_reply": 2}, out
+        assert _bare(out) == {"unread": 1, "owe_reply": 3}, out
     finally:
         badge_reads.unread_set = real
         _forget(aid)

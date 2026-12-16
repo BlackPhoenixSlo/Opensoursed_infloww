@@ -1,0 +1,78 @@
+import type { QueryClient } from "@tanstack/react-query";
+
+import { ALL_FILTER, mapOfTypeToKey, type FilterId, type NotifTypeKey } from "@/lib/notifSettings";
+
+export type NotifCounts = Readonly<Record<string, number>>;
+
+export type CountEvent =
+  | { kind: "tabRead"; id: FilterId }
+  | { kind: "rowRead"; key: NotifTypeKey | null }
+  | { kind: "arrived"; key: NotifTypeKey | null };
+
+export const countKey = (accountId: string) => ["of-notif-count", accountId] as const;
+
+const NONE: NotifCounts = {};
+
+export function parseNotifCounts(raw: unknown): NotifCounts {
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? { [ALL_FILTER]: raw } : NONE;
+  if (!raw || typeof raw !== "object") return NONE;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const n = Number(v);
+    if ((typeof v === "number" || typeof v === "string") && v !== "" && Number.isFinite(n) && n >= 0) out[k] = n;
+  }
+  return out;
+}
+
+export function tabCount(counts: NotifCounts, id: FilterId): number {
+  return counts[id] ?? 0;
+}
+
+const less = (n: number | undefined, by: number) => Math.max(0, (n ?? 0) - by);
+
+export function countsAfter(counts: NotifCounts, ev: CountEvent): NotifCounts {
+  switch (ev.kind) {
+    case "tabRead": {
+      if (ev.id === ALL_FILTER) return Object.fromEntries(Object.keys(counts).map((k) => [k, 0]));
+      const had = counts[ev.id] ?? 0;
+      return had ? { ...counts, [ev.id]: 0, [ALL_FILTER]: less(counts[ALL_FILTER], had) } : counts;
+    }
+    case "rowRead": {
+      const next: Record<string, number> = { ...counts, [ALL_FILTER]: less(counts[ALL_FILTER], 1) };
+      if (ev.key && counts[ev.key]) next[ev.key] = less(counts[ev.key], 1);
+      return next;
+    }
+    case "arrived": {
+      const next: Record<string, number> = { ...counts, [ALL_FILTER]: (counts[ALL_FILTER] ?? 0) + 1 };
+      if (ev.key) next[ev.key] = (counts[ev.key] ?? 0) + 1;
+      return next;
+    }
+  }
+}
+
+interface ReadableRow { id?: unknown; type?: string; isRead?: unknown }
+
+export type RowMatch = { id: string | number } | { tab: FilterId };
+
+export function readRows<T extends ReadableRow>(rows: readonly T[], match: RowMatch): readonly T[] {
+  const hit = (n: T) => "id" in match
+    ? n.id != null && String(n.id) === String(match.id)
+    : match.tab === ALL_FILTER || mapOfTypeToKey(n.type) === match.tab;
+  return rows.some((n) => n.isRead === false && hit(n))
+    ? rows.map((n) => (n.isRead === false && hit(n) ? { ...n, isRead: true } : n))
+    : rows;
+}
+
+export function applyCountEvent(qc: QueryClient, accountId: string, ev: CountEvent): void {
+  qc.setQueryData<NotifCounts>(countKey(accountId), (old) =>
+    old === undefined ? old : countsAfter(parseNotifCounts(old), ev));
+}
+
+export function writeCounts(qc: QueryClient, accountId: string, raw: unknown): void {
+  qc.setQueryData<NotifCounts>(countKey(accountId), parseNotifCounts(raw));
+}
+
+export function markListRowsRead(qc: QueryClient, accountId: string, match: RowMatch): void {
+  qc.setQueriesData<readonly ReadableRow[]>({ queryKey: ["notif-list", accountId] },
+    (old) => (Array.isArray(old) ? readRows(old, match) : old));
+}

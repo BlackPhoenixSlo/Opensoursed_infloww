@@ -9,7 +9,7 @@ import { MissingCells } from "@/components/ui/MissingCells";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { useScope } from "@/contexts/ScopeContext";
 import { useCreatorWarmUp } from "@/hooks/useCreatorWarmUp";
-import { useLiveMark } from "@/hooks/useDataAge";
+import { useGoneIds, useLiveMark } from "@/hooks/useDataAge";
 import { useReorder } from "@/hooks/useReorder";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { modelSwitchStart } from "@/hooks/useVisibleWait";
@@ -66,7 +66,11 @@ type FocusTarget = { tab: string } | "add" | null;
 export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: number) => void }) {
   const store = useCreatorTabs();
   const { ready, close, reopen, reorder, sort, setSort } = store;
-  const { open, circles, ambers, marks, missing } = useShownCreatorTabs(store);
+  const shownTabs = useShownCreatorTabs(store);
+  const { circles, ambers, marks, missing } = shownTabs;
+  const gone = useGoneIds(useMemo(() => [...shownTabs.open, ...store.closed], [shownTabs.open, store.closed]));
+  const open = useMemo(() => shownTabs.open.filter((a) => !gone.has(a.id)), [shownTabs.open, gone]);
+  const closedLive = useMemo(() => store.closed.filter((a) => !gone.has(a.id)), [store.closed, gone]);
   const track = useOnScreenLease("strip");
   const { scope, setScope } = useScope();
   const { warm, hoverThen, clearHover } = useCreatorWarmUp();
@@ -131,8 +135,8 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
 
   const listRows = useMemo(() => [
     ...open.map((account) => ({ account, opened: true, circle: circles[account.id], amber: ambers[account.id] })),
-    ...store.closed.map((account) => ({ account, opened: false, circle: circles[account.id], amber: ambers[account.id] })),
-  ], [open, store.closed, circles, ambers]);
+    ...closedLive.map((account) => ({ account, opened: false, circle: circles[account.id], amber: ambers[account.id] })),
+  ], [open, closedLive, circles, ambers]);
 
   return (
     <>
@@ -191,7 +195,7 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
       />
       {ready && open.length === 0 && (
         <span className={cn(G.empty, "whitespace-nowrap text-fg-dim")}>
-          {store.closed.length > 0
+          {store.closed.length > 0 || gone.size > 0
             ? "All creator tabs closed — use + to add one"
             : "No creators on this relay"}
         </span>

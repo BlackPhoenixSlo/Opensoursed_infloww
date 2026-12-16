@@ -11,6 +11,7 @@ import { showMenu, type MenuGroup } from "@/lib/ofMirrorMenu";
 import { relay } from "@/lib/relay";
 import { avatarOf, type Fan } from "@/lib/ofMirrorAvatar";
 import { errText } from "@/lib/errText";
+import { markFan } from "@/lib/ofMirrorFanInfo";
 
 export const points = (list: unknown): { date?: string; count?: unknown }[] | null => (Array.isArray(list) ? (list as { date?: string; count?: unknown }[]) : null);
 export type Line = [list: unknown, title: string, kind: ValueKind];
@@ -80,6 +81,7 @@ export function fanCell(doc: Document, u: Fan, img: ((u: string) => string) | un
   a2.append(el("span", "g-user-username", ` @${u.username ?? ""} `));
   r2.append(a2);
   head.append(r1, r2);
+  markFan([head.firstElementChild!, a1], u);
   td.append(head);
   return td;
 }

@@ -13,6 +13,7 @@ import { add, at, cell, dateOf, dayText, display, elOf, enable, iconOf, isObj, l
 import { drawLine, drawPair, earningsSeries, fanCell, fillChartBox, intoRows, rowsOrEmpty } from "@/lib/ofMirrorStatsKit";
 import type { Fan } from "@/lib/ofMirrorAvatar";
 import { usd } from "@/lib/ofMirrorMoney";
+import { fanDescription } from "@/lib/ofMirrorFanInfo";
 
 const chartTab = (type: EarningsType, tips = "all") => (type === "tips" && tips !== "all" ? `tips_${tips}` : type);
 
@@ -111,7 +112,7 @@ export function applyTransactions(doc: Document, items: Transaction[], p: Period
     const net = cell(el, 3)?.querySelector("strong > span");
     if (net) net.textContent = dollars(t.net);
     const desc = el.querySelector(".b-statements-text-table");
-    if (desc) desc.textContent = plain(t.description);
+    if (desc) fanDescription(doc, desc, t.description, t.user);
     const tip = el.querySelector(".b-table__status-tip");
     if (tip && t.status === "loading") {
       if (t.payoutPendingDays == null) tip.removeAttribute("aria-label");

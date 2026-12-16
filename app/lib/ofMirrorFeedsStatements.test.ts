@@ -23,7 +23,7 @@ const txnRows = (doc: Document) =>
     r.querySelector(".b-table__amount > span")!.textContent,
     r.querySelector(".b-table__fee > span")!.textContent,
     r.querySelector(".b-table__net strong > span")!.textContent,
-    r.querySelector(".b-table__desc .b-field-subscription")!.innerHTML,
+    r.querySelector(".b-table__desc .b-field-subscription")!.textContent,
     [...r.querySelectorAll(".b-table__status-tip")].map((t) => [t.getAttribute("aria-label"), t.querySelector("svg")!.getAttribute("data-icon-name")]),
   ]);
 const COMPLETE = ["Complete", "icon-done"];
@@ -52,14 +52,16 @@ describe("statements/earnings: the Creator's earning transactions (OF's captured
     expect(partsOf(EARNINGS)).toEqual(["transactions"]);
   });
 
-  it("one row per transaction, in order, before the loading row: OF's money, dates in the Agency's zone, descriptions as text, a deleted fan greyed", () => {
+  it("one row per transaction, in order, before the loading row: OF's money, dates in the Agency's zone, descriptions as text with the fan a link, a deleted fan greyed", () => {
     const doc = load(EARNINGS);
     const outside = outsideRows(doc);
     atFixtureNow(() => applyData(doc, EARNINGS, { transactions: TXNS, zone: TZ }));
     expect(txnRows(doc)).toEqual(WANT_TXNS);
     const rows = txns(doc);
     expect(rows.every((r) => r.hasAttribute("data-oi-data"))).toBe(true);
-    expect(rows.map((r) => r.querySelectorAll(".b-table__desc a").length)).toEqual([0, 0, 0, 0, 0, 0]);
+    const one = ["Synth Fan One", "https://onlyfans.com/synthfan1", "100000"];
+    const two = ["Synth Fan Two", "https://onlyfans.com/synthfan2", "100001"];
+    expect(rows.map((r) => [...r.querySelectorAll(".b-table__desc a")].map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("data-oi-fan-info")]))).toEqual([[one], [two], [two], [two], [two], [two]]);
     expect(rows.map((r) => r.querySelector(".b-field-subscription")!.classList.contains("m-disabled-username"))).toEqual([false, true, true, true, true, true]);
     for (const r of rows) expect(r.textContent).not.toMatch(PLACEHOLDER);
     expect(texts(doc, NOTE_TZ)).toEqual(["Date/Time shown in local time (UTC +02:00)"]);

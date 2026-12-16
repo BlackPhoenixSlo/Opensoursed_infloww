@@ -137,11 +137,11 @@ async def case_flip_and_idempotent() -> None:
 
     client = _FakeClient([_REAL])
     r1 = await pn.poll_purchases(_ACC, client)
-    assert r1 == {"seen": 1, "flipped": 1, "posts": 0, "stamped": 0, "outcome": _OK}, r1
+    assert r1 == {"seen": 1, "flipped": 1, "posts": 0, "stamped": 0, "unresolved": 0, "outcome": _OK}, r1
     assert await _is_paid(), "the purchased message must be marked paid"
 
     r2 = await pn.poll_purchases(_ACC, client)
-    assert r2 == {"seen": 1, "flipped": 0, "posts": 0, "stamped": 0, "outcome": _OK}, r2
+    assert r2 == {"seen": 1, "flipped": 0, "posts": 0, "stamped": 0, "unresolved": 0, "outcome": _OK}, r2
     assert await _is_paid()
 
 
@@ -175,7 +175,7 @@ async def case_scoped_to_the_right_fan() -> None:
 async def case_poll_survives_a_broken_feed() -> None:
     class _Boom:
         def get_json(self, path): raise RuntimeError("OF 500")
-    _empty = {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0}
+    _empty = {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0, "unresolved": 0}
     assert await pn.poll_purchases(_ACC, _Boom()) == {**_empty, "outcome": Outcome("error")}
     assert await pn.poll_purchases(_ACC, _FakeClient("not-a-list")) == {**_empty, "outcome": _OK}
 

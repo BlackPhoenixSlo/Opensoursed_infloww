@@ -155,7 +155,7 @@ export default function LeftCreators() {
                 </span>
               }
               extra={
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <IfButton
                     icon={isExpanded ? ChevronDown : ChevronRight}
                     aria-expanded={isExpanded}

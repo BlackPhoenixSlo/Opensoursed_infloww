@@ -20,6 +20,8 @@ import { resyncAction } from "@/lib/cellBusReducer";
 import { cellMode } from "@/lib/cellFlag";
 import { cellScopeToken, refreshCellMap, currentCellMap, onCellMap, onFollowUp } from "@/lib/cellMap";
 import { armRead } from "@/lib/ofReadGate";
+import { markListRowsRead, parseNotifCounts, writeCounts } from "@/lib/notifCounts";
+import { ALL_FILTER, type FilterId } from "@/lib/notifSettings";
 import { creatorFreshnessKey, dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { badgeBehind, type CreatorFreshnessState } from "@/lib/creatorFreshness";
 import { isUnreadChat } from "@/lib/chatUnread";
@@ -71,7 +73,7 @@ function throttle(fn: () => void, ms: number) {
     cancel: () => { if (timer) clearTimeout(timer); },
   };
 }
-interface WarmBody { notif_count?: number }
+interface WarmBody { notif_count?: number; notif_counts?: Record<string, number> }
 
 export type WarmMark = "write" | "must" | "unless" | "skip";
 
@@ -294,7 +296,8 @@ export function useAccountStateEvents(): void {
       const aid = e.__account_id;
       if (!aid) return;
       const b = (e.creator_warmed ?? {}) as WarmBody;
-      const count = typeof b.notif_count === "number" ? b.notif_count : null;
+      const count = b.notif_counts && typeof b.notif_counts === "object" ? parseNotifCounts(b.notif_counts)
+        : typeof b.notif_count === "number" ? parseNotifCounts(b.notif_count) : null;
       const own = [...cache.findAll({ queryKey: ["of-notif-count", aid] }), ...cache.findAll({ queryKey: ["notif-list", aid] })];
       for (const q of own) {
         const mark = warmMark(q.state, q.queryKey[0] === "of-notif-count" && count !== null);
@@ -322,6 +325,16 @@ export function useAccountStateEvents(): void {
       if (e.__account_id && (typeof fan === "number" || typeof fan === "string")) {
         dispatchRosterBumps(qc, { type: "fanCleared", accountId: e.__account_id, fanId: String(fan) });
       }
+    }));
+
+    offs.push(eventBus.on("notif_counts_changed", (e: EventEnvelope) => {
+      const aid = e.__account_id;
+      const b = e.notif_counts_changed as { counters?: unknown; id?: unknown; type?: unknown } | undefined;
+      if (!aid || !b?.counters || typeof b.counters !== "object") return;
+      writeCounts(qc, aid, b.counters);
+      if (typeof b.id === "string" || typeof b.id === "number") markListRowsRead(qc, aid, { id: b.id });
+      else if (typeof b.type === "string") markListRowsRead(qc, aid, { tab: b.type as FilterId });
+      else markListRowsRead(qc, aid, { tab: ALL_FILTER });
     }));
 
     offs.push(eventBus.on("chat_restrict_changed", (e: EventEnvelope) => {

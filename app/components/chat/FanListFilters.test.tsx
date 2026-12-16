@@ -48,6 +48,12 @@ afterEach(cleanup);
 const filterRow = () => screen.getByRole("group", { name: "Inbox, settings and sort" });
 
 describe("FanListFilters", () => {
+  it.each([[0, null], [2, "2 unread in other inboxes"], [12, "9+ unread in other inboxes"]])(
+    "%s unread elsewhere: hint %s", (n, text) => {
+      renderFilters({ elsewhereUnread: n, group: 1, groupCount: 2 });
+      expect(screen.queryByTestId("elsewhere-unread")?.textContent ?? null).toBe(text);
+    });
+
   it("renders the filter row's \"All inboxes\" selector, gear, sort control and refresh icon in that order, ahead of the chips", () => {
     renderFilters();
 

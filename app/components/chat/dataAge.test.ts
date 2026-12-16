@@ -4,7 +4,7 @@ import {
   creatorFreshnessReducer, type CreatorFreshnessState, type Freshness, type HeldFreshness,
 } from "@/lib/creatorFreshness";
 import {
-  asOfText, badgeAge, DOWN_GRACE_MS, liveMark, type BadgeAge, type LiveMark,
+  asOfText, badgeAge, DOWN_GRACE_MS, liveMark, sessionGone, type BadgeAge, type LiveMark,
 } from "./dataAge";
 import { serverOffset } from "@/lib/ageClock";
 import { badgeUnread, unreadBadgeSources } from "./unreadBadge";
@@ -67,6 +67,19 @@ describe("liveMark", () => {
       expect(liveMark(f, isDead, T + skew, offset)?.kind ?? null).toBe(kind);
     }
     expect(liveMark(facts("down", 30 * S), false, T + 5 * MIN, 0)?.kind).toBe("down");
+  });
+});
+
+describe("sessionGone", () => {
+  const DEAD_AT = "2026-12-16T00:00:00Z";
+  it.each([
+    ["live session, no snapshot", null, null, false],
+    ["dead flag, no snapshot", DEAD_AT, null, true],
+    ["snapshot up beats a stale dead flag", DEAD_AT, "up", false],
+    ["snapshot dead before the flag", null, "dead", true],
+    ["down is not gone", null, "down", false],
+  ] as const)("%s", (_n, session_dead_at, live, want) => {
+    expect(sessionGone({ session_dead_at }, live === null ? null : { live })).toBe(want);
   });
 });
 

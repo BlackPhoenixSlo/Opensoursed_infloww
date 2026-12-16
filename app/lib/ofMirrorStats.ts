@@ -29,6 +29,7 @@ import { applyOverview, overviewRekey } from "@/lib/ofMirrorStatsOverview";
 import { applyEngagement, applyEngagementPosts, applyMassMessages, messagesRekey, postsRekey } from "@/lib/ofMirrorStatsEngagement";
 import { applyCampaignSummary, applyReach, applyVisitors, type ProfileStats } from "@/lib/ofMirrorStatsReach";
 import { applyFans, subsRekey } from "@/lib/ofMirrorStatsFans";
+import { bindFanInfo } from "@/lib/ofMirrorFanInfo";
 import { selectionOf, shownFor, statsKey } from "@/lib/ofMirrorStatsLastGood";
 
 export { wallOf } from "@/lib/ofMirrorStatsDom";
@@ -212,6 +213,7 @@ export function applyStats(doc: Document, page: string, data: StatsData, p: Peri
   if (sub.startsWith("reach/")) applyReach(doc, sub, all, p, { picks, v2, v3, me: x.me, pick: setPick });
   if (sub.startsWith("fans/")) applyFans(doc, sub, all, p, { picks, v2, img });
   bindUserLists(doc, { accountId: x.accountId, img });
+  bindFanInfo(doc, { accountId: x.accountId, img, tz: p.tz });
   applyEmpties(doc, page, all, p);
   if (sub === "statements/earnings" && PROOFS["No data during selected period"](all, doc.body, page, p))
     for (const el of doc.querySelectorAll<HTMLElement>(".b-statistics-page-content__wrapper > .b-elements-determinant, .b-statistics-page-content__wrapper > .b-chart")) display(doc, el, false);

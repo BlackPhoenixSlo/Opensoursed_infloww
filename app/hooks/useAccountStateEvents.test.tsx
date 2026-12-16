@@ -198,10 +198,13 @@ describe("useAccountStateEvents", () => {
       empty(qc, ["of-notif-count", "8"]);
       const { keys } = mount(qc);
       emit("creator_warmed", warmed("7", { roster: { unread: 2, owe_reply: 1, as_of: 200 }, notif_count: 5, now: Date.now() }));
-      emit("creator_warmed", warmed("8", { roster: { unread: 1, owe_reply: 0, as_of: 200 }, notif_count: 3, now: Date.now() }));
+      emit("creator_warmed", warmed("8", {
+        roster: { unread: 1, owe_reply: 0, as_of: 200 }, notif_count: 3, notif_counts: { all: 3, subscribed: 2, tip: 1 }, now: Date.now(),
+      }));
       expect([isArmed("7"), isArmed("8"), isArmed("9")]).toEqual([true, true, false]);
       expect(qc.getQueryData(ROSTER)).toBe(counts);
-      expect([qc.getQueryData(["of-notif-count", "7"]), qc.getQueryData(["of-notif-count", "8"])]).toEqual([5, 3]);
+      expect([qc.getQueryData(["of-notif-count", "7"]), qc.getQueryData(["of-notif-count", "8"])])
+        .toEqual([{ all: 5 }, { all: 3, subscribed: 2, tip: 1 }]);
       expect(keys()).toEqual([]);
       act(() => { vi.advanceTimersByTime(COALESCE_MS); });
       expect(keys()).toEqual([["notif-list", "7", "tip"]]);
@@ -614,6 +617,27 @@ describe("useAccountStateEvents", () => {
     emit("chat_restrict_changed", { __account_id: "a1", chat_restrict_changed: { fan_id: "7", restricted: true } });
     expect(rowOf(model)).toEqual(restricted);
     expect(qc.getQueryData(["of-user", "a1", 7, "full"])).toEqual({ id: 7, isRestricted: true });
+  });
+
+  it.each<[string, Record<string, unknown>, boolean[]]>([
+    ["one row read flips that row", { id: "42", type: null }, [true, false, false]],
+    ["a tab read flips that tab's rows", { id: null, type: "tip" }, [false, true, false]],
+    ["a read of everything flips every row", { id: null, type: null }, [true, true, true]],
+  ])("notif_counts_changed writes every chatter's counts; %s; no OF read", (_n, body, want) => {
+    const qc = makeTestQueryClient();
+    const rows = [
+      { id: 42, type: "subscribed", isRead: false }, { id: 43, type: "tip", isRead: false },
+      { id: 44, type: "purchases", isRead: false },
+    ];
+    qc.setQueryData(["notif-list", "a1", null], rows);
+    qc.setQueryData(["of-notif-count", "a1"], { all: 3, subscribed: 1, tip: 1, purchases: 1 });
+    qc.setQueryData(["of-notif-count", "a2"], { all: 9 });
+    const { keys } = mount(qc);
+    emit("notif_counts_changed", { __account_id: "a1", notif_counts_changed: { counters: { all: 2, tip: 0 }, ...body } });
+    expect(qc.getQueryData(["of-notif-count", "a1"])).toEqual({ all: 2, tip: 0 });
+    expect(qc.getQueryData(["of-notif-count", "a2"])).toEqual({ all: 9 });
+    expect((qc.getQueryData(["notif-list", "a1", null]) as typeof rows).map((r) => r.isRead)).toEqual(want);
+    expect(keys()).toEqual([]);
   });
 
   it("chat_read_changed older than a list's read (a replay after reconnect) leaves that list alone", () => {

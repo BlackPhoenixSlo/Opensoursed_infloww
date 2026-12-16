@@ -882,29 +882,28 @@ describe("CreatorTabs: the live mark", () => {
     expect(mark(strip().getByRole("tab", { name: "Zed Creator 3 unread" }))).toBeNull();
   });
 
-  it("a Dead session shows red \"Disconnected\" at once, from the snapshot first, else the account's session_dead_at", async () => {
+  it("a Dead session drops its tab and picker row: snapshot first, else the account's session_dead_at", async () => {
+    window.localStorage.setItem(tabsKey(EMP_A.id), JSON.stringify({ order: [], closed: [MAX] }));
     relayAccounts = [
       // Re-captured: the snapshot reads up beside a stale session_dead_at.
       row(zed, fresh(ZED, "up", 3_000), ago(10)),
       // The snapshot says dead before the accounts row does.
       row(amy, fresh(AMY, "dead", 1_000)),
       nia,
-      // No snapshot (the refresher off): the account's flag.
+      // No snapshot (the refresher off), closed tab: the account's flag.
       row(max, null, ago(5)),
     ];
     renderStrip();
-    const a = await screen.findByRole("tab", { name: "Amy Creator 9+ unread disconnected" });
-    expect(mark(a)).toBe("dead");
-    expect(a.querySelector("[data-live-mark]")).toHaveClass("bg-err");
-    expect(a).toHaveAttribute("title", "Amy Creator — 9+ unread — Disconnected");
-    const m = strip().getByRole("tab", { name: "Max Creator disconnected" });
-    expect(mark(m)).toBe("dead");
-    expect(mark(strip().getByRole("tab", { name: "Zed Creator 3 unread" }))).toBeNull();
+    expect(mark(await screen.findByRole("tab", { name: "Zed Creator 3 unread" }))).toBeNull();
+    expect(strip().getAllByRole("tab")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Add a Creator" }));
+    const picker = within(await screen.findByRole("region", { name: "Creator picker" }));
+    expect(picker.getAllByRole("button").map((b) => b.textContent)).toEqual([expect.stringMatching(/Zed Creator/)]);
   });
 
   it("\"+ Add a Creator\" shows the same dot and word on each Creator's row, open or closed", async () => {
     window.localStorage.setItem(tabsKey(EMP_A.id), JSON.stringify({ order: [], closed: [AMY] }));
-    relayAccounts = [row(zed, fresh(ZED, "down", 210_000)), row(amy, fresh(AMY, "dead", 1_000)), nia,
+    relayAccounts = [row(zed, fresh(ZED, "down", 210_000)), row(amy, fresh(AMY, "down", 210_000)), nia,
                      row(max, fresh(MAX, "up", 600_000))];
     renderStrip();
     await screen.findByRole("tab", { name: "Zed Creator 3 unread no live connection" });
@@ -913,10 +912,9 @@ describe("CreatorTabs: the live mark", () => {
     const z = picker.getByRole("button", { name: /^Zed Creator.* Opened no live connection$/ });
     expect(mark(z)).toBe("down");
     expect(z).toHaveAttribute("title", DOWN_3);
-    const a = picker.getByRole("button", { name: /^Amy Creator.* disconnected$/ });
+    const a = picker.getByRole("button", { name: /^Amy Creator.* no live connection$/ });
     expect(within(a).queryByText("Opened")).toBeNull();
-    expect(mark(a)).toBe("dead");
-    expect(a).toHaveAttribute("title", "Disconnected");
+    expect(mark(a)).toBe("down");
     const m = picker.getByRole("button", { name: /^Max Creator.* Opened$/ });
     expect(mark(m)).toBeNull();
     expect(m).not.toHaveAttribute("title");
@@ -1019,6 +1017,9 @@ describe("CreatorTabs: the Amber circle", () => {
   const owe = (tab: HTMLElement) => tab.querySelector<HTMLElement>("[data-badge='owe']");
 
   it("draws \"3\", \"9+\" or an unknown count after the red one; the title and accessible name say \"awaiting reply\"", async () => {
+    const maxCount = COUNTS[MAX];
+    delete COUNTS[MAX];
+    onTestFinished(() => { COUNTS[MAX] = maxCount; });
     relayAccounts = [withTotal(zed, total(2, 3)), withTotal(amy, total(1, 40)), nia, withTotal(max, total(4, null))];
     renderStrip();
     const z = await screen.findByRole("tab", { name: "Zed Creator 2 unread 3 awaiting reply" });

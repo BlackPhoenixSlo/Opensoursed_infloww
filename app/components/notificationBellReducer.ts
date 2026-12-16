@@ -1,5 +1,5 @@
 import { accountCan } from "@/lib/platformTable";
-import { ALL_FILTER, type FilterId, type NotifTypeKey } from "@/lib/notifSettings";
+import { ALL_FILTER, type FilterId } from "@/lib/notifSettings";
 import type { AccountMeta } from "@/lib/relay";
 
 export const BADGE_MAX = 999;
@@ -15,7 +15,10 @@ export interface BellState {
   tabsFull: boolean;
   markRead: MarkRead;
   filter: FilterId;
-  tabArrivals: Readonly<Record<string, number>>;
+  perTab: boolean;
+  landing: FilterId;
+  visited: readonly FilterId[];
+  readsDue: readonly FilterId[];
 }
 
 export type MarkRead = "none" | "due" | "sent";
@@ -26,29 +29,35 @@ export type BellAction =
   | { type: "close" }
   | { type: "pane"; pane: BellPane }
   | { type: "tabsFull"; full: boolean }
-  | { type: "arrived"; tabs?: readonly FilterId[] }
+  | { type: "arrived" }
   | { type: "cleared" }
   | { type: "scopeChanged" }
   | { type: "markReadSent" }
+  | { type: "readsSent" }
   | { type: "filter"; id: FilterId };
 
 export const initialBellState: BellState = {
-  open: false, pane: "of", arrivals: 0, tabsFull: false, markRead: "none", filter: ALL_FILTER, tabArrivals: {},
+  open: false, pane: "of", arrivals: 0, tabsFull: false, markRead: "none", filter: ALL_FILTER,
+  perTab: false, landing: ALL_FILTER, visited: [], readsDue: [],
 };
 
 export function initBell(stored: string | null, ids: readonly FilterId[]): BellState {
   return { ...initialBellState, filter: ids.find((id) => id === stored) ?? ids[0] ?? ALL_FILTER };
 }
 
-export function arrivalTabs(typeKey: NotifTypeKey | null | undefined, ids: readonly FilterId[]): FilterId[] {
-  return ids.filter((id) => id === ALL_FILTER || id === typeKey);
+export function initPerTabBell(ids: readonly FilterId[]): BellState {
+  const landing = ids[0] ?? ALL_FILTER;
+  return { ...initialBellState, perTab: true, landing, filter: landing };
 }
 
-function seenTab(tabArrivals: BellState["tabArrivals"], id: string): BellState["tabArrivals"] {
-  if (!tabArrivals[id]) return tabArrivals;
-  const next = { ...tabArrivals };
-  delete next[id];
-  return next;
+function pickTab(state: BellState, id: FilterId): BellState {
+  if (!state.perTab || !ofListOnScreen(state) || id === state.filter) return { ...state, filter: id };
+  const back = state.visited.includes(id);
+  return {
+    ...state, filter: id,
+    visited: back ? state.visited : [...state.visited, id],
+    readsDue: back && !state.readsDue.includes(id) ? [...state.readsDue, id] : state.readsDue,
+  };
 }
 
 export function ofListOnScreen(s: BellState): boolean {
@@ -59,10 +68,15 @@ export function notificationBellReducer(state: BellState, action: BellAction): B
   switch (action.type) {
     case "open": {
       if (state.open) return state;
+      if (state.perTab) {
+        return {
+          ...state, open: true, pane: "of", arrivals: 0, tabsFull: false, filter: state.landing,
+          visited: [state.landing], readsDue: [],
+        };
+      }
       const pane: BellPane = state.arrivals === 0 && action.agencyUnread > 0 ? "agency" : "of";
       return {
         ...state, open: true, pane, arrivals: 0, tabsFull: false, markRead: pane === "of" ? "due" : "none",
-        tabArrivals: pane === "of" ? seenTab(state.tabArrivals, state.filter) : state.tabArrivals,
       };
     }
     case "openAgency":
@@ -75,34 +89,23 @@ export function notificationBellReducer(state: BellState, action: BellAction): B
       return {
         ...state, pane: action.pane,
         arrivals: ofShown ? 0 : state.arrivals,
-        markRead: ofShown && state.markRead === "none" ? "due" : state.markRead,
-        tabArrivals: ofShown ? seenTab(state.tabArrivals, state.filter) : state.tabArrivals,
+        markRead: ofShown && !state.perTab && state.markRead === "none" ? "due" : state.markRead,
       };
     }
     case "tabsFull":
       return state.tabsFull === action.full ? state : { ...state, tabsFull: action.full };
-    case "arrived": {
-      const shown = ofListOnScreen(state);
-      const tabs = (action.tabs ?? []).filter((id) => !(shown && id === state.filter));
-      if (shown && tabs.length === 0) return state;
-      const tabArrivals = { ...state.tabArrivals };
-      for (const id of tabs) tabArrivals[id] = Math.min(BADGE_MAX, (tabArrivals[id] ?? 0) + 1);
-      return {
-        ...state, tabArrivals,
-        arrivals: shown ? state.arrivals : Math.min(BADGE_MAX, state.arrivals + 1),
-      };
-    }
+    case "arrived":
+      return ofListOnScreen(state) ? state : { ...state, arrivals: Math.min(BADGE_MAX, state.arrivals + 1) };
     case "scopeChanged":
-      return Object.keys(state.tabArrivals).length === 0 ? state : { ...state, tabArrivals: {} };
+      return state.open && state.perTab ? { ...state, visited: [state.filter], readsDue: [] } : state;
     case "cleared":
       return state.arrivals === 0 ? state : { ...state, arrivals: 0 };
     case "markReadSent":
       return state.markRead === "due" ? { ...state, markRead: "sent" } : state;
+    case "readsSent":
+      return state.readsDue.length ? { ...state, readsDue: [] } : state;
     case "filter":
-      return {
-        ...state, filter: action.id,
-        tabArrivals: ofListOnScreen(state) ? seenTab(state.tabArrivals, action.id) : state.tabArrivals,
-      };
+      return pickTab(state, action.id);
   }
 }
 

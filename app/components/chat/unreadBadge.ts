@@ -70,3 +70,19 @@ export function todaysUnread(
   return chipCountsWithUnreadView(allRows.filter(mine), view && { ...view, rows: view.rows.filter(mine) }, deps)
     .unreadCount;
 }
+
+export function otherInboxesUnread(creatorTotal: number | null, inGroup: number | null): number {
+  if (!isNum(creatorTotal) || !isNum(inGroup)) return 0;
+  return Math.max(0, creatorTotal - inGroup);
+}
+
+export function serverAmber(state: CreatorFreshnessState, shownCreators: readonly string[]): number | null {
+  if (!shownCreators.length) return null;
+  let sum = 0;
+  for (const aid of shownCreators) {
+    const a = state[aid]?.values.unread_total?.amber;
+    if (!isNum(a)) return null;
+    sum += a;
+  }
+  return sum;
+}

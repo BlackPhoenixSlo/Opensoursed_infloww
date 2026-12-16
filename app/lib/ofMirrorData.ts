@@ -37,6 +37,7 @@ import { applyEvents, applyQueue, eventsRoute, QUEUE_CHANGE, queueMonth } from "
 import { applyNotificationCounts, applyNotifications, applyNotificationsStatus, NOTIFICATION_COUNTS, NOTIFICATIONS, notificationsRoute, relatedUserOf } from "@/lib/ofMirrorFeedsNotifications";
 import { useMarkNotifsReadOnOpen } from "@/lib/ofMirrorNotifsRead";
 import { applyPastStreams, applyPayouts, applyStatementsStatus, applyTransactions } from "@/lib/ofMirrorFeedsStatements";
+import { bindFanInfo } from "@/lib/ofMirrorFanInfo";
 export { nextFeedOffset, nextMarker, nextOffset, pageRows, POSTS_PAGE, rowsOf, uniqueRows } from "@/lib/ofMirrorPaging";
 export { plain } from "@/lib/ofMirrorDom";
 export { mirrorQuery } from "@/lib/ofMirrorDataQueries";
@@ -289,6 +290,7 @@ export function useOfData(frameRef: RefObject<HTMLIFrameElement | null>, src: st
         list.scrollTop = 0;
       }
       applyData(doc, page, accountId ? { ...shown, picked: picked ?? chatPicked ?? massPicked } : shown, (u) => proxyImage(u, accountId));
+      if (partsOf(page).includes("transactions")) bindFanInfo(doc, { accountId, img: (u) => proxyImage(u, accountId), tz: shown.zone });
       if (shown.thread && chat && partsOf(page).includes("thread")) keepThreadScroll(doc, chat, was);
       if (noted && notedMsg && !noted.isConnected) doc.querySelector(`[data-oi-msg="${CSS.escape(notedMsg)}"]`)?.after(noted);
       for (const id of held) {

@@ -650,6 +650,7 @@ async def case_read_set_on_the_real_routes():
             warmed = PUBLISHED[0]["creator_warmed"]
             assert {k: warmed["roster"][k] for k in ("unread", "owe_reply")} == {"unread": 1, "owe_reply": 0}, warmed
             assert warmed["roster"]["as_of"] > 0 and warmed["notif_count"] == 3 and warmed["now"] > 0, warmed
+            assert warmed["notif_counts"] == {"all": 3, "tip": 1, "purchases": 1}, warmed
             n = len(of.calls)
             now[0] += 25.0
             for typ in ("tip", "purchases"):

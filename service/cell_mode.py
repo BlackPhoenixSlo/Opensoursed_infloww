@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from starlette.requests import HTTPConnection, Request
 from starlette.routing import Match
 
+from capped_body import capped_body
 from platform_metadata import PASTED_SESSION_PLATFORMS
 
 CELL_PROTO = 3
@@ -336,15 +337,24 @@ def assert_owned_here(account_ids) -> None:
         raise refusal(409, "not_owner", accounts=stray)
 
 
+_BODY_INSPECT_MAX_BYTES = 32 * 1024 * 1024
+
+
 async def _body_account(conn: HTTPConnection) -> str | None:
     if not isinstance(conn, Request) or conn.method in _SAFE or _route_key(conn) in _CAPPED_BODY_ROUTES:
         return None
-    media = conn.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if media != "application/json" and not media.endswith("+json"):
+    ct = conn.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if ct.startswith("multipart/") or ct == "application/x-www-form-urlencoded":
+        return None
+    raw = await capped_body(conn, _BODY_INSPECT_MAX_BYTES)
+    if raw is None:
+        raise refusal(413, "body_too_large")
+    conn._body = raw
+    if not raw:
         return None
     try:
-        body = json.loads(await conn.body() or b"null")
-    except ValueError:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):
         return None
     field = "accountId" if _route_key(conn) in PASTED_SESSION_PLATFORMS else "account_id"
     v = body.get(field) if isinstance(body, dict) else None

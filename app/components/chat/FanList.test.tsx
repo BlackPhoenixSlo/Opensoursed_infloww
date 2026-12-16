@@ -99,6 +99,8 @@ const CHATS = FANS.map((f, i) => {
   } as OFChatItem;
 });
 
+const readChat = (c: OFChatItem): OFChatItem => ({ ...c, hasUnread: false, unreadMessagesCount: 0 });
+
 function serveChats(list: OFChatItem[] | (() => OFChatItem[])) {
   routeRelay("/api/of/v2/chats?", (path) => {
     const offset = new URLSearchParams(path.split("?")[1]).get("offset") ?? "0";
@@ -793,7 +795,7 @@ describe("FanList", () => {
       unreadMessagesCount: 0,
     } as OFChatItem;
     const user = userEvent.setup();
-    serveChats([CHATS[0], { ...CHATS[1], withUser: { ...CHATS[1].withUser, isRestricted: true } }, CHATS[2], excluded]);
+    serveChats([readChat(CHATS[0]), readChat({ ...CHATS[1], withUser: { ...CHATS[1].withUser, isRestricted: true } }), CHATS[2], excluded]);
     renderFanList();
     await rowOf("Fixture Fan Three");
     const chips = within(screen.getByRole("group", { name: "Fan List filters" })).getAllByRole("button");
@@ -817,8 +819,8 @@ describe("FanList", () => {
       if (ctx?.accountId === OTHER_ACCOUNT.id) throw new Error("upstream 429");
       const offset = Number(new URLSearchParams(path.split("?")[1]).get("offset"));
       return offset === 0
-        ? { list: [CHATS[0]], hasMore: true }
-        : { list: [CHATS[1]], hasMore: false };
+        ? { list: [readChat(CHATS[0])], hasMore: true }
+        : { list: [readChat(CHATS[1])], hasMore: false };
     });
     const user = userEvent.setup();
     renderFanList();
@@ -831,7 +833,7 @@ describe("FanList", () => {
   });
 
   it("shows the owe dot only while Owe reply is the active filter", async () => {
-    const chats = [CHATS[0], { ...CHATS[1], hasUnread: false, unreadMessagesCount: 0 }, CHATS[2]];
+    const chats = [CHATS[0], readChat(CHATS[1]), CHATS[2]];
     const oweDots = () => screen.queryAllByRole("img", { name: "Read · awaiting your reply" });
     const user = userEvent.setup();
     serveChats(chats);
@@ -839,8 +841,9 @@ describe("FanList", () => {
     await rowOf("Fixture Fan Three");
     expect(oweDots()).toHaveLength(0);
 
-    await user.click(screen.getByRole("button", { name: "Owe reply 2" }));
+    await user.click(screen.getByRole("button", { name: "Owe reply 1" }));
     await vi.waitFor(() => expect(screen.queryByRole("button", { name: /Fixture Fan Three/ })).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /Fixture Fan One/ })).not.toBeInTheDocument();
     expect(oweDots()).toHaveLength(1);
     within(await rowOf("Fixture Fan Two")).getByRole("img", { name: "Read · awaiting your reply" });
   });
@@ -907,7 +910,7 @@ describe("FanList", () => {
     await rowOf("Fixture Fan Three");
 
     const chips = within(screen.getByRole("group", { name: "Fan List filters" })).getAllByRole("button");
-    expect(chips.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["All", "Owe reply 2", "Unread 2"]);
+    expect(chips.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["All", "Owe reply", "Unread 2"]);
     expect(within(filterRow()).queryByRole("button", { name: "Pin lists as chips" })).toBeNull();
     expect(relayGet.mock.calls.filter(([path]) => path.startsWith("/api/of/v2/chats/folders"))).toEqual([]);
 

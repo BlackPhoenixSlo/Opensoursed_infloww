@@ -7,8 +7,9 @@ import { ChevronLeft, RefreshCw, Settings, Settings2 } from "lucide-react";
 import { useScope } from "@/contexts/ScopeContext";
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
-import { useMarkAllOfNotifsRead, useMarkOfNotifsRead } from "@/hooks/useOfNotifCount";
+import { useMarkAllOfNotifsRead, useMarkNotifRead, useMarkOfNotifsRead } from "@/hooks/useOfNotifCount";
 import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
+import { tabCount, type NotifCounts } from "@/lib/notifCounts";
 import { MoneyRailRestoreButton } from "@/components/MoneyRail";
 import { AgencyFeed, AgencyKindSwitches } from "@/components/AgencyNotifications";
 import { accountCan } from "@/lib/platform";
@@ -54,6 +55,7 @@ export function NotificationBellPanel({
   proProps,
   agency,
   countAccountId,
+  counts,
   refetchCount,
   closePanel,
 }: {
@@ -62,11 +64,11 @@ export function NotificationBellPanel({
   proProps: { onOpenFan?: OpenNotificationFan; classNames: NotificationBellClassNames } | null;
   agency?: BellAgencyTab;
   countAccountId: string | null;
+  counts: NotifCounts;
   refetchCount: () => Promise<unknown>;
   closePanel: () => void;
 }) {
   const pro = proProps !== null;
-  const filterVariant = pro ? "pro" : "topbar";
   const filters = pro ? PRO_FILTERS : FILTERS;
   const { open, pane, tabsFull } = bell;
   const { accountId } = useScope();
@@ -74,7 +76,7 @@ export function NotificationBellPanel({
   const filter = filters.find((f) => f.id === bell.filter) ?? filters[0];
   const pickFilter = (f: Filter) => {
     dispatch({ type: "filter", id: f.id });
-    writeNotifFilterId(f.id, filterVariant);
+    if (!pro) writeNotifFilterId(f.id, "topbar");
   };
   const push = usePushState();
   const openFan = proProps?.onOpenFan;
@@ -100,6 +102,17 @@ export function NotificationBellPanel({
     dispatch({ type: "markReadSent" });
     if (markAccountId) void markOfNotifsRead(markAccountId);
   }, [bell.markRead, filter.id, listShown, rosterReady, markAccountId, markOfNotifsRead, dispatch]);
+  const markNotifRead = useMarkNotifRead();
+  useEffect(() => {
+    if (!bell.readsDue.length) return;
+    dispatch({ type: "readsSent" });
+    if (markAccountId) for (const tab of bell.readsDue) void markNotifRead(markAccountId, { tab });
+  }, [bell.readsDue, markAccountId, markNotifRead, dispatch]);
+  const openRow = (m: MergedItem) => {
+    if (m.n.isRead === false && m.n.id != null) {
+      void markNotifRead(m.accountId, { id: m.n.id, key: mapOfTypeToKey(m.n.type) });
+    }
+  };
 
   const [historyTick, bumpHistory] = useState(0);
   useEffect(() => {
@@ -241,7 +254,7 @@ export function NotificationBellPanel({
             <div className="no-scrollbar flex shrink-0 gap-4 overflow-x-auto border-b border-[var(--inf-rule,var(--color-border))] px-4 pt-2.5 pb-3">
               {PRO_FILTERS.map((f) => {
                 const on = filter.id === f.id;
-                const n = bell.tabArrivals[f.id] ?? 0;
+                const n = tabCount(counts, f.id);
                 return (
                   <button
                     key={f.id}
@@ -256,7 +269,7 @@ export function NotificationBellPanel({
                     {f.label}
                     {n > 0 && (
                       <span
-                        aria-label={`${n} new`}
+                        aria-label={`${n} unread`}
                         className="absolute -top-2.5 -right-2.5 min-w-5.5 h-5.5 px-1 grid place-items-center rounded-full border border-white/70 bg-[var(--inf-online,var(--color-ok))] text-[12px] leading-none text-white tabular-nums"
                       >
                         {n > 99 ? "99+" : n}
@@ -281,7 +294,10 @@ export function NotificationBellPanel({
                   accountId={m.accountId}
                   accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
                   inboxGroup={fanInboxGroup((m.n.user || m.n.fromUser)?.id, splitConfigs.get(m.accountId))}
-                  onOpenFan={openFan && ((tab) => dispatch({ type: "tabsFull", full: openFan(tab) === "full" }))}
+                  onOpenFan={openFan && ((tab) => {
+                    openRow(m);
+                    dispatch({ type: "tabsFull", full: openFan(tab) === "full" });
+                  })}
                   isLast={i === merged.length - 1}
                 />
               ))}

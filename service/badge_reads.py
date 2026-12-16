@@ -71,6 +71,7 @@ _proxy_down: frozenset[str] = frozenset()
 _proxy_at: int | None = None
 _polled: dict[str, int] = {}
 _queued: set[str] = set()
+_healed_at: dict[str, int] = {}
 _seeded: set[str] = set()
 _arrivals: dict[str, dict[int, dict[str, int]]] = {}
 _observed_flips: dict[str, dict[int, dict[str, int]]] = {}
@@ -431,11 +432,13 @@ async def tick() -> None:
     pumped = frozenset(a for a, v in lives.items() if v in ("up", "down"))
     if pumped and (_proxy_at is None or now - _proxy_at >= PROXY_MS):
         _refresh_proxy_down(pumped, now)
-    eligible = pumped - _proxy_down
+    # Owner 2026-12-16: a badge-only tab gets the outside-activity heal too; seeds and polls stay on pumped tabs.
+    socket_up = frozenset(a for a in events.badge_tab_accounts() if of_ws.connected_since(a) is not None)
+    eligible = (pumped | socket_up) - _proxy_down
     for aid in open_tabs:
         unread_total.set_grey_cause(aid, _cause(aid, lives[aid]))
     down = {a for a in eligible if of_ws.connected_since(a) is None}
-    seed = {a for a in eligible - down if a not in _seeded and unread_total.restricted_unknown(a)}
+    seed = {a for a in pumped - _proxy_down - down if a not in _seeded and unread_total.restricted_unknown(a)}
     _seeded.update(seed)
     asks: set[str] = set(seed)
     with _lock:
@@ -482,7 +485,8 @@ async def tick() -> None:
             if aid in _gates:
                 _gates[aid] = replace(_gates[aid], pending=False)
         _queued.intersection_update(eligible)
-        queued = set(_queued)
+        # Owner 2026-12-16: outside activity (an outbound echo, a mass finish) re-reads OF at most once a minute.
+        queued = {a for a in _queued if now - _healed_at.get(a, now - decide.HEAL_GAP_MS) >= decide.HEAL_GAP_MS}
     for aid in sorted((asks | queued) & eligible):
         held = app_open_warm.exit_held_s(aid)
         with _lock:
@@ -490,6 +494,7 @@ async def tick() -> None:
             _gates[aid], verdict = decide.admit(prev, now, GAP_MS, held, attribution=aid in asks, queued=aid in queued)
             if isinstance(verdict, decide.Start) and verdict.queue:
                 _queued.discard(aid)
+                _healed_at[aid] = now
         if isinstance(verdict, decide.Start):
             read = _queue_read(aid) if verdict.queue else _read(aid, "poll" if aid in down else "frame")
             t = asyncio.create_task(read, name=f"badge-read:{aid}")

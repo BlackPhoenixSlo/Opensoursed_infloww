@@ -4,6 +4,7 @@
 import { NOT_YET } from "@/lib/ofMirrorWrites";
 import { applyMore, clock, dayOf, dropClass, fill, make, plain, stamp, track, valid, type MorePages } from "@/lib/ofMirrorDom";
 import { fullDay, wallClock } from "@/lib/ofMirrorFeedsShared";
+import { fanDescription, type StatementUser } from "@/lib/ofMirrorFanInfo";
 
 export function applyStatementsStatus(doc: Document, error: string | null) {
   const text = [...doc.querySelectorAll<HTMLElement>(".b-table tbody > tr .empty-message > span")].find((s) => !s.closest("[style*='none']"));
@@ -27,7 +28,7 @@ export interface Transaction {
   description?: string | null;
   status?: string;
   payoutPendingDays?: number | null;
-  user?: { isDeleted?: boolean | null; isActive?: boolean | null } | null;
+  user?: StatementUser | null;
 }
 
 export function ofMoney(v: number, currency?: string | null): string {
@@ -106,10 +107,7 @@ export function applyTransactions(doc: Document, items: Transaction[], zone?: st
     moneyCell(el.querySelector(".b-table__fee > span"), t.fee, t.currency);
     moneyCell(el.querySelector(".b-table__net strong > span"), t.net, t.currency);
     const desc = el.querySelector(".b-table__desc .b-field-subscription");
-    if (desc) {
-      desc.classList.toggle("m-disabled-username", !!t.user && (!!t.user.isDeleted || t.user.isActive === false));
-      desc.textContent = plain(t.description);
-    }
+    if (desc) fanDescription(doc, desc, t.description, t.user);
     if (t.status !== "done") {
       for (const tip of el.querySelectorAll(".b-table__status-tip")) {
         if (!asPending) tip.remove();

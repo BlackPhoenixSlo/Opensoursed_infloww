@@ -144,7 +144,7 @@ def _reset_caches() -> None:
         ti._post_ownership_swept_tx_id.clear()
 
 
-def case_stamped_ppv_post_skips_poll_over_simulated_hour() -> None:
+def case_stamped_ppv_post_polls_once_per_boot_over_simulated_hour() -> None:
     aid = "acc_nbl3_stamped"
 
     async def go() -> None:
@@ -168,14 +168,14 @@ def case_stamped_ppv_post_skips_poll_over_simulated_hour() -> None:
         client = _MockOFClient([_post_notif(1001, _FAN_A, _POST_A, bought_at)], {_POST_A: [7001]})
         await _run_ticks(aid, client, _TICKS_PER_HOUR)
         print(f"measured poll_purchases calls/hr (1 creator, stamped ppv_post): {client.poll_calls}")
-        assert client.poll_calls == 0, f"expected 0 calls/hr for stamped ppv_post, got {client.poll_calls}"
+        assert client.poll_calls == 1, f"expected 1 call/hr for stamped ppv_post, got {client.poll_calls}"
 
         _reset_caches()
         await _run_ticks(aid, client, _TICKS_PER_HOUR)
-        assert client.poll_calls == 0, f"expected 0 calls/hr after restart for stamped ppv_post, got {client.poll_calls}"
+        assert client.poll_calls == 2, f"expected 1 more call/hr after restart, got {client.poll_calls}"
 
     asyncio.run(go())
-    print("[ok] case_stamped_ppv_post_skips_poll_over_simulated_hour")
+    print("[ok] case_stamped_ppv_post_polls_once_per_boot_over_simulated_hour")
 
 
 def case_unstamped_ppv_post_polls_once_and_stamps_then_skips() -> None:
@@ -220,20 +220,20 @@ def case_new_ppv_post_sale_picked_up_after_prior_stamp() -> None:
             await s.commit()
 
         client = _MockOFClient([], {})
-        await _run_ticks(aid, client, 1)
-        assert client.poll_calls == 0
+        await _run_ticks(aid, client, 2)
+        assert client.poll_calls == 1
 
         await _add_ppv_post_tx(aid, _FAN_A, t2, "tx-new-same-fan")
         client.notifs = [_post_notif(3001, _FAN_A, _POST_B, t2)]
         client.post_media = {_POST_B: [9002]}
         await _run_ticks(aid, client, 2)
-        assert client.poll_calls == 1, f"expected 1 poll for new sale by same fan, got {client.poll_calls}"
+        assert client.poll_calls == 2, f"expected 1 poll for new sale by same fan, got {client.poll_calls}"
         assert await _owned_media(aid, _FAN_A) == {9001, 9002}
 
         await _add_ppv_post_tx(aid, _FAN_B, now - timedelta(minutes=5), "tx-new-fan-b")
         client.notifs = [_post_notif(3002, _FAN_B, _POST_B, now - timedelta(minutes=5))]
         await _run_ticks(aid, client, 2)
-        assert client.poll_calls == 2, f"expected 1 poll for new sale by fan B, got {client.poll_calls}"
+        assert client.poll_calls == 3, f"expected 1 poll for new sale by fan B, got {client.poll_calls}"
         assert await _owned_media(aid, _FAN_B) == {9002}
 
     asyncio.run(go())
@@ -280,10 +280,71 @@ def case_unresolvable_post_does_not_spin() -> None:
     print("[ok] case_unresolvable_post_does_not_spin")
 
 
+def case_ok_poll_with_unresolved_post_retries_next_tick() -> None:
+    aid = "acc_nbl3_unresolved"
+
+    async def go() -> None:
+        _reset_caches()
+        bought_at = datetime.utcnow() - timedelta(minutes=20)
+        await _seed_creator(aid)
+        await _add_ppv_post_tx(aid, _FAN_A, bought_at, "tx-unresolved-1")
+
+        client = _MockOFClient([_post_notif(6001, _FAN_A, _POST_A, bought_at)], {})
+        await _run_ticks(aid, client, 1)
+        assert client.poll_calls == 1
+        assert await _owned_media(aid, _FAN_A) == set()
+
+        ownership._post_media_cache.clear()
+        client.post_media = {_POST_A: [9301]}
+        await _run_ticks(aid, client, 2)
+        assert client.poll_calls == 2, f"expected retry after unresolved stamp then skip, got {client.poll_calls}"
+        assert await _owned_media(aid, _FAN_A) == {9301}
+
+    asyncio.run(go())
+    print("[ok] case_ok_poll_with_unresolved_post_retries_next_tick")
+
+
+def case_later_stamp_of_other_post_does_not_hide_unstamped_sale() -> None:
+    aid = "acc_nbl3_two_posts"
+
+    async def go() -> None:
+        _reset_caches()
+        now = datetime.utcnow()
+        t_a = now - timedelta(minutes=40)
+        t_b = now - timedelta(minutes=30)
+        await _seed_creator(aid)
+        await _add_ppv_post_tx(aid, _FAN_A, t_a, "tx-two-a")
+        await _add_ppv_post_tx(aid, _FAN_A, t_b, "tx-two-b")
+        async with get_session() as s:
+            s.add(VaultSend(
+                account_id=aid,
+                fan_id=_FAN_A,
+                media_id=9401,
+                message_id=None,
+                price_cents=1000,
+                sent_at=now - timedelta(minutes=10),
+                was_purchased=True,
+            ))
+            await s.commit()
+
+        client = _MockOFClient(
+            [_post_notif(7002, _FAN_A, _POST_B, t_b), _post_notif(7001, _FAN_A, _POST_A, t_a)],
+            {_POST_A: [9401], _POST_B: [9402]},
+        )
+        await _run_ticks(aid, client, 2)
+        assert client.poll_calls == 1, f"expected 1 poll, got {client.poll_calls}"
+        assert await _owned_media(aid, _FAN_A) == {9401, 9402}
+
+    asyncio.run(go())
+    print("[ok] case_later_stamp_of_other_post_does_not_hide_unstamped_sale")
+
+
 if __name__ == "__main__":
-    case_stamped_ppv_post_skips_poll_over_simulated_hour()
+    case_stamped_ppv_post_polls_once_per_boot_over_simulated_hour()
     case_unstamped_ppv_post_polls_once_and_stamps_then_skips()
     case_new_ppv_post_sale_picked_up_after_prior_stamp()
     case_failed_poll_retries_next_tick()
     case_unresolvable_post_does_not_spin()
+    case_ok_poll_with_unresolved_post_retries_next_tick()
+    case_later_stamp_of_other_post_does_not_hide_unstamped_sale()
     print("all cases passed")

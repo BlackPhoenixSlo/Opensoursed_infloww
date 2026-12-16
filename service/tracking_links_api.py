@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import logging
@@ -12,6 +13,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.background import BackgroundTask
 from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -139,8 +141,11 @@ def _serialize(row: TrackingLink) -> dict:
 
 
 
-async def _record_click(link_id: int, slug: str, request: Request, *, gate_ref: str | None = None,
-                        verified: bool = False) -> None:
+_write_lock: tuple[Any, asyncio.Lock] | None = None
+
+
+def _record_click(link_id: int, slug: str, request: Request, *, gate_ref: str | None = None,
+                  verified: bool = False) -> BackgroundTask:
     addr = None
     referer = request.headers.get("referer") or None
     try:
@@ -153,13 +158,19 @@ async def _record_click(link_id: int, slug: str, request: Request, *, gate_ref: 
         log.warning("tracking click classify failed slug=%s: %r", slug, e)
         country = None
         cls = click_classify.ClickClass(None, None)
+    row = dict(tracking_link_id=link_id, clicked_at=tracking_stats.utcnow().replace(tzinfo=None), referer=referer,
+               user_agent=request.headers.get("user-agent"), ip=str(addr) if request.client else None,
+               country=country, in_app=cls.in_app, ref=cls.ref, verified=verified)
+    return BackgroundTask(_write_click, link_id, slug, row)
+
+async def _write_click(link_id: int, slug: str, row: dict[str, Any]) -> None:
+    global _write_lock
+    loop = asyncio.get_running_loop()
+    if not _write_lock or _write_lock[0] is not loop:
+        _write_lock = (loop, asyncio.Lock())
     try:
-        async with get_session() as s2:
-            s2.add(TrackingClick(
-                tracking_link_id=link_id, clicked_at=tracking_stats.utcnow().replace(tzinfo=None),
-                referer=referer, user_agent=request.headers.get("user-agent"), ip=str(addr) if request.client else None,
-                country=country, in_app=cls.in_app, ref=cls.ref, verified=verified,
-            ))
+        async with _write_lock[1], get_session() as s2:
+            s2.add(TrackingClick(**row))
             await s2.execute(update(TrackingLink).where(TrackingLink.id == link_id)
                              .values(click_count=TrackingLink.click_count + 1))
     except Exception:
@@ -200,9 +211,8 @@ async def follow_tracking_link(slug: str, request: Request, response: Response):
                 log.warning("tracking gate referer classify failed slug=%s: %r", slug, e)
                 ref = ""
             return _gate_page(keys[0], ref)
-        await _record_click(link.id, slug, request)
         # 302 so the browser doesn't cache the hop: each click must re-record.
-        return RedirectResponse(url=link.target_url, status_code=302)
+        return RedirectResponse(url=link.target_url, status_code=302, background=_record_click(link.id, slug, request))
 
     return await public_links.resolve(request, "slug", slug, lambda: _lookup(slug), serve, response=response)
 
@@ -232,8 +242,8 @@ async def verify_tracking_link(slug: str, request: Request, response: Response, 
                 log.info("tracking bot check failed slug=%s verdict=%s", slug, ok)
                 return JSONResponse({"detail": "bot check failed"}, status_code=503 if ok is None else 403,
                                     headers={"Cache-Control": "no-store"})
-        await _record_click(link.id, slug, request, gate_ref=body.ref if gate else None, verified=gate)
-        return JSONResponse({"url": link.target_url}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"url": link.target_url}, headers={"Cache-Control": "no-store"},
+                            background=_record_click(link.id, slug, request, gate_ref=body.ref if gate else None, verified=gate))
 
     return await public_links.resolve(request, "slug", slug, lambda: _lookup(slug), serve, response=response)
 

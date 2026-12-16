@@ -812,10 +812,10 @@ describe("the Messages Pro page", () => {
     routeRelay(NOTIF_COUNT, (_path, ctx) => ({ all: all[ctx?.accountId ?? ""] ?? 0, subscribed: 1, purchases: 0, tip: 0 }));
   const NOTIF_READ = "/api/of/v2/users/notifications/read";
   const answerMarkRead = (all: number) => {
-    relayPost.mockImplementation((path: string) => Promise.resolve(path === NOTIF_READ ? { counters: { all } } : {}));
+    relayPost.mockImplementation((path: string) => Promise.resolve(path.startsWith(NOTIF_READ) ? { counters: { all } } : {}));
     onTestFinished(() => { relayPost.mockReset(); relayPost.mockImplementation(() => Promise.resolve({})); });
   };
-  const markReads = () => relayPost.mock.calls.filter(([path]) => path === NOTIF_READ);
+  const markReads = () => relayPost.mock.calls.filter(([path]) => String(path).startsWith(NOTIF_READ));
 
   it("\"Notifications\" sits beside Online Fans, and its badge shows `all` from the count route for the scoped Creator, following a scope change; Creator tabs read and show no notification count", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
@@ -881,15 +881,19 @@ describe("the Messages Pro page", () => {
     expect(markReads()).toHaveLength(0);
     const panel = within(screen.getByRole("dialog", { name: "Notifications" }));
     for (const name of ["Subscriptions", "Tips", "Purchases", "OnlyFans"]) {
-      expect(panel.getByRole("button", { name })).toBeInTheDocument();
+      expect(panel.getByRole("button", { name: new RegExp(`^${name}`) })).toBeInTheDocument();
     }
+    expect(panel.getByRole("button", { name: /^Subscriptions/ })).toHaveTextContent("Subscriptions1");
     expect(panel.queryByRole("button", { name: "Comments" })).toBeNull();
     expect(panel.getByRole("button", { name: "Notification settings" })).toBeInTheDocument();
     const listReads = relayGet.mock.calls.filter(([path]) => path.includes("/api/of/v2/users/notifications?"));
     expect(listReads.map(([, ctx]) => ctx?.accountId)).toEqual([ACCOUNT_ID]);
 
-    await userEvent.click(panel.getByRole("button", { name: "OnlyFans" }));
-    await vi.waitFor(() => expect(markReads().map(([, , ctx]) => ctx?.accountId)).toEqual([ACCOUNT_ID]));
+    await userEvent.click(panel.getByRole("button", { name: /^OnlyFans/ }));
+    expect(markReads()).toHaveLength(0);
+    await userEvent.click(panel.getByRole("button", { name: /^Subscriptions/ }));
+    await vi.waitFor(() => expect(markReads().map(([path, , ctx]) => [path, ctx?.accountId]))
+      .toEqual([[`${NOTIF_READ}?type=subscribed`, ACCOUNT_ID]]));
     await vi.waitFor(() => expect(notifications()).toHaveAccessibleName("Notifications"));
 
     await userEvent.keyboard("{Escape}");

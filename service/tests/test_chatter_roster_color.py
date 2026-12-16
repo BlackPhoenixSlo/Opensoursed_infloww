@@ -56,12 +56,13 @@ def _patched_list_accounts(include_watchers: bool = False):
 _UPSERT_CALLS: list[dict] = []
 
 
-def _patched_upsert(account_id, *, nickname=None, color=None, translate=None):
+def _patched_upsert(account_id, *, nickname=None, color=None, translate=None, translate_days=None):
     call = {
         "account_id": account_id,
         "nickname": nickname,
         "color": color,
         "translate": translate,
+        "translate_days": translate_days,
     }
     _UPSERT_CALLS.append(call)
     return {"id": account_id, "nickname": nickname, "color": color}
@@ -179,8 +180,9 @@ def case_chatter_recolor_color_only() -> None:
             detail=f"got {call.get('color')!r}")
     _expect("chatter recolor did NOT carry nickname", call.get("nickname") is None,
             detail=f"got {call.get('nickname')!r}")
-    _expect("chatter recolor did NOT carry translate", call.get("translate") is None,
-            detail=f"got {call.get('translate')!r}")
+    _expect("chatter turn-on of an off Translation switch is capped to 3 days",
+            call.get("translate") is True and call.get("translate_days") == 3,
+            detail=f"got {call.get('translate')!r} {call.get('translate_days')!r}")
 
 
 def case_chatter_recolor_foreign_403() -> None:

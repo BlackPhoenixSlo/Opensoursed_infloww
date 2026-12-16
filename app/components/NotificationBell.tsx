@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Bell } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { useScope } from "@/contexts/ScopeContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
@@ -13,6 +14,7 @@ import type { FanTab } from "@/components/chat/useFanTabs";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { useLazyModule } from "@/lib/lazyModule";
 import { bellPanelMod } from "@/components/shell/shellChunks";
+import { applyCountEvent } from "@/lib/notifCounts";
 import {
   ALL_FILTER,
   NOTIF_ARRIVED_EVENT,
@@ -23,7 +25,7 @@ import {
   type NotifArrivedDetail,
 } from "@/lib/notifSettings";
 import {
-  arrivalTabs, initBell, notificationBellReducer, OPEN_AGENCY_EVENT,
+  initBell, initPerTabBell, notificationBellReducer, OPEN_AGENCY_EVENT,
 } from "./notificationBellReducer";
 
 const TOPBAR_IDS: readonly FilterId[] = [
@@ -60,15 +62,15 @@ export type NotificationBellProps =
 export function NotificationBell(props: NotificationBellProps = {}) {
   const proProps = props.variant === "messages-pro" ? props : null;
   const pro = proProps !== null;
-  const filterVariant = pro ? "pro" : "topbar";
   const agency = props.variant === "messages-pro" ? undefined : props.agency;
-  const [bell, dispatch] = useReducer(notificationBellReducer, pro ? PRO_IDS : TOPBAR_IDS,
-    (ids) => initBell(readNotifFilterId(filterVariant), ids));
+  const [bell, dispatch] = useReducer(notificationBellReducer, pro,
+    (p) => (p ? initPerTabBell(PRO_IDS) : initBell(readNotifFilterId("topbar"), TOPBAR_IDS)));
   if (!agency && bell.pane === "agency") dispatch({ type: "pane", pane: "of" });
   const { open } = bell;
   const { accountId } = useScope();
   useEffect(() => { dispatch({ type: "scopeChanged" }); }, [accountId]);
   const activeAccounts = useActiveAccounts();
+  const qc = useQueryClient();
   const ref = useRef<HTMLDivElement | null>(null);
   const [panelMounted, setPanelMounted] = useState(false);
   useEffect(() => {
@@ -89,7 +91,8 @@ export function NotificationBell(props: NotificationBellProps = {}) {
     const onArrived = (e: Event) => {
       const d = (e as CustomEvent<NotifArrivedDetail>).detail;
       if (accountId && d.accountId !== accountId) return;
-      dispatch({ type: "arrived", tabs: pro ? arrivalTabs(d.typeKey, PRO_IDS) : undefined });
+      if (pro && d.typeKey !== "message") applyCountEvent(qc, d.accountId, { kind: "arrived", key: d.typeKey });
+      dispatch({ type: "arrived" });
     };
     const onCleared = () => dispatch({ type: "cleared" });
     window.addEventListener(NOTIF_ARRIVED_EVENT, onArrived);
@@ -98,10 +101,10 @@ export function NotificationBell(props: NotificationBellProps = {}) {
       window.removeEventListener(NOTIF_ARRIVED_EVENT, onArrived);
       window.removeEventListener(NOTIF_CLEARED_EVENT, onCleared);
     };
-  }, [pro, accountId]);
+  }, [pro, accountId, qc]);
 
   const countAccountId = pro && !activeAccounts.some((a) => a.id === accountId && a.session_dead_at) ? accountId : null;
-  const { count: scopedCount, refetch: refetchCount } = useOfNotifCount(countAccountId);
+  const { count: scopedCount, counts, refetch: refetchCount } = useOfNotifCount(countAccountId);
   const proCount = pro && !accountId ? 0 : scopedCount;
 
   const openPanel = () => {
@@ -169,6 +172,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
           proProps={proProps}
           agency={agency}
           countAccountId={countAccountId}
+          counts={counts}
           refetchCount={refetchCount}
           closePanel={closePanel}
         />

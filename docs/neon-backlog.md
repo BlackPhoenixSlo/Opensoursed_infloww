@@ -13,9 +13,9 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 | 5 | C60 | 1 PR (bug) | Data Cells can't delete 410 push tokens, so they're resent every event: route delete to Control / mark dead | test: 410 → token not resent | done #2700 |
 | 6 | C54 | 1 PR | Push: honour `urgency` (priority hardcoded); stop `syncPush` PUT on every visibility change | PUT count per 10 app switches before→after | done #2734 (native urgency dropped: spec keeps HIGH/10) |
 | 7 | C33 | 1 PR | Assistant draft makes a live OF `get_lists` call every draft: cache per account | mock call count per 5 drafts | done #2750 |
-| 8 | C08 | 1 PR | Privacy earnings `window()` re-pages 30 days every 5-min tick: incremental watermark | mock calls per tick | open |
-| 9 | C99 | 1 PR | Tracking redirect: don't await click INSERT+UPDATE before 302; reuse sqlite conn + pooled httpx | p99 redirect ms under write lock | open |
-| 10 | C94 | 1 PR | Bio page assets served `max-age=0`, no gzip/ETag: cache headers + gzip | bytes first + repeat visit | open |
+| 8 | C08 | 1 PR | Privacy earnings `window()` re-pages 30 days every 5-min tick: incremental watermark | mock calls per tick | done #2548 |
+| 9 | C99 | 1 PR | Tracking redirect: don't await click INSERT+UPDATE before 302; reuse sqlite conn + pooled httpx | p99 redirect ms under write lock | done #2764 |
+| 10 | C94 | 1 PR | Bio page assets served `max-age=0`, no gzip/ETag: cache headers + gzip | bytes first + repeat visit | done #2774 |
 | 11 | C82 | 1 PR | `top_tippers` with `employee_id` joins messages without fan_id (same bug as #2451) | EXPLAIN + ms on whale seed | open |
 | 15 | C41 | 1 PR | Mirror chat 1 Hz DOM scan keeps running when hidden: gate on visibility | scans/min hidden | open |
 | 16 | C31 | 1 PR | `/admin/agency-notifications` no ETag; dead sessions over-fetch | bytes per poll before→after | open |

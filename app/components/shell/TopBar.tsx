@@ -58,12 +58,10 @@ export default function TopBar({
   onToggleSidebar,
   sidebarExpanded,
   sidebarId,
-  sidebarLocked,
 }: {
   onToggleSidebar: () => void;
   sidebarExpanded: boolean;
   sidebarId: string;
-  sidebarLocked?: boolean;
 }) {
   const [sfw, toggleSfw] = useSfw();
 
@@ -74,7 +72,6 @@ export default function TopBar({
           onToggleSidebar={onToggleSidebar}
           sidebarExpanded={sidebarExpanded}
           sidebarId={sidebarId}
-          sidebarLocked={sidebarLocked}
         />
         {/* Below sm the wordmark gives way to the right-hand controls (360px). */}
         <Link href="/" className="hidden sm:inline font-semibold text-fg tracking-tight shrink-0">
@@ -149,23 +146,20 @@ function SidebarToggle({
   onToggleSidebar,
   sidebarExpanded,
   sidebarId,
-  sidebarLocked = false,
 }: {
   onToggleSidebar: () => void;
   sidebarExpanded: boolean;
   sidebarId: string;
-  sidebarLocked?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onToggleSidebar}
-      disabled={sidebarLocked}
       className={cn(
-        "w-8 h-7 rounded-lg shrink-0 grid place-items-center text-nav-fg-active hover:bg-nav-hover disabled:opacity-40 disabled:pointer-events-none",
+        "w-8 h-7 rounded-lg shrink-0 grid place-items-center text-nav-fg-active hover:bg-nav-hover",
         sidebarExpanded && "bg-nav-hover",
       )}
-      title={sidebarLocked ? "The sidebar stays collapsed on OF Manager" : "Toggle sidebar"}
+      title="Toggle sidebar"
       aria-label="Toggle sidebar"
       aria-expanded={sidebarExpanded}
       aria-controls={sidebarId}

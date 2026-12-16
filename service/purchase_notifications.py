@@ -347,6 +347,7 @@ async def _apply_post(account_id: str, client: Any, n: Any,
         price_cents=post["amount_cents"], client=client,
         context="notif_post")
     out["stamped"] += res["stamped"]
+    out["unresolved"] += not res["resolved"]
     if res["stamped"]:
         await announce_vault_history(account_id, post["fan_id"])
     if key.notif_id is not None and res["resolved"]:
@@ -355,7 +356,7 @@ async def _apply_post(account_id: str, client: Any, n: Any,
 
 async def _handle_items(account_id: str, client: Any, items: list,
                         *, announce: bool = False) -> dict[str, int]:
-    out = {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0, "known": 0}
+    out = {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0, "unresolved": 0, "known": 0}
     fresh_purchase = False
     for n in (items or []):
         kind = classify(n)
@@ -406,7 +407,7 @@ def _fetch_feed_in_lane(account_id: str, client: Any, limit: int, offset: int, u
 
 async def poll_purchases(account_id: str, client: Any, *, limit: int = 10,
                          pages: int = 1, urgent: bool = False) -> dict[str, Any]:
-    totals = {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0}
+    totals = {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0, "unresolved": 0}
     catch_up = int(pages) > 1
     resume = catch_up and str(account_id) in _CATCHUP_UNFINISHED
     try:
@@ -432,7 +433,7 @@ async def poll_purchases(account_id: str, client: Any, *, limit: int = 10,
 async def backfill_purchases(
     account_id: str, client: Any, *, page_size: int = 50, max_pages: int = 20
 ) -> dict[str, int]:
-    totals = {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0, "pages": 0}
+    totals = {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0, "unresolved": 0, "pages": 0}
     seen_ids: set = set()
     for page in range(int(max_pages)):
         try:

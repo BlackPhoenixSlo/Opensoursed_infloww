@@ -15,8 +15,9 @@ export function amberCircle(
   slot: FreshnessValues["unread_total"], redKind: RedCircle["kind"], routeOwe: number | undefined,
 ): AmberCircle {
   if (redKind === "grey") return { kind: "grey" };
-  if (!slot || !("amber" in slot)) return draw(routeOwe ?? 0);
-  return typeof slot.amber === "number" ? draw(slot.amber) : { kind: "grey" };
+  if (slot && "amber" in slot && typeof slot.amber === "number") return draw(slot.amber);
+  if (typeof routeOwe === "number") return draw(routeOwe);
+  return slot && "amber" in slot ? { kind: "grey" } : { kind: "none" };
 }
 
 export function amberTitle(c: AmberCircle): string | null {

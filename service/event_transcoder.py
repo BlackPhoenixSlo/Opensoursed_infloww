@@ -22,12 +22,9 @@ from jsonsafe import load_dict
 from of_shapes import slim_frame
 
 # An outbound echo is the only signal for sends made outside our endpoint (OF web, other device); debounced so bursts don't keep caches cold.
+# The badge window stays held: the echo asks badge_reads' one-per-minute heal instead (owner 2026-12-16).
 _OUT_BUST_DEBOUNCE_S = 20.0
 _last_out_bust: dict[str, float] = {}
-# The badge window + roster fold cost an OF read per drop on every roster poll; our own replies patch it instead (read_flip.reply_landed).
-_WINDOW_BUST_DEBOUNCE_S = 120.0
-_last_window_bust: dict[str, float] = {}
-_pending_window_bust: dict[str, asyncio.TimerHandle] = {}
 
 # chat_queue_* frames are the only real-time signal for a HUMAN blast; in-process, keyed on receipt time (a replayed frame must not look fresh).
 _queue_finishes: dict[str, td.Ring] = {}
@@ -167,27 +164,11 @@ def _bust_due(last: dict[str, float], aid: str, now: float, interval: float) -> 
     return True
 
 
-def _drop_echo_window(aid: str) -> None:
-    if timer := _pending_window_bust.pop(aid, None):
-        timer.cancel()
-    _last_window_bust[aid] = time.monotonic()
-    chat_window.drop_chat_window(aid)
-    relay_cache.invalidate("roster_count", aid)
-
-
 def _bust_outbound_lists(aid: str) -> None:
-    now = time.monotonic()
-    if _bust_due(_last_out_bust, aid, now, _OUT_BUST_DEBOUNCE_S):
+    if _bust_due(_last_out_bust, aid, time.monotonic(), _OUT_BUST_DEBOUNCE_S):
         chat_window.drop_other_chat_lists(aid)
-    delay = _last_window_bust.get(aid, float("-inf")) + _WINDOW_BUST_DEBOUNCE_S - now
-    if delay <= 0:
-        _drop_echo_window(aid)
-    elif aid not in _pending_window_bust:
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        _pending_window_bust[aid] = loop.call_later(delay, _drop_echo_window, aid)
+    import badge_reads  # noqa: PLC0415 — lazy: it loads the live Relay (events, of_ws, the refresher)
+    badge_reads.request_window_read(aid)
 
 
 async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorInboxRow = InboxRowUnpatched.VALUE,

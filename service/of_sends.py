@@ -177,8 +177,10 @@ class SendsMixin:
     def mark_all_chats_read(self) -> Any:
         return self.post_json(f"{API_BASE}/chats/mark-as-read")
 
-    def notifications_read(self) -> Any:
-        return self.post_json(f"{API_BASE}/users/notifications/read")
+    def notifications_read(self, type: str | None = None, notif_id: int | None = None) -> Any:
+        if notif_id is not None:
+            return self.post_json(f"{API_BASE}/users/notifications/{notif_id}/read/")
+        return self.post_json(f"{API_BASE}/users/notifications/read" + (f"/{type}" if type else ""))
 
     def mute_chat(self, chat_id: str | int) -> Any:
         return self.post_json(f"{API_BASE}/chats/{chat_id}/mute")

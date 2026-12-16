@@ -12,6 +12,7 @@ from pathlib import Path  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 import accounts as account_registry  # noqa: E402
+import events  # noqa: E402
 
 _TMP = tempfile.TemporaryDirectory(prefix="notifications_mark_read_")
 account_registry.SESSIONS_DIR = Path(_TMP.name)
@@ -36,8 +37,8 @@ class _FakeOF:
         self.reads: list[str | None] = []
         self.fail: int | None = None
 
-    def notifications_read(self):
-        self.reads.append(None)
+    def notifications_read(self, type=None, notif_id=None):
+        self.reads.append(notif_id if notif_id is not None else type)
         if self.fail:
             status = self.fail
 
@@ -80,10 +81,57 @@ def case_client_sends_ofs_exact_request():
     assert sent == [(f"{of_client.API_BASE}/users/notifications/read", {})], sent
 
 
+def case_client_reads_one_tab_or_one_row():
+    sent: list[str] = []
+
+    class _T:
+        def post_json(self, url, **_kw):
+            sent.append(url)
+            return {"counters": {"all": 0}}
+    of_client.OFClient.notifications_read(_T(), type="subscribed")
+    of_client.OFClient.notifications_read(_T(), notif_id=42)
+    assert sent == [f"{of_client.API_BASE}/users/notifications/read/subscribed",
+                    f"{of_client.API_BASE}/users/notifications/42/read/"], sent
+
+
+def _published(call):
+    pub: list[dict] = []
+    orig = events.publish
+    events.publish = pub.append
+    try:
+        return asyncio.run(call()), pub
+    finally:
+        events.publish = orig
+
+
+def case_route_reads_type_or_id_and_publishes_counters():
+    for kw, read in (({"type": "tip", "id": None}, "tip"), ({"type": None, "id": 77}, 77),
+                     ({"type": None, "id": None}, None)):
+        _reset()
+        got, pub = _published(lambda kw=kw: server.of_notifications_mark_read(**kw))
+        assert _fake.reads == [read], (kw, _fake.reads)
+        assert got == {"counters": _COUNTERS}, got
+        assert pub == [{"notif_counts_changed": {"counters": _COUNTERS, "id": kw["id"], "type": kw["type"]},
+                        "__account_id": _AID}], pub
+
+
+def case_failed_read_publishes_nothing():
+    _reset()
+    _fake.fail = 500
+
+    async def call():
+        try:
+            await server.of_notifications_mark_read(type="tip", id=None)
+        except server.HTTPException:
+            return None
+    _, pub = _published(call)
+    assert pub == [], pub
+
+
 async def case_route_calls_of_busts_cache_returns_counters():
     _reset()
     await _seed_cache()
-    got = await server.of_notifications_mark_read()
+    got = await server.of_notifications_mark_read(type=None, id=None)
     assert _fake.reads == [None], _fake.reads
     assert got == {"counters": _COUNTERS}, got
     assert relay_cache.peek("notifications_count", _AID, ()) is None, "count still cached after mark-read"
@@ -95,7 +143,7 @@ async def case_of_error_is_502_and_keeps_cache():
     await _seed_cache()
     _fake.fail = 500
     try:
-        await server.of_notifications_mark_read()
+        await server.of_notifications_mark_read(type=None, id=None)
     except server.HTTPException as e:
         assert e.status_code == 502, e.status_code
         assert e.detail["upstream_status"] == 500, e.detail

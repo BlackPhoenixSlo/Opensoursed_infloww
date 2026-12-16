@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { countsAsUnread, excludedFromBadges, isUnreadChat, nextUnread, unreadTargets } from "@/lib/chatUnread";
+import { countsAsUnread, excludedFromBadges, isUnreadChat, nextUnread, owesReply, unreadTargets } from "@/lib/chatUnread";
 import type { OFChatItem } from "@/lib/relay";
 
 const row = (withUser: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
@@ -28,6 +28,25 @@ describe("excludedFromBadges / countsAsUnread", () => {
 
   it("a muted unread row is still unread for mark-read and sorting", () => {
     expect(isUnreadChat(row({}, { isMutedNotifications: true }))).toBe(true);
+  });
+});
+
+describe("owesReply (the Relay's amber_count rule)", () => {
+  const ME = 999;
+  const chat = (extra: Record<string, unknown> = {}, from: number = 5) =>
+    ({ withUser: { id: 5 }, hasUnread: false, unreadMessagesCount: 0, isMutedNotifications: false,
+      lastMessage: { fromUser: { id: from } }, ...extra }) as unknown as OFChatItem;
+  it.each([
+    { case: "read, Fan spoke last", c: chat(), owed: true },
+    { case: "unread Fan-last: red, never amber", c: chat({ unreadMessagesCount: 2 }), owed: false },
+    { case: "hasUnread alone", c: chat({ hasUnread: true }), owed: false },
+    { case: "Creator spoke last", c: chat({}, ME), owed: false },
+    { case: "no last message", c: chat({ lastMessage: null }), owed: false },
+    { case: "muted", c: chat({ isMutedNotifications: true }), owed: false },
+    { case: "mute field absent", c: chat({ isMutedNotifications: undefined }), owed: true },
+    { case: "badge-excluded", c: chat({ withUser: { id: 5, badgeExcluded: true } }), owed: false },
+  ])("$case", ({ c, owed }) => {
+    expect(owesReply(c, String(ME))).toBe(owed);
   });
 });
 

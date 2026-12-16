@@ -152,6 +152,18 @@ describe("avatar identity and health reuse", () => {
     }
   });
 
+  it("dead session: no /users/me fetch or recovery (OF answers 301 Wrong user -> relay 502), cached face still shows", async () => {
+    const dead = { id: "11", nickname: "Ava", color: "#abc", session_dead_at: "2026-12-14T18:17:27" };
+    get.mockResolvedValue(me());
+    const view = render(<AccountAvatarPicture account={dead} letters={2} initialClassName="" health={{ settled: true }} />, { wrapper });
+    await act(async () => {});
+    expect(view.container).toHaveTextContent("LE");
+    client.setQueryData(["of-profile", "11"], me());
+    await waitFor(() => expect(view.container.querySelector("img")).not.toBeNull());
+    await act(async () => { fireEvent.error(view.container.querySelector("img")!); });
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it("NMP guard: sizePx requests DPR-sized avatar width with fit=cover", () => {
     const view = render(
       <AccountAvatarPicture account={{ id: "11", nickname: "Ava", color: "#abc" }} letters={2} initialClassName="" sizePx={26} health={{ settled: true, profile: me() }} />,

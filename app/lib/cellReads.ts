@@ -207,8 +207,8 @@ export interface FanInsightsPart {
 
 export interface FanInsightsCells extends CellPartial { sum?: FanInsightsPart; above?: number }
 
-const SPEND_TIERS: [number, string][] = [[0.01, "Top 1%"], [0.05, "Top 5%"], [0.10, "Top 10%"], [0.25, "Top 25%"], [0.50, "Top 50%"]];
-const MIN_POPULATION = 20;
+export const SPEND_TIERS: [number, string][] = [[0.01, "Top 1%"], [0.05, "Top 5%"], [0.10, "Top 10%"], [0.25, "Top 25%"], [0.50, "Top 50%"]];
+export const MIN_POPULATION = 20;
 
 export function spendingPowerLabel(spend: number, rank: number, population: number, hasHistory: boolean): string {
   if (!hasHistory) return "No Spending History";
@@ -245,8 +245,6 @@ const needsCellRank = (s: FanInsightsPart) => s.has_history && s.population >= M
 async function fanInsightsRound<T>(path: string): Promise<{ values: T[]; failedCells?: string[] }> {
   const parts = await eachCellSettled((cellId, signal) =>
     relay.get<T>(path, { cellId, priority: "background" }, signal), { exclude: true });
-  const hard = parts.find((p) => !p.ok && !p.down && !p.late);
-  if (hard && !hard.ok) throw hard.error;
   const failedCells = parts.flatMap((p) => (p.ok ? [] : [p.cell]));
   return failedCells.length ? { values: [], failedCells } : { values: parts.flatMap((p) => (p.ok ? [p.value] : [])) };
 }

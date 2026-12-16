@@ -146,3 +146,13 @@ export function labelFor(k: NotifTypeKey | null, raw: string): string {
     default:           return raw || "Notification";
   }
 }
+
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function actionText(text: string, user: { name?: string; username?: string } | null | undefined): string {
+  let out = text.trim();
+  for (const part of [user?.name, user?.username && `@${user.username}`]) {
+    if (part) out = out.replace(new RegExp(`^${escRe(part)}\\s*`, "i"), "");
+  }
+  return out || text.trim();
+}

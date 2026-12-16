@@ -229,7 +229,7 @@ async def case_expired_history_fallback_does_not_save_thread():
     from automations import scrape_chats
 
     payload = {"list": [{"id": 8}]}
-    key = (42, 9, 10)
+    key = (42, 9, 10, "desc")
 
     async def cached_page():
         return payload

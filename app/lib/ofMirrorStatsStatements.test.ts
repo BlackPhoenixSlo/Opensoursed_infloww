@@ -254,6 +254,23 @@ describe("applyTransactions: Statements › Earnings' rows", () => {
     expect(texts(doc, `${TABLE} .empty-message`)).toEqual([]);
     expect([...doc.querySelectorAll<HTMLElement>(`${TABLE} tr[data-oi-template]`)].every((t) => t.style.display === "none")).toBe(true);
   });
+  it("the fan in a description is a link: blue for an active fan, grey for a deleted or inactive one; no fan stays plain text", () => {
+    const doc = load("statistics/statements/earnings");
+    const at = "2026-10-12T09:00:00+00:00";
+    applyTransactions(doc, [
+      tx({ createdAt: at, description: 'Subscription from <a href="https://onlyfans.com/fanone">Fan One</a>', user: { id: 1, name: "Fan One", username: "fanone", isActive: true } }),
+      tx({ createdAt: at, description: "Payment for message from <span>Fan Two</span>", user: { id: 2, name: "Fan Two", username: "fantwo", isDeleted: true } }),
+      tx({ createdAt: at, description: "Tip from <span>Fan Three</span>", user: { id: 3, name: "Fan Three", username: "fanthree", isActive: false } }),
+      tx({ createdAt: at, description: "Tip from <span>Nobody</span>" }),
+    ], D30);
+    const descs = [...doc.querySelectorAll(`${TABLE} tbody > tr .b-statements-text-table`)].filter(visible);
+    expect(descs.map((d) => [d.textContent, d.classList.contains("m-disabled-username"), [...d.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.getAttribute("data-oi-fan-info"), a.textContent])])).toEqual([
+      ["Subscription from Fan One", false, [["https://onlyfans.com/fanone", "1", "Fan One"]]],
+      ["Payment for message from Fan Two", true, [["https://onlyfans.com/fantwo", "2", "Fan Two"]]],
+      ["Tip from Fan Three", true, [["https://onlyfans.com/fanthree", "3", "Fan Three"]]],
+      ["Tip from Nobody", false, []],
+    ]);
+  });
   it("status: done keeps OF's Complete mark; loading the pending days (none: no label); any other status no mark", () => {
     const doc = load("statistics/statements/earnings");
     applyTransactions(doc, [

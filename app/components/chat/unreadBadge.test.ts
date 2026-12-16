@@ -5,7 +5,7 @@ import type { CreatorFreshnessState, Freshness, HeldFreshness } from "@/lib/crea
 import type { UnreadView } from "@/lib/chatsCache";
 import type { OFChatItem } from "@/lib/relay";
 import {
-  badgeReady, badgeUnread, totalsOn, todaysUnread, unreadBadgeSources, type AccountsAnswer, type Fallback,
+  badgeReady, badgeUnread, otherInboxesUnread, serverAmber, totalsOn, todaysUnread, unreadBadgeSources, type AccountsAnswer, type Fallback,
 } from "./unreadBadge";
 
 const snap = (aid: string, values: Freshness["values"], over: Partial<Freshness> = {}): HeldFreshness => ({
@@ -152,5 +152,32 @@ describe("todaysUnread", () => {
     const view: UnreadView = { rows: [rows[0]], asOf: Date.now() };
     expect(todaysUnread(rows, view, { isOwed }, new Set(["a"]), accountOf)).toBe(1);
     expect(todaysUnread(rows, view, { isOwed }, new Set(["b"]), accountOf)).toBe(0);
+  });
+});
+
+describe("otherInboxesUnread", () => {
+  it.each([
+    [2, 0, 2],
+    [5, 2, 3],
+    [2, 2, 0],
+    [1, 3, 0],
+    [null, 0, 0],
+    [4, null, 0],
+    [Number.NaN, 1, 0],
+  ])("Creator %s, picked Inbox %s: %s elsewhere", (total, inGroup, want) => {
+    expect(otherInboxesUnread(total, inGroup)).toBe(want);
+  });
+});
+
+describe("serverAmber", () => {
+  const amber = (a: number | null | undefined) => ({ unread_total: { n: 1, at: 4_500, amber: a } });
+  it.each<[string, CreatorFreshnessState, string[], number | null]>([
+    ["every shown Creator known: the sum", store(snap("a", amber(3)), snap("b", amber(0))), ["a", "b"], 3],
+    ["one unknown (null): null, the local count stays", store(snap("a", amber(3)), snap("b", amber(null))), ["a", "b"], null],
+    ["one without a slot: null", store(snap("a", amber(3))), ["a", "b"], null],
+    ["no amber key: null", store(snap("a", total(2))), ["a"], null],
+    ["no shown Creators: null", store(snap("a", amber(3))), [], null],
+  ])("%s", (_name, state, shown, want) => {
+    expect(serverAmber(state, shown)).toBe(want);
   });
 });

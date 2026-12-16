@@ -12,6 +12,7 @@ import { monthBack, type Picks, type StatsData } from "@/lib/ofMirrorStatsSource
 import { add, agendaText, at, dateOf, dayText, display, elOf, enable, iconOf, isObj, level, num, ofCount, pad, setAttr, setClass, setText, track, wallOf, MONTHS, type Wall } from "@/lib/ofMirrorStatsDom";
 import { amount, drawLine, mediaCounts, moreButton, openUsers, topCard, topItems, usersLink, type MoreItem, type TopPostItem } from "@/lib/ofMirrorStatsKit";
 import { avatarOf, type Fan } from "@/lib/ofMirrorAvatar";
+import { markFan } from "@/lib/ofMirrorFanInfo";
 import { usd } from "@/lib/ofMirrorMoney";
 import { toast } from "@/lib/ofMirrorPost";
 import { fullStat, openPostStats } from "@/lib/ofMirrorStatsPostStat";
@@ -333,6 +334,7 @@ export function topFanBody(doc: Document, fan: Record<string, unknown>, key: str
   const r2 = el("div", "b-username-row");
   r2.append(el("span", "g-user-username", ` @${String(fan.username ?? "")} `));
   head.append(r1, r2);
+  markFan([head.firstElementChild!, n], fan as Fan);
   who.append(head);
   const price = el("td", "text-right");
   price.append(el("span", "", usd(num(at(fan, "subscribedOnData.price") ?? fan.price) ?? 0)), el("br"), doc.createTextNode(` ${plain(fan.subscribedOnDuration as string | null)} `));

@@ -7,7 +7,7 @@ import { useAccountAvatar, pickAvatarUrl, ownAvatar, fetchOwnProfile, type Accou
 import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { type AccountMeta } from "@/lib/relay";
 
-export type AvatarAccount = Pick<AccountMeta, "id" | "nickname" | "color">;
+export type AvatarAccount = Pick<AccountMeta, "id" | "nickname" | "color"> & Partial<Pick<AccountMeta, "session_dead_at">>;
 import { onAccountSessionCaptured } from "@/lib/accountSession";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
@@ -17,7 +17,7 @@ export type AvatarHealth = { profile?: AccountAvatar | null; settled: boolean };
 
 export function AccountAvatarPicture({ health, deferMs = 0, ...props }: PictureProps & { health?: AvatarHealth; deferMs?: number }) {
   const verified = ownAvatar(health?.profile, props.account.id);
-  const ready = useDeferredMount(deferMs > 0 ? 500 : 0, deferMs);
+  const ready = useDeferredMount(deferMs > 0 ? 500 : 0, deferMs) && !props.account.session_dead_at;
   const q = useAccountAvatar(props.account.id, ready && (!health || (health.settled && !verified)));
   const rawUrl = pickAvatarUrl(verified ?? q.data);
   return <Picture key={JSON.stringify([props.account.id, rawUrl])} {...props} rawUrl={rawUrl} recoveryEnabled={ready && (!health || health.settled)} />;

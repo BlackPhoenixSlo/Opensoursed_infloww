@@ -1288,6 +1288,27 @@ async def case_restart_one_window_read_folds_r():
                 assert ok and _window_reads(wire) == 1, ("once per boot", wire.calls)
 
 
+async def case_restart_folds_r_from_the_restored_window():
+    import accounts_admin_api
+    reg = 7565
+    with _knobs(True, True, r_known=False):
+        wire = _Wire(5)
+        rows = [_send_row(reg), _send_row(7566), _send_row(7567, False)]
+        with _world(wire) as pub, _roster(wire):
+            async with _registry(reg):
+                await _opening()
+                await _feed(5)
+                assert _slot()["grey"] == "r_unknown" and _slot()["n"] is None, _slot()
+                relay_cache.put("list_chats", A, WINDOW_KEY, {"list": rows, "fetched_at": _ms() - 60_000},
+                                ttl_seconds=0.0, unconfirmed=True)
+                accounts_admin_api._amber_ctx.pop(A, None)
+                assert await accounts_admin_api.fold_restored_windows() == 1
+                assert wire.calls == [], ("the restored window folds R: no OF read", wire.calls)
+                assert _slot()["grey"] is None and _slot()["n"] == 4 and _slot()["amber"] is not None, _slot()
+                assert 5 not in _ns(pub), ("never OF's raw 5", _ns(pub))
+                assert await accounts_admin_api.fold_restored_windows() == 0, "once per boot"
+
+
 async def case_cold_route_calls():
     import view_lease
     holder = ("user", "sse-test", "tab")

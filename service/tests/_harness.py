@@ -146,17 +146,19 @@ def _make_loop_pool(old_pool):
     class _LoopPool(Pool):
         def __init__(self, creator, **kw):
             super().__init__(creator, **kw)
-            self._mu = threading.Lock()
+            # GC can finalize a leaked fairy while _mu is held; its checkin re-enters _do_return_conn on this thread.
+            self._mu = threading.RLock()
             self._idle: dict[int, tuple[weakref.ref, list]] = {}
 
         def _purge_dead(self) -> None:
             dead = []
             with self._mu:
-                for lid, (lref, recs) in list(self._idle.items()):
-                    lp = lref()
+                for lid, entry in list(self._idle.items()):
+                    lp = entry[0]()
                     if lp is None or lp.is_closed():
-                        dead.extend(recs)
-                        del self._idle[lid]
+                        dead.extend(entry[1])
+                        if self._idle.get(lid) is entry:
+                            del self._idle[lid]
             for rec in dead:
                 _close_dead_record(rec)
 

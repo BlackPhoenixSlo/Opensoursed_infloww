@@ -10,7 +10,7 @@ import shutil
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -246,7 +246,7 @@ def list_accounts(include_watchers: bool = False) -> list[dict[str, Any]]:
         meta["has_session"] = _has_session(adir)
         meta.setdefault("platform", "onlyfans")
         meta.setdefault("name", None)
-        meta["translate"] = meta.get("translate") is True
+        meta["translate"] = _translate_live(meta)
         out.append(meta)
     out.sort(key=lambda m: m.get("last_used_at") or "", reverse=True)
     return out
@@ -289,7 +289,8 @@ def upsert_account(account_id: str, *,
                    platform: str | None = None,
                    name: str | None = None,
                    role: str | None = None,
-                   translate: bool | None = None) -> dict[str, Any]:
+                   translate: bool | None = None,
+                   translate_days: int | None = None) -> dict[str, Any]:
     import platforms
     existing = load_meta(account_id) or {}
     meta = {
@@ -305,9 +306,16 @@ def upsert_account(account_id: str, *,
     kept_role = existing.get("role") if role is None else role
     if kept_role:
         meta["role"] = kept_role
-    kept_translate = existing.get("translate") is True if translate is None else translate
+    if translate is None:
+        kept_translate, kept_until = existing.get("translate") is True, existing.get("translate_until")
+    else:
+        kept_translate = translate
+        kept_until = (datetime.now(timezone.utc) + timedelta(days=translate_days)).strftime("%Y-%m-%dT%H:%M:%SZ") \
+            if translate and translate_days else None
     if kept_translate:
         meta["translate"] = True
+        if kept_until:
+            meta["translate_until"] = kept_until
     meta["platform"] = platforms.require(meta["platform"]).key
     save_meta(account_id, meta)
     return meta
@@ -328,8 +336,13 @@ def session_metadata(account_id: str, *, platform: str, name: str | None, nickna
         raise
 
 
+def _translate_live(meta: dict[str, Any]) -> bool:
+    until = meta.get("translate_until")
+    return meta.get("translate") is True and (not until or until > _utc_now())
+
+
 def translate_on(account_id: str) -> bool:
-    return (load_meta(account_id) or {}).get("translate") is True
+    return _translate_live(load_meta(account_id) or {})
 
 
 def get_platform(account_id: str, *, strict: bool = False) -> str:

@@ -142,6 +142,8 @@ from ._model_pick import resolve_model
 from ._outbound_guard import apply_word_restriction
 from ._send_failure import skip_unreachable_fan
 from ._style_flags import load_strip_emojis, load_voice_blocks
+from ._outbound import finalize_draft
+from . import _reply_shape, _voice
 from ._textutil import is_substantive_msg, strip_emojis
 from ._typing_hold import (
     hold_with_typing, load_typing_indicator, load_typing_wpm, typing_delay_seconds,
@@ -827,7 +829,7 @@ async def _history_block(account_id: str, fan_id: int) -> str:
 
 
 async def _step_texts(
-    account_id: str, fan_id: int, step: dict, persona: str, model: str,
+    account_id: str, fan_id: int, step: dict, persona: str, model: str, *, strip_emoji_on: bool,
 ) -> list[str]:
     """Resolve the message(s) to send for one step. Static `messages` are sent
     verbatim (max 2, per spec). A generated step composes ONE message through
@@ -872,8 +874,31 @@ async def _step_texts(
         fan_id=fan_id,
         temperature=_STEP_TEMPERATURE,
     )
-    text = (res.content or "").strip()
-    return [text] if text else []
+    raw = (res.content or "").strip()
+    if not raw:
+        return []
+    raw, leak = await finalize_draft(
+        raw, account_id=account_id, fan_id=fan_id, purpose=_PURPOSE,
+        strip_emoji=strip_emoji_on, v=_voice.in_lang(v, lang),
+    )
+    if leak or not raw:
+        return []
+    name_protect = [n for n in (
+        getattr(fan, "real_name", None),
+        getattr(fan, "generated_nickname", None),
+        getattr(fan, "of_display_name", None),
+    ) if n]
+    shaped = _reply_shape.shape_parts(raw, _reply_shape.ShapeCtx(
+        seed_id=fan_id, max_bubbles=1, max_chars=240,
+        lang=lang, restrict_lang=None, echo_of=None, style_on=False,
+        recent_out=[], allow_empty=False,
+        banned_words=[], banned_mode="block",
+        nonnative_on=False, spacing_on=False, name_protect=name_protect,
+        split="single",
+    ))
+    if shaped.dropped_reason is not None or not shaped.parts:
+        return []
+    return list(shaped.parts)
 
 
 # ── Sending one step (of_client + optimistic persistence) ────────────
@@ -920,9 +945,9 @@ async def _send_step(
         # (only) line; the text stays readable, only the media is paywalled.
         kwargs = fd.ppv_send_kwargs(step, media, previews) if is_ppv and i == 0 else {}
 
-        # Last-mile OF-restricted word substitution — covers both the LLM step
-        # replies and any verbatim funnel copy (V1 filtered every send). Done
-        # before the typing hold so the delay matches the text actually sent.
+        # Last-mile OF-restricted word substitution for LLM step replies and verbatim
+        # copy, after _screen so banned words match before the rewrite. Done before
+        # the typing hold so the delay matches the text actually sent.
         text = apply_word_restriction(text, restrict=platforms.of_word_list(account_id))
         if strip_emoji_on:  # account-wide emoji strip (opt-in)
             text = strip_emojis(text)
@@ -1224,7 +1249,8 @@ async def _compose(t: _Tick, fan_id: int, step: dict, c: int) -> list[str] | Non
     error stops generated steps this run; a failure / empty text is an error; a lost
     run slot raises (the walk sends no more)."""
     try:
-        texts = await _step_texts(t.account_id, fan_id, step, t.persona, t.model)
+        texts = await _step_texts(t.account_id, fan_id, step, t.persona, t.model,
+                                  strip_emoji_on=t.strip_emoji_on)
     except run_slot.SlotLost:
         raise
     except LLMCapExceeded:

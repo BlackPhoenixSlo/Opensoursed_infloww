@@ -1938,6 +1938,24 @@ async def case_draft_caches_of_get_lists_per_account():
         out_a_exp = await draft(DraftBody(request=PILOT, account_id=aid_a))
         assert out_a_exp["error"] is None, out_a_exp
         assert calls.get(aid_a, 0) == 2, calls
+
+        from of_client import OFClient
+
+        class _Resp:
+            ok, status_code, text, url = True, 200, "{}", ""
+
+            def json(self):
+                return {"id": 604}
+
+        of = OFClient.__new__(OFClient)
+        of.account_id = aid_a
+        of.request = lambda *_a, **_k: _Resp()
+        payloads[aid_a] = [*payloads[aid_a], {"id": 604, "name": "NEW-A", "type": "custom"}]
+        of.create_list("NEW-A")
+        out_a_new = await draft(DraftBody(request=PILOT, account_id=aid_a))
+        assert out_a_new["error"] is None, out_a_new
+        assert calls.get(aid_a, 0) == 3, calls
+        assert "NEW-A" in spy.calls[-1]["messages"][1]["content"]
     finally:
         client_pool.get = real_get
         assistant_draft._read_lists = real_read_lists

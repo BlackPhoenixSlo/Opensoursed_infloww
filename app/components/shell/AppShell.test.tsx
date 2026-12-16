@@ -399,7 +399,7 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
 });
 
 describe("AppShell on OF Manager from lg up: Infloww's icon rail", () => {
-  it("docks the sidebar as the 60px rail, locked: the toggle is disabled", () => {
+  it("docks the sidebar as the 60px rail; the toggle still expands it", () => {
     desktop();
     pathname = "/of-manager/home";
     const { container } = render(<AppShell>page</AppShell>);
@@ -409,8 +409,12 @@ describe("AppShell on OF Manager from lg up: Infloww's icon rail", () => {
     expect(rail).not.toHaveTextContent(/Version/);
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/");
     expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
-    expect(toggle()).toBeDisabled();
+    expect(toggle()).not.toBeDisabled();
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle());
+    expect(rail).toHaveClass("w-64");
+    expect(rail).toHaveTextContent("Dashboard");
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(toggle());
     expect(rail).toHaveClass("w-[60px]");
   });
@@ -454,14 +458,15 @@ describe("AppShell on OF Manager from lg up: Infloww's icon rail", () => {
     expect(dialog).toHaveTextContent("Dashboard");
   });
 
-  it("Settings docks the same locked rail", () => {
+  it("Settings docks the same rail, expandable", () => {
     desktop();
     pathname = "/settings/account";
     const { container } = render(<AppShell>page</AppShell>);
     const rail = container.querySelector("#app-sidebar")!;
     expect(rail).toHaveClass("lg:flex", "w-[60px]");
     expect(rail).not.toHaveTextContent("Dashboard");
-    expect(toggle()).toBeDisabled();
+    fireEvent.click(toggle());
+    expect(rail).toHaveTextContent("Dashboard");
   });
 
   it("other pages keep the full sidebar", () => {

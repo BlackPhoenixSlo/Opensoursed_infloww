@@ -204,6 +204,7 @@ _WRITE_INVALIDATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("/api2/v2/subscriptions/bundles", ("users_me",)),
     ("/api2/v2/promotions", ("users_me",)),
     ("/api2/v2/payouts/requests", ("payouts", "users_me")),
+    ("/api2/v2/lists", ("assistant_lists",)),
 )
 
 

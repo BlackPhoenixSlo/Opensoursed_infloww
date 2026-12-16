@@ -19,13 +19,12 @@
  * track the finger: on release the drawer slides in (CSS). Closed any other
  * way it leaves on a non-blocking copy (`useExitGhost`).
  *
- * On OF Manager (`hasCreatorColumn`) the docked sidebar is that icon rail,
- * locked: the toggle is disabled from lg up, as Infloww's OfManagerWrap
- * `toggleMenu(true, true)` does (docs/infloww-of-manager-rea.md §1.4). It is
- * read from the path, so the server render already draws the rail. Leaving OF
- * Manager brings back the sidebar as the user had it; below lg the drawer is
- * the full sidebar as everywhere. Settings locks the same rail: Infloww draws
- * its Settings as an overlay right of the 60px rail.
+ * On OF Manager (`hasCreatorColumn`) and Settings the docked sidebar opens as
+ * that icon rail, as Infloww's OfManagerWrap does (docs/infloww-of-manager-rea.md
+ * §1.4), read from the path so the server render already draws it; unlike
+ * Infloww the toggle still expands it (owner 2026-12-16). Rail pages and other
+ * pages keep their own expanded choice; below lg the drawer is the full
+ * sidebar as everywhere.
  *
  * Outside Messages Pro an expired free trial shows its nag once per
  * mount, i.e. once per app start (`FreeTrialExpiredModal`).
@@ -71,8 +70,8 @@ export default function FullAppShell({
 }) {
   const docked = useIsDesktop();
   const ofRail = hasCreatorColumn(pathname) || pathname === "/settings" || pathname.startsWith("/settings/");
-  const locked = docked && ofRail;
-  const [collapsed, setCollapsed] = useState(false);
+  const [folded, setFolded] = useState({ page: false, rail: true });
+  const collapsed = ofRail ? folded.rail : folded.page;
   const [drawer, dispatchDrawer] = useReducer(drawerReducer, DRAWER_CLOSED);
   const drawerIs = docked ? "closed" : drawerOn(drawer, pathname);
   const drawerShown = drawerIs !== "closed";
@@ -95,20 +94,18 @@ export default function FullAppShell({
     <>
       <TopBar
         onToggleSidebar={() => {
-          if (locked) return;
-          if (docked) setCollapsed((c) => !c);
+          if (docked) setFolded((f) => (ofRail ? { ...f, rail: !f.rail } : { ...f, page: !f.page }));
           else dispatchDrawer({ type: "toggle", path: pathname });
         }}
-        sidebarExpanded={locked ? false : docked ? !collapsed : drawerOpen}
+        sidebarExpanded={docked ? !collapsed : drawerOpen}
         sidebarId={docked ? SIDEBAR_ID : DRAWER_ID}
-        sidebarLocked={locked}
       />
       <div className="flex bg-chrome">
         {docked && (
           <ErrorBoundary scope="sidebar" compact>
             <Sidebar
               id={SIDEBAR_ID}
-              collapsed={ofRail || collapsed}
+              collapsed={collapsed}
               className="hidden lg:flex sticky top-[var(--chrome-top)] h-[calc(100dvh-var(--chrome-top))]"
             />
           </ErrorBoundary>

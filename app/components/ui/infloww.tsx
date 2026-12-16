@@ -91,7 +91,7 @@ export function IfCard({
   return (
     <section className={cn("rounded-[12px] bg-bg-elev-1 px-6 pb-4 pt-5", className)} {...rest}>
       {(title || extra) && (
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className={cn("flex items-center text-[16px] font-medium", HB_TEXT)}>
             {title}
             {info && (

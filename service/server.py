@@ -2047,7 +2047,8 @@ async def _restore_chat_list_windows() -> None:
     if not _CELL_BOOT:
         return
     try:
-        await chat_window.restore_windows(_LIST_CHATS_SWR)
+        if await chat_window.restore_windows(_LIST_CHATS_SWR) and unread_total.ENABLED:
+            await accounts_admin_api.fold_restored_windows()
     except Exception:
         log.warning("chat list windows not restored", exc_info=True)
 
@@ -3798,6 +3799,7 @@ def _invalidate_chat_folders() -> None:
     try:
         aid = _current_aid()
         relay_cache.invalidate("chat_folders", aid)
+        relay_cache.invalidate("assistant_lists", aid)
         if platforms.for_account(aid).floors_refresh:
             relay_cache.invalidate("list_chats", aid)
     except Exception:  # noqa: BLE001
@@ -3859,7 +3861,7 @@ async def get_messages(
         else:
             # A fan's payment can flip a PPV old message to unlocked: cap at 5min to bound how long it lingers as locked.
             payload, held = await _cached_or_held_on_429(
-                "get_messages_tail", aid, (chat_id, before_id, limit),
+                "get_messages_tail", aid, (chat_id, before_id, limit, order),
                 ttl_seconds=300.0, fetcher=functools.partial(relay_coalesce.coalesce, coalesce_key, _fetch),
                 bypass=_refresh_honoured(aid, refresh),
             )
@@ -4438,16 +4440,32 @@ async def of_notifications_count(
 
 
 @app.post("/api/of/v2/users/notifications/read")
-async def of_notifications_mark_read():
-    """Mark all of the Creator's OF notifications read, as OF web does when its All notifications tab opens
-    (the bell's badge). Answers OF's body (`{counters: {all, <type>: n}}`, the `/count` shape); drops the cached
-    count and feed, whose read flags it changed. A non-2xx from OF is `_proxy`'s 502 and drops nothing. Unpaced:
-    a read flip reaches no fan (see `of_mark_chat_read`). Fansly: refused 501 before any client call."""
+async def of_notifications_mark_read(
+    type: str | None = Query(None, pattern=r"^[a-z_]{1,32}$"),
+    id: int | None = Query(None, ge=1),
+):
+    """Mark the Creator's OF notifications read: all (no params), one tab (`type`, OF's `/read/{type}`) or one row
+    (`id`, OF's `/{id}/read/`). Answers OF's body (`{counters: {all, <type>: n}}`); drops the cached count and feed
+    and publishes `notif_counts_changed` so every chatter's badges follow. A non-2xx from OF is `_proxy`'s 502 and
+    drops nothing. Unpaced: a read flip reaches no fan. Fansly: refused 501 before any client call."""
     aid = _current_aid()
     side_effect_gate.refuse_if_platform_lacks(aid, "notifications_read", "mark notifications read")
-    result = await asyncio.to_thread(_proxy, lambda: _get_client().notifications_read())
+    if id is not None:
+        result = await asyncio.to_thread(_proxy, lambda: _get_client().notifications_read(notif_id=id))
+    elif type:
+        result = await asyncio.to_thread(_proxy, lambda: _get_client().notifications_read(type=type))
+    else:
+        result = await asyncio.to_thread(_proxy, lambda: _get_client().notifications_read())
     relay_cache.invalidate("notifications_count", aid)
     relay_cache.invalidate("notifications", aid)
+    counters = result.get("counters") if isinstance(result, dict) else None
+    if isinstance(counters, dict):
+        try:
+            _sse_events.publish({"notif_counts_changed": {
+                "counters": counters, "id": None if id is None else _sse_events.js_safe_id(id), "type": type},
+                "__account_id": str(aid)})
+        except Exception:  # noqa: BLE001
+            log.warning("notif_counts_changed publish failed (account=%s)", aid, exc_info=True)
     return result
 
 
@@ -4560,6 +4578,7 @@ def app_open_warm_values(account_id: str) -> dict[str, Any]:
     count = relay_cache.peek_fresh("notifications_count", aid, ())
     if isinstance(count, dict) and isinstance(count.get("all"), int) and not isinstance(count.get("all"), bool):
         out["notif_count"] = count["all"]
+        out["notif_counts"] = {k: v for k, v in count.items() if isinstance(v, int) and not isinstance(v, bool)}
     return out
 
 

@@ -23,7 +23,7 @@ from .engine import (
 _log = logging.getLogger("of-relay.engine")
 
 PREBUILD_SKIP_COLUMNS = frozenset({("ai_decisions", "offer_attempt_at")})
-PREBUILD_SKIP_INDEXES = frozenset({"uq_promo_keep_one"})
+PREBUILD_SKIP_INDEXES = frozenset({"uq_promo_keep_one", "uq_grok_daily_cost_house"})
 PREBUILD_YIELD_S = 1.0
 PREBUILD_YIELD_AFTER_S = 0.25
 
@@ -101,7 +101,7 @@ def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = Fa
                     stmt_timeout_s: float | None = None, deadline_at: float | None = None,
                     before_index=None, yield_s: float = PREBUILD_YIELD_S,
                     yield_after_s: float = PREBUILD_YIELD_AFTER_S) -> set[tuple[str, str]]:
-    from .models import PerfEventRow
+    from .models import GrokDailyCost, PerfEventRow
 
     def built(kind: str, name: str, table: str, t0: float) -> None:
         if report is not None:
@@ -179,6 +179,38 @@ def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = Fa
                     _log.warning("promo_keep_dedupe: %s duplicate Kept campaign(s) unticked", n)
             except Exception:
                 _log.exception("promo_keep_dedupe failed")
+        if "grok_daily_cost" in inspector.get_table_names() and "uq_grok_daily_cost_house" not in {
+                ix["name"] for ix in inspector.get_indexes("grok_daily_cost")}:
+            try:
+                with sync_engine.begin() as conn:
+                    if sync_engine.dialect.name == "sqlite":
+                        conn.exec_driver_sql("BEGIN IMMEDIATE")
+                    dups = conn.execute(text(
+                        "SELECT day, provider, SUM(cost_cents), SUM(call_count), MAX(is_capped), MAX(updated_at) "
+                        "FROM grok_daily_cost WHERE account_id IS NULL "
+                        "GROUP BY day, provider HAVING COUNT(*) > 1"
+                    )).fetchall()
+                    for day, provider, cost_cents, call_count, is_capped, updated_at in dups:
+                        conn.execute(
+                            text("DELETE FROM grok_daily_cost WHERE account_id IS NULL AND day = :d AND provider = :p"),
+                            {"d": day, "p": provider},
+                        )
+                        conn.execute(
+                            text(
+                                "INSERT INTO grok_daily_cost "
+                                "(day, account_id, provider, cost_cents, call_count, is_capped, updated_at) "
+                                "VALUES (:d, NULL, :p, :c, :n, :cap, :u)"
+                            ),
+                            {"d": day, "p": provider, "c": cost_cents, "n": call_count,
+                             "cap": is_capped, "u": updated_at},
+                        )
+                    conn.execute(CreateIndex(next(
+                        ix for ix in GrokDailyCost.__table__.indexes if ix.name == "uq_grok_daily_cost_house"),
+                        if_not_exists=True))
+                if dups:
+                    _log.warning("grok_house_dedupe: merged %s duplicate house (day, provider) bucket(s)", len(dups))
+            except Exception:
+                _log.exception("grok_house_dedupe failed")
         perf_schema = perf_events_schema(inspector, perf)
         if ("perf_events" in inspector.get_table_names(schema=perf_schema)
                 and not perf_doc_seq_index_ok(inspector, perf_schema)):

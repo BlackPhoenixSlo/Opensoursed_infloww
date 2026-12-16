@@ -23,6 +23,11 @@ def held_window(aid: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+def provisional_window(aid: str) -> dict | None:
+    value = relay_cache.peek("list_chats", aid, unread_total_decide.WINDOW_KEY)
+    return value if isinstance(value, dict) else None
+
+
 def drop_chat_window(aid: str) -> None:
     relay_cache.invalidate("list_chats", aid, match=lambda key: key == unread_total_decide.WINDOW_KEY, keep_held=True)
 

@@ -1,4 +1,5 @@
 import type { CreatorFreshnessState, Freshness } from "@/lib/creatorFreshness";
+import type { AccountMeta } from "@/lib/relay";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
 import type { BadgeSource } from "./unreadBadge";
 
@@ -18,6 +19,13 @@ export interface LiveMark {
 const DEAD_LABEL = sessionConnectivity({ session_dead_at: "flagged", has_session: true, is_active: true })!.label;
 const DEAD: LiveMark = { kind: "dead", text: DEAD_LABEL, title: DEAD_LABEL, srText: DEAD_LABEL.toLowerCase() };
 const DOWN_TEXT = "No live connection";
+
+export function sessionGone(
+  account: Pick<AccountMeta, "session_dead_at">, facts: Pick<Freshness, "live"> | null | undefined,
+): boolean {
+  const live = facts?.live ?? null;
+  return live === null ? !!account.session_dead_at : live === "dead";
+}
 
 export function liveMark(
   facts: Pick<Freshness, "live" | "live_since"> | null | undefined, isDead: boolean, tabNow: number, offset: number,

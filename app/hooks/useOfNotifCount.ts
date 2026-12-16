@@ -9,8 +9,12 @@ import { rowCan, useAccountCan, useAccountRows } from "@/hooks/useAccountRow";
 import { useOfReadGate } from "@/hooks/useOfReadGate";
 import { relay } from "@/lib/relay";
 import { gateOptions } from "@/lib/ofReadGate";
+import {
+  applyCountEvent, countKey, markListRowsRead, parseNotifCounts, tabCount, writeCounts, type NotifCounts,
+} from "@/lib/notifCounts";
+import { ALL_FILTER, type FilterId, type NotifTypeKey } from "@/lib/notifSettings";
 
-interface NotifCountResp { all?: number }
+const NO_COUNTS: NotifCounts = {};
 
 const NO_IDS: readonly string[] = [];
 export const COUNT_ROOTS = ["of-notif-count"] as const;
@@ -18,40 +22,48 @@ export const COUNT_ROOTS = ["of-notif-count"] as const;
 export function useOfNotifCount(accountId: string | null, staleMs = 30_000) {
   const gate = useOfReadGate(accountId ? [accountId] : NO_IDS, COUNT_ROOTS)(accountId ?? "");
   const { enabled, ...gated } = gateOptions(gate);
-  const counts = useAccountCan(accountId, "notifications") === true;
-  const q = useQuery<number>({
+  const can = useAccountCan(accountId, "notifications") === true;
+  const q = useQuery<NotifCounts>({
     queryKey: ["of-notif-count", accountId],
-    queryFn: accountId && counts && enabled !== false
-      ? async ({ signal }) => {
-        const n = Number((await relay.get<NotifCountResp>(
-          "/api/of/v2/users/notifications/count", { accountId, priority: "background" }, signal))?.all) || 0;
-        return n;
-      }
+    queryFn: accountId && can && enabled !== false
+      ? async ({ signal }) => parseNotifCounts(await relay.get<unknown>(
+        "/api/of/v2/users/notifications/count", { accountId, priority: "background" }, signal))
       : skipToken,
     staleTime: staleMs,
     retry: false,
     ...gated,
   });
-  return { count: q.isError ? 0 : q.data ?? 0, refetch: q.refetch };
+  const counts = q.isError ? NO_COUNTS : parseNotifCounts(q.data);
+  return { count: tabCount(counts, ALL_FILTER), counts, refetch: q.refetch };
 }
 
 export const NOTIF_READ_PATH = "/api/of/v2/users/notifications/read";
 
+type ReadTarget = { tab: FilterId } | { id: string | number; key: NotifTypeKey | null };
+
+const readPath = (t?: ReadTarget) => !t ? NOTIF_READ_PATH
+  : "id" in t ? `${NOTIF_READ_PATH}?id=${encodeURIComponent(String(t.id))}`
+    : t.tab === ALL_FILTER ? NOTIF_READ_PATH : `${NOTIF_READ_PATH}?type=${encodeURIComponent(t.tab)}`;
+
 function useWriteNotifRead() {
   const qc = useQueryClient();
-  return useCallback(async (accountId: string): Promise<boolean> => {
-    let resp: { counters?: NotifCountResp } | undefined;
+  return useCallback(async (accountId: string, target?: ReadTarget): Promise<boolean> => {
+    if (target) {
+      applyCountEvent(qc, accountId, "id" in target
+        ? { kind: "rowRead", key: target.key } : { kind: "tabRead", id: target.tab });
+      markListRowsRead(qc, accountId, "id" in target ? { id: target.id } : { tab: target.tab });
+    }
+    let resp: { counters?: unknown } | undefined;
     try {
-      resp = await relay.post<{ counters?: NotifCountResp }>(NOTIF_READ_PATH, undefined, { accountId });
+      resp = await relay.post<{ counters?: unknown }>(readPath(target), undefined, { accountId });
     } catch {
+      if (target) void qc.invalidateQueries({ queryKey: countKey(accountId) });
       return false;
     }
-    const all = resp?.counters?.all;
     // A count read in flight (panel-close re-read) may predate the write: drop it.
-    await qc.cancelQueries({ queryKey: ["of-notif-count", accountId] });
-    if (typeof all === "number") {
-      qc.setQueryData<number>(["of-notif-count", accountId], all);
-    } else void qc.invalidateQueries({ queryKey: ["of-notif-count", accountId] });
+    await qc.cancelQueries({ queryKey: countKey(accountId) });
+    if (resp?.counters && typeof resp.counters === "object") writeCounts(qc, accountId, resp.counters);
+    else void qc.invalidateQueries({ queryKey: countKey(accountId) });
     return true;
   }, [qc]);
 }
@@ -65,6 +77,13 @@ export function useMarkOfNotifsRead() {
   const canMark = useCanMarkNotifRead();
   const write = useWriteNotifRead();
   return useCallback(async (accountId: string) => canMark(accountId) && write(accountId), [canMark, write]);
+}
+
+export function useMarkNotifRead() {
+  const canMark = useCanMarkNotifRead();
+  const write = useWriteNotifRead();
+  return useCallback(async (accountId: string, target: ReadTarget) => canMark(accountId) && write(accountId, target),
+    [canMark, write]);
 }
 
 export function useMarkAllOfNotifsRead() {

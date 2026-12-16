@@ -69,8 +69,9 @@ describe("notifications: the Creator's notifications", () => {
     for (const b of rows.flatMap((r) => [...r.querySelectorAll("button[at-attr='add_to_list']")])) expect([b.hasAttribute("disabled"), b.getAttribute("title")]).toEqual([true, NOT_YET]);
     for (const r of rows) expect(r.textContent).not.toMatch(PLACEHOLDER);
     expect(rows.map((r) => [...new Set([...r.querySelectorAll("a.g-avatar, a.b-username, a.g-user-username")].map((a) => `${a.getAttribute("href")} ${a.getAttribute("target")} ${a.getAttribute("rel")}`))])).toEqual(
-      ["alphaone", "alphatwo", "u203"].map((h) => (add ? [`https://onlyfans.com/${h} _blank noopener noreferrer`] : [])),
+      ["alphaone", "alphatwo", "u203"].map((h) => [`https://onlyfans.com/${h} _blank noopener noreferrer`]),
     );
+    expect(rows.map((r) => r.querySelectorAll(".m-disabled-username, .m-disable-links, span.g-avatar, div.b-username, div.g-user-username").length)).toEqual([0, 0, 0]);
   });
 
   it("a notification's text keeps its OF links (an OF chat opens here) and nothing else of its markup", () => {
@@ -84,6 +85,27 @@ describe("notifications: the Creator's notifications", () => {
     );
     expect(html('<a href="/123/alpha">post</a>')).toBe('<a href="https://onlyfans.com/123/alpha" target="_blank" rel="noopener noreferrer">post</a>');
     expect(html('<a href="javascript:alert(1)">x</a> <a href="https://evil.example/">y</a> <img src=x onerror="alert(1)"><script>alert(1)</script>z')).toBe("x y z");
+  });
+
+  it.each(NOTIF_TABS)("%s: the fan's name in the text links to the fan; a deleted fan keeps OF's disabled row", (p) => {
+    const doc = load(p);
+    applyData(doc, p, {
+      notifications: [
+        { type: "subscribed", text: "Your subscription to Atown.6 has expired", user: fan(401, "Atown.6", "atown6") },
+        { type: "subscribed", text: 'Renewed by <a href="https://onlyfans.com/atown6">Atown.6</a>, Atown.6 again', user: fan(401, "Atown.6", "atown6") },
+        { type: "message", text: "Gone Fan sent you a message", user: { ...fan(402, "Gone Fan", "gonefan"), isDeleted: true } as MirrorNotification["user"] },
+      ],
+    });
+    const text = notifs(doc).map((r) => r.querySelector(".b-notifications__list__item__text .g-truncated-text")!.innerHTML);
+    expect(text).toEqual([
+      'Your subscription to <a href="https://onlyfans.com/atown6" target="_blank" rel="noopener noreferrer">Atown.6</a> has expired',
+      'Renewed by <a href="https://onlyfans.com/atown6" target="_blank" rel="noopener noreferrer">Atown.6</a>, Atown.6 again',
+      "Gone Fan sent you a message",
+    ]);
+    const gone = notifs(doc)[2];
+    const disabled = ["notifications/favorited", "notifications/message", "notifications/deactivated_media"].includes(p);
+    expect(gone.querySelectorAll("a.b-username").length).toBe(disabled ? 0 : 1);
+    expect(!!gone.querySelector(".b-username.m-disabled-username")).toBe(disabled);
   });
 
   it("no example row; Creator A's rows then Creator B's leave only B's; no data restores the page byte for byte", () => {

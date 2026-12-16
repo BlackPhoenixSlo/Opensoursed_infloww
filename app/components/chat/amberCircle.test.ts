@@ -10,7 +10,9 @@ const slot = (amber: number | null) => ({ n: 2, at: 1, v: 1, grey: null, amber, 
 
 describe("amberCircle", () => {
   it.each<[string, FreshnessValues["unread_total"], "none" | "count" | "grey", number | undefined, AmberCircle]>([
-    ["null: grey", slot(null), "count", 5, GREY],
+    ["null, route known: the route's owe_reply", slot(null), "count", 5, count("5", 5)],
+    ["null, route 0: none", slot(null), "count", 0, NONE],
+    ["null, no route row: grey", slot(null), "count", undefined, GREY],
     ["0: none", slot(0), "count", 5, NONE],
     ["1", slot(1), "count", 5, count("1", 1)],
     ["8", slot(8), "count", 5, count("8", 8)],

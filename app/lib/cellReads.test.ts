@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
@@ -6,13 +8,13 @@ import { forgetCellMap } from "./cellMap";
 import {
   CELL_PAGE_LIMIT, type CellCursor, type CellPart, chargebackLabel, chargebackPct, type CustomsResp, type FanInsightsPart,
   mergeByAccount, mergeCustoms, mergeFanInsights, mergeNewestFirst, mergeReportRevenue, mergeScriptsOverview,
-  mergeTopFans, mergeTopTippers, PAID_MESSAGES, type PagedRoute, pagedAcrossCells, readFanInsightsCells, type ReportRevResp,
-  SALES_RECORDS, spendingPowerLabel, sumFanInsightParts, TIPS_LIST,
+  MIN_POPULATION, mergeTopFans, mergeTopTippers, PAID_MESSAGES, type PagedRoute, pagedAcrossCells, readFanInsightsCells, type ReportRevResp,
+  SALES_RECORDS, SPEND_TIERS, spendingPowerLabel, sumFanInsightParts, TIPS_LIST,
 } from "./cellReads";
 import LABELS from "./__fixtures__/fan-insight-labels.json";
 import type { FanInsights } from "@/hooks/useFanInsights";
 import { acrossCells, oneOrAcrossCellsPartial } from "./cellStats";
-import { relay } from "./relay";
+import { relay, RelayError } from "./relay";
 
 const MAP: CellMap = {
   actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
@@ -412,6 +414,19 @@ describe("fan insights across Cells", () => {
     expect(chargebackLabel(pct)).toBe(label);
   });
 
+  it("tiers, min population and chargeback cuts match fan_insights_api.py", () => {
+    const py = readFileSync(resolve(__dirname, "../../service/fan_insights_api.py"), "utf8");
+    const tiers = /^_TIERS = \(([\s\S]*?)\)\n/m.exec(py)![1];
+    expect(SPEND_TIERS).toEqual([...tiers.matchAll(/\(([\d.]+), "([^"]+)"\)/g)].map((m) => [Number(m[1]), m[2]]));
+    expect(MIN_POPULATION).toBe(Number(/^_MIN_POPULATION = (\d+)$/m.exec(py)![1]));
+    const cuts = [...py.matchAll(/if pct > ([\d.]+):\n\s+return "(\w+)"/g)].map((m) => [Number(m[1]), m[2]] as const);
+    expect(cuts.map(([, label]) => label)).toEqual(["High", "Medium"]);
+    for (const [cut, label] of cuts) {
+      expect(chargebackLabel(cut + 0.01)).toBe(label);
+      expect(chargebackLabel(cut)).not.toBe(label);
+    }
+  });
+
   it.each([
     ["sweep fixture equals the Box", [part(6000, true, 2, 6000), part(8000, true, 2, 8500, 500)], 14000, 3, 14500, 500],
     ["fan on one Cell keeps every Cell's population", [part(3500, true, 2, 3500), part(0, false, 2, 0)], 3500, 4, 3500, 0],
@@ -468,11 +483,14 @@ describe("fan insights across Cells", () => {
     await expect(readFanInsightsCells(1001, "USD")).resolves.toEqual({ failedCells: ["s02", "s03"] });
   });
 
-  it("a Cell error that is not down rejects instead of flagging Cells", async () => {
+  it.each([
+    ["500", 500, ""], ["403 cell_scope_closed", 403, ""], ["503 grant age", 503, ""], ["401 actor_stale in round 2", 401, "total="],
+  ])("a Cell %s flags that Cell instead of throwing", async (_n, status, round) => {
     cellsOn(true);
     vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) =>
-      path !== "/auth/cells" && ctx?.cellId === "s03" ? Promise.reject(new Error("merge bug")) : route()(path, ctx)) as typeof relay.get);
-    await expect(readFanInsightsCells(1001, "USD")).rejects.toThrow("merge bug");
+      path !== "/auth/cells" && ctx?.cellId === "s03" && path.includes(round) ? Promise.reject(new RelayError(status, null))
+        : route()(path, ctx)) as typeof relay.get);
+    await expect(readFanInsightsCells(1001, "USD")).resolves.toEqual({ failedCells: ["s03"] });
   });
 
   it("one Cell down: no throw, no rank ask, the failed Cell is named", async () => {

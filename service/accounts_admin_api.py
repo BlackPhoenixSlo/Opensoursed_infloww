@@ -31,7 +31,7 @@ import unread_total_decide
 import watch_decide
 from audit_log import credential_write
 from auth import assert_account_owned, get_request_token, require_actor_account_ids
-from chat_window import held_window as held_window, patch_window as patch_window
+from chat_window import held_window as held_window, patch_window as patch_window, provisional_window
 from chatters import get_request_chatter as _get_request_chatter
 from db import account_purge
 from relay_host import assemble_chats_page as _assemble_chats_page
@@ -477,11 +477,12 @@ async def _compute_roster_count_of(account_id: str, *, bypass: bool = False) -> 
     return counts
 
 
-async def _window_fold_inputs(aid: str) -> tuple[frozenset[int], dict | None, list[dict] | None, int]:
+async def _window_fold_inputs(aid: str, restored: bool = False,
+                              ) -> tuple[frozenset[int], dict | None, list[dict] | None, int]:
     from automations._common import load_of_restricted_ids
 
     exclude = frozenset(await load_of_restricted_ids(aid))
-    resp = held_window(aid)
+    resp = held_window(aid) or (provisional_window(aid) if restored else None)
     if resp is None:
         return exclude, None, None, 0
     import read_flip
@@ -489,8 +490,8 @@ async def _window_fold_inputs(aid: str) -> tuple[frozenset[int], dict | None, li
     return exclude, resp, unread_total_decide.window_rows(resp), resp.get("fetched_at") or 0
 
 
-async def fold_held_roster_window(account_id: str, me: str) -> dict[str, int] | None:
-    exclude, resp, rows, as_of = await _window_fold_inputs(account_id)
+async def fold_held_roster_window(account_id: str, me: str, restored: bool = False) -> dict[str, int] | None:
+    exclude, resp, rows, as_of = await _window_fold_inputs(account_id, restored)
     if resp is None:
         return None
     window = _fold_registry(account_id, rows, as_of, exclude, me)
@@ -525,7 +526,7 @@ def amber_refresh(account_id: str) -> int | None:
     try:
         import unread_total
         aid = str(account_id)
-        resp = held_window(aid)
+        resp = held_window(aid) or provisional_window(aid)
         if not unread_total.ENABLED or aid not in _amber_ctx or resp is None:
             return None
         n = _amber_set(aid, resp)
@@ -538,6 +539,18 @@ def amber_refresh(account_id: str) -> int | None:
     except Exception:  # noqa: BLE001 — the change already happened; the next trigger re-folds
         log.warning("amber_refresh_failed account=%s", account_id, exc_info=True)
         return None
+
+
+async def fold_restored_windows() -> int:
+    n = 0
+    for aid in (str(a["id"]) for a in account_registry.list_accounts()):
+        if provisional_window(aid) is None or aid in _amber_ctx:
+            continue
+        try:
+            n += await fold_held_roster_window(aid, aid, restored=True) is not None
+        except Exception:  # noqa: BLE001 — that Creator's badges wait for its first list read
+            log.warning("restored_fold_failed account=%s", aid, exc_info=True)
+    return n
 
 
 def _fold_registry(
@@ -896,33 +909,40 @@ def admin_accounts_activate(body: _ActivateBody = Body(...)) -> dict[str, Any]:
     return {"ok": True, "active_account_id": body.account_id}
 
 
+CHATTER_TRANSLATE_DAYS = 3
+
+
 class _AccountUpdateBody(BaseModel):
     nickname: str | None = None
     color: str | None = None
     translate: bool | None = None
+    translate_days: int | None = Field(default=None, ge=1, le=365)
 
 
 @router.patch("/admin/accounts/{account_id}")
 def admin_accounts_update(account_id: str, body: _AccountUpdateBody = Body(...)) -> dict[str, Any]:
     """Rename / recolor / Translation switch. Doesn't touch sessions.
 
-    A chatter principal may ONLY recolor — `nickname` and `translate` are owner management. For
-    a chatter every field except `color` is forced to None so a crafted body
-    can't rename. Owners and unauthed internal
+    A chatter principal may only recolor, and turn an off Translation switch on for
+    `CHATTER_TRANSLATE_DAYS` (owner 2026-12-16); it can never rename, turn it off or
+    extend it. Owners and unauthed internal
     callers (curl/setup flows) keep the full field set. The chatter-allowed-admin
     gate already restricts chatters here to PATCH-only."""
     if account_registry.get_account(account_id) is None:
         raise HTTPException(status_code=404, detail=f"unknown account {account_id!r}")
     # Assert ownership here: the isolation middleware only checks numeric path segments.
     assert_account_owned(account_id)
-    nickname, translate = body.nickname, body.translate
+    nickname, translate, days = body.nickname, body.translate, body.translate_days
     if _get_request_user() is None and _get_request_chatter() is not None:
-        nickname = translate = None
+        nickname = None
+        chatter_on = translate is True and not account_registry.translate_on(account_id)
+        translate, days = (True, CHATTER_TRANSLATE_DAYS) if chatter_on else (None, None)
     meta = account_registry.upsert_account(
         account_id,
         nickname=nickname,
         color=body.color,
         translate=translate,
+        translate_days=days,
     )
     _kick_db_sync(f"accounts-update-{account_id}")
     return {"ok": True, "account": meta}

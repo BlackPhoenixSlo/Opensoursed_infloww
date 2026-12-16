@@ -475,13 +475,13 @@ async def case_dm_then_read_elsewhere_moves_amber():
         await _tick_at(clock, clock.t + 1500)
         assert _slot()["amber"] == 1, ("F lit red by its DM", _slot())
         wire.unread = [_row(K, unread=1)]
-        clock.t += 5000
+        clock.t += badge_reads_decide.GAP_MS["full"] + 1000
         await _frame(1)
         await _tick_at(clock, clock.t + 1500)
         assert F not in badge_reads.unread_set(A).fans, badge_reads.unread_set(A)
         assert _slot()["amber"] == 2, ("F read elsewhere after its DM: back to amber", _slot())
         wire.unread = [_row(K, unread=1), _row(F, unread=1)]
-        clock.t += 5000
+        clock.t += badge_reads_decide.GAP_MS["full"] + 1000
         await _frame(2)
         await _tick_at(clock, clock.t + 1500)
         assert _slot()["amber"] == 1, ("F marked unread elsewhere: red again", _slot())
@@ -497,7 +497,7 @@ async def case_dm_during_read_elsewhere_stays_red():
 
     with _world(Wire()) as (clock, _):
         await _land_window([_row(F, unread=1), _row(M)])
-        clock.t += 5000
+        clock.t += badge_reads_decide.GAP_MS["full"] + 1000
         await badge_reads._read(A, "poll")
         assert _slot()["amber"] == 1, _slot()
         assert _held_window()["list"][0]["hasUnread"] is True
@@ -587,20 +587,18 @@ async def case_late_window_keeps_dm():
         assert out["owe_reply"] == 1 and _slot()["amber"] == 1, ("the DM not hidden", out, _slot())
 
 
-async def case_echo_keeps_debounced_bust():
+async def case_outbound_keeps_window():
     with _world(_Wire()) as (clock, noted):
         _reset_outbound_busts()
         await _land_window([_row(F), _row(M)])
         await _deliver(_echo(F, 941), clock)
         assert _slot()["amber"] == 1, _slot()
-        await relay_cache.get_or_fetch("roster_count", A, (), ttl_seconds=300, fetcher=lambda: {"owe_reply": 1})
+        await _warm_other_list_and_count()
         await _deliver(_outbound(942), clock)
-        assert relay_cache.peek("list_chats", A, WINDOW_KEY) is None, "the existing bust drops the window"
-        assert relay_cache.peek("roster_count", A, ()) is None, "...and the route's count"
-        assert _slot()["amber"] == 1, ("published amber kept across the drop", _slot())
-        await _land_window([_row(F), _row(M)])
-        await _deliver(_outbound(943), clock)
-        assert relay_cache.peek("list_chats", A, WINDOW_KEY) is not None, "inside 20 s: no second bust"
+        assert _held_window() is not None, "an outbound keeps the badge window"
+        assert relay_cache.peek("list_chats", A, _OTHER_LIST_KEY) is None, "other list keys drop"
+        assert _slot()["amber"] == 1, _slot()
+        assert A in badge_reads._queued, "the outbound asks the gated heal"
         assert event_transcoder._OUT_BUST_DEBOUNCE_S == 20.0
         _reset_outbound_busts()
 
@@ -879,9 +877,9 @@ async def case_queue_finish_rereads_once():
         await _tick_at(clock, t)
         await _finish(2)
         await _tick_at(clock, t + 1000)
-        await _tick_at(clock, t + 14_999)
-        assert len(wire.calls) == 2, ("lean: the second finish waits its 15 s gap", wire.calls)
-        await _tick_at(clock, t + 15_000)
+        await _tick_at(clock, t + 59_999)
+        assert len(wire.calls) == 2, ("lean: the second finish waits its 60 s gap", wire.calls)
+        await _tick_at(clock, t + 60_000)
         assert len(wire.calls) == 4 and all(" calls=2 rows=12 " in x for x in lines) and len(lines) == 2, (
             wire.calls, lines)
 
@@ -905,11 +903,11 @@ async def case_queue_finish_rereads_once():
         await _tick_at(clock, t)
         await _finish(2)
         await _finish(3)
-        for dt in (1000, 2000, 4999):
+        for dt in (1000, 2000, 59_999):
             await _tick_at(clock, t + dt)
         assert len(wire.calls) == READS, ("two finishes inside the gap wait", wire.calls)
-        await _tick_at(clock, t + 5000)
-        await _tick_at(clock, t + 10_000)
+        await _tick_at(clock, t + 60_000)
+        await _tick_at(clock, t + 120_000)
         assert len(wire.calls) == 2 * READS and len(lines) == 2, ("one follow-up for both", wire.calls, lines)
 
     wire = _QWire(WINDOW)
@@ -928,7 +926,7 @@ async def case_queue_finish_rereads_once():
             await _tick_at(clock, t)
             assert kinds == ["frame"] and wire.calls == [], ("the Attribution read goes first", kinds, wire.calls)
             badge_reads._gates[QA] = replace(badge_reads._gates[QA], pending=True)
-            await _tick_at(clock, t + 5000)
+            await _tick_at(clock, t + badge_reads_decide.GAP_MS["full"])
             assert kinds == ["frame"] and len(wire.calls) == READS, ("then the queue read", kinds, wire.calls)
         finally:
             badge_reads._read = orig_read
@@ -1106,37 +1104,33 @@ async def _warm_other_list_and_count() -> None:
 
 def _reset_outbound_busts() -> None:
     event_transcoder._last_out_bust.pop(A, None)
-    event_transcoder._last_window_bust.pop(A, None)
-    if timer := event_transcoder._pending_window_bust.pop(A, None):
-        timer.cancel()
 
 
 def _age_bust(table: dict, seconds: float) -> None:
     table[A] = time.monotonic() - seconds
 
 
-async def case_outbound_drops_window_at_most_every_120s():
-    with _world(_Wire()) as (clock, _):
-        _reset_outbound_busts()
-        try:
-            await _land_window([_row(F), _row(M)])
-            await _warm_other_list_and_count()
-            await _deliver(_outbound(1101), clock)
-            assert _held_window() is None and relay_cache.peek("roster_count", A, ()) is None, "first: both drop"
-            assert relay_cache.peek("list_chats", A, _OTHER_LIST_KEY) is None
-            await _land_window([_row(F), _row(M)])
-            await _warm_other_list_and_count()
-            _age_bust(event_transcoder._last_out_bust, 21)
-            _age_bust(event_transcoder._last_window_bust, 21)
-            await _deliver(_outbound(1102), clock)
-            assert relay_cache.peek("list_chats", A, _OTHER_LIST_KEY) is None, "other keys keep the 20 s drop"
-            assert _held_window() is not None, "window spared inside 120 s"
-            assert relay_cache.peek("roster_count", A, ()) is not None, "roster fold spared inside 120 s"
-            _age_bust(event_transcoder._last_window_bust, 121)
-            await _deliver(_outbound(1103), clock)
-            assert _held_window() is None and relay_cache.peek("roster_count", A, ()) is None, "past 120 s: drop"
-        finally:
-            _reset_outbound_busts()
+def _q_outbound(mid: int) -> dict:
+    return {"api2_chat_message": {"id": mid, "text": "on it", "fromUser": {"id": int(QA)},
+                                  "createdAt": _iso(int(time.time() * 1000))}, "__account_id": QA}
+
+
+async def case_outbound_heals_at_most_once_a_minute():
+    wire = _QWire(WINDOW)
+    with _qworld(wire) as (clock, lines):
+        t, gap = clock.t, badge_reads_decide.HEAL_GAP_MS
+        for s in range(0, 600_000, 30_000):
+            await event_transcoder.transcode(_q_outbound(1100 + s // 1000))
+            await _tick_at(clock, t + s)
+            assert relay_cache.peek("list_chats", QA, WINDOW_KEY) is not None, ("window held", s)
+        assert len(wire.calls) == READS * 10 and len(lines) == 10, ("an outbound every 30 s: one heal a minute",
+                                                                     len(wire.calls), lines)
+        assert all(" kind=queue " in ln for ln in lines), lines
+        for s in range(600_000, 1_200_000, 30_000):
+            await _tick_at(clock, t + s)
+        assert len(wire.calls) == READS * 11, ("the last ask lands once, then no outside sends: no read",
+                                               len(wire.calls))
+        assert gap == 60_000
 
 
 class _IdWriter(_Writer):
@@ -1177,7 +1171,6 @@ async def case_mass_send_echo_does_not_patch_window():
         rows = [_row(M), _row(F, unread=1)]
         await _land_window(rows)
         _age_bust(event_transcoder._last_out_bust, 0)
-        _age_bust(event_transcoder._last_window_bust, 0)
         try:
             await _deliver(_outbound(1201), clock)
             assert _held_window()["list"] == rows, ("a mass/OF-direct echo names no fan: window untouched",
@@ -1234,43 +1227,6 @@ async def case_reply_with_invalid_sender_busts():
     await _land_window([_row(F)])
     read_flip.reply_landed(A, F, {"id": 5000000, "fromUser": 123})
     assert _held_window() is None
-
-
-async def case_suppressed_echo_drops_window_after_cooldown():
-    with _world(_Wire()) as (clock, _):
-        _reset_outbound_busts()
-        try:
-            await _deliver(_outbound(1301), clock)
-            await _land_window([_row(F)])
-            await _warm_other_list_and_count()
-            _age_bust(event_transcoder._last_window_bust, event_transcoder._WINDOW_BUST_DEBOUNCE_S - 60)
-            with patch.object(asyncio.get_running_loop(), "call_later") as schedule:
-                await event_transcoder.transcode(_outbound(1302))
-            assert _held_window() is not None, "suppressed echo keeps the warm window"
-            delay, drop, aid = schedule.call_args.args
-            assert 0 < delay <= 60
-            drop(aid)
-            assert _held_window() is None and relay_cache.peek("roster_count", A, ()) is None, "trailing drop"
-        finally:
-            _reset_outbound_busts()
-
-
-def case_suppressed_echo_without_a_running_loop_drops_on_next_due_echo():
-    async def warm():
-        await relay_cache.get_or_fetch("list_chats", A, WINDOW_KEY, 600, lambda: {"list": [_row(F)]})
-
-    _reset_outbound_busts()
-    try:
-        event_transcoder._bust_outbound_lists(A)
-        asyncio.run(warm())
-        event_transcoder._bust_outbound_lists(A)
-        assert _held_window() is not None
-        _age_bust(event_transcoder._last_window_bust, event_transcoder._WINDOW_BUST_DEBOUNCE_S + 1)
-        event_transcoder._bust_outbound_lists(A)
-        assert _held_window() is None
-    finally:
-        _reset_outbound_busts()
-        relay_cache.invalidate("list_chats", A)
 
 
 async def case_empty_plain_filters_share_the_badge_window():

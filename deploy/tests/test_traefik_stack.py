@@ -205,6 +205,15 @@ def test_traefik_public_sync_preflight_and_install_are_one_chained_block():
 
 
 @_PRIVATE_RUNBOOK
+def test_traefik_public_sync_swap_names_every_installed_host():
+    skill = PUBLIC_SYNC_SKILL.read_text()
+    [install] = swap_install_block(skill)
+    [swap] = [b for b in re.findall(r"```bash\n(.*?)```", skill, re.S) if "deploy/overlap-swap.sh --relay" in b]
+    hosts = lambda b: re.findall(r"--host (\S+)", b)
+    assert hosts(swap) == hosts(install) and len(hosts(install)) > 1
+
+
+@_PRIVATE_RUNBOOK
 def test_traefik_public_sync_rollback_needs_both_backups_before_removing_swap():
     skill = PUBLIC_SYNC_SKILL.read_text()
     rollback = skill[skill.index("## Roll back"):skill.index("**DB restore**")]

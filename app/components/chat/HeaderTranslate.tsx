@@ -2,13 +2,19 @@
 
 
 import { useCallback, useId, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Languages } from "lucide-react";
+
+import { useOptionalChatter } from "@/contexts/ChatterContext";
+import { useOptionalUser } from "@/contexts/UserContext";
 
 import { SwitchTrack } from "@/components/ui/SwitchTrack";
 import { useEffectiveTranslateMode, useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
-import { useTranslateOnSend } from "@/lib/appliedSettings";
+import { APPLIED_SETTINGS_KEY, useTranslateOnSend } from "@/lib/appliedSettings";
 import { LANGUAGES, languageName, useSendTranslated } from "@/lib/fanLanguage";
 import { MP } from "@/lib/messagesPro";
+import { relay } from "@/lib/relay";
+import { isChatterOnly } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { MENU_PANEL } from "./MenuParts";
 import { useMenuDismiss } from "./useMenuDismiss";
@@ -19,9 +25,12 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
   const { on, locked, manual, setStored } = useEffectiveTranslateMode(accountId);
   const [target, setTarget] = useTranslateTarget();
   const [hideOriginal, setHideOriginal] = useHideOriginal();
-  const [open, setOpen] = useState(false);
+  const [menu, setMenu] = useState<"settings" | "enable" | null>(null);
+  const open = menu === "settings";
   const rootRef = useRef<HTMLDivElement | null>(null);
-  useMenuDismiss(rootRef, open, useCallback(() => setOpen(false), []));
+  useMenuDismiss(rootRef, menu !== null, useCallback(() => setMenu(null), []));
+  const canSwitch = !isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
+  const offerEnable = locked && manual && accountId !== null;
   const id = useId();
   const hideLabel = `${id}-hide`;
 
@@ -29,11 +38,13 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
     <div ref={rootRef} className={cn("flex items-center", !paneAligned && "relative")}>
       <button
         type="button"
-        onClick={() => setStored(!on)}
-        disabled={locked}
+        onClick={() => (offerEnable ? setMenu(menu === "enable" ? null : "enable") : setStored(!on))}
+        disabled={locked && !offerEnable}
         aria-pressed={on}
+        aria-expanded={offerEnable ? menu === "enable" : undefined}
         aria-label="Translate messages"
-        title={locked ? (manual ? "Auto-translate is off for this Creator" : "Translation is off for this Creator") : on
+        title={offerEnable ? "Translation is off for this Creator: click to turn it on"
+          : locked ? (manual ? "Auto-translate is off for this Creator" : "Translation is off for this Creator") : on
           ? `Translating fan messages into ${languageName(target)}: click to turn off`
           : `Translate fan messages into ${languageName(target)}`}
         className={cn(
@@ -46,7 +57,7 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
       </button>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setMenu(open ? null : "settings")}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-label="Translation settings"
@@ -88,7 +99,44 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
           {accountId && <SendRepliesSwitch accountId={accountId} />}
         </section>
       )}
+      {menu === "enable" && accountId && (
+        <EnableTranslation accountId={accountId} paneAligned={paneAligned} forever={canSwitch}
+          onDone={() => { setStored(true); setMenu(null); }} />
+      )}
     </div>
+  );
+}
+
+function EnableTranslation({ accountId, paneAligned, forever, onDone }: {
+  accountId: string; paneAligned: boolean; forever: boolean; onDone: () => void;
+}) {
+  const qc = useQueryClient();
+  const enable = useMutation({
+    mutationFn: (days: number | null) => relay.patch<unknown>(`/admin/accounts/${encodeURIComponent(accountId)}`,
+      days ? { translate: true, translate_days: days } : { translate: true }),
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: APPLIED_SETTINGS_KEY }),
+        qc.invalidateQueries({ queryKey: ["accounts"] }),
+      ]);
+      onDone();
+    },
+  });
+  const row = cn(MP.menu.row, "block w-full text-left hover:bg-bg-elev-1 disabled:opacity-50");
+  return (
+    <section aria-label="Turn on translation" data-pane-aligned={paneAligned || undefined}
+      className={cn(MENU_PANEL, G.pop, "absolute text-fg")}>
+      <p className={cn(MP.menu.head, "text-fg-dim")}>Translation is off for this Creator. Turn it on?</p>
+      <button type="button" className={row} disabled={enable.isPending} onClick={() => enable.mutate(3)}>
+        For 3 days
+      </button>
+      {forever && (
+        <button type="button" className={row} disabled={enable.isPending} onClick={() => enable.mutate(null)}>
+          Forever
+        </button>
+      )}
+      {enable.isError && <p role="alert" className={cn(MP.menu.row, "text-err")}>{enable.error.message}</p>}
+    </section>
   );
 }
 

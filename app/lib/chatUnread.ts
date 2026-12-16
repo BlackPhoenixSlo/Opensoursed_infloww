@@ -1,4 +1,4 @@
-import { sameUserId, type FanId } from "@/lib/fanId";
+import { lastMessageFromFan, sameUserId, type FanId } from "@/lib/fanId";
 import type { OFChatItem } from "@/lib/relay";
 
 export const isUnreadChat = (c: OFChatItem) => !!c.hasUnread || (c.unreadMessagesCount ?? 0) > 0;
@@ -7,6 +7,9 @@ export const excludedFromBadges = (c: OFChatItem) => !!c.withUser?.badgeExcluded
 
 export const countsAsUnread = (c: OFChatItem) =>
   isUnreadChat(c) && !c.isMutedNotifications && !excludedFromBadges(c);
+
+export const owesReply = (c: OFChatItem, accountId: string | null | undefined) =>
+  !isUnreadChat(c) && lastMessageFromFan(c, accountId) && c.isMutedNotifications !== true && !excludedFromBadges(c);
 
 export type OpenChat = { accountId: string; fanId: FanId };
 

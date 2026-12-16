@@ -75,7 +75,6 @@ from db.models import (
     Message,
     Transaction,
     TransactionScanHistory,
-    VaultSend,
 )
 from of_client import OFClient, proxy_refused
 import ownership
@@ -151,10 +150,10 @@ _PPV_LINK_LOOKBACK_DAYS = 30
 # Per-tick orphan-attribution sweep window (see attribution_backfill). Covers
 # a refresh scan's 7-day window plus slack for late-clearing pending rows.
 _ATTR_SWEEP_SINCE_DAYS = 14
-# Wall-post ownership belt: keep re-reading the purchases feed this long after
-# the account's last ppv_post sale (cost gate for the sweep poll;
-# stamping is idempotent). Deliberately its own knob — tuning the attribution
-# window above must not silently retune this safety gate.
+# Wall-post ownership belt: a ppv_post sale this recent that no clean sweep
+# poll has covered yet triggers a purchases-feed read. Deliberately its own
+# knob — tuning the attribution window above must not silently retune this
+# safety gate.
 _POST_OWNERSHIP_SINCE_DAYS = 14
 # Escape valve for crashed ticks (see the comment below _tick_locks). Below
 # the tick interval so the next supervisor visit (~one interval after the dead
@@ -654,24 +653,9 @@ _post_ownership_swept_tx_id: dict[str, int] = {}
 async def _pending_post_ownership_max_id(account_id: str, *, since: datetime) -> int | None:
     swept = _post_ownership_swept_tx_id.get(account_id, 0)
     async with get_session() as s:
-        rows = (await s.execute(select(Transaction.id, Transaction.fan_id, Transaction.occurred_at).where(
+        return (await s.execute(select(func.max(Transaction.id)).where(
             Transaction.account_id == account_id, Transaction.kind == "ppv_post",
-            Transaction.occurred_at >= since, Transaction.id > swept))).all()
-        if not rows:
-            return None
-        max_id = max(int(r[0]) for r in rows)
-        fan_ids = {int(r[1]) for r in rows if r[1] is not None}
-        stamped_rows = (await s.execute(select(VaultSend.fan_id, func.max(VaultSend.sent_at)).where(
-            VaultSend.account_id == account_id, VaultSend.fan_id.in_(fan_ids),
-            VaultSend.message_id.is_(None), VaultSend.was_purchased.is_(True),
-        ).group_by(VaultSend.fan_id))).all() if fan_ids else []
-    stamped_at = {int(fid): ts for fid, ts in stamped_rows if ts is not None}
-    for _, fan_id, occurred_at in rows:
-        ts = stamped_at.get(int(fan_id)) if fan_id is not None else None
-        if ts is None or (occurred_at is not None and ts < occurred_at):
-            return max_id
-    _post_ownership_swept_tx_id[account_id] = max_id
-    return None
+            Transaction.occurred_at >= since, Transaction.id > swept))).scalar()
 
 
 async def _bump_lifetime(s, account_id: str, fan_id: int, amount_cents: int) -> None:
@@ -1527,10 +1511,10 @@ async def run_one_tick(account_id: str, *, mode: str = "refresh") -> dict:
             # feed carries the post id. The purchases loop parses it live, but
             # reads only its newest page and an Idle account (no View lease, no
             # Seller, `_seller_account_ids`) only every SLOW_S, so a wall sale can
-            # scroll off before it is read. Whenever
-            # this account has a recent ppv_post txn, re-read the feed here —
-            # stamping is idempotent, and the announce channel this also feeds
-            # is DEDUPED against the fast poll (not absent from this path).
+            # scroll off before it is read. Re-read the feed here until a poll
+            # that is ok with every seen post resolved covers the newest recent
+            # ppv_post txn — stamping is idempotent, and the announce channel
+            # this also feeds is DEDUPED against the fast poll.
             try:
                 pending_post_tx_id = await _pending_post_ownership_max_id(
                     account_id,
@@ -1540,8 +1524,7 @@ async def run_one_tick(account_id: str, *, mode: str = "refresh") -> dict:
                 if pending_post_tx_id is not None:
                     pn = await purchase_notifications.poll_purchases(
                         account_id, client, limit=50)
-                    outcome = pn.get("outcome") if isinstance(pn, dict) else None
-                    if outcome is None or getattr(outcome, "kind", None) == "ok":
+                    if pn["outcome"].kind == "ok" and not pn["unresolved"]:
                         _post_ownership_swept_tx_id[account_id] = pending_post_tx_id
                     if pn.get("posts") or pn.get("stamped"):
                         log.info(

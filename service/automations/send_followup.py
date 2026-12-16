@@ -19,12 +19,15 @@ import platforms
 import relay_cache
 import run_slot
 import send_ops
-from ._markers import strip_asides
 from ._send_failure import revive_outcome
 from ._model_wait import freed_chat
 from . import rhythm
 from . import _language
+from . import _reply_shape
 from . import _voice
+from ._outbound import finalize_draft
+from ._style_flags import load_voice_blocks
+from ._wordfilter import load_banned_words
 from . import send_marker_decide as smd
 from . import send_marker_store as smst
 from .welcome_compose import _bot_folder_media_id
@@ -36,9 +39,9 @@ from attribution import write_outbound_attribution
 from audiences import contact_guard_excludes, resolve_window_hours
 from automation_registry import register
 from ._common import (
-    apply_word_restriction, bool_knob, load_strip_emojis,
+    bool_knob, load_strip_emojis,
     quarantine_if_undeliverable, resolve_fan_name,
-    resolve_model, send_dropping_bad_media, skip_unreachable_fan, strip_emojis,
+    resolve_model, send_dropping_bad_media, skip_unreachable_fan,
 )
 from .names import fan_address
 from db.engine import get_session
@@ -522,14 +525,14 @@ async def preview_compose(
         fan_lang = row.language if row else None
         bio = (await _load_bios(account_id, [int(fan_id)])).get(int(fan_id), "")
 
+    lang = _language.resolve_language(await _language.load_account_language(account_id), fan_lang)
     silence_hours = float(_STEP_THRESHOLDS_H[step])
     model = model or await resolve_model(account_id, _PURPOSE, None)
     res = await llm_client.chat(
         model=model,
         messages=[
             {"role": "system", "content": _compose_system(
-                cfg, tod, activity, clock, name, bio, _language.resolve_language(
-                    await _language.load_account_language(account_id), fan_lang),
+                cfg, tod, activity, clock, name, bio, lang,
                 platforms.prompt_label(account_id))},
             {"role": "user", "content": _compose_user(
                 step, name, silence_hours,
@@ -540,12 +543,42 @@ async def preview_compose(
         fan_id=int(fan_id) if fan_id is not None else 0,
         temperature=_TEMPERATURE,
     )
-    text = apply_word_restriction(strip_asides(getattr(res, "content", "") or ""),
-                                  restrict=platforms.of_word_list(account_id))
-    if strip_emoji_on:
-        text = strip_emojis(text)
+    fid_num = int(fan_id) if fan_id is not None else 0
+    restrict_lang = "en" if platforms.of_word_list(account_id) else None
+    voice_blocks = await load_voice_blocks(account_id)
+    banned_words, banned_mode = await load_banned_words(account_id)
+    text = await _shape_followup_draft(
+        getattr(res, "content", "") or "",
+        account_id=account_id, fan_id=fid_num, fan_name=name, fan_lang=lang,
+        strip_emoji_on=strip_emoji_on, restrict_lang=restrict_lang,
+        voice_blocks=voice_blocks, banned_words=banned_words, banned_mode=banned_mode,
+    ) or ""
     return {"text": text, "image": _slot_image_id(cfg, hour),
             "name": name, "slot": _slot_key(hour), "step": step}
+
+
+async def _shape_followup_draft(
+    raw_in: str, *, account_id: str, fan_id: int, fan_name: str, fan_lang: str,
+    strip_emoji_on: bool, restrict_lang: str | None, voice_blocks,
+    banned_words, banned_mode: str,
+) -> str | None:
+    raw = raw_in.strip()
+    raw, leak = await finalize_draft(
+        raw, account_id=account_id, fan_id=fan_id, purpose=_PURPOSE,
+        strip_emoji=strip_emoji_on, v=_voice.in_lang(voice_blocks, fan_lang),
+    )
+    name_protect = [fan_name] if fan_name else []
+    shaped = None if (leak or not raw) else _reply_shape.shape_parts(raw, _reply_shape.ShapeCtx(
+        seed_id=fan_id, max_bubbles=1, max_chars=240,
+        lang=fan_lang, restrict_lang=restrict_lang, echo_of=None, style_on=False,
+        recent_out=[], allow_empty=False,
+        banned_words=banned_words, banned_mode=banned_mode,
+        nonnative_on=False, spacing_on=False, name_protect=name_protect,
+        split="single",
+    ))
+    if shaped is None or shaped.dropped_reason is not None or not shaped.parts:
+        return None
+    return shaped.parts[0]
 
 
 
@@ -560,6 +593,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     strip_emoji_on = await load_strip_emojis(account_id)
     account_lang = await _language.load_account_language(account_id)
     restrict, label = platforms.of_word_list(account_id), platforms.prompt_label(account_id)
+    restrict_lang = "en" if restrict else None
+    voice_blocks = await load_voice_blocks(account_id)
+    banned_words, banned_mode = await load_banned_words(account_id)
     model = await resolve_model(account_id, _PURPOSE, payload.get("model"))
     thresholds = _resolve_step_thresholds(payload)
     hour = _model_hour(cfg.get("tz_hours"))
@@ -723,10 +759,13 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                                 account_id, fid, exc_info=True)
                     continue
 
-                text = apply_word_restriction(strip_asides(getattr(res, "content", "") or ""),
-                                              restrict=restrict)
-                if strip_emoji_on:
-                    text = strip_emojis(text)
+                fan_lang = _language.resolve_language(account_lang, fan.get("lang"))
+                text = await _shape_followup_draft(
+                    getattr(res, "content", "") or "",
+                    account_id=account_id, fan_id=fid, fan_name=fan.get("name") or "", fan_lang=fan_lang,
+                    strip_emoji_on=strip_emoji_on, restrict_lang=restrict_lang,
+                    voice_blocks=voice_blocks, banned_words=banned_words, banned_mode=banned_mode,
+                )
                 if not text:
                     _note_error("empty draft after filters")
                     log.warning("send_followup empty draft account=%s fan=%s "

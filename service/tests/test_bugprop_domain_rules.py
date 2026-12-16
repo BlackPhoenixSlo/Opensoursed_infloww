@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -206,7 +206,7 @@ def case_d9836d8b5b_ultra_step_end_records_ended_at_only_when_provided():
         ok=st.booleans(),
     )
     def prop(step_id, ts_sec, ok):
-        ended_at = datetime.utcfromtimestamp(ts_sec).isoformat() + "Z"
+        ended_at = datetime.fromtimestamp(ts_sec, timezone.utc).replace(tzinfo=None).isoformat() + "Z"
         result = {"ok": True, "id": "123"} if ok else {"ok": False, "error": {"detail": "err"}}
         with_ts = ud.step_end(step_id, "read", result, ended_at=ended_at)
         assert with_ts.get("ended_at") == ended_at

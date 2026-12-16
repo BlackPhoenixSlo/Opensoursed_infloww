@@ -178,7 +178,7 @@ def test_types():
     assert "creator_warmed" in ed.SSE_TYPES and "creator_refreshed" in ed.SSE_TYPES
     assert ed.ANY_SCOPE_TYPES == frozenset({"creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
                                          "chat_responded", "transaction_recorded", "purchase_notified", "toasts",
-                                         "chat_bumped"})
+                                         "chat_bumped", "notif_counts_changed"})
     assert ed.ANY_SCOPE_TYPES <= ed.SSE_TYPES
     assert not (ed.ANY_SCOPE_TYPES & ed.STATE_TYPES)
 

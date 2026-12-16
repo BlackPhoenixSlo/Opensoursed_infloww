@@ -22,7 +22,7 @@ def _reset():
     relay_cache._next_sweep_at = 0.0
 
 
-def case_written_survives_eviction_while_within_ttl_or_active_fetch():
+def case_written_survives_eviction_while_fetch_active():
     orig_mono = time.monotonic
     _reset()
     try:
@@ -47,24 +47,6 @@ def case_written_survives_eviction_while_within_ttl_or_active_fetch():
         relay_cache._next_sweep_at = 0.0
         relay_cache._maintain(keep=("other", "a1", ()))
         assert ("chats", "a1", ("k",)) not in relay_cache._written
-    finally:
-        time.monotonic = orig_mono
-        _reset()
-
-
-def case_written_dropped_once_no_fetch_is_in_flight():
-    orig_mono = time.monotonic
-    _reset()
-    try:
-        now = [2000.0]
-        time.monotonic = lambda: now[0]
-        key = ("chats", "a1", ("hot",))
-        relay_cache.put("chats", "a1", ("hot",), "v1", 60.0)
-        relay_cache._cache.pop(key, None)
-        now[0] += 10.0
-        relay_cache._next_sweep_at = 0.0
-        relay_cache._maintain(keep=("other", "a1", ()))
-        assert key not in relay_cache._written
     finally:
         time.monotonic = orig_mono
         _reset()

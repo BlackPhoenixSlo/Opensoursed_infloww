@@ -1,8 +1,7 @@
-import type { NotifTypeKey } from "@/lib/notifSettings";
 import { describe, expect, it } from "vitest";
 
 import {
-  arrivalTabs, BADGE_MAX, initBell, initialBellState, initialMarkAll, markAllControl, markAllReducer,
+  BADGE_MAX, initBell, initialBellState, initPerTabBell, initialMarkAll, markAllControl, markAllReducer,
   markAllStatus, notificationBellReducer, ofListOnScreen, type BellAction, type BellState, type MarkAllAction, type MarkAllState,
 } from "./notificationBellReducer";
 
@@ -104,52 +103,54 @@ describe("notificationBellReducer", () => {
   });
 });
 
-describe("per-pill arrival counts (Messages Pro)", () => {
+describe("per-tab reads (Messages Pro)", () => {
   const IDS = ["subscribed", "tip", "purchases", "all"] as const;
-  const PRO = initBell("subscribed", IDS);
-  const tip: BellAction = { type: "arrived", tabs: arrivalTabs("tip", IDS) };
-  const sub: BellAction = { type: "arrived", tabs: arrivalTabs("subscribed", IDS) };
+  const PRO = initPerTabBell(IDS);
+  const OPEN: BellAction = { type: "open", agencyUnread: 0 };
+  const to = (id: (typeof IDS)[number]): BellAction => ({ type: "filter", id });
 
   it.each<[string, string | null, string]>([
     ["a stored pill is kept", "tip", "tip"],
     ["one of the other filters falls back to the first pill", "commented", "subscribed"],
     ["nothing stored: the first pill", null, "subscribed"],
-  ])("initBell — %s", (_n, stored, want) => {
+  ])("initBell (top bar) — %s", (_n, stored, want) => {
     expect(initBell(stored, IDS).filter).toBe(want);
   });
 
-  it.each<[string, NotifTypeKey | null, string[]]>([
-    ["a tip counts on Tips and OnlyFans", "tip", ["tip", "all"]],
-    ["a message only on OnlyFans", "message", ["all"]],
-    ["an unknown type only on OnlyFans", null, ["all"]],
-  ])("arrivalTabs — %s", (_n, key, want) => {
-    expect(arrivalTabs(key, IDS)).toEqual(want);
-  });
-
-  it.each<[string, BellAction[], Record<string, number>]>([
-    ["closed: every pill it belongs to counts", [tip, tip, sub], { tip: 2, all: 3, subscribed: 1 }],
-    ["open on Subscriptions: that pill stays clear", [OPEN_TOPBAR, tip, sub], { tip: 1, all: 2 }],
-    ["changing Creator clears all pills", [tip, sub, { type: "scopeChanged" }], {}],
-    ["opening clears the shown pill only", [tip, sub, OPEN_TOPBAR], { tip: 1, all: 2 }],
-    ["picking a pill while open clears it", [OPEN_TOPBAR, tip, { type: "filter", id: "tip" }], { all: 1 }],
-    ["picking a pill while closed keeps it", [tip, { type: "filter", id: "tip" }], { tip: 1, all: 1 }],
-    ["on Settings the shown pill counts too", [OPEN_TOPBAR, { type: "pane", pane: "settings" }, sub], { subscribed: 1, all: 1 }],
-    ["…and back on the list it clears", [
-      OPEN_TOPBAR, { type: "pane", pane: "settings" }, sub, { type: "pane", pane: "of" }], { all: 1 }],
-    ["capped at BADGE_MAX", Array.from({ length: BADGE_MAX + 3 }, () => tip), { tip: BADGE_MAX, all: BADGE_MAX }],
+  it.each<[string, BellAction[], { filter: string; readsDue: string[] }]>([
+    ["opening lands on Subscriptions and reads nothing", [OPEN], { filter: "subscribed", readsDue: [] }],
+    ["a reopen lands on Subscriptions again", [OPEN, to("tip"), { type: "close" }, OPEN],
+      { filter: "subscribed", readsDue: [] }],
+    ["going to Tips reads nothing", [OPEN, to("tip")], { filter: "tip", readsDue: [] }],
+    ["Subs → Tips → back to Subs reads Subscriptions", [OPEN, to("tip"), to("subscribed")],
+      { filter: "subscribed", readsDue: ["subscribed"] }],
+    ["…and back to Tips reads Tips too", [OPEN, to("tip"), to("subscribed"), to("tip")],
+      { filter: "tip", readsDue: ["subscribed", "tip"] }],
+    ["once sent, a later return sends nothing new until another tab comes back",
+      [OPEN, to("tip"), to("subscribed"), { type: "readsSent" }, to("purchases")], { filter: "purchases", readsDue: [] }],
+    ["picking the shown tab again reads nothing", [OPEN, to("subscribed")], { filter: "subscribed", readsDue: [] }],
+    ["a pick while closed reads nothing", [to("tip"), to("subscribed")], { filter: "subscribed", readsDue: [] }],
+    ["Creator change while open starts the visits over", [OPEN, to("tip"), { type: "scopeChanged" }, to("subscribed")],
+      { filter: "subscribed", readsDue: [] }],
+    ["the OnlyFans tab comes back too", [OPEN, to("all"), to("tip"), to("all")], { filter: "all", readsDue: ["all"] }],
   ])("%s", (_n, actions, want) => {
-    expect(run(actions, PRO).tabArrivals).toEqual(want);
+    const s = run(actions, PRO);
+    expect({ filter: s.filter, readsDue: s.readsDue }).toEqual(want);
   });
 
-  it("retains state when changing Creator with no pill arrivals", () => {
-    expect(notificationBellReducer(PRO, { type: "scopeChanged" })).toBe(PRO);
+  it("never asks for the old mark-all on open or on the list showing", () => {
+    expect(run([OPEN, { type: "pane", pane: "settings" }, { type: "pane", pane: "of" }], PRO).markRead).toBe("none");
   });
 
-  it("an arrival only for the shown pill is a no-op; the bell badge still counts while closed", () => {
-    const opened = run([OPEN_TOPBAR], PRO);
-    const only: BellAction = { type: "arrived", tabs: ["subscribed"] };
-    expect(notificationBellReducer(opened, only)).toBe(opened);
-    expect(run([only, only], PRO).arrivals).toBe(2);
+  it("the top bar keeps no per-tab reads", () => {
+    const s = run([OPEN_TOPBAR, { type: "filter", id: "tip" }, { type: "filter", id: "all" }], initBell("all", IDS));
+    expect(s.readsDue).toEqual([]);
+  });
+
+  it("an arrival while the list shows is a no-op; while closed the bell badge counts", () => {
+    const opened = run([OPEN], PRO);
+    expect(notificationBellReducer(opened, { type: "arrived" })).toBe(opened);
+    expect(run([{ type: "arrived" }, { type: "arrived" }], PRO).arrivals).toBe(2);
   });
 });
 

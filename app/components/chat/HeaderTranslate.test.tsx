@@ -11,7 +11,11 @@ import { ANON_PRINCIPAL } from "@/lib/principalKey";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { HeaderTranslate, SendRepliesSwitch } from "./HeaderTranslate";
 
-const { identity } = vi.hoisted(() => ({ identity: { principal: "anon" } }));
+const { identity, session } = vi.hoisted(() => ({ identity: { principal: "anon" }, session: { chatterOnly: false } }));
+vi.mock("@/lib/session", async (original) => ({
+  ...await original<typeof import("@/lib/session")>(),
+  isChatterOnly: () => session.chatterOnly,
+}));
 vi.mock("@/hooks/useEmployeeKey", async (original) => ({
   ...await original<typeof import("@/hooks/useEmployeeKey")>(),
   usePrincipalId: () => identity.principal,
@@ -19,6 +23,8 @@ vi.mock("@/hooks/useEmployeeKey", async (original) => ({
 
 afterEach(() => {
   identity.principal = ANON_PRINCIPAL;
+  session.chatterOnly = false;
+  vi.restoreAllMocks();
   cleanup();
   localStorage.clear();
   window.dispatchEvent(new Event("storage"));
@@ -54,13 +60,39 @@ describe("HeaderTranslate", () => {
     expect(readTranslateMode()).toBe(true);
   });
 
-  it("points to the per-message Translate only while the Creator's auto-translate alone is off", () => {
+  it.each([
+    [3, { translate: true, translate_days: 3 }, "For 3 days"],
+    [null, { translate: true }, "Forever"],
+  ])("a Creator with its switch off offers to turn it on (%s days) and then translates", async (_d, body, choice) => {
+    const user = userEvent.setup();
+    const patch = vi.spyOn(relay, "patch").mockResolvedValue({ ok: true });
+    vi.spyOn(relay, "get").mockResolvedValue({ messaging: { ai_translation: true } });
     const qc = makeTestQueryClient();
     qc.setQueryData([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, "acc1"], { messaging: { ai_translation: false, manual_only: true } });
     renderWithProviders(<HeaderTranslate accountId="acc1" />, qc);
     const toggle = screen.getByRole("button", { name: "Translate messages" });
-    expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAttribute("title", "Auto-translate is off for this Creator");
+    expect(toggle).toBeEnabled();
+    await user.click(toggle);
+    const pop = within(screen.getByRole("region", { name: "Turn on translation" }));
+    await user.click(pop.getByRole("button", { name: choice }));
+    expect(patch).toHaveBeenCalledWith("/admin/accounts/acc1", body);
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Turn on translation" })).toBeNull());
+    expect(readTranslateMode()).toBe(true);
+    expect(await screen.findByRole("button", { name: "Translate messages", pressed: true })).toBeEnabled();
+  });
+
+  it("a chatter is offered only the 3-day turn-on", async () => {
+    session.chatterOnly = true;
+    const user = userEvent.setup();
+    const patch = vi.spyOn(relay, "patch").mockResolvedValue({ ok: true });
+    const qc = makeTestQueryClient();
+    qc.setQueryData([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, "acc1"], { messaging: { ai_translation: false, manual_only: true } });
+    renderWithProviders(<HeaderTranslate accountId="acc1" />, qc);
+    await user.click(screen.getByRole("button", { name: "Translate messages" }));
+    const pop = within(screen.getByRole("region", { name: "Turn on translation" }));
+    expect(pop.queryByRole("button", { name: "Forever" })).toBeNull();
+    await user.click(pop.getByRole("button", { name: "For 3 days" }));
+    expect(patch).toHaveBeenCalledWith("/admin/accounts/acc1", { translate: true, translate_days: 3 });
   });
 
   it("does not carry the per-message hint over to the next Creator while its settings are unresolved", () => {

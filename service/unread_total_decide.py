@@ -356,7 +356,7 @@ def amber_count(rows: Any, me: Any, restricted_ids: AbstractSet[int], unread_fan
             break
         sender = ((row.get("lastMessage") or {}).get("fromUser") or {}).get("id")
         if (int(row.get("unreadMessagesCount") or 0) == 0 and sender is not None and str(sender) != str(me)
-                and row.get("isMutedNotifications") is False
+                and row.get("isMutedNotifications") is not True
                 and not excluded_from_badges(fan, row, restricted_ids)
                 and (unread_fans is None or fan not in unread_fans)):
             n += 1

@@ -61,7 +61,7 @@ import { describeLoadError, isDeepRefused, isRateLimited, setRelayFocus, type OF
 import { INTENT_EVENTS, mayAutoPage, scrollGesture, type IntentEvent, type ListCaller } from "@/hooks/chatListLoadMore";
 import { FAN_ROW_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
-import { excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
+import { excludedFromBadges, isUnreadChat, owesReply } from "@/lib/chatUnread";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
 import { AiRepliesList } from "./AiRepliesList";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
@@ -82,7 +82,7 @@ import { totalSpendOf } from "./totalSpend";
 import { useFanListMarkRead } from "./useFanListMarkRead";
 import { useInboxCreators } from "@/hooks/useInboxPickGate";
 import { useInboxGroup } from "./useInboxGroup";
-import { badgeReady, badgeUnread, todaysUnread, totalsOn, type AccountsAnswer } from "./unreadBadge";
+import { badgeReady, badgeUnread, otherInboxesUnread, serverAmber, todaysUnread, totalsOn, type AccountsAnswer } from "./unreadBadge";
 import { BRAND_NAME } from "@/lib/brand";
 
 const NO_TOTALS: CreatorFreshnessState = {};
@@ -357,20 +357,14 @@ export function FanList({
     accountId: seedAccountId,
   });
 
-  // Owe-reply: client-side filter on `lastFromFan`. Same logic as the
-  // yellow-dot pill in the row — fan sent the latest message, ball in
-  // our court — but extended to include unread chats (which also imply
-  // they sent last).
+  // Owe-reply uses the relay's amber rule (`owesReply`) so the chip and the Creator tab agree.
   const oweReplyActive = active.kind === "builtin" && active.key === "owe-reply";
   const oldestAllowed = oweReplyActive || (active.kind === "builtin" && active.key === "unread");
   const sortMode = sortModeFor(storedSortMode, oldestAllowed);
   // The row's owe dot belongs to the Owe reply extra (ADR-0003; spec, Rows):
   // it shows only while that filter is on.
   const showOweDots = oweReplyActive;
-  const isUnresponded = useCallback((c: OFChatItem) => {
-    const accountId = chatAccountOf(c, singleAcctId) ?? "";
-    return lastMessageFromFan(c, accountId);
-  }, [singleAcctId]);
+  const isUnresponded = useCallback((c: OFChatItem) => owesReply(c, chatAccountOf(c, singleAcctId) ?? ""), [singleAcctId]);
   // Badge-excluded chats (relay stamp withUser.badgeExcluded) never count as
   // owe-reply: the same predicate as the server-side roster-badge fold.
   const chipRows = useMemo(() => {
@@ -514,6 +508,12 @@ export function FanList({
   }, [freshness, shownCreators, groupChipBase, groupUnreadView, isUnresponded, singleAcctId, badgeIsReady, query, inbox.inGroup,
     q.rereading]);
   const unreadCount = unreadBadge.n;
+  const oweChipCount = (inbox.inGroup || query ? null : serverAmber(freshness, shownCreators)) ?? oweReplyCount;
+  const elsewhereUnread = useMemo(() => {
+    if (!inbox.inGroup) return 0;
+    const whole = badgeUnread(freshness, shownCreators, () => 0, { ready: badgeIsReady, search: false, rereading: q.rereading });
+    return whole.fallback.length ? 0 : otherInboxesUnread(whole.n, unreadCount);
+  }, [inbox.inGroup, freshness, shownCreators, badgeIsReady, q.rereading, unreadCount]);
   // Its "as of" (dataAge `badgeAge`): only the Creators counted from a held total, none under a search or before a
   // number; a Dead-session Creator is left out.
   const deadCreators = useMemo(
@@ -892,7 +892,8 @@ export function FanList({
           unreadAgeSources={unreadBadge.fromTotal}
           deadCreators={deadCreators}
           activeCount={activeCount}
-          oweReplyCount={oweReplyCount}
+          oweReplyCount={oweChipCount}
+          elsewhereUnread={elsewhereUnread}
           pinnedFolders={pinnedFolders}
           hasLists={hasLists}
           chips={chips}

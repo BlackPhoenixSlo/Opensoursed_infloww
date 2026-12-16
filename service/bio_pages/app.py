@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gzip
+import hashlib
 import logging
 from pathlib import Path
 import re
@@ -32,6 +34,9 @@ PREFIXED_INDEX_HTML = (decide.render_index(assets.INDEX.read_text(encoding="utf-
                        if PATH_PREFIX else "")
 LANDING = (assets.PUBLIC / "landing.html").read_bytes()
 ASSETS = {str(p.relative_to(assets.PUBLIC)): p.read_bytes() for p in assets.PUBLIC.rglob("*") if p.is_file()}
+ASSET_ETAGS = {k: f'"{hashlib.sha256(v).hexdigest()[:16]}"' for k, v in ASSETS.items()}
+ASSET_GZ = {k: gzip.compress(v, compresslevel=6) for k, v in ASSETS.items()
+            if TYPES.get(Path(k).suffix, "").startswith(("text/", "image/svg+xml"))}
 
 PRIMARY = CONFIG.primary_hosts
 FILES_DIR = CONFIG.files_dir
@@ -48,6 +53,31 @@ def _r(status: int, body: bytes = b"", headers: dict | None = None) -> Response:
 
 def _json(status: int, value, cc: str | None = None) -> Response:
     return _r(status, decide.to_json(value), {"content-type": JSON, **({"cache-control": cc} if cc else {})})
+
+
+def _inm_matches(inm: str | None, tag: str) -> bool:
+    return bool(inm) and any(t == "*" or t.removeprefix("W/") == tag for t in (p.strip() for p in inm.split(",")))
+
+def _wants_gzip(ae: str | None) -> bool:
+    for part in (ae or "").lower().split(","):
+        enc, _, params = part.partition(";")
+        if enc.strip() == "gzip":
+            m = re.search(r"(?:^|;)\s*q=(\d+(?:\.\d+)?)", params)
+            return m is None or float(m.group(1)) > 0
+    return False
+
+def _cached(q: _Req, body: bytes, ctype: str, cc: str, etag: str | None = None, gz: bytes | None = None) -> Response:
+    tag = etag or f'"{hashlib.sha256(body).hexdigest()[:16]}"'
+    comp = ctype.startswith(("text/", "application/json", "image/svg+xml"))
+    hdrs = {"cache-control": cc, "etag": tag, **({"vary": "Accept-Encoding"} if comp else {})}
+    if _inm_matches(q.hdr("if-none-match"), tag):
+        return _r(304, b"", hdrs)
+    hdrs["content-type"] = ctype
+    if comp and _wants_gzip(q.hdr("accept-encoding")):
+        out = gz if gz is not None else gzip.compress(body, compresslevel=6)
+        if len(out) < len(body):
+            return _r(200, out, {**hdrs, "content-encoding": "gzip"})
+    return _r(200, body, hdrs)
 
 
 def _under(prefix: str, path: str) -> bool:
@@ -115,7 +145,7 @@ async def _profile_json(q: _Req, file: str) -> Response:
     found = await store.profile_with_links(name) if name else None
     if not found:
         return _json(404, {"error": "Profile not found"}, MR)
-    return _json(200, decide.public_profile(*found, _site_key(), q.prefix), MR)
+    return _cached(q, decide.to_json(decide.public_profile(*found, _site_key(), q.prefix)), JSON, MR)
 
 
 def _no_header(_name: str) -> None:
@@ -213,18 +243,19 @@ def _origin(q: _Req) -> str:
 async def _page(q: _Req) -> Response:
     key = assets.public_key(q.path)
     if key in ASSETS:
-        return _r(200, ASSETS[key],
-                  {"content-type": TYPES.get(Path(key).suffix, "application/octet-stream"),
-                                        "cache-control": MR})
+        etag = ASSET_ETAGS[key]
+        cc = IMM if q.query("v") == etag[1:-1] else MR
+        return _cached(q, ASSETS[key], TYPES.get(Path(key).suffix, "application/octet-stream"), cc,
+                       etag=etag, gz=ASSET_GZ.get(key))
     # A Custom Domain is one Profile's: `/p/<other>` there stays two segments (no page), never another Profile.
     kind, custom = await q.site()
     prefix = q.prefix if kind != "custom" else ""
     req = decide.resolve_profile_request(kind, custom, q.url_path if prefix else q.full_path, prefix)
     if req is not None and req["username"] == "" and req["trackingCode"] is None:
-        return _landing(200)
+        return _cached(q, LANDING, HTML, MR, etag=ASSET_ETAGS["landing.html"], gz=ASSET_GZ.get("landing.html"))
     page = decide.bootstrap_page(PREFIXED_INDEX_HTML if prefix else INDEX_HTML, req, prefix)
     page = decide.with_meta(page, decide.page_meta(await _meta_profile(req), _origin(q), prefix)).encode("utf-8")
-    return _r(200, page, {"content-type": HTML, "cache-control": MR})
+    return _cached(q, page, HTML, MR)
 
 
 async def _dispatch(q: _Req) -> Response:

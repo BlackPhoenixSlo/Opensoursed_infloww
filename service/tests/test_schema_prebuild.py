@@ -361,6 +361,41 @@ def test_prebuild_sets_idle_io_priority_on_linux() -> None:
     assert out.stdout.strip().splitlines() == ["3", "3"], out.stdout
 
 
+def test_prebuild_skips_house_unique_index_then_boot_builds_it() -> None:
+    day = "2026-12-18"
+    _sql(
+        "DROP INDEX IF EXISTS uq_grok_daily_cost_house",
+        f"DELETE FROM grok_daily_cost WHERE day = '{day}'",
+        "INSERT INTO grok_daily_cost (day, account_id, provider, cost_cents, call_count, is_capped, updated_at) "
+        f"VALUES ('{day}', NULL, 'chat', 300, 2, 0, '2026-12-18 10:00:00'), "
+        f"('{day}', NULL, 'chat', 400, 3, 0, '2026-12-18 11:00:00')",
+    )
+    try:
+        out = _cli(_harness.DB_PATH)
+        assert out.returncode == 0, out.stdout + out.stderr
+        c = sqlite3.connect(f"file:{_harness.DB_PATH}?mode=ro", uri=True)
+        try:
+            ixs = {r[1] for r in c.execute("pragma index_list(grok_daily_cost)")}
+        finally:
+            c.close()
+        assert "uq_grok_daily_cost_house" not in ixs, ixs
+
+        asyncio.run(init_db())
+        c = sqlite3.connect(f"file:{_harness.DB_PATH}?mode=ro", uri=True)
+        try:
+            ixs_after = {r[1] for r in c.execute("pragma index_list(grok_daily_cost)")}
+            rows = c.execute(
+                "SELECT cost_cents, call_count FROM grok_daily_cost WHERE day = ? AND account_id IS NULL AND provider = 'chat'",
+                (day,),
+            ).fetchall()
+        finally:
+            c.close()
+        assert "uq_grok_daily_cost_house" in ixs_after, ixs_after
+        assert rows == [(700, 5)], rows
+    finally:
+        _sql(f"DELETE FROM grok_daily_cost WHERE day = '{day}'")
+
+
 def main() -> int:
     cases = [v for k, v in globals().items() if k.startswith("test_") and callable(v)]
     for case in cases:

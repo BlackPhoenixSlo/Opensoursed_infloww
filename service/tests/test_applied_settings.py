@@ -8,7 +8,7 @@ import asyncio  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
-from datetime import datetime  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
 import accounts as account_registry  # noqa: E402
@@ -135,6 +135,25 @@ def case_owner_reads_its_agency_and_is_never_role_checked():
 
 def case_owner_naming_its_own_creator_adds_translation_state():
     assert _applied(OWNER_A, "creator_a") == {**_applied(OWNER_A), "messaging": {"ai_translation": True}}
+
+
+def case_timed_creator_switch_turns_itself_off_once_its_days_pass():
+    meta_path = account_registry.account_dir(IDS["creator_b"]) / "meta.json"
+    try:
+        r = OWNER_B.patch(f"/admin/accounts/{IDS['creator_b']}", json={"translate": True, "translate_days": 3})
+        assert r.status_code == 200, r.text
+        until = r.json()["account"]["translate_until"]
+        assert until > account_registry._utc_now(), until
+        assert _applied(OWNER_B, "creator_b")["messaging"]["ai_translation"] is True
+        meta = json.loads(meta_path.read_text())
+        meta_path.write_text(json.dumps({**meta, "translate_until": "2000-01-01T00:00:00Z"}))
+        assert _applied(OWNER_B, "creator_b")["messaging"]["ai_translation"] is False
+        assert OWNER_B.patch(f"/admin/accounts/{IDS['creator_b']}", json={"translate_days": 0}).status_code == 422
+        _switch(OWNER_B, "creator_b", True)
+        assert "translate_until" not in json.loads(meta_path.read_text())
+        assert _applied(OWNER_B, "creator_b")["messaging"]["ai_translation"] is True
+    finally:
+        _switch(OWNER_B, "creator_b", True)
 
 
 def case_chatter_reads_its_agency_and_its_own_role():
@@ -654,6 +673,24 @@ def case_chatter_patch_cannot_flip_the_creator_switch():
     r = CHATTER_B.patch(f"/admin/accounts/{IDS['creator_b']}", json={"translate": False})
     assert r.status_code == 200, f"{r.status_code} {r.text}"
     assert account_registry.translate_on(IDS["creator_b"])
+
+
+def case_chatter_turns_an_off_switch_on_for_three_days_only():
+    path = f"/admin/accounts/{IDS['creator_b']}"
+    try:
+        r = CHATTER_B.patch(path, json={"translate": True})
+        assert "translate_until" not in r.json()["account"], r.text
+        _switch(OWNER_B, "creator_b", False)
+        r = CHATTER_B.patch(path, json={"translate": True, "translate_days": 300})
+        assert r.status_code == 200, r.text
+        until = r.json()["account"]["translate_until"]
+        assert account_registry._utc_now() < until <= (
+            datetime.now(timezone.utc) + timedelta(days=3, minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), until
+        assert account_registry.translate_on(IDS["creator_b"])
+        r = CHATTER_B.patch(path, json={"translate": True, "translate_days": 300})
+        assert r.json()["account"]["translate_until"] == until, r.text
+    finally:
+        _switch(OWNER_B, "creator_b", True)
 
 
 def case_upsert_without_translate_keeps_the_stored_switch():
