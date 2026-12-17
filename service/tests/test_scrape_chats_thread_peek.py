@@ -292,4 +292,54 @@ async def case_onlyfans_sweep_still_reads_threads():
     assert out["chats_failed"] == 0, out
 
 
+async def case_onlyfans_sweep_skips_unchanged_and_heals_edited_or_stale():
+    from datetime import timedelta
+    aid = "acc_of_skip_unchanged"
+    await _seed(aid)
+    now = datetime.utcnow()
+    recent = now - timedelta(minutes=30)
+    stale = now - timedelta(hours=7)
+    rooms = [
+        {"withUser": {"id": 81001, "username": "f1"}, "isMutedNotifications": False, "lastMessage": _last(101, 81001, "same")},
+        {"withUser": {"id": 81002, "username": "f2"}, "isMutedNotifications": False, "lastMessage": _last(202, 81002, "new msg")},
+        {"withUser": {"id": 81003, "username": "f3"}, "isMutedNotifications": False, "lastMessage": _last(301, 81003, "edited text")},
+        {"withUser": {"id": 81004, "username": "f4"}, "isMutedNotifications": False, "lastMessage": _last(401, 81004, "old heal")},
+        {"withUser": {"id": 81005, "username": "f5"}, "isMutedNotifications": True, "lastMessage": _last(501, 81005, "muted flip")},
+    ]
+    async with get_session() as s:
+        s.add_all([
+            Fan(account_id=aid, fan_id=81001, of_username="f1", is_muted=False),
+            Fan(account_id=aid, fan_id=81002, of_username="f2", is_muted=False),
+            Fan(account_id=aid, fan_id=81003, of_username="f3", is_muted=False),
+            Fan(account_id=aid, fan_id=81004, of_username="f4", is_muted=False),
+            Fan(account_id=aid, fan_id=81005, of_username="f5", is_muted=False),
+            ScrapeHistory(account_id=aid, fan_id=81001, last_message_id=101, last_message_text="same", last_scrape_at=recent),
+            ScrapeHistory(account_id=aid, fan_id=81002, last_message_id=201, last_message_text="old", last_scrape_at=recent),
+            ScrapeHistory(account_id=aid, fan_id=81003, last_message_id=301, last_message_text="orig text", last_scrape_at=recent),
+            ScrapeHistory(account_id=aid, fan_id=81004, last_message_id=401, last_message_text="old heal", last_scrape_at=stale),
+            ScrapeHistory(account_id=aid, fan_id=81005, last_message_id=501, last_message_text="muted flip", last_scrape_at=recent),
+        ])
+        await s.commit()
+
+    fetched: list[int] = []
+
+    class _TrackClient(_RoomsOnlyClient):
+        def get_messages(self, chat_id, **kw) -> dict:
+            fetched.append(int(chat_id))
+            return super().get_messages(chat_id, **kw)
+
+    client = _TrackClient(rooms, thread_reads=True)
+    with _on(platforms.ONLYFANS, client):
+        out = await scrape_chats._automation_scrape_chats(aid, {}, run_id=1)
+    assert out["chats_skipped"] == 1 and out["chats_scanned"] == 5, out
+    assert sorted(fetched) == [81002, 81003, 81004, 81005], fetched
+    h1 = await _history(aid, 81001)
+    assert h1 is not None and h1.last_scrape_at == recent, "skip must not advance last_scrape_at"
+    h4 = await _history(aid, 81004)
+    assert h4 is not None and h4.last_scrape_at > stale, "stale chat healed and stamped"
+    async with get_session() as s:
+        f5 = await s.get(Fan, (aid, 81005))
+    assert f5 is not None and f5.is_muted is True, f5
+
+
 _harness.run()

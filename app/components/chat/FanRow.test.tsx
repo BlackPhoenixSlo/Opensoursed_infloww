@@ -136,14 +136,14 @@ describe("FanRow", () => {
     expect(row()).toHaveTextContent("Hello there");
   });
 
-  it("no 🔒 on our free text that OF flags lockedText; a PPV's 🔒 explains itself on hover", () => {
+  it("no 🔒 on our free text that OF flags lockedText; hover shows the whole message, a PPV's 🔒 explained", () => {
     const me = { id: Number(ACCOUNT_ID), name: "Me" };
     renderRow({ chat: { ...CHAT, lastMessage: { ...CHAT.lastMessage, id: 9001, text: "hellooo", fromUser: me, isFree: true, lockedText: true } } });
-    expect(within(row()).getByText("you: hellooo")).not.toHaveAttribute("title");
+    expect(within(row()).getByText("you: hellooo")).toHaveAttribute("title", "hellooo");
 
     cleanup();
     renderRow({ chat: { ...CHAT, lastMessage: { ...CHAT.lastMessage, id: 9002, text: "new set", fromUser: me, isFree: false, mediaCount: 3 } } });
-    expect(within(row()).getByText("you: 🔒 new set")).toHaveAttribute("title", "🔒 paid message (PPV)");
+    expect(within(row()).getByText("you: 🔒 new set")).toHaveAttribute("title", "🔒 paid message (PPV)\nnew set");
   });
 
   it("puts aria-current=\"true\" on the selected row", () => {

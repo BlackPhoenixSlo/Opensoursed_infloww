@@ -538,6 +538,8 @@ class _Transport:
             r = self._proxy_retry(
                 lambda: self.http.get("https://api.ipify.org", timeout=timeout_s),
                 what="egress-ip")
+            rx, tx = of_call_counter.response_bytes(r)
+            of_call_counter.record_bytes(rx, tx, proxied=bool(self.proxy_url))
             if r.ok:
                 return r.text.strip()
         except Exception:
@@ -570,6 +572,8 @@ class _Transport:
                 },
                 timeout=self.timeout_s,
             ), what="x-hash", policy=policy, write=write)
+            rx, tx = of_call_counter.response_bytes(r)
+            of_call_counter.record_bytes(rx, tx, proxied=bool(self.proxy_url))
             r.raise_for_status()
             self._x_hash = r.text.strip()
         except BaseException as e:
@@ -692,7 +696,9 @@ class _Transport:
                 except Exception:
                     of_call_counter.record(self.account_id, method, url, None)
                     raise
-            of_call_counter.record(self.account_id, method, url, r.status_code)
+            rx, tx = of_call_counter.response_bytes(r)
+            of_call_counter.record(self.account_id, method, url, r.status_code,
+                                   rx_bytes=rx, tx_bytes=tx, proxied=bool(self.proxy_url))
             try:
                 rev_hdr = r.headers.get("x-of-rev") or r.headers.get("X-OF-Rev")
                 if rev_hdr:

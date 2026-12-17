@@ -816,7 +816,7 @@ function salesStats(block: HTMLElement): string[][] {
 }
 
 function pillsOf(chart: HTMLElement): string[] {
-  return within(chart).queryAllByTitle(/^(Bought|Locked) /).map((p) => p.getAttribute("title")!.split("\n")[0]);
+  return within(chart).queryAllByText(/^(Bought|Locked), /).map((s) => s.parentElement!.textContent!.replace(/, .*\d{4}, /, " "));
 }
 
 describe("Fan drawer media paging", () => {
@@ -832,18 +832,19 @@ describe("Fan drawer media paging", () => {
   }
 
   it.each([
-    ["two unsold with a cursor", [UNSOLD_MEDIA, { ...UNSOLD_MEDIA, id: 602 }], true, true],
-    ["one unsold without a cursor", [UNSOLD_MEDIA], false, false],
-  ] as const)("opening with %s fetches only the first page", async (_name, list, hasMore, expectOlder) => {
+    ["two unsold with a cursor", [UNSOLD_MEDIA, { ...UNSOLD_MEDIA, id: 602 }], true],
+    ["one unsold without a cursor", [UNSOLD_MEDIA], false],
+  ] as const)("opening with %s fetches only the first page and charts each as Locked", async (_name, list, hasMore) => {
     const fetches = mockGallery([...list], hasMore);
     renderInsights();
     await openChart();
-    await screen.findByText(expectOlder ? "No bought PPVs loaded yet." : "No PPVs bought yet.");
+    const chart = screen.getByRole("group", { name: "PPV timeline" });
+    await waitFor(() => expect(pillsOf(chart)).toEqual(list.map(() => "Locked $15.00")));
     expect(fetches).toHaveBeenCalledTimes(1);
-    expect(screen.queryAllByRole("button", { name: "Older" })).toHaveLength(Number(expectOlder));
+    expect(screen.queryByRole("button", { name: "Older" })).toBeNull();
   });
 
-  it("plots ledger sales older than the loaded chat media, instead of No bought PPVs loaded yet", async () => {
+  it("plots ledger sales older than the loaded chat media beside the locked ones, the ledger one on an if tile", async () => {
     mediaWire.enabled = true;
     relayGet.mockImplementation(async (path: string) => {
       if (!path.includes("/media?")) return {};
@@ -854,33 +855,56 @@ describe("Fan drawer media paging", () => {
     sales.items = [{ ...SALE, message_id: 99, price_cents: 6900, purchased_at: "2025-11-01T00:00:00Z" }];
     renderInsights();
     await openChart();
-    const chart = (await screen.findAllByRole("group", { name: "PPV timeline" }))[0];
-    await within(chart).findByRole("button", { name: "Older" });
-    expect(pillsOf(chart)).toEqual(["Bought $69.00"]);
-    expect(within(chart).queryByText("No bought PPVs loaded yet.")).toBeNull();
+    const chart = screen.getByRole("group", { name: "PPV timeline" });
+    await waitFor(() => expect(pillsOf(chart)).toEqual(["Bought $69.00", "Locked $15.00", "Locked $15.00"]));
+    expect(within(chart).getByRole("button", { name: "Preview the $69.00 PPV" }).textContent).toBe("if");
+    expect(within(chart).queryByText("No PPVs loaded yet.")).toBeNull();
   });
 
-  it("fetches the next cursor when Older is clicked", async () => {
-    const fetches = mockGallery([UNSOLD_MEDIA, { ...UNSOLD_MEDIA, id: 602 }], true);
+  it("opening the chart, dragging it to its oldest edge and closing it fetches nothing and leaves the Sales list as it was", async () => {
+    mediaWire.enabled = true;
+    const fetches = vi.fn(async (path: string) => new URL(path, "http://local.test").searchParams.has("last_id")
+      ? { list: [{ ...UNSOLD_MEDIA, id: 603, price: 189.98, createdAt: "2026-01-09T00:00:00Z" }], hasMore: false }
+      : { list: [UNSOLD_MEDIA, { ...UNSOLD_MEDIA, id: 602 }], hasMore: true, nextLastId: "older" });
+    relayGet.mockImplementation((path: string) => path.includes("/media?") ? fetches(path) : Promise.resolve({}));
     renderInsights();
-    await openChart();
-    await userEvent.click(await screen.findByRole("button", { name: "Older" }));
-    expect(fetches).toHaveBeenCalledTimes(2);
-    expect(fetches.mock.calls[1][0]).toContain("last_id=older");
+    await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
+    const section = screen.getByRole("region", { name: "Sales" });
+    await within(section).findByRole("button", { name: "Load more from server" });
+    await settled();
+    const before = section.textContent;
+    expect(before).toContain("$15.00");
+
+    await userEvent.click(screen.getByRole("button", { name: "See chart" }));
+    const modal = screen.getByRole("dialog", { name: "Spending habits" });
+    expect(section.textContent).toBe(before);
+    const scroller = within(modal).getByTestId("ppv-chart-scroll");
+    fireEvent.pointerDown(scroller, { pointerType: "mouse", button: 0, clientX: 0 });
+    fireEvent.pointerMove(scroller, { pointerType: "mouse", clientX: 40 });
+    fireEvent.pointerUp(scroller, { pointerType: "mouse", clientX: 40 });
+    await settled();
+    expect(section.textContent).toBe(before);
+    await userEvent.click(within(modal).getByRole("button", { name: "Close" }));
+    await settled();
+
+    expect(screen.queryByRole("dialog", { name: "Spending habits" })).toBeNull();
+    expect(fetches).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("region", { name: "Sales" }).textContent).toBe(before);
+    expect(before).not.toContain("$189.98");
   });
 
-  it("shows Retry with partial points and fallback stats when loading the next cursor fails", async () => {
+  it("shows Retry with partial points and fallback stats when the Sales list's next cursor fails", async () => {
     const fetches = mockGallery([UNSOLD_MEDIA], true, true);
     sales.currency = null;
     insights.current = { ppv_recent: { count: 4, bought: 1, buy_rate_pct: 25, highest_cents: 30, lowest_cents: 5, currency: "CLP" } };
     renderInsights();
-    await openChart();
-    await userEvent.click(await screen.findByRole("button", { name: "Older" }));
-    await screen.findByText(/Couldn't load PPVs/);
-    expect(fetches).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load more from server" }));
+    await waitFor(() => expect(fetches).toHaveBeenCalledTimes(2));
+    await userEvent.click(screen.getByRole("button", { name: "See chart" }));
     const chart = screen.getByRole("group", { name: "PPV timeline" });
-    expect(within(chart).queryByText("Max:")).toBeNull();
-    expect(pillsOf(chart)).toEqual([]);
+    await within(chart).findByText(/Couldn't load PPVs/);
+    expect(pillsOf(chart)).toEqual(["Locked —"]);
     expect(salesStats(screen.getByRole("region", { name: "Sales" }))).toEqual([
       ["Buy rate: 1/4 (25%)"], ["Highest price", "CLP\u00a030"], ["Lowest price", "CLP\u00a05"],
     ]);
@@ -898,9 +922,10 @@ describe("Fan drawer media paging", () => {
     relayGet.mockImplementation((path: string) => path.includes("/media?") ? fetches(path) : Promise.resolve({}));
     renderInsights();
     await openChart();
-    await screen.findByRole("button", { name: "Older" });
+    await screen.findByText("No PPVs loaded yet.");
     expect(fetches).toHaveBeenCalledTimes(1);
     expect(fetches.mock.calls[0][0]).toContain("limit=50");
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Spending habits" })).getByRole("button", { name: "Close" }));
     await userEvent.click(screen.getByRole("button", { name: "Load more from server" }));
     expect(fetches).toHaveBeenCalledTimes(2);
   });
@@ -930,31 +955,38 @@ describe("Fan drawer media paging", () => {
 });
 
 describe("Fan insights PPV timeline", () => {
-  it.each([true, false])("charts no locked PPV and no sent-price range (history loaded=%s)", async (historyLoaded) => {
+  it.each([true, false])("charts a locked PPV in the locked colour (history loaded=%s)", async (historyLoaded) => {
     sales.unsold = true;
     sales.historyLoaded = historyLoaded;
-    sales.currency = null;
-    insights.current = { ppv_recent: { count: 1, bought: 0, buy_rate_pct: 0, highest_cents: 15, lowest_cents: 15, currency: "CLP" } };
+    insights.current = { ppv_recent: { count: 1, bought: 0, buy_rate_pct: 0, highest_cents: 1500, lowest_cents: 1500, currency: "USD" } };
     renderInsights();
     await openChart();
     const chart = screen.getByRole("group", { name: "PPV timeline" });
-    expect(pillsOf(chart)).toEqual([]);
-    expect(within(chart).queryByText("Max:")).toBeNull();
+    expect(pillsOf(chart)).toEqual(["Locked $15.00"]);
+    const pill = within(chart).getByText(/^Locked, /).parentElement!;
+    expect(pill.className).toContain("--inf-ppv-locked");
+    expect(within(chart).getByText("Max:").textContent).toBe("Max: $15");
   });
 
-  it("the Sales chart plots only bought PPVs under their Max and Min; with nothing bought the empty text shows", async () => {
+  it("the Sales chart plots every PPV, bought and locked, under their Max and Min, a hover tip naming its media and text; with none sent the empty text shows", async () => {
     sales.seeded = true;
     sales.unsold = true;
     renderInsights();
     await openChart();
     const chart = screen.getByRole("group", { name: "PPV timeline" });
 
-    expect(pillsOf(chart)).toEqual(["Bought $10.00"]);
-    expect(within(chart).getByText("Max:").textContent).toBe("Max: $10");
+    expect(pillsOf(chart)).toEqual(["Bought $10.00", "Locked $15.00"]);
+    expect(within(chart).getByText(/^Bought, /).parentElement!.className).toContain("--inf-ppv-bought");
+    expect(within(chart).getByText("Max:").textContent).toBe("Max: $15");
     expect(within(chart).getByText("Min:").textContent).toBe("Min: $10");
     expect(within(chart).getByText("Jan 2, 2026")).toBeTruthy();
-    expect(within(chart).queryByText("Jan 5, 2026")).toBeNull();
+    expect(within(chart).getByText("Jan 5, 2026")).toBeTruthy();
     expect(within(chart).getByRole("button", { name: "Preview the $10.00 PPV" })).toBeTruthy();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await userEvent.hover(within(chart).getByRole("button", { name: "Preview the $15.00 PPV" }));
+    expect(screen.getByRole("tooltip").textContent).toBe("Photo1unsold pitch");
+    await userEvent.unhover(within(chart).getByRole("button", { name: "Preview the $15.00 PPV" }));
+    expect(screen.queryByRole("tooltip")).toBeNull();
     cleanup();
     qc.clear();
 
@@ -965,8 +997,56 @@ describe("Fan insights PPV timeline", () => {
     expect(within(screen.getByRole("region", { name: "Spending behavior" })).queryByRole("group", { name: "PPV timeline" })).toBeNull();
     await openChart();
     const emptyChart = screen.getByRole("group", { name: "PPV timeline" });
-    expect(within(emptyChart).getByText("No PPVs bought yet.")).toBeTruthy();
+    expect(within(emptyChart).getByText("No PPVs sent yet.")).toBeTruthy();
     expect(within(emptyChart).queryByTestId("ppv-chart-scroll")).toBeNull();
+  });
+});
+
+describe("Fan insights Spending habits modal", () => {
+  it("Esc closes the Media preview opened from the chart first, then Spending habits, and Fan insights stays", async () => {
+    sales.seeded = true;
+    renderInsights();
+    await openChart();
+    const modal = screen.getByRole("dialog", { name: "Spending habits" });
+    await userEvent.click(within(modal).getByRole("button", { name: "Preview the $10.00 PPV" }));
+    const media = await screen.findByRole("dialog", { name: "Media" });
+    expect(modal.contains(media)).toBe(false);
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Media" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Spending habits" })).toBeTruthy();
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Spending habits" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Fan insights" })).toBeTruthy();
+  });
+
+  it("closes when the fan or account changes or the drawer closes, and stays closed on return", async () => {
+    sales.seeded = true;
+    const { rerender } = renderInsights();
+    const drawer = (props: { open?: boolean; accountId?: string; fanId?: number }) => (
+      <FanDrawer open={props.open ?? true} onClose={vi.fn()} accountId={props.accountId ?? "acct-a"} fanId={props.fanId ?? 7} chat={CHAT} />
+    );
+    const habits = () => screen.queryByRole("dialog", { name: "Spending habits" });
+
+    await openChart();
+    expect(habits()).toBeTruthy();
+    rerender(drawer({ fanId: 8 }));
+    expect(habits()).toBeNull();
+    rerender(drawer({}));
+    expect(habits()).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "See chart" }));
+    rerender(drawer({ accountId: "acct-b" }));
+    expect(habits()).toBeNull();
+    rerender(drawer({}));
+    expect(habits()).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "See chart" }));
+    rerender(drawer({ open: false }));
+    expect(habits()).toBeNull();
+    rerender(drawer({}));
+    expect(habits()).toBeNull();
   });
 });
 

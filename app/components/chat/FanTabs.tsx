@@ -280,9 +280,7 @@ export function FanTabs({
               className={cn(
                 G.tab,
                 "inline-flex flex-none items-center whitespace-nowrap",
-                active
-                  ? cn("bg-accent/15 border-accent/55 text-fg inset-shadow-accent", G.tabActive)
-                  : "bg-[var(--inf-fan-tab,var(--color-panel))] border-border text-fg-dim hover:bg-bg-elev-1 hover:text-fg",
+                active ? "bg-[var(--inf-fan-tab-on,var(--color-bg-elev-2))] text-fg" : "bg-[var(--inf-fan-tab,var(--color-panel))] text-fg-dim hover:bg-[var(--inf-fan-tab-on,var(--color-bg-elev-2))] hover:text-fg",
               )}
             >
               <FanOnlineDot
@@ -308,7 +306,7 @@ export function FanTabs({
                 onPointerDown={preloadChatSurface}
                 onClick={() => { if (!switchDisabled) onActivate(t); }}
                 title={switchDisabled && lockedTitle ? lockedTitle : `${t.name} · ${creatorName(t.accountId)}`}
-                className={cn(O.tabPick, "flex min-w-0 items-center disabled:opacity-50 disabled:cursor-not-allowed")}
+                className={cn(O.tabPick, "flex flex-1 min-w-0 items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed")}
               >
                 {showCreatorAvatar && (
                   <span
@@ -342,7 +340,7 @@ export function FanTabs({
                 // Sibling of the tab, not nested: a button cannot nest in a button.
                 aria-label={`Close ${t.name}`}
                 title={closeDisabled && lockedTitle ? lockedTitle : "Close tab"}
-                className={cn(G.close, "flex-none opacity-50 hover:opacity-100 hover:bg-white/15 disabled:opacity-25 disabled:cursor-not-allowed")}
+                className={cn(G.close, "flex-none inline-flex items-center justify-center bg-[var(--inf-tab-close,var(--color-muted))] text-[var(--inf-tab-close-x,var(--color-bg))] hover:brightness-125 disabled:opacity-40 disabled:cursor-not-allowed")}
               >
                 <span aria-hidden>✕</span>
               </button>

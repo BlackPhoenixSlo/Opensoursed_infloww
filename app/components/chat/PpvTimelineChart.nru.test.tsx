@@ -55,7 +55,6 @@ describe("PpvTimelineChart avoids synchronous forced layout on commit (NRU)", ()
         onRetry={vi.fn()}
         hasOlder={false}
         fetching={false}
-        onOlder={vi.fn()}
         onOpenMedia={vi.fn()}
       />,
     );
@@ -92,7 +91,6 @@ describe("PpvTimelineChart avoids synchronous forced layout on commit (NRU)", ()
         onRetry={vi.fn()}
         hasOlder={false}
         fetching={false}
-        onOlder={vi.fn()}
         onOpenMedia={vi.fn()}
       />,
     );
@@ -120,7 +118,6 @@ describe("PpvTimelineChart avoids synchronous forced layout on commit (NRU)", ()
         onRetry={vi.fn()}
         hasOlder={false}
         fetching={false}
-        onOlder={vi.fn()}
         onOpenMedia={vi.fn()}
       />,
     );
@@ -144,7 +141,6 @@ describe("PpvTimelineChart avoids synchronous forced layout on commit (NRU)", ()
         onRetry={vi.fn()}
         hasOlder={false}
         fetching={false}
-        onOlder={vi.fn()}
         onOpenMedia={vi.fn()}
       />,
     );

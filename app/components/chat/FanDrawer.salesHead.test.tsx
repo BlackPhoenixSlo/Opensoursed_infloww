@@ -78,7 +78,7 @@ describe("FanDrawer Sales head", () => {
     expect(screen.queryByRole("button", { name: "Full history ↗" })).toBeNull();
   });
 
-  it("the Sales head reads PPV timeline with See chart, which shows and hides the full chart", async () => {
+  it("the Sales head reads PPV timeline with See chart, which opens the Spending habits modal that Close and Esc close", async () => {
     const user = userEvent.setup();
     renderDrawer();
     await user.click(await screen.findByRole("tab", { name: "Sales" }));
@@ -87,16 +87,25 @@ describe("FanDrawer Sales head", () => {
     expect(within(pane).getByRole("heading", { level: 2 }).textContent).toBe("PPV timeline");
     expect(within(pane).queryByRole("heading", { name: "Sales" })).toBeNull();
     const see = within(pane).getByRole("button", { name: "See chart" });
-    expect(see.getAttribute("aria-expanded")).toBe("false");
-    expect(within(pane).queryByRole("group", { name: "PPV timeline" })).toBeNull();
+    expect(see.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(screen.queryByRole("group", { name: "PPV timeline" })).toBeNull();
 
     await user.click(see);
-    expect(see.getAttribute("aria-expanded")).toBe("true");
-    const chart = within(pane).getByRole("group", { name: "PPV timeline" });
+    const modal = screen.getByRole("dialog", { name: "Spending habits" });
+    expect(pane.contains(modal)).toBe(false);
+    expect(within(pane).queryByRole("group", { name: "PPV timeline" })).toBeNull();
+    const chart = within(modal).getByRole("group", { name: "PPV timeline" });
     expect(within(chart).getByRole("button", { name: "Preview the $10.00 PPV" })).toBeTruthy();
+    expect(within(modal).getByRole("list", { name: "Legend" }).textContent).toBe("BoughtLocked");
+
+    await user.click(within(modal).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Spending habits" })).toBeNull();
 
     await user.click(see);
-    expect(within(pane).queryByRole("group", { name: "PPV timeline" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Spending habits" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Spending habits" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Fan insights" })).toBeTruthy();
   });
 
   it("the Sales head title never truncates beside See chart", async () => {

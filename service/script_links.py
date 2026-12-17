@@ -117,13 +117,46 @@ def _linked() -> Any:
 
 
 async def script_stats(account_id: str) -> list[dict[str, int]]:
+    import read_cache
+
+    lacks_linkage = platforms.lacks_for_account(account_id, platforms.Lack.PURCHASE_LINKAGE)
+    tables = ("saved_replies",) if lacks_linkage else ("saved_replies", "messages", "transactions.core")
+    ckey = ("script_stats", account_id, lacks_linkage)
+    hit, cached = read_cache.get(tables, ckey, account_id=account_id)
+    if hit:
+        return [dict(r) for r in cached]
+    st = read_cache.stamp(tables, account_id=account_id)
+
+    sends_tables = ("saved_replies",)
+    sends_key = ("script_stats_sends", account_id)
+    sends_hit, sends_cached = read_cache.get(sends_tables, sends_key, account_id=account_id)
+    sends_st = None if sends_hit else read_cache.stamp(sends_tables, account_id=account_id)
+
+    pairs_tables = ("transactions.core",)
+    pairs_key = ("script_stats_pairs", account_id)
+    pairs_hit, pairs_cached = (True, ({}, frozenset())) if lacks_linkage else read_cache.get(
+        pairs_tables, pairs_key, account_id=account_id,
+    )
+    pairs_st = None if pairs_hit else read_cache.stamp(pairs_tables, account_id=account_id)
+
     linked = _linked()
     async with get_session() as s:
-        sends = dict((await s.execute(select(SavedReply.id, SavedReply.sent_count)
-                                      .where(SavedReply.account_id == account_id))).all())
+        if sends_hit:
+            sends = dict(sends_cached)
+        else:
+            sends = dict((await s.execute(select(SavedReply.id, SavedReply.sent_count)
+                                          .where(SavedReply.account_id == account_id))).all())
+            read_cache.store(sends_tables, sends_key, dict(sends), sends_st, account_id=account_id)
         sales: dict[int, list[int]] = {}
-        if not platforms.lacks_for_account(account_id, platforms.Lack.PURCHASE_LINKAGE):
-            ledger_status, paired = await _receipt_pairs(s, account_id)
+        if not lacks_linkage:
+            if pairs_hit:
+                ledger_status, paired = pairs_cached
+            else:
+                ledger_status, paired = await _receipt_pairs(s, account_id)
+                read_cache.store(
+                    pairs_tables, pairs_key, (dict(ledger_status), frozenset(paired)),
+                    pairs_st, account_id=account_id,
+                )
             rows = await s.execute(select(
                 Message.saved_reply_id, Message.price_cents, Message.is_paid, Message.purchased_at,
                 T.id, T.kind, T.amount_cents, T.status,
@@ -142,6 +175,7 @@ async def script_stats(account_id: str) -> list[dict[str, int]]:
         n = int(sends[rid] or 0)
         if n or paid:
             out.append({"id": rid, "sends": n, "paid_sends": paid, "buys": buys, "revenue_cents": cents})
+    read_cache.store(tables, ckey, [dict(r) for r in out], st, account_id=account_id)
     return out
 
 

@@ -14,7 +14,7 @@ from sqlalchemy.sql.elements import TextClause
 
 from db import engine as db_engine
 
-TTL_S = min(15.0, float(os.environ.get("CHATTERLY_PERMISSION_CACHE_TTL_S", "15")))
+TTL_S = min(45.0, float(os.environ.get("CHATTERLY_PERMISSION_CACHE_TTL_S", "45")))
 SEND_GATE_TTL_S = min(120.0, float(os.environ.get("CHATTERLY_SEND_GATE_CACHE_TTL_S", "60")))
 MAX_ENTRIES = 4096
 TABLES = frozenset({

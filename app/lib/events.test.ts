@@ -735,4 +735,12 @@ describe("NIZ count guard: deadline stale timer and no hidden rAF", () => {
     expect(FakeEventSource.all[1].url).toContain("last_event_id=e1.1");
     eventBus.unwatch();
   });
+
+  it("does not throw when EventSource is undefined and a deferred open fires", async () => {
+    vi.stubGlobal("EventSource", undefined);
+    const { eventBus } = await import("./events");
+    eventBus.setScope("all");
+    expect(() => vi.advanceTimersByTime(100)).not.toThrow();
+    eventBus.unwatch();
+  });
 });

@@ -483,6 +483,11 @@ describe("NotificationToaster — tip/purchase toast href carries ?refresh=media
     const a = findChatAnchor(container, 557);
     expect(a).not.toBeNull();
     expect(a!.getAttribute("href")).toBe("/messages-pro/302/557?fanTab=Newsub");
+    const close = within(a!).getByRole("button", { name: "Dismiss" });
+    expect(close.className).not.toMatch(/opacity-0/);
+    const ring = within(close).getByTestId("toast-countdown");
+    expect(ring.getAttribute("class")).toContain("animate-toast-countdown");
+    expect((ring as unknown as SVGElement).style.animationDuration).toBe("8000ms");
   });
 });
 

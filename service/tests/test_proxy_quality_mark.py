@@ -1190,6 +1190,34 @@ def case_custom_failover_retries_only_for_dead_marks_in_its_own_group():
     assert lines.count(retry.format(a)) == 1, lines
 
 
+def case_clean_live_bound_proxy_skips_speed_and_health_probes_until_window_or_error():
+    pool = _pool(3)
+    bound_lbl = pool[0]
+    proxies.assign_account(bound_lbl, "acct-live-1")
+    proxy_health._last_ok.clear()
+    with _Watch():
+        with _Speed() as sp:
+            assert _pass() is not None
+            assert bound_lbl in sp.probed
+        _advance(1800)
+        proxy_health.record(bound_lbl, True)
+        with _Speed() as sp:
+            assert proxy_quality.speed_pass(clock=_clock) is not None
+            assert bound_lbl not in sp.probed, sp.probed
+        proxy_health._step_if_listed(proxies.get_by_label(bound_lbl), trace={"ok": True, "ip": "1.2.3.4", "geo": "US"})
+        assert bound_lbl not in [p["label"] for p in proxy_health.probe_targets()]
+        proxy_health.record(bound_lbl, False, "ProxyError")
+        assert bound_lbl in [p["label"] for p in proxy_health.probe_targets()]
+        with _Speed() as sp:
+            assert _pass() is not None
+            assert bound_lbl in sp.probed, sp.probed
+        _advance(int(proxy_quality.CLEAN_LIVE_SKIP_S) + 10)
+        proxy_health.record(bound_lbl, True)
+        with _Speed() as sp:
+            assert proxy_quality.speed_pass(clock=_clock) is not None
+            assert bound_lbl in sp.probed, sp.probed
+
+
 if __name__ == "__main__":
     with legacy_shared_proxies():
         _harness.run()

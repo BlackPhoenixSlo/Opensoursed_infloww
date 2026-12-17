@@ -67,7 +67,7 @@ def _db_path() -> str:
 
 
 def case_tier_ttls_and_global_zero_disable():
-    assert permission_cache.TTL_S == 15.0
+    assert permission_cache.TTL_S == 45.0
     send_gate_ttl = getattr(permission_cache, "SEND_GATE_TTL_S", None)
     assert send_gate_ttl is not None and 60.0 <= send_gate_ttl <= 120.0, send_gate_ttl
     assert read_cache.TTL_S == 300.0
@@ -373,7 +373,7 @@ def case_cascade_and_unparsed_writes_reach_table_caches():
         assert webhook_dispatch._ai_cfg_cache.get(("n2",)) is None, f"{stmt} left ai_config cache stale"
 
 
-def case_post_15s_monotonic_count_guard_nonsecurity_stays_cached_while_security_expires():
+def case_post_45s_monotonic_count_guard_nonsecurity_stays_cached_while_security_expires():
     import time as _time
     import permissions
 
@@ -406,7 +406,7 @@ def case_post_15s_monotonic_count_guard_nonsecurity_stays_cached_while_security_
         asyncio.run(scrape_chats.save_thread_page(AID, fan_id, AID, [page_row]))
         asyncio.run(messages.reconcile_chats_from_of(AID, [chat_row]))
 
-        clock[0] = base_mono + 20.0
+        clock[0] = base_mono + 50.0
 
         _sql.clear()
         asyncio.run(job_queue.enabled_rules_snapshot())
@@ -417,7 +417,7 @@ def case_post_15s_monotonic_count_guard_nonsecurity_stays_cached_while_security_
         non_auth = [q for q in _sql if "from users" not in q.lower()]
         assert len(non_auth) == 0, f"non-security caches expired at +20s: {non_auth}"
 
-        assert permission_cache.get(("roles", OWNER_A_ID)) is None, "security roles cache must expire at 15s"
+        assert permission_cache.get(("roles", OWNER_A_ID)) is None, "security roles cache must expire at 45s"
 
 
 def case_security_cross_process_freshness_unchanged_at_0s():

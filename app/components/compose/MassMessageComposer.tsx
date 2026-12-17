@@ -11,7 +11,7 @@ import {
   METHOD_CAPABILITY, UNKNOWN_PLATFORM, accountPlatform, can, canMethod, isPlatform, useFallbackPlatform, type LiveCheckMethod,
 } from "@/lib/platform";
 import { CAPABILITY_HIDDEN_UNRESOLVED, accountPresentation, refusalOf } from "@/lib/capabilityPresentation";
-import { ONLINE_REFETCH_MS, onlineCountLabel, useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
+import { ONLINE_REFETCH_MS, onlineCountLabel, useOnlineRosters, useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { useSmartLists } from "@/hooks/useSmartLists";
 import { useFunnels } from "@/hooks/useFunnels";
@@ -103,6 +103,8 @@ export function MassMessageComposer({
   // Funnel steps run server-side per replying fan after the opener; inert on the live OF-queue path.
   const funnelsQ = useFunnels();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const senderIds = useMemo(() => (online ? activeAccounts.map((a) => a.id) : []), [online, activeAccounts]);
+  useOnlineRosters(senderIds);
   const onlineCountQ = useOnlineSubscribers(online && !allModels ? accountId : null, ONLINE_REFETCH_MS);
   const onlineCount = onlineCountQ.roster ? onlineCountLabel(onlineCountQ.roster) : null;
   const textRef = useRef<ComposeTextBoxHandle | null>(null);

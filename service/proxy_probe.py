@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 from of_origin import IMPERSONATE, OF_WEB_ORIGIN
+import of_call_counter
 from proxies import proxies_dict_for_requests
 
 log = logging.getLogger(__name__)
@@ -36,6 +37,9 @@ def _get(p: dict[str, Any], url: str, timeout_s: int,
         return None, out
     ttfb = r.infos.get(CurlInfo.STARTTRANSFER_TIME)
     out["ttfb_ms"] = round(ttfb * 1000) if isinstance(ttfb, (int, float)) else None
+    rx, tx = of_call_counter.response_bytes(r)
+    of_call_counter.record_bytes(rx, tx, proxied=bool(routes),
+                                 caller_name="probe:proxy_of" if impersonate else "probe:proxy_trace")
     return r, out
 
 

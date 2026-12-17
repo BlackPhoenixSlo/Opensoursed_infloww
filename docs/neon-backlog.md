@@ -24,9 +24,9 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 | 19 | C69 | 1 PR | inbound_describe refusals not persisted → same media re-described: persist refusal | describe calls on repeat media | done #2834 |
 | 20 | C21 | 1 PR | `cell_notices` reads SQLite every 2 s per Data Cell: event/longer interval | reads/min idle | done #2839 |
 | 21 | C58 | 1 PR | `service/tests` ships in deploy image: `.dockerignore` (Next standalone = later) | image MB before→after | done #2856 |
-| 22 | C85 | 1 PR | desktop/, mobile/, slop/lib, proxy-health, deploy/fleet tests run by hand only: path-triggered lanes | lane runs on a touched path | open |
-| 23 | C93 | run NFL | Flakes: 0 "red under load, green alone" tests across 3 batch suites | 3 batch suites green | open |
-| 24 | C12 C19 C20 C73 | run NSW | Background OF calls + proxy bytes per creator/hour (`of_call_counter`); count bytes first | −30% calls (g) | open |
+| 22 | C85 | 1 PR | desktop/, mobile/, slop/lib, proxy-health, deploy/fleet tests run by hand only: path-triggered lanes | lane runs on a touched path | done #2869 |
+| 23 | C93 | run NFL | Flakes: 0 "red under load, green alone" tests across 3 batch suites | 3 batch suites green | done #2878 |
+| 24 | C12 C19 C20 C73 | run NSW | Background OF calls + proxy bytes per creator/hour (`of_call_counter`); count bytes first | −30% calls (g) | done #2879–#2882 |
 | 25 | C65 C74 | run NLT | LLM $ + tokens per inbound fan turn, prefix-cache hit rate; eval unchanged | −10..−20% spend (i) | open |
 | 26 | NCL | run, measure first | Cell event-loop lag p95 / executor spills at 45 creators / 15 chatters; fix only if lag p95 >15 ms | lag p95 | open |
 | 27 | NDP | run, measure first | Chatter-visible grey time per Cell in deploy + carve; fix serial steps inside the pause only | pause s per Cell | open |

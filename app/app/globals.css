@@ -322,6 +322,8 @@ html, body {
   to   { opacity: 1; transform: translateY(0)    scale(1); }
 }
 .animate-toast-in { animation: toast-in 180ms ease-out both; }
+@keyframes toast-countdown { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 100; } }
+.animate-toast-countdown { animation: toast-countdown linear both; }
 
 /* iOS-feel motion. Sheets (the nav drawer, Fan insights, the Extras drawer)
  * slide in on `--ease-sheet`, a fixed fast-out bezier (iOS's sheet curve; the

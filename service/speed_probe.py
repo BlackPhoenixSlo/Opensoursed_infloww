@@ -39,6 +39,12 @@ def curl_get(session, url: str, routes: dict, timeout: float) -> tuple[float, in
     r = session.get(url, proxies=routes, timeout=timeout)
     body = r.content
     ms = (time.monotonic() - t) * 1000
+    try:
+        import of_call_counter
+        rx, tx = of_call_counter.response_bytes(r)
+        of_call_counter.record_bytes(rx, tx, proxied=bool(routes), caller_name="probe:speed")
+    except Exception:
+        pass
     if r.status_code != 200:
         raise HttpStatus(f"http_{r.status_code}", len(body))
     return ms, len(body), r.headers.get("cf-meta-ip")

@@ -1,5 +1,5 @@
 import type { OFChatItem } from "@/lib/relay";
-import { ofPreviewText } from "@/lib/ofRichText";
+import { ofPlainText, ofPreviewText } from "@/lib/ofRichText";
 import { sameUserId } from "@/lib/fanId";
 
 type LastMessage = NonNullable<OFChatItem["lastMessage"]>;
@@ -40,7 +40,10 @@ export function fanRowPreview(
   c: OFChatItem, s: { typing: boolean; draft: string; selected: boolean },
 ): { text: string; title?: string; typing?: true } {
   if (s.typing) return { text: "is typing…", typing: true };
-  if (s.draft && !s.selected) return { text: `[Draft] ${s.draft}` };
-  const m = c.lastMessage ? marker(c.lastMessage) : null;
-  return { text: previewText(c), title: m ? PREVIEW_MARKER_LABEL[m] : undefined };
+  if (s.draft && !s.selected) return { text: `[Draft] ${s.draft}`, title: s.draft };
+  const lm = c.lastMessage;
+  const m = lm ? marker(lm) : null;
+  const full = lm?.text ? ofPlainText(lm.text).trim() : "";
+  const title = [m ? PREVIEW_MARKER_LABEL[m] : "", full].filter(Boolean).join("\n") || undefined;
+  return { text: previewText(c), title };
 }

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 import automation_executor as ax  # noqa: E402
+import link_metrics  # noqa: E402
 import promo_create_guard  # noqa: E402
 import promotions_api  # noqa: E402
 import server  # noqa: E402
@@ -28,6 +29,7 @@ _client = fx.login_owner("agency_a_owner")
 
 BOX = "test-box"
 os.environ[promo_create_guard.HOST_ENV] = BOX
+link_metrics.maybe_refresh = lambda *_a, **_k: False
 
 
 class FakeOF:

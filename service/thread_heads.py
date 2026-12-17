@@ -58,13 +58,25 @@ async def load(pairs: list[tuple[str, int]], per_chat: int = HEAD_MESSAGES) -> d
     import copy
     import read_cache
     tables = ("messages",)
-    aids = {aid for aid, _ in pairs}
-    scope_aid = next(iter(aids)) if len(aids) == 1 else None
-    ckey = ("thread_heads", tuple(sorted(set(pairs))), per_chat)
-    hit, cached = read_cache.get(tables, ckey, account_id=scope_aid)
-    if hit:
-        return copy.deepcopy(cached)
-    st = read_cache.stamp(tables, account_id=scope_aid)
+    out: dict[tuple[str, int], list[dict]] = {}
+    missing: list[tuple[str, int]] = []
+    stamps: dict[tuple[str, int], tuple] = {}
+    seen: set[tuple[str, int]] = set()
+    for aid, fid in pairs:
+        pair = (aid, fid)
+        if pair in seen:
+            continue
+        seen.add(pair)
+        ckey = ("thread_head", aid, fid, per_chat)
+        hit, cached = read_cache.get(tables, ckey, account_id=aid, fan_id=fid)
+        if hit:
+            if cached:
+                out[pair] = copy.deepcopy(cached)
+        else:
+            stamps[pair] = read_cache.stamp(tables, account_id=aid, fan_id=fid)
+            missing.append(pair)
+    if not missing:
+        return out
     where = seed_where()
     parts = [
         select(*_COLS)
@@ -73,17 +85,30 @@ async def load(pairs: list[tuple[str, int]], per_chat: int = HEAD_MESSAGES) -> d
         .order_by(Message.created_at.desc(), Message.message_id.desc())
         .limit(per_chat)
         .subquery()
-        for aid, fid in pairs
+        for aid, fid in missing
     ]
     q = union_all(*(select(p) for p in parts)) if len(parts) > 1 else select(parts[0])
     async with get_session() as s:
         rows = (await s.execute(q)).all()
     rows.sort(key=lambda r: (r.created_at, r.message_id), reverse=True)
-    out: dict[tuple[str, int], list[dict]] = {}
+    by_pair_rows: dict[tuple[str, int], list[Any]] = {}
     for r in rows:
-        out.setdefault((r.account_id, r.fan_id), []).append(_row(r))
-    if not has_expiring_placeholder(rows):
-        read_cache.store(tables, ckey, copy.deepcopy(out), st, account_id=scope_aid)
+        by_pair_rows.setdefault((r.account_id, r.fan_id), []).append(r)
+    for pair in missing:
+        aid, fid = pair
+        pair_rows = by_pair_rows.get(pair, [])
+        items = [_row(r) for r in pair_rows]
+        if items:
+            out[pair] = items
+        if not has_expiring_placeholder(pair_rows):
+            read_cache.store(
+                tables,
+                ("thread_head", aid, fid, per_chat),
+                copy.deepcopy(items),
+                stamps[pair],
+                account_id=aid,
+                fan_id=fid,
+            )
     return out
 
 

@@ -42,7 +42,7 @@ describe("HeaderTranslate", () => {
     expect(readTranslateMode()).toBe(true);
     expect(localStorage.getItem("chatterly:translate-en")).toBe("1");
     expect(toggle).toHaveAttribute("aria-pressed", "true");
-    expect(toggle).toHaveClass("bg-white");
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
     await user.click(toggle);
     expect(readTranslateMode()).toBe(false);
   });

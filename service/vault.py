@@ -46,7 +46,7 @@ async def vault_media_stats(account_id: str = Query(...)) -> dict[str, Any]:
     if allowed is not None and not allowed:
         return {"by_media": {}}
     import read_cache
-    tables = ("vault_sends", "messages")
+    tables = ("vault_sends", "messages.mass")
     key = ("vault_media_stats", account_id)
     hit, cached = read_cache.get(tables, key, account_id=account_id)
     if hit:

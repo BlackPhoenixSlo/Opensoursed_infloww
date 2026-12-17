@@ -407,8 +407,8 @@ def case_the_relay_persists_beside_the_db_and_counts_survive_a_restart():
     assert f.exists(), "server did not persist beside the DB"
     assert first["boots"] == 1 and first["v"] == 1, first
     disk = json.loads(f.read_text())
-    assert set(disk) == {"v", "started_at", "flushed_at", "boots", "rows", "folded", "write_error", "unobserved_s",
-                         "unobserved_since"}, disk
+    assert set(disk) == {"v", "started_at", "flushed_at", "boots", "rows", "bytes", "folded", "write_error",
+                         "unobserved_s", "unobserved_since"}, disk
     assert (disk["unobserved_s"], disk["unobserved_since"]) == (0.0, disk["started_at"]), disk
     assert disk["rows"] == [["unlabelled", "GET /api2/v2/users/me", "acct-r", "2xx", 3]], disk["rows"]
     assert disk["write_error"] is None and disk["folded"] == 0, disk
@@ -537,6 +537,78 @@ def case_knobs_are_read_with_defaults():
         out = _child("print(json.dumps({'flush': of_call_counter.FLUSH_S, 'rows': of_call_counter.MAX_ROWS}))\n",
                      env={"OF_CALL_STATS_FLUSH_S": bad, "OF_CALL_STATS_MAX_ROWS": bad})
         assert out == {"flush": 30.0, "rows": 20000}, (bad, out)
+
+
+def case_proxied_and_direct_bytes_are_counted_per_caller():
+    tag_p = f"nsw:proxied-{uuid.uuid4().hex[:6]}"
+    tag_d = f"nsw:direct-{uuid.uuid4().hex[:6]}"
+    r_curl = _Resp(200, '{"id": 1}')
+    r_curl.response_size = 4096
+    r_curl.request_size = 300
+    r_curl.upload_size = 120
+
+    c_p, _ = _client([200])
+    c_p.proxy_url = "http://user:pass@1.2.3.4:8080"
+    fake_wire(c_p, types.SimpleNamespace(get=lambda url, **_k: r_curl, request=lambda m, url, **_k: r_curl))
+    with of_call_counter.caller(tag_p):
+        c_p.request("GET", f"{API_BASE}/users/me")
+
+    c_d, _ = _client([(200, '{"ok":true}')])
+    c_d.proxy_url = None
+    with of_call_counter.caller(tag_d):
+        c_d.request("GET", f"{API_BASE}/users/me")
+
+    by_caller = {r[0]: r[1:] for r in of_call_counter.snapshot()["bytes"]}
+    assert by_caller[tag_p] == [4096, 420, 4096, 420], by_caller.get(tag_p)
+    assert by_caller[tag_d] == [11, 0, 0, 0], by_caller.get(tag_d)
+
+
+def case_bytes_persist_across_restart_and_legacy_v1_file_loads():
+    d = Path(tempfile.mkdtemp(prefix="occ-bytes-"))
+    p = d / "stats.json"
+    p.write_text(_V1 % ("", ""))
+    out1 = _child(
+        f"of_call_counter.start({str(p)!r})\n"
+        "with of_call_counter.caller('nsw:persist'):\n"
+        "    of_call_counter.record('acct-b', 'GET', 'https://onlyfans.com/api2/v2/chats', 200, "
+        "rx_bytes=1500, tx_bytes=200, proxied=True)\n"
+        "of_call_counter.record_bytes(1000000, 120, proxied=True, caller_name='probe:speed')\n"
+        "of_call_counter.flush()\n"
+        "print(json.dumps(of_call_counter.snapshot()))\n",
+        db_dir=d,
+    )
+    b1 = {r[0]: r[1:] for r in out1["bytes"]}
+    assert b1["nsw:persist"] == [1500, 200, 1500, 200], b1
+    assert b1["probe:speed"] == [1000000, 120, 1000000, 120], b1
+    assert out1["boots"] == 10, out1
+
+    out2 = _child(
+        f"of_call_counter.start({str(p)!r})\n"
+        "with of_call_counter.caller('nsw:persist'):\n"
+        "    of_call_counter.record('acct-b', 'GET', 'https://onlyfans.com/api2/v2/chats', 200, "
+        "rx_bytes=500, tx_bytes=50, proxied=False)\n"
+        "of_call_counter.flush()\n"
+        "print(json.dumps(of_call_counter.snapshot()))\n",
+        db_dir=d,
+    )
+    b2 = {r[0]: r[1:] for r in out2["bytes"]}
+    assert b2["nsw:persist"] == [2000, 250, 1500, 200], b2
+    assert b2["probe:speed"] == [1000000, 120, 1000000, 120], b2
+    assert out2["boots"] == 11, out2
+
+
+def case_response_bytes_raising_property_never_breaks_of_call():
+    class _BrokenSizeResp(_Resp):
+        @property
+        def response_size(self):
+            raise RuntimeError("curl handle closed")
+
+    resp = _BrokenSizeResp(200, '{"id": 1}')
+    assert of_call_counter.response_bytes(resp) == (0, 0)
+    c, _ = _client([200])
+    fake_wire(c, types.SimpleNamespace(get=lambda url, **_k: resp, request=lambda m, url, **_k: resp))
+    got = c.request("GET", f"{API_BASE}/users/me")
+    assert got.status_code == 200
 
 
 _harness.run()

@@ -301,32 +301,53 @@ async def load_fan_identities(account_id: str, fan_ids: set[int]) -> dict[int, d
     if not fan_ids:
         return {}
     import read_cache
-    tables = ("fans",)
-    key = ("fan_identities", account_id, frozenset(int(f) for f in fan_ids))
-    hit, cached = read_cache.get(tables, key, account_id=account_id)
-    if hit:
-        return {fid: dict(v) for fid, v in cached.items()}
-    st = read_cache.stamp(tables, account_id=account_id)
+    tables = ("fans.identity",)
     out: dict[int, dict[str, Any]] = {}
+    missing: list[int] = []
+    stamps: dict[int, tuple] = {}
+    for raw_fid in fan_ids:
+        fid = int(raw_fid)
+        ckey = ("fan_identity", account_id, fid)
+        hit, cached = read_cache.get(tables, ckey, account_id=account_id, fan_id=fid)
+        if hit:
+            if cached is not None:
+                out[fid] = dict(cached)
+        else:
+            stamps[fid] = read_cache.stamp(tables, account_id=account_id, fan_id=fid)
+            missing.append(fid)
+    if not missing:
+        return out
     async with get_session() as s:
         rows = (await s.execute(
             select(
                 Fan.fan_id, Fan.of_username, Fan.of_display_name,
                 Fan.avatar_url, Fan.custom_nickname,
             )
-            .where(Fan.account_id == account_id, Fan.fan_id.in_(fan_ids))
+            .where(Fan.account_id == account_id, Fan.fan_id.in_(missing))
         )).all()
+    fetched: dict[int, dict[str, Any]] = {}
     for fid, uname, dname, avatar, nickname in rows:
         if not (dname or uname):
             continue
-        out[int(fid)] = {
+        fetched[int(fid)] = {
             "id": int(fid),
             "name": dname,
             "username": uname,
             "avatar": avatar,
             "customNickname": nickname,
         }
-    read_cache.store(tables, key, {fid: dict(v) for fid, v in out.items()}, st, account_id=account_id)
+    for fid in missing:
+        val = fetched.get(fid)
+        read_cache.store(
+            tables,
+            ("fan_identity", account_id, fid),
+            dict(val) if val is not None else None,
+            stamps[fid],
+            account_id=account_id,
+            fan_id=fid,
+        )
+        if val is not None:
+            out[fid] = val
     return out
 
 

@@ -17,7 +17,13 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 import automation_executor as ax
 import fanvue_backend
 import platforms
-from automations.scrape_chats_decide import history_plan, hold_ascending, inbound_since, new_unread_marker
+from automations.scrape_chats_decide import (
+    history_plan,
+    hold_ascending,
+    inbound_since,
+    new_unread_marker,
+    skip_unchanged_chat,
+)
 from automation_executor import _media_ids, _parse_iso, _strip_html, _to_cents
 from automation_registry import register
 from db import engine as db_engine, of_writer
@@ -926,6 +932,20 @@ async def _scrape_one_chat(
     return _scrape_chunk_result(inserted, len(collected), rate_limited, saved_gap_left)
 
 
+_UNCHANGED_HEAL_S = 6 * 3600.0
+
+
+def _unchanged_heal_s() -> float:
+    raw = os.environ.get("SCRAPE_UNCHANGED_HEAL_S")
+    if raw is None or not raw.strip():
+        return _UNCHANGED_HEAL_S
+    try:
+        v = float(raw)
+        return max(0.0, v)
+    except ValueError:
+        return _UNCHANGED_HEAL_S
+
+
 DEFERRED_HISTORY_CALLER = "auto:scrape_chats:deferred_history"
 
 
@@ -1003,6 +1023,7 @@ async def _scrape_chats(account_id: str, payload: dict, *, run_id: int) -> dict:
         targets = targets[:limit]
 
     chats_scanned = 0
+    chats_skipped = 0
     chats_failed = 0
     chats_broken = 0
     broken_err: Exception | None = None
@@ -1017,6 +1038,8 @@ async def _scrape_chats(account_id: str, payload: dict, *, run_id: int) -> dict:
     started = _clock()
     chats_left = 0
     hist_map: dict[int, tuple[int | None, datetime | None, datetime | None, int | None, int | None]] = {}
+    hist_text_map: dict[int, str | None] = {}
+    fan_muted_map: dict[int, bool | None] = {}
     dirty_fans: set[tuple[str, int]] = set()
     dirty_key = id(dirty_fans)
     _ACTIVE_SWEEP_DIRTY[dirty_key] = dirty_fans
@@ -1026,15 +1049,25 @@ async def _scrape_chats(account_id: str, payload: dict, *, run_id: int) -> dict:
             async with get_session() as s:
                 for i in range(0, len(target_ids), 500):
                     chunk_ids = target_ids[i:i + 500]
-                    for row in (await s.execute(select(
+                    stmt = select(
                         ScrapeHistory.fan_id, ScrapeHistory.last_message_id,
                         ScrapeHistory.last_scrape_at, ScrapeHistory.history_deferred_at,
                         ScrapeHistory.gap_after_id, ScrapeHistory.gap_before_id,
-                    ).where(
+                        ScrapeHistory.last_message_text,
+                        *(() if explicit else (Fan.is_muted,)),
+                    )
+                    if not explicit:
+                        stmt = stmt.outerjoin(
+                            Fan, (Fan.account_id == ScrapeHistory.account_id) & (Fan.fan_id == ScrapeHistory.fan_id),
+                        )
+                    for row in (await s.execute(stmt.where(
                         ScrapeHistory.account_id == str(account_id),
                         ScrapeHistory.fan_id.in_(chunk_ids),
                     ))).all():
                         hist_map[int(row[0])] = (row[1], row[2], row[3], row[4], row[5])
+                        hist_text_map[int(row[0])] = row[6]
+                        if not explicit:
+                            fan_muted_map[int(row[0])] = row[7]
             if budget_s > 0:
                 last = {fid: h[1] for fid, h in hist_map.items() if h[1] is not None}
                 for t in targets:
@@ -1045,6 +1078,8 @@ async def _scrape_chats(account_id: str, payload: dict, *, run_id: int) -> dict:
             if explicit:
                 deferred_ids = {fid for fid, h in hist_map.items() if h[2] is not None}
         no_thread = platforms.Lack.THREAD_PEEK in platforms.for_account(account_id).lacks
+        heal_s = _unchanged_heal_s()
+        sweep_now = datetime.utcnow()
         for n, target in enumerate(targets):
             chat_id = target.chat_id
             if budget_s > 0 and n and _clock() - started >= budget_s:
@@ -1054,9 +1089,33 @@ async def _scrape_chats(account_id: str, payload: dict, *, run_id: int) -> dict:
                 break
             try:
                 is_dirty = (str(account_id), chat_id) in dirty_fans
+                h = None if is_dirty else hist_map.get(chat_id)
+                if h is not None and not no_thread:
+                    lm_text = (_strip_html(target.last_message.get("text") or "")[:200]
+                               if isinstance(target.last_message, dict) and target.last_message.get("text") is not None
+                               else None)
+                    if skip_unchanged_chat(
+                        mode=mode,
+                        explicit=bool(explicit),
+                        last_seen_id=h[0],
+                        last_message=target.last_message,
+                        last_scrape_at=h[1],
+                        was_deferred=h[2] is not None,
+                        has_gap=h[3] is not None and h[4] is not None,
+                        hist_last_text=hist_text_map.get(chat_id),
+                        last_message_text=lm_text,
+                        fan_is_muted=fan_muted_map.get(chat_id),
+                        target_is_muted=target.is_muted,
+                        now=sweep_now,
+                        heal_interval_s=heal_s,
+                    ):
+                        chats_skipped += 1
+                        chats_scanned += 1
+                        systemic_run = 0
+                        continue
                 extra_kw: dict[str, Any] = {}
                 if not is_dirty:
-                    extra_kw["prefetched_hist"] = hist_map.get(chat_id)
+                    extra_kw["prefetched_hist"] = h
                 with (of_call_counter.caller(DEFERRED_HISTORY_CALLER) if chat_id in deferred_ids
                       else contextlib.nullcontext()):
                     chunk = await _scrape_one_chat(
@@ -1120,6 +1179,7 @@ async def _scrape_chats(account_id: str, payload: dict, *, run_id: int) -> dict:
     out = {
         "targets": len(targets),
         "chats_scanned": chats_scanned,
+        "chats_skipped": chats_skipped,
         "chats_failed": chats_failed,
         "messages_inserted": messages_inserted,
         "messages_seen": messages_seen,

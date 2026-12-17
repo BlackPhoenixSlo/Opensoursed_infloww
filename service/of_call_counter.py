@@ -46,6 +46,7 @@ def stats_path() -> Path | None:
 _lock = threading.Lock()
 _write_lock = threading.Lock()
 _counts: dict[tuple[str, str, str, str], int] = {}
+_bytes: dict[str, list[int]] = {}
 _folded = 0
 _started_at = time.time()
 _boots = 1
@@ -106,16 +107,73 @@ def caller_kind() -> str:
     return "task:" + fold_caller(task.get_name()) if task is not None else "unlabelled"
 
 
-def record(account_id, method, url, status) -> None:
+def _nonneg_int(x) -> int | None:
+    return x if isinstance(x, int) and not isinstance(x, bool) and 0 <= x < 2 ** 63 else None
+
+
+def response_bytes(r) -> tuple[int, int]:
+    try:
+        rx = _nonneg_int(getattr(r, "response_size", None))
+        if rx is None:
+            dl = _nonneg_int(getattr(r, "download_size", None))
+            if dl is not None:
+                hd = _nonneg_int(getattr(r, "header_size", None)) or 0
+                rx = dl + hd
+            else:
+                raw = getattr(r, "content", None)
+                if isinstance(raw, (bytes, bytearray)):
+                    rx = len(raw)
+                else:
+                    txt = getattr(r, "text", None)
+                    rx = len(txt.encode("utf-8", "ignore")) if isinstance(txt, str) else 0
+        rq = _nonneg_int(getattr(r, "request_size", None)) or 0
+        up = _nonneg_int(getattr(r, "upload_size", None)) or 0
+        return rx, rq + up
+    except Exception:
+        return 0, 0
+
+
+def _add_bytes_locked(caller_key: str, rx_bytes: int, tx_bytes: int, proxied: bool) -> None:
+    rx = _nonneg_int(rx_bytes) or 0
+    tx = _nonneg_int(tx_bytes) or 0
+    if rx == 0 and tx == 0:
+        return
+    if caller_key not in _bytes and len(_bytes) >= MAX_ROWS:
+        caller_key = "other"
+    slot = _bytes.get(caller_key)
+    if slot is None:
+        slot = [0, 0, 0, 0]
+        _bytes[caller_key] = slot
+    slot[0] += rx
+    slot[1] += tx
+    if proxied:
+        slot[2] += rx
+        slot[3] += tx
+
+
+def record_bytes(rx_bytes: int = 0, tx_bytes: int = 0, *, proxied: bool = False,
+                 caller_name: str | None = None) -> None:
+    try:
+        ck = fold_caller(caller_name) if caller_name is not None else caller_kind()
+        with _lock:
+            _add_bytes_locked(ck, rx_bytes, tx_bytes, bool(proxied))
+    except Exception:
+        pass
+
+
+def record(account_id, method, url, status, *, rx_bytes: int = 0, tx_bytes: int = 0,
+           proxied: bool = False) -> None:
     global _folded
     try:
         pk = path_key(method, url)
-        key = (caller_kind(), pk, str(account_id) if account_id else "-", status_class(status))
+        ck = caller_kind()
+        key = (ck, pk, str(account_id) if account_id else "-", status_class(status))
         with _lock:
             if key not in _counts and len(_counts) >= MAX_ROWS:
                 key = ("other", "other", key[2], key[3])
                 _folded += 1
             _counts[key] = _counts.get(key, 0) + 1
+            _add_bytes_locked(key[0], rx_bytes, tx_bytes, bool(proxied))
         if throughput.ENABLED:
             throughput.outbound("of", pk, status)
     except Exception:  # noqa: BLE001 — counting must never break an OF call
@@ -125,10 +183,13 @@ def record(account_id, method, url, status) -> None:
 def snapshot() -> dict:
     with _lock:
         counts = dict(_counts)
+        bmap = {k: list(v) for k, v in _bytes.items()}
         folded = _folded
     return {"v": SCHEMA, "started_at": _started_at, "flushed_at": _flushed_at, "boots": _boots,
-            "rows": [[*k, n] for k, n in sorted(counts.items())], "folded": folded,
-            "write_error": _write_error, "unobserved_s": _unobserved_s, "unobserved_since": _unobserved_since}
+            "rows": [[*k, n] for k, n in sorted(counts.items())],
+            "bytes": [[k, *v] for k, v in sorted(bmap.items())],
+            "folded": folded, "write_error": _write_error,
+            "unobserved_s": _unobserved_s, "unobserved_since": _unobserved_since}
 
 
 def flush() -> None:
@@ -166,10 +227,14 @@ def _load(p: Path) -> None:
             log.warning("of_call_stats_schema_mismatch path=%s; fresh window", p)
             return
         rows, started = raw.get("rows"), raw.get("started_at")
+        brows = raw.get("bytes")
         bad = next((why for why, ok in (
             ("rows", isinstance(rows, list) and all(
                 isinstance(r, list) and len(r) == 5 and all(isinstance(x, str) for x in r[:4]) and _count(r[4]) and r[4] > 0
                 for r in rows)),
+            ("bytes", brows is None or (isinstance(brows, list) and all(
+                isinstance(r, list) and len(r) == 5 and isinstance(r[0], str) and all(_count(x) for x in r[1:])
+                for r in brows))),
             ("started_at", _time(started) and started > 0),
             ("boots", _count(raw.get("boots"))), ("folded", _count(raw.get("folded")))) if not ok), None)
         if bad:
@@ -193,6 +258,10 @@ def _load(p: Path) -> None:
         for r in rows:
             k = tuple(r[:4])
             _counts[k] = _counts.get(k, 0) + r[4]
+        for r in (brows or ()):
+            slot = _bytes.setdefault(r[0], [0, 0, 0, 0])
+            for i in range(4):
+                slot[i] += r[i + 1]
         _folded += raw["folded"]
     _started_at, _boots = started, raw["boots"] + 1
     _unobserved_s, _unobserved_since = tally

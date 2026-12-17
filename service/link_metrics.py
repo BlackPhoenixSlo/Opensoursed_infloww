@@ -173,6 +173,7 @@ async def refresh(account_id: str, kind: str, links: list[Link]) -> dict[str, in
                 LinkMeta.account_id == account_id, LinkMeta.kind == kind))).scalars().all()}
         client = None
         same: list[int] = []
+        cancelled = False
         try:
             for of_id, count, campaign_id in links:
                 m = metas.get(of_id)
@@ -185,11 +186,14 @@ async def refresh(account_id: str, kind: str, links: list[Link]) -> dict[str, in
                 await _store_walk(account_id, kind, of_id, fans, count, campaign_id)
                 walked += 1
             await sync_lists(account_id, kind, client, {of_id: count for of_id, count, _c in links})
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
         except Exception:
             _FAILED_AT[(account_id, kind)] = time.monotonic()
             log.info("link_metrics refresh failed account=%s kind=%s", account_id, kind, exc_info=True)
         finally:
-            if same:
+            if same and not cancelled:
                 now = _now()
                 camp = {of_id: c for of_id, _n, c in links}
                 async with get_session() as s:

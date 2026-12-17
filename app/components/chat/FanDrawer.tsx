@@ -2,6 +2,7 @@
 
 
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { useQueryClient, type QueryCacheNotifyEvent } from "@tanstack/react-query";
 
 import { useFan } from "@/hooks/useFan";
@@ -54,6 +55,7 @@ import {
   spendDetail, tipAvgCents, totalSpendText, unsoldOf, type LightboxMedia,
 } from "./fanDrawerSales";
 import { UnsoldPpvsSection } from "./FanDrawerUnsoldSection";
+import { PpvChartModal } from "./PpvChartModal";
 import { PpvTimelineChart } from "./PpvTimelineChart";
 import {
   autoRenewal, Badge, BLOCK_TITLE, BlurEdit, InfoIcon, INLINE_EDIT, INSIGHTS_TABS, InsightsBlock, InsightsRow, LANGUAGE_OPTIONS,
@@ -107,13 +109,15 @@ export const FanDrawer = memo(function FanDrawer({
   const activity = useFanActivity(lastPurchaseAccountIds, !defer);
   const recentSpend = activity.recentSpend.get(`${accountId}:${fanId}`) ?? 0;
   const [salesLimit, setSalesLimit] = useState(PPV_WINDOW);
-  const [chartOpen, setChartOpen] = useState(false);
   const ppvHistoryQ = useFanPpvHistory(accountId, fanId, salesLimit);
   const insights = useFanInsights(accountId, fanId, open).data;
   const [tab, setTab] = useState<InsightsTab>("insights");
   const fanKey = `${accountId}:${fanId}`;
   const [salesWarmKey, setSalesWarmKey] = useState<string | null>(null);
   const salesWarm = salesWarmKey === fanKey;
+  const [chartKey, setChartKey] = useState<string | null>(null);
+  if (chartKey !== null && (chartKey !== fanKey || !open)) setChartKey(null);
+  const chartOpen = open && chartKey === fanKey;
   const warmSales = () => setSalesWarmKey(fanKey);
   const chatMediaQ = useFanChatMedia(accountId, fanId, {
     purchased: true,
@@ -142,7 +146,6 @@ export const FanDrawer = memo(function FanDrawer({
   );
   const unsoldPpvs = useMemo(() => unsoldOf(points, allMedia), [points, allMedia]);
   const canMedia = useCan(accountId, "chat_media");
-  const bought = useMemo(() => points.filter((p) => p.bought), [points]);
 
   const qc = useQueryClient();
   const refreshChatMedia = () => {
@@ -299,20 +302,6 @@ export const FanDrawer = memo(function FanDrawer({
   const hasOlder = canMedia && !!allHasMore;
   const moreLedger = ledgerHasMore(ledgerItems, salesLimit);
   const ledgerFailed = ppvHistoryQ.isError && salesLimit > PPV_WINDOW;
-  const chart = (
-    <PpvTimelineChart
-      points={bought}
-      currency={currency}
-      accountId={accountId}
-      loading={chartLoading}
-      failed={!!mediaFailed}
-      onRetry={retryMedia}
-      hasOlder={hasOlder}
-      fetching={allFetching}
-      onOlder={olderPage}
-      onOpenMedia={setLightbox}
-    />
-  );
 
   const card = (id: InsightsBlockId): BlockCard => {
     const i = blocks.shown.indexOf(id);
@@ -776,8 +765,8 @@ export const FanDrawer = memo(function FanDrawer({
         <InsightsHead uid={uid} tab={tab} setTab={setTab} blocks={blocks} onClose={onClose}
                       addOpen={addOpen} setAddOpen={setAddOpen} addRef={addRef}
                       action={fan && tab === "sales" ? (
-                        <IfButton variant="primary" className={MP.ours.FanDrawer.seeChart} aria-expanded={chartOpen}
-                                  onClick={() => setChartOpen((o) => !o)}>
+                        <IfButton variant="primary" className={MP.ours.FanDrawer.seeChart} aria-haspopup="dialog"
+                                  onClick={() => setChartKey(fanKey)}>
                           See chart
                         </IfButton>
                       ) : tab === "notes" && notesUi && <notesUi.CreatorAvatar accountId={accountId} nickname={accountLabel} />} />
@@ -795,7 +784,6 @@ export const FanDrawer = memo(function FanDrawer({
 
           {fan && tab === "sales" && (
             <section aria-label="Sales" className="flex flex-col gap-3">
-              {chartOpen && chart}
               <p className={cn(MP.insights.blockTitle, MP.insights.titleRow, "flex items-center")}>
                 <span>
                   Buy rate: {buyRate ? (
@@ -902,9 +890,22 @@ export const FanDrawer = memo(function FanDrawer({
             </button>
           ))}
         </div>
-        {lightbox && salesUi && (
-          <salesUi.MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
+        {fan && chartOpen && (
+          <PpvChartModal keyboard={!lightbox} onClose={() => setChartKey(null)}>
+            <PpvTimelineChart
+              points={points}
+              currency={currency}
+              accountId={accountId}
+              loading={chartLoading}
+              failed={!!mediaFailed}
+              onRetry={retryMedia}
+              hasOlder={hasOlder}
+              fetching={allFetching}
+              onOpenMedia={setLightbox}
+            />
+          </PpvChartModal>
         )}
+        {lightbox && salesUi && createPortal(<salesUi.MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />, document.body)}
       </aside>
   );
 

@@ -35,7 +35,7 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
   const hideLabel = `${id}-hide`;
 
   return (
-    <div ref={rootRef} className={cn("flex items-center", !paneAligned && "relative")}>
+    <div ref={rootRef} className={cn(G.pill, "flex items-stretch bg-bg-elev-2", !paneAligned && "relative")}>
       <button
         type="button"
         onClick={() => (offerEnable ? setMenu(menu === "enable" ? null : "enable") : setStored(!on))}
@@ -48,8 +48,8 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
           ? `Translating fan messages into ${languageName(target)}: click to turn off`
           : `Translate fan messages into ${languageName(target)}`}
         className={cn(
-          G.toggle, "grid place-items-center transition-colors",
-          on ? "bg-white text-accent" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
+          G.toggle, "grid place-items-center transition-colors hover:bg-bg-elev-1",
+          on ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim hover:text-fg",
           "disabled:opacity-50",
         )}
       >
@@ -62,7 +62,7 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
         aria-controls={open ? id : undefined}
         aria-label="Translation settings"
         title="Translation settings"
-        className={cn(G.chevron, "grid place-items-center text-fg-dim hover:text-fg")}
+        className={cn(G.chevron, "grid place-items-center border-border text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
       >
         <ChevronDown aria-hidden className={G.chevronIcon} />
       </button>

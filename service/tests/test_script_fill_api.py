@@ -405,15 +405,15 @@ def case_template_prices_two_owner_creator():
 
 def case_plan_runs_off_the_event_loop():
     _new_seq(SEQ, S_FIXED)
-    seen: dict = {"plan": []}
+    seen: list[list[int]] = []
     load, real_plan = script_fill_api._load_vault, script_fill_api.decide.plan
 
     async def _load(*a):
-        seen["loop"] = threading.get_ident()
+        seen.append([threading.get_ident()])
         return await load(*a)
 
     def _decide(*a, **k):
-        seen["plan"].append(threading.get_ident())
+        seen[-1].append(threading.get_ident())
         return real_plan(*a, **k)
 
     script_fill_api._load_vault, script_fill_api.decide.plan = _load, _decide
@@ -422,7 +422,7 @@ def case_plan_runs_off_the_event_loop():
         assert _ok(_apply())["status"] == "ok"
     finally:
         script_fill_api._load_vault, script_fill_api.decide.plan = load, real_plan
-    assert len(seen["plan"]) == 2 and seen["loop"] not in seen["plan"], seen
+    assert len(seen) == 2 and all(len(pair) == 2 and pair[0] != pair[1] for pair in seen), seen
 
 
 def case_vault_fails_closed():

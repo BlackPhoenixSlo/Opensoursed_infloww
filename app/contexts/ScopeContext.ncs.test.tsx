@@ -7,6 +7,15 @@ import { ScopeOverride, ScopeProvider, useScope } from "@/contexts/ScopeContext"
 import { useInboxCreators } from "@/hooks/useInboxPickGate";
 import { makeTestQueryClient } from "@/test-utils";
 
+vi.mock("@/lib/events", () => ({
+  eventBus: {
+    setScope: vi.fn(),
+    on: () => () => {},
+    onStreamState: () => () => {},
+    onStateChange: () => () => {},
+  },
+}));
+
 vi.mock("@/hooks/useAccounts", () => ({
   usePlatformAccounts: () => [
     { id: "acct-1", is_active: true, has_session: true },

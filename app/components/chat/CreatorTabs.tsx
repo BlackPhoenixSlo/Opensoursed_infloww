@@ -349,7 +349,7 @@ const CreatorTab = memo(function CreatorTab({
           title="Close this tab (reopen from +)"
           className={cn(
             G.close,
-            "flex-none grid place-items-center bg-fg-dim/30 text-fg hover:bg-fg-dim/60",
+            "flex-none grid place-items-center bg-[var(--inf-tab-close,var(--color-muted))] text-[var(--inf-tab-close-x,var(--color-bg))] hover:brightness-125",
             layout.close,
           )}
         >

@@ -260,7 +260,7 @@ def _fleet_state(f: Fleet, sids: tuple[str, ...]) -> dict:
 
 _LOG_TABLES = frozenset({"actions", "relay_events", "request_failures", "employee_activity_reports",
                          "throughput_minutes", "error_groups"})
-_SYNC_TABLES = frozenset({"agency_copy_sections", "activity_snapshot_cells"})
+_SYNC_TABLES = frozenset({"agency_copy_sections", "agency_copy_repair", "activity_snapshot_cells"})
 _COUNTED = {"actions": "action NOT LIKE 'POST /fleet/%'"}
 
 

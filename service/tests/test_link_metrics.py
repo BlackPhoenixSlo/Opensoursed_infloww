@@ -1541,6 +1541,32 @@ def case_prewarm_all_walks_a_busy_creator_after_one_skip():
     assert seen == [busy, busy], seen
 
 
+def case_refresh_cancel_skips_finally_db_write():
+    aid = _acct()
+    entered, real_sync = asyncio.Event(), lm.sync_lists
+
+    async def parked_sync(*_a, **_k):
+        entered.set()
+        await asyncio.sleep(10)
+
+    async def run():
+        lm.sync_lists = parked_sync
+        try:
+            t = asyncio.create_task(lm.refresh(aid, "promo", [(9901, 0, None)]))
+            await asyncio.wait_for(entered.wait(), 5)
+            t.cancel()
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
+        finally:
+            lm.sync_lists = real_sync
+        async with get_session() as s:
+            return (await s.execute(select(LinkMeta).where(LinkMeta.account_id == aid))).scalars().all()
+
+    assert asyncio.run(run()) == []
+
+
 _harness.run(
     case_walk_moves_offset_by_page_past_a_short_page,
     case_walk_reads_a_20_row_page_then_a_short_page,
@@ -1588,4 +1614,5 @@ _harness.run(
     case_links_of_promos_folds_earlier_rearms_into_their_campaign,
     case_prewarm_all_skips_dead_sessions_and_non_onlyfans_accounts,
     case_prewarm_all_walks_a_busy_creator_after_one_skip,
+    case_refresh_cancel_skips_finally_db_write,
 )

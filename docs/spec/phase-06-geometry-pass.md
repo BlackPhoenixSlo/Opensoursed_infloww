@@ -67,7 +67,7 @@ ASSUMPTION: the Change column, not a Phase's earlier notation, decides a font si
 | CT4 | `.ctab .cav` 26×26, radius 6px; initials 800 11px (`:60`, `:340`) | P1 `.ctab .cav` | lift | `MP.creatorTabs.avatar` = `size-6.5 rounded-md text-[11px] font-extrabold` |
 | CT5 | `.ctab .cname` 13px/700 (`:62`) | P1 `.ctab .cname` | lift | `MP.creatorTabs.name` = `text-[13px] font-bold` |
 | CT6 | `.mini-badge` min-width 16px, height 16px, padding 0 4px, radius 8px, 10px/700 (`:63-64`) | P1 `.mini-badge` (Creator tab), and the Fan tab badge (P1 ASSUMPTION) | lift; a pill since page-parity 07 (Infloww radius 22px) | `MP.creatorTabs.badge` = `min-w-4 h-4 px-1 rounded-full text-[10px] font-bold` |
-| CT7 | `.ctab .cclose` 16×16, margin-left 2px (`:67`) | P1 `.ctab .cclose` | lift | `MP.creatorTabs.close` = `size-4 ml-0.5` |
+| CT7 | Native close: 14px grey circle `#a2a4ab`, white ✕, margin-left 2px (owner screenshot 2026-12-17); squeezed tabs keep it top-right on hover | P1 `.ctab .cclose` | native | `MP.creatorTabs.close` = `size-3.5 ml-0.5 rounded-full text-[8px] font-bold leading-none` |
 | CT8 | `.ctabs-empty` 12px, padding 0 10px (`:358`) | P1 `.ctabs-empty` | lift | `MP.creatorTabs.empty` = `px-2.5 text-[12px]` |
 
 ### Fan tabs
@@ -76,10 +76,9 @@ ASSUMPTION: the Change column, not a Phase's earlier notation, decides a font si
 |---|---|---|---|---|
 | FT1 | `.hometabs` height 34px, min-height 34px, padding 0 14px, border-bottom 1px (`:82`) | P1 `.hometabs` | lift | `MP.fanTabs.bar` = `h-8 min-h-8 pr-3.5 border-b` |
 | FT2 | `.thread-tabs` gap 3px (`:194`); inside `.hometabs`, margin-left 4px (`:108`) | P1 `.hometabs .thread-tabs` | lift | `MP.fanTabs.strip` = `gap-0.75 ml-1` |
-| FT3 | `.ttab` gap 8px, padding 7px 11px, radius 8px 8px 0 0, 12.5px/600, max-width 190px, 1px border with no bottom edge (`:195`) | P1 `.ttab` | lift | `MP.fanTabs.tab` = `gap-2 py-1.75 px-2.75 max-w-47.5 rounded-t-lg border border-b-0 text-[12.5px] font-semibold leading-[1.4]` |
-| FT4 | `.ttab.active` `box-shadow: inset 0 2px 0` (`:197`), inside the tab's 1px border (`:195`) | P1 `.ttab` | lift | `MP.fanTabs.tabActive` = `inset-shadow-[0_2px_0]` (D10) |
+| FT3 | Native Infloww Fan tab (owner screenshot 2026-12-17): 24px tall like Home, ~168px wide, both sides slanted 10px, 13px/600 name centred, no border; active fill `#4e5158` | P1 `.ttab` | native | `MP.fanTabs.tab` = `gap-1.5 h-6 pl-3.5 pr-2.5 w-42 max-w-47.5 text-[13px] font-semibold leading-none [clip-path:polygon(10px_0,calc(100%-10px)_0,100%_100%,0_100%)] rounded-t-lg`; active = `--inf-fan-tab-on`, no inset line (FT4 dropped) |
 | FT5 | `.ttab-dot` 7×7, round (`:110`) | P1 `.ttab-dot` | lift | `MP.fanTabs.dot` = `size-1.75 rounded-full` |
-| FT6 | `.ttab-x` 11px, line-height 1, radius 4px, padding 2px 4px (`:199`) | P1 `.ttab-dot` row | lift | `MP.fanTabs.close` = `px-1 py-0.5 rounded-sm text-[11px] leading-none` |
+| FT6 | Native close: 14px grey circle `#a2a4ab`, white ✕ (owner screenshot 2026-12-17) | P1 `.ttab-dot` row | native | `MP.fanTabs.close` = `size-3.5 rounded-full text-[8px] font-bold leading-none` |
 
 ### Fan List
 

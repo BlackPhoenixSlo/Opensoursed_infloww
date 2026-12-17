@@ -41,6 +41,7 @@ _WINDOW_CAP = 50_000
 
 _lock = threading.Lock()
 _state: dict[str, dict[str, Any]] = {}
+_last_ok: dict[str, float] = {}
 # Taken after _lock, never around it.
 _tele_lock = threading.Lock()
 _tele: dict[str, dict[str, Any]] = {}
@@ -336,8 +337,26 @@ def _quiet(st: ph.State) -> bool:
 
 
 def record(label: str | None, ok: bool, error: str | None = None) -> None:
+    if label and ok:
+        _last_ok[label] = _now()
     if label and not (ok and _quiet(_state.get(label))):
         _step(label, lambda: _call_event(label, ok, error))
+
+
+def clean_live(label: str | None, within_s: float, now: float | None = None) -> bool:
+    if not label or within_s <= 0:
+        return False
+    t = _now() if now is None else now
+    ok_at = _last_ok.get(label)
+    if ok_at is None or t - ok_at < 0 or t - ok_at >= within_s:
+        return False
+    with _lock:
+        st = _state.get(label)
+        if st is not None and (st.get("down") or st.get("errors") or st.get("bad_reason")):
+            return False
+    with _tele_lock:
+        w = _stats(_tele.get(label), t)
+    return w.refused == 0 and w.stalled == 0
 
 
 def _call_event(label: str, ok: bool, error: str | None) -> ph.Event | None:
@@ -702,6 +721,7 @@ def _drop_tele(label: str) -> None:
 
 def forget(label: str) -> None:
     import proxy_quality
+    _last_ok.pop(label, None)
     _step(label, ph.Gone)
     _drop_tele(label)
     proxy_quality.forget(label)
@@ -762,8 +782,16 @@ def _publish_switched(account_ids: list[str], **fields: Any) -> None:
 
 
 def probe_targets() -> list[dict[str, Any]]:
-    return [p for p in proxies.list_proxies()
-            if p.get("label") and (not proxies.is_pool(p) or proxies.ids_on(p))]
+    live_s = interval_s() or float(_MIN_INTERVAL_S)
+    out: list[dict[str, Any]] = []
+    for p in proxies.list_proxies():
+        label = p.get("label")
+        if not label or (proxies.is_pool(p) and not proxies.ids_on(p)):
+            continue
+        if proxies.ids_on(p) and last_geo(p) is not None and clean_live(label, live_s):
+            continue
+        out.append(p)
+    return out
 
 
 PROBE_TIMEOUT_S = 15

@@ -226,7 +226,7 @@ async def case_wcfi_offers_dupe_groups_does_not_stack_ttl():
     clock = [1000.0]
     with patch.object(read_cache.time, "monotonic", side_effect=lambda: clock[0]):
         await vault_dupes.find_duplicates(aid, rehash=False)
-        clock[0] = 1014.0
+        clock[0] = 1044.0
         g1 = await wcfi_offers.dupe_groups(aid)
         assert [sorted(g) for g in g1] == [[96501, 96502]], g1
 
@@ -239,7 +239,7 @@ async def case_wcfi_offers_dupe_groups_does_not_stack_ttl():
             )
             ext.commit()
 
-        clock[0] = 1016.0
+        clock[0] = 1046.0
         g2 = await wcfi_offers.dupe_groups(aid)
         assert [sorted(g) for g in g2] == [[96501, 96502, 96503]], g2
 

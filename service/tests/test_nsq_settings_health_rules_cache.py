@@ -199,7 +199,7 @@ def case_automation_rules_and_inbound_dispatch_cached_and_invalidated():
 
 
 def case_cache_bounds_and_ttl():
-    assert 0 < permission_cache.TTL_S <= 15.0, permission_cache.TTL_S
+    assert 0 < permission_cache.TTL_S <= 45.0, permission_cache.TTL_S
     assert permission_cache.MAX_ENTRIES <= 4096
     assert "users" not in permission_cache.TABLES
     c = permission_cache.TableCache(frozenset({"_nsq_dummy"}), max_entries=2)

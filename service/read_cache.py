@@ -21,19 +21,39 @@ MAX_ENTRIES = 4096
 
 _CASCADE_DELETE_TABLES = frozenset({"accounts", "users", "chatters"})
 _DELETE_TARGETS: dict[str, tuple[str, ...]] = {
-    "mass_runs": ("messages",),
+    "mass_runs": ("messages", "messages.mass", "messages.chatter_send", "messages.tx_credit", "transactions"),
     "shifts": ("clock_events", "clock_events.lifecycle"),
 }
-_SCOPED_TABLES = frozenset({"messages", "fans", "vault_sends"})
+_SCOPED_TABLES = frozenset({
+    "messages",
+    "messages.mass",
+    "messages.chatter_send",
+    "fans",
+    "fans.identity",
+    "fans.subscription",
+    "vault_sends",
+})
 _TRIGGER_DEPS: dict[str, tuple[str, ...]] = {
-    "messages": ("transactions",),
+    "messages.tx_credit": ("transactions",),
     "transactions": ("transactions.core",),
     "of_learned_words": ("of_learned_word_agencies",),
 }
 _VIRTUAL_ALL: dict[str, tuple[str, ...]] = {
-    "fans": ("fans.customs_owed_at",),
+    "fans": ("fans.customs_owed_at", "fans.identity", "fans.subscription"),
+    "messages": ("messages.mass", "messages.chatter_send", "messages.tx_credit"),
     "clock_events": ("clock_events.lifecycle",),
 }
+_FAN_ID_COLS = frozenset({"of_username", "of_display_name", "avatar_url", "custom_nickname", "account_id", "fan_id"})
+_FAN_ID_VAL_COLS = ("of_username", "of_display_name", "avatar_url", "custom_nickname")
+_FAN_SUB_COLS = frozenset({"subscription_expires_at", "subscribed_at", "account_id"})
+_MSG_MASS_COLS = frozenset({"mass_run_id", "account_id", "fan_id", "message_id"})
+_MSG_CHATTER_COLS = frozenset({
+    "sent_by_employee_id", "direction", "mass_run_id", "automation_kind", "created_at", "account_id",
+})
+_MSG_TX_COLS = frozenset({
+    "account_id", "fan_id", "message_id", "direction", "created_at",
+    "sent_by_employee_id", "automation_kind", "mass_run_id",
+})
 
 _entries: OrderedDict[Hashable, tuple[float, tuple, Any]] = OrderedDict()
 _table_gen: dict[str, int] = {}
@@ -98,6 +118,10 @@ _ONLY_LAST_SEEN_UPDATE = re.compile(
     r"\bSET\s+[\"`\[]?last_seen_utc[\"`\]]?\s*=\s*[^,]+?(?:\bWHERE\b|$)",
     re.IGNORECASE | re.DOTALL,
 )
+_SET_KW_RE = re.compile(r"\bSET\b", re.IGNORECASE)
+_SET_STOP_RE = re.compile(r"\b(?:WHERE|FROM|RETURNING|ORDER|LIMIT)\b", re.IGNORECASE)
+_SET_LHS_RE = re.compile(r'^\s*["`\[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s*=')
+_DO_UPDATE_RE = re.compile(r"\bDO\s+UPDATE\b", re.IGNORECASE)
 
 
 def invalidate_all() -> None:
@@ -339,38 +363,109 @@ def _flush_dirty(info: dict, *, rollback: bool = False) -> None:
         )
 
 
-def _virtual_tags_for_sql(targets: list[str], upper: str, is_del: bool, head: str) -> list[str]:
-    extra: list[str] = []
-    lower_set = {t.lower() for t in targets}
-    if "fans" in lower_set:
-        positional_insert = head.startswith("INSERT") and "(" not in upper.split("VALUES", 1)[0]
-        if is_del or head.startswith("REPLACE") or positional_insert or "CUSTOMS_OWED_AT" in upper:
-            extra.append("fans.customs_owed_at")
-    if "clock_events" in lower_set:
-        if is_del or head.startswith(("INSERT", "REPLACE", "WITH")):
-            extra.append("clock_events.lifecycle")
-        elif head.startswith("UPDATE") and not _ONLY_LAST_SEEN_UPDATE.search(upper):
-            extra.append("clock_events.lifecycle")
-    return extra
+_UNKNOWN = object()
 
 
-def _extract_insert_scopes(s: str, params: Any, many: bool) -> frozenset[tuple[str, int | None]] | None:
-    if params is None:
-        return None
-    m = _INSERT_COLS_RE.match(s)
+def _update_set_cols(cleaned: str) -> set[str] | None:
+    m = _SET_KW_RE.search(cleaned)
     if m is None:
         return None
-    cols = [c.strip().strip('"`[]').lower() for c in m.group(1).split(",")]
-    if "account_id" not in cols or "fan_id" not in cols:
+    rest = cleaned[m.end():]
+    depth = 0
+    end = len(rest)
+    i = 0
+    n = len(rest)
+    while i < n:
+        ch = rest[i]
+        if ch in ('"', "`"):
+            q = ch
+            i += 1
+            while i < n:
+                if rest[i] == q:
+                    if i + 1 < n and rest[i + 1] == q:
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "[":
+            j = rest.find("]", i + 1)
+            i = n if j == -1 else j + 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0:
+            if ch == ";":
+                end = i
+                break
+            if ch.isalpha() and (i == 0 or not (rest[i - 1].isalnum() or rest[i - 1] == "_")):
+                if _SET_STOP_RE.match(rest, i) is not None:
+                    end = i
+                    break
+        i += 1
+    if depth != 0:
         return None
-    aid_col = cols.index("account_id")
-    fid_col = cols.index("fan_id")
+    seg = rest[:end]
+    cols: set[str] = set()
+    start = 0
+    depth = 0
+    i = 0
+    sn = len(seg)
+    while i < sn:
+        ch = seg[i]
+        if ch in ('"', "`"):
+            q = ch
+            i += 1
+            while i < sn:
+                if seg[i] == q:
+                    if i + 1 < sn and seg[i + 1] == q:
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "[":
+            j = seg.find("]", i + 1)
+            i = sn if j == -1 else j + 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            lhs = _SET_LHS_RE.match(seg[start:i])
+            if lhs is None:
+                return None
+            cols.add(lhs.group(1).lower())
+            start = i + 1
+        i += 1
+    lhs = _SET_LHS_RE.match(seg[start:])
+    if lhs is None:
+        return None
+    cols.add(lhs.group(1).lower())
+    return cols
+
+
+def _parse_insert(
+    s: str, params: Any, many: bool,
+) -> tuple[list[str] | None, list[dict[str, Any]] | None, str]:
+    m = _INSERT_COLS_RE.match(s)
+    if m is None:
+        return None, None, ""
+    cols = [c.strip().strip('"`[]').lower() for c in m.group(1).split(",")]
     ncols = len(cols)
     rest = s[m.end():]
     pos = 0
     n = len(rest)
     pidx = 0
-    offsets: list[tuple[int, int]] = []
+    row_specs: list[list[tuple[str, int | None, Any]]] = []
+    parseable = True
     while pos < n:
         while pos < n and rest[pos] in " \t\r\n":
             pos += 1
@@ -378,26 +473,31 @@ def _extract_insert_scopes(s: str, params: Any, many: bool) -> frozenset[tuple[s
             break
         end = rest.find(")", pos + 1)
         if end == -1:
-            return None
+            parseable = False
+            break
         body = rest[pos + 1:end]
         if "(" in body or "'" in body:
-            return None
+            parseable = False
+            break
         toks = [tok.strip() for tok in body.split(",")]
         if len(toks) != ncols:
-            return None
-        aid_p = fid_p = -1
-        for i, tok in enumerate(toks):
+            parseable = False
+            break
+        spec: list[tuple[str, int | None, Any]] = []
+        for col, tok in zip(cols, toks):
             if tok == "?":
-                if i == aid_col:
-                    aid_p = pidx
-                elif i == fid_col:
-                    fid_p = pidx
+                spec.append((col, pidx, None))
                 pidx += 1
             elif "?" in tok:
-                return None
-        if aid_p < 0 or fid_p < 0:
-            return None
-        offsets.append((aid_p, fid_p))
+                parseable = False
+                break
+            elif tok.upper() == "NULL":
+                spec.append((col, None, None))
+            else:
+                spec.append((col, None, _UNKNOWN))
+        if not parseable:
+            break
+        row_specs.append(spec)
         pos = end + 1
         while pos < n and rest[pos] in " \t\r\n":
             pos += 1
@@ -405,33 +505,147 @@ def _extract_insert_scopes(s: str, params: Any, many: bool) -> frozenset[tuple[s
             pos += 1
             continue
         break
-    if not offsets:
-        return None
-    tail = rest[pos:].lstrip().upper()
-    if tail and not tail.startswith((";", "ON ", "ON\n", "ON\t", "RETURNING")):
-        return None
-    found: set[tuple[str, int | None]] = set()
+    if not parseable or not row_specs:
+        return cols, None, rest
+    tail = rest[pos:].lstrip()
+    tail_up = tail.upper()
+    if tail_up and not tail_up.startswith((";", "ON ", "ON\n", "ON\t", "RETURNING")):
+        return cols, None, tail
+    if params is None:
+        return cols, None, tail
+    rows: list[dict[str, Any]] = []
     if many:
-        if len(offsets) != 1 or not isinstance(params, (list, tuple)):
-            return None
-        aid_p, fid_p = offsets[0]
-        need = max(aid_p, fid_p)
-        for row in params:
-            if not isinstance(row, (list, tuple)) or len(row) <= need:
-                return None
-            aid, fid = row[aid_p], row[fid_p]
-            if not isinstance(aid, str) or not aid or not isinstance(fid, int) or isinstance(fid, bool):
-                return None
-            found.add((aid, fid))
+        if len(row_specs) != 1 or not isinstance(params, (list, tuple)):
+            return cols, None, tail
+        spec = row_specs[0]
+        for p_row in params:
+            if not isinstance(p_row, (list, tuple)) or len(p_row) < pidx:
+                return cols, None, tail
+            rows.append({col: (p_row[idx] if idx is not None else lit) for col, idx, lit in spec})
     else:
         if not isinstance(params, (list, tuple)) or len(params) < pidx:
+            return cols, None, tail
+        for spec in row_specs:
+            rows.append({col: (params[idx] if idx is not None else lit) for col, idx, lit in spec})
+    return cols, rows, tail
+
+
+def _scopes_from_rows(rows: list[dict[str, Any]] | None) -> frozenset[tuple[str, int | None]] | None:
+    if not rows:
+        return None
+    found: set[tuple[str, int | None]] = set()
+    for r in rows:
+        aid = r.get("account_id")
+        fid = r.get("fan_id")
+        if not isinstance(aid, str) or not aid or not isinstance(fid, int) or isinstance(fid, bool):
             return None
-        for aid_p, fid_p in offsets:
-            aid, fid = params[aid_p], params[fid_p]
-            if not isinstance(aid, str) or not aid or not isinstance(fid, int) or isinstance(fid, bool):
-                return None
-            found.add((aid, fid))
+        found.add((aid, fid))
     return frozenset(found) if found else None
+
+
+def _col_non_null(col: str, col_set: set[str], rows: list[dict[str, Any]] | None) -> bool:
+    if col not in col_set:
+        return False
+    if rows is None:
+        return True
+    return any(r.get(col) is not None for r in rows)
+
+
+def _virtual_tags_for_insert_rows(
+    table: str, cols: list[str] | None, rows: list[dict[str, Any]] | None,
+) -> list[str]:
+    if cols is None:
+        return list(_VIRTUAL_ALL.get(table, ()))
+    col_set = set(cols)
+    extra: list[str] = []
+    if table == "fans":
+        if _col_non_null("customs_owed_at", col_set, rows):
+            extra.append("fans.customs_owed_at")
+        if any(_col_non_null(c, col_set, rows) for c in _FAN_ID_VAL_COLS):
+            extra.append("fans.identity")
+        if _col_non_null("subscription_expires_at", col_set, rows):
+            extra.append("fans.subscription")
+    elif table == "messages":
+        if _col_non_null("mass_run_id", col_set, rows):
+            extra.append("messages.mass")
+        has_emp = _col_non_null("sent_by_employee_id", col_set, rows)
+        has_auto = _col_non_null("automation_kind", col_set, rows)
+        if has_emp:
+            if rows is None or any(
+                r.get("sent_by_employee_id") is not None
+                and r.get("mass_run_id") is None
+                and r.get("automation_kind") is None
+                and (r.get("direction") in (None, "out") or r.get("direction") is _UNKNOWN)
+                for r in rows
+            ):
+                extra.append("messages.chatter_send")
+        if has_emp or has_auto:
+            extra.append("messages.tx_credit")
+    elif table == "clock_events":
+        extra.append("clock_events.lifecycle")
+    return extra
+
+
+def _virtual_tags_for_update_cols(table: str, cols: set[str] | None) -> list[str]:
+    if not cols:
+        return list(_VIRTUAL_ALL.get(table, ()))
+    extra: list[str] = []
+    if table == "fans":
+        if "customs_owed_at" in cols:
+            extra.append("fans.customs_owed_at")
+        if cols & _FAN_ID_COLS:
+            extra.append("fans.identity")
+        if cols & _FAN_SUB_COLS:
+            extra.append("fans.subscription")
+    elif table == "messages":
+        if cols & _MSG_MASS_COLS:
+            extra.append("messages.mass")
+        if cols & _MSG_CHATTER_COLS:
+            extra.append("messages.chatter_send")
+        if cols & _MSG_TX_COLS:
+            extra.append("messages.tx_credit")
+    elif table == "clock_events":
+        if cols != {"last_seen_utc"}:
+            extra.append("clock_events.lifecycle")
+    return extra
+
+
+def _virtual_tags_for_sql(
+    targets: list[str],
+    s: str,
+    cleaned: str,
+    upper: str,
+    is_del: bool,
+    head: str,
+    ins_cols: list[str] | None = None,
+    ins_rows: list[dict[str, Any]] | None = None,
+    ins_tail: str = "",
+) -> list[str]:
+    extra: list[str] = []
+    lower_set = {t.lower() for t in targets}
+    single = len(lower_set) == 1
+    for t in ("fans", "messages", "clock_events"):
+        if t not in lower_set:
+            continue
+        if is_del or head.startswith(("REPLACE", "WITH")) or not single:
+            extra.extend(_VIRTUAL_ALL.get(t, ()))
+        elif head.startswith("INSERT"):
+            tags = set(_virtual_tags_for_insert_rows(t, ins_cols, ins_rows))
+            if "ON CONFLICT" in upper and "DO UPDATE" in upper:
+                do_m = _DO_UPDATE_RE.search(ins_tail or cleaned)
+                upd_cols = _update_set_cols(_strip_sql_noise((ins_tail or cleaned)[do_m.end():])) if do_m else None
+                tags.update(_virtual_tags_for_update_cols(t, upd_cols))
+            extra.extend(tags)
+        elif head.startswith("UPDATE"):
+            upd_cols = _update_set_cols(_strip_sql_noise(s))
+            if t == "clock_events" and upd_cols is None:
+                if not _ONLY_LAST_SEEN_UPDATE.search(upper):
+                    extra.append("clock_events.lifecycle")
+            else:
+                extra.extend(_virtual_tags_for_update_cols(t, upd_cols))
+        else:
+            extra.extend(_VIRTUAL_ALL.get(t, ()))
+    return extra
 
 
 def _orm_obj_scope(obj: Any, *, check_dirty: bool = False) -> tuple[str, int | None] | None:
@@ -448,35 +662,38 @@ def _orm_obj_scope(obj: Any, *, check_dirty: bool = False) -> tuple[str, int | N
     return None
 
 
-def _orm_insert_scopes(stmt: Any) -> frozenset[tuple[str, int | None]] | None:
-    rows: list[dict] = []
+def _orm_insert_rows(stmt: Any) -> list[dict[str, Any]] | None:
+    raw_rows: list[dict] = []
     multi = getattr(stmt, "_multi_values", None)
     if multi:
         for batch in multi:
             for item in batch:
                 if not isinstance(item, dict):
                     return None
-                rows.append(item)
+                raw_rows.append(item)
     else:
         vals = getattr(stmt, "_values", None)
         if isinstance(vals, dict) and vals:
-            rows.append(vals)
-    if not rows:
+            raw_rows.append(vals)
+    if not raw_rows:
         return None
-    found: set[tuple[str, int | None]] = set()
-    for r in rows:
-        aid = fid = None
+    rows: list[dict[str, Any]] = []
+    for r in raw_rows:
+        row: dict[str, Any] = {}
         for k, v in r.items():
-            name = getattr(k, "name", str(k))
-            val = getattr(v, "value", v)
-            if name == "account_id":
-                aid = val
-            elif name == "fan_id":
-                fid = val
-        if not isinstance(aid, str) or not aid or not isinstance(fid, int) or isinstance(fid, bool):
-            return None
-        found.add((aid, fid))
-    return frozenset(found) if found else None
+            name = getattr(k, "name", str(k)).lower()
+            if hasattr(v, "value"):
+                row[name] = v.value
+            elif isinstance(v, (str, int, float, bool, bytes)) or v is None:
+                row[name] = v
+            else:
+                row[name] = _UNKNOWN
+        rows.append(row)
+    return rows
+
+
+def _orm_insert_scopes(stmt: Any) -> frozenset[tuple[str, int | None]] | None:
+    return _scopes_from_rows(_orm_insert_rows(stmt))
 
 
 def _emit_orm_bucket(
@@ -521,20 +738,57 @@ def _on_after_flush(session: Session) -> None:
         t = getattr(obj, "__tablename__", None)
         if t:
             ins.add(t)
-            _add_scope(ins_sc, t, _orm_obj_scope(obj))
-            if t == "fans" and getattr(obj, "customs_owed_at", None) is not None:
-                ins.add("fans.customs_owed_at")
+            pair = _orm_obj_scope(obj)
+            _add_scope(ins_sc, t, pair)
+            if t == "fans":
+                if getattr(obj, "customs_owed_at", None) is not None:
+                    ins.add("fans.customs_owed_at")
+                if any(getattr(obj, c, None) is not None for c in _FAN_ID_VAL_COLS):
+                    ins.add("fans.identity")
+                    _add_scope(ins_sc, "fans.identity", pair)
+                if getattr(obj, "subscription_expires_at", None) is not None:
+                    ins.add("fans.subscription")
+                    _add_scope(ins_sc, "fans.subscription", pair)
+            elif t == "messages":
+                mrid = getattr(obj, "mass_run_id", None)
+                emp = getattr(obj, "sent_by_employee_id", None)
+                ak = getattr(obj, "automation_kind", None)
+                if mrid is not None:
+                    ins.add("messages.mass")
+                    _add_scope(ins_sc, "messages.mass", pair)
+                if emp is not None and mrid is None and ak is None and getattr(obj, "direction", None) in (None, "out"):
+                    ins.add("messages.chatter_send")
+                    _add_scope(ins_sc, "messages.chatter_send", pair)
+                if emp is not None or ak is not None:
+                    ins.add("messages.tx_credit")
             elif t == "clock_events":
                 ins.add("clock_events.lifecycle")
     for obj in session.dirty:
         t = getattr(obj, "__tablename__", None)
         if t:
             mut.add(t)
-            _add_scope(mut_sc, t, _orm_obj_scope(obj, check_dirty=True))
+            pair = _orm_obj_scope(obj, check_dirty=True)
+            _add_scope(mut_sc, t, pair)
             if t == "fans":
                 st = sa_inspect(obj)
                 if st.attrs["customs_owed_at"].history.has_changes():
                     mut.add("fans.customs_owed_at")
+                if any(st.attrs[c].history.has_changes() for c in _FAN_ID_COLS):
+                    mut.add("fans.identity")
+                    _add_scope(mut_sc, "fans.identity", pair)
+                if any(st.attrs[c].history.has_changes() for c in _FAN_SUB_COLS):
+                    mut.add("fans.subscription")
+                    _add_scope(mut_sc, "fans.subscription", pair)
+            elif t == "messages":
+                st = sa_inspect(obj)
+                if any(st.attrs[c].history.has_changes() for c in _MSG_MASS_COLS):
+                    mut.add("messages.mass")
+                    _add_scope(mut_sc, "messages.mass", pair)
+                if any(st.attrs[c].history.has_changes() for c in _MSG_CHATTER_COLS):
+                    mut.add("messages.chatter_send")
+                    _add_scope(mut_sc, "messages.chatter_send", pair)
+                if any(st.attrs[c].history.has_changes() for c in _MSG_TX_COLS):
+                    mut.add("messages.tx_credit")
             elif t == "clock_events":
                 st = sa_inspect(obj)
                 if any(a.key != "last_seen_utc" and a.history.has_changes() for a in st.attrs):
@@ -543,8 +797,11 @@ def _on_after_flush(session: Session) -> None:
         t = getattr(obj, "__tablename__", None)
         if t:
             dels.add(t)
-            _add_scope(del_sc, t, _orm_obj_scope(obj))
-            dels.update(_VIRTUAL_ALL.get(t, ()))
+            pair = _orm_obj_scope(obj)
+            _add_scope(del_sc, t, pair)
+            for vtag in _VIRTUAL_ALL.get(t, ()):
+                dels.add(vtag)
+                _add_scope(del_sc, vtag, pair)
     if ins:
         _emit_orm_bucket(session, ins, ins_sc, mutation=False, delete=False)
     if mut:
@@ -571,20 +828,25 @@ def _on_do_orm_execute(state) -> None:
     is_del = "delete" in kind
     is_mut = is_del or "update" in kind or post is not None
     tags = [t]
+    rows = _orm_insert_rows(stmt) if "insert" in kind else None
     if is_del:
         tags.extend(_VIRTUAL_ALL.get(t, ()))
-    elif t == "fans":
-        cols = {getattr(k, "name", str(k)) for k in (getattr(stmt, "_values", None) or ())}
-        if "customs_owed_at" in cols or not cols:
-            tags.append("fans.customs_owed_at")
-    elif t == "clock_events":
+    elif t in ("fans", "messages", "clock_events"):
         if "insert" in kind:
-            tags.append("clock_events.lifecycle")
+            ins_cols = list({k for r in rows for k in r}) if rows else None
+            extra = set(_virtual_tags_for_insert_rows(t, ins_cols, rows))
+            if post is not None:
+                upd_pairs = getattr(post, "update_values_to_set", None) or ()
+                upd_cols = {getattr(k, "name", str(k)).lower() for k, _ in upd_pairs} if upd_pairs else None
+                extra.update(_virtual_tags_for_update_cols(t, upd_cols))
+            tags.extend(extra)
         elif "update" in kind:
-            cols = {getattr(k, "name", str(k)) for k in (getattr(stmt, "_values", None) or ())}
-            if cols != {"last_seen_utc"}:
-                tags.append("clock_events.lifecycle")
-    scopes = _orm_insert_scopes(stmt) if (t in _SCOPED_TABLES and "insert" in kind) else None
+            vals = getattr(stmt, "_values", None) or ()
+            upd_cols = {getattr(k, "name", str(k)).lower() for k in vals} if vals else None
+            tags.extend(_virtual_tags_for_update_cols(t, upd_cols))
+        else:
+            tags.extend(_VIRTUAL_ALL.get(t, ()))
+    scopes = _scopes_from_rows(rows) if (t in _SCOPED_TABLES and "insert" in kind) else None
     _record_dirty(state.session.info, tags, mutation=is_mut, delete=is_del, scopes=scopes)
     invalidate_tables(tags, mutation=is_mut, delete=is_del, scopes=scopes)
 
@@ -633,9 +895,19 @@ def _on_sql(
     targets = [parsed_target] if parsed_target is not None else _DML_TARGET.findall(cleaned)
     if targets:
         scopes = None
-        if len(targets) == 1 and targets[0].lower() in _SCOPED_TABLES and head.startswith("INSERT"):
-            scopes = _extract_insert_scopes(s, params, many)
-        all_targets = [*targets, *_virtual_tags_for_sql(targets, upper, is_del, head)]
+        ins_cols: list[str] | None = None
+        ins_rows: list[dict[str, Any]] | None = None
+        ins_tail = ""
+        if len(targets) == 1 and head.startswith("INSERT"):
+            t0 = targets[0].lower()
+            if t0 in _SCOPED_TABLES or t0 in _VIRTUAL_ALL:
+                ins_cols, ins_rows, ins_tail = _parse_insert(s, params, many)
+                if t0 in _SCOPED_TABLES:
+                    scopes = _scopes_from_rows(ins_rows)
+        all_targets = [
+            *targets,
+            *_virtual_tags_for_sql(targets, s, cleaned, upper, is_del, head, ins_cols, ins_rows, ins_tail),
+        ]
         if defer_ignore and is_ignore:
             info["read_cache_pending_ignore"] = (all_targets, scopes)
             return

@@ -53,7 +53,7 @@ describe("PPV chart thumbs follow blur mode", () => {
     const { container } = render(
       <PpvTimelineChart points={points} currency="USD" accountId="a1"
         loading={false} failed={false} hasOlder={false} fetching={false}
-        onRetry={() => {}} onOlder={() => {}} onOpenMedia={() => {}} />,
+        onRetry={() => {}} onOpenMedia={() => {}} />,
     );
     expect(container.querySelector("img")!.className.includes(cls)).toBe(has);
   });

@@ -19,6 +19,8 @@ log = logging.getLogger("of-relay.proxy-health")
 SLOW_INTERVAL_ENV = "PROXY_SLOW_INTERVAL_S"
 SLOW_INTERVAL_S = 1800.0
 _MIN_SLOW_INTERVAL_S = 600.0
+CLEAN_LIVE_SKIP_ENV = "PROXY_QUALITY_LIVE_SKIP_S"
+CLEAN_LIVE_SKIP_S = 14400.0
 SPEED_WORKERS = 4
 SPEED_CAP_S = 120
 SPEED_ROTATE = 12
@@ -47,19 +49,39 @@ def _speed_one(p: dict[str, Any], deadline: float) -> dict[str, Any]:
                                      big=speed_probe.big_probe(p))
 
 
-def _speed_jobs(data: dict[str, Any], marks: dict[str, str]) -> list[dict[str, Any]]:
+def clean_live_skip_s() -> float:
+    return env_float(CLEAN_LIVE_SKIP_ENV, CLEAN_LIVE_SKIP_S, 0.0)
+
+
+def _skip_clean_live(p: dict[str, Any], marks: dict[str, str], now: float) -> bool:
+    skip_s = clean_live_skip_s()
+    label = p["label"]
+    if skip_s <= 0 or label in marks or not proxies.ids_on(p):
+        return False
+    st = _speed.get(label)
+    if not st or st.get("streak", 0) > 0 or st.get("level") != "ok":
+        return False
+    at = st.get("at")
+    if at is None or now - at < 0 or now - at >= skip_s:
+        return False
+    return proxy_health.clean_live(label, slow_interval_s())
+
+
+def _speed_jobs(data: dict[str, Any], marks: dict[str, str], now: float | None = None) -> list[dict[str, Any]]:
     down = proxy_health.down_labels()
     live = [p for p in data.get("proxies", []) if p.get("label") and p["label"] not in down]
     pool = [p for p in live if proxies.is_pool(p)]
     custom = [p for p in live if not proxies.is_pool(p)]
     def last(p: dict[str, Any]) -> float:
         return (_speed.get(p["label"]) or {}).get("at", float("-inf"))
-    bound = [p for p in pool if proxies.ids_on(p)]
+    bound = [p for p in pool if proxies.ids_on(p) and (now is None or not _skip_clean_live(p, marks, now))]
     marked = [p for p in pool if p["label"] in marks and not proxies.ids_on(p)]
     idle_pool = sorted((p for p in pool if p["label"] not in marks and speed_probe.is_free(p, proxies.ids_on)),
                        key=last)
-    held = [p for p in custom if proxies.ids_on(p) or p["label"] in marks]
-    idle_custom = sorted((p for p in custom if p not in held and not p.get("assigned_session")), key=last)
+    held = [p for p in custom if (proxies.ids_on(p) or p["label"] in marks)
+            and (now is None or not _skip_clean_live(p, marks, now))]
+    idle_custom = sorted((p for p in custom if p not in held and not p.get("assigned_session")
+                          and not proxies.ids_on(p) and p["label"] not in marks), key=last)
     return bound + marked + idle_pool[:SPEED_ROTATE] + sorted(held + idle_custom[:SPEED_ROTATE], key=last)
 
 
@@ -87,6 +109,8 @@ def _read(p: dict[str, Any], r: dict[str, Any]) -> str | None:
     if (st := _st(p)) is None:
         return None
     kind = speed_probe.quality(r, st.get("exit"))
+    if kind is not None:
+        st["level"] = speed_probe.level(r) if kind == "clean" else kind
     if r.get("exit_id"):
         st["exit"] = r["exit_id"]
     proxy_health.note_speed(p, r)
@@ -176,7 +200,7 @@ def speed_pass(clock: Callable[[], float] = time.monotonic) -> dict[str, Any] | 
     _speed_pass_at = now
     data = proxies.load()
     marks = proxies.quality_marks(data)
-    jobs = _speed_jobs(data, marks)
+    jobs = _speed_jobs(data, marks, now)
 
     def one(p: dict[str, Any], deadline: float) -> dict[str, Any]:
         if p["label"] in proxy_health.down_labels():

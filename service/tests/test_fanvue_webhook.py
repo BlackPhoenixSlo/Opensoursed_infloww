@@ -1130,8 +1130,11 @@ async def case_a_webhook_time_just_below_the_edge_keeps_its_adoption_when_rest_s
 async def _history_then_webhook(uuid: str, at: datetime, body: dict) -> int:
     FAKE.add_message(A, FAN2, uuid, at, from_creator=False, text="opened first")
     m = fw.message(fw.envelope(_raw(body)))
-    alias = fanvue_ids.to_alias(A, "message", uuid, sent_at_ms=fanvue_ids.iso_ms(m.created_at))
-    await fanvue_backend.save_history(A, _fan(FAN2), [fw.rest_row(A, _fan(FAN2), alias, m)])
+    alias = await asyncio.to_thread(
+        fanvue_ids.to_alias, A, "message", uuid, sent_at_ms=fanvue_ids.iso_ms(m.created_at),
+    )
+    fan = await asyncio.to_thread(_fan, FAN2)
+    await fanvue_backend.save_history(A, fan, [fw.rest_row(A, fan, alias, m)])
     for resend in (body, dict(body, id=body["id"] + "-a")):
         assert (await _deliver(resend)).status_code == 200
     await _settle()

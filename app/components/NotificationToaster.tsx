@@ -62,12 +62,12 @@ const ToastCard = memo(function ToastCard({
       data-testid={t.msgNotif ? "msg-notif-toast" : "notif-toast"}
       title={t.msgNotif ? (chatTogglesInSettings() ? "Turn off in Settings → Preferences" : "Turn off with PopNotif (top right)") : undefined}
     >
-      <div className="min-w-0 pr-5">
+      <div className="min-w-0 pr-8">
         <div className="text-[15px] leading-snug truncate">
           {t.user?.name && <span className="font-medium text-fg">{t.user.name}</span>}
           {t.user?.username && <span className="text-fg-dim"> @{t.user.username}</span>}
         </div>
-        <div className="text-[14px] text-fg/85 leading-snug mt-0.5 line-clamp-3">
+        <div className="text-[14px] text-fg-dim leading-snug mt-0.5 line-clamp-3">
           {t.user?.name || t.user?.username ? actionText(t.text, t.user) : t.text}
         </div>
       </div>
@@ -98,10 +98,20 @@ const ToastCard = memo(function ToastCard({
       <button
         type="button"
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); dismissToast(t.accountId, t.id); }}
-        className="absolute top-1.5 right-1.5 text-fg-dim hover:text-fg text-[11px] w-10 h-10 sm:w-5 sm:h-5 grid place-items-center rounded hover:bg-panel sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+        className="absolute top-2.5 right-2.5 text-accent hover:brightness-125 w-10 h-10 sm:w-7 sm:h-7 grid place-items-center rounded-full"
         aria-label="Dismiss"
       >
-        ✕
+        <svg viewBox="0 0 28 28" className="w-7 h-7" aria-hidden="true">
+          <circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" />
+          <circle
+            data-testid="toast-countdown"
+            cx="14" cy="14" r="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+            pathLength={100} strokeDasharray="100" transform="rotate(-90 14 14)"
+            className="animate-toast-countdown"
+            style={{ animationDuration: `${TOAST_TTL_MS}ms`, animationDelay: `${Math.min(0, t.expiresAt - Date.now() - TOAST_TTL_MS)}ms` }}
+          />
+          <path d="M10 10l8 8M18 10l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
       </button>
     </div>
   );

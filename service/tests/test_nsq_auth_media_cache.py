@@ -221,7 +221,7 @@ def case_cross_process_revocations_apply_immediately():
 
 
 def case_caches_bounded_ttl_and_table_cache_hooks():
-    assert 0 < permission_cache.TTL_S <= 15.0, permission_cache.TTL_S
+    assert 0 < permission_cache.TTL_S <= 45.0, permission_cache.TTL_S
     assert permission_cache.MAX_ENTRIES <= 4096
     assert getattr(chatter_identity_cache, "MAX_ENTRIES", 10**9) <= 4096
 

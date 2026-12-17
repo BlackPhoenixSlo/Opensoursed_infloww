@@ -445,6 +445,7 @@ class Stream {
   }
 
   private open(url: string, gen: number) {
+    if (typeof EventSource === "undefined") return;
     const es = new EventSource(url);
     watchSse(this, es);
     this.es = es;

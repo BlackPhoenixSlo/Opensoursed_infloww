@@ -9,6 +9,8 @@ CPY="$PY"; [ -x "$CPY" ] || CPY=python3
 PATTERN="${1:-}"
 NCPU="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
 JOBS="${RUN_TESTS_JOBS:-$(( NCPU / 2 > 0 ? NCPU / 2 : 1 ))}"
+if [ "$PATTERN" = "--list-lanes" ]; then shift; exec "$CPY" "$ROOT/scripts/path_lanes.py" --root "$ROOT" "$@"; fi
+if [ "$PATTERN" = "--lanes" ]; then shift; exec "$CPY" "$ROOT/scripts/path_lanes.py" --root "$ROOT" -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" --run "$@"; fi
 PYTEST_XDIST=()
 PYTEST_XDIST_SCOPE=()
 if "$CPY" -c "import xdist" 2>/dev/null; then
@@ -48,7 +50,7 @@ checks() {
   "$CPY" "$ROOT/scripts/cell_scope_check.py" || rc=1
 
   echo "──────── Scripts (scripts/tests) ────────"
-  "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "$ROOT/scripts/tests/test_alerting.py" "$ROOT/scripts/tests/test_dm_peak_rates.py" "$ROOT/scripts/tests/test_index_gate.py" "$ROOT/scripts/tests/test_laptop_guards.py" "$ROOT/scripts/tests/test_run_tests_parallel.py" "$ROOT/scripts/verify-app/test_verify_app_fanvue.py" || rc=1
+  "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "$ROOT/scripts/tests/test_alerting.py" "$ROOT/scripts/tests/test_dm_peak_rates.py" "$ROOT/scripts/tests/test_index_gate.py" "$ROOT/scripts/tests/test_laptop_guards.py" "$ROOT/scripts/tests/test_path_lanes.py" "$ROOT/scripts/tests/test_run_tests_parallel.py" "$ROOT/scripts/verify-app/test_verify_app_fanvue.py" || rc=1
 
   echo "──────── Deploy (deploy/tests) ────────"
   "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "$ROOT/deploy/tests" || rc=1
@@ -63,6 +65,7 @@ checks() {
   echo "──────── Privacy (privacy/test_*.py) ────────"
   "$PY" "$ROOT/scripts/run_tests_parallel.py" "$ROOT/privacy" \
     -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" || rc=1
+  "$CPY" "$ROOT/scripts/path_lanes.py" --root "$ROOT" -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" --run || rc=1
   return "$rc"
 }
 

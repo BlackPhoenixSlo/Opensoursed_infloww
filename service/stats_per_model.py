@@ -275,7 +275,19 @@ _PER_MODEL_TABLES = (
     "tx_daily",
     "tx_hourly",
     "subscriber_snapshot",
-    "fans",
+    "fans.subscription",
+    "messages.chatter_send",
+    "employees",
+    "of_stats_daily",
+    "of_earnings_daily",
+    "accounts",
+)
+_PER_MODEL_ENGAGEMENT_TABLES = (
+    "transactions",
+    "tx_daily",
+    "tx_hourly",
+    "subscriber_snapshot",
+    "fans.subscription",
     "messages",
     "employees",
     "of_stats_daily",
@@ -366,10 +378,11 @@ async def per_model(
         bool(engagement),
         now.date(),
     )
-    hit, cached = read_cache.get(_PER_MODEL_TABLES, cache_key, account_id=scope_aid, ttl_s=ttl_s)
+    tables = _PER_MODEL_ENGAGEMENT_TABLES if engagement else _PER_MODEL_TABLES
+    hit, cached = read_cache.get(tables, cache_key, account_id=scope_aid, ttl_s=ttl_s)
     if hit:
         return copy.deepcopy(cached)
-    st = read_cache.stamp(_PER_MODEL_TABLES, account_id=scope_aid)
+    st = read_cache.stamp(tables, account_id=scope_aid)
 
     async with get_session() as ss:
         book = await tx_rollup.ledger(ss, account_ids)
@@ -508,5 +521,5 @@ async def per_model(
         "per_model": per_model_rows,
     }
     if not pending_failed:
-        read_cache.store(_PER_MODEL_TABLES, cache_key, copy.deepcopy(out), st, account_id=scope_aid, ttl_s=ttl_s)
+        read_cache.store(tables, cache_key, copy.deepcopy(out), st, account_id=scope_aid, ttl_s=ttl_s)
     return out

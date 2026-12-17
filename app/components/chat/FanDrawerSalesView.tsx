@@ -15,6 +15,7 @@ import {
   type LightboxMedia, type PpvPoint, type PpvSaleThumb,
 } from "./fanDrawerSales";
 import { PricePill } from "./FanDrawerUnsoldSection";
+import { PPV_PILL_BG } from "./PpvTimelineChart";
 import { type PickedTemplate } from "./pickedTemplate";
 
 const INITIAL_SALE_ROWS = 3;
@@ -146,7 +147,7 @@ function PpvSaleRow({
       <div className={cn(MP.ours.FanDrawer.saleHead, "flex items-center")}>
         <span className={cn(
           MP.ours.FanDrawer.pricePill, "inline-flex items-center text-white",
-          row.bought ? "bg-[var(--inf-ppv-bought,var(--color-ok))]" : "bg-[var(--inf-ppv-locked,var(--color-err))]",
+          row.bought ? PPV_PILL_BG.bought : PPV_PILL_BG.locked,
         )}>
           <PillIcon aria-hidden className={MP.ours.FanDrawer.pillIcon} />
           <span className="sr-only">{row.bought ? "Bought" : "Locked"}</span>

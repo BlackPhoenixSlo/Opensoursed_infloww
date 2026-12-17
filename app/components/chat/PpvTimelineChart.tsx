@@ -2,6 +2,8 @@
 
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Image as ImageIcon, Music, Video } from "lucide-react";
 
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { fmtMoney, money } from "@/lib/format";
@@ -11,27 +13,42 @@ import { cn } from "@/lib/utils";
 import {
   chartGeometry, chartStatus, fmtChartDate, PPV_PER_PAGE, type LightboxMedia, type MediaCounts, type PpvPoint,
 } from "./fanDrawerSales";
+import { InfoIcon } from "./FanDrawerParts";
 
 const pct = (n: number) => `${n}%`;
 const LABEL_ROOM = 32;
 const STATUS_TEXT = {
   failed: "Couldn't load PPVs.",
   loading: "Loading PPVs…",
-  olderOnly: "No bought PPVs loaded yet.",
-  none: "No PPVs bought yet.",
+  olderOnly: "No PPVs loaded yet.",
+  none: "No PPVs sent yet.",
 };
-const OLDEST_EDGE_PX = 24;
 const MIN_SLOT_PX = 60;
 const MIN_PER_PAGE = 3;
 let lastPerPage = PPV_PER_PAGE;
 
-function countsText(c: MediaCounts): string {
-  return ([["Photo", c.photo], ["Video", c.video], ["Audio", c.audio], ["GIF", c.gif]] as const)
-    .filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(" · ");
+const COUNT_KINDS = [["Photo", "photo", ImageIcon], ["Video", "video", Video], ["Audio", "audio", Music], ["GIF", "gif", ImageIcon]] as const;
+export const PPV_PILL_BG = {
+  bought: "bg-[var(--inf-ppv-bought,var(--color-ok))]",
+  locked: "bg-[var(--inf-ppv-locked,var(--color-err))]",
+};
+
+function Counts({ counts }: { counts: MediaCounts }) {
+  const shown = COUNT_KINDS.filter(([, k]) => counts[k] > 0);
+  if (!shown.length) return null;
+  return (
+    <span className={cn(MP.ours.FanDrawer.ppvChartTipCounts, "flex flex-wrap")}>
+      {shown.map(([label, k, Icon]) => (
+        <span key={k} className={cn(MP.ours.FanDrawer.ppvChartTipCount, "inline-flex items-center")}>
+          {label}<Icon aria-hidden className={MP.ours.FanDrawer.ppvChartTipIcon} />{counts[k]}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 export function PpvTimelineChart({
-  points, currency, accountId, loading, failed, onRetry, hasOlder, fetching, onOlder, onOpenMedia,
+  points, currency, accountId, loading, failed, onRetry, hasOlder, fetching, onOpenMedia,
 }: {
   points: PpvPoint[];
   currency: string | null;
@@ -41,7 +58,6 @@ export function PpvTimelineChart({
   onRetry: () => void;
   hasOlder: boolean;
   fetching: boolean;
-  onOlder: () => void;
   onOpenMedia: (m: LightboxMedia) => void;
 }) {
   const [blurMode] = useBlurMode();
@@ -50,6 +66,7 @@ export function PpvTimelineChart({
   const drag = useRef<{ x: number; left: number } | null>(null);
   const moved = useRef(false);
   const [perPage, setPerPage] = useState(() => lastPerPage);
+  const [tip, setTip] = useState<{ i: number; x: number; y: number } | null>(null);
   const empty = points.length === 0;
   useEffect(() => {
     const el = scroller.current;
@@ -83,21 +100,21 @@ export function PpvTimelineChart({
     const el = scroller.current;
     if (!el) return;
     fromRight.current = el.scrollWidth - el.clientWidth - el.scrollLeft;
+    setTip(null);
   };
+  const tipPoint = tip ? points[tip.i] : undefined;
 
   return (
     <figure role="group" aria-label="PPV timeline" className="min-w-0">
-      {(!empty || hasOlder) && (
-        <figcaption className={cn(MP.ours.FanDrawer.ppvChartHead, "flex flex-wrap justify-end text-fg-dim")}>
-          {!empty && <>
-            <span>Max: <b className="text-fg">{money(Math.max(...prices), currency)}</b></span>
-            <span>Min: <b className="text-fg">{money(Math.min(...prices), currency)}</b></span>
-          </>}
-          {hasOlder && (
-            <button type="button" onClick={onOlder} disabled={fetching} className="underline disabled:opacity-50">Older</button>
-          )}
-        </figcaption>
-      )}
+      <figcaption className={cn(MP.ours.FanDrawer.ppvChartHead, "flex flex-wrap items-center text-fg-dim")}>
+        <span className={cn(MP.ours.FanDrawer.ppvChartTitle, "flex items-center text-fg")}>
+          <InfoIcon title="Every PPV sent to this fan in the loaded Sales list, bought and locked" />PPV timeline
+        </span>
+        {!empty && <>
+          <span className="ml-auto">Max: <b className="text-warn">{money(Math.max(...prices), currency)}</b></span>
+          <span>Min: <b className="text-warn">{money(Math.min(...prices), currency)}</b></span>
+        </>}
+      </figcaption>
       {status && (
         <div className={cn(MP.ours.FanDrawer.status, "text-fg-dim")}>
           {STATUS_TEXT[status]}
@@ -106,7 +123,7 @@ export function PpvTimelineChart({
           </>}
         </div>
       )}
-      {!empty && <>
+      {!empty && <div className={cn(MP.ours.FanDrawer.ppvChartCard, "bg-[var(--inf-card,var(--color-bg-elev-1))]")}>
       <div className="flex">
         <div aria-hidden className={cn(MP.ours.FanDrawer.ppvChartYAxis, "shrink-0 text-fg-dim")}>
           <div className={plot}>
@@ -136,11 +153,8 @@ export function PpvTimelineChart({
           }}
           onPointerUp={(e) => {
             if (!drag.current) return;
-            const delta = e.clientX - drag.current.x;
+            if (Math.abs(e.clientX - drag.current.x) >= 5) moved.current = true;
             drag.current = null;
-            if (Math.abs(delta) >= 5) moved.current = true;
-            if (delta >= 5 && (scroller.current?.scrollLeft ?? Infinity) < OLDEST_EDGE_PX
-                && hasOlder && !fetching && !failed) onOlder();
           }}
           onPointerCancel={() => { drag.current = null; }}
           onPointerLeave={() => { drag.current = null; }}
@@ -160,9 +174,15 @@ export function PpvTimelineChart({
                 const at = geo.points[i];
                 const thumb = p.thumbs[0];
                 const price = currency ? fmtMoney(p.priceCents, currency) : "—";
-                const tip = [`Bought ${price}`, countsText(p.counts), p.text].filter(Boolean).join("\n");
+                const show = (el: HTMLElement) => {
+                  const r = el.getBoundingClientRect();
+                  setTip({ i, x: r.left + r.width / 2, y: r.bottom });
+                };
+                const hide = () => setTip((t) => (t?.i === i ? null : t));
                 return (
-                  <div key={p.key} style={{ left: pct(at.xPct), top: pct(at.yPct) }} className="absolute" title={tip}>
+                  <div key={p.key} style={{ left: pct(at.xPct), top: pct(at.yPct) }} className="absolute"
+                       onMouseEnter={(e) => show(e.currentTarget)} onMouseLeave={hide}
+                       onFocus={(e) => show(e.currentTarget)} onBlur={hide}>
                     <span className={cn(MP.ours.FanDrawer.ppvChartPoint, "absolute block bg-white border-[var(--inf-glyph-stroke,var(--color-accent))]")} />
                     <span className={cn(MP.ours.FanDrawer.ppvChartLabel, "absolute flex flex-col items-center")}>
                       <button
@@ -176,15 +196,15 @@ export function PpvTimelineChart({
                         className={cn(MP.ours.FanDrawer.ppvChartThumb, "relative block overflow-hidden bg-bg-elev-2 text-fg-dim grid place-items-center")}
                       >
                         {thumb?.rawUrl ? (
-                          <img src={proxyImage(thumb.rawUrl, accountId, null, thumbWidth(36), "cover")} alt="" loading="lazy" decoding="async" draggable={false}
+                          <img src={proxyImage(thumb.rawUrl, accountId, null, thumbWidth(48), "cover")} alt="" loading="lazy" decoding="async" draggable={false}
                                className={cn("absolute inset-0 w-full h-full object-cover", blurImageClass(blurMode))} />
-                        ) : "—"}
+                        ) : "if"}
                         {thumb?.isVideo && <span className="absolute inset-0 grid place-items-center bg-black/20 text-white pointer-events-none">▶</span>}
                       </button>
                       <span className={cn(
-                        MP.ours.FanDrawer.ppvChartPill, "whitespace-nowrap text-white bg-[var(--inf-ppv-bought,var(--color-ok))]",
+                        MP.ours.FanDrawer.ppvChartPill, "whitespace-nowrap text-white", p.bought ? PPV_PILL_BG.bought : PPV_PILL_BG.locked,
                       )}>
-                        <span className="sr-only">Bought, {fmtChartDate(p.at)}, </span>{price}
+                        <span className="sr-only">{p.bought ? "Bought" : "Locked"}, {fmtChartDate(p.at)}, </span>{price}
                       </span>
                     </span>
                   </div>
@@ -202,7 +222,22 @@ export function PpvTimelineChart({
           </div>
         </div>
       </div>
-      </>}
+      <ul aria-label="Legend" className={cn(MP.ours.FanDrawer.ppvChartLegend, "flex justify-center text-fg-dim")}>
+        {([["Bought", PPV_PILL_BG.bought], ["Locked", PPV_PILL_BG.locked]] as const).map(([label, swatch]) => (
+          <li key={label} className={cn(MP.ours.FanDrawer.ppvChartChip, "flex items-center")}>
+            <span aria-hidden className={cn(MP.ours.FanDrawer.ppvChartSwatch, swatch)} />{label}
+          </li>
+        ))}
+      </ul>
+      </div>}
+      {tip && tipPoint && createPortal(
+        <div role="tooltip" style={{ left: tip.x, top: tip.y }}
+             className={cn(MP.ours.FanDrawer.ppvChartTip, "pointer-events-none fixed z-50 flex flex-col bg-black/90 text-white shadow-lg")}>
+          <Counts counts={tipPoint.counts} />
+          {tipPoint.text && <span className="line-clamp-2 break-words">{tipPoint.text}</span>}
+        </div>,
+        document.body,
+      )}
     </figure>
   );
 }
