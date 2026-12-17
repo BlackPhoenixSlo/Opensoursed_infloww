@@ -8,7 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowRight, BookOpen, Calendar, ChevronLeft, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, BookOpen, Calendar, ChevronDown, ChevronLeft, SlidersHorizontal } from "lucide-react";
 
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { InfoTip } from "@/components/ui/InfoTip";
@@ -86,23 +86,94 @@ export function IfBody({ className, ...rest }: HTMLAttributes<HTMLDivElement>) {
 
 
 export function IfCard({
-  title, info, extra, className, children, ...rest
-}: Omit<HTMLAttributes<HTMLElement>, "title"> & { title?: ReactNode; info?: string; extra?: ReactNode }) {
+  title, info, extra, collapsible, open, defaultOpen = true, onToggle, summary, className, children, ...rest
+}: Omit<HTMLAttributes<HTMLElement>, "title"> & {
+  title?: ReactNode;
+  info?: string;
+  extra?: ReactNode;
+  collapsible?: boolean;
+  open?: boolean;
+  defaultOpen?: boolean;
+  onToggle?: (open: boolean) => void;
+  summary?: ReactNode;
+}) {
+  const [own, setOwn] = useState(defaultOpen);
+  const bodyId = useId();
+  const tip = info && <InfoTip text={info} className="ml-[9px] text-fg-dim" />;
+  const isOpen = open ?? own;
+  const toggle = () => {
+    if (open === undefined) setOwn(!isOpen);
+    onToggle?.(!isOpen);
+  };
   return (
     <section className={cn("rounded-[12px] bg-bg-elev-1 px-6 pb-4 pt-5", className)} {...rest}>
-      {(title || extra) && (
+      {collapsible ? (
+        <div className="flex items-center gap-3">
+          <h2 className={cn("flex min-w-0 flex-1 items-center text-[16px] font-medium", HB_TEXT)}>
+            <button type="button" aria-expanded={isOpen} aria-controls={bodyId} onClick={toggle}
+              className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left">
+              <span className="min-w-0 flex-1 truncate">{title}</span>
+              {!isOpen && summary && (
+                <span className="text-[14px] font-normal text-fg-dim max-sm:order-last max-sm:w-full">{summary}</span>
+              )}
+              <ChevronDown aria-hidden className={cn("h-4 w-4 shrink-0 text-fg-dim transition-transform", !isOpen && "-rotate-90")} />
+            </button>
+            {tip}
+          </h2>
+          {extra}
+        </div>
+      ) : (title || extra) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className={cn("flex items-center text-[16px] font-medium", HB_TEXT)}>
             {title}
-            {info && (
-              <InfoTip text={info} className="ml-[9px] text-fg-dim" />
-            )}
+            {tip}
           </h2>
           {extra}
         </div>
       )}
-      {children}
+      {collapsible ? <div id={bodyId} hidden={!isOpen}>{children}</div> : children}
     </section>
+  );
+}
+
+export type EditorAction = {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  disabledReason?: string;
+  pending?: boolean;
+  pendingLabel?: string;
+};
+
+function EditorButton({ action, variant }: { action: EditorAction; variant: "primary" | "default" }) {
+  const off = !!action.disabled || !!action.pending;
+  return (
+    <IfButton variant={variant} onClick={action.onClick} disabled={off}
+      title={action.disabled ? action.disabledReason : undefined}>
+      {action.pending ? action.pendingLabel ?? action.label : action.label}
+    </IfButton>
+  );
+}
+
+export function IfEditorHeader({ title, onBack, save, publish, status, extra, error }: {
+  title: ReactNode;
+  onBack: () => void;
+  save?: EditorAction;
+  publish?: EditorAction;
+  status?: ReactNode;
+  extra?: ReactNode;
+  error?: string | null;
+}) {
+  return (
+    <InflowwPageHeader title={title} onBack={onBack} extra={status} extraRow
+      actions={(error || extra || save || publish) && (
+        <div className="flex flex-wrap items-center gap-3">
+          {error && <span role="alert" className="text-[12px] text-err">{error}</span>}
+          {extra}
+          {save && <EditorButton action={save} variant="default" />}
+          {publish && <EditorButton action={publish} variant="primary" />}
+        </div>
+      )} />
   );
 }
 

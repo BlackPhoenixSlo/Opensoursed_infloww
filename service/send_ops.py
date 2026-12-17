@@ -218,7 +218,7 @@ def install(sync_url: str) -> None:
             db.execute(DDL)
             have = {c[1] for c in db.execute("PRAGMA table_info(send_ops)")}
             for col, typ in (("mass_run_id", "INTEGER"), ("job_id", "INTEGER"), ("automation_run_id", "INTEGER"),
-                             ("boot_id", "TEXT")):
+                             ("boot_id", "TEXT"), ("claimed_at", "TEXT")):
                 if col not in have:
                     db.execute(f"ALTER TABLE send_ops ADD COLUMN {col} {typ}")
             db.execute(PROOF_DDL)
@@ -478,7 +478,7 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
                            (account, op, kind, target, dig, epoch, cell_mode.data_gen(), pending_json, BOOT_ID))
             elif again:
                 db.execute(f"UPDATE send_ops SET state='claimed', digest=?, epoch=?, result=?, boot_id=?,"
-                           f" resolved_by=NULL, resolved_at=NULL, updated_at={_ADVANCE}"
+                           f" resolved_by=NULL, resolved_at=NULL, claimed_at={_NOW}, updated_at={_ADVANCE}"
                            " WHERE account=? AND op_id=?", (dig, epoch, pending_json, BOOT_ID, account, op))
                 if row[0] == "resolved_not_sent" and platforms.get(platform).unsends_mass_by_record \
                         and CAPABILITY.get(kind) == "send_mass_message":
@@ -841,9 +841,67 @@ def resolve(account: str, op: str, sent: bool, by: str, *, updated_at: str | Non
         return False
     scope, kinds = (_MASS_UNCONFIRMED, _MASS_KINDS) if mass_only else (_UNCONFIRMED, [])
     with contextlib.closing(_connect()) as db:
-        return db.execute(f"UPDATE send_ops SET state=?, resolved_by=?, resolved_at={_NOW}, updated_at={_ADVANCE}"
-                          f" WHERE account=? AND op_id=? AND updated_at=coalesce(?,updated_at) AND {scope}",
-                          ("resolved_sent" if sent else "resolved_not_sent", by, str(account), op, updated_at, *kinds)).rowcount == 1
+        return _resolve(db, account, op, sent, by, updated_at, scope, kinds)
+
+
+def _resolve(db: sqlite3.Connection, account: str, op: str, sent: bool, by: str, updated_at: str | None,
+             scope: str, kinds: list, upstream_id: str | None = None) -> bool:
+    return db.execute(f"UPDATE send_ops SET state=?, upstream_id=coalesce(?, upstream_id), resolved_by=?,"
+                      f" resolved_at={_NOW}, updated_at={_ADVANCE}"
+                      f" WHERE account=? AND op_id=? AND updated_at=coalesce(?,updated_at) AND {scope}",
+                      ("resolved_sent" if sent else "resolved_not_sent", upstream_id, by, str(account), op,
+                       updated_at, *kinds)).rowcount == 1
+
+
+HEAL_TICK_S = 120
+_HEAL_FROM, _HEAL_TO, _HEAL_APART = "-5 seconds", "+60 seconds", "65 seconds"
+_TS = "strftime('%Y-%m-%d %H:%M:%f', ?, ?)"
+
+
+def _landed_message(db: sqlite3.Connection, account: str, op: str, target: str, at: str) -> str | None:
+    if db.execute("SELECT 1 FROM send_ops WHERE account=? AND target=? AND op_id!=?"
+                  f" AND ({_HELD} OR state IN ('sent','resolved_sent') AND upstream_id IS NULL)"
+                  f" AND coalesce(claimed_at, created_at) BETWEEN {_TS} AND {_TS} LIMIT 1",
+                  (account, target, op, at, f"-{_HEAL_APART}", at, f"+{_HEAL_APART}")).fetchone():
+        return None
+    hits = db.execute(
+        "SELECT CAST(m.message_id AS TEXT) FROM messages m WHERE m.account_id=? AND m.fan_id=? AND m.direction='out'"
+        f" AND m.created_at BETWEEN {_TS} AND {_TS}"
+        " AND m.automation_kind IS NULL AND m.mass_run_id IS NULL AND m.sent_by_employee_id IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM send_ops s WHERE s.account=m.account_id"
+        " AND s.upstream_id=CAST(m.message_id AS TEXT)) LIMIT 2",
+        (account, int(target), at, _HEAL_FROM, at, _HEAL_TO)).fetchall()
+    return hits[0][0] if len(hits) == 1 else None
+
+
+def heal_landed() -> int:
+    # A synced row can't rebuild the composer digest (whole request body), so window + uniqueness is the evidence.
+    if _path is None:
+        return 0
+    healed = 0
+    with contextlib.closing(_connect()) as db:
+        ops = db.execute("SELECT account, op_id, target, coalesce(claimed_at, created_at), updated_at FROM send_ops"
+                         f" WHERE {_HELD} AND state='uncertain' AND kind='composer' AND upstream_id IS NULL").fetchall()
+        for account, op, target, at, updated in ops:
+            if not (target.isascii() and target.isdigit()):
+                continue
+            if _landed_message(db, account, op, target, at) is None:
+                continue
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                msg = _landed_message(db, account, op, target, at)
+                ok = msg is not None and _resolve(db, account, op, True, "auto:synced-message", updated,
+                                                  _UNCONFIRMED, [], msg)
+                db.execute("COMMIT")
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    db.execute("ROLLBACK")
+                raise
+            if ok:
+                healed += 1
+                log.info("send_ops: uncertain composer op %s account=%s fan=%s landed as message %s: resolved sent",
+                         op, account, target, msg)
+    return healed
 
 
 async def adispatch(platform: str, account: str, op: str, kind: str, target: str, dig: str,

@@ -1204,7 +1204,8 @@ def case_clean_live_bound_proxy_skips_speed_and_health_probes_until_window_or_er
         with _Speed() as sp:
             assert proxy_quality.speed_pass(clock=_clock) is not None
             assert bound_lbl not in sp.probed, sp.probed
-        proxy_health._step_if_listed(proxies.get_by_label(bound_lbl), trace={"ok": True, "ip": "1.2.3.4", "geo": "US"})
+        proxy_health._step_if_listed(proxies.get_by_label(bound_lbl), probe={"ok": True},
+                                     trace={"ok": True, "ip": "1.2.3.4", "geo": "US"})
         assert bound_lbl not in [p["label"] for p in proxy_health.probe_targets()]
         proxy_health.record(bound_lbl, False, "ProxyError")
         assert bound_lbl in [p["label"] for p in proxy_health.probe_targets()]
@@ -1216,6 +1217,22 @@ def case_clean_live_bound_proxy_skips_speed_and_health_probes_until_window_or_er
         with _Speed() as sp:
             assert proxy_quality.speed_pass(clock=_clock) is not None
             assert bound_lbl in sp.probed, sp.probed
+
+
+def case_clean_live_bound_proxy_is_health_probed_once_its_last_probe_is_older_than_the_skip_window():
+    pool = _pool(3)
+    bound_lbl = pool[0]
+    proxies.assign_account(bound_lbl, "acct-live-2")
+    proxy_health._last_ok.clear()
+    with _Watch():
+        proxy_health._step_if_listed(proxies.get_by_label(bound_lbl), probe={"ok": True},
+                                     trace={"ok": True, "ip": "1.2.3.4", "geo": "US"})
+        proxy_health.record(bound_lbl, True)
+        assert bound_lbl not in [p["label"] for p in proxy_health.probe_targets()]
+        _advance(int(proxy_quality.CLEAN_LIVE_SKIP_S) + 10)
+        proxy_health.record(bound_lbl, True)
+        assert proxy_health.clean_live(bound_lbl, proxy_health.interval_s() or 60.0)
+        assert bound_lbl in [p["label"] for p in proxy_health.probe_targets()]
 
 
 if __name__ == "__main__":

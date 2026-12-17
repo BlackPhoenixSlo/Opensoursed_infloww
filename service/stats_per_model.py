@@ -270,30 +270,19 @@ def _build_spenders_q(account_ids: list[str] | None, start: datetime, end: datet
     return _spenders_select(None, account_ids, start, end)
 
 
-_PER_MODEL_TABLES = (
+_PER_MODEL_BASE_TABLES = (
     "transactions",
     "tx_daily",
     "tx_hourly",
     "subscriber_snapshot",
     "fans.subscription",
-    "messages.chatter_send",
     "employees",
     "of_stats_daily",
     "of_earnings_daily",
     "accounts",
 )
-_PER_MODEL_ENGAGEMENT_TABLES = (
-    "transactions",
-    "tx_daily",
-    "tx_hourly",
-    "subscriber_snapshot",
-    "fans.subscription",
-    "messages",
-    "employees",
-    "of_stats_daily",
-    "of_earnings_daily",
-    "accounts",
-)
+_PER_MODEL_TABLES = (*_PER_MODEL_BASE_TABLES, "messages.chatter_send")
+_PER_MODEL_ENGAGEMENT_TABLES = (*_PER_MODEL_BASE_TABLES, "messages")
 _DEFAULT_WINDOW_BUCKET_S = 60.0
 
 

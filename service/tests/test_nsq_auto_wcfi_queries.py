@@ -14,6 +14,7 @@ from sqlalchemy import event as sa_event  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
 import accounts as account_registry  # noqa: E402
+import permission_cache  # noqa: E402
 import read_cache  # noqa: E402
 from automations import (  # noqa: E402
     _skiplist,
@@ -226,7 +227,7 @@ async def case_wcfi_offers_dupe_groups_does_not_stack_ttl():
     clock = [1000.0]
     with patch.object(read_cache.time, "monotonic", side_effect=lambda: clock[0]):
         await vault_dupes.find_duplicates(aid, rehash=False)
-        clock[0] = 1044.0
+        clock[0] = 1000.0 + permission_cache.TTL_S - 1
         g1 = await wcfi_offers.dupe_groups(aid)
         assert [sorted(g) for g in g1] == [[96501, 96502]], g1
 
@@ -239,7 +240,7 @@ async def case_wcfi_offers_dupe_groups_does_not_stack_ttl():
             )
             ext.commit()
 
-        clock[0] = 1046.0
+        clock[0] = 1000.0 + permission_cache.TTL_S + 1
         g2 = await wcfi_offers.dupe_groups(aid)
         assert [sorted(g) for g in g2] == [[96501, 96502, 96503]], g2
 

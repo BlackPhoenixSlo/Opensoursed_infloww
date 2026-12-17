@@ -117,9 +117,9 @@ async def coalesce_fresh(key: tuple, fetcher: Callable[[], Awaitable[T]]) -> T:
     return await asyncio.shield(fut)
 
 
-def forget(account_id: str | None = None) -> None:
+def forget(account_id: str | None = None, namespace: str | None = None) -> None:
     for k in list(_inflight):
-        if account_id is None or k[1] == account_id:
+        if (account_id is None or k[1] == account_id) and (namespace is None or k[0] == namespace):
             _inflight.pop(k, None)
 
 

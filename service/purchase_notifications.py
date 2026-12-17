@@ -14,6 +14,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import account_health
 import of_pacing
+import of_wire_slim
 import ownership
 import relay_cache
 from db.engine import get_session
@@ -372,12 +373,16 @@ async def _handle_items(account_id: str, client: Any, items: list,
     return out
 
 
-def _fetch_feed(client: Any, limit: int, offset: int) -> list:
+def _fetch_feed_raw(client: Any, limit: int, offset: int) -> tuple[Any, list]:
     raw = client.get_json(
         f"/api2/v2/users/notifications?limit={int(limit)}"
         f"&offset={int(offset)}&type=purchases")
     items = raw.get("list") if isinstance(raw, dict) else raw
-    return items if isinstance(items, list) else []
+    return raw, items if isinstance(items, list) else []
+
+
+def _fetch_feed(client: Any, limit: int, offset: int) -> list:
+    return _fetch_feed_raw(client, limit, offset)[1]
 
 
 def feed_outcome(exc: BaseException) -> Outcome:
@@ -405,6 +410,11 @@ def _fetch_feed_in_lane(account_id: str, client: Any, limit: int, offset: int, u
         return _fetch_feed(client, limit, offset)
 
 
+def _fetch_feed_raw_in_lane(account_id: str, client: Any, limit: int, offset: int, urgent: bool = False) -> tuple[Any, list]:
+    with _of_lane(account_id, urgent):
+        return _fetch_feed_raw(client, limit, offset)
+
+
 async def poll_purchases(account_id: str, client: Any, *, limit: int = 10,
                          pages: int = 1, urgent: bool = False) -> dict[str, Any]:
     totals = {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0, "unresolved": 0}
@@ -412,7 +422,15 @@ async def poll_purchases(account_id: str, client: Any, *, limit: int = 10,
     resume = catch_up and str(account_id) in _CATCHUP_UNFINISHED
     try:
         for page in range(max(1, int(pages))):
-            items = await asyncio.to_thread(_fetch_feed_in_lane, account_id, client, limit, page * int(limit), urgent)
+            prime_cache = page == 0 and int(limit) >= 20
+            cm = (relay_cache.write_fence("notifications", str(account_id), (20, 0, "purchases"))
+                  if prime_cache else contextlib.nullcontext())
+            with cm as fence:
+                raw, items = await asyncio.to_thread(_fetch_feed_raw_in_lane, account_id, client, limit, page * int(limit), urgent)
+                if prime_cache and isinstance(raw, dict):
+                    body = {**raw, "list": items[:20], "hasMore": True} if len(items) > 20 else raw
+                    relay_cache.put("notifications", str(account_id), (20, 0, "purchases"),
+                                    of_wire_slim.slim_notification_list(body), 30.0, fence=fence)
             got = await _handle_items(account_id, client, items, announce=True)
             known = got.pop("known")
             for k, v in got.items():

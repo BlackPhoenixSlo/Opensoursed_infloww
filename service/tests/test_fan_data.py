@@ -158,8 +158,8 @@ async def case_pagination_orders_by_spend_and_scopes_spend_query():
         return ([aid], None)
     stats_fans.report_scope_ids = _scope
     try:
-        r1 = await stats_fans.per_fan_data(account_id=aid, limit=2, offset=0)
-        r2 = await stats_fans.per_fan_data(account_id=aid, limit=2, offset=2)
+        r1 = await stats_fans.per_fan_data(account_id=aid, limit=2, offset=0, q="")
+        r2 = await stats_fans.per_fan_data(account_id=aid, limit=2, offset=2, q="")
     finally:
         stats_fans.report_scope_ids = orig
     assert r1["has_more"] is True and [r["fan_id"] for r in r1["rows"]] == [9004, 9002], r1
@@ -191,6 +191,34 @@ async def case_search_q_finds_fan_past_first_page():
     assert [r["fan_id"] for r in by_id["rows"]] == [9102], by_id
 
 
+async def _per_fan(ids, **kw):
+    import stats_fans
+    orig = stats_fans.report_scope_ids
+    async def _scope(account_id=None):
+        return (list(ids), None)
+    stats_fans.report_scope_ids = _scope
+    try:
+        return await stats_fans.per_fan_data(**{"account_id": None, "q": "", **kw})
+    finally:
+        stats_fans.report_scope_ids = orig
+
+
+async def case_pages_follow_lifetime_order_not_ledger_spend():
+    a, b = "acc_fd_ord_a", "acc_fd_ord_b"
+    for aid, fid, lifetime, ledger in ((a, 9201, 100, 50), (b, 9202, 90, 40), (a, 9203, 10, 1000), (b, 9204, 5, 2000)):
+        await _seed_account(aid)
+        await _seed_fan(aid, fid, name=f"F{fid}", lifetime_spend_cents=lifetime)
+        await _seed_profile(aid, fid, nickname=f"N{fid}")
+        await _seed_txn(aid, fid, ledger)
+    pages = [await _per_fan([a, b], limit=1, offset=o) for o in range(4)]
+    assert [r["fan_id"] for p in pages for r in p["rows"]] == [9201, 9202, 9203, 9204], pages
+    assert [p["has_more"] for p in pages] == [True, True, True, False], pages
+    assert all("_rank" not in r for p in pages for r in p["rows"]), pages
+
+    one = await _per_fan([a], limit=2, offset=0)
+    assert [r["fan_id"] for r in one["rows"]] == [9201, 9203] and one["has_more"] is False, one
+
+
 _harness.run(
     case_build_fan_data,
     case_a_fan_who_paid_in_two_currencies_has_no_total,
@@ -198,4 +226,5 @@ _harness.run(
     case_build_rows_fallbacks,
     case_pagination_orders_by_spend_and_scopes_spend_query,
     case_search_q_finds_fan_past_first_page,
+    case_pages_follow_lifetime_order_not_ledger_spend,
 )

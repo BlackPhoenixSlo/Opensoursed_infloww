@@ -8,28 +8,33 @@ from dataclasses import replace
 from typing import Any, Awaitable, Callable
 
 import account_health
+import accounts
 import app_open_warm
 import events
 import of_pacing
 import of_ws
 import platforms
+import relay_cache
 import relay_host
 import shared_refresher_decide as decide
 import transaction_ingest
 import view_lease
 from env_knob import env_float
+from unread_total_decide import WINDOW_KEY
 
 log = logging.getLogger("of-relay.shared_refresher")
 
 ENABLED = env_float("SHARED_REFRESHER", 1.0, 0.0) != 0.0
 KNOBS = decide.Knobs(lease_cycle_s=env_float("SHARED_REFRESHER_LEASE_CYCLE_S", 120.0, 0.0),
                      tab_cycle_s=env_float("SHARED_REFRESHER_TAB_CYCLE_S", 600.0, 0.0))
+BOOT_WARM = env_float("BOOT_WARM", 1.0, 0.0) != 0.0
 TICK_S = 5.0
 BOOT_MS = int(time.time() * 1000)
 
 _clock = time.monotonic
 _state = decide.State()
 _in_flight: set[str] = set()
+_boot_in_flight: set[str] = set()
 _at_ms: dict[str, int] = {}
 _seq: dict[str, int] = {}
 _live_since_ms: dict[str, int] = {}
@@ -135,6 +140,59 @@ def _window_step(account_id: str, asked: float) -> Callable[[], Awaitable[bool]]
     return step
 
 
+def _restored(account_id: str) -> bool:
+    return relay_cache.is_unconfirmed("list_chats", account_id, WINDOW_KEY)
+
+
+def _boot_window(account_id: str, asked: float) -> Callable[[], Awaitable[bool]]:
+    async def step() -> bool:
+        if not _restored(account_id):
+            return False
+        await window_read(account_id)
+        _window_asked[account_id] = asked
+        return True
+    return step
+
+
+async def _boot_wanted(account_id: str) -> bool:
+    live = account_id in set(await transaction_ingest.live_account_ids())
+    why = ("unreadable" if not live
+           else "refreshed" if (account_id in _in_flight or account_id in _state.last
+                                or app_open_warm.pending(account_id))
+           else "warm" if (not _restored(account_id)
+                           and relay_cache.peek_fresh("users_me", account_id, ("users_me",)) is not None)
+           else None)
+    if why is not None:
+        log.info("boot_warm_job_dropped account=%s reason=%s", account_id, why)
+        return False
+    _in_flight.add(account_id)
+    _boot_in_flight.add(account_id)
+    return True
+
+
+def _boot_reads(account_id: str, asked: float) -> Awaitable[bool]:
+    return _server().shared_refresher_reads(account_id, window=_boot_window(account_id, asked), reuse_me=True)
+
+
+async def _boot_job(account_id: str) -> bool:
+    try:
+        return await _job(account_id, _boot_reads)
+    finally:
+        _boot_in_flight.discard(account_id)
+
+
+async def boot_warm() -> list[str]:
+    if not (ENABLED and BOOT_WARM):
+        return []
+    ids = [a for a in await transaction_ingest.live_account_ids()
+           if _restored(a) and not accounts.is_watcher(a)
+           and platforms.Lack.SHARED_REFRESH not in platforms.for_account(a).lacks]
+    for a in ids:
+        app_open_warm.refresh(a, _boot_job, wanted=_boot_wanted)
+    log.info("boot_warm queued=%d", len(ids))
+    return ids
+
+
 def _wanted(planned_last: float | None) -> Callable[[str], Awaitable[bool]]:
     async def wanted(account_id: str) -> bool:
         why = "untracked" if account_id not in events.open_tab_accounts() else None
@@ -164,6 +222,10 @@ def note_refresh(account_id: str, asked: tuple[float, int]) -> None:
     _at_ms[account_id] = ms
 
 
+def boot_in_flight(account_id: str) -> bool:
+    return account_id in _boot_in_flight
+
+
 def last_refresh(account_id: str) -> float | None:
     return _state.last.get(account_id)
 
@@ -172,13 +234,16 @@ def cycle_for(account_id: str) -> float:
     return decide.cycle_s(view_lease.is_leased(account_id), account_id, KNOBS)
 
 
-async def _job(account_id: str) -> bool:
+def _refresher_reads(account_id: str, asked: float) -> Awaitable[bool]:
+    return _server().shared_refresher_reads(account_id, window=_window_step(account_id, asked))
+
+
+async def _job(account_id: str, reads: Callable[[str, float], Awaitable[bool]] = _refresher_reads) -> bool:
     global _state
     asked, asked_ms = _clock(), int(time.time() * 1000)
     ok = False
     try:
-        ok = await of_pacing.walk(account_id, "shared_refresher", lambda: _server().shared_refresher_reads(
-            account_id, window=_window_step(account_id, asked))) is True
+        ok = await of_pacing.walk(account_id, "shared_refresher", lambda: reads(account_id, asked)) is True
         if not ok:
             log.info("shared_refresher_read_discarded account=%s", account_id)
     except asyncio.CancelledError:

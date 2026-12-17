@@ -123,8 +123,9 @@ def _decide(account_id: str, now: float) -> str:
         last = shared_refresher.last_refresh(account_id)
         # A Cycle skips the window read while WS is up; the inbox only hits cache on a live window.
         warmed_age = now - last if last is not None and _server().chats_window_fresh(account_id) else None
-        return reuse_decision(pending=account_id in _pending, warmed_age=warmed_age,
-                              failed_age=failed_age, ws_kept=True, fresh_s=shared_refresher.cycle_for(account_id))
+        return reuse_decision(pending=account_id in _pending or shared_refresher.boot_in_flight(account_id),
+                              warmed_age=warmed_age, failed_age=failed_age, ws_kept=True,
+                              fresh_s=shared_refresher.cycle_for(account_id))
     since = _ws_since(account_id) if at is not None else None
     return reuse_decision(pending=account_id in _pending,
                           warmed_age=None if at is None else now - at,

@@ -132,4 +132,37 @@ def case_top_tippers_and_tips_list_use_covering_kind_index_and_postjoin():
     assert m_idx > ob_idx, f"messages joined before ORDER BY/LIMIT: {tplan}"
 
 
-_harness.run(case_top_tippers_and_tips_list_use_covering_kind_index_and_postjoin)
+def case_top_tippers_cache_ignores_non_identity_fan_writes():
+    read_cache.invalidate_all()
+    client = _harness.make_client()
+    url = "/admin/top-tippers?from=2026-12-01&to=2026-12-17"
+    assert client.get(url).status_code == 200
+
+    async def _touch(**vals):
+        async with get_session() as s:
+            fan = await s.get(Fan, (A1, 1))
+            for k, v in vals.items():
+                setattr(fan, k, v)
+            await s.commit()
+
+    def _queries() -> int:
+        n = []
+        cap = lambda _c, _cu, stmt, *_a: n.append(stmt) if "FROM transactions" in stmt else None
+        event.listen(engine.sync_engine, "before_cursor_execute", cap)
+        try:
+            r = client.get(url)
+        finally:
+            event.remove(engine.sync_engine, "before_cursor_execute", cap)
+        assert r.status_code == 200, r.text
+        return len(n)
+
+    asyncio.run(_touch(notes="inbound dm", last_message_at=datetime(2026, 12, 16, 16, 0, 0)))
+    assert _queries() == 0
+    asyncio.run(_touch(of_display_name="Renamed"))
+    assert _queries() == 2
+
+
+_harness.run(
+    case_top_tippers_and_tips_list_use_covering_kind_index_and_postjoin,
+    case_top_tippers_cache_ignores_non_identity_fan_writes,
+)

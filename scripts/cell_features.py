@@ -211,7 +211,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/api/of/v2/users", "/api/of/v2/subscriptions", "/api/of/v2/subscribers", "/api/of/v2/guests",
       "/api/of/v2/countries", "/api/of/v2/release-forms", "/api/of/v2/streams"], ["online-ids-warm"], []),
     ("Live updates", None, "Each Cell streams its own updates; the app listens to every Cell it needs.",
-     ["/events"], ["badge-reads", "chat-sweep-cadence", "shared-refresher", "persist-worker", "owe-verify"], []),
+     ["/events"], ["badge-reads", "chat-sweep-cadence", "shared-refresher", "boot-warm", "persist-worker", "owe-verify"], []),
     ("Relay health and housekeeping", None,
      "Per-Relay tools. Perf beacons are stored on the Control Cell in cell mode.",
      ["/lanes-panel", "/database", "/admin/perflog", "/admin/errors", "/admin/coalesce",
@@ -220,7 +220,8 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
       "GET /fleet/system-diagnostics",
       *ROOT_PATHS],
      ["runtime-switches-load", "send-ops-sibling-recover", "storyboard-evictor", "img-cache-evictor", "perflog-evictor",
-      "payload-size-cap", "audit-retention-evictor", "sqlite-optimize", "of-learned-words", "wal-trim"], []),
+      "payload-size-cap", "audit-retention-evictor", "sqlite-optimize", "of-learned-words", "wal-trim",
+      "relay-cache-stats"], []),
 ]
 
 

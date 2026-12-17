@@ -406,7 +406,7 @@ def case_post_45s_monotonic_count_guard_nonsecurity_stays_cached_while_security_
         asyncio.run(scrape_chats.save_thread_page(AID, fan_id, AID, [page_row]))
         asyncio.run(messages.reconcile_chats_from_of(AID, [chat_row]))
 
-        clock[0] = base_mono + 50.0
+        clock[0] = base_mono + permission_cache.TTL_S + 5
 
         _sql.clear()
         asyncio.run(job_queue.enabled_rules_snapshot())
@@ -415,9 +415,9 @@ def case_post_45s_monotonic_count_guard_nonsecurity_stays_cached_while_security_
         asyncio.run(scrape_chats.save_thread_page(AID, fan_id, AID, [page_row]))
         asyncio.run(messages.reconcile_chats_from_of(AID, [chat_row]))
         non_auth = [q for q in _sql if "from users" not in q.lower()]
-        assert len(non_auth) == 0, f"non-security caches expired at +20s: {non_auth}"
+        assert len(non_auth) == 0, f"non-security caches expired past the {permission_cache.TTL_S}s security TTL: {non_auth}"
 
-        assert permission_cache.get(("roles", OWNER_A_ID)) is None, "security roles cache must expire at 45s"
+        assert permission_cache.get(("roles", OWNER_A_ID)) is None, f"security roles cache must expire at {permission_cache.TTL_S}s"
 
 
 def case_security_cross_process_freshness_unchanged_at_0s():

@@ -671,9 +671,14 @@ async def case_read_set_on_the_real_routes():
             page0 = relay_cache._cache.get(("list_chats", P1A, WINDOW_KEY))
             assert page0 is not None, "the Fan List's page-0 window is warm"
             assert len(of.calls) == n, f"a pass-through read 25 s after the warm makes no OF call: {of.calls[n:]}"
-            # 31 s: past the pass-through's 30 s TTL
+            # 31 s: past the 30 s TTL, inside the hot-feed grace: the old body now, one OF read behind it
             now[0] += 6.0
-            await server.of_notifications(limit=20, offset=0, type="tip", related_user=None, refresh=False)
+            body = await server.of_notifications(limit=20, offset=0, type="tip", related_user=None, refresh=False)
+            assert body["list"][0]["id"] == "tip-1", body
+            for _ in range(400):
+                if not relay_cache._revalidating:
+                    break
+                await asyncio.sleep(0.005)
             assert len(of.calls) == n + 1, of.calls
             assert "notif_count" not in server.app_open_warm_values(P1A), server.app_open_warm_values(P1A)
             assert server.app_open_warm_values(P1A)["roster"] == got, "the roster entry (300 s) still carried"
@@ -724,6 +729,44 @@ async def case_shared_warm_without_a_window_reader_fills_the_window():
                 relay_cache.invalidate(ns, P1A)
 
 
+async def case_shared_warm_rereads_a_cached_window_older_than_the_floor():
+    import relay_cache
+    import relay_coalesce
+    import server
+    import shared_refresher as sr
+    import shared_refresher_decide
+
+    class _MeOF(_OF):
+        def me(self):
+            return {"id": 4242, "username": "c"}
+
+    windows: list[str] = []
+
+    async def _window(aid):
+        windows.append(aid)
+
+    saved = [(server, "_load_client", lambda _aid: _MeOF()), (sr, "ENABLED", True), (sr, "_window_reader", _window)]
+    old = [(m, k, getattr(m, k)) for m, k, _ in saved]
+    for m, k, v in saved:
+        setattr(m, k, v)
+    try:
+        for age, reads in ((5.0, []), (shared_refresher_decide.FLOOR_S + 1, [P1A])):
+            for ns in ("notifications", "notifications_count", "list_chats", "users_me"):
+                relay_cache.invalidate(ns, P1A)
+            relay_coalesce.reset_for_tests()
+            relay_cache.put("list_chats", P1A, WINDOW_KEY, {"list": []}, 600.0)
+            server._chats_window_fetched_at[P1A] = time.monotonic() - age
+            windows.clear()
+            await server.app_open_warm_reads(P1A)
+            assert windows == reads, (age, windows)
+    finally:
+        for m, k, v in old:
+            setattr(m, k, v)
+        server._chats_window_fetched_at.pop(P1A, None)
+        for ns in ("notifications", "notifications_count", "list_chats", "users_me"):
+            relay_cache.invalidate(ns, P1A)
+
+
 def case_hold_is_capped():
     for asked, lo, hi in ((float("inf"), 899.0, 900.0), (86400.0, 899.0, 900.0), (float("nan"), 899.0, 900.0),
                           (-5.0, 899.0, 900.0), (30.0, 29.0, 30.0)):
@@ -732,6 +775,71 @@ def case_hold_is_capped():
         left = ex.free_at - time.monotonic()
         assert lo < left <= hi, (asked, left)
         ex.free_at = 0.0
+
+
+async def case_poll_purchases_primes_warm_and_sets_has_more_on_cut():
+    import server
+    import purchase_notifications as pn
+    import purchase_poll as pp
+    import relay_cache
+    import relay_coalesce
+    import shared_refresher as sr
+
+    class _CountingOF(_OF):
+        def __init__(self, rows=None):
+            super().__init__()
+            self._rows = rows
+
+        def get_json(self, path, **_kw):
+            self.calls.append(("get_json", path))
+            rows = self._rows if self._rows is not None else [{"id": "p-1", "type": "paided_message"}]
+            return {"list": rows, "hasMore": False}
+
+        def me(self):
+            self.calls.append(("me",))
+            return {"id": 4242, "username": "c", "notificationsCount": 0}
+
+    of = _CountingOF()
+    assert pp._FAST_PAGE_LIMIT == 20, pp._FAST_PAGE_LIMIT
+    saved = [(server, "_load_client", lambda _aid: of), (sr, "ENABLED", True)]
+    old = [(m, k, getattr(m, k)) for m, k, _ in saved]
+    for m, k, v in saved:
+        setattr(m, k, v)
+    try:
+        for ns in ("notifications", "notifications_count", "roster_count", "list_chats", "users_me"):
+            relay_cache.invalidate(ns, P1A)
+        relay_coalesce.reset_for_tests()
+        relay_cache.put("list_chats", P1A, WINDOW_KEY, {"list": []}, 60.0)
+        server._chats_window_fetched_at[P1A] = time.monotonic()
+        await pn.poll_purchases(P1A, of, limit=pp._FAST_PAGE_LIMIT, pages=1, urgent=True)
+        await server.app_open_warm_reads(P1A)
+        assert [c for c in of.calls if c[0] == "notifications" and c[3] == "purchases"] == [], of.calls
+        assert [c for c in of.calls if c[0] == "count"] == [("count",)], of.calls
+        assert [c for c in of.calls if c[0] == "chats"] == [], of.calls
+        assert [c for c in of.calls if c[0] == "me"] == [("me",)], of.calls
+        assert [c for c in of.calls if c[0] == "notifications" and c[3] == "tip"] == [("notifications", 20, 0, "tip")], of.calls
+        assert server.app_open_warm_values(P1A)["notif_count"] == 3
+
+        big_of = _CountingOF([{"id": f"p-{i}", "type": "paided_message"} for i in range(25)])
+        await pn.poll_purchases(P1A, big_of, limit=50, pages=1, urgent=False)
+        cached = relay_cache.peek_fresh("notifications", P1A, (20, 0, "purchases"))
+        assert cached is not None and len(cached["list"]) == 20 and cached["hasMore"] is True, cached
+
+        relay_cache.invalidate("notifications", P1A)
+
+        class _InvalidatingOF(_CountingOF):
+            def get_json(self, path, **_kw):
+                relay_cache.invalidate("notifications", P1A)
+                return super().get_json(path, **_kw)
+
+        await pn.poll_purchases(P1A, _InvalidatingOF(), limit=20, pages=1, urgent=True)
+        assert relay_cache.peek_fresh("notifications", P1A, (20, 0, "purchases")) is None
+    finally:
+        for m, k, v in old:
+            setattr(m, k, v)
+        server._chats_window_fetched_at.pop(P1A, None)
+        for ns in ("notifications", "notifications_count", "roster_count", "list_chats", "users_me"):
+            relay_cache.invalidate(ns, P1A)
 
 
 _harness.run()

@@ -22,6 +22,8 @@ _active_fetches: dict[int, tuple[str, str, tuple]] = {}
 
 
 def _fence_fetches(namespace: str, account_id: str, match: Callable[[tuple], bool] | None = None) -> None:
+    if namespace in _serve_stale:
+        relay_coalesce.forget(account_id, namespace)
     if namespace in _failure_hold:
         for lock_key in list(_failed):
             ns, aid, extras = lock_key.key
@@ -62,6 +64,9 @@ def _fresh(e: BaseException) -> BaseException:
 
 _hits: dict[str, int] = {}
 _misses: dict[str, int] = {}
+_stale_hits: dict[str, int] = {}
+_refreshes: dict[str, int] = {}
+_counters_since = time.monotonic()
 
 
 def _record_hit(namespace: str) -> None:
@@ -72,6 +77,10 @@ def _record_miss(namespace: str) -> None:
     _misses[namespace] = _misses.get(namespace, 0) + 1
 
 
+def _record_refresh(namespace: str) -> None:
+    _refreshes[namespace] = _refreshes.get(namespace, 0) + 1
+
+
 # Keys carry free-form request values, so the cache is swept and capped or it grows for the life of the process.
 _MAX_ENTRIES = 5000
 _LOW_WATER_RATIO = 0.8
@@ -79,6 +88,7 @@ _SWEEP_INTERVAL_S = 60.0
 _next_sweep_at = 0.0
 _sweeps = 0
 _ns_grace: dict[str, float] = {}
+_serve_stale: dict[str, float] = {}
 
 
 _held_for: dict[tuple[str, tuple], float] = {}
@@ -202,9 +212,11 @@ async def get_or_fetch(
     fetcher: Callable[[], Awaitable[Any]] | Callable[[], Any],
     *,
     bypass: bool = False,
-    stale_while_revalidate: float = 0.0,
+    stale_while_revalidate: float | None = None,
 ) -> Any:
     key = (namespace, account_id, tuple(key_extras))
+    if stale_while_revalidate is None:
+        stale_while_revalidate = _serve_stale.get(namespace, 0.0)
     if stale_while_revalidate > _ns_grace.get(namespace, 0.0):
         _ns_grace[namespace] = float(stale_while_revalidate)
 
@@ -218,6 +230,7 @@ async def get_or_fetch(
                 return value
             if expires_at + stale_while_revalidate > now:
                 _record_hit(namespace)
+                _stale_hits[namespace] = _stale_hits.get(namespace, 0) + 1
                 if key not in _revalidating:
                     _revalidating.add(key)
                     asyncio.create_task(
@@ -237,7 +250,7 @@ async def _revalidate(key: tuple[str, str, tuple], ttl_seconds: float, fetcher) 
         # Own slot BEFORE the key lock: waiting for a slot while holding it deadlocks the slot holders queued on it.
         with relay_coalesce.background() if key in _unconfirmed else nullcontext():
             async with relay_coalesce.admission(own=True):
-                await _fetch_locked(key, ttl_seconds, fetcher, bypass=False)
+                await _fetch_locked(key, ttl_seconds, fetcher, bypass=False, revalidate=True)
     except Exception:
         log.warning("relay_cache swr refresh failed ns=%s account=%s", key[0], key[1], exc_info=True)
     finally:
@@ -245,7 +258,7 @@ async def _revalidate(key: tuple[str, str, tuple], ttl_seconds: float, fetcher) 
 
 
 async def _fetch_locked(
-    key: tuple[str, str, tuple], ttl_seconds: float, fetcher, *, bypass: bool,
+    key: tuple[str, str, tuple], ttl_seconds: float, fetcher, *, bypass: bool, revalidate: bool = False,
 ) -> Any:
     namespace, account_id, _extras = key
     lkey = _LockKey(key, relay_coalesce.priority_class())
@@ -263,10 +276,14 @@ async def _fetch_locked(
             if entry is not None:
                 value, expires_at = entry
                 if expires_at > time.monotonic():
-                    _record_hit(namespace)
+                    if not revalidate:
+                        _record_hit(namespace)
                     return value
 
-        _record_miss(namespace)
+        if bypass or revalidate:
+            _record_refresh(namespace)
+        else:
+            _record_miss(namespace)
         seq0 = next(_fetch_seq)
         _active_fetches[seq0] = key
         try:
@@ -277,10 +294,12 @@ async def _fetch_locked(
                 async with relay_coalesce.admission():
                     value = await asyncio.to_thread(fetcher)
         except Exception as e:
-            if key in _unconfirmed:
+            entry = _cache.get(key)
+            if key in _unconfirmed or (namespace in _serve_stale and entry is not None
+                                       and entry[1] <= time.monotonic()):
                 _unconfirmed.discard(key)
                 _cache.pop(key, None)
-            if namespace not in _failure_hold or seq0 in _active_fetches:
+            if (namespace not in _failure_hold and namespace not in _serve_stale) or seq0 in _active_fetches:
                 _failed[lkey] = (e, time.monotonic())
             raise
         finally:
@@ -339,6 +358,11 @@ def retain(namespace: str, *, expired_for: float, failures_for: float | None = N
     _ns_grace[namespace] = max(expired_for, _ns_grace.get(namespace, 0.0))
     if failures_for is not None:
         _failure_hold[namespace] = max(failures_for, _failure_hold.get(namespace, 0.0))
+
+
+def serve_stale(namespace: str, grace: float) -> None:
+    _serve_stale[namespace] = float(grace)
+    _ns_grace[namespace] = max(float(grace), _ns_grace.get(namespace, 0.0))
 
 
 def hold_for(namespace: str, key_extras: Sequence[Any], seconds: float) -> None:
@@ -478,20 +502,32 @@ def invalidate_account(account_id: str) -> int:
     return len(to_drop)
 
 
+async def log_stats() -> None:
+    uptime_s = int(time.monotonic() - _counters_since)
+    for ns, c in sorted(stats()["namespaces"].items()):
+        log.info("relay_cache_stats ns=%s hits=%d stale_hits=%d misses=%d refreshes=%d uptime_s=%d",
+                 ns, c["hits"], c["stale_hits"], c["misses"], c["refreshes"], uptime_s)
+
+
 def stats() -> dict[str, Any]:
     """Snapshot of hit/miss counters + current entry counts.
+
+    `stale_hits` is a subset of `hits` (SWR serves); `misses` are blocking fetches only; `refreshes` are bypass
+    reads + SWR revalidations, so hits / (hits + misses) is the hit rate callers see.
 
     Exposed via /admin/_debug/relay-cache-stats. Useful for tuning TTLs
     once Stage C wires real namespaces in — a namespace with 0 hits
     after a warm-up window is either keyed wrong (per-employee data
     cached account-wide?) or has TTL=0 / always-bypass callers.
     """
-    namespaces = set(_hits) | set(_misses)
+    namespaces = set(_hits) | set(_misses) | set(_refreshes)
     per_ns: dict[str, dict[str, int]] = {}
     for ns in namespaces:
         per_ns[ns] = {
             "hits": _hits.get(ns, 0),
+            "stale_hits": _stale_hits.get(ns, 0),
             "misses": _misses.get(ns, 0),
+            "refreshes": _refreshes.get(ns, 0),
         }
     entries_per_ns: dict[str, int] = {}
     for (ns, _aid, _extras) in list(_cache):

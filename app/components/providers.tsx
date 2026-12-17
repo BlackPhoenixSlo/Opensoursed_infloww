@@ -26,7 +26,7 @@ import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
 import { attachRqBounds } from "@/lib/rqBounds";
 import { onScreenRefreshed } from "@/lib/screenBundle";
-import { shouldPersistKey, snapshotOptions } from "@/lib/persistPolicy";
+import { PER_QUERY_MAX_IDLE_MS, shouldPersistKey, snapshotOptions } from "@/lib/persistPolicy";
 import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry, threadRetryDelay } from "@/lib/relay";
 
 // Bump when the persisted cache shape changes, else old snapshots render as garbage.
@@ -56,8 +56,9 @@ export function createAppQueryClient(): QueryClient {
       },
     },
   });
-  qc.setQueryDefaults(["chats"], { retry: chatListRetry });
-  qc.setQueryDefaults(["messages"], { retryDelay: threadRetryDelay });
+  qc.setQueryDefaults(["chats"], { retry: chatListRetry, gcTime: PER_QUERY_MAX_IDLE_MS });
+  qc.setQueryDefaults(["messages"], { retryDelay: threadRetryDelay, gcTime: LAST_GOOD_GC_MS });
+  qc.setQueryDefaults(["accounts"], { gcTime: PER_QUERY_MAX_IDLE_MS });
   qc.setQueryDefaults(["of-mirror-data"], { gcTime: LAST_GOOD_GC_MS });
   qc.setQueryDefaults(["shifts", "timesheet"], { gcTime: LAST_GOOD_GC_MS });
   qc.setQueryDefaults(["shifts", "records"], { gcTime: LAST_GOOD_GC_MS });

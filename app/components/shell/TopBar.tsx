@@ -6,8 +6,7 @@
  * wordmark and, while it runs, the free trial's days left, then on the right
  * the status pill (`StatusPill`, static green "Operational"), our error
  * triage badge (`ErrorBadge`, an extra: the last 24h of /admin/errors), the
- * user's time zone (`TimeZoneLabel`), the SFW switch, the "+" Create message
- * tile (`HeaderCreate`: Infloww's Smart Messages pop-up), the one notifications
+ * user's time zone (`TimeZoneLabel`), the SFW switch, the "+" Create message tile (`HeaderCreate`), the one notifications
  * bell (`HeaderBell`: OnlyFans notifications, plus for the owner the agency
  * notification centre as the panel's "Agency" tab), the Clock button
  * (`ClockButton`, while the caller may clock; Infloww's `HeaderSignButton`)

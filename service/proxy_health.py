@@ -782,13 +782,18 @@ def _publish_switched(account_ids: list[str], **fields: Any) -> None:
 
 
 def probe_targets() -> list[dict[str, Any]]:
+    import proxy_quality
     live_s = interval_s() or float(_MIN_INTERVAL_S)
+    skip_s, now = proxy_quality.clean_live_skip_s(), _now()
     out: list[dict[str, Any]] = []
     for p in proxies.list_proxies():
         label = p.get("label")
         if not label or (proxies.is_pool(p) and not proxies.ids_on(p)):
             continue
-        if proxies.ids_on(p) and last_geo(p) is not None and clean_live(label, live_s):
+        with _lock:
+            probed = (_state.get(label) or {}).get("probed_at")
+        if (probed is not None and 0 <= now - probed < skip_s and proxies.ids_on(p) and last_geo(p) is not None
+                and clean_live(label, live_s, now)):
             continue
         out.append(p)
     return out

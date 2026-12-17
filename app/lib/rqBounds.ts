@@ -8,6 +8,7 @@ import { sendStash } from "@/lib/sendStash";
 export const DEFAULT_INACTIVE_CAP = 24;
 
 export const INACTIVE_FAMILY_CAPS: Readonly<Record<string, number>> = {
+  chats: 48,
   messages: 100,
   "messages-local-seed": 240,
   "of-user": 100,
@@ -48,7 +49,7 @@ function hasUnresolvedSend(q: Query): boolean {
 
 function isProtected(q: Query): boolean {
   if (q.getObserversCount() > 0 || q.state.fetchStatus !== "idle") return true;
-  if (shouldPersistKey(q.queryKey)) return true;
+  if (!(familyOf(q.queryKey) in INACTIVE_FAMILY_CAPS) && shouldPersistKey(q.queryKey)) return true;
   const head = q.queryKey[0];
   return typeof head === "string" && PROTECTED_HEADS.has(head);
 }

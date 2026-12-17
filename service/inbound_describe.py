@@ -123,6 +123,7 @@ async def _describe_images(account_id: str, images: list[str], *, fan_id: int | 
                    + his_words.strip()[:400])
     content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
     content += [{"type": "image_url", "image_url": {"url": u}} for u in images[:_MAX_IMAGES]]
+    refused = False
     for model in _MODELS:
         try:
             res = await llm_client.chat(
@@ -138,7 +139,8 @@ async def _describe_images(account_id: str, images: list[str], *, fan_id: int | 
         candidate = (res.content or "").strip()
         if not is_refusal(candidate):
             return candidate[:_DESC_CLIP], model, False
-    return None, None, True
+        refused = refused or bool(candidate)
+    return None, None, refused
 
 
 async def describe_images(account_id: str, images: list[str], *, fan_id: int | None,

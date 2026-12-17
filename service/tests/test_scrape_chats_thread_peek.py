@@ -342,4 +342,19 @@ async def case_onlyfans_sweep_skips_unchanged_and_heals_edited_or_stale():
     assert f5 is not None and f5.is_muted is True, f5
 
 
+def case_unchanged_heal_knob_falls_back_to_default_on_a_bad_value():
+    import os
+    saved = os.environ.get("SCRAPE_UNCHANGED_HEAL_S")
+    try:
+        for raw, want in (("", 6 * 3600.0), ("nan", 6 * 3600.0), ("inf", 6 * 3600.0), ("-5", 6 * 3600.0),
+                          ("junk", 6 * 3600.0), ("0", 0.0), ("120", 120.0)):
+            os.environ["SCRAPE_UNCHANGED_HEAL_S"] = raw
+            assert scrape_chats._unchanged_heal_s() == want, (raw, scrape_chats._unchanged_heal_s())
+    finally:
+        if saved is None:
+            os.environ.pop("SCRAPE_UNCHANGED_HEAL_S", None)
+        else:
+            os.environ["SCRAPE_UNCHANGED_HEAL_S"] = saved
+
+
 _harness.run()

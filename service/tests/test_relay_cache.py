@@ -163,7 +163,26 @@ async def main() -> None:
 
     with patch.dict("os.environ", {"OI_CELL_MAP": "test"}):
         await held_cases(_rc)
+    await stats_line_cases(_rc)
     print("[relay_cache] all cases passed")
+
+
+async def stats_line_cases(_rc) -> None:
+    import logging
+    import re
+    rx = re.compile(r"^relay_cache_stats ns=(\S+) hits=(\d+) stale_hits=(\d+) misses=(\d+) refreshes=(\d+) "
+                    r"uptime_s=(\d+)$")
+    with patch.dict(_rc._hits, {"stat_ns": 7}, clear=True), patch.dict(_rc._misses, {"stat_ns": 3}, clear=True), \
+            patch.dict(_rc._stale_hits, {"stat_ns": 2}, clear=True), \
+            patch.dict(_rc._refreshes, {"stat_ns": 4, "only_refresh": 1}, clear=True), \
+            patch.object(_rc, "_counters_since", _rc.time.monotonic() - 125.4), \
+            patch.object(_rc.log, "info") as info:
+        await _rc.log_stats()
+    lines = sorted(call.args[0] % call.args[1:] for call in info.call_args_list)
+    assert lines == ["relay_cache_stats ns=only_refresh hits=0 stale_hits=0 misses=0 refreshes=1 uptime_s=125",
+                     "relay_cache_stats ns=stat_ns hits=7 stale_hits=2 misses=3 refreshes=4 uptime_s=125"], lines
+    assert all(rx.match(ln) for ln in lines), lines
+    assert logging.getLogger("of-relay.relay_cache") is _rc.log
 
 
 async def held_cases(_rc) -> None:

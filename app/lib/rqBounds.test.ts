@@ -14,7 +14,7 @@ import {
 afterEach(() => { clearSendStash(); });
 
 describe("rqBounds", () => {
-  it("evicts oldest inactive per-fan auxiliary queries while keeping active, persisted, last-good, and 100 messages", () => {
+  it("evicts oldest inactive per-fan auxiliary queries while keeping active, uncapped persisted, last-good, and 100 messages", () => {
     const qc = new QueryClient();
     const used = new Map<string, number>();
     let t = 1_000;

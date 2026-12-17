@@ -25,7 +25,7 @@ async def per_fan_data(
     account_id: str | None = Query(None),
     limit: int = Query(50, ge=1, le=5000),
     offset: int = Query(0, ge=0),
-    q: str | None = Query(None),
+    q: str = Query(""),
 ) -> dict[str, Any]:
     """Per-fan profile data (Fan reports → User data), read from our DB. One
     account at a time (the UI picks one); with no account_id, every account the
@@ -36,17 +36,15 @@ async def per_fan_data(
     account_ids, _ = await report_scope_ids(account_id)
     async with get_session() as s:
         book = await tx_rollup.ledger(s, account_ids)
-    single = len(account_ids) == 1
+    skip = 0 if len(account_ids) == 1 else offset
     rows: list[dict] = []
     for aid in account_ids:
         cur = book.of(aid)
-        raw = await build_fan_data(aid, limit + 1 if single else offset + limit + 1, offset=offset if single else 0, q=q if isinstance(q, str) else "")
+        raw = await build_fan_data(aid, skip + limit + 1, offset=offset - skip, q=q)
         rows.extend({**r, "currency": cur, **({} if cur else {"total_spend": None})} for r in raw)
-    has_more = len(rows) > (limit if single else offset + limit)
-    rows = rows[:limit] if single else rows
-    rows.sort(key=lambda r: (r["currency"] != tx_rollup.USD, str(r["currency"]), -(r.get("total_spend") or 0)))
-    if not single:
-        rows = rows[offset:offset + limit]
+    rows.sort(key=lambda r: (r["currency"] != tx_rollup.USD, str(r["currency"]), -r["_rank"], r["account_id"], r["fan_id"]))
+    has_more = len(rows) > skip + limit
+    rows = [{k: v for k, v in r.items() if k != "_rank"} for r in rows[skip:skip + limit]]
     return {"rows": rows, "count": len(rows), "has_more": has_more, "columns": list(_HEADER)}
 
 

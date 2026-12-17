@@ -212,17 +212,31 @@ async def sales_records(
             rec["employee_name"] = names.get(rec["employee_id"])
         return recs
 
+    def _tx_cols() -> tuple[Any, ...]:
+        return (
+            t.id.label("tx_id"), t.occurred_at, t.account_id, t.fan_id, t.amount_cents, t.net_cents,
+            t.kind, t.status, t.message_id, t.credit_employee_id, t.credit_rule,
+            t.credit_automation_kind, t.credit_sender_id, t.credit_converter_id,
+            t.credit_converter_at, t.attributed_employee_id.label("override_id"),
+        )
+
+    def _decorate(top: Any) -> Any:
+        reassign = _reassign_sq(top.c.account_id, top.c.tx_id)
+        return (
+            select(
+                top,
+                Fan.of_display_name,
+                Fan.of_username,
+                case((top.c.credit_rule == "manual", reassign), else_=None).label("reassign_payload"),
+            )
+            .select_from(top)
+            .outerjoin(Fan, and_(Fan.account_id == top.c.account_id, Fan.fan_id == top.c.fan_id))
+            .order_by(top.c.occurred_at.desc(), top.c.tx_id.desc())
+        )
+
     if format != "csv":
         if not accounts:
             return {"rows": [], "next_before_id": None}
-
-        def _tx_cols() -> tuple[Any, ...]:
-            return (
-                t.id.label("tx_id"), t.occurred_at, t.account_id, t.fan_id, t.amount_cents, t.net_cents,
-                t.kind, t.status, t.message_id, t.credit_employee_id, t.credit_rule,
-                t.credit_automation_kind, t.credit_sender_id, t.credit_converter_id,
-                t.credit_converter_at, t.attributed_employee_id.label("override_id"),
-            )
 
         def _page_query(cursor_at: Any, cursor_id: int | None, batch_size: int) -> Any:
             cur_cond = (
@@ -258,18 +272,7 @@ async def sales_records(
                     .limit(batch_size)
                     .subquery("top")
                 )
-            reassign = _reassign_sq(top.c.account_id, top.c.tx_id)
-            return (
-                select(
-                    top,
-                    Fan.of_display_name,
-                    Fan.of_username,
-                    case((top.c.credit_rule == "manual", reassign), else_=None).label("reassign_payload"),
-                )
-                .select_from(top)
-                .outerjoin(Fan, and_(Fan.account_id == top.c.account_id, Fan.fan_id == top.c.fan_id))
-                .order_by(top.c.occurred_at.desc(), top.c.tx_id.desc())
-            )
+            return _decorate(top)
 
         # A page ends on a whole sale: a split sale's shares are never parted.
         page: list[dict[str, Any]] = []
@@ -301,18 +304,7 @@ async def sales_records(
                 batch_size = min(batch_size * 2, 1000)
         return {"rows": await _named(page), "next_before_id": page[-1]["tx_id"] if more else None}
 
-    q = (
-        select(t.id.label("tx_id"), t.occurred_at, t.account_id, t.fan_id, t.amount_cents, t.net_cents, t.kind,
-               t.status, t.message_id, t.credit_employee_id, t.credit_rule, t.credit_automation_kind,
-               t.credit_sender_id, t.credit_converter_id, t.credit_converter_at,
-               Fan.of_display_name, Fan.of_username,
-               case((t.credit_rule == "manual", _reassign_sq(t.account_id, t.id)), else_=None).label("reassign_payload"),
-               t.attributed_employee_id.label("override_id"))
-        .select_from(t)
-        .outerjoin(Fan, and_(Fan.account_id == t.account_id, Fan.fan_id == t.fan_id))
-        .where(*_base_where(t.account_id.in_(accounts), wanted))
-        .order_by(t.occurred_at.desc(), t.id.desc())
-    )
+    q = _decorate(select(*_tx_cols()).where(*_base_where(t.account_id.in_(accounts), wanted)).subquery("top"))
 
     async def _all_records(s):
         batch: list[dict[str, Any]] = []

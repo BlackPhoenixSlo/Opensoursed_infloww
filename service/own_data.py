@@ -424,7 +424,7 @@ TABLES = {
     "send_ops": ("",
         "",
         "account op_id kind target digest epoch data_gen state upstream_id result attempts created_at updated_at "
-        "resolved_by resolved_at mass_run_id job_id automation_run_id boot_id"),
+        "resolved_by resolved_at mass_run_id job_id automation_run_id boot_id claimed_at"),
     "sensitive_words": ("",
         "id agency_user_id word word_key created_at",
         ""),

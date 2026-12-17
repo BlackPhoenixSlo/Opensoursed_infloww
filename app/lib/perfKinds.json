@@ -172,7 +172,7 @@
         "script-card", "script-tab", "script-step", "script-skip", "drawer-tab-insights", "drawer-tab-sales", "drawer-tab-notes", "fan-row",
         "creator-tab", "fan-tab", "fan-tab-close", "filter-chip", "vault-tile", "vault-attach", "vault-close", "chat-refresh", "drawer-toggle",
         "nav-link", "nav-group", "nav-popout", "sidebar-toggle", "sfw-toggle", "account-menu", "notif-bell", "notif-filter",
-        "clock-btn", "dialog-backdrop", "dialog-close", "dash-period", "report-tab", "date-range", "fan-search"
+        "clock-btn", "dialog-backdrop", "dialog-close", "dash-period", "report-tab", "date-range", "fan-search", "header-create"
       ],
       "count": "int",
       "maxMs": "num",
@@ -236,7 +236,7 @@
         "script-card", "script-tab", "script-step", "script-skip", "drawer-tab-insights", "drawer-tab-sales", "drawer-tab-notes", "fan-row",
         "creator-tab", "fan-tab", "fan-tab-close", "filter-chip", "vault-tile", "vault-attach", "vault-close", "chat-refresh", "drawer-toggle",
         "nav-link", "nav-group", "nav-popout", "sidebar-toggle", "sfw-toggle", "account-menu", "notif-bell", "notif-filter",
-        "clock-btn", "dialog-backdrop", "dialog-close", "dash-period", "report-tab", "date-range", "fan-search",
+        "clock-btn", "dialog-backdrop", "dialog-close", "dash-period", "report-tab", "date-range", "fan-search", "header-create",
         "role:button", "role:link", "role:checkbox", "role:radio", "role:switch", "role:tab", "role:menuitem",
         "role:option", "role:combobox", "role:listbox", "role:textbox", "role:searchbox", "role:slider",
         "role:spinbutton", "role:gridcell", "role:row", "role:treeitem", "role:dialog", "role:menu", "role:img",

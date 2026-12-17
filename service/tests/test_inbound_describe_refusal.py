@@ -173,5 +173,18 @@ async def case_normal_description_unchanged():
     assert len(downloads) == 1 and len(llm_calls) == 2
 
 
+async def case_empty_replies_from_every_model_are_not_persisted_as_a_refusal():
+    fan_id, mid = 9105, 910501
+    await _seed(fan_id, mid)
+
+    async def empty(**_kw):
+        return SimpleNamespace(content="", call_id=6)
+
+    with _mock_vision(empty) as (llm_calls, _):
+        assert await inbound_describe.describe_message(AID, mid, object()) == (None, None)
+    assert (await _load_msg(fan_id, mid)).image_desc is None
+    assert len(llm_calls) == len(inbound_describe._MODELS), llm_calls
+
+
 if __name__ == "__main__":
     _harness.run()

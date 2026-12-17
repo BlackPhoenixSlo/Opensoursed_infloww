@@ -26,6 +26,7 @@ from automations.scrape_chats_decide import (
 )
 from automation_executor import _media_ids, _parse_iso, _strip_html, _to_cents
 from automation_registry import register
+from env_knob import env_float
 from db import engine as db_engine, of_writer
 from db.engine import get_session
 from db.models import (CHAT_REV_BUMP, Chat, Fan, Message, ScrapeHistory, SkipList, Transaction, is_paid_ratchet,
@@ -936,14 +937,7 @@ _UNCHANGED_HEAL_S = 6 * 3600.0
 
 
 def _unchanged_heal_s() -> float:
-    raw = os.environ.get("SCRAPE_UNCHANGED_HEAL_S")
-    if raw is None or not raw.strip():
-        return _UNCHANGED_HEAL_S
-    try:
-        v = float(raw)
-        return max(0.0, v)
-    except ValueError:
-        return _UNCHANGED_HEAL_S
+    return env_float("SCRAPE_UNCHANGED_HEAL_S", _UNCHANGED_HEAL_S, 0.0)
 
 
 DEFERRED_HISTORY_CALLER = "auto:scrape_chats:deferred_history"

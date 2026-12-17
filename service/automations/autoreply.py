@@ -319,9 +319,6 @@ def _build_messages(persona: str, f: Fan, history: list[tuple[str, str]],
         "A fan messaged you — reply to his last message like you just got back "
         "to your phone. 100% human, never a bot.\n\n"
         f"{v.painful_texting + chr(10) + chr(10) if painful_on else ''}"
-        f"{clock_block(clock)}"
-        f"{photo_block}"
-        f"{directive}\n\n"
         f"{hard_rules}\n"
         f"{guardrail}\n\n"
         f"{v.live_proof}\n\n"
@@ -329,7 +326,10 @@ def _build_messages(persona: str, f: Fan, history: list[tuple[str, str]],
         f"{v.humanizer + chr(10) + chr(10) if style_on else v.emoji_vocab}"
         f"{NONNATIVE_REGISTER + chr(10) + chr(10) if nonnative_on and lang == 'en' else ''}"
         "Your reply is ONLY the message text — no JSON, quotes, or metadata."
-        f"{_language.output_language_directive(lang)}"
+        f"{_language.output_language_directive(lang)}\n\n"
+        f"{clock_block(clock)}"
+        f"{photo_block}"
+        f"{directive}"
     )
     user = (
         f"What you know about him:\n{facts_block}\n\n"

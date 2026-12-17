@@ -141,5 +141,6 @@ async def build_fan_data(account_id: str, limit: int = _DEFAULT_LIMIT, offset: i
             "message_count": r.message_count,
             "last_updated": r.last_updated, "note_on_of": r.note_on_of,
             "language": (fan.language if fan is not None else None),
+            "_rank": int((fan.lifetime_spend_cents if fan is not None else 0) or 0),
         })
     return out

@@ -42,7 +42,8 @@ vi.mock("@/hooks/useAccounts", () => ({ useWatcherAccounts: () => [] }));
 import { useQueryClient } from "@tanstack/react-query";
 import Providers, { createAppQueryClient } from "./providers";
 import { shownFor } from "@/lib/ofMirrorStatsLastGood";
-import { INACTIVE_FAMILY_CAPS } from "@/lib/rqBounds";
+import { INACTIVE_FAMILY_CAPS, attachRqBounds } from "@/lib/rqBounds";
+import { chatListRetry, threadRetryDelay } from "@/lib/relay";
 
 describe("Providers mount", () => {
   afterEach(() => {
@@ -109,6 +110,44 @@ describe("createAppQueryClient last-good retention", () => {
     await qc.fetchQuery({ queryKey: key, queryFn: () => ({ cellSales: { shares: [], failedCells: [], key: "k", byCell: { c1: [] } } }) });
     vi.advanceTimersByTime(16 * 60_000);
     expect(qc.getQueryData(key)).toMatchObject({ cellSales: { key: "k" } });
+    qc.clear();
+  });
+});
+
+describe("createAppQueryClient per-family gcTime", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each<[readonly unknown[], number]>([
+    [["chats", "all", "a1"], 24 * 60 * 60_000],
+    [["accounts", "u1"], 24 * 60 * 60_000],
+    [["messages", "a1", 7], 12 * 60 * 60_000],
+    [["of-user", "a1", 7], 15 * 60_000],
+    [["fan", "a1", 7], 15 * 60_000],
+    [["templates"], 15 * 60_000],
+  ])("%j keeps an unwatched answer for %i ms", (queryKey, gcTime) => {
+    expect(createAppQueryClient().defaultQueryOptions({ queryKey }).gcTime).toBe(gcTime);
+  });
+
+  it("chats and messages keep their retry rules beside the longer gcTime", () => {
+    const qc = createAppQueryClient();
+    expect(qc.defaultQueryOptions({ queryKey: ["chats", "all"] }).retry).toBe(chatListRetry);
+    expect(qc.defaultQueryOptions({ queryKey: ["messages", "a1", 7] }).retryDelay).toBe(threadRetryDelay);
+  });
+
+  it.each<[string, (i: number) => unknown[]]>([
+    ["messages", (i) => ["messages", "a1", i]],
+    ["of-user", (i) => ["of-user", "a1", i]],
+    ["chats", (i) => ["chats", "model", `a${i}`, null, null, null, 25]],
+  ])("300 %s entries opened over hours stay under the inactive cap", async (family, key) => {
+    vi.useFakeTimers();
+    const qc = createAppQueryClient();
+    const off = attachRqBounds(qc);
+    for (let i = 0; i < 300; i++) {
+      qc.setQueryData(key(i), { i });
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    expect(qc.getQueryCache().findAll({ queryKey: [family] }).length).toBeLessThanOrEqual(INACTIVE_FAMILY_CAPS[family]);
+    off();
     qc.clear();
   });
 });

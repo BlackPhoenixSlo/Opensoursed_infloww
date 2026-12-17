@@ -125,6 +125,8 @@ JOBS = {
     "auto-mute-cadence": ("model", "registry", "per-Creator auto-mute sweep"),
     "online-ids-warm": ("model", "db", "per-Creator online fans warm read from live_account_ids"),
     "shared-refresher": ("model", "db", "per-Creator shared fetch refresher"),
+    "boot-warm": ("model", "db", "per-Creator boot warm of restored Creators from live_account_ids; reads OF, writes only "
+                  "this process's relay_cache"),
     "amber-shadow": ("model", "none", "shadow DB owe-reply count beside the window count; reads only this Cell's chats/messages/fans"),
     "owe-verify": ("model", "registry", "idle peeks of DB-owed chats per Creator with a live socket; reads/writes only this Cell's chats/messages/fans"),
     "badge-reads": ("model", "registry", "per-Creator unread badge"),
@@ -151,6 +153,7 @@ JOBS = {
     "img-cache-evictor": ("cell_local", "none", "file cache eviction"),
     "perflog-evictor": ("cell_local", "none", "perflog eviction"),
     "error-groups-flush": ("cell_local", "none", "flushes this Relay's grouped errors into error_groups"),
+    "relay-cache-stats": ("cell_local", "none", "logs this Relay's relay_cache counters; writes nothing"),
     "of-learned-words": ("cell_local", "db", "reloads this DB's words OF refused into this process"),
     "payload-size-cap": ("cell_local", "none", "row retention on this DB"),
     "audit-retention-evictor": ("cell_local", "none", "row retention on this DB"),

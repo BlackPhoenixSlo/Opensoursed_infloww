@@ -20,10 +20,6 @@ MUTATION_ONLY_TTL_S = min(_MAX_TTL_S, float(os.environ.get("CHATTERLY_MUTATION_C
 MAX_ENTRIES = 4096
 
 _CASCADE_DELETE_TABLES = frozenset({"accounts", "users", "chatters"})
-_DELETE_TARGETS: dict[str, tuple[str, ...]] = {
-    "mass_runs": ("messages", "messages.mass", "messages.chatter_send", "messages.tx_credit", "transactions"),
-    "shifts": ("clock_events", "clock_events.lifecycle"),
-}
 _SCOPED_TABLES = frozenset({
     "messages",
     "messages.mass",
@@ -42,6 +38,10 @@ _VIRTUAL_ALL: dict[str, tuple[str, ...]] = {
     "fans": ("fans.customs_owed_at", "fans.identity", "fans.subscription"),
     "messages": ("messages.mass", "messages.chatter_send", "messages.tx_credit"),
     "clock_events": ("clock_events.lifecycle",),
+}
+_DELETE_TARGETS: dict[str, tuple[str, ...]] = {
+    parent: tuple(dict.fromkeys(d for v in (child, *_VIRTUAL_ALL[child]) for d in (v, *_TRIGGER_DEPS.get(v, ()))))
+    for parent, child in (("mass_runs", "messages"), ("shifts", "clock_events"))
 }
 _FAN_ID_COLS = frozenset({"of_username", "of_display_name", "avatar_url", "custom_nickname", "account_id", "fan_id"})
 _FAN_ID_VAL_COLS = ("of_username", "of_display_name", "avatar_url", "custom_nickname")
@@ -740,59 +740,22 @@ def _on_after_flush(session: Session) -> None:
             ins.add(t)
             pair = _orm_obj_scope(obj)
             _add_scope(ins_sc, t, pair)
-            if t == "fans":
-                if getattr(obj, "customs_owed_at", None) is not None:
-                    ins.add("fans.customs_owed_at")
-                if any(getattr(obj, c, None) is not None for c in _FAN_ID_VAL_COLS):
-                    ins.add("fans.identity")
-                    _add_scope(ins_sc, "fans.identity", pair)
-                if getattr(obj, "subscription_expires_at", None) is not None:
-                    ins.add("fans.subscription")
-                    _add_scope(ins_sc, "fans.subscription", pair)
-            elif t == "messages":
-                mrid = getattr(obj, "mass_run_id", None)
-                emp = getattr(obj, "sent_by_employee_id", None)
-                ak = getattr(obj, "automation_kind", None)
-                if mrid is not None:
-                    ins.add("messages.mass")
-                    _add_scope(ins_sc, "messages.mass", pair)
-                if emp is not None and mrid is None and ak is None and getattr(obj, "direction", None) in (None, "out"):
-                    ins.add("messages.chatter_send")
-                    _add_scope(ins_sc, "messages.chatter_send", pair)
-                if emp is not None or ak is not None:
-                    ins.add("messages.tx_credit")
-            elif t == "clock_events":
-                ins.add("clock_events.lifecycle")
+            if t in _VIRTUAL_ALL:
+                row = {k: v for k, v in sa_inspect(obj).dict.items() if not k.startswith("_")}
+                for tag in _virtual_tags_for_insert_rows(t, list(row), [row]):
+                    ins.add(tag)
+                    _add_scope(ins_sc, tag, pair)
     for obj in session.dirty:
         t = getattr(obj, "__tablename__", None)
         if t:
             mut.add(t)
             pair = _orm_obj_scope(obj, check_dirty=True)
             _add_scope(mut_sc, t, pair)
-            if t == "fans":
-                st = sa_inspect(obj)
-                if st.attrs["customs_owed_at"].history.has_changes():
-                    mut.add("fans.customs_owed_at")
-                if any(st.attrs[c].history.has_changes() for c in _FAN_ID_COLS):
-                    mut.add("fans.identity")
-                    _add_scope(mut_sc, "fans.identity", pair)
-                if any(st.attrs[c].history.has_changes() for c in _FAN_SUB_COLS):
-                    mut.add("fans.subscription")
-                    _add_scope(mut_sc, "fans.subscription", pair)
-            elif t == "messages":
-                st = sa_inspect(obj)
-                if any(st.attrs[c].history.has_changes() for c in _MSG_MASS_COLS):
-                    mut.add("messages.mass")
-                    _add_scope(mut_sc, "messages.mass", pair)
-                if any(st.attrs[c].history.has_changes() for c in _MSG_CHATTER_COLS):
-                    mut.add("messages.chatter_send")
-                    _add_scope(mut_sc, "messages.chatter_send", pair)
-                if any(st.attrs[c].history.has_changes() for c in _MSG_TX_COLS):
-                    mut.add("messages.tx_credit")
-            elif t == "clock_events":
-                st = sa_inspect(obj)
-                if any(a.key != "last_seen_utc" and a.history.has_changes() for a in st.attrs):
-                    mut.add("clock_events.lifecycle")
+            if t in _VIRTUAL_ALL:
+                changed = {a.key for a in sa_inspect(obj).attrs if a.history.has_changes()}
+                for tag in _virtual_tags_for_update_cols(t, changed) if changed else ():
+                    mut.add(tag)
+                    _add_scope(mut_sc, tag, pair)
     for obj in session.deleted:
         t = getattr(obj, "__tablename__", None)
         if t:

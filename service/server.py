@@ -1094,6 +1094,7 @@ _tx_ingest_task: asyncio.Task | None = None
 _tx_fast_task: asyncio.Task | None = None
 _automation_exec_task: asyncio.Task | None = None
 _main_loop: asyncio.AbstractEventLoop | None = None
+RELAY_CACHE_STATS_S = 900.0
 
 
 def _cell_stagger_key() -> str:
@@ -1687,6 +1688,10 @@ async def _boot_always() -> _Boot:
     if b.error_groups_on:
         _spawn_bg(boot_defer.after_ready(error_groups.flush_forever), "error-groups-flush")
 
+    if _CELL_BOOT:
+        import shared_refresher
+        _spawn_bg(boot_defer.after_ready(shared_refresher.boot_warm), "boot-warm")
+
     loop_now = asyncio.get_running_loop()
     boot_defer.on_ready("live-rev-refresh", lambda: loop_now.run_in_executor(None, live_rev.refresh))
 
@@ -1811,8 +1816,15 @@ async def _boot_leader(b: _Boot) -> None:
         if not b.ledger:
             return
         import send_ops
+        heal_at = _time_mod.monotonic() + send_ops.HEAL_TICK_S
         while True:
             await asyncio.sleep(15)
+            if _time_mod.monotonic() >= heal_at:
+                heal_at = _time_mod.monotonic() + send_ops.HEAL_TICK_S
+                try:
+                    await asyncio.to_thread(send_ops.heal_landed)
+                except Exception:
+                    log.exception("Send ledger heal of landed uncertain sends failed; retrying")
             if not await asyncio.to_thread(send_ops.has_other_boot_locks):
                 continue
             try:
@@ -1893,6 +1905,9 @@ async def _boot_leader(b: _Boot) -> None:
 
     _spawn_bg(boot_defer.after_ready(_periodic, "online ids warm", online_ids.WARM_TICK_S, online_ids.warm_tick,
                                      first_after_s=online_ids.WARM_TICK_S), "online-ids-warm")
+
+    _spawn_bg(boot_defer.after_ready(_periodic, "relay cache stats", RELAY_CACHE_STATS_S, relay_cache.log_stats,
+                                     first_after_s=RELAY_CACHE_STATS_S), "relay-cache-stats")
 
 
 @app.on_event("startup")
@@ -2987,7 +3002,12 @@ def _timing_detach_foreign() -> None:
         READ_TIMING.set(None)
 
 
-def _account_ttl(namespace: str, ttl_seconds: float):
+_HOT_FEED_GRACE_S = 600.0
+for _hot in ("users_me", "notifications", "notifications_count", "payouts"):
+    relay_cache.serve_stale(_hot, _HOT_FEED_GRACE_S)
+
+
+def _account_ttl(namespace: str, ttl_seconds: float, *, serve_stale: bool = True):
     def wrap(fn):
         @functools.wraps(fn)
         async def cached(**params):
@@ -2997,7 +3017,8 @@ def _account_ttl(namespace: str, ttl_seconds: float):
                 return await asyncio.to_thread(fn, **params)
             key = (fn.__name__, *sorted(params.items()))
             return await relay_cache.get_or_fetch(
-                namespace, aid, key, ttl_seconds, lambda: fn(**params))
+                namespace, aid, key, ttl_seconds, lambda: fn(**params),
+                stale_while_revalidate=None if serve_stale else 0.0)
         return cached
     return wrap
 
@@ -4530,13 +4551,17 @@ def _warm_fetch(coalesce_key: tuple, aid: str, read: Callable[[OFClient], Any]):
 async def app_open_warm_reads(account_id: str) -> None:
     aid = str(account_id)
     import shared_refresher
+    import shared_refresher_decide
     kept, asked = False, None
     with _background_reads(aid):
         async with _bg_admission():
             if shared_refresher.ENABLED:
                 asked = shared_refresher.ask_time()
                 kept = await _users_me_bypass(aid)
-                await shared_refresher.window_read(aid)
+                read_at = _chats_window_fetched_at.get(aid)
+                if not chats_window_fresh(aid) or read_at is None \
+                        or _time_mod.monotonic() - read_at >= shared_refresher_decide.FLOOR_S:
+                    await shared_refresher.window_read(aid)
             else:
                 await accounts_admin_api.rewarm_roster_count(aid)
             for typ in _RAIL_MONEY_TYPES:
@@ -4564,14 +4589,21 @@ async def _users_me_bypass(aid: str) -> bool:
     return relay_cache.peek_fresh("users_me", aid, ("users_me",)) is me
 
 
-async def shared_refresher_reads(account_id: str,
-                                 window: Callable[[], Awaitable[Any]] | None = None) -> bool:
+def _me_fresh(aid: str) -> bool:
+    if relay_cache.peek_fresh("users_me", aid, ("users_me",)) is not None:
+        return True
+    held = relay_cache.peek_with_expiry("users_me", aid, ("users_me", "max_age", _ME_MAX_AGE_MAX_S))
+    return held is not None and held[1] - _time_mod.monotonic() > _ME_MAX_AGE_MAX_S - _ME_TTL_S
+
+
+async def shared_refresher_reads(account_id: str, window: Callable[[], Awaitable[Any]] | None = None,
+                                 reuse_me: bool = False) -> bool:
     aid = str(account_id)
     client = client_pool.peek(aid)
     try:
         with _background_reads(aid):
             async with _bg_admission():
-                kept = await _users_me_bypass(aid)
+                kept = (reuse_me and _me_fresh(aid)) or await _users_me_bypass(aid)
                 if kept and window is not None:
                     await window()
     except Exception as e:
@@ -5132,13 +5164,13 @@ async def of_vault_lists(view: str = Query("main"), limit: int = Query(10, ge=1,
     return of_chat_vault_slim.slim_vault_lists(result)
 
 @app.get("/api/of/v2/payouts/balances")
-@_account_ttl("payouts", 60)
+@_account_ttl("payouts", 60, serve_stale=False)
 def of_payout_balances():
     """Current balance + breakdown."""
     return _proxy(lambda: _get_client().payout_balances())
 
 @app.get("/api/of/v2/payouts/check-receive")
-@_account_ttl("payouts", 60)
+@_account_ttl("payouts", 60, serve_stale=False)
 def of_payout_check_receive():
     """Eligibility for next payout (banking complete, KYC done, etc)."""
     return _proxy(lambda: _get_client().payout_check_receive())

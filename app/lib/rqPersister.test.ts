@@ -2,9 +2,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { QueryClient } from "@tanstack/react-query";
 import type { PersistedClient } from "@tanstack/react-query-persist-client";
 
+import { notePersisted } from "@/lib/chatterFacts";
 import {
   clearPersistedCache, createIdbPersister, flushPersistedCache, HAS_CACHE_KEY, persistQueryClientLazily,
 } from "@/lib/rqPersister";
+
+vi.mock("@/lib/chatterFacts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/chatterFacts")>();
+  return { ...real, notePersisted: vi.fn(real.notePersisted) };
+});
 
 const data = new Map<string, unknown>();
 const puts: unknown[] = [];
@@ -54,7 +60,7 @@ const snapshot = (n: number): PersistedClient => ({
 
 beforeAll(() => { stubIndexedDB(); vi.useFakeTimers(); });
 afterAll(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
-beforeEach(() => { data.clear(); puts.length = 0; commits.length = 0; holdComplete = false; window.localStorage.removeItem(HAS_CACHE_KEY); });
+beforeEach(() => { vi.mocked(notePersisted).mockClear(); data.clear(); puts.length = 0; commits.length = 0; holdComplete = false; window.localStorage.removeItem(HAS_CACHE_KEY); });
 
 const savedKeys = () =>
   (JSON.parse(puts.at(-1) as string) as PersistedClient).clientState.queries.map((q) => q.queryKey[0]);
@@ -194,5 +200,17 @@ describe("rqPersister", () => {
     const restored = await createIdbPersister().restoreClient();
     expect(restored?.clientState.queries.map((q) => q.queryKey)).toEqual([["chatter", "self"]]);
     unsubscribe();
+  });
+
+  it("logs the snapshot size + write ms once per write that reached IndexedDB, never for an unchanged skip", async () => {
+    const p = createIdbPersister();
+    await p.persistClient(snapshot(1));
+    await p.persistClient(snapshot(2));
+    expect(puts).toHaveLength(1);
+    expect(notePersisted).toHaveBeenCalledTimes(1);
+
+    await p.persistClient({ ...snapshot(3), buster: "next" });
+    expect(puts).toHaveLength(2);
+    expect(notePersisted).toHaveBeenCalledTimes(2);
   });
 });

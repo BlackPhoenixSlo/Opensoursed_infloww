@@ -17,7 +17,7 @@ import view_lease
 log = logging.getLogger("of-relay.ingest_tx")
 
 # Writes no money: the supervisor ledger stays the sole revenue writer (it lands hours late, measured 209/560/628 min); this feed only flips messages.is_paid within ~30s so nothing double-counts.
-_FAST_PAGE_LIMIT = 10
+_FAST_PAGE_LIMIT = 20
 # One account's tick is ~0.7 s of OF round-trip: five at a time, staggered, so a fleet never hits OF in the same second and the last account is not told ~14 s late.
 _FAST_POLL_CONCURRENCY = 5
 _FAST_POLL_STAGGER_S = 0.2

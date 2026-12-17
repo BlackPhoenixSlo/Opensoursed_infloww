@@ -173,6 +173,7 @@ def _ticks() -> dict:
     import proxy_health
     import purchase_poll
     import push_send
+    import relay_cache
     import runtime_switches
     import settings_api
     import send_ops
@@ -229,6 +230,7 @@ def _ticks() -> dict:
         "push-send": push_send._prune_sent,
         "account-purge-resume": purge_resume,
         "error-groups-flush": error_groups._flush_step,
+        "relay-cache-stats": relay_cache.log_stats,
         "fanvue-webhook-replay": lambda: fanvue_webhook_api.replay_unapplied(datetime.utcnow()),
         "leak-watch-sync": leak_tracker.sync_all,
         "leak-watch-tombstones": leak_tracker.land_tombstones,

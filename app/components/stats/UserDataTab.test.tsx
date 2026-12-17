@@ -77,4 +77,24 @@ describe("UserDataTab labels", () => {
     await screen.findByText("Zelda");
     expect(get.mock.calls.some((c) => String(c[0]).includes("q=Zelda"))).toBe(true);
   });
+  it("shows every row the server matched, even on fields the table does not print", async () => {
+    const row = (fan_id: number, fan_name: string) => ({
+      account_id: "7", fan_name, fan_id, chat_id: fan_id, nickname: "", short_bio: "", bullet_points: "",
+      q1: "", q2: "", q3: "", tease1: "", tease2: "", tease3: "", total_spend: 10, message_count: 1, last_updated: "", note_on_of: "", currency: "USD",
+    });
+    const get = relay.get as unknown as Mock;
+    get.mockReset().mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes("q=bobby_of")
+          ? { rows: [row(42, "Bob")], count: 1, has_more: false, columns: [] }
+          : { rows: [row(1, "Alice")], count: 1, has_more: false, columns: [] },
+      ),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><UserDataTab accountId="7" /></QueryClientProvider>);
+    await screen.findByText("Alice");
+    fireEvent.change(screen.getByPlaceholderText("Search name / nickname / bio…"), { target: { value: "bobby_of" } });
+    await screen.findByText("Bob");
+    expect(screen.getByText("1 fans")).toBeTruthy();
+  });
 });

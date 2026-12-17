@@ -26,15 +26,6 @@ export default function UserDataTab({ accountId }: {
   const dataQ = usePerFanData(accountId, 50, debouncedQ);
   const rows = useMemo(() => dataQ.data?.pages.flatMap((p) => p.rows) ?? [], [dataQ.data]);
 
-  const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    if (!needle) return rows;
-    return rows.filter((r) =>
-      [r.fan_name, r.nickname, r.short_bio, r.q1, r.q2, r.q3, String(r.fan_id)]
-        .some((v) => (v || "").toLowerCase().includes(needle)),
-    );
-  }, [rows, q]);
-
   return (
     <Card className="p-4 space-y-3">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -60,7 +51,7 @@ export default function UserDataTab({ accountId }: {
           ? "Loading…"
           : dataQ.isError
             ? "Failed to load."
-            : `${filtered.length}${filtered.length !== rows.length ? ` of ${rows.length}` : ""}${dataQ.hasNextPage ? "+" : ""} fans`}
+            : `${rows.length}${dataQ.hasNextPage ? "+" : ""} fans`}
       </div>
 
       <div className="overflow-x-auto border border-border rounded-lg">
@@ -81,10 +72,10 @@ export default function UserDataTab({ accountId }: {
             </tr>
           </thead>
           <tbody>
-            {filtered.map((r) => (
+            {rows.map((r) => (
               <Row key={`${r.account_id}:${r.fan_id}`} r={r} />
             ))}
-            {!dataQ.isLoading && filtered.length === 0 && (
+            {!dataQ.isLoading && rows.length === 0 && (
               <tr>
                 <td colSpan={11} className="px-3 py-6 text-center text-fg-dim">
                   No profiled fans yet.

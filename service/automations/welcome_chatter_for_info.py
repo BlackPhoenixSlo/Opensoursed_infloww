@@ -613,9 +613,6 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         + f"{offer_clause}he may "
         "send several texts — read all, reply to the latest.\n\n"
         f"{v.painful_texting + chr(10) + chr(10) if painful_on else ''}"
-        f"{clock_block(clock)}{day_sys}"
-        f"{need_block}{dodge_note}\n\n"
-        f"STYLE FOR THIS MESSAGE — {style}\n\n"
         f"HOW YOU TEXT (a real {persona_register_age(persona)}yo {v.texter_noun}, "
         "not an assistant):\n"
         "- short and casual: lowercase, u/ur/ya. react to what he said first.\n"
@@ -623,17 +620,21 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         "- at most ONE question, never one he already answered (vague answer → "
         "quick follow-up). no paragraphs.\n"
         f"{NO_NARRATION_RULE}"
-        f"{nudes_rule}"
-        f"{wcfi_bot.JOKE_LINE if bot_joke else ''}"
-        f"{_good_examples(f, asked, have_durable_name, settings)}\n"
+        f"{nudes_rule}\n"
         f"{guardrail}\n\n"
         f"{v.live_proof}\n\n"
         f"{BIO_CONSISTENCY_GUARDRAIL}"
-        f"{humanizer}{nonnative}{stickers}\n\n"
+        f"{humanizer}{nonnative}\n\n"
         "Your reply is ONLY the message text — no JSON, quotes, or metadata."
-        + (" The final STICKER: <tag> line is ALSO allowed (stripped before "
-           "sending — he only sees the gif)." if _sticker_block else "")
         + _language.output_language_directive(lang)
+        + f"\n\n{day_sys}{clock_block(clock)}"
+        f"{need_block}{dodge_note}\n\n"
+        f"STYLE FOR THIS MESSAGE — {style}\n\n"
+        f"{wcfi_bot.JOKE_LINE if bot_joke else ''}"
+        f"{_good_examples(f, asked, have_durable_name, settings)}"
+        f"{stickers}"
+        + ("\n\nThe final STICKER: <tag> line is ALSO allowed (stripped before "
+           "sending — he only sees the gif)." if _sticker_block else "")
     )
     # Per-fan, so it rides the user message: in the system prompt it would fragment the shared cached prefix.
     claims_block = fan_claims_block(f)
