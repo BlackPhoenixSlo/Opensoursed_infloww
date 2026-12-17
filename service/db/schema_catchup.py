@@ -39,6 +39,15 @@ PERF_DOC_SEQ_DEDUPE = (
     "FROM perf_events WHERE doc_id IS NOT NULL AND seq IS NOT NULL GROUP BY doc_id, seq)")
 
 
+def funnel_name_globally_unique(insp) -> bool:
+    if any(list(uc.get("column_names") or []) == ["name"]
+           for uc in insp.get_unique_constraints("mass_message_funnels")):
+        return True
+    return any(ix.get("unique") and list(ix.get("column_names") or []) == ["name"]
+               and ix.get("name") != "uq_mass_message_funnels_global_name"
+               for ix in insp.get_indexes("mass_message_funnels"))
+
+
 def model_tables(perf: bool) -> list:
     from .models import Base
     return [t for t in Base.metadata.sorted_tables if not perf or t.name != "perf_events"]
@@ -211,57 +220,56 @@ def catch_up_schema(sync_engine, *, perf: bool, report=None, prebuild: bool = Fa
                     _log.warning("grok_house_dedupe: merged %s duplicate house (day, provider) bucket(s)", len(dups))
             except Exception:
                 _log.exception("grok_house_dedupe failed")
-        if "mass_message_funnels" in inspector.get_table_names():
+        if (sync_engine.dialect.name == "sqlite" and "mass_message_funnels" in inspector.get_table_names()
+                and funnel_name_globally_unique(inspector)):
             try:
-                if "user_accounts" in inspector.get_table_names():
-                    with sync_engine.begin() as conn:
-                        n = conn.execute(text(
-                            "UPDATE mass_message_funnels SET user_id = ("
-                            "SELECT MIN(ua.user_id) FROM user_accounts ua WHERE ua.account_id IN ("
-                            "SELECT mr.account_id FROM mass_runs mr WHERE mr.funnel_id = mass_message_funnels.id "
-                            "UNION SELECT fm.account_id FROM funnel_account_media fm WHERE fm.funnel_id = mass_message_funnels.id"
-                            ") HAVING COUNT(DISTINCT ua.user_id) = 1"
-                            ") WHERE user_id IS NULL"
-                        )).rowcount
-                    if n:
-                        _log.info("funnel_owner_backfill: stamped %s single-owner funnel(s)", n)
-                has_old_name_uq = any(
-                    list(uc.get("column_names") or []) == ["name"]
-                    for uc in inspector.get_unique_constraints("mass_message_funnels")
-                )
-                if has_old_name_uq:
-                    with sync_engine.begin() as conn:
-                        conn.execute(text("PRAGMA foreign_keys = OFF"))
-                        conn.execute(text(
-                            "CREATE TABLE _mass_message_funnels_new ("
-                            "id INTEGER NOT NULL PRIMARY KEY, "
-                            "user_id VARCHAR REFERENCES users (id) ON DELETE CASCADE, "
-                            "name VARCHAR NOT NULL, "
-                            "description TEXT, "
-                            "opening_message TEXT NOT NULL, "
-                            "vault_folder VARCHAR, "
-                            "media_indices TEXT NOT NULL, "
-                            "opening_vault_folder VARCHAR, "
-                            "opening_media_indices TEXT, "
-                            "steps_json TEXT NOT NULL, "
-                            "created_at DATETIME NOT NULL, "
-                            "updated_at DATETIME NOT NULL, "
-                            "CONSTRAINT uq_mass_message_funnels_user_name UNIQUE (user_id, name))"
-                        ))
-                        conn.execute(text(
-                            "INSERT INTO _mass_message_funnels_new "
-                            "(id, user_id, name, description, opening_message, vault_folder, media_indices, "
-                            "opening_vault_folder, opening_media_indices, steps_json, created_at, updated_at) "
-                            "SELECT id, user_id, name, description, opening_message, vault_folder, media_indices, "
-                            "opening_vault_folder, opening_media_indices, steps_json, created_at, updated_at "
-                            "FROM mass_message_funnels"
-                        ))
-                        conn.execute(text("DROP TABLE mass_message_funnels"))
-                        conn.execute(text("ALTER TABLE _mass_message_funnels_new RENAME TO mass_message_funnels"))
-                        conn.execute(text("PRAGMA foreign_keys = ON"))
-                    inspector = inspect(sync_engine)
+                with sync_engine.connect() as conn:
+                    conn.exec_driver_sql("PRAGMA foreign_keys = OFF")
+                    conn.commit()
+                    try:
+                        with conn.begin():
+                            conn.exec_driver_sql("BEGIN IMMEDIATE")
+                            conn.execute(text(
+                                "CREATE TABLE _mass_message_funnels_new ("
+                                "id INTEGER NOT NULL PRIMARY KEY, "
+                                "user_id VARCHAR REFERENCES users (id) ON DELETE CASCADE, "
+                                "name VARCHAR NOT NULL, "
+                                "description TEXT, "
+                                "opening_message TEXT NOT NULL, "
+                                "vault_folder VARCHAR, "
+                                "media_indices TEXT NOT NULL, "
+                                "opening_vault_folder VARCHAR, "
+                                "opening_media_indices TEXT, "
+                                "steps_json TEXT NOT NULL, "
+                                "created_at DATETIME NOT NULL, "
+                                "updated_at DATETIME NOT NULL, "
+                                "CONSTRAINT uq_mass_message_funnels_user_name UNIQUE (user_id, name))"
+                            ))
+                            conn.execute(text(
+                                "INSERT INTO _mass_message_funnels_new "
+                                "(id, user_id, name, description, opening_message, vault_folder, media_indices, "
+                                "opening_vault_folder, opening_media_indices, steps_json, created_at, updated_at) "
+                                "SELECT id, user_id, name, description, opening_message, vault_folder, media_indices, "
+                                "opening_vault_folder, opening_media_indices, steps_json, created_at, updated_at "
+                                "FROM mass_message_funnels"
+                            ))
+                            conn.execute(text("DROP TABLE mass_message_funnels"))
+                            conn.execute(text("ALTER TABLE _mass_message_funnels_new RENAME TO mass_message_funnels"))
+                    finally:
+                        conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+                        conn.commit()
+                inspector = inspect(sync_engine)
             except Exception:
                 _log.exception("funnel_owner_catchup failed")
+        if "login_sessions" in inspector.get_table_names() and "ip" in {
+                c["name"] for c in inspector.get_columns("login_sessions")}:
+            try:
+                with sync_engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE login_sessions DROP COLUMN ip"))
+                _log.warning("login_sessions_drop_ip: raw ip column dropped")
+            except Exception:
+                _log.exception("login_sessions_drop_ip failed")
+            inspector = inspect(sync_engine)
         perf_schema = perf_events_schema(inspector, perf)
         if ("perf_events" in inspector.get_table_names(schema=perf_schema)
                 and not perf_doc_seq_index_ok(inspector, perf_schema)):

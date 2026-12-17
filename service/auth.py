@@ -40,6 +40,8 @@ from session_stamps import now_ms, session_verdict
 from db.models import (
     Account,
     LeftCreator,
+    MassMessageFunnel,
+    MassRun,
     User,
     UserAccount,
 )
@@ -804,6 +806,8 @@ async def admin_delete_user(user_id: str, body: DeleteUserBody = Body(...)) -> d
         if await leak_tracker.has_stones(s, user_id) or await leak_tracker.has_watches(s, user_id):
             raise leak_tracker.user_delete_pending()
         events.on_commit(s, "assignment_changed", agency=user_id)
+        await s.execute(update(MassRun).where(MassRun.funnel_id.in_(
+            select(MassMessageFunnel.id).where(MassMessageFunnel.user_id == user_id))).values(funnel_id=None))
         await s.execute(delete(User).where(User.id == user_id))
     return {"ok": True, "deleted_user_id": user_id}
 

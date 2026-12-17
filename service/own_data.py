@@ -282,7 +282,7 @@ TABLES = {
         "account_id queue_id sent_at body_text raw_text giphy_id is_free is_tip media_count media_json "
         "previews_json sent_count viewed_count is_canceled can_unsend unsend_seconds template fetched_at"),
     "login_sessions": ("",
-        "sid kind principal_id issued_ms created_at last_seen_at ip country user_agent revoked_at",
+        "sid kind principal_id issued_ms created_at last_seen_at country user_agent revoked_at",
         ""),
     "mass_message_funnels": ("",
         "id user_id name description opening_message vault_folder media_indices opening_vault_folder "

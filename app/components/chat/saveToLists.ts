@@ -1,3 +1,4 @@
+import type { ChatFolder } from "@/hooks/useChatFolders";
 import type { OFListState } from "@/hooks/useOFUser";
 import { AUTO_LISTS } from "@/lib/ofMirrorChatTools";
 import { listSubline, type UserList } from "@/lib/ofMirrorDataLists";
@@ -73,10 +74,13 @@ export const rowLocked = (l: OFListState) => AUTO_LISTS.has(l.type ?? "") || (!l
 
 export interface ListRow extends RowState { id: string; name: string; locked: boolean }
 
-export function listRows(states: OFListState[], s: SaveToLists): ListRow[] {
+export function listRows(states: OFListState[], s: SaveToLists, folders: ChatFolder[] = []): ListRow[] {
   const base = states.map((l) => ({ id: String(l.id), name: l.name ?? String(l.id), on: !!l.hasUser, locked: rowLocked(l) }));
   const seen = new Set(base.map((r) => r.id));
-  const all = [...base, ...s.created.filter((c) => !seen.has(c.id)).map((c) => ({ ...c, on: true, locked: false }))]
+  const addable = folders.filter((f) => f.canAddUsers && !seen.has(String(f.id)))
+    .map((f) => ({ id: String(f.id), name: f.name ?? String(f.id), on: false, locked: AUTO_LISTS.has(f.type ?? "") }));
+  for (const r of addable) seen.add(r.id);
+  const all = [...base, ...addable, ...s.created.filter((c) => !seen.has(c.id)).map((c) => ({ ...c, on: true, locked: false }))]
     .map((r): ListRow => ({ ...r, ...(s.rows[r.id] ?? { pending: false, error: null }) }));
   const q = s.q.trim().toLowerCase();
   const shown = q ? all.filter((r) => r.name.toLowerCase().includes(q)) : all;

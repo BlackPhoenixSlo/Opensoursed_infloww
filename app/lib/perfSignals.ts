@@ -126,11 +126,20 @@ function implicitRole(el: Element): string | undefined {
 }
 
 export function slowName(target: Node | null): string {
-  let el: Element | null = target instanceof Element ? target : target?.parentElement ?? null;
-  for (let depth = 0; el && depth < 12; depth++, el = el.parentElement) {
+  const start: Element | null = target instanceof Element ? target : target?.parentElement ?? null;
+  let el: Element | null = start;
+  for (let depth = 0; el && depth < 20; depth++, el = el.parentElement) {
     for (const v of [el.getAttribute("data-track"), el.getAttribute("role")?.split(" ")[0], implicitRole(el)]) {
       if (v && NAMES.has(v)) return v;
     }
+    if (el.tagName === "LABEL") {
+      const ctrl = (el as HTMLLabelElement).control;
+      if (ctrl) {
+        const ctrlName = implicitRole(ctrl) ?? ctrl.getAttribute("role")?.split(" ")[0];
+        if (ctrlName && NAMES.has(ctrlName)) return ctrlName;
+      }
+    }
   }
-  return "";
+  const tracked = start?.closest("[data-track]")?.getAttribute("data-track");
+  return tracked && NAMES.has(tracked) ? tracked : "";
 }

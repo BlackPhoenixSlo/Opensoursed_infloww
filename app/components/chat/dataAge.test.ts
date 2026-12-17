@@ -15,6 +15,7 @@ const MIN = 60 * S;
 type Facts = Pick<Freshness, "live" | "live_since">;
 const facts = (live: Facts["live"], sinceAgo: number | null): Facts =>
   ({ live, live_since: sinceAgo === null ? null : T - sinceAgo });
+const acct = (dead: boolean) => ({ session_dead_at: dead ? "2026-12-16T00:00:00Z" : null });
 
 const DOWN_3 = "No live connection for 3 min: new messages may arrive late";
 
@@ -40,16 +41,16 @@ describe("liveMark", () => {
     ["no snapshot + session_dead_at → dead", null, true, "dead", "Disconnected"],
     ["Fansly (live null) + session_dead_at → dead, never down", facts(null, null), true, "dead", "Disconnected"],
   ])("%s", (_row, f, isDead, kind, title) => {
-    const m = liveMark(f, isDead, T, 0);
+    const m = liveMark(f, acct(isDead), T, 0);
     expect(m?.kind ?? null).toBe(kind);
     if (title) expect(m?.title).toBe(title);
   });
 
   it("texts: down reads \"No live connection\"; dead reads the Creators page's word (sessionConnectivity)", () => {
-    expect(liveMark(facts("down", 3 * MIN), false, T, 0)).toEqual({
+    expect(liveMark(facts("down", 3 * MIN), acct(false), T, 0)).toEqual({
       kind: "down", text: "No live connection", title: DOWN_3, srText: "no live connection",
     });
-    expect(liveMark(facts("dead", 0), false, T, 0)).toEqual({
+    expect(liveMark(facts("dead", 0), acct(false), T, 0)).toEqual({
       kind: "dead", text: "Disconnected", title: "Disconnected", srText: "disconnected",
     });
   });
@@ -64,9 +65,9 @@ describe("liveMark", () => {
     for (const skew of [5 * MIN, -5 * MIN]) {
       const seedReceivedAt = T - 2 * MIN + skew;
       const offset = serverOffset(T - 2 * MIN, seedReceivedAt);
-      expect(liveMark(f, isDead, T + skew, offset)?.kind ?? null).toBe(kind);
+      expect(liveMark(f, acct(isDead), T + skew, offset)?.kind ?? null).toBe(kind);
     }
-    expect(liveMark(facts("down", 30 * S), false, T + 5 * MIN, 0)?.kind).toBe("down");
+    expect(liveMark(facts("down", 30 * S), acct(false), T + 5 * MIN, 0)?.kind).toBe("down");
   });
 });
 
@@ -130,13 +131,13 @@ describe("badgeAge", () => {
   it("live down past grace + at fresh → mark, no age", () => {
     const h = held("a", 30 * S, LEASE, { live: "down", live_since: T - 3 * MIN });
     expect(ageOf(stateOf(h))).toBeNull();
-    expect(liveMark(h, false, T, 0)?.kind).toBe("down");
+    expect(liveMark(h, acct(false), T, 0)?.kind).toBe("down");
   });
 
   it("live up + at late → age, no mark", () => {
     const h = held("a", 5 * MIN, LEASE, { live: "up" });
     expect(ageOf(stateOf(h))?.text).toBe("as of 5 min");
-    expect(liveMark(h, false, T, 0)).toBeNull();
+    expect(liveMark(h, acct(false), T, 0)).toBeNull();
   });
 
   it("which at: the source's only; a creator_warmed of now beside a 5 min old source (lease) → as of 5 min", () => {

@@ -409,7 +409,7 @@ export const FanDrawer = memo(function FanDrawer({
         />
         <InsightsRow
           term="Cost"
-          value={typeof sub?.price === "number" ? (sub.price ? `$${Number(sub.price.toFixed(2))}/month` : "free") : "—"}
+          value={typeof sub?.price === "number" ? (sub.price ? `${fmtPrice(Math.round(sub.price * 100))}/month` : "free") : "—"}
         />
         <InsightsRow term="Duration" value={sub?.duration || "—"} />
         <InsightsRow term="Auto-renewal" value={autoRenewal(subStatus)} />
@@ -557,7 +557,7 @@ export const FanDrawer = memo(function FanDrawer({
         }
       />
       {listsOpen && listsUi && (
-        <listsUi.SaveToListsModal accountId={accountId} fanId={fanId} states={ofUserQ.data?.listsStates ?? []} onClose={() => setListsFor(null)} />
+        <listsUi.SaveToListsModal accountId={accountId} fanId={fanId} onClose={() => setListsFor(null)} />
       )}
       </>
     ),
@@ -839,7 +839,7 @@ export const FanDrawer = memo(function FanDrawer({
 
           {fan && tab === "notes" && (
             <>
-              {notesUi && <notesUi.CreatorNotes accountId={accountId} />}
+              {notesUi && <notesUi.CreatorNotes accountId={accountId} readOnly={!ownerSession} />}
               {profileUi && blocks.notes.includes("aiProfile") && <profileUi.ProfileCard fan={fan} />}
               {personaUi && blocks.notes.includes("personaClaims") && (
                 <div title={extraTitle("Persona claims")}>

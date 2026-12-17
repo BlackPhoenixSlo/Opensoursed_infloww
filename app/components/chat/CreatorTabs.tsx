@@ -345,8 +345,6 @@ const CreatorTab = memo(function CreatorTab({
   );
 }, sameTabProps);
 
-const SORT_LABEL = CREATOR_SORT_LABEL;
-
 function SortTabs({ sort, onSort }: { sort: CreatorSort; onSort: (sort: CreatorSort) => void }) {
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
   return (
@@ -355,14 +353,14 @@ function SortTabs({ sort, onSort }: { sort: CreatorSort; onSort: (sort: CreatorS
         type="button"
         {...triggerProps}
         aria-label="Sort creator tabs"
-        title={`Sort creator tabs: ${SORT_LABEL[sort]}`}
+        title={`Sort creator tabs: ${CREATOR_SORT_LABEL[sort]}`}
         className={cn(MP.windowHeader.addCreator, "grid place-items-center text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
       >
         <ArrowUpDown aria-hidden className={MP.windowHeader.addCreatorIcon} />
       </button>
       {open && (
         <section {...menuProps} aria-label="Sort creator tabs" className={cn(MENU, O.pickerPlace)}>
-          {(Object.keys(SORT_LABEL) as CreatorSort[]).map((key) => (
+          {(Object.keys(CREATOR_SORT_LABEL) as CreatorSort[]).map((key) => (
             <button
               key={key}
               type="button"
@@ -371,7 +369,7 @@ function SortTabs({ sort, onSort }: { sort: CreatorSort; onSort: (sort: CreatorS
               className={MENU_ITEM}
             >
               <span aria-hidden className="w-4 text-center">{sort === key ? "✓" : ""}</span>
-              <span>{SORT_LABEL[key]}</span>
+              <span>{CREATOR_SORT_LABEL[key]}</span>
             </button>
           ))}
         </section>

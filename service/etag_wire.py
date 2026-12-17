@@ -12,6 +12,7 @@ ELIGIBLE_EXACT = frozenset({"/health"})
 ELIGIBLE_PREFIXES = (
     "/api/of/",
     "/admin/accounts",
+    "/admin/agency-notifications",
     "/admin/employees",
     "/admin/settings/",
     "/admin/messages/",

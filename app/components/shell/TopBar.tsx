@@ -74,7 +74,7 @@ export default function TopBar({
           sidebarId={sidebarId}
         />
         {/* Below sm the wordmark gives way to the right-hand controls (360px). */}
-        <Link href="/" className="hidden sm:inline font-semibold text-fg tracking-tight shrink-0">
+        <Link href="/" data-track="nav-link" className="hidden sm:inline font-semibold text-fg tracking-tight shrink-0">
           {BRAND_NAME}
         </Link>
         <FreeTrialBadge />
@@ -119,6 +119,7 @@ function SfwSwitch({ on, onToggle }: { on: boolean; onToggle: () => void }) {
   return (
     <button
       type="button"
+      data-track="sfw-toggle"
       onClick={onToggle}
       className="flex flex-col items-start shrink-0"
       aria-label="SFW"
@@ -154,6 +155,7 @@ function SidebarToggle({
   return (
     <button
       type="button"
+      data-track="sidebar-toggle"
       onClick={onToggleSidebar}
       className={cn(
         "w-8 h-7 rounded-lg shrink-0 grid place-items-center text-nav-fg-active hover:bg-nav-hover",
@@ -176,7 +178,7 @@ export function TimeZoneLabel() {
   if (!zone) return null;
   const tz = utcOffsetFromMinutes(zone.minutes);
   return (
-    <Link href="/settings/preferences" className={cn(HEADER_TILE, "hidden lg:inline-flex tabular-nums")} title="Your time zone">
+    <Link href="/settings/preferences" data-track="nav-link" className={cn(HEADER_TILE, "hidden lg:inline-flex tabular-nums")} title="Your time zone">
       <Globe04Line aria-hidden className={HEADER_TILE_ICON} />
       {tz}
       <InfoTip text="The regular time zone you selected in Settings" className="-ml-1"
@@ -215,6 +217,7 @@ export function AvatarMenu() {
     <div className="relative shrink-0" ref={ref}>
       <button
         type="button"
+        data-track="account-menu"
         onClick={() => setOpen((v) => !v)}
         className="w-[34px] h-[34px] text-sm rounded-full bg-accent text-white font-semibold grid place-items-center"
         title={name ? `@${name}` : "Account"}

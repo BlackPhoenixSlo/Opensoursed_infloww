@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 let session: { user: object | null; chatter: object | null } = { user: { username: "owner" }, chatter: null };
@@ -13,6 +14,7 @@ import { relay } from "@/lib/relay";
 import { HeaderBell } from "@/components/shell/TopBar";
 import { ConsentBanner } from "@/components/shell/ConsentBanner";
 import { consentFixHref } from "@/components/AgencyNotifications";
+import { useAgencyList } from "@/components/agencyNotificationsQuery";
 
 const get = relay.get as unknown as Mock;
 const post = relay.post as unknown as Mock;
@@ -170,5 +172,40 @@ describe("AgencyNotifications in the top bar's one bell", () => {
     await openBell();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["OnlyFans", "Settings"]);
     expect(get.mock.calls.some(([p]) => String(p).startsWith("/admin/agency-notifications"))).toBe(false);
+  });
+});
+
+function DeadSessionProbe() {
+  useAgencyList(true);
+  return null;
+}
+
+describe("dead session polling", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stops polling and does not retry once /admin/agency-notifications returns 401", async () => {
+    vi.useFakeTimers();
+    const err401 = Object.assign(new Error("relay 401"), { status: 401 });
+    get.mockRejectedValue(err401);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 1_000 } } });
+    render(<QueryClientProvider client={qc}><DeadSessionProbe /></QueryClientProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(get).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps polling after a transient 500 error", async () => {
+    vi.useFakeTimers();
+    const err500 = Object.assign(new Error("relay 500"), { status: 500 });
+    get.mockRejectedValue(err500);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><DeadSessionProbe /></QueryClientProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(get).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(get.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });

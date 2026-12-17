@@ -16,7 +16,14 @@ type Nav = Navigator & {
   deviceMemory?: number;
   getBattery?: () => Promise<{ charging: boolean }>;
 };
-type Script = { duration: number; sourceURL?: string; sourceFunctionName?: string; invokerType?: string; forcedStyleAndLayoutDuration?: number };
+type Script = {
+  duration: number;
+  sourceURL?: string;
+  sourceFunctionName?: string;
+  invoker?: string;
+  invokerType?: string;
+  forcedStyleAndLayoutDuration?: number;
+};
 type NavTiming = Partial<Pick<PerformanceNavigationTiming,
   "connectStart" | "connectEnd" | "secureConnectionStart" | "domainLookupStart" | "domainLookupEnd" | "nextHopProtocol">>;
 type PressureRecord = { state?: string };
@@ -49,6 +56,8 @@ const MACHINE_KEY = "oi-machine";
 const MACHINE_LOCK = "oi-machine-probe";
 const MACHINE_TTL_MS = 600_000;
 const OTHER_SCRIPT = "external.js";
+const ANON_SCRIPT = "anonymous.js";
+const INLINE_SCRIPT = "inline.js";
 const DOC_LOCK = "oi-doc:";
 const MB = 1_048_576;
 const PRESSURE = ["nominal", "fair", "serious", "critical"];
@@ -416,6 +425,45 @@ export async function netFacts(): Promise<Meta> {
 }
 
 const INVOKERS = new Set(["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script"]);
+const FN_IDENT = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;
+const SAFE_EVENTS = new Set([
+  "click", "pointerdown", "pointerup", "mousedown", "mouseup", "keydown", "keyup", "input", "change",
+  "scroll", "wheel", "focus", "blur", "load", "error", "message", "visibilitychange", "popstate",
+  "touchstart", "touchend", "resize", "storage", "open",
+]);
+
+function normalizeFnName(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw) return undefined;
+  const cleaned = raw.replace(/^(?:bound|async)\s+/, "").trim();
+  if (FN_IDENT.test(cleaned)) return cleaned;
+  const dot = cleaned.lastIndexOf(".");
+  if (dot >= 0) {
+    const tail = cleaned.slice(dot + 1);
+    if (FN_IDENT.test(tail)) return tail;
+  }
+  return undefined;
+}
+
+export function invokerToken(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw) return undefined;
+  if (raw === "TimerHandler:setTimeout") return "inv_setTimeout";
+  if (raw === "TimerHandler:setInterval") return "inv_setInterval";
+  if (raw === "FrameRequestCallback") return "inv_rAF";
+  if (raw === "IdleRequestCallback") return "inv_rIC";
+  if (raw.startsWith("ResizeObserver")) return "inv_ResizeObserver";
+  if (raw.startsWith("IntersectionObserver")) return "inv_IntersectionObserver";
+  if (raw.startsWith("Mutation")) return "inv_MutationObserver";
+  if (raw.startsWith("MessagePort.")) return "inv_MessagePort";
+  if (raw.startsWith("EventSource.")) return "inv_EventSource";
+  if (raw.startsWith("IDBRequest.") || raw.startsWith("IDBTransaction.")) return "inv_IDB";
+  if (raw.startsWith("Promise.")) return "inv_Promise";
+  const ev = /\.on([a-z]+)$/.exec(raw);
+  if (ev && SAFE_EVENTS.has(ev[1])) {
+    if (raw.startsWith("Window.")) return `inv_Window_${ev[1]}`;
+    return `inv_on_${ev[1]}`;
+  }
+  return undefined;
+}
 
 export function scriptFile(url: unknown): string | undefined {
   if (typeof url !== "string" || !url) return undefined;
@@ -445,9 +493,14 @@ export function topScripts(
   const top = [...(entry.scripts ?? [])].filter((s) => num(s.duration)).sort((a, b) => b.duration - a.duration).slice(0, 3);
   top.forEach((s, i) => {
     const n = `s${i + 1}`;
-    const own = sameOrigin(s.sourceURL) ? scriptFile(s.sourceURL) : undefined;
-    out[`${n}File`] = own ?? OTHER_SCRIPT;
-    out[`${n}Fn`] = own && /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(s.sourceFunctionName ?? "") ? s.sourceFunctionName : undefined;
+    const hasUrl = typeof s.sourceURL === "string" && s.sourceURL.length > 0;
+    const isSame = hasUrl && Boolean(sameOrigin(s.sourceURL));
+    const own = isSame ? scriptFile(s.sourceURL) : undefined;
+    const file = own ?? (!hasUrl ? ANON_SCRIPT : isSame ? INLINE_SCRIPT : OTHER_SCRIPT);
+    out[`${n}File`] = file;
+    out[`${n}Fn`] = own
+      ? (normalizeFnName(s.sourceFunctionName) ?? invokerToken(s.invoker))
+      : file !== OTHER_SCRIPT ? invokerToken(s.invoker) : undefined;
     out[`${n}Inv`] = INVOKERS.has(s.invokerType ?? "") ? s.invokerType : "other";
     out[`${n}Ms`] = round1(s.duration);
   });

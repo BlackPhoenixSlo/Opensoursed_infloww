@@ -89,7 +89,6 @@ export const ChatHeader = memo(function ChatHeader({
   // (OF's `isVerified`, on the cached user or the chat row, as the Clone reads
   // it, messages.js:1458-1462).
   const profile = useCachedOFUser<Seen & Pick<OFUserMini, "isVerified">>(accountId, fanId);
-  const typing = useFanTyping(accountId, fanId);
   const verified = !!(chat.withUser.isVerified || profile?.isVerified);
   const editNameSlot = cn(MP.chatHeader.editName, verified ? MP.chatHeader.editNameAfterBadge : MP.chatHeader.editNameSlot, "flex-none");
   const mute = useChatMute(accountId, fanId, chat);
@@ -136,7 +135,7 @@ export const ChatHeader = memo(function ChatHeader({
                 )}
                 <span aria-hidden className={editNameSlot} />
               </span>
-              <PresenceStatus accountId={accountId} fanId={fanId} chat={chat} profile={profile} typing={typing} />
+              <PresenceStatus accountId={accountId} fanId={fanId} chat={chat} profile={profile} />
             </button>
             {avatarOpen && avatarMenu && <avatarMenu.FanAvatarMenu id={avatarMenuId} accountId={accountId} fanId={fanId} />}
           </div>
@@ -315,13 +314,13 @@ function presenceKey(online: boolean, seenAt: string | null): string {
   return ago ? `0:Last seen ${ago}` : "0:Offline";
 }
 
-function PresenceStatus({ accountId, fanId, chat, profile, typing }: {
+function PresenceStatus({ accountId, fanId, chat, profile }: {
   accountId: string;
   fanId: FanId;
   chat: OFChatItem;
   profile: Seen | undefined;
-  typing: boolean;
 }) {
+  const typing = useFanTyping(accountId, fanId);
   const onRoster = useOnlineFanMembership(accountId, String(fanId));
   const seenAt = newestSeen(chat, profile);
   const pinnedOnline = !!(chat.isOnline || onRoster);

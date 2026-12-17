@@ -351,7 +351,7 @@ def case_create_and_patch_bot_check():
 
 
 def case_redirect_does_not_wait_on_db_write_lock():
-    import socket, sqlite3, threading, time, uvicorn
+    import socket, sqlite3, threading, uvicorn
     from fastapi import FastAPI
     import tracking_links_api as tl
 
@@ -373,7 +373,7 @@ def case_redirect_does_not_wait_on_db_write_lock():
         try:
             async with httpx.AsyncClient(base_url=base) as c:
                 assert (await c.get("/t/lock-slug", follow_redirects=False)).status_code == 302
-            held, release = threading.Event(), threading.Event()
+            held, release, dropped = threading.Event(), threading.Event(), threading.Event()
 
             def hold():
                 conn = sqlite3.connect(str(_harness.DB_PATH), isolation_level=None, timeout=30)
@@ -382,20 +382,18 @@ def case_redirect_does_not_wait_on_db_write_lock():
                 release.wait(timeout=5.0)
                 conn.execute("ROLLBACK")
                 conn.close()
+                dropped.set()
 
             t = threading.Thread(target=hold, daemon=True)
             t.start()
             assert await asyncio.to_thread(held.wait, 2.0), "write lock not acquired"
-            rel = asyncio.create_task(asyncio.sleep(0.35))
-            rel.add_done_callback(lambda _f: release.set())
             async with httpx.AsyncClient(base_url=base) as c:
-                t0 = time.perf_counter()
                 r = await c.get("/t/lock-slug", follow_redirects=False)
-                dt_ms = (time.perf_counter() - t0) * 1000.0
-            await rel
+            lock_still_held = not dropped.is_set()
+            release.set()
             await asyncio.to_thread(t.join, 2.0)
             assert r.status_code == 302 and r.headers["location"] == target, (r.status_code, r.headers)
-            assert dt_ms < 200.0, f"302 waited on DB write lock: {dt_ms:.1f} ms"
+            assert lock_still_held, "302 waited on DB write lock"
         finally:
             release.set()
             srv.should_exit = True

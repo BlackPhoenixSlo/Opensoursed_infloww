@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     if not per_boot:
         problems.append("no leader-gated loop tick observed")
     if a.mode == "overlap":
-        missing_boot_ticks = sorted({b for b, _, _ in iv} - set(per_boot))
+        missing_boot_ticks = sorted({b for b, _, e in iv if e >= a.since} - set(per_boot))
         if missing_boot_ticks:
             problems.append(f"leader boot(s) without gated ticks: {','.join(b[:8] for b in missing_boot_ticks)}")
     if handovers != a.handovers:

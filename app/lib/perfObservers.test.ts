@@ -459,6 +459,35 @@ describe("perfLog wiring", () => {
     expect(rcs[0]?.meta).toMatchObject({ from: "/messages-pro/{id}/{id}", to: "/analytics/{id}", ms: 49 });
   });
 
+  it("chat.*, wait.* and model.switch events auto-attach redacted route and tabAgeS", async () => {
+    window.history.replaceState({}, "", "/messages-pro/acct-secret/fan-secret");
+    const b = await bootPerf([]);
+    b.perf.perfLog(b.perf.perfOpId("chat.open"), "chat.open", "done", { fgMs: 120 });
+    b.perf.perfLog(b.perf.perfOpId("wait.inbox.grey"), "wait.inbox.grey", "done", { fgMs: 300 });
+    b.perf.perfLog(b.perf.perfOpId("model.switch"), "model.switch", "done", { fgMs: 45 });
+    const snap = b.perf.perfSnapshot();
+    for (const kind of ["chat.open", "wait.inbox.grey", "model.switch"]) {
+      const ev = snap.find((e) => e.kind === kind);
+      expect(ev?.meta).toMatchObject({ route: "/messages-pro/{id}/{id}", tabAgeS: expect.any(Number) });
+      expect(JSON.stringify(ev?.meta)).not.toContain("secret");
+    }
+  });
+
+  it("detached click target (Chrome null e.target) falls back to pointerdown interactive target", async () => {
+    const b = await bootPerf(["event"]);
+    b.setPerfIdentity("chatter", "7");
+    document.body.innerHTML = '<button data-track="sidebar-toggle"><svg id="ico"></svg></button>';
+    const ico = document.getElementById("ico")!;
+    ico.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    document.body.innerHTML = "";
+    b.deliver("event", [{ startTime: 100, processingStart: 105, processingEnd: 240, duration: 280, interactionId: 9, target: null }]);
+    window.dispatchEvent(new Event("pagehide"));
+    const slow = b.perf.perfSnapshot().find((e) => e.kind === "interaction.slow");
+    const inp = b.perf.perfSnapshot().find((e) => e.kind === "input");
+    expect(slow?.meta?.name).toBe("sidebar-toggle");
+    expect(inp?.meta?.name).toBe("sidebar-toggle");
+  });
+
   it("flush stops parsing queued LoAF frames once guard trips self-off mid-batch", () => {
     const po = fakePO(["long-animation-frame"]);
     let t = 0;

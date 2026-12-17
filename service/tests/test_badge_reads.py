@@ -1431,6 +1431,22 @@ async def case_socket_up_seed_stays_consumed_after_tab_reopen():
         assert wire.calls == [] and unread_total.restricted_unknown(A)
 
 
+async def case_badge_only_tab_heals_only():
+    wire = _Wire(unread=[_row(F)], window=[_row(F)])
+    with _world(wire, tabs=frozenset(), seeded=False) as (clock, _pub, lines), \
+            _swap(events, "badge_tab_accounts", lambda: frozenset({A})):
+        t = clock.t
+        await _frame(3)
+        for s in range(1000, 30_001, 1000):
+            await _tick_at(clock, t + s)
+        assert wire.calls == [] and lines == [], ("badge-only: no frame/seed read", wire.calls)
+        for s in range(30_000, 150_001, 10_000):
+            badge_reads.request_window_read(A)
+            await _tick_at(clock, t + s)
+        assert [m.split()[2] for m in lines] == ["kind=queue"] * 3, ("heal only, once a minute", lines)
+        assert all("filter" not in q for _p, q in wire.calls), wire.calls
+
+
 async def case_unread_filter_click_answers_from_the_badge_read():
     import unread_total_decide as utd
 

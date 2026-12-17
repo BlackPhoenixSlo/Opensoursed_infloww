@@ -2,7 +2,7 @@
 
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { fanName, fanSources } from "@/lib/fanName";
 import { CHAT_HEADER_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUrl";
@@ -74,7 +74,7 @@ const THREAD_SETTLE_CAP_MS = 8_000;
 
 export type { QuotedReply };
 
-export function ChatSurface({
+export const ChatSurface = memo(function ChatSurface({
   accountId, fanId, chat, insightsOpenAtStart, onBack,
   markRead = "onOpen", pressHold, prefetchWindowMs, onSendStart, onSendSettled, onAdvance, onHoldChange, enterAdvances, afterSend,
 }: {
@@ -126,11 +126,13 @@ export function ChatSurface({
 
   const openChat = chatKey(accountId, fanId);
   const [cappedChat, setCappedChat] = useState<string | null>(null);
+  const settledWithoutCap = handle.headSettled || handle.isError;
   useEffect(() => {
+    if (settledWithoutCap) return;
     const t = setTimeout(() => setCappedChat(openChat), THREAD_SETTLE_CAP_MS);
     return () => clearTimeout(t);
-  }, [openChat]);
-  const threadSettled = handle.headSettled || handle.isError || cappedChat === openChat;
+  }, [openChat, settledWithoutCap]);
+  const threadSettled = settledWithoutCap || cappedChat === openChat;
   useMediaReadyRetry(openChat, handle.data, handle.dataUpdatedAt, handle.refetch);
 
   const meQ = useQuery({
@@ -671,4 +673,4 @@ export function ChatSurface({
       {desktop && fanDrawer}
     </div>
   );
-}
+});

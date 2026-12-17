@@ -67,6 +67,10 @@ describe("slowName", () => {
     ["input type", '<input type="search" data-hit>', "searchbox"],
     ["select", '<select data-hit></select>', "combobox"],
     ["textarea", '<textarea data-hit>secret text</textarea>', "textbox"],
+    ["label resolves associated checkbox control", '<label><input type="checkbox"><span data-hit>Hide $0</span></label>', "checkbox"],
+    ["deeply nested click past depth 12 resolves outer data-track",
+      '<div data-track="dialog-backdrop"><div><div><div><div><div><div><div><div><div><div><div><div><div><span data-hit>x</span></div></div></div></div></div></div></div></div></div></div></div></div></div></div>',
+      "dialog-backdrop"],
     ["nothing interactive", '<div><span data-hit>secret text</span></div>', ""],
   ])("%s", (_n, html, want) => {
     expect(slowName(el(html))).toBe(want);

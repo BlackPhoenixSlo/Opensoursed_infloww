@@ -10,6 +10,7 @@ import threading
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from enum import Enum, auto
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Annotated, Any, Protocol, TypeVar
 
 import httpx
@@ -79,26 +80,35 @@ def _db_path() -> str:
 
 
 _DB_LOCAL = threading.local()
-_http: tuple[Any, Any, httpx.AsyncClient] | None = None
+_http: tuple[Any, httpx.AsyncClient] | None = None
 
 def _http_client() -> httpx.AsyncClient:
     global _http
-    loop, cls = asyncio.get_running_loop(), httpx.AsyncClient
-    if not _http or _http[0] is not loop or _http[1] is not cls or _http[2].is_closed:
-        _http = (loop, cls, cls(timeout=CALL_TIMEOUT_S, limits=httpx.Limits(max_connections=64, max_keepalive_connections=32)))
-    return _http[2]
+    loop = asyncio.get_running_loop()
+    if not _http or _http[0] is not loop or _http[1].is_closed:
+        _http = (loop, httpx.AsyncClient(
+            timeout=CALL_TIMEOUT_S, limits=httpx.Limits(max_connections=64, max_keepalive_connections=32),
+            cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))))
+    return _http[1]
+
+
+def _ino(path: str) -> int | None:
+    try:
+        return os.stat(path).st_ino
+    except FileNotFoundError:
+        return None
 
 @contextlib.contextmanager
 def _db(path: str):
     conns = _DB_LOCAL.__dict__.setdefault("conns", {})
-    ino = os.stat(path).st_ino if os.path.exists(path) else None
+    ino = _ino(path)
     cached = conns.get(path)
     if not cached or cached[0] != ino or ino is None:
         if cached:
             with contextlib.suppress(Exception): cached[1].close()
         db = sqlite3.connect(path, timeout=30, isolation_level=None)
         db.execute("PRAGMA busy_timeout=30000")
-        conns[path] = (os.stat(path).st_ino if os.path.exists(path) else None, db)
+        conns[path] = (ino, db)
     db = conns[path][1]
     try:
         yield db

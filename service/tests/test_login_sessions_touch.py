@@ -218,7 +218,7 @@ def _touch_case(name: str, kind: str, cookie: str, pid: str, me: str) -> None:
         r = c.get(me)
         assert r.status_code == 200 and r.json() is not None, r.text
         row = _row(kind, pid, issued)
-        assert row is not None and row.ip == PEER and row.country == "XX" and row.revoked_at is None
+        assert row is not None and row.country == "XX" and row.revoked_at is None
         with _statements() as seen:
             for _ in range(5):
                 assert c.get(me).json() is not None
@@ -229,7 +229,7 @@ def _touch_case(name: str, kind: str, cookie: str, pid: str, me: str) -> None:
         async def _age():
             async with get_session() as s:
                 await s.execute(update(LoginSession).where(LoginSession.sid == row.sid).values(
-                    last_seen_at=stale, ip=None))
+                    last_seen_at=stale, country=None))
         asyncio.run(_age())
         key = (kind, pid, issued)
         login_sessions._touched[key] -= login_sessions.LAST_SEEN_TOUCH_S + 1
@@ -238,7 +238,7 @@ def _touch_case(name: str, kind: str, cookie: str, pid: str, me: str) -> None:
                 assert c.get(me).json() is not None
         assert len(_ls(seen, "UPDATE")) == 1 and _ls(seen, "INSERT") == [], _ls(seen)
         fresh = _row(kind, pid, issued)
-        assert fresh.last_seen_at > stale + timedelta(minutes=59) and fresh.ip == PEER
+        assert fresh.last_seen_at > stale + timedelta(minutes=59) and fresh.country == "XX"
 
 
 def case_owner_cookie_without_row_gets_one_and_touches_once_per_300s():
@@ -251,7 +251,7 @@ def case_chatter_cookie_without_row_gets_one_and_touches_once_per_300s():
     _touch_case(name, "chatter", chatters.COOKIE_NAME, cid, "/chatter/me")
 
 
-def case_failed_touch_retries_on_next_request():
+def case_failed_touch_waits_for_next_window():
     name, uid = _seed_owner()
     with _flag(False):
         c = _sign_in(name)
@@ -271,33 +271,24 @@ def case_failed_touch_retries_on_next_request():
         assert failed and _row("user", uid, issued) is None
         with _statements() as seen:
             assert c.get("/auth/me").json() is not None
+        assert _ls(seen, "UPDATE") == [] and _ls(seen, "INSERT") == [], _ls(seen)
+        login_sessions._touched[("user", uid, issued)] -= login_sessions.LAST_SEEN_TOUCH_S + 1
+        with _statements() as seen:
+            assert c.get("/auth/me").json() is not None
         assert len(_ls(seen, "UPDATE")) == 1, _ls(seen)
         assert _row("user", uid, issued) is not None
 
 
-def case_cancelled_touch_releases_its_slot():
-    key = ("user", uuid.uuid4().hex, 1)
-    real = login_sessions._touch
-
-    async def _slow(*_a):
-        await asyncio.sleep(10)
-
-    async def _go():
-        task = asyncio.create_task(login_sessions.touched(*key, Request({"type": "http", "headers": [], "client": (PEER, 1), "server": ("relay", 80)})))
-        await asyncio.sleep(0.05)
-        assert key in login_sessions._touched
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-    login_sessions._touch = _slow
-    try:
-        with _flag(True):
-            asyncio.run(_go())
-    finally:
-        login_sessions._touch = real
-    assert key not in login_sessions._touched
+def case_chatter_logout_kills_copied_cookie_at_once():
+    name, cid = _seed_chatter()
+    with _flag(True):
+        a = _sign_in(name)
+        copy = _client()
+        copy.cookies.set(chatters.COOKIE_NAME, a.cookies.get(chatters.COOKIE_NAME))
+        assert copy.get("/auth/2fa").status_code == 200
+        assert a.post("/chatter/logout").status_code == 200
+        r = copy.get("/auth/2fa")
+        assert r.status_code == 401, (r.status_code, r.text)
 
 
 def case_full_map_evicts_expired_before_fresh():

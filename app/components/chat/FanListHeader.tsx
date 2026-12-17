@@ -126,6 +126,7 @@ export function FanListHeader({
         <button
           ref={searchButtonRef}
           type="button"
+          data-track="fan-search"
           onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
           className={cn(G.iconButton, ICON_BUTTON)}
           aria-label="Search"
@@ -141,6 +142,7 @@ export function FanListHeader({
         <div id={searchRowId} className="px-4 pb-3">
           <input
             type="text"
+            data-track="fan-search"
             autoFocus
             placeholder="Search…"
             value={query}

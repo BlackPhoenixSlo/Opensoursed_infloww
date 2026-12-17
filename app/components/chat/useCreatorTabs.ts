@@ -14,6 +14,7 @@ import { eventBus } from "@/lib/events";
 import type { AccountMeta } from "@/lib/relay";
 import { createKeyedStorage } from "@/lib/storageSync";
 import { amberCircle, type AmberCircle } from "./amberCircle";
+import { CREATOR_SORT_LABEL } from "./creatorSort";
 import type { RowsPref } from "./stripLayout";
 import { redCircle, shownUnread, withBumps, type RedCircle } from "./redCircle";
 import { watchMark, type WatchMark } from "./watchMark";
@@ -31,7 +32,7 @@ export type CreatorTabsStore = {
 
 export type CreatorSort = "custom" | "unread" | "az" | "za";
 
-const SORTS: readonly CreatorSort[] = ["custom", "unread", "az", "za"];
+const SORTS = Object.keys(CREATOR_SORT_LABEL) as CreatorSort[];
 
 
 export function sortTabs(open: AccountMeta[], sort: CreatorSort, unreadOf: (id: string) => number): AccountMeta[] {
@@ -161,6 +162,7 @@ export function useCreatorTabs(): CreatorTabsStore {
   const accountsSettled = !useAccounts().isPending;
   const creators = useUngroupedPlatformAccounts(cellMode());
   const { saved, update, storageKey } = useSavedTabs();
+  const { sort, setSort } = useCreatorSort();
 
   // Read from query status, not data: a chatter session has data while still pending.
   const ready = accountsSettled && storageKey !== null;
@@ -181,10 +183,6 @@ export function useCreatorTabs(): CreatorTabsStore {
     });
   }, [update, creators]);
 
-  const setSort = useCallback((sort: CreatorSort) => {
-    update(({ sort: _sort, ...rest }) => (sort === "custom" ? rest : { ...rest, sort }));
-  }, [update]);
-
   const { open, closed } = useMemo(() => {
     if (storageKey === null) return { open: [], closed: [] };
     const ordered = inSavedOrder(creators, saved.order);
@@ -195,6 +193,6 @@ export function useCreatorTabs(): CreatorTabsStore {
     };
   }, [storageKey, creators, saved]);
   return {
-    open, closed, ready, close, reopen, reorder, sort: saved.sort ?? "custom", setSort,
+    open, closed, ready, close, reopen, reorder, sort, setSort,
   };
 }

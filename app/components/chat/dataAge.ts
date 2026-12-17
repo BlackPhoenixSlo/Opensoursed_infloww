@@ -28,11 +28,11 @@ export function sessionGone(
 }
 
 export function liveMark(
-  facts: Pick<Freshness, "live" | "live_since"> | null | undefined, isDead: boolean, tabNow: number, offset: number,
+  facts: Pick<Freshness, "live" | "live_since"> | null | undefined, account: Pick<AccountMeta, "session_dead_at">,
+  tabNow: number, offset: number,
 ): LiveMark | null {
-  const live = facts?.live ?? null;
-  if (live === null ? isDead : live === "dead") return DEAD;
-  if (live !== "down" || facts?.live_since == null) return null;
+  if (sessionGone(account, facts)) return DEAD;
+  if (facts?.live !== "down" || facts.live_since == null) return null;
   const downMs = tabNow - offset - facts.live_since;
   if (downMs < DOWN_GRACE_MS) return null;
   return {

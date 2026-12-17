@@ -7,6 +7,7 @@ import { relay, type FanRecord, type FanUpdate, type OFUserMini } from "@/lib/re
 import { type FanId } from "@/lib/fanId";
 import { mergeOFUserName, ofUserFullKey } from "@/hooks/useOFUser";
 import { patchQueryData } from "@/lib/cacheWrite";
+import { extendQueryResult } from "@/lib/extendQueryResult";
 
 export function fanQueryOptions(accountId: string | null, fanId: FanId | null) {
   return {
@@ -45,5 +46,5 @@ export function useFan(accountId: string | null, fanId: FanId | null) {
     },
   });
 
-  return { ...q, update };
+  return extendQueryResult(q, { update });
 }

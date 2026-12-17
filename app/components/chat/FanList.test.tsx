@@ -856,6 +856,41 @@ describe("FanList", () => {
       expect(owedAsked()).toEqual(["/admin/chats/recent?limit=100&account_id=100000001&owed=true"]);
     });
 
+    it("All Models with no live rows lists the DB's owed chats and never says \"No conversations found\"", async () => {
+      scopeKind = "all";
+      ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];
+      serveOwed([dbOwed(answered(FAN_FOUR, 300)), dbOwed(answered(FAN_FIVE, 301))]);
+      serveChats([]);
+      const user = userEvent.setup();
+      renderFanList();
+      await screen.findByText("No conversations found");
+
+      await user.click(screen.getByRole("button", { name: /^Owe reply/ }));
+
+      expect(await rowOf("Fixture Fan Four")).toBeInTheDocument();
+      expect(await rowOf("Fixture Fan Five")).toBeInTheDocument();
+      expect(screen.queryByText("No conversations found")).not.toBeInTheDocument();
+    });
+
+    it("with the Relay's amber known, the active chip counts the rows shown, not the window's amber", async () => {
+      serveOwed([dbOwed(answered(FAN_FOUR, 300)), dbOwed(answered(FAN_FIVE, 301))]);
+      serveChats([CHATS[2]]);
+      routeRelay("/admin/accounts", () => ({
+        accounts: ACCOUNTS.map((a) => ({ ...a, has_session: true, freshness: {
+          account_id: a.id, boot: 1000, seq: 1, now: Date.now(), at: Date.now() - 1_000, cycle_s: 120, live: "up",
+          live_since: Date.now() - 60_000, values: { unread_total: { n: 0, at: Date.now() - 1_000, amber: 5 } } } })),
+        active_account_id: null,
+      }));
+      const user = userEvent.setup();
+      renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+      await rowOf("Fixture Fan Three");
+      await user.click(await screen.findByRole("button", { name: "Owe reply 5" }));
+
+      expect(await rowOf("Fixture Fan Five")).toBeInTheDocument();
+      expect(await rowOf("Fixture Fan Four")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Owe reply 2" })).toHaveAttribute("aria-pressed", "true");
+    });
+
     it("a Split Inbox group narrows the DB rows too, and the chip counts the group's rows", async () => {
       serveSplit(2, { [FANS[2].id]: 1, [FAN_FOUR.id]: 1, [FAN_FIVE.id]: 2 });
       serveOwed([dbOwed(answered(FAN_FOUR, 300)), dbOwed(answered(FAN_FIVE, 301))]);

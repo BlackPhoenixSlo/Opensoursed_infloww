@@ -50,6 +50,26 @@ describe("saveToListsReducer", () => {
     expect(view(run(actions))).toEqual(want);
   });
 
+  it.each<[string, Action[], ReturnType<typeof view>]>([
+    ["a list missing from listsStates is one the fan isn't in: unchecked even when the folder preview shows him; OF's own types stay locked", [], [
+      ["1", false, false, false, null], ["2", true, false, false, null], ["following", true, false, true, null], ["4", false, false, true, null],
+      ["50", false, false, false, null], ["51", false, false, false, null], ["53", false, false, true, null],
+    ]],
+    ["it toggles on", [{ type: "toggle", id: "50", on: true }], [
+      ["1", false, false, false, null], ["2", true, false, false, null], ["following", true, false, true, null], ["4", false, false, true, null],
+      ["50", true, true, false, null], ["51", false, false, false, null], ["53", false, false, true, null],
+    ]],
+  ])("folders: %s", (_name, actions, want) => {
+    const folders = [
+      { id: 2, name: "DNI", canAddUsers: true, users: [] },
+      { id: 50, name: "Whales", canAddUsers: true, users: [{ id: 8 }] },
+      { id: 51, name: "Regulars", canAddUsers: true, users: [{ id: 7 }] },
+      { id: 52, name: "Locked", canAddUsers: false, users: [] },
+      { id: 53, name: "Recent", type: "recent", canAddUsers: true, users: [] },
+    ];
+    expect(listRows(STATES, run(actions), folders).map((r) => [r.id, r.on, r.pending, r.locked, r.error])).toEqual(want);
+  });
+
   it("sort puts names A to Z", () => {
     const s = run([{ type: "sort" }]);
     const rows = listRows([{ id: 5, type: "custom", name: "zed", canAddUser: true }, { id: 6, type: "custom", name: "Alpha", canAddUser: true }], s);

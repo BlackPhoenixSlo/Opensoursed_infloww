@@ -41,6 +41,7 @@ export default function ClockButton() {
     <>
       <button
         type="button"
+        data-track="clock-btn"
         // Infloww's `HeaderSignButton`: the header tile with `ClockCheckLine`
         // ("Clock in") or `ClockOutLine` ("Clock out" and the time since).
         className={HEADER_TILE}

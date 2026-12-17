@@ -554,6 +554,12 @@ async def init_db() -> None:
             import logging as _logging
             _logging.getLogger("of-relay.engine").exception("audit credential scrub failed")
 
+        try:
+            stamp_funnel_owners(sync_engine)
+        except Exception:
+            import logging as _logging
+            _logging.getLogger("of-relay.engine").exception("funnel owner backfill failed")
+
         if _is_sqlite:
             try:
                 with sync_engine.connect() as conn:
@@ -773,6 +779,27 @@ _AUDIT_CREDENTIAL_SCRUB_MIGRATION = "20261122_0400_audit_credential_scrub.py"
 def scrub_audit_credentials_once(sync_engine) -> int:
     return _data_step_once(sync_engine, _AUDIT_CREDENTIAL_SCRUB, _AUDIT_CREDENTIAL_SCRUB_MIGRATION, "scrub",
                            "audit credential scrub: %d row(s) scrubbed")
+
+
+_FUNNEL_OWNER_BACKFILL = "20261216_funnel_owner_backfill"
+_FUNNEL_OWNER_MIGRATION = "20261216_1210_funnel_user_id.py"
+
+_CLAIM_SOLE_AGENCY_FUNNELS_SQL = (
+    "UPDATE OR IGNORE mass_message_funnels SET user_id = (SELECT MIN(id) FROM users WHERE NOT is_admin) "
+    "WHERE user_id IS NULL AND (SELECT COUNT(*) FROM users WHERE NOT is_admin) = 1"
+)
+
+
+def stamp_funnel_owners(sync_engine) -> int:
+    import cell_mode
+    from sqlalchemy import text
+
+    if cell_mode.role() == "data":
+        return 0
+    n = _data_step_once(sync_engine, _FUNNEL_OWNER_BACKFILL, _FUNNEL_OWNER_MIGRATION, "backfill",
+                        "funnel owner backfill: %d funnel(s) stamped")
+    with sync_engine.begin() as conn:
+        return n + (conn.execute(text(_CLAIM_SOLE_AGENCY_FUNNELS_SQL)).rowcount or 0)
 
 
 _VAULT_LIST_STATES_COMPACT = "20261117_vault_list_states_compact"

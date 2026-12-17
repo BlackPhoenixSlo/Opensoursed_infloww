@@ -22,8 +22,8 @@ import { cellScopeToken, refreshCellMap, currentCellMap, onCellMap, onFollowUp }
 import { armRead } from "@/lib/ofReadGate";
 import { markListRowsRead, parseNotifCounts, writeCounts } from "@/lib/notifCounts";
 import { ALL_FILTER, type FilterId } from "@/lib/notifSettings";
-import { creatorFreshnessKey, dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
-import { badgeBehind, type CreatorFreshnessState } from "@/lib/creatorFreshness";
+import { dispatchCreatorFreshness, readCreatorFreshness } from "@/hooks/useCreatorFreshness";
+import { badgeBehind } from "@/lib/creatorFreshness";
 import { isUnreadChat } from "@/lib/chatUnread";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { useRosterRef } from "@/hooks/useAccountRow";
@@ -188,11 +188,11 @@ export function useAccountStateEvents(): void {
         const now = Date.now();
         const b = e.creator_refreshed as { account_id?: unknown; values?: { unread_total?: { n?: unknown } | null } } | undefined;
         const aid = typeof b?.account_id === "string" ? b.account_id : e.__account_id;
-        const held = aid ? qc.getQueryData<CreatorFreshnessState>(creatorFreshnessKey(principalId))?.[aid] : undefined;
+        const held = aid ? readCreatorFreshness(qc, principalId)?.[aid] : undefined;
         const was = held?.values.unread_total?.n;
         dispatchCreatorFreshness(qc, principalId, { type: "refreshed", body: e.creator_refreshed, receivedAt: now });
         // Only a moved count can hold the bumped DM: an amber-only refresh sent before the DM's adjust must not clear the +1.
-        const slot = aid ? qc.getQueryData<CreatorFreshnessState>(creatorFreshnessKey(principalId))?.[aid]?.values.unread_total : undefined;
+        const slot = aid ? readCreatorFreshness(qc, principalId)?.[aid]?.values.unread_total : undefined;
         if (aid && slot && slot.n !== was) dispatchRosterBumps(qc, { type: "settled", accountIds: [aid], since: now });
       }),
       eventBus.on("chat_bumped", (e: EventEnvelope) => {
@@ -203,7 +203,7 @@ export function useAccountStateEvents(): void {
         const fresh = e.fresh as Record<string, number>;
         const now = typeof e.ts === "number" ? Math.round(e.ts * 1000) : NaN;
         dispatchCreatorFreshness(qc, principalId, { type: "confirmed", fresh, now, receivedAt: Date.now() });
-        if (badgeBehind(qc.getQueryData<CreatorFreshnessState>(creatorFreshnessKey(principalId)), e.badge).length) {
+        if (badgeBehind(readCreatorFreshness(qc, principalId), e.badge).length) {
           for (const queryKey of ACCOUNTS_LISTS) void qc.invalidateQueries({ queryKey });
         }
       }),

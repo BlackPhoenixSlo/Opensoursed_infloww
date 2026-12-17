@@ -667,7 +667,7 @@ describe("Fan insights blocks", () => {
       [{ status: "active", price: 9.99, duration: "3 months" },
         ["Active", "$9.99/month", "3 months", "On"]],
       [{ status: "Set to Expire", price: 4.5, duration: "1 month" },
-        ["Won't renew", "$4.5/month", "1 month", "Off"]],
+        ["Won't renew", "$4.50/month", "1 month", "Off"]],
       [undefined, ["—", "—", "—", "—"]],
     ];
     for (const [sub, values] of cases) {

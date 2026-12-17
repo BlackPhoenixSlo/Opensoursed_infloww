@@ -36,3 +36,12 @@ describe("mergeOwed", () => {
     expect(mergeOwed([bare], [db(1)], () => true, (c) => c.__accountId ?? "7")).toEqual([bare]);
   });
 });
+
+describe("mergeOwed identity", () => {
+  it("keeps live rows as the same objects, so FanList can tell live rows from DB rows", () => {
+    const l = live(1, true);
+    const merged = mergeOwed([l], [db(2)], owes, acct);
+    expect(merged[0]).toBe(l);
+    expect(merged.filter((c) => c === l)).toHaveLength(1);
+  });
+});

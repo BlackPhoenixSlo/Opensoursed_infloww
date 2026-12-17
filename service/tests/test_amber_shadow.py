@@ -52,11 +52,37 @@ class _Lines(logging.Handler):
         self.lines.append(record.getMessage())
 
 
-def case_db_owed_counts_read_inbound_heads():
-    heads = [Head(1, 0, 10, "in", False, False), Head(2, 1, 20, "in", False, False), Head(3, 0, 30, None, None, None),
-             Head(4, 0, 40, "in", False, True), Head(5, 0, 50, "out", False, False), Head(6, 0, 60, "in", True, False),
-             Head(7, 0, 70, "in", False, None), Head(8, 0, 80, "in", False, False)]
-    assert amber_shadow.db_owed(heads, frozenset({8})) == ({1, 7}, 1)
+async def case_db_owed_is_the_owe_reply_rule():
+    from automations._skiplist import OF_RESTRICTED_REASON
+    from db.models import SkipList
+    from owed_chats import owed_filter
+    from sqlalchemy import select
+    aid, now = "8773", datetime.utcnow()
+    spec = {1: {}, 2: {"unread": 1}, 3: {"head": False}, 4: {"muted": True}, 5: {"direction": "out"},
+            6: {"unsent": True}, 7: {"fan_row": False}, 8: {"restricted": True}, 9: {"tip": True},
+            10: {"gone": True}, 11: {"days": 8}}
+    async with get_session() as s:
+        s.add(Account(id=aid, nickname=aid))
+        for fan, o in spec.items():
+            at = now - timedelta(days=o.get("days", 0), minutes=fan)
+            if o.get("fan_row", True):
+                s.add(Fan(account_id=aid, fan_id=fan, is_muted=o.get("muted", False),
+                          of_gone_at=now if o.get("gone") else None))
+            s.add(Chat(account_id=aid, fan_id=fan, last_message_id=fan * 10, last_message_at=at,
+                       unread_count=o.get("unread", 0)))
+            if o.get("head", True):
+                s.add(Message(account_id=aid, fan_id=fan, message_id=fan * 10, direction=o.get("direction", "in"),
+                              is_unsent=o.get("unsent", False), is_tip=o.get("tip", False), created_at=at))
+            if o.get("restricted"):
+                s.add(SkipList(account_id=aid, fan_id=fan, reason=OF_RESTRICTED_REASON))
+        await s.commit()
+    heads = await amber_shadow.db_heads(aid, now)
+    db = await amber_shadow.db_owed(aid, [h.fan for h in heads], now)
+    async with get_session() as s:
+        shipped = set((await s.execute(owed_filter(select(Chat.fan_id).where(Chat.account_id == aid), now))).scalars())
+    assert db == shipped == {1, 7}, (db, shipped)
+    by = {h.fan: h for h in heads}
+    assert (by[9].tip, by[10].gone, by[11].old) == (True, True, True) and not (by[1].tip or by[1].gone or by[1].old)
 
 
 def case_reasons_name_each_gap():
@@ -67,6 +93,10 @@ def case_reasons_name_each_gap():
     assert amber_shadow.reasons(rows, heads, window, db, None) == {
         1: "head_differs", 2: "unread_differs", 3: "db_head_missing", 4: "mute_differs", 6: "unsent",
         7: "window_not_top", 9: "db_not_top"}
+    excluded = [Head(11, 0, 110, "in", False, False, tip=True), Head(12, 0, 120, "in", False, False, gone=True),
+                Head(13, 0, 130, "in", False, False, old=True)]
+    assert amber_shadow.reasons([_row(11), _row(12), _row(13)], excluded, {11, 12, 13}, set(), None) == {
+        11: "tip", 12: "gone", 13: "old"}
     assert amber_shadow.reasons([_row(1)], [Head(1, 0, 10, "in", False, False)], set(), {1}, {1}) == {1: "unread_view"}
 
 
@@ -105,7 +135,7 @@ async def case_heads_query_walks_the_recent_index():
 
     event.listen(engine.sync_engine, "before_cursor_execute", _cap)
     try:
-        heads = await amber_shadow.db_heads(A)
+        heads = await amber_shadow.db_heads(A, datetime.utcnow())
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", _cap)
     assert [h.fan for h in heads] == [OWED, UNREAD_DB, NO_HEAD, MUTED_DB, OURS], heads
@@ -138,6 +168,25 @@ async def case_amber_set_marks_and_loop_compares():
     finally:
         amber_shadow.compare = orig
         accounts_admin_api._amber_ctx.pop(aid, None)
+
+
+async def case_failing_inputs_never_stop_the_shadow():
+    seen = []
+    orig = amber_shadow.compare
+
+    async def _compare(a, inputs):
+        seen.append(a)
+
+    def boom():
+        raise RuntimeError("held window gone")
+    amber_shadow.compare = _compare
+    try:
+        amber_shadow.mark("8774", boom)
+        amber_shadow.mark("8775", lambda: ([_row(OWED)], "8775", frozenset(), None))
+        await amber_shadow.tick()
+        assert seen == ["8775"] and not amber_shadow._dirty, (seen, amber_shadow._dirty)
+    finally:
+        amber_shadow.compare = orig
 
 
 _harness.run()

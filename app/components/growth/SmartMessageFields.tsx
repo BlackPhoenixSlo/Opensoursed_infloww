@@ -8,7 +8,7 @@ import { MediaTray } from "@/components/compose/MediaTray";
 import { IfHelp, IfInput, IfLabel, IfNativeSelect } from "@/components/ui/infloww";
 import { IF_DATE_FIELD, IfDateInput } from "@/components/ui/ifDateInput";
 import { useReportTimeZone } from "@/lib/appliedSettings";
-import { VAULT_PICK_MAX, readPrice } from "@/lib/ofMirrorChatShared";
+import { VAULT_PICK_MAX, readPrice } from "@/lib/sendGuards";
 import { MIN_PRICE } from "@/lib/sendGuards";
 import { type VaultMedia } from "@/lib/relay";
 import { fromZonedInput, toZonedInput } from "@/lib/shifts";

@@ -660,4 +660,33 @@ def case_the_audit_log_filters_by_kind_in_sql():
     assert OWNER_B.get("/admin/audit", params={"kind": "sends", "account_id": "kind-acc"}).json()["actions"] == []
 
 
+def case_agency_notifications_etag_304_and_invalidation():
+    _clear()
+    asyncio.run(notifications_api.notify(A, [Notice(kind="role_changed", text="Initial notice")]))
+
+    r1 = OWNER_A.get("/admin/agency-notifications?limit=30", headers={"Accept-Encoding": "gzip"})
+    assert r1.status_code == 200, r1.text
+    etag1 = r1.headers.get("etag")
+    assert etag1 and etag1.startswith('W/"'), dict(r1.headers)
+    assert "cookie" in (r1.headers.get("vary") or "").lower(), dict(r1.headers)
+
+    r2 = OWNER_A.get(
+        "/admin/agency-notifications?limit=30",
+        headers={"Accept-Encoding": "gzip", "If-None-Match": etag1},
+    )
+    assert r2.status_code == 304, (r2.status_code, dict(r2.headers))
+    assert r2.content == b"", r2.content
+    assert r2.headers.get("etag") == etag1
+
+    nid = r1.json()["notifications"][0]["id"]
+    assert OWNER_A.post(f"/admin/agency-notifications/{nid}/read").status_code == 200
+    r3 = OWNER_A.get(
+        "/admin/agency-notifications?limit=30",
+        headers={"Accept-Encoding": "gzip", "If-None-Match": etag1},
+    )
+    assert r3.status_code == 200, r3.status_code
+    assert r3.headers.get("etag") != etag1
+    assert r3.json()["unread"] == 0
+
+
 _harness.run()

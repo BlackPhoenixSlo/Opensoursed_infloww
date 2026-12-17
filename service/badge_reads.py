@@ -430,11 +430,12 @@ async def tick() -> None:
     now, open_tabs = _clock(), events.open_tab_accounts()
     lives = {a: shared_refresher.live(a) for a in open_tabs}
     pumped = frozenset(a for a, v in lives.items() if v in ("up", "down"))
-    if pumped and (_proxy_at is None or now - _proxy_at >= PROXY_MS):
-        _refresh_proxy_down(pumped, now)
     # Owner 2026-12-16: a badge-only tab gets the outside-activity heal too; seeds and polls stay on pumped tabs.
     socket_up = frozenset(a for a in events.badge_tab_accounts() if of_ws.connected_since(a) is not None)
-    eligible = (pumped | socket_up) - _proxy_down
+    if (pumped or socket_up) and (_proxy_at is None or now - _proxy_at >= PROXY_MS):
+        _refresh_proxy_down(pumped | socket_up, now)
+    eligible = pumped - _proxy_down
+    healable = (pumped | socket_up) - _proxy_down
     for aid in open_tabs:
         unread_total.set_grey_cause(aid, _cause(aid, lives[aid]))
     down = {a for a in eligible if of_ws.connected_since(a) is None}
@@ -484,10 +485,11 @@ async def tick() -> None:
         for aid in asks - eligible:
             if aid in _gates:
                 _gates[aid] = replace(_gates[aid], pending=False)
-        _queued.intersection_update(eligible)
+        asks &= eligible
+        _queued.intersection_update(healable)
         # Owner 2026-12-16: outside activity (an outbound echo, a mass finish) re-reads OF at most once a minute.
         queued = {a for a in _queued if now - _healed_at.get(a, now - decide.HEAL_GAP_MS) >= decide.HEAL_GAP_MS}
-    for aid in sorted((asks | queued) & eligible):
+    for aid in sorted(asks | queued):
         held = app_open_warm.exit_held_s(aid)
         with _lock:
             prev = _gates.get(aid, decide.Gate())

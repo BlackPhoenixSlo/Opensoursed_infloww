@@ -13,6 +13,7 @@ from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy import event as sa_event
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+import chatter_identity_cache
 import client_addr
 from db.engine import get_session
 from db.models import LoginSession, PushSubscription
@@ -59,10 +60,10 @@ async def bump_actors(s, kind: str, principal_id: str) -> None:
 
 
 async def record(s, kind: str, principal_id: str, issued_ms: int, request: Request) -> None:
-    ip, country = client_addr.edge(request)
+    _ip, country = client_addr.edge(request)
     await s.execute(sqlite_insert(LoginSession).values(
         sid=secrets.token_hex(16), kind=kind, principal_id=principal_id, issued_ms=issued_ms,
-        ip=str(ip), country=country, user_agent=(request.headers.get("user-agent") or "")[:512] or None,
+        country=country, user_agent=(request.headers.get("user-agent") or "")[:512] or None,
     ).on_conflict_do_nothing(index_elements=["kind", "principal_id", "issued_ms"]))
 
 
@@ -112,10 +113,10 @@ async def device_revoked(s, kind: str, principal_id: str, issued_ms: int) -> boo
 
 
 async def _touch(kind: str, principal_id: str, issued_ms: int, request: Request) -> None:
-    ip, country = client_addr.edge(request)
+    _ip, country = client_addr.edge(request)
     async with get_session() as s:
         res = await s.execute(update(LoginSession).where(*_where(kind, principal_id, issued_ms)).values(
-            last_seen_at=datetime.utcnow(), ip=str(ip), country=country))
+            last_seen_at=datetime.utcnow(), country=country))
         if not res.rowcount:
             await record(s, kind, principal_id, issued_ms, request)
 
@@ -128,15 +129,10 @@ async def touched(kind: str, principal_id: str, issued_ms: int, request: Request
     if last is not None and now - last < LAST_SEEN_TOUCH_S:
         return
     _mark(key, now)
-    done = False
     try:
         await asyncio.wait_for(_touch(kind, principal_id, issued_ms, request), _WRITE_BOUND_S)
-        done = True
     except Exception:
         log.warning("login_sessions touch skipped (non-fatal)", exc_info=True)
-    finally:
-        if not done and _touched.get(key) == now:
-            del _touched[key]
 
 
 async def signed_out(request: Request) -> None:
@@ -151,6 +147,9 @@ async def signed_out(request: Request) -> None:
                 ).values(revoked_at=datetime.utcnow()))
     except Exception:
         log.warning("login_sessions logout mark skipped (non-fatal)", exc_info=True)
+        return
+    if any(kind == "chatter" for kind, _pid, _issued in keys):
+        chatter_identity_cache.invalidate()
 
 
 async def log_out(s, kind: str, principal_id: str, *, sid: str | None = None, keep_issued: int | None = None,

@@ -625,6 +625,7 @@ def case_cache_headers_etag_and_gzip():
         assert r.headers["cache-control"] == bio_app.MR, path
         assert int(r.headers["content-length"]) < (raw_len or len(r.content)), path
         etag = r.headers["etag"]
+        assert etag.endswith('-gz"'), (path, etag)
         for inm in (etag, f"W/{etag}", f'"other", {etag}', "*"):
             r304 = call("GET", path, accept_encoding="gzip", if_none_match=inm)
             assert r304.status_code == 304 and r304.content == b"", (path, inm, r304.status_code)
@@ -635,9 +636,9 @@ def case_cache_headers_etag_and_gzip():
             plain = call("GET", path, accept_encoding=ae)
             assert plain.status_code == 200 and "content-encoding" not in plain.headers, (path, ae, plain.headers)
             assert plain.headers.get("vary") == "Accept-Encoding", (path, ae)
-    css_hash = bio_app.ASSET_ETAGS["style.css"].strip('"')
-    assert call("GET", f"/style.css?v={css_hash}").headers["cache-control"] == bio_app.IMM
-    assert call("GET", "/style.css?v=wrong").headers["cache-control"] == bio_app.MR
+            assert plain.headers.get("etag") == etag.replace('-gz"', '"'), (path, ae, plain.headers)
+            assert call("GET", path, accept_encoding=ae, if_none_match=etag).status_code == 304, (path, ae)
+            assert call("GET", path, accept_encoding="gzip", if_none_match=plain.headers["etag"]).status_code == 304, path
     img = call("GET", "/images/igicon.webp", accept_encoding="gzip")
     assert img.status_code == 200 and "content-encoding" not in img.headers and "vary" not in img.headers
     assert img.headers.get("etag") and call("GET", "/images/igicon.webp", if_none_match=img.headers["etag"]).status_code == 304

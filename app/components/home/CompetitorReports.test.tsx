@@ -20,6 +20,7 @@ vi.mock("@/lib/saveFile", async (importOriginal) => ({
 
 import CompetitorReports from "@/components/home/CompetitorReports";
 import { REFERRALS_FAILED, TOTAL_GROWTH_EXCL } from "@/components/home/netMissingNote";
+import * as reportsMath from "@/components/home/reportsMath";
 import { SUMMARY_TEXT } from "@/components/home/reportsMath";
 import { TILE_ICON } from "@/components/home/tileIcons";
 import { relay } from "@/lib/relay";
@@ -783,5 +784,29 @@ describe("CompetitorReports page-parity 26 (#7, #148, #172)", () => {
     await waitFor(() => expect(within(card).getByRole("group", { name: "Total earnings" })).toHaveTextContent("$144"));
     expect(within(card).getByRole("group", { name: "Tips" })).toHaveTextContent("$24");
     expect(revenueReads().filter((q) => q.has("status")).every((q) => q.get("status") === "reversed")).toBe(true);
+  });
+
+  it("attaches zero global pointerdown/keydown listeners while report popovers are closed, and skips rollUp recomputation on unrelated re-renders", async () => {
+    relayWith([CREATOR]);
+    const addSpy = vi.spyOn(document, "addEventListener");
+    const rollSpy = vi.spyOn(reportsMath, "rollUp");
+    try {
+      const { rerender, client } = renderCard();
+      await screen.findByRole("heading", { name: "Earnings summary" });
+      await waitFor(() => expect(rollSpy).toHaveBeenCalled());
+      const closedGlobal = addSpy.mock.calls.filter(([ev]) => ev === "pointerdown" || ev === "keydown");
+      expect(closedGlobal).toHaveLength(0);
+
+      rollSpy.mockClear();
+      rerender(<QueryClientProvider client={client}><CompetitorReports /></QueryClientProvider>);
+      expect(rollSpy).not.toHaveBeenCalled();
+
+      addSpy.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Date range" }));
+      expect(addSpy.mock.calls.filter(([ev]) => ev === "pointerdown" || ev === "keydown").length).toBeGreaterThanOrEqual(2);
+    } finally {
+      addSpy.mockRestore();
+      rollSpy.mockRestore();
+    }
   });
 });

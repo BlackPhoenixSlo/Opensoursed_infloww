@@ -20,6 +20,7 @@ log = logging.getLogger("of-relay.owe_verify")
 ENABLED = os.environ.get("OWE_VERIFY", "1").strip().lower() not in ("0", "off", "false", "no")
 SUSPECTS = 10
 PEEK_GAP_S = 5.0
+IDLE_GAP_S = 30.0
 TICK_S = 1.0
 READ_BUDGET_S = 2.0
 RETRY_S = 300.0
@@ -66,10 +67,10 @@ def _idle(aid: str, epoch: float | None) -> bool:
             and not of_pacing.user_active(aid) and not of_pacing.cooling(aid))
 
 
-async def _verify_one(aid: str) -> bool:
+async def _verify_one(aid: str) -> float | None:
     epoch = of_ws.connected_since(aid)
     if not _idle(aid, epoch) or platforms.Lack.THREAD_PEEK in platforms.for_account(aid).lacks:
-        return False
+        return None
     suspects = await _suspects(aid)
     seen = {f: v for f, v in _confirmed.get(aid, {}).items() if v[0] == epoch}
     _confirmed[aid] = seen
@@ -77,8 +78,10 @@ async def _verify_one(aid: str) -> bool:
     backoff = {f: t for f, t in _retry_at.get(aid, {}).items() if t > now}
     _retry_at[aid] = backoff
     fan, was = next(((f, h) for f, h in suspects if seen.get(f) != (epoch, h) and f not in backoff), (None, None))
-    if fan is None or not _idle(aid, epoch):
-        return False
+    if fan is None:
+        return IDLE_GAP_S
+    if not _idle(aid, epoch):
+        return PEEK_GAP_S
     import automation_executor as ax
     from automations.scrape_chats import _scrape_one_chat
     from messages import _of_user_gone, mark_fan_gone
@@ -90,7 +93,7 @@ async def _verify_one(aid: str) -> bool:
     except asyncio.CancelledError:
         raise
     except _Yield:
-        return False
+        return PEEK_GAP_S
     except Exception as exc:  # noqa: BLE001 — a failed peek backs off this fan only; the other suspects keep moving
         gone = _of_user_gone(exc)
         if gone:
@@ -99,15 +102,18 @@ async def _verify_one(aid: str) -> bool:
         else:
             backoff[fan] = time.monotonic() + RETRY_S
         log.info("owe_verify_failed account=%s fan=%s error=%s gone=%d", aid, fan, type(exc).__name__, int(gone))
-        return True
+        return PEEK_GAP_S
     head = await _still_owed(aid, fan)
     seen.pop(fan, None)
+    verdict = "dropped"
     if head is not None and head == client.head:
         seen[fan] = (epoch, int(head))
+        verdict = "confirmed"
     elif head is not None:
         backoff[fan] = time.monotonic() + RETRY_S
-    log.info("owe_verify account=%s fan=%s verdict=%s", aid, fan, "dropped" if head is None else "confirmed")
-    return True
+        verdict = "unverified"
+    log.info("owe_verify account=%s fan=%s verdict=%s", aid, fan, verdict)
+    return PEEK_GAP_S
 
 
 async def tick() -> None:
@@ -115,14 +121,14 @@ async def tick() -> None:
         if time.monotonic() < _next_at.get(aid, 0.0):
             continue
         try:
-            peeked = await _verify_one(aid)
+            gap = await _verify_one(aid)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — one Creator's failed peek never stops the others
             log.info("owe_verify_failed account=%s error=%s", aid, type(exc).__name__)
-            peeked = True
-        if peeked:
-            _next_at[aid] = time.monotonic() + PEEK_GAP_S
+            gap = PEEK_GAP_S
+        if gap is not None:
+            _next_at[aid] = time.monotonic() + gap
 
 
 async def _loop() -> None:

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { memo, type ComponentProps } from "react";
 import { ArrowLeft } from "lucide-react";
 
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -20,11 +20,11 @@ export function primeChatSurface(mod: ChatSurfaceModule): void {
   chatSurfaceMod.prime(mod);
 }
 
-export function LazyChatSurface(props: ComponentProps<typeof ChatSurface>) {
+export const LazyChatSurface = memo(function LazyChatSurface(props: ComponentProps<typeof ChatSurface>) {
   const { mod, failed, retry } = useLazyModuleState(chatSurfaceMod);
   if (!mod) return <ChatSurfaceSkeleton onBack={props.onBack} onRetry={failed ? retry : undefined} />;
   return <mod.ChatSurface {...props} />;
-}
+});
 
 function ChatSurfaceSkeleton({ onBack, onRetry }: { onBack?: () => void; onRetry?: () => void }) {
   return (

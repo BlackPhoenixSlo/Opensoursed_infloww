@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 
 import type { MassQueueSending } from "@/hooks/useMassMessages";
 
-const { relayDelete, progress } = vi.hoisted(() => ({
+const { relayDelete, progress, denied } = vi.hoisted(() => ({
   relayDelete: vi.fn(),
+  denied: new Set<string>(),
   progress: { sending: [] as MassQueueSending[], dispatch: vi.fn() },
 }));
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(), post: vi.fn(), delete: (...a: unknown[]) => relayDelete(...a) } }));
@@ -20,6 +21,7 @@ vi.mock("@/hooks/useAccountRow", async (orig) => ({
   ...(await orig<object>()),
   useAccountRow: (id: string) => (ROWS[id] ? { platform: ROWS[id].platform } : null),
 }));
+vi.mock("@/components/shell/useGrantedPages", () => ({ useActionAllowed: (action: string) => !denied.has(action) }));
 vi.mock("@/hooks/useMassMessages", async (orig) => ({
   ...(await orig<typeof import("@/hooks/useMassMessages")>()),
   useMassQueueProgress: () => progress,
@@ -44,6 +46,7 @@ beforeEach(() => {
   vi.setSystemTime(T0 + 12_000);
   relayDelete.mockReset();
   progress.dispatch = vi.fn();
+  denied.clear();
 });
 afterEach(() => {
   cleanup();
@@ -167,6 +170,13 @@ describe("MassSendingCards", () => {
 
   it("Fansly (lacks mass_message) has no Unsend", () => {
     show([q({ accountId: "fy-1" })]);
+    expect(screen.getByText("In progress…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unsend" })).toBeNull();
+  });
+
+  it("chatter denied the mass-message action has no Unsend", () => {
+    denied.add("mass-message");
+    show([q()]);
     expect(screen.getByText("In progress…")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Unsend" })).toBeNull();
   });

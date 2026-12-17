@@ -12,6 +12,7 @@ import { useAccessChangeNotices } from "@/hooks/useAccessChangeNotices";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
 import { pickAvatarUrl, useAccountAvatar } from "@/hooks/useAccountAvatar";
 import { useCachedSplitInboxConfig } from "@/hooks/useSplitInbox";
+import { chatTogglesInSettings } from "@/lib/chatToggles";
 import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { proxyImage } from "@/lib/mediaUrl";
 import { onNotice } from "@/lib/notices";
@@ -53,7 +54,7 @@ function ToastCard({ t }: { t: Toast }) {
         ring
       }
       data-testid={t.msgNotif ? "msg-notif-toast" : "notif-toast"}
-      title={t.msgNotif ? "Turn off with PopNotif (top right)" : undefined}
+      title={t.msgNotif ? (chatTogglesInSettings() ? "Turn off in Settings → Preferences" : "Turn off with PopNotif (top right)") : undefined}
     >
       <div className="min-w-0 pr-5">
         <div className="text-[15px] leading-snug truncate">

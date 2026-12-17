@@ -100,6 +100,7 @@ export default function DateRangePicker({
     <div ref={ref} className="relative inline-block" onKeyDown={onKey}>
       <button
         type="button"
+        data-track="date-range"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={toggle}

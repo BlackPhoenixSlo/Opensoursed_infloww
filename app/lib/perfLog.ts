@@ -5,6 +5,7 @@ import { currentCellMap, onCellMap } from "@/lib/cellMap";
 import { onIdle } from "@/lib/idle";
 import { onPerfIdentity, perfActor, perfPrincipal } from "@/lib/perfIdentity";
 import { perfKindOk, perfMeta, perfPhaseOk, perfRoute } from "@/lib/perfKinds";
+import REGISTRY from "@/lib/perfKinds.json";
 import { chatterStats, noteTick, startChatterFacts } from "@/lib/chatterFacts";
 import { CAPPED_KINDS, createObservers, type EventEntry, rollingCap } from "@/lib/perfObservers";
 import { takeReloadCause, uaFamily } from "@/lib/reloadCause";
@@ -143,6 +144,11 @@ function envelope(meta: Record<string, unknown> | undefined): Partial<PerfEvent>
 }
 
 const observerCap = rollingCap(600, 600_000);
+const AUTO_CONTEXT_KINDS = new Set(
+  Object.entries(REGISTRY.kinds as Record<string, Record<string, unknown>>)
+    .filter(([k, spec]) => k !== "tab" && k !== "route.change" && "route" in spec && "tabAgeS" in spec)
+    .map(([k]) => k),
+);
 
 function emit(evt: PerfEvent, actor?: string | null): PerfEvent | null {
   if (!perfPhaseOk(evt.phase) || !perfKindOk(evt.kind)) return null;
@@ -150,7 +156,13 @@ function emit(evt: PerfEvent, actor?: string | null): PerfEvent | null {
   if (evt.tabId == null) evt.tabId = TAB_CTX.tabId;
   Object.assign(evt, envelope(evt.meta));
   delete evt.accountId;
-  evt.meta = perfMeta(evt.kind, { ...evt.meta, docId: DOC_ID, seq: docSeq++ });
+  const ctx = AUTO_CONTEXT_KINDS.has(evt.kind)
+    ? {
+        ...(evt.meta?.route === undefined ? { route: currentRoute() } : {}),
+        ...(evt.meta?.tabAgeS === undefined ? { tabAgeS: perfTabAgeS() } : {}),
+      }
+    : undefined;
+  evt.meta = perfMeta(evt.kind, { ...ctx, ...evt.meta, docId: DOC_ID, seq: docSeq++ });
   if (evt.meta?.accountId != null) evt.accountId = String(evt.meta.accountId);
   queueForIngest({ ...evt, meta: evt.meta && { ...evt.meta } }, actor);
   buffer.push(evt);
@@ -305,7 +317,7 @@ export function perfFgNow(): number {
 let slow = slowInit();
 let slowActor: string | null = null;
 
-function recordSlow(entries: EventEntry[]): void {
+function recordSlow(entries: EventEntry[], fallbackTarget?: () => Node | null): void {
   for (const e of entries) {
     const id = e.interactionId ?? 0;
     if (e.duration < SLOW_MS || id <= 0) continue;
@@ -321,7 +333,7 @@ function recordSlow(entries: EventEntry[]): void {
     const procMs = typeof e.processingStart === "number" && typeof e.processingEnd === "number" && e.processingEnd >= e.processingStart
       ? e.processingEnd - e.processingStart : undefined;
     slow = slowReduce(slow, {
-      type: "entry", id, name: isRepeat ? "" : slowName(e.target ?? null), duration: e.duration, inputMs, procMs, route: isRepeat ? undefined : currentRoute(),
+      type: "entry", id, name: isRepeat ? "" : slowName(e.target ?? fallbackTarget?.() ?? null), duration: e.duration, inputMs, procMs, route: isRepeat ? undefined : currentRoute(),
     });
   }
 }

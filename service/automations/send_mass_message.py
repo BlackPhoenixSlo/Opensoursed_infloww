@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from attribution import (
     write_mass_optimistic_rows,
@@ -70,7 +70,7 @@ async def _opener_media(funnel_id: int, account_id: str, s=None) -> tuple[list[i
     return (smd.opener_media_of(row.opening_media_ids) if row is not None else []), []
 
 
-async def _resolve_funnel(s, payload: dict, account_id: str | None = None) -> MassMessageFunnel | None:
+async def _resolve_funnel(s, payload: dict, account_id: str) -> MassMessageFunnel | None:
     from funnels_api import account_owner_ids, funnel_visible_to_account
 
     fid = payload.get("funnel_id")
@@ -79,21 +79,16 @@ async def _resolve_funnel(s, payload: dict, account_id: str | None = None) -> Ma
             fn = await s.get(MassMessageFunnel, int(fid))
         except (TypeError, ValueError):
             return None
-        if account_id is not None and not await funnel_visible_to_account(s, fn, account_id):
-            return None
-        return fn
+        return fn if await funnel_visible_to_account(s, fn, account_id) else None
     name = payload.get("funnel_name") or payload.get("funnel")
     if name:
-        q = select(MassMessageFunnel).where(MassMessageFunnel.name == str(name))
-        if account_id is not None:
-            owners = await account_owner_ids(s, account_id)
-            if owners:
-                from sqlalchemy import or_
-                q = q.where(or_(MassMessageFunnel.user_id.is_(None), MassMessageFunnel.user_id.in_(owners)))
-                q = q.order_by(MassMessageFunnel.user_id.is_(None))
-            else:
-                q = q.where(MassMessageFunnel.user_id.is_(None))
-        return (await s.execute(q)).scalars().first()
+        owners = await account_owner_ids(s, account_id)
+        return (await s.execute(
+            select(MassMessageFunnel)
+            .where(MassMessageFunnel.name == str(name),
+                   or_(MassMessageFunnel.user_id.is_(None), MassMessageFunnel.user_id.in_(owners)))
+            .order_by(MassMessageFunnel.user_id.is_(None))
+        )).scalars().first()
     return None
 
 

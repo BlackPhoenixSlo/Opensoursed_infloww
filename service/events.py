@@ -109,9 +109,12 @@ def close_streams() -> None:
     _closing = True
 
 
-def cut_streams() -> None:
+def cut_streams() -> int:
+    n = 0
     for sub in list(_subs.values()):
+        n += not sub.cut
         sub.cut = True
+    return n
 
 
 # OF re-sends typing every ~2-3 s; one push per window is enough

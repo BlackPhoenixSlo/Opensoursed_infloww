@@ -3,6 +3,7 @@
 import { useEffect, useReducer, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import { useAccountLabel } from "@/hooks/useAccounts";
 import { rowCan, useAccountRow } from "@/hooks/useAccountRow";
 import { useIfConfirm } from "@/hooks/useIfConfirm";
@@ -81,7 +82,9 @@ function MassSendingCard({ q, now, pending, error, onUnsend }: {
   error: string | undefined;
   onUnsend: (name: string) => void;
 }) {
-  const canUnsend = !!rowCan(useAccountRow(q.accountId), "mass_message");
+  const allowed = useActionAllowed("mass-message");
+  const row = useAccountRow(q.accountId);
+  const canUnsend = allowed && !!rowCan(row, "mass_message");
   const name = useAccountLabel(q.accountId);
 
   return (

@@ -318,16 +318,16 @@ async def _active_mass_runs(
     return out
 
 
-async def _load_funnel_steps(funnel_id: int, account_id: str | None = None) -> list[dict]:
+async def _load_funnel_steps(funnel_id: int, account_id: str) -> list[dict]:
     """Parse `mass_message_funnels.steps_json` → list of step dicts (or [])."""
-    key = ("rmf_funnel_steps", str(account_id or ""), int(funnel_id))
+    key = ("rmf_funnel_steps", str(account_id), int(funnel_id))
     hit, cached = read_cache.get(("mass_message_funnels",), key, ttl_s=permission_cache.TTL_S)
     if hit:
         return copy.deepcopy(cached)
     stamp = read_cache.stamp(("mass_message_funnels",))
     async with get_session() as s:
         fn = await s.get(MassMessageFunnel, funnel_id)
-        if fn is not None and account_id is not None:
+        if fn is not None:
             from funnels_api import funnel_visible_to_account
             if not await funnel_visible_to_account(s, fn, account_id):
                 fn = None

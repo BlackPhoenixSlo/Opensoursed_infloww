@@ -462,9 +462,15 @@ def case_nru_ranking_fields_ingest_and_redact_routes():
             meta={"from": "/messages-pro/acct1/fan999", "to": "/analytics/acct1", "ms": 72, "tabAgeS": 1810}),
         _ev(5, kind="tab.machine", phase="done",
             meta={"cores": 4, "memGb": 4, "os": "windows", "deviceClass": "desktop"}),
+        _ev(6, kind="chat.open", phase="done",
+            meta={"fgMs": 140, "route": "/messages-pro/acct1/fan999", "tabAgeS": 1820}),
+        _ev(7, kind="wait.inbox.grey", phase="done",
+            meta={"fgMs": 320, "route": "/messages-pro/acct1", "tabAgeS": 1825}),
+        _ev(8, kind="model.switch", phase="done",
+            meta={"fgMs": 60, "route": "/messages-pro/acct1", "tabAgeS": 1830}),
         doc=doc,
     ))
-    assert r.status_code == 200 and r.json() == _ok(accepted=5), r.text
+    assert r.status_code == 200 and r.json() == _ok(accepted=8), r.text
     rows = {row.kind: row for row in _rows()}
     assert rows["tab"].start_ms == 1_765_000_000_000
     assert json.loads(rows["interaction.slow"].meta_json) == {
@@ -479,6 +485,9 @@ def case_nru_ranking_fields_ingest_and_redact_routes():
         "from": "/messages-pro/{id}/{id}", "to": "/analytics/{id}", "ms": 72, "tabAgeS": 1810,
     }
     assert json.loads(rows["tab.machine"].meta_json)["deviceClass"] == "desktop"
+    assert json.loads(rows["chat.open"].meta_json) == {"fgMs": 140, "route": "/messages-pro/{id}/{id}", "tabAgeS": 1820}
+    assert json.loads(rows["wait.inbox.grey"].meta_json) == {"fgMs": 320, "route": "/messages-pro/{id}", "tabAgeS": 1825}
+    assert json.loads(rows["model.switch"].meta_json) == {"fgMs": 60, "route": "/messages-pro/{id}", "tabAgeS": 1830}
     assert "fan999" not in "".join(row.meta_json or "" for row in rows.values())
 
 

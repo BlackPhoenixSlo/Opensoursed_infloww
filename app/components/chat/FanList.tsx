@@ -61,7 +61,7 @@ import { describeLoadError, isDeepRefused, isRateLimited, setRelayFocus, type OF
 import { INTENT_EVENTS, mayAutoPage, scrollGesture, type IntentEvent, type ListCaller } from "@/hooks/chatListLoadMore";
 import { FAN_ROW_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
-import { excludedFromBadges, isUnreadChat, owesReply } from "@/lib/chatUnread";
+import { isUnreadChat, owesReply } from "@/lib/chatUnread";
 import { mergeOwed } from "./fanListOwe";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
 import { AiRepliesList } from "./AiRepliesList";
@@ -365,24 +365,18 @@ export function FanList({
   // it shows only while that filter is on.
   const showOweDots = oweReplyActive;
   const isUnresponded = useCallback((c: OFChatItem) => owesReply(c, chatAccountOf(c, singleAcctId) ?? ""), [singleAcctId]);
-  // Badge-excluded chats (relay stamp withUser.badgeExcluded) never count as
-  // owe-reply: the same predicate as the server-side roster-badge fold.
-  const owesNow = useCallback((c: OFChatItem) => isUnresponded(c) && !excludedFromBadges(c), [isUnresponded]);
-  const chipRows = useMemo(() => {
-    if (!oweReplyActive) return allRows;
-    return allRows.filter(owesNow);
-  }, [allRows, oweReplyActive, owesNow]);
   const owedQ = useRecentChatsLocal({
     enabled: !aiReplies && oweReplyActive && !query,
     owed: true,
     limit: OWE_REPLY_SCAN_CAP,
     accountId: seedAccountId,
   });
-  const owedRows = useMemo(() => {
+  const chipRows = useMemo(() => {
+    if (!oweReplyActive) return allRows;
     const accountOf = (c: OFChatItem) => chatAccountOf(c, singleAcctId) ?? "";
     const dbOwed = query ? [] : eligibleFallbackRows(owedQ.rows);
-    return mergeOwed(allRows, dbOwed, owesNow, accountOf);
-  }, [allRows, query, eligibleFallbackRows, owedQ.rows, owesNow, singleAcctId]);
+    return mergeOwed(allRows, dbOwed, isUnresponded, accountOf);
+  }, [allRows, oweReplyActive, query, eligibleFallbackRows, owedQ.rows, isUnresponded, singleAcctId]);
   // The Split Inbox group ANDs with the chip or folder and the search.
   const rows = useMemo(
     () => scopeRows(chipRows),
@@ -394,7 +388,12 @@ export function FanList({
   const fillActive = oweReplyActive || inbox.inGroup != null;
   const scanCapped = q.scanned >= OWE_REPLY_SCAN_CAP ||
     (q.pages?.length ?? 0) >= Math.ceil(OWE_REPLY_SCAN_CAP / CHATS_PAGE);
-  const fillDone = !fillActive || rows.length >= OWE_REPLY_TARGET || scanCapped || !q.hasMore || q.isError;
+  const liveOwed = useMemo(() => {
+    if (!oweReplyActive) return rows.length;
+    const live = new Set(allRows);
+    return rows.filter((c) => live.has(c)).length;
+  }, [oweReplyActive, allRows, rows]);
+  const fillDone = !fillActive || liveOwed >= OWE_REPLY_TARGET || scanCapped || !q.hasMore || q.isError;
   // The fill has finished its bounded walk: no other loader pages past it.
   const fillExhausted = fillActive && fillDone;
   // A group still filling is not an empty group.
@@ -407,12 +406,12 @@ export function FanList({
   // the real list is empty and `hasMore` is true.
   const seedRows = useMemo(() => q.eligibleFallbackRows(seedQ.rows), [q.eligibleFallbackRows, seedQ.rows]);
   const isFromSeed = !oweReplyActive && canUseSeed && allRows.length === 0 && seedRows.length > 0;
-  const displayRows: OFChatItem[] = useMemo(() => {
-    if (oweReplyActive) return scopeRows(owedRows);
-    return isFromSeed ? scopeRows(seedRows) : rows;
-  }, [isFromSeed, rows, oweReplyActive, owedRows, seedRows, scopeRows]);
+  const displayRows: OFChatItem[] = useMemo(
+    () => (isFromSeed ? scopeRows(seedRows) : rows),
+    [isFromSeed, rows, seedRows, scopeRows],
+  );
   const oweReplyMatches = oweReplyActive ? displayRows.length : 0;
-  const shownFromDb = isFromSeed || (oweReplyActive && rows.length === 0);
+  const shownFromDb = isFromSeed || (oweReplyActive && liveOwed === 0);
 
   // The rail on screen. Paint attribution is keyed by it.
   const listKey = listPaintKey(scope, serverFilter, serverListId, query || null);
@@ -521,7 +520,7 @@ export function FanList({
   }, [freshness, shownCreators, groupChipBase, groupUnreadView, isUnresponded, singleAcctId, badgeIsReady, query, inbox.inGroup,
     q.rereading]);
   const unreadCount = unreadBadge.n;
-  const oweChipCount = (inbox.inGroup || query ? null : serverAmber(freshness, shownCreators)) ?? (oweReplyActive ? oweReplyMatches : oweReplyCount);
+  const oweChipCount = oweReplyActive ? oweReplyMatches : (inbox.inGroup || query ? null : serverAmber(freshness, shownCreators)) ?? oweReplyCount;
   const elsewhereUnread = useMemo(() => {
     if (!inbox.inGroup) return 0;
     const whole = badgeUnread(freshness, shownCreators, () => 0, { ready: badgeIsReady, search: false, rereading: q.rereading });

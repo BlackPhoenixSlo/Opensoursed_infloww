@@ -9,7 +9,8 @@ import { bindAddMedia, bindTags, bindVaultSearch, bindVaultTools, mediaTaker, ta
 import { bindComposer, GIF_ALONE, isMobile } from "@/lib/ofMirrorComposer";
 import { markTypeTabs, TYPES, vaultHref, type VaultView } from "@/lib/ofMirrorVault";
 import { note } from "@/lib/ofMirrorWrites";
-import { MIN_PRICE, PRICE_NOTE } from "@/lib/sendGuards";
+import { MIN_PRICE, PRICE_NOTE, VAULT_PICK_MAX, readPrice } from "@/lib/sendGuards";
+export { VAULT_PICK_MAX, readPrice } from "@/lib/sendGuards";
 export { load, loadVaultPick, vaultPickKey } from "@/lib/ofMirrorPick";
 
 export interface ChatDraft {
@@ -50,16 +51,6 @@ const PRICE_SAVE = ".modal.show .modal-footer button";
 const VAULT_TILE = ".b-photos__item.m-checkbox-control";
 const VAULT_TABS = ".modal.show .b-tabs__nav__link";
 export const SUMMARY = "oi-chat-summary";
-
-export const VAULT_PICK_MAX = 40;
-
-export function readPrice(value: string): number | null {
-  const s = value.trim().replace(/^\$\s*/, "");
-  if (!s) return 0;
-  if (!/^\d+(?:\.\d{1,2})?$/.test(s)) return null;
-  const n = Number(s);
-  return n === 0 || n >= MIN_PRICE ? n : null;
-}
 
 export interface ChatHandlers {
   send(path: string, body: object): Promise<unknown>;

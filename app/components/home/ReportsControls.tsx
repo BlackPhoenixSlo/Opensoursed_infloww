@@ -14,14 +14,17 @@ import { type Chan, type RangeKey, type StatCol, CHANNELS, datePresets, fmtRange
 import { IfDateInput } from "@/components/ui/ifDateInput";
 
 
-function useClickOutside<T extends HTMLElement>(onClose: () => void) {
+function useClickOutside<T extends HTMLElement>(open: boolean, onClose: () => void) {
   const ref = useRef<T | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
+    if (!open) return;
     function onDown(e: MouseEvent) {
       if (!ref.current) return;
-      if (!ref.current.contains(e.target as Node)) onClose();
+      if (!ref.current.contains(e.target as Node)) closeRef.current();
     }
-    function onKey(e: KeyboardEvent) { if (e.key === "Escape") onClose(); }
+    function onKey(e: KeyboardEvent) { if (e.key === "Escape") closeRef.current(); }
     // pointerdown, not mousedown: iOS only synthesises mousedown for taps on clickable nodes.
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
@@ -29,7 +32,7 @@ function useClickOutside<T extends HTMLElement>(onClose: () => void) {
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [onClose]);
+  }, [open]);
   return ref;
 }
 
@@ -86,11 +89,11 @@ export function DateRangePill({ from, to, preset, reportTz, onChange, onPreset }
   onPreset: (key: RangeKey) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useClickOutside<HTMLDivElement>(() => setOpen(false));
+  const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
   const [minDay, maxDay] = dateBounds(reportTz);
   const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= minDay && v <= maxDay;
   return (
-    <div ref={ref} style={{ position: "relative" }}>
+    <div ref={ref} data-track="date-range" style={{ position: "relative" }}>
       <PillTrigger open={open} ariaLabel="Date range" className={FILTER_FIELD} onClick={() => setOpen((v) => !v)}>
         <span style={{ color: "var(--color-fg)" }}>{fmtRangeLabel(from)}</span>
         <span style={{ color: "var(--color-fg-dim)" }}>{"  →  "}</span>
@@ -173,7 +176,7 @@ export function ShownBySelect({ value, days, onPick }: { value: Gran; days: numb
 
 export function ChannelsPill({ picked, onChange }: { picked: Set<Chan>; onChange: (next: Set<Chan>) => void }) {
   const [open, setOpen] = useState(false);
-  const ref = useClickOutside<HTMLDivElement>(() => setOpen(false));
+  const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
   const names = CHANNELS.filter((c) => picked.has(c.key)).map((c) => c.label);
   const toggle = (key: Chan) => {
     const next = new Set(picked);
@@ -233,7 +236,7 @@ export function FiltersPill({ models, selected, onChange }: {
   onChange: (next: Set<string> | null) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useClickOutside<HTMLDivElement>(() => setOpen(false));
+  const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
   const isAll = selected === null;
   const count = isAll ? models.length : selected!.size;
   const label =
@@ -316,7 +319,7 @@ export function CustomMetricsPill({ keys, onChange, onRetry }: {
 }) {
   const [open, setOpen] = useState(false);
   const change = (next: string[]) => onChange?.(next);
-  const ref = useClickOutside<HTMLDivElement>(() => setOpen(false));
+  const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
   const headingId = useId();
   const shown = colsOf(keys);
   const hidden = hiddenCols(keys);
@@ -464,7 +467,7 @@ export function ReportFilters({ models, selected, onChange, onReset }: {
   onChange: (next: Set<string> | null) => void; onReset: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useClickOutside<HTMLDivElement>(() => setOpen(false));
+  const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
   const id = useId();
   return (
     <div ref={ref} className="relative">

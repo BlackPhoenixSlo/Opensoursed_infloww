@@ -46,6 +46,7 @@ export function EmojiPickerButton({
       <button
         ref={buttonRef}
         type="button"
+        data-track="emoji"
         disabled={disabled}
         onPointerEnter={() => preloadQuietly(emojiPopoverMod)}
         onFocus={() => preloadQuietly(emojiPopoverMod)}

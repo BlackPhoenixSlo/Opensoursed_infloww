@@ -44,7 +44,9 @@
       "laneMs": "num",
       "signMs": "num",
       "serverMs": "num",
-      "rid": "rid"
+      "rid": "rid",
+      "route": "route",
+      "tabAgeS": "int"
     },
     "chat.messages": {
       "accountId": "account",
@@ -66,7 +68,9 @@
       "ttfbMs": "num",
       "dlMs": "num",
       "xferBytes": "int",
-      "overlap": "int"
+      "overlap": "int",
+      "route": "route",
+      "tabAgeS": "int"
     },
     "chat.send": {
       "accountId": "account",
@@ -101,13 +105,17 @@
       "handoffMs": "num",
       "busyMs": "num",
       "stallMs": "num",
-      "queueOn": ["post", "answer"]
+      "queueOn": ["post", "answer"],
+      "route": "route",
+      "tabAgeS": "int"
     },
     "vault.open": {
       "accountId": "account",
       "itemCount": "int",
       "hadError": "bool",
-      "rid": "rid"
+      "rid": "rid",
+      "route": "route",
+      "tabAgeS": "int"
     },
     "vault.lists": {
       "accountId": "account",
@@ -135,7 +143,9 @@
       "accountId": "account",
       "fgMs": "num",
       "falseEmpty": "bool",
-      "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"]
+      "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"],
+      "route": "route",
+      "tabAgeS": "int"
     },
     "chat.open": {
       "accountId": "account",
@@ -150,15 +160,19 @@
       "laneMs": "num",
       "signMs": "num",
       "serverMs": "num",
-      "rid": "rid"
+      "rid": "rid",
+      "route": "route",
+      "tabAgeS": "int"
     },
     "interaction.slow": {
       "name": [
         "button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "option", "combobox", "listbox",
         "textbox", "searchbox", "slider", "spinbutton", "gridcell", "row", "treeitem", "dialog", "menu", "img",
-        "send", "send-next", "clear", "ppv", "vault", "upload", "schedule", "scripts",
+        "send", "emoji", "send-next", "clear", "ppv", "vault", "upload", "schedule", "scripts",
         "script-card", "script-tab", "script-step", "script-skip", "drawer-tab-insights", "drawer-tab-sales", "drawer-tab-notes", "fan-row",
-        "creator-tab", "fan-tab", "fan-tab-close", "filter-chip", "vault-tile", "vault-attach", "vault-close", "chat-refresh", "drawer-toggle"
+        "creator-tab", "fan-tab", "fan-tab-close", "filter-chip", "vault-tile", "vault-attach", "vault-close", "chat-refresh", "drawer-toggle",
+        "nav-link", "nav-group", "nav-popout", "sidebar-toggle", "sfw-toggle", "account-menu", "notif-bell", "notif-filter",
+        "clock-btn", "dialog-backdrop", "dialog-close", "dash-period", "report-tab", "date-range", "fan-search"
       ],
       "count": "int",
       "maxMs": "num",
@@ -187,12 +201,12 @@
       "cpuPressureNow": ["nominal", "fair", "serious", "critical"]
     },
     "capture.selfoff": {"observer": ["input", "frame", "scroll"], "handlerMs": "num", "fgPct": "num"},
-    "wait.update.modal": {"accountId": "account", "fgMs": "num"},
-    "wait.update.banner": {"accountId": "account", "fgMs": "num"},
-    "wait.update.unreachable": {"accountId": "account", "fgMs": "num"},
-    "wait.update.done": {"accountId": "account", "fgMs": "num"},
-    "wait.send.blocked": {"accountId": "account", "fgMs": "num", "reason": ["upload", "price", "paid_empty", "updating"]},
-    "wait.script.blocked": {"accountId": "account", "fgMs": "num"},
+    "wait.update.modal": {"accountId": "account", "fgMs": "num", "route": "route", "tabAgeS": "int"},
+    "wait.update.banner": {"accountId": "account", "fgMs": "num", "route": "route", "tabAgeS": "int"},
+    "wait.update.unreachable": {"accountId": "account", "fgMs": "num", "route": "route", "tabAgeS": "int"},
+    "wait.update.done": {"accountId": "account", "fgMs": "num", "route": "route", "tabAgeS": "int"},
+    "wait.send.blocked": {"accountId": "account", "fgMs": "num", "reason": ["upload", "price", "paid_empty", "updating"], "route": "route", "tabAgeS": "int"},
+    "wait.script.blocked": {"accountId": "account", "fgMs": "num", "route": "route", "tabAgeS": "int"},
     "update.recovery": {
       "accountId": "account",
       "blockedMs": "num",
@@ -204,14 +218,16 @@
     "inbox.creator": {
       "accountId": "account",
       "outcome": ["rows", "empty", "cached", "grey", "down"],
-      "fgMs": "num"
+      "fgMs": "num",
+      "route": "route",
+      "tabAgeS": "int"
     },
-    "wait.inbox.loading": {"accountId": "account", "fgMs": "num", "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"]},
-    "wait.inbox.down": {"accountId": "account", "fgMs": "num", "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"]},
-    "wait.inbox.cached": {"accountId": "account", "fgMs": "num", "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"]},
-    "wait.inbox.empty": {"accountId": "account", "fgMs": "num", "falseEmpty": "bool"},
+    "wait.inbox.loading": {"accountId": "account", "fgMs": "num", "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"], "route": "route", "tabAgeS": "int"},
+    "wait.inbox.down": {"accountId": "account", "fgMs": "num", "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"], "route": "route", "tabAgeS": "int"},
+    "wait.inbox.cached": {"accountId": "account", "fgMs": "num", "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"], "route": "route", "tabAgeS": "int"},
+    "wait.inbox.empty": {"accountId": "account", "fgMs": "num", "falseEmpty": "bool", "route": "route", "tabAgeS": "int"},
     "chat.warm": {"accountId": "account", "trigger": ["hover", "focus", "press"]},
-    "model.switch": {"accountId": "account", "fgMs": "num"},
+    "model.switch": {"accountId": "account", "fgMs": "num", "route": "route", "tabAgeS": "int"},
     "dm.row": {"accountId": "account", "outcome": ["usable", "na"], "excessMs": "num", "paintMs": "num"},
     "dm.bubble": {"accountId": "account", "outcome": ["usable", "na"], "excessMs": "num", "paintMs": "num"},
     "input": {
@@ -219,6 +235,8 @@
         "send", "emoji", "send-next", "clear", "ppv", "vault", "upload", "schedule", "scripts",
         "script-card", "script-tab", "script-step", "script-skip", "drawer-tab-insights", "drawer-tab-sales", "drawer-tab-notes", "fan-row",
         "creator-tab", "fan-tab", "fan-tab-close", "filter-chip", "vault-tile", "vault-attach", "vault-close", "chat-refresh", "drawer-toggle",
+        "nav-link", "nav-group", "nav-popout", "sidebar-toggle", "sfw-toggle", "account-menu", "notif-bell", "notif-filter",
+        "clock-btn", "dialog-backdrop", "dialog-close", "dash-period", "report-tab", "date-range", "fan-search",
         "role:button", "role:link", "role:checkbox", "role:radio", "role:switch", "role:tab", "role:menuitem",
         "role:option", "role:combobox", "role:listbox", "role:textbox", "role:searchbox", "role:slider",
         "role:spinbutton", "role:gridcell", "role:row", "role:treeitem", "role:dialog", "role:menu", "role:img",
@@ -239,8 +257,8 @@
     },
     "scroll": {"gapMs": "num", "route": "route", "tabAgeS": "int"},
     "route.change": {"from": "route", "to": "route", "ms": "num", "tabAgeS": "int"},
-    "scripts.open": {"accountId": "account", "count": "int", "hadError": "bool", "rid": "rid"},
-    "scripts.step": {"accountId": "account", "rid": "rid"},
+    "scripts.open": {"accountId": "account", "count": "int", "hadError": "bool", "rid": "rid", "route": "route", "tabAgeS": "int"},
+    "scripts.step": {"accountId": "account", "rid": "rid", "route": "route", "tabAgeS": "int"},
     "tab.machine": {
       "browserMajor": "int",
       "shell": ["desktop", "installed", "tab"],

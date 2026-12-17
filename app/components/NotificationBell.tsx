@@ -15,6 +15,7 @@ import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { useLazyModule } from "@/lib/lazyModule";
 import { bellPanelMod } from "@/components/shell/shellChunks";
 import { applyCountEvent } from "@/lib/notifCounts";
+import { eventBus } from "@/lib/events";
 import {
   ALL_FILTER,
   NOTIF_ARRIVED_EVENT,
@@ -92,9 +93,11 @@ export function NotificationBell(props: NotificationBellProps = {}) {
       const d = (e as CustomEvent<NotifArrivedDetail>).detail;
       if (accountId && d.accountId !== accountId) return;
       if (pro && d.typeKey !== "message") applyCountEvent(qc, d.accountId, { kind: "arrived", key: d.typeKey });
-      dispatch({ type: "arrived" });
+      if (!pro || (accountId && !eventBus.inBatch())) dispatch({ type: "arrived" });
     };
-    const onCleared = () => dispatch({ type: "cleared" });
+    const onCleared = () => {
+      if (!pro) dispatch({ type: "cleared" });
+    };
     window.addEventListener(NOTIF_ARRIVED_EVENT, onArrived);
     window.addEventListener(NOTIF_CLEARED_EVENT, onCleared);
     return () => {
@@ -139,6 +142,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
       {proProps ? (
         <button
           type="button"
+          data-track="notif-bell"
           onClick={togglePanel}
           className={cn(proProps.classNames.button, "relative flex flex-1 items-center justify-center bg-[var(--inf-online,var(--color-ok))] text-white hover:opacity-90")}
         >
@@ -151,6 +155,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
       ) : (
         <button
           type="button"
+          data-track="notif-bell"
           onClick={togglePanel}
           className={cn(HEADER_TILE, "px-2")}
           title="Notifications"

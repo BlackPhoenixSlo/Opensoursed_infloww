@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type Dispatch } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch } from "react";
 import Link from "next/link";
 import { ChevronLeft, RefreshCw, Settings, Settings2 } from "lucide-react";
 
@@ -103,11 +103,23 @@ export function NotificationBellPanel({
     if (markAccountId) void markOfNotifsRead(markAccountId);
   }, [bell.markRead, filter.id, listShown, rosterReady, markAccountId, markOfNotifsRead, dispatch]);
   const markNotifRead = useMarkNotifRead();
+  const readsFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!bell.readsDue.length) return;
+    if (!bell.readsDue.length) {
+      readsFor.current = null;
+      return;
+    }
+    readsFor.current ??= accountId ?? null;
+    if (!accountId || accountId !== readsFor.current) {
+      readsFor.current = null;
+      dispatch({ type: "readsSent" });
+      return;
+    }
+    if (!markAccountId || !listShown) return;
+    readsFor.current = null;
     dispatch({ type: "readsSent" });
-    if (markAccountId) for (const tab of bell.readsDue) void markNotifRead(markAccountId, { tab });
-  }, [bell.readsDue, markAccountId, markNotifRead, dispatch]);
+    for (const tab of bell.readsDue) void markNotifRead(markAccountId, { tab });
+  }, [bell.readsDue, accountId, markAccountId, listShown, markNotifRead, dispatch]);
   const openRow = (m: MergedItem) => {
     if (m.n.isRead === false && m.n.id != null) {
       void markNotifRead(m.accountId, { id: m.n.id, key: mapOfTypeToKey(m.n.type) });
@@ -259,6 +271,7 @@ export function NotificationBellPanel({
                   <button
                     key={f.id}
                     type="button"
+                    data-track="notif-filter"
                     aria-pressed={on}
                     onClick={() => pickFilter(f)}
                     className={cn(

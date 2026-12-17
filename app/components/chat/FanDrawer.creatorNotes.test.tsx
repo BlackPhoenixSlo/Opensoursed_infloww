@@ -27,8 +27,11 @@ vi.mock("@/hooks/useFanChatMedia", () => ({
   useFanChatMedia: () => ({ data: { pages: [] }, isLoading: false, fetchNextPage: vi.fn(), hasNextPage: false }),
 }));
 vi.mock("./PersonaClaims", () => ({ PersonaClaims: () => null }));
+const session = vi.hoisted(() => ({ chatterOnly: false }));
+vi.mock("@/lib/session", async (orig) => ({ ...(await orig<typeof import("@/lib/session")>()), isChatterOnly: () => session.chatterOnly }));
 
 import { useSaveAccountConfig } from "@/hooks/useAccountConfig";
+import { onNotice, type Notice } from "@/lib/notices";
 import { FanDrawer } from "./FanDrawer";
 
 const ACCT = "101";
@@ -72,6 +75,7 @@ function holdNextPut() {
 }
 
 beforeEach(() => {
+  session.chatterOnly = false;
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }));
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   config = { persona: "Mia", model_notes: "Name: Mia\nTimezone: GMT+3", daily_cost_cap_cents: 500 };
@@ -200,6 +204,28 @@ describe("FanDrawer Notes tab: Creator notes", () => {
     await user.type(box, "!");
     await user.tab();
     expect(await within(screen.getByRole("tabpanel")).findByText("save blew up")).toBeTruthy();
+  });
+
+  it("a chatter sees the notes read-only and nothing saves, on blur or close", async () => {
+    session.chatterOnly = true;
+    const { box, view } = await openNotes();
+    expect(box.readOnly).toBe(true);
+    fireEvent.change(box, { target: { value: "Name: Hacked" } });
+    fireEvent.blur(box);
+    view.rerender(drawer({ open: false }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(relayPut).not.toHaveBeenCalled();
+  });
+
+  it("a failed save after the drawer closes raises a notice", async () => {
+    const seen: Notice[] = [];
+    const off = onNotice((n) => seen.push(n));
+    relayPut.mockRejectedValue(new Error("save blew up"));
+    const { box, view } = await openNotes();
+    fireEvent.change(box, { target: { value: "Name: Mia\nKids: No" } });
+    view.rerender(drawer({ open: false }));
+    await waitFor(() => expect(seen.map((n) => n.text)).toEqual(["Creator notes not saved: save blew up"]));
+    off();
   });
 
   it("after a failed save, typing back to the failed text keeps it and the next blur saves it", async () => {

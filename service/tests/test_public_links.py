@@ -73,11 +73,13 @@ def _http(answer):
         if isinstance(got, Exception):
             raise got
         return got
+    public_links._http = None
     public_links.httpx.AsyncClient = lambda **kw: real(**{**kw, "transport": httpx.MockTransport(handler)})
     try:
         yield seen
     finally:
         public_links.httpx.AsyncClient = real
+        public_links._http = None
 
 
 def _client() -> TestClient:
@@ -540,6 +542,7 @@ def case_resolve_reuses_sqlite_conn_and_httpx_client():
                 assert r.status_code == 302, (r.status_code, r.text)
 
     sqlite3.connect = count_connect
+    public_links._http = None
     public_links.httpx.AsyncClient = count_client
     try:
         with _env(CONTROL):
@@ -547,8 +550,23 @@ def case_resolve_reuses_sqlite_conn_and_httpx_client():
     finally:
         sqlite3.connect = real_connect
         public_links.httpx.AsyncClient = real_client
+        public_links._http = None
     assert connects[0] <= 2, f"expected reused sqlite conn, got {connects[0]} connects for 5 requests"
     assert clients[0] == 1, f"expected 1 pooled httpx client, got {clients[0]} for 5 requests"
+
+
+def case_pooled_client_never_replays_a_set_cookie():
+    def cell(_request):
+        return httpx.Response(200, content=b"JPEG", headers={"set-cookie": "oi_share=visitor1; Path=/"})
+
+    async def twice():
+        await public_links.vault_still(A2, 55)
+        await public_links.vault_still(A2, 56)
+
+    with _env(CONTROL), _http(cell) as seen:
+        actor_token.configure("acme")
+        asyncio.run(twice())
+    assert len(seen) == 2 and "cookie" not in seen[1].headers, seen[1].headers
 
 
 if __name__ == "__main__":

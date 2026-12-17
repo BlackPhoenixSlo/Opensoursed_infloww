@@ -407,6 +407,25 @@ describe("NotificationBell (OF mark-read)", () => {
     expect(posts()[1][0]).toBe(`${READ}?type=tip`);
   });
 
+  it("Messages Pro: a pill shown again before the roster loads is read once it does", async () => {
+    countIs({ all: 22, subscribed: 21 });
+    scope.accounts = [];
+    const client = makeTestQueryClient();
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "acc-1", platform: "onlyfans" }]);
+    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />, client);
+    expect(await screen.findByText("22")).toBeInTheDocument();
+    await userEvent.click(button());
+    await screen.findByText("No notifications.");
+    await userEvent.click(pill("Tips"));
+    await userEvent.click(pill("Subscriptions"));
+    await screen.findByText("No notifications.");
+    expect(posts()).toHaveLength(0);
+
+    scope.accounts = ONE;
+    await userEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    await waitFor(() => expect(posts()).toEqual([[`${READ}?type=subscribed`, undefined, { accountId: "acc-1" }]]));
+  });
+
   it("Messages Pro: the OnlyFans pill shown again reads everything", async () => {
     countIs({ all: 3, tip: 3 });
     relayPost.mockResolvedValueOnce({ counters: { all: 0, tip: 0 } });

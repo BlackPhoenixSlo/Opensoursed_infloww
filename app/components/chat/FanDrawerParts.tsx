@@ -247,11 +247,9 @@ export type BlockCard = {
 };
 
 export function InsightsBlock({
-  title, titleNote, plainTitle, lead, children, trail, card, onSettings,
+  title, lead, children, trail, card, onSettings,
 }: {
   title: string;
-  titleNote?: string;
-  plainTitle?: boolean;
   lead?: React.ReactNode;
   children?: React.ReactNode;
   trail?: React.ReactNode;
@@ -304,10 +302,7 @@ export function InsightsBlock({
         ) : (
           <span title="not wired" className="shrink-0 text-fg-dim">{grip}</span>
         )}
-        {plainTitle
-          ? <span id={`${id}-title`} className={cn(MP.insights.blockTitle, "min-w-0 truncate", !titleNote && "flex-1")}>{title}</span>
-          : <h3 id={`${id}-title`} className={cn(MP.insights.blockTitle, "min-w-0 truncate", !titleNote && "flex-1")}>{title}</h3>}
-        {titleNote && <span title={titleNote} className="flex-1 min-w-0 truncate text-right text-xs text-fg-dim">{titleNote}</span>}
+        <h3 id={`${id}-title`} className={cn(MP.insights.blockTitle, "min-w-0 truncate", "flex-1")}>{title}</h3>
         {onSettings && (
           <button type="button" onClick={onSettings} aria-label={`${title} settings`} title={`${title} settings`} className="shrink-0 text-fg-dim hover:text-fg">
             <Settings aria-hidden className={MP.insights.chevron} />

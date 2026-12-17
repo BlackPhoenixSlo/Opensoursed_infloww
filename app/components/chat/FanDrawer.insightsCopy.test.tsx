@@ -93,8 +93,9 @@ describe("FanDrawer insights copy", () => {
 
   it("Subscription reads Infloww's Status, Cost, Duration and Auto-renewal", async () => {
     const cases: [Record<string, unknown>, string[]][] = [
-      [{ status: "active", price: 5.3, duration: "1 day" }, ["Active", "$5.3/month", "1 day", "On"]],
+      [{ status: "active", price: 5.3, duration: "1 day" }, ["Active", "$5.30/month", "1 day", "On"]],
       [{ status: "active", price: 9.99, duration: "3 months" }, ["Active", "$9.99/month", "3 months", "On"]],
+      [{ status: "active", price: 9.9, duration: "1 month" }, ["Active", "$9.90/month", "1 month", "On"]],
       [{ status: "active", price: 5, duration: "1 month" }, ["Active", "$5/month", "1 month", "On"]],
       [{ status: null, price: 0, duration: "1 month", expiredAt: "2026-07-16T12:00:00Z" }, ["Expired: Jul 16, 2026", "free", "1 month", "Off"]],
     ];

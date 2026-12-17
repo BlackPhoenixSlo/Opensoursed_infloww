@@ -80,10 +80,10 @@ class _Flag:
 def _assert_new_row(before: list, kind: str, pid: str, issued: int) -> None:
     rows = _rows(kind, pid)
     new = [r for r in rows if r.sid not in {b.sid for b in before}]
-    assert len(new) == 1, [(r.issued_ms, r.ip) for r in new]
+    assert len(new) == 1, [(r.issued_ms, r.country) for r in new]
     row = new[0]
     assert row.issued_ms == issued, (row.issued_ms, issued)
-    assert row.ip == PEER and row.country == "XX", (row.ip, row.country)
+    assert row.country == "XX" and not hasattr(row, "ip"), row.country
     assert row.user_agent == UA[:512], len(row.user_agent or "")
     assert len(row.sid) == 32 and row.revoked_at is None
 

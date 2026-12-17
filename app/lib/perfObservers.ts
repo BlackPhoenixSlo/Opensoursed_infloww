@@ -20,7 +20,7 @@ export type EventEntry = PerformanceEntry & {
 
 export interface ObserverDeps {
   sink: (kind: ObserverKind, meta: Meta, ts: number) => void;
-  onEvent?: (entries: EventEntry[]) => void;
+  onEvent?: (entries: EventEntry[], fallbackTarget?: () => Node | null) => void;
   fgNow: () => number;
   now: () => number;
   actor?: () => string | null;
@@ -40,6 +40,8 @@ const HANDLER_MAX_MS = 4;
 const GUARD_WINDOW_S = 60;
 const GUARD_MS = GUARD_WINDOW_S * 1000 / 100;
 const SCROLL_OPTS = { capture: true, passive: true } as const;
+const LAST_TARGET_TTL_MS = 5_000;
+const INTERACTIVE_SEL = "[data-track],[role],button,a[href],input,textarea,select,label,dialog";
 
 export const CAPPED_KINDS: ReadonlySet<string> = new Set<ObserverKind>(["input", "frame", "scroll"]);
 
@@ -86,6 +88,18 @@ export function createObservers(deps: ObserverDeps) {
   let scrollAt = -Infinity;
   let lastFrame: number | null = null;
   let raf: number | null = null;
+  let lastTarget: Node | null = null;
+  let lastTargetAt = -Infinity;
+  let trackingTarget = false;
+
+  const onInputTarget = (e: Event) => {
+    const raw = e.target instanceof Node ? e.target : null;
+    const el = raw instanceof Element ? raw : raw?.parentElement ?? null;
+    lastTarget = el ? (el.closest(INTERACTIVE_SEL) ?? el) : raw;
+    lastTargetAt = deps.now();
+  };
+
+  const fallbackTarget = (): Node | null => (lastTarget && deps.now() - lastTargetAt <= LAST_TARGET_TTL_MS ? lastTarget : null);
 
   function emit(kind: ObserverKind, meta: Meta, target?: Node | null, frame?: EventEntry): void {
     queue.push({ kind, ts: deps.now(), meta, target, frame, actor: deps.actor?.() ?? null });
@@ -107,6 +121,7 @@ export function createObservers(deps: ObserverDeps) {
       deps.sink(it.kind, meta, it.ts);
       if (it.kind !== "capture.selfoff") guard(it.kind, clock() - t0);
     }
+    if (lastTarget && deps.now() - lastTargetAt > LAST_TARGET_TTL_MS) lastTarget = null;
   }
 
   function guard(observer: Observer, ms: number): void {
@@ -132,7 +147,7 @@ export function createObservers(deps: ObserverDeps) {
 
   function onEvents(es: EventEntry[]): void {
     timed("input", () => {
-      deps.onEvent?.(es);
+      deps.onEvent?.(es, fallbackTarget);
       if (!off && kindOk("input")) onInput(es);
     }, true);
   }
@@ -173,7 +188,7 @@ export function createObservers(deps: ObserverDeps) {
         }
         if (typeof origin === "number" && e.startTime > 0) meta.startMs = Math.round(origin + e.startTime);
       }
-      emit("input", meta, e.target ?? null);
+      emit("input", meta, e.target ?? fallbackTarget());
     }
   }
 
@@ -218,6 +233,11 @@ export function createObservers(deps: ObserverDeps) {
     running = true;
     if ((deps.onEvent || (!off && kindOk("input"))) && supports("event")) {
       eventObserver = observe("event", onEvents, { durationThreshold: SLOW_MS, buffered: true });
+      if (eventObserver && !trackingTarget && typeof window !== "undefined") {
+        trackingTarget = true;
+        window.addEventListener("pointerdown", onInputTarget, SCROLL_OPTS);
+        window.addEventListener("keydown", onInputTarget, SCROLL_OPTS);
+      }
     }
     if (off) return;
     if (kindOk("frame") && supports("long-animation-frame")) observe("long-animation-frame", onFrames);
@@ -233,7 +253,15 @@ export function createObservers(deps: ObserverDeps) {
       if (po === keep) observers.push(po);
       else try { po.disconnect(); } catch { }
     }
-    if (!keep) eventObserver = null;
+    if (!keep) {
+      eventObserver = null;
+      if (trackingTarget && typeof window !== "undefined") {
+        trackingTarget = false;
+        window.removeEventListener("pointerdown", onInputTarget, SCROLL_OPTS);
+        window.removeEventListener("keydown", onInputTarget, SCROLL_OPTS);
+      }
+      lastTarget = null;
+    }
     if (typeof window !== "undefined") {
       window.removeEventListener("scroll", onScroll, SCROLL_OPTS);
       document.removeEventListener("visibilitychange", onVisibility, SCROLL_OPTS);

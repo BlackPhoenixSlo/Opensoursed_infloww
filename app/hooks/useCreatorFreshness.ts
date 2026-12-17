@@ -15,11 +15,50 @@ import {
 
 export const creatorFreshnessKey = (principalId: string) => ["creator-freshness", principalId] as const;
 
+const pendingFreshness = new WeakMap<QueryClient, Map<string, CreatorFreshnessState>>();
+const activeFreshnessClients = new Set<QueryClient>();
+let freshnessFlusherBound = false;
+
+function flushPendingFreshness(): void {
+  if (!activeFreshnessClients.size) return;
+  const clients = [...activeFreshnessClients];
+  activeFreshnessClients.clear();
+  for (const qc of clients) {
+    const byPrincipal = pendingFreshness.get(qc);
+    pendingFreshness.delete(qc);
+    if (!byPrincipal) continue;
+    for (const [principalId, next] of byPrincipal) {
+      const queryKey = creatorFreshnessKey(principalId);
+      try {
+        qc.getQueryCache().build(qc, qc.defaultQueryOptions({ queryKey, gcTime: Infinity }));
+        qc.setQueryData(queryKey, next);
+      } catch (err) {
+        console.error("[creator-freshness] flush failed", err);
+      }
+    }
+  }
+}
+
+export function readCreatorFreshness(qc: QueryClient, principalId: string): CreatorFreshnessState | undefined {
+  return pendingFreshness.get(qc)?.get(principalId) ?? qc.getQueryData<CreatorFreshnessState>(creatorFreshnessKey(principalId));
+}
+
 export function dispatchCreatorFreshness(qc: QueryClient, principalId: string, action: Action): void {
   const queryKey = creatorFreshnessKey(principalId);
-  const held = qc.getQueryData<CreatorFreshnessState>(queryKey) ?? EMPTY_FRESHNESS;
+  const held = readCreatorFreshness(qc, principalId) ?? EMPTY_FRESHNESS;
   const next = creatorFreshnessReducer(held, action);
   if (next === held) return;
+  if (eventBus?.inBatch?.() && eventBus?.onBatchEnd) {
+    if (!freshnessFlusherBound) {
+      freshnessFlusherBound = true;
+      eventBus.onBatchEnd(flushPendingFreshness);
+    }
+    let byPrincipal = pendingFreshness.get(qc);
+    if (!byPrincipal) pendingFreshness.set(qc, (byPrincipal = new Map()));
+    byPrincipal.set(principalId, next);
+    activeFreshnessClients.add(qc);
+    return;
+  }
   // gcTime Infinity: nothing observes the entry, and a collected store would forget a newer event.
   qc.getQueryCache().build(qc, qc.defaultQueryOptions({ queryKey, gcTime: Infinity }));
   qc.setQueryData(queryKey, next);

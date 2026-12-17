@@ -3,6 +3,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any, AbstractSet, NamedTuple
 
 from sqlalchemy import and_, select
@@ -29,20 +30,13 @@ class Head(NamedTuple):
     direction: str | None
     unsent: bool | None
     muted: bool | None
+    tip: bool | None = None
+    gone: bool = False
+    old: bool = False
 
 
 def mark(aid: str, inputs: Callable[[], Inputs | None]) -> None:
     _dirty[aid] = inputs
-
-
-def db_owed(heads: list[Head], restricted: AbstractSet[int]) -> tuple[set[int], int]:
-    owed, missing = set(), 0
-    for h in heads:
-        if h.direction is None:
-            missing += 1
-        elif h.unread == 0 and h.direction == "in" and not h.unsent and not h.muted and h.fan not in restricted:
-            owed.add(h.fan)
-    return owed, missing
 
 
 def reasons(rows: list[dict], heads: list[Head], window: set[int], db: set[int],
@@ -65,6 +59,12 @@ def reasons(rows: list[dict], heads: list[Head], window: set[int], db: set[int],
             why = "db_head_missing"
         elif str(lm.get("id")) != str(h.last_id):
             why = "head_differs"
+        elif h.tip:
+            why = "tip"
+        elif h.gone:
+            why = "gone"
+        elif h.old:
+            why = "old"
         elif (int(r.get("unreadMessagesCount") or 0) == 0) != (h.unread == 0):
             why = "unread_differs"
         elif (r.get("isMutedNotifications") is True) != bool(h.muted):
@@ -81,11 +81,12 @@ def reasons(rows: list[dict], heads: list[Head], window: set[int], db: set[int],
     return out
 
 
-async def db_heads(aid: str) -> list[Head]:
+async def db_heads(aid: str, now: datetime) -> list[Head]:
     from db.engine import get_session
     from db.models import Chat, Fan, Message
+    from owed_chats import OWED_WINDOW
     q = (select(Chat.fan_id, Chat.unread_count, Chat.last_message_id, Message.direction, Message.is_unsent,
-                Fan.is_muted)
+                Fan.is_muted, Message.is_tip, Fan.of_gone_at, Chat.last_message_at)
          .outerjoin(Message, and_(Message.account_id == Chat.account_id, Message.fan_id == Chat.fan_id,
                                   Message.message_id == Chat.last_message_id))
          .outerjoin(Fan, and_(Fan.account_id == Chat.account_id, Fan.fan_id == Chat.fan_id))
@@ -93,14 +94,26 @@ async def db_heads(aid: str) -> list[Head]:
          .order_by(Chat.last_message_at.desc())
          .limit(d.WINDOW))
     async with get_session() as s:
-        return [Head(*r) for r in (await s.execute(q)).all()]
+        return [Head(*r[:7], gone=r[7] is not None, old=r[8] is not None and r[8] < now - OWED_WINDOW)
+                for r in (await s.execute(q)).all()]
+
+
+async def db_owed(aid: str, fans: list[int], now: datetime) -> set[int]:
+    from db.engine import get_session
+    from db.models import Chat
+    from owed_chats import owed_filter
+    q = owed_filter(select(Chat.fan_id).where(Chat.account_id == aid, Chat.fan_id.in_(fans)), now)
+    async with get_session() as s:
+        return {int(f) for f in (await s.execute(q)).scalars()}
 
 
 async def compare(aid: str, inputs: Inputs) -> None:
     rows, me, restricted, unread_fans = inputs
     window = d.amber_fans(rows, me, restricted, unread_fans)
-    heads = await db_heads(aid)
-    db, missing = db_owed(heads, restricted)
+    utc_now = datetime.utcnow()
+    heads = await db_heads(aid, utc_now)
+    db = await db_owed(aid, [h.fan for h in heads], utc_now)
+    missing = sum(h.direction is None for h in heads)
     t = _tally.setdefault(aid, Counter())
     t["compares"] += 1
     if missing > MISSING_MAX:
@@ -124,11 +137,10 @@ async def compare(aid: str, inputs: Inputs) -> None:
 
 async def tick() -> None:
     for aid in list(_dirty):
-        inputs = _dirty.pop(aid)()
-        if inputs is None:
-            continue
         try:
-            await compare(aid, inputs)
+            inputs = _dirty.pop(aid)()
+            if inputs is not None:
+                await compare(aid, inputs)
         except Exception:  # noqa: BLE001 — shadow only; the badge never reads it
             log.warning("amber_shadow_failed account=%s", aid, exc_info=True)
 
@@ -136,4 +148,9 @@ async def tick() -> None:
 async def loop() -> None:
     while True:
         await asyncio.sleep(GAP_S)
-        await tick()
+        try:
+            await tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.warning("amber_shadow_tick_failed", exc_info=True)

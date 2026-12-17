@@ -51,6 +51,20 @@ import { InfoTip } from "@/components/ui/InfoTip";
 export { bucketOf } from "./reportsMath";
 
 const BG_CTX: RelayContext = { priority: "background" };
+const EMPTY_MODELS: NonNullable<ReturnType<typeof usePerModel>["data"]>["per_model"] = [];
+const EMPTY_POINTS: ReturnType<typeof rollUp> = [];
+const EMPTY_CHAN_LINES: ((typeof CHANNELS)[number] & { points: ReturnType<typeof rollUp> })[] = [];
+
+function useStableQueries<T extends {
+  data?: unknown; status: string; isPending: boolean; isError: boolean; isSuccess: boolean; isFetching: boolean; dataUpdatedAt: number;
+}>(results: T[]): T[] {
+  const q0 = results[0];
+  return useMemo(
+    () => results,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [results.length, results.length > 1 ? results : null, q0?.data, q0?.status, q0?.isPending, q0?.isError, q0?.isSuccess, q0?.isFetching, q0?.dataUpdatedAt],
+  );
+}
 
 const NET_SLOT = 5;
 function revenueQuery(
@@ -150,12 +164,12 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const [net, setNet] = useState(true);
   const money = net ? netOf : grossOf;
   const sectionId = useId();
-  const ids = {
+  const ids = useMemo(() => ({
     summary: `${sectionId}-summary`, trends: `${sectionId}-trends`, channel: `${sectionId}-channel`,
     breakdown: `${sectionId}-breakdown`, stats: `${sectionId}-stats`, ledger: `${sectionId}-ledger`,
     perfEarnings: `${sectionId}-perf-earnings`, perfBreakdown: `${sectionId}-perf-breakdown`,
     perfHeatmap: `${sectionId}-perf-heatmap`, perfChargebacks: `${sectionId}-perf-chargebacks`,
-  };
+  }), [sectionId]);
 
   const isOwner = Boolean(useOptionalUser()?.user);
   const leftSalesOn = useLeftCreatorSalesEnabled();
@@ -175,7 +189,8 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const dayDates = useMemo(() => daysFrom(from, to), [from, to]);
 
   const perModel = usePerModel(fromIso, toIso, { engagement: true });
-  const allModels = perModel.data?.per_model ?? [];
+  const allModels = perModel.data?.per_model ?? EMPTY_MODELS;
+  const filterModels = useMemo(() => allModels.map((m) => ({ id: m.account_id, name: creatorName(m) })), [allModels]);
 
   const isAll = selectedIds === null;
   const effectiveIds: string[] = useMemo(() => {
@@ -187,14 +202,14 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const priorFromIso = toLocalIso(priorDays?.[0] ?? null, false, reportTz);
   const priorToIso = toLocalIso(priorDays?.[1] ?? null, true, reportTz);
 
-  const revByDayQueries = useQueries({ queries: effectiveIds.map((id) => revenueQuery("day", id, fromIso, toIso, net)) });
-  const revByKindQueries = useQueries({ queries: effectiveIds.map((id) => revenueQuery("kind", id, fromIso, toIso, net)) });
-  const revPriorQueries = useQueries({
+  const revByDayQueries = useStableQueries(useQueries({ queries: effectiveIds.map((id) => revenueQuery("day", id, fromIso, toIso, net)) }));
+  const revByKindQueries = useStableQueries(useQueries({ queries: effectiveIds.map((id) => revenueQuery("kind", id, fromIso, toIso, net)) }));
+  const revPriorQueries = useStableQueries(useQueries({
     queries: effectiveIds.map((id) => revenueQuery("kind", id, priorFromIso, priorToIso, net)),
-  });
-  const revReversedQueries = useQueries({
+  }));
+  const revReversedQueries = useStableQueries(useQueries({
     queries: effectiveIds.map((id) => revenueQuery("kind", id, fromIso, toIso, net, true)),
-  });
+  }));
   // Referrals come from OF's own read (no transaction carries them); the ledger's figures never wait on them.
   const { now: refs, before: refsPrior, rev: refRev, priorRev: refPriorRev } =
     useReferralRevenue([from, to], priorDays ?? [null, null], effectiveIds[0], effectiveIds.length > 0);
@@ -203,36 +218,39 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
 
   const period = granShown(gran, dayDates.length);
   const hourSlots = useMemo(() => hoursOf(dayDates), [dayDates]);
-  const revByHourQueries = useQueries({
+  const revByHourQueries = useStableQueries(useQueries({
     queries: period === "hour"
       ? effectiveIds.map((id) => revenueQuery("hour", id, fromIso, toIso, net)) : [],
-  });
+  }));
+  const refRevKind = refRev.kind;
+  const refRevDay = refRev.day;
+  const refPriorRevKind = refPriorRev.kind;
   const one = useMemo(() => oneCurrency(
-    [...revByDayQueries, ...revByKindQueries, ...revReversedQueries, ...revByHourQueries, { data: refRev.kind }],
-    [...revPriorQueries, { data: refPriorRev.kind }], revCurrency(revByKindQueries),
-  ), [revByDayQueries, revByKindQueries, revReversedQueries, revByHourQueries, refRev, revPriorQueries, refPriorRev]);
+    [...revByDayQueries, ...revByKindQueries, ...revReversedQueries, ...revByHourQueries, { data: refRevKind }],
+    [...revPriorQueries, { data: refPriorRevKind }], revCurrency(revByKindQueries),
+  ), [revByDayQueries, revByKindQueries, revReversedQueries, revByHourQueries, refRevKind, revPriorQueries, refPriorRevKind]);
   const daily = useMemo(
-    () => dailyOf(one.reads([...revByDayQueries, { data: refRev.day }]), dayDates, money),
-    [one, revByDayQueries, refRev, dayDates, money],
+    () => dailyOf(one.reads([...revByDayQueries, { data: refRevDay }]), dayDates, money),
+    [one, revByDayQueries, refRevDay, dayDates, money],
   );
   const hourly = useMemo(() => dailyOf(one.reads(revByHourQueries), hourSlots, money), [one, revByHourQueries, hourSlots, money]);
   const trendSrc = useMemo(() => (period === "hour" ? { slots: hourSlots, d: hourly } : { slots: dayDates, d: daily }),
     [period, hourSlots, hourly, dayDates, daily]);
 
   const buckets = useMemo(
-    () => sumKinds(one.reads([...revByKindQueries, { data: refRev.kind }]), money),
-    [one, revByKindQueries, refRev, money],
+    () => sumKinds(one.reads([...revByKindQueries, { data: refRevKind }]), money),
+    [one, revByKindQueries, refRevKind, money],
   );
   const cbCents = useMemo(() => chargebacksCents(one.reads(revReversedQueries), money), [one, revReversedQueries, money]);
   const others = useMemo(() => ({
-    total: one.others([...revByKindQueries, { data: refRev.kind }], net),
+    total: one.others([...revByKindQueries, { data: refRevKind }], net),
     chargebacks: one.others(revReversedQueries, net, -1),
-  }), [one, revByKindQueries, refRev, revReversedQueries, net]);
+  }), [one, revByKindQueries, refRevKind, revReversedQueries, net]);
   const totalCents = useMemo(() => totalOf(buckets), [buckets]);
   // The ledger's Gross earnings stays gross with net on: a net read still carries each row's total_cents.
   const grossCents = useMemo(
-    () => totalOf(sumKinds(one.reads([...revByKindQueries, { data: refRev.kind }]), grossOf)),
-    [one, revByKindQueries, refRev],
+    () => totalOf(sumKinds(one.reads([...revByKindQueries, { data: refRevKind }]), grossOf)),
+    [one, revByKindQueries, refRevKind],
   );
   const netLedger: Partial<Record<(typeof LEDGER_ROWS)[number], number>> = useMemo(() => {
     const sum = (money: Money) => totalOf(sumKinds(one.reads(revByKindQueries), money));
@@ -242,9 +260,9 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const growthNow = useMemo(() => forGrowth({ ...buckets, total: totalCents }, totalGrowth), [buckets, totalCents, totalGrowth]);
   const prior = useMemo(() => {
     if (!wholeHistory(revPriorQueries) || !one.growth) return null;
-    const b = sumKinds(one.reads([...revPriorQueries, { data: refPriorRev.kind }]), money);
+    const b = sumKinds(one.reads([...revPriorQueries, { data: refPriorRevKind }]), money);
     return forGrowth({ ...b, total: totalOf(b) }, totalGrowth);
-  }, [one, revPriorQueries, refPriorRev, money, totalGrowth]);
+  }, [one, revPriorQueries, refPriorRevKind, money, totalGrowth]);
 
   const visibleCreators = useMemo(() => {
     if (isAll) return allModels;
@@ -255,12 +273,14 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
     visibleCreators.length > 0);
   const chargebacksView = viewOf(revReversedQueries, visibleCreators.length > 0);
 
-  const trendPoints = useMemo(() => rollUp(trendSrc.slots, trendSrc.d.total, period), [trendSrc, period]);
+  const overviewOn = tab === "overview";
+  const trendPoints = useMemo(() => (overviewOn ? rollUp(trendSrc.slots, trendSrc.d.total, period) : EMPTY_POINTS),
+    [overviewOn, trendSrc, period]);
   const channelLines = useMemo(
-    () => CHANNELS
+    () => (overviewOn ? CHANNELS
       .filter((c) => (chanPick.size === 0 || chanPick.has(c.key)) && (c.key !== "referrals" || refsShown))
-      .map((c) => ({ ...c, points: rollUp(trendSrc.slots, trendSrc.d.byChan(c.key), period) })),
-    [trendSrc, period, chanPick, refsShown],
+      .map((c) => ({ ...c, points: rollUp(trendSrc.slots, trendSrc.d.byChan(c.key), period) })) : EMPTY_CHAN_LINES),
+    [overviewOn, trendSrc, period, chanPick, refsShown],
   );
 
   const ctxFor = (n: boolean): ColCtx => ({
@@ -278,19 +298,20 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const perfAll = visibleCreators;
   const perfList = hideZero ? perfAll.filter((m) => m.total_revenue_cents > 0) : perfAll;
   const picked = perfList.find((m) => m.account_id === pickedId) ?? perfList[0] ?? null;
-  const perfIds = tab === "performance" && picked ? [picked.account_id] : [];
+  const perfOn = tab === "performance";
+  const perfIds = perfOn && picked ? [picked.account_id] : [];
   const perfHour = period === "hour";
-  const perfTimeQueries = useQueries({
+  const perfTimeQueries = useStableQueries(useQueries({
     queries: perfIds.map((id) => revenueQuery(perfHour ? "hour" : "day", id, fromIso, toIso, net)),
-  });
-  const perfKindQueries = useQueries({ queries: perfIds.map((id) => revenueQuery("kind", id, fromIso, toIso, net)) });
-  const perfPriorQueries = useQueries({
+  }));
+  const perfKindQueries = useStableQueries(useQueries({ queries: perfIds.map((id) => revenueQuery("kind", id, fromIso, toIso, net)) }));
+  const perfPriorQueries = useStableQueries(useQueries({
     queries: perfIds.map((id) => revenueQuery("kind", id, priorFromIso, priorToIso, net)),
-  });
-  const perfReversedQueries = useQueries({
+  }));
+  const perfReversedQueries = useStableQueries(useQueries({
     queries: perfIds.map((id) => revenueQuery(perfHour ? "hour" : "day", id, fromIso, toIso, net, true)),
-  });
-  const perfHeatQueries = useQueries({ queries: perfIds.map((id) => revenueQuery("hour_of_week", id, fromIso, toIso, net)) });
+  }));
+  const perfHeatQueries = useStableQueries(useQueries({ queries: perfIds.map((id) => revenueQuery("hour_of_week", id, fromIso, toIso, net)) }));
   const { now: perfRefs, before: perfRefsPrior, rev: perfRefRev, priorRev: perfRefPriorRev } =
     useReferralRevenue([from, to], priorDays ?? [null, null], perfIds[0], perfIds.length > 0);
   const perfReads = [...perfTimeQueries, ...perfKindQueries, ...perfReversedQueries, ...perfHeatQueries];
@@ -299,39 +320,42 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
     if (perModel.isError) perModel.refetch();
     for (const q of [...perfReads, ...perfPriorQueries, perfRefs, perfRefsPrior]) q.refetch();
   };
+  const perfRefRevKind = perfRefRev.kind;
+  const perfRefRevDay = perfRefRev.day;
+  const perfRefPriorRevKind = perfRefPriorRev.kind;
   const perfOne = useMemo(() => oneCurrency(
-    [...perfTimeQueries, ...perfKindQueries, ...perfReversedQueries, ...perfHeatQueries, { data: perfRefRev.kind }],
-    [...perfPriorQueries, { data: perfRefPriorRev.kind }], revCurrency(perfKindQueries),
-  ), [perfTimeQueries, perfKindQueries, perfReversedQueries, perfHeatQueries, perfRefRev, perfPriorQueries, perfRefPriorRev]);
+    [...perfTimeQueries, ...perfKindQueries, ...perfReversedQueries, ...perfHeatQueries, { data: perfRefRevKind }],
+    [...perfPriorQueries, { data: perfRefPriorRevKind }], revCurrency(perfKindQueries),
+  ), [perfTimeQueries, perfKindQueries, perfReversedQueries, perfHeatQueries, perfRefRevKind, perfPriorQueries, perfRefPriorRevKind]);
   const perfSlots = perfHour ? hourSlots : dayDates;
   const perfDaily = useMemo(
-    () => dailyOf(perfOne.reads([...perfTimeQueries, { data: perfRefRev.day }]), perfSlots, money),
-    [perfOne, perfTimeQueries, perfRefRev, perfSlots, money],
+    () => dailyOf(perfOne.reads([...perfTimeQueries, { data: perfRefRevDay }]), perfSlots, money),
+    [perfOne, perfTimeQueries, perfRefRevDay, perfSlots, money],
   );
   const perfPoints = useMemo(
-    () => rollUp(perfSlots, perfChan === "all" ? perfDaily.total : perfDaily.byChan(perfChan), period),
-    [perfSlots, perfDaily, perfChan, period],
+    () => (perfOn ? rollUp(perfSlots, perfChan === "all" ? perfDaily.total : perfDaily.byChan(perfChan), period) : EMPTY_POINTS),
+    [perfOn, perfSlots, perfDaily, perfChan, period],
   );
   const perfHeat = useMemo(
-    () => perfOne.reads(perfHeatQueries).flatMap((q) => q.data?.rows ?? [])
-      .map((r) => ({ weekday: r.weekday ?? 0, hour: r.hour ?? 0, value: money(r) })),
-    [perfOne, perfHeatQueries, money],
+    () => (perfOn ? perfOne.reads(perfHeatQueries).flatMap((q) => q.data?.rows ?? [])
+      .map((r) => ({ weekday: r.weekday ?? 0, hour: r.hour ?? 0, value: money(r) })) : []),
+    [perfOn, perfOne, perfHeatQueries, money],
   );
   const perfChargebacks = useMemo(
-    () => rollUp(perfSlots, dailyOf(perfOne.reads(perfReversedQueries), perfSlots, money).total, period),
-    [perfOne, perfReversedQueries, perfSlots, money, period],
+    () => (perfOn ? rollUp(perfSlots, dailyOf(perfOne.reads(perfReversedQueries), perfSlots, money).total, period) : EMPTY_POINTS),
+    [perfOn, perfOne, perfReversedQueries, perfSlots, money, period],
   );
   const perfBuckets = useMemo(
-    () => sumKinds(perfOne.reads([...perfKindQueries, { data: perfRefRev.kind }]), money),
-    [perfOne, perfKindQueries, perfRefRev, money],
+    () => sumKinds(perfOne.reads([...perfKindQueries, { data: perfRefRevKind }]), money),
+    [perfOne, perfKindQueries, perfRefRevKind, money],
   );
   const perfChargebacksCents = useMemo(
     () => chargebacksCents(perfOne.reads(perfReversedQueries), money), [perfOne, perfReversedQueries, money]);
   const perfGrowth = totalGrowthOf(perfRefs, perfRefsPrior);
   const perfPrior = useMemo(
-    () => (wholeHistory(perfPriorQueries) && perfOne.growth
-      ? forGrowth(sumKinds(perfOne.reads([...perfPriorQueries, { data: perfRefPriorRev.kind }]), money), perfGrowth) : null),
-    [perfOne, perfPriorQueries, perfRefPriorRev, money, perfGrowth],
+    () => (perfOn && wholeHistory(perfPriorQueries) && perfOne.growth
+      ? forGrowth(sumKinds(perfOne.reads([...perfPriorQueries, { data: perfRefPriorRevKind }]), money), perfGrowth) : null),
+    [perfOn, perfOne, perfPriorQueries, perfRefPriorRevKind, money, perfGrowth],
   );
   const exportPerf = () => noticeOnFailure(exportSections(`creator-performance_${from ?? ""}_${to ?? ""}`, "Creator performance",
     [{ title: "Total", rows: creatorRows(orderedCols, perfList, colCtx) }], "csv"));
@@ -434,6 +458,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
               key={t.key}
               type="button"
               role="tab"
+              data-track="report-tab"
               aria-selected={on}
               onClick={() => pickTab(t.key)}
               className="px-3 py-2 rounded-lg min-h-9 text-base font-medium leading-5"
@@ -468,7 +493,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           <option value="gross">Gross earnings</option>
         </select>
         <ReportFilters
-          models={allModels.map((m) => ({ id: m.account_id, name: creatorName(m) }))}
+          models={filterModels}
           selected={selectedIds} onChange={(ids) => dispatch({ type: "select", ids })} onReset={reset}
         />
       </div>}

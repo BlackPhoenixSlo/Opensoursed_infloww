@@ -1,4 +1,4 @@
-import { PROMOTION_DEFAULTS, promotionBody, type PromotionForm } from "@/lib/ofMirrorOffers";
+import { PROMOTION_DEFAULTS, promotionBody, type PromotionForm } from "@/lib/ofPromotionForm";
 
 export interface TakenFrom {
   id: number;

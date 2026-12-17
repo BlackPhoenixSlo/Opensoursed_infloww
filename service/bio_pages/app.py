@@ -12,6 +12,8 @@ from sqlalchemy.exc import OperationalError
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 
+import etag_wire
+import sse_gzip
 import turnstile
 from bio_pages import assets, decide, files, guard, hono, store
 from bio_pages.config import BioConfig
@@ -32,11 +34,21 @@ INDEX_HTML = decide.render_index(assets.INDEX.read_text(encoding="utf-8"), CONFI
 PATH_PREFIX = CONFIG.path_prefix
 PREFIXED_INDEX_HTML = (decide.render_index(assets.INDEX.read_text(encoding="utf-8"), CONFIG.escape_tap, PATH_PREFIX)
                        if PATH_PREFIX else "")
+
+
+def _tag(body: bytes) -> str:
+    return f'"{hashlib.sha256(body).hexdigest()[:16]}"'
+
+
+def _compressible(ctype: str) -> bool:
+    return ctype.startswith(("text/", JSON, "image/svg+xml"))
+
+
 LANDING = (assets.PUBLIC / "landing.html").read_bytes()
 ASSETS = {str(p.relative_to(assets.PUBLIC)): p.read_bytes() for p in assets.PUBLIC.rglob("*") if p.is_file()}
-ASSET_ETAGS = {k: f'"{hashlib.sha256(v).hexdigest()[:16]}"' for k, v in ASSETS.items()}
+ASSET_ETAGS = {k: _tag(v) for k, v in ASSETS.items()}
 ASSET_GZ = {k: gzip.compress(v, compresslevel=6) for k, v in ASSETS.items()
-            if TYPES.get(Path(k).suffix, "").startswith(("text/", "image/svg+xml"))}
+            if _compressible(TYPES.get(Path(k).suffix, ""))}
 
 PRIMARY = CONFIG.primary_hosts
 FILES_DIR = CONFIG.files_dir
@@ -55,28 +67,20 @@ def _json(status: int, value, cc: str | None = None) -> Response:
     return _r(status, decide.to_json(value), {"content-type": JSON, **({"cache-control": cc} if cc else {})})
 
 
-def _inm_matches(inm: str | None, tag: str) -> bool:
-    return bool(inm) and any(t == "*" or t.removeprefix("W/") == tag for t in (p.strip() for p in inm.split(",")))
-
-def _wants_gzip(ae: str | None) -> bool:
-    for part in (ae or "").lower().split(","):
-        enc, _, params = part.partition(";")
-        if enc.strip() == "gzip":
-            m = re.search(r"(?:^|;)\s*q=(\d+(?:\.\d+)?)", params)
-            return m is None or float(m.group(1)) > 0
-    return False
-
 def _cached(q: _Req, body: bytes, ctype: str, cc: str, etag: str | None = None, gz: bytes | None = None) -> Response:
-    tag = etag or f'"{hashlib.sha256(body).hexdigest()[:16]}"'
-    comp = ctype.startswith(("text/", "application/json", "image/svg+xml"))
+    tag = etag or _tag(body)
+    gz_tag = f'{tag[:-1]}-gz"'
+    comp = _compressible(ctype)
+    wants = comp and sse_gzip.accepts_gzip(q.hdr("accept-encoding"))
     hdrs = {"cache-control": cc, "etag": tag, **({"vary": "Accept-Encoding"} if comp else {})}
-    if _inm_matches(q.hdr("if-none-match"), tag):
-        return _r(304, b"", hdrs)
+    inm = q.hdr("if-none-match")
+    if etag_wire.if_none_match_hits(inm, tag) or (comp and etag_wire.if_none_match_hits(inm, gz_tag)):
+        return _r(304, b"", {**hdrs, "etag": gz_tag if wants else tag})
     hdrs["content-type"] = ctype
-    if comp and _wants_gzip(q.hdr("accept-encoding")):
+    if wants:
         out = gz if gz is not None else gzip.compress(body, compresslevel=6)
         if len(out) < len(body):
-            return _r(200, out, {**hdrs, "content-encoding": "gzip"})
+            return _r(200, out, {**hdrs, "etag": gz_tag, "content-encoding": "gzip"})
     return _r(200, body, hdrs)
 
 
@@ -243,10 +247,8 @@ def _origin(q: _Req) -> str:
 async def _page(q: _Req) -> Response:
     key = assets.public_key(q.path)
     if key in ASSETS:
-        etag = ASSET_ETAGS[key]
-        cc = IMM if q.query("v") == etag[1:-1] else MR
-        return _cached(q, ASSETS[key], TYPES.get(Path(key).suffix, "application/octet-stream"), cc,
-                       etag=etag, gz=ASSET_GZ.get(key))
+        return _cached(q, ASSETS[key], TYPES.get(Path(key).suffix, "application/octet-stream"), MR,
+                       etag=ASSET_ETAGS[key], gz=ASSET_GZ.get(key))
     # A Custom Domain is one Profile's: `/p/<other>` there stays two segments (no page), never another Profile.
     kind, custom = await q.site()
     prefix = q.prefix if kind != "custom" else ""

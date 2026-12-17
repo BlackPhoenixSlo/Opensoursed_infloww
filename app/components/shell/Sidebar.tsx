@@ -130,6 +130,7 @@ export default function Sidebar({
           key={l.href}
           href={carry(l.href)}
           onClick={onClick}
+          data-track="nav-link"
           data-oi-control={l.control}
           title={l.label}
           {...g}
@@ -146,6 +147,7 @@ export default function Sidebar({
         key={l.href}
         href={carry(l.href)}
         onClick={onClick}
+        data-track="nav-link"
         data-oi-control={l.control}
         {...g}
         aria-current={active === l.href ? "page" : undefined}
@@ -177,6 +179,7 @@ export default function Sidebar({
           )}
           {!native && <button
             type="button"
+            data-track="nav-popout"
             onClick={() => {
               window.open(l.href, "_blank", POPOUT_FEATURES);
               onNavigate?.();
@@ -219,6 +222,7 @@ export default function Sidebar({
             <div key={n.label}>
               <button
                 type="button"
+                data-track="nav-group"
                 onClick={() => setChoice({ label: open ? null : n.label, where })}
                 aria-expanded={open}
                 className={cn(ROW, "w-full px-3", holdsActive ? ROW_ACTIVE : ROW_IDLE)}
@@ -288,6 +292,7 @@ function RailGroup({ group, active, onNavigate, carry }: {
       <button
         ref={triggerRef}
         type="button"
+        data-track="nav-group"
         {...hover}
         onClick={() => {
           window.clearTimeout(timer.current);
@@ -321,6 +326,7 @@ function RailGroup({ group, active, onNavigate, carry }: {
                   key={c.href}
                   href={carry(c.href)}
                   role="menuitem"
+                  data-track="nav-link"
                   data-oi-control={c.control}
                   onClick={() => {
                     hide();

@@ -25,6 +25,7 @@ a.add_argument("--stub", type=int)
 a.add_argument("--logs")
 a.add_argument("--send-every", type=float, default=0.5)
 a.add_argument("--send-workers", type=int, default=1)
+a.add_argument("--held-plan", choices=("overlap", "classic", "none"), default="overlap")
 a.add_argument("--after-every", type=int, default=2, help="every Nth send names an unknown x-after-op (waits 1 s)")
 args = a.parse_args()
 
@@ -234,14 +235,14 @@ def held_all() -> None:
 
     def outs():
         run("out1", outgoing, 1, args.relay_port)
-        if "out1" in ops:
+        if "out1" in ops and args.held_plan == "overlap":
             run("out2", outgoing, 2, args.alt_port)
 
     def ins():
         run("held1", incoming, 1, args.alt_port)
         if "held1" in ops:
             run("held2", incoming, 2, args.relay_port, not_boot=first)
-    ts = [threading.Thread(target=outs), threading.Thread(target=ins)]
+    ts = [] if args.held_plan == "none" else [threading.Thread(target=outs)] + ([threading.Thread(target=ins)] if args.held_plan == "overlap" else [])
     for t in ts:
         t.start()
     for t in ts:

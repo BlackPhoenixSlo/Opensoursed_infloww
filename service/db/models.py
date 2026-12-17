@@ -2798,7 +2798,6 @@ class LoginSession(Base):
     issued_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = _ts_now()
     last_seen_at: Mapped[datetime] = _ts_now()
-    ip: Mapped[str | None] = mapped_column(String)
     country: Mapped[str | None] = mapped_column(String)
     user_agent: Mapped[str | None] = mapped_column(String(512))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime)

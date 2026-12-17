@@ -24,7 +24,7 @@ INDEX = "ix_chats_account_last_msg"
 OWED_A = [1, 2, 12]
 OWED_B = [101, 102]
 EXCLUDED_A = {3: "unread", 4: "head out", 5: "unsent", 6: "tip", 7: "muted", 8: "hidden",
-              9: ">7 days", 10: "restricted", 11: "head missing"}
+              9: ">7 days", 10: "restricted", 11: "head missing", 13: "gone"}
 
 
 def _seed() -> None:
@@ -43,6 +43,7 @@ def _seed() -> None:
         (A, 9): dict(mins=8 * 24 * 60),
         (A, 10): dict(mins=9, restricted=True),
         (A, 11): dict(mins=11, head=False),
+        (A, 13): dict(mins=12, gone=True),
         (B, 101): dict(mins=7),
         (B, 102): dict(mins=3 * 24 * 60),
         (B, 103): dict(mins=1, direction="out"),
@@ -57,7 +58,7 @@ def _seed() -> None:
                 head_id = fid * 10 + 1
                 if o.get("fan_row", True):
                     s.add(Fan(account_id=aid, fan_id=fid, of_display_name=f"Fan {fid}", of_username=f"u{fid}",
-                              is_muted=o.get("muted", False)))
+                              is_muted=o.get("muted", False), of_gone_at=at if o.get("gone") else None))
                 s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 10, direction="in",
                               body="older", created_at=at - timedelta(minutes=1)))
                 if o.get("head", True):
@@ -144,7 +145,7 @@ def case_multi_account_owed_union():
 def case_owed_false_shape_unchanged():
     res = _call(account_id=A)
     assert _fans(res)[:3] == [3, 4, 5], _fans(res)
-    assert len(res["list"]) == 11, _fans(res)
+    assert len(res["list"]) == 12, _fans(res)
     for r in res["list"]:
         assert set(r) == {"__accountId", "withUser", "lastMessage", "hasUnread", "unreadMessagesCount",
                           "isMutedNotifications"}, r
@@ -194,7 +195,7 @@ def case_coalesce_key_separates_owed_and_ai_replies_ignores_owed():
     finally:
         relay_coalesce.coalesce = orig
     assert keys[0] != keys[1], keys
-    assert _fans(owed) == OWED_A and len(plain["list"]) == 11, (_fans(owed), _fans(plain))
+    assert _fans(owed) == OWED_A and len(plain["list"]) == 12, (_fans(owed), _fans(plain))
     assert keys[2] == keys[3], keys
     assert ai_plain == ai_owed
 

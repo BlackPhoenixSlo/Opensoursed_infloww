@@ -14,7 +14,7 @@ from alembic.config import Config  # noqa: E402
 from db.models import Base  # noqa: E402
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "db/migrations"
-PREV, REV = "0195_funnel_user_id", "0196_login_sessions"
+PREV, MID, REV = "0195_funnel_user_id", "0196_login_sessions", "0197_login_sessions_drop_ip"
 
 
 def _shape(path):
@@ -64,11 +64,14 @@ def case_upgrade_and_downgrade():
         assert want[3] == ([("actors_valid_after", "DATETIME", 0)],) * 2, want[3]
         names = [c[0] for c in want[0]]
         for col in ("sid", "kind", "principal_id", "issued_ms", "created_at", "last_seen_at",
-                    "ip", "country", "user_agent", "revoked_at"):
+                    "country", "user_agent", "revoked_at"):
             assert col in names, (col, names)
+        assert "ip" not in names, names
         with engine.connect() as con:
             assert con.execute(sa.text("SELECT COUNT(*) FROM login_sessions")).scalar() == 0
             assert con.execute(sa.text("SELECT actors_valid_after FROM users")).scalar() is None
+        _alembic(url, command.downgrade, MID)
+        assert "ip" in {c["name"] for c in sa.inspect(engine).get_columns("login_sessions")}
         _alembic(url, command.downgrade, PREV)
         insp = sa.inspect(engine)
         assert "login_sessions" not in insp.get_table_names()
@@ -87,6 +90,53 @@ def case_skips_existing():
             con.execute(sa.text("CREATE TABLE alembic_version (version_num VARCHAR NOT NULL)"))
             con.execute(sa.text(f"INSERT INTO alembic_version VALUES ('{PREV}')"))
         _alembic(url, command.upgrade, REV)
+        engine.dispose()
+
+
+def case_drops_ip_keeps_rows():
+    with tempfile.TemporaryDirectory(prefix="login_sessions_drop_ip_") as tmp:
+        url = f"sqlite:///{Path(tmp) / 'a.db'}"
+        engine = sa.create_engine(url)
+        with engine.begin() as con:
+            con.execute(sa.text("CREATE TABLE users (id VARCHAR PRIMARY KEY)"))
+            con.execute(sa.text("CREATE TABLE chatters (id VARCHAR PRIMARY KEY)"))
+            con.execute(sa.text("CREATE TABLE alembic_version (version_num VARCHAR NOT NULL)"))
+            con.execute(sa.text(f"INSERT INTO alembic_version VALUES ('{PREV}')"))
+        _alembic(url, command.upgrade, MID)
+        with engine.begin() as con:
+            con.execute(sa.text("INSERT INTO login_sessions (sid, kind, principal_id, issued_ms, ip, country) "
+                                "VALUES ('s1', 'user', 'u1', 1, '203.0.113.9', 'XX')"))
+        _alembic(url, command.upgrade, REV)
+        insp = sa.inspect(engine)
+        assert "ip" not in {c["name"] for c in insp.get_columns("login_sessions")}
+        with engine.connect() as con:
+            assert con.execute(sa.text("SELECT sid, country FROM login_sessions")).all() == [("s1", "XX")]
+        assert "uq_login_sessions_principal_issued" in {i["name"] for i in insp.get_indexes("login_sessions")}
+        engine.dispose()
+
+
+def case_boot_catchup_drops_ip_without_alembic():
+    from db.schema_catchup import catch_up_schema
+
+    with tempfile.TemporaryDirectory(prefix="login_sessions_catchup_") as tmp:
+        engine = sa.create_engine(f"sqlite:///{Path(tmp) / 'a.db'}")
+        Base.metadata.create_all(engine)
+        with engine.begin() as con:
+            con.execute(sa.text("ALTER TABLE login_sessions ADD COLUMN ip VARCHAR"))
+            con.execute(sa.text("INSERT INTO login_sessions (sid, kind, principal_id, issued_ms, ip, country) "
+                                "VALUES ('s1', 'user', 'u1', 1, '203.0.113.9', 'XX')"))
+        catch_up_schema(engine, perf=False)
+        insp = sa.inspect(engine)
+        assert "ip" not in {c["name"] for c in insp.get_columns("login_sessions")}
+        assert "uq_login_sessions_principal_issued" in {i["name"] for i in insp.get_indexes("login_sessions")}
+        with engine.connect() as con:
+            assert con.execute(sa.text("SELECT sid, principal_id, country FROM login_sessions")).all() == [
+                ("s1", "u1", "XX")]
+            before = con.execute(sa.text("SELECT sql FROM sqlite_master WHERE tbl_name = 'login_sessions'")).all()
+        catch_up_schema(engine, perf=False)
+        with engine.connect() as con:
+            assert con.execute(sa.text("SELECT sql FROM sqlite_master WHERE tbl_name = 'login_sessions'")).all() == before
+            assert con.execute(sa.text("SELECT sid, country FROM login_sessions")).all() == [("s1", "XX")]
         engine.dispose()
 
 

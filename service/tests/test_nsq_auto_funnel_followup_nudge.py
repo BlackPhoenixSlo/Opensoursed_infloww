@@ -183,8 +183,8 @@ async def case_reply_mass_funnel_batches_discover_facts_and_caches_steps():
 
     read_cache.invalidate_all()
     with _capture_sql() as cache_stmts:
-        s1 = await reply_mass_funnel._load_funnel_steps(fn_id)
-        s2 = await reply_mass_funnel._load_funnel_steps(fn_id)
+        s1 = await reply_mass_funnel._load_funnel_steps(fn_id, aid)
+        s2 = await reply_mass_funnel._load_funnel_steps(fn_id, aid)
         m1 = await reply_mass_funnel._load_account_media(fn_id, aid)
         m2 = await reply_mass_funnel._load_account_media(fn_id, aid)
     assert s1 == steps and s2 == steps and m1 == m2
@@ -199,7 +199,7 @@ async def case_reply_mass_funnel_batches_discover_facts_and_caches_steps():
             update(MassMessageFunnel).where(MassMessageFunnel.id == fn_id)
             .values(steps_json=json.dumps(new_steps))
         )
-    assert await reply_mass_funnel._load_funnel_steps(fn_id) == new_steps
+    assert await reply_mass_funnel._load_funnel_steps(fn_id, aid) == new_steps
 
 
 async def case_send_followup_batches_writes_and_skips_unchanged_rows():

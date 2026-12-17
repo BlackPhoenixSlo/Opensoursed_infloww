@@ -23,7 +23,8 @@ def owed_filter(stmt, now: datetime):
         Message.is_unsent.is_(False),
         Message.is_tip.is_(False),
         ~exists(select(muted.fan_id).where(
-            muted.account_id == Chat.account_id, muted.fan_id == Chat.fan_id, muted.is_muted.is_(True),
+            muted.account_id == Chat.account_id, muted.fan_id == Chat.fan_id,
+            muted.is_muted.is_(True) | muted.of_gone_at.isnot(None),
         ).correlate(Chat)),
         ~exists(select(SkipList.fan_id).where(
             SkipList.account_id == Chat.account_id, SkipList.fan_id == Chat.fan_id,

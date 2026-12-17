@@ -191,3 +191,13 @@ def test_seamless_cut_markout_patches_real_overlap_swap(tmp_path):
     text = out.read_text()
     assert 'render relay-alt,app-alt || drop_temp "mark-out of $RELAY/$APP failed" 1' not in text
     assert 'predrain "$RELAY" || keep_temp "predrain of $RELAY did not finish"' in text
+
+
+def test_seamless_tickless_leader_boot_counts_only_inside_the_load_window(tmp_path, capsys):
+    def run(at: str, gone: str, sub: str) -> str:
+        a = stack(tmp_path / sub, GOOD)
+        (Path(a[1]) / "z.log").write_text("\n".join([line(at, "acquired", "Z"), line(gone, "released", "Z")]) + "\n")
+        report.main(a + ["--handovers", "1"])
+        return capsys.readouterr().out
+    assert "verdict=pass" in run("04:00:00", "04:00:01", "pre")
+    assert "leader boot(s) without gated ticks: Z" in run("04:00:06", "04:00:07", "in")

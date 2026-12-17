@@ -9,17 +9,15 @@ import { useFreshnessSelect } from "@/hooks/useCreatorFreshness";
 import * as ageClock from "@/lib/ageClock";
 import { EMPTY_FRESHNESS, of } from "@/lib/creatorFreshness";
 import type { AccountMeta } from "@/lib/relay";
-import { sessionConnectivity } from "@/lib/sessionConnectivity";
 
 const sameMark = (a: LiveMark | null, b: LiveMark | null) =>
   a === b || (!!a && !!b && a.kind === b.kind && a.text === b.text && a.title === b.title);
 
 export function useLiveMark(
-  account: Pick<AccountMeta, "id" | "session_dead_at" | "has_session" | "is_active">,
+  account: Pick<AccountMeta, "id" | "session_dead_at">,
 ): LiveMark | null {
-  const isDead = !!sessionConnectivity(account)?.dead;
   return useFreshnessSelect(
-    (state) => liveMark(of(state, account.id), isDead, Date.now(), ageClock.relayOffset()),
+    (state) => liveMark(of(state, account.id), account, Date.now(), ageClock.relayOffset()),
     { same: sameMark, clock: true, server: null },
   );
 }

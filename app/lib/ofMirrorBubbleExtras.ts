@@ -99,20 +99,47 @@ export function bindBubbleExtras(doc: Document, ctx: BubbleExtrasContext): () =>
     ev.stopPropagation();
     extra(btn);
   };
-  const redraws = doc.defaultView ? new doc.defaultView.MutationObserver(() => draw()) : null;
+  const hostDoc = typeof document !== "undefined" && document !== doc ? document : null;
+  const isHidden = () => doc.visibilityState === "hidden" || hostDoc?.visibilityState === "hidden";
+  const redraws = doc.defaultView ? new doc.defaultView.MutationObserver(() => { if (!isHidden()) draw(); }) : null;
   const draw = () => {
     drawExtras();
     redraws?.takeRecords();
   };
-  draw();
-  const ticker = doc.defaultView?.setInterval(draw, 1000);
+  let ticker: ReturnType<Window["setInterval"]> | undefined;
+  const startTicker = () => {
+    if (ticker !== undefined || !bound || isHidden()) return;
+    ticker = doc.defaultView?.setInterval(draw, 1000);
+  };
+  const stopTicker = () => {
+    if (ticker === undefined) return;
+    doc.defaultView?.clearInterval(ticker);
+    ticker = undefined;
+  };
+  const onVisibilityChange = () => {
+    if (!bound) return;
+    if (isHidden()) {
+      stopTicker();
+    } else if (ticker === undefined) {
+      draw();
+      startTicker();
+    }
+  };
+  if (!isHidden()) {
+    draw();
+    startTicker();
+  }
+  doc.addEventListener("visibilitychange", onVisibilityChange);
+  hostDoc?.addEventListener("visibilitychange", onVisibilityChange);
   redraws?.observe(doc.querySelector(".b-chat__messages-wrapper") ?? doc.body, { childList: true, subtree: true });
   doc.addEventListener("click", onClick, true);
   return () => {
     bound = false;
     confirming?.close();
     confirming = null;
-    doc.defaultView?.clearInterval(ticker);
+    stopTicker();
+    doc.removeEventListener("visibilitychange", onVisibilityChange);
+    hostDoc?.removeEventListener("visibilitychange", onVisibilityChange);
     redraws?.disconnect();
     doc.removeEventListener("click", onClick, true);
     doc.querySelectorAll(`[${EXTRAS}]`).forEach((b) => b.remove());

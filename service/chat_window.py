@@ -28,10 +28,6 @@ def provisional_window(aid: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def drop_chat_window(aid: str) -> None:
-    relay_cache.invalidate("list_chats", aid, match=lambda key: key == unread_total_decide.WINDOW_KEY, keep_held=True)
-
-
 def drop_other_chat_lists(aid: str) -> None:
     relay_cache.invalidate("list_chats", aid, match=lambda key: key != unread_total_decide.WINDOW_KEY, keep_held=True)
 

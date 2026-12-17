@@ -17,9 +17,9 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 | 9 | C99 | 1 PR | Tracking redirect: don't await click INSERT+UPDATE before 302; reuse sqlite conn + pooled httpx | p99 redirect ms under write lock | done #2764 |
 | 10 | C94 | 1 PR | Bio page assets served `max-age=0`, no gzip/ETag: cache headers + gzip | bytes first + repeat visit | done #2774 |
 | 11 | C82 | 1 PR | `top_tippers` with `employee_id` joins messages without fan_id (same bug as #2451) | EXPLAIN + ms on whale seed | done #2699 |
-| 15 | C41 | 1 PR | Mirror chat 1 Hz DOM scan keeps running when hidden: gate on visibility | scans/min hidden | open |
-| 16 | C31 | 1 PR | `/admin/agency-notifications` no ETag; dead sessions over-fetch | bytes per poll before→after | open |
-| 17 | C77 | 1 PR | `useGrowth`→`createPromotionForm`→`ofMirrorOffers` pulls mirror writes into growth routes: split import | gz KB on growth + smart-messages | open |
+| 15 | C41 | 1 PR | Mirror chat 1 Hz DOM scan keeps running when hidden: gate on visibility | scans/min hidden | done #2803 |
+| 16 | C31 | 1 PR | `/admin/agency-notifications` no ETag; dead sessions over-fetch | bytes per poll before→after | done #2808 |
+| 17 | C77 | 1 PR | `useGrowth`→`createPromotionForm`→`ofMirrorOffers` pulls mirror writes into growth routes: split import | gz KB on growth + smart-messages | done #2820 |
 | 18 | C84 | 1 PR | per-fan-data `limit=2000` unpaginated + lifetime GROUP BY: paginate | ms + bytes on whale fan | open |
 | 19 | C69 | 1 PR | inbound_describe refusals not persisted → same media re-described: persist refusal | describe calls on repeat media | open |
 | 20 | C21 | 1 PR | `cell_notices` reads SQLite every 2 s per Data Cell: event/longer interval | reads/min idle | open |

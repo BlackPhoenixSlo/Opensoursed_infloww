@@ -57,7 +57,8 @@ function Wrap({ children }: { children: ReactNode }) {
 }
 
 const modal = (onClose = vi.fn()) => {
-  render(<SaveToListsModal accountId={ACCT} fanId={7} states={STATES} onClose={onClose} />, { wrapper: Wrap });
+  qc.setQueryData(ofUserFullKey(ACCT, 7), { id: 7, listsStates: STATES });
+  render(<SaveToListsModal accountId={ACCT} fanId={7} onClose={onClose} />, { wrapper: Wrap });
   return { user: userEvent.setup(), onClose, dialog: screen.getByRole("dialog", { name: "Save to lists" }) };
 };
 const row = (name: string) => screen.getByRole("checkbox", { name: new RegExp(`^${name}`) });
@@ -184,6 +185,57 @@ describe("SaveToListsModal", () => {
     expect(await within(dialog).findByRole("alert")).toBeTruthy();
     expect(relayPost.mock.calls.map(([p]) => p)).toEqual(["/api/of/v2/lists"]);
     expect(within(dialog).queryByRole("checkbox", { name: /^Whales proof/ })).toBeNull();
+  });
+
+  it("a custom list the fan isn't in (missing from listsStates) comes from the folders, unchecked, and a click adds the fan", async () => {
+    relayGet.mockImplementation((path: string) => {
+      if (path.startsWith("/api/of/v2/chats/folders")) return Promise.resolve({ list: [{ id: 60, name: "Whales", canAddUsers: true, users: [{ id: 8 }] }] });
+      if (path.startsWith("/api/of/v2/lists?")) return Promise.resolve({ list: LISTS, hasMore: false });
+      return Promise.resolve({});
+    });
+    const { user } = modal();
+    const whales = await screen.findByRole("checkbox", { name: /^Whales/ });
+    expect(whales.getAttribute("aria-checked")).toBe("false");
+    await user.click(whales);
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/api/of/v2/lists/60/users/7", undefined, { accountId: ACCT }));
+  });
+
+  it("shows loading while the fan's lists load and the error when they fail; Create and folder rows wait for the lists", async () => {
+    let fan!: { reject: (e: Error) => void };
+    relayGet.mockImplementation((path: string) => {
+      if (path === "/api/of/v2/users/7") return new Promise((_res, reject) => { fan = { reject }; });
+      if (path.startsWith("/api/of/v2/chats/folders")) return Promise.resolve({ list: [{ id: 60, name: "Whales", canAddUsers: true, users: [] }] });
+      if (path.startsWith("/api/of/v2/lists?")) return Promise.resolve({ list: LISTS, hasMore: false });
+      return Promise.resolve({});
+    });
+    render(<SaveToListsModal accountId={ACCT} fanId={7} onClose={vi.fn()} />, { wrapper: Wrap });
+    const user = userEvent.setup();
+    const dialog = screen.getByRole("dialog", { name: "Save to lists" });
+    expect(within(dialog).getByText("Loading lists…")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "New list" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "List name" }), "VIP{Enter}");
+    expect(within(dialog).getByRole("button", { name: "Create" })).toBeDisabled();
+    await waitFor(() => expect(relayGet.mock.calls.map(([p]) => String(p))).toContainEqual(expect.stringMatching(/^\/api\/of\/v2\/chats\/folders/)));
+    expect(within(dialog).queryByRole("checkbox", { name: /^Whales/ })).toBeNull();
+    fan.reject(new Error("OF down"));
+    expect(await within(dialog).findByText("Could not load lists: OF down")).toBeTruthy();
+    expect(within(dialog).queryByRole("checkbox", { name: /^Whales/ })).toBeNull();
+    expect(relayPost).not.toHaveBeenCalled();
+  });
+
+  it("+ New list with no id never picks an existing list that shares the name", async () => {
+    relayPost.mockResolvedValue({});
+    relayGet.mockImplementation((path: string) => {
+      if (path.startsWith("/api/of/v2/chats/folders")) return Promise.resolve({ list: [{ id: 70, name: "Whales", canAddUsers: true, users: [] }] });
+      if (path.startsWith("/api/of/v2/lists?")) return Promise.resolve({ list: [...LISTS, { id: 70, name: "Whales" }], hasMore: false });
+      return Promise.resolve({});
+    });
+    const { user, dialog } = modal();
+    await screen.findByRole("checkbox", { name: /^Whales/ });
+    await user.click(within(dialog).getByRole("button", { name: "New list" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "List name" }), "Whales{Enter}");
+    expect(await within(dialog).findByText("Could not create Whales: no list id came back")).toBeTruthy();
+    expect(relayPost.mock.calls.map(([p]) => p)).toEqual(["/api/of/v2/lists"]);
   });
 
   it("Close and Esc close", async () => {

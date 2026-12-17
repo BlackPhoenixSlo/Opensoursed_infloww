@@ -17,13 +17,18 @@ _UQ_USER_NAME = "uq_mass_message_funnels_user_name"
 _UQ_GLOBAL_NAME = "uq_mass_message_funnels_global_name"
 
 _BACKFILL_SQL = (
-    "UPDATE mass_message_funnels SET user_id = ("
-    "SELECT MIN(ua.user_id) FROM user_accounts ua WHERE ua.account_id IN ("
+    "UPDATE OR IGNORE mass_message_funnels SET user_id = ("
+    "SELECT MIN(ua.user_id) FROM user_accounts ua JOIN users u ON u.id = ua.user_id "
+    "WHERE NOT u.is_admin AND ua.account_id IN ("
     "SELECT mr.account_id FROM mass_runs mr WHERE mr.funnel_id = mass_message_funnels.id "
     "UNION SELECT fm.account_id FROM funnel_account_media fm WHERE fm.funnel_id = mass_message_funnels.id"
     ") HAVING COUNT(DISTINCT ua.user_id) = 1"
     ") WHERE user_id IS NULL"
 )
+
+
+def backfill(conn) -> int:
+    return conn.execute(sa.text(_BACKFILL_SQL)).rowcount or 0
 
 
 def _has_global_name_unique(insp) -> bool:
@@ -46,7 +51,7 @@ def upgrade() -> None:
         op.add_column(_TABLE, sa.Column(_COL, sa.String, nullable=True))
     op.create_index(_IDX, _TABLE, [_COL], if_not_exists=True)
     if insp.has_table("user_accounts"):
-        bind.execute(sa.text(_BACKFILL_SQL))
+        backfill(bind)
     insp = sa.inspect(bind)
     if _has_global_name_unique(insp):
         with op.batch_alter_table(_TABLE, recreate="always") as batch_op:

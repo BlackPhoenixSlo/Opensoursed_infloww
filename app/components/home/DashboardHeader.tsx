@@ -248,7 +248,7 @@ export function DashboardPeriodTabs() {
       aria-label="Period"
       value={period}
       onChange={pick}
-      options={PERIOD_TABS.map((t) => ({ value: t.period, label: <span data-control={t.key}>{t.labels[0]}</span> }))}
+      options={PERIOD_TABS.map((t) => ({ value: t.period, label: <span data-track="dash-period" data-control={t.key}>{t.labels[0]}</span> }))}
       className={cn(
         "w-full md:w-auto max-md:*:flex-1 max-md:*:px-1 md:*:mr-[5px] md:*:last:mr-0",
         "[&>button:hover]:text-accent [&>button[aria-checked=false]:hover]:bg-bg-elev-2/60",

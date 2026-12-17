@@ -10,6 +10,7 @@ import asyncio  # noqa: E402
 import inspect  # noqa: E402
 import re  # noqa: E402
 import time  # noqa: E402
+import types  # noqa: E402
 import uuid  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from collections import Counter  # noqa: E402
@@ -65,6 +66,9 @@ def _reset(cap_s: float = 0.4, release_s: float = 120.0, floor_s: float = 0.1) -
         relay_drain._release.cancel()
     relay_drain._state, relay_drain._drained, relay_drain._waited_s = "idle", False, 0.0
     relay_drain._wait = relay_drain._release = None
+    if relay_drain._cut is not None:
+        relay_drain._cut.cancel()
+    relay_drain._cut, relay_drain._out_at, relay_drain._routed_at = None, None, 0.0
 
 
 def _client(host: str = "127.0.0.1") -> httpx.AsyncClient:
@@ -181,6 +185,65 @@ async def case_repeat_post_is_idempotent() -> None:
     assert first.json()["waited_s"] == second.json()["waited_s"] == third.json()["waited_s"]
     assert again < 0.3, f"POST after drained waited again: {again:.2f}s"
     assert status["state"] == "drained" and status["drained"] is True, status
+
+
+def _sub() -> types.SimpleNamespace:
+    import events
+    sub = types.SimpleNamespace(cut=False)
+    events._subs[object()] = sub
+    return sub
+
+
+async def case_sse_cut_only_after_caddy_marks_out_and_routed_traffic_stops() -> None:
+    import events
+    _reset(cap_s=0.1)
+    relay_drain.CUT_QUIET_S, relay_drain.CUT_OUT_S = 0.5, 0.3
+    events._subs.clear()
+    try:
+        sub = _sub()
+        async with _client() as c:
+            assert (await c.get("/readyz?oi_cell=s002")).status_code == 200
+            await c.post(PATH)
+            assert (await c.get("/readyz")).status_code == 503
+            await asyncio.sleep(1.0)
+            assert not sub.cut, "cut without a Caddy mark-out"
+            assert (await c.get("/readyz?oi_cell=s002")).status_code == 503
+            for _ in range(5):
+                await c.get("/admin/chats/recent")
+                await asyncio.sleep(0.2)
+            assert not sub.cut, "cut while Caddy still routes here"
+            await asyncio.sleep(1.0)
+            assert sub.cut, "not cut after mark-out + quiet"
+            late = _sub()
+            await asyncio.sleep(0.6)
+            assert late.cut, "a stream opened after the cut stays on the drained relay"
+    finally:
+        events._subs.clear()
+        relay_drain.CUT_QUIET_S, relay_drain.CUT_OUT_S = 1.0, 2.0
+        _reset()
+
+
+async def case_sse_cut_never_fires_after_release_or_when_not_draining() -> None:
+    import events
+    _reset(cap_s=0.1, release_s=0.2)
+    relay_drain.CUT_QUIET_S, relay_drain.CUT_OUT_S = 0.2, 0.2
+    events._subs.clear()
+    try:
+        sub = _sub()
+        async with _client() as c:
+            assert (await c.get("/readyz?oi_cell=s002")).status_code == 200
+            await asyncio.sleep(0.5)
+            assert not sub.cut and relay_drain._out_at is None
+            await c.post(PATH)
+            await asyncio.sleep(0.5)
+            assert relay_drain._state == "released", relay_drain.status()
+            assert (await c.get("/readyz?oi_cell=s002")).status_code == 200
+            await asyncio.sleep(0.5)
+        assert not sub.cut and relay_drain._cut.done()
+    finally:
+        events._subs.clear()
+        relay_drain.CUT_QUIET_S, relay_drain.CUT_OUT_S = 1.0, 2.0
+        _reset()
 
 
 class _FakeOF:

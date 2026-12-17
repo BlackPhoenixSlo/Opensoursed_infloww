@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -15,12 +16,18 @@ log = logging.getLogger(__name__)
 
 PATH = "/_local/drain"
 RELEASE_S = float(os.environ.get("RELAY_PREDRAIN_RELEASE_S", "120"))
+CUT_QUIET_S = 1.0
+CUT_OUT_S = 2.0
+CUT_TICK_S = 0.25
 
 _state = "idle"
 _drained = False
 _waited_s = 0.0
 _wait: asyncio.Task | None = None
 _release: asyncio.TimerHandle | None = None
+_cut: asyncio.Task | None = None
+_out_at: float | None = None
+_routed_at = 0.0
 
 
 def status() -> dict:
@@ -62,8 +69,19 @@ async def _with_ledger() -> dict:
     return {**status(), "ledger_claims": claimed}
 
 
+async def _cut_sse() -> None:
+    import events
+    while draining():
+        now = time.monotonic()
+        if _out_at is not None and now - _out_at >= CUT_OUT_S and now - _routed_at >= CUT_QUIET_S:
+            n = events.cut_streams()
+            if n:
+                log.warning("relay_predrain sse_cut streams=%d out_s=%.1f", n, now - _out_at)
+        await asyncio.sleep(CUT_TICK_S)
+
+
 async def drain() -> dict:
-    global _state, _drained, _wait, _release
+    global _state, _drained, _wait, _release, _cut, _out_at
     if _state == "drained" and _release is not None:
         _release.cancel()
         _release = asyncio.get_running_loop().call_later(RELEASE_S, _release_claims)
@@ -71,13 +89,25 @@ async def drain() -> dict:
         ax.stop_claiming(final=False)
         _state, _drained = "draining", False
         _wait = asyncio.create_task(_run())
+        _out_at = None
+        _cut = asyncio.create_task(_cut_sse())
     if _wait is not None and not _wait.done():
         await asyncio.shield(_wait)
     return status()
 
 
 async def relay_drain_hook(request: Request, call_next) -> Response:
-    if request.url.path != PATH:
+    global _out_at, _routed_at
+    path = request.url.path
+    if path != PATH:
+        if path == "/readyz":
+            resp = await call_next(request)
+            # Only Caddy's health probe names oi_cell; its 503 is the mark-out, and every route re-probes within CUT_OUT_S.
+            if resp.status_code == 503 and _out_at is None and draining() and "oi_cell" in request.query_params:
+                _out_at = time.monotonic()
+            return resp
+        if path != "/livez":
+            _routed_at = time.monotonic()
         return await call_next(request)
     if not _local(request):
         return JSONResponse({"detail": "forbidden"}, status_code=403)

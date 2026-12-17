@@ -95,16 +95,16 @@ async def _owed(aid: str) -> list[int]:
 
 
 class Env:
-    def __init__(self, aid: str, fans: list[int], *, gap: float = 0.0, live: bool = True):
-        self.aid, self.fans, self.gap, self.live = aid, fans, gap, live
+    def __init__(self, aid: str, fans: list[int], *, gap: float = 0.0, idle: float = 0.0, live: bool = True):
+        self.aid, self.fans, self.gap, self.idle, self.live = aid, fans, gap, idle, live
         self.fake = FakeOF()
         self.logs = Logs()
 
     async def __aenter__(self):
         await _seed(self.aid, self.fans, self.fake)
-        self.real = (ax._make_client, ov.PEEK_GAP_S)
+        self.real = (ax._make_client, ov.PEEK_GAP_S, ov.IDLE_GAP_S)
         ax._make_client = lambda _aid: self.fake
-        ov.PEEK_GAP_S = self.gap
+        ov.PEEK_GAP_S, ov.IDLE_GAP_S = self.gap, self.idle
         ov._confirmed.clear()
         ov._retry_at.clear()
         ov._next_at.clear()
@@ -117,7 +117,7 @@ class Env:
         return self
 
     async def __aexit__(self, *exc):
-        ax._make_client, ov.PEEK_GAP_S = self.real
+        ax._make_client, ov.PEEK_GAP_S, ov.IDLE_GAP_S = self.real
         of_ws.unregister_pump(self.aid)
         of_pacing._last_user.pop(self.aid, None)
         lg = logging.getLogger("of-relay.owe_verify")
@@ -158,6 +158,24 @@ async def case_one_peek_per_creator_per_gap_and_every_read_peeks():
         await e.ticks(1)
         assert e.fake.calls == [21, 22], e.fake.calls
         assert all(e.fake.peeks) and set(e.fake.walks) == {"owe_verify"}, (e.fake.peeks, e.fake.walks)
+
+
+async def case_idle_creator_queries_suspects_once_per_idle_gap():
+    assert ov.IDLE_GAP_S >= 30.0, ov.IDLE_GAP_S
+    real, queries = ov._suspects, []
+
+    async def spy(aid):
+        queries.append(aid)
+        return await real(aid)
+    ov._suspects = spy
+    try:
+        for aid, fans in (("ov_idle_none", []), ("ov_idle_seen", [24])):
+            async with Env(aid, fans, idle=ov.IDLE_GAP_S) as e:
+                await e.ticks(20)
+                assert e.fake.calls == fans, (aid, e.fake.calls)
+                assert queries.count(aid) == len(fans) + 1, (aid, queries)
+    finally:
+        ov._suspects = real
 
 
 async def case_at_most_ten_newest_suspects_per_creator():
@@ -284,6 +302,8 @@ async def case_caches_only_a_head_the_response_showed():
         assert sorted(e.fake.calls) == [94, 95], e.fake.calls
         assert 94 not in ov._confirmed.get(aid, {}) and 95 not in ov._confirmed.get(aid, {}), ov._confirmed
         assert {94, 95} <= set(ov._retry_at.get(aid, {})), ov._retry_at
+        assert {f"owe_verify account={aid} fan={f} verdict=unverified" for f in (94, 95)} <= set(e.logs.lines), \
+            e.logs.lines
 
 
 def case_registered_as_background_loop():

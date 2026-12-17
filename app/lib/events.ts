@@ -27,8 +27,13 @@ type Listener = (e: EventEnvelope, rawType: string) => void;
 type StateFn = (connected: boolean) => void;
 export interface StreamChange { connected: boolean; accounts: readonly string[] | null }
 
-export function ssePoll(liveMs: number, offlineMs: number): () => number {
-  return () => (eventBus.isConnected() ? liveMs : offlineMs);
+export function isDeadSessionError(err: unknown): boolean {
+  const status = typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
+  return status === 401 || status === 403;
+}
+
+export function ssePoll(liveMs: number, offlineMs: number): (q?: { state: { error: unknown } }) => number | false {
+  return (q) => (isDeadSessionError(q?.state.error) ? false : (eventBus.isConnected() ? liveMs : offlineMs));
 }
 
 interface Host {

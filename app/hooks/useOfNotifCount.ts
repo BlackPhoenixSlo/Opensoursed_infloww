@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { skipToken, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { initialMarkAll, markAllReducer } from "@/components/notificationBellReducer";
@@ -33,7 +33,7 @@ export function useOfNotifCount(accountId: string | null, staleMs = 30_000) {
     retry: false,
     ...gated,
   });
-  const counts = q.isError ? NO_COUNTS : parseNotifCounts(q.data);
+  const counts = useMemo(() => (q.isError ? NO_COUNTS : parseNotifCounts(q.data)), [q.isError, q.data]);
   return { count: tabCount(counts, ALL_FILTER), counts, refetch: q.refetch };
 }
 

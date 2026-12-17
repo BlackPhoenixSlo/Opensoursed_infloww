@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useChatter } from "@/contexts/ChatterContext";
 import { useUser } from "@/contexts/UserContext";
 import { CONSENT_FIX_HREF } from "@/lib/chatSlots";
-import { ssePoll } from "@/lib/events";
+import { isDeadSessionError, ssePoll } from "@/lib/events";
 import { relay } from "@/lib/relay";
 
 export const AGENCY_NOTIFICATIONS_KEY = ["agency-notifications"] as const;
@@ -32,6 +32,7 @@ export function useAgencyList(enabled: boolean) {
     queryKey: AGENCY_NOTIFICATIONS_KEY,
     queryFn: () => relay.get<AgencyListResp>("/admin/agency-notifications?limit=30"),
     refetchInterval: ssePoll(300_000, 60_000),
+    retry: (failures, err) => failures < 1 && !isDeadSessionError(err),
     staleTime: 30_000,
     enabled,
   });

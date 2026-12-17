@@ -21,7 +21,7 @@ export default function MobileSidebarDrawer({
   return (
     <Dialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <Dialog.Portal forceMount>
-        <Dialog.Overlay ref={backdropRef} className="pop-backdrop lg:hidden fixed inset-0 z-40 bg-black/50" />
+        <Dialog.Overlay ref={backdropRef} data-track="dialog-backdrop" className="pop-backdrop lg:hidden fixed inset-0 z-40 bg-black/50" />
         <Dialog.Content
           ref={drawerRef}
           id={id}

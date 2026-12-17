@@ -40,6 +40,7 @@ import { accountPlatform, type AccountPlatform } from "@/lib/platform";
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
 import { waitCauses } from "@/lib/perfSpans";
 import { directIds, markDirect, markUnknown, seenNow, unknownIds, useUnknownAccounts, type Seen } from "@/lib/unknownAccounts";
+import { extendQueryResult } from "@/lib/extendQueryResult";
 import { useAccounts, usePlatformAccounts } from "./useAccounts";
 import { useAccountPlatform } from "./useCan";
 import { cachedAccountRow, useRosterRef, type RosterSourceLike } from "./useAccountRow";
@@ -986,8 +987,7 @@ export function useChatList(params: ChatListParams = {}) {
     });
   }, [q]);
 
-  return {
-    ...q,
+  return extendQueryResult(q, {
     keyHash,
     data: rows,
     grey,
@@ -1011,5 +1011,5 @@ export function useChatList(params: ChatListParams = {}) {
     canUseSeed: q.isPending && !gated,
     unknownAccount,
     unreadClicked,
-  };
+  });
 }

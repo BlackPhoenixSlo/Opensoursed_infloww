@@ -1646,6 +1646,16 @@ describe("PopNotif on Messages Pro / Focus", () => {
       expect(mockPlayAlertOnce).not.toHaveBeenCalled();
     });
 
+    it.each([["0", "Turn off with PopNotif (top right)"], ["1", "Turn off in Settings → Preferences"]])(
+      "chat toggles in Settings %s: the card's title names where to turn it off", async (flag, title) => {
+        vi.stubEnv("NEXT_PUBLIC_CHAT_TOGGLES_IN_SETTINGS", flag);
+        setInboxPicks({ "200": 1 });
+        const { container, qc } = renderToaster(await loadScreen());
+        qc.setQueryData(["split-inbox", "200"], splitOf("200"));
+        subOn("200", 9603, 790);
+        await waitFor(() => expect(cards(container).map((c) => c.title)).toEqual([title]));
+      });
+
     it.each([
       ["a fan outside the picked split", () => setInboxPicks({ "200": 1 }), 791],
       ["a Creator outside the chatter's model group", () => setModelGroup("100"), 790],

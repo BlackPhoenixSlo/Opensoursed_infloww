@@ -1009,15 +1009,36 @@ describe("capture.stats additions, frame scripts, cache.persist", () => {
   });
 
   it.each([
-    ["extension", "chrome-extension://abcdef/PrivateExtension.js"],
-    ["blob", `blob:${ORIGIN}/0b1c2d3e-aaaa-bbbb-cccc-123456789abc`],
-    ["data", "data:text/javascript,alert(1)"],
-    ["inline (page URL)", `${ORIGIN}/messages-pro/7/fan_handle`],
-    ["no URL", ""],
-  ])("LoAF script from %s → external.js, no function name", async (_, sourceURL) => {
+    ["extension", "chrome-extension://abcdef/PrivateExtension.js", "external.js", undefined],
+    ["blob", `blob:${ORIGIN}/0b1c2d3e-aaaa-bbbb-cccc-123456789abc`, "external.js", undefined],
+    ["data", "data:text/javascript,alert(1)", "external.js", undefined],
+    ["inline (page URL)", `${ORIGIN}/messages-pro/7/fan_handle`, "inline.js", "inv_on_click"],
+    ["no URL", "", "anonymous.js", "inv_on_click"],
+  ])("LoAF script from %s → %s without leaking sourceFunctionName", async (_, sourceURL, wantFile, wantFn) => {
     const f = await load();
-    const entry = { scripts: [{ duration: 60, sourceURL, sourceFunctionName: "someFanHandle", invokerType: "classic-script" }] } as unknown as PerformanceEntry;
-    expect(f.topScripts(entry)).toEqual({ s1File: "external.js", s1Fn: undefined, s1Inv: "classic-script", s1Ms: 60 });
+    const entry = { scripts: [{ duration: 60, sourceURL, sourceFunctionName: "someFanHandle", invoker: "BUTTON#fan_secret.onclick", invokerType: "classic-script" }] } as unknown as PerformanceEntry;
+    expect(f.topScripts(entry)).toEqual({ s1File: wantFile, s1Fn: wantFn, s1Inv: "classic-script", s1Ms: 60 });
+  });
+
+  it("LoAF normalizes bound/async/method fn names and falls back to allowlisted invoker tokens with zero PII", async () => {
+    const f = await load();
+    const entry = {
+      scripts: [
+        { duration: 90, sourceURL: `${STATIC}/a.js`, sourceFunctionName: "bound dispatchEvent", invoker: "DIV#secret.onclick", invokerType: "event-listener" },
+        { duration: 70, sourceURL: `${STATIC}/b.js`, sourceFunctionName: "", invoker: "TimerHandler:setTimeout", invokerType: "user-callback" },
+        { duration: 50, sourceURL: "", sourceFunctionName: "secretFanName", invoker: "FrameRequestCallback", invokerType: "user-callback" },
+      ],
+    } as unknown as PerformanceEntry;
+    expect(f.topScripts(entry)).toEqual({
+      s1File: "a.js", s1Fn: "dispatchEvent", s1Inv: "event-listener", s1Ms: 90,
+      s2File: "b.js", s2Fn: "inv_setTimeout", s2Inv: "user-callback", s2Ms: 70,
+      s3File: "anonymous.js", s3Fn: "inv_rAF", s3Inv: "user-callback", s3Ms: 50,
+    });
+    expect(f.invokerToken("DIV#Sentinel_Q7.onpointerdown")).toBe("inv_on_pointerdown");
+    expect(f.invokerToken("Window.onstorage")).toBe("inv_Window_storage");
+    expect(f.invokerToken("MessagePort.onmessage")).toBe("inv_MessagePort");
+    expect(f.invokerToken("EventSource.onmessage")).toBe("inv_EventSource");
+    expect(f.invokerToken("CustomThing#Sentinel_Q7.onweird")).toBeUndefined();
   });
 
   it("cache.persist: at most once per 5 min, at once when a write took > 50 ms; nothing before start", async () => {

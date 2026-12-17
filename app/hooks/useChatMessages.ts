@@ -4,6 +4,8 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { extendQueryResult } from "@/lib/extendQueryResult";
+
 import { relay, type OFMessage, type OFMessagesResp } from "@/lib/relay";
 import { registerIdentityReset } from "@/lib/identityReset";
 import { compareFanIds, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
@@ -351,8 +353,8 @@ export function useChatMessages({
 
   const prefetchHead = ridesPrefetch ? heads.get(`${accountId}:${fanId}`) : undefined;
   const staleMs = prefetchWindowMs ?? STALE_MS;
-  return {
-    ...query,
+  void query.isError;
+  return extendQueryResult(query, {
     loadOlder,
     olderCursor,
     hasOlder: pagerHasOlder(pager),
@@ -365,7 +367,7 @@ export function useChatMessages({
     reconcileLocal,
     failLocal,
     dropLocal,
-  };
+  });
 }
 
 function trimLeftThread(qc: QueryClient, accountId: string, fanId: FanId): void {

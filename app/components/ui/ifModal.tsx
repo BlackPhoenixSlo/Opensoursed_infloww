@@ -183,7 +183,7 @@ export function IfModal({
           size === "editor" && "max-sm:h-[calc(100dvh-32px)]", className)}
       >
         {closable && (
-          <button type="button" aria-label="Close" onClick={onClose}
+          <button type="button" data-track="dialog-close" aria-label="Close" onClick={onClose}
             className="absolute right-4 top-4 grid h-6 w-6 place-items-center rounded text-muted hover:text-fg">
             <X className="h-4 w-4" aria-hidden />
           </button>
@@ -226,7 +226,7 @@ export function HbModal({ title, label, width = 600, footer, onClose, closable =
           <div className={cn("flex items-center justify-between gap-3 border-b px-4 pb-3", HB_HAIR)}>
             {title && <h2 id={titleId} className={cn("text-[24px] font-medium", HB_TEXT)}>{title}</h2>}
             {closable && (
-              <button type="button" aria-label="Close" onClick={onClose}
+              <button type="button" data-track="dialog-close" aria-label="Close" onClick={onClose}
                 className={cn("ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-[4px] hover:opacity-80", HB_TEXT)}>
                 <X className="h-5 w-5" aria-hidden />
               </button>
