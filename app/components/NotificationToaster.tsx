@@ -2,7 +2,7 @@
 
 
 import { memo, useEffect, useMemo } from "react";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { moreLabel } from "@/components/chat/msgNotif";
@@ -10,8 +10,8 @@ import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useAccessChangeNotices } from "@/hooks/useAccessChangeNotices";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
-import { ofProfileQuery, ownAvatar, pickAvatarUrl, type AccountAvatar } from "@/hooks/useAccountAvatar";
-import { splitInboxQueryOptions, type SplitInboxConfig, type SplitInboxResponse } from "@/lib/splitInbox";
+import { pickAvatarUrl, useAccountAvatars, type AccountAvatar } from "@/hooks/useAccountAvatar";
+import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { chatTogglesInSettings } from "@/lib/chatToggles";
 import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { proxyImage } from "@/lib/mediaUrl";
@@ -19,7 +19,7 @@ import { onNotice } from "@/lib/notices";
 import { onNotificationClick } from "@/lib/notificationLink";
 import { actionText, labelFor } from "@/lib/notifText";
 import { dispatchNotifCleared } from "@/lib/notifSettings";
-import { fanInboxGroup } from "@/lib/splitInbox";
+import { fanInboxGroup, type SplitInboxConfig } from "@/lib/splitInbox";
 import {
   TOAST_TTL_MS,
   dismissToast,
@@ -134,27 +134,6 @@ const ToastCard = memo(function ToastCard({
   return <div className="animate-toast-in">{body}</div>;
 });
 
-const profileStaleByAccount = new Map<string, (query: { state: { data?: AccountAvatar | null } }) => number>();
-const profileSelectByAccount = new Map<string, (profile: AccountAvatar | null) => AccountAvatar | null>();
-
-function profileStaleFor(id: string) {
-  let fn = profileStaleByAccount.get(id);
-  if (!fn) {
-    fn = (query) => (query.state.data && !ownAvatar(query.state.data, id) ? 0 : Infinity);
-    profileStaleByAccount.set(id, fn);
-  }
-  return fn;
-}
-
-function profileSelectFor(id: string) {
-  let fn = profileSelectByAccount.get(id);
-  if (!fn) {
-    fn = (profile) => ownAvatar(profile, id);
-    profileSelectByAccount.set(id, fn);
-  }
-  return fn;
-}
-
 function ToastStack() {
   const toasts = useToastStack();
   const qc = useQueryClient();
@@ -164,29 +143,9 @@ function ToastStack() {
     [toasts],
   );
   const accountIds = useMemo(() => (accountIdsKey ? accountIdsKey.split("\0") : []), [accountIdsKey]);
-  const splitQueryDefs = useMemo(
-    () => accountIds.map((id) => ({ ...splitInboxQueryOptions(id), enabled: false })),
-    [accountIds],
-  );
-  const profileQueryDefs = useMemo(
-    () => accountIds.map((id) => ({
-      ...ofProfileQuery(id),
-      enabled: false,
-      staleTime: profileStaleFor(id),
-      select: profileSelectFor(id),
-    })),
-    [accountIds],
-  );
-  const splitQueries = useQueries({ queries: splitQueryDefs });
-  const profileQueries = useQueries({ queries: profileQueryDefs });
+  const splitByAccount = useSplitInboxConfigs(accountIds, { enabled: false });
+  const profileByAccount = useAccountAvatars(accountIds, false);
   if (toasts.length === 0) return null;
-  const splitByAccount = new Map<string, SplitInboxConfig | null>();
-  const profileByAccount = new Map<string, AccountAvatar | null | undefined>();
-  accountIds.forEach((id, i) => {
-    const cfg = (splitQueries[i]?.data as SplitInboxResponse | undefined)?.config;
-    splitByAccount.set(id, cfg && typeof cfg.group_count === "number" ? cfg : null);
-    profileByAccount.set(id, profileQueries[i]?.data);
-  });
   const lanes = [
     { key: "bell", list: toasts.filter((t) => !t.pop) },
     { key: "pop", list: toasts.filter((t) => t.pop) },

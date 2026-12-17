@@ -616,7 +616,7 @@ describe("FanListFilters", () => {
     }
   });
 
-  it("highlights a clicked filter chip urgently while transitioning the parent list update", async () => {
+  it("marks a clicked filter chip pending, not active, until the parent list update commits", async () => {
     let release!: () => void;
     let blocked = true;
     const gate = new Promise<void>((r) => { release = () => { blocked = false; r(); }; });
@@ -669,10 +669,15 @@ describe("FanListFilters", () => {
     renderWithProviders(<Host />);
     const unread = screen.getByRole("button", { name: /Unread/ });
     fireEvent.click(unread);
-    expect(unread).toHaveAttribute("aria-pressed", "true");
+    expect(unread).toHaveAttribute("aria-pressed", "false");
+    expect(unread).toHaveAttribute("data-pending", "true");
+    expect(unread).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("list")).toHaveTextContent("all");
     expect(screen.queryByTestId("fallback")).toBeNull();
     await act(async () => { release(); await gate; });
     expect(screen.getByTestId("list")).toHaveTextContent("unread");
+    expect(unread).toHaveAttribute("aria-pressed", "true");
+    expect(unread).not.toHaveAttribute("data-pending");
   });
 });

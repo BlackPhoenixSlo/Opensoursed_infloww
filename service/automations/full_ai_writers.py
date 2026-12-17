@@ -491,18 +491,20 @@ def _chat_system(persona: str, need_block: str, call_him: str, style: str, good:
     stickers = f"\n\n{sticker_block}" if sticker_block else ""
     return (
         f"{persona}\n\n"
-        + ROLE + (SCENE_SELF if scene else SELF_GIVE if lead else SELF_BAN) + (f"{offers} " if offers else "") + READ_ALL
+        + ROLE + "\n\n"
         + f"{v.painful_texting + chr(10) + chr(10) if painful_on else ''}"
-        f"{need_block}{call_him}\n\n"
-        f"STYLE FOR THIS MESSAGE — {style}\n\n"
         f"HOW YOU TEXT (a real {persona_register_age(persona)}yo {v.texter_noun}, "
         "not an assistant):\n"
         + HOW_YOU_TEXT
         + (SCENE_NARRATION if scene else f"{NO_NARRATION_RULE}" + EXPLICIT_EARLY)
-        + f"{good}\n"
-        f"{guardrail}\n\n"
+        + f"\n{guardrail}\n\n"
         f"{BIO_CONSISTENCY_GUARDRAIL}"
-        f"{humanizer}{nonnative}{stickers}"
+        f"{humanizer}{nonnative}\n\n"
+        + (SCENE_SELF if scene else SELF_GIVE if lead else SELF_BAN) + (f"{offers} " if offers else "") + READ_ALL
+        + f"{need_block}{call_him}\n\n"
+        f"STYLE FOR THIS MESSAGE — {style}\n\n"
+        + f"{good}"
+        + f"{stickers}"
         + (f"\n\n{sell_block.strip()}\n\n" if sell_block else "\n\n")
         + (CONTRACT_OFFER if marker else CONTRACT)
         + (STICKER_EXCEPTION if sticker_block else "")

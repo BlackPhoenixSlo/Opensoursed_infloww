@@ -80,7 +80,7 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
   const activeId = scope.kind === "model" ? scope.accountId : null;
   const [switching, startSwitch] = useTransition();
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const shownActiveId = switching && pendingId !== null ? pendingId : activeId;
+  const targetId = switching && pendingId !== null ? pendingId : activeId;
   const pendingSwitch = useRef<{ accountId: string; fg: number } | null>(null);
   useLayoutEffect(() => {
     const p = pendingSwitch.current;
@@ -121,9 +121,15 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
       focusNext.current = "add";
       return;
     }
-    const stillActive = left.find((a) => a.id === activeId);
-    const next = stillActive ?? left[0];
-    if (accountId === activeId) pick(next.id);
+    const cancel = accountId === targetId && targetId !== activeId;
+    const keep = left.find((a) => a.id === (cancel ? activeId : targetId));
+    const next = keep ?? left[0];
+    if (cancel) {
+      setPendingId(null);
+      startSwitch(() => setScope(scope));
+    } else if (accountId === activeId && !keep) {
+      pick(next.id);
+    }
     focusNext.current = { tab: next.id };
   };
 
@@ -139,7 +145,7 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
     else tabRefs.current.delete(accountId);
   });
   const onPick = useStableHandler((accountId: string) => {
-    if (accountId !== shownActiveId) pendingSwitch.current = { accountId, fg: perfFgNow() };
+    if (accountId !== targetId) pendingSwitch.current = { accountId, fg: perfFgNow() };
     pick(accountId);
   });
   const onClose = useStableHandler((accountId: string) => closeTab(accountId));
@@ -187,7 +193,8 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
               circle={circles[a.id]}
               amber={ambers[a.id]}
               marks={marks[a.id] ?? NO_MARK}
-              active={a.id === shownActiveId}
+              active={a.id === activeId}
+              pending={a.id === targetId && a.id !== activeId}
               density={density}
               twoRows={rows === 2}
               dragging={from === idx}
@@ -230,6 +237,7 @@ type CreatorTabProps = {
   amber: AmberCircle;
   marks: WatchMark;
   active: boolean;
+  pending: boolean;
   density: Density;
   twoRows: boolean;
   dragging: boolean;
@@ -262,7 +270,7 @@ function sameTabProps(prev: CreatorTabProps, next: CreatorTabProps): boolean {
 }
 
 const CreatorTab = memo(function CreatorTab({
-  account, circle, amber, marks, active, density, twoRows, dragging, dropMark, index,
+  account, circle, amber, marks, active, pending, density, twoRows, dragging, dropMark, index,
   onDragStart, onDragOver, onDrop, onDragEnd, onMove, onTabRef, leaseRef, onPick, onClose, onHover, onHoverEnd,
 }: CreatorTabProps) {
   const id = account.id;
@@ -285,6 +293,7 @@ const CreatorTab = memo(function CreatorTab({
         onDrop={(e) => onDrop(e, index)}
         onDragEnd={onDragEnd}
         ref={leaseRef}
+        data-pending={pending || undefined}
         className={cn(
           G.tab,
           "group relative flex min-w-0 items-center",
@@ -293,6 +302,7 @@ const CreatorTab = memo(function CreatorTab({
           active
             ? "bg-accent/15 border-accent/55 text-fg"
             : "border-transparent text-fg hover:bg-[var(--inf-tab,var(--color-panel))]",
+          pending && "bg-accent/5",
           (active || dropMark) && "inset-shadow-accent",
           dropMark ? DROP_MARK[dropMark] : active && G.tabActive,
           dragging && "opacity-40",
@@ -304,6 +314,7 @@ const CreatorTab = memo(function CreatorTab({
           role="tab"
           data-track="creator-tab"
           aria-selected={active}
+          aria-busy={pending || undefined}
           onClick={() => onPick(id)}
           onKeyDown={(e) => {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;

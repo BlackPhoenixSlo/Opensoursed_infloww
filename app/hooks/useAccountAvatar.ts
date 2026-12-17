@@ -1,7 +1,8 @@
 "use client";
 
 
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
 import { REFRESH_KEYS } from "@/lib/screenBundle";
@@ -44,12 +45,38 @@ export function ownAvatar(profile: AccountAvatar | null | undefined, accountId: 
   return profile?.id != null && String(profile.id) === accountId ? profile : null;
 }
 
+type AvatarFns = {
+  staleTime: (query: { state: { data?: AccountAvatar | null } }) => number;
+  select: (profile: AccountAvatar | null) => AccountAvatar | null;
+};
+const avatarFns = new Map<string, AvatarFns>();
+
+export function accountAvatarQuery(accountId: string | null | undefined, fetchEnabled = true) {
+  const id = accountId ?? "";
+  let fns = avatarFns.get(id);
+  if (!fns) {
+    fns = {
+      staleTime: (query) => (query.state.data && !ownAvatar(query.state.data, id) ? 0 : Infinity),
+      select: (profile) => ownAvatar(profile, id),
+    };
+    avatarFns.set(id, fns);
+  }
+  return { ...ofProfileQuery(accountId), enabled: !!accountId && fetchEnabled, ...fns };
+}
+
 export function useAccountAvatar(accountId: string | null | undefined, fetchEnabled = true) {
-  return useQuery<AccountAvatar | null>({
-    ...ofProfileQuery(accountId), enabled: !!accountId && fetchEnabled,
-    staleTime: (query) => query.state.data && !ownAvatar(query.state.data, accountId) ? 0 : Infinity,
-    select: (profile) => ownAvatar(profile, accountId),
-  });
+  return useQuery<AccountAvatar | null>(accountAvatarQuery(accountId, fetchEnabled));
+}
+
+export function useAccountAvatars(
+  accountIds: readonly string[], fetchEnabled = true,
+): ReadonlyMap<string, AccountAvatar | null | undefined> {
+  const queries = useMemo(() => accountIds.map((id) => accountAvatarQuery(id, fetchEnabled)), [accountIds, fetchEnabled]);
+  const combine = useCallback(
+    (results: UseQueryResult<AccountAvatar | null>[]) => new Map(results.map((r, i) => [accountIds[i], r.data])),
+    [accountIds],
+  );
+  return useQueries({ queries, combine });
 }
 
 export function pickAvatarUrl(a: AccountAvatar | null | undefined): string | null {

@@ -62,9 +62,15 @@ export function useCachedSplitInboxConfig(accountId: string | null): SplitInboxC
   return configOfSplit(q.data);
 }
 
-export function useSplitInboxConfigs(accountIds: readonly string[]): ReadonlyMap<string, SplitInboxConfig> {
+export function useSplitInboxConfigs(
+  accountIds: readonly string[], { enabled = true }: { enabled?: boolean } = {},
+): ReadonlyMap<string, SplitInboxConfig> {
   const idsKey = useMemo(() => [...new Set(accountIds)].sort().join("\0"), [accountIds]);
   const ids = useMemo(() => (idsKey ? idsKey.split("\0") : []), [idsKey]);
+  const queries = useMemo(
+    () => ids.map((id) => (enabled ? splitInboxQueryOptions(id) : { ...splitInboxQueryOptions(id), enabled: false })),
+    [ids, enabled],
+  );
   const combine = useCallback(
     (results: UseQueryResult<SplitInboxResponse>[]): ReadonlyMap<string, SplitInboxConfig> => {
       const m = new Map<string, SplitInboxConfig>();
@@ -76,10 +82,7 @@ export function useSplitInboxConfigs(accountIds: readonly string[]): ReadonlyMap
     },
     [ids],
   );
-  return useQueries({
-    queries: ids.map((id) => splitInboxQueryOptions(id)),
-    combine,
-  });
+  return useQueries({ queries, combine });
 }
 
 type Saved = { configs: Record<string, SplitInboxConfig> };

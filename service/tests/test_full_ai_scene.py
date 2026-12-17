@@ -160,7 +160,7 @@ PICK = Pick(ref=11, media=(11, 12), previews=(), price_cents=5000, list_cents=50
             format="photo", lane="$50", facts={"description": "topless on the bed", "items": [],
                                               "kinds": {"photo": 2}})
 # sha256 of the 14 prompts below as origin/main (c847cb09f) built them, before the sext scene.
-FLAG_OFF_PROMPTS_SHA = "a34867433e304995f142351b9709b7466b498be3dffa84577b19ff76f1cee905"
+FLAG_OFF_PROMPTS_SHA = "f8865f7a8447c550860d0de3adc5f5693f1218f7fe7e46c15a988409a86a6bfc"
 
 
 def _old_twins(prompts):

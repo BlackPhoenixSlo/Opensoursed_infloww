@@ -1,15 +1,19 @@
 "use client";
 
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
 import NudgeOnlineTab from "@/components/settings/NudgeOnlineTab";
 import {
-  EmptyState, IF_TABLE, IfBody, IfButton, IfFilterFold, IfInput, IfModal, IfRangePicker, IfSelect, countActiveFilters,
-  type IfOption,
+  EmptyState, IF_TABLE, IfBody, IfButton, IfCard, IfCreatorSelect, IfEditorHeader, IfFilterFold, IfInput, IfModal, IfRangePicker,
+  IfSelect, countActiveFilters, type IfOption,
 } from "@/components/ui/infloww";
+import { ifConfirm } from "@/components/ui/ifConfirm";
+import { EditorSaveContext, type EditorSaveReg } from "@/components/ui/ifModal";
 import { ExtraTag } from "@/components/ui/primitives";
 import { useAutomationRules, useSwitchKind, type AutomationRule } from "@/hooks/useAutomations";
+import { nudgeDraftKey } from "@/hooks/useNudgeConfig";
+import { clearDraft } from "@/lib/pendingDraft";
 import { type LifecycleKind } from "@/hooks/useLifecycleMessageConfig";
 import { useNudgeConfig } from "@/hooks/useNudgeConfig";
 import { useFreePageRefusal } from "@/hooks/usePaidPage";
@@ -19,22 +23,29 @@ import { cn } from "@/lib/utils";
 
 import { AutomatedCard } from "./CreateMessagePopUp";
 import { type ColumnLabel, dayOf, extrasCells, shortDate, slotLines, statusOf } from "./automatedRows";
+import {
+  automatedEditorReducer, initAutomatedEditor, isDirty, showSaved, type EditorPlace, type EditorTarget,
+} from "./automatedEditorState";
 import { DelayedWelcomeEditor } from "./DelayedWelcomeEditor";
 import LifecycleMessageEditor, { PAID_ONLY_KINDS } from "./LifecycleMessageEditor";
 import PurchaseFollowupEditor from "./PurchaseFollowupEditor";
 import { SM, SM_AUTOMATED_COLUMNS, SM_TRIGGERS } from "./smartMessagesControls";
 import { StatusPill } from "@/components/automations/StatusPill";
 import { SkeletonRows } from "@/components/ui/Skeleton";
-import { useAccounts } from "@/hooks/useAccounts";
+import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 
 const NUDGE = SM_TRIGGERS[0];
 const WELCOME = SM_TRIGGERS[1];
 const PURCHASED = SM_TRIGGERS[2];
+const NEARING_EXPIRY = SM_TRIGGERS[3];
+const EXPIRED = SM_TRIGGERS[4];
+const RESUBSCRIBE = SM_TRIGGERS[5];
+const BIRTHDAY = SM_TRIGGERS[6];
 const LIFECYCLE = [
-  [SM_TRIGGERS[3].label, "expiry_message"],
-  [SM_TRIGGERS[4].label, "expired_message"],
-  [SM_TRIGGERS[5].label, "resubscribe_message"],
-  [SM_TRIGGERS[6].label, "birthday_message"],
+  [NEARING_EXPIRY.label, "expiry_message"],
+  [EXPIRED.label, "expired_message"],
+  [RESUBSCRIBE.label, "resubscribe_message"],
+  [BIRTHDAY.label, "birthday_message"],
 ] as const satisfies readonly (readonly [string, LifecycleKind])[];
 type LifecycleTrigger = (typeof LIFECYCLE)[number][0];
 const LIFECYCLE_KIND = new Map<string, LifecycleKind>(LIFECYCLE);
@@ -309,28 +320,103 @@ function SmPill({ status }: { status: string }) {
   return <StatusPill status={{ label: status, tone }} className="leading-4" />;
 }
 
+export const TRIGGER_TEXT = {
+  [NUDGE.label]: "Fan comes online",
+  [WELCOME.label]: "Fan subscribes for the first time",
+  [PURCHASED.label]: "Fan purchases PPV",
+  [NEARING_EXPIRY.label]: "Fan's subscription near expiry",
+  [EXPIRED.label]: "Fan's subscription expired",
+  [RESUBSCRIBE.label]: "Fan resubscribes after a break",
+  [BIRTHDAY.label]: "Fan's birthday",
+} as const satisfies Record<WiredTrigger, string>;
+const TRIGGER_OPTIONS: IfOption[] = Object.entries(TRIGGER_TEXT).map(([value, label]) => ({ value, label }));
+export const RANDOM_PICK_HINT = "If several messages share the same condition, the system will randomly select one to execute.";
+
 export function AutomatedEditor({
-  trigger, accountId, onClose,
+  trigger: opened, accountId: openedAccount, onClose,
 }: {
   trigger: WiredTrigger;
   accountId: string | null;
   onClose: () => void;
 }) {
-  // Escape closes only a clean draft (× and Cancel still close); the Nudge editor keeps its draft in localStorage and reports none.
-  const [touched, setTouched] = useState(false);
-  const onTouched = () => setTouched(true);
+  const accounts = useActiveAccounts();
+  const [state, dispatch] = useReducer(automatedEditorReducer, undefined, () => initAutomatedEditor(opened, openedAccount));
+  const [reg, setReg] = useState<EditorSaveReg | null>(null);
+  const { trigger } = state;
+  const accountId = state.accountId ?? accounts[0]?.id ?? null;
+  const dirty = isDirty(state);
+  const saving = state.savingAt !== null || !!reg?.pending;
+  const onTouched = useCallback(() => dispatch({ type: "touch" }), []);
+  const move = (to: EditorTarget) => dispatch({ type: "switch", to });
+  const asking = state.pendingSwitch;
+  const askedFor = useRef<EditorTarget | null>(null);
+  useEffect(() => {
+    if (!asking || askedFor.current === asking) return;
+    askedFor.current = asking;
+    void ifConfirm("Discard your unsaved changes?", { confirmLabel: "Discard", danger: true })
+      .then((ok) => dispatch({ type: ok ? "confirm" : "cancel" }));
+  }, [asking]);
+  const { discarded, closed } = state;
+  const fallbackAccount = accounts[0]?.id ?? null;
+  const cleared = useRef<EditorPlace | null>(null);
+  useEffect(() => {
+    if (!discarded || cleared.current === discarded) return;
+    cleared.current = discarded;
+    const id = discarded.accountId ?? fallbackAccount;
+    if (discarded.trigger === NUDGE.label && id) clearDraft(nudgeDraftKey(id));
+  }, [discarded, fallbackAccount]);
+  useEffect(() => {
+    if (closed) onClose();
+  }, [closed, onClose]);
+  const requestClose = () => dispatch({ type: "close" });
+  const inFlight = useRef(false);
+  const save = async () => {
+    if (!reg || saving || inFlight.current) return;
+    inFlight.current = true;
+    dispatch({ type: "saveStart" });
+    const ok = await reg.save();
+    inFlight.current = false;
+    dispatch({ type: ok ? "saved" : "saveFailed" });
+  };
+  const key = `${trigger}|${accountId ?? ""}`;
+  if (closed) return null;
   return (
-    <IfModal title={trigger} width={722} size="editor" onClose={onClose} keyboard={!touched}
-      footer={<IfButton onClick={onClose}>Cancel</IfButton>} footerSlot>
-      <div className="mb-4"><ExtraTag /></div>
-      {trigger === NUDGE.label
-        ? <NudgeOnlineTab key={accountId ?? ""} initialAccountId={accountId} />
-        : trigger === PURCHASED.label
-          ? <PurchaseFollowupEditor key={accountId ?? ""} accountId={accountId} onTouched={onTouched} />
-          : LIFECYCLE_KIND.has(trigger)
-            ? <LifecycleMessageEditor key={accountId ?? ""} accountId={accountId} kind={LIFECYCLE_KIND.get(trigger)!}
-                onTouched={onTouched} />
-            : <DelayedWelcomeEditor key={accountId ?? ""} accountId={accountId} onTouched={onTouched} />}
+    <IfModal label="New message" width={722} size="editor" onClose={requestClose} keyboard={!dirty} closable={false} footerSlot>
+      <EditorSaveContext.Provider value={setReg}>
+        <div className="sticky -top-6 z-10 -mx-6 -mt-6 mb-4">
+          <IfEditorHeader title="New message" onBack={requestClose} error={reg?.error}
+            status={showSaved(state) && !saving && <span className="text-[12px] text-ok">Saved</span>}
+            save={{ label: "Save", onClick: () => void save(), disabled: !reg?.canSave, pending: saving, pendingLabel: "Saving…" }} />
+        </div>
+        <div className="space-y-4">
+          <IfCard title="Send to" collapsible>
+            <div className="mt-4">
+              <IfCreatorSelect accounts={accounts} value={accountId} onChange={(id) => move({ accountId: id })}
+                disabled={saving} className="w-full sm:w-[320px]" />
+            </div>
+          </IfCard>
+          <IfCard title="Rules" collapsible>
+            <div className="mt-4 space-y-2">
+              <label htmlFor="ae-trigger" className="block text-[14px] font-medium text-fg">Trigger</label>
+              <IfSelect id="ae-trigger" aria-label="Trigger" value={trigger} options={TRIGGER_OPTIONS}
+                onChange={(v) => move({ trigger: v as WiredTrigger })} disabled={saving} className="w-full sm:w-[320px]" />
+              <p className="text-[14px] text-fg-dim">{RANDOM_PICK_HINT}</p>
+            </div>
+          </IfCard>
+          <IfCard title="Message" extra={<ExtraTag />}>
+            <div className="mt-4">
+              {trigger === NUDGE.label
+                ? <NudgeOnlineTab key={key} initialAccountId={accountId} fixedAccount onTouched={onTouched} />
+                : trigger === PURCHASED.label
+                  ? <PurchaseFollowupEditor key={key} accountId={accountId} onTouched={onTouched} />
+                  : LIFECYCLE_KIND.has(trigger)
+                    ? <LifecycleMessageEditor key={key} accountId={accountId} kind={LIFECYCLE_KIND.get(trigger)!}
+                        onTouched={onTouched} />
+                    : <DelayedWelcomeEditor key={key} accountId={accountId} onTouched={onTouched} />}
+            </div>
+          </IfCard>
+        </div>
+      </EditorSaveContext.Provider>
     </IfModal>
   );
 }

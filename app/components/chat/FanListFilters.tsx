@@ -114,8 +114,7 @@ export function FanListFilters({
 } & SortChoice & GearSettings) {
   const [chipPending, startChipTransition] = useTransition();
   const [pendingChip, setPendingChip] = useState<ActiveChip | null>(null);
-  const shownActive = chipPending && pendingChip !== null ? pendingChip : active;
-  const shownActiveCount = chipPending ? undefined : activeCount;
+  const pending = chipPending ? pendingChip : null;
   const pickChip = useCallback((next: ActiveChip) => {
     setPendingChip(next);
     startChipTransition(() => onActiveChange(next));
@@ -165,41 +164,43 @@ export function FanListFilters({
       </div>
       <div role="group" aria-label="Fan List filters" className={cn(G.chips, O.rowPull, "flex items-center")}>
         <div className={CHIP_SCROLLER}>
-          <BuiltinChip filter="all" active={shownActive} onActiveChange={pickChip}>All</BuiltinChip>
+          <BuiltinChip filter="all" active={active} pending={pending} onActiveChange={pickChip}>All</BuiltinChip>
           <BuiltinChip
-            filter="owe-reply" active={shownActive} onActiveChange={pickChip} count={oweReplyCount} amber
+            filter="owe-reply" active={active} pending={pending} onActiveChange={pickChip} count={oweReplyCount} amber
             title={extraTitle("Owe reply", "Chats where the fan sent the last message and we haven't replied")}
           >Owe reply</BuiltinChip>
           {chips.pinned && (
-            <BuiltinChip filter="pinned" active={shownActive} onActiveChange={pickChip} activeCount={shownActiveCount}>Pinned</BuiltinChip>
+            <BuiltinChip filter="pinned" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Pinned</BuiltinChip>
           )}
           {unreadAgeSources && deadCreators ? (
             <UnreadChipWithAge
-              active={shownActive}
+              active={active}
+              pending={pending}
               onActiveChange={pickChip}
               count={unreadCount}
               sources={unreadAgeSources}
               deadCreators={deadCreators}
             />
           ) : (
-            <BuiltinChip filter="unread" active={shownActive} onActiveChange={pickChip} count={unreadCount} age={unreadAge}>Unread</BuiltinChip>
+            <BuiltinChip filter="unread" active={active} pending={pending} onActiveChange={pickChip} count={unreadCount} age={unreadAge}>Unread</BuiltinChip>
           )}
           {chips.who_tipped && (
-            <BuiltinChip filter="who_tipped" active={shownActive} onActiveChange={pickChip} activeCount={shownActiveCount}>With Tips</BuiltinChip>
+            <BuiltinChip filter="who_tipped" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>With Tips</BuiltinChip>
           )}
           {chips.unread_tips && (
-            <BuiltinChip filter="unread_tips" active={shownActive} onActiveChange={pickChip} activeCount={shownActiveCount}>Unread with tips</BuiltinChip>
+            <BuiltinChip filter="unread_tips" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Unread with tips</BuiltinChip>
           )}
           {pinnedFolders.map((f) => {
             const id = String(f.id);
-            const isActive = shownActive.kind === "folder" && shownActive.listId === id;
+            const isActive = active.kind === "folder" && active.listId === id;
             return (
               <FilterChip
                 key={id}
                 active={isActive}
+                pending={!isActive && pending?.kind === "folder" && pending.listId === id}
                 onClick={() => pickChip(isActive ? { kind: "builtin", key: "all" } : { kind: "folder", listId: id })}
                 title={f.name || `List #${id}`}
-                count={isActive && !chipPending ? activeCount : null}
+                count={isActive ? activeCount : null}
               >
                 <span className="sr-only">Folder</span>{" "}{f.name || `List #${id}`}
               </FilterChip>
@@ -207,7 +208,7 @@ export function FanListFilters({
           })}
           {chips.priority && (
             <BuiltinChip
-              filter="priority" active={shownActive} onActiveChange={pickChip} activeCount={shownActiveCount}
+              filter="priority" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}
               title={extraTitle("Priority chip")}
             >Priority</BuiltinChip>
           )}
@@ -492,23 +493,25 @@ function SortControl({ sortMode, onSortModeChange, oldestAllowed }: SortChoice) 
 }
 
 function UnreadChipWithAge({
-  active, onActiveChange, count, sources, deadCreators,
+  active, pending, onActiveChange, count, sources, deadCreators,
 }: {
   active: ActiveChip;
+  pending: ActiveChip | null;
   onActiveChange: (next: ActiveChip) => void;
   count: number;
   sources: readonly string[];
   deadCreators: ReadonlySet<string>;
 }) {
   const age = useUnreadBadgeAge(sources, deadCreators);
-  return <BuiltinChip filter="unread" active={active} onActiveChange={onActiveChange} count={count} age={age}>Unread</BuiltinChip>;
+  return <BuiltinChip filter="unread" active={active} pending={pending} onActiveChange={onActiveChange} count={count} age={age}>Unread</BuiltinChip>;
 }
 
 function BuiltinChip({
-  filter, active, onActiveChange, count, activeCount, title, amber, age, children,
+  filter, active, pending, onActiveChange, count, activeCount, title, amber, age, children,
 }: {
   filter: BuiltinFilter;
   active: ActiveChip;
+  pending: ActiveChip | null;
   onActiveChange: (next: ActiveChip) => void;
   count?: number;
   activeCount?: number;
@@ -521,6 +524,7 @@ function BuiltinChip({
   return (
     <FilterChip
       active={isActive}
+      pending={!isActive && pending?.kind === "builtin" && pending.key === filter}
       onClick={() => onActiveChange({ kind: "builtin", key: filter })}
       count={count ?? (isActive ? activeCount : null)}
       title={title}
@@ -533,9 +537,10 @@ function BuiltinChip({
 type ChipAge = { text: string; title: string };
 
 function FilterChip({
-  active, onClick, children, title, count, amber, age,
+  active, pending = false, onClick, children, title, count, amber, age,
 }: {
   active: boolean;
+  pending?: boolean;
   onClick: () => void;
   children: React.ReactNode;
   title?: string;
@@ -551,10 +556,13 @@ function FilterChip({
       onClick={onClick}
       title={age?.title ?? title}
       aria-pressed={active}
+      aria-busy={pending || undefined}
+      data-pending={pending || undefined}
       className={cn(
         G.chip, O.chip,
         "relative shrink-0 inline-flex items-center whitespace-nowrap transition-colors",
         active ? "bg-accent text-white" : "bg-[var(--inf-chip,var(--color-bg-elev-2))] text-fg hover:bg-[var(--inf-chip-hover,var(--color-border-light))]",
+        pending && "ring-1 ring-inset ring-accent/60",
       )}
     >
       {children}

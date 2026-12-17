@@ -542,7 +542,7 @@ def shadow_prompts(wr_mod, cap_mod, pick_cls, defaults) -> list:
 
 
 # sha256 of `shadow_prompts` built against origin/main 6c7062847 (before sell_nearest).
-SHADOW_SHA = "32d7f3e063ec12f3b5f9e08f8aa8d92664e7b777c2aa72ca95ed582492eaaa3e"
+SHADOW_SHA = "089d38a086a6adea386a1de0f7b08931b5ebae718fbb1a1152557b4a32b15f0a"
 
 
 def case_shadow_prompts_pinned():

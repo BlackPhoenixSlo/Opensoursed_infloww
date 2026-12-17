@@ -1,6 +1,8 @@
-import type { ReactElement } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { act, render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+import { EditorSaveContext, type EditorSaveReg } from "@/components/ui/ifModal";
 
 export function makeTestQueryClient(): QueryClient {
   return new QueryClient({
@@ -26,6 +28,16 @@ export function renderWithProviders(ui: ReactElement, client?: QueryClient) {
 }
 
 export const settled = () => act(async () => {});
+
+export function WithEditorSave({ children }: { children: ReactNode }) {
+  const [reg, setReg] = useState<EditorSaveReg | null>(null);
+  return (
+    <EditorSaveContext.Provider value={setReg}>
+      {children}
+      <button type="button" disabled={!reg?.canSave || reg.pending} onClick={() => void reg?.save()}>Save</button>
+    </EditorSaveContext.Provider>
+  );
+}
 
 export function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

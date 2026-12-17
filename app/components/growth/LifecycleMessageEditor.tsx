@@ -1,11 +1,11 @@
 "use client";
 
 
-import { useId, useReducer } from "react";
+import { useReducer } from "react";
 
 import { VariantsField } from "@/components/compose/VariantsField";
-import { IF_TABLE, IfButton, IfHelp, IfInput, IfLearn, IfNativeSelect, IfSwitch, IfTextArea, SaveRow, saveVerdict } from "@/components/ui/infloww";
-import { EditorFooter } from "@/components/ui/ifModal";
+import { IF_TABLE, IfButton, IfHelp, IfInput, IfLearn, IfNativeSelect, IfSwitch, IfTextArea } from "@/components/ui/infloww";
+import { EditorSave } from "@/components/ui/ifModal";
 import {
   useLifecycleMessageBuyers, useLifecycleMessageConfig, useSaveLifecycleMessageConfig,
   type LifecycleKind, type LifecycleMessageConfig,
@@ -133,7 +133,6 @@ export function FollowUpsField({ id, steps, onChange }: {
 function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
   accountId: string; kind: LifecycleKind; initial: LifecycleMessageConfig; platformRefusal: string | null; onTouched: () => void;
 }) {
-  const formId = useId();
   const copy = LIFECYCLE_COPY[kind];
   const save = useSaveLifecycleMessageConfig(accountId, kind);
   const freeRefusal = useFreePageRefusal(accountId);
@@ -146,19 +145,13 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
   const rules = { hours: copy.hours, refusal };
   const { problem, badHours, missingText } = lifecycleIssues(draft, rules);
   const payload = buildPayload(draft, rules);
+  const submit = () => (payload ? save.mutateAsync(payload).then(() => true, () => false) : Promise.resolve(false));
   const id = `lm-${kind}`;
   const setMessage = (i: number, patch: Partial<MessageDraft>) => dispatch({ type: "patchMessage", i, patch });
 
   return (
     <div className="space-y-6 text-[14px]">
-      <form
-        id={formId}
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (payload) save.mutate(payload);
-        }}
-      >
+      <div className="space-y-4">
         <div className="flex items-center justify-between gap-4">
           <h3 className="text-[14px] font-medium text-fg">{copy.title}</h3>
           <IfLearn tip={<>
@@ -255,10 +248,9 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
           <p className="text-warn">Hours must be a whole number from {copy.hours.min} to {copy.hours.max}.</p>
         )}
         {missingText && <p className="text-warn">Write a message to turn this on.</p>}
-        <EditorFooter>
-          <SaveRow form={formId} disabled={!payload} save={saveVerdict(save)} />
-        </EditorFooter>
-      </form>
+        <EditorSave save={submit} canSave={!!payload} pending={save.isPending}
+          error={save.error ? save.error.message || "Save failed" : null} />
+      </div>
       <Buyers accountId={accountId} kind={kind} />
     </div>
   );

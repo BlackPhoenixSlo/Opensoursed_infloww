@@ -1,10 +1,10 @@
 "use client";
 
 
-import { useId, useReducer } from "react";
+import { useReducer } from "react";
 
-import { IfHelp, IfLabel, IfLearn, IfSwitch, IfTextArea, SaveRow, saveVerdict } from "@/components/ui/infloww";
-import { EditorFooter } from "@/components/ui/ifModal";
+import { IfHelp, IfLabel, IfLearn, IfSwitch, IfTextArea } from "@/components/ui/infloww";
+import { EditorSave } from "@/components/ui/ifModal";
 import { useAccountPlatform } from "@/hooks/useCan";
 import {
   usePurchaseFollowupConfig, useSavePurchaseFollowupConfig, type PurchaseFollowupConfig,
@@ -30,7 +30,6 @@ export default function PurchaseFollowupEditor({ accountId, onTouched }: {
 function Form({ accountId, initial, onTouched }: {
   accountId: string; initial: PurchaseFollowupConfig; onTouched: () => void;
 }) {
-  const formId = useId();
   const platform = useAccountPlatform(accountId);
   const save = useSavePurchaseFollowupConfig(accountId);
   const [draft, rawDispatch] = useReducer(purchaseReducer, undefined, () => initPurchase(initial, PURCHASE_TEMPLATE));
@@ -38,16 +37,10 @@ function Form({ accountId, initial, onTouched }: {
   const { enabled, text, extras } = draft;
   const { problem, missingText } = purchaseIssues(draft);
   const payload = buildPayload(draft);
+  const submit = () => (payload ? save.mutateAsync(payload).then(() => true, () => false) : Promise.resolve(false));
 
   return (
-    <form
-      id={formId}
-      className="space-y-4 text-[14px]"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (payload) save.mutate(payload);
-      }}
-    >
+    <div className="space-y-4 text-[14px]">
       <div className="flex items-center justify-between gap-4">
         <h3 className="text-[14px] font-medium text-fg">Message on purchase</h3>
         <IfLearn tip={<>
@@ -80,9 +73,8 @@ function Form({ accountId, initial, onTouched }: {
       />
       {problem && <p className="text-warn">{problem}</p>}
       {missingText && <p className="text-warn">Write a message to turn this on.</p>}
-      <EditorFooter>
-        <SaveRow form={formId} disabled={!payload} save={saveVerdict(save)} />
-      </EditorFooter>
-    </form>
+      <EditorSave save={submit} canSave={!!payload} pending={save.isPending}
+        error={save.error ? save.error.message || "Save failed" : null} />
+    </div>
   );
 }

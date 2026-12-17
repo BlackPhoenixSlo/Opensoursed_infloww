@@ -1321,4 +1321,12 @@ def case_floor_off_asks_no_jev():
         assert jev.calls == [], "floor off: no Jev call"
 
 
+def case_chat_system_shares_stable_prefix_across_routes_and_fans():
+    s1 = wr.messages_for("chat", "otherwise", 0, _turn("how was ur day", fan_info={"real_name": "Marcus"}), None)[0]["content"]
+    s2 = wr.messages_for("sext", "sext_hot", 3, _turn("ur making me hard", fan_info={"real_name": "Devon"}), None)[0]["content"]
+    ratio = len(os.path.commonprefix([s1, s2])) / min(len(s1), len(s2))
+    assert ratio >= 0.60, f"full_ai shared prefix too small: {ratio:.3f}"
+    assert s1.index("HOW YOU TEXT") < s1.index("STYLE FOR THIS MESSAGE")
+
+
 _harness.run()

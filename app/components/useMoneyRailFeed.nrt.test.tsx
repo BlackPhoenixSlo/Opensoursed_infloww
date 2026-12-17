@@ -173,6 +173,28 @@ describe("useMoneyRailFeed scoped subscriptions (NRT)", () => {
     await waitFor(() => expect(result.current.replyStates.get("a0:10")?.text).not.toBe("old msg"));
   });
 
+  it("shows refreshed row fields the rail row reads (description, fromUser, username) for the same notification", async () => {
+    let row: Record<string, unknown> = {
+      id: "tip-9", type: "tip", description: "Tipped $5", createdAt: "2026-12-10T10:00:00.000Z",
+      user: { id: 10, name: "Payer" }, fromUser: { id: 10, avatar: "a.jpg" },
+    };
+    readMoneyList.mockImplementation(async (aid: string, type: string) => (aid === "a0" && type === "tip" ? [row] : []));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: qc }, children);
+    const { result } = renderHook(
+      () => useMoneyRailFeed({ settings: SETTINGS, activeAccounts: ACCOUNTS, open: false }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.merged).toHaveLength(1));
+
+    row = { ...row, description: "Tipped $50", user: { id: 10, name: "Payer", username: "payer" }, fromUser: { id: 10, avatar: "b.jpg" } };
+    await act(async () => { await qc.refetchQueries(); });
+    await waitFor(() => expect(result.current.merged[0].n.description).toBe("Tipped $50"));
+    expect(result.current.merged[0].n.user?.username).toBe("payer");
+    expect(result.current.merged[0].n.fromUser?.avatar).toBe("b.jpg");
+  });
+
   it("emits money=true when a non-money append evicts a money history row", async () => {
     const events: boolean[] = [];
     const onEv = (e: Event) => { events.push(Boolean((e as CustomEvent<{ money?: boolean }>).detail?.money)); };

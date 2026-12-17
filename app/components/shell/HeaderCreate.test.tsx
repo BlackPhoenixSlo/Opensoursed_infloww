@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { HeaderCreate } from "./HeaderCreate";
+import { TRIGGER_TEXT, type WiredTrigger } from "@/components/growth/AutomatedMessagesTab";
+import { SM, SM_TRIGGERS } from "@/components/growth/smartMessagesControls";
 
 await import("./HeaderCreatePopUp");
 
@@ -39,4 +41,20 @@ describe("HeaderCreate", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("region", { name: "Mass messages" })).toBeNull();
   });
+
+  it("+ → Purchases → Next opens the New message popup on that trigger and Creator", async () => {
+    const client = makeTestQueryClient();
+    client.setQueryData(ownerAccountsQuery("hc-owner").queryKey, {
+      accounts: [{ id: "acct1", nickname: "A", color: "#fff", is_active: true, has_session: true }],
+      active_account_id: null,
+    });
+    renderWithProviders(<HeaderCreate />, client);
+    fireEvent.click(screen.getByRole("button", { name: "Create message" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Purchases/ }, { timeout: 10_000 }));
+    fireEvent.click(screen.getByRole("button", { name: SM.popUpNext.label }));
+    const d = await screen.findByRole("dialog", { name: "New message" });
+    expect(within(d).getByRole("combobox", { name: "Trigger" }).textContent).toBe(TRIGGER_TEXT[SM_TRIGGERS[2].label as WiredTrigger]);
+    expect(within(d).getByRole("combobox", { name: "Creator" }).textContent).toContain("A");
+  });
 });
+

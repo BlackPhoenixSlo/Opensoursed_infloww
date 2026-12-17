@@ -45,6 +45,7 @@ vi.mock("@/components/compose/LazyMassMessageComposer", () => ({
 }));
 
 import SmartMessagesPage from "@/components/growth/SmartMessagesPage";
+import { TRIGGER_TEXT, type WiredTrigger } from "@/components/growth/AutomatedMessagesTab";
 import { SM, SM_AUTOMATED_COLUMNS, SM_TRIGGERS } from "@/components/growth/smartMessagesControls";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { relay } from "@/lib/relay";
@@ -261,6 +262,11 @@ const tabNames = () => within(parentTabs()).getAllByRole("tab").map((t) => t.tex
 const selected = () => within(parentTabs()).getAllByRole("tab")
   .filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.textContent);
 const panel = () => screen.getByRole("tabpanel", { name: TAB_AUTOMATED });
+const editorOf = (trigger: string) => {
+  const d = screen.getByRole("dialog", { name: "New message" });
+  expect(within(d).getByRole("combobox", { name: "Trigger" }).textContent).toBe(TRIGGER_TEXT[trigger as WiredTrigger]);
+  return d;
+};
 const rows = () => within(panel()).getAllByRole("row").slice(1);
 const before = (a: Element, b: Element) =>
   !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -379,12 +385,12 @@ describe("Automated Messages tab (ticket 41)", () => {
     await mount(undefined, { nudge: { [A.id]: true }, lines: { [A.id]: "Hey you, fixture line" } });
     expect(screen.queryByRole("dialog")).toBeNull();
     await act(async () => { fireEvent.click(within(rows()[0]).getByRole("button", { name: "Hey you, fixture line" })); });
-    const dialog = screen.getByRole("dialog", { name: triggerLabels[0] });
+    const dialog = editorOf(triggerLabels[0]);
     expect(within(dialog).getByRole("heading", { name: "Nudge online" })).toBeTruthy();
     const tag = within(dialog).getByText(EXTRA_LABEL);
     expect(tag.getAttribute("title")).toBe(EXTRA_LABEL);
-    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: /Save changes/ }).length).toBeGreaterThan(0));
-    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Close" })); });
+    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: "Save" }).length).toBeGreaterThan(0));
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Back" })); });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -503,9 +509,9 @@ describe("Automated Messages tab (ticket 41)", () => {
 
     expectedWrites.push("PUT /admin/nudge-config");
     await act(async () => { fireEvent.click(within(rows()[0]).getByRole("button", { name: "Line of Model B" })); });
-    const dialog = screen.getByRole("dialog", { name: triggerLabels[0] });
+    const dialog = editorOf(triggerLabels[0]);
     const save = await waitFor(() => {
-      const b = within(dialog).getAllByRole("button", { name: /Save changes/ })[0];
+      const b = within(dialog).getAllByRole("button", { name: "Save" })[0];
       expect(b).not.toBeDisabled();
       return b;
     });
@@ -605,16 +611,16 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
     await act(async () => { fireEvent.click(nextButton()); });
 
     expect(screen.queryByRole("dialog", { name: POP_UP })).toBeNull();
-    const dialog = screen.getByRole("dialog", { name: triggerLabels[0] });
+    const dialog = editorOf(triggerLabels[0]);
     expect(within(dialog).getByRole("heading", { name: "Nudge online" })).toBeTruthy();
     expect(within(dialog).getByText(EXTRA_LABEL).getAttribute("title")).toBe(EXTRA_LABEL);
-    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: /Save changes/ }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: "Save" }).length).toBeGreaterThan(0));
     await waitFor(() => expect(client.isFetching()).toBe(0));
     const nudgeReads = relayGet.mock.calls.slice(reads).map(([p]) => String(p))
       .filter((p) => p.startsWith("/admin/nudge-config"));
     for (const p of nudgeReads) expect(p).toBe(`/admin/nudge-config?account_id=${B.id}`);
-    expect((within(dialog).getAllByRole("combobox")[0] as HTMLSelectElement).value).toBe(B.id);
-    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Close" })); });
+    expect(within(dialog).getByRole("combobox", { name: "Creator" }).textContent).toContain(B.nickname);
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Back" })); });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -710,7 +716,7 @@ const RULES = "/admin/automation-rules";
 const rawCalls = (m: Mock, path: string) => m.mock.calls.filter(([p]) => p === path);
 const ruleAt = (accountId: string) => `${RULES}/${WELCOME_RULE_ID[accountId]}`;
 const welcomeEditor = () => {
-  const d = screen.getByRole("dialog", { name: WELCOME });
+  const d = editorOf(WELCOME);
   return {
     dialog: d,
     enabled: within(d).getByRole("switch", { name: "Enabled" }),
@@ -788,7 +794,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     }, { cellAccountId: "acc-1" }]]));
     expect(callsTo(relayPatch, TOGGLE)).toEqual([]);
 
-    await act(async () => { fireEvent.click(within(e.dialog).getByRole("button", { name: "Close" })); });
+    await act(async () => { fireEvent.click(within(e.dialog).getByRole("button", { name: "Back" })); });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -1169,7 +1175,7 @@ describe("the Purchased row and editor (ticket 44)", () => {
     await act(async () => { fireEvent.click(nextButton()); });
 
     expect(screen.queryByRole("dialog", { name: POP_UP })).toBeNull();
-    const dialog = screen.getByRole("dialog", { name: PURCHASED });
+    const dialog = editorOf(PURCHASED);
     expect(within(dialog).getByText(EXTRA_LABEL).getAttribute("title")).toBe(EXTRA_LABEL);
     expect(await within(dialog).findByRole("heading", { name: "Message on purchase" })).toBeTruthy();
     expect(callsTo(relayGet, `${PF_CONFIG}?account_id=${B.id}`).length).toBeGreaterThan(0);
@@ -1203,7 +1209,7 @@ describe("the Purchased row and editor (ticket 44)", () => {
   it("opening the row opens the same editor with the rule's saved config", async () => {
     await mount(undefined, { purchase: { [A.id]: FIXTURE_PURCHASE } });
     await act(async () => { fireEvent.click(within(purchasedRow()!).getByRole("button", { name: FIXTURE_PURCHASE.text })); });
-    const dialog = screen.getByRole("dialog", { name: PURCHASED });
+    const dialog = editorOf(PURCHASED);
     expect(await within(dialog).findByRole("heading", { name: "Message on purchase" })).toBeTruthy();
     expect(within(dialog).getByRole("switch", { name: "On" })).toBeChecked();
     expect((within(dialog).getByLabelText("Message") as HTMLTextAreaElement).value).toBe(FIXTURE_PURCHASE.text);
@@ -1257,7 +1263,7 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
       lifecycle: { [A.id]: { expired_message: { on: true, text: "Come back, fixture", hours: 48 } } },
     });
     await act(async () => { fireEvent.click(within(rowOfTrigger(triggerLabels[4])!).getByRole("button", { name: "Come back, fixture" })); });
-    const dialog = screen.getByRole("dialog", { name: triggerLabels[4] });
+    const dialog = editorOf(triggerLabels[4]);
     expect(within(dialog).getByText(EXTRA_LABEL)).toBeTruthy();
     expect(await within(dialog).findByRole("heading", { name: "Expired", level: 3 })).toBeTruthy();
     expect(callsTo(relayGet, `${LM_CONFIG}?account_id=${A.id}&kind=expired_message`).length).toBeGreaterThan(0);
@@ -1286,7 +1292,7 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
       lifecycle: { [A.id]: { expired_message: { on: true, text: "Come back, fixture", hours: 48 } } },
     });
     await act(async () => { fireEvent.click(within(rowOfTrigger(triggerLabels[4])!).getByRole("button", { name: "Come back, fixture" })); });
-    const dialog = screen.getByRole("dialog", { name: triggerLabels[4] });
+    const dialog = editorOf(triggerLabels[4]);
     await within(dialog).findByRole("heading", { name: "Expired", level: 3 });
     expectedWrites.push(`PUT ${LM_CONFIG}`);
     fireEvent.click(within(dialog).getByRole("button", { name: "Add variant" }));
@@ -1308,7 +1314,7 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     await openPopUp();
     await act(async () => { fireEvent.click(cardNamed(cardOf(122)!.title)); });
     await act(async () => { fireEvent.click(nextButton()); });
-    const dialog = screen.getByRole("dialog", { name: triggerLabels[6] });
+    const dialog = editorOf(triggerLabels[6]);
     expect((await within(dialog).findAllByRole("heading", { name: "Birthday" })).length).toBeGreaterThan(0);
     await waitFor(() => expect(within(dialog).getByRole("switch", { name: "On" })).toBeTruthy());
     expect(within(dialog).getByRole("switch", { name: "On" })).not.toBeChecked();
@@ -1362,20 +1368,20 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     client.setQueryDefaults(["lifecycle-message-config"], { gcTime: 5 * 60_000 });
     const open = async () => {
       await act(async () => { fireEvent.click(within(rowOfTrigger(triggerLabels[5])!).getByRole("button", { name: "Welcome back, fixture" })); });
-      const dialog = screen.getByRole("dialog", { name: triggerLabels[5] });
+      const dialog = editorOf(triggerLabels[5]);
       await within(dialog).findByRole("heading", { name: "Resubscribe" });
       return dialog;
     };
     let dialog = await open();
     expect(within(dialog).getByRole("switch", { name: "On" })).toBeChecked();
-    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Close" })); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Back" })); });
 
     expectedWrites.push(`POST ${SWITCH}`);
     relayPost.mockImplementation(() => { lifecycle[A.id].resubscribe_message.on = false; return Promise.resolve({ action: "parked" }); });
     await cancelRow(triggerLabels[5]);
     await waitFor(() => expect(client.isFetching()).toBe(0));
     dialog = await open();
-    await waitFor(() => expect(within(screen.getByRole("dialog", { name: triggerLabels[5] })).getByRole("switch", { name: "On" })).not.toBeChecked());
+    await waitFor(() => expect(within(editorOf(triggerLabels[5])).getByRole("switch", { name: "On" })).not.toBeChecked());
   });
 
   it("on a free page, Expiring soon, Expired and Resubscribe are refused with Infloww's message, in the pop-up and the editor", async () => {
@@ -1396,7 +1402,7 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     await act(async () => { fireEvent.click(within(popUp()).getByRole("button", { name: labelOf(111) })); });
 
     await act(async () => { fireEvent.click(within(rowOfTrigger(triggerLabels[4])!).getByRole("button", { name: "Come back, fixture" })); });
-    const dialog = screen.getByRole("dialog", { name: triggerLabels[4] });
+    const dialog = editorOf(triggerLabels[4]);
     await within(dialog).findByRole("heading", { name: "Expired", level: 3 });
     expect(within(dialog).getByRole("switch", { name: "On" })).toBeDisabled();
     expect(within(dialog).getByText(refusal)).toBeTruthy();
@@ -1564,7 +1570,7 @@ describe("the Smart Message settings on the Trigger editors and the list", () =>
   it("the Purchased editor saves media at a price, Frequency, an Effective date in the report time zone and Auto-unsend", async () => {
     await mount(undefined, { purchase: { [A.id]: { ...FIXTURE_PURCHASE, media_ids: [7, 8] } }, reportTz: "Europe/Berlin" });
     await act(async () => { fireEvent.click(within(purchasedRow()!).getByRole("button", { name: FIXTURE_PURCHASE.text })); });
-    const dialog = screen.getByRole("dialog", { name: PURCHASED });
+    const dialog = editorOf(PURCHASED);
     expect(await within(dialog).findByRole("heading", { name: "Message on purchase" })).toBeTruthy();
     const save = within(dialog).getByRole("button", { name: "Save" });
     const price = within(dialog).getByLabelText("Message price");
@@ -1604,7 +1610,7 @@ describe("the Smart Message settings on the Trigger editors and the list", () =>
   it("a lifecycle editor refuses a price with no media and an Expiry before its Effective date", async () => {
     await mount(undefined, { lifecycle: { [A.id]: { birthday_message: { on: true, text: "Happy birthday, fixture" } } } });
     await act(async () => { fireEvent.click(within(rowOfTrigger(triggerLabels[6])!).getByRole("button", { name: "Happy birthday, fixture" })); });
-    const dialog = screen.getByRole("dialog", { name: triggerLabels[6] });
+    const dialog = editorOf(triggerLabels[6]);
     expect((await within(dialog).findAllByRole("heading", { name: "Birthday" })).length).toBeGreaterThan(0);
     await waitFor(() => expect(within(dialog).getByRole("switch", { name: "On" })).toBeTruthy());
     const save = within(dialog).getByRole("button", { name: "Save" });
@@ -1654,7 +1660,7 @@ describe("a Trigger editor's dialog: Escape closes only a clean draft", () => {
   const openPurchased = async () => {
     await mount(undefined, { purchase: { [A.id]: FIXTURE_PURCHASE } });
     await act(async () => { fireEvent.click(within(purchasedRow()!).getByRole("button", { name: FIXTURE_PURCHASE.text })); });
-    const dialog = screen.getByRole("dialog", { name: PURCHASED });
+    const dialog = editorOf(PURCHASED);
     await within(dialog).findByRole("heading", { name: "Message on purchase" });
     return dialog;
   };
@@ -1663,22 +1669,25 @@ describe("a Trigger editor's dialog: Escape closes only a clean draft", () => {
     await escape();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
-  it("Purchased, typed: Escape does nothing; × closes", async () => {
+  it("Purchased, typed: Escape does nothing; Back asks, then closes", async () => {
     const dialog = await openPurchased();
     fireEvent.change(within(dialog).getByLabelText("Message"), { target: { value: "typed" } });
     await escape();
-    expect(screen.getByRole("dialog", { name: PURCHASED })).toBeTruthy();
-    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Close" })); });
+    expect(editorOf(PURCHASED)).toBeTruthy();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Back" })); });
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
+    confirm.mockRestore();
   });
   it("Expired, hours typed: Escape does nothing", async () => {
     await mount(undefined, { lifecycle: { [A.id]: { expired_message: { on: true, text: "Come back, fixture", hours: 48 } } } });
     await act(async () => { fireEvent.click(within(rowOfTrigger(triggerLabels[4])!).getByRole("button", { name: "Come back, fixture" })); });
-    const dialog = screen.getByRole("dialog", { name: triggerLabels[4] });
+    const dialog = editorOf(triggerLabels[4]);
     await within(dialog).findByRole("heading", { name: "Expired", level: 3 });
     fireEvent.change(within(dialog).getByLabelText("Fan’s subscription expired"), { target: { value: "72" } });
     await escape();
-    expect(screen.getByRole("dialog", { name: triggerLabels[4] })).toBeTruthy();
+    expect(editorOf(triggerLabels[4])).toBeTruthy();
   });
   it("Delayed welcome: untouched Escape closes; a switch flipped holds it", async () => {
     await mount(undefined, { welcomeRules: { [A.id]: { on: true, everySeconds: 600 } } });

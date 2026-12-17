@@ -8,12 +8,12 @@ import {
   IfButton, IfHelp, IfInput, IfLearn, IfNativeSelect, IfSegmented, IfSwitch, IfTextArea,
 } from "@/components/ui/infloww";
 import { Field, NumInput } from "@/components/ui/fields";
-import { EditorFooter } from "@/components/ui/ifModal";
+import { EditorFooter, EditorSave } from "@/components/ui/ifModal";
 import { EditRawJsonButton } from "@/components/settings/JsonConfigModal";
 import { MediaThumb, NudgeSlotPools } from "@/components/settings/NudgeSlotPools";
 import { copyText } from "@/lib/clipboard";
 import { type VaultMedia } from "@/lib/relay";
-import { clearDraft, readDraft, usePendingDraft } from "@/lib/pendingDraft";
+import { clearDraft, readDraft, stableJSON, usePendingDraft } from "@/lib/pendingDraft";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import {
   useAutomationRules,
@@ -35,6 +35,7 @@ import {
   buildConfig,
   canSave,
   gateNote,
+  hasUnsavedEdits,
   isDirty,
   initialNudgeOnlineState,
   keptDraft,
@@ -60,9 +61,11 @@ export const asksWhoIsOnline = (platform: string) => `Every ~60 seconds it asks 
 const EMPTY_MEDIA_CACHE: Record<number, VaultMedia> = {};
 
 export default function NudgeOnlineTab({
-  initialAccountId = null,
+  initialAccountId = null, fixedAccount = false, onTouched,
 }: {
   initialAccountId?: string | null;
+  fixedAccount?: boolean;
+  onTouched?: () => void;
 } = {}) {
   const accounts = useActiveAccounts();
   const [state, dispatch] = useReducer(
@@ -71,8 +74,12 @@ export default function NudgeOnlineTab({
   const { accountId } = state;
   const platform = copyPlatformName(useAccountPlatform(accountId));
   useEffect(() => {
-    if (!accountId && accounts.length > 0) dispatch({ type: "account", accountId: accounts[0].id });
-  }, [accounts, accountId]);
+    if (!fixedAccount && !accountId && accounts.length > 0) dispatch({ type: "account", accountId: accounts[0].id });
+  }, [fixedAccount, accounts, accountId]);
+  const editedCfg = hasUnsavedEdits(state) ? stableJSON([buildConfig(state), state.jsonDraft]) : null;
+  useEffect(() => {
+    if (editedCfg !== null) onTouched?.();
+  }, [editedCfg, onTouched]);
 
   const rulesQ = useAutomationRules(accountId);
   const rule = useMemo(
@@ -220,7 +227,7 @@ export default function NudgeOnlineTab({
       </header>
       <IfHelp className="-mt-4">Messages a fan a few minutes after they come online: a time-of-day tease.</IfHelp>
 
-      {accounts.length > 1 && (
+      {!fixedAccount && accounts.length > 1 && (
         <Field label="Account">
           <IfNativeSelect className="w-full" value={accountId ?? ""}
             onChange={(e) => dispatch({ type: "account", accountId: e.target.value })}>
@@ -479,9 +486,11 @@ export default function NudgeOnlineTab({
             {runM.isPending ? "Running…" : "Run now"}
           </IfButton>
         )}
-        <IfButton variant="primary" onClick={save} disabled={saveDisabled}>
-          {busy ? "Saving…" : saveLabel}
-        </IfButton>
+        <EditorSave save={save} canSave={saveAllowed && !state.saving} pending={busy} error={saveErr}>
+          <IfButton variant="primary" onClick={save} disabled={saveDisabled}>
+            {busy ? "Saving…" : saveLabel}
+          </IfButton>
+        </EditorSave>
       </EditorFooter>
     </div>
   );

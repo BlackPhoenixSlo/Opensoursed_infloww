@@ -261,7 +261,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   const [managerCaptionOn] = useCaptionOverlay("manager");
   const gridStale = !useLocal && !!live.isPlaceholderData;
   const handleTileCheck = useCallback((media: VaultMedia) => {
-    if (!gridStale) dispatchBrowse({ type: "toggle", media: media as Tile });
+    if (!gridStale) dispatchBrowse({ type: "toggle", media });
   }, [gridStale, dispatchBrowse]);
   const handleTileOrder = useCallback((media: VaultMedia, value: number | null) => {
     void setOrder(media, value, { accountId, qc, ofFolderId });

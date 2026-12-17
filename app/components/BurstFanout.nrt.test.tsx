@@ -22,7 +22,7 @@ import type { OFChatItem } from "@/lib/relay";
 import { dismissToast, pushToast } from "./toastStore";
 import { NotificationToaster } from "./NotificationToaster";
 import { useMoneyRailFeed } from "./useMoneyRailFeed";
-import { useFanSpend } from "@/hooks/useFanSpend";
+import { useFanSpend, useFanSpendBatch } from "@/hooks/useFanSpend";
 import { useUnreadMessagesPrefetch } from "@/hooks/useUnreadMessagesPrefetch";
 
 const SETTINGS = { smallRows: 2, bigRows: 6, accounts: null, surfaces: null };
@@ -164,6 +164,32 @@ describe("burst fan-out calming (NRT)", () => {
     expect(seedPaths.some((p) => p.includes("/62"))).toBe(true);
     expect(seedPaths.some((p) => p.includes("/63"))).toBe(true);
     expect(seedPaths.length).toBeLessThanOrEqual(9);
+  });
+
+  it("useFanSpendBatch reports a deferred newcomer's account as not loaded until its batch commits", async () => {
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: qc }, children);
+    const other = { ...unreadRow(2), __accountId: "a1" } as OFChatItem;
+    const base = [unreadRow(1), other];
+    const h = renderHook((p: { rows: OFChatItem[] }) => useFanSpendBatch(p.rows, { staleTime: 60_000 }), {
+      wrapper,
+      initialProps: { rows: base },
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(h.result.current.settled).toBe(true);
+
+    h.rerender({ rows: [unreadRow(900), ...base] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    expect(h.result.current.settled).toBe(true);
+
+    h.rerender({ rows: [unreadRow(901), unreadRow(900), ...base] });
+    expect(h.result.current.settled).toBe(false);
+    expect(h.result.current.loaded).toBe(false);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(relayGet.mock.calls.some(([p]) => String(p).includes("ids=901"))).toBe(true);
+    expect(h.result.current.settled).toBe(true);
   });
 
   it("caps sustained burst deferral at 1000 ms for MoneyRail detailTargets, useFanSpend, and useUnreadMessagesPrefetch", async () => {

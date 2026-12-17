@@ -13,6 +13,7 @@ import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { useOfReadGate } from "@/hooks/useOfReadGate";
 import { gateOptions } from "@/lib/ofReadGate";
 import { scheduleDeferredNotify } from "@/lib/frameNotify";
+import { BURST_IDLE, burstSettled, burstStep, burstWait } from "@/lib/burstSettle";
 import {
   mapOfTypeToKey,
   historyIds,
@@ -29,6 +30,7 @@ import {
   unseenCountOf,
   writeSeenTs,
   type NotificationItem,
+  type NotificationUser,
   type RailSettings,
 } from "@/lib/moneyRailStorage";
 
@@ -37,8 +39,6 @@ const DETAIL_ROWS_MAX = 12;
 const DETAIL_REFRESH_MIN_GAP_MS = 10_000;
 const CACHED_ROW_FRESH_MS = 60_000;
 export const SEEN_WRITE_THROTTLE_MS = 15_000;
-export const DETAIL_BURST_SETTLE_MS = 250;
-export const DETAIL_BURST_MAX_WAIT_MS = 1_000;
 const LIST_STALE_MS = 5 * 60_000;
 const LIST_SAFETY_POLL_MS = 10 * 60_000;
 const LIST_ROOTS = ["notif-list"] as const;
@@ -229,10 +229,16 @@ function useSyncTick(): [number, () => void] {
   return [useSyncExternalStore(subscribe, get, get), bump];
 }
 
+function sameUser(a: NotificationUser | undefined, b: NotificationUser | undefined): boolean {
+  return a === b || (
+    a?.id === b?.id && a?.name === b?.name && a?.username === b?.username && a?.avatar === b?.avatar
+  );
+}
+
 function sameNotif(a: NotificationItem, b: NotificationItem): boolean {
   return a === b || (
-    a.id === b.id && a.type === b.type && a.text === b.text && a.createdAt === b.createdAt
-    && a.user?.id === b.user?.id && a.user?.name === b.user?.name && a.user?.avatar === b.user?.avatar
+    a.id === b.id && a.type === b.type && a.text === b.text && a.description === b.description
+    && a.createdAt === b.createdAt && sameUser(a.user, b.user) && sameUser(a.fromUser, b.fromUser)
     && a.replacePairs === b.replacePairs
   );
 }
@@ -395,51 +401,33 @@ export function useMoneyRailFeed({
     [rawDetailTargets],
   );
   const [, bumpDetailTargets] = useState(0);
-  const detailStateRef = useRef({
-    key: rawDetailKey,
-    targets: rawDetailTargets,
-    lastEventAt: -Infinity,
-    deferring: false,
-    deferStartedAt: -Infinity,
-  });
-  const dst = detailStateRef.current;
-  const detailChanged = rawDetailKey !== dst.key;
-  const now = Date.now();
-  const maxWaitReached = dst.deferring && now - dst.deferStartedAt >= DETAIL_BURST_MAX_WAIT_MS;
-  const shouldDeferDetail = detailChanged
-    && !maxWaitReached
-    && (dst.deferring || now - dst.lastEventAt < DETAIL_BURST_SETTLE_MS);
-  const detailTargets = detailChanged ? (shouldDeferDetail ? dst.targets : rawDetailTargets) : dst.targets;
+  const detailStateRef = useRef({ key: rawDetailKey, targets: rawDetailTargets, burst: BURST_IDLE });
+  const committedDetailKey = detailStateRef.current.key;
+  const detailDecision = useMemo(
+    () => (rawDetailKey !== committedDetailKey ? burstStep(detailStateRef.current.burst, Date.now()) : null),
+    [rawDetailKey, committedDetailKey],
+  );
+  const detailTargets = detailDecision?.kind === "flush" ? rawDetailTargets : detailStateRef.current.targets;
   useEffect(() => {
     const st = detailStateRef.current;
-    if (!detailChanged) {
-      if (!st.deferring) st.targets = rawDetailTargets;
+    if (!detailDecision) {
+      if (st.burst.deferStartedAt === null) st.targets = rawDetailTargets;
       return;
     }
-    if (!shouldDeferDetail) {
+    st.burst = detailDecision.next;
+    if (detailDecision.kind === "flush") {
       st.key = rawDetailKey;
       st.targets = rawDetailTargets;
-      st.lastEventAt = Date.now();
-      st.deferring = false;
-      st.deferStartedAt = -Infinity;
       return;
     }
-    const tNow = Date.now();
-    if (!st.deferring) st.deferStartedAt = tNow;
-    st.deferring = true;
-    st.lastEventAt = tNow;
-    const remaining = Math.max(0, DETAIL_BURST_MAX_WAIT_MS - (tNow - st.deferStartedAt));
-    const wait = Math.min(DETAIL_BURST_SETTLE_MS, remaining);
     const t = setTimeout(() => {
       st.key = rawDetailKey;
       st.targets = rawDetailTargets;
-      st.lastEventAt = Date.now();
-      st.deferring = false;
-      st.deferStartedAt = -Infinity;
+      st.burst = burstSettled(Date.now());
       bumpDetailTargets((n) => n + 1);
-    }, wait);
+    }, burstWait(detailDecision.next.deferStartedAt!, Date.now()));
     return () => clearTimeout(t);
-  }, [rawDetailKey, rawDetailTargets, detailChanged, shouldDeferDetail]);
+  }, [rawDetailKey, rawDetailTargets, detailDecision]);
 
   const detailTargetKeys = useMemo(
     () => new Set(detailTargets.map(({ aid, fanId }) => `${aid}:${fanId}`)),

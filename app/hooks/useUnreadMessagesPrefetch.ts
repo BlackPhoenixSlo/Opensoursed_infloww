@@ -6,6 +6,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { unreadTargets } from "@/lib/chatUnread";
 import type { FanId } from "@/lib/fanId";
+import { BURST_IDLE, burstSettled, burstStep } from "@/lib/burstSettle";
 import { onIdle, onUserInput, USER_INPUT_EVENTS } from "@/lib/idle";
 import { warmClaimKey } from "@/lib/notifyWarm";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
@@ -14,11 +15,10 @@ import { seedQueryOptions } from "./useChatMessagesLocal";
 
 export const UNREAD_PREFETCH_TIERS: readonly number[] = [3, 2, 2];
 export const UNREAD_WARM_REUSE_MS = 20_000;
-export const FIRST_TIER_BURST_MS = 250;
-export const FIRST_TIER_BURST_MAX_WAIT_MS = 1_000;
 export const PREFETCH_QUIET_MS = 2_500;
 export const PREFETCH_IDLE_TIMEOUT_MS = 2_000;
 const TRIED_CAP = 500;
+const FIRST_TIER_LEADING = 2;
 const INTERRUPTS = [...USER_INPUT_EVENTS.filter((e) => e !== "pointermove"), "scroll"];
 
 type Warm = { aid: string; fid: FanId; lastId: number | undefined; key: string };
@@ -75,7 +75,7 @@ export function useUnreadMessagesPrefetch(
   const signature = top.map((t) => t.key).join(",");
   const firstSignature = top.slice(0, first).map((t) => t.key).join(",");
   const hasIdleTiers = idle.length > 0;
-  const burstRef = useRef({ lastAt: -Infinity, rapid: 0, deferStartedAt: -Infinity });
+  const burstRef = useRef(BURST_IDLE);
 
   useEffect(() => {
     if (!ready) return;
@@ -86,24 +86,16 @@ export function useUnreadMessagesPrefetch(
         chain.current = chain.current.then(() => prefetchChatMessages(qc, w.aid, w.fid));
       }
     };
-    const b = burstRef.current;
-    const now = Date.now();
-    const fast = now - b.lastAt < FIRST_TIER_BURST_MS;
-    const maxWaitReached = b.deferStartedAt !== -Infinity && now - b.deferStartedAt >= FIRST_TIER_BURST_MAX_WAIT_MS;
-    b.lastAt = now;
-    if (!fast || b.rapid < 1 || maxWaitReached) {
-      b.rapid = maxWaitReached ? 1 : (fast ? b.rapid + 1 : 0);
-      b.deferStartedAt = -Infinity;
+    const d = burstStep(burstRef.current, Date.now(), FIRST_TIER_LEADING);
+    burstRef.current = d.next;
+    if (d.kind === "flush") {
       warmFirst();
       return;
     }
-    if (b.deferStartedAt === -Infinity) b.deferStartedAt = now;
-    const remaining = Math.max(0, FIRST_TIER_BURST_MAX_WAIT_MS - (now - b.deferStartedAt));
-    const wait = Math.min(FIRST_TIER_BURST_MS, remaining);
     const timer = setTimeout(() => {
-      burstRef.current = { lastAt: Date.now(), rapid: 0, deferStartedAt: -Infinity };
+      burstRef.current = burstSettled(Date.now(), FIRST_TIER_LEADING);
       warmFirst();
-    }, wait);
+    }, d.wait);
     return () => clearTimeout(timer);
   }, [ready, firstSignature, qc]);
 

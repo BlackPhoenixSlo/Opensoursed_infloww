@@ -7,6 +7,7 @@ import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstac
 import { relay, type OFChatItem } from "@/lib/relay";
 import { compareFanIds, type FanId } from "@/lib/fanId";
 import { registerIdentityReset } from "@/lib/identityReset";
+import { BURST_IDLE, burstSettled, burstStep } from "@/lib/burstSettle";
 
 export interface FanSpend {
   spend_cents: number | null;
@@ -96,9 +97,6 @@ function fanIdsSig(rows: OFChatItem[]): string {
   return Array.from(byAcct, ([aid, ids]) => `${aid}\t${Array.from(ids).sort(compareFanIds).join(",")}`).join("\n");
 }
 
-export const SPEND_BURST_SETTLE_MS = 250;
-export const SPEND_BURST_MAX_WAIT_MS = 1_000;
-
 function unassignedState(qc: QueryClient, sig: string): "none" | "cold" | "warm" {
   if (!sig) return "none";
   let warm = false;
@@ -111,67 +109,61 @@ function unassignedState(qc: QueryClient, sig: string): "none" | "cold" | "warm"
   return warm ? "warm" : "none";
 }
 
-function useSpendGroups(rows: OFChatItem[]): SpendGroup[] {
+function sigFans(sig: string): Map<string, Set<string>> {
+  const m = new Map<string, Set<string>>();
+  for (const line of sig ? sig.split("\n") : []) {
+    const [accountId, ids] = line.split("\t");
+    m.set(accountId, new Set(ids.split(",")));
+  }
+  return m;
+}
+
+function grownAccounts(rawSig: string, committedSig: string): string {
+  const committed = sigFans(committedSig);
+  const out: string[] = [];
+  for (const [accountId, ids] of sigFans(rawSig)) {
+    const had = committed.get(accountId);
+    for (const id of ids) {
+      if (!had?.has(id)) { out.push(accountId); break; }
+    }
+  }
+  return out.join("\n");
+}
+
+function useSpendGroups(rows: OFChatItem[]): { groups: SpendGroup[]; deferred: string } {
   const qc = useQueryClient();
   const rawSig = fanIdsSig(rows);
   const [, bump] = useState(0);
-  const stateRef = useRef({
-    committedSig: rawSig,
-    pendingUnassignedSig: null as string | null,
-    lastUnassignedAt: -Infinity,
-    rapid: 0,
-    deferring: false,
-    deferStartedAt: -Infinity,
-  });
-  const st = stateRef.current;
-  const changed = rawSig !== st.committedSig;
-  const uState = changed
-    ? (st.pendingUnassignedSig === rawSig ? "warm" : unassignedState(qc, rawSig))
-    : "none";
-  const unassigned = uState === "warm";
-  if (unassigned) st.pendingUnassignedSig = rawSig;
-  const now = Date.now();
-  const maxWaitReached = st.deferring && now - st.deferStartedAt >= SPEND_BURST_MAX_WAIT_MS;
-  const shouldDefer = unassigned
-    && !maxWaitReached
-    && (st.deferring || (now - st.lastUnassignedAt < SPEND_BURST_SETTLE_MS && st.rapid >= 1));
-  const effectiveSig = shouldDefer ? st.committedSig : rawSig;
+  const stateRef = useRef({ committedSig: rawSig, burst: BURST_IDLE });
+  const { committedSig } = stateRef.current;
+  const decision = useMemo(() => (
+    rawSig !== committedSig && unassignedState(qc, rawSig) === "warm"
+      ? burstStep(stateRef.current.burst, Date.now())
+      : null
+  ), [qc, rawSig, committedSig]);
+  const shouldDefer = decision?.kind === "defer";
+  const effectiveSig = shouldDefer ? committedSig : rawSig;
+  const deferred = shouldDefer ? grownAccounts(rawSig, committedSig) : "";
   useEffect(() => {
     const cur = stateRef.current;
-    if (!shouldDefer) {
-      if (unassigned) {
-        const tNow = Date.now();
-        const fast = tNow - cur.lastUnassignedAt < SPEND_BURST_SETTLE_MS;
-        cur.lastUnassignedAt = tNow;
-        cur.rapid = maxWaitReached ? 1 : (fast ? cur.rapid + 1 : 1);
-      }
+    if (decision?.kind !== "defer") {
+      cur.burst = decision ? decision.next : { ...cur.burst, deferStartedAt: null };
       cur.committedSig = rawSig;
-      cur.pendingUnassignedSig = null;
-      cur.deferring = false;
-      cur.deferStartedAt = -Infinity;
       return;
     }
-    const tNow = Date.now();
-    if (!cur.deferring) cur.deferStartedAt = tNow;
-    cur.deferring = true;
-    cur.lastUnassignedAt = tNow;
-    const remaining = Math.max(0, SPEND_BURST_MAX_WAIT_MS - (tNow - cur.deferStartedAt));
-    const wait = Math.min(SPEND_BURST_SETTLE_MS, remaining);
+    cur.burst = decision.next;
     const timer = setTimeout(() => {
       cur.committedSig = rawSig;
-      cur.pendingUnassignedSig = null;
-      cur.lastUnassignedAt = Date.now();
-      cur.rapid = 0;
-      cur.deferring = false;
-      cur.deferStartedAt = -Infinity;
+      cur.burst = burstSettled(Date.now());
       bump((n) => n + 1);
-    }, wait);
+    }, decision.wait);
     return () => clearTimeout(timer);
-  }, [rawSig, shouldDefer, unassigned, maxWaitReached]);
-  return useMemo(() => (effectiveSig ? effectiveSig.split("\n") : []).flatMap((line) => {
+  }, [rawSig, decision]);
+  const groups = useMemo(() => (effectiveSig ? effectiveSig.split("\n") : []).flatMap((line) => {
     const [accountId, ids] = line.split("\t");
     return batchKeysFor(qc, accountId, ids.split(",")).map((key) => ({ accountId, key }));
   }), [qc, effectiveSig]);
+  return { groups, deferred };
 }
 
 function spendBatchQuery(g: SpendGroup) {
@@ -223,6 +215,7 @@ function selectSpendFor(accountId: string) {
 
 function combineSpend(
   results: Array<{ data?: Map<string, FanSpend>; isFetching: boolean; isPending: boolean }>,
+  deferred: string,
 ): { spend: Map<string, FanSpend>; settled: boolean; loaded: boolean } {
   const spend = new Map<string, FanSpend>();
   for (const r of results) {
@@ -231,8 +224,8 @@ function combineSpend(
   }
   return {
     spend,
-    settled: results.every((r) => !r.isFetching && !r.isPending),
-    loaded: results.every((r) => !r.isPending),
+    settled: !deferred && results.every((r) => !r.isFetching && !r.isPending),
+    loaded: !deferred && results.every((r) => !r.isPending),
   };
 }
 
@@ -246,7 +239,9 @@ export function useFanSpendBatch(
   refetch: (accountIds?: ReadonlySet<string>) => Promise<unknown>;
 } {
   const qc = useQueryClient();
-  const groups = useSpendGroups(rows);
+  const { groups, deferred } = useSpendGroups(rows);
+  const combine = useCallback((results: Parameters<typeof combineSpend>[0]) =>
+    combineSpend(results, deferred), [deferred]);
   const queries = useMemo(
     () => groups.map((g) => ({
       ...spendBatchQuery(g),
@@ -255,7 +250,7 @@ export function useFanSpendBatch(
     })),
     [groups, staleTime],
   );
-  const { spend, settled, loaded } = useQueries({ queries, combine: combineSpend });
+  const combined = useQueries({ queries, combine });
   useEffect(() => {
     const now = Date.now();
     for (const g of groups) {
@@ -274,7 +269,7 @@ export function useFanSpendBatch(
     ),
     [qc, groups],
   );
-  return { spend, settled, loaded, refetch };
+  return { ...combined, refetch };
 }
 
 export function useFanSpend(rows: OFChatItem[]): { spend: Map<string, FanSpend>; loaded: boolean } {

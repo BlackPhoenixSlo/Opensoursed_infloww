@@ -15,7 +15,7 @@ from automations.full_ai_config import DEFAULTS, validate  # noqa: E402
 _DOCS = Path(__file__).resolve().parents[2] / "docs" / "prompts"
 MAIN_INFO_VERSION = "66b043f3a87e"
 # sha256 of `_snapshot(lead_in=False)` as origin/main (dacd91707) built it.
-FLAG_OFF_SHA = "10098c9cd63cc09de3564eaad81888df23556bb9723dc58f61671af8225cd701"
+FLAG_OFF_SHA = "d9e1871b2a44364e9c64e432a8398afb5aed1640160cf2e69e0af7de2b64fef5"
 
 
 def _row(d, t, mid):

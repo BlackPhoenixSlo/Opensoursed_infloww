@@ -140,6 +140,23 @@ export function EditorFooter({ children }: { children: ReactNode }) {
   return slot ? createPortal(children, slot) : null;
 }
 
+export type EditorSaveReg = { save: () => Promise<boolean>; canSave: boolean; pending: boolean; error: string | null };
+
+export const EditorSaveContext = createContext<((reg: EditorSaveReg | null) => void) | null>(null);
+
+export function EditorSave({ save, canSave, pending, error, children }: EditorSaveReg & { children?: ReactNode }) {
+  const register = useContext(EditorSaveContext);
+  const saveRef = useRef(save);
+  useLayoutEffect(() => {
+    saveRef.current = save;
+  });
+  useEffect(() => {
+    register?.({ save: () => saveRef.current(), canSave, pending, error });
+  }, [register, canSave, pending, error]);
+  useEffect(() => (register ? () => register(null) : undefined), [register]);
+  return register ? null : children;
+}
+
 export const IF_MODAL_MASK = "bg-black/70";
 export const IF_MODAL_BOX = "rounded-[10px] bg-[#1f1f1f] text-fg shadow-2xl outline-none [html[data-theme=light]_&]:bg-white";
 

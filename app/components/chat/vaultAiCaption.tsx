@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
-
 import { type VaultAiFields, type VaultMedia } from "@/lib/relay";
+import { createStoredValue } from "@/lib/storageSync";
 
 
 export function aiCaptionFor(
@@ -59,84 +58,22 @@ export type CaptionSurface = "manager" | "picker";
 
 const CAPTION_EVENT = "chatterly-vault-caption-change";
 
-function captionKey(surface: CaptionSurface): string {
-  return `chatterly:vault-ai-caption:${surface}`;
-}
-
-function readCaptionOn(surface: CaptionSurface): boolean {
-  const dflt = surface === "manager";
-  if (typeof window === "undefined") return dflt;
-  const raw = window.localStorage.getItem(captionKey(surface));
-  if (raw === "1") return true;
-  if (raw === "0") return false;
-  return dflt;
-}
-
-const captionListeners: Record<CaptionSurface, Set<() => void>> = {
-  manager: new Set(),
-  picker: new Set(),
-};
-const captionValues: Partial<Record<CaptionSurface, boolean>> = {};
-let captionListening = false;
-
-function refreshCaptionSurface(surface: CaptionSurface) {
-  const next = readCaptionOn(surface);
-  if (captionValues[surface] === next) return;
-  captionValues[surface] = next;
-  captionListeners[surface].forEach((fn) => fn());
-}
-
-function onCaptionEvent() {
-  refreshCaptionSurface("manager");
-  refreshCaptionSurface("picker");
-}
-
-function onCaptionStorage(e: StorageEvent) {
-  if (e.key == null || e.key === captionKey("manager")) refreshCaptionSurface("manager");
-  if (e.key == null || e.key === captionKey("picker")) refreshCaptionSurface("picker");
-}
-
-function subscribeCaption(surface: CaptionSurface, fn: () => void): () => void {
-  const set = captionListeners[surface];
-  if (set.size === 0) captionValues[surface] = readCaptionOn(surface);
-  set.add(fn);
-  if (!captionListening && typeof window !== "undefined") {
-    captionListening = true;
-    window.addEventListener(CAPTION_EVENT, onCaptionEvent);
-    window.addEventListener("storage", onCaptionStorage);
-  }
-  return () => {
-    set.delete(fn);
-    if (set.size === 0) delete captionValues[surface];
-    if (captionListening && captionListeners.manager.size === 0 && captionListeners.picker.size === 0 && typeof window !== "undefined") {
-      captionListening = false;
-      window.removeEventListener(CAPTION_EVENT, onCaptionEvent);
-      window.removeEventListener("storage", onCaptionStorage);
-    }
-  };
-}
-
-function snapshotCaption(surface: CaptionSurface): boolean {
-  return captionValues[surface] ?? readCaptionOn(surface);
-}
-
-export function useCaptionOverlay(
-  surface: CaptionSurface,
-): [boolean, (next: boolean) => void] {
-  const subscribe = useCallback((fn: () => void) => subscribeCaption(surface, fn), [surface]);
-  const on = useSyncExternalStore(
-    subscribe,
-    () => snapshotCaption(surface),
-    () => surface === "manager",
+function captionStore(surface: CaptionSurface) {
+  const def = surface === "manager";
+  return createStoredValue<boolean>(
+    `chatterly:vault-ai-caption:${surface}`,
+    CAPTION_EVENT,
+    def,
+    (raw) => (raw === "1" ? true : raw === "0" ? false : def),
+    (v) => (v ? "1" : "0"),
   );
-  const update = useCallback((next: boolean) => {
-    captionValues[surface] = next;
-    try {
-      window.localStorage.setItem(captionKey(surface), next ? "1" : "0");
-      window.dispatchEvent(new Event(CAPTION_EVENT));
-    } catch {
-    }
-    captionListeners[surface].forEach((fn) => fn());
-  }, [surface]);
-  return [on, update];
+}
+
+const CAPTION_STORES: Record<CaptionSurface, ReturnType<typeof captionStore>> = {
+  manager: captionStore("manager"),
+  picker: captionStore("picker"),
+};
+
+export function useCaptionOverlay(surface: CaptionSurface): [boolean, (next: boolean) => void] {
+  return CAPTION_STORES[surface].use();
 }

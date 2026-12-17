@@ -3,10 +3,9 @@
 
 import { useReducer } from "react";
 
-import { unsaved } from "@/components/automations/sentDraft";
 import { VariantsField } from "@/components/compose/VariantsField";
-import { IfHelp, IfInput, IfLearn, IfSwitch, SaveRow, saveVerdict } from "@/components/ui/infloww";
-import { EditorFooter } from "@/components/ui/ifModal";
+import { IfHelp, IfInput, IfLearn, IfSwitch } from "@/components/ui/infloww";
+import { EditorSave } from "@/components/ui/ifModal";
 import { useAutomationRules, useSaveRule, type AutomationRule } from "@/hooks/useAutomations";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { PLATFORM_NAME, useFallbackPlatform } from "@/lib/platform";
@@ -56,12 +55,12 @@ function Form({ accountId, live, onTouched }: {
 
   function submit() {
     const req = accountId ? buildSave(draft, rule, accountId, rules) : null;
-    if (!req) return;
+    if (!req) return Promise.resolve(false);
     rawDispatch({ type: "saved" });
-    save.mutate(req, {
-      onSuccess: (r) => rawDispatch({ type: "landed", rule: r }),
-      onError: () => rawDispatch({ type: "failed" }),
-    });
+    return save.mutateAsync(req).then(
+      (r) => { rawDispatch({ type: "landed", rule: r }); return true; },
+      () => { rawDispatch({ type: "failed" }); return false; },
+    );
   }
 
   return (
@@ -125,10 +124,8 @@ function Form({ accountId, live, onTouched }: {
         )}
       </div>
 
-      <EditorFooter>
-        <SaveRow onSave={submit} disabled={!accountId || !!problem || invalid || refused}
-          save={saveVerdict(save, !unsaved(state))} />
-      </EditorFooter>
+      <EditorSave save={submit} canSave={!!accountId && !problem && !invalid && !refused} pending={save.isPending}
+        error={save.error ? save.error.message || "Save failed" : null} />
     </div>
   );
 }

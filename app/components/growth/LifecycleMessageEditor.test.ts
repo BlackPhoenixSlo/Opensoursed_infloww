@@ -17,6 +17,7 @@ vi.mock("@/hooks/useCan", async (importOriginal) => ({
 }));
 
 import { relay } from "@/lib/relay";
+import { WithEditorSave } from "@/test-utils";
 
 import type { LifecycleKind } from "@/hooks/useLifecycleMessageConfig";
 
@@ -24,6 +25,8 @@ import { DelayedWelcomeEditor } from "./DelayedWelcomeEditor";
 import LifecycleMessageEditor from "./LifecycleMessageEditor";
 import PurchaseFollowupEditor from "./PurchaseFollowupEditor";
 import { badDelay, cleanFollowUps } from "./lifecycleForm";
+
+const editorSave = (el: ReturnType<typeof createElement>) => createElement(WithEditorSave, null, el);
 
 const WEEK = 7 * 24 * 60;
 
@@ -85,7 +88,7 @@ describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
   });
   const mount = (kind: LifecycleKind = "expiry_message") => render(createElement(QueryClientProvider,
     { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-    createElement(LifecycleMessageEditor, { accountId: "acc", kind, onTouched: () => {} })));
+    editorSave(createElement(LifecycleMessageEditor, { accountId: "acc", kind, onTouched: () => {} }))));
   afterEach(() => { cleanup(); vi.clearAllMocks(); platformOf.current = "onlyfans"; });
 
   it("Fansly, off: the switch is disabled with not on this platform", async () => {
@@ -189,7 +192,7 @@ describe("the purchase editor shows the notice; the welcome editor keeps only it
     return Promise.resolve({});
   }));
   const mount = (el: ReturnType<typeof createElement>) => render(createElement(QueryClientProvider,
-    { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }, el));
+    { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }, editorSave(el)));
   afterEach(() => { cleanup(); vi.clearAllMocks(); platformOf.current = "onlyfans"; });
 
   it.each([
@@ -203,7 +206,7 @@ describe("the purchase editor shows the notice; the welcome editor keeps only it
     expect(screen.queryByRole("status")).toBeNull();
     cleanup();
     mount(createElement(PurchaseFollowupEditor, { accountId: "acc", onTouched: () => {} }));
-    await screen.findByRole("button", { name: "Save" });
+    await screen.findByRole("heading", { name: "Message on purchase" });
     expect(screen.queryByRole("status")?.textContent ?? null).toBe(purchase);
   });
 });

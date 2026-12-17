@@ -11,7 +11,7 @@
  */
 import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/relay", async (orig) =>
@@ -1246,7 +1246,7 @@ describe("CreatorTabs: density and rows", () => {
     expect(JSON.parse(window.localStorage.getItem(tabsKey(EMP_A.id))!)).toMatchObject({ oneRow: true });
   });
 
-  it("highlights a clicked creator tab urgently while transitioning scope consumers", async () => {
+  it("marks a clicked creator tab pending, not active, until the scope switch commits", async () => {
     resetVisibleWaitForTests();
     const seen: PerfEvent[] = [];
     const off = perfLogSubscribe((e) => { if (e.kind === "model.switch") seen.push(e); });
@@ -1269,12 +1269,59 @@ describe("CreatorTabs: density and rows", () => {
     );
     const amy = await screen.findByRole("tab", { name: "Amy Creator 9+ unread" });
     fireEvent.click(amy);
-    expect(amy).toHaveAttribute("aria-selected", "true");
+    expect(amy).toHaveAttribute("aria-selected", "false");
+    expect(amy).toHaveAttribute("aria-busy", "true");
+    expect(amy.closest("[data-pending]")).toHaveAttribute("data-pending", "true");
     expect(screen.getByTestId("consumer")).toHaveTextContent("all");
     expect(screen.queryByTestId("scope-fallback")).toBeNull();
     expect(seen).toEqual([]);
     await act(async () => { release(); await gate; });
     expect(screen.getByTestId("consumer")).toHaveTextContent(AMY);
+    expect(amy).toHaveAttribute("aria-selected", "true");
+    expect(amy).not.toHaveAttribute("aria-busy");
+    expect(amy.closest("[data-pending]")).toBeNull();
     expect(seen.map((e) => [e.phase, e.meta?.accountId])).toEqual([["start", AMY]]);
+  });
+
+  it("closing a tab while a switch is pending never leaves the scope on a closed tab or drops the pending target", async () => {
+    let hold: { p: Promise<void>; release: () => void } | null = null;
+    const block = () => {
+      let release!: () => void;
+      const p = new Promise<void>((r) => { release = () => { hold = null; r(); }; });
+      hold = { p, release };
+      return hold;
+    };
+    function SlowConsumer() {
+      const { accountId } = useScope();
+      if (hold && accountId !== ZED) throw hold.p;
+      return <div data-testid="consumer">{accountId ?? "all"}</div>;
+    }
+    window.localStorage.setItem("chatterly:scope", `model:${ZED}`);
+    renderWithProviders(
+      <ScopeProvider>
+        <CreatorTabsView pref="auto" />
+        <Suspense fallback={<div data-testid="scope-fallback">loading</div>}>
+          <SlowConsumer />
+        </Suspense>
+      </ScopeProvider>,
+    );
+    const tab = (name: string) => screen.getByRole("tab", { name: new RegExp(`^${name} Creator`) });
+    await waitFor(() => expect(screen.getByTestId("consumer")).toHaveTextContent(ZED));
+    await screen.findByRole("tab", { name: /^Amy Creator/ });
+    expect(tab("Zed")).toHaveAttribute("aria-selected", "true");
+
+    const first = block();
+    fireEvent.click(tab("Amy"));
+    fireEvent.click(screen.getByRole("button", { name: "Close Amy Creator" }));
+    await act(async () => { first.release(); await first.p; });
+    expect(screen.getByTestId("consumer")).toHaveTextContent(ZED);
+    expect(tab("Zed")).toHaveAttribute("aria-selected", "true");
+
+    const second = block();
+    fireEvent.click(tab("Max"));
+    fireEvent.click(screen.getByRole("button", { name: "Close Zed Creator" }));
+    await act(async () => { second.release(); await second.p; });
+    await waitFor(() => expect(screen.getByTestId("consumer")).toHaveTextContent(MAX));
+    expect(tab("Max")).toHaveAttribute("aria-selected", "true");
   });
 });

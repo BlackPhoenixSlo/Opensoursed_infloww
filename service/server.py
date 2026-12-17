@@ -581,6 +581,18 @@ def _account_candidate(value: str) -> str:
     return value.lower() if account_registry.UUID_SHAPE.fullmatch(value) else value
 
 
+_FAN_PATH_PARAMS = frozenset({"chat_id", "fan_id"})
+
+
+def _fan_path_values(request: Request) -> set[str]:
+    from starlette.routing import Match
+    for route in app.router.routes:
+        match, scope = route.matches(request.scope)
+        if match == Match.FULL:
+            return {str(v) for k, v in scope.get("path_params", {}).items() if k in _FAN_PATH_PARAMS and str(v).isdigit()}
+    return set()
+
+
 async def _account_isolation_middleware(request: Request, call_next):
     path = request.url.path
     if not (path.startswith("/admin/") or path.startswith("/api/of/")):
@@ -625,7 +637,8 @@ async def _account_isolation_middleware(request: Request, call_next):
     if _CELL_BOOT and cell_mode.cells_on() and not cell_mode.is_control():
         stray = {_account_candidate(v) for v in (*named, cell_mode.account_path_param(request)) if v} \
             - cell_mode.owned_ids()
-    if any(account_registry.is_account(c) for c in candidates - allowed_ids - stray):
+    foreign = candidates - allowed_ids - stray
+    if foreign and any(account_registry.is_account(c) for c in foreign - _fan_path_values(request)):
         if (hidden := _leak_hidden_if_owned(path)) is not None:
             return hidden
         return Response("not your account", status_code=403)

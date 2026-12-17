@@ -17,6 +17,7 @@ import PurchaseFollowupEditor from "@/components/growth/PurchaseFollowupEditor";
 import LifecycleMessageEditor from "@/components/growth/LifecycleMessageEditor";
 import { ResetPasswordModal } from "@/components/employees/EmployeeModals";
 import { relay, type Employee } from "@/lib/relay";
+import { WithEditorSave } from "@/test-utils";
 
 const get = relay.get as unknown as Mock;
 const put = relay.put as unknown as Mock;
@@ -52,19 +53,20 @@ function wrap(children: ReactNode) {
   return render(<QueryClientProvider client={client}>{children}</QueryClientProvider>);
 }
 
-describe("two editors mounted at once each submit their own form", () => {
+describe("two editors mounted at once each save their own Creator", () => {
   it("Purchased: the second Save writes the second Creator", async () => {
-    wrap(<><PurchaseFollowupEditor accountId="acc-1" onTouched={noop} /><PurchaseFollowupEditor accountId="acc-2" onTouched={noop} /></>);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(2));
+    wrap(<><WithEditorSave><PurchaseFollowupEditor accountId="acc-1" onTouched={noop} /></WithEditorSave>
+      <WithEditorSave><PurchaseFollowupEditor accountId="acc-2" onTouched={noop} /></WithEditorSave></>);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Save" })[1]).not.toBeDisabled());
     await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(put.mock.calls[0][1]).toMatchObject({ account_id: "acc-2" });
   });
 
   it("a lifecycle message: the second Save writes the second Creator", async () => {
-    wrap(<><LifecycleMessageEditor accountId="acc-1" kind="birthday_message" onTouched={noop} />
-      <LifecycleMessageEditor accountId="acc-2" kind="birthday_message" onTouched={noop} /></>);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(2));
+    wrap(<><WithEditorSave><LifecycleMessageEditor accountId="acc-1" kind="birthday_message" onTouched={noop} /></WithEditorSave>
+      <WithEditorSave><LifecycleMessageEditor accountId="acc-2" kind="birthday_message" onTouched={noop} /></WithEditorSave></>);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Save" })[1]).not.toBeDisabled());
     await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(put.mock.calls[0][1]).toMatchObject({ account_id: "acc-2" });
