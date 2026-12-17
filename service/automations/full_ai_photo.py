@@ -23,14 +23,18 @@ _DATA_URL = re.compile(r"data:image/(?:jpeg|jpg|png|gif|webp);base64,(.+)", re.S
 
 def _todo(turn: list) -> Any:
     return next((m for m in reversed(turn) if m.direction == "in" and m.media_count
-                 and not getattr(m, "image_desc", None)), None)
+                 and getattr(m, "image_desc", None) is None), None)
 
 
 async def describe_turn(account_id: str, turn: list, client: Any) -> dict | None:
     todo = _todo(turn)
     if todo is None:
-        seen = any(m.direction == "in" and m.media_count and getattr(m, "image_desc", None) for m in turn)
-        return {"outcome": "cached", "model": None, "ms": None} if seen else None
+        in_media = [m for m in turn if m.direction == "in" and m.media_count]
+        if any(getattr(m, "image_desc", None) for m in in_media):
+            return {"outcome": "cached", "model": None, "ms": None}
+        if any(getattr(m, "image_desc", None) == "" for m in in_media):
+            return {"outcome": "none", "model": None, "ms": None}
+        return None
     if client is None:
         return {"outcome": "no_client", "model": None, "ms": None}
     his_words = " ".join(t for t in (_jev.text(m.body) for m in turn if m.direction == "in") if t)

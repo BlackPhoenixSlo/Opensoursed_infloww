@@ -1,10 +1,11 @@
+import { Suspense, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders } from "@/test-utils";
 import { fanListChips } from "./fanListChips";
-import { FanListFilters } from "./FanListFilters";
+import { FanListFilters, type ActiveChip } from "./FanListFilters";
 
 const ALL = { kind: "builtin", key: "all" } as const;
 const chipsFor = (platform: "onlyfans" | "fansly" | "fanvue", tipsEnabled = false) =>
@@ -613,5 +614,65 @@ describe("FanListFilters", () => {
       if (origInnerHeight) Object.defineProperty(window, "innerHeight", origInnerHeight);
       if (origVisualViewport) Object.defineProperty(window, "visualViewport", origVisualViewport);
     }
+  });
+
+  it("highlights a clicked filter chip urgently while transitioning the parent list update", async () => {
+    let release!: () => void;
+    let blocked = true;
+    const gate = new Promise<void>((r) => { release = () => { blocked = false; r(); }; });
+    function List({ chip }: { chip: ActiveChip }) {
+      if (chip.kind === "builtin" && chip.key === "unread" && blocked) throw gate;
+      return <div data-testid="list">{chip.kind === "builtin" ? chip.key : chip.listId}</div>;
+    }
+    function Host() {
+      const [active, setActive] = useState<ActiveChip>(ALL);
+      return (
+        <>
+          <FanListFilters
+            active={active}
+            onActiveChange={setActive}
+            unreadCount={2}
+            activeCount={0}
+            oweReplyCount={0}
+            pinnedFolders={[]}
+            hasLists={false}
+            showInboxSelector={false}
+            groupCount={1}
+            group={null}
+            inboxModels={null}
+            fetching={false}
+            markingAll={false}
+            hasUnread
+            keepDrawerOpen
+            blurMode="off"
+            compactMedia
+            sortMode="recent"
+            chips={chipsFor("onlyfans")}
+            onOpenFolderPicker={vi.fn()}
+            onRefresh={vi.fn()}
+            onMarkAllRead={vi.fn()}
+            onKeepDrawerOpenChange={vi.fn()}
+            onBlurModeChange={vi.fn()}
+            onCompactMediaChange={vi.fn()}
+            onSortModeChange={vi.fn()}
+            onOpenSplitInbox={vi.fn()}
+            onGroupChange={vi.fn()}
+            onModelGroupChange={vi.fn()}
+            onSelectChats={vi.fn()}
+          />
+          <Suspense fallback={<div data-testid="fallback">loading</div>}>
+            <List chip={active} />
+          </Suspense>
+        </>
+      );
+    }
+    renderWithProviders(<Host />);
+    const unread = screen.getByRole("button", { name: /Unread/ });
+    fireEvent.click(unread);
+    expect(unread).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("list")).toHaveTextContent("all");
+    expect(screen.queryByTestId("fallback")).toBeNull();
+    await act(async () => { release(); await gate; });
+    expect(screen.getByTestId("list")).toHaveTextContent("unread");
   });
 });

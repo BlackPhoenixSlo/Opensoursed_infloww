@@ -372,14 +372,14 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
       if (path.includes("/chats/4/")) throw new Error("upstream 502");
       return withThumb(Number(path.split("/")[5]));
     };
-    const open = renderHook(() => useChatMessages({ accountId: "acct-a", fanId: 4 }), { wrapper });
+    const open = renderHook(() => useChatMessages({ accountId: "acct-a", fanId: 4 }).isError, { wrapper });
     await until("the open's own read", () => messageCalls().length === 5);
     expect(warmedFans()).toEqual([1, 2, 3, 4, 4]);
     expect(warm.aborted).toBe(true);
     const userRead = ofCalls()[4];
     expect(userRead[0]).toBe("/api/of/v2/chats/4/messages?limit=30&order=desc");
     expect(userRead[1]).toEqual({ accountId: "acct-a", priority: undefined, up: ["chat:acct-a:4", "op"] });
-    await until("the open's read fails", () => open.result.current.isError);
+    await until("the open's read fails", () => open.result.current);
     open.unmount();
     await settle();
 

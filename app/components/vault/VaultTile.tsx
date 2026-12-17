@@ -2,6 +2,8 @@
 
 
 
+import { memo, type PointerEvent, type ReactNode } from "react";
+
 import { useTileScrubSlot } from "@/components/chat/TileScrubVideo";
 import { progressiveVideoSrc, videoPosterFrames, isDrmOnlyVideo } from "@/lib/vaultVideoSrc";
 import { aiCaptionFor, useCaptionOverlay, VaultAiCaptionOverlay } from "@/components/chat/vaultAiCaption";
@@ -36,9 +38,10 @@ export interface VaultTileProps {
   thumbs: ThumbRetry;
 }
 
-export default function VaultTile({
+type ResolvedTileProps = Omit<VaultTileProps, "aiCaption"> & { captionOn: boolean };
+
+function VaultTileFrame({
   media: m,
-  accountId,
   onClick,
   onPlay,
   selected,
@@ -47,32 +50,27 @@ export default function VaultTile({
   onCheck,
   showOrder,
   onOrder,
-  aiCaption,
-  thumbs,
-}: VaultTileProps) {
-  const [managerCaptionOn] = useCaptionOverlay("manager");
-  const captionOn = aiCaption ?? managerCaptionOn;
+  captionOn,
+  thumb,
+  dur,
+  isVideo,
+  drmOnly,
+  onPointerEnter,
+  onPointerLeave,
+  previewMedia,
+  slot,
+}: ResolvedTileProps & {
+  thumb: { src: string; onError: () => void };
+  dur: string;
+  isVideo: boolean;
+  drmOnly: boolean;
+  onPointerEnter?: (e: PointerEvent<HTMLDivElement>) => void;
+  onPointerLeave?: (e: PointerEvent<HTMLDivElement>) => void;
+  previewMedia?: ReactNode;
+  slot?: ReactNode;
+}) {
   const caption = captionOn ? aiCaptionFor(m) : null;
-  const hover = useHoverPreview(HOVER_DELAY_MS);
-  const thumb = thumbs.tile(m);
-  const dur = fmtDuration(m.duration);
-  const isVideo = m.type === "video";
-  const rawVideoSrc = isVideo ? progressiveVideoSrc(m) : null;
-  const posterFrames = isVideo ? videoPosterFrames(m) : [];
-  const drmOnly = isVideo && isDrmOnlyVideo(m);
-  const posterCount = accountId ? posterFrames.length : 0;
   const described = m._ai?.describe_status === "described";
-
-  const { live, canBuild, slot } = useTileScrubSlot({
-    id: m.id, rawSrc: rawVideoSrc, accountId, still: thumb.src || null, stopHover: hover.stop,
-    disabled: selectMode,
-  });
-  const pv = tilePreview(hover.state, {
-    id: m.id,
-    posterCount,
-    drmOnly,
-    canBuild,
-  });
 
   function handleClick() {
     if (selectMode) onCheck?.(m);
@@ -81,14 +79,8 @@ export default function VaultTile({
 
   return (
     <div
-      onPointerEnter={(e) => {
-        if (e.pointerType === "mouse" && !live && (canBuild || posterCount > 0)) {
-          hover.start(m.id, m.duration ?? 0, canBuild ? rawVideoSrc : null, accountId);
-        }
-      }}
-      onPointerLeave={(e) => {
-        if (e.pointerType === "mouse") hover.stop();
-      }}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
       onClick={handleClick}
       title={`#${m.id} · ${m.type}${dur ? ` · ${dur}` : ""}`}
       className={`group/tile relative aspect-square rounded-lg overflow-hidden bg-bg-elev-1 border cursor-pointer transition-colors ${
@@ -110,35 +102,7 @@ export default function VaultTile({
         <div className="absolute inset-0 grid place-items-center text-[10px] text-fg-dim">{m.type}</div>
       )}
 
-      {pv.showPosters &&
-        posterFrames.map((u, idx) => idx < pv.posterStart ? null : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            key={`pf-${idx}`}
-            src={proxyImage(u, accountId, m.id, thumbWidth(VAULT_TILE_CSS_PX), "cover")}
-            alt=""
-            aria-hidden
-            decoding="async"
-            onLoad={hover.onPosterLoad}
-            style={{ opacity: idx === pv.posterIdx ? 1 : 0 }}
-            className="absolute inset-0 w-full h-full object-cover transition-opacity duration-200"
-          />
-        ))}
-
-      {pv.showScrub &&
-        Array.from({ length: SCRUB_FRAMES }).map((_, idx) => (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            key={`sf-${idx}`}
-            src={proxyScrubFrame(rawVideoSrc, accountId, idx, m.duration, hover.state.sid, m.id)}
-            alt=""
-            aria-hidden
-            decoding="async"
-            {...hover.frameProps(idx)}
-            style={{ opacity: idx === pv.scrubVisibleIdx ? 1 : 0 }}
-            className="absolute inset-0 w-full h-full object-cover transition-opacity duration-200"
-          />
-        ))}
+      {previewMedia}
 
       {caption && <VaultAiCaptionOverlay caption={caption} />}
 
@@ -219,3 +183,100 @@ export default function VaultTile({
     </div>
   );
 }
+
+function VaultVideoTile(props: ResolvedTileProps) {
+  const { media: m, accountId, selectMode, thumbs } = props;
+  const hover = useHoverPreview(HOVER_DELAY_MS);
+  const thumb = thumbs.tile(m);
+  const dur = fmtDuration(m.duration);
+  const rawVideoSrc = progressiveVideoSrc(m);
+  const posterFrames = videoPosterFrames(m);
+  const drmOnly = isDrmOnlyVideo(m);
+  const posterCount = accountId ? posterFrames.length : 0;
+
+  const { live, canBuild, slot } = useTileScrubSlot({
+    id: m.id, rawSrc: rawVideoSrc, accountId, still: thumb.src || null, stopHover: hover.stop,
+    disabled: selectMode,
+  });
+  const pv = tilePreview(hover.state, {
+    id: m.id,
+    posterCount,
+    drmOnly,
+    canBuild,
+  });
+
+  const previewMedia = (pv.showPosters || pv.showScrub) ? (
+    <>
+      {pv.showPosters &&
+        posterFrames.map((u, idx) => idx < pv.posterStart ? null : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            key={`pf-${idx}`}
+            src={proxyImage(u, accountId, m.id, thumbWidth(VAULT_TILE_CSS_PX), "cover")}
+            alt=""
+            aria-hidden
+            decoding="async"
+            onLoad={hover.onPosterLoad}
+            style={{ opacity: idx === pv.posterIdx ? 1 : 0 }}
+            className="absolute inset-0 w-full h-full object-cover transition-opacity duration-200"
+          />
+        ))}
+      {pv.showScrub &&
+        Array.from({ length: SCRUB_FRAMES }).map((_, idx) => (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            key={`sf-${idx}`}
+            src={proxyScrubFrame(rawVideoSrc, accountId, idx, m.duration, hover.state.sid, m.id)}
+            alt=""
+            aria-hidden
+            decoding="async"
+            {...hover.frameProps(idx)}
+            style={{ opacity: idx === pv.scrubVisibleIdx ? 1 : 0 }}
+            className="absolute inset-0 w-full h-full object-cover transition-opacity duration-200"
+          />
+        ))}
+    </>
+  ) : null;
+
+  return (
+    <VaultTileFrame
+      {...props}
+      thumb={thumb}
+      dur={dur}
+      isVideo
+      drmOnly={drmOnly}
+      previewMedia={previewMedia}
+      slot={slot}
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse" && !live && (canBuild || posterCount > 0)) {
+          hover.start(m.id, m.duration ?? 0, canBuild ? rawVideoSrc : null, accountId);
+        }
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") hover.stop();
+      }}
+    />
+  );
+}
+
+function VaultStaticTile(props: ResolvedTileProps) {
+  const thumb = props.thumbs.tile(props.media);
+  const dur = fmtDuration(props.media.duration);
+  return <VaultTileFrame {...props} thumb={thumb} dur={dur} isVideo={false} drmOnly={false} />;
+}
+
+function VaultTileWithStoreCaption(props: Omit<VaultTileProps, "aiCaption">) {
+  const [captionOn] = useCaptionOverlay("manager");
+  return props.media.type === "video"
+    ? <VaultVideoTile {...props} captionOn={captionOn} />
+    : <VaultStaticTile {...props} captionOn={captionOn} />;
+}
+
+const VaultTile = memo(function VaultTile(props: VaultTileProps) {
+  if (props.aiCaption === undefined) return <VaultTileWithStoreCaption {...props} />;
+  return props.media.type === "video"
+    ? <VaultVideoTile {...props} captionOn={props.aiCaption} />
+    : <VaultStaticTile {...props} captionOn={props.aiCaption} />;
+});
+
+export default VaultTile;

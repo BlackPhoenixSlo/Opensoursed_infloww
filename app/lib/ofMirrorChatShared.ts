@@ -9,8 +9,7 @@ import { bindAddMedia, bindTags, bindVaultSearch, bindVaultTools, mediaTaker, ta
 import { bindComposer, GIF_ALONE, isMobile } from "@/lib/ofMirrorComposer";
 import { markTypeTabs, TYPES, vaultHref, type VaultView } from "@/lib/ofMirrorVault";
 import { note } from "@/lib/ofMirrorWrites";
-import { MIN_PRICE, PRICE_NOTE, VAULT_PICK_MAX, readPrice } from "@/lib/sendGuards";
-export { VAULT_PICK_MAX, readPrice } from "@/lib/sendGuards";
+import { PRICE_NOTE, VAULT_PICK_MAX, readPrice } from "@/lib/sendGuards";
 export { load, loadVaultPick, vaultPickKey } from "@/lib/ofMirrorPick";
 
 export interface ChatDraft {

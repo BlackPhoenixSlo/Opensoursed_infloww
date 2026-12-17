@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import { InfoTip, placeTip } from "./InfoTip";
@@ -49,5 +49,19 @@ describe("InfoTip", () => {
     render(<InfoTip text="Long explanation" label="About this" />);
     fireEvent.click(screen.getByRole("img", { name: "About this" }));
     expect(screen.getByRole("tooltip")).toHaveTextContent("Long explanation");
+  });
+
+  it("does not force layout via getBoundingClientRect while closed on mount or text updates", () => {
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    try {
+      const { rerender } = render(<InfoTip text="First" />);
+      rerender(<InfoTip text="Second" />);
+      expect(spy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("img", { name: "Second" }));
+      expect(spy).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -15,7 +15,6 @@ import { message, note, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 import { copyTextOrThrow } from "@/lib/clipboard";
 import { PROMOTION_DEFAULTS, promotionBody, type Audience, type PromoKind, type PromotionBody, type PromotionForm } from "@/lib/ofPromotionForm";
 
-export { PROMOTION_DEFAULTS, promotionBody, type Audience, type PromoKind, type PromotionBody, type PromotionForm };
 const MIN_DISCOUNT = 5;
 const MIN_SUBSCRIPTION_PRICE = 3;
 

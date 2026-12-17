@@ -5,6 +5,7 @@ import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query
 
 import { EMPTY_BUMPS, rosterBumpsReducer, type Action, type RosterBumps } from "@/hooks/rosterBumps";
 import { eventBus } from "@/lib/events";
+import { scheduleStoreNotify } from "@/lib/frameNotify";
 
 export const ROSTER_BUMPS_KEY = ["roster-bumps"] as const;
 const HASH = hashKey(ROSTER_BUMPS_KEY);
@@ -49,7 +50,9 @@ export function dispatchRosterBumps(qc: QueryClient, action: Action): void {
 export function useRosterBumps(): RosterBumps {
   const qc = useQueryClient();
   const subscribe = useCallback((onChange: () => void) =>
-    qc.getQueryCache().subscribe((ev) => { if (ev.query.queryHash === HASH) onChange(); }), [qc]);
+    qc.getQueryCache().subscribe((ev) => {
+      if (ev.query.queryHash === HASH) scheduleStoreNotify(onChange);
+    }), [qc]);
   const snapshot = () => qc.getQueryCache().get<RosterBumps>(HASH)?.state.data ?? EMPTY_BUMPS;
   return useSyncExternalStore(subscribe, snapshot, () => EMPTY_BUMPS);
 }

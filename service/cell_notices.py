@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from asyncio import Event as _Event, wait_for as _wait_for
+import contextlib
 import hashlib
 import json
 import logging
@@ -24,12 +26,36 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 TICK_S = 2.0
+IDLE_TICK_S = 60.0
 BATCH = 200
 CALL_TIMEOUT_S = 10.0
 MAX_DEFERRAL_S = 600
 DEFERRED_HEADER = "X-Cell-Notices-Deferred"
 # A day short of Control's retention so a replay never re-files a row Control's tick just aged out.
 CUTOFF = RETENTION - timedelta(days=1)
+_wake_events: set[asyncio.Event] = set()
+
+
+def wake() -> None:
+    for ev in tuple(_wake_events):
+        ev.set()
+
+
+@contextlib.asynccontextmanager
+async def _wake_slot():
+    ev = _Event()
+    _wake_events.add(ev)
+    try:
+        yield ev
+    finally:
+        _wake_events.discard(ev)
+
+
+async def _wait_idle(ev: asyncio.Event, delay: float) -> None:
+    try:
+        await _wait_for(ev.wait(), timeout=delay)
+    except TimeoutError:
+        pass
 
 
 async def _outbox(after: int, anchor: tuple[int, str] | None) -> tuple[int, list, list, tuple[int, str] | None]:
@@ -68,14 +94,17 @@ async def forward_forever() -> None:
     url = os.environ["OI_CELL_CONTROL_URL"].rstrip("/") + "/fleet/notices"
     headers = {"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"}
     cursor, anchor, sent_pins, down_since, deferred_since = 0, None, None, None, None
-    async with httpx.AsyncClient(timeout=CALL_TIMEOUT_S, headers=headers) as client:
+    async with _wake_slot() as ev, httpx.AsyncClient(timeout=CALL_TIMEOUT_S, headers=headers) as client:
         while True:
+            ev.clear()
             more = False
+            busy = False
             try:
                 after, rows, pins, next_anchor = await _outbox(cursor, anchor)
                 if after != cursor:
                     cursor, anchor, deferred_since = after, None, None
                 if rows or pins != sent_pins:
+                    busy = True
                     plat = cell_mode._owned_platforms()
                     send = [_wire(n, plat[n.account_id]) for n in rows if n.account_id in plat]
                     if len(send) < len(rows):
@@ -106,7 +135,10 @@ async def forward_forever() -> None:
                     log.error("Cells: bell notices not delivered to Control (%s: %s); kept on this Cell, retrying"
                               " every %.0f s", type(e).__name__, e, TICK_S)
             if not more:
-                await asyncio.sleep(TICK_S)
+                if down_since is not None or deferred_since is not None:
+                    await asyncio.sleep(TICK_S)
+                else:
+                    await _wait_idle(ev, TICK_S if busy else IDLE_TICK_S)
 
 
 def _stamp(raw: object) -> datetime | None:

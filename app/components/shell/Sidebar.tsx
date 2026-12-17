@@ -209,7 +209,7 @@ export default function Sidebar({
       <nav
         ref={navRef}
         aria-label="Main"
-        className={cn("flex-1 min-h-0 overflow-y-auto no-scrollbar flex flex-col gap-2", collapsed && "items-center")}
+        className={cn("flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar flex flex-col gap-2", collapsed && "items-center")}
       >
         {nodes.map((n, i) => {
           if (isDivider(n)) return <div key={`d${i}`} className="shrink-0 self-stretch h-px bg-nav-surface my-2" />;

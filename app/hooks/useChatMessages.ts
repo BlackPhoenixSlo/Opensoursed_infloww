@@ -353,7 +353,6 @@ export function useChatMessages({
 
   const prefetchHead = ridesPrefetch ? heads.get(`${accountId}:${fanId}`) : undefined;
   const staleMs = prefetchWindowMs ?? STALE_MS;
-  void query.isError;
   return extendQueryResult(query, {
     loadOlder,
     olderCursor,

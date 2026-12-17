@@ -1,5 +1,9 @@
 const wholeFormat = new Intl.NumberFormat("en-US");
+const localIntFormat = new Intl.NumberFormat();
 const priceFormats = { 0: new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }), 2: new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) };
+const DATE_SHORT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const DATE_TIME = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const TIME_ONLY = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
 export function fmtCents(c: number | null | undefined): string {
   if (c == null || Number.isNaN(c)) return "—";
@@ -99,12 +103,12 @@ export const currencySign = (currency: string): string =>
 export function fmtSpend(cents: number, currency = "USD"): string {
   const whole = Math.round(cents / 10 ** minorDigits(currency));
   const sign = currencySign(currency);
-  return whole > 9_999 ? `${sign}${Math.round(whole / 100) / 10}k` : `${sign}${whole.toLocaleString("en-US")}`;
+  return whole > 9_999 ? `${sign}${Math.round(whole / 100) / 10}k` : `${sign}${wholeFormat.format(whole)}`;
 }
 
 export function fmtInt(n: number | null | undefined): string {
   if (n == null || Number.isNaN(n)) return "—";
-  return n.toLocaleString();
+  return localIntFormat.format(n);
 }
 
 export function fmtDuration(sec: number | null | undefined): string {
@@ -129,7 +133,7 @@ export function growthOf(cur: number, prev: number | null | undefined): Growth {
   if (prev == null || !(prev > 0)) return { text: "-", dir: null };
   if (cur === prev) return { text: "0.00%", dir: null };
   const g = (cur - prev) / prev;
-  const text = Math.abs(g * 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
+  const text = `${priceFormats[2].format(Math.abs(g * 100))}%`;
   return { text, dir: g > 0 ? "up" : "down" };
 }
 
@@ -155,18 +159,18 @@ export function parseUtc(s: string | null | undefined): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+const fmtAt = (f: Intl.DateTimeFormat, iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "Invalid Date" : f.format(d);
+};
+
 export function fmtDateShort(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return fmtAt(DATE_SHORT, iso);
 }
 
 export function fmtDateTime(iso: string | null): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return fmtAt(DATE_TIME, iso);
 }
 
 export function localWhen(iso: string): string {
@@ -180,10 +184,7 @@ export function localWhen(iso: string): string {
 
 export function fmtTimeOnly(iso: string | null): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return fmtAt(TIME_ONLY, iso);
 }
 
 export function clockTime(d: Date): string {

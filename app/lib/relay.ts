@@ -308,9 +308,20 @@ registerIdentityReset(() => {
   resetEtagCache();
 });
 
+function normalizeEtagUrl(url: string): string {
+  if (!url.startsWith("/admin/screens/")) return url;
+  const q = url.indexOf("?");
+  if (q < 0) return url;
+  const params = new URLSearchParams(url.slice(q + 1));
+  if (!params.has("focus")) return url;
+  params.delete("focus");
+  const qs = params.toString();
+  return qs ? `${url.slice(0, q)}?${qs}` : url.slice(0, q);
+}
+
 function etagCacheKey(url: string, headers: Headers): string | null {
   if (url.startsWith("/auth/") || url.startsWith("/chatter/") || headers.has("If-None-Match")) return null;
-  return `${url}\0${headers.get("X-Account-Id") ?? ""}\0${headers.get("X-Employee-Id") ?? ""}\0${headers.get("X-Cell-Id") ?? ""}`;
+  return `${normalizeEtagUrl(url)}\0${headers.get("X-Account-Id") ?? ""}\0${headers.get("X-Employee-Id") ?? ""}\0${headers.get("X-Cell-Id") ?? ""}`;
 }
 
 function etagGet(key: string): (EtagEntry & { etag: string }) | undefined {
@@ -487,17 +498,40 @@ export async function request<T = unknown>(
   const local = method === "GET" && !headers.has("X-Employee-Id");
   const read = local && !readFence && ctx?.intent !== "explicit" ? cellJoinable(screenRead(url, ctx?.accountId ?? null), cells) : null;
   if (read) {
+    const genAtRead = etagGen;
+    const readSeq = ++etagReqSeq;
     const o = await screenJoin(read, (p, ms) => bundleGet(p, ms, ctx?.caller, ctx?.up), init?.signal);
     abortIfIdentityChanged();
-    if (o.kind === "body") return o.body as T;
+    if (o.kind === "body") {
+      if (o.etag && genAtRead === etagGen) {
+        const eKey = etagCacheKey(url, headers);
+        const cur = eKey ? etagCache.get(eKey) : undefined;
+        if (eKey && (!cur || readSeq >= cur.seq)) etagSet(eKey, o.etag, o.body, readSeq);
+      }
+      return o.body as T;
+    }
     if (o.kind === "error") {
       return parseResponse<T>(new Response(JSON.stringify({ detail: o.detail }), { status: o.status }));
     }
   }
   const inline = local && !scoped ? takeInline(url) : null;
+  const genAtInline = etagGen;
+  const inlineSeq = inline ? ++etagReqSeq : 0;
   const answered = inline && await abortable(inline, init?.signal);
   abortIfIdentityChanged();
-  if (answered) return parseResponse<T>(answered, { abortIf: abortIfIdentityChanged });
+  if (answered) {
+    const sizeOut = { bytes: Infinity };
+    const value = await parseResponse<T>(answered, { sizeOut, abortIf: abortIfIdentityChanged });
+    if (genAtInline === etagGen && answered.status === 200) {
+      const tag = answered.headers?.get("etag");
+      const eKey = etagCacheKey(url, headers);
+      const cur = eKey ? etagCache.get(eKey) : undefined;
+      if (eKey && tag && sizeOut.bytes <= MAX_ETAG_BODY_BYTES && (!cur || inlineSeq >= cur.seq)) {
+        etagSet(eKey, tag, value, inlineSeq);
+      }
+    }
+    return value;
+  }
   const bgRead = background && !ctx?.unqueued && url.startsWith("/api/of/") && method === "GET";
   if (bgRead) {
     await screenSettled(init?.signal);

@@ -15,7 +15,7 @@ import sensitive_words_api
 import settings_api
 import vault_sends_api
 import vault_stills
-from screens_api import DEADLINE_MAX_MS, DEADLINE_MS, Read, deadline_at, run_screen
+from screens_api import DEADLINE_MAX_MS, DEADLINE_MS, Read, deadline_at, etag_screen_response, run_screen
 
 router = APIRouter()
 
@@ -104,7 +104,8 @@ async def chat_screen(
     seed = next((a.get("body") for a in env["answers"] if a["read"] == "seed"), None)
     thumb_urls = thumbs(seed)
     answers = [
-        {**a, "body": slim_seed(a["body"])} if a.get("read") == "seed" and "body" in a else a
+        {**{k: v for k, v in a.items() if k != "etag"}, "body": slim_seed(a["body"])}
+        if a.get("read") == "seed" and "body" in a else a
         for a in env["answers"]
     ]
-    return {**env, "answers": answers, "thumbs": thumb_urls}
+    return etag_screen_response(response, {**env, "answers": answers, "thumbs": thumb_urls})

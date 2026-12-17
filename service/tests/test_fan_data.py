@@ -134,9 +134,68 @@ def case_build_rows_fallbacks():
     ], fan_data._HEADER
 
 
+async def case_pagination_orders_by_spend_and_scopes_spend_query():
+    import stats_fans
+
+    aid = "acc_fd_page"
+    await _seed_account(aid)
+    for fid, cents in ((9001, 100), (9002, 5000), (9003, 300), (9004, 9000)):
+        await _seed_fan(aid, fid, name=f"F{fid}", lifetime_spend_cents=cents)
+        await _seed_profile(aid, fid, nickname=f"N{fid}")
+        await _seed_txn(aid, fid, cents)
+    await _seed_txn(aid, 9099, 7700)
+
+    p1 = await fan_data.build_fan_data(aid, limit=2, offset=0)
+    p2 = await fan_data.build_fan_data(aid, limit=2, offset=2)
+    assert [r["fan_id"] for r in p1] == [9004, 9002], p1
+    assert [r["fan_id"] for r in p2] == [9003, 9001], p2
+
+    scoped = await fan_data._load_spend(aid, [9004])
+    assert scoped == {9004: 9000}, scoped
+
+    orig = stats_fans.report_scope_ids
+    async def _scope(account_id=None):
+        return ([aid], None)
+    stats_fans.report_scope_ids = _scope
+    try:
+        r1 = await stats_fans.per_fan_data(account_id=aid, limit=2, offset=0)
+        r2 = await stats_fans.per_fan_data(account_id=aid, limit=2, offset=2)
+    finally:
+        stats_fans.report_scope_ids = orig
+    assert r1["has_more"] is True and [r["fan_id"] for r in r1["rows"]] == [9004, 9002], r1
+    assert r2["has_more"] is False and [r["fan_id"] for r in r2["rows"]] == [9003, 9001], r2
+
+
+async def case_search_q_finds_fan_past_first_page():
+    import stats_fans
+
+    aid = "acc_fd_search"
+    await _seed_account(aid)
+    await _seed_fan(aid, 9101, name="Whale", lifetime_spend_cents=9000)
+    await _seed_profile(aid, 9101, nickname="BigW", short_bio="top spender")
+    await _seed_fan(aid, 9102, name="Zelda", lifetime_spend_cents=100)
+    await _seed_profile(aid, 9102, nickname="Zee", short_bio="loves hiking", q1="mountain trip?")
+
+    orig = stats_fans.report_scope_ids
+    async def _scope(account_id=None):
+        return ([aid], None)
+    stats_fans.report_scope_ids = _scope
+    try:
+        by_name = await stats_fans.per_fan_data(account_id=aid, limit=1, offset=0, q="zelda")
+        by_bio = await stats_fans.per_fan_data(account_id=aid, limit=1, offset=0, q="hiking")
+        by_id = await stats_fans.per_fan_data(account_id=aid, limit=1, offset=0, q="9102")
+    finally:
+        stats_fans.report_scope_ids = orig
+    assert [r["fan_id"] for r in by_name["rows"]] == [9102] and by_name["has_more"] is False, by_name
+    assert [r["fan_id"] for r in by_bio["rows"]] == [9102], by_bio
+    assert [r["fan_id"] for r in by_id["rows"]] == [9102], by_id
+
+
 _harness.run(
     case_build_fan_data,
     case_a_fan_who_paid_in_two_currencies_has_no_total,
     case_limit_caps_profiles,
     case_build_rows_fallbacks,
+    case_pagination_orders_by_spend_and_scopes_spend_query,
+    case_search_q_finds_fan_past_first_page,
 )

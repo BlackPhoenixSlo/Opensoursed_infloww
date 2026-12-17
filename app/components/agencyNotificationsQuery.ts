@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useChatter } from "@/contexts/ChatterContext";
 import { useUser } from "@/contexts/UserContext";
 import { CONSENT_FIX_HREF } from "@/lib/chatSlots";
-import { isDeadSessionError, ssePoll } from "@/lib/events";
+import { ssePoll } from "@/lib/events";
 import { relay } from "@/lib/relay";
 
 export const AGENCY_NOTIFICATIONS_KEY = ["agency-notifications"] as const;
@@ -27,11 +27,17 @@ export interface AgencyListResp {
   pinned: AgencyNotification[];
 }
 
+function isDeadSessionError(err: unknown): boolean {
+  const status = typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
+  return status === 401 || status === 403;
+}
+
 export function useAgencyList(enabled: boolean) {
   return useQuery<AgencyListResp>({
     queryKey: AGENCY_NOTIFICATIONS_KEY,
     queryFn: () => relay.get<AgencyListResp>("/admin/agency-notifications?limit=30"),
-    refetchInterval: ssePoll(300_000, 60_000),
+    // eslint-disable-next-line local/no-fixed-polling -- ssePoll cadence, stopped once the session is dead
+    refetchInterval: (q) => (isDeadSessionError(q.state.error) ? false : ssePoll(300_000, 60_000)()),
     retry: (failures, err) => failures < 1 && !isDeadSessionError(err),
     staleTime: 30_000,
     enabled,

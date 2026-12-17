@@ -212,6 +212,12 @@ export function daysFrom(from: string | null, to: string | null): string[] {
   return out;
 }
 
+const UTC_MONTH_LONG = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long" });
+const UTC_MONTH_SHORT = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short" });
+const UTC_MONTH_YR2 = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", year: "2-digit" });
+const UTC_MONTH_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+const UTC_RANGE_LABEL = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+
 export type RangeKey = string;
 export const DEFAULT_RANGE: RangeKey = "last30";
 export function datePresets(tz: string | null): { key: RangeKey; label: string; days: [string, string] }[] {
@@ -219,7 +225,7 @@ export function datePresets(tz: string | null): { key: RangeKey; label: string; 
   const [y, m] = today.split("-").map(Number);
   const iso = (d: Date) => d.toISOString().slice(0, 10);
   const monthLabel = (back: number) =>
-    new Date(Date.UTC(y, m - 1 - back, 1)).toLocaleString("en-US", { timeZone: "UTC", month: "long" });
+    UTC_MONTH_LONG.format(new Date(Date.UTC(y, m - 1 - back, 1)));
   return [
     { key: "custom", label: "Custom", days: presetRange("7d", tz) },
     { key: "last7", label: "Last 7 days", days: presetRange("7d", tz) },
@@ -238,18 +244,18 @@ export function datePresets(tz: string | null): { key: RangeKey; label: string; 
 
 export function fmtRangeLabel(day: string | null): string {
   if (!day) return "…";
-  return utcDate(day).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+  return UTC_RANGE_LABEL.format(utcDate(day));
 }
 export function fmtBucketLabel(day: string, p: Gran): string {
   if (p === "hour") {
     const t = new Date(`${day}:00Z`);
     const h = t.getUTCHours();
-    return `${t.toLocaleString("en-US", { timeZone: "UTC", month: "short" })} ${t.getUTCDate()} ${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
+    return `${UTC_MONTH_SHORT.format(t)} ${t.getUTCDate()} ${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
   }
   const d = utcDate(day);
-  if (p === "month") return d.toLocaleString("en-US", { timeZone: "UTC", month: "short", year: "2-digit" });
-  if (p === "week")  return `${d.toLocaleString("en-US", { timeZone: "UTC", month: "short" })} ${d.getUTCDate()}`;
-  return d.toLocaleString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  if (p === "month") return UTC_MONTH_YR2.format(d);
+  if (p === "week")  return `${UTC_MONTH_SHORT.format(d)} ${d.getUTCDate()}`;
+  return UTC_MONTH_DAY.format(d);
 }
 
 export interface Point { label: string; value: number; partial?: string }

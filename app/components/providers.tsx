@@ -16,6 +16,7 @@ import { ScopeProvider, useDropWatcherScope } from "@/contexts/ScopeContext";
 import { useWatcherAccounts } from "@/hooks/useAccounts";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { installGlobalErrorHandlers } from "@/lib/errorReporter";
+import { installFrameNotify } from "@/lib/frameNotify";
 import { perfBoot } from "@/lib/perfLog";
 import { watchSendPath } from "@/lib/sendPerf";
 import { registerImageSW } from "@/lib/registerImageSW";
@@ -71,6 +72,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const [isRestoring, setIsRestoring] = useState(true);
 
   useEffect(() => {
+    const uninstallFrameNotify = installFrameNotify();
     installGlobalErrorHandlers();
     registerImageSW();
     const uninstallShell = installNativeShell();
@@ -82,6 +84,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     return () => {
       unlistenPush();
       uninstallShell();
+      uninstallFrameNotify();
     };
   }, []);
 

@@ -4,6 +4,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import { eventBus, type EventEnvelope } from "@/lib/events";
+import { scheduleStoreNotify } from "@/lib/frameNotify";
 import type { FanId } from "@/lib/fanId";
 
 // Infloww's 4 s typing timeout + 1 s slack, so ~3 s relay pushes keep it on without flicker; the OF frame behind the push is not seen live yet
@@ -17,7 +18,7 @@ const listeners = new Map<string, Set<() => void>>();
 let attached = false;
 
 const keyOf = (accountId: string, fanId: FanId | string | number) => `${accountId}:${fanId}`;
-const notify = (key: string) => { listeners.get(key)?.forEach((fn) => fn()); };
+const notify = (key: string) => { listeners.get(key)?.forEach((fn) => scheduleStoreNotify(fn)); };
 const isOn = (key: string) => (until.get(key) ?? 0) > Date.now();
 
 function armTimer(key: string, ms: number): void {

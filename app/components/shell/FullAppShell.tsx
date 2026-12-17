@@ -5,17 +5,17 @@
  * the left, the page on the right in a panel with a rounded top-left corner
  * set into the black chrome. At lg+ the sidebar is a sticky column the
  * top bar's collapse button folds to Infloww's 60px icon rail (the icons
- * stay); below lg it is an off-canvas drawer (a
- * Radix dialog: focus trap, Escape, backdrop click) opened from that same
- * button, or by a swipe right that starts anywhere on the page but the OS's
- * edge zones, outside any open dialog (`useSwipe`). The drawer closes on any
- * route change, or on a swipe left on it or its backdrop. That closing swipe
- * is an iOS sheet gesture: the drawer follows the finger and its backdrop
- * fades with it, and it closes when the release would carry it 75% out (or on
- * a flick); once that release lets it go its Radix layer is closed, so its
- * focus trap lets go (a tap on a field in the page during the slide keeps its
- * focus), while the drawer stays mounted to slide off (`drawerState`). Its
- * other holds (the page `aria-hidden`, scroll lock) go when it unmounts. The opening swipe does not
+ * stay); below lg it is an off-canvas drawer (a portal dialog: `useModalFocus`
+ * focus trap, Escape, backdrop click, `touch-none` on drawer/backdrop, `inert`
+ * on `<main>` while open) opened from that same button, or by a swipe right
+ * that starts anywhere on the page but the OS's edge zones, outside any open
+ * dialog (`useSwipe`). The drawer closes on any route change, or on a swipe
+ * left on it or its backdrop. That closing swipe is an iOS sheet gesture: the
+ * drawer follows the finger and its backdrop fades with it, and it closes when
+ * the release would carry it 75% out (or on a flick); once that release lets it
+ * go `drawerOpen` clears, releasing the focus trap and `<main>` `inert` (a tap
+ * on a field in the page during the slide keeps its focus) while the drawer
+ * stays mounted to slide off (`drawerState`). The opening swipe does not
  * track the finger: on release the drawer slides in (CSS). Closed any other
  * way it leaves on a non-blocking copy (`useExitGhost`).
  *
@@ -120,7 +120,7 @@ export default function FullAppShell({
           />
         )}
         {/* overflow-clip, not hidden: the window still scrolls, so sticky headers in the page hold. */}
-        <main className="flex-1 min-w-0 bg-bg rounded-tl-xl overflow-clip">
+        <main inert={(drawerOpen && !!MobileDrawer) || undefined} className="flex-1 min-w-0 bg-bg rounded-tl-xl overflow-clip">
           <AllPlatformsContext value={isPopoutRoute(pathname)}>
             <ErrorBoundary scope="page" resetKey={pathname}>
               <DeniedPageGate>{children}</DeniedPageGate>

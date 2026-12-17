@@ -7,6 +7,7 @@ import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import * as ageClock from "@/lib/ageClock";
 import { eventBus } from "@/lib/events";
+import { scheduleStoreNotify } from "@/lib/frameNotify";
 import { heldTotal } from "@/components/chat/unreadBadge";
 import {
   creatorFreshnessReducer, EMPTY_FRESHNESS, of, type Action, type CreatorFreshnessState, type FreshnessValues,
@@ -87,7 +88,7 @@ function subscribeHash(qc: QueryClient, hash: string, onChange: () => void): () 
       if (batchDirty.size === 0) return;
       const hashes = [...batchDirty];
       batchDirty.clear();
-      for (const h of hashes) byHash.get(h)?.forEach((l) => l());
+      for (const h of hashes) byHash.get(h)?.forEach((l) => scheduleStoreNotify(l));
     });
   }
   if (!d.off) {
@@ -102,7 +103,7 @@ function subscribeHash(qc: QueryClient, hash: string, onChange: () => void): () 
         batchDirty.add(qh);
         return;
       }
-      byHash.get(qh)?.forEach((l) => l());
+      byHash.get(qh)?.forEach((l) => scheduleStoreNotify(l));
     });
   }
   if (!d.offVis && typeof document !== "undefined") {
@@ -110,7 +111,7 @@ function subscribeHash(qc: QueryClient, hash: string, onChange: () => void): () 
       if (document.visibilityState === "hidden" || dirty.size === 0) return;
       const hashes = [...dirty];
       dirty.clear();
-      for (const h of hashes) byHash.get(h)?.forEach((l) => l());
+      for (const h of hashes) byHash.get(h)?.forEach((l) => scheduleStoreNotify(l));
     };
     document.addEventListener("visibilitychange", onVis);
     d.offVis = () => document.removeEventListener("visibilitychange", onVis);

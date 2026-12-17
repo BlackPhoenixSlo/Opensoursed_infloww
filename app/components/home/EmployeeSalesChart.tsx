@@ -5,13 +5,13 @@ import type { EmployeeSalesPoint } from "@/hooks/useStats";
 import { useChartWidth, xLabelPos } from "@/components/stats/chart";
 
 
-const dateLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", {
-  month: "short", day: "numeric", timeZone: "UTC",
-});
+const UTC_DAY_SHORT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const USD_EXACT = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
+const AXIS_NUM = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
-const money = (cents: number) => (cents / 100).toLocaleString("en-US", {
-  style: "currency", currency: "USD", minimumFractionDigits: 2,
-});
+const dateLabel = (date: string) => UTC_DAY_SHORT.format(new Date(`${date}T12:00:00Z`));
+
+const money = (cents: number) => USD_EXACT.format(cents / 100);
 
 export const shownPoints = (points: EmployeeSalesPoint[], today?: string) =>
   today ? points.filter((p) => p.start <= today) : points;
@@ -56,7 +56,7 @@ export function EmployeeSalesChart({ points: days, today }: { points: EmployeeSa
         {Array.from({ length: 6 }, (_, i) => {
           const value = max * i / 5;
           return <g key={i} className="text-[12px] fill-muted">
-            <text x={left - 10} y={y(value) + 4} textAnchor="end">{(value / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}</text>
+            <text x={left - 10} y={y(value) + 4} textAnchor="end">{AXIS_NUM.format(value / 100)}</text>
             <line x1={left} x2={right} y1={y(value)} y2={y(value)} className="stroke-border-light" strokeDasharray="2 3" />
           </g>;
         })}
@@ -65,15 +65,18 @@ export function EmployeeSalesChart({ points: days, today }: { points: EmployeeSa
         {labels.map((i) => <text key={days[i].start} {...xLabelPos(dateLabel(days[i].start), x(i), width)} y="341"
           className="fill-muted text-[12px]">{dateLabel(days[i].start)}</text>)}
         {active !== null && <line x1={x(active)} x2={x(active)} y1={y(points[active].revenue_cents)} y2={bottom} stroke="#3467ff" />}
-        {points.map((point, i) => <g key={point.start}>
-          <circle cx={x(i)} cy={y(point.revenue_cents)} r={active === i ? 5 : 4} fill="white" stroke="#3467ff" strokeWidth="2" />
-          <rect data-testid="sales-point" x={x(i) - slot / 2} y={top - 8}
-            width={slot} height={bottom - top + 16} fill="transparent"
-            tabIndex={0} role="img" aria-label={detail(i)} onMouseEnter={() => setActive(i)}
-            onFocus={() => setActive(i)} onBlur={() => setActive(null)}>
-            <title>{detail(i)}</title>
-          </rect>
-        </g>)}
+        {points.map((point, i) => {
+          const tip = detail(i);
+          return <g key={point.start}>
+            <circle cx={x(i)} cy={y(point.revenue_cents)} r={active === i ? 5 : 4} fill="white" stroke="#3467ff" strokeWidth="2" />
+            <rect data-testid="sales-point" x={x(i) - slot / 2} y={top - 8}
+              width={slot} height={bottom - top + 16} fill="transparent"
+              tabIndex={0} role="img" aria-label={tip} onMouseEnter={() => setActive(i)}
+              onFocus={() => setActive(i)} onBlur={() => setActive(null)}>
+              <title>{tip}</title>
+            </rect>
+          </g>;
+        })}
       </svg>
       {active !== null && <div role="tooltip" className="pointer-events-none absolute z-10 whitespace-pre-line rounded border border-border-light bg-[#303033]/95 p-3 text-[12px] leading-5 text-white shadow-lg"
         style={{ top: Math.max(12, Math.min(y(points[active].revenue_cents) - 16, bottom - 110)), left: Math.max(0, Math.min(x(active) + 12, width - 285)), maxWidth: "100%" }}>{detail(active)}</div>}

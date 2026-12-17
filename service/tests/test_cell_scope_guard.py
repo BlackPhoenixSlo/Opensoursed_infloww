@@ -194,6 +194,23 @@ async def case_the_three_fanin_reads_tag_rows_and_name_missing_accounts():
     assert f"onlyfans:{UNREGISTERED}" in body["partial"], body["partial"]
 
 
+async def case_inbox_etag_follows_the_fanin_rewrite():
+    import shared_refresher
+    await _seed_chats()
+    url = f"/admin/screens/inbox?accounts={OWNED}"
+    with MonkeyPatch.context() as mp:
+        mp.setattr(shared_refresher, "ENABLED", False)
+        first = client.get(url)
+        tag = first.headers.get("etag")
+        assert first.status_code == 200 and tag and first.json()["partial"] == [f"onlyfans:{OWNED}"], first.text[:300]
+        again = client.get(url, headers={"If-None-Match": tag})
+        assert again.status_code == 304 and again.headers.get("etag") == tag, (again.status_code, again.headers)
+        mp.setattr(auth, "require_actor_account_ids", frozenset)
+        moved = client.get(url, headers={"If-None-Match": tag})
+    assert moved.status_code == 200 and moved.json()["partial"] == [], (moved.status_code, moved.text[:300])
+    assert moved.headers.get("etag") not in (None, tag), moved.headers
+
+
 def case_agency_write_on_data_cell_refused_control_allowed():
     assert _DOC["routes"]["POST /admin/shifts"]["scope"] == "agency" == _DOC["routes"]["GET /auth/me"]["scope"]
     path = "/admin/shifts"

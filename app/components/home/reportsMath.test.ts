@@ -39,6 +39,29 @@ describe("rollUp", () => {
   ] as const)("%s", (_name, days, values, p, want) => {
     expect(rollUp([...days], [...values], p)).toEqual(want);
   });
+
+  it("reuses cached UTC formatters instead of calling Date.toLocaleString per bucket", () => {
+    const days = daysFrom("2026-01-01", "2026-01-30");
+    const vals = days.map((_, i) => i * 100);
+    rollUp(days, vals, "day");
+    const toLoc = vi.spyOn(Date.prototype, "toLocaleString");
+    const toLocDate = vi.spyOn(Date.prototype, "toLocaleDateString");
+    const dtf = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      expect(rollUp(days, vals, "day")[0].label).toBe("Jan 1");
+      expect(rollUp(days, vals, "week")[0].label).toBe("Jan 1");
+      expect(rollUp(days, vals, "month")[0].label).toBe("Jan 26");
+      expect(rollUp(["2026-01-01T00:00", "2026-01-01T13:00"], [1, 2], "hour").map((p) => p.label))
+        .toEqual(["Jan 1 12 AM", "Jan 1 1 PM"]);
+      expect(toLoc).not.toHaveBeenCalled();
+      expect(toLocDate).not.toHaveBeenCalled();
+      expect(dtf).not.toHaveBeenCalled();
+    } finally {
+      toLoc.mockRestore();
+      toLocDate.mockRestore();
+      dtf.mockRestore();
+    }
+  });
 });
 
 describe("daysFrom", () => {

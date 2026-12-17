@@ -20,6 +20,7 @@ import { lagInit, lagReduce, recvNow, setArrival } from "./streamExcess";
 import { registerIdentityReset } from "./identityReset";
 import { confirmedActor, onPerfIdentity, perfPrincipal, sseImpersonator, ssePrincipal } from "./perfIdentity";
 import { canShareSse, filterSseEvents, SseSharePeer } from "./sseShare";
+import { scheduleFrameTask } from "./frameNotify";
 
 export type { EventEnvelope, Scope } from "./eventBusReducer";
 
@@ -27,13 +28,8 @@ type Listener = (e: EventEnvelope, rawType: string) => void;
 type StateFn = (connected: boolean) => void;
 export interface StreamChange { connected: boolean; accounts: readonly string[] | null }
 
-export function isDeadSessionError(err: unknown): boolean {
-  const status = typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
-  return status === 401 || status === 403;
-}
-
-export function ssePoll(liveMs: number, offlineMs: number): (q?: { state: { error: unknown } }) => number | false {
-  return (q) => (isDeadSessionError(q?.state.error) ? false : (eventBus.isConnected() ? liveMs : offlineMs));
+export function ssePoll(liveMs: number, offlineMs: number): () => number {
+  return () => (eventBus.isConnected() ? liveMs : offlineMs);
 }
 
 interface Host {
@@ -410,10 +406,11 @@ class Stream {
         this.esTypes.clear();
         return;
       case "After": {
-        let frame: number | null = null;
+        let cancelFrame: (() => void) | null = null;
         const cancel = () => {
           clearTimeout(timer);
-          if (frame !== null) cancelAnimationFrame(frame);
+          cancelFrame?.();
+          cancelFrame = null;
           this.afterCancels.delete(cancel);
         };
         const fire = () => {
@@ -423,7 +420,7 @@ class Stream {
         const timer = setTimeout(fire, fx.ms);
         this.afterCancels.add(cancel);
         if (fx.frame && typeof requestAnimationFrame === "function" && (typeof document === "undefined" || document.visibilityState !== "hidden")) {
-          frame = requestAnimationFrame(fire);
+          cancelFrame = scheduleFrameTask(fire);
         }
         return;
       }

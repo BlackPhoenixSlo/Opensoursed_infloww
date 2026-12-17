@@ -2,7 +2,7 @@
 
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 
 import { fanName, fanSources } from "@/lib/fanName";
 import { CHAT_HEADER_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUrl";
@@ -41,6 +41,7 @@ import { relay, shownThreadError, type OFChatItem, type OFMessage } from "@/lib/
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { patchQueryData } from "@/lib/cacheWrite";
+import { scheduleDeferredNotify } from "@/lib/frameNotify";
 import { errText } from "@/lib/errText";
 
 import { useDetectedFanLanguage } from "./useDetectedFanLanguage";
@@ -331,9 +332,19 @@ export const ChatSurface = memo(function ChatSurface({
 
   const needPreviewRef = useRef(handle.isLoading && realMessages.length === 0);
   needPreviewRef.current = handle.isLoading && realMessages.length === 0;
-  const [liveState, setLiveState] = useState<{ accountId: string; fanId: FanId; row: OFChatItem | null }>(
-    () => ({ accountId, fanId, row: findLiveChat(qc, accountId, fanId) }),
-  );
+  const liveStoreRef = useRef<{ accountId: string; fanId: FanId; row: OFChatItem | null } | null>(null);
+  if (!liveStoreRef.current) {
+    liveStoreRef.current = { accountId, fanId, row: findLiveChat(qc, accountId, fanId) };
+  }
+  const liveListenersRef = useRef<Set<() => void> | null>(null);
+  if (!liveListenersRef.current) liveListenersRef.current = new Set();
+  const subscribeLive = useCallback((cb: () => void) => {
+    const set = liveListenersRef.current!;
+    set.add(cb);
+    return () => { set.delete(cb); };
+  }, []);
+  const getLiveState = useCallback(() => liveStoreRef.current!, []);
+  const liveState = useSyncExternalStore(subscribeLive, getLiveState, getLiveState);
   const liveMatches = liveState.accountId === accountId && sameUserId(liveState.fanId, fanId);
   const liveChat = liveMatches ? liveState.row : findLiveChat(qc, accountId, fanId);
   const liveChatRef = useRef(liveChat);
@@ -349,19 +360,20 @@ export const ChatSurface = memo(function ChatSurface({
       if (liveMatchesRef.current && sameChatSurfaceRow(liveChatRef.current, next, needPreviewRef.current)) return;
       liveChatRef.current = next;
       liveMatchesRef.current = true;
-      setLiveState((prev) => (
+      const prev = liveStoreRef.current!;
+      if (
         prev.accountId === accountId
         && sameUserId(prev.fanId, fanId)
         && sameChatSurfaceRow(prev.row, next, needPreviewRef.current)
-          ? prev
-          : { accountId, fanId, row: next }
-      ));
+      ) return;
+      liveStoreRef.current = { accountId, fanId, row: next };
+      for (const cb of liveListenersRef.current!) cb();
     };
     const scheduleSync = () => {
       if (queued) return;
       queued = true;
       // Deferred: observerAdded fires mid-render of ChatList; setState here trips React's warning.
-      queueMicrotask(() => {
+      scheduleDeferredNotify(() => {
         queued = false;
         if (alive) sync();
       });

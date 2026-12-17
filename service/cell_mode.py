@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from starlette.requests import HTTPConnection, Request
 from starlette.routing import Match
 
+import etag_wire
 from capped_body import capped_body
 from platform_metadata import PASTED_SESSION_PLATFORMS
 
@@ -552,6 +553,14 @@ def _tag_inbox(t: _Tagger, body: dict) -> None:
     body["answers"] = out
 
 
+def _unstamped(v, stamp: int):
+    if isinstance(v, dict):
+        return {k: _unstamped(x, stamp) for k, x in v.items() if not (k == "as_of" and x == stamp)}
+    if isinstance(v, list):
+        return [_unstamped(x, stamp) for x in v]
+    return v
+
+
 FANIN = {
     "GET /admin/accounts": lambda t, body: t.roster(body),
     "GET /admin/chats/recent": _tag_recent,
@@ -590,8 +599,12 @@ class FaninTags:
                 body["partial"] = t.partial()
                 raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
             start = held.pop("start")
-            start["headers"] = [(k, v) for k, v in start.get("headers", []) if k.lower() != b"content-length"] + [
-                (b"content-length", str(len(raw)).encode())]
+            headers = [(k, v) for k, v in start.get("headers", []) if k.lower() != b"content-length"]
+            if isinstance(body, dict) and any(k.lower() == b"etag" for k, _ in headers):
+                basis = _unstamped({k: v for k, v in body.items() if k != "asOf"}, t.as_of)
+                headers = [(k, v) for k, v in headers if k.lower() != b"etag"] + [
+                    (b"etag", etag_wire.json_etag(basis).encode())]
+            start["headers"] = headers + [(b"content-length", str(len(raw)).encode())]
             await send(start)
             await send({"type": "http.response.body", "body": raw})
         await self.app(scope, receive, tag)

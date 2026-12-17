@@ -20,7 +20,7 @@ export type EventEntry = PerformanceEntry & {
 
 export interface ObserverDeps {
   sink: (kind: ObserverKind, meta: Meta, ts: number) => void;
-  onEvent?: (entries: EventEntry[], fallbackTarget?: () => Node | null) => void;
+  onEvent?: (entries: EventEntry[], fallbackTarget?: (e: EventEntry) => Node | null) => void;
   fgNow: () => number;
   now: () => number;
   actor?: () => string | null;
@@ -41,6 +41,7 @@ const GUARD_WINDOW_S = 60;
 const GUARD_MS = GUARD_WINDOW_S * 1000 / 100;
 const SCROLL_OPTS = { capture: true, passive: true } as const;
 const LAST_TARGET_TTL_MS = 5_000;
+const PRESS_MAX_MS = 1_000;
 const INTERACTIVE_SEL = "[data-track],[role],button,a[href],input,textarea,select,label,dialog";
 
 export const CAPPED_KINDS: ReadonlySet<string> = new Set<ObserverKind>(["input", "frame", "scroll"]);
@@ -90,6 +91,7 @@ export function createObservers(deps: ObserverDeps) {
   let raf: number | null = null;
   let lastTarget: Node | null = null;
   let lastTargetAt = -Infinity;
+  let lastTargetTs = -Infinity;
   let trackingTarget = false;
 
   const onInputTarget = (e: Event) => {
@@ -97,9 +99,13 @@ export function createObservers(deps: ObserverDeps) {
     const el = raw instanceof Element ? raw : raw?.parentElement ?? null;
     lastTarget = el ? (el.closest(INTERACTIVE_SEL) ?? el) : raw;
     lastTargetAt = deps.now();
+    lastTargetTs = e.timeStamp;
   };
 
-  const fallbackTarget = (): Node | null => (lastTarget && deps.now() - lastTargetAt <= LAST_TARGET_TTL_MS ? lastTarget : null);
+  const fallbackTarget = (entry: EventEntry): Node | null => {
+    const lag = typeof entry.startTime === "number" ? entry.startTime - lastTargetTs : NaN;
+    return lastTarget && lag >= -1 && lag <= PRESS_MAX_MS ? lastTarget : null;
+  };
 
   function emit(kind: ObserverKind, meta: Meta, target?: Node | null, frame?: EventEntry): void {
     queue.push({ kind, ts: deps.now(), meta, target, frame, actor: deps.actor?.() ?? null });
@@ -188,7 +194,7 @@ export function createObservers(deps: ObserverDeps) {
         }
         if (typeof origin === "number" && e.startTime > 0) meta.startMs = Math.round(origin + e.startTime);
       }
-      emit("input", meta, e.target ?? fallbackTarget());
+      emit("input", meta, e.target ?? fallbackTarget(e));
     }
   }
 

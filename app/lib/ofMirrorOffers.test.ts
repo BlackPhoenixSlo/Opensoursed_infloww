@@ -14,7 +14,6 @@ import {
   collectTrial,
   discountDisabled,
   discountOptions,
-  promotionBody,
   replaceText,
   shareDialog,
   TRIAL_DURATIONS,
@@ -24,7 +23,6 @@ import {
   trialsRoute,
   trialViewOf,
   type BundleForm,
-  type PromotionForm,
   type TrialForm,
   AFTER_NEW_POST_PROMOTION,
   AFTER_NEW_POST_TRIAL,
@@ -35,6 +33,7 @@ import {
   PROMOTION_MODAL,
   TRIAL_MODAL,
 } from "./ofMirrorOffers";
+import { promotionBody, type PromotionForm } from "./ofPromotionForm";
 import { NOT_YET, SUBMITS } from "./ofMirrorWrites";
 import { applyPromotions } from "./ofMirrorFeedsStrip";
 import type { OfMe } from "./ofMirrorIdentity";

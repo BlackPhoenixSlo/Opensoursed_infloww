@@ -15,6 +15,7 @@ import { MP } from "@/lib/messagesPro";
 import { fanDeepLinkHref } from "@/lib/popoutRoute";
 import type { OFChatItem } from "@/lib/relay";
 import { cn } from "@/lib/utils";
+import { scheduleDeferredNotify } from "@/lib/frameNotify";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
 import { chatsKeyCoversAnyAccount } from "./chatSurfaceLive";
 import { preloadChatSurface } from "./LazyChatSurface";
@@ -205,7 +206,7 @@ function useTabFacts(tabs: FanTab[]): Map<string, TabFacts> {
       }
       if (queued) return;
       queued = true;
-      queueMicrotask(() => {
+      scheduleDeferredNotify(() => {
         queued = false;
         if (alive) sync();
       });

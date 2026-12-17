@@ -1,7 +1,7 @@
 "use client";
 
 
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useTransition, type DragEvent, type RefObject } from "react";
 import { ArrowUpDown, EyeOff, UserX } from "lucide-react";
 
 import { CreatorPlatformBadge } from "@/components/shell/PlatformBadge";
@@ -16,6 +16,7 @@ import { modelSwitchStart } from "@/hooks/useVisibleWait";
 import { useOnScreenLease } from "@/hooks/useViewLease";
 import { MP } from "@/lib/messagesPro";
 import { CREATOR_TAB_DENSITY } from "@/lib/messagesProOurs";
+import { perfFgNow } from "@/lib/perfLog";
 import type { AccountMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import type { LiveMark } from "./dataAge";
@@ -77,6 +78,20 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
   const { scope, setScope } = useScope();
   const { warm, hoverThen, clearHover } = useCreatorWarmUp();
   const activeId = scope.kind === "model" ? scope.accountId : null;
+  const [switching, startSwitch] = useTransition();
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const shownActiveId = switching && pendingId !== null ? pendingId : activeId;
+  const pendingSwitch = useRef<{ accountId: string; fg: number } | null>(null);
+  useLayoutEffect(() => {
+    const p = pendingSwitch.current;
+    if (!p) return;
+    if (p.accountId === activeId) {
+      pendingSwitch.current = null;
+      modelSwitchStart(p.accountId, p.fg);
+    } else if (!switching) {
+      pendingSwitch.current = null;
+    }
+  }, [activeId, switching]);
   const strip = useMoreToRight(open.length);
   const [wasTwo, setWasTwo] = useState(false);
   const { density, rows, columns } = stripLayout(useStripWidth(strip.ref), open.length, pref, wasTwo);
@@ -94,7 +109,8 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
 
   const pick = (accountId: string) => {
     clearHover();
-    setScope({ kind: "model", accountId });
+    setPendingId(accountId);
+    startSwitch(() => setScope({ kind: "model", accountId }));
     warm(accountId);
   };
 
@@ -123,7 +139,7 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
     else tabRefs.current.delete(accountId);
   });
   const onPick = useStableHandler((accountId: string) => {
-    if (accountId !== activeId) modelSwitchStart(accountId);
+    if (accountId !== shownActiveId) pendingSwitch.current = { accountId, fg: perfFgNow() };
     pick(accountId);
   });
   const onClose = useStableHandler((accountId: string) => closeTab(accountId));
@@ -171,7 +187,7 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
               circle={circles[a.id]}
               amber={ambers[a.id]}
               marks={marks[a.id] ?? NO_MARK}
-              active={a.id === activeId}
+              active={a.id === shownActiveId}
               density={density}
               twoRows={rows === 2}
               dragging={from === idx}

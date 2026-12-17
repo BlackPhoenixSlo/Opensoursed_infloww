@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
+import json
 from typing import Any
 
 from fastapi import Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
 
 MAX_ETAG_BYTES = 2 * 1024 * 1024
@@ -27,6 +30,8 @@ ELIGIBLE_PREFIXES = (
     "/admin/chats/",
     "/admin/customs",
     "/admin/templates",
+    "/admin/screens/",
+    "/admin/split-inbox",
 )
 EXCLUDED_PREFIXES = (
     "/admin/stats/chat-export",
@@ -52,6 +57,21 @@ def weak_etag(body: bytes, encoding: str = "") -> str:
         h.update(b"\0")
     h.update(body)
     return f'W/"{h.hexdigest()}"'
+
+
+def json_etag_sized(value: Any) -> tuple[str, int]:
+    raw = json.dumps(
+        jsonable_encoder(value),
+        ensure_ascii=False,
+        allow_nan=False,
+        indent=None,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return weak_etag(raw), len(raw)
+
+
+def json_etag(value: Any) -> str:
+    return json_etag_sized(value)[0]
 
 
 def _strip_weak(tag: str) -> str:
@@ -104,11 +124,7 @@ async def apply_json_etag(request: Request, response: Any) -> Any:
     ct = (hdrs.get("content-type") or "").split(";", 1)[0].strip().lower()
     if ct != "application/json":
         return response
-    if (
-        "cache-control" in hdrs
-        or "set-cookie" in hdrs
-        or "content-disposition" in hdrs
-    ):
+    if "set-cookie" in hdrs or "content-disposition" in hdrs:
         return response
     preset = hdrs.get("etag")
     if preset:
@@ -124,6 +140,8 @@ async def apply_json_etag(request: Request, response: Any) -> Any:
             out_304.headers["vary"] = vary
             return out_304
         response.headers["vary"] = vary
+        return response
+    if "cache-control" in hdrs:
         return response
     cl_raw = hdrs.get("content-length")
     if cl_raw is None:
@@ -148,8 +166,14 @@ async def apply_json_etag(request: Request, response: Any) -> Any:
         raw_body = getattr(response, "body", b"")
         body = raw_body if isinstance(raw_body, bytes) else bytes(raw_body)
 
-    encoding = hdrs.get("content-encoding") or ""
-    etag = weak_etag(body, encoding=encoding)
+    encoding = (hdrs.get("content-encoding") or "").strip().lower()
+    if encoding == "gzip":
+        try:
+            etag = weak_etag(gzip.decompress(body))
+        except (OSError, EOFError):
+            etag = weak_etag(body, encoding=encoding)
+    else:
+        etag = weak_etag(body, encoding=encoding)
     vary = merge_vary(hdrs.get("vary"))
     orig_items = _response_headers_list(response)
 

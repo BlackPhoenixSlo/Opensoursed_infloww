@@ -107,30 +107,20 @@ export function bindBubbleExtras(doc: Document, ctx: BubbleExtrasContext): () =>
     redraws?.takeRecords();
   };
   let ticker: ReturnType<Window["setInterval"]> | undefined;
-  const startTicker = () => {
-    if (ticker !== undefined || !bound || isHidden()) return;
-    ticker = doc.defaultView?.setInterval(draw, 1000);
-  };
   const stopTicker = () => {
     if (ticker === undefined) return;
     doc.defaultView?.clearInterval(ticker);
     ticker = undefined;
   };
-  const onVisibilityChange = () => {
-    if (!bound) return;
-    if (isHidden()) {
-      stopTicker();
-    } else if (ticker === undefined) {
-      draw();
-      startTicker();
-    }
-  };
-  if (!isHidden()) {
+  const sync = () => {
+    if (isHidden()) return stopTicker();
+    if (ticker !== undefined) return;
     draw();
-    startTicker();
-  }
-  doc.addEventListener("visibilitychange", onVisibilityChange);
-  hostDoc?.addEventListener("visibilitychange", onVisibilityChange);
+    ticker = doc.defaultView?.setInterval(draw, 1000);
+  };
+  sync();
+  doc.addEventListener("visibilitychange", sync);
+  hostDoc?.addEventListener("visibilitychange", sync);
   redraws?.observe(doc.querySelector(".b-chat__messages-wrapper") ?? doc.body, { childList: true, subtree: true });
   doc.addEventListener("click", onClick, true);
   return () => {
@@ -138,8 +128,8 @@ export function bindBubbleExtras(doc: Document, ctx: BubbleExtrasContext): () =>
     confirming?.close();
     confirming = null;
     stopTicker();
-    doc.removeEventListener("visibilitychange", onVisibilityChange);
-    hostDoc?.removeEventListener("visibilitychange", onVisibilityChange);
+    doc.removeEventListener("visibilitychange", sync);
+    hostDoc?.removeEventListener("visibilitychange", sync);
     redraws?.disconnect();
     doc.removeEventListener("click", onClick, true);
     doc.querySelectorAll(`[${EXTRAS}]`).forEach((b) => b.remove());

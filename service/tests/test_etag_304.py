@@ -27,12 +27,13 @@ def case_path_allowlist_excludes_sensitive_and_screens():
     assert etag_wire.is_eligible_path("/admin/accounts/roster-counts")
     assert etag_wire.is_eligible_path("/api/of/v2/chats/1/messages")
     assert etag_wire.is_eligible_path("/health")
+    assert etag_wire.is_eligible_path("/admin/screens/inbox")
+    assert etag_wire.is_eligible_path("/admin/screens/chat")
     for excluded in (
         "/auth/me",
         "/chatter/me",
         "/events",
-        "/admin/screens/inbox",
-        "/admin/screens/chat",
+        "/admin/shifts/clock-status",
         "/admin/secrets",
         "/admin/stats/chat-export",
         "/admin/vault-ai/download/info",

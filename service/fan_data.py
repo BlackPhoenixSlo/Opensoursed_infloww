@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 
 from attribution_backfill import TRACKED_STATUSES
 from automations._common import build_facts_note
@@ -42,50 +42,39 @@ def _s(v: object) -> str:
     return "" if v is None else str(v)
 
 
-async def _load_profiles(account_id: str, limit: int) -> list[FanProfile]:
+async def _load_profiles(account_id: str, limit: int, offset: int = 0, q: str = "") -> tuple[list[FanProfile], dict[int, Fan]]:
     async with get_session() as s:
-        return list(
-            (await s.execute(
-                select(FanProfile)
-                .where(FanProfile.account_id == account_id)
-                .order_by(FanProfile.fan_id)
-                .limit(limit)
-            )).scalars().all()
-        )
-
-
-async def _load_fans(account_id: str, fan_ids: list[int]) -> dict[int, Fan]:
-    # Chunked at 900 ids: SQLite's bind-variable cap is 999 on older builds.
-    out: dict[int, Fan] = {}
-    if not fan_ids:
-        return out
-    async with get_session() as s:
-        for i in range(0, len(fan_ids), 900):
-            chunk = fan_ids[i:i + 900]
-            rows = (await s.execute(
-                select(Fan)
-                .where(Fan.account_id == account_id)
-                .where(Fan.fan_id.in_(chunk))
-            )).scalars().all()
-            out.update({int(f.fan_id): f for f in rows})
-    return out
+        stmt = (select(FanProfile, Fan)
+                .outerjoin(Fan, (Fan.account_id == FanProfile.account_id) & (Fan.fan_id == FanProfile.fan_id))
+                .where(FanProfile.account_id == account_id))
+        if needle := q.strip():
+            pat = f"%{needle}%"
+            stmt = stmt.where(or_(
+                Fan.of_display_name.ilike(pat), Fan.of_username.ilike(pat), FanProfile.original_name.ilike(pat),
+                FanProfile.nickname.ilike(pat), Fan.generated_nickname.ilike(pat), Fan.custom_nickname.ilike(pat),
+                FanProfile.short_bio.ilike(pat), FanProfile.q1.ilike(pat), FanProfile.q2.ilike(pat),
+                FanProfile.q3.ilike(pat), cast(FanProfile.fan_id, String).ilike(pat),
+            ))
+        stmt = stmt.order_by(func.coalesce(Fan.lifetime_spend_cents, 0).desc(), FanProfile.fan_id.asc()).offset(offset).limit(limit)
+        pairs = (await s.execute(stmt)).all()
+    return [p for p, _ in pairs], {int(f.fan_id): f for _, f in pairs if f is not None}
 
 
 # Cleared AND pending count (pending ~7 days, as on every earnings read); chargebacks/refunds out; fan_id NULL rows (sub rebills) dropped.
-async def _load_spend(account_id: str) -> dict[int, int | None]:
+async def _load_spend(account_id: str, fan_ids: list[int] | None = None) -> dict[int, int | None]:
+    if fan_ids == []:
+        return {}
+    chunks = [None] if fan_ids is None else [fan_ids[i:i + 900] for i in range(0, len(fan_ids), 900)]
+    out: dict[int, int | None] = {}
     async with get_session() as s:
-        rows = (await s.execute(
-            select(
-                Transaction.fan_id,
-                func.sum(Transaction.amount_cents),
-                func.count(Transaction.currency.distinct()),
-            )
-            .where(Transaction.account_id == account_id)
-            .where(Transaction.status.in_(TRACKED_STATUSES))
-            .where(Transaction.fan_id.is_not(None))
-            .group_by(Transaction.fan_id)
-        )).all()
-    return {int(fid): int(total or 0) if n == 1 else None for fid, total, n in rows}
+        for chunk in chunks:
+            q = (select(Transaction.fan_id, func.sum(Transaction.amount_cents), func.count(Transaction.currency.distinct()))
+                 .where(Transaction.account_id == account_id, Transaction.status.in_(TRACKED_STATUSES), Transaction.fan_id.is_not(None))
+                 .group_by(Transaction.fan_id))
+            if chunk is not None:
+                q = q.where(Transaction.fan_id.in_(chunk))
+            out.update({int(fid): int(total or 0) if n == 1 else None for fid, total, n in (await s.execute(q)).all()})
+    return out
 
 
 def _build_rows(
@@ -135,10 +124,9 @@ def _build_rows(
     return out
 
 
-async def build_fan_data(account_id: str, limit: int = _DEFAULT_LIMIT) -> list[dict]:
-    profiles = await _load_profiles(account_id, limit)
-    fans = await _load_fans(account_id, [int(p.fan_id) for p in profiles])
-    spend = await _load_spend(account_id)
+async def build_fan_data(account_id: str, limit: int = _DEFAULT_LIMIT, offset: int = 0, q: str = "") -> list[dict]:
+    profiles, fans = await _load_profiles(account_id, limit, offset, q)
+    spend = await _load_spend(account_id, [int(p.fan_id) for p in profiles])
     out: list[dict] = []
     for r in _build_rows(profiles, fans, spend):
         fan = fans.get(int(r.fan_id))

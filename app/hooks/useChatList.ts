@@ -17,6 +17,7 @@ import {
 
 import { useScope, type Scope } from "@/contexts/ScopeContext";
 import { eventBus } from "@/lib/events";
+import { scheduleStoreNotify } from "@/lib/frameNotify";
 import { cellMode } from "@/lib/cellFlag";
 import { onResumeWarm } from "@/lib/viewLease";
 import { resyncPending } from "@/lib/resyncMark";
@@ -135,7 +136,9 @@ export function useCachedChatPages(key: QueryKey): InfiniteData<StampedPage> | u
   const qc = useQueryClient();
   const hash = hashKey(key);
   const subscribe = useCallback((cb: () => void) => qc.getQueryCache().subscribe((e) => {
-    if (e.query.queryHash === hash && e.type !== "observerAdded" && e.type !== "observerRemoved") cb();
+    if (e.query.queryHash === hash && e.type !== "observerAdded" && e.type !== "observerRemoved") {
+      scheduleStoreNotify(cb);
+    }
   }), [qc, hash]);
   const get = useCallback(() => qc.getQueryCache().get(hash)?.state.data as InfiniteData<StampedPage> | undefined, [qc, hash]);
   return useSyncExternalStore(subscribe, get, get);

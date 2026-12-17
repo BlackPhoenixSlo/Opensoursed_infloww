@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 
 import { EmployeeSalesChart, labelled } from "@/components/home/EmployeeSalesChart";
@@ -24,5 +24,28 @@ describe("EmployeeSalesChart", () => {
     const xs = Array.from(container.querySelectorAll("text")).filter((t) => /^(Oct|Nov) /.test(t.textContent ?? ""));
     expect(xs.at(-1)?.textContent).toBe("Nov 18");
     expect(xs.at(-1)?.getAttribute("text-anchor")).toBe("end");
+  });
+
+  it("formats points with cached Intl formatters instead of per-point toLocaleString", () => {
+    const points = Array.from({ length: 30 }, (_, i) => ({
+      start: new Date(Date.UTC(2026, 9, 20 + i)).toISOString().slice(0, 10),
+      revenue_cents: 100 * (i + 1), messages_cents: 50 * i, tips_cents: 25 * i,
+    }));
+    const dtf = vi.spyOn(Intl, "DateTimeFormat");
+    const nf = vi.spyOn(Intl, "NumberFormat");
+    const toLocD = vi.spyOn(Date.prototype, "toLocaleDateString");
+    const toLocN = vi.spyOn(Number.prototype, "toLocaleString");
+    try {
+      render(<EmployeeSalesChart points={points} />);
+      expect(dtf).not.toHaveBeenCalled();
+      expect(nf).not.toHaveBeenCalled();
+      expect(toLocD).not.toHaveBeenCalled();
+      expect(toLocN).not.toHaveBeenCalled();
+    } finally {
+      dtf.mockRestore();
+      nf.mockRestore();
+      toLocD.mockRestore();
+      toLocN.mockRestore();
+    }
   });
 });

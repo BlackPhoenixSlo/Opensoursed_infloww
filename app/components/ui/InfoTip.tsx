@@ -37,9 +37,10 @@ export function InfoTip({
 
   // Measured before paint so the tip never flashes at 0,0; it renders hidden until placed.
   useLayoutEffect(() => {
+    if (!open) return;
     const el = tip.current;
     const t = trigger.current?.getBoundingClientRect();
-    if (!open || !el || !t) return;
+    if (!el || !t) return;
     const { left, top } = placeTip(t, el.getBoundingClientRect(), window.innerWidth);
     Object.assign(el.style, { left: `${left}px`, top: `${top}px`, visibility: "visible" });
   }, [open, text]);

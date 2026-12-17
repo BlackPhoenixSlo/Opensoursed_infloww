@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square } from "lucide-react";
@@ -64,6 +64,7 @@ export function preloadVaultOverlays(): Promise<unknown> {
 import { useStandardFolders, standardFoldersKey, type StandardFolder } from "@/hooks/useStandardFolders";
 import { useVaultSettings } from "@/hooks/useVaultSettings";
 import VaultTile from "@/components/vault/VaultTile";
+import { useCaptionOverlay } from "@/components/chat/vaultAiCaption";
 import { useChatterFolderAccess, useVaultLists, useVaultMedia } from "@/hooks/useVaultMedia";
 import {
   useOfFoldersMirror,
@@ -257,7 +258,14 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   const src = useLocal ? mirror : live;
   const showLoading = summary.isLoading || src.isLoading;
   const items = src.items as Tile[];
+  const [managerCaptionOn] = useCaptionOverlay("manager");
   const gridStale = !useLocal && !!live.isPlaceholderData;
+  const handleTileCheck = useCallback((media: VaultMedia) => {
+    if (!gridStale) dispatchBrowse({ type: "toggle", media: media as Tile });
+  }, [gridStale, dispatchBrowse]);
+  const handleTileOrder = useCallback((media: VaultMedia, value: number | null) => {
+    void setOrder(media, value, { accountId, qc, ofFolderId });
+  }, [accountId, qc, ofFolderId]);
   const previewIdx = preview ? items.findIndex((m) => m.id === preview.id) : -1;
   // Gate on isFetchingNextPage, not isFetching: background refetches flip isFetching and wedge the trigger.
   const pageFetching = src.isFetchingNextPage;
@@ -488,9 +496,10 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                       selected={preview?.id === m.id}
                       selectMode={selectMode}
                       checked={selected.has(m.id)}
-                      onCheck={() => { if (!gridStale) dispatchBrowse({ type: "toggle", media: m }); }}
+                      onCheck={handleTileCheck}
                       showOrder={usingFolder}
-                      onOrder={(m, value) => setOrder(m, value, { accountId, qc, ofFolderId })}
+                      onOrder={handleTileOrder}
+                      aiCaption={managerCaptionOn}
                       thumbs={thumbs}
                     />
                   ))}

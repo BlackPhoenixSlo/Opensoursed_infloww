@@ -66,6 +66,35 @@ describe("VaultTile", () => {
     expect(imgs).toHaveLength(1);
     expect(imgs[0].getAttribute("src")).toContain("/img?");
   });
+
+  it("shares one window listener pair across tiles and skips unchanged tiles on re-render", () => {
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const tileSpy = vi.fn((m: VaultMedia) => ({ src: vaultTileThumb(m, ACCT), onError: () => {} }));
+    const trackedThumbs: ThumbRetry = { tile: tileSpy, refreshed: () => {} };
+    const items = Array.from({ length: 10 }, (_, i) => ({ ...tile("photo", PICTURE_FILES, CACHED), id: 100 + i }));
+    const onClick = vi.fn();
+    const { rerender } = render(
+      <>
+        {items.map((m) => (
+          <VaultTile key={m.id} media={m} accountId={ACCT} selected={false} onClick={onClick} thumbs={trackedThumbs} />
+        ))}
+      </>,
+    );
+    const captionCalls = addSpy.mock.calls.filter(([ev]) => ev === "chatterly-vault-caption-change" || ev === "storage");
+    expect(captionCalls.length).toBeLessThanOrEqual(2);
+
+    tileSpy.mockClear();
+    rerender(
+      <>
+        {items.map((m, i) => (
+          <VaultTile key={m.id} media={m} accountId={ACCT} selected={i === 0} onClick={onClick} thumbs={trackedThumbs} />
+        ))}
+      </>,
+    );
+    expect(tileSpy).toHaveBeenCalledTimes(1);
+    expect(tileSpy).toHaveBeenCalledWith(items[0]);
+    addSpy.mockRestore();
+  });
 });
 
 describe("VaultTile hover preview", () => {

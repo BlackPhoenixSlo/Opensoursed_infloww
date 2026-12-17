@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { swipeRuntimeMod } from "@/hooks/useSwipe";
+import { mobileDrawerMod } from "@/components/shell/shellChunks";
 
 beforeAll(() => swipeRuntimeMod.preload());
 
@@ -50,11 +51,12 @@ beforeEach(() => {
 const toggle = () => screen.getByRole("button", { name: "Toggle sidebar", hidden: true });
 
 describe("AppShell drawer below lg", () => {
-  it("opens from the top bar toggle and closes on Escape", async () => {
+  it("opens from the top bar toggle, closes on Escape and hands focus back to the toggle", async () => {
     render(<AppShell>page</AppShell>);
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(toggle()).toHaveAttribute("aria-controls", "app-sidebar-drawer");
 
+    toggle().focus();
     fireEvent.click(toggle());
     const dialog = await screen.findByRole("dialog", { name: "Menu" });
     expect(dialog).toHaveAttribute("id", "app-sidebar-drawer");
@@ -62,6 +64,7 @@ describe("AppShell drawer below lg", () => {
 
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(toggle());
   });
 
   it.each(["/", "/fanvue-manager/messages"])("on %s the phone drawer starts closed", (path) => {
@@ -128,6 +131,57 @@ describe("AppShell drawer below lg", () => {
     pathname = "/analytics/fan-reports";
     act(() => rerender(<AppShell>page</AppShell>));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens without forcing getComputedStyle layout reads or injecting scroll-lock styles", async () => {
+    const gcs = vi.spyOn(window, "getComputedStyle");
+    try {
+      render(<AppShell>page</AppShell>);
+      const btn = toggle();
+      fireEvent.click(btn);
+      await screen.findByRole("dialog", { name: "Menu" });
+      fireEvent.keyDown(document.getElementById("app-sidebar-drawer")!, { key: "Escape" });
+      gcs.mockClear();
+      fireEvent.click(btn);
+      const drawer = document.getElementById("app-sidebar-drawer");
+      expect(drawer).not.toBeNull();
+      expect(gcs).not.toHaveBeenCalled();
+      expect(document.head.querySelector("style")).toBeNull();
+      expect(drawer).toHaveClass("touch-none", "overflow-y-auto");
+      const backdrop = document.querySelector<HTMLElement>('[data-track="dialog-backdrop"]');
+      expect(backdrop).not.toBeNull();
+      expect(backdrop).toHaveClass("touch-none");
+      expect(document.querySelector("main")).toHaveAttribute("inert");
+      fireEvent.keyDown(drawer!, { key: "Escape" });
+      expect(document.querySelector("main")).not.toHaveAttribute("inert");
+    } finally {
+      gcs.mockRestore();
+    }
+  });
+
+  it("a wheel over the open drawer's backdrop does not scroll the page; the drawer's nav keeps its scroll", async () => {
+    render(<AppShell>page</AppShell>);
+    fireEvent.click(toggle());
+    const dialog = await screen.findByRole("dialog", { name: "Menu" });
+    const backdrop = document.querySelector<HTMLElement>('[data-track="dialog-backdrop"]')!;
+    const wheel = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true });
+    backdrop.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(dialog.querySelector("nav")).toHaveClass("overscroll-contain");
+  });
+
+  it("leaves the page usable while the drawer chunk has not landed", () => {
+    const current = vi.spyOn(mobileDrawerMod, "current", "get").mockReturnValue(undefined);
+    const preload = vi.spyOn(mobileDrawerMod, "preload").mockReturnValue(new Promise(() => {}));
+    try {
+      render(<AppShell>page</AppShell>);
+      fireEvent.click(toggle());
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector("main")).not.toHaveAttribute("inert");
+    } finally {
+      current.mockRestore();
+      preload.mockRestore();
+    }
   });
 });
 

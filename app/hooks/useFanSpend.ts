@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { relay, type OFChatItem } from "@/lib/relay";
@@ -96,13 +96,82 @@ function fanIdsSig(rows: OFChatItem[]): string {
   return Array.from(byAcct, ([aid, ids]) => `${aid}\t${Array.from(ids).sort(compareFanIds).join(",")}`).join("\n");
 }
 
+export const SPEND_BURST_SETTLE_MS = 250;
+export const SPEND_BURST_MAX_WAIT_MS = 1_000;
+
+function unassignedState(qc: QueryClient, sig: string): "none" | "cold" | "warm" {
+  if (!sig) return "none";
+  let warm = false;
+  for (const line of sig.split("\n")) {
+    const [accountId, ids] = line.split("\t");
+    const a = accountBatches(qc, accountId);
+    if (a.byFan.size === 0) return "cold";
+    for (const id of ids.split(",")) if (!a.byFan.has(id)) warm = true;
+  }
+  return warm ? "warm" : "none";
+}
+
 function useSpendGroups(rows: OFChatItem[]): SpendGroup[] {
   const qc = useQueryClient();
-  const sig = fanIdsSig(rows);
-  return useMemo(() => (sig ? sig.split("\n") : []).flatMap((line) => {
+  const rawSig = fanIdsSig(rows);
+  const [, bump] = useState(0);
+  const stateRef = useRef({
+    committedSig: rawSig,
+    pendingUnassignedSig: null as string | null,
+    lastUnassignedAt: -Infinity,
+    rapid: 0,
+    deferring: false,
+    deferStartedAt: -Infinity,
+  });
+  const st = stateRef.current;
+  const changed = rawSig !== st.committedSig;
+  const uState = changed
+    ? (st.pendingUnassignedSig === rawSig ? "warm" : unassignedState(qc, rawSig))
+    : "none";
+  const unassigned = uState === "warm";
+  if (unassigned) st.pendingUnassignedSig = rawSig;
+  const now = Date.now();
+  const maxWaitReached = st.deferring && now - st.deferStartedAt >= SPEND_BURST_MAX_WAIT_MS;
+  const shouldDefer = unassigned
+    && !maxWaitReached
+    && (st.deferring || (now - st.lastUnassignedAt < SPEND_BURST_SETTLE_MS && st.rapid >= 1));
+  const effectiveSig = shouldDefer ? st.committedSig : rawSig;
+  useEffect(() => {
+    const cur = stateRef.current;
+    if (!shouldDefer) {
+      if (unassigned) {
+        const tNow = Date.now();
+        const fast = tNow - cur.lastUnassignedAt < SPEND_BURST_SETTLE_MS;
+        cur.lastUnassignedAt = tNow;
+        cur.rapid = maxWaitReached ? 1 : (fast ? cur.rapid + 1 : 1);
+      }
+      cur.committedSig = rawSig;
+      cur.pendingUnassignedSig = null;
+      cur.deferring = false;
+      cur.deferStartedAt = -Infinity;
+      return;
+    }
+    const tNow = Date.now();
+    if (!cur.deferring) cur.deferStartedAt = tNow;
+    cur.deferring = true;
+    cur.lastUnassignedAt = tNow;
+    const remaining = Math.max(0, SPEND_BURST_MAX_WAIT_MS - (tNow - cur.deferStartedAt));
+    const wait = Math.min(SPEND_BURST_SETTLE_MS, remaining);
+    const timer = setTimeout(() => {
+      cur.committedSig = rawSig;
+      cur.pendingUnassignedSig = null;
+      cur.lastUnassignedAt = Date.now();
+      cur.rapid = 0;
+      cur.deferring = false;
+      cur.deferStartedAt = -Infinity;
+      bump((n) => n + 1);
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [rawSig, shouldDefer, unassigned, maxWaitReached]);
+  return useMemo(() => (effectiveSig ? effectiveSig.split("\n") : []).flatMap((line) => {
     const [accountId, ids] = line.split("\t");
     return batchKeysFor(qc, accountId, ids.split(",")).map((key) => ({ accountId, key }));
-  }), [qc, sig]);
+  }), [qc, effectiveSig]);
 }
 
 function spendBatchQuery(g: SpendGroup) {
@@ -178,14 +247,15 @@ export function useFanSpendBatch(
 } {
   const qc = useQueryClient();
   const groups = useSpendGroups(rows);
-  const { spend, settled, loaded } = useQueries({
-    queries: groups.map((g) => ({
+  const queries = useMemo(
+    () => groups.map((g) => ({
       ...spendBatchQuery(g),
       staleTime,
       select: selectSpendFor(g.accountId),
     })),
-    combine: combineSpend,
-  });
+    [groups, staleTime],
+  );
+  const { spend, settled, loaded } = useQueries({ queries, combine: combineSpend });
   useEffect(() => {
     const now = Date.now();
     for (const g of groups) {

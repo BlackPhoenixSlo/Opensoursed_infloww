@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useId, useRef, useState, type ComponentProps } from "react";
+import { startTransition, useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { Image as ImageIcon, Plus, Search } from "lucide-react";
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
 import { massMessageComposerMod } from "@/components/compose/massMessageChunk";
@@ -13,6 +13,7 @@ import type { AccountMeta } from "@/lib/relay";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { useTrailingDebounce } from "@/hooks/useTrailingDebounce";
 import { chatGalleryMod } from "./chatChunks";
 import { MENU, MENU_ITEM } from "./MenuParts";
 import { useFanListMenu } from "./useFanListMenu";
@@ -75,14 +76,56 @@ function NewMenu({ massP, online, onCompose }: { massP: Presentation; online: bo
   );
 }
 
+function FanSearchBox({
+  id,
+  initialQuery,
+  debounceMs,
+  onCommit,
+  onClose,
+}: {
+  id: string;
+  initialQuery: string;
+  debounceMs: number;
+  onCommit: (next: string) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(initialQuery);
+  const settled = useTrailingDebounce(draft.trim(), debounceMs, (q) => !q);
+  useEffect(() => {
+    startTransition(() => onCommit(settled));
+  }, [settled, onCommit]);
+  const handleChange = (value: string) => {
+    if (value === "") {
+      onClose();
+      return;
+    }
+    setDraft(value);
+  };
+  return (
+    <div id={id} className="px-4 pb-3">
+      <input
+        type="text"
+        data-track="fan-search"
+        autoFocus
+        placeholder="Search…"
+        value={draft}
+        onChange={(e) => handleChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}
+        className="w-full bg-bg border border-border rounded-md px-3 py-2.5 text-base md:px-2 md:py-1.5 md:text-xs placeholder:text-muted focus:outline-none focus:border-accent"
+      />
+    </div>
+  );
+}
+
 export function FanListHeader({
-  title, creatorId, scopePlatforms, accounts, query, onQueryChange, galleryFan,
+  title, creatorId, scopePlatforms, accounts, query, debounceMs, onQueryChange, galleryFan,
 }: {
   title: string;
   creatorId: string | null;
   scopePlatforms: readonly AccountPlatform[];
   accounts: readonly Pick<AccountMeta, "platform" | "live_check">[];
   query: string;
+  debounceMs: number;
   onQueryChange: (next: string) => void;
   galleryFan: { accountId: string; fanId: FanId } | null;
 }) {
@@ -103,7 +146,7 @@ export function FanListHeader({
   const searchRowId = useId();
   const closeSearch = () => {
     setSearchOpen(false);
-    onQueryChange("");
+    startTransition(() => onQueryChange(""));
     searchButtonRef.current?.focus();
   };
   return (
@@ -139,18 +182,13 @@ export function FanListHeader({
         <NewMenu massP={massP} online={online} onCompose={setComposer} />
       </div>
       {searchOpen && (
-        <div id={searchRowId} className="px-4 pb-3">
-          <input
-            type="text"
-            data-track="fan-search"
-            autoFocus
-            placeholder="Search…"
-            value={query}
-            onChange={(e) => (e.target.value === "" ? closeSearch() : onQueryChange(e.target.value))}
-            onKeyDown={(e) => { if (e.key === "Escape") closeSearch(); }}
-            className="w-full bg-bg border border-border rounded-md px-3 py-2.5 text-base md:px-2 md:py-1.5 md:text-xs placeholder:text-muted focus:outline-none focus:border-accent"
-          />
-        </div>
+        <FanSearchBox
+          id={searchRowId}
+          initialQuery={query}
+          debounceMs={debounceMs}
+          onCommit={onQueryChange}
+          onClose={closeSearch}
+        />
       )}
       {galleryFor && showGallery && chatGallery && (
         <chatGallery.ChatGallery accountId={galleryFor.accountId} fanId={galleryFor.fanId} onClose={() => setGalleryFor(null)} />

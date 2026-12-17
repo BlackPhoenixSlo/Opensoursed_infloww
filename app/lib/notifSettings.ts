@@ -4,6 +4,7 @@
 import { isAlertSoundId, type AlertSoundId } from "./alertSounds";
 import { persistJSON, readJSON } from "./persist";
 import { registerIdentityReset } from "@/lib/identityReset";
+import { scheduleDeferredNotify } from "@/lib/frameNotify";
 import type { FanId } from "@/lib/fanId";
 import type { Platform } from "@/lib/platform";
 import { accountPlatform, isPlatform } from "@/lib/platformTable";
@@ -239,7 +240,7 @@ function notifyNotifHistoryChanged(money: boolean): void {
   if (money) historyChangeMoney = true;
   if (historyChangeQueued) return;
   try {
-    queueMicrotask(() => {
+    scheduleDeferredNotify(() => {
       const hadMoney = historyChangeMoney;
       historyChangeQueued = false;
       historyChangeMoney = false;

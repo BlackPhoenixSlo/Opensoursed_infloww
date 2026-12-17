@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useMemo, useReducer } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { reloadBrokenThumbs, type VaultSource } from "@/hooks/vaultRefresh";
@@ -165,5 +165,5 @@ export function useThumbAutoRefresh(accountId: string | null, source: VaultSourc
     thumbGiveUp.clear(scope);
     dispatch({ type: "refreshed", scope });
   }, []);
-  return { tile, refreshed };
+  return useMemo(() => ({ tile, refreshed }), [tile, refreshed]);
 }

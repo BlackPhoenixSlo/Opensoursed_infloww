@@ -1,6 +1,6 @@
 import { parseChatDeepLinkPath } from "@/lib/screenEntry";
 
-export type InlineAnswer = { status: number; body: string } | null;
+export type InlineAnswer = { status: number; body: string; etag?: string | null } | null;
 export type InlineData = Record<string, Promise<InlineAnswer>>;
 
 export const BOOT_PATH_HEADER = "x-chatterly-boot-path";
@@ -106,7 +106,9 @@ export function takeInline(url: string): Promise<Response | null> | null {
   }).then((a) => {
     if (!a || clearGen !== cg || (droppedGen.get(hitKey) ?? 0) !== kg || prefixEpoch(hitKey) !== pg) return null;
     const empty = a.status === 204 || a.status === 205;
-    return new Response(empty ? null : a.body, { status: a.status, headers: { "content-type": "application/json" } });
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (a.etag) headers.etag = a.etag;
+    return new Response(empty ? null : a.body, { status: a.status, headers });
   });
 }
 

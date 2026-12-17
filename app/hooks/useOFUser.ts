@@ -6,6 +6,7 @@ import { useQuery, useQueryClient, type Query, type QueryClient } from "@tanstac
 
 import { useAccountCan } from "@/hooks/useAccountRow";
 import { eventBus } from "@/lib/events";
+import { scheduleDeferredNotify, scheduleStoreNotify } from "@/lib/frameNotify";
 import { relay, type OFUserMini } from "@/lib/relay";
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import type { DiscountFan } from "@/lib/fanDiscount";
@@ -202,7 +203,7 @@ function nameMapStore(qc: QueryClient): NameMapStore {
   const flushBatch = () => {
     if (!batchDirty) return;
     batchDirty = false;
-    listeners.forEach((l) => l());
+    listeners.forEach((l) => scheduleStoreNotify(l));
   };
   cache.subscribe((e) => {
     if (!isNameKey(e.query.queryKey)) return;
@@ -223,7 +224,7 @@ function nameMapStore(qc: QueryClient): NameMapStore {
     if (notifyQueued) return;
     notifyQueued = true;
     // Once per microtask: a cache event can fire mid-render of another component, where a listener's setState is a React error.
-    queueMicrotask(() => {
+    scheduleDeferredNotify(() => {
       notifyQueued = false;
       listeners.forEach((l) => l());
     });

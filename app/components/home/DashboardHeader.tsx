@@ -1,7 +1,7 @@
 "use client";
 
 
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useDeferredValue, useMemo, useState, type ReactNode } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 
@@ -211,10 +211,15 @@ function EmployeeSales({ sales, ready, tz }: { sales: UseQueryResult<EmployeeSal
 }
 
 interface DashboardPeriod {
-  period: Period; pick: (p: Period) => void; from: string; to: string; ready: boolean; reportTz: string | null;
+  from: string; to: string; ready: boolean; reportTz: string | null;
+}
+
+interface DashboardPeriodSelect {
+  period: Period; pick: (p: Period) => void;
 }
 
 const PeriodContext = createContext<DashboardPeriod | null>(null);
+const PeriodSelectContext = createContext<DashboardPeriodSelect | null>(null);
 
 export function useDashboardPeriod(): DashboardPeriod {
   const value = useContext(PeriodContext);
@@ -225,30 +230,39 @@ export function useDashboardPeriod(): DashboardPeriod {
 export function DashboardPeriodProvider({ children }: { children: ReactNode }) {
   const [period, setPeriod] = useState<Period>(DEFAULT_PERIOD);
   useTabParam("window", isPeriod, setPeriod);
+  const dataPeriod = useDeferredValue(period);
   const applied = useAppliedSettings();
   const reportTz = applied.data?.preferences?.report_tz ?? null;
   const weekStart = applied.data?.preferences?.week_start ?? "monday";
   const ready = !applied.isPending;
-  const [from, to] = periodWindow(period, reportTz, weekStart);
-  const pick = (p: Period) => {
+  const [from, to] = useMemo(() => periodWindow(dataPeriod, reportTz, weekStart), [dataPeriod, reportTz, weekStart]);
+  const pick = useCallback((p: Period) => {
     setPeriod(p);
     const url = new URL(window.location.href);
     url.searchParams.set("window", p);
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-  };
+  }, []);
+  const selectValue = useMemo(() => ({ period, pick }), [period, pick]);
+  const windowValue = useMemo(() => ({ from, to, ready, reportTz }), [from, to, ready, reportTz]);
   return (
-    <PeriodContext.Provider value={{ period, pick, from, to, ready, reportTz }}>{children}</PeriodContext.Provider>
+    <PeriodSelectContext.Provider value={selectValue}>
+      <PeriodContext.Provider value={windowValue}>{children}</PeriodContext.Provider>
+    </PeriodSelectContext.Provider>
   );
 }
 
+const PERIOD_OPTIONS = PERIOD_TABS.map((t) => ({ value: t.period, label: <span data-track="dash-period" data-control={t.key}>{t.labels[0]}</span> }));
+
 export function DashboardPeriodTabs() {
-  const { period, pick } = useDashboardPeriod();
+  const value = useContext(PeriodSelectContext);
+  if (!value) throw new Error("DashboardPeriodTabs needs a DashboardPeriodProvider");
+  const { period, pick } = value;
   return (
     <IfSegmented
       aria-label="Period"
       value={period}
       onChange={pick}
-      options={PERIOD_TABS.map((t) => ({ value: t.period, label: <span data-track="dash-period" data-control={t.key}>{t.labels[0]}</span> }))}
+      options={PERIOD_OPTIONS}
       className={cn(
         "w-full md:w-auto max-md:*:flex-1 max-md:*:px-1 md:*:mr-[5px] md:*:last:mr-0",
         "[&>button:hover]:text-accent [&>button[aria-checked=false]:hover]:bg-bg-elev-2/60",

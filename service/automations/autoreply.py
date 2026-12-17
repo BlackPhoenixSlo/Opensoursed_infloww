@@ -802,7 +802,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                                 exc_info=True)
                     break
 
-            todo = next((r for r in reversed(photo_rows) if not r[3]), None)
+            todo = next((r for r in reversed(photo_rows) if r[3] is None), None)
             if describe_on and todo is not None:
                 try:
                     todo[3] = await inbound_describe.describe_photo(

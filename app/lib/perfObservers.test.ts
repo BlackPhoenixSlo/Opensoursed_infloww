@@ -478,14 +478,30 @@ describe("perfLog wiring", () => {
     b.setPerfIdentity("chatter", "7");
     document.body.innerHTML = '<button data-track="sidebar-toggle"><svg id="ico"></svg></button>';
     const ico = document.getElementById("ico")!;
-    ico.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    const down = new Event("pointerdown", { bubbles: true });
+    ico.dispatchEvent(down);
     document.body.innerHTML = "";
-    b.deliver("event", [{ startTime: 100, processingStart: 105, processingEnd: 240, duration: 280, interactionId: 9, target: null }]);
+    const t = down.timeStamp + 80;
+    b.deliver("event", [{ startTime: t, processingStart: t + 5, processingEnd: t + 140, duration: 280, interactionId: 9, target: null }]);
     window.dispatchEvent(new Event("pagehide"));
     const slow = b.perf.perfSnapshot().find((e) => e.kind === "interaction.slow");
     const inp = b.perf.perfSnapshot().find((e) => e.kind === "input");
     expect(slow?.meta?.name).toBe("sidebar-toggle");
     expect(inp?.meta?.name).toBe("sidebar-toggle");
+  });
+
+  it("a detached entry that started before the last pointerdown is not credited to that later control", async () => {
+    const b = await bootPerf(["event"]);
+    b.setPerfIdentity("chatter", "7");
+    document.body.innerHTML = '<button data-track="sidebar-toggle" id="later">x</button>';
+    const down = new Event("pointerdown", { bubbles: true });
+    document.getElementById("later")!.dispatchEvent(down);
+    const t = down.timeStamp - 200;
+    b.deliver("event", [{ startTime: t, processingStart: t + 5, processingEnd: t + 140, duration: 280, interactionId: 9, target: null }]);
+    window.dispatchEvent(new Event("pagehide"));
+    const snap = b.perf.perfSnapshot();
+    expect(snap.find((e) => e.kind === "interaction.slow")?.meta?.name).toBeUndefined();
+    expect(snap.find((e) => e.kind === "input")?.meta?.name).toBeUndefined();
   });
 
   it("flush stops parsing queued LoAF frames once guard trips self-off mid-batch", () => {

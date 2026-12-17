@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useState, type CSSProperties } from "react";
+import { useCallback, useState, useTransition, type CSSProperties } from "react";
 import { ChevronDown, ListFilter, Lock, Mail, Pencil, RotateCw, Settings } from "lucide-react";
 import type { BlurMode } from "@/hooks/useBlurMode";
 import type { ChatFolder } from "@/hooks/useChatFolders";
@@ -112,6 +112,14 @@ export function FanListFilters({
   onRefresh: () => void;
   chips: FanListChipSet;
 } & SortChoice & GearSettings) {
+  const [chipPending, startChipTransition] = useTransition();
+  const [pendingChip, setPendingChip] = useState<ActiveChip | null>(null);
+  const shownActive = chipPending && pendingChip !== null ? pendingChip : active;
+  const shownActiveCount = chipPending ? undefined : activeCount;
+  const pickChip = useCallback((next: ActiveChip) => {
+    setPendingChip(next);
+    startChipTransition(() => onActiveChange(next));
+  }, [onActiveChange]);
   return (
     <>
       <div role="group" aria-label="Inbox, settings and sort" className={cn(G.filters, "relative flex flex-wrap items-center")}>
@@ -157,41 +165,41 @@ export function FanListFilters({
       </div>
       <div role="group" aria-label="Fan List filters" className={cn(G.chips, O.rowPull, "flex items-center")}>
         <div className={CHIP_SCROLLER}>
-          <BuiltinChip filter="all" active={active} onActiveChange={onActiveChange}>All</BuiltinChip>
+          <BuiltinChip filter="all" active={shownActive} onActiveChange={pickChip}>All</BuiltinChip>
           <BuiltinChip
-            filter="owe-reply" active={active} onActiveChange={onActiveChange} count={oweReplyCount} amber
+            filter="owe-reply" active={shownActive} onActiveChange={pickChip} count={oweReplyCount} amber
             title={extraTitle("Owe reply", "Chats where the fan sent the last message and we haven't replied")}
           >Owe reply</BuiltinChip>
           {chips.pinned && (
-            <BuiltinChip filter="pinned" active={active} onActiveChange={onActiveChange} activeCount={activeCount}>Pinned</BuiltinChip>
+            <BuiltinChip filter="pinned" active={shownActive} onActiveChange={pickChip} activeCount={shownActiveCount}>Pinned</BuiltinChip>
           )}
           {unreadAgeSources && deadCreators ? (
             <UnreadChipWithAge
-              active={active}
-              onActiveChange={onActiveChange}
+              active={shownActive}
+              onActiveChange={pickChip}
               count={unreadCount}
               sources={unreadAgeSources}
               deadCreators={deadCreators}
             />
           ) : (
-            <BuiltinChip filter="unread" active={active} onActiveChange={onActiveChange} count={unreadCount} age={unreadAge}>Unread</BuiltinChip>
+            <BuiltinChip filter="unread" active={shownActive} onActiveChange={pickChip} count={unreadCount} age={unreadAge}>Unread</BuiltinChip>
           )}
           {chips.who_tipped && (
-            <BuiltinChip filter="who_tipped" active={active} onActiveChange={onActiveChange} activeCount={activeCount}>With Tips</BuiltinChip>
+            <BuiltinChip filter="who_tipped" active={shownActive} onActiveChange={pickChip} activeCount={shownActiveCount}>With Tips</BuiltinChip>
           )}
           {chips.unread_tips && (
-            <BuiltinChip filter="unread_tips" active={active} onActiveChange={onActiveChange} activeCount={activeCount}>Unread with tips</BuiltinChip>
+            <BuiltinChip filter="unread_tips" active={shownActive} onActiveChange={pickChip} activeCount={shownActiveCount}>Unread with tips</BuiltinChip>
           )}
           {pinnedFolders.map((f) => {
             const id = String(f.id);
-            const isActive = active.kind === "folder" && active.listId === id;
+            const isActive = shownActive.kind === "folder" && shownActive.listId === id;
             return (
               <FilterChip
                 key={id}
                 active={isActive}
-                onClick={() => onActiveChange(isActive ? { kind: "builtin", key: "all" } : { kind: "folder", listId: id })}
+                onClick={() => pickChip(isActive ? { kind: "builtin", key: "all" } : { kind: "folder", listId: id })}
                 title={f.name || `List #${id}`}
-                count={isActive ? activeCount : null}
+                count={isActive && !chipPending ? activeCount : null}
               >
                 <span className="sr-only">Folder</span>{" "}{f.name || `List #${id}`}
               </FilterChip>
@@ -199,7 +207,7 @@ export function FanListFilters({
           })}
           {chips.priority && (
             <BuiltinChip
-              filter="priority" active={active} onActiveChange={onActiveChange} activeCount={activeCount}
+              filter="priority" active={shownActive} onActiveChange={pickChip} activeCount={shownActiveCount}
               title={extraTitle("Priority chip")}
             >Priority</BuiltinChip>
           )}

@@ -709,19 +709,22 @@ export interface FanDataRow {
 export interface FanDataResp {
   rows: FanDataRow[];
   count: number;
+  has_more?: boolean;
   columns: string[];
 }
 
-export function usePerFanData(accountId: string, limit = 2000) {
-  return useQuery<FanDataResp>({
-    queryKey: ["stats", "per-fan-data", accountId, limit] as const,
-    queryFn: () => {
-      const qs = new URLSearchParams();
-      qs.set("account_id", accountId);
-      qs.set("limit", String(limit));
-      return relay.get<FanDataResp>(`/admin/stats/per-fan-data?${qs.toString()}`, BG_CTX);
+export function usePerFanData(accountId: string, limit = 50, q = "") {
+  const needle = q.trim();
+  return useInfiniteQuery<FanDataResp>({
+    queryKey: ["stats", "per-fan-data", accountId, limit, needle] as const,
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => {
+      const qs = new URLSearchParams({ account_id: accountId, limit: String(limit), offset: String(pageParam) });
+      if (needle) qs.set("q", needle);
+      return relay.get<FanDataResp>(`/admin/stats/per-fan-data?${qs}`, BG_CTX);
     },
-    ...CACHE,
+    getNextPageParam: (last, all) => (last.has_more ? all.reduce((n, p) => n + p.rows.length, 0) : undefined),
+    staleTime: CACHE.staleTime, gcTime: CACHE.gcTime, refetchOnWindowFocus: true, refetchOnMount: "always",
   });
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { focusManager, useQueries, useQueryClient } from "@tanstack/react-query";
 
 import { canAccount } from "@/lib/platform";
@@ -12,6 +12,7 @@ import type { AttributionEntry, AttributionResponse } from "@/hooks/useChatAttri
 import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { useOfReadGate } from "@/hooks/useOfReadGate";
 import { gateOptions } from "@/lib/ofReadGate";
+import { scheduleDeferredNotify } from "@/lib/frameNotify";
 import {
   mapOfTypeToKey,
   historyIds,
@@ -36,6 +37,8 @@ const DETAIL_ROWS_MAX = 12;
 const DETAIL_REFRESH_MIN_GAP_MS = 10_000;
 const CACHED_ROW_FRESH_MS = 60_000;
 export const SEEN_WRITE_THROTTLE_MS = 15_000;
+export const DETAIL_BURST_SETTLE_MS = 250;
+export const DETAIL_BURST_MAX_WAIT_MS = 1_000;
 const LIST_STALE_MS = 5 * 60_000;
 const LIST_SAFETY_POLL_MS = 10 * 60_000;
 const LIST_ROOTS = ["notif-list"] as const;
@@ -209,6 +212,31 @@ function useStableRefs<T>(values: readonly T[]): readonly T[] {
   return ref.current;
 }
 
+function useSyncTick(): [number, () => void] {
+  const verRef = useRef(0);
+  const listenersRef = useRef<Set<() => void> | null>(null);
+  if (!listenersRef.current) listenersRef.current = new Set();
+  const subscribe = useCallback((cb: () => void) => {
+    const set = listenersRef.current!;
+    set.add(cb);
+    return () => { set.delete(cb); };
+  }, []);
+  const get = useCallback(() => verRef.current, []);
+  const bump = useCallback(() => {
+    verRef.current += 1;
+    for (const cb of listenersRef.current!) cb();
+  }, []);
+  return [useSyncExternalStore(subscribe, get, get), bump];
+}
+
+function sameNotif(a: NotificationItem, b: NotificationItem): boolean {
+  return a === b || (
+    a.id === b.id && a.type === b.type && a.text === b.text && a.createdAt === b.createdAt
+    && a.user?.id === b.user?.id && a.user?.name === b.user?.name && a.user?.avatar === b.user?.avatar
+    && a.replacePairs === b.replacePairs
+  );
+}
+
 function sameReplyState(a: ReplyState, b: ReplyState): boolean {
   return a.text === b.text && a.outbound === b.outbound && a.seen === b.seen && a.unread === b.unread
     && a.byBot === b.byBot && a.stale === b.stale && a.sendState === b.sendState;
@@ -226,6 +254,8 @@ export function useMoneyRailFeed({
   const [stored, setStored] = useState<StoredFeed>({ seenTs: 0, hydrated: false });
   // No useScope() on purpose: the rail watches every active model so money on another model is never missed.
   const { seenTs, hydrated } = stored;
+  const liveSeenRef = useRef(0);
+  const persistedSeenRef = useRef(0);
   const pendingSeenRef = useRef(0);
   const lastSeenWriteAtRef = useRef(0);
   const seenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -249,6 +279,8 @@ export function useMoneyRailFeed({
       writeSeenTs(seen);
       lastSeenWriteAtRef.current = seen;
     }
+    persistedSeenRef.current = seen;
+    liveSeenRef.current = Math.max(liveSeenRef.current, seen);
     setStored({ seenTs: seen, hydrated: true });
   }, []);
   useEffect(() => {
@@ -267,17 +299,19 @@ export function useMoneyRailFeed({
 
   const visible = useTabVisible();
   const missedWhileHiddenRef = useRef(false);
-  const [historyTick, bumpHistory] = useState(0);
+  const [historyTick, bumpHistory] = useSyncTick();
   useEffect(() => {
     const bump = (ev: Event) => {
       const detail = (ev as CustomEvent<{ money?: boolean }>).detail;
       if (detail && detail.money === false) return;
-      if (focusManager.isFocused()) bumpHistory((n) => n + 1);
+      if (focusManager.isFocused()) bumpHistory();
       else missedWhileHiddenRef.current = true;
     };
     const onStorage = (e: StorageEvent) => {
       if (e.key === SEEN_KEY) {
         const ts = readSeenTs();
+        persistedSeenRef.current = Math.max(persistedSeenRef.current, ts);
+        liveSeenRef.current = Math.max(liveSeenRef.current, ts);
         setStored((s) => (s.seenTs === ts ? s : { ...s, seenTs: ts }));
       }
     };
@@ -287,7 +321,7 @@ export function useMoneyRailFeed({
       window.removeEventListener("chatterly:notif-history", bump);
       window.removeEventListener("storage", onStorage);
     };
-  }, []);
+  }, [bumpHistory]);
 
   // Not gated on open (a collapsed rail still renders live rows); keys match the bell's so both share one cache entry.
   const feedReady = useDeferredMount(500, 2_500);
@@ -324,20 +358,23 @@ export function useMoneyRailFeed({
     for (const item of prev) if (item.n.id != null) byKey.set(`${item.accountId}:${item.n.id}`, item);
     const next = raw.map((item) => {
       const hit = item.n.id != null ? byKey.get(`${item.accountId}:${item.n.id}`) : undefined;
-      return hit && hit.n === item.n && hit.typeKey === item.typeKey && hit.ts === item.ts ? hit : item;
+      return hit && sameNotif(hit.n, item.n) && hit.typeKey === item.typeKey && hit.ts === item.ts ? hit : item;
     });
     if (next.length === prev.length && next.every((item, i) => item === prev[i])) return prev;
     prevMergedRef.current = next;
     return next;
   }, [listDatas, queryDefs, targetAccountIds, historyTick]);
 
-  const unseen = unseenCountOf(merged, seenTs);
+  const showingRows = hydrated && visible && (open ? settings.bigRows : settings.smallRows) > 0;
+  const newestTs = merged[0]?.ts ?? 0;
+  const effectiveSeenTs = Math.max(seenTs, liveSeenRef.current, showingRows ? newestTs : 0);
+  if (effectiveSeenTs > liveSeenRef.current) liveSeenRef.current = effectiveSeenTs;
+  const unseen = unseenCountOf(merged, effectiveSeenTs);
   useEffect(() => {
-    if (!hydrated || !visible || merged.length === 0) return;
-    if ((open ? settings.bigRows : settings.smallRows) === 0) return;
+    if (!showingRows || merged.length === 0) return;
     const newest = merged[0]?.ts ?? 0;
-    if (newest > seenTs) {
-      setStored((s) => (s.seenTs >= newest ? s : { ...s, seenTs: newest }));
+    if (newest > persistedSeenRef.current) {
+      persistedSeenRef.current = newest;
       pendingSeenRef.current = Math.max(pendingSeenRef.current, newest);
       const wait = SEEN_WRITE_THROTTLE_MS - (Date.now() - lastSeenWriteAtRef.current);
       if (wait <= 0) {
@@ -346,13 +383,63 @@ export function useMoneyRailFeed({
         seenTimerRef.current = setTimeout(flushSeen, wait);
       }
     }
-  }, [hydrated, visible, merged, open, settings, seenTs, flushSeen]);
+  }, [showingRows, merged, flushSeen]);
 
-  const detailTargets = useMemo(() => {
+  const rawDetailTargets = useMemo(() => {
     const want = (open ? settings.bigRows : settings.smallRows) + DETAIL_ROWS_LOOKAHEAD;
     return distinctPayers(merged.slice(0, Math.min(want, DETAIL_ROWS_MAX)))
       .map(({ accountId, fanId }) => ({ aid: accountId, fanId }));
   }, [merged, open, settings.bigRows, settings.smallRows]);
+  const rawDetailKey = useMemo(
+    () => rawDetailTargets.map(({ aid, fanId }) => `${aid}:${fanId}`).join("\0"),
+    [rawDetailTargets],
+  );
+  const [, bumpDetailTargets] = useState(0);
+  const detailStateRef = useRef({
+    key: rawDetailKey,
+    targets: rawDetailTargets,
+    lastEventAt: -Infinity,
+    deferring: false,
+    deferStartedAt: -Infinity,
+  });
+  const dst = detailStateRef.current;
+  const detailChanged = rawDetailKey !== dst.key;
+  const now = Date.now();
+  const maxWaitReached = dst.deferring && now - dst.deferStartedAt >= DETAIL_BURST_MAX_WAIT_MS;
+  const shouldDeferDetail = detailChanged
+    && !maxWaitReached
+    && (dst.deferring || now - dst.lastEventAt < DETAIL_BURST_SETTLE_MS);
+  const detailTargets = detailChanged ? (shouldDeferDetail ? dst.targets : rawDetailTargets) : dst.targets;
+  useEffect(() => {
+    const st = detailStateRef.current;
+    if (!detailChanged) {
+      if (!st.deferring) st.targets = rawDetailTargets;
+      return;
+    }
+    if (!shouldDeferDetail) {
+      st.key = rawDetailKey;
+      st.targets = rawDetailTargets;
+      st.lastEventAt = Date.now();
+      st.deferring = false;
+      st.deferStartedAt = -Infinity;
+      return;
+    }
+    const tNow = Date.now();
+    if (!st.deferring) st.deferStartedAt = tNow;
+    st.deferring = true;
+    st.lastEventAt = tNow;
+    const remaining = Math.max(0, DETAIL_BURST_MAX_WAIT_MS - (tNow - st.deferStartedAt));
+    const wait = Math.min(DETAIL_BURST_SETTLE_MS, remaining);
+    const t = setTimeout(() => {
+      st.key = rawDetailKey;
+      st.targets = rawDetailTargets;
+      st.lastEventAt = Date.now();
+      st.deferring = false;
+      st.deferStartedAt = -Infinity;
+      bumpDetailTargets((n) => n + 1);
+    }, wait);
+    return () => clearTimeout(t);
+  }, [rawDetailKey, rawDetailTargets, detailChanged, shouldDeferDetail]);
 
   const detailTargetKeys = useMemo(
     () => new Set(detailTargets.map(({ aid, fanId }) => `${aid}:${fanId}`)),
@@ -362,7 +449,7 @@ export function useMoneyRailFeed({
   detailTargetKeysRef.current = detailTargetKeys;
 
   const qc = useQueryClient();
-  const [chatsCacheTick, setChatsCacheTick] = useState(0);
+  const [chatsCacheTick, bumpChatsCacheTick] = useSyncTick();
   const cachedChatsRef = useRef<{ rows: Map<string, OFChatItem>; freshKeys: Set<string>; nextExpiryAt: number }>({
     rows: new Map(),
     freshKeys: new Set(),
@@ -413,18 +500,18 @@ export function useMoneyRailFeed({
     if (!focusManager.isFocused()) { missedWhileHiddenRef.current = true; return; }
     if (chatsTickQueuedRef.current) return;
     chatsTickQueuedRef.current = true;
-    queueMicrotask(() => {
+    scheduleDeferredNotify(() => {
       chatsTickQueuedRef.current = false;
-      setChatsCacheTick((t) => t + 1);
+      bumpChatsCacheTick();
     });
-  }), [qc]);
+  }), [qc, bumpChatsCacheTick]);
 
   useEffect(() => {
     if (!visible || !missedWhileHiddenRef.current) return;
     missedWhileHiddenRef.current = false;
-    bumpHistory((n) => n + 1);
-    setChatsCacheTick((t) => t + 1);
-  }, [visible]);
+    bumpHistory();
+    bumpChatsCacheTick();
+  }, [visible, bumpHistory, bumpChatsCacheTick]);
 
   const cachedChats = useMemo(() => {
     const chatsQueries = qc.getQueryCache().findAll({ queryKey: ["chats"] });
@@ -489,14 +576,14 @@ export function useMoneyRailFeed({
     if (!Number.isFinite(cachedChats.nextExpiryAt)) return;
     const ms = Math.max(0, cachedChats.nextExpiryAt - Date.now()) + 1;
     const timer = setTimeout(() => {
-      if (focusManager.isFocused()) setChatsCacheTick((t) => t + 1);
+      if (focusManager.isFocused()) bumpChatsCacheTick();
       else missedWhileHiddenRef.current = true;
     }, ms);
     return () => clearTimeout(timer);
-  }, [cachedChats.nextExpiryAt]);
+  }, [cachedChats.nextExpiryAt, bumpChatsCacheTick]);
 
-  const chatQueries = useQueries({
-    queries: detailTargets.map(({ aid, fanId }) => ({
+  const chatQueryDefs = useMemo(
+    () => detailTargets.map(({ aid, fanId }) => ({
       queryKey: ["chat-detail", aid, fanId] as const,
       queryFn: () => relay.get<OFChatItem>(
         // background: up to 12 OF calls per account re-fired on each SSE money event; 'user' priority would crowd out real clicks in the per-account lane.
@@ -506,10 +593,12 @@ export function useMoneyRailFeed({
       staleTime: 60_000,
       refetchOnWindowFocus: false,
     })),
-  });
+    [detailTargets, hydrated, cachedChats.freshKeys],
+  );
+  const chatQueries = useQueries({ queries: chatQueryDefs });
 
-  const attribQueries = useQueries({
-    queries: detailTargets.map(({ aid, fanId }) => ({
+  const attribQueryDefs = useMemo(
+    () => detailTargets.map(({ aid, fanId }) => ({
       queryKey: ["money-rail-attrib", aid, fanId] as const,
       queryFn: () => relay.get<AttributionResponse>(
         `/admin/messages/${encodeURIComponent(aid)}/${fanId}/attribution?limit=1`,
@@ -518,7 +607,9 @@ export function useMoneyRailFeed({
       staleTime: 30_000,
       refetchOnWindowFocus: false,
     })),
-  });
+    [detailTargets, hydrated],
+  );
+  const attribQueries = useQueries({ queries: attribQueryDefs });
 
   const chatDatas = useStableRefs(chatQueries.map((q) => q.data));
   const attribDatas = useStableRefs(attribQueries.map((q) => q.data));

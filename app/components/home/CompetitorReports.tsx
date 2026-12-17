@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useId, useMemo, useReducer, useState } from "react";
-import { keepPreviousData, useQueries, useQueryClient } from "@tanstack/react-query";
+import { type UseQueryResult, keepPreviousData, useQueries, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 
 import LeftCreators from "@/components/analytics/LeftCreators";
@@ -55,16 +55,9 @@ const EMPTY_MODELS: NonNullable<ReturnType<typeof usePerModel>["data"]>["per_mod
 const EMPTY_POINTS: ReturnType<typeof rollUp> = [];
 const EMPTY_CHAN_LINES: ((typeof CHANNELS)[number] & { points: ReturnType<typeof rollUp> })[] = [];
 
-function useStableQueries<T extends {
-  data?: unknown; status: string; isPending: boolean; isError: boolean; isSuccess: boolean; isFetching: boolean; dataUpdatedAt: number;
-}>(results: T[]): T[] {
-  const q0 = results[0];
-  return useMemo(
-    () => results,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [results.length, results.length > 1 ? results : null, q0?.data, q0?.status, q0?.isPending, q0?.isError, q0?.isSuccess, q0?.isFetching, q0?.dataUpdatedAt],
-  );
-}
+type RevRead = Pick<UseQueryResult<RevResp>, "data" | "isPending" | "isError" | "isSuccess" | "refetch">;
+const revReads = (rs: UseQueryResult<RevResp>[]): RevRead[] =>
+  rs.map(({ data, isPending, isError, isSuccess, refetch }) => ({ data, isPending, isError, isSuccess, refetch }));
 
 const NET_SLOT = 5;
 function revenueQuery(
@@ -202,14 +195,16 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const priorFromIso = toLocalIso(priorDays?.[0] ?? null, false, reportTz);
   const priorToIso = toLocalIso(priorDays?.[1] ?? null, true, reportTz);
 
-  const revByDayQueries = useStableQueries(useQueries({ queries: effectiveIds.map((id) => revenueQuery("day", id, fromIso, toIso, net)) }));
-  const revByKindQueries = useStableQueries(useQueries({ queries: effectiveIds.map((id) => revenueQuery("kind", id, fromIso, toIso, net)) }));
-  const revPriorQueries = useStableQueries(useQueries({
+  const revByDayQueries = useQueries({ queries: effectiveIds.map((id) => revenueQuery("day", id, fromIso, toIso, net)), combine: revReads });
+  const revByKindQueries = useQueries({ queries: effectiveIds.map((id) => revenueQuery("kind", id, fromIso, toIso, net)), combine: revReads });
+  const revPriorQueries = useQueries({
     queries: effectiveIds.map((id) => revenueQuery("kind", id, priorFromIso, priorToIso, net)),
-  }));
-  const revReversedQueries = useStableQueries(useQueries({
+    combine: revReads,
+  });
+  const revReversedQueries = useQueries({
     queries: effectiveIds.map((id) => revenueQuery("kind", id, fromIso, toIso, net, true)),
-  }));
+    combine: revReads,
+  });
   // Referrals come from OF's own read (no transaction carries them); the ledger's figures never wait on them.
   const { now: refs, before: refsPrior, rev: refRev, priorRev: refPriorRev } =
     useReferralRevenue([from, to], priorDays ?? [null, null], effectiveIds[0], effectiveIds.length > 0);
@@ -218,10 +213,11 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
 
   const period = granShown(gran, dayDates.length);
   const hourSlots = useMemo(() => hoursOf(dayDates), [dayDates]);
-  const revByHourQueries = useStableQueries(useQueries({
+  const revByHourQueries = useQueries({
     queries: period === "hour"
       ? effectiveIds.map((id) => revenueQuery("hour", id, fromIso, toIso, net)) : [],
-  }));
+    combine: revReads,
+  });
   const refRevKind = refRev.kind;
   const refRevDay = refRev.day;
   const refPriorRevKind = refPriorRev.kind;
@@ -301,17 +297,20 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const perfOn = tab === "performance";
   const perfIds = perfOn && picked ? [picked.account_id] : [];
   const perfHour = period === "hour";
-  const perfTimeQueries = useStableQueries(useQueries({
+  const perfTimeQueries = useQueries({
     queries: perfIds.map((id) => revenueQuery(perfHour ? "hour" : "day", id, fromIso, toIso, net)),
-  }));
-  const perfKindQueries = useStableQueries(useQueries({ queries: perfIds.map((id) => revenueQuery("kind", id, fromIso, toIso, net)) }));
-  const perfPriorQueries = useStableQueries(useQueries({
+    combine: revReads,
+  });
+  const perfKindQueries = useQueries({ queries: perfIds.map((id) => revenueQuery("kind", id, fromIso, toIso, net)), combine: revReads });
+  const perfPriorQueries = useQueries({
     queries: perfIds.map((id) => revenueQuery("kind", id, priorFromIso, priorToIso, net)),
-  }));
-  const perfReversedQueries = useStableQueries(useQueries({
+    combine: revReads,
+  });
+  const perfReversedQueries = useQueries({
     queries: perfIds.map((id) => revenueQuery(perfHour ? "hour" : "day", id, fromIso, toIso, net, true)),
-  }));
-  const perfHeatQueries = useStableQueries(useQueries({ queries: perfIds.map((id) => revenueQuery("hour_of_week", id, fromIso, toIso, net)) }));
+    combine: revReads,
+  });
+  const perfHeatQueries = useQueries({ queries: perfIds.map((id) => revenueQuery("hour_of_week", id, fromIso, toIso, net)), combine: revReads });
   const { now: perfRefs, before: perfRefsPrior, rev: perfRefRev, priorRev: perfRefPriorRev } =
     useReferralRevenue([from, to], priorDays ?? [null, null], perfIds[0], perfIds.length > 0);
   const perfReads = [...perfTimeQueries, ...perfKindQueries, ...perfReversedQueries, ...perfHeatQueries];

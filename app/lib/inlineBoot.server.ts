@@ -52,7 +52,9 @@ export function startInline(paths: string[], cookie: string | null, relayUrl: st
       });
       if (r.status < 200 || r.status >= 500 || (r.status >= 300 && r.status < 400)) return null;
       if (only200(p) && r.status !== 200) return null;
-      return { status: r.status, body: await r.text() };
+      const etag = r.headers.get("etag");
+      const body = await r.text();
+      return etag ? { status: r.status, body, etag } : { status: r.status, body };
     } catch {
       return null;
     }

@@ -88,7 +88,7 @@ export function useModalFocus<T extends HTMLElement>(ref: RefObject<T | null>, o
   useEffect(() => {
     escapeRef.current = onEscape;
   });
-  useLayoutEffect(() => {
+  useEffect(() => {
     const box = ref.current;
     const was = document.activeElement;
     if (!openerRef.current?.isConnected && was instanceof HTMLElement && was !== document.body && !box?.contains(was)) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { type VaultAiFields, type VaultMedia } from "@/lib/relay";
 
@@ -72,31 +72,71 @@ function readCaptionOn(surface: CaptionSurface): boolean {
   return dflt;
 }
 
+const captionListeners: Record<CaptionSurface, Set<() => void>> = {
+  manager: new Set(),
+  picker: new Set(),
+};
+const captionValues: Partial<Record<CaptionSurface, boolean>> = {};
+let captionListening = false;
+
+function refreshCaptionSurface(surface: CaptionSurface) {
+  const next = readCaptionOn(surface);
+  if (captionValues[surface] === next) return;
+  captionValues[surface] = next;
+  captionListeners[surface].forEach((fn) => fn());
+}
+
+function onCaptionEvent() {
+  refreshCaptionSurface("manager");
+  refreshCaptionSurface("picker");
+}
+
+function onCaptionStorage(e: StorageEvent) {
+  if (e.key == null || e.key === captionKey("manager")) refreshCaptionSurface("manager");
+  if (e.key == null || e.key === captionKey("picker")) refreshCaptionSurface("picker");
+}
+
+function subscribeCaption(surface: CaptionSurface, fn: () => void): () => void {
+  const set = captionListeners[surface];
+  if (set.size === 0) captionValues[surface] = readCaptionOn(surface);
+  set.add(fn);
+  if (!captionListening && typeof window !== "undefined") {
+    captionListening = true;
+    window.addEventListener(CAPTION_EVENT, onCaptionEvent);
+    window.addEventListener("storage", onCaptionStorage);
+  }
+  return () => {
+    set.delete(fn);
+    if (set.size === 0) delete captionValues[surface];
+    if (captionListening && captionListeners.manager.size === 0 && captionListeners.picker.size === 0 && typeof window !== "undefined") {
+      captionListening = false;
+      window.removeEventListener(CAPTION_EVENT, onCaptionEvent);
+      window.removeEventListener("storage", onCaptionStorage);
+    }
+  };
+}
+
+function snapshotCaption(surface: CaptionSurface): boolean {
+  return captionValues[surface] ?? readCaptionOn(surface);
+}
+
 export function useCaptionOverlay(
   surface: CaptionSurface,
 ): [boolean, (next: boolean) => void] {
-  const [on, setOn] = useState<boolean>(() => readCaptionOn(surface));
-  useEffect(() => {
-    const key = captionKey(surface);
-    const sync = () => setOn(readCaptionOn(surface));
-    const onStorage = (e: StorageEvent) => {
-      if (e.key == null || e.key === key) sync();
-    };
-    window.addEventListener(CAPTION_EVENT, sync);
-    window.addEventListener("storage", onStorage);
-    sync();
-    return () => {
-      window.removeEventListener(CAPTION_EVENT, sync);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, [surface]);
-  function update(next: boolean) {
-    setOn(next);
+  const subscribe = useCallback((fn: () => void) => subscribeCaption(surface, fn), [surface]);
+  const on = useSyncExternalStore(
+    subscribe,
+    () => snapshotCaption(surface),
+    () => surface === "manager",
+  );
+  const update = useCallback((next: boolean) => {
+    captionValues[surface] = next;
     try {
       window.localStorage.setItem(captionKey(surface), next ? "1" : "0");
       window.dispatchEvent(new Event(CAPTION_EVENT));
     } catch {
     }
-  }
+    captionListeners[surface].forEach((fn) => fn());
+  }, [surface]);
   return [on, update];
 }

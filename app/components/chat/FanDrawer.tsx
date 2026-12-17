@@ -24,6 +24,7 @@ import { useFanInsights } from "@/hooks/useFanInsights";
 import { cachedSpendBatch, useFanSpendEntry } from "@/hooks/useFanSpend";
 import { findFanChatRow } from "@/hooks/useInboxRealtime";
 import { decodeChatsKey, keyHoldsAccount } from "@/lib/chatsCache";
+import { scheduleStoreNotify } from "@/lib/frameNotify";
 import { currencySign, fmtPrice, minorDigits, money } from "@/lib/format";
 import { relay, SALARY_FREQUENCIES, type OFChatItem } from "@/lib/relay";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
@@ -172,7 +173,9 @@ export const FanDrawer = memo(function FanDrawer({
   const spendFromLedger = platformRow(platform)?.spendFromLedger ?? false;
   const ledgerEntry = useFanSpendEntry(accountId, fanId, open && spendFromLedger).data;
   const subscribeFanCaches = useCallback(
-    (cb: () => void) => qc.getQueryCache().subscribe((e) => { if (touchesFanCaches(e, accountId)) cb(); }),
+    (cb: () => void) => qc.getQueryCache().subscribe((e) => {
+      if (touchesFanCaches(e, accountId)) scheduleStoreNotify(cb);
+    }),
     [qc, accountId],
   );
   const listHandle = useSyncExternalStore(

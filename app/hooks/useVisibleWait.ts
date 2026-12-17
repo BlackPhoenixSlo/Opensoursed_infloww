@@ -90,9 +90,9 @@ export function chatWarm(accountId: string, fanId: FanId, trigger: WarmTrigger):
   dispatch({ type: "warm", view: chatView(accountId, fanId), trigger, opId: perfOpId("chat.warm"), accountId, at: Date.now() });
 }
 
-export function modelSwitchStart(accountId: string): void {
+export function modelSwitchStart(accountId: string, fg = perfFgNow()): void {
   dispatch({
-    type: "start", key: MODEL_SWITCH_KEY, kind: "model.switch", view: accountId, opId: perfOpId("model.switch"), accountId, fg: perfFgNow(),
+    type: "start", key: MODEL_SWITCH_KEY, kind: "model.switch", view: accountId, opId: perfOpId("model.switch"), accountId, fg,
   });
 }
 
@@ -103,8 +103,11 @@ function modelSwitchAbandon(): void {
 export function useModelSwitchSettle(accountId: string | null, state: SwitchState, hidden: boolean, error?: Error | null): void {
   const span = useSyncExternalStore(subscribe, () => spans.open[MODEL_SWITCH_KEY] ?? null, () => null);
   const left = !!span && (hidden || span.view !== accountId);
+  const leftOp = left ? span.opId : null;
   const gen = span && !left ? span.opId : null;
-  useEffect(() => { if (left) modelSwitchAbandon(); }, [left]);
+  useEffect(() => {
+    if (leftOp && spans.open[MODEL_SWITCH_KEY]?.opId === leftOp) modelSwitchAbandon();
+  }, [leftOp]);
   useEffect(() => modelSwitchAbandon, []);
   useEffect(() => {
     if (!gen || state === "loading") return;

@@ -70,20 +70,39 @@ function elapsed(iso: string, now: number): string {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-function partsIn(iso: string, tz: string, opts: Intl.DateTimeFormatOptions): Record<string, string> {
-  return Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { ...opts, timeZone: tz || undefined })
-      .formatToParts(new Date(iso)).map((p) => [p.type, p.value]),
-  );
+const SHIFT_FMT_OPTS = {
+  shiftDate: { weekday: "long", month: "short", day: "numeric", year: "numeric" },
+  shiftTime: { hour: "2-digit", minute: "2-digit", hour12: true },
+  scheduleDate: { weekday: "long", day: "numeric", month: "numeric", year: "numeric" },
+  scheduleTime: { hour: "2-digit", minute: "2-digit", hourCycle: "h23" },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+type ShiftFmtKind = keyof typeof SHIFT_FMT_OPTS;
+const shiftFmtCache = new Map<string, Intl.DateTimeFormat>();
+
+function shiftFmt(kind: ShiftFmtKind, tz: string): Intl.DateTimeFormat {
+  const key = `${kind}:${tz}`;
+  let fmt = shiftFmtCache.get(key);
+  if (!fmt) {
+    if (shiftFmtCache.size >= 32) shiftFmtCache.clear();
+    fmt = new Intl.DateTimeFormat("en-US", { ...SHIFT_FMT_OPTS[kind], timeZone: tz || undefined });
+    shiftFmtCache.set(key, fmt);
+  }
+  return fmt;
+}
+
+function partsIn(iso: string, tz: string, kind: ShiftFmtKind): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of shiftFmt(kind, tz).formatToParts(new Date(iso))) out[p.type] = p.value;
+  return out;
 }
 
 function shiftDate(iso: string, tz: string): string {
-  const p = partsIn(iso, tz, { weekday: "long", month: "short", day: "numeric", year: "numeric" });
+  const p = partsIn(iso, tz, "shiftDate");
   return `${p.weekday}, ${p.month}. ${p.day}, ${p.year}`;
 }
 
 function shiftTime(iso: string, tz: string): string {
-  const p = partsIn(iso, tz, { hour: "2-digit", minute: "2-digit", hour12: true });
+  const p = partsIn(iso, tz, "shiftTime");
   return `${p.hour}:${p.minute} ${p.dayPeriod}`;
 }
 
@@ -152,12 +171,12 @@ function OwnerScheduledShifts({ from, to, ready }: { from?: string; to?: string;
 }
 
 function scheduleDate(iso: string, tz: string) {
-  const p = partsIn(iso, tz, { weekday: "long", day: "numeric", month: "numeric", year: "numeric" });
+  const p = partsIn(iso, tz, "scheduleDate");
   return `${p.weekday}, ${p.day}.${p.month}.${p.year}`;
 }
 
 function scheduleTime(iso: string, tz: string) {
-  const p = partsIn(iso, tz, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const p = partsIn(iso, tz, "scheduleTime");
   return `${p.hour}:${p.minute}`;
 }
 

@@ -23,7 +23,9 @@ router = APIRouter(dependencies=[Depends(stats_guard)])
 @router.get("/admin/stats/per-fan-data")
 async def per_fan_data(
     account_id: str | None = Query(None),
-    limit: int = Query(2000, ge=1, le=5000),
+    limit: int = Query(50, ge=1, le=5000),
+    offset: int = Query(0, ge=0),
+    q: str | None = Query(None),
 ) -> dict[str, Any]:
     """Per-fan profile data (Fan reports → User data), read from our DB. One
     account at a time (the UI picks one); with no account_id, every account the
@@ -34,13 +36,18 @@ async def per_fan_data(
     account_ids, _ = await report_scope_ids(account_id)
     async with get_session() as s:
         book = await tx_rollup.ledger(s, account_ids)
+    single = len(account_ids) == 1
     rows: list[dict] = []
     for aid in account_ids:
         cur = book.of(aid)
-        rows.extend({**r, "currency": cur, **({} if cur else {"total_spend": None})}
-                    for r in await build_fan_data(aid, limit))
+        raw = await build_fan_data(aid, limit + 1 if single else offset + limit + 1, offset=offset if single else 0, q=q if isinstance(q, str) else "")
+        rows.extend({**r, "currency": cur, **({} if cur else {"total_spend": None})} for r in raw)
+    has_more = len(rows) > (limit if single else offset + limit)
+    rows = rows[:limit] if single else rows
     rows.sort(key=lambda r: (r["currency"] != tx_rollup.USD, str(r["currency"]), -(r.get("total_spend") or 0)))
-    return {"rows": rows, "count": len(rows), "columns": list(_HEADER)}
+    if not single:
+        rows = rows[offset:offset + limit]
+    return {"rows": rows, "count": len(rows), "has_more": has_more, "columns": list(_HEADER)}
 
 
 def fan_spend_scope(account_ids: list[str] | None, start: datetime, end: datetime) -> list[Any]:

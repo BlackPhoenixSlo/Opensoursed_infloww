@@ -3,7 +3,8 @@
 
 import { useMemo, useState } from "react";
 
-import { Card, Input } from "@/components/ui/primitives";
+import { Button, Card, Input } from "@/components/ui/primitives";
+import { useDebouncedKey } from "@/hooks/useDebouncedKey";
 import { usePerFanData, type FanDataRow } from "@/hooks/useStats";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { fmtCents, money } from "@/lib/format";
@@ -21,8 +22,9 @@ export default function UserDataTab({ accountId }: {
   accountId: string;
 }) {
   const [q, setQ] = useState("");
-  const dataQ = usePerFanData(accountId);
-  const rows = useMemo(() => dataQ.data?.rows ?? [], [dataQ.data]);
+  const debouncedQ = useDebouncedKey(q.trim(), 250);
+  const dataQ = usePerFanData(accountId, 50, debouncedQ);
+  const rows = useMemo(() => dataQ.data?.pages.flatMap((p) => p.rows) ?? [], [dataQ.data]);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -58,7 +60,7 @@ export default function UserDataTab({ accountId }: {
           ? "Loading…"
           : dataQ.isError
             ? "Failed to load."
-            : `${filtered.length}${filtered.length !== rows.length ? ` of ${rows.length}` : ""} fans`}
+            : `${filtered.length}${filtered.length !== rows.length ? ` of ${rows.length}` : ""}${dataQ.hasNextPage ? "+" : ""} fans`}
       </div>
 
       <div className="overflow-x-auto border border-border rounded-lg">
@@ -92,6 +94,11 @@ export default function UserDataTab({ accountId }: {
           </tbody>
         </table>
       </div>
+      {dataQ.hasNextPage && (
+        <div className="flex justify-center">
+          <Button variant="secondary" size="sm" onClick={() => dataQ.fetchNextPage()} disabled={dataQ.isFetchingNextPage}>{dataQ.isFetchingNextPage ? "Loading…" : "Load more"}</Button>
+        </div>
+      )}
     </Card>
   );
 }

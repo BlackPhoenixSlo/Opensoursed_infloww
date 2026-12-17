@@ -38,12 +38,19 @@ __pycache__/
 
 # Next.js app belongs to its own image (app/Dockerfile) — the relay build
 # context doesn't need any of it, and the build artefacts are huge.
-app/node_modules/
-app/.next/
-app/.turbo/
+app/
+slop/
+soak/
+.scratch/
+deploy/
+docs/
+web/
+mobile/
+desktop/
+plans/
 
-# capture artefacts that don't belong in the runtime image
-service/tests/_cell_probe/
+# test suite and capture artefacts that don't belong in the runtime image
+service/tests/
 service/sessions/
 service/sessions.*.tar.gz
 service/data/

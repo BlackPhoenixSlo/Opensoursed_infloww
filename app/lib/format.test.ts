@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  currencyOf, currencySign, dollarsToCents, fmtAgo, fmtSpend, fmtCents, fmtDuration, fmtMoney, fmtPrice, mergeSubtotals, money, otherSubtotals, parseUtc,
+  currencyOf, currencySign, dollarsToCents, fmtAgo, fmtSpend, fmtCents, fmtDateShort, fmtDateTime, fmtDuration, fmtInt, fmtMoney, fmtPrice, fmtTimeOnly, growthOf, mergeSubtotals, money, otherSubtotals, parseUtc,
   plainAmount, rosterUnreadText,
 } from "./format";
 
@@ -98,6 +98,46 @@ describe("money: fmtCents (aggregates) and fmtPrice (unit prices)", () => {
     } finally {
       made.mockRestore();
     }
+  });
+  it("reuses cached Intl formatters in date, int, spend, and growth helpers", () => {
+    const iso = "2026-10-19T14:35:00Z";
+    fmtDateShort(iso);
+    fmtDateTime(iso);
+    fmtTimeOnly(iso);
+    fmtSpend(12345);
+    fmtInt(12345);
+    growthOf(150, 100);
+    const dtf = vi.spyOn(Intl, "DateTimeFormat");
+    const nf = vi.spyOn(Intl, "NumberFormat");
+    const toLoc = vi.spyOn(Date.prototype, "toLocaleString");
+    const toLocD = vi.spyOn(Date.prototype, "toLocaleDateString");
+    const toLocT = vi.spyOn(Date.prototype, "toLocaleTimeString");
+    try {
+      expect(fmtDateShort(iso)).toBeTruthy();
+      expect(fmtDateTime(iso)).toBeTruthy();
+      expect(fmtTimeOnly(iso)).toBeTruthy();
+      expect(fmtSpend(12345)).toBe("$123");
+      expect(fmtInt(12345)).toBeTruthy();
+      expect(growthOf(150, 100)).toEqual({ text: "50.00%", dir: "up" });
+      expect(dtf).not.toHaveBeenCalled();
+      expect(nf).not.toHaveBeenCalled();
+      expect(toLoc).not.toHaveBeenCalled();
+      expect(toLocD).not.toHaveBeenCalled();
+      expect(toLocT).not.toHaveBeenCalled();
+    } finally {
+      dtf.mockRestore();
+      nf.mockRestore();
+      toLoc.mockRestore();
+      toLocD.mockRestore();
+      toLocT.mockRestore();
+    }
+  });
+  it("returns Invalid Date without throwing RangeError on unparsable date strings", () => {
+    expect(fmtDateShort("not-a-date")).toBe("Invalid Date");
+    expect(fmtDateTime("not-a-date")).toBe("Invalid Date");
+    expect(fmtTimeOnly("not-a-date")).toBe("Invalid Date");
+    expect(fmtDateTime(null)).toBe("—");
+    expect(fmtTimeOnly(null)).toBe("—");
   });
 });
 

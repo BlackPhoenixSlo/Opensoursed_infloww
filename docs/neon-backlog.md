@@ -20,10 +20,10 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 | 15 | C41 | 1 PR | Mirror chat 1 Hz DOM scan keeps running when hidden: gate on visibility | scans/min hidden | done #2803 |
 | 16 | C31 | 1 PR | `/admin/agency-notifications` no ETag; dead sessions over-fetch | bytes per poll before→after | done #2808 |
 | 17 | C77 | 1 PR | `useGrowth`→`createPromotionForm`→`ofMirrorOffers` pulls mirror writes into growth routes: split import | gz KB on growth + smart-messages | done #2820 |
-| 18 | C84 | 1 PR | per-fan-data `limit=2000` unpaginated + lifetime GROUP BY: paginate | ms + bytes on whale fan | open |
-| 19 | C69 | 1 PR | inbound_describe refusals not persisted → same media re-described: persist refusal | describe calls on repeat media | open |
-| 20 | C21 | 1 PR | `cell_notices` reads SQLite every 2 s per Data Cell: event/longer interval | reads/min idle | open |
-| 21 | C58 | 1 PR | `service/tests` ships in deploy image: `.dockerignore` (Next standalone = later) | image MB before→after | open |
+| 18 | C84 | 1 PR | per-fan-data `limit=2000` unpaginated + lifetime GROUP BY: paginate | ms + bytes on whale fan | done #2827 |
+| 19 | C69 | 1 PR | inbound_describe refusals not persisted → same media re-described: persist refusal | describe calls on repeat media | done #2834 |
+| 20 | C21 | 1 PR | `cell_notices` reads SQLite every 2 s per Data Cell: event/longer interval | reads/min idle | done #2839 |
+| 21 | C58 | 1 PR | `service/tests` ships in deploy image: `.dockerignore` (Next standalone = later) | image MB before→after | done #2856 |
 | 22 | C85 | 1 PR | desktop/, mobile/, slop/lib, proxy-health, deploy/fleet tests run by hand only: path-triggered lanes | lane runs on a touched path | open |
 | 23 | C93 | run NFL | Flakes: 0 "red under load, green alone" tests across 3 batch suites | 3 batch suites green | open |
 | 24 | C12 C19 C20 C73 | run NSW | Background OF calls + proxy bytes per creator/hour (`of_call_counter`); count bytes first | −30% calls (g) | open |

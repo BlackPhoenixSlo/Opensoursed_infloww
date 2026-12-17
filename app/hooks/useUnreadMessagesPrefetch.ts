@@ -14,6 +14,8 @@ import { seedQueryOptions } from "./useChatMessagesLocal";
 
 export const UNREAD_PREFETCH_TIERS: readonly number[] = [3, 2, 2];
 export const UNREAD_WARM_REUSE_MS = 20_000;
+export const FIRST_TIER_BURST_MS = 250;
+export const FIRST_TIER_BURST_MAX_WAIT_MS = 1_000;
 export const PREFETCH_QUIET_MS = 2_500;
 export const PREFETCH_IDLE_TIMEOUT_MS = 2_000;
 const TRIED_CAP = 500;
@@ -71,16 +73,39 @@ export function useUnreadMessagesPrefetch(
   const latest = useRef({ firstTier: top.slice(0, first), idleTiers, ready });
   latest.current = { firstTier: top.slice(0, first), idleTiers, ready };
   const signature = top.map((t) => t.key).join(",");
+  const firstSignature = top.slice(0, first).map((t) => t.key).join(",");
   const hasIdleTiers = idle.length > 0;
+  const burstRef = useRef({ lastAt: -Infinity, rapid: 0, deferStartedAt: -Infinity });
 
   useEffect(() => {
     if (!ready) return;
-    for (const w of latest.current.firstTier) {
-      if (!claim(qc, tried.current, w)) continue;
-      void qc.prefetchQuery(seedQueryOptions(w.aid, w.fid, undefined, true));
-      chain.current = chain.current.then(() => prefetchChatMessages(qc, w.aid, w.fid));
+    const warmFirst = () => {
+      for (const w of latest.current.firstTier) {
+        if (!claim(qc, tried.current, w)) continue;
+        void qc.prefetchQuery(seedQueryOptions(w.aid, w.fid, undefined, true));
+        chain.current = chain.current.then(() => prefetchChatMessages(qc, w.aid, w.fid));
+      }
+    };
+    const b = burstRef.current;
+    const now = Date.now();
+    const fast = now - b.lastAt < FIRST_TIER_BURST_MS;
+    const maxWaitReached = b.deferStartedAt !== -Infinity && now - b.deferStartedAt >= FIRST_TIER_BURST_MAX_WAIT_MS;
+    b.lastAt = now;
+    if (!fast || b.rapid < 1 || maxWaitReached) {
+      b.rapid = maxWaitReached ? 1 : (fast ? b.rapid + 1 : 0);
+      b.deferStartedAt = -Infinity;
+      warmFirst();
+      return;
     }
-  }, [ready, signature, qc]);
+    if (b.deferStartedAt === -Infinity) b.deferStartedAt = now;
+    const remaining = Math.max(0, FIRST_TIER_BURST_MAX_WAIT_MS - (now - b.deferStartedAt));
+    const wait = Math.min(FIRST_TIER_BURST_MS, remaining);
+    const timer = setTimeout(() => {
+      burstRef.current = { lastAt: Date.now(), rapid: 0, deferStartedAt: -Infinity };
+      warmFirst();
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [ready, firstSignature, qc]);
 
   useEffect(() => {
     if (!hasIdleTiers) return;

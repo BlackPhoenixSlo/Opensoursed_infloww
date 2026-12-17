@@ -39,9 +39,12 @@ export function MoneyRailPanel({
   const track = useOnScreenLease("rail");
 
   const visRows = open ? settings.bigRows : settings.smallRows;
+  const splitIdsKey = mounted && visRows > 0
+    ? [...new Set(merged.map((m) => m.accountId))].sort().join("\0")
+    : "";
   const splitAccountIds = useMemo(
-    () => (mounted && visRows > 0 ? [...new Set(merged.map((m) => m.accountId))].sort() : []),
-    [mounted, visRows, merged],
+    () => (splitIdsKey ? splitIdsKey.split("\0") : []),
+    [splitIdsKey],
   );
   const splitConfigs = useSplitInboxConfigs(splitAccountIds);
 

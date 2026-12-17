@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -74,6 +75,9 @@ async def _unread(s, agency_user_id: str) -> int:
 
 def _push(agency_user_id: str, unread: int) -> None:
     events.publish_state("agency_notifications", agency=events.owner_audience(agency_user_id), unread=unread)
+    cn = sys.modules.get("cell_notices")
+    if cn is not None:
+        cn.wake()
 
 
 async def notify(agency_user_id: str, notices: Sequence[Notice]) -> int:

@@ -801,6 +801,13 @@ describe("CompetitorReports page-parity 26 (#7, #148, #172)", () => {
       rerender(<QueryClientProvider client={client}><CompetitorReports /></QueryClientProvider>);
       expect(rollSpy).not.toHaveBeenCalled();
 
+      await act(() => client.refetchQueries({ queryKey: ["competitor"] }));
+      expect(rollSpy).not.toHaveBeenCalled();
+
+      relayWith([CREATOR], [{ ...KIND_ROWS[0], total_cents: 99000 }]);
+      await act(() => client.refetchQueries({ queryKey: ["competitor"] }));
+      await waitFor(() => expect(rollSpy).toHaveBeenCalled());
+
       addSpy.mockClear();
       fireEvent.click(screen.getByRole("button", { name: "Date range" }));
       expect(addSpy.mock.calls.filter(([ev]) => ev === "pointerdown" || ev === "keydown").length).toBeGreaterThanOrEqual(2);

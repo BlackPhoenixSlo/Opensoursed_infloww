@@ -728,6 +728,16 @@ it("model.switch: a failed Creator list with no rows ends it in error with a bou
   await waitFor(() => expect(rows("model.switch").map((r) => [r.phase, r.meta?.errName])).toEqual([["start", undefined], ["error", "network"]]), { timeout: 4_000 });
 });
 
+it("model.switch: accepts an explicit click fg timestamp for fgMs measurement", async () => {
+  scope = { kind: "model", accountId: UP.id };
+  routeRelay("/api/of/v2/chats?", () => ({ list: [chat(UP.id, 200000001, "Fan On Up")], hasMore: false }));
+  modelSwitchStart(UP.id, Math.max(0, perfFgNow() - 250));
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+  await waitFor(() => expect(rows("model.switch").map((r) => r.phase)).toEqual(["start", "done"]));
+  expect(Number(rows("model.switch")[1].meta?.fgMs)).toBeGreaterThanOrEqual(200);
+});
+
 it("NIZ count guard: unread badge age updates re-render only the Unread chip, not FanList", async () => {
   scope = { kind: "model", accountId: UP.id };
   routeRelay("/api/of/v2/chats?", () => ({ list: [chat(UP.id, 200000001, "Fan On Up")], hasMore: false }));

@@ -1,6 +1,7 @@
 # Counts cleared AND pending: a tip is written pending and clears ~7 days later (owner rule).
 from __future__ import annotations
 
+import copy
 import itertools
 import logging
 from typing import Any
@@ -10,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, func, select
 
 import csv_export
+import read_cache
 import tx_rollup
 from attribution_backfill import TRACKED_STATUSES
 from db.engine import get_session
@@ -82,73 +84,133 @@ async def tips_list(
             )
         fan_q_pattern = f"%{fq}%"
 
-    q = (
-        select(
-            Transaction.id.label("transaction_id"),
-            Transaction.account_id.label("account_id"),
-            Transaction.fan_id.label("fan_id"),
-            Transaction.amount_cents.label("amount_cents"),
-            Transaction.occurred_at.label("occurred_at"),
-            Transaction.message_id.label("message_id"),
-            func.substr(Message.body, 1, 200).label("tip_note"),
-            Message.sent_by_employee_id.label("attributed_employee_id"),
-            Employee.display_name.label("attributed_employee_name"),
-            Fan.of_username.label("fan_username"),
-            Fan.of_display_name.label("fan_display_name"),
-            Fan.avatar_url.label("fan_avatar_url"),
+    status_filter = func.coalesce(Transaction.status, "").in_(TRACKED_STATUSES)
+    if format == "json" and employee_id is None and fan_q_pattern is None:
+        base = (
+            select(
+                Transaction.id.label("transaction_id"),
+                Transaction.account_id.label("account_id"),
+                Transaction.fan_id.label("fan_id"),
+                Transaction.amount_cents.label("amount_cents"),
+                Transaction.occurred_at.label("occurred_at"),
+                Transaction.message_id.label("message_id"),
+            )
+            .where(Transaction.kind.in_(("tip", "tip_post", "tip_stream")))
+            .where(status_filter)
         )
-        .select_from(Transaction)
-        .outerjoin(
-            Message,
-            and_(
-                Message.account_id == Transaction.account_id,
-                # Full messages PK: one seek per tip. A NULL-fan tip gets no note / Employee.
-                Message.fan_id == Transaction.fan_id,
-                Message.message_id == Transaction.message_id,
-            ),
+        if start:
+            base = base.where(Transaction.occurred_at >= start)
+        if end:
+            base = base.where(Transaction.occurred_at <= end)
+        if account_ids is not None:
+            base = base.where(Transaction.account_id.in_(account_ids))
+        if before_id is not None:
+            base = base.where(Transaction.id < before_id)
+        top = base.order_by(Transaction.id.desc()).limit(limit).subquery()
+        q = (
+            select(
+                top.c.transaction_id,
+                top.c.account_id,
+                top.c.fan_id,
+                top.c.amount_cents,
+                top.c.occurred_at,
+                top.c.message_id,
+                func.substr(Message.body, 1, 200).label("tip_note"),
+                Message.sent_by_employee_id.label("attributed_employee_id"),
+                Employee.display_name.label("attributed_employee_name"),
+                Fan.of_username.label("fan_username"),
+                Fan.of_display_name.label("fan_display_name"),
+                Fan.avatar_url.label("fan_avatar_url"),
+            )
+            .select_from(top)
+            .outerjoin(
+                Message,
+                and_(
+                    Message.account_id == top.c.account_id,
+                    Message.fan_id == top.c.fan_id,
+                    Message.message_id == top.c.message_id,
+                ),
+            )
+            .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
+            .outerjoin(
+                Fan,
+                and_(
+                    Fan.account_id == top.c.account_id,
+                    Fan.fan_id == top.c.fan_id,
+                ),
+            )
+            .order_by(top.c.transaction_id.desc())
         )
-        .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
-        .outerjoin(
-            Fan,
-            and_(
-                Fan.account_id == Transaction.account_id,
-                Fan.fan_id == Transaction.fan_id,
-            ),
+        async with get_session() as s:
+            rows = (await s.execute(q)).all()
+    else:
+        q = (
+            select(
+                Transaction.id.label("transaction_id"),
+                Transaction.account_id.label("account_id"),
+                Transaction.fan_id.label("fan_id"),
+                Transaction.amount_cents.label("amount_cents"),
+                Transaction.occurred_at.label("occurred_at"),
+                Transaction.message_id.label("message_id"),
+                func.substr(Message.body, 1, 200).label("tip_note"),
+                Message.sent_by_employee_id.label("attributed_employee_id"),
+                Employee.display_name.label("attributed_employee_name"),
+                Fan.of_username.label("fan_username"),
+                Fan.of_display_name.label("fan_display_name"),
+                Fan.avatar_url.label("fan_avatar_url"),
+            )
+            .select_from(Transaction)
+            .outerjoin(
+                Message,
+                and_(
+                    Message.account_id == Transaction.account_id,
+                    # Full messages PK: one seek per tip. A NULL-fan tip gets no note / Employee.
+                    Message.fan_id == Transaction.fan_id,
+                    Message.message_id == Transaction.message_id,
+                ),
+            )
+            .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
+            .outerjoin(
+                Fan,
+                and_(
+                    Fan.account_id == Transaction.account_id,
+                    Fan.fan_id == Transaction.fan_id,
+                ),
+            )
+            .where(Transaction.kind.in_(("tip", "tip_post", "tip_stream")))
+            .where(status_filter)
         )
-        .where(Transaction.kind.in_(("tip", "tip_post", "tip_stream")))
-        .where(Transaction.status.in_(TRACKED_STATUSES))
-    )
-    if start:
-        q = q.where(Transaction.occurred_at >= start)
-    if end:
-        q = q.where(Transaction.occurred_at <= end)
-    if account_ids is not None:
-        q = q.where(Transaction.account_id.in_(account_ids))
-    if employee_id is not None:
-        q = q.where(Message.sent_by_employee_id == employee_id)
-    if fan_q_pattern is not None:
-        q = q.where(
-            (Fan.of_username.like(fan_q_pattern))
-            | (Fan.of_display_name.like(fan_q_pattern))
-        )
-    q = q.order_by(Transaction.id.desc())
+        if start:
+            q = q.where(Transaction.occurred_at >= start)
+        if end:
+            q = q.where(Transaction.occurred_at <= end)
+        if account_ids is not None:
+            q = q.where(Transaction.account_id.in_(account_ids))
+        if employee_id is not None:
+            q = q.where(Message.sent_by_employee_id == employee_id)
+        if fan_q_pattern is not None:
+            q = q.where(
+                (Fan.of_username.like(fan_q_pattern))
+                | (Fan.of_display_name.like(fan_q_pattern))
+            )
+        q = q.order_by(Transaction.id.desc())
 
-    if format == "csv":
-        return csv_export.download(
-            _csv_filename("tips", from_, to), lambda s: csv_export.query_rows(s, q), _TIPS_CSV_HEADER,
-            lambda r: [
-                r.transaction_id, r.occurred_at.isoformat() if r.occurred_at else "",
-                r.account_id, r.fan_id, r.fan_username or "", r.fan_display_name or "",
-                r.amount_cents or 0, r.message_id or "", r.tip_note or "",
-                r.attributed_employee_id or "", r.attributed_employee_name or "",
-                _attribution_source(r) or "",
-            ],
-        )
+        if format == "csv":
+            return csv_export.download(
+                _csv_filename("tips", from_, to), lambda s: csv_export.query_rows(s, q), _TIPS_CSV_HEADER,
+                lambda r: [
+                    r.transaction_id, r.occurred_at.isoformat() if r.occurred_at else "",
+                    r.account_id, r.fan_id, r.fan_username or "", r.fan_display_name or "",
+                    r.amount_cents or 0, r.message_id or "", r.tip_note or "",
+                    r.attributed_employee_id or "", r.attributed_employee_name or "",
+                    _attribution_source(r) or "",
+                ],
+            )
 
-    if before_id is not None:
-        q = q.where(Transaction.id < before_id)
-    async with get_session() as s:
-        rows = (await s.execute(q.limit(limit))).all()
+        if before_id is not None:
+            q = q.where(Transaction.id < before_id)
+        async with get_session() as s:
+            rows = (await s.execute(q.limit(limit))).all()
 
     items: list[dict[str, Any]] = []
     for r in rows:
@@ -239,10 +301,24 @@ async def top_tippers(
         # Same cross-employee leak guard as /admin/tips-list.
         await assert_employee_filter_owned(emp_filter)
 
+    scoped_ids = None if account_ids is None else tuple(sorted(set(account_ids)))
+    scope_aid = scoped_ids[0] if scoped_ids is not None and len(scoped_ids) == 1 else None
+    cache_tables = (
+        ("transactions.core", "fans", "accounts")
+        if emp_filter is None
+        else ("transactions.core", "fans", "accounts", "messages")
+    )
+    cache_key = ("top_tippers", scoped_ids, start, end, emp_filter, limit)
+    if format != "csv":
+        hit, cached = read_cache.get(cache_tables, cache_key, account_id=scope_aid)
+        if hit:
+            return copy.deepcopy(cached)
+        st = read_cache.stamp(cache_tables, account_id=scope_aid)
+
     def scoped(*cols: Any):
         q = (select(*cols)
              .where(Transaction.kind.in_(("tip", "tip_post", "tip_stream")))
-             .where(Transaction.status.in_(TRACKED_STATUSES))
+             .where(func.coalesce(Transaction.status, "").in_(TRACKED_STATUSES))
              .where(Transaction.fan_id.is_not(None)))
         if start:
             q = q.where(Transaction.occurred_at >= start)
@@ -264,37 +340,50 @@ async def top_tippers(
     async with get_session() as s:
         book = await tx_rollup.ledger(s, account_ids)
     cur = book.scope(account_ids)
-    q = scoped(
-        Transaction.fan_id.label("fan_id"),
-        Transaction.account_id.label("account_id"),
-        func.sum(Transaction.amount_cents).label("total_cents"),
-        func.count().label("tip_count"),
-        func.max(Transaction.occurred_at).label("last_tip_at"),
-    ).where(book.column(Transaction.account_id) == cur)
-
-    q = (
-        q.outerjoin(Fan, and_(Fan.account_id == Transaction.account_id, Fan.fan_id == Transaction.fan_id))
-        .add_columns(
-            func.max(Fan.of_username).label("fan_username"),
-            func.max(Fan.of_display_name).label("fan_display_name"),
-            func.max(Fan.avatar_url).label("fan_avatar_url"),
+    agg = (
+        scoped(
+            Transaction.fan_id.label("fan_id"),
+            Transaction.account_id.label("account_id"),
+            func.sum(Transaction.amount_cents).label("total_cents"),
+            func.count().label("tip_count"),
+            func.max(Transaction.occurred_at).label("last_tip_at"),
         )
+        .where(book.column(Transaction.account_id) == cur)
         .group_by(Transaction.fan_id, Transaction.account_id)
         .order_by(func.sum(Transaction.amount_cents).desc())
     )
 
+    def _with_fan(sub):
+        return (
+            select(
+                sub.c.fan_id,
+                sub.c.account_id,
+                sub.c.total_cents,
+                sub.c.tip_count,
+                sub.c.last_tip_at,
+                Fan.of_username.label("fan_username"),
+                Fan.of_display_name.label("fan_display_name"),
+                Fan.avatar_url.label("fan_avatar_url"),
+            )
+            .select_from(sub)
+            .outerjoin(Fan, and_(Fan.account_id == sub.c.account_id, Fan.fan_id == sub.c.fan_id))
+            .order_by(sub.c.total_cents.desc())
+        )
+
     if format == "csv":
         rank = itertools.count(1)
+        q_csv = _with_fan(agg.subquery())
         return csv_export.download(
-            _csv_filename("top-tippers", from_, to), lambda s: csv_export.query_rows(s, q),
+            _csv_filename("top-tippers", from_, to), lambda s: csv_export.query_rows(s, q_csv),
             _TOP_TIPPERS_CSV_HEADER, lambda r: [
                 next(rank), r.account_id, r.fan_id, r.fan_username or "", r.fan_display_name or "",
                 r.total_cents or 0, cur, r.tip_count, r.last_tip_at.isoformat() if r.last_tip_at else "",
             ],
         )
 
+    q_json = _with_fan(agg.limit(limit).subquery())
     async with get_session() as s:
-        agg_rows = (await s.execute(q.limit(limit))).all()
+        agg_rows = (await s.execute(q_json)).all()
         by_cur = dict((await s.execute(scoped(book.column(Transaction.account_id), func.sum(Transaction.amount_cents))
                                        .group_by(book.column(Transaction.account_id)))).all())
 
@@ -317,5 +406,7 @@ async def top_tippers(
             }
         )
 
-    return {"rows": out_rows, "currency": cur, "subtotals": tx_rollup.subtotals(by_cur)}
+    out = {"rows": out_rows, "currency": cur, "subtotals": tx_rollup.subtotals(by_cur)}
+    read_cache.store(cache_tables, cache_key, copy.deepcopy(out), st, account_id=scope_aid)
+    return out
 

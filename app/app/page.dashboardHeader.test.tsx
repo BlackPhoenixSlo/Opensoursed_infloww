@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 
 import { jsonRes, renderWithProviders } from "@/test-utils";
 
@@ -15,6 +15,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => {
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: null, clear: vi.fn() }) }));
 
 import HomePage from "@/app/page";
+import { DashboardPeriodProvider, DashboardPeriodTabs, useDashboardPeriod } from "@/components/home/DashboardHeader";
 import { REFERRALS_FAILED, TOTAL_PARTIAL } from "@/components/home/netMissingNote";
 
 const HONOLULU = "Pacific/Honolulu";
@@ -136,5 +137,47 @@ describe("Employee sales' read", () => {
     const key = queryClient.getQueryCache().getAll().map((q) => q.queryKey)
       .find((k) => k[0] === "dashboard" && k[1] === "per-employee");
     expect(key?.[key.length - 1]).toBe(browser);
+  });
+});
+
+describe("DashboardPeriodProvider responsiveness", () => {
+  it("keeps useDashboardPeriod value referentially stable and defers window consumers behind tab selection", async () => {
+    const snapshots: Array<ReturnType<typeof useDashboardPeriod>> = [];
+    let domCheckedWhenWindowRendered: string | null = null;
+    let targetButton: HTMLButtonElement | null = null;
+
+    function WindowSpy() {
+      const ctx = useDashboardPeriod();
+      snapshots.push(ctx);
+      if (targetButton && ctx.from !== snapshots[0]?.from) {
+        domCheckedWhenWindowRendered = targetButton.getAttribute("aria-checked");
+      }
+      return <div data-testid="window-spy">{ctx.from}</div>;
+    }
+
+    const { rerender } = renderWithProviders(
+      <DashboardPeriodProvider>
+        <DashboardPeriodTabs />
+        <WindowSpy />
+      </DashboardPeriodProvider>,
+    );
+    await waitFor(() => expect(snapshots.at(-1)?.ready).toBe(true));
+
+    const settled = snapshots.at(-1)!;
+    rerender(
+      <DashboardPeriodProvider>
+        <DashboardPeriodTabs />
+        <WindowSpy />
+      </DashboardPeriodProvider>,
+    );
+    expect(snapshots.at(-1)).toBe(settled);
+
+    const radios = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    expect(radios.length).toBeGreaterThan(2);
+    const prevFrom = settled.from;
+    targetButton = radios.find((r) => r.getAttribute("aria-checked") === "false")!;
+    fireEvent.click(targetButton);
+    await waitFor(() => expect(snapshots.at(-1)?.from).not.toBe(prevFrom));
+    expect(domCheckedWhenWindowRendered).toBe("true");
   });
 });

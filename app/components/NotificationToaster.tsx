@@ -1,8 +1,8 @@
 "use client";
 
 
-import { useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { memo, useEffect, useMemo } from "react";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { moreLabel } from "@/components/chat/msgNotif";
@@ -10,8 +10,8 @@ import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useAccessChangeNotices } from "@/hooks/useAccessChangeNotices";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
-import { pickAvatarUrl, useAccountAvatar } from "@/hooks/useAccountAvatar";
-import { useCachedSplitInboxConfig } from "@/hooks/useSplitInbox";
+import { ofProfileQuery, ownAvatar, pickAvatarUrl, type AccountAvatar } from "@/hooks/useAccountAvatar";
+import { splitInboxQueryOptions, type SplitInboxConfig, type SplitInboxResponse } from "@/lib/splitInbox";
 import { chatTogglesInSettings } from "@/lib/chatToggles";
 import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { proxyImage } from "@/lib/mediaUrl";
@@ -40,10 +40,16 @@ function InboxRealtimeListener() {
   return null;
 }
 
-function ToastCard({ t }: { t: Toast }) {
-  const splitConfig = useCachedSplitInboxConfig(t.accountId);
+const ToastCard = memo(function ToastCard({
+  t,
+  splitConfig,
+  creatorProfile,
+}: {
+  t: Toast;
+  splitConfig: SplitInboxConfig | null;
+  creatorProfile: AccountAvatar | null | undefined;
+}) {
   const inboxGroup = fanInboxGroup(t.user?.id, splitConfig);
-  const { data: creatorProfile } = useAccountAvatar(t.accountId, false);
   const creatorAvatar = proxyImage(pickAvatarUrl(creatorProfile), t.accountId, null, 64);
   const creator = t.msgNotif ? moreLabel(t.msgNotif.creator, t.msgNotif.more) : creatorProfile?.name || null;
   const ring = t.bubble ? "ring-1 ring-accent shadow-xl" : "ring-1 ring-border shadow-lg";
@@ -116,13 +122,61 @@ function ToastCard({ t }: { t: Toast }) {
     );
   }
   return <div className="animate-toast-in">{body}</div>;
+});
+
+const profileStaleByAccount = new Map<string, (query: { state: { data?: AccountAvatar | null } }) => number>();
+const profileSelectByAccount = new Map<string, (profile: AccountAvatar | null) => AccountAvatar | null>();
+
+function profileStaleFor(id: string) {
+  let fn = profileStaleByAccount.get(id);
+  if (!fn) {
+    fn = (query) => (query.state.data && !ownAvatar(query.state.data, id) ? 0 : Infinity);
+    profileStaleByAccount.set(id, fn);
+  }
+  return fn;
+}
+
+function profileSelectFor(id: string) {
+  let fn = profileSelectByAccount.get(id);
+  if (!fn) {
+    fn = (profile) => ownAvatar(profile, id);
+    profileSelectByAccount.set(id, fn);
+  }
+  return fn;
 }
 
 function ToastStack() {
   const toasts = useToastStack();
   const qc = useQueryClient();
   useEffect(() => nameLateToasts(qc), [qc]);
+  const accountIdsKey = useMemo(
+    () => [...new Set(toasts.map((t) => t.accountId).filter((id): id is string => !!id))].sort().join("\0"),
+    [toasts],
+  );
+  const accountIds = useMemo(() => (accountIdsKey ? accountIdsKey.split("\0") : []), [accountIdsKey]);
+  const splitQueryDefs = useMemo(
+    () => accountIds.map((id) => ({ ...splitInboxQueryOptions(id), enabled: false })),
+    [accountIds],
+  );
+  const profileQueryDefs = useMemo(
+    () => accountIds.map((id) => ({
+      ...ofProfileQuery(id),
+      enabled: false,
+      staleTime: profileStaleFor(id),
+      select: profileSelectFor(id),
+    })),
+    [accountIds],
+  );
+  const splitQueries = useQueries({ queries: splitQueryDefs });
+  const profileQueries = useQueries({ queries: profileQueryDefs });
   if (toasts.length === 0) return null;
+  const splitByAccount = new Map<string, SplitInboxConfig | null>();
+  const profileByAccount = new Map<string, AccountAvatar | null | undefined>();
+  accountIds.forEach((id, i) => {
+    const cfg = (splitQueries[i]?.data as SplitInboxResponse | undefined)?.config;
+    splitByAccount.set(id, cfg && typeof cfg.group_count === "number" ? cfg : null);
+    profileByAccount.set(id, profileQueries[i]?.data);
+  });
   const lanes = [
     { key: "bell", list: toasts.filter((t) => !t.pop) },
     { key: "pop", list: toasts.filter((t) => t.pop) },
@@ -133,7 +187,11 @@ function ToastStack() {
         <div key={l.key} className="flex flex-col gap-2 [&>*:nth-child(n+3)]:hidden sm:[&>*:nth-child(n+3)]:block">
           {l.list.slice().reverse().map((t) => (
             <ErrorBoundary key={`${t.accountId ?? "app"}:${t.id}`} scope="toast-card" fallback={null}>
-              <ToastCard t={t} />
+              <ToastCard
+                t={t}
+                splitConfig={t.accountId ? splitByAccount.get(t.accountId) ?? null : null}
+                creatorProfile={t.accountId ? profileByAccount.get(t.accountId) : undefined}
+              />
             </ErrorBoundary>
           ))}
         </div>

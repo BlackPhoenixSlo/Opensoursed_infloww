@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import _harness
+
+import os
+import sqlite3
+
+os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
+_harness.bootstrap()
+_harness.reports_see_db_accounts()
+
+import asyncio  # noqa: E402
+from datetime import datetime, timedelta  # noqa: E402
+
+from sqlalchemy import event  # noqa: E402
+
+import read_cache  # noqa: E402
+from db.engine import engine, get_session  # noqa: E402
+from db.models import Account, Fan, Transaction  # noqa: E402
+
+ACCOUNTS = [f"ndb_tip_a{i}" for i in range(1, 13)]
+A1 = ACCOUNTS[0]
+
+
+def _seed() -> None:
+    now = datetime(2026, 12, 16, 12, 0, 0)
+
+    async def go():
+        async with get_session() as s:
+            s.add_all([Account(id=a, nickname=a) for a in ACCOUNTS])
+            for a in ACCOUNTS:
+                for fid in range(1, 10):
+                    s.add(Fan(account_id=a, fan_id=fid, of_username=f"{a}_u{fid}", of_display_name=f"{a}_F{fid}"))
+                for i in range(80):
+                    s.add(Transaction(
+                        account_id=a, fan_id=(i % 9) + 1, kind="ppv_message", status="cleared",
+                        amount_cents=1000, net_cents=800, occurred_at=now - timedelta(hours=i),
+                        currency="USD", source="ledger",
+                    ))
+                for i in range(8):
+                    s.add(Transaction(
+                        account_id=a, fan_id=(i % 5) + 1, kind="tip", status="cleared",
+                        amount_cents=500 + i * 100, net_cents=400, occurred_at=now - timedelta(hours=i),
+                        currency="USD", source="ledger",
+                    ))
+            await s.commit()
+
+    asyncio.run(go())
+    c = sqlite3.connect(str(_harness.DB_PATH))
+    try:
+        c.execute("PRAGMA analysis_limit=400")
+        c.execute("PRAGMA optimize=0x10002")
+        c.commit()
+    finally:
+        c.close()
+
+
+_seed()
+
+
+def _plan(sql: str, params) -> list[str]:
+    c = sqlite3.connect(str(_harness.DB_PATH))
+    try:
+        p = tuple(params) if isinstance(params, (list, tuple)) else ()
+        return [r[3] for r in c.execute(f"EXPLAIN QUERY PLAN {sql}", p).fetchall()]
+    finally:
+        c.close()
+
+
+def case_top_tippers_and_tips_list_use_covering_kind_index_and_postjoin():
+    read_cache.invalidate_all()
+    client = _harness.make_client()
+    captured: list[tuple[str, object]] = []
+
+    def _cap(_conn, _cur, stmt, params, _ctx, _em):
+        if "FROM transactions" in stmt:
+            captured.append((stmt, params))
+
+    url = "/admin/top-tippers?from=2026-12-01&to=2026-12-17"
+    event.listen(engine.sync_engine, "before_cursor_execute", _cap)
+    try:
+        r1 = client.get(url)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _cap)
+    assert r1.status_code == 200 and r1.json()["rows"], r1.text
+    assert len(captured) == 2, captured
+    for stmt, params in captured:
+        plan = _plan(stmt, params)
+        assert not any("ix_tx_status_occurred" in l for l in plan), plan
+        assert any("ix_tx_kind_occ_cov" in l and "COVERING" in l for l in plan), plan
+    main_plan = _plan(captured[0][0], captured[0][1])
+    fan_idx = next(i for i, l in enumerate(main_plan) if "fans" in l)
+    gb_idx = next(i for i, l in enumerate(main_plan) if "GROUP BY" in l)
+    assert fan_idx > gb_idx, f"fans joined before GROUP BY: {main_plan}"
+
+    captured.clear()
+    event.listen(engine.sync_engine, "before_cursor_execute", _cap)
+    try:
+        r2 = client.get(url)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _cap)
+    assert r2.status_code == 200 and r2.json() == r1.json()
+    assert not captured, f"warm top-tippers re-queried transactions: {captured}"
+
+    async def _add_tip():
+        async with get_session() as s:
+            s.add(Transaction(
+                account_id=A1, fan_id=19, kind="tip", status="cleared",
+                amount_cents=999_900, net_cents=800_000, occurred_at=datetime(2026, 12, 16, 15, 0, 0),
+                currency="USD", source="ledger",
+            ))
+            await s.commit()
+
+    asyncio.run(_add_tip())
+    r3 = client.get(url)
+    assert r3.status_code == 200 and r3.json()["rows"][0]["fan_id"] == 19
+
+    captured.clear()
+    event.listen(engine.sync_engine, "before_cursor_execute", _cap)
+    try:
+        rt = client.get("/admin/tips-list?from=2026-12-01&to=2026-12-17")
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _cap)
+    assert rt.status_code == 200 and rt.json()["rows"]
+    assert len(captured) == 1, captured
+    tplan = _plan(captured[0][0], captured[0][1])
+    assert not any("ix_tx_status_occurred" in l for l in tplan), tplan
+    assert any("ix_tx_kind_occ_cov" in l and "COVERING" in l for l in tplan), tplan
+    ob_idx = next(i for i, l in enumerate(tplan) if "ORDER BY" in l)
+    m_idx = next(i for i, l in enumerate(tplan) if "messages" in l)
+    assert m_idx > ob_idx, f"messages joined before ORDER BY/LIMIT: {tplan}"
+
+
+_harness.run(case_top_tippers_and_tips_list_use_covering_kind_index_and_postjoin)

@@ -1533,6 +1533,24 @@ describe("FanList", () => {
     expect(searches()).toEqual(["Fan Two"]);
   });
 
+  it("typing in the search input does not re-render FanList before the debounce settles", async () => {
+    const user = userEvent.setup();
+    serveChatsSearchable(CHATS);
+    let fanListRenders = 0;
+    renderFanList({ actions: () => { fanListRenders += 1; return null; } });
+    await rowOf("Fixture Fan Three");
+    await user.click(within(header()).getByRole("button", { name: "Search" }));
+    const input = screen.getByPlaceholderText("Search…");
+    fanListRenders = 0;
+
+    for (const value of ["T", "Tw", "Two"]) {
+      fireEvent.change(input, { target: { value } });
+    }
+    expect(fanListRenders).toBe(0);
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: /Fixture Fan Three/ })).not.toBeInTheDocument());
+    expect(await rowOf("Fixture Fan Two")).toBeInTheDocument();
+  });
+
   it("a search still in flight when the box holds another is aborted, and the newer one's rows show", async () => {
     const user = userEvent.setup();
     const queryOf = (path: string) => new URLSearchParams(path.split("?")[1]).get("query");

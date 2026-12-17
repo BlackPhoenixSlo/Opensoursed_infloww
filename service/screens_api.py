@@ -18,6 +18,7 @@ import accounts_admin_api
 import auth
 import chatters
 import cell_mode
+import etag_wire
 import of_wire_slim
 import permissions
 import platforms
@@ -41,6 +42,8 @@ PER_MODEL_CARD = "/#card-per-model"
 STALE_READS = ("profile", "subscriberCounts", "newFans")
 STALE_MAX_S = 30 * 60.0
 STALE_ENTRIES = 4096
+# Same cap as MAX_ETAG_BODY_BYTES in app/lib/relay.ts: the client seeds its ETag cache from these.
+ANSWER_ETAG_MAX_BYTES = 512 * 1024
 HELD_S = 0.25
 HEADS_GRACE_S = 0.4
 EXPIRED_SESSION_S = 35.0
@@ -275,7 +278,25 @@ def _answer(d: _Done) -> dict:
     if d.status is not None:
         return _error(d.read.aid, d.read.name, d.status, d.detail)
     out = _body(d.read.aid, d.read.name, d.value)
-    return {**out, "refreshing": True} if d.refreshing else out
+    if d.refreshing:
+        return {**out, "refreshing": True}
+    if d.read.name not in STALE_READS and etag_wire.is_eligible_path(d.read.path):
+        try:
+            tag, nbytes = etag_wire.json_etag_sized(d.value)
+        except (TypeError, ValueError):
+            return out
+        if nbytes <= ANSWER_ETAG_MAX_BYTES:
+            out["etag"] = tag
+    return out
+
+
+def etag_screen_response(response: Response, payload: dict[str, Any]) -> dict[str, Any]:
+    basis = {k: v for k, v in payload.items() if k != "asOf"}
+    try:
+        response.headers["ETag"] = etag_wire.json_etag(basis)
+    except (TypeError, ValueError):
+        pass
+    return payload
 
 
 def _late(r: Read) -> dict:
@@ -357,7 +378,7 @@ async def dashboard_screen(
                               lambda aid=aid: _slim_dashboard_new_fans(aid, srv, from_, to), reuse,
                               needs=("subscribers_chart", "subscribers chart")))
     head = [_body(None, "settings", settings), *head, *refused]
-    return await run_screen(request, response, reads, until, focus, head)
+    return etag_screen_response(response, await run_screen(request, response, reads, until, focus, head))
 
 
 async def _cell_inbox_chats(aid: str, call: Callable[[], Awaitable[Any]]) -> Any:
@@ -455,4 +476,4 @@ async def inbox_screen(
             aid = answer["accountId"]
             if (expired := _expired_inbox(aid)) is not None:
                 result["answers"][i] = _error(aid, "chats", expired[0], {"upstream_status": expired[1]})
-    return result
+    return etag_screen_response(response, result)

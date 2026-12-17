@@ -607,6 +607,8 @@ def case_accountless_notice_stays_on_cell() -> None:
             db.executemany("INSERT INTO agency_notifications (agency_user_id, kind, text, account_id, created_at)"
                            " VALUES (?, 'session_dead', 'test', ?, ?)",
                            [(owner, aid, datetime.now(UTC).replace(tzinfo=None).isoformat(" ")) for aid in (None, NOVA_A)])
+        assert _drive(f.port["s02"], "pause", NOVA_A)["result"] is True
+        assert _drive(f.port["s02"], "resume", NOVA_A)["result"] is True
         _wait(lambda: _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)], 3 * TICK_S)
         assert "bell notice(s) from s02 refused" not in _log(f, "s01")
         assert _q(f.db["s02"], "SELECT COUNT(*) FROM agency_notifications WHERE account_id IS NULL") == [(1,)]

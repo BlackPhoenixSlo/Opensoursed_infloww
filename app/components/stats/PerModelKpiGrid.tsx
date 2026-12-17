@@ -1,6 +1,7 @@
 "use client";
 
 
+import { memo, useMemo } from "react";
 import { Badge, Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { fmtCents, fmtDateShort, fmtInt, fmtPrice, money } from "@/lib/format";
@@ -8,7 +9,7 @@ import { AccountAvatarPicture, type AvatarHealth } from "@/components/ui/Account
 import { useAccounts } from "@/hooks/useAccounts";
 import { useScreen } from "@/lib/screenBundle";
 import type { AccountMeta } from "@/lib/relay";
-import { accountPlatform, type AccountPlatform } from "@/lib/platform";
+import { accountPlatform } from "@/lib/platform";
 import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivity";
 import {
   useAccountProfile,
@@ -44,10 +45,14 @@ export function ofReadState(
   return { live: conn === null, conn };
 }
 
-export default function PerModelKpiGrid({ from, to }: Props) {
+function PerModelKpiGrid({ from, to }: Props) {
   useScreen({ kind: "dashboard", from, to });
   const q = usePerModel(from, to);
   const accountsQ = useAccounts();
+  const accountById = useMemo(
+    () => new Map((accountsQ.data?.accounts ?? []).map((a) => [a.id, a])),
+    [accountsQ.data?.accounts],
+  );
 
   if (q.isError) {
     return (
@@ -107,11 +112,18 @@ export default function PerModelKpiGrid({ from, to }: Props) {
         )}
       >
         {models.map((m) => {
-          const account = accountsQ.data?.accounts?.find((a) => a.id === m.account_id);
+          const account = accountById.get(m.account_id);
           return (
-            <ModelCard key={m.account_id} m={m} activeUnavail={activeUnavail} from={from} to={to}
-              color={account?.color} of={ofReadState(account, { isPending: accountsQ.isPending, isError: accountsQ.isLoadingError })}
-              platform={account ? accountPlatform(account) : "unknown"} />
+            <ModelCard
+              key={m.account_id}
+              m={m}
+              activeUnavail={activeUnavail}
+              from={from}
+              to={to}
+              account={account}
+              accountsPending={accountsQ.isPending}
+              accountsError={accountsQ.isLoadingError}
+            />
           );
         })}
       </div>
@@ -119,6 +131,8 @@ export default function PerModelKpiGrid({ from, to }: Props) {
     </section>
   );
 }
+
+export default memo(PerModelKpiGrid);
 
 function MetricsLegend() {
   return (
@@ -168,14 +182,17 @@ function SkeletonModelCard({ account }: { account: AccountMeta | null }) {
   );
 }
 
-function ModelCard({ m, activeUnavail, from, to, of, color, platform }: {
+const ModelCard = memo(function ModelCard({ m, activeUnavail, from, to, account, accountsPending, accountsError }: {
   m: PerModelRow; activeUnavail: boolean; from: string | null; to: string | null;
-  of: ReturnType<typeof ofReadState>; color?: string | null; platform: AccountPlatform;
+  account: AccountMeta | undefined; accountsPending: boolean; accountsError: boolean;
 }) {
   const kinds = m.revenue_by_kind;
   const pending = m.pending_by_kind;
+  const of = ofReadState(account, { isPending: accountsPending, isError: accountsError });
   const ofId = of?.live ? m.account_id : null;
   const offline = of?.conn ?? null;
+  const color = account?.color;
+  const platform = account ? accountPlatform(account) : "unknown";
   const profile = useAccountProfile(ofId);
   const p = profile.data;
   // Paid/free badge stays indeterminate until the OF profile settles, else the revenue fallback paints a guess that flips.
@@ -299,7 +316,7 @@ function ModelCard({ m, activeUnavail, from, to, of, color, platform }: {
       </dl>
     </Card>
   );
-}
+});
 
 const NO_READ: AvatarHealth = { profile: null, settled: false };
 

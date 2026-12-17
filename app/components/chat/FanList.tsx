@@ -19,7 +19,6 @@ import {
   cachedUnreadView, chatListAccountKey, chatsQueryKey, useCachedChatPages, useChatList, listPaintKey,
 } from "@/hooks/useChatList";
 import { useUnreadMessagesPrefetch } from "@/hooks/useUnreadMessagesPrefetch";
-import { useTrailingDebounce } from "@/hooks/useTrailingDebounce";
 import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { seedQueryOptions } from "@/hooks/useChatMessagesLocal";
 import { prefetchChatScreen } from "@/hooks/useChatScreen";
@@ -164,10 +163,8 @@ export function FanList({
   const qc = useQueryClient();
   const principal = usePrincipalId();
   const [picked, setPicked] = useState<ActiveChip>({ kind: "builtin", key: "all" });
-  // `typed` is the search box; `query` is the search the list runs, `typed`
-  // trimmed once it rests SEARCH_DEBOUNCE_MS. Clearing the box applies at once.
-  const [typed, setTyped] = useState("");
-  const query = useTrailingDebounce(typed.trim(), SEARCH_DEBOUNCE_MS, (q) => !q);
+  // Settled trimmed search committed by FanListHeader once typing rests SEARCH_DEBOUNCE_MS; clearing applies at once.
+  const [query, setQuery] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [splitInboxOpen, setSplitInboxOpen] = useState(false);
   const chatterOnly = useIsChatterOnly();
@@ -853,8 +850,9 @@ export function FanList({
           creatorId={singleAcctId}
           scopePlatforms={scopePlatforms}
           accounts={accounts}
-          query={typed}
-          onQueryChange={setTyped}
+          query={query}
+          debounceMs={SEARCH_DEBOUNCE_MS}
+          onQueryChange={setQuery}
           galleryFan={selected}
         />
         {actions?.(rowAccountIds)}
@@ -1062,7 +1060,7 @@ export function FanList({
         selected={selected}
         onSelect={selectRow}
         narrow={scopeRows}
-        search={typed}
+        search={query}
         sortedRowsRef={sortedRowsRef}
         inboxGroupOf={(aid, fid) => fanInboxGroup(fid, inbox.configOf(aid))}
       />}

@@ -77,8 +77,8 @@ async def describe_message(account_id: str, message_id: int, client: Any, *,
         )).first()
     if row is None:
         return None, None
-    if row.image_desc:
-        return row.image_desc, None
+    if row.image_desc is not None:
+        return (row.image_desc or None), None
     raw = load_dict(row.raw_json)
     media = raw.get("media") if isinstance(raw.get("media"), list) else []
     urls, from_video = _still_urls(media)
@@ -90,29 +90,32 @@ async def describe_message(account_id: str, message_id: int, client: Any, *,
 
     images = [shrink_data_url(u, _IMG_MAX_EDGE)
               for u in await download_frames(client, urls)]
-    desc, model = await describe_images(account_id, images, fan_id=int(row.fan_id),
-                                        his_words=his_words)
-    if not desc:
+    desc, model, refused = await _describe_images(account_id, images, fan_id=int(row.fan_id),
+                                                  his_words=his_words)
+    if not desc and not refused:
         return None, None
-    if from_video:
+    if desc and from_video:
         # A poster frame is one moment of a clip; say so, or she calls a video a pic.
         desc = f"a video (this is one frame of it): {desc}"
-    desc = desc[:_DESC_CLIP]
+    stored = desc[:_DESC_CLIP] if desc else ""
     async with get_session() as s:
         await s.execute(
             update(Message)
             .where(Message.account_id == str(account_id),
                    Message.message_id == int(message_id))
-            .values(image_desc=desc))
-    log.info("inbound_described account=%s msg=%s len=%d", account_id, message_id, len(desc))
-    return desc, model
-
-
-async def describe_images(account_id: str, images: list[str], *, fan_id: int | None,
-                          his_words: str = "", purpose: str = PURPOSE
-                          ) -> tuple[str | None, str | None]:
-    if not images:
+            .values(image_desc=stored))
+    if not desc:
+        log.info("inbound_describe_refused account=%s msg=%s", account_id, message_id)
         return None, None
+    log.info("inbound_described account=%s msg=%s len=%d", account_id, message_id, len(stored))
+    return stored, model
+
+
+async def _describe_images(account_id: str, images: list[str], *, fan_id: int | None,
+                           his_words: str = "", purpose: str = PURPOSE
+                           ) -> tuple[str | None, str | None, bool]:
+    if not images:
+        return None, None, False
     prompt = _PROMPT
     if his_words.strip():
         prompt += ("\n\nWhat he wrote with it — if he asked her to rate, guess, or notice "
@@ -131,11 +134,19 @@ async def describe_images(account_id: str, images: list[str], *, fan_id: int | N
         except LLMError:
             log.warning("inbound describe failed account=%s model=%s purpose=%s",
                         account_id, model, purpose, exc_info=True)
-            return None, None
+            return None, None, False
         candidate = (res.content or "").strip()
         if not is_refusal(candidate):
-            return candidate[:_DESC_CLIP], model
-    return None, None
+            return candidate[:_DESC_CLIP], model, False
+    return None, None, True
+
+
+async def describe_images(account_id: str, images: list[str], *, fan_id: int | None,
+                          his_words: str = "", purpose: str = PURPOSE
+                          ) -> tuple[str | None, str | None]:
+    desc, model, _ = await _describe_images(account_id, images, fan_id=fan_id,
+                                            his_words=his_words, purpose=purpose)
+    return desc, model
 
 
 async def describe_upload(account_id: str, data_url: str, *, his_words: str = ""

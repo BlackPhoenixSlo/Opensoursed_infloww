@@ -32,7 +32,7 @@ export type Read = {
 );
 
 export type Outcome =
-  | { kind: "body"; body: unknown; refreshing?: true }
+  | { kind: "body"; body: unknown; refreshing?: true; etag?: string }
   | { kind: "error"; status: number; detail: unknown }
   | { kind: "late" }
   | { kind: "miss" };
@@ -134,7 +134,7 @@ export function attributionSince(bare: unknown, since: number): AttributionBody 
 }
 
 type Answer = { accountId: string | null; read: string } & (
-  | { body: unknown; refreshing?: true }
+  | { body: unknown; refreshing?: true; etag?: string }
   | { status: number; detail: unknown }
 );
 
@@ -161,7 +161,10 @@ export function outcome(body: unknown, read: Read): Outcome {
     const derived = attributionSince(a.body, read.since);
     return derived ? { kind: "body", body: derived } : MISS;
   }
-  return a.refreshing ? { kind: "body", body: a.body, refreshing: true } : { kind: "body", body: a.body };
+  if (a.refreshing) return { kind: "body", body: a.body, refreshing: true };
+  return typeof a.etag === "string" && a.etag
+    ? { kind: "body", body: a.body, etag: a.etag }
+    : { kind: "body", body: a.body };
 }
 
 

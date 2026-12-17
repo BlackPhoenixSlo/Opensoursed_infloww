@@ -133,7 +133,7 @@ async def case_screen_heads_pick_the_top_unread_across_creators():
     a_body = {"list": [_row(f, minute=f) for f in range(1, 21)], "hasMore": False}
     o_body = {"list": [_row(f, minute=f + 30) for f in range(21, 26)], "hasMore": False}
     answers = [{"accountId": None, "read": "accounts", "body": {"accounts": []}},
-               {"accountId": AID, "read": "chats", "body": a_body},
+               {"accountId": AID, "read": "chats", "body": a_body, "etag": 'W/"pre-heads"'},
                {"accountId": OTHER, "read": "chats", "body": o_body},
                {"accountId": AID, "read": "splitInbox", "body": {}},
                {"accountId": OTHER, "read": "chats", "status": 504, "detail": {}}]
@@ -144,6 +144,7 @@ async def case_screen_heads_pick_the_top_unread_across_creators():
     assert [h["fan_id"] for h in answers[1]["body"]["threadHeads"]] == list(range(20, 10, -1))
     assert "threadHeads" not in a_body and answers[1]["body"]["list"] is a_body["list"]
     assert "body" not in answers[4] and answers[3]["body"] == {}
+    assert "etag" not in answers[1], answers[1].keys()
 
 
 async def case_heads_hide_what_the_seed_route_hides_and_match_its_rows():

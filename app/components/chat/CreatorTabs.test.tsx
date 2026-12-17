@@ -9,6 +9,7 @@
  *
  * Fixture identifiers are invented (this repo mirrors to a public one).
  */
+import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -79,6 +80,8 @@ vi.mock("@/contexts/EmployeeContext", async (orig) => ({
 
 import { ScopeProvider, useScope } from "@/contexts/ScopeContext";
 import { resetRosterCountsModuleState, type RosterCount } from "@/hooks/useRosterCounts";
+import { resetVisibleWaitForTests } from "@/hooks/useVisibleWait";
+import { perfLogSubscribe, type PerfEvent } from "@/lib/perfLog";
 import { AllPlatformsContext } from "@/lib/platform";
 import { renderWithProviders } from "@/test-utils";
 import { expectDomOrder, relayGet, resetComposerHarness, routeRelay, routeRelayExact } from "./composerTestHarness";
@@ -1241,5 +1244,37 @@ describe("CreatorTabs: density and rows", () => {
     expect(JSON.parse(window.localStorage.getItem(tabsKey(EMP_A.id))!)).toMatchObject({ oneRow: true, sort: "az", closed: [MAX] });
     fireEvent.keyDown(screen.getByRole("tab", { name: "Zed Creator 3 unread" }), { key: "ArrowLeft" });
     expect(JSON.parse(window.localStorage.getItem(tabsKey(EMP_A.id))!)).toMatchObject({ oneRow: true });
+  });
+
+  it("highlights a clicked creator tab urgently while transitioning scope consumers", async () => {
+    resetVisibleWaitForTests();
+    const seen: PerfEvent[] = [];
+    const off = perfLogSubscribe((e) => { if (e.kind === "model.switch") seen.push(e); });
+    onTestFinished(() => { off(); resetVisibleWaitForTests(); });
+    let release!: () => void;
+    let blocked = true;
+    const gate = new Promise<void>((r) => { release = () => { blocked = false; r(); }; });
+    function SlowConsumer() {
+      const { accountId } = useScope();
+      if (accountId === AMY && blocked) throw gate;
+      return <div data-testid="consumer">{accountId ?? "all"}</div>;
+    }
+    renderWithProviders(
+      <ScopeProvider>
+        <CreatorTabsView pref="auto" />
+        <Suspense fallback={<div data-testid="scope-fallback">loading</div>}>
+          <SlowConsumer />
+        </Suspense>
+      </ScopeProvider>,
+    );
+    const amy = await screen.findByRole("tab", { name: "Amy Creator 9+ unread" });
+    fireEvent.click(amy);
+    expect(amy).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("consumer")).toHaveTextContent("all");
+    expect(screen.queryByTestId("scope-fallback")).toBeNull();
+    expect(seen).toEqual([]);
+    await act(async () => { release(); await gate; });
+    expect(screen.getByTestId("consumer")).toHaveTextContent(AMY);
+    expect(seen.map((e) => [e.phase, e.meta?.accountId])).toEqual([["start", AMY]]);
   });
 });

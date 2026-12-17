@@ -1,10 +1,11 @@
 import { whenAllowed, type Verdict } from "@/lib/moneyAlertGate";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { notifyManager, type QueryClient } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
 import { registerIdentityReset } from "@/lib/identityReset";
 import { eventBus } from "@/lib/events";
+import { scheduleStoreNotify } from "@/lib/frameNotify";
 import { relayNow } from "@/lib/ageClock";
 import { fanIdFromParam, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
@@ -108,13 +109,14 @@ export interface Toast {
 export const TOAST_TTL_MS = 8_000;
 export const MAX_TOASTS_VISIBLE = 6;
 
-const toastListeners = new Set<(toasts: Toast[]) => void>();
+const toastListeners = new Set<() => void>();
+const EMPTY_TOASTS: Toast[] = [];
 let currentToasts: Toast[] = [];
 let toastBatchDirty = false;
 let toastBatchBound = false;
 
 function publishNow() {
-  for (const fn of toastListeners) fn(currentToasts);
+  for (const fn of toastListeners) fn();
 }
 
 function publish() {
@@ -130,7 +132,7 @@ function publish() {
     toastBatchDirty = true;
     return;
   }
-  publishNow();
+  scheduleStoreNotify(publishNow);
 }
 
 export function pushToast(t: Toast) {
@@ -169,14 +171,16 @@ export function patchToast(accountId: string, id: string, patch: Partial<Omit<To
   publish();
 }
 
+function subscribeToasts(cb: () => void): () => void {
+  toastListeners.add(cb);
+  return () => { toastListeners.delete(cb); };
+}
+
+const getToasts = (): Toast[] => currentToasts;
+const getServerToasts = (): Toast[] => EMPTY_TOASTS;
+
 export function useToastStack(): Toast[] {
-  const [toasts, setToasts] = useState<Toast[]>(currentToasts);
-  useEffect(() => {
-    const fn = (next: Toast[]) => setToasts(next);
-    toastListeners.add(fn);
-    return () => { toastListeners.delete(fn); };
-  }, []);
-  return toasts;
+  return useSyncExternalStore(subscribeToasts, getToasts, getServerToasts);
 }
 
 export function seedName(

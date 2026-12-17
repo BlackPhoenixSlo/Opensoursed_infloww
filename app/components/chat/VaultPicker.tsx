@@ -682,7 +682,18 @@ export function VaultPicker(props: VaultPickerProps) {
     if (!open || typeof ResizeObserver === "undefined") return;
     const s = scrollerRef.current;
     if (!s) return;
-    const ro = new ResizeObserver(fillIfShort);
+    let lastH: number | null = null;
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.contentRect.height ?? null;
+      if (lastH === null) {
+        lastH = h;
+        return;
+      }
+      if (h !== lastH) {
+        lastH = h;
+        fillIfShort();
+      }
+    });
     ro.observe(s);
     return () => ro.disconnect();
   }, [open, fillIfShort]);

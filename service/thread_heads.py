@@ -136,4 +136,4 @@ async def screen_heads(answers: list[dict],
         a = answers[i]
         got = _heads_for(a["accountId"], pairs, heads)
         if got:
-            answers[i] = {**a, "body": {**a["body"], "threadHeads": got}}
+            answers[i] = {**{k: v for k, v in a.items() if k != "etag"}, "body": {**a["body"], "threadHeads": got}}

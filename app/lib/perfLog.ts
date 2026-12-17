@@ -146,7 +146,7 @@ function envelope(meta: Record<string, unknown> | undefined): Partial<PerfEvent>
 const observerCap = rollingCap(600, 600_000);
 const AUTO_CONTEXT_KINDS = new Set(
   Object.entries(REGISTRY.kinds as Record<string, Record<string, unknown>>)
-    .filter(([k, spec]) => k !== "tab" && k !== "route.change" && "route" in spec && "tabAgeS" in spec)
+    .filter(([k, spec]) => k !== "tab" && k !== "route.change" && k !== "interaction.slow" && "route" in spec && "tabAgeS" in spec)
     .map(([k]) => k),
 );
 
@@ -317,7 +317,7 @@ export function perfFgNow(): number {
 let slow = slowInit();
 let slowActor: string | null = null;
 
-function recordSlow(entries: EventEntry[], fallbackTarget?: () => Node | null): void {
+function recordSlow(entries: EventEntry[], fallbackTarget?: (e: EventEntry) => Node | null): void {
   for (const e of entries) {
     const id = e.interactionId ?? 0;
     if (e.duration < SLOW_MS || id <= 0) continue;
@@ -333,7 +333,7 @@ function recordSlow(entries: EventEntry[], fallbackTarget?: () => Node | null): 
     const procMs = typeof e.processingStart === "number" && typeof e.processingEnd === "number" && e.processingEnd >= e.processingStart
       ? e.processingEnd - e.processingStart : undefined;
     slow = slowReduce(slow, {
-      type: "entry", id, name: isRepeat ? "" : slowName(e.target ?? fallbackTarget?.() ?? null), duration: e.duration, inputMs, procMs, route: isRepeat ? undefined : currentRoute(),
+      type: "entry", id, name: isRepeat ? "" : slowName(e.target ?? fallbackTarget?.(e) ?? null), duration: e.duration, inputMs, procMs, route: isRepeat ? undefined : currentRoute(),
     });
   }
 }
