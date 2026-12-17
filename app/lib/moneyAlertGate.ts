@@ -17,7 +17,8 @@ export function whenDenied(v: Verdict, then: () => void): void {
 }
 
 function inSplit(picks: InboxGroupPicks, aid: string, fanId: FanId, r: SplitInboxResponse | undefined): boolean {
-  const split: SplitRead = r ? { status: "success", config: r.config, myGroup: r.my_group ?? null } : { status: "error", myGroup: null };
+  if (!r) return true;
+  const split: SplitRead = { status: "success", config: r.config, myGroup: r.my_group ?? null };
   const of = effectiveInboxScope(new Map([[aid, split]]), picks).of;
   return !of || of(aid, fanId);
 }

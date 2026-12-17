@@ -176,7 +176,7 @@ def case_a_row_carries_every_column_of_the_read_contract():
     rows = {row["tx_id"]: row for row in _rows(OWNER_A, C1_DAY)}
     assert rows[T_MSG] == {
         "tx_id": T_MSG, "occurred_at": "2026-05-04T10:00:00Z", "employee_id": E1, "employee_name": "sr_emp_1",
-        "account_id": C1, "fan_id": 11, "fan_label": "Fixture Fan Eleven", "earnings_cents": 1000,
+        "account_id": C1, "fan_id": 11, "fan_label": "Fixture Fan Eleven", "earnings_cents": 800,
         "gross_cents": 1000, "net_cents": 800, "kind": "ppv_message", "rule": "converters", "assigned_by": "Auto",
         "status": "cleared",
     }, rows[T_MSG]
@@ -288,7 +288,7 @@ def case_csv_exports_the_whole_filtered_set_with_its_header_and_row_count():
     assert [int(line[0]) for line in lines[1:]] == ORDER, lines
     assert count == "50000", count
     assert lines[-1] == [str(T_MSG), "2026-05-04T10:00:00Z", str(E1), "sr_emp_1", C1, "11", "Fixture Fan Eleven",
-                         "1000", "1000", "800", "ppv_message", "converters", "Auto", "cleared"], lines[-1]
+                         "800", "1000", "800", "ppv_message", "converters", "Auto", "cleared"], lines[-1]
     lines, count = _csv(f"{C1_DAY}&assigned=unassigned")
     assert [int(line[0]) for line in lines[1:]] == [T_TIE, T_ORPHAN, T_NOBODY, T_NOSENDER] and count == "50000"
 

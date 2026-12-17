@@ -418,78 +418,6 @@ def case_of_counts():
         assert d.of_counts(r) is want, (why, r)
 
 
-def case_amber_count():
-    me = 999
-
-    def row(fan=FAN, **kw):
-        return {"withUser": {"id": fan}, "unreadMessagesCount": 0, "isMutedNotifications": False,
-                "lastMessage": {"fromUser": {"id": fan}}, **kw}
-    filler = [row(7000 + i, lastMessage={"fromUser": {"id": me}}) for i in range(25)]
-    rows = [
-        ([row()], None, 1, "read, Fan-last, not muted"),
-        ([row(unreadMessagesCount=2)], None, 0, "unread"),
-        ([row(lastMessage={"fromUser": {"id": me}})], None, 0, "Creator-last"),
-        ([row(lastMessage={"fromUser": {"id": str(me)}})], None, 0, "Creator-last, str id"),
-        ([row(lastMessage={})], None, 0, "no last sender"),
-        ([row(isMutedNotifications=True)], None, 0, "muted"),
-        ([{k: v for k, v in row().items() if k != "isMutedNotifications"}], None, 1, "mute field absent"),
-        ([row(isMutedNotifications=None)], None, 1, "mute field null"),
-        ([row(REG)], None, 0, "registry Fan"),
-        ([row(canSendMessage=False, canNotSendReason="only_friends")], None, 0, "only_friends"),
-        ([row(canSendMessage=False, canNotSendReason="chat_unavailable")], None, 0, "not sendable"),
-        ([row(withUser={"id": FAN, "isRestricted": True})], None, 1, "OF isRestricted alone"),
-        ([row()], frozenset({FAN}), 0, "in the Unread set, read row"),
-        ([row()], frozenset({FAN2}), 1, "set names another Fan"),
-        ([row()], frozenset(), 1, "empty set"),
-        ([row(), row(), row(FAN2)], None, 2, "duplicate Fan once"),
-        ([row(), row(unreadMessagesCount=1)], None, 1, "first row per Fan decides"),
-        ([row(withUser={})], None, 0, "no Fan id"),
-        (filler + [row()], None, 0, "26th row past the window"),
-        (filler[:24] + [row()], None, 1, "25th row in the window"),
-        (filler[:24] + [filler[0], row()], None, 1, "a duplicate takes no window slot"),
-        ([], None, 0, "empty"),
-    ]
-    for rs, fans, want, why in rows:
-        assert d.amber_count(rs, me, {REG}, fans) == want, (why, d.amber_count(rs, me, {REG}, fans))
-    assert d.amber_count(rows[0][0], str(me), {REG}, None) == 1, "me as str"
-
-
-def case_overlay():
-    me, ask = 999, T0
-
-    def row(fan=FAN, unread=0, sender=None):
-        return {"withUser": {"id": fan}, "unreadMessagesCount": unread, "hasUnread": bool(unread),
-                "isMutedNotifications": False, "lastMessage": {"id": 1, "fromUser": {"id": fan if sender is None else sender}}}
-    creator_last = {**row(), "lastMessage": {"id": 1, "fromUser": {"id": me}}}
-    unread = {**row(), "unreadMessagesCount": 1, "hasUnread": True}
-    rows = [
-        ([row()], {FAN: {d.ECHO: ask + 1}}, ask, [creator_last], "echo after ask, read Fan-last -> Creator-last"),
-        ([row()], {FAN: {d.ECHO: ask}}, ask, [row()], "echo at the ask: unchanged"),
-        ([row()], {FAN: {d.ECHO: ask - 1}}, ask, [row()], "echo before ask: unchanged"),
-        ([row(unread=2)], {FAN: {d.ECHO: ask + 1}}, ask, [creator_last], "echo on an unread row: read, Creator-last"),
-        ([row()], {FAN: {d.DM: ask + 1}}, ask, [unread], "DM after ask on a read row -> unread"),
-        ([row(unread=3)], {FAN: {d.DM: ask + 1}}, ask, [{**row(unread=3)}], "DM on an unread row: count kept"),
-        ([row(sender=me)], {FAN: {d.DM: ask + 1}}, ask, [unread], "DM: Fan-last again"),
-        ([row()], {FAN: {d.ECHO: ask + 1, d.DM: ask + 2}}, ask, [unread], "echo then DM -> unread"),
-        ([row()], {FAN: {d.DM: ask + 1, d.ECHO: ask + 2}}, ask, [creator_last], "DM then echo -> Creator-last"),
-        ([row()], {FAN: {d.DM: ask + 1, d.READ: ask + 2}}, ask, [row()], "DM then our read -> read, Fan-last"),
-        ([row()], {FAN: {d.ECHO: ask + 1, d.READ: ask + 2}}, ask, [creator_last], "echo then a read: still Creator-last"),
-        ([row()], {FAN: {d.READ: ask + 1, d.DM: ask + 2}}, ask, [unread], "read then DM -> unread"),
-        ([row()], {FAN: {d.UNREAD: ask + 1}}, ask, [unread], "mark unread -> unread"),
-        ([row()], {FAN: {d.DM: ask + 1, d.ECHO: ask + 1}}, ask, [unread], "same ms echo and DM: the DM last"),
-        ([row()], {FAN: {d.DM: ask + 1, d.READ: ask + 1}}, ask, [unread], "same ms read and DM: the DM last"),
-        ([row()], {FAN: {d.UNREAD: ask + 1, d.READ: ask + 1}}, ask, [unread], "same ms read and unread: unread last"),
-        ([row()], {FAN2: {d.ECHO: ask + 1}}, ask, [row()], "Fan not in window: no row added"),
-        ([row()], {FAN: {d.ECHO: ask + 1}}, None, [row()], "no ask time: unchanged"),
-        ([], {FAN: {d.DM: ask + 1}}, ask, [], "empty"),
-    ]
-    for rs, events, asked, want, why in rows:
-        before = repr(rs)
-        assert d.overlay(rs, events, asked, me) == want, (why, d.overlay(rs, events, asked, me))
-        assert repr(rs) == before, ("input not mutated", why)
-    assert d.amber_count(d.overlay([row()], {FAN: {d.ECHO: ask + 1}}, ask, str(me)), me, set(), None) == 0, "me as str"
-
-
 def case_reply_row_fence():
     me = 999
 
@@ -512,21 +440,6 @@ def case_reply_row_fence():
     ]
     for r, at, want, why in rows:
         assert d.reply_row(r, me, at) == want, (why, d.reply_row(r, me, at))
-    assert d.overlay([row(AFTER)], {FAN: {d.ECHO: ASK}}, older, me) == [row(AFTER)], "overlay echo older than the row"
-    assert d.amber_count(d.overlay([row(AFTER)], {FAN: {d.ECHO: ASK}}, older, me), me, set(), None) == 1
-
-def case_amber_one_predicate():
-    me = 999
-    owed = {"withUser": {"id": REG}, "unreadMessagesCount": 0, "isMutedNotifications": False,
-            "lastMessage": {"fromUser": {"id": REG}}}
-    assert d.amber_count([owed], me, {REG}, None) == 0
-    real = d.excluded_from_badges
-    d.excluded_from_badges = lambda fan, row, ids: fan != REG and real(fan, row, ids)
-    try:
-        assert d.amber_count([owed], me, {REG}, None) == 1, "amber follows the one predicate"
-    finally:
-        d.excluded_from_badges = real
-
 
 def case_ws_confirmation():
     st = d.adjust(_held(3), DmIn(FAN, UNKNOWN), T0 + 100)

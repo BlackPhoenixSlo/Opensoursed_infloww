@@ -158,14 +158,14 @@ describe("refusalDetail, alertFresh, splitInbox, format, and ofMirrorFormat bug 
     );
   });
 
-  it("ecb616d7c3 saleSoundFresh uses the 10 minute pop-up window covering slow purchase polls", () => {
+  it("ecb616d7c3 saleSoundFresh uses the 30 minute pop-up window covering slow purchase polls", () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 10_000_000, max: 1_000_000_000 }),
-        fc.integer({ min: 7 * 60_000 + 1, max: 10 * 60_000 }),
+        fc.integer({ min: 7 * 60_000 + 1, max: 30 * 60_000 }),
         fc.integer({ min: 1, max: 600_000 }),
         (now, inTenMin, pastTenMin) => {
-          expect(SALE_SOUND_FRESH_MS).toBe(10 * 60_000);
+          expect(SALE_SOUND_FRESH_MS).toBe(30 * 60_000);
           expect(saleSoundFresh(now - inTenMin, now)).toBe(true);
           expect(saleSoundFresh(now - SALE_SOUND_FRESH_MS - pastTenMin, now)).toBe(false);
         },

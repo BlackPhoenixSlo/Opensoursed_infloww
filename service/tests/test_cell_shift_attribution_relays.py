@@ -399,8 +399,9 @@ def case_shift_sale_on_data_cell_credits_clocked_in_chatter() -> None:
                             " VALUES ('Ana', 1, ?, '2026-01-01')", (owner,)).lastrowid
             c.execute("INSERT INTO user_settings (user_id, tab, config_json, updated_at)"
                       " VALUES (?, 'time-tracking', ?, '2026-01-01')", (owner, TT))
-            c.execute("INSERT INTO settings_versions (user_id, tab, effective_from, config_json, created_at)"
-                      " VALUES (?, 'time-tracking', '1970-01-01 00:00:00', ?, '2026-01-01')", (owner, TT))
+            for tab, cfg in (("time-tracking", TT), ("sales", json.dumps({"exclude_of_fee": False}))):
+                c.execute("INSERT INTO settings_versions (user_id, tab, effective_from, config_json, created_at)"
+                          " VALUES (?, ?, '1970-01-01 00:00:00', ?, '2026-01-01')", (owner, tab, cfg))
             ev = c.execute("INSERT INTO clock_events (agency_user_id, employee_id, account_id, in_utc, out_utc,"
                            " close_reason, last_seen_utc) VALUES (?, ?, ?, ?, ?, 'manual', ?)",
                            (owner, emp, NOVA, IN, OUT, OUT)).lastrowid

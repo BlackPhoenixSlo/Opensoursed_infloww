@@ -109,7 +109,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `f8f5595f5de264f7`).
+(short form: `e59027bf12078385`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -1061,7 +1061,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Stats and reports per Creator (works; 55 routes, 1 job)</summary>
+<details><summary>Stats and reports per Creator (works; 55 routes, 2 jobs)</summary>
 
 - `GET /admin/backup/sales/disconnected`
 - `GET /admin/backup/sales/{kind}.csv`
@@ -1118,6 +1118,7 @@ Generated from `service/cell_features.json` by
 - `POST /admin/reports/run`
 - `POST /admin/stats/chat-export/pull`
 - `POST /api/of/v2/payouts/requests`
+- `model-card-refresh`
 - `of-stats-daily`
 
 </details>
@@ -1263,10 +1264,9 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Live updates (works; 1 route, 7 jobs)</summary>
+<details><summary>Live updates (works; 1 route, 6 jobs)</summary>
 
 - `GET /events`
-- `amber-shadow`
 - `badge-reads`
 - `boot-warm`
 - `chat-sweep-cadence`

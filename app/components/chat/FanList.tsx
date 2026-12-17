@@ -34,6 +34,7 @@ import { onIdle } from "@/lib/idle";
 import { creatorCached, creatorOutcome, modelSwitchState, type OpenStart } from "@/lib/perfSpans";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useUnreadBadgeFreshness } from "@/hooks/useCreatorFreshness";
+import { useHeldRosterCounts } from "@/hooks/useRosterCounts";
 import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useFanSpend } from "@/hooks/useFanSpend";
@@ -82,7 +83,8 @@ import { totalSpendOf } from "./totalSpend";
 import { useFanListMarkRead } from "./useFanListMarkRead";
 import { useInboxCreators } from "@/hooks/useInboxPickGate";
 import { useInboxGroup } from "./useInboxGroup";
-import { badgeReady, badgeUnread, otherInboxesUnread, serverAmber, todaysUnread, totalsOn, type AccountsAnswer } from "./unreadBadge";
+import { inboxPicks, oweTotal } from "./inboxBadges";
+import { badgeReady, badgeUnread, otherInboxesUnread, todaysUnread, totalsOn, type AccountsAnswer } from "./unreadBadge";
 import { BRAND_NAME } from "@/lib/brand";
 
 const NO_TOTALS: CreatorFreshnessState = {};
@@ -517,7 +519,12 @@ export function FanList({
   }, [freshness, shownCreators, groupChipBase, groupUnreadView, isUnresponded, singleAcctId, badgeIsReady, query, inbox.inGroup,
     q.rereading]);
   const unreadCount = unreadBadge.n;
-  const oweChipCount = oweReplyActive ? oweReplyMatches : (inbox.inGroup || query ? null : serverAmber(freshness, shownCreators)) ?? oweReplyCount;
+  const rosterCounts = useHeldRosterCounts();
+  const oweTotalNow = useMemo(
+    () => (query ? null : oweTotal(shownCreators, inboxPicks(inbox.models), (aid) => freshness[aid]?.values.unread_total, rosterCounts)),
+    [query, shownCreators, inbox.models, freshness, rosterCounts],
+  );
+  const oweChipCount = oweTotalNow ?? (oweReplyActive ? oweReplyMatches : oweReplyCount);
   const elsewhereUnread = useMemo(() => {
     if (!inbox.inGroup) return 0;
     const whole = badgeUnread(freshness, shownCreators, () => 0, { ready: badgeIsReady, search: false, rereading: q.rereading });

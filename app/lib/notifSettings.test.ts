@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runIdentityResets } from "@/lib/identityReset";
 import {
   DEFAULT_NOTIF_SETTINGS, appendNotifHistory, clearNotifHistory, markNotifHistoryResponded, platformOn, readNotifHistory, readNotifResponded,
-  readNotifSettings, respondedAfter, writeNotifSettings,
+  mapOfTypeToKey, readNotifSettings, respondedAfter, writeNotifSettings,
 } from "./notifSettings";
 
 const KEY = "chatterly:notif-settings:v1";
@@ -182,5 +182,11 @@ describe("platformOn", () => {
     ["unrecognised platform = off", DEFAULT_NOTIF_SETTINGS, { platform: "myspace" }, false],
   ])("%s", (_n, s, account, want) => {
     expect(platformOn(s, account as never)).toBe(want);
+  });
+});
+
+describe("mapOfTypeToKey paid types", () => {
+  it.each(["paided_message", "paided_post", "purchases"])("%s → purchases", (t) => {
+    expect(mapOfTypeToKey(t)).toBe("purchases");
   });
 });

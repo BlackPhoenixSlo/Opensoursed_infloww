@@ -297,28 +297,6 @@ def reply_row(row: dict, me: Any, at: int) -> dict:
     return {**row, "hasUnread": False, "unreadMessagesCount": 0, "lastMessage": {**last, "fromUser": {"id": me}}}
 
 
-def overlay(rows: Any, events: Any, asked_at: int | None, me: Any) -> list:
-    if asked_at is None or not events:
-        return list(rows or ())
-    out = []
-    for row in rows or ():
-        fan = window_fan_id(row)
-        late = sorted(((kind, at) for kind, at in ((events.get(fan) if fan is not None else None) or {}).items()
-                       if at > asked_at), key=arrival_order)
-        for kind, at in late:
-            last = row.get("lastMessage") or {}
-            if kind == ECHO:
-                row = reply_row(row, me, at)
-            elif kind == READ:
-                row = unread_row(row, 0)
-            else:
-                row = unread_row(row, 1)
-                if kind == DM:
-                    row["lastMessage"] = {**last, "fromUser": {"id": fan}}
-        out.append(row)
-    return out
-
-
 def amber_slot(held: tuple[int, int | None] | None) -> dict[str, int | None]:
     if held is None:
         return {"amber": None, "amber_at": None}
@@ -343,29 +321,6 @@ def excluded_from_badges(fan_id: Any, row: Any, restricted_ids: AbstractSet[int]
 WINDOW = 25
 WINDOW_KEY = (WINDOW, 0, "recent", None, None, None)
 UNREAD_VIEW_KEY = (WINDOW, 0, "recent", "unread", None, None)
-
-
-def amber_count(rows: Any, me: Any, restricted_ids: AbstractSet[int], unread_fans: AbstractSet[int] | None) -> int:
-    return len(amber_fans(rows, me, restricted_ids, unread_fans))
-
-
-def amber_fans(rows: Any, me: Any, restricted_ids: AbstractSet[int], unread_fans: AbstractSet[int] | None,
-               ) -> set[int]:
-    owed, seen = set(), set()
-    for row in rows or ():
-        fan = window_fan_id(row)
-        if fan is None or fan in seen:
-            continue
-        seen.add(fan)
-        if len(seen) > WINDOW:
-            break
-        sender = ((row.get("lastMessage") or {}).get("fromUser") or {}).get("id")
-        if (int(row.get("unreadMessagesCount") or 0) == 0 and sender is not None and str(sender) != str(me)
-                and row.get("isMutedNotifications") is not True
-                and not excluded_from_badges(fan, row, restricted_ids)
-                and (unread_fans is None or fan not in unread_fans)):
-            owed.add(fan)
-    return owed
 
 
 # OF names a Restricted chat's reason "muted" (not notification mute), and its counter counts it.

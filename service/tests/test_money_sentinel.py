@@ -404,6 +404,7 @@ NOT_MONEY = {
     "db_overview.py": "operator overview; revenue sums USD rows only",
     "db_retention.py": "byte sizes",
     "manual_ppv.py": "manual PPV bought counts per fan; prices only as min/max",
+    "model_card_snapshot.py": "model card fan counts and profile metadata; no money totals",
     "tracking_stats.py": "click counts",
     "vault_internal_folders.py": "media counts",
 }
@@ -411,7 +412,7 @@ SUM_COUNTS = {
     "assistant_fan_pack.py": 1, "audiences.py": 1, "auto_follow_api.py": 2, "automations/gen_info.py": 3,
     "automations/nudge_online.py": 1, "bio_pages/admin.py": 3, "convo_check_fetch.py": 2,
     "convo_review_fetch.py": 8, "customs_api.py": 1, "db_overview.py": 16, "db_retention.py": 3, "fan_data.py": 1, "fan_insights_api.py": 3, "fans.py": 5, "manual_ppv.py": 1,
-    "msg_stats.py": 6, "of_stats_daily.py": 2, "of_top_up.py": 7, "report_recipe.py": 1, "sales_archive.py": 15, "smart_lists_api.py": 2,
+    "msg_stats.py": 6, "model_card_snapshot.py": 1, "of_stats_daily.py": 2, "of_top_up.py": 7, "report_recipe.py": 1, "sales_archive.py": 15, "smart_lists_api.py": 2,
     "stats_chat_export.py": 5, "stats_employees.py": 1, "stats_fans.py": 5, "stats_ops.py": 12, "stats_per_model.py": 1,
     "throughput.py": 5, "tracking_stats.py": 2, "transactions.py": 4, "tx_rollup.py": 21, "vault_internal_folders.py": 1,
 }

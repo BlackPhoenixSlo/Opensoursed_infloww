@@ -6,15 +6,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useUnreadTotalSlots } from "@/hooks/useCreatorFreshness";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
+import { useEffectiveInbox, useStoredInboxPicks } from "@/hooks/useInboxPickGate";
 import { useRosterCountsRead } from "@/hooks/useRosterCounts";
 import { useRosterBumps } from "@/hooks/useRosterBumps";
-import { pendingCount } from "@/hooks/rosterBumps";
 import { cellMode } from "@/lib/cellFlag";
 import { eventBus } from "@/lib/events";
 import type { AccountMeta } from "@/lib/relay";
 import { createKeyedStorage } from "@/lib/storageSync";
 import { amberCircle, type AmberCircle } from "./amberCircle";
 import { CREATOR_SORT_LABEL } from "./creatorSort";
+import { badgeSource, inboxPicks, pendingIn } from "./inboxBadges";
 import type { RowsPref } from "./stripLayout";
 import { redCircle, shownUnread, withBumps, type RedCircle } from "./redCircle";
 import { watchMark, type WatchMark } from "./watchMark";
@@ -69,13 +70,22 @@ export function useShownCreatorTabs(store: CreatorTabsStore): {
   const bumps = useRosterBumps();
   const reachable = useRelayReachable();
   const { open, closed, sort, ready } = store;
-  const circles = useMemo(() => Object.fromEntries([...open, ...closed].map((a) => [
-    a.id, withBumps(redCircle(slots[a.id], reachable, counts[a.id]?.unread, known(a.id)),
-      pendingCount(bumps, a.id, bumpSince(a.id))),
-  ])), [open, closed, slots, reachable, counts, known, bumps, bumpSince]);
-  const ambers = useMemo(() => Object.fromEntries([...open, ...closed].map((a) => [
-    a.id, amberCircle(slots[a.id], circles[a.id].kind, counts[a.id]?.owe_reply),
-  ])), [open, closed, slots, circles, counts]);
+  const ids = useMemo(() => [...open, ...closed].map((a) => a.id), [open, closed]);
+  const stored = useStoredInboxPicks();
+  const pickedIds = useMemo(() => ids.filter((id) => Object.hasOwn(stored, id)), [ids, stored]);
+  const { scope } = useEffectiveInbox(pickedIds);
+  const picks = useMemo(() => inboxPicks(scope.models), [scope.models]);
+  const sources = useMemo(() => Object.fromEntries(ids.map((id) => [id, badgeSource(slots[id], counts[id], picks[id])])),
+    [ids, slots, counts, picks]);
+  const circles = useMemo(() => Object.fromEntries(ids.map((id) => {
+    const src = sources[id];
+    const bumped = pendingIn(bumps.pending[id], bumpSince(id), src.picked ? (fan) => scope.of?.(id, fan) ?? true : null);
+    const unread = src.count?.unread ?? undefined;
+    return [id, withBumps(redCircle(src.slot, reachable, unread, known(id) && (!src.picked || unread !== undefined)), bumped)];
+  })), [ids, sources, reachable, known, bumps, bumpSince, scope]);
+  const ambers = useMemo(() => Object.fromEntries(ids.map((id) => [
+    id, amberCircle(sources[id].slot, circles[id].kind, sources[id].count?.owe_reply),
+  ])), [ids, sources, circles]);
   const marks = useMemo(() => Object.fromEntries(open.map((a) => [a.id, watchMark(watch[a.id], now)])), [open, watch, now]);
   const shown = useMemo(() => sortTabs(open, sort, (id) => shownUnread(circles[id])), [open, sort, circles]);
   return { open: shown, circles, ambers, marks, missing, known: ready && (sort !== "unread" || settled) };

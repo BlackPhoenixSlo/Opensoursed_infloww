@@ -148,7 +148,7 @@ def case_a_sale_before_any_version_reads_the_defaults():
     a = Agency("sv_defaults")
     a.tip(1000, _at("04"))
     a.tip(1000, _at("06"))
-    a.sales(True, "2026-05-05T00:00:00Z")
+    a.sales(False, "2026-05-05T00:00:00Z")
     assert a.payroll("2026-05-04", "2026-05-06") == {a.employee: 1800}
 
 

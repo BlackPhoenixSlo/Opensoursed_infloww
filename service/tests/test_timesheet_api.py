@@ -22,6 +22,8 @@ from db.models import Account, Chatter, ChatterUser, Message, Transaction, UserA
 from employees import get_or_create_mirror_employee  # noqa: E402
 
 
+for _owner in ("agency_a_owner", "agency_b_owner"):
+    fx.store_blob(IDS[_owner], "sales", {"exclude_of_fee": False})
 TS_FROM, TS_TO = "2026-03-02T00:00:00Z", "2026-03-09T00:00:00Z"
 TS1, TS2 = "1000021", "1000022"
 FAN = 5_000_001
@@ -222,7 +224,7 @@ def case_an_open_clock_event_counts_up_to_now_and_sets_open_now():
 
 def case_agency_wide_clock_events_count_only_on_the_creators_their_shifts_hold_and_minutes_round_up():
     owner_a = fx.login_owner("agency_a_owner")
-    fx.store_blob(IDS["agency_a_owner"], "sales", {"multi_employee_shift": True})
+    fx.store_blob(IDS["agency_a_owner"], "sales", {"multi_employee_shift": True, "exclude_of_fee": False})
     e3 = _employee("ts_casey")
     _create(owner_a, start_utc="2026-03-17T09:00:00Z", end_utc="2026-03-17T13:00:00Z", tz="UTC",
             employee_ids=[e3], account_ids=[TS1, TS2])

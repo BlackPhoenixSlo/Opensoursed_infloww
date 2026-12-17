@@ -1761,12 +1761,29 @@ class OfStatsDaily(Base):
     day: Mapped[str] = mapped_column(String, primary_key=True)
     visitors: Mapped[int | None] = mapped_column(Integer)
     new_subs: Mapped[int | None] = mapped_column(Integer)
+    new_fans: Mapped[int | None] = mapped_column(Integer)
     renewals: Mapped[int | None] = mapped_column(Integer)
     active_fans: Mapped[int | None] = mapped_column(Integer)
     renew_on: Mapped[int | None] = mapped_column(Integer)
     fetched_at: Mapped[datetime] = _ts_now()
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"), default=0)
     attempted_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class ModelCardSnapshot(Base):
+    __tablename__ = "model_card_snapshot"
+
+    account_id: Mapped[str] = mapped_column(
+        String, ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    profile_json: Mapped[str | None] = mapped_column(Text)
+    profile_at: Mapped[datetime | None] = mapped_column(DateTime)
+    active_fans: Mapped[int | None] = mapped_column(Integer)
+    active_at: Mapped[datetime | None] = mapped_column(DateTime)
+    today_day: Mapped[str | None] = mapped_column(String)
+    today_new_fans: Mapped[int | None] = mapped_column(Integer)
+    today_at: Mapped[datetime | None] = mapped_column(DateTime)
+    attempted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    retry_after: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class OfEarningsDaily(Base):

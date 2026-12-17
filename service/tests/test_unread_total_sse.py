@@ -1144,7 +1144,8 @@ async def case_roster_counts_from_red():
             await _feed(40)
             got = (await counts())[A]
             slot = _slot()
-            assert got == {"unread": 40, "owe_reply": folded["owe_reply"], "as_of": slot["at"]}, (got, slot)
+            assert got == {"unread": 40, "owe_reply": folded["owe_reply"], "as_of": slot["at"],
+                           "groups": folded["groups"]}, (got, slot)
             with _live(None):
                 await _tick()
                 assert (await counts())[A] == folded
@@ -1330,6 +1331,7 @@ async def case_cold_route_calls():
 
 
 async def case_knob_off_counter_ignored():
+    import accounts_admin_api
     with _knobs(True, False):
         wire = _NoOF()
         with _world(wire) as pub, _roster(wire) as counts:
@@ -1338,7 +1340,9 @@ async def case_knob_off_counter_ignored():
             got = await _fold(counts, [_send_row(7900), _send_row(7901, False, isMutedNotifications=False)])
             assert unread_total._held == {} and unread_total._r == {}, (unread_total._held, unread_total._r)
             assert "unread_total" not in shared_refresher.snapshot(A)["values"] and pub == [], pub
-            assert got == {"unread": 1, "owe_reply": 1, "as_of": got["as_of"]}, got
+            owed, _ = await accounts_admin_api.owed_counts(A)
+            assert {k: v for k, v in got.items() if k != "groups"} == {
+                "unread": 1, "owe_reply": owed, "as_of": got["as_of"]}, (got, owed)
 
 
 _harness.run()

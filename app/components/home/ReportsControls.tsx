@@ -313,16 +313,16 @@ export function FiltersPill({ models, selected, onChange }: {
   );
 }
 
-export function CustomMetricsPill({ keys, onChange, onRetry }: {
+export function CustomMetricsPill({ keys, onChange, onRetry, aeOn = false }: {
   keys: readonly string[]; onChange: ((next: string[]) => void) | null;
-  onRetry?: (() => void) | null;
+  onRetry?: (() => void) | null; aeOn?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const change = (next: string[]) => onChange?.(next);
   const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
   const headingId = useId();
   const shown = colsOf(keys);
-  const hidden = hiddenCols(keys);
+  const hidden = hiddenCols(keys, aeOn);
   const linkBtn = "text-[12px] bg-transparent border-none p-1 cursor-pointer";
   const row = "flex items-center gap-2 text-[13px] sm:text-[12px] px-2 min-h-10 sm:min-h-8 rounded";
   const arrow = "p-1.5 sm:p-1 rounded disabled:opacity-25 disabled:cursor-default hover:bg-[var(--color-bg-elev-2)]";

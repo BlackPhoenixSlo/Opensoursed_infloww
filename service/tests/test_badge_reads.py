@@ -1017,7 +1017,8 @@ async def case_hover_cooldown_shared():
         await asyncio.sleep(0.1)
         wire.hold.set()
         a, b = await asyncio.gather(lead, follow)
-        assert a == b == {A: {"unread": 0, "owe_reply": 0, "as_of": 0}}, (a, b)
+        zero, unknown = {"unread": 0, "owe_reply": 0}, {"unread": None, "owe_reply": 0}
+        assert a == b == {A: {**zero, "as_of": 0, "groups": {"1": unknown, "2": unknown}}}, (a, b)
         calls = len(wire.calls)
         clock.t += 5_000
         await bust(_Chatter())

@@ -872,7 +872,7 @@ describe("FanList", () => {
       expect(screen.queryByText("No conversations found")).not.toBeInTheDocument();
     });
 
-    it("with the Relay's amber known, the active chip counts the rows shown, not the window's amber", async () => {
+    it("with the Relay's amber known, the active chip keeps that DB count (the tab's amber)", async () => {
       serveOwed([dbOwed(answered(FAN_FOUR, 300)), dbOwed(answered(FAN_FIVE, 301))]);
       serveChats([CHATS[2]]);
       routeRelay("/admin/accounts", () => ({
@@ -888,7 +888,7 @@ describe("FanList", () => {
 
       expect(await rowOf("Fixture Fan Five")).toBeInTheDocument();
       expect(await rowOf("Fixture Fan Four")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Owe reply 2" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Owe reply 5" })).toHaveAttribute("aria-pressed", "true");
     });
 
     it("a Split Inbox group narrows the DB rows too, and the chip counts the group's rows", async () => {

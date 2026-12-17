@@ -11,11 +11,10 @@ import { proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { cn, fmtRelTime } from "@/lib/utils";
 import {
-  fmtSaleCardDate, formatAccounting, ppvDraft,
+  fmtSaleCardDate, formatAccounting, PPV_PILL_BG, ppvDraft,
   type LightboxMedia, type PpvPoint, type PpvSaleThumb,
 } from "./fanDrawerSales";
 import { PricePill } from "./FanDrawerUnsoldSection";
-import { PPV_PILL_BG } from "./PpvTimelineChart";
 import { type PickedTemplate } from "./pickedTemplate";
 
 const INITIAL_SALE_ROWS = 3;

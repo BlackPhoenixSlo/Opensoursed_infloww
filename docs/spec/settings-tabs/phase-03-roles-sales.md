@@ -74,7 +74,7 @@ Role Settings lists the Permission roles: Owner and Admin are built in, and the 
 - **Contracts.** `GET /admin/settings/roles|sales` → `{tab, config}`; `PUT` sends the full object. No other route: no roles column, no change to `/admin/employees`.
 - Built-ins: id `owner` and `admin`, name locked, every derived href `true`, scope `all`; they are prepended on load when missing. A new role starts with every href `false` and scope `self`. Its id is `role-` plus a base-36 timestamp.
 - A save spreads the loaded blob first, so unknown keys and stale hrefs survive (ADR-0007 Consequences).
-- Defaults when `sales` is `{}`: all toggles `false`, both radios `shift`, opt-in `false`.
+- Defaults when `sales` is `{}`: `exclude_of_fee` `true` (net, owner 2026-12-17), the other toggles `false`, both radios `shift`, opt-in `false`.
 - The table, select and radios are plain elements styled with `--if-*`, the modal is `@radix-ui/react-dialog`, and the Permission editor's tabs are buttons.
 ASSUMPTION: "Operations" = every `SIDEBAR` page outside the Growth and OF Manager groups, legacy and `SIDEBAR_FOOTER` excluded (rung 5); overturned if the human or a bundle `menuCodes` map assigns pages otherwise.
 ASSUMPTION: "one radio per page" is a checkbox drawn as a radio circle, because a lone native radio cannot be cleared (rung 5); overturned if the human wants an allow/deny radio pair.

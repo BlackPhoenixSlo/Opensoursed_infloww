@@ -124,7 +124,7 @@ def sales_message_sender(pg):
 
 SCENARIOS.append(("sales", "click Message sender and Save", sales_message_sender,
                   [["PUT", "/admin/settings/sales",
-                    {"exclude_welcome":False, "exclude_of_fee":False, "multi_employee_shift":False,
+                    {"exclude_welcome":False, "exclude_of_fee":True, "multi_employee_shift":False,
                      "attribution":{"messages":"sender", "posts_tips":"shift", "subscriptions_chatter_opt_in":False,
                                      "converters_window_seconds":3600}}]]))
 

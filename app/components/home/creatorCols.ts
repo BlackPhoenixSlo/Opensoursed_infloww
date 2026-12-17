@@ -5,9 +5,11 @@ const BY_KEY = new Map(STAT_COLS.map((c) => [c.key, c]));
 
 export const DEFAULT_KEYS: readonly string[] = STAT_COLS.filter((c) => c.show).map((c) => c.key);
 
-export function shownKeys(stored: readonly string[] | null | undefined): string[] {
-  if (!Array.isArray(stored)) return [...DEFAULT_KEYS];
-  return [...new Set(stored)].filter((k) => INDEX.has(k));
+export const offOk = (aeOn: boolean) => (k: string) => aeOn || !BY_KEY.get(k)?.aeOnly;
+
+export function shownKeys(stored: readonly string[] | null | undefined, aeOn = false): string[] {
+  const keys = Array.isArray(stored) ? [...new Set(stored)].filter((k) => INDEX.has(k)) : [...DEFAULT_KEYS];
+  return keys.filter(offOk(aeOn));
 }
 
 export function toggleCol(keys: readonly string[], key: string): string[] {
@@ -31,7 +33,7 @@ export function colsOf(keys: readonly string[]): StatCol[] {
   return keys.flatMap((k) => BY_KEY.get(k) ?? []);
 }
 
-export function hiddenCols(keys: readonly string[]): StatCol[] {
+export function hiddenCols(keys: readonly string[], aeOn = false): StatCol[] {
   const shown = new Set(keys);
-  return STAT_COLS.filter((c) => !shown.has(c.key));
+  return STAT_COLS.filter((c) => !shown.has(c.key) && (aeOn || !c.aeOnly));
 }

@@ -18,7 +18,7 @@ import view_lease  # noqa: E402
 
 
 def _bare(out: dict) -> dict:
-    return {k: v for k, v in out.items() if k != "as_of"}
+    return {k: v for k, v in out.items() if k not in ("as_of", "groups")}
 
 
 _HOLDER = ("user", "test", "tab")
@@ -60,6 +60,7 @@ async def case_compute_roster_count_from_of():
         _chat(2, unread=0, last_from=2),
     ]
 
+    await _harness.seed_owed("acct-of", [2, 4])
     fake = _FakeClient(me, recent)
     orig = server._load_client
     server._load_client = lambda _aid: fake
@@ -77,6 +78,7 @@ async def case_roster_count_caps_at_window():
     me = 5
     cap = WINDOW
     recent = [_chat(1000 + i, unread=0, last_from=1000 + i) for i in range(cap * 2)]
+    await _harness.seed_owed("acct-cap", [1000 + i for i in range(cap * 2)])
 
     fake = _FakeClient(me, recent)
     orig = server._load_client
@@ -88,7 +90,7 @@ async def case_roster_count_caps_at_window():
         server._load_client = orig
         server.relay_cache.invalidate("list_chats", "acct-cap")
 
-    assert _bare(out) == {"unread": 0, "owe_reply": cap}, out
+    assert _bare(out) == {"unread": 0, "owe_reply": cap * 2}, ("owe counts the DB past the window", out)
 
 
 def case_unread_capped_when_full_window_all_unread():
@@ -366,6 +368,7 @@ async def case_bust_rewarms_shared_list_window():
             self.calls += 1
             return super().list_chats(**kw)
 
+    await _harness.seed_owed(AID, [3000 + i for i in range(3, 8)])
     fake = _CountingClient(me, recent)
     orig = server._load_client
     server._load_client = lambda _aid: fake
@@ -422,6 +425,7 @@ async def case_ws_kept_window_is_folded_past_300s_within_its_list_ttl():
     class _Pump:
         connected_at: float | None = None
 
+    await _harness.seed_owed(AID, [5000 + i for i in range(2, 6)])
     fake = _CountingClient(me, recent)
     pump = _Pump()
     orig = server._load_client
@@ -493,6 +497,8 @@ async def case_roster_counts_poll_makes_no_of_call():
             server._chats_window_fetched_at.pop(a, None)
             accounts_admin_api._roster_last.pop(a, None)
     clean()
+    for a in (L, U):
+        await _harness.seed_owed(a, [6002, 6003, 6004])
     try:
         t0 = time.time() * 1000
         for a in (L, U):
@@ -515,7 +521,8 @@ async def case_roster_counts_poll_makes_no_of_call():
 
         server.relay_cache.invalidate("list_chats", U)
         r2 = (await accounts_admin_api.admin_accounts_roster_counts(_Resp()))["counts"]
-        assert r2[U] == r[U] and clients[U].calls == 1, (r2[U], clients[U].calls)
+        assert _bare(r2[U]) == _bare(r[U]) and r2[U]["as_of"] == r[U]["as_of"] and clients[U].calls == 1, (
+            r2[U], clients[U].calls)
 
         r3 = (await accounts_admin_api.admin_accounts_roster_counts(_Resp(), bust=N))["counts"]
         assert clients[N].calls == 1 and set(r3) == {N} and r3[N]["as_of"] >= t0, (clients[N].calls, r3)
@@ -550,7 +557,8 @@ async def case_roster_counts_never_read_a_dead_creator():
         assert fake.calls == 0, fake.calls
         accounts_admin_api._roster_last[D] = {"unread": 4, "owe_reply": 0, "as_of": 1}
         r = (await accounts_admin_api.admin_accounts_roster_counts(_Resp(), bust=D))["counts"]
-        assert r == {D: {"unread": 4, "owe_reply": 0, "as_of": 1}} and fake.calls == 0, (r, fake.calls)
+        assert set(r) == {D} and _bare(r[D]) == {"unread": 4, "owe_reply": 0} and r[D]["as_of"] == 1, r
+        assert fake.calls == 0, fake.calls
     finally:
         _lease()
         server._get_request_user, server._load_client = orig_user, orig_load
@@ -752,30 +760,12 @@ def _forget(aid: str) -> None:
 async def case_owe_reply_uses_amber_guards():
     aid = "acct-amber-guards"
     _forget(aid)
+    await _harness.seed_owed(aid, [_MUTED, _UNKNOWN, _REG, _OWED, _OWED2, _BLUE], unread={_BLUE}, muted={_MUTED})
     try:
         out, calls = await _held_route_counts(aid, _guard_rows())
         assert _bare(out) == {"unread": 1, "owe_reply": 3} and calls == 1, ("mute unknown owes; muted True never", out, calls)
     finally:
         _forget(aid)
-
-
-async def case_owe_reply_excludes_latest_unread_set():
-    import badge_reads
-    aid = "acct-amber-set"
-    real = badge_reads.unread_set
-    badge_reads.unread_set = lambda a: badge_reads.UnreadView(frozenset({_OWED}), 1) if a == aid else real(a)
-    _forget(aid)
-    try:
-        out, _ = await _held_route_counts(aid, _guard_rows())
-        assert _bare(out) == {"unread": 1, "owe_reply": 2}, out
-        badge_reads.unread_set = real
-        _forget(aid)
-        out, _ = await _held_route_counts(aid, _guard_rows())
-        assert _bare(out) == {"unread": 1, "owe_reply": 3}, out
-    finally:
-        badge_reads.unread_set = real
-        _forget(aid)
-
 
 
 async def case_invalidated_window_does_not_cache_roster_count():
@@ -926,7 +916,6 @@ _harness.run(
     case_invalidated_window_does_not_cache_roster_count,
     case_fold_reports_restricted_unread,
     case_owe_reply_uses_amber_guards,
-    case_owe_reply_excludes_latest_unread_set,
     case_ws_kept_window_is_folded_past_300s_within_its_list_ttl,
     case_compute_roster_count_from_of,
     case_roster_count_caps_at_window,

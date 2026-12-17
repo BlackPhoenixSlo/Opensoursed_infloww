@@ -224,7 +224,7 @@ describe("eventBusReducer + cellBusReducer bug properties", () => {
     );
   });
 
-  it("13b21bd403 planStreams opens badge streams on non-target cells only on h2/h3 ok proto", () => {
+  it("13b21bd403 planStreams opens badge streams on non-target cells unless proto is h1", () => {
     fc.assert(
       fc.property(
         safeIdArb,
@@ -248,11 +248,7 @@ describe("eventBusReducer + cellBusReducer bug properties", () => {
             expect(planned).toEqual([]);
           } else {
             const c2 = planned.find((p) => p.cell === "https://c2.test");
-            if (proto === "ok") {
-              expect(c2).toEqual({ cell: "https://c2.test", scope: "badges", accounts: [a2] });
-            } else {
-              expect(c2).toBeUndefined();
-            }
+            expect(c2).toEqual({ cell: "https://c2.test", scope: "badges", accounts: [a2] });
           }
         },
       ),

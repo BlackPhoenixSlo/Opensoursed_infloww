@@ -8,7 +8,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useActiveModelGroupIds } from "@/contexts/ModelGroupContext";
 import { useScope } from "@/contexts/ScopeContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
+import { catchupDue, catchupToasts, readCatchup } from "@/lib/alertCatchup";
+import { relayNow } from "@/lib/ageClock";
 import { alertFresh, SALE_SOUND_FRESH_MS, saleSoundFresh } from "@/lib/alertFresh";
+import { currentCellMap } from "@/lib/cellMap";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { allowsDisplayedInbox } from "@/hooks/useInboxPickGate";
@@ -57,6 +60,7 @@ import {
 } from "./toastStore";
 
 const PUSH_REFRESH_MS = 10 * 60_000;
+const caughtUp = new Map<string, number>();
 const isBuy = (a: Arrival) => a.typeKey === "purchases";
 
 const stOf = (env: EventEnvelope): number | undefined =>
@@ -150,7 +154,7 @@ function patchMoneyListUser(
 
 export function useNotificationDelta(): void {
   const { accountId } = useScope();
-  const active = useActiveAccounts();
+  const active = useActiveAccounts(true);
   const { settings } = useNotificationSettings();
   const ready = useDeferredMount(1_500);
   const qc = useQueryClient();
@@ -180,14 +184,11 @@ export function useNotificationDelta(): void {
 
   useEffect(() => {
     // Listener runs with the master toggle off: the history mirror feeds the bell and the rail; only pings are gated.
-    const off = eventBus.on("toasts", (env: EventEnvelope) => {
-      const aid = env.__account_id;
+    const take = (aid: string | undefined, arr: unknown, seenAt: number | undefined) => {
       const inScope = !!aid && targetIds.includes(aid);
       if (!aid || (!inScope && !activeIds.has(aid))) return;
-      const arr = (env as { toasts?: unknown }).toasts;
       if (!Array.isArray(arr)) return;
       const card = eventCards();
-      const seenAt = stOf(env);
 
       for (const raw of arr) {
         const frame = toastArrival(aid, raw, seenAt);
@@ -229,8 +230,21 @@ export function useNotificationDelta(): void {
         };
         deliver(oneTip(namedArrival(qc, frame), seenAt, deliver));
       }
+    };
+    const off = eventBus.on("toasts", (env: EventEnvelope) => take(env.__account_id, (env as { toasts?: unknown }).toasts, stOf(env)));
+    const offResync = eventBus.on("resync", (env: EventEnvelope) => {
+      const named = Array.isArray(env.accounts) ? env.accounts.map(String) : [];
+      const placed = typeof env.cell === "string" ? currentCellMap()?.accounts.filter((a) => a.cell === env.cell).map((a) => a.account_id) ?? [] : [];
+      const now = Date.now();
+      const ctx = alertCtx();
+      for (const aid of catchupDue(caughtUp, [...named, ...placed].filter((id) => activeIds.has(id) && ctx.inGroup(id)), now)) {
+        caughtUp.set(aid, now);
+        void readCatchup(qc, aid).then((rows) => {
+          for (const row of catchupToasts(rows, relayNow())) take(aid, [row], Date.parse(row.createdAt as string));
+        });
+      }
     });
-    return off;
+    return () => { off(); offResync(); };
   }, [qc, settingsFor, targetIds, activeIds, alertCtx]);
 
   useEffect(() => {

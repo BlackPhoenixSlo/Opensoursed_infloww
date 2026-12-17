@@ -1,7 +1,7 @@
 "use client";
 
 
-import { memo, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -52,6 +52,7 @@ const ToastCard = memo(function ToastCard({
   const inboxGroup = fanInboxGroup(t.user?.id, splitConfig);
   const creatorAvatar = proxyImage(pickAvatarUrl(creatorProfile), t.accountId, null, 64);
   const creator = t.msgNotif ? moreLabel(t.msgNotif.creator, t.msgNotif.more) : creatorProfile?.name || null;
+  const [ringDelay] = useState(() => Math.min(0, t.expiresAt - Date.now() - TOAST_TTL_MS));
   const ring = t.bubble ? "ring-1 ring-accent shadow-xl" : "ring-1 ring-border shadow-lg";
   const body = (
     <div
@@ -108,7 +109,7 @@ const ToastCard = memo(function ToastCard({
             cx="14" cy="14" r="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
             pathLength={100} strokeDasharray="100" transform="rotate(-90 14 14)"
             className="animate-toast-countdown"
-            style={{ animationDuration: `${TOAST_TTL_MS}ms`, animationDelay: `${Math.min(0, t.expiresAt - Date.now() - TOAST_TTL_MS)}ms` }}
+            style={{ animationDuration: `${TOAST_TTL_MS}ms`, animationDelay: `${ringDelay}ms` }}
           />
           <path d="M10 10l8 8M18 10l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         </svg>

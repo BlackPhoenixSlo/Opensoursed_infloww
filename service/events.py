@@ -324,6 +324,11 @@ async def _deliver_toasts(account_id: str | None, event: dict, persistable: dict
     event, persistable = await _claim_toasts(account_id, event, persistable)
     if event is None:
         return
+    if account_id and isinstance(event.get("toasts"), list):
+        new_subs = sum(1 for t in event["toasts"] if ed.is_new_sub(t))
+        if new_subs > 0:
+            import model_card_snapshot
+            model_card_snapshot.bump_new_sub_bg(account_id, new_subs)
     try:
         await _go_live(account_id, "toasts", event, persistable)
     except Exception:

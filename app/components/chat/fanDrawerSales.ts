@@ -10,6 +10,11 @@ import { type PickedTemplate } from "./pickedTemplate";
 
 const UNSOLD_SHOWN = 2;
 
+export const PPV_PILL_BG = {
+  bought: "bg-[var(--inf-ppv-bought,var(--color-ok))]",
+  locked: "bg-[var(--inf-ppv-locked,var(--color-err))]",
+};
+
 export function unsoldOf(points: PpvPoint[], media: FanChatMediaItem[]): FanChatMediaItem[] {
   const byId = new Map(media.map((item) => [item.id, item]));
   return points.filter((p) => !p.bought).flatMap((p) => {

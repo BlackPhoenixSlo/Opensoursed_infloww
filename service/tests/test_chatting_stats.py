@@ -22,6 +22,8 @@ from db.models import Account, Employee, Transaction, UserAccount  # noqa: E402
 ENGINE = sa.create_engine(os.environ["CHATTERLY_DB_URL"])  # no FK pragma: a mass_run_id needs no mass run
 OWNER_A = fx.login_owner("agency_a_owner")
 CHATTER_A = fx.login_chatter("chatter_a")
+assert OWNER_A.put("/admin/settings/sales", json={"exclude_of_fee": False},
+                   params={"effective_from": "1970-01-01T00:00:00Z"}).status_code == 200
 
 
 def _creator(aid: str) -> str:

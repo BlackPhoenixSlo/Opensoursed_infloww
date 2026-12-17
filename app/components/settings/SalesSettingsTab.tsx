@@ -25,7 +25,7 @@ type SalesBlob = {
 
 const DEFAULTS: SalesBlob = {
   exclude_welcome: false,
-  exclude_of_fee: false,
+  exclude_of_fee: true,
   multi_employee_shift: false,
   attribution: { messages: "shift", posts_tips: "shift", subscriptions_chatter_opt_in: false, converters_window_seconds: 3600 },
 };

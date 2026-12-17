@@ -30,7 +30,7 @@ export interface AppliedSettings {
   scripts?: { sequences_only?: boolean };
   sales_archive?: boolean;
   login_devices?: boolean;
-  reports?: { creator_cols: string[] | null };
+  reports?: { creator_cols: string[] | null; spenders_pct?: boolean };
 }
 
 export const APPLIED_SETTINGS_KEY = ["applied-settings"] as const;

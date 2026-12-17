@@ -164,7 +164,7 @@ export function mapOfTypeToKey(rawType: string | undefined | null): NotifTypeKey
   const t = rawType.toLowerCase();
   if (t === "message" || t === "messages" || t === "chatmessage") return "message";
   if (t === "tip" || t === "tips") return "tip";
-  if (t === "purchase" || t === "purchases" || t === "paided_message") return "purchases";
+  if (t === "purchase" || t === "purchases" || t === "paided_message" || t === "paided_post") return "purchases";
   if (t === "subscribed" || t === "subscriber" || t === "subscription") return "subscribed";
   if (t === "commented" || t === "comment") return "commented";
   if (t === "mentioned" || t === "mention") return "mentioned";

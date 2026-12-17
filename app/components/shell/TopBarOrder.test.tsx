@@ -20,6 +20,7 @@ vi.mock("@/hooks/useTheme", () => ({ useTheme: () => ({ theme: "dark", toggle: (
 vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: { username: "owner" }, logout: async () => {} }) }));
 vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: null, logout: async () => {} }) }));
 vi.mock("@/lib/appliedSettings", () => ({ useAgencyTimeZone: () => "UTC" }));
+vi.mock("@/components/shell/useGrantedPages", () => ({ useGrantedPages: () => null }));
 
 import TopBar from "@/components/shell/TopBar";
 

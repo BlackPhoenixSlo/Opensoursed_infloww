@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import logging
 import os
+import sys
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -856,10 +857,50 @@ async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: 
                 st = read_cache.stamp(_RECONCILE_TABLES, mutation_only=True, account_id=own, fan_id=fid)
                 if fid in written or st == st0[fid]:
                     _RECONCILED_CHATS[(db_url, own, fid)] = (ts, pgen, ep, fp, st)
+    await _sync_mutes(own, of_chats)
     if fence is not None:
         await read_flip.follow_platform_unread(own, of_chats,
                                                dataclasses.replace(fence, revs={**fence.revs, **adopted}), "inbox")
     return valid_count
+
+
+_MUTE_SEEN: dict[tuple[str, int], bool] = {}
+
+
+async def _sync_mutes(own: str, of_chats: list[dict]) -> None:
+    # OF sends no event for a mute made in its own app; the listed row is the only signal (owe-reply badge reads Fan.is_muted).
+    from db import of_writer  # noqa: PLC0415
+    changed: dict[int, bool] = {}
+    for c in of_chats:
+        fan_id, muted = (c.get("withUser") or {}).get("id"), c.get("isMutedNotifications")
+        if fan_id is not None and isinstance(muted, bool) and _MUTE_SEEN.get((own, int(fan_id))) is not muted:
+            changed[int(fan_id)] = muted
+    if not changed:
+        return
+    try:
+        moved = await of_writer.write(_write_mutes, (own, changed))
+    except Exception:  # noqa: BLE001 — best-effort cache of OF; the next list read retries
+        log.warning("sync_mutes_failed account=%s", own, exc_info=True)
+        return
+    if len(_MUTE_SEEN) > _RECONCILE_MAX:
+        _MUTE_SEEN.clear()
+    _MUTE_SEEN.update({(own, f): m for f, m in changed.items()})
+    if moved and (admin := sys.modules.get("accounts_admin_api")) is not None:
+        admin.amber_refresh(own)
+
+
+async def _write_mutes(conn, items: list) -> list:
+    out = []
+    for own, changed in items:
+        moved = 0
+        for muted in (True, False):
+            fans = [f for f, m in changed.items() if m is muted]
+            for chunk in _chunks(fans, _CHAT_INSERT_CHUNK):
+                res = await conn.execute(update(Fan).where(
+                    Fan.account_id == own, Fan.fan_id.in_(chunk), Fan.is_muted.is_not(muted)).values(is_muted=muted))
+                moved += res.rowcount or 0
+        out.append(moved)
+    return out
 
 
 _MSG_INSERT_CHUNK = 50

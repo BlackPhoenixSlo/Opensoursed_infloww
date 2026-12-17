@@ -13,7 +13,7 @@ import { type ExportChoice } from "@/components/stats/ExportMenu";
 import { Skeleton, TableSkeleton } from "@/components/ui/Skeleton";
 import { referralsGap, referralsShown, useReferralRevenue } from "@/hooks/useReferrals";
 import IngestHealthBanner from "@/components/stats/IngestHealthBanner";
-import PerModelKpiGrid from "@/components/stats/PerModelKpiGrid";
+import { DeferredModelGrid, preloadModelGrid } from "@/components/stats/DeferredModelGrid";
 import { usePerModel, useStatsRefresh } from "@/hooks/useStats";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useOptionalUser } from "@/contexts/UserContext";
@@ -38,7 +38,7 @@ import CreatorPerformance from "./CreatorPerformance";
 import { INITIAL_FILTERS, creatorReportsFiltersReducer } from "./creatorReportsFilters";
 import { colsOf } from "./creatorCols";
 import { netMissingNote } from "./netMissingNote";
-import { useCreatorCols } from "./useCreatorCols";
+import { useAeCols, useCreatorCols } from "./useCreatorCols";
 import { DateRangePill, ReportFilters, ShownBySelect } from "./ReportsControls";
 import {
   type Chan, type ColCtx, type Money, type RevResp, type Tab, CHANNELS,
@@ -151,6 +151,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   useTabParam("tab", isTab, setTab);
   const [extrasOpen, setExtrasOpen] = useState(false);
   const [colKeys, setColKeys, retryCols] = useCreatorCols();
+  const aeCols = useAeCols();
   const [perfChan, setPerfChan] = useState<Chan | "all">("all");
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [hideZero, setHideZero] = useState(true);
@@ -364,7 +365,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
     const ctx = ctxFor(c.net);
     const sections: Section[] = [];
     if (c.displays.includes("total")) {
-      const cols = c.allFields ? STAT_COLS.filter((col) => readOf(col, ctx)) : orderedCols;
+      const cols = c.allFields ? STAT_COLS.filter((col) => readOf(col, ctx) && (aeCols || !col.aeOnly)) : orderedCols;
       sections.push({ title: "Total", rows: creatorRows(cols, visibleCreators, ctx) });
     }
     if (c.displays.includes("day")) {
@@ -405,6 +406,8 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
             title={EXTRAS_OVERFLOW_LABEL}
             aria-expanded={extrasOpen}
             aria-controls="creator-reports-extras"
+            onPointerEnter={preloadModelGrid}
+            onFocus={preloadModelGrid}
             onClick={() => setExtrasOpen((v) => !v)}
             className="px-2 py-1.5 rounded-md min-h-7 text-sm"
             style={{ color: "var(--color-fg-dim)", background: "var(--color-bg-elev-1)" }}
@@ -444,7 +447,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
             </span>
           </div>
           {canManageReportData && <div title={EXTRA_LABEL}><IngestHealthBanner /></div>}
-          <div title={EXTRA_LABEL}><PerModelKpiGrid from={fromIso} to={toIso} /></div>
+          <div title={EXTRA_LABEL}><DeferredModelGrid from={fromIso} to={toIso} /></div>
         </section>
       )}
 
@@ -527,7 +530,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           totalGrowth={totalGrowth}
           trendPoints={trendPoints} chanPick={chanPick} setChanPick={setChanPick} channelLines={channelLines}
           from={from} to={to} net={net} buildExport={buildExport} perModel={perModel} visibleCreators={visibleCreators}
-          colKeys={colKeys} setColKeys={setColKeys} retryCols={retryCols} orderedCols={orderedCols} colCtx={colCtx}
+          colKeys={colKeys} setColKeys={setColKeys} retryCols={retryCols} aeCols={aeCols} orderedCols={orderedCols} colCtx={colCtx}
           grossCents={grossCents} netLedger={netLedger} chargebacksCents={cbCents}
           chargebacksView={chargebacksView} referralsGap={refGap}
           referralsShown={refsShown} cur={one.cur} others={others}

@@ -9,7 +9,7 @@ import { RelayError, request } from "@/lib/relay";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { creatorColsQueue, forgetCreatorColsQueue } from "@/lib/creatorColsQueue";
 
-import { shownKeys } from "./creatorCols";
+import { offOk, shownKeys } from "./creatorCols";
 
 const SAVE_DELAY_MS = 600;
 
@@ -38,6 +38,10 @@ function send(qc: QueryClient) {
       queue.inFlight = false;
       send(qc);
     });
+}
+
+export function useAeCols(): boolean {
+  return useAppliedSettings().data?.reports?.spenders_pct === true;
 }
 
 export function useCreatorCols(): [string[], ((next: string[]) => void) | null, (() => void) | null] {
@@ -81,5 +85,6 @@ export function useCreatorCols(): [string[], ((next: string[]) => void) | null, 
   }, [pageHide, save]);
 
   const stored = fresh ? fresh.reports?.creator_cols : cached;
-  return [local ?? shownKeys(stored), fresh ? set : null, failed ? retry : null];
+  const aeOn = (fresh ?? cachedRead.data)?.reports?.spenders_pct === true;
+  return [local ? local.filter(offOk(aeOn)) : shownKeys(stored, aeOn), fresh ? set : null, failed ? retry : null];
 }

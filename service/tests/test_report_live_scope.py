@@ -24,6 +24,7 @@ from db.models import Account, ChatterAccountAccess, Fan, Message, Transaction, 
 
 IDS = fx.seed_two_agencies()
 OWNER = fx.login_owner("agency_a_owner")
+fx.store_blob(IDS["agency_a_owner"], "sales", {"exclude_of_fee": False})
 LIVE, DEAD, OFF, GONE = "7700001", "7700002", "7700003", "7700004"
 CENTS = {LIVE: 1_000, DEAD: 2_000, OFF: 4_000, GONE: 8_000}
 WINDOW = {"from": "2026-10-01", "to": "2026-10-31"}

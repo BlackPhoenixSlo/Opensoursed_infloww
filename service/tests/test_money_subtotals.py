@@ -80,6 +80,8 @@ def _seed() -> int:
 
 EID = _seed()
 OWNER_CLIENT = fx.login_owner("agency_a_owner")
+assert OWNER_CLIENT.put("/admin/settings/sales", json={"exclude_of_fee": False},
+                        params={"effective_from": "1970-01-01T00:00:00Z"}).status_code == 200
 
 
 def _get(path: str, **params) -> dict:

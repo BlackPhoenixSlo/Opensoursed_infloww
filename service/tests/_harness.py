@@ -406,6 +406,38 @@ async def call_route(fn, *args, **kwargs):
     return out
 
 
+async def seed_owed(account_id: str, fans, *, unread=(), muted=()) -> None:
+    from datetime import datetime, timedelta
+    import accounts_admin_api
+    from db.engine import get_session
+    from db.models import Account, Chat, Fan, Message
+    aid, at = str(account_id), datetime.utcnow() - timedelta(minutes=1)
+    async with get_session() as s:
+        if await s.get(Account, aid) is None:
+            s.add(Account(id=aid, nickname=aid))
+        for fid in fans:
+            await s.merge(Fan(account_id=aid, fan_id=fid, is_muted=fid in muted))
+            await s.merge(Message(account_id=aid, fan_id=fid, message_id=fid * 10, direction="in", body="hi",
+                                  created_at=at))
+            await s.merge(Chat(account_id=aid, fan_id=fid, last_message_id=fid * 10, last_message_at=at,
+                               last_message_preview="hi", unread_count=1 if fid in unread else 0))
+        await s.commit()
+    accounts_admin_api._owed_memo.pop(aid, None)
+
+
+def wipe_chats(account_id: str) -> None:
+    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=30)) as con:
+        for table in ("chats", "messages", "fans"):
+            con.execute(f"DELETE FROM {table} WHERE account_id = ?", (str(account_id),))
+        con.commit()
+
+
+async def amber_settled() -> None:
+    while pending := [t for t in asyncio.all_tasks()
+                      if getattr(t.get_coro(), "__qualname__", "") == "_amber_refresh" and not t.done()]:
+        await asyncio.gather(*pending)
+
+
 def unpace_of_writes(fn) -> None:
     kw = fn.__kwdefaults__ or {}
     assert "min_gap_s" in kw, f"{fn.__qualname__} has no min_gap_s keyword default to zero"

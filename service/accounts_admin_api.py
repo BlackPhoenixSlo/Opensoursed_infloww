@@ -495,37 +495,49 @@ async def fold_held_roster_window(account_id: str, me: str, restored: bool = Fal
     if resp is None:
         return None
     window = _fold_registry(account_id, rows, as_of, exclude, me)
-    out = {**_window_roster_counts(window, exclude), "owe_reply": _amber_set(account_id, resp), "as_of": as_of}
+    out = {**_window_roster_counts(window, exclude), "owe_reply": await _amber_set(account_id), "as_of": as_of}
     _roster_last[account_id] = out
     return out
 
 
-def _amber_inputs(aid: str, resp: dict[str, Any]) -> tuple[list[dict], str, frozenset[int], Any]:
-    import badge_reads
-    me, exclude = _amber_ctx[aid]
-    view = badge_reads.unread_set(aid)
-    rows = unread_total_decide.overlay(unread_total_decide.window_rows(resp), badge_reads.arrivals(aid),
-                                       resp.get("asked_at"), me)
-    return rows, me, exclude, None if view is None else view.fans
+OWED_TTL_S = 5.0
+AMBER_SETTLE_S = 1.0
+_owed_memo: dict[str, tuple[float, int, dict[int, int], str]] = {}
+_owe_shown: dict[str, int] = {}
 
 
-def _amber_now(aid: str) -> tuple[list[dict], str, frozenset[int], Any] | None:
-    resp = held_window(aid) or provisional_window(aid)
-    return None if resp is None or aid not in _amber_ctx else _amber_inputs(aid, resp)
+async def owed_counts(aid: str) -> tuple[int, dict[int, int]]:
+    import owed_chats
+    cfg = await split_inbox.config(aid)
+    split = cfg if cfg["group_count"] > 1 else None
+    key = json.dumps(split, sort_keys=True)
+    held = _owed_memo.get(aid)
+    if held is not None and held[3] == key and _time_mod.monotonic() - held[0] < OWED_TTL_S:
+        return held[1], held[2]
+    _owed_memo[aid] = token = (float("-inf"), 0, {}, key)
+    n, by_group = await owed_chats.owed_counts(aid, split)
+    if _owed_memo.get(aid) is token:
+        _owed_memo[aid] = (_time_mod.monotonic(), n, by_group, key)
+    return n, by_group
 
 
-def _amber_set(aid: str, resp: dict[str, Any]) -> int:
-    import amber_shadow
+async def _amber_set(aid: str) -> int:
     import unread_total
-    n = unread_total_decide.amber_count(*_amber_inputs(aid, resp))
-    amber_shadow.mark(aid, lambda: _amber_now(aid))
-    at = resp.get("fetched_at")
-    if unread_total.ENABLED and at is not None:
-        unread_total.set_amber(aid, n, at)
+    try:
+        n, _ = await owed_counts(aid)
+    except Exception:  # noqa: BLE001 — the badge keeps its last count; the next fold recounts
+        log.warning("owe_db_failed account=%s", aid, exc_info=True)
+        return int((_roster_last.get(aid) or {}).get("owe_reply") or 0)
+    if _owe_shown.get(aid) != n:
+        _owe_shown[aid] = n
+        log.info("owe_db_count account=%s n=%d", aid, n)
+    if unread_total.ENABLED:
+        unread_total.set_amber(aid, n, int(_time_mod.time() * 1000))
     return n
 
 
 _amber_ctx: dict[str, tuple[str, frozenset[int]]] = {}
+_amber_due: set[str] = set()
 
 
 def amber_creator_id(aid: str) -> str | None:
@@ -533,22 +545,36 @@ def amber_creator_id(aid: str) -> str | None:
     return None if ctx is None else ctx[0]
 
 
-def amber_refresh(account_id: str) -> int | None:
+def amber_refresh(account_id: str) -> None:
+    import unread_total
+    aid = str(account_id)
+    _owed_memo.pop(aid, None)
+    if aid in _amber_due or aid not in _amber_ctx or not unread_total.ENABLED:
+        return
     try:
-        import unread_total
-        aid = str(account_id)
-        resp = held_window(aid) or provisional_window(aid)
-        if not unread_total.ENABLED or aid not in _amber_ctx or resp is None:
-            return None
-        n = _amber_set(aid, resp)
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _amber_due.add(aid)
+    loop.create_task(_amber_refresh(aid))
+
+
+async def _amber_refresh(aid: str) -> int | None:
+    try:
+        try:
+            await asyncio.sleep(AMBER_SETTLE_S)
+        finally:
+            _amber_due.discard(aid)
+        _owed_memo.pop(aid, None)
+        n = await _amber_set(aid)
         held = relay_cache.peek("roster_count", aid, ())
         if isinstance(held, dict) and held.get("owe_reply") != n:
             relay_cache.patch("roster_count", aid, lambda _ex, v: {**v, "owe_reply": n} if isinstance(v, dict) else v)
         if aid in _roster_last:
             _roster_last[aid] = {**_roster_last[aid], "owe_reply": n}
         return n
-    except Exception:  # noqa: BLE001 — the change already happened; the next trigger re-folds
-        log.warning("amber_refresh_failed account=%s", account_id, exc_info=True)
+    except Exception:  # noqa: BLE001 — the change already happened; the next fold recounts
+        log.warning("owe_db_failed account=%s", aid, exc_info=True)
         return None
 
 
@@ -713,29 +739,28 @@ async def _no_chatter(ids: list[str]) -> list[str]:
 
 
 async def _group_counts(counts: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    import badge_reads
     out: dict[str, dict[str, Any]] = {}
     chatter_id = split_inbox.acting_chatter_id()
-    if chatter_id is None:
-        return out
-    for aid in counts:
-        keep = await split_inbox.filter_for(chatter_id, aid)
-        if keep is None:
+    for aid, count in counts.items():
+        cfg = await split_inbox.config(aid)
+        if cfg["group_count"] <= 1:
             continue
         resp = held_window(aid)
         ctx = _amber_ctx.get(aid)
-        if resp is None or ctx is None:
-            out[aid] = {"unread": 0, "owe_reply": 0, "as_of": 0}
+        window = _window_chats(unread_total_decide.window_rows(resp)) if resp is not None and ctx is not None else None
+        exclude = ctx[1] if ctx is not None else frozenset()
+        _, owed = await owed_counts(aid)
+        groups = {}
+        for g in range(1, cfg["group_count"] + 1):
+            red = {"unread": None} if window is None else _window_roster_counts(
+                [(f, ch) for f, ch in window if split_inbox.group_of(f, cfg) == g], exclude)
+            groups[str(g)] = {**red, "owe_reply": owed.get(g, 0)}
+        keep = await split_inbox.filter_for(chatter_id, aid)
+        if keep is None:
+            out[aid] = {**_red(aid, count), "groups": groups}
             continue
-        me, exclude = ctx
-        rows = [r for r in unread_total_decide.window_rows(resp)
-                if keep((r.get("withUser") or {}).get("id"))]
-        view = badge_reads.unread_set(aid)
-        late = unread_total_decide.overlay(rows, badge_reads.arrivals(aid), resp.get("asked_at"), me)
-        out[aid] = {"unread": _roster_counts_from_rows(rows, exclude)["unread"],
-                    "owe_reply": unread_total_decide.amber_count(late, me, exclude,
-                                                                 None if view is None else view.fans),
-                    "as_of": resp.get("fetched_at") or 0}
+        mine = groups[str(keep.group)]
+        out[aid] = {**mine, "as_of": (resp or {}).get("fetched_at") or 0, "groups": {str(keep.group): mine}}
     return out
 
 

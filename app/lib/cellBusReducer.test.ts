@@ -118,7 +118,7 @@ describe("cellBusReducer", () => {
     expect(blocked(s)).toBe(false);
   });
   it.each([
-    ["unknown", ["all", "model:20"]],
+    ["unknown", ["all", "badges", "model:20"]],
     ["ok", ["all", "badges", "model:20"]],
     ["h1", []],
   ] as const)("model scope with %s protocol plans %j", (proto, scopes) => {

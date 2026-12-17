@@ -48,7 +48,7 @@ const REFUNDS_COL = statCol("refunds");
 export default function CreatorOverview({
   ids, view, totalCents, buckets, prior, growthNow, totalGrowth, trendPoints, chanPick, setChanPick,
   channelLines, from, to, net, buildExport, perModel, visibleCreators, colKeys,
-  setColKeys, retryCols, orderedCols, colCtx, grossCents, netLedger, chargebacksCents, chargebacksView, referralsGap,
+  setColKeys, retryCols, aeCols, orderedCols, colCtx, grossCents, netLedger, chargebacksCents, chargebacksView, referralsGap,
   referralsShown, cur, others,
 }: {
   ids: { summary: string; trends: string; channel: string; breakdown: string; stats: string; ledger: string };
@@ -61,7 +61,7 @@ export default function CreatorOverview({
   perModel: { isPending: boolean; isError: boolean }; visibleCreators: PerModelRow[];
   colKeys: string[]; setColKeys: ((next: string[]) => void) | null;
   retryCols?: (() => void) | null;
-  orderedCols: readonly StatCol[]; colCtx: ColCtx; grossCents: number;
+  aeCols: boolean; orderedCols: readonly StatCol[]; colCtx: ColCtx; grossCents: number;
   netLedger: Partial<Record<(typeof LEDGER_ROWS)[number], number>>;
   chargebacksCents: number; chargebacksView: View;
   referralsGap: ReferralsGap;
@@ -228,7 +228,7 @@ export default function CreatorOverview({
         <h2 id={ids.stats} className="text-xl font-medium leading-[1.2]" style={{ color: "var(--color-fg)" }}>
           Creator statistics
         </h2>
-        <CustomMetricsPill keys={colKeys} onChange={setColKeys} onRetry={retryCols} />
+        <CustomMetricsPill keys={colKeys} onChange={setColKeys} onRetry={retryCols} aeOn={aeCols} />
         <ExportMenu fileName={`creator-reports_${from ?? ""}_${to ?? ""}`} sheet="Creator reports"
           displays={["total", "day"]} fields net={net} build={buildExport} className="self-start" />
       </div>

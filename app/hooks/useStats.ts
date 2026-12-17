@@ -249,6 +249,17 @@ export interface PerModelRevenueByKind {
   custom: number;
 }
 
+export interface ModelCardSnapshotData {
+  profile: OfProfile | null;
+  active_fans: number | null;
+  new_fans: number | null;
+  profile_at: string | null;
+  active_at: string | null;
+  new_fans_at: string | null;
+  coverage: "complete" | "missing" | "unsupported";
+  refreshing: boolean;
+}
+
 export interface PerModelRow {
   account_id: string;
   display_name: string | null;
@@ -283,6 +294,7 @@ export interface PerModelRow {
   of_new_sub_conversion_pct: number | null;
   of_renew_on: number | null;
   of_renew_on_pct: number | null;
+  card?: ModelCardSnapshotData;
 }
 
 export interface PerModelResp {
@@ -296,18 +308,28 @@ const ZERO_MODEL_KIND: PerModelRevenueByKind = {
   ppv: 0, post: 0, tip: 0, subscription: 0, rebill: 0, custom: 0,
 };
 
+function perModelUrl(from: string | null, to: string | null, { engagement = false, cards = false, refresh = false } = {}) {
+  const qs = dateParams(from, to);
+  const parts: string[] = [];
+  if (engagement) parts.push("engagement=true");
+  if (cards) parts.push("cards=true");
+  if (refresh) parts.push("refresh=true");
+  const extra = parts.length ? `${qs ? "&" : "?"}${parts.join("&")}` : "";
+  return `/admin/stats/per-model${qs}${extra}`;
+}
+
+export function fetchPerModelCardsRefresh(from: string | null, to: string | null): Promise<PerModelResp> {
+  return acrossCells<PerModelResp>(perModelUrl(from, to, { cards: true, refresh: true }), mergePerModel, BG_CTX);
+}
+
 export function usePerModel(
   from: string | null, to: string | null,
-  { engagement = false, enabled = true }: { engagement?: boolean; enabled?: boolean } = {},
+  { engagement = false, cards = false, enabled = true }: { engagement?: boolean; cards?: boolean; enabled?: boolean } = {},
 ) {
   return useQuery<PerModelResp>({
-    queryKey: ["stats", "per-model", from, to, engagement],
+    queryKey: cards ? ["stats", "per-model", from, to, engagement, "cards"] : ["stats", "per-model", from, to, engagement],
     enabled,
-    queryFn: () => {
-      const qs = dateParams(from, to);
-      const extra = engagement ? `${qs ? "&" : "?"}engagement=true` : "";
-      return acrossCells<PerModelResp>(`/admin/stats/per-model${qs}${extra}`, mergePerModel, BG_CTX);
-    },
+    queryFn: () => acrossCells<PerModelResp>(perModelUrl(from, to, { engagement, cards }), mergePerModel, BG_CTX),
     select: (data) => ({
       ...data,
       per_model: (data.per_model ?? []).map((m) => ({

@@ -19,6 +19,7 @@ import auth
 import chatters
 import cell_mode
 import etag_wire
+import model_card_snapshot
 import of_wire_slim
 import permissions
 import platforms
@@ -332,11 +333,18 @@ async def run_screen(request: Request, response: Response, reads: list[Read], un
 
 
 async def _slim_dashboard_profile(srv) -> Any:
-    return of_wire_slim.slim_identity_me(await srv.users_me())
+    slim = of_wire_slim.slim_identity_me(await srv.users_me())
+    try:
+        model_card_snapshot.capture_profile_bg(srv._current_aid(), slim)
+    except Exception:
+        pass
+    return slim
 
 
 async def _slim_dashboard_sub_counts(aid: str, srv) -> Any:
-    return of_wire_slim.slim_sub_counts(await _cached("screen_sub_counts", aid, (), srv.of_subscription_counts_all))
+    slim = of_wire_slim.slim_sub_counts(await _cached("screen_sub_counts", aid, (), srv.of_subscription_counts_all))
+    model_card_snapshot.capture_active_fans_bg(aid, slim)
+    return slim
 
 
 async def _slim_dashboard_new_fans(aid: str, srv, from_: str | None, to: str | None) -> Any:

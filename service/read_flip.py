@@ -471,11 +471,10 @@ def _apply_amber_arrival(aid: str, fan: int, kind: str, at: int,
         import unread_total_decide as utd
 
         badge_reads.note_arrival(aid, fan, kind, at)
-        if row_change is None:
-            return
-        arrivals = badge_reads.arrivals(aid).get(fan, {})
-        if max(arrivals.items(), key=utd.arrival_order, default=None) == (kind, at):
-            chat_window.patch_window(aid, {fan: row_change})
+        if row_change is not None:
+            arrivals = badge_reads.arrivals(aid).get(fan, {})
+            if max(arrivals.items(), key=utd.arrival_order, default=None) == (kind, at):
+                chat_window.patch_window(aid, {fan: row_change})
         accounts_admin_api.amber_refresh(aid)
     except Exception:
         log.warning("amber move failed account=%s fan=%s kind=%s", aid, fan, kind, exc_info=True)

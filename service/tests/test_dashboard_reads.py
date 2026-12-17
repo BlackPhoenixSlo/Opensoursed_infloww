@@ -28,6 +28,8 @@ def _mirror(chatter: str, owner: str) -> int:
 EMP_A = _mirror("chatter_a", "agency_a_owner")
 EMP_B = _mirror("chatter_b", "agency_b_owner")
 fx.store_blob(IDS["agency_a_owner"], "roles", {"enforce": False})
+for _owner in ("agency_a_owner", "agency_b_owner"):
+    fx.store_blob(IDS[_owner], "sales", {"exclude_of_fee": False})
 
 OWNER_A = fx.login_owner("agency_a_owner")
 OWNER_B = fx.login_owner("agency_b_owner")

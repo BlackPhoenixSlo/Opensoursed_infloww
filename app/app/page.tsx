@@ -9,7 +9,7 @@ import DashboardHeader, {
 } from "@/components/home/DashboardHeader";
 import { MyShiftsCard } from "@/components/home/ShiftCards";
 import CellDownNote from "@/components/cells/CellDownNote";
-import PerModelKpiGrid from "@/components/stats/PerModelKpiGrid";
+import { DeferredModelGrid } from "@/components/stats/DeferredModelGrid";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
 import { EmptyState, IfCard } from "@/components/ui/infloww";
 import { useUser } from "@/contexts/UserContext";
@@ -131,7 +131,7 @@ function PerModelExtra() {
       <h2 id="dash-extra-title" title={EXTRA_LABEL} className="text-[16px] font-medium text-fg-dim">
         {EXTRA_LABEL}
       </h2>
-      {ready ? <PerModelKpiGrid from={from} to={to} /> : null}
+      <DeferredModelGrid from={from} to={to} enabled={ready} deferUntilNear />
     </section>
   );
 }

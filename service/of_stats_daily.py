@@ -99,6 +99,25 @@ async def _upsert(account_id: str, cols: dict[str, dict[str, int]], now: datetim
     return len(days)
 
 
+def fetch_new_fans_blocking(client, first: date, last: date) -> tuple[dict[str, int] | None, int | None]:
+    start, end = f"{first.isoformat()} 00:00:00", f"{last.isoformat()} 23:59:59"
+    reply = client.subscribers_chart(start=start, end=end, by=None)
+    if not isinstance(reply, dict):
+        return None, None
+    pts = of_stats_parse.points(reply.get("subscribes"), first, last)
+    hdr = reply.get("subscribers")
+    header_total = (int(hdr) if isinstance(hdr, (int, float)) and not isinstance(hdr, bool)
+                    and hdr == int(hdr) and hdr >= 0 else None)
+    return pts, header_total
+
+
+async def save_new_fans_days(account_id: str, days: dict[str, int], *, now: datetime | None = None) -> int:
+    if not account_id or not days:
+        return 0
+    ts = now or datetime.utcnow()
+    return await _upsert(account_id, {"new_fans": days}, ts)
+
+
 def fetch_earnings_blocking(client, first: date, last: date) -> dict[str, dict[str, tuple[int, int, int]]] | None:
     reply = client.earnings_chart(start=f"{first.isoformat()} 00:00:00", end=f"{last.isoformat()} 23:59:59",
                                   filter=[f"{c}_{m}" for c in (*EARNINGS, TOTAL) for m in ("count", "amount")])

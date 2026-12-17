@@ -462,4 +462,38 @@ def case_a_sale_near_midnight_in_another_zone_is_counted_once_on_its_local_day()
         stats._report_prefs = real
 
 
+def case_t1_subscribers_chart_unfiltered_vs_by_new_semantics():
+    import of_wire_slim
+
+    fixtures = [
+        ("free_no_renewals",
+         {"subscribers": 5, "subscribes": pts({"2026-10-01": 2, "2026-10-02": 3})},
+         {"subscribers": 5, "subscribes": pts({"2026-10-01": 2, "2026-10-02": 3})},
+         5, 5, True),
+        ("paid_renewal_heavy",
+         {"subscribers": 11, "subscribes": pts({"2026-10-01": 4, "2026-10-02": 7})},
+         {"subscribers": 3, "subscribes": pts({"2026-10-01": 1, "2026-10-02": 2})},
+         11, 3, False),
+        ("zero_activity",
+         {"subscribers": 0, "subscribes": pts({"2026-10-01": 0, "2026-10-02": 0})},
+         {"subscribers": 0, "subscribes": pts({"2026-10-01": 0, "2026-10-02": 0})},
+         0, 0, True),
+        ("header_absent_falls_back_to_points",
+         {"subscribes": pts({"2026-10-01": 3, "2026-10-02": 4})},
+         {"subscribes": pts({"2026-10-01": 3, "2026-10-02": 4})},
+         7, 7, True),
+    ]
+    d1, d2 = datetime(2026, 10, 1).date(), datetime(2026, 10, 2).date()
+    for name, unfiltered, by_new, want_card, want_by_new, same in fixtures:
+        slim = of_wire_slim.slim_new_fans(unfiltered)
+        card_val = (slim["subscribers"] if isinstance(slim.get("subscribers"), int)
+                    else sum(int(pt["count"]) for pt in slim.get("subscribes", [])))
+        pts_unfiltered = osd._points(unfiltered.get("subscribes"), d1, d2)
+        pts_new = osd._points(by_new.get("subscribes"), d1, d2)
+        assert card_val == want_card, (name, card_val, want_card)
+        assert sum(pts_unfiltered.values()) == want_card, (name, pts_unfiltered)
+        assert sum(pts_new.values()) == want_by_new, (name, pts_new)
+        assert (sum(pts_new.values()) == card_val) is same, name
+
+
 _harness.run()

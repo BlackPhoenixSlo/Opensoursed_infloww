@@ -119,6 +119,7 @@ JOBS = {
     "pump-supervisor": ("model", "registry", "one WS pump per Creator with a session dir"),
     "tx-ingest-supervisor": ("model", "db", "per-Creator ledger ingest"),
     "tx-ingest-fast-poll": ("model", "db", "per-Creator purchase poll from live_account_ids"),
+    "model-card-refresh": ("model", "db", "per-Creator model card snapshot refresh"),
     "of-stats-daily": ("model", "db", "per-Creator OF stats snapshot"),
     "automation-exec": ("model", "db", "drains due automation jobs for every Creator in the DB"),
     "chat-sweep-cadence": ("model", "registry", "per-Creator chat sweep"),
@@ -127,7 +128,6 @@ JOBS = {
     "shared-refresher": ("model", "db", "per-Creator shared fetch refresher"),
     "boot-warm": ("model", "db", "per-Creator boot warm of restored Creators from live_account_ids; reads OF, writes only "
                   "this process's relay_cache"),
-    "amber-shadow": ("model", "none", "shadow DB owe-reply count beside the window count; reads only this Cell's chats/messages/fans"),
     "owe-verify": ("model", "registry", "idle peeks of DB-owed chats per Creator with a live socket; reads/writes only this Cell's chats/messages/fans"),
     "badge-reads": ("model", "registry", "per-Creator unread badge"),
     "full-ai-catchup-boot": ("model", "db", "per-Creator Full AI catch-up after boot"),

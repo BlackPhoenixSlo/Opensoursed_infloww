@@ -115,6 +115,8 @@ _CLASSIFY_TABLE = [
     ("post, foreign subType", dict(_POST, subType="stream_purchased"), "other"),
     ("post, no fan", {k: v for k, v in _POST.items() if k != "user"}, "other"),
     ("post, no url", dict(_POST, replacePairs={}), "other"),
+    ("unlock, no chat link", {"id": 6, "type": "paided_message", "text": "unlocked", "user": {"id": 78}}, "unlock"),
+    ("unlock, foreign subType", dict(_REAL, subType="subscriber_pay_for_post", user={"id": 79}), "unlock"),
     ("favorited", dict(_REAL, type="favorited"), "other"),
     ("None", None, "other"),
     ("str", "", "other"),
@@ -467,13 +469,36 @@ class _Req:
         return False
 
 
-async def case_pop_up_window_is_ten_minutes() -> None:
-    for n, (age_min, want) in enumerate(((9, 1), (11, 0))):
-        fan, msg = 5607 + n, 991107 + n
+async def case_pop_up_window_is_thirty_minutes() -> None:
+    for n, (age_min, want) in enumerate(((11, 1), (29, 1), (31, 0))):
+        fan, msg = 5620 + n, 991120 + n
         await _seed(msg_id=msg, fan_id=fan)
-        got = await _poll_watched(_fresh_notif(900107 + n, fan_id=fan, msg_id=msg, age_s=age_min * 60))
+        got = await _poll_watched(_fresh_notif(900120 + n, fan_id=fan, msg_id=msg, age_s=age_min * 60))
         assert len(got) == want, f"{age_min} min old sale: want {want} pop-up, got {got}"
         assert await _is_paid(msg, fan), f"{age_min} min: still flips is_paid"
+
+
+async def case_post_buy_and_linkless_unlock_announce() -> None:
+    import ownership
+    when = datetime.now(timezone.utc).isoformat()
+    post = {**_POST, "id": 900201, "createdAt": when}
+    unlock = {"id": 900202, "type": "paided_message", "createdAt": when, "text": "unlocked",
+              "user": {"id": 5701}, "replacePairs": {"{AMOUNT}": "$4.00"}}
+    real = ownership.try_stamp_post
+
+    async def _stamp(*_a, **_k):
+        return {"stamped": 0, "resolved": True}
+    ownership.try_stamp_post = _stamp
+    try:
+        got = [f["purchase_notified"] for f in await _poll_watched(post) + await _poll_watched(unlock)]
+        again = await _poll_watched(post)
+    finally:
+        ownership.try_stamp_post = real
+    assert [(g["notif_id"], g["fan_id"], g["amount_cents"]) for g in got] == [
+        ("900201", 77, 1000), ("900202", 5701, 400)], got
+    assert got[0]["post_id"] == 123456 and "message_id" not in got[0], got[0]
+    assert "message_id" not in got[1] and "post_id" not in got[1], got[1]
+    assert again == [], f"a re-seen post buy stays silent, got {again}"
 
 
 async def case_late_flip_pokes_followup_without_pop_up() -> None:
@@ -484,11 +509,11 @@ async def case_late_flip_pokes_followup_without_pop_up() -> None:
     real = automation_executor.poke_rule
     automation_executor.poke_rule = lambda acc, kind: poked.append((acc, kind))
     try:
-        got = await _poll_watched(_fresh_notif(900109, fan_id=fan, msg_id=msg, age_s=30 * 60))
+        got = await _poll_watched(_fresh_notif(900109, fan_id=fan, msg_id=msg, age_s=45 * 60))
     finally:
         automation_executor.poke_rule = real
-    assert got == [], f"a 30 min old sale must not pop up, got {got}"
-    assert poked == [(_ACC, "purchase_followup")], f"a 30 min old flip must poke the follow-up, got {poked}"
+    assert got == [], f"a 45 min old sale must not pop up, got {got}"
+    assert poked == [(_ACC, "purchase_followup")], f"a 45 min old flip must poke the follow-up, got {poked}"
 
 
 def _ringed(notif_id: str) -> int:
@@ -974,7 +999,8 @@ _harness.run(
     case_name_is_coerced_at_the_wire_edge,
     case_a_buy_with_nobody_watching_pings_when_a_tab_arrives,
     case_an_all_scope_tab_counts_as_somebody_watching,
-    case_pop_up_window_is_ten_minutes,
+    case_pop_up_window_is_thirty_minutes,
+    case_post_buy_and_linkless_unlock_announce,
     case_late_flip_pokes_followup_without_pop_up,
     case_unheard_polls_ring_the_sale_once,
     case_a_reconnect_replays_an_unheard_sale_once,

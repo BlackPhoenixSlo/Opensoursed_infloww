@@ -1,21 +1,25 @@
 "use client";
 
 
-import { memo, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { Badge, Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { fmtCents, fmtDateShort, fmtInt, fmtPrice, money } from "@/lib/format";
 import { AccountAvatarPicture, type AvatarHealth } from "@/components/ui/AccountAvatarPicture";
 import { useAccounts } from "@/hooks/useAccounts";
-import { useScreen } from "@/lib/screenBundle";
 import type { AccountMeta } from "@/lib/relay";
 import { accountPlatform } from "@/lib/platform";
 import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivity";
 import {
+  fetchPerModelCardsRefresh,
   useAccountProfile,
   useOfSubscriberCounts,
   useOfNewFans,
   usePerModel,
+  type ModelCardSnapshotData,
+  type OfProfile,
   type PerModelRow,
   type PerModelResp,
 } from "@/hooks/useStats";
@@ -45,14 +49,54 @@ export function ofReadState(
   return { live: conn === null, conn };
 }
 
+const RECHECK_MS = [3_000, 10_000, 30_000] as const;
+
 function PerModelKpiGrid({ from, to }: Props) {
-  useScreen({ kind: "dashboard", from, to });
-  const q = usePerModel(from, to);
+  const qc = useQueryClient();
+  const q = usePerModel(from, to, { cards: true });
   const accountsQ = useAccounts();
+  const [refreshingManual, setRefreshingManual] = useState(false);
+  const recheckIdx = useRef(0);
   const accountById = useMemo(
     () => new Map((accountsQ.data?.accounts ?? []).map((a) => [a.id, a])),
     [accountsQ.data?.accounts],
   );
+
+  const data: PerModelResp | undefined = q.data;
+  const models = data?.per_model ?? [];
+  const anyRefreshing = models.some((m) => m.card?.refreshing);
+
+  useEffect(() => {
+    recheckIdx.current = 0;
+  }, [from, to]);
+
+  useEffect(() => {
+    if (!anyRefreshing) {
+      recheckIdx.current = 0;
+      return;
+    }
+    const delay = RECHECK_MS[recheckIdx.current];
+    if (delay === undefined) return;
+    const id = window.setTimeout(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      recheckIdx.current += 1;
+      void q.refetch();
+    }, delay);
+    return () => window.clearTimeout(id);
+  }, [anyRefreshing, data, q]);
+
+  const onRefreshCards = useCallback(async () => {
+    setRefreshingManual(true);
+    recheckIdx.current = 0;
+    try {
+      const next = await fetchPerModelCardsRefresh(from, to);
+      qc.setQueryData(["stats", "per-model", from, to, false, "cards"], next);
+    } catch {
+      void q.refetch();
+    } finally {
+      setRefreshingManual(false);
+    }
+  }, [from, to, qc, q]);
 
   if (q.isError) {
     return (
@@ -62,13 +106,11 @@ function PerModelKpiGrid({ from, to }: Props) {
     );
   }
 
-  const data: PerModelResp | undefined = q.data;
-  const models = data?.per_model ?? [];
   const activeUnavail = data?.active_subs_source === "unavailable";
 
   if (q.isPending) {
     const skeletons = accountsQ.data?.accounts ?? [];
-    const count = skeletons.length || 3;
+    const count = Math.min(skeletons.length || 3, 6);
     return (
       <section className="space-y-3">
         <header className="flex items-center justify-between">
@@ -101,9 +143,22 @@ function PerModelKpiGrid({ from, to }: Props) {
     <section className="space-y-3">
       <header className="flex items-center justify-between">
         <h2 className="text-sm font-medium text-fg">Per-model KPIs</h2>
-        <span className="text-xs text-fg-dim">
-          {models.length} model{models.length === 1 ? "" : "s"}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-fg-dim">
+            {models.length} model{models.length === 1 ? "" : "s"}
+          </span>
+          <button
+            type="button"
+            aria-label="Refresh model cards"
+            title="Refresh model cards"
+            disabled={refreshingManual || q.isFetching}
+            onClick={() => void onRefreshCards()}
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-bg-elev-1 px-2 py-1 text-xs text-fg-dim hover:text-fg disabled:opacity-50"
+          >
+            <RefreshCw size={12} className={cn((refreshingManual || anyRefreshing) && "animate-spin")} aria-hidden />
+            Refresh
+          </button>
+        </div>
       </header>
       <div
         className={cn(
@@ -150,7 +205,7 @@ function MetricsLegend() {
 
 function SkeletonModelCard({ account }: { account: AccountMeta | null }) {
   return (
-    <Card className="p-4 space-y-3">
+    <Card className="p-4 space-y-3 [content-visibility:auto] [contain-intrinsic-size:auto_240px]">
       <div className="flex items-start gap-3">
         {account ? (
           <ModelAvatar account={account} health={NO_READ} />
@@ -182,26 +237,92 @@ function SkeletonModelCard({ account }: { account: AccountMeta | null }) {
   );
 }
 
-const ModelCard = memo(function ModelCard({ m, activeUnavail, from, to, account, accountsPending, accountsError }: {
+type ModelCardProps = {
   m: PerModelRow; activeUnavail: boolean; from: string | null; to: string | null;
   account: AccountMeta | undefined; accountsPending: boolean; accountsError: boolean;
+};
+
+const ModelCard = memo(function ModelCard(props: ModelCardProps) {
+  if (props.m.card !== undefined) {
+    return <SnapshotModelCard {...props} card={props.m.card} />;
+  }
+  return <LegacyModelCard {...props} />;
+});
+
+function SnapshotModelCard({ m, card, activeUnavail, account, accountsPending, accountsError }: ModelCardProps & {
+  card: ModelCardSnapshotData;
 }) {
-  const kinds = m.revenue_by_kind;
-  const pending = m.pending_by_kind;
+  const of = ofReadState(account, { isPending: accountsPending, isError: accountsError });
+  const offline = of?.conn ?? null;
+  const p = card.profile;
+  const paid = offline ? isPaidPage(m, null) : p ? isPaidPage(m, p) : card.refreshing ? null : isPaidPage(m, null);
+  return (
+    <ModelCardView
+      m={m}
+      activeUnavail={activeUnavail}
+      color={account?.color}
+      offline={offline}
+      profile={p}
+      profileSettled={!card.refreshing || p !== null}
+      hasOfId={!!of?.live && p !== null}
+      paid={paid}
+      totalFans={card.active_fans}
+      countsPending={card.refreshing && card.active_fans == null}
+      newFans={card.coverage === "unsupported" ? null : card.new_fans}
+      newFansPending={card.coverage === "missing" && card.refreshing && card.new_fans == null}
+    />
+  );
+}
+
+function LegacyModelCard({ m, activeUnavail, from, to, account, accountsPending, accountsError }: ModelCardProps) {
   const of = ofReadState(account, { isPending: accountsPending, isError: accountsError });
   const ofId = of?.live ? m.account_id : null;
   const offline = of?.conn ?? null;
-  const color = account?.color;
   const platform = account ? accountPlatform(account) : "unknown";
   const profile = useAccountProfile(ofId);
-  const p = profile.data;
+  const p = profile.data ?? null;
   // Paid/free badge stays indeterminate until the OF profile settles, else the revenue fallback paints a guess that flips.
   const paid = offline ? isPaidPage(m, null) : profile.isPending ? null : isPaidPage(m, p);
   // Live OF fan count is the real total: our DB fans roster only holds fans we've chatted with.
   const counts = useOfSubscriberCounts(ofId);
-  const totalFans = counts.data?.active ?? null;
   const newFansQ = useOfNewFans(ofId, from, to, platform);
-  const newFans = newFansQ.data ?? null;
+  return (
+    <ModelCardView
+      m={m}
+      activeUnavail={activeUnavail}
+      color={account?.color}
+      offline={offline}
+      profile={p}
+      profileSettled={!profile.isPending}
+      hasOfId={!!ofId}
+      paid={paid}
+      totalFans={counts.data?.active ?? null}
+      countsPending={counts.isPending}
+      newFans={newFansQ.data ?? null}
+      newFansPending={newFansQ.isPending}
+    />
+  );
+}
+
+function ModelCardView({
+  m, activeUnavail, color, offline, profile: p, profileSettled, hasOfId, paid,
+  totalFans, countsPending, newFans, newFansPending,
+}: {
+  m: PerModelRow;
+  activeUnavail: boolean;
+  color?: string | null;
+  offline: Connectivity | null;
+  profile: OfProfile | null;
+  profileSettled: boolean;
+  hasOfId: boolean;
+  paid: boolean | null;
+  totalFans: number | null;
+  countsPending: boolean;
+  newFans: number | null;
+  newFansPending: boolean;
+}) {
+  const kinds = m.revenue_by_kind;
+  const pending = m.pending_by_kind;
   const ltvDenom = paid === true ? m.new_subs_count : newFans;
   const ltvCents =
     ltvDenom && ltvDenom > 0 ? Math.round(m.total_revenue_cents / ltvDenom) : null;
@@ -211,10 +332,10 @@ const ModelCard = memo(function ModelCard({ m, activeUnavail, from, to, account,
   const handle = p?.username ? `@${p.username}` : null;
 
   return (
-    <Card className="p-4 space-y-3">
+    <Card className="p-4 space-y-3 [content-visibility:auto] [contain-intrinsic-size:auto_240px]">
       <div className="flex items-start gap-3">
         <ModelAvatar account={{ id: m.account_id, nickname: headline, color }}
-          health={ofId ? { profile: p ?? null, settled: !profile.isPending } : NO_READ} />
+          health={hasOfId ? { profile: p, settled: profileSettled } : NO_READ} />
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-fg truncate flex items-center gap-2">
             <span className="truncate">{headline}</span>
@@ -277,7 +398,7 @@ const ModelCard = memo(function ModelCard({ m, activeUnavail, from, to, account,
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 pt-2 border-t border-border text-sm">
         <Kpi
           label="Fans"
-          value={totalFans == null ? (counts.isPending && !offline ? "…" : "—") : fmtInt(totalFans)}
+          value={totalFans == null ? (countsPending && !offline ? "…" : "—") : fmtInt(totalFans)}
           muted={totalFans == null}
           title="Current fans subscribed to this model — OF's own count (subscribers.active), the same audience a mass message reaches. Not our chat DB, which only holds fans we've messaged."
         />
@@ -290,7 +411,7 @@ const ModelCard = memo(function ModelCard({ m, activeUnavail, from, to, account,
         ) : (
           <Kpi
             label="New fans (30d)"
-            value={newFans == null ? (newFansQ.isPending && !offline ? "…" : "—") : fmtInt(newFans)}
+            value={newFans == null ? (newFansPending && !offline ? "…" : "—") : fmtInt(newFans)}
             muted={newFans == null}
             title="New fans in the selected window (default last 30 days) — OF's own Statistics > Subscriptions count (subscriber series, free-inclusive)."
           />
@@ -316,7 +437,7 @@ const ModelCard = memo(function ModelCard({ m, activeUnavail, from, to, account,
       </dl>
     </Card>
   );
-});
+}
 
 const NO_READ: AvatarHealth = { profile: null, settled: false };
 

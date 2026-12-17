@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import aliased
 
 from automations._skiplist import OF_RESTRICTED_REASON
@@ -11,6 +12,7 @@ OWED_WINDOW = timedelta(days=7)
 
 def owed_filter(stmt, now: datetime):
     muted = aliased(Fan)
+    later = aliased(Message)
     return stmt.join(
         Message,
         (Message.account_id == Chat.account_id) & (Message.fan_id == Chat.fan_id)
@@ -22,6 +24,12 @@ def owed_filter(stmt, now: datetime):
         Message.direction == "in",
         Message.is_unsent.is_(False),
         Message.is_tip.is_(False),
+        # A reply sent from the OF app while our socket was down lands later without moving last_message_id.
+        ~exists(select(later.message_id).where(
+            later.account_id == Chat.account_id, later.fan_id == Chat.fan_id,
+            later.created_at >= Chat.last_message_at, later.message_id > Chat.last_message_id,
+            later.direction == "out",
+        ).correlate(Chat)),
         ~exists(select(muted.fan_id).where(
             muted.account_id == Chat.account_id, muted.fan_id == Chat.fan_id,
             muted.is_muted.is_(True) | muted.of_gone_at.isnot(None),
@@ -31,3 +39,19 @@ def owed_filter(stmt, now: datetime):
             SkipList.reason == OF_RESTRICTED_REASON,
         ).correlate(Chat)),
     )
+
+
+async def owed_counts(account_id: str, split: dict[str, Any] | None = None) -> tuple[int, dict[int, int]]:
+    import split_inbox
+    from db.engine import get_session
+    group = split_inbox.group_sql(Chat.fan_id, split) if split is not None else None
+    cols = (group.label("g"), func.count()) if group is not None else (func.count(),)
+    q = owed_filter(select(*cols).select_from(Chat).where(Chat.account_id == str(account_id)), datetime.utcnow())
+    if group is not None:
+        q = q.group_by("g")
+    async with get_session() as s:
+        rows = (await s.execute(q)).all()
+    if group is None:
+        return int(rows[0][0]), {}
+    by_group = {int(g): int(n) for g, n in rows}
+    return sum(by_group.values()), by_group

@@ -115,6 +115,23 @@ def parse_post_purchase(n: Any) -> dict[str, Any] | None:
     }
 
 
+def parse_unlock(n: Any) -> dict[str, Any] | None:
+    if not isinstance(n, dict) or str(n.get("type") or "") not in _PAID_TYPES or parse_purchase(n):
+        return None
+    pairs = n.get("replacePairs") if isinstance(n.get("replacePairs"), dict) else {}
+    user = n.get("user") if isinstance(n.get("user"), dict) else {}
+    fan_id = _int_or_zero(user.get("id")) or _int_or_zero(pairs.get("{RELATED_USER_ID}"))
+    if not fan_id:
+        return None
+    return {
+        "notif_id": n.get("id"),
+        "fan_id": fan_id,
+        "amount_cents": _parse_amount_cents(pairs.get("{AMOUNT}") or pairs.get("{PRICE}")),
+        "created_at": n.get("createdAt"),
+        "name": pairs.get("{NAME}"),
+    }
+
+
 def _notified_time(created_at: Any) -> datetime | None:
     raw = str(created_at or "").strip()
     try:
@@ -183,8 +200,8 @@ def note_poll_tier(account_id: str, tier: str) -> None:
     _LAST_POLL_TIER[str(account_id)] = tier
 
 
-# Owner decision: an older sale is still in the notification box, a pop-up past 10 min is noise. Also bounds re-alerts after a restart.
-_ANNOUNCE_MAX_AGE_S = 10 * 60
+# Owner 2026-12-17: a slow-tier poll finds sales past 10 min, which must still pop; the cap bounds re-alerts after a restart.
+_ANNOUNCE_MAX_AGE_S = 30 * 60
 _FOLLOWUP_MAX_AGE_S = 2 * 60 * 60
 
 
@@ -222,8 +239,12 @@ def _msg_key(account_id: str, notif_id: Any) -> _NotifKey:
     return _NotifKey("msg", str(account_id), None if notif_id is None else str(notif_id))
 
 
+def _sale_key(account_id: str, p: dict[str, Any]) -> _NotifKey:
+    return _NotifKey("post", str(account_id), None if p["notif_id"] is None else str(p["notif_id"])) if "post_id" in p else _msg_key(account_id, p["notif_id"])
+
+
 async def _broadcast_purchase(account_id: str, p: dict[str, Any], *, source: str = "poll") -> bool:
-    key = _msg_key(account_id, p["notif_id"])
+    key = _sale_key(account_id, p)
     tier = _LAST_POLL_TIER.get(str(account_id))
     # Unconditional, even with nobody watching: the WS sends no ledger row, so this is the only money bust before the ledger.
     relay_cache.invalidate_money_feeds(str(account_id))
@@ -233,7 +254,8 @@ async def _broadcast_purchase(account_id: str, p: dict[str, Any], *, source: str
             "purchase_notified": {
                 "notif_id": str(p["notif_id"]),
                 "fan_id": int(p["fan_id"]),
-                "message_id": int(p["message_id"]),
+                **({"message_id": int(p["message_id"])} if p.get("message_id") else {}),
+                **({"post_id": int(p["post_id"])} if p.get("post_id") else {}),
                 "amount_cents": int(p["amount_cents"] or 0),
                 "created_at": p.get("created_at"),
                 "name": (str(p["name"]) if p.get("name") else None),
@@ -251,20 +273,20 @@ async def _broadcast_purchase(account_id: str, p: dict[str, Any], *, source: str
 
 
 async def _announce(account_id: str, p: dict[str, Any], *, source: str) -> None:
-    key = _msg_key(account_id, p["notif_id"])
+    key = _sale_key(account_id, p)
     if not _should_announce(key, p["created_at"]):
         return
     if await _broadcast_purchase(account_id, p, source=source):
         _remember(_ANNOUNCED_NOTIFS, key)
         at = _notified_time(p["created_at"])
         # OF stamps createdAt to the whole minute, so lag_s reads up to 60 s high.
-        log.info("purchase_announce account=%s fan=%s msg=%s notif=%s source=%s lag_s=%s",
-                 account_id, p["fan_id"], p["message_id"], p["notif_id"], source,
+        log.info("purchase_announce account=%s fan=%s msg=%s post=%s notif=%s source=%s lag_s=%s",
+                 account_id, p["fan_id"], p.get("message_id"), p.get("post_id"), p["notif_id"], source,
                  int((datetime.utcnow() - at).total_seconds()) if at else None)
 
 
 async def announce_live(account_id: str, n: Any) -> None:
-    parsed = parse_purchase(n)
+    parsed = parse_purchase(n) or parse_post_purchase(n) or parse_unlock(n)
     if parsed and parsed["amount_cents"] > 0 and str(parsed["notif_id"] or "").strip():
         await _announce(account_id, parsed, source="live")
 
@@ -295,6 +317,8 @@ def classify(n: Any) -> str:
         return "chat_purchase"
     if parse_post_purchase(n):
         return "post_purchase"
+    if parse_unlock(n):
+        return "unlock"
     return "other"
 
 
@@ -335,10 +359,12 @@ async def _apply_chat(account_id: str, n: Any, out: dict[str, int],
 
 
 async def _apply_post(account_id: str, client: Any, n: Any,
-                      out: dict[str, int]) -> None:
+                      out: dict[str, int], *, announce: bool) -> None:
     post = parse_post_purchase(n)
     assert post, "classify said post_purchase"
     out["posts"] += 1
+    if announce and post["amount_cents"] > 0:
+        await _announce(account_id, post, source="poll")
     key = _NotifKey("post", str(account_id), post["notif_id"])
     if _is_done(key):
         out["known"] += 1
@@ -365,7 +391,11 @@ async def _handle_items(account_id: str, client: Any, items: list,
             if await _apply_chat(account_id, n, out, announce=announce):
                 fresh_purchase = True
         elif kind == "post_purchase":
-            await _apply_post(account_id, client, n, out)
+            await _apply_post(account_id, client, n, out, announce=announce)
+        elif kind == "unlock" and announce:
+            unlock = parse_unlock(n)
+            if unlock and unlock["amount_cents"] > 0:
+                await _announce(account_id, unlock, source="poll")
     if fresh_purchase:
         # Lazy: the executor is heavy.
         from automation_executor import poke_rule

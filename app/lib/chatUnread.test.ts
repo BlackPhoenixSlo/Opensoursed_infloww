@@ -31,7 +31,7 @@ describe("excludedFromBadges / countsAsUnread", () => {
   });
 });
 
-describe("owesReply (the Relay's amber_count rule)", () => {
+describe("owesReply (the Relay's owed_filter rule)", () => {
   const ME = 999;
   const chat = (extra: Record<string, unknown> = {}, from: number = 5) =>
     ({ withUser: { id: 5 }, hasUnread: false, unreadMessagesCount: 0, isMutedNotifications: false,

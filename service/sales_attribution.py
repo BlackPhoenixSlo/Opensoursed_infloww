@@ -91,7 +91,7 @@ def rules_for(sales: dict[str, Any], time_tracking_on: bool) -> Rules:
         messages, posts_tips, subscriptions = (
             "converters" if r == "shift" else r for r in asked)
     return Rules(messages, posts_tips, subscriptions, not time_tracking_on and "shift" in asked,
-                 sales.get("exclude_welcome") is True, sales.get("exclude_of_fee") is True,
+                 sales.get("exclude_welcome") is True, sales.get("exclude_of_fee") is not False,
                  attribution.get("converters_window_seconds", tx_rollup.CONVERTERS_WINDOW_DEFAULT_S))
 
 

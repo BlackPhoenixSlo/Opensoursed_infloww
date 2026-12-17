@@ -5,7 +5,7 @@ import { RETRY_MAX_MS, RETRY_MIN_MS, type Link, type Scope } from "@/lib/eventBu
 
 export type Proto = "ok" | "h1" | "unknown";
 
-// "" is a cached/bfcache entry, not a protocol: unknown opens streams rather than banner a working h2 page.
+// "" is a cached/bfcache entry, not a protocol: unknown opens every stream (badges too) rather than banner a working h2 page or miss a Cell's alerts.
 export function protoOf(nextHop: string | null | undefined): Proto {
   if (!nextHop) return "unknown";
   return /^h[23]/.test(nextHop) ? "ok" : "h1";
@@ -22,7 +22,7 @@ export function planStreams(m: CellMap, scope: Scope, proto: Proto): Planned[] {
     const accounts = m.accounts.filter((a) => a.cell === cell).map((a) => a.account_id);
     if (one === null) out.push({ cell, scope: "all", accounts });
     else if (accounts.includes(one)) out.push({ cell, scope, accounts: [one] });
-    else if (proto === "ok" && accounts.length) out.push({ cell, scope: "badges", accounts });
+    else if (accounts.length) out.push({ cell, scope: "badges", accounts });
   }
   return out;
 }

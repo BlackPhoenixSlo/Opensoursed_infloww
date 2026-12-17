@@ -292,6 +292,8 @@ async def per_model(
     to: str | None = Query(None),
     account_id: str | None = Query(None),
     engagement: bool = Query(False),
+    cards: bool = Query(False),
+    refresh: bool = Query(False),
 ) -> dict[str, Any]:
     """Per-OF-model KPIs for the stats dashboard. Returns one row per
     account in the window (defaults: last 30 days UTC), sorted by total
@@ -368,9 +370,14 @@ async def per_model(
         now.date(),
     )
     tables = _PER_MODEL_ENGAGEMENT_TABLES if engagement else _PER_MODEL_TABLES
+    want_cards = cards is True
+    want_refresh = refresh is True
     hit, cached = read_cache.get(tables, cache_key, account_id=scope_aid, ttl_s=ttl_s)
     if hit:
-        return copy.deepcopy(cached)
+        out = copy.deepcopy(cached)
+        if want_cards:
+            await _attach_cards(out, start.date(), end.date(), force_refresh=want_refresh)
+        return out
     st = read_cache.stamp(tables, account_id=scope_aid)
 
     async with get_session() as ss:
@@ -511,4 +518,39 @@ async def per_model(
     }
     if not pending_failed:
         read_cache.store(tables, cache_key, copy.deepcopy(out), st, account_id=scope_aid, ttl_s=ttl_s)
+    if want_cards:
+        await _attach_cards(out, start.date(), end.date(), force_refresh=want_refresh)
     return out
+
+
+async def _attach_cards(
+    out: dict[str, Any], first: Any, last: Any, *, force_refresh: bool = False,
+) -> None:
+    import model_card_refresh
+    import model_card_snapshot
+    import platforms
+
+    rows = out.get("per_model") or []
+    row_ids = [r["account_id"] for r in rows if r.get("account_id")]
+    if not row_ids:
+        return
+    snaps = await model_card_snapshot.load_snapshots(row_ids)
+    unsup = {aid for aid in row_ids if platforms.lacks_reason(aid, "subscribers_chart") is not None}
+    nf_map = await model_card_snapshot.window_new_fans(
+        row_ids, first, last, snapshots=snaps, unsupported_ids=unsup,
+    )
+    await model_card_refresh.enqueue_stale(row_ids, snapshots=snaps, force=force_refresh)
+    for row in rows:
+        aid = row["account_id"]
+        snap = snaps.get(aid)
+        nf_val, cov = nf_map.get(aid, (None, "missing"))
+        row["card"] = {
+            "profile": snap["profile"] if snap else None,
+            "active_fans": snap["active_fans"] if snap else None,
+            "new_fans": nf_val,
+            "profile_at": snap["profile_at"] if snap else None,
+            "active_at": snap["active_at"] if snap else None,
+            "new_fans_at": snap["today_at"] if snap else None,
+            "coverage": cov,
+            "refreshing": model_card_refresh.is_refreshing(aid),
+        }

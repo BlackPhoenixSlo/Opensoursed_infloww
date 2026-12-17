@@ -198,7 +198,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/stats", "/admin/reports", "/admin/left-creators", "/admin/backup", "/admin/tips-list", "/admin/top-tippers", "/api/of/v2/payouts",
       "/api/of/v2/earnings", "/api/of/v2/payments", "/api/of/v2/streaks", "/api/of/v2/fans-activity",
       "/api/of/v2/init", "/api/of/v2/users/me/stats", "/api/of/v2/users/me/profile/stats", "/api/of/v2/insights"],
-     ["of-stats-daily"], []),
+     ["of-stats-daily", "model-card-refresh"], []),
     ("Sales ingest", None, "Works per Creator, as today.", ["/admin/ingest", "/admin/roster"],
      ["tx-ingest-supervisor", "tx-ingest-fast-poll"], []),
     ("Creator settings", None, "Works per Creator, as today.",

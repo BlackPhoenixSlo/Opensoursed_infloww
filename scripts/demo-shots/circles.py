@@ -18,7 +18,11 @@ def roster_count(rows: list[dict[str, Any]], me: str) -> dict[str, int]:
         fan = (r.get("withUser") or {}).get("id")
         if not decide.excluded_from_badges(fan, r, frozenset()) and decide.of_counts(r):
             unread += 1
-    return {"unread": unread, "owe_reply": decide.amber_count(rows, me, frozenset(), None)}
+    owe = sum(1 for r in rows if not int(r.get("unreadMessagesCount") or 0)
+              and str(((r.get("lastMessage") or {}).get("fromUser") or {}).get("id")) not in ("None", str(me))
+              and r.get("isMutedNotifications") is not True
+              and not decide.excluded_from_badges((r.get("withUser") or {}).get("id"), r, frozenset()))
+    return {"unread": unread, "owe_reply": owe}
 
 
 def waiting_since(rows: list[dict[str, Any]]) -> int | None:

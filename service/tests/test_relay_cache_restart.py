@@ -300,7 +300,7 @@ def _fingerprint() -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
-SHAPE_BY_VERSION = {1: "ca8ea2c01a6265cc"}
+SHAPE_BY_VERSION = {1: "cdb8c343e256616a"}
 
 
 async def case_window_shape_change_needs_a_version_bump():

@@ -23,9 +23,25 @@ vi.mock("@/lib/relay", async (importOriginal) => {
   return { ...mod, relay: { ...mod.relay, get: vi.fn(async () => ({})), post: vi.fn(async () => ({})) } };
 });
 
-afterEach(cleanup);
+let mockGranted: Set<string> | null = null;
+vi.mock("./useGrantedPages", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./useGrantedPages")>(),
+  useGrantedPages: () => mockGranted,
+}));
+
+afterEach(() => { cleanup(); mockGranted = null; });
 
 describe("HeaderCreate", () => {
+  it.each([
+    ["all pages granted", null, true],
+    ["Smart Messages granted", new Set(["/inbox", "/growth/smart-messages"]), true],
+    ["chatter without Smart Messages", new Set(["/inbox"]), false],
+  ])("+ tile: %s", (_, granted, shown) => {
+    mockGranted = granted;
+    renderWithProviders(<HeaderCreate />, makeTestQueryClient());
+    expect(!!screen.queryByRole("button", { name: "Create message" })).toBe(shown);
+  });
+
   it("the + tile opens the Create message pop-up with mass and automated cards", async () => {
     const client = makeTestQueryClient();
     client.setQueryData(ownerAccountsQuery("hc-owner").queryKey, {

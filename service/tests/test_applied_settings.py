@@ -556,6 +556,16 @@ def case_scripts_sequences_only_needs_the_host_env():
         os.environ.pop("SCRIPTS_SEQUENCES_ONLY", None)
 
 
+def case_spenders_pct_needs_the_host_env():
+    os.environ.pop("REPORTS_SPENDERS_PCT", None)
+    assert "spenders_pct" not in _applied(OWNER_B)["reports"]
+    os.environ["REPORTS_SPENDERS_PCT"] = "1"
+    try:
+        assert _applied(OWNER_B)["reports"]["spenders_pct"] is True
+    finally:
+        os.environ.pop("REPORTS_SPENDERS_PCT", None)
+
+
 def case_ppv_levels_needs_the_host_env():
     os.environ.pop("MANUAL_PPV_LEVELS", None)
     assert "ppv_levels" not in _applied(OWNER_B)["messaging"]

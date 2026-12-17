@@ -188,7 +188,7 @@ describe("PerModelKpiGrid on a Fansly Creator, which lacks the subscribers chart
     renderWithProviders(<PerModelKpiGrid from={FROM} to={TO} />, client);
     await screen.findByText("Fansly Free");
     await screen.findByText("Fansly Paid");
-    await waitFor(() => expect(kpi("live", "New fans (30d)")).toBe("9"));
+    await waitFor(() => expect(kpi("live", "New fans (30d)")).toBe("7"));
     await waitFor(() => expect(within(card("flfree")).getByText("free")).toBeInTheDocument());
 
     expect(kpi("flfree", "New fans (30d)")).toBe("—");
@@ -234,5 +234,170 @@ describe("ofReadState", () => {
     expect(offline(undefined)).toEqual({ live: false, label: "Not connected", tone: "muted" });
     expect(ofReadState(undefined, { isPending: false, isError: true })).toEqual({ live: true, conn: null });
     expect(ofReadState(ACCOUNTS[1], { isPending: true, isError: true })).toEqual({ live: true, conn: null });
+  });
+});
+
+describe("PerModelKpiGrid T1 golden output across platforms", () => {
+  const FROM = "2026-10-26T07:00:00.000Z";
+  const TO = "2026-11-02T07:59:59.999Z";
+  const PLATFORMS: AccountMeta[] = [
+    { id: "of-free", platform: "onlyfans", has_session: true, is_active: true, proxy_down: false },
+    { id: "of-paid", platform: "onlyfans", has_session: true, is_active: true, proxy_down: false },
+    { id: "of-zero", platform: "onlyfans", has_session: true, is_active: true, proxy_down: false },
+    { id: "fl-free", platform: "fansly", has_session: true, is_active: true, proxy_down: false },
+    { id: "fv-free", platform: "fanvue", has_session: true, is_active: true, proxy_down: false },
+    { id: "pv-free", platform: "privacy", has_session: true, is_active: true, proxy_down: false },
+  ];
+  const PROFILES: Record<string, object> = {
+    "of-free": { id: "of-free", name: "OF Free", username: "offree", subscribePrice: 0 },
+    "of-paid": { id: "of-paid", name: "OF Paid", username: "ofpaid", subscribePrice: 12.99 },
+    "of-zero": { id: "of-zero", name: "OF Zero", username: "ofzero", subscribePrice: 0 },
+    "fl-free": { id: "fl-free", name: "Fansly Free", username: "flfree", subscribePrice: 0 },
+    "fv-free": { id: "fv-free", name: "Fanvue Free", username: "fvfree", subscribePrice: 0 },
+    "pv-free": { id: "pv-free", name: "Privacy Free", username: "pvfree", subscribePrice: 0 },
+  };
+  const COUNTS: Record<string, number> = {
+    "of-free": 100, "of-paid": 200, "of-zero": 0, "fl-free": 50, "fv-free": 80, "pv-free": 40,
+  };
+  const CHARTS: Record<string, number> = { "of-free": 10, "of-paid": 25, "of-zero": 0, "fv-free": 8 };
+  const kpi = (id: string, label: string) =>
+    within(card(id)).getByText(label).closest("div")!.querySelector("dd")!.textContent;
+
+  it("matches golden KPI values and zero-vs-unavailable semantics on all platforms", async () => {
+    forgetScreenBundles();
+    accounts = async () => jsonRes({ accounts: PLATFORMS, active_account_id: null });
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const u = new URL(String(url), "http://localhost");
+      const id = new Headers(init?.headers).get("X-Account-Id") ?? "";
+      if (u.pathname === "/admin/stats/per-model") {
+        return jsonRes({
+          per_model: [
+            row("of-free", 5000),
+            { ...row("of-paid", 10000), new_subs_count: 5 },
+            row("of-zero", 0),
+            row("fl-free", 2500),
+            row("fv-free", 4000),
+            row("pv-free", 2000),
+          ],
+        });
+      }
+      if (u.pathname === "/admin/accounts") return accounts();
+      if (u.pathname === "/api/of/v2/users/me") return jsonRes(PROFILES[id]);
+      if (u.pathname === "/api/of/v2/subscriptions/count/all") return jsonRes({ subscribers: { active: COUNTS[id] } });
+      if (u.pathname === "/api/of/v2/subscriptions/subscribers/chart") return jsonRes({ subscribers: CHARTS[id] ?? 0 });
+      return jsonRes({ detail: "unmocked" }, 404);
+    });
+
+    renderWithProviders(<PerModelKpiGrid from={FROM} to={TO} />);
+    await screen.findByText("OF Free");
+    await waitFor(() => expect(kpi("fv-free", "New fans (30d)")).toBe("8"));
+    await waitFor(() => expect(kpi("of-zero", "Fans")).toBe("0"));
+
+    expect([kpi("of-free", "Fans"), kpi("of-free", "New fans (30d)"), kpi("of-free", "LTV"), kpi("of-free", "ARPU")])
+      .toEqual(["100", "10", "$5", "$0.50"]);
+    expect([kpi("of-paid", "Fans"), kpi("of-paid", "New subs"), kpi("of-paid", "LTV"), kpi("of-paid", "ARPU")])
+      .toEqual(["200", "5", "$20", "$0.50"]);
+    expect([kpi("of-zero", "Fans"), kpi("of-zero", "New fans (30d)"), kpi("of-zero", "LTV"), kpi("of-zero", "ARPU")])
+      .toEqual(["0", "0", "—", "—"]);
+    expect([kpi("fl-free", "Fans"), kpi("fl-free", "New fans (30d)"), kpi("fl-free", "LTV"), kpi("fl-free", "ARPU")])
+      .toEqual(["50", "—", "—", "$0.50"]);
+    expect([kpi("fv-free", "Fans"), kpi("fv-free", "New fans (30d)"), kpi("fv-free", "LTV"), kpi("fv-free", "ARPU")])
+      .toEqual(["80", "8", "$5", "$0.50"]);
+    expect([kpi("pv-free", "Fans"), kpi("pv-free", "New fans (30d)"), kpi("pv-free", "LTV"), kpi("pv-free", "ARPU")])
+      .toEqual(["40", "—", "—", "$0.50"]);
+    expect(ofReads().filter(([path, id]) => path === "/api/of/v2/subscriptions/subscribers/chart" && (id === "fl-free" || id === "pv-free"))).toEqual([]);
+  });
+});
+
+describe("PerModelKpiGrid T6/T8 snapshot rendering and manual refresh", () => {
+  const FROM = "2026-10-26T07:00:00.000Z";
+  const TO = "2026-11-02T07:59:59.999Z";
+  const kpi = (id: string, label: string) =>
+    within(card(id)).getByText(label).closest("div")!.querySelector("dd")!.textContent;
+
+  it("renders DB snapshots with zero browser OF calls and supports manual refresh=true", async () => {
+    const requested: string[] = [];
+    let refreshed = false;
+    fetchMock.mockImplementation(async (url: string) => {
+      const u = new URL(String(url), "http://localhost");
+      requested.push(u.pathname + u.search);
+      if (u.pathname === "/admin/accounts") return accounts();
+      if (u.pathname === "/admin/stats/per-model") {
+        if (u.searchParams.get("refresh") === "true") refreshed = true;
+        return jsonRes({
+          per_model: [{
+            ...row("live", 5000),
+            card: {
+              profile: { id: "live", name: "Live Snap", username: "livesnap", subscribePrice: 0 },
+              active_fans: refreshed ? 125 : 100,
+              new_fans: refreshed ? 12 : 10,
+              profile_at: "2026-12-17T10:00:00Z",
+              active_at: "2026-12-17T10:00:00Z",
+              new_fans_at: "2026-12-17T10:00:00Z",
+              coverage: "complete",
+              refreshing: false,
+            },
+          }],
+        });
+      }
+      return jsonRes({ detail: "unmocked" }, 404);
+    });
+
+    renderWithProviders(<PerModelKpiGrid from={FROM} to={TO} />);
+    await screen.findByText("Live Snap");
+    expect([kpi("live", "Fans"), kpi("live", "New fans (30d)"), kpi("live", "LTV"), kpi("live", "ARPU")])
+      .toEqual(["100", "10", "$5", "$0.50"]);
+    expect(ofReads()).toEqual([]);
+    expect(requested.some((p) => p.includes("cards=true"))).toBe(true);
+    expect(requested.some((p) => p.startsWith("/admin/screens/dashboard"))).toBe(false);
+
+    const btn = screen.getByRole("button", { name: "Refresh model cards" });
+    await act(async () => {
+      btn.click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(kpi("live", "Fans")).toBe("125"));
+    expect(kpi("live", "New fans (30d)")).toBe("12");
+    expect(requested.some((p) => p.includes("refresh=true"))).toBe(true);
+    expect(ofReads()).toEqual([]);
+  });
+
+  it("schedules a bounded 3s DB recheck when any card reports refreshing=true", async () => {
+    const timeouts: number[] = [];
+    const origSetTimeout = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+      if (typeof ms === "number" && ms >= 1000) timeouts.push(ms);
+      return origSetTimeout(fn, ms, ...args);
+    }) as typeof setTimeout);
+    try {
+      fetchMock.mockImplementation(async (url: string) => {
+        const u = new URL(String(url), "http://localhost");
+        if (u.pathname === "/admin/accounts") return accounts();
+        if (u.pathname === "/admin/stats/per-model") {
+          return jsonRes({
+            per_model: [{
+              ...row("live", 5000),
+              card: {
+                profile: { id: "live", name: "Live Snap", username: "livesnap", subscribePrice: 0 },
+                active_fans: null,
+                new_fans: null,
+                profile_at: null,
+                active_at: null,
+                new_fans_at: null,
+                coverage: "missing",
+                refreshing: true,
+              },
+            }],
+          });
+        }
+        return jsonRes({ detail: "unmocked" }, 404);
+      });
+      renderWithProviders(<PerModelKpiGrid from={FROM} to={TO} />);
+      await screen.findByText("Live Snap");
+      await waitFor(() => expect(timeouts).toContain(3000));
+      expect(ofReads()).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -1,16 +1,35 @@
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_KEYS, colsOf, hiddenCols, moveCol, shownKeys, toggleCol } from "./creatorCols";
-import { STAT_COLS } from "./reportsMath";
+import { STAT_COLS, statCol } from "./reportsMath";
+
+const PUBLIC_DEFAULTS = DEFAULT_KEYS.filter((k) => k !== "spendersPercent");
 
 describe("shownKeys", () => {
   it.each([
-    [null, DEFAULT_KEYS],
-    [undefined, DEFAULT_KEYS],
+    [null, PUBLIC_DEFAULTS],
+    [undefined, PUBLIC_DEFAULTS],
     [[], []],
     [["ppvsSent", "tips"], ["ppvsSent", "tips"]],
     [["gone", "tips", "tips"], ["tips"]],
+    [["spendersPercent", "tips"], ["tips"]],
   ])("%j → %j", (stored, want) => expect(shownKeys(stored as string[] | null)).toEqual(want));
+
+  it("AE host keeps Spenders %", () => {
+    expect(shownKeys(null, true)).toEqual(DEFAULT_KEYS);
+    expect(shownKeys(["spendersPercent"], true)).toEqual(["spendersPercent"]);
+  });
+});
+
+describe("Spenders %", () => {
+  const v = statCol("spendersPercent").v!;
+  const ctx = { hours: 0, agencyCents: 0, net: false };
+  it.each([
+    [25, 100, 25],
+    [3, 0, null],
+    [3, null, null],
+  ])("%d spenders / %j active → %j", (spenders, active, want) =>
+    expect(v({ spenders_count: spenders, active_subs_count: active } as Parameters<typeof v>[0], ctx)).toBe(want));
 });
 
 describe("toggleCol", () => {
@@ -37,4 +56,6 @@ it("colsOf keeps the given order; hiddenCols the capture's", () => {
   expect(colsOf(["ppvsSent", "tips"]).map((c) => c.key)).toEqual(["ppvsSent", "tips"]);
   const hidden = hiddenCols(DEFAULT_KEYS).map((c) => c.key);
   expect(hidden).toEqual(STAT_COLS.filter((c) => !c.show).map((c) => c.key));
+  expect(hiddenCols([]).map((c) => c.key)).not.toContain("spendersPercent");
+  expect(hiddenCols([], true).map((c) => c.key)).toContain("spendersPercent");
 });

@@ -169,6 +169,7 @@ def _ticks() -> dict:
     import img_api
     import link_prewarm
     import notifications_api
+    import model_card_refresh
     import of_stats_daily
     import proxy_health
     import purchase_poll
@@ -185,7 +186,6 @@ def _ticks() -> dict:
     import ultra_run
     import vault_collect
     import vault_upload
-    import amber_shadow
     import owe_verify
     from automation_executor import _drain_due_jobs_once
     from automations import auto_mute_never_buyers, full_ai_catchup
@@ -219,12 +219,12 @@ def _ticks() -> dict:
         "tx-ingest-supervisor": transaction_ingest.supervisor_cycle,
         "tx-ingest-fast-poll": fast_poll,
         "of-stats-daily": lambda: of_stats_daily.tick(pause_s=0),
+        "model-card-refresh": model_card_refresh.tick,
         "automation-exec": _drain_due_jobs_once,
         "chat-sweep-cadence": sweep_cadence.tick,
         "auto-mute-cadence": auto_mute_never_buyers.tick,
         "shared-refresher": shared_refresher.tick,
         "badge-reads": badge_reads.tick,
-        "amber-shadow": amber_shadow.tick,
         "owe-verify": owe_verify.tick,
         "full-ai-catchup-boot": full_ai_catchup.boot,
         "push-send": push_send._prune_sent,

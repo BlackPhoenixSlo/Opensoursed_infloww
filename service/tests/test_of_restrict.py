@@ -184,10 +184,8 @@ async def case_roster_fold_excludes_restricted():
     ]
     out = accounts_admin_api._roster_counts_from_rows(rows, exclude={1, 2})
     assert out == {"unread": 2}, out
-    assert unread_total_decide.amber_count(rows, me, {1, 2}, None) == 1
     base = accounts_admin_api._roster_counts_from_rows(rows)
     assert base == {"unread": 3}, base
-    assert unread_total_decide.amber_count(rows, me, set(), None) == 2
 
 
 async def case_chats_rows_annotated_from_registry():

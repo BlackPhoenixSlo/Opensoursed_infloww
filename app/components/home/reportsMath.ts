@@ -93,6 +93,7 @@ export interface StatCol {
   avg?: true;
   extra?: boolean;
   fmt?: "usd" | "int" | "pct" | "dur";
+  aeOnly?: boolean;
   v?: (m: PerModelRow, c: ColCtx) => number | null;
   netV?: (m: PerModelRow, c: ColCtx) => number | null;
 }
@@ -150,6 +151,8 @@ export const STAT_COLS: readonly StatCol[] = [
   { key: "activeFans", title: "Active fans", width: 230, show: true, utc: true, fmt: "int", v: (m) => m.active_subs_count },
   { key: "changeInExpiredFanCount", title: "Change in expired fan count", width: 345, show: false, utc: true },
   { key: "numberOfSpender", title: "Number of spenders", width: 260, show: true, fmt: "int", v: (m) => m.spenders_count },
+  { key: "spendersPercent", title: "Spenders %", width: 200, show: true, fmt: "pct", aeOnly: true,
+    v: (m) => (m.active_subs_count ? (100 * m.spenders_count) / m.active_subs_count : null) },
   { key: "avgSpendPerSpender", title: "Avg spend per spender", width: 263, show: true, fmt: "usd", avg: true, v: (m) => m.avg_spend_per_spender_cents },
   { key: "avgSpendPerTransaction", title: "Avg spend per transaction", width: 280, show: false, fmt: "usd", avg: true, v: (m) => m.avg_spend_per_transaction_cents },
   { key: "totalNumberOfFans", title: "Total number of fans", width: 300, show: false, utc: true },

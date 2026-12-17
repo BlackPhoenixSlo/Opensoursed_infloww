@@ -880,6 +880,7 @@
  "mass_runs":{"scope":"model","why":"has account_id","hint":{"models":true,"schema":true,"account_col":true,"fks":["account_id->accounts","funnel_id->mass_message_funnels","started_by_employee_id->employees"],"rule":"account_col"}},
  "message_media":{"scope":"model","why":"has account_id","hint":{"models":true,"schema":true,"account_col":true,"fks":["account_id->messages","fan_id->messages","message_id->messages"],"rule":"account_col"}},
  "messages":{"scope":"model","why":"has account_id","hint":{"models":true,"schema":true,"account_col":true,"fks":["mass_run_id->mass_runs","sent_by_employee_id->employees","unsent_by_employee_id->employees"],"rule":"account_col"}},
+ "model_card_snapshot":{"scope":"model","why":"has account_id","hint":{"models":true,"schema":true,"account_col":true,"fks":["account_id->accounts"],"rule":"account_col"}},
  "nudge_state":{"scope":"model","why":"has account_id","hint":{"models":true,"schema":true,"account_col":true,"rule":"account_col"}},
  "of_consent_accepts":{"scope":"model","why":"has account_id","hint":{"models":true,"schema":true,"account_col":true,"rule":"account_col"}},
  "of_earnings_daily":{"scope":"model","why":"has account_id","hint":{"models":true,"schema":true,"account_col":true,"fks":["account_id->accounts"],"rule":"account_col"}},
@@ -979,7 +980,6 @@
 "jobs":{
  "account-purge-resume":{"scope":"cell_local","iterates":"db","why":"finishes this Relay's pending removed-Creator purges (account_purges)","hint":{"kind":"task","rule":"named"}},
  "agency-copy-poll":{"scope":"cell_local","iterates":"none","why":"data Cell long-polls control for the Agency copy; writes only copied tables and cell_meta","hint":{"kind":"task","rule":"named"}},
- "amber-shadow":{"scope":"model","iterates":"none","why":"shadow DB owe-reply count beside the window count; reads only this Cell's chats/messages/fans","hint":{"kind":"task","rule":"named"}},
  "audit-retention-evictor":{"scope":"cell_local","iterates":"none","why":"row retention on this DB","hint":{"kind":"task","rule":"named"}},
  "auto-mute-cadence":{"scope":"model","iterates":"registry","why":"per-Creator auto-mute sweep","hint":{"kind":"task","rule":"named"}},
  "automation-exec":{"scope":"model","iterates":"db","why":"drains due automation jobs for every Creator in the DB","hint":{"kind":"task","rule":"named"}},
@@ -1031,6 +1031,7 @@
  "leak-watch-sync":{"scope":"agency","iterates":"db","why":"pushes each Agency's Leak watches to the removal service; runs on the Control cell only (leak_tracker.jobs_on)","hint":{"kind":"task","rule":"named"}},
  "leak-watch-tombstones":{"scope":"agency","iterates":"db","why":"lands each Agency's Leak watch deletes at the removal service; runs on the Control cell only (leak_tracker.jobs_on)","hint":{"kind":"task","rule":"named"}},
  "link-figures-prewarm":{"scope":"model","iterates":"registry","why":"per-Creator link figures","hint":{"kind":"task","rule":"named"}},
+ "model-card-refresh":{"scope":"model","iterates":"db","why":"per-Creator model card snapshot refresh","hint":{"kind":"task","rule":"named"}},
  "of-learned-words":{"scope":"cell_local","iterates":"db","why":"reloads this DB's words OF refused into this process","hint":{"kind":"task","rule":"named"}},
  "of-stats-daily":{"scope":"model","iterates":"db","why":"per-Creator OF stats snapshot","hint":{"kind":"task","rule":"named"}},
  "online-ids-warm":{"scope":"model","iterates":"db","why":"per-Creator online fans warm read from live_account_ids","hint":{"kind":"task","rule":"named"}},

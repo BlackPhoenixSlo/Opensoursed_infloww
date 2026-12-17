@@ -410,6 +410,9 @@ export function arrivedMs(createdAt: unknown, now: number): number {
   return typeof createdAt === "string" && createdAt ? Date.parse(toUtcIso(createdAt)) || now : now;
 }
 
+const asFanId = (v: unknown): FanId | undefined =>
+  typeof v === "number" ? (isValidFanId(v) ? v : undefined) : typeof v === "string" ? fanIdFromParam(v) ?? undefined : undefined;
+
 const NEW_SUBSCRIBER_CODES: readonly unknown[] = ["new_subscriber", "new_subscriber_trial"];
 
 export function toastArrival(aid: string, raw: unknown, now = relayNow()): Arrival | null {
@@ -446,14 +449,10 @@ export function toastArrival(aid: string, raw: unknown, now = relayNow()): Arriv
     relatedAvatarObj?.c50 ||
     (typeof relatedUser?.avatar === "string" ? relatedUser.avatar : undefined);
 
-  const relatedIdRaw = relatedUser?.id ?? (fromReplId ? Number(fromReplId) : undefined);
-  const relatedId =
-    typeof relatedIdRaw === "number" && Number.isFinite(relatedIdRaw)
-      ? relatedIdRaw
-      : undefined;
+  const relatedId = asFanId(relatedUser?.id) ?? asFanId(fromReplId);
 
   const user: NotificationUser = {
-    id: relatedId ?? fromUser?.id,
+    id: relatedId ?? asFanId(fromUser?.id),
     name:
       (typeof relatedUser?.name === "string" ? relatedUser.name : undefined) ||
       fromReplName ||

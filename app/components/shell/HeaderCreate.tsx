@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 
 import { HEADER_TILE, HEADER_TILE_ICON } from "@/components/shell/headerTile";
+import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 
 const popUpMod = lazyModule(() => import("./HeaderCreatePopUp"));
@@ -12,6 +13,8 @@ export function HeaderCreate() {
   const [open, setOpen] = useState(false);
   const [used, setUsed] = useState(false);
   const mod = useLazyModule(popUpMod, used);
+  const granted = useGrantedPages();
+  if (granted !== null && !granted.has("/growth/smart-messages")) return null;
   return (
     <>
       <button

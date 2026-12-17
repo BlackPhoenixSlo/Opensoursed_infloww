@@ -20,7 +20,7 @@ const puts = () => calls().filter((c) => c.method === "PUT");
 
 const DEFAULTS = {
   exclude_welcome: false,
-  exclude_of_fee: false,
+  exclude_of_fee: true,
   multi_employee_shift: false,
   attribution: { messages: "shift", posts_tips: "shift", subscriptions_chatter_opt_in: false, converters_window_seconds: 3600 },
 };
@@ -82,9 +82,9 @@ describe("SalesSettingsTab", () => {
     expect(save().closest('[data-settings="panel-header"]')).not.toBeNull();
   });
 
-  it("with an empty stored blob, every toggle is off, both radios are Shift schedule, and Save sends the defaults", async () => {
+  it("with an empty stored blob, only the OnlyFans fee toggle is on, both radios are Shift schedule, and Save sends the defaults", async () => {
     await mountLoaded();
-    expect(switches().map(([, on]) => on)).toEqual(["false", "false", "false"]);
+    expect(switches().map(([, on]) => on)).toEqual(["false", "true", "false"]);
     expect(checkedIn("Messages")).toEqual(["Shift schedule"]);
     expect(checkedIn("Posts and Tips")).toEqual(["Shift schedule"]);
     expect(screen.getByRole("checkbox", { name: "Opt in to chatters" })).not.toBeChecked();
@@ -95,18 +95,18 @@ describe("SalesSettingsTab", () => {
   });
 
   it.each([
-    ["Exclude welcome messages", "exclude_welcome"],
-    ["Exclude the 20% OnlyFans fee", "exclude_of_fee"],
-    ["Multiple employees per shift", "multi_employee_shift"],
-  ])("the %s toggle flips and Save carries only its key as true", async (label, key) => {
+    ["Exclude welcome messages", "exclude_welcome", true],
+    ["Exclude the 20% OnlyFans fee", "exclude_of_fee", false],
+    ["Multiple employees per shift", "multi_employee_shift", true],
+  ])("the %s toggle flips and Save carries only its key as %s", async (label, key, flipped) => {
     await mountLoaded();
     const toggle = screen.getByRole("switch", { name: label });
     fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toHaveAttribute("aria-checked", String(flipped));
     fireEvent.click(save());
 
     await waitFor(() => expect(puts()).toHaveLength(1));
-    expect(puts()[0].body).toEqual({ ...DEFAULTS, [key]: true });
+    expect(puts()[0].body).toEqual({ ...DEFAULTS, [key]: flipped });
   });
 
   it("clicking Message sender then Save sends one PUT carrying every key with attribution.messages sender", async () => {
@@ -172,7 +172,7 @@ describe("SalesSettingsTab", () => {
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(puts()[0].body).toEqual({
       exclude_welcome: false,
-      exclude_of_fee: false,
+      exclude_of_fee: true,
       multi_employee_shift: false,
       attribution: { messages: "sender", posts_tips: "shift", subscriptions_chatter_opt_in: false,
         converters_window_seconds: 3600 },

@@ -1,6 +1,7 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
-import { alertInScope, alertShows, gateWhy, isCardAlert, type AlertArrival, type AlertCtx } from "./moneyAlertGate";
+import { alertInScope, alertShows, fanInPickedSplit, gateWhy, isCardAlert, type AlertArrival, type AlertCtx } from "./moneyAlertGate";
 
 const ctx = (over: Partial<AlertCtx> = {}): AlertCtx => ({
   activeIds: new Set(["a", "b", "off-group"]),
@@ -71,5 +72,27 @@ describe("gateWhy", () => {
     const c = ctx({ activeIds: new Set(["1"]), targets: ["1"], inGroup: () => false });
     expect(gateWhy(c, { aid: "2", money: true, fanId: 5 })).toBe("scope");
     expect(gateWhy(c, { aid: "1", money: true, fanId: 5 })).toBe("inbox");
+  });
+});
+
+describe("fanInPickedSplit", () => {
+  const qc = (cached: unknown, fetched: () => Promise<unknown>) =>
+    ({ getQueryData: () => cached, fetchQuery: fetched }) as unknown as QueryClient;
+  const unused = () => Promise.reject(new Error("unused"));
+  const two = { account_id: "a", config: { group_count: 2, assignments: {} } };
+  it.each([
+    ["even fan, pick 1", 4, true],
+    ["odd fan, pick 1", 5, false],
+  ] as const)("cached config: %s → %s", (_n, fan, want) => {
+    expect(fanInPickedSplit(qc(two, unused), { a: 1 }, "a", fan)).toBe(want);
+  });
+  it("no pick: shows without reading", () => {
+    expect(fanInPickedSplit(qc(undefined, unused), {}, "a", 5)).toBe(true);
+  });
+  it("config read fails: fails open", async () => {
+    await expect(fanInPickedSplit(qc(undefined, () => Promise.reject(new Error("502"))), { a: 1 }, "a", 5)).resolves.toBe(true);
+  });
+  it("config read succeeds: still splits", async () => {
+    await expect(fanInPickedSplit(qc(undefined, () => Promise.resolve(two)), { a: 1 }, "a", 5)).resolves.toBe(false);
   });
 });

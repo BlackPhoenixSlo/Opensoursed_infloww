@@ -94,7 +94,7 @@ async def case_incomplete_set_guard():
         with badge_reads._lock:
             badge_reads._sets[aid] = s
         out = await accounts_admin_api._compute_roster_count_of(aid, bypass=True)
-        assert (out["unread"], out["owe_reply"]) == (1, 1), out
+        assert out["unread"] == 1, out
     finally:
         server._load_client = orig
         with badge_reads._lock:
@@ -158,6 +158,30 @@ class _Clock:
         return self.t
 
 
+def _forget_owed(aid: str) -> None:
+    _harness.wipe_chats(aid)
+    accounts_admin_api._owed_memo.pop(aid, None)
+    accounts_admin_api._amber_due.discard(aid)
+    accounts_admin_api.AMBER_SETTLE_S = 0.0
+
+
+async def _owed(*fans: int, unread=(), aid: str = A) -> None:
+    await _harness.seed_owed(aid, fans, unread=unread)
+
+
+async def _replied(*fans: int, aid: str = A) -> None:
+    from db.engine import get_session
+    from db.models import Message
+    async with get_session() as s:
+        for fan in fans:
+            s.add(Message(account_id=aid, fan_id=fan, message_id=fan * 10 + 1, direction="out", body="on it",
+                          created_at=datetime.utcnow()))
+        await s.commit()
+
+
+_settle = _harness.amber_settled
+
+
 @contextlib.contextmanager
 def _world(wire: _Wire, badge_reads_mode: str | None = None, *, unread_total_enabled=True):
     saved_env = {k: os.environ.get(k) for k in ("SHARED_REFRESHER", "UNREAD_TOTAL", "BADGE_READS")}
@@ -175,7 +199,9 @@ def _world(wire: _Wire, badge_reads_mode: str | None = None, *, unread_total_ena
                   "cookies": []})
     c._x_hash, c.http = "h", wire
     clock, noted, up = _Clock(), [], time.monotonic()
-    orig = (server._load_client, events.open_tab_accounts, events.publish, of_ws.connected_since)
+    orig = (server._load_client, events.open_tab_accounts, events.publish, of_ws.connected_since,
+            accounts_admin_api.AMBER_SETTLE_S)
+    _forget_owed(A)
     server._load_client = lambda *_a, **_k: c
     events.open_tab_accounts = lambda: frozenset({A})
     events.publish = lambda _e: None
@@ -186,7 +212,8 @@ def _world(wire: _Wire, badge_reads_mode: str | None = None, *, unread_total_ena
     try:
         yield clock, noted
     finally:
-        server._load_client, events.open_tab_accounts, events.publish, of_ws.connected_since = orig
+        (server._load_client, events.open_tab_accounts, events.publish, of_ws.connected_since,
+         accounts_admin_api.AMBER_SETTLE_S) = orig
         for ns in ("list_chats", "roster_count"):
             relay_cache.invalidate(ns, A)
         server._chats_window_fetched_at.pop(A, None)
@@ -240,6 +267,7 @@ def _slot() -> dict:
 async def case_read_elsewhere_moves_red_to_amber():
     wire = _Wire(unread=[_row(K, unread=1)] + [_row(2000 + i, unread=1) for i in range(9)])
     with _world(wire) as (clock, noted):
+        await _owed(F, K, M, unread={F, K})
         await _land_window([_row(F, unread=1), _row(K, unread=1), _row(M)])
         await _frame(11)
         before = _slot()
@@ -247,35 +275,20 @@ async def case_read_elsewhere_moves_red_to_amber():
         await _frame(10)
         noted.clear()
         await _tick_at(clock, clock.t + 1500)
+        await _settle()
         after = _slot()
         assert wire.calls == [("GET", CHATS, "unread")], ("one Attribution read, no window read", wire.calls)
-        assert (after["n"], after["amber"]) == (10, 2) and after["v"] > before["v"], (before, after)
-        assert A in noted, "published on Phase B's badge path"
-        assert F not in badge_reads.unread_set(A).fans, "F counted amber, never in the Unread set too"
-        writer, noted[:] = _Writer(), []
+        assert after["n"] == 10, (before, after)
+        assert F not in badge_reads.unread_set(A).fans, "F read elsewhere leaves the Unread set"
+        writer, noted[:], amber = _Writer(), [], after["amber"]
         clock.t += 1000
         with _routes(writer, clock):
             await server.of_mark_chat_read(K)
+        await _settle()
         assert writer.calls == [("mark_chat_read", K)] and len(wire.calls) == 1, (writer.calls, wire.calls)
-        assert _slot()["amber"] == 3 and A in noted, ("our mark read of unread K: amber +1", _slot())
+        assert _slot()["amber"] == amber + 1 and A in noted, ("our mark read of unread K: amber +1", _slot())
         assert relay_cache.peek("list_chats", A, WINDOW_KEY) is None, "the route's bust still drops it"
-        assert _slot()["amber"] == 3, ("kept across the bust", _slot())
-
-
-async def case_mute_drops_amber():
-    with _world(_Wire()) as (clock, noted):
-        await _land_window([_row(M), _row(F, unread=1)])
-        assert _slot()["amber"] == 1, _slot()
-        writer = _Writer()
-        with _routes(writer, clock):
-            noted.clear()
-            await server.of_mute_chat(M)
-            assert _slot()["amber"] == 0 and A in noted, ("muting owed M: amber -1", _slot())
-            await _land_window([_row(M, muted=True), _row(F, unread=1)])
-            v, noted[:] = _slot()["v"], []
-            await server.of_mute_chat(F)
-            assert _slot()["amber"] == 0 and _slot()["v"] == v and noted == [], ("unread F: never +1", _slot())
-        assert writer.calls == [("mute_chat", M), ("mute_chat", F)], writer.calls
+        assert _slot()["amber"] == amber + 1, ("kept across the bust", _slot())
 
 
 @contextlib.asynccontextmanager
@@ -293,6 +306,7 @@ async def case_restrict_moves_amber_and_r():
     with _world(wire) as (clock, noted):
         with badge_reads._lock:
             badge_reads._sets[A] = badge_reads_decide.replace_set(None, [_row(F, unread=1)], clock.t, True)
+        await _owed(M, F, unread={F})
         await _land_window([_row(M), _row(F, unread=1)])
         await _frame(1)
         assert (_slot()["n"], _slot()["amber"]) == (1, 1), _slot()
@@ -300,15 +314,19 @@ async def case_restrict_moves_amber_and_r():
         async with _unrestricted_after(M, F):
             with _routes(writer, clock):
                 await _harness.call_route(server.of_restrict_user, M, request=None, ack=False, hide=False)
+                await _settle()
                 assert (_slot()["n"], _slot()["amber"]) == (1, 0), ("restrict owed M: amber -1, red holds", _slot())
                 await _harness.call_route(server.of_restrict_user, F, request=None, ack=False, hide=False)
+                await _settle()
                 assert (_slot()["n"], _slot()["amber"]) == (0, 0), ("restrict unread F: R +1 at once", _slot())
                 assert badge_reads.restricted_unread(A) == 1
                 await server.of_unrestrict_user(F, request=None, unhide=False)
+                await _settle()
                 assert (_slot()["n"], _slot()["amber"]) == (1, 0), ("unrestrict F: R back", _slot())
                 await _land_window([_row(M), _row(F, unread=1)])
                 assert (_slot()["n"], _slot()["amber"]) == (1, 0), ("a fold keeps M out while restricted", _slot())
                 await server.of_unrestrict_user(M, request=None, unhide=False)
+                await _settle()
                 assert (_slot()["n"], _slot()["amber"]) == (1, 1), ("unrestrict M: amber back", _slot())
         assert wire.calls == [], ("0 OF reads", wire.calls)
         assert writer.calls == [("restrict_user", M), ("restrict_user", F), ("unrestrict_user", F),
@@ -317,6 +335,7 @@ async def case_restrict_moves_amber_and_r():
 
 async def case_restrict_badge_reads_off():
     with _world(_Wire(), "off") as (clock, noted):
+        await _owed(M, F, unread={F})
         await _land_window([_row(M), _row(F, unread=1)])
         await _frame(1)
         assert (_slot()["n"], _slot()["amber"]) == (1, 1), _slot()
@@ -324,15 +343,18 @@ async def case_restrict_badge_reads_off():
         async with _unrestricted_after(M, F):
             with _routes(writer, clock):
                 await _harness.call_route(server.of_restrict_user, F, request=None, ack=False, hide=False)
+                await _settle()
                 assert (_slot()["n"], _slot()["amber"]) == (0, 1), ("restrict unread F: R +1 at once", _slot())
                 await _land_window([_row(M), _row(F, unread=1)])
                 await server.of_unrestrict_user(F, request=None, unhide=False)
+                await _settle()
                 assert (_slot()["n"], _slot()["amber"]) == (1, 1), ("unrestrict F: R back", _slot())
 
 
 async def case_lift_restores_amber_no_window_read():
     wire = _Wire()
     with _world(wire) as (clock, noted):
+        await _owed(M, F, unread={F})
         await _land_window([_row(M), _row(F, unread=1)])
         await _frame(1)
         assert _slot()["amber"] == 1, _slot()
@@ -340,6 +362,7 @@ async def case_lift_restores_amber_no_window_read():
         async with _unrestricted_after(M):
             with _routes(writer, clock):
                 await _harness.call_route(server.of_restrict_user, M, request=None, ack=False, hide=False)
+                await _settle()
                 assert _slot()["amber"] == 0, ("restrict owed M: amber -1", _slot())
                 held = relay_cache.peek("list_chats", A, WINDOW_KEY)
                 assert held is not None, "the route patches the held window, never drops it"
@@ -348,6 +371,7 @@ async def case_lift_restores_amber_no_window_read():
                     (False, "muted", True), m
                 noted.clear()
                 await server.of_unrestrict_user(M, request=None, unhide=False)
+                await _settle()
                 assert _slot()["amber"] == 1 and A in noted, ("lift M: amber +1 with no window read", _slot())
                 m = next(r for r in relay_cache.peek("list_chats", A, WINDOW_KEY)["list"]
                          if r["withUser"]["id"] == M)
@@ -358,14 +382,16 @@ async def case_lift_restores_amber_no_window_read():
 
 async def case_amber_unknown_until_window():
     with _world(_Wire()) as (clock, noted):
+        await _owed(M)
         assert (_slot()["amber"], _slot()["amber_at"]) == (None, None), ("no window since restart", _slot())
         await _land_window([_row(M)])
         at = _held_window()["fetched_at"]
         clock.t = at
-        assert _slot()["amber"] == 1 and abs(_slot()["amber_at"] - at) <= 1, _slot()
+        assert _slot()["amber"] == 1 and _slot()["amber_at"] >= at, _slot()
         relay_cache.invalidate("list_chats", A)
         accounts_admin_api.amber_refresh(A)
-        assert _slot()["amber"] == 1, ("a dropped window keeps the last amber", _slot())
+        await _settle()
+        assert _slot()["amber"] == 1, ("a dropped window keeps the DB amber", _slot())
         v = _slot()["v"]
         clock.t = _slot()["amber_at"] + 3_600_000
         assert _slot()["amber"] == 1 and _slot()["v"] == v, ("an hour old, no read since", _slot())
@@ -373,13 +399,14 @@ async def case_amber_unknown_until_window():
 
 async def case_unchanged_amber_publishes_nothing():
     with _world(_Wire()) as (clock, noted):
+        await _owed(F, M, unread={F})
         await _land_window([_row(F, unread=1), _row(M)])
         await _frame(1)
         v, noted[:] = _slot()["v"], []
         await events.handle_event({"api2_chat_message": {
             "id": 99, "text": "hey", "price": 0, "isTip": False, "fromUser": {"id": F},
             "createdAt": _iso(int(time.time() * 1000)), "responseType": "message"}, "__account_id": A})
-        await asyncio.sleep(0)
+        await _settle()
         assert noted == [] and _slot()["v"] == v and _slot()["amber"] == 1, ("DM to unread F", noted, _slot())
         time.sleep(0.002)
         await _land_window([_row(F, unread=1), _row(M)])
@@ -434,37 +461,19 @@ def _held_window() -> dict:
     return relay_cache.peek("list_chats", A, WINDOW_KEY)
 
 
-async def case_echo_clears_amber_no_call():
-    wire = _Wire()
-    with _world(wire) as (clock, noted):
-        await _land_window([_row(F), _row(K), _row(M, unread=1)])
-        assert _slot()["amber"] == 2, _slot()
-        noted.clear()
-        await _deliver(_echo(F, 901), clock)
-        assert _slot()["amber"] == 1 and A in noted, ("echo for owed F: -1 at once", _slot())
-        clock.t += 3000
-        await _deliver(_echo(K, 902), clock)
-        assert _slot()["amber"] == 0, ("a second echo 3 s later: -1 again", _slot())
-        await _deliver(_echo(M, 903), clock)
-        accounts_admin_api.amber_refresh(A)
-        assert _slot()["amber"] == 0, ("unread M answered: never amber", _slot())
-        assert wire.calls == [], wire.calls
-
-
-async def case_dm_moves_amber_to_red():
+async def case_dm_lights_red():
     wire = _Wire()
     with _world(wire) as (clock, noted):
         await _land_window([_row(F), _row(M)])
         await _frame(5)
-        before = _slot()
-        assert (before["n"], before["amber"]) == (5, 2), before
+        assert _slot()["n"] == 5, _slot()
         time.sleep(0.002)
         await _deliver(_dm(F, 911), clock)
-        assert (_slot()["n"], _slot()["amber"]) == (6, 1), ("F leaves amber, lights red", _slot())
+        assert _slot()["n"] == 6, ("F lights red", _slot())
         assert wire.calls == [], wire.calls
 
 
-async def case_dm_then_read_elsewhere_moves_amber():
+async def case_dm_then_read_elsewhere_moves_the_set():
     wire = _Wire(unread=[_row(K, unread=1)])
     with _world(wire) as (clock, noted):
         await _land_window([_row(F), _row(K, unread=1), _row(M)])
@@ -473,18 +482,17 @@ async def case_dm_then_read_elsewhere_moves_amber():
         wire.unread = [_row(K, unread=1), _row(F, unread=1)]
         await _frame(2)
         await _tick_at(clock, clock.t + 1500)
-        assert _slot()["amber"] == 1, ("F lit red by its DM", _slot())
+        assert F in badge_reads.unread_set(A).fans, ("F lit red by its DM", badge_reads.unread_set(A))
         wire.unread = [_row(K, unread=1)]
         clock.t += badge_reads_decide.GAP_MS["full"] + 1000
         await _frame(1)
         await _tick_at(clock, clock.t + 1500)
-        assert F not in badge_reads.unread_set(A).fans, badge_reads.unread_set(A)
-        assert _slot()["amber"] == 2, ("F read elsewhere after its DM: back to amber", _slot())
+        assert F not in badge_reads.unread_set(A).fans, ("F read elsewhere after its DM", badge_reads.unread_set(A))
         wire.unread = [_row(K, unread=1), _row(F, unread=1)]
         clock.t += badge_reads_decide.GAP_MS["full"] + 1000
         await _frame(2)
         await _tick_at(clock, clock.t + 1500)
-        assert _slot()["amber"] == 1, ("F marked unread elsewhere: red again", _slot())
+        assert F in badge_reads.unread_set(A).fans, ("F marked unread elsewhere: red again", badge_reads.unread_set(A))
 
 
 async def case_dm_during_read_elsewhere_stays_red():
@@ -499,7 +507,6 @@ async def case_dm_during_read_elsewhere_stays_red():
         await _land_window([_row(F, unread=1), _row(M)])
         clock.t += badge_reads_decide.GAP_MS["full"] + 1000
         await badge_reads._read(A, "poll")
-        assert _slot()["amber"] == 1, _slot()
         assert _held_window()["list"][0]["hasUnread"] is True
 
 
@@ -546,45 +553,11 @@ async def case_held_window_flips_preserve_dm_ordering():
             assert all(row["hasUnread"] for row in _held_window()["list"])
 
         await _land_window([_row(F)])
-        assert _slot()["amber"] == 1
         echo = _echo(F, 99908)
         echo["api2_chat_message"]["createdAt"] = _iso(dm_at - 1)
         await _deliver(echo, clock)
-        assert _slot()["amber"] == 1, _slot()
         assert badge_reads.arrivals(A).get(F) == {unread_total_decide.DM: dm_at + 1}
         assert wire.calls == [("GET", CHATS, "unread")] * len(starts)
-
-
-def _late(wire: _Wire, event: dict, clock: _Clock) -> None:
-    loop, answer = asyncio.get_running_loop(), wire._answer
-
-    def _during(method, url):
-        if "filter=unread" not in url:
-            wire._answer = answer
-            clock.t += 1
-            asyncio.run_coroutine_threadsafe(events.handle_event(event), loop).result(10)
-        return answer(method, url)
-    wire._answer = _during
-
-
-async def case_late_window_keeps_echo():
-    wire = _Wire(window=[_row(F), _row(M)])
-    with _world(wire) as (clock, noted):
-        await _land_window([_row(F), _row(M)])
-        _late(wire, _echo(F, 921), clock)
-        out = await accounts_admin_api.rewarm_roster_count(A)
-        assert wire.calls, "a live window read ran"
-        assert out["owe_reply"] == 1 and _slot()["amber"] == 1, ("F not brought back", out, _slot())
-
-
-async def case_late_window_keeps_dm():
-    wire = _Wire(window=[_row(F), _row(M)])
-    with _world(wire) as (clock, noted):
-        await _land_window([_row(F), _row(M)])
-        _late(wire, _dm(F, 931), clock)
-        out = await accounts_admin_api.rewarm_roster_count(A)
-        assert wire.calls, "a live window read ran"
-        assert out["owe_reply"] == 1 and _slot()["amber"] == 1, ("the DM not hidden", out, _slot())
 
 
 async def case_outbound_keeps_window():
@@ -592,12 +565,10 @@ async def case_outbound_keeps_window():
         _reset_outbound_busts()
         await _land_window([_row(F), _row(M)])
         await _deliver(_echo(F, 941), clock)
-        assert _slot()["amber"] == 1, _slot()
         await _warm_other_list_and_count()
         await _deliver(_outbound(942), clock)
         assert _held_window() is not None, "an outbound keeps the badge window"
         assert relay_cache.peek("list_chats", A, _OTHER_LIST_KEY) is None, "other list keys drop"
-        assert _slot()["amber"] == 1, _slot()
         assert A in badge_reads._queued, "the outbound asks the gated heal"
         assert event_transcoder._OUT_BUST_DEBOUNCE_S == 20.0
         _reset_outbound_busts()
@@ -606,9 +577,12 @@ async def case_outbound_keeps_window():
 async def case_route_matches_after_echo():
     wire = _Wire(window=[_row(F), _row(K), _row(M, unread=1)])
     with _world(wire) as (clock, noted):
+        await _owed(F, K, M, unread={M})
         assert (await accounts_admin_api.rewarm_roster_count(A))["owe_reply"] == 2
         calls = len(wire.calls)
+        await _replied(F)
         await _deliver(_echo(F, 951), clock)
+        await _settle()
         amber = _slot()["amber"]
 
         def _no_of():
@@ -620,70 +594,21 @@ async def case_route_matches_after_echo():
         assert len(wire.calls) == calls, wire.calls
 
 
-def _amber_fans() -> set:
-    me, ids = accounts_admin_api._amber_ctx[A]
-    held = _held_window()
-    rows = unread_total_decide.overlay(held["list"], badge_reads.arrivals(A), held.get("asked_at"), me)
-    return {r["withUser"]["id"] for r in rows if unread_total_decide.amber_count([r], me, ids, None)}
-
-
-def _disjoint(step: str) -> None:
-    view = badge_reads.unread_set(A)
-    fans = _amber_fans()
-    held = set() if view is None else set(view.fans)
-    assert not fans & held, (step, fans, held)
-    assert _slot()["amber"] == len(fans - held), (step, _slot(), fans, held)
-
-
-async def case_no_fan_in_both():
-    wire = _Wire(unread=[_row(F, unread=1)])
-    with _world(wire) as (clock, noted):
-        await _land_window([_row(F), _row(G)])
-        await _frame(0)
-        _disjoint("held")
-        await _deliver(_dm(F, 961), clock)
-        _disjoint("DM")
-        clock.t += 10_000
-        await _frame(1)
-        await _tick_at(clock, clock.t + 1500)
-        assert F in badge_reads.unread_set(A).fans
-        _disjoint("set replace")
-        steps: list = []
-
-        class _InFlight(_Writer):
-            def __getattr__(self, name):
-                if name == "mark_chat_read":
-                    return lambda fan: steps.append(_disjoint("mark read in flight")) or {}
-                return super().__getattr__(name)
-        clock.t += 1000
-        with _routes(_InFlight(), clock):
-            await server.of_mark_chat_read(F)
-        assert steps == [None], steps
-        assert _slot()["amber"] == 2 and F not in badge_reads.unread_set(A).fans, ("read: F owed", _slot())
-        await _land_window([_row(F), _row(G)])
-        _disjoint("after read")
-        await _deliver(_echo(F, 962), clock)
-        _disjoint("echo")
-        assert _slot()["amber"] == 1, _slot()
-
-
 async def _amber_moves(clock: _Clock) -> None:
-    me_last = {**_row(F), "lastMessage": {**_row(F)["lastMessage"], "fromUser": {"id": int(A)}}}
+    await _owed(F, K, M, G, unread={M})
     await _land_window([_row(F), _row(K), _row(M, unread=1), _row(G)])
     assert _slot()["amber"] == 3, _slot()
-    await _deliver(_echo(F, 971), clock)
-    assert _slot()["amber"] == 2, ("echo", _slot())
-    await _deliver(_dm(K, 972), clock)
-    assert _slot()["amber"] == 1, ("DM", _slot())
     writer = _Writer()
     clock.t += 1000
     with _routes(writer, clock):
         await server.of_mark_chat_read(M)
-        assert _slot()["amber"] == 2, ("our mark read", _slot())
-        await _land_window([me_last, _row(K, unread=1), _row(M), _row(G)])
+        await _settle()
+        assert _slot()["amber"] == 4, ("our mark read", _slot())
+        await _land_window([_row(F), _row(K), _row(M), _row(G)])
         clock.t += 1000
         await server.of_mark_chat_unread(G)
-    assert _slot()["amber"] == 1, ("our mark unread", _slot())
+        await _settle()
+    assert _slot()["amber"] == 3, ("our mark unread", _slot())
     assert [c[0] for c in writer.calls] == ["mark_chat_read", "mark_chat_unread"], writer.calls
 
 
@@ -714,7 +639,8 @@ async def case_badge_reads_lean_amber_moves():
         assert len(wire.calls) == first, ("inside the lean gap: no read", wire.calls)
         await _tick_at(clock, clock.t + 15_000)
         assert len(wire.calls) > first, ("past the gap: the held frame reads", wire.calls)
-        assert _slot()["amber"] == 1, _slot()
+        await _settle()
+        assert _slot()["amber"] == 3, ("badge reads move no DB owe", _slot())
 
 
 def _wrow(fan: int, fan_last: bool) -> dict:
@@ -781,7 +707,8 @@ def _qworld(wire: _QWire, knob: str | None = None, tabs=frozenset({QA})):
     badge_reads._seeded.add(QA)
     client = _of_client(wire)
     orig = (server._load_client, events.open_tab_accounts, of_ws.connected_since, app_open_warm.exit_held_s,
-            proxy_health.bad_reasons, proxies.get_for_account)
+            proxy_health.bad_reasons, proxies.get_for_account, accounts_admin_api.AMBER_SETTLE_S)
+    _forget_owed(QA)
     server._load_client = lambda *_a, **_k: client
     events.open_tab_accounts = lambda: tabs
     badge_reads._clock = unread_total._clock = clock
@@ -800,7 +727,7 @@ def _qworld(wire: _QWire, knob: str | None = None, tabs=frozenset({QA})):
         logger.removeHandler(cap)
         logger.setLevel(level)
         (server._load_client, events.open_tab_accounts, of_ws.connected_since, app_open_warm.exit_held_s,
-         proxy_health.bad_reasons, proxies.get_for_account) = orig
+         proxy_health.bad_reasons, proxies.get_for_account, accounts_admin_api.AMBER_SETTLE_S) = orig
         for ns in ("list_chats", "roster_count"):
             relay_cache.invalidate(ns, QA)
         server._chats_window_fetched_at.pop(QA, None)
@@ -938,8 +865,12 @@ async def case_mass_clears_amber():
     answered = [_wrow(6000 + i, fan_last=False) for i in range(4)]
     wire = _QWire(owed + rest)
     with _qworld(wire) as (clock, lines):
+        owed_fans = [6000 + i for i in range(4)]
+        await _owed(*owed_fans, aid=QA)
         held = await accounts_admin_api._compute_roster_count_of(QA, bypass=True)
         assert held["owe_reply"] == 4 and unread_total.snapshot(QA)["amber"] == 4, (held, unread_total.snapshot(QA))
+        await _replied(*owed_fans, aid=QA)
+        accounts_admin_api._owed_memo.pop(QA, None)
         wire.window, wire.calls = answered + rest, []
         await _finish(1)
         await _tick_at(clock, clock.t)
@@ -950,28 +881,36 @@ async def case_mass_clears_amber():
 
 
 async def case_send_clears_amber_before_echo():
-    with _world(_Wire(), "off") as (clock, _), _routes(_Writer(), clock), _quiet_hooks():
+    with _world(_Wire(), "off") as (clock, _), _routes(_IdWriter(clock), clock), _quiet_hooks():
+        await _owed(F)
         await _land_window([_row(F)])
+        assert _slot()["amber"] == 1, _slot()
+        accounts_admin_api.AMBER_SETTLE_S = 1.0
         await _harness.call_route(server.send_message, None, F, server.SendMessageBody(text="answered"))
+        await _settle()
         assert _slot()["amber"] == 0, _slot()
-        assert _held_window() is None
 
 
 async def case_restrict_ack_hide_clears_amber():
     writer = _Writer()
     with _world(_Wire(), "off") as (clock, _), _routes(writer, clock), _quiet_hooks():
+        await _owed(F, M)
         await _land_window([_row(F), _row(M)])
+        assert _slot()["amber"] == 2, _slot()
         async with _unrestricted_after(F):
             result = await _harness.call_route(server.of_restrict_user, F, request=None, ack=True, hide=True)
+            await _settle()
             assert result["acked"] and result["hidden"], result
             assert _slot()["amber"] == 1, _slot()
 
 
 async def case_restrict_hide_removes_cached_row():
     with _world(_Wire()) as (clock, _), _routes(_Writer(), clock):
+        await _owed(F, M)
         await _land_window([_row(F), _row(M)])
         async with _unrestricted_after(F):
             assert (await _harness.call_route(server.of_restrict_user, F, request=None, ack=False, hide=True))["hidden"]
+            await _settle()
             held = _held_window()
             assert held is None or F not in {r["withUser"]["id"] for r in held["list"]}, held
             assert _slot()["amber"] == 1, _slot()
@@ -988,23 +927,30 @@ async def case_unhide_then_page0_get_restores_amber():
             return _Client([_row(F), _row(M)]).list_chats(**kw)
 
     with _world(_Wire()) as (clock, _), _routes(Writer(), clock):
+        await _owed(F, M)
         await _land_window([_row(F), _row(M)])
         assert _slot()["amber"] == 2, _slot()
         async with _unrestricted_after(F):
             await _harness.call_route(server.of_restrict_user, F, request=None, ack=False, hide=True)
+            await _settle()
+            assert _slot()["amber"] == 1, ("restricted F leaves the DB owe", _slot())
             await server.of_unrestrict_user(F, request=None, unhide=True)
-            assert _held_window() is None and _slot()["amber"] == 1, _slot()
+            await _settle()
+            assert _held_window() is None and _slot()["amber"] == 2, ("F back in the DB owe, no window", _slot())
             await server.list_chats(limit=25, offset=0, order="recent", filter=None, list_id=None,
                                     query=None, search=None, refresh=False)
+            await _settle()
             assert _slot()["amber"] == 2, _slot()
 
 async def case_late_reply_keeps_newer_fan_row():
     with _world(_Wire(), "off") as (clock, _):
         row = _row(F)
         row["lastMessage"]["createdAt"] = _iso(clock.t + 5000)
+        await _owed(F)
         await _land_window([row])
         assert _slot()["amber"] == 1, _slot()
         read_flip.after_reply(A, F, clock.t)
+        await _settle()
         assert _held_window()["list"] == [row] and _slot()["amber"] == 1, (_held_window(), _slot())
 
 async def case_lift_corrects_newer_attribution_row():
@@ -1039,42 +985,28 @@ async def case_reply_before_first_amber_fold():
             await server.list_chats(limit=25, offset=0, order="recent", filter=None, list_id=None,
                                     query=None, search=None, refresh=False)
         accounts_admin_api._amber_ctx.pop(A, None)
+        await _replied(F)
         read_flip.after_reply(A, F, clock.t)
         sender = _held_window()["list"][0]["lastMessage"]["fromUser"]["id"]
         folded = await accounts_admin_api._held_roster_count(A)
-        assert (sender, folded["owe_reply"], _slot()["amber"]) == (ME, 0, 0)
+        got = (sender, folded["owe_reply"], _slot()["amber"])
+        assert got == (ME, 0, 0), got
 
 
 async def case_manual_refresh_publishes_amber():
     wire = _Wire(window=[_row(F)])
     with _world(wire) as (clock, _):
         await _land_window([_row(F), _row(M)])
+        assert _slot()["amber"] == 0, _slot()
+        await _owed(F)
         client = server._load_client(A)
         loads = []
         server._load_client = lambda aid: loads.append(aid) or client
         with _routes(client, clock), _quiet_hooks():
             await server.list_chats(limit=25, offset=0, order="recent", filter=None, list_id=None,
                                     query=None, search=None, refresh=True)
+        await _settle()
         assert wire.calls and _slot()["amber"] == 1 and not loads, (wire.calls, _slot(), loads)
-
-
-async def case_rejected_window_keeps_muted_amber():
-    wire = _Wire(window=[_row(F)])
-    with _world(wire) as (clock, _), _routes(_Writer(), clock):
-        await accounts_admin_api.rewarm_roster_count(A)
-        wire.calls.clear()
-        stamp = _slot()["amber_at"]
-        loop, answer = asyncio.get_running_loop(), wire._answer
-
-        def during_mute(method, url):
-            wire._answer = answer
-            asyncio.run_coroutine_threadsafe(server.of_mute_chat(F), loop).result(10)
-            return answer(method, url)
-
-        wire._answer = during_mute
-        out = await accounts_admin_api.rewarm_roster_count(A)
-        assert wire.calls and out["owe_reply"] == 0 and _slot()["amber"] == 0, (out, _slot())
-        assert out["as_of"] == _slot()["amber_at"] == stamp, (out, _slot(), stamp)
 
 
 async def case_read_write_keeps_inflight_dm():
@@ -1148,6 +1080,7 @@ class _IdWriter(_Writer):
 async def case_reply_patches_window_and_badges_without_of_read():
     wire = _Wire()
     with _world(wire, "off") as (clock, _), _routes(_IdWriter(clock), clock), _quiet_hooks():
+        await _owed(M, K, F, unread={F})
         await _land_window([_row(M), _row(K), _row(F, unread=1)])
         await _warm_other_list_and_count()
         before = await accounts_admin_api._compute_roster_count_of(A)
@@ -1161,6 +1094,7 @@ async def case_reply_patches_window_and_badges_without_of_read():
         assert [r["withUser"]["id"] for r in held["list"]] == [F, M, K], held["list"]
         assert relay_cache.peek("list_chats", A, _OTHER_LIST_KEY) is None, "other list keys still drop"
         assert relay_cache.peek("roster_count", A, ()) is None, "roster fold dropped for a re-fold"
+        await _settle()
         after = await accounts_admin_api._compute_roster_count_of(A)
         assert (after["unread"], after["owe_reply"]) == (0, 2), after
         assert wire.calls == [], ("0 OF reads", wire.calls)

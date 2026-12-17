@@ -164,7 +164,7 @@ def case_employee_reports_from_the_rollup_equal_the_per_sale_read_under_every_ru
             out[(c.employee_id, c.account_id, c.kind, "sales")] += c.sales
         return dict(out)
 
-    blobs = ({"attribution": {"messages": "converters", "posts_tips": "converters"}},
+    blobs = ({"exclude_of_fee": False, "attribution": {"messages": "converters", "posts_tips": "converters"}},
              {"exclude_welcome": True, "exclude_of_fee": True,
               "attribution": {"messages": "sender", "posts_tips": "converters", "subscriptions_chatter_opt_in": True}},
              {})

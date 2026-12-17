@@ -119,7 +119,9 @@ def _assert_owed_plan(captured, accounts: int) -> None:
         assert sum(1 for line in plan if INDEX in line) == accounts, plan
         assert not any(line.startswith("SCAN messages") for line in plan), plan
         msg = [line for line in plan if "messages" in line]
-        assert msg and all("PRIMARY KEY" in line or "sqlite_autoindex_messages_1" in line for line in msg), plan
+        assert msg and all("PRIMARY KEY" in line or "sqlite_autoindex_messages_1" in line
+                       or "ix_messages_chat_seq (account_id=? AND fan_id=? AND created_at>?)" in line
+                       for line in msg), plan
 
 
 def case_single_account_owed_only_matching_rows_newest_first():

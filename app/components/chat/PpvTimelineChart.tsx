@@ -11,7 +11,7 @@ import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import {
-  chartGeometry, chartStatus, fmtChartDate, PPV_PER_PAGE, type LightboxMedia, type MediaCounts, type PpvPoint,
+  chartGeometry, chartStatus, fmtChartDate, PPV_PER_PAGE, PPV_PILL_BG, type LightboxMedia, type MediaCounts, type PpvPoint,
 } from "./fanDrawerSales";
 import { InfoIcon } from "./FanDrawerParts";
 
@@ -28,10 +28,6 @@ const MIN_PER_PAGE = 3;
 let lastPerPage = PPV_PER_PAGE;
 
 const COUNT_KINDS = [["Photo", "photo", ImageIcon], ["Video", "video", Video], ["Audio", "audio", Music], ["GIF", "gif", ImageIcon]] as const;
-export const PPV_PILL_BG = {
-  bought: "bg-[var(--inf-ppv-bought,var(--color-ok))]",
-  locked: "bg-[var(--inf-ppv-locked,var(--color-err))]",
-};
 
 function Counts({ counts }: { counts: MediaCounts }) {
   const shown = COUNT_KINDS.filter(([, k]) => counts[k] > 0);

@@ -489,6 +489,27 @@ describe("NotificationToaster — tip/purchase toast href carries ?refresh=media
     expect(ring.getAttribute("class")).toContain("animate-toast-countdown");
     expect((ring as unknown as SVGElement).style.animationDuration).toBe("8000ms");
   });
+
+  it("countdown ring delay stays fixed when the toast re-renders later", async () => {
+    mockAccountId = "304";
+    const Comp = await loadComponent();
+    const { container } = renderToaster(Comp);
+    const { hasToast, patchToast } = await import("./toastStore");
+    const t0 = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(t0);
+    try {
+      fireOfToast("304", { id: 9006, type: "subscribed", text: "subscribed", data: { relatedUser: { id: 560, name: "Cy" } } });
+      const ring = () => within(findChatAnchor(container, 560)!).getByTestId("toast-countdown") as unknown as SVGElement;
+      const before = ring().style.animationDelay;
+      now.mockReturnValue(t0 + 3000);
+      expect(hasToast("304", "9006")).toBe(true);
+      act(() => patchToast("304", "9006", { text: "subscribed again" }));
+      expect(findToastByText(container, "subscribed again")).not.toBeNull();
+      expect(ring().style.animationDelay).toBe(before);
+    } finally {
+      now.mockRestore();
+    }
+  });
 });
 
 const RECENT_OF_TS = new Date(Date.now() - 60_000).toISOString()
@@ -1133,7 +1154,7 @@ describe("NotificationToaster — purchase_notified PPV unlock", () => {
 
   it.each([
     ["9 min old (inside the server pop-up window) toasts and plays the sale sound", "407", 540, true],
-    ["11 min old toasts without the sound", "408", 660, false],
+    ["31 min old toasts without the sound", "408", 1860, false],
   ] as const)("%s", async (_l, aid, ageS, sound) => {
     mockAccountId = aid;
     const base = settingsForPurchases(true);
@@ -2520,7 +2541,7 @@ describe("PopNotif on Messages Pro / Focus", () => {
   it.each([
     ["no created_at", 0, null],
     ["a malformed created_at", 0, "not a date"],
-    ["20 min old", 0, ago(20)],
+    ["31 min old", 0, ago(31)],
     ["6 min old, as the slow purchase poll can catch it", 1, ago(6)],
   ])("a sale with %s → plain toast as base, %i red cards", async (_label, want, createdAt) => {
     const { container } = renderToaster(await loadScreen());
@@ -2532,7 +2553,7 @@ describe("PopNotif on Messages Pro / Focus", () => {
   it("a replayed old tip or new-subscriber frame → recorded, bell as base, no card, no sound", async () => {
     withSaleSound();
     const { container } = renderToaster(await loadScreen());
-    rows("100", tipRow(8701, undefined, ago(20)), subRow(8702, "new_subscriber", ago(20)));
+    rows("100", tipRow(8701, undefined, ago(31)), subRow(8702, "new_subscriber", ago(31)));
     expect(cards(container)).toHaveLength(0);
     expect(plain(container)).toHaveLength(2);
     expect(mockPlayAlertOnce).not.toHaveBeenCalled();

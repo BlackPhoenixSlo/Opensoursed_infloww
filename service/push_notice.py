@@ -46,7 +46,7 @@ def type_key_of(raw: Any) -> str | None:
         return "message"
     if t in ("tip", "tips"):
         return "tip"
-    if t in ("purchase", "purchases", "paided_message"):
+    if t in ("purchase", "purchases", "paided_message", "paided_post"):
         return "purchases"
     if t in SUB_TOAST_TYPES:
         return "subscribed"

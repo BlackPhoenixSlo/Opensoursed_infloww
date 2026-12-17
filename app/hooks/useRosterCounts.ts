@@ -19,10 +19,16 @@ import { watchMark } from "@/components/chat/watchMark";
 import { dispatchRosterBumps, ROSTER_BUMPS_KEY, useRosterBumps } from "@/hooks/useRosterBumps";
 import { pendingCount, type RosterBumps } from "@/hooks/rosterBumps";
 
-export interface RosterCount {
+export interface InboxCount {
   unread: number;
   owe_reply: number;
 }
+
+export interface RosterCount extends InboxCount {
+  groups?: Record<string, GroupCount>;
+}
+
+export type GroupCount = Omit<InboxCount, "unread"> & { unread: number | null };
 
 export interface CreatorWatch {
   state: "open" | "badges" | "none";
@@ -54,8 +60,14 @@ function sameCounts(a: Record<string, RosterCount>, b: Record<string, RosterCoun
   return ka.every((k) => {
     const x = a[k];
     const y = b[k];
-    return !!y && x.unread === y.unread && x.owe_reply === y.owe_reply;
+    return !!y && x.unread === y.unread && x.owe_reply === y.owe_reply && sameGroups(x.groups, y.groups);
   });
+}
+
+function sameGroups(a: RosterCount["groups"], b: RosterCount["groups"]): boolean {
+  if (a === b) return true;
+  if (!a || !b || Object.keys(a).length !== Object.keys(b).length) return false;
+  return Object.entries(a).every(([g, x]) => b[g]?.unread === x.unread && b[g]?.owe_reply === x.owe_reply);
 }
 
 function sameWatch(
@@ -115,6 +127,11 @@ export function useRosterCounts(): Record<string, RosterCount> {
     }
     return display;
   }, [counts, slots, bumps, bumpSince, reachable]);
+}
+
+export function useHeldRosterCounts(): Record<string, RosterCount> {
+  const q = useQuery<RosterCountsCache>({ queryKey: rosterCountsKey(usePrincipalId()), enabled: false });
+  return q.data?.value.counts ?? EMPTY;
 }
 
 export function useRosterCountsRead() {

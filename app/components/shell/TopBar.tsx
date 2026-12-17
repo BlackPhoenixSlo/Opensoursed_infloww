@@ -10,10 +10,9 @@
  * bell (`HeaderBell`: OnlyFans notifications, plus for the owner the agency
  * notification centre as the panel's "Agency" tab), the Clock button
  * (`ClockButton`, while the caller may clock; Infloww's `HeaderSignButton`)
- * and the avatar menu (theme; "Download desktop app" on the web; "Log out"). Infloww's Referrals and
- * Leaderboard are left out: we have neither. No model filter: a page that
- * shows one creator picks it in the page (OF Manager's column, Messages Pro's
- * Creator tabs, the Growth and Settings pickers).
+ * and the avatar menu (theme; "Download desktop app" on the web; "Log out").
+ * No model filter: a page that shows one creator picks it in the page (OF
+ * Manager's column, Messages Pro's Creator tabs, the Growth/Settings pickers).
  *
  * The items are Infloww's borderless filled tiles (`HEADER_TILE`, its
  * `HBButton size="generous"`: 36px, 8px radius, the 9% white fill), 8px apart

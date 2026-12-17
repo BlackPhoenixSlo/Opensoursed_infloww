@@ -187,7 +187,7 @@ def case_never_saved_rules_with_time_tracking_off_credit_by_converters_and_say_s
     asyncio.run(_forget())
     body = _report(OWNER_A)
     assert body["attribution_fallback"] == FALLBACK
-    assert _credited(OWNER_A, C1) == TODAY
+    assert _credited(OWNER_A, C1) == {E1: 1120, E2: 280, E3: 280, None: 1720}
 
 
 def case_time_tracking_off_falls_back_from_shift_to_converters_with_the_line():
@@ -260,7 +260,8 @@ def case_a_saved_window_moves_the_boundary_for_every_kind():
     assert _credited(OWNER_A, C4) == {None: 1000 + 300 + 70 + 80 + 550}
     _rules(OWNER_A, "converters", "converters")
     r = OWNER_A.put("/admin/settings/sales", params={"effective_from": f"{DAY}T12:00:00Z"},
-                    json={"attribution": {"messages": "converters", "posts_tips": "converters",
+                    json={"exclude_of_fee": False,
+                          "attribution": {"messages": "converters", "posts_tips": "converters",
                                           "converters_window_seconds": 12600}})
     assert r.status_code == 200, r.text
     assert _credited(OWNER_A, C4) == {EB: 1000 + 80 + 550, EA: 370}
@@ -393,6 +394,8 @@ def case_exclude_of_fee_uses_the_stored_net_else_80_percent_rounded_down():
     _rules(OWNER_A, "converters", "converters", exclude_of_fee=True)
     assert _credited(OWNER_A, C9) == {E9: 1619, None: 44}
     assert _credited(OWNER_A, C9, "revenue_by_kind") == {E9: {"ppv": 820, "tip": 799}, None: {"ppv": 0, "tip": 44}}
+    _put(OWNER_A, "sales", {"attribution": {"messages": "converters", "posts_tips": "converters"}})
+    assert _credited(OWNER_A, C9) == {E9: 1619, None: 44}
 
 
 

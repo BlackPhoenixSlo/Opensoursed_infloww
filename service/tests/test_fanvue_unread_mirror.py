@@ -243,10 +243,15 @@ def case_a_slow_reconcile_does_not_hold_the_read_and_still_lands():
 
 
 async def case_the_roster_badge_folds_the_same_db_count_as_the_chats_rows():
+    import owed_chats
+    from db.models import Message
     unread, owe, replied = 10**14 + 911, 10**14 + 912, 10**14 + 913
+    before, _ = await owed_chats.owed_counts(A)
+    await _harness.seed_owed(A, [unread, owe, replied], unread={unread})
     async with get_session() as s:
-        s.add_all([Chat(account_id=A, fan_id=unread, unread_count=1), Chat(account_id=A, fan_id=owe, unread_count=0),
-                   Chat(account_id=A, fan_id=replied, unread_count=0)])
+        s.add(Message(account_id=A, fan_id=replied, message_id=replied * 10 + 1, direction="out", body="ok",
+                      created_at=datetime.utcnow()))
+        await s.commit()
 
     def row(fan, last):
         return {"withUser": {"id": fan}, "unreadMessagesCount": 0, "hasUnreadMessages": False,
@@ -260,7 +265,7 @@ async def case_the_roster_badge_folds_the_same_db_count_as_the_chats_rows():
         counts = await accounts_admin_api.fold_held_roster_window(A, A)
     finally:
         relay_cache.invalidate("list_chats", A)
-    assert (counts["unread"], counts["owe_reply"]) == (1, 1), counts
+    assert (counts["unread"], counts["owe_reply"]) == (1, before + 1), (counts, before)
 
 
 if __name__ == "__main__":

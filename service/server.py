@@ -92,6 +92,7 @@ import events as _sse_events  # noqa: E402
 import etag_wire as _etag_wire  # noqa: E402
 import sse_gzip as _sse_gzip  # noqa: E402
 import of_chat_vault_slim  # noqa: E402
+import model_card_snapshot  # noqa: E402
 import of_wire_slim  # noqa: E402
 from events import (  # noqa: E402
     handle_event as _sse_handle_event,
@@ -1869,8 +1870,6 @@ async def _boot_leader(b: _Boot) -> None:
     asyncio.create_task(boot_defer.after_ready(proxy_health.probe_loop), name="proxy-health-probe")
     asyncio.create_task(boot_defer.after_ready(proxy_health.rebalance_loop), name="proxy-rebalance")
     asyncio.create_task(boot_defer.after_ready(_proxy_external_loop), name="proxy-external-poll")
-    import amber_shadow
-    asyncio.create_task(boot_defer.after_ready(amber_shadow.loop), name="amber-shadow")
 
     boot_defer.on_ready("sign-rules-bg", sign_rules.enable_background)
 
@@ -1906,6 +1905,9 @@ async def _boot_leader(b: _Boot) -> None:
 
     import of_stats_daily
     _spawn_bg(boot_defer.after_ready(of_stats_daily.run_loop), "of-stats-daily")
+
+    import model_card_refresh
+    _spawn_bg(boot_defer.after_ready(model_card_refresh.run_loop), "model-card-refresh")
 
     from automation_executor import automation_supervisor as _automation_supervisor
     _automation_exec_task = asyncio.create_task(
@@ -3258,6 +3260,7 @@ async def users_me(max_age: int | None = None) -> dict[str, Any]:
             return await relay_coalesce.coalesce(("users_me", aid), lambda: asyncio.to_thread(_users_me_read))
 
         held = await relay_cache.get_or_fetch("users_me", aid, key, age, _fetch_me)
+        model_card_snapshot.capture_profile_bg(aid, held)
     if await split_inbox.chatter_inbox_filter(aid) is not None:
         held = split_inbox.without_count(held, "chatMessagesCount")
     return of_wire_slim.slim_identity_me(held) if max_age else held
@@ -4723,7 +4726,12 @@ def of_payout_requests(limit: int = Query(10, ge=1, le=50), offset: int = Query(
 @app.get("/api/of/v2/subscriptions/count/all")
 def of_subscription_counts_all():
     """Subscriber counts only: subscribers.{active,all,expired}."""
-    return of_wire_slim.slim_sub_counts(_proxy(lambda: _get_client().subscription_counts_all()))
+    slim = of_wire_slim.slim_sub_counts(_proxy(lambda: _get_client().subscription_counts_all()))
+    try:
+        model_card_snapshot.capture_active_fans_threadsafe(_main_loop, _current_aid(), slim)
+    except HTTPException:
+        pass
+    return slim
 
 @app.get("/api/of/v2/subscriptions/subscribers/chart")
 def of_subscribers_chart(start: str | None = Query(None), end: str | None = Query(None),
