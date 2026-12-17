@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Any
@@ -16,6 +17,81 @@ from vault_mirror import in_of_folders
 
 log = logging.getLogger("of-relay.vault")
 router = APIRouter()
+
+_MEDIA_STATS_PAGE = 200
+_MEDIA_STATS_INFLIGHT: dict[Any, asyncio.Task[dict[str, dict[str, Any]]]] = {}
+
+
+async def _query_media_stats(account_id: str) -> dict[str, dict[str, Any]]:
+    fan = VaultSend.fan_id
+    base = (
+        select(
+            VaultSend.media_id,
+            func.count(func.distinct(fan)),
+            func.count(func.distinct(case((VaultSend.price_cents > 0, fan)))),
+            func.count(func.distinct(case((VaultSend.was_purchased.is_(True), fan)))),
+            func.max(VaultSend.sent_at),
+        )
+        .outerjoin(
+            Message,
+            (Message.account_id == VaultSend.account_id)
+            & (Message.fan_id == VaultSend.fan_id)
+            & (Message.message_id == VaultSend.message_id)
+            & Message.mass_run_id.is_not(None),
+        )
+        .where(
+            VaultSend.account_id == account_id,
+            Message.message_id.is_(None),
+            or_(VaultSend.message_id.is_not(None), VaultSend.was_purchased.is_not(True)),
+        )
+    )
+    by_media: dict[str, dict[str, Any]] = {}
+    cursor: int | None = None
+    while True:
+        q = base if cursor is None else base.where(VaultSend.media_id > cursor)
+        q = q.group_by(VaultSend.media_id).order_by(VaultSend.media_id.asc()).limit(_MEDIA_STATS_PAGE)
+        async with get_session() as s:
+            rows = (await s.execute(q)).all()
+        if not rows:
+            break
+        for mid, sent, priced, unlocks, last in rows:
+            by_media[str(mid)] = {
+                "sent": int(sent),
+                "priced": int(priced),
+                "unlocks": int(unlocks),
+                "unlock_rate": round(unlocks / priced, 4) if priced else None,
+                "last_sent_at": last.isoformat() if last else None,
+            }
+        if len(rows) < _MEDIA_STATS_PAGE:
+            break
+        cursor = int(rows[-1][0])
+        await asyncio.sleep(0)
+    return by_media
+
+
+async def _load_media_stats(account_id: str, tables: tuple[str, ...], key: tuple) -> dict[str, dict[str, Any]]:
+    import read_cache
+
+    st = read_cache.stamp(tables, account_id=account_id)
+    flight_key = (read_cache.db_engine.engine.url, tables, key, account_id, st)
+    task = _MEDIA_STATS_INFLIGHT.get(flight_key)
+    if task is None:
+        async def _run() -> dict[str, dict[str, Any]]:
+            by_media = await _query_media_stats(account_id)
+            read_cache.store(tables, key, {k: dict(v) for k, v in by_media.items()}, st, account_id=account_id)
+            return by_media
+
+        task = asyncio.create_task(_run())
+        _MEDIA_STATS_INFLIGHT[flight_key] = task
+
+        def _done(t: asyncio.Task[dict[str, dict[str, Any]]], k=flight_key) -> None:
+            if _MEDIA_STATS_INFLIGHT.get(k) is t:
+                _MEDIA_STATS_INFLIGHT.pop(k, None)
+            if not t.cancelled():
+                t.exception()
+
+        task.add_done_callback(_done)
+    return {k: dict(v) for k, v in (await asyncio.shield(task)).items()}
 
 
 def fresh_filter_enabled() -> bool:
@@ -52,38 +128,7 @@ async def vault_media_stats(account_id: str = Query(...)) -> dict[str, Any]:
     if hit:
         by_media = {k: dict(v) for k, v in cached.items()}
     else:
-        st = read_cache.stamp(tables, account_id=account_id)
-        fan = VaultSend.fan_id
-        stmt = (select(
-                    VaultSend.media_id,
-                    func.count(func.distinct(fan)),
-                    func.count(func.distinct(case((VaultSend.price_cents > 0, fan)))),
-                    func.count(func.distinct(case((VaultSend.was_purchased.is_(True), fan)))),
-                    func.max(VaultSend.sent_at),
-                )
-                .outerjoin(
-                    Message,
-                    (Message.account_id == VaultSend.account_id)
-                    & (Message.fan_id == VaultSend.fan_id)
-                    & (Message.message_id == VaultSend.message_id)
-                    & Message.mass_run_id.is_not(None),
-                )
-                .where(VaultSend.account_id == account_id,
-                       Message.message_id.is_(None),
-                       or_(VaultSend.message_id.is_not(None), VaultSend.was_purchased.is_not(True))))
-        async with get_session() as s:
-            rows = (await s.execute(stmt.group_by(VaultSend.media_id))).all()
-        by_media = {
-            str(mid): {
-                "sent": int(sent),
-                "priced": int(priced),
-                "unlocks": int(unlocks),
-                "unlock_rate": round(unlocks / priced, 4) if priced else None,
-                "last_sent_at": last.isoformat() if last else None,
-            }
-            for mid, sent, priced, unlocks, last in rows
-        }
-        read_cache.store(tables, key, {k: dict(v) for k, v in by_media.items()}, st, account_id=account_id)
+        by_media = await _load_media_stats(account_id, tables, key)
     if allowed is not None:
         if not by_media:
             return {"by_media": {}}

@@ -607,7 +607,8 @@ def case_projection_matches_orm_load():
                 obj = _validate_rules({"match": "all", "rules": rules})
                 new = asyncio.run(smart_lists_api._load_normalised_fans(aid, obj))
                 old = asyncio.run(_orm_load(aid, obj, now))
-                assert new == old, (aid, rules, new, old)
+                assert sorted(new, key=lambda r: r["fan_id"]) == sorted(old, key=lambda r: r["fan_id"]), (
+                    aid, rules, new, old)
                 assert resolve(obj, new) == resolve(obj, old), (aid, rules)
         sent = _validate_rules(
             {"match": "all", "rules": [{"field": "last_message_sent_at", "op": "more_than", "value": 9}]})

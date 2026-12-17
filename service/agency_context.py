@@ -6,7 +6,10 @@ from fastapi import HTTPException
 
 from auth import assert_account_owned, get_request_user
 import permission_cache
+import read_cache
 from db.engine import get_session
+
+_HOLDER_TABLES = ("user_accounts", "chatter_account_access")
 
 
 @dataclass(frozen=True)
@@ -145,13 +148,7 @@ async def read_agency_user_id(account_id: str, *, db_session) -> str | None:
         return None
     if (hit := cached_agency_contexts(account_id)):
         return hit[0].agency_user_id
-    key = ("allowed_holder", chatter.id, frozenset(chatter.owner_user_ids), account_id)
-    if (cached := permission_cache.get(key)) is not None:
-        return cached
-    gen = permission_cache.generation()
-    holder = await _allowed_holder(db_session, chatter.id, chatter.owner_user_ids, account_id)
-    permission_cache.store(key, holder, gen)
-    return holder
+    return await _cached_allowed_holder(db_session, chatter.id, chatter.owner_user_ids, account_id)
 
 
 async def _chatter_agency_for_creator(
@@ -161,9 +158,9 @@ async def _chatter_agency_for_creator(
     db_session=None,
 ) -> str:
     if db_session is not None:
-        return await _allowed_holder(db_session, chatter_id, owner_user_ids, account_id)
+        return await _cached_allowed_holder(db_session, chatter_id, owner_user_ids, account_id)
     async with get_session() as s:
-        agency_user_id = await _allowed_holder(s, chatter_id, owner_user_ids, account_id)
+        agency_user_id = await _cached_allowed_holder(s, chatter_id, owner_user_ids, account_id)
     return agency_user_id
 
 
@@ -174,7 +171,7 @@ async def _chatter_agency_and_mirror(chatter_id, owner_user_ids, account_id):
     loaded_mirror = False
     try:
         async with get_session() as s:
-            agency_user_id = await _allowed_holder(s, chatter_id, owner_user_ids, account_id)
+            agency_user_id = await _cached_allowed_holder(s, chatter_id, owner_user_ids, account_id)
             mirror_key = ("mirror_id", chatter_id, agency_user_id)
             employee_id = permission_cache.get(mirror_key)
             if employee_id is None:
@@ -189,6 +186,18 @@ async def _chatter_agency_and_mirror(chatter_id, owner_user_ids, account_id):
     if loaded_mirror and mirror_gen is not None:
         permission_cache.store(("mirror_id", chatter_id, agency_user_id), employee_id, mirror_gen)
     return agency_user_id, employee_id
+
+
+async def _cached_allowed_holder(s, chatter_id, owner_user_ids, account_id) -> str:
+    if read_cache.session_dirty(s, _HOLDER_TABLES):
+        return await _allowed_holder(s, chatter_id, owner_user_ids, account_id)
+    key = ("allowed_holder", chatter_id, frozenset(owner_user_ids), account_id)
+    if (cached := permission_cache.get(key)) is not None:
+        return cached
+    gen = permission_cache.generation()
+    holder = await _allowed_holder(s, chatter_id, owner_user_ids, account_id)
+    permission_cache.store(key, holder, gen)
+    return holder
 
 
 async def _allowed_holder(s, chatter_id, owner_user_ids, account_id) -> str:

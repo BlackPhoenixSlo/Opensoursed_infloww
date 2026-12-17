@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_KEYS, colsOf, hiddenCols, moveCol, shownKeys, toggleCol } from "./creatorCols";
 import { STAT_COLS, statCol } from "./reportsMath";
 
-const PUBLIC_DEFAULTS = DEFAULT_KEYS.filter((k) => k !== "spendersPercent");
+const PUBLIC_DEFAULTS = DEFAULT_KEYS.filter((k) => !statCol(k).aeOnly);
 
 describe("shownKeys", () => {
   it.each([
@@ -28,8 +28,9 @@ describe("Spenders %", () => {
     [25, 100, 25],
     [3, 0, null],
     [3, null, null],
-  ])("%d spenders / %j active → %j", (spenders, active, want) =>
-    expect(v({ spenders_count: spenders, active_subs_count: active } as Parameters<typeof v>[0], ctx)).toBe(want));
+    [3, undefined, null],
+  ])("%d spenders / %j OF subscribers → %j", (spenders, of, want) =>
+    expect(v({ spenders_count: spenders, of_active_fans: of, active_subs_count: 1 } as Parameters<typeof v>[0], ctx)).toBe(want));
 });
 
 describe("toggleCol", () => {

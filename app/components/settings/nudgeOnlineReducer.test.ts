@@ -455,7 +455,11 @@ describe("share checklist", () => {
     ["picked account not loaded yet → wait (its draft is `{slots:{}}`, not dirty)", [to(B)], [A, B],
       "Wait for this account's settings to load."],
   ])("shareBlock: %s", (_name, actions, picked, want) => {
-    expect(shareBlock(run(actions, loaded()), picked)).toBe(want);
+    expect(shareBlock(run(actions, loaded()), picked, true)).toBe(want);
+  });
+
+  it("shareBlock: rules not loaded → wait (on would read false and share every pick off)", () => {
+    expect(shareBlock(run([], loaded()), [A], false)).toBe("Wait for this account's settings to load.");
   });
 });
 

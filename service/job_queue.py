@@ -97,8 +97,12 @@ async def enqueue_job(
     if anchored:
         payload = {**(payload or {}), "send_anchor": op_anchor or uuid.uuid4().hex}
         if op_anchor:
-            return await _enqueue_anchored(account_id, kind, payload, op_anchor,
-                                           run_at or datetime.utcnow(), rule_id, created_by_employee_id, session)
+            jid = await _enqueue_anchored(account_id, kind, payload, op_anchor,
+                                          run_at or datetime.utcnow(), rule_id, created_by_employee_id, session)
+            if created_by_employee_id is not None:
+                import automation_executor
+                automation_executor.mark_operator_wake()
+            return jid
     job = ScheduledJob(
         account_id=account_id,
         kind=kind,
@@ -112,12 +116,19 @@ async def enqueue_job(
         session.add(job)
         await session.flush()
         _announce_scheduled_send(session, job)
+        if created_by_employee_id is not None:
+            import automation_executor
+            automation_executor.mark_operator_wake()
         return job.id
     async with get_session() as s:
         s.add(job)
         await s.flush()
         _announce_scheduled_send(s, job)
-        return job.id
+        jid = job.id
+    if created_by_employee_id is not None:
+        import automation_executor
+        automation_executor.mark_operator_wake()
+    return jid
 
 
 async def _enqueue_anchored(account_id: str, kind: str, payload: dict, anchor: str, run_at: datetime,

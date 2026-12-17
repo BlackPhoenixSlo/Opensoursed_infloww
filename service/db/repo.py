@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+import sub_cohort
 from jsonsafe import dump_capped
 from . import account_purge
 from .engine import get_session
@@ -99,6 +100,8 @@ async def _insert_events_on(s, items: list) -> list:
         values = [row for row in values if row["account_id"] not in blocked]
         if values:
             await s.execute(_insert_inbox(), values)
+            if cohort := sub_cohort.inbox_rows(values):
+                await s.execute(sub_cohort.insert(cohort))
     return [None] * len(items)
 
 

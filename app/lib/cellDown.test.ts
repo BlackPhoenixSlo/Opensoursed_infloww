@@ -393,12 +393,15 @@ describe("down Cell rule in the fan-out helper", () => {
   });
 
   it("a Cell's 401 (actor) after the paint deadline is not a down Cell", async () => {
+    vi.useFakeTimers();
     cells(new Set());
     const hook = renderHook(() => useDownCells());
     const m = await loadCellMap();
-    await act(() => askCells(m, ["30"], undefined, ({ signal }) => new Promise((_, reject) => {
+    const pending = askCells(m, ["30"], undefined, ({ signal }) => new Promise((_, reject) => {
       signal.addEventListener("abort", () => reject(new RelayError(401, { detail: { error: "actor_missing" } })));
-    })));
+    }));
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    await act(() => pending);
     expect(hook.result.current).toEqual([]);
   });
 
@@ -447,13 +450,16 @@ describe("down Cell rule in the fan-out helper", () => {
   });
 
   it("roster paint timeout excludes a slow Cell without marking it down", async () => {
+    vi.useFakeTimers();
     cells(new Set());
     const hook = renderHook(() => useDownCells());
     const read = (cell: string, signal?: AbortSignal) =>
       cell === "s02" ? Promise.resolve(cell) : new Promise<string>((_, reject) => {
         signal?.addEventListener("abort", () => reject(signal.reason));
       });
-    const got = await act(() => eachCell(read, { exclude: true }));
+    const pending = eachCell(read, { exclude: true });
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    const got = await act(() => pending);
     expect(got).toEqual(["s02"]);
     expect(hook.result.current).toEqual([]);
   });

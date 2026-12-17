@@ -41,11 +41,11 @@ async def _running_forwarder(handler, *, tick_s: float = 0.05, idle_s: float | N
     orig_client = httpx.AsyncClient
     saved_plat = cell_mode._owned_platforms
     saved_tick = cell_notices.TICK_S
-    saved_idle = getattr(cell_notices, "IDLE_TICK_S", None)
+    saved_idle = cell_notices.IDLE_TICK_S
     saved_env = {k: os.environ.get(k) for k in ("OI_CELL_CONTROL_URL", "OI_CELL_COPY_KEY")}
     cell_mode._owned_platforms = lambda: {AID: "onlyfans"}
     cell_notices.TICK_S = tick_s
-    if idle_s is not None and hasattr(cell_notices, "IDLE_TICK_S"):
+    if idle_s is not None:
         cell_notices.IDLE_TICK_S = idle_s
     os.environ["OI_CELL_CONTROL_URL"] = "http://control.invalid"
     os.environ["OI_CELL_COPY_KEY"] = "test-key"
@@ -60,8 +60,7 @@ async def _running_forwarder(handler, *, tick_s: float = 0.05, idle_s: float | N
         httpx.AsyncClient = orig_client
         cell_mode._owned_platforms = saved_plat
         cell_notices.TICK_S = saved_tick
-        if saved_idle is not None:
-            cell_notices.IDLE_TICK_S = saved_idle
+        cell_notices.IDLE_TICK_S = saved_idle
         for k, v in saved_env.items():
             if v is None:
                 os.environ.pop(k, None)

@@ -40,6 +40,7 @@ export const FAN_LISTS_MAX_PAGES = 40;
 // Ids must be OF's /lists ids: local list keys are plain ints too and would silently name another folder.
 export async function readAllFanLists(
   get: (path: string) => Promise<ListsResp>,
+  strict = false,
 ): Promise<FanList[]> {
   const out: FanList[] = [];
   const seen = new Set<string>();
@@ -51,7 +52,7 @@ export async function readAllFanLists(
     try {
       r = await get(path);
     } catch (e) {
-      if (page === 0) throw e;
+      if (page === 0 || strict) throw e;
       break;
     }
     const rows = Array.isArray(r) ? r : (r?.list ?? []);
@@ -63,8 +64,13 @@ export async function readAllFanLists(
       out.push(l);
       added++;
     }
-    if (Array.isArray(r) || !r?.hasMore || rows.length === 0 || added === 0) break;
+    if (Array.isArray(r) || !r?.hasMore) return out;
+    if (rows.length === 0 || added === 0) {
+      if (strict) throw new Error("Lists stopped loading before the last page");
+      return out;
+    }
   }
+  if (strict) throw new Error("Too many lists to read them all");
   return out;
 }
 
@@ -134,6 +140,24 @@ export function SysChip({
       <span>{label}</span>
       <span className="opacity-70">· {hint}</span>
     </button>
+  );
+}
+
+export function CheckRow({ checked, onChange, label, sub, disabled = false }: {
+  checked: boolean;
+  onChange: () => void;
+  label: string;
+  sub?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-2 rounded px-1 py-1.5 hover:bg-bg-elev-1/40">
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={onChange} className="mt-0.5 h-4 w-4 accent-accent" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14px] font-medium text-fg">{label}</span>
+        {sub && <span className="block text-[12px] text-fg-dim">{sub}</span>}
+      </span>
+    </label>
   );
 }
 

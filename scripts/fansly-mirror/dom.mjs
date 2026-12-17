@@ -2,6 +2,8 @@ import { createRequire } from "node:module";
 
 const require = createRequire(new URL("../../app/package.json", import.meta.url));
 let jsdom;
+let host;
+let parser;
 let decoder;
 let tracked = null;
 
@@ -17,8 +19,28 @@ export function withParsedCleanup(fn) {
   }
 }
 
+function serializeDoc(doc) {
+  const dt = doc.doctype;
+  const head = dt
+    ? `<!DOCTYPE ${dt.name}${dt.publicId ? ` PUBLIC "${dt.publicId}"` : ""}${!dt.publicId && dt.systemId ? " SYSTEM" : ""}${dt.systemId ? ` "${dt.systemId}"` : ""}>`
+    : "";
+  return head + (doc.documentElement ? doc.documentElement.outerHTML : "");
+}
+
 export function parse(raw, opts = {}) {
   jsdom ??= require("jsdom");
+  if (!opts.contentType && !opts.includeNodeLocations) {
+    if (!host) {
+      host = new jsdom.JSDOM("", { virtualConsole: new jsdom.VirtualConsole() });
+      parser = new host.window.DOMParser();
+    }
+    const doc = parser.parseFromString(raw, "text/html");
+    Object.defineProperty(doc, "defaultView", { value: host.window, configurable: true });
+    return {
+      window: { document: doc, NodeFilter: host.window.NodeFilter, close() {} },
+      serialize: () => serializeDoc(doc),
+    };
+  }
   const { JSDOM, VirtualConsole } = jsdom;
   const dom = new JSDOM(raw, { virtualConsole: new VirtualConsole(), ...opts });
   tracked?.push(dom);

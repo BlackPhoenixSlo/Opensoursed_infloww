@@ -144,7 +144,7 @@ async def _remove(run: _Run, row: SmartList, of_list_id: int, fid: int, t: _Tall
 
 async def _sync_one(run: _Run, row: SmartList) -> tuple[dict, int]:
     from smart_lists_api import (
-        _load_normalised_fans, _rules_of, resolve, uses_subscription_facts,
+        _rules_of, resolve_fan_ids, uses_subscription_facts,
     )
     from automations.lifecycle_messages import last_crawl_was_empty, refresh_roster
 
@@ -157,14 +157,15 @@ async def _sync_one(run: _Run, row: SmartList) -> tuple[dict, int]:
         if run.roster not in _ROSTER_USABLE:
             return {"sync_state": "error",
                     "sync_error": f"subscriber roster unavailable ({run.roster}) — nothing synced"}, 0
-    fans = await _load_normalised_fans(run.account_id, rules,
-                                       roster_fresh=run.roster in _ROSTER_USABLE)
-    target = set(resolve(rules, fans))
     bounded = run.platform.list_member_limit
     cap = bounded if bounded is not None else _MAX_MEMBERS
-    if len(target) > cap:
+    matched_ids, has_any_fans, match_count = await resolve_fan_ids(
+        run.account_id, rules, roster_fresh=run.roster in _ROSTER_USABLE, cap=cap,
+    )
+    if match_count > cap:
         return {"sync_state": "error",
-                "sync_error": f"{len(target)} fans match — lists above {cap} are not synced"}, 0
+                "sync_error": f"{match_count} fans match — lists above {cap} are not synced"}, 0
+    target = set(matched_ids)
 
     of_list_id = row.of_list_id
     if of_list_id is None:
@@ -199,7 +200,7 @@ async def _sync_one(run: _Run, row: SmartList) -> tuple[dict, int]:
 
     adds = sorted(target - members)
     removes = sorted(members - target)
-    if removes and not fans:
+    if removes and not has_any_fans:
         if not (run.platform.confirms_empty_active_roster and requires_active_subscription(rules)
                 and await last_crawl_was_empty(run.account_id)):
             return {"sync_state": "error",

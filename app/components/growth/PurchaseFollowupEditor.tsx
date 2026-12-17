@@ -3,15 +3,18 @@
 
 import { useReducer } from "react";
 
-import { IfHelp, IfLabel, IfLearn, IfSwitch, IfTextArea } from "@/components/ui/infloww";
-import { EditorSave } from "@/components/ui/ifModal";
+import { IfHelp, IfLabel, IfLearn, IfTextArea } from "@/components/ui/infloww";
 import { useAccountPlatform } from "@/hooks/useCan";
 import {
   usePurchaseFollowupConfig, useSavePurchaseFollowupConfig, type PurchaseFollowupConfig,
 } from "@/hooks/usePurchaseFollowupConfig";
 
+import { useOwnerRefusal } from "@/hooks/useOwnerRefusal";
+import { ConfigEditorSave } from "./ConfigEditorSave";
 import { NativeAutomationNotice } from "./LifecycleMessageEditor";
-import { buildPayload, initPurchase, purchaseIssues, purchaseReducer, type PurchaseAction } from "./purchaseFollowupForm";
+import {
+  buildPayload, initPurchase, purchaseIssues, purchaseReducer, type PurchaseAction,
+} from "./purchaseFollowupForm";
 import { SmartMessageFields } from "./SmartMessageFields";
 
 export const PURCHASE_TEMPLATE = "Thanks for your purchase, {name}! You're in for a treat!";
@@ -32,12 +35,11 @@ function Form({ accountId, initial, onTouched }: {
 }) {
   const platform = useAccountPlatform(accountId);
   const save = useSavePurchaseFollowupConfig(accountId);
+  const ownerRefusal = useOwnerRefusal();
   const [draft, rawDispatch] = useReducer(purchaseReducer, undefined, () => initPurchase(initial, PURCHASE_TEMPLATE));
   const dispatch = (a: PurchaseAction) => { onTouched(); rawDispatch(a); };
-  const { enabled, text, extras } = draft;
-  const { problem, missingText } = purchaseIssues(draft);
-  const payload = buildPayload(draft);
-  const submit = () => (payload ? save.mutateAsync(payload).then(() => true, () => false) : Promise.resolve(false));
+  const { text, extras } = draft;
+  const { problem, missingText } = purchaseIssues({ ...draft, enabled: true });
 
   return (
     <div className="space-y-4 text-[14px]">
@@ -51,7 +53,7 @@ function Form({ accountId, initial, onTouched }: {
         </>} />
       </div>
       <NativeAutomationNotice platform={platform} trigger="purchase_followup" />
-      <IfSwitch label="On" checked={enabled} onChange={(on) => dispatch({ type: "setEnabled", on })} />
+      {ownerRefusal && <p className="text-warn">{ownerRefusal}</p>}
       <div>
         <IfLabel htmlFor="pf-text">Message</IfLabel>
         <IfTextArea
@@ -73,8 +75,9 @@ function Form({ accountId, initial, onTouched }: {
       />
       {problem && <p className="text-warn">{problem}</p>}
       {missingText && <p className="text-warn">Write a message to turn this on.</p>}
-      <EditorSave save={submit} canSave={!!payload} pending={save.isPending}
-        error={save.error ? save.error.message || "Save failed" : null} />
+      <ConfigEditorSave draft={draft} build={buildPayload} write={save.mutateAsync}
+        setEnabled={(on) => rawDispatch({ type: "setEnabled", on })} pending={save.isPending} error={save.error}
+        refusal={ownerRefusal} />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { IfCard, IfEditorHeader } from "./infloww";
+import { IfCard, IfEditorHeader, IfModal } from "./infloww";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/", useRouter: () => ({ push: vi.fn() }) }));
 
@@ -53,6 +53,43 @@ describe("IfCard", () => {
     rerender(<IfCard collapsible open={false} title="T" summary="S" onToggle={onToggle}><p>body</p></IfCard>);
     expect(head).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText("S")).toBeInTheDocument();
+  });
+});
+
+describe("IfCard disabled", () => {
+  it("locks the body and extra but keeps the toggle working", () => {
+    render(
+      <IfCard collapsible disabled title="Send to" extra={<button type="button">Pick</button>}>
+        <input aria-label="Body field" />
+      </IfCard>,
+    );
+    const head = screen.getByRole("button", { name: /Send to/ });
+    expect(head).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Pick" })).toBeDisabled();
+    expect(screen.getByLabelText("Body field")).toBeDisabled();
+    fireEvent.click(head);
+    expect(head).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(head);
+    expect(head).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
+describe("IfModal header + focus trap", () => {
+  it("the header sits outside the scroll body; Tab skips a collapsed card's hidden controls", () => {
+    render(
+      <IfModal label="Edit" closable={false} onClose={() => {}} header={<button type="button">Publish</button>}>
+        <IfCard collapsible defaultOpen={false} title="Message"><input aria-label="Hidden field" /></IfCard>
+      </IfModal>,
+    );
+    const publish = screen.getByRole("button", { name: "Publish" });
+    const head = screen.getByRole("button", { name: /Message/ });
+    expect(publish.parentElement?.nextElementSibling).toContainElement(head);
+    expect(publish.parentElement?.nextElementSibling).toHaveClass("overflow-y-auto");
+    head.focus();
+    expect(fireEvent.keyDown(head, { key: "Tab" })).toBe(false);
+    expect(publish).toHaveFocus();
+    expect(fireEvent.keyDown(publish, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(head).toHaveFocus();
   });
 });
 

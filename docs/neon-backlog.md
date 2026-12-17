@@ -29,7 +29,7 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 | 24 | C12 C19 C20 C73 | run NSW | Background OF calls + proxy bytes per creator/hour (`of_call_counter`); count bytes first | −30% calls (g) | done #2879–#2882 |
 | 25 | C65 C74 | run NLT | LLM $ + tokens per inbound fan turn, prefix-cache hit rate; eval unchanged | −10..−20% spend (i) | done #2898–#2900 |
 | 26 | NCL | run, measure first | Cell event-loop lag p95 / executor spills at 45 creators / 15 chatters; fix only if lag p95 >15 ms | lag p95 | done #2924 |
-| 27 | NDP | run, measure first | Chatter-visible grey time per Cell in deploy + carve; fix serial steps inside the pause only | pause s per Cell | open |
+| 27 | NDP | run, measure first | Chatter-visible grey time per Cell in deploy + carve; fix serial steps inside the pause only | pause s per Cell | done #2928, #2932 |
 | 28 | C91 | re-run NTS | App vitest lane: re-measure long pole first | wall s A/B same box | open |
 | 29 | C36 | re-run NOC | of-manager mirror: vault refresh=1, streaks probe gate, blocked-list 10× loop | calls on repeat open | open |
 | 30 | C28 | NH4 scope | Pop-out windows: one EventSource per window, MoneyRail on in pop-outs | per-window cost | open |

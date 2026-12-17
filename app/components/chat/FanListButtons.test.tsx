@@ -1,12 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const { scope } = vi.hoisted(() => ({ scope: { current: { kind: "all" } as { kind: "all" } | { kind: "model"; accountId: string } } }));
+const { scope, onlineIds } = vi.hoisted(() => ({
+  scope: { current: { kind: "all" } as { kind: "all" } | { kind: "model"; accountId: string } },
+  onlineIds: { current: [] as string[] },
+}));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ scope: scope.current }) }));
 vi.mock("@/hooks/useCan", () => ({ useCanOrFallback: () => true }));
-vi.mock("@/hooks/useOnlineSubscribers", () => ({ useOnlineCapableIds: () => [] }));
+vi.mock("@/hooks/useOnlineSubscribers", () => ({ useOnlineCapableIds: () => onlineIds.current }));
 vi.mock("@/components/NotificationBell", () => ({ NotificationBell: () => null }));
-vi.mock("@/components/compose/LazyMassMessageComposer", () => ({ LazyMassMessageComposer: () => null }));
+vi.mock("@/components/compose/LazyMassMessageComposer", () => ({
+  LazyMassMessageComposer: (p: object) => <pre data-testid="composer">{JSON.stringify(p)}</pre>,
+}));
+vi.mock("./OnlineFansPanel", () => ({
+  OnlineFansPanel: ({ onMessageAll }: { onMessageAll?: () => void }) => <button type="button" onClick={onMessageAll}>Message all</button>,
+}));
 vi.mock("@/hooks/useAccounts", () => ({
   usePlatformAccounts: () => [{ id: "a1" }, { id: "b2" }, { id: "c3" }],
 }));
@@ -16,7 +24,10 @@ vi.mock("./MassSendingCard", () => ({
 
 import { FanListButtons } from "./FanListButtons";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  onlineIds.current = [];
+});
 
 describe("FanListButtons mass sending cards scope", () => {
   it("All Models scope covers every scoped creator, not only creators with visible chats", () => {
@@ -29,5 +40,17 @@ describe("FanListButtons mass sending cards scope", () => {
     scope.current = { kind: "model", accountId: "b2" };
     render(<FanListButtons rowAccountIds={[]} onOpenFan={vi.fn()} onOpenOnlineFan={vi.fn()} />);
     expect(screen.getByTestId("cards")).toHaveTextContent(/^b2$/);
+  });
+});
+
+describe("FanListButtons Online Fans → Message all", () => {
+  it("opens the OF mass composer for the Creator with Online fans on", async () => {
+    scope.current = { kind: "model", accountId: "b2" };
+    onlineIds.current = ["b2"];
+    render(<FanListButtons rowAccountIds={[]} onOpenFan={vi.fn()} onOpenOnlineFan={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Online Fans/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Message all" }));
+    const props = JSON.parse(screen.getByTestId("composer").textContent ?? "{}");
+    expect(props).toEqual({ preset: { onlineOnly: true }, forcedAccountId: "b2" });
   });
 });

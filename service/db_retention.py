@@ -23,8 +23,8 @@ _ACTIONS_RETAIN_S = int(os.environ.get("ACTIONS_RETAIN_S", str(90 * 24 * 60 * 60
 _FULL_AI_TEST_RETAIN_S = int(os.environ.get("FULL_AI_TEST_RETAIN_S", str(7 * 24 * 60 * 60)))
 # Non-test ledger rows are never deleted (ADR-0034), only their bulky JSON NULLed; never a `sending` row nor the newest row of its (account, fan, mode), which the live loader folds. A tease-priced row keeps `{"chat_tease": {"cents": N}}` (full_ai_test.is_tease, teases_sent_of).
 _FULL_AI_JSON_RETAIN_S = int(os.environ.get("FULL_AI_JSON_RETAIN_S", str(90 * 24 * 60 * 60)))
-_FULL_AI_JSON_BATCH = int(os.environ.get("FULL_AI_JSON_BATCH", "250"))
-_AUDIT_EVICT_BATCH = int(os.environ.get("AUDIT_EVICT_BATCH", "250"))
+_FULL_AI_JSON_BATCH = int(os.environ.get("FULL_AI_JSON_BATCH", "50"))
+_AUDIT_EVICT_BATCH = int(os.environ.get("AUDIT_EVICT_BATCH", "50"))
 # Applied rows only (applied_at NULL never matches). Must stay above Fanvue's retry window so a redelivered id still dedupes.
 _FANVUE_WEBHOOK_RETAIN_S = int(os.environ.get("FANVUE_WEBHOOK_EVENTS_RETAIN_S", str(7 * 24 * 60 * 60)))
 _ERRORS_RETAIN_S = int(os.environ.get("ERRORS_RETAIN_S", str(30 * 24 * 60 * 60)))
@@ -181,7 +181,7 @@ async def _wal_trim_loop() -> None:
 _PAYLOAD_BUDGET_BYTES = int(os.environ.get("PAYLOAD_BUDGET_BYTES", str(300_000_000)))
 _PAYLOAD_RETAIN_FLOOR_S = int(os.environ.get("EVENT_INBOX_RETAIN_FLOOR_S", str(2 * 24 * 60 * 60)))
 _PAYLOAD_CAP_INTERVAL_S = int(os.environ.get("PAYLOAD_CAP_INTERVAL_S", str(60 * 60)))
-_PAYLOAD_EVICT_BATCH = int(os.environ.get("PAYLOAD_EVICT_BATCH", "500"))
+_PAYLOAD_EVICT_BATCH = int(os.environ.get("PAYLOAD_EVICT_BATCH", "100"))
 # Unconditional age cap, every tick: the byte budget never fired while event_inbox accreted 360k rows / 421 MB. 0 = budget-only.
 _EVENT_INBOX_MAX_AGE_S = int(os.environ.get("EVENT_INBOX_MAX_AGE_S", str(2 * 24 * 60 * 60)))
 # OF re-sends old toasts on connect: a pruned claim key would alert that tip again.
@@ -249,7 +249,7 @@ async def evict_payloads_once(
                 freed += nbytes
                 await asyncio.sleep(0)
 
-        after = await _payload_bytes(conn)
+        after = await _payload_bytes(conn) if deleted_events else before
 
     summary = {
         "before_bytes": before,

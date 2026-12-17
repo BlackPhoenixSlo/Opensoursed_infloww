@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useUnreadTotalSlots } from "@/hooks/useCreatorFreshness";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
-import { useEffectiveInbox, useStoredInboxPicks } from "@/hooks/useInboxPickGate";
+import { useEffectiveInbox } from "@/hooks/useInboxPickGate";
 import { useRosterCountsRead } from "@/hooks/useRosterCounts";
 import { useRosterBumps } from "@/hooks/useRosterBumps";
 import { cellMode } from "@/lib/cellFlag";
@@ -71,9 +71,9 @@ export function useShownCreatorTabs(store: CreatorTabsStore): {
   const reachable = useRelayReachable();
   const { open, closed, sort, ready } = store;
   const ids = useMemo(() => [...open, ...closed].map((a) => a.id), [open, closed]);
-  const stored = useStoredInboxPicks();
-  const pickedIds = useMemo(() => ids.filter((id) => Object.hasOwn(stored, id)), [ids, stored]);
-  const { scope } = useEffectiveInbox(pickedIds);
+  const splitKey = ids.filter((id) => counts[id]?.groups).join(",");
+  const splitIds = useMemo(() => (splitKey ? splitKey.split(",") : []), [splitKey]);
+  const { scope } = useEffectiveInbox(splitIds);
   const picks = useMemo(() => inboxPicks(scope.models), [scope.models]);
   const sources = useMemo(() => Object.fromEntries(ids.map((id) => [id, badgeSource(slots[id], counts[id], picks[id])])),
     [ids, slots, counts, picks]);

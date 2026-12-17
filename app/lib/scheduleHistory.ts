@@ -60,6 +60,11 @@ function parseLocal(value: string): Date | null {
   return isNaN(date.getTime()) ? null : date;
 }
 
+export function isFutureSchedule(value: string, now: Date = new Date()): boolean {
+  const d = parseLocal(value);
+  return !!d && toLocalDatetimeInput(d) === value.slice(0, 16) && d.getTime() > now.getTime();
+}
+
 export function toLocalDatetimeInput(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;

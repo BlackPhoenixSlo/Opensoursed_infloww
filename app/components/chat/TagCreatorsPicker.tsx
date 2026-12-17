@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AtSign } from "lucide-react";
+import { AtSign, Plus } from "lucide-react";
 
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
@@ -21,10 +21,11 @@ export interface TagCreatorsPickerProps {
   disabled?: boolean;
   messagesPro?: boolean;
   offReason?: string;
+  addLabel?: string;
 }
 
 export function TagCreatorsPicker({
-  accountId, selected, onChange, disabled: busy, messagesPro, offReason,
+  accountId, selected, onChange, disabled: busy, messagesPro, offReason, addLabel,
 }: TagCreatorsPickerProps) {
   const disabled = busy || !!offReason;
   const offTap = useGreyTap(offReason);
@@ -55,6 +56,10 @@ export function TagCreatorsPicker({
           TOOLBAR_ICON,
           offReason && "opacity-40 cursor-not-allowed",
           open || selected.length > 0 ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim hover:text-fg",
+        ) : addLabel ? cn(
+          "inline-flex items-center gap-1 rounded-md px-2 text-[14px] min-h-11 md:min-h-8",
+          "text-[var(--inf-accent-text,var(--color-accent))] hover:bg-accent/10",
+          (disabled || !accountId) && "opacity-40 cursor-not-allowed",
         ) : cn(
           "w-8 h-8 grid place-items-center rounded-md border text-sm font-semibold",
           open || selected.length > 0
@@ -63,7 +68,9 @@ export function TagCreatorsPicker({
           (disabled || !accountId) && "opacity-40 cursor-not-allowed",
         )}
       >
-        {messagesPro ? <AtSign size={20} aria-hidden /> : <>
+        {messagesPro ? <AtSign size={20} aria-hidden /> : addLabel ? <>
+          <Plus className="h-4 w-4" aria-hidden />{addLabel}
+        </> : <>
           @{selected.length > 0 && (
             <span className="ml-0.5 text-[10px] tabular-nums">{selected.length}</span>
           )}

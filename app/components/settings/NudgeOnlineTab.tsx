@@ -38,6 +38,8 @@ import {
   hasUnsavedEdits,
   isDirty,
   initialNudgeOnlineState,
+  nudgeOn,
+  nudgeSaveConfig,
   keptDraft,
   nudgeOnlineReducer,
   pickedIds,
@@ -146,12 +148,14 @@ export default function NudgeOnlineTab({
     return typeof v === "number" ? v : fallback;
   };
 
-  const block = shareBlock(state, picked);
+  const block = shareBlock(state, picked, saveAllowed);
 
-  async function save(): Promise<boolean> {
+  const on = nudgeOn(state, rule);
+
+  async function save(to?: boolean): Promise<boolean> {
     // Save is a whole-blob REPLACE: never write from an unseeded form; one PUT per account at a time.
     if (!accountId || !saveAllowed || busy || state.saving) return false;
-    const cfg = buildConfig(state);
+    const cfg = nudgeSaveConfig(state, on, to);
     dispatch({ type: "saveStart", cfg, accountId });
     try {
       await saveCfgM.mutateAsync({ account_id: accountId, config: cfg });
@@ -181,7 +185,7 @@ export default function NudgeOnlineTab({
   async function share() {
     dispatch({ type: "bulkMsg", msg: block });
     if (block) return;
-    const config = buildConfig(state);
+    const config = { ...buildConfig(state), enabled: on };
     if (isDirty(state) && !(await save())) {
       dispatch({ type: "bulkMsg", msg: "Not shared: saving this model failed." });
       return;
@@ -254,7 +258,6 @@ export default function NudgeOnlineTab({
               <IfButton onClick={discardDraft} disabled={busy || !!state.saving}>Discard</IfButton>
             </div>
           )}
-          <IfSwitch label="Enabled" checked={form.enabled !== false} onChange={(on) => set("enabled", on)} />
 
           <Section title="What gets sent">
             <div className="flex flex-wrap gap-6">
@@ -455,7 +458,7 @@ export default function NudgeOnlineTab({
           </span>
         )}>
           <IfHelp className="mt-0">
-            Copies every setting and line above to the models you pick and saves it there; on or off follows Enabled.
+            Copies every setting and line above to the models you pick and saves it there; on or off follows this model.
             Images stay each model&apos;s own: vault images can&apos;t move between models.
           </IfHelp>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 max-h-56 overflow-auto rounded-md border border-border p-3">
@@ -486,8 +489,9 @@ export default function NudgeOnlineTab({
             {runM.isPending ? "Running…" : "Run now"}
           </IfButton>
         )}
-        <EditorSave save={save} canSave={saveAllowed && !state.saving} pending={busy} error={saveErr}>
-          <IfButton variant="primary" onClick={save} disabled={saveDisabled}>
+        <EditorSave save={() => save()} canSave={saveAllowed && !state.saving} pending={busy} error={saveErr} on={on}
+          publish={() => save(true)} canPublish={saveAllowed && !state.saving} refusal={null} turnOff={() => save(false)}>
+          <IfButton variant="primary" onClick={() => void save()} disabled={saveDisabled}>
             {busy ? "Saving…" : saveLabel}
           </IfButton>
         </EditorSave>

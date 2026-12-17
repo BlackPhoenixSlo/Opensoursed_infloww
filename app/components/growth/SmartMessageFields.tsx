@@ -1,17 +1,20 @@
 "use client";
 
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import { VaultPicker } from "@/components/chat/VaultPicker";
 import { MediaTray } from "@/components/compose/MediaTray";
-import { IfHelp, IfInput, IfLabel, IfNativeSelect } from "@/components/ui/infloww";
+import { ppvLabel } from "@/components/compose/MessageCard";
+import { IfCard, IfHelp, IfInput, IfLabel, IfNativeSelect } from "@/components/ui/infloww";
+import { EditorSlot } from "@/components/ui/ifModal";
 import { IF_DATE_FIELD, IfDateInput } from "@/components/ui/ifDateInput";
 import { useReportTimeZone } from "@/lib/appliedSettings";
 import { MIN_PRICE, VAULT_PICK_MAX, readPrice } from "@/lib/sendGuards";
 import { type VaultMedia } from "@/lib/relay";
 import { fromZonedInput, toZonedInput } from "@/lib/shifts";
 
+import { scheduleSummary } from "./scheduleSummary";
 import { SM_EDITOR as E } from "./smartMessagesControls";
 
 export type Frequency = "once" | "every";
@@ -148,7 +151,7 @@ export function collectExtras(
 const browserTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function SmartMessageFields({
-  accountId, id, draft, onChange, delay = false, frequency = false,
+  accountId, id, draft, onChange, delay = false, frequency = false, mediaPrice = true,
 }: {
   accountId: string;
   id: string;
@@ -156,94 +159,20 @@ export function SmartMessageFields({
   onChange: (patch: Partial<ExtrasDraft>) => void;
   delay?: boolean;
   frequency?: boolean;
+  mediaPrice?: boolean;
 }) {
   const tz = useReportTimeZone(accountId) ?? browserTz();
-  const [picking, setPicking] = useState(false);
   const price = readPrice(draft.price);
   const paid = !!price && price >= MIN_PRICE;
 
   return (
     <div className="space-y-4 text-[14px] text-fg">
-      <div>
-        <IfLabel>{E.media.label}</IfLabel>
-        <MediaTray
-          accountId={accountId}
-          attached={draft.media}
-          onChange={(media) => onChange({ media: media.slice(0, VAULT_PICK_MAX) })}
-          onOpenVaultPicker={() => setPicking(true)}
-        />
-        {picking && (
-          <VaultPicker
-            open
-            onClose={() => setPicking(false)}
-            accountId={accountId}
-            initialSelectedIds={draft.media.map((m) => m.id)}
-            onConfirm={(picked) => { onChange({ media: picked.slice(0, VAULT_PICK_MAX) }); setPicking(false); }}
-          />
-        )}
-      </div>
+      {mediaPrice && <TriggerMediaPrice accountId={accountId} id={id} draft={draft} onChange={onChange} />}
 
-      <div>
-        <IfLabel htmlFor={`${id}-price`}>{E.price.label}</IfLabel>
-        <IfInput
-          id={`${id}-price`}
-          inputMode="decimal"
-          placeholder="0"
-          value={draft.price}
-          onChange={(e) => onChange({ price: e.target.value })}
-          className="w-[110px]"
-        />
-        <IfHelp>{E.priceMin.label}</IfHelp>
-      </div>
-
-      {delay && (
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor={`${id}-delay`}>{E.sendToFans.label}</label>
-          <IfNativeSelect
-            id={`${id}-delay`}
-            value={draft.delayOn ? "on" : "off"}
-            onChange={(e) => onChange({ delayOn: e.target.value === "on" })}
-          >
-            <option value="off">{E.delayNone.label}</option>
-            <option value="on">{E.delayOn.label}</option>
-          </IfNativeSelect>
-          {draft.delayOn ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span>{E.delayRandom.label}</span>
-              <IfInput aria-label="Delay from (minutes)" type="number" min={DELAY_MIN} max={DELAY_MAX} value={draft.delayA}
-                onChange={(e) => onChange({ delayA: e.target.value })} className="w-[70px]" />
-              <span>{E.delayTilde.label}</span>
-              <IfInput aria-label="Delay to (minutes)" type="number" min={DELAY_MIN} max={DELAY_MAX} value={draft.delayB}
-                onChange={(e) => onChange({ delayB: e.target.value })} className="w-[70px]" />
-              <span>{E.delayMinutes.label}</span>
-              <span>{E.delayTail.label}</span>
-            </div>
-          ) : <span>{E.delayTail.label}</span>}
-        </div>
-      )}
-
-      <fieldset className="space-y-2">
-        <legend className="mb-2 font-medium">{E.scheduling.label}</legend>
-        {frequency && (
-          <div role="radiogroup" aria-label={E.frequency.label} className="space-y-1">
-            <span className="block text-fg-dim">{E.frequency.label}</span>
-            {(["once", "every"] as const).map((f) => (
-              <label key={f} className="flex items-center gap-2">
-                <input type="radio" name={`${id}-frequency`} checked={draft.frequency === f}
-                  onChange={() => onChange({ frequency: f })} className="accent-accent" />
-                {f === "once" ? E.once.label : E.every.label}
-              </label>
-            ))}
-          </div>
-        )}
-        <DateChoice id={`${id}-starts`} title={E.effective.label} offLabel={E.immediately.label} tz={tz}
-          on={draft.startsOn} iso={draft.startsAt}
-          onChange={(on, iso) => onChange({ startsOn: on, startsAt: iso })} />
-        <DateChoice id={`${id}-ends`} title={E.expiry.label} offLabel={E.never.label} tz={tz}
-          on={draft.endsOn} iso={draft.endsAt}
-          onChange={(on, iso) => onChange({ endsOn: on, endsAt: iso })} />
-        <IfHelp>Times in {tz}.</IfHelp>
-      </fieldset>
+      {delay && <EditorSlot name="action"><ActionRow id={id} draft={draft} onChange={onChange} /></EditorSlot>}
+      <EditorSlot name="scheduling">
+        <SchedulingFields id={id} draft={draft} onChange={onChange} frequency={frequency} tz={tz} />
+      </EditorSlot>
 
       <fieldset className="space-y-2">
         <legend className="mb-2 font-medium">{E.autoUnsend.label}</legend>
@@ -269,6 +198,121 @@ export function SmartMessageFields({
         )}
       </fieldset>
     </div>
+  );
+}
+
+type FieldsProps = { id: string; draft: ExtrasDraft; onChange: (patch: Partial<ExtrasDraft>) => void };
+
+export function TriggerMediaPrice({ accountId, id, draft, onChange, note }: FieldsProps & { accountId: string; note?: string }) {
+  const [picking, setPicking] = useState(false);
+  const titleId = `${id}-media-title`;
+  return (
+    <section aria-labelledby={titleId} className="space-y-3 text-[14px] text-fg">
+      <div>
+        <h4 id={titleId} className="font-medium">Media & price</h4>
+        {note && <IfHelp className="mt-0">{note}</IfHelp>}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <IfLabel htmlFor={`${id}-price`} className="mb-0">{E.price.label}</IfLabel>
+          <span aria-hidden>$</span>
+          <IfInput
+            id={`${id}-price`}
+            inputMode="decimal"
+            placeholder="0.00"
+            value={draft.price}
+            onChange={(e) => onChange({ price: e.target.value })}
+            className="w-[110px]"
+          />
+        </div>
+        <span className="text-fg-dim">{ppvLabel(draft.media, readPrice(draft.price) ?? 0, 0)}</span>
+      </div>
+      <IfHelp className="mt-0">{E.priceMin.label}</IfHelp>
+      <MediaTray
+        accountId={accountId}
+        attached={draft.media}
+        onChange={(media) => onChange({ media: media.slice(0, VAULT_PICK_MAX) })}
+        onOpenVaultPicker={() => setPicking(true)}
+        selectTile
+      />
+      {picking && (
+        <VaultPicker
+          open
+          onClose={() => setPicking(false)}
+          accountId={accountId}
+          initialSelectedIds={draft.media.map((m) => m.id)}
+          onConfirm={(picked) => { onChange({ media: picked.slice(0, VAULT_PICK_MAX) }); setPicking(false); }}
+        />
+      )}
+    </section>
+  );
+}
+
+export function ActionRow({ id, draft, onChange }: FieldsProps) {
+  return (
+    <div className="space-y-2 text-[14px] text-fg">
+      <span className="block font-medium">{E.action.label}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={`${id}-delay`}>{E.sendToFans.label}</label>
+        <IfNativeSelect
+          id={`${id}-delay`}
+          value={draft.delayOn ? "on" : "off"}
+          onChange={(e) => onChange({ delayOn: e.target.value === "on" })}
+        >
+          <option value="off">{E.delayNone.label}</option>
+          <option value="on">{E.delayOn.label}</option>
+        </IfNativeSelect>
+        {draft.delayOn ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{E.delayRandom.label}</span>
+            <IfInput aria-label="Delay from (minutes)" type="number" min={DELAY_MIN} max={DELAY_MAX} value={draft.delayA}
+              onChange={(e) => onChange({ delayA: e.target.value })} className="w-[70px]" />
+            <span>{E.delayTilde.label}</span>
+            <IfInput aria-label="Delay to (minutes)" type="number" min={DELAY_MIN} max={DELAY_MAX} value={draft.delayB}
+              onChange={(e) => onChange({ delayB: e.target.value })} className="w-[70px]" />
+            <span>{E.delayMinutes.label}</span>
+            <span>{E.delayTail.label}</span>
+          </div>
+        ) : <span>{E.delayTail.label}</span>}
+      </div>
+    </div>
+  );
+}
+
+export function SchedulingFields({ id, draft, onChange, frequency = false, tz }: FieldsProps & {
+  frequency?: boolean; tz: string;
+}) {
+  const summary = scheduleSummary(draft, tz, { frequency }).map((line, i) => (
+    <Fragment key={line}>
+      {i > 0 && <span className="max-sm:hidden"> · </span>}
+      <span className="max-sm:block">{line}</span>
+    </Fragment>
+  ));
+  return (
+    <IfCard title={E.scheduling.label} collapsible defaultOpen={false} summary={summary}>
+      <div className="mt-4 space-y-3 text-[14px] text-fg">
+        {frequency && (
+          <div role="radiogroup" aria-label={E.frequency.label} className="space-y-1">
+            <span className="block font-medium">{E.frequency.label}</span>
+            {(["once", "every"] as const).map((f) => (
+              <label key={f} className="flex items-center gap-2">
+                <input type="radio" name={`${id}-frequency`} checked={draft.frequency === f}
+                  onChange={() => onChange({ frequency: f })} className="accent-accent" />
+                {f === "once" ? E.once.label : E.every.label}
+              </label>
+            ))}
+            {draft.frequency === "every" && <IfHelp className="ml-6">{E.everyHint.label}</IfHelp>}
+          </div>
+        )}
+        <DateChoice id={`${id}-starts`} title={E.effective.label} offLabel={E.immediately.label} tz={tz}
+          on={draft.startsOn} iso={draft.startsAt}
+          onChange={(on, iso) => onChange({ startsOn: on, startsAt: iso })} />
+        <DateChoice id={`${id}-ends`} title={E.expiry.label} offLabel={E.never.label} tz={tz}
+          on={draft.endsOn} iso={draft.endsAt}
+          onChange={(on, iso) => onChange({ endsOn: on, endsAt: iso })} />
+        <IfHelp>Times in {tz}.</IfHelp>
+      </div>
+    </IfCard>
   );
 }
 

@@ -12,8 +12,8 @@ REPEAT = "the same message to the same Creator again inside 120 s is refused 409
 RESUME = "resume: a live run keeps one leg queued (never two); a cancelled run is 409"
 LEG_SCAN = ("a run created clean stops at its first leg (error, banned_words) once a Sensitive word its text "
             "holds across odd whitespace is listed before that leg; OF gets nothing from it")
-UI_CREATOR = ("UI: Smart Messages' OF mass and Message online fans composers open on the column's picked "
-              "Creator ('Post as'; the OF one's Broadcast sends as it), not the first one")
+UI_CREATOR = ("UI: Smart Messages' OF mass and Online fans quick-entry composers open on the column's picked "
+              "Creator ('Post as'; the OF one's Publish sends as it), not the first one")
 UI_SEED = ("UI: the composer pre-ticks the Creator's OF MASSDMEXCLUDE list in Exclude; the POST and its run row "
            "exclude it and none of its fans is frozen or got an OF send")
 

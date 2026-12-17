@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -67,10 +68,13 @@ class _SpendHistLru:
 
 
 _SPEND_CACHE = _SpendHistLru(_SPEND_CACHE_TTL_S, _SPEND_CACHE_MAX)
+_SPEND_INFLIGHT: dict[tuple, asyncio.Future[_SpendEntry]] = {}
+_SPEND_TASKS: set[asyncio.Task[None]] = set()
 
 
 def reset_spend_cache() -> None:
     _SPEND_CACHE.clear()
+    _SPEND_INFLIGHT.clear()
 
 
 def _org_filter(account_ids: frozenset[str] | None):
@@ -232,31 +236,65 @@ async def _spend_hist(s, actor: frozenset[str] | None) -> _SpendEntry:
             s, entry, cur_max_id, actor, org, cents, cur_mut_gen=cur_mut_gen,
         )
     if need_rebuild:
-        since = datetime.utcnow() - _SPEND_WINDOW
-        # refund_pending is still spend here: pending sales always count.
-        spend_where = (*org, Transaction.fan_id.is_not(None), Transaction.amount_cents > 0,
-                       Transaction.currency == tx_rollup.USD, Transaction.status.notin_(_NON_REVENUE),
-                       Transaction.occurred_at >= since, Transaction.id <= cur_max_id)
-        per_fan = (
-            select(cents.label("s"))
-            .where(*spend_where)
-            .group_by(Transaction.fan_id)
-            .subquery()
-        )
-        rows = (await s.execute(
-            select(per_fan.c.s, func.count()).group_by(per_fan.c.s)
-        )).all()
-        hist = {int(total or 0): int(cnt) for total, cnt in rows}
-        entry = _SpendEntry(
-            built_at=time.monotonic(),
-            since=since,
-            max_id=cur_max_id,
-            non_rev=cur_non_rev,
-            mut_gen=cur_mut_gen,
-            hist=hist,
-        )
-        if read_cache.stamp(("transactions.core",), mutation_only=True) == cur_mut_gen:
-            _SPEND_CACHE.put(key, entry)
+        async def _build(sess) -> _SpendEntry:
+            since = datetime.utcnow() - _SPEND_WINDOW
+            # refund_pending is still spend here: pending sales always count.
+            spend_where = (*org, Transaction.fan_id.is_not(None), Transaction.amount_cents > 0,
+                           Transaction.currency == tx_rollup.USD, Transaction.status.notin_(_NON_REVENUE),
+                           Transaction.occurred_at >= since, Transaction.id <= cur_max_id)
+            per_fan = (
+                select(cents.label("s"))
+                .where(*spend_where)
+                .group_by(Transaction.fan_id)
+                .subquery()
+            )
+            rows = (await sess.execute(
+                select(per_fan.c.s, func.count()).group_by(per_fan.c.s)
+            )).all()
+            hist = {int(total or 0): int(cnt) for total, cnt in rows}
+            built = _SpendEntry(
+                built_at=time.monotonic(),
+                since=since,
+                max_id=cur_max_id,
+                non_rev=cur_non_rev,
+                mut_gen=cur_mut_gen,
+                hist=hist,
+            )
+            if (
+                not read_cache.session_dirty(sess, ("transactions",))
+                and read_cache.stamp(("transactions.core",), mutation_only=True) == cur_mut_gen
+            ):
+                _SPEND_CACHE.put(key, built)
+            return built
+
+        if read_cache.session_dirty(s, ("transactions",)):
+            entry = await _build(s)
+        else:
+            flight_key = (key, cur_mut_gen, cur_max_id, cur_non_rev)
+            existing = _SPEND_INFLIGHT.get(flight_key)
+            if existing is not None:
+                entry = await asyncio.shield(existing)
+            else:
+                fut: asyncio.Future[_SpendEntry] = asyncio.get_running_loop().create_future()
+                _SPEND_INFLIGHT[flight_key] = fut
+
+                async def _run() -> None:
+                    try:
+                        async with get_session() as rs:
+                            built = await _build(rs)
+                        if not fut.done():
+                            fut.set_result(built)
+                    except BaseException as exc:
+                        if not fut.done():
+                            fut.set_exception(exc)
+                    finally:
+                        if _SPEND_INFLIGHT.get(flight_key) is fut:
+                            _SPEND_INFLIGHT.pop(flight_key, None)
+
+                task = asyncio.create_task(_run())
+                _SPEND_TASKS.add(task)
+                task.add_done_callback(_SPEND_TASKS.discard)
+                entry = await asyncio.shield(fut)
     return _SpendEntry(entry.built_at, entry.since, entry.max_id, entry.non_rev, entry.mut_gen, entry.hist)
 
 

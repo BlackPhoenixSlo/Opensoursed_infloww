@@ -180,6 +180,42 @@ async def load_of_restricted_ids(account_id) -> set[int]:
     return await _load_skip_ids(account_id, frozenset({OF_RESTRICTED_REASON}))
 
 
+async def warm_of_restricted_ids(account_ids) -> None:
+    import permission_cache
+    import read_cache
+    from sqlalchemy import select
+    reasons = frozenset({OF_RESTRICTED_REASON})
+    tables = ("skip_list",)
+    ttl = permission_cache.SEND_GATE_TTL_S
+    missing: list[str] = []
+    seen: set[str] = set()
+    for raw in account_ids:
+        aid = str(raw)
+        if aid in seen:
+            continue
+        seen.add(aid)
+        hit, _ = read_cache.get(tables, ("skip_ids", aid, reasons), ttl_s=ttl)
+        if not hit:
+            missing.append(aid)
+    if not missing:
+        return
+    st = read_cache.stamp(tables)
+    by_acct: dict[str, set[int]] = {aid: set() for aid in missing}
+    async with get_session() as s:
+        for i in range(0, len(missing), 500):
+            chunk = missing[i:i + 500]
+            rows = (await s.execute(
+                select(SkipList.account_id, SkipList.fan_id).where(
+                    SkipList.account_id.in_(chunk),
+                    SkipList.reason == OF_RESTRICTED_REASON,
+                )
+            )).all()
+            for aid, fid in rows:
+                by_acct[str(aid)].add(int(fid))
+    for aid, fids in by_acct.items():
+        read_cache.store(tables, ("skip_ids", aid, reasons), frozenset(fids), st, ttl_s=ttl)
+
+
 async def automation_restrict_status(account_id, fan_id) -> dict:
     from sqlalchemy import select
     async with get_session() as s:

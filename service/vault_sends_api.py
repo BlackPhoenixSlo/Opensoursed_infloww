@@ -411,18 +411,29 @@ async def admin_vault_wall_media(
             .on_conflict_do_update(index_elements=["account_id"], set_=scan_state)
             .returning(WallScanState.last_scan_at, WallScanState.newest_post_published_at)
         )).one()
-        all_rows = (await s.execute(
-            select(WallMedia.media_id, WallMedia.price_cents)
-            .where(WallMedia.account_id == account_id)
-        )).all()
 
-    media_prices = {
-        str(int(mid)): int(cents)
-        for mid, cents in all_rows
-        if cents and int(cents) > 0
-    }
+    import read_cache
+    wm_tables = ("wall_media",)
+    wm_key = ("wall_media_all", account_id)
+    hit, cached = read_cache.get(wm_tables, wm_key)
+    if hit:
+        media_ids, media_prices = list(cached[0]), dict(cached[1])
+    else:
+        st = read_cache.stamp(wm_tables)
+        async with get_session() as s:
+            all_rows = (await s.execute(
+                select(WallMedia.media_id, WallMedia.price_cents)
+                .where(WallMedia.account_id == account_id)
+            )).all()
+        media_ids = sorted({int(mid) for mid, _ in all_rows})
+        media_prices = {
+            str(int(mid)): int(cents)
+            for mid, cents in all_rows
+            if cents and int(cents) > 0
+        }
+        read_cache.store(wm_tables, wm_key, (tuple(media_ids), dict(media_prices)), st)
     return {
-        "media_ids": sorted({int(mid) for mid, _ in all_rows}),
+        "media_ids": media_ids,
         "media_prices": media_prices,
         "scanned_posts": scanned,
         "new_media_count": len(new_rows),

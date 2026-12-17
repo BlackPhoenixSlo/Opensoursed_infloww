@@ -571,13 +571,13 @@ async def _ui_creator(ctx, C: str, creators: list[dict]) -> None:
         await page.goto(f"{ctx.app}/growth/smart-messages", wait_until="domcontentloaded", timeout=180_000)
         col = page.get_by_test_id("of-creator-column")
         await col.get_by_role("button", name=re.compile(re.escape(nick))).first.click(timeout=120_000)
-        for card, title, slug in (("OF mass message", "New mass message", "of"),
-                                  ("Message online fans", "New Mass Online message", "online")):
+        for card, slug in (("OF mass message", "of"), ("Online fans", "online")):
             await page.get_by_role("button", name="New Message").first.click(timeout=30_000)
             await page.get_by_role("button", name=re.compile(rf"^{re.escape(card)}")).first.click(timeout=30_000)
             await ui.shot(ctx, page, f"sm-creator-{slug}-1-card-picked")
-            await page.get_by_role("button", name="Next", exact=True).click(timeout=10_000)
-            dlg = page.get_by_role("dialog", name=title)
+            if slug == "of":
+                await page.get_by_role("button", name="Next", exact=True).click(timeout=10_000)
+            dlg = page.get_by_role("dialog", name="New message")
             await dlg.wait_for(timeout=120_000)
             post_as = dlg.locator("select").first
             try:
@@ -593,10 +593,10 @@ async def _ui_creator(ctx, C: str, creators: list[dict]) -> None:
                     async with page.expect_request(lambda r: r.method == "POST"
                                                    and urlsplit(r.url).path == "/api/of/v2/messages/queue",
                                                    timeout=30_000):
-                        await dlg.get_by_role("button", name="Broadcast", exact=True).click(timeout=30_000)
+                        await dlg.get_by_role("button", name="Publish", exact=True).click(timeout=30_000)
                 except Exception:  # noqa: BLE001 — no send recorded: UI_CREATOR's failure
                     pass
-            await dlg.get_by_role("button", name="Cancel").click(timeout=10_000)
+            await dlg.get_by_role("button", name="Back", exact=True).click(timeout=10_000)
             await dlg.wait_for(state="hidden", timeout=30_000)
     (ctx.out / "sm-creator-sends.json").write_text(json.dumps(sends, indent=2))
     ctx.check(UI_CREATOR, seen == {"of": C, "online": C} and [x["account"] for x in sends] == [C],

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -9,6 +10,8 @@ from sqlalchemy.orm import aliased
 
 from of_rich_text import of_plain
 from db.models import Employee, Fan, MassBroadcastCache, MassMessageFunnel, MassRun, Message
+
+_COLLAPSED_MASS_AGG_INFLIGHT: dict[Any, asyncio.Task[tuple[list[dict[str, Any]], dict[int, tuple[datetime | None, int | None]]]]] = {}
 
 
 def _build_messages_query(
@@ -308,148 +311,192 @@ async def _collapsed_mass_rows(
     unsent_only: bool = False,
     sender_type: str = "any",
 ) -> list[dict[str, Any]]:
+    import read_cache
     from attribution import mass_placeholder_message_id
+    from db.engine import get_session
     from messages import local_mass_sales
 
-    picked = (
-        select(Message.mass_run_id)
-        .where(Message.mass_run_id.is_not(None))
-        .where(Message.direction == "out")
-    )
-    if start is not None:
-        picked = picked.where(Message.created_at >= start)
-    if end is not None:
-        picked = picked.where(Message.created_at <= end)
-    if account_ids is not None:
-        picked = picked.where(Message.account_id.in_(account_ids))
-    if employee_id is not None:
-        picked = picked.where(Message.sent_by_employee_id == employee_id)
-    if type_ == "paid":
-        picked = picked.where(Message.price_cents > 0)
-    elif type_ == "free":
-        picked = picked.where(Message.price_cents == 0)
-    picked = _apply_dashboard_filters(
-        picked, text_query=text_query, min_price_cents=min_price_cents,
-        max_price_cents=max_price_cents, unsent_only=unsent_only,
-        sender_type=sender_type,
+    scoped_ids = None if account_ids is None else tuple(sorted(set(account_ids)))
+    scope_aid = scoped_ids[0] if scoped_ids is not None and len(scoped_ids) == 1 else None
+    agg_tables = ("messages", "employees", "mass_runs", "mass_message_funnels", "mass_broadcast_cache")
+    agg_key = (
+        "collapsed_mass_agg", scoped_ids, start, end, employee_id, type_, before, limit,
+        text_query, min_price_cents, max_price_cents, unsent_only, sender_type,
     )
 
-    agg = (
-        select(
-            Message.account_id.label("account_id"),
-            Message.mass_run_id.label("mass_run_id"),
-            func.count(func.distinct(Message.fan_id)).label("recipient_count"),
-            func.max(Message.body).label("body"),
-            func.max(Message.price_cents).label("price_cents"),
-            func.max(Message.media_count).label("media_count"),
-            func.coalesce(
-                func.max(case((Message.funnel_step.is_(None), Message.created_at))),
-                func.max(Message.created_at),
-            ).label("created_at"),
-            func.min(Message.created_at).label("first_at"),
-            func.max(Message.sent_by_employee_id).label("sent_by_employee_id"),
-            func.max(Message.automation_kind).label("automation_kind"),
-            func.max(Message.sender_name).label("sender_name"),
-            func.max(Employee.display_name).label("employee_name"),
+    def _build_agg_query():
+        picked = (
+            select(Message.mass_run_id)
+            .where(Message.mass_run_id.is_not(None))
+            .where(Message.direction == "out")
         )
-        .select_from(Message)
-        .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
-        .where(Message.mass_run_id.in_(picked))
-        .where(Message.direction == "out")
-        .group_by(Message.account_id, Message.mass_run_id)
-        .subquery()
-    )
-
-    q = (
-        select(
-            agg.c.account_id,
-            agg.c.mass_run_id,
-            agg.c.recipient_count,
-            agg.c.body,
-            agg.c.price_cents,
-            agg.c.media_count,
-            agg.c.created_at,
-            agg.c.first_at,
-            agg.c.sent_by_employee_id,
-            agg.c.automation_kind,
-            agg.c.sender_name,
-            agg.c.employee_name,
-            MassMessageFunnel.name.label("funnel_name"),
-            MassRun.recipient_count.label("run_recipient_count"),
-            MassRun.queue_id.label("queue_id"),
-            MassBroadcastCache.sent_count.label("cache_sent"),
-            MassBroadcastCache.viewed_count.label("cache_viewed"),
-            MassRun.unsent_at.label("run_unsent_at"),
-            MassBroadcastCache.is_canceled.label("cache_canceled"),
+        if start is not None:
+            picked = picked.where(Message.created_at >= start)
+        if end is not None:
+            picked = picked.where(Message.created_at <= end)
+        if account_ids is not None:
+            picked = picked.where(Message.account_id.in_(account_ids))
+        if employee_id is not None:
+            picked = picked.where(Message.sent_by_employee_id == employee_id)
+        if type_ == "paid":
+            picked = picked.where(Message.price_cents > 0)
+        elif type_ == "free":
+            picked = picked.where(Message.price_cents == 0)
+        picked = _apply_dashboard_filters(
+            picked, text_query=text_query, min_price_cents=min_price_cents,
+            max_price_cents=max_price_cents, unsent_only=unsent_only,
+            sender_type=sender_type,
         )
-        .select_from(agg)
-        .outerjoin(MassRun, MassRun.id == agg.c.mass_run_id)
-        .outerjoin(MassMessageFunnel, MassMessageFunnel.id == MassRun.funnel_id)
-        .outerjoin(
-            MassBroadcastCache,
-            and_(
-                MassBroadcastCache.account_id == MassRun.account_id,
-                MassBroadcastCache.queue_id == MassRun.queue_id,
-            ),
+
+        agg = (
+            select(
+                Message.account_id.label("account_id"),
+                Message.mass_run_id.label("mass_run_id"),
+                func.count(func.distinct(Message.fan_id)).label("recipient_count"),
+                func.max(Message.body).label("body"),
+                func.max(Message.price_cents).label("price_cents"),
+                func.max(Message.media_count).label("media_count"),
+                func.coalesce(
+                    func.max(case((Message.funnel_step.is_(None), Message.created_at))),
+                    func.max(Message.created_at),
+                ).label("created_at"),
+                func.min(Message.created_at).label("first_at"),
+                func.max(Message.sent_by_employee_id).label("sent_by_employee_id"),
+                func.max(Message.automation_kind).label("automation_kind"),
+                func.max(Message.sender_name).label("sender_name"),
+                func.max(Employee.display_name).label("employee_name"),
+            )
+            .select_from(Message)
+            .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
+            .where(Message.mass_run_id.in_(picked))
+            .where(Message.direction == "out")
+            .group_by(Message.account_id, Message.mass_run_id)
+            .subquery()
         )
-    )
 
-    grouped = (await s.execute(q)).all()
+        return (
+            select(
+                agg.c.account_id,
+                agg.c.mass_run_id,
+                agg.c.recipient_count,
+                agg.c.body,
+                agg.c.price_cents,
+                agg.c.media_count,
+                agg.c.created_at,
+                agg.c.first_at,
+                agg.c.sent_by_employee_id,
+                agg.c.automation_kind,
+                agg.c.sender_name,
+                agg.c.employee_name,
+                MassMessageFunnel.name.label("funnel_name"),
+                MassRun.recipient_count.label("run_recipient_count"),
+                MassRun.queue_id.label("queue_id"),
+                MassBroadcastCache.sent_count.label("cache_sent"),
+                MassBroadcastCache.viewed_count.label("cache_viewed"),
+                MassRun.unsent_at.label("run_unsent_at"),
+                MassBroadcastCache.is_canceled.label("cache_canceled"),
+            )
+            .select_from(agg)
+            .outerjoin(MassRun, MassRun.id == agg.c.mass_run_id)
+            .outerjoin(MassMessageFunnel, MassMessageFunnel.id == MassRun.funnel_id)
+            .outerjoin(
+                MassBroadcastCache,
+                and_(
+                    MassBroadcastCache.account_id == MassRun.account_id,
+                    MassBroadcastCache.queue_id == MassRun.queue_id,
+                ),
+            )
+        )
 
-    out: list[dict[str, Any]] = []
-    run_info: dict[int, Any] = {}
-    for g in grouped:
-        run_info[int(g.mass_run_id)] = g
-        synth_id = mass_placeholder_message_id(int(g.mass_run_id))
-        created_at = g.created_at
-        if before is not None and created_at is not None:
-            b_at, b_id = before
-            if not (created_at < b_at or (created_at == b_at and synth_id < b_id)):
-                continue
-        body = g.body or ""
-        out.append({
-            "account_id": g.account_id,
-            "fan_id": 0,
-            "message_id": synth_id,
-            "fan": {"username": None, "display_name": None, "avatar_url": None},
-            "body": body[:2000],
-            "body_truncated": len(body) > 2000,
-            "media_count": int(g.media_count or 0),
-            "price_cents": int(g.price_cents or 0),
-            "is_paid": False,
-            "direction": "out",
-            "is_tip": False,
-            "sent_at": created_at.isoformat() if created_at else None,
-            "purchased_at": None,
-            "is_unsent": g.run_unsent_at is not None or bool(g.cache_canceled),
-            "sent_by_employee_id": g.sent_by_employee_id,
-            "employee_name": g.employee_name,
-            "sender_name": g.sender_name,
-            "automation_kind": g.automation_kind,
-            "is_mass_summary": True,
-            "mass_run_id": int(g.mass_run_id),
-            "recipient_count": int(
-                g.cache_sent or g.run_recipient_count or g.recipient_count or 0
-            ),
-            "viewed_count": int(g.cache_viewed or 0),
-            "purchased_count": 0,
-            "earnings_cents": 0,
-            "reply_seconds": None,
-            "funnel_name": g.funnel_name,
-        })
-    out.sort(key=lambda r: (r["sent_at"] or "", r["message_id"]), reverse=True)
-    out = out[:limit]
+    async def _compute_base(sess: AsyncSession) -> tuple[list[dict[str, Any]], dict[int, tuple[datetime | None, int | None]]]:
+        grouped = (await sess.execute(_build_agg_query())).all()
+        rows_out: list[dict[str, Any]] = []
+        meta: dict[int, tuple[datetime | None, int | None]] = {}
+        for g in grouped:
+            rid = int(g.mass_run_id)
+            meta[rid] = (g.first_at, int(g.queue_id) if g.queue_id is not None else None)
+            synth_id = mass_placeholder_message_id(rid)
+            created_at = g.created_at
+            if before is not None and created_at is not None:
+                b_at, b_id = before
+                if not (created_at < b_at or (created_at == b_at and synth_id < b_id)):
+                    continue
+            body = g.body or ""
+            rows_out.append({
+                "account_id": g.account_id,
+                "fan_id": 0,
+                "message_id": synth_id,
+                "fan": {"username": None, "display_name": None, "avatar_url": None},
+                "body": body[:2000],
+                "body_truncated": len(body) > 2000,
+                "media_count": int(g.media_count or 0),
+                "price_cents": int(g.price_cents or 0),
+                "is_paid": False,
+                "direction": "out",
+                "is_tip": False,
+                "sent_at": created_at.isoformat() if created_at else None,
+                "purchased_at": None,
+                "is_unsent": g.run_unsent_at is not None or bool(g.cache_canceled),
+                "sent_by_employee_id": g.sent_by_employee_id,
+                "employee_name": g.employee_name,
+                "sender_name": g.sender_name,
+                "automation_kind": g.automation_kind,
+                "is_mass_summary": True,
+                "mass_run_id": rid,
+                "recipient_count": int(
+                    g.cache_sent or g.run_recipient_count or g.recipient_count or 0
+                ),
+                "viewed_count": int(g.cache_viewed or 0),
+                "purchased_count": 0,
+                "earnings_cents": 0,
+                "reply_seconds": None,
+                "funnel_name": g.funnel_name,
+            })
+        rows_out.sort(key=lambda r: (r["sent_at"] or "", r["message_id"]), reverse=True)
+        rows_out = rows_out[:limit]
+        keep = {r["mass_run_id"] for r in rows_out}
+        return rows_out, {k: v for k, v in meta.items() if k in keep}
 
+    agg_hit, agg_cached = read_cache.get(agg_tables, agg_key, s=s, account_id=scope_aid)
+    if agg_hit:
+        agg_rows, agg_meta = agg_cached
+        base_out, run_meta = [{**r, "fan": dict(r["fan"])} for r in agg_rows], dict(agg_meta)
+    elif read_cache.session_dirty(s, agg_tables):
+        base_out, run_meta = await _compute_base(s)
+    else:
+        agg_st = read_cache.stamp(agg_tables, account_id=scope_aid)
+        inflight_key = (read_cache.db_engine.engine.url, agg_key, scope_aid, agg_st)
+        task = _COLLAPSED_MASS_AGG_INFLIGHT.get(inflight_key)
+        if task is None:
+            async def _run_and_store():
+                async with get_session() as s2:
+                    res = await _compute_base(s2)
+                read_cache.store(agg_tables, agg_key, res, agg_st, account_id=scope_aid)
+                return res
+
+            task = asyncio.create_task(_run_and_store())
+            _COLLAPSED_MASS_AGG_INFLIGHT[inflight_key] = task
+
+            def _done(t, k=inflight_key):
+                if _COLLAPSED_MASS_AGG_INFLIGHT.get(k) is t:
+                    _COLLAPSED_MASS_AGG_INFLIGHT.pop(k, None)
+                if not t.cancelled():
+                    t.exception()
+
+            task.add_done_callback(_done)
+        agg_rows, agg_meta = await asyncio.shield(task)
+        base_out, run_meta = [{**r, "fan": dict(r["fan"])} for r in agg_rows], dict(agg_meta)
+
+    out = base_out
     by_account: dict[str, list[int]] = {}
     for row in out:
         by_account.setdefault(row["account_id"], []).append(row["mass_run_id"])
     for aid, run_ids in by_account.items():
-        firsts = [run_info[r].first_at for r in run_ids if run_info[r].first_at is not None]
+        firsts = [run_meta[r][0] for r in run_ids if run_meta[r][0] is not None]
         sales = await local_mass_sales(
             s, aid,
             runs={r: r for r in run_ids},
-            queues={int(run_info[r].queue_id): r for r in run_ids
-                    if run_info[r].queue_id is not None},
+            queues={run_meta[r][1]: r for r in run_ids if run_meta[r][1] is not None},
             since=min(firsts) - timedelta(days=1) if firsts else None,
         )
         for row in out:

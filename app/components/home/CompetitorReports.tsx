@@ -365,7 +365,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
     const ctx = ctxFor(c.net);
     const sections: Section[] = [];
     if (c.displays.includes("total")) {
-      const cols = c.allFields ? STAT_COLS.filter((col) => readOf(col, ctx) && (aeCols || !col.aeOnly)) : orderedCols;
+      const cols = c.allFields ? STAT_COLS.filter((col) => (readOf(col, ctx) || col.text) && (aeCols || !col.aeOnly)) : orderedCols;
       sections.push({ title: "Total", rows: creatorRows(cols, visibleCreators, ctx) });
     }
     if (c.displays.includes("day")) {

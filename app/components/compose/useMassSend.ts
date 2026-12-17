@@ -4,15 +4,21 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { resolveSmartLists } from "@/hooks/useSmartLists";
 import { newOpId } from "@/lib/opId";
 import { eventBus } from "@/lib/events";
+import { pushNotice } from "@/lib/notices";
 import { PLATFORM_NAME } from "@/lib/platformTable";
 import { relay } from "@/lib/relay";
-import { recordSchedule } from "@/lib/scheduleHistory";
+import { isFutureSchedule, recordSchedule } from "@/lib/scheduleHistory";
 import { plainReason } from "@/lib/sendFailure";
 
 import { massFanOutRound } from "./massFanOut";
 import {
   buildMassBody, gifOnlyForm, type GifFailure, type MassAction, type MassForm, type MassResolved,
 } from "./massMessageReducer";
+import { SCHEDULE_PAST } from "./massSendGate";
+
+export type MassSendVars = { targets: string[]; later: boolean };
+
+export const SAVED_NOTICE = "Saved — see Queue > Saved for Later";
 
 const listGap = (platform: string) =>
   `${platform} won't let us read one of the lists you picked, so nothing was sent. Pick other lists and try again.`;
@@ -27,12 +33,12 @@ function seedQueue(accountId: string, resp: unknown) {
 }
 
 export function useMassSend({
-  form, dispatch, online, invalid, employeeId, onClose, isEligible,
+  form, dispatch, invalid, saveInvalid, employeeId, onClose, isEligible,
 }: {
   form: MassForm;
   dispatch: Dispatch<MassAction>;
-  online: boolean;
   invalid: string | null;
+  saveInvalid: string | null;
   employeeId: number | undefined;
   onClose: () => void;
   isEligible: (id: string) => boolean;
@@ -40,7 +46,7 @@ export function useMassSend({
   const qc = useQueryClient();
   const { allModels, schedule, smartInclude, smartExclude, pickedGifs } = form;
 
-  async function post(forAccountId: string, body: Record<string, unknown>, opId: string, opPart = 0) {
+  async function post(forAccountId: string, body: Record<string, unknown>, opId: string, opPart = 0, later = false) {
     if (!isEligible(forAccountId)) throw new Error("Creator is no longer eligible to broadcast");
     const resp = await relay.post(
       "/api/of/v2/messages/queue",
@@ -53,6 +59,7 @@ export function useMassSend({
         ? listGap(platform) : plainReason(e.message, undefined, platform) ?? e.message;
       throw e;
     });
+    if (later) return resp;
     if (schedule) recordSchedule(forAccountId, schedule);
     else seedQueue(forAccountId, resp);
     return resp;
@@ -74,25 +81,27 @@ export function useMassSend({
   }
 
   return useMutation({
-    mutationFn: async (targets: string[]): Promise<boolean> => {
-      if (invalid) throw new Error(invalid);
+    mutationFn: async ({ targets, later }: MassSendVars): Promise<boolean> => {
+      const refusal = later ? saveInvalid : invalid;
+      if (refusal) throw new Error(refusal);
+      if (!later && form.schedule && !isFutureSchedule(form.schedule)) throw new Error(SCHEDULE_PAST);
       const opId = form.opId ?? newOpId();
       if (opId !== form.opId) dispatch({ type: "opMinted", id: opId });
 
       if (allModels) {
-        const round = await massFanOutRound(form, targets, online, (id, body) => post(id, body, opId), dispatch);
+        const round = await massFanOutRound(form, targets, (id, body) => post(id, body, opId), dispatch);
         return round.every((r) => r.ok);
       }
 
       const aid = targets[0];
       const resolved = await resolveSegments(aid);
-      await post(aid, buildMassBody(form, online, resolved), opId);
+      await post(aid, buildMassBody(form, resolved, { later }), opId, 0, later);
       // The main send landed: a GIF failure must spend the form, not re-arm Broadcast and repeat the paid broadcast.
       const failed: GifFailure[] = [];
       for (const [i, g] of pickedGifs.entries()) {
         if (i === 0) continue;
         try {
-          await post(aid, buildMassBody(gifOnlyForm(form, g), online, resolved), opId, i);
+          await post(aid, buildMassBody(gifOnlyForm(form, g), resolved, { later }), opId, i, later);
         } catch (e) {
           failed.push({ id: g.id, title: g.title, error: (e as Error).message });
         }
@@ -101,8 +110,8 @@ export function useMassSend({
       dispatch({ type: "gifSendsFailed", failed });
       return false;
     },
-    onSettled: (_data, _error, targets) => {
-      const sentFrom = new Set(targets);
+    onSettled: (_data, _error, vars) => {
+      const sentFrom = new Set(vars.targets);
       qc.invalidateQueries({
         predicate: (q) => {
           const key = q.queryKey;
@@ -112,8 +121,10 @@ export function useMassSend({
         },
       });
     },
-    onSuccess: (mayClose) => {
-      if (mayClose) onClose();
+    onSuccess: (mayClose, vars) => {
+      if (!mayClose) return;
+      if (vars.later) pushNotice({ id: `mass-saved:${Date.now()}`, label: "Saved for Later", text: SAVED_NOTICE });
+      onClose();
     },
   });
 }

@@ -540,8 +540,8 @@ def case_knobs_are_read_with_defaults():
 
 
 def case_proxied_and_direct_bytes_are_counted_per_caller():
-    tag_p = f"nsw:proxied-{uuid.uuid4().hex[:6]}"
-    tag_d = f"nsw:direct-{uuid.uuid4().hex[:6]}"
+    tag_p = "nsw:proxied-bytes"
+    tag_d = "nsw:direct-bytes"
     r_curl = _Resp(200, '{"id": 1}')
     r_curl.response_size = 4096
     r_curl.request_size = 300

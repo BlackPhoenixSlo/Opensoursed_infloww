@@ -91,5 +91,8 @@
   "vault_sends.ix_vault_sends_fan",
   "vault_sends.ix_vault_sends_stats"
  ],
- "allow": {}
+ "allow": {
+  "fans.ix_fans_acct_spend_fan": "prebuild-measured 0.06 s on 3.0 GB whale-Cell seed; partial spend-ordered",
+  "messages.ix_messages_full_ai_reply": "prebuild-measured 0.17 s on 3.0 GB whale-Cell seed; partial covering"
+ }
 }

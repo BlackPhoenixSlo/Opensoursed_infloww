@@ -52,7 +52,8 @@ describe("HeaderCreate", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Create message" }));
     expect(await screen.findByRole("region", { name: "Mass messages" }, { timeout: 10_000 })).toBeVisible();
-    expect(screen.getByRole("button", { name: /Message online fans/ })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Quick entries" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Message online fans/ })).toBeNull();
     expect(screen.getByRole("region", { name: "Automated messages" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("region", { name: "Mass messages" })).toBeNull();

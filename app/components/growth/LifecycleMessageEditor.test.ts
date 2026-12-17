@@ -73,7 +73,7 @@ describe("cleanFollowUps", () => {
   });
 });
 
-describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
+describe("LifecycleMessageEditor feeds the GET refusal into Publish", () => {
   const get = relay.get as unknown as Mock;
   const put = relay.put as unknown as Mock;
   const EXTRAS = { media_ids: [], price_cents: 0, starts_at: null, ends_at: null, unsend_minutes: 0, frequency: "once" };
@@ -91,11 +91,13 @@ describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
     editorSave(createElement(LifecycleMessageEditor, { accountId: "acc", kind, onTouched: () => {} }))));
   afterEach(() => { cleanup(); vi.clearAllMocks(); platformOf.current = "onlyfans"; });
 
-  it("Fansly, off: the switch is disabled with not on this platform", async () => {
+  const publish = () => screen.getByRole("button", { name: "Publish" }) as HTMLButtonElement;
+
+  it("Fansly, off: Publish is disabled with not on this platform", async () => {
     serve(false, "platform_lacks:renewal_state");
     mount();
     expect(await screen.findByText("Nearing expiry: not on this platform")).toBeTruthy();
-    expect((screen.getByRole("switch", { name: "On" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(publish().disabled).toBe(true);
   });
 
   it.each<[string, boolean, string | null, boolean]>([
@@ -109,15 +111,14 @@ describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
     expect(sw.disabled).toBe(disabled);
   });
 
-  it("Fansly, stored on: switched off it saves off", async () => {
+  it("Fansly, stored on: Turn off saves it off", async () => {
     serve(true, "platform_lacks:renewal_state");
     put.mockResolvedValue({});
     mount();
-    const sw = await screen.findByRole("switch", { name: "On" }) as HTMLButtonElement;
-    expect(sw.disabled).toBe(false);
+    const off = await screen.findByRole("button", { name: "Turn off" }) as HTMLButtonElement;
+    expect(off.disabled).toBe(false);
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(sw);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+    await act(async () => { fireEvent.click(off); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(put.mock.calls[0][1]).toMatchObject({ kind: "expiry_message", config: { enabled: false } });
   });
@@ -130,32 +131,29 @@ describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
     expect(await screen.findByText("€200.11")).toBeTruthy();
   });
 
-  it("OnlyFans control: no refusal, the switch turns on", async () => {
+  it("OnlyFans control: no refusal, Publish is live", async () => {
     serve(false, null);
     mount();
-    const sw = await screen.findByRole("switch", { name: "On" }) as HTMLButtonElement;
-    expect(sw.disabled).toBe(false);
+    await waitFor(() => expect(publish().disabled).toBe(false));
     expect(screen.queryByText(/not on this platform/)).toBeNull();
   });
 
   const NOTICE = /this one skips for that fan/;
 
-  it("Fanvue, native trigger: the notice shows and the switch still turns on and saves", async () => {
+  it("Fanvue, native trigger: the notice shows and Publish still turns it on", async () => {
     platformOf.current = "fanvue";
     serve(false, null);
     put.mockResolvedValue({});
     mount();
     expect(await screen.findByRole("status")).toHaveProperty("textContent",
       "If Fanvue's own expiry message is on, this one skips for that fan.");
-    const sw = screen.getByRole("switch", { name: "On" }) as HTMLButtonElement;
-    expect(sw.disabled).toBe(false);
-    fireEvent.click(sw);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+    expect(publish().disabled).toBe(false);
+    await act(async () => { fireEvent.click(publish()); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(put.mock.calls[0][1]).toMatchObject({ kind: "expiry_message", config: { enabled: true } });
   });
 
-  it("Fanvue, native trigger with a platform refusal: no notice beside the refused switch", async () => {
+  it("Fanvue, native trigger with a platform refusal: no notice beside the refusal", async () => {
     platformOf.current = "fanvue";
     serve(false, "platform_lacks:renewal_state");
     mount();
@@ -167,14 +165,14 @@ describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
     platformOf.current = "fanvue";
     serve(false, null);
     mount("expired_message");
-    await screen.findByRole("switch", { name: "On" });
+    await screen.findByText("Collection1", { selector: "h4" });
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
 
   it("OnlyFans, native-on-Fanvue trigger: no notice", async () => {
     serve(false, null);
     mount();
-    await screen.findByRole("switch", { name: "On" });
+    await screen.findByText("Collection1", { selector: "h4" });
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
 });
@@ -201,7 +199,7 @@ describe("the purchase editor shows the notice; the welcome editor keeps only it
   ] as const)("%s", async (platform, welcome, purchase) => {
     platformOf.current = platform;
     mount(createElement(DelayedWelcomeEditor, { accountId: "acc", onTouched: () => {} }));
-    await screen.findByRole("switch", { name: "Enabled" });
+    await screen.findByText(/Sends every new subscriber one welcome/);
     expect(screen.queryAllByText(/own welcome message is on, this one skips/)).toHaveLength(welcome);
     expect(screen.queryByRole("status")).toBeNull();
     cleanup();

@@ -86,9 +86,10 @@ export function IfBody({ className, ...rest }: HTMLAttributes<HTMLDivElement>) {
 
 
 export function IfCard({
-  title, info, extra, collapsible, open, defaultOpen = true, onToggle, summary, className, children, ...rest
+  title, info, extra, collapsible, open, defaultOpen = true, onToggle, summary, disabled, className, children, ...rest
 }: Omit<HTMLAttributes<HTMLElement>, "title"> & {
   title?: ReactNode;
+  disabled?: boolean;
   info?: string;
   extra?: ReactNode;
   collapsible?: boolean;
@@ -101,6 +102,8 @@ export function IfCard({
   const bodyId = useId();
   const tip = info && <InfoTip text={info} className="ml-[9px] text-fg-dim" />;
   const isOpen = open ?? own;
+  const lock = (n: ReactNode) => (disabled === undefined || !n ? n
+    : <fieldset disabled={disabled} className="min-w-0 disabled:opacity-60">{n}</fieldset>);
   const toggle = () => {
     if (open === undefined) setOwn(!isOpen);
     onToggle?.(!isOpen);
@@ -120,7 +123,7 @@ export function IfCard({
             </button>
             {tip}
           </h2>
-          {extra}
+          {lock(extra)}
         </div>
       ) : (title || extra) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -128,10 +131,10 @@ export function IfCard({
             {title}
             {tip}
           </h2>
-          {extra}
+          {lock(extra)}
         </div>
       )}
-      {collapsible ? <div id={bodyId} hidden={!isOpen}>{children}</div> : children}
+      {collapsible ? <div id={bodyId} hidden={!isOpen}>{lock(children)}</div> : lock(children)}
     </section>
   );
 }

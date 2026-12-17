@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
+import { relay } from "@/lib/relay";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import type { ChatterFlatAccountDTO } from "@/contexts/ChatterContext";
 import CreateMessage from "./CreateMessagePopUp";
@@ -18,7 +20,21 @@ vi.mock("@/lib/relay", async (importOriginal) => {
   return { ...mod, relay: { ...mod.relay, get: vi.fn(async () => ({})), post: vi.fn(async () => ({})) } };
 });
 
+vi.mock("@/components/compose/LazyMassMessageComposer", async () => ({
+  LazyMassMessageComposer: (await import("@/components/compose/MassMessageComposer")).MassMessageComposer,
+}));
+vi.mock("@/contexts/ChatterContext", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/contexts/ChatterContext")>(),
+  useChatter: () => ({ chatter: null }),
+}));
+vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: null }) }));
+vi.mock("@/contexts/ScopeContext", () => {
+  const all = { scope: { kind: "all" } };
+  return { useScope: () => all };
+});
+
 const OF = { id: "acct1", nickname: "A", color: "#fff" };
+const OF2 = { id: "acct2", nickname: "B", color: "#fff" };
 const GRANTED = {
   id: "900539700124344320", nickname: "Nova", color: "#fff", platform: "fansly",
   live_check: ["schedule_mass_message", "send_mass_message"],
@@ -27,14 +43,29 @@ const UNGRANTED = { id: "900539700124344321", nickname: "Ivy", color: "#fff", pl
 const FANVUE = { id: "fv-1", nickname: "Vee", color: "#fff", platform: "fanvue" };
 const FANVUE_GRANTED = { id: "fv-2", nickname: "Gee", color: "#fff", platform: "fanvue", live_check: ["send_mass_message"] };
 
-function renderPopUp(accountId: string) {
+function rosterClient() {
   const client = makeTestQueryClient();
   client.setQueryData(ownerAccountsQuery("popup-owner").queryKey, {
-    accounts: [OF, GRANTED, UNGRANTED, FANVUE, FANVUE_GRANTED].map((a) => ({ is_active: true, has_session: true, ...a })),
+    accounts: [OF, OF2, GRANTED, UNGRANTED, FANVUE, FANVUE_GRANTED].map((a) => ({ is_active: true, has_session: true, ...a })),
     active_account_id: null,
   });
-  return renderWithProviders(<CreateMessage open accountId={accountId} onClose={vi.fn()} />, client);
+  return client;
 }
+
+function renderPopUp(accountId: string) {
+  return renderWithProviders(<CreateMessage open accountId={accountId} onClose={vi.fn()} />, rosterClient());
+}
+
+function Host({ accountId, onClose }: { accountId: string; onClose: () => void }) {
+  const [open, setOpen] = useState(true);
+  return <CreateMessage open={open} accountId={accountId} onClose={() => { setOpen(false); onClose(); }} />;
+}
+
+const QUICK = ["Mass all creators", "Priority all creators", "Priority creator mass", "Online fans"];
+const quickEntries = () => {
+  const section = screen.queryByRole("region", { name: "Quick entries" });
+  return section ? within(section).getAllByRole("button").map((b) => b.querySelector("span > span")?.textContent) : [];
+};
 
 const massCards = () => {
   const section = screen.queryByRole("region", { name: "Mass messages" });
@@ -43,6 +74,7 @@ const massCards = () => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   signedIn.value = { user: { user_id: "popup-owner" } };
 });
 
@@ -55,6 +87,7 @@ function renderAsChatter(accountId: string, platform: string) {
 
 function expectGrey(reason: string) {
   expect(massCards()).toEqual(["OF mass message"]);
+  expect(quickEntries()).toEqual([]);
   const card = screen.getByRole("button", { name: /OF mass message/ });
   expect(card).toBeDisabled();
   expect(card).toHaveAttribute("title", reason);
@@ -64,14 +97,17 @@ function expectGrey(reason: string) {
 }
 
 describe("CreateMessage pop-up mass cards", () => {
-  it("an OnlyFans Creator gets Priority, OF mass message and Message online fans", () => {
+  it("an OnlyFans Creator gets the quick entries on top, then Priority and OF mass message; no Message online fans", () => {
     renderPopUp(OF.id);
-    expect(massCards()).toEqual(["Priority mass message", "OF mass message", "Message online fans"]);
+    expect(quickEntries()).toEqual(QUICK);
+    expect(massCards()).toEqual(["Priority mass message", "OF mass message"]);
+    expect(screen.queryByRole("button", { name: /Message online fans/ })).toBeNull();
   });
 
   it("a granted Fansly Creator gets the OF mass message card only, and Next lights once it is picked", () => {
     renderPopUp(GRANTED.id);
     expect(massCards()).toEqual(["OF mass message"]);
+    expect(quickEntries()).toEqual([]);
     const next = screen.getByRole("button", { name: "Next" });
     expect(next).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /OF mass message/ }));
@@ -96,12 +132,14 @@ describe("CreateMessage pop-up mass cards", () => {
   it("a Creator whose roster row has not arrived gets no mass card and no Priority", () => {
     renderWithProviders(<CreateMessage open accountId={FANVUE.id} onClose={vi.fn()} />, makeTestQueryClient());
     expect(massCards()).toEqual([]);
+    expect(quickEntries()).toEqual([]);
     expect(screen.queryByRole("button", { name: /Priority mass message/ })).toBeNull();
   });
 
   it("with no Creator picked the cards follow the Platform mode, roster or not", () => {
     renderWithProviders(<CreateMessage open accountId={null} onClose={vi.fn()} />, makeTestQueryClient());
-    expect(massCards()).toEqual(["Priority mass message", "OF mass message", "Message online fans"]);
+    expect(quickEntries()).toEqual(QUICK);
+    expect(massCards()).toEqual(["Priority mass message", "OF mass message"]);
   });
 
   it("an owner's Fanvue Creator with a Live-check grant gets the live card", () => {
@@ -112,5 +150,181 @@ describe("CreateMessage pop-up mass cards", () => {
     expect(card).not.toHaveAttribute("title");
     fireEvent.click(card);
     expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+  });
+});
+
+const view = () => screen.getByRole("dialog", { name: "New message" });
+const typeBox = () => within(view()).getByRole("combobox", { name: "Message type" });
+const typeOptions = () => {
+  fireEvent.click(typeBox());
+  const names = within(screen.getByRole("listbox", { name: "Message type" })).getAllByRole("option").map((o) => o.textContent);
+  fireEvent.click(typeBox());
+  return names;
+};
+const pickType = (name: string) => {
+  fireEvent.click(typeBox());
+  fireEvent.click(screen.getByRole("option", { name }));
+};
+const postAs = () => within(view()).getByRole("combobox", { name: "Post as" });
+
+function openView(accountId: string, card: RegExp) {
+  const onClose = vi.fn();
+  renderWithProviders(<Host accountId={accountId} onClose={onClose} />, rosterClient());
+  fireEvent.click(screen.getByRole("button", { name: card }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  return onClose;
+}
+
+describe("CreateMessage New message view", () => {
+  it("OF mass + Next opens New message: Back, the type dropdown, Save off, Publish; no footer", async () => {
+    openView(OF.id, /OF mass message/);
+    expect(screen.queryByRole("dialog", { name: "Create message" })).toBeNull();
+    expect(within(view()).getByRole("button", { name: "Back" })).toBeEnabled();
+    expect(typeBox()).toHaveTextContent("OF mass message");
+    expect(typeOptions()).toEqual(["Priority mass message", "OF mass message"]);
+    const save = within(view()).getByRole("button", { name: "Save" });
+    expect([save.hasAttribute("disabled"), save.getAttribute("title")]).toEqual([true, "Add text, media, or a GIF"]);
+    expect(within(view()).getByRole("button", { name: "Publish" })).toBeInTheDocument();
+    for (const gone of ["Cancel", "Broadcast", "Send"]) expect(within(view()).queryByRole("button", { name: gone })).toBeNull();
+  });
+
+  it("a granted Fansly Creator's dropdown offers OF mass message only", () => {
+    openView(GRANTED.id, /OF mass message/);
+    expect(typeOptions()).toEqual(["OF mass message"]);
+  });
+
+  it("switching type swaps the composer in place and keeps the picked Creator", async () => {
+    openView(OF.id, /OF mass message/);
+    await waitFor(() => expect(postAs()).toHaveValue(OF.id));
+    expect(within(view()).queryByRole("note")).toBeNull();
+    pickType("Priority mass message");
+    expect(within(view()).getByRole("note")).toHaveTextContent(/priority inboxes/);
+    expect(typeBox()).toHaveTextContent("Priority mass message");
+    expect(within(view()).getByRole("button", { name: "Save" })).toHaveAttribute("title", "not wired");
+    expect(postAs()).toHaveValue(OF.id);
+    pickType("OF mass message");
+    expect(within(view()).queryByRole("note")).toBeNull();
+    expect(postAs()).toHaveValue(OF.id);
+  });
+
+  it.each([
+    ["OF mass", /OF mass message/, "Priority mass message"],
+    ["Priority", /Priority mass message/, "OF mass message"],
+  ] as const)("a touched %s draft asks first: No keeps it, Yes swaps with an empty draft", async (_n, card, to) => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    openView(OF.id, card);
+    const online = () => within(view()).queryByRole("checkbox", { name: "Online fans" });
+    if (online()) fireEvent.click(online()!);
+    fireEvent.change(within(view()).getByPlaceholderText("Enter your message..."), { target: { value: "hey" } });
+    fireEvent.change(within(view()).getByPlaceholderText("0.00"), { target: { value: "9" } });
+    pickType(to);
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+    expect(typeBox()).not.toHaveTextContent(to);
+    expect(within(view()).getByPlaceholderText("Enter your message...")).toHaveValue("hey");
+    ask.mockReturnValue(true);
+    pickType(to);
+    await waitFor(() => expect(typeBox()).toHaveTextContent(to));
+    expect(within(view()).getByPlaceholderText("Enter your message...")).toHaveValue("");
+    expect(within(view()).getByPlaceholderText("0.00")).toHaveValue("");
+    if (to === "Priority mass message") {
+      expect(online()).toBeNull();
+      pickType("OF mass message");
+      expect(online()).not.toBeChecked();
+    }
+  });
+
+  it("an untouched draft switches without asking", () => {
+    const ask = vi.spyOn(window, "confirm");
+    openView(OF.id, /OF mass message/);
+    pickType("Priority mass message");
+    expect(typeBox()).toHaveTextContent("Priority mass message");
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it.each([/OF mass message/, /Priority mass message/])("Back from a popup-opened %s view reopens Create message", async (card) => {
+    const onClose = openView(OF.id, card);
+    fireEvent.click(within(view()).getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("dialog", { name: "Create message" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "New message" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("× closes the view and the opener, no popup", () => {
+    const onClose = openView(OF.id, /OF mass message/);
+    fireEvent.click(within(view()).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("CreateMessage quick entries", () => {
+  const queued = () => vi.mocked(relay.post).mock.calls.filter((c) => c[0] === "/api/of/v2/messages/queue");
+  const onlineIdsFor = () => vi.mocked(relay.get).mock.calls
+    .filter((c) => c[0] === "/api/of/v2/subscribers/online-ids")
+    .map((c) => (c[1] as { accountId: string }).accountId);
+  const quick = (name: string) => {
+    renderWithProviders(<Host accountId={OF.id} onClose={vi.fn()} />, rosterClient());
+    fireEvent.click(within(screen.getByRole("region", { name: "Quick entries" })).getByRole("button", { name: new RegExp(name) }));
+  };
+  async function publish(text: string) {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.change(within(view()).getByPlaceholderText("Enter your message..."), { target: { value: text } });
+    const btn = within(view()).getByRole("button", { name: "Publish" });
+    await waitFor(() => expect(btn).toBeEnabled());
+    fireEvent.click(btn);
+    await waitFor(() => expect(queued().length).toBeGreaterThan(0));
+  }
+
+  it("Mass all creators opens OF mass with all models on, no Next, and fans out to every OF Creator", async () => {
+    vi.mocked(relay.post).mockClear();
+    quick("Mass all creators");
+    expect(screen.queryByRole("dialog", { name: "Create message" })).toBeNull();
+    expect(typeBox()).toHaveTextContent("OF mass message");
+    expect(within(view()).getByRole("checkbox", { name: /Broadcast from ALL models/ })).toBeChecked();
+    await publish("hello all");
+    await waitFor(() => expect(queued().map((c) => (c[2] as { accountId: string }).accountId).sort()).toEqual([OF.id, OF2.id]));
+    expect(queued()[0][1]).not.toHaveProperty("online_only");
+  });
+
+  it("Online fans opens OF mass for the Creator with Online fans on, one online-ids request, online_only sent", async () => {
+    vi.mocked(relay.post).mockClear();
+    vi.mocked(relay.get).mockClear();
+    quick("Online fans");
+    expect(typeBox()).toHaveTextContent("OF mass message");
+    expect(within(view()).getByRole("checkbox", { name: "Online fans" })).toBeChecked();
+    expect(within(view()).getByRole("checkbox", { name: /Broadcast from ALL models/ })).not.toBeChecked();
+    await waitFor(() => expect(onlineIdsFor()).toEqual([OF.id]));
+    await publish("hi online");
+    expect(queued()).toHaveLength(1);
+    expect(queued()[0][1]).toMatchObject({ online_only: true });
+    expect(queued()[0][2]).toMatchObject({ accountId: OF.id });
+  });
+
+  it("Priority creator mass opens the priority view for the Creator", async () => {
+    quick("Priority creator mass");
+    expect(typeBox()).toHaveTextContent("Priority mass message");
+    await waitFor(() => expect(postAs()).toHaveValue(OF.id));
+  });
+
+  it("Priority all creators opens the priority view with all models on and fans out one run per OF Creator", async () => {
+    vi.mocked(relay.post).mockClear();
+    const get = vi.mocked(relay.get);
+    const prev = get.getMockImplementation();
+    onTestFinished(() => { get.mockImplementation(prev!); });
+    get.mockImplementation(async (path: string) => path.startsWith("/api/of/v2/lists")
+      ? { list: [{ id: "fans", name: "Fans", usersCount: 10 }, { id: "following", name: "Following", usersCount: 5 }], hasMore: false }
+      : {});
+    quick("Priority all creators");
+    expect(screen.queryByRole("dialog", { name: "Create message" })).toBeNull();
+    expect(typeBox()).toHaveTextContent("Priority mass message");
+    expect(within(view()).getByRole("checkbox", { name: /Broadcast from ALL models/ })).toBeChecked();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.change(within(view()).getByPlaceholderText("Enter your message..."), { target: { value: "hi all" } });
+    fireEvent.click(within(view()).getByRole("button", { name: "Publish" }));
+    const runs = () => vi.mocked(relay.post).mock.calls.filter((c) => c[0] === "/admin/priority-mass/runs");
+    await waitFor(() => expect(runs().map((c) => (c[2] as { cellAccountId: string }).cellAccountId)).toEqual([OF.id, OF2.id]));
+    expect(runs()[0][1]).toMatchObject({ account_id: OF.id, text: "hi all", price: 0, media_files: [] });
   });
 });

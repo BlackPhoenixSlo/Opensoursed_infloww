@@ -9,11 +9,12 @@ def _norm(p: str) -> str:
 
 def _git(root: Path, *args: str) -> list[str]:
     r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
-    return r.stdout.splitlines() if r.returncode == 0 else []
+    if r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip() or f'exit {r.returncode}'}")
+    return r.stdout.splitlines()
 
 def changed_paths(root: Path, base: str) -> list[str]:
-    mb = _git(root, "merge-base", "HEAD", base)
-    ref = mb[0].strip() if mb and mb[0].strip() else "HEAD"
+    ref = _git(root, "merge-base", "HEAD", base)[0].strip()
     rows = _git(root, "diff", "--name-only", ref) + _git(root, "ls-files", "--others", "--exclude-standard")
     return sorted({_norm(p) for p in rows if p.strip()})
 
@@ -21,10 +22,10 @@ def select_lanes(paths: list[str]) -> list[str]:
     norm = [_norm(p) for p in paths]
     return [name for name, prefix in LANES if any(p.startswith(prefix) for p in norm)]
 
-def lane_command(name: str, root: Path, py: str, jobs: int, timeout: int) -> tuple[list[str], Path]:
+def lane_command(name: str, root: Path, py: str, jobs: int, timeout: int) -> tuple[list[str], Path] | None:
     if name == "desktop": return (["node", "--test", "test/**/*.test.js", "brands/*/*.test.js"], root / "desktop")
     if name == "mobile":
-        if not (root / "mobile/node_modules").is_dir(): return ([], root / "mobile")
+        if not (root / "mobile/node_modules").is_dir(): return None
         tests = ["scripts/*.test.mjs"] if sys.platform == "darwin" else [f"scripts/{p.name}" for p in sorted((root / "mobile/scripts").glob("*.test.mjs")) if p.name != "build-ios.test.mjs"]
         return (["node", "--test", *tests], root / "mobile")
     if name in ("slop-lib", "proxy-health"):
@@ -37,10 +38,34 @@ def lane_command(name: str, root: Path, py: str, jobs: int, timeout: int) -> tup
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
-    for flag, kw in (("--root", dict(type=Path, default=Path(__file__).resolve().parents[1])), ("--base", dict(default=os.environ.get("RUN_TESTS_BASE") or os.environ.get("COMMENT_BASE") or "origin/main")), ("--paths", dict(nargs="*")), ("-j", dict(dest="jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))), ("--timeout", dict(type=int, default=600)), ("--run", dict(action="store_true"))):
-        ap.add_argument(flag, **kw)
+    ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    ap.add_argument("--base", default=os.environ.get("RUN_TESTS_BASE") or os.environ.get("COMMENT_BASE") or "origin/main")
+    ap.add_argument("--paths", nargs="*")
+    ap.add_argument("-j", dest="jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--run", action="store_true")
     a = ap.parse_args(argv)
-    lanes = select_lanes(a.paths if a.paths is not None else changed_paths(a.root, a.base))
-    if not a.run: return (print("\n".join(lanes)) if lanes else None) or 0
-    return int(any([0 if not cmd and print(f"… skipping path lane ({n}): {n}/node_modules not installed", flush=True) is None else subprocess.run(cmd, cwd=cwd).returncode != 0 for n in lanes for cmd, cwd in (lane_command(n, a.root, sys.executable, a.jobs, a.timeout),) if (not cmd or print(f"──────── Path lane ({n}) ────────", flush=True) is None)]))
+    if a.paths is not None:
+        paths = a.paths
+    else:
+        try:
+            paths = changed_paths(a.root, a.base)
+        except (RuntimeError, IndexError) as e:
+            print(f"path lanes: cannot diff against {a.base} ({e}); no lanes selected", file=sys.stderr, flush=True)
+            return 1
+    lanes = select_lanes(paths)
+    if not a.run:
+        if lanes:
+            print("\n".join(lanes))
+        return 0
+    rc = 0
+    for n in lanes:
+        lane = lane_command(n, a.root, sys.executable, a.jobs, a.timeout)
+        if lane is None:
+            print(f"… skipping path lane ({n}): {n}/node_modules not installed", flush=True)
+            continue
+        cmd, cwd = lane
+        print(f"──────── Path lane ({n}) ────────", flush=True)
+        rc |= subprocess.run(cmd, cwd=cwd).returncode != 0
+    return int(rc)
 if __name__ == "__main__": raise SystemExit(main())

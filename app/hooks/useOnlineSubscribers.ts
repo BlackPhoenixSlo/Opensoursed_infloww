@@ -297,3 +297,12 @@ function pickRoster({ data, isError }: { data?: OnlineQueryData; isError: boolea
 export function onlineCountLabel(d: OnlineSubscribers): string {
   return `${d.ids.size}${d.hasMore || d.partial ? "+" : ""}`;
 }
+
+export function onlineRostersLabel(rosters: readonly OnlineRoster[], now: number): string | null {
+  const loaded = rosters.flatMap((r) => (r.roster ? [r.roster] : []));
+  if (loaded.length === 0) return null;
+  const n = loaded.reduce((sum, d) => sum + d.ids.size, 0);
+  const more = loaded.length < rosters.length || loaded.some((d) => d.hasMore || d.partial);
+  const minutes = Math.floor((now - Math.min(...loaded.map((d) => d.writtenAt))) / 60_000);
+  return `${n}${more ? "+" : ""} online ${minutes < 1 ? "now" : `· updated ${minutes} min ago`}`;
+}

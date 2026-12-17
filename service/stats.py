@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+import copy
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -101,6 +104,10 @@ _of_top_ups = of_top_up.top_ups
 _plus = of_top_up.plus
 
 
+_REVENUE_TABLES = ("transactions.core", "tx_daily", "tx_hourly", "of_earnings_daily", "accounts")
+_REVENUE_INFLIGHT: dict[Any, asyncio.Task[dict[str, Any]]] = {}
+
+
 @router.get("/admin/stats/revenue")
 async def revenue(
     account_id: str | None = Query(None),
@@ -179,11 +186,62 @@ async def revenue(
             detail="by_kind requires group_by=day or hour (it nests kinds inside each bucket)",
         )
 
+    import read_cache
+
     account_ids, zone_id = await stats_window.report_scope_ids(account_id)
     zone = await _report_zone(zone_id)
     start = _parse_date(from_, field="from", zone=zone)
     end = _parse_date(to, field="to", zone=zone)
     statuses = REVERSED_STATUSES if status == "reversed" else TRACKED_STATUSES
+    scoped_ids = None if account_ids is None else tuple(sorted(set(account_ids)))
+    scope_aid = scoped_ids[0] if scoped_ids is not None and len(scoped_ids) == 1 else None
+    ckey = (
+        "stats_revenue", scoped_ids, zone.key if zone is not None else None,
+        start, end, group_by, bool(include_net), bool(by_kind), status, datetime.utcnow().date(),
+    )
+    hit, cached = read_cache.get(_REVENUE_TABLES, ckey, account_id=scope_aid)
+    if hit:
+        return copy.deepcopy(cached)
+
+    st = read_cache.stamp(_REVENUE_TABLES, account_id=scope_aid)
+    flight_key = (read_cache.db_engine.engine.url, ckey, scope_aid, st)
+    task = _REVENUE_INFLIGHT.get(flight_key)
+    if task is None:
+        async def _run() -> dict[str, Any]:
+            resp = await _revenue_uncached(
+                account_ids=account_ids, zone=zone, start=start, end=end,
+                group_by=group_by, by_time=by_time, include_net=include_net,
+                by_kind=by_kind, status=status, statuses=statuses,
+            )
+            read_cache.store(_REVENUE_TABLES, ckey, copy.deepcopy(resp), st, account_id=scope_aid)
+            return resp
+
+        task = asyncio.create_task(_run())
+        _REVENUE_INFLIGHT[flight_key] = task
+
+        def _done(t: asyncio.Task[dict[str, Any]], k=flight_key) -> None:
+            if _REVENUE_INFLIGHT.get(k) is t:
+                _REVENUE_INFLIGHT.pop(k, None)
+            if not t.cancelled():
+                t.exception()
+
+        task.add_done_callback(_done)
+    return copy.deepcopy(await asyncio.shield(task))
+
+
+async def _revenue_uncached(
+    *,
+    account_ids: list[str] | None,
+    zone: ZoneInfo | None,
+    start: Any,
+    end: Any,
+    group_by: str,
+    by_time: bool,
+    include_net: bool,
+    by_kind: bool,
+    status: str,
+    statuses: tuple[str, ...],
+) -> dict[str, Any]:
     scope: dict[str, Any] = {"account_ids": account_ids, "start": start, "end": end, "where": {"status": statuses}}
 
     of_cells: dict[tuple[str, str], list[dict[str, Any]]] = {}

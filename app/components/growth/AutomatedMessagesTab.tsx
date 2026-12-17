@@ -9,7 +9,7 @@ import {
   IfSelect, countActiveFilters, type IfOption,
 } from "@/components/ui/infloww";
 import { ifConfirm } from "@/components/ui/ifConfirm";
-import { EditorSaveContext, type EditorSaveReg } from "@/components/ui/ifModal";
+import { EditorSaveContext, EditorSlotsContext, type EditorSaveReg } from "@/components/ui/ifModal";
 import { ExtraTag } from "@/components/ui/primitives";
 import { useAutomationRules, useSwitchKind, type AutomationRule } from "@/hooks/useAutomations";
 import { nudgeDraftKey } from "@/hooks/useNudgeConfig";
@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils";
 import { AutomatedCard } from "./CreateMessagePopUp";
 import { type ColumnLabel, dayOf, extrasCells, shortDate, slotLines, statusOf } from "./automatedRows";
 import {
-  automatedEditorReducer, initAutomatedEditor, isDirty, showSaved, type EditorPlace, type EditorTarget,
+  automatedEditorReducer, initAutomatedEditor, isDirty, showSaved, type EditorPlace, type EditorRun, type EditorTarget,
 } from "./automatedEditorState";
 import { DelayedWelcomeEditor } from "./DelayedWelcomeEditor";
 import LifecycleMessageEditor, { PAID_ONLY_KINDS } from "./LifecycleMessageEditor";
@@ -342,6 +342,9 @@ export function AutomatedEditor({
   const accounts = useActiveAccounts();
   const [state, dispatch] = useReducer(automatedEditorReducer, undefined, () => initAutomatedEditor(opened, openedAccount));
   const [reg, setReg] = useState<EditorSaveReg | null>(null);
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
+  const [schedulingSlot, setSchedulingSlot] = useState<HTMLElement | null>(null);
+  const slots = useMemo(() => ({ action: actionSlot, scheduling: schedulingSlot }), [actionSlot, schedulingSlot]);
   const { trigger } = state;
   const accountId = state.accountId ?? accounts[0]?.id ?? null;
   const dirty = isDirty(state);
@@ -370,52 +373,76 @@ export function AutomatedEditor({
   }, [closed, onClose]);
   const requestClose = () => dispatch({ type: "close" });
   const inFlight = useRef(false);
-  const save = async () => {
+  const run = async (what: EditorRun) => {
     if (!reg || saving || inFlight.current) return;
     inFlight.current = true;
-    dispatch({ type: "saveStart" });
-    const ok = await reg.save();
+    dispatch({ type: "saveStart", run: what });
+    const ok = await reg[what]();
     inFlight.current = false;
     dispatch({ type: ok ? "saved" : "saveFailed" });
   };
+  const on = !!reg?.on;
+  const busyWith = (what: EditorRun) => saving && state.running === what;
   const key = `${trigger}|${accountId ?? ""}`;
   if (closed) return null;
   return (
     <IfModal label="New message" width={722} size="editor" onClose={requestClose} keyboard={!dirty} closable={false} footerSlot>
       <EditorSaveContext.Provider value={setReg}>
-        <div className="sticky -top-6 z-10 -mx-6 -mt-6 mb-4">
-          <IfEditorHeader title="New message" onBack={requestClose} error={reg?.error}
-            status={showSaved(state) && !saving && <span className="text-[12px] text-ok">Saved</span>}
-            save={{ label: "Save", onClick: () => void save(), disabled: !reg?.canSave, pending: saving, pendingLabel: "Saving…" }} />
-        </div>
-        <div className="space-y-4">
-          <IfCard title="Send to" collapsible>
-            <div className="mt-4">
-              <IfCreatorSelect accounts={accounts} value={accountId} onChange={(id) => move({ accountId: id })}
-                disabled={saving} className="w-full sm:w-[320px]" />
-            </div>
-          </IfCard>
-          <IfCard title="Rules" collapsible>
-            <div className="mt-4 space-y-2">
-              <label htmlFor="ae-trigger" className="block text-[14px] font-medium text-fg">Trigger</label>
-              <IfSelect id="ae-trigger" aria-label="Trigger" value={trigger} options={TRIGGER_OPTIONS}
-                onChange={(v) => move({ trigger: v as WiredTrigger })} disabled={saving} className="w-full sm:w-[320px]" />
-              <p className="text-[14px] text-fg-dim">{RANDOM_PICK_HINT}</p>
-            </div>
-          </IfCard>
-          <IfCard title="Message" extra={<ExtraTag />}>
-            <div className="mt-4">
-              {trigger === NUDGE.label
-                ? <NudgeOnlineTab key={key} initialAccountId={accountId} fixedAccount onTouched={onTouched} />
-                : trigger === PURCHASED.label
-                  ? <PurchaseFollowupEditor key={key} accountId={accountId} onTouched={onTouched} />
-                  : LIFECYCLE_KIND.has(trigger)
-                    ? <LifecycleMessageEditor key={key} accountId={accountId} kind={LIFECYCLE_KIND.get(trigger)!}
-                        onTouched={onTouched} />
-                    : <DelayedWelcomeEditor key={key} accountId={accountId} onTouched={onTouched} />}
-            </div>
-          </IfCard>
-        </div>
+        <EditorSlotsContext.Provider value={slots}>
+          <div className="sticky -top-6 z-10 -mx-6 -mt-6 mb-4">
+            <IfEditorHeader title="New message" onBack={requestClose} error={reg?.error}
+              status={(
+                <span className="flex items-center gap-2">
+                  {on && <StatusPill status={{ label: "Active", tone: "active" }} className="leading-4" />}
+                  {showSaved(state) && !saving && <span className="text-[12px] text-ok">Saved</span>}
+                </span>
+              )}
+              extra={on && (
+                <IfButton onClick={() => void run("turnOff")} disabled={saving}>
+                  {busyWith("turnOff") ? "Turning off…" : "Turn off"}
+                </IfButton>
+              )}
+              save={{
+                label: on ? "Save changes" : "Save draft", onClick: () => void run("save"), disabled: !reg?.canSave || saving,
+                disabledReason: on ? reg?.refusal ?? undefined : undefined,
+                pending: busyWith("save"), pendingLabel: "Saving…",
+              }}
+              publish={on ? undefined : {
+                label: "Publish", onClick: () => void run("publish"), disabled: !reg?.canPublish || saving,
+                disabledReason: reg?.refusal ?? undefined, pending: busyWith("publish"), pendingLabel: "Publishing…",
+              }} />
+          </div>
+          <div className="space-y-4">
+            <IfCard title="Send to" collapsible>
+              <div className="mt-4">
+                <IfCreatorSelect accounts={accounts} value={accountId} onChange={(id) => move({ accountId: id })}
+                  disabled={saving} className="w-full sm:w-[320px]" />
+              </div>
+            </IfCard>
+            <IfCard title="Rules" collapsible>
+              <div className="mt-4 space-y-2">
+                <label htmlFor="ae-trigger" className="block text-[14px] font-medium text-fg">Trigger</label>
+                <IfSelect id="ae-trigger" aria-label="Trigger" value={trigger} options={TRIGGER_OPTIONS}
+                  onChange={(v) => move({ trigger: v as WiredTrigger })} disabled={saving} className="w-full sm:w-[320px]" />
+                <p className="text-[14px] text-fg-dim">{RANDOM_PICK_HINT}</p>
+                <div ref={setActionSlot} className="pt-2 empty:hidden" />
+              </div>
+            </IfCard>
+            <div ref={setSchedulingSlot} className="empty:hidden" />
+            <IfCard title="Message" extra={<ExtraTag />}>
+              <div className="mt-4">
+                {trigger === NUDGE.label
+                  ? <NudgeOnlineTab key={key} initialAccountId={accountId} fixedAccount onTouched={onTouched} />
+                  : trigger === PURCHASED.label
+                    ? <PurchaseFollowupEditor key={key} accountId={accountId} onTouched={onTouched} />
+                    : LIFECYCLE_KIND.has(trigger)
+                      ? <LifecycleMessageEditor key={key} accountId={accountId} kind={LIFECYCLE_KIND.get(trigger)!}
+                          onTouched={onTouched} />
+                      : <DelayedWelcomeEditor key={key} accountId={accountId} onTouched={onTouched} />}
+              </div>
+            </IfCard>
+          </div>
+        </EditorSlotsContext.Provider>
       </EditorSaveContext.Provider>
     </IfModal>
   );

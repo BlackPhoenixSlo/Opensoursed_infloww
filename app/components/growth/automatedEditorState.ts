@@ -4,12 +4,15 @@ export type EditorTarget = { trigger?: WiredTrigger; accountId?: string; close?:
 
 export type EditorPlace = { trigger: WiredTrigger; accountId: string | null };
 
+export type EditorRun = "save" | "publish" | "turnOff";
+
 export interface EditorState {
   trigger: WiredTrigger;
   accountId: string | null;
   edits: number;
   cleanAt: number;
   savingAt: number | null;
+  running: EditorRun | null;
   savedAt: number | null;
   pendingSwitch: EditorTarget | null;
   discarded: EditorPlace | null;
@@ -18,7 +21,7 @@ export interface EditorState {
 
 export type EditorAction =
   | { type: "touch" }
-  | { type: "saveStart" }
+  | { type: "saveStart"; run: EditorRun }
   | { type: "saved" }
   | { type: "saveFailed" }
   | { type: "switch"; to: EditorTarget }
@@ -27,7 +30,7 @@ export type EditorAction =
   | { type: "cancel" };
 
 export const initAutomatedEditor = (trigger: WiredTrigger, accountId: string | null): EditorState => ({
-  trigger, accountId, edits: 0, cleanAt: 0, savingAt: null, savedAt: null, pendingSwitch: null,
+  trigger, accountId, edits: 0, cleanAt: 0, savingAt: null, running: null, savedAt: null, pendingSwitch: null,
   discarded: null, closed: false,
 });
 
@@ -52,15 +55,18 @@ export function automatedEditorReducer(s: EditorState, a: EditorAction): EditorS
     case "touch":
       return { ...s, edits: s.edits + 1 };
     case "saveStart":
-      return { ...s, savingAt: s.edits };
+      return { ...s, savingAt: s.edits, running: a.run };
     case "saved":
-      return s.savingAt === null ? s : { ...s, cleanAt: s.savingAt, savedAt: s.savingAt, savingAt: null };
+      if (s.savingAt === null) return s;
+      return s.running === "turnOff"
+        ? { ...s, savingAt: null, running: null }
+        : { ...s, cleanAt: s.savingAt, savedAt: s.savingAt, savingAt: null, running: null };
     case "saveFailed":
-      return { ...s, savingAt: null, savedAt: null };
+      return { ...s, savingAt: null, running: null, savedAt: null };
     case "switch":
       return s.savingAt !== null || !moves(s, a.to) ? s : leave(s, a.to);
     case "close":
-      return leave(s, { close: true });
+      return s.savingAt !== null ? s : leave(s, { close: true });
     case "confirm":
       return s.pendingSwitch ? apply(s, s.pendingSwitch) : s;
     case "cancel":

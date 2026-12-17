@@ -5,6 +5,8 @@ import { presetRange, todayISO } from "@/lib/dateRange";
 import { codeOf, fmtPrice, fmtReplyTime, mergeSubtotals, money, plainAmount, type Subtotal } from "@/lib/format";
 import { type Cell, mapLimit, usd } from "@/lib/reportExport";
 
+import { nssKeyFor, nssText, nssTip } from "./newSubsSpent";
+
 export interface RevKindRow {
   kind: string | null; total_cents: number; count: number; net_cents?: number; net_missing_count?: number;
   fee_cents?: number; vat_cents?: number;
@@ -94,6 +96,8 @@ export interface StatCol {
   extra?: boolean;
   fmt?: "usd" | "int" | "pct" | "dur";
   aeOnly?: boolean;
+  text?: (m: PerModelRow, c: ColCtx) => string;
+  tip?: (m: PerModelRow, c: ColCtx) => string;
   v?: (m: PerModelRow, c: ColCtx) => number | null;
   netV?: (m: PerModelRow, c: ColCtx) => number | null;
 }
@@ -152,7 +156,9 @@ export const STAT_COLS: readonly StatCol[] = [
   { key: "changeInExpiredFanCount", title: "Change in expired fan count", width: 345, show: false, utc: true },
   { key: "numberOfSpender", title: "Number of spenders", width: 260, show: true, fmt: "int", v: (m) => m.spenders_count },
   { key: "spendersPercent", title: "Spenders %", width: 200, show: true, fmt: "pct", aeOnly: true,
-    v: (m) => (m.active_subs_count ? (100 * m.spenders_count) / m.active_subs_count : null) },
+    v: (m) => (m.of_active_fans ? (100 * m.spenders_count) / m.of_active_fans : null) },
+  { key: "newSubsSpent", title: "New subs → spent", width: 220, show: true, aeOnly: true,
+    text: (m, c) => nssText(m.new_subs_spent, nssKeyFor(c.hours)), tip: (m, c) => nssTip(m.new_subs_spent, nssKeyFor(c.hours)) },
   { key: "avgSpendPerSpender", title: "Avg spend per spender", width: 263, show: true, fmt: "usd", avg: true, v: (m) => m.avg_spend_per_spender_cents },
   { key: "avgSpendPerTransaction", title: "Avg spend per transaction", width: 280, show: false, fmt: "usd", avg: true, v: (m) => m.avg_spend_per_transaction_cents },
   { key: "totalNumberOfFans", title: "Total number of fans", width: 300, show: false, utc: true },
@@ -186,6 +192,7 @@ export function colSubtotals(col: StatCol, rows: readonly PerModelRow[], ctx: Co
     .map((m) => [{ currency: m.currency!, cents: read?.(m, ctx) ?? 0 }]));
 }
 export function cellText(col: StatCol, m: PerModelRow, ctx: ColCtx): string {
+  if (col.text) return col.text(m, ctx);
   const n = readOf(col, ctx)?.(m, ctx) ?? null;
   if (n === null) return "-";
   if (col.fmt === "usd") return money(n, m.currency, (c) => (col.avg ? fmtPrice(c) : fmtDollars(c ?? 0)));
@@ -196,6 +203,7 @@ export function cellText(col: StatCol, m: PerModelRow, ctx: ColCtx): string {
 const csvMoney = (n: number, cur: string | null | undefined): Cell =>
   cur === "USD" ? usd(n) : cur == null ? "" : `${plainAmount(Math.round(n), cur)} ${cur}`;
 export function cellCsv(col: StatCol, m: PerModelRow, ctx: ColCtx): Cell {
+  if (col.text) return col.text(m, ctx);
   const n = readOf(col, ctx)?.(m, ctx) ?? null;
   if (n === null) return "";
   if (col.fmt === "usd") return csvMoney(n, m.currency);

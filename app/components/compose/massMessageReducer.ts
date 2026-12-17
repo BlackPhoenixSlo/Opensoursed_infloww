@@ -15,6 +15,7 @@ import {
 } from "@/components/audience/audienceReducer";
 
 import { fanOutLocked, fanOutReducer, initFanOut, noTargetsReason, type FanOutAction, type FanOutState } from "./fanOut";
+import { addsFans, disabledReason, filterNum, massFiltersApply, type MassSubmit } from "./massSendGate";
 
 export type MassLaunch = AccountPlatform | null;
 
@@ -41,11 +42,13 @@ export interface MassForm extends AudienceState, FanOutState {
   recentChatHours: string;
   recentChatLimit: string;
   excludeRepliedHours: string;
+  recentSentDays: string;
+  recentSentOn: boolean;
   excludeInboundHours: string;
   unsendAfterHours: string;
   minTotalSpent: string;
   minTipped: string;
-  subscribedOverDays: string;
+  subscribedOverMonths: string;
   expiredOverDays: string;
   opId: string | null;
 }
@@ -59,9 +62,9 @@ export interface GifFailure {
 export type MassField =
   | "text" | "attached" | "price" | "previewCount" | "lockedText" | "schedule" | "funnelId"
   | "taggedCreators" | "gifPickerOpen"
-  | "onlineOnly" | "unreadLimit" | "recentChatHours" | "recentChatLimit" | "excludeRepliedHours"
+  | "onlineOnly" | "unreadLimit" | "recentChatHours" | "recentChatLimit" | "excludeRepliedHours" | "recentSentDays" | "recentSentOn"
   | "excludeInboundHours" | "unsendAfterHours" | "minTotalSpent" | "minTipped"
-  | "subscribedOverDays" | "expiredOverDays";
+  | "subscribedOverMonths" | "expiredOverDays";
 
 export type MassAction =
   | { [K in MassField]: { type: "field"; k: K; v: MassForm[K] } }[MassField]
@@ -86,8 +89,13 @@ export function fieldAction<K extends MassField>(
   return { type: "field", k, v } as Extract<MassAction, { type: "field"; k: K }>;
 }
 
-export function initMassForm(accountId: string | null = null, platform: Platform = DEFAULT_PLATFORM, launch: MassLaunch = null): MassForm {
-  return {
+export type MassPreset = { allModels?: boolean; onlineOnly?: boolean };
+
+export function initMassForm(
+  accountId: string | null = null, platform: Platform = DEFAULT_PLATFORM, launch: MassLaunch = null,
+  preset: MassPreset = {},
+): MassForm {
+  const form: MassForm = {
     ...initAudience(accountId),
     ...initFanOut(),
     platform,
@@ -107,19 +115,22 @@ export function initMassForm(accountId: string | null = null, platform: Platform
     pickedGifs: [],
     gifPickerOpen: false,
     gifFailures: null,
-    onlineOnly: true,
+    onlineOnly: !!preset.onlineOnly,
     unreadLimit: "",
     recentChatHours: "",
     recentChatLimit: "",
     excludeRepliedHours: "",
+    recentSentDays: "",
+    recentSentOn: false,
     excludeInboundHours: "",
     unsendAfterHours: "",
     minTotalSpent: "",
     minTipped: "",
-    subscribedOverDays: "",
+    subscribedOverMonths: "",
     expiredOverDays: "",
     opId: null,
   };
+  return preset.allModels ? massMessageReducer(form, { type: "setAllModels", on: true }) : form;
 }
 
 function audienceReset(s: MassForm): MassForm {
@@ -164,7 +175,7 @@ export function massMessageReducer(s: MassForm, a: MassAction): MassForm {
 
 function massSendKey(f: MassForm): string {
   return sendKey(f.accountId, f.allModels, [...f.smartInclude], [...f.smartExclude],
-    f.pickedGifs.slice(1).map((gif) => gif.id), buildMassBody(f, true));
+    f.pickedGifs.slice(1).map((gif) => gif.id), buildMassBody(f));
 }
 
 function editReducer(s: MassForm, a: MassAction): MassForm {
@@ -220,10 +231,9 @@ export interface MassCtx {
   schedule: boolean;
 }
 
-export const MASS_SCHEDULE_ONLY = "Schedule it: this Creator's Live check covers scheduling only";
-export const MASS_NO_SCHEDULE = "This Creator's Live check doesn't cover scheduling";
-
 export const MASS_ALREADY_SENT = "The broadcast was sent. Close this and start a new one to send again.";
+
+export const MASS_SAVE_ONE_CREATOR = "Save works for one Creator at a time: turn off All models";
 
 export const MASS_ONE_GIF_ALL_MODELS = "All-models broadcasts carry one GIF: remove the extra ones";
 
@@ -235,8 +245,9 @@ export function gifNote(f: Pick<MassForm, "allModels" | "pickedGifs">): string {
   return n > 1 ? `${n} GIFs — first rides this broadcast; rest fan out as standalone sends` : "1 GIF attached";
 }
 
-export function validateMass(f: MassForm, ctx: MassCtx): string | null {
+export function validateMass(f: MassForm, ctx: MassCtx, action: MassSubmit = "publish"): string | null {
   if (f.gifFailures) return MASS_ALREADY_SENT;
+  if (action === "save" && f.allModels) return MASS_SAVE_ONE_CREATOR;
   if (ctx.sensitive) return SENSITIVE_BLOCK_MESSAGE;
   if (ctx.broadcastCount === 0) return f.allModels ? noTargetsReason(f.results) : "Pick an account";
   if (!f.text.trim() && liveMedia(f).length === 0 && f.pickedGifs.length === 0) {
@@ -253,10 +264,7 @@ export function validateMass(f: MassForm, ctx: MassCtx): string | null {
   if (!Number.isFinite(price) || price < 0) return "Invalid price";
   const note = priceNote(price);
   if (note) return note;
-  if (!f.schedule && !ctx.sendNow) return MASS_SCHEDULE_ONLY;
-  if (f.schedule && !ctx.schedule) return MASS_NO_SCHEDULE;
-  if (f.schedule && !localDatetimeToIso(f.schedule)) return "Invalid schedule date";
-  return null;
+  return disabledReason(f, ctx, action);
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -274,12 +282,14 @@ export function confirmPrompt(
   return `${action} from ${target}?`;
 }
 
+export const OF_FEE = 0.2;
+
 export interface MassResolved {
   userIds?: number[];
   excludeUserIds?: number[];
 }
 
-export function buildMassBody(f: MassForm, online: boolean, r: MassResolved = {}): Record<string, unknown> {
+export function buildMassBody(f: MassForm, r: MassResolved = {}, { later = false } = {}): Record<string, unknown> {
   const price = effectivePrice(f);
   const media = liveMedia(f);
   const userIds = r.userIds ?? [];
@@ -296,41 +306,46 @@ export function buildMassBody(f: MassForm, online: boolean, r: MassResolved = {}
     locked_text: !f.allModels && f.lockedText && price > 0,
     media_files: media.map(wireMedia),
   };
+  if (later) body.save_for_later = true;
+  if (segmentIsAudience) body.require_recipients = true;
   const previews = previewIdsFor(media, f.previewCount, price);
   if (previews.length > 0) body.previews = previews;
   if (!f.allModels && f.taggedCreators.length > 0) body.tagged_users = f.taggedCreators.map((c) => c.id);
   if (f.funnelId) body.funnel_id = f.funnelId;
+  // OF accepts ONE GIF per send: the first rides this one, gifOnlyForm sends the rest
   const gif = f.pickedGifs[0]?.id;
   if (gif) body.giphy_id = gif;
-  // OF accepts ONE GIF per send: the first rides this one, gifOnlyForm sends the rest
-  if (online) {
-    const num = (s: string): number | null => {
-      const n = Number(s);
-      return s.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
-    };
-    if (f.onlineOnly) body.online_only = true;
-    const ul = num(f.unreadLimit);
+  if (!massFiltersApply(f)) return body;
+  if (addsFans(f)) {
+    const ul = filterNum(f.unreadLimit);
     if (ul) body.unread_limit = Math.floor(ul);
-    const rch = num(f.recentChatHours);
+    const rch = filterNum(f.recentChatHours);
     if (rch) body.recent_chat_hours = rch;
-    const rcl = num(f.recentChatLimit);
+    const rcl = rch && filterNum(f.recentChatLimit);
     if (rcl) body.recent_chat_limit = Math.floor(rcl);
-    const erh = num(f.excludeRepliedHours);
-    if (erh) body.exclude_replied_hours = erh;
-    const eih = num(f.excludeInboundHours);
-    if (eih) body.exclude_inbound_hours = eih;
-    const uah = num(f.unsendAfterHours);
-    if (uah) body.unsend_after_hours = uah;
-    const mts = num(f.minTotalSpent);
-    if (mts) body.min_total_spent = mts;
-    const mt = num(f.minTipped);
-    if (mt) body.min_tipped = mt;
-    const sod = num(f.subscribedOverDays);
-    if (sod) body.subscribed_over_days = sod;
-    const eod = num(f.expiredOverDays);
-    if (eod) body.expired_over_days = eod;
   }
+  const erh = f.recentSentOn && recentSentHours(f);
+  if (erh) body.exclude_replied_hours = erh;
+  const eih = filterNum(f.excludeInboundHours);
+  if (eih) body.exclude_inbound_hours = eih;
+  const uah = filterNum(f.unsendAfterHours);
+  if (uah && !f.schedule && !later) body.unsend_after_hours = uah;
+  if (f.onlineOnly) body.online_only = true;
+  const mts = filterNum(f.minTotalSpent);
+  if (mts) body.min_total_spent = Math.round(mts / (1 - OF_FEE) * 100) / 100;
+  const mt = filterNum(f.minTipped);
+  if (mt) body.min_tipped = mt;
+  const som = filterNum(f.subscribedOverMonths);
+  if (som) body.subscribed_over_days = som * 30;
+  const eod = filterNum(f.expiredOverDays);
+  if (eod) body.expired_over_days = eod;
   return body;
+}
+
+const wholeNum = (s: string) => Math.floor(filterNum(s) ?? 0);
+
+export function recentSentHours(f: Pick<MassForm, "recentSentDays" | "excludeRepliedHours">): number {
+  return wholeNum(f.recentSentDays) * 24 + wholeNum(f.excludeRepliedHours);
 }
 
 // A second price would charge the fan again

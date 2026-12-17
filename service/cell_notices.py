@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from asyncio import Event as _Event, wait_for as _wait_for
-import contextlib
 import hashlib
 import json
 import logging
@@ -20,7 +18,7 @@ import cell_mode
 from agency_copy import caller
 from db.engine import get_session
 from db.models import AgencyNotification, Employee, UserAccount
-from notifications_api import PINNED_KIND, RETENTION, push_unread
+from notifications_api import PINNED_KIND, RETENTION, push_unread, wake_slot
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -33,27 +31,11 @@ MAX_DEFERRAL_S = 600
 DEFERRED_HEADER = "X-Cell-Notices-Deferred"
 # A day short of Control's retention so a replay never re-files a row Control's tick just aged out.
 CUTOFF = RETENTION - timedelta(days=1)
-_wake_events: set[asyncio.Event] = set()
-
-
-def wake() -> None:
-    for ev in tuple(_wake_events):
-        ev.set()
-
-
-@contextlib.asynccontextmanager
-async def _wake_slot():
-    ev = _Event()
-    _wake_events.add(ev)
-    try:
-        yield ev
-    finally:
-        _wake_events.discard(ev)
 
 
 async def _wait_idle(ev: asyncio.Event, delay: float) -> None:
     try:
-        await _wait_for(ev.wait(), timeout=delay)
+        await asyncio.wait_for(ev.wait(), timeout=delay)
     except TimeoutError:
         pass
 
@@ -94,7 +76,7 @@ async def forward_forever() -> None:
     url = os.environ["OI_CELL_CONTROL_URL"].rstrip("/") + "/fleet/notices"
     headers = {"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"}
     cursor, anchor, sent_pins, down_since, deferred_since = 0, None, None, None, None
-    async with _wake_slot() as ev, httpx.AsyncClient(timeout=CALL_TIMEOUT_S, headers=headers) as client:
+    async with wake_slot() as ev, httpx.AsyncClient(timeout=CALL_TIMEOUT_S, headers=headers) as client:
         while True:
             ev.clear()
             more = False

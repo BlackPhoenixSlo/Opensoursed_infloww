@@ -3,13 +3,14 @@ import { describe, expect, it } from "vitest";
 import type { PickedTemplate } from "@/components/chat/TemplatePicker";
 import {
   buildMassBody, confirmPrompt, fieldAction, gifNote, gifOnlyForm, initMassForm, MASS_ALREADY_SENT,
-  MASS_ONE_GIF_ALL_MODELS, massMessageReducer, validateMass,
-  type MassAction, type MassCtx, type MassForm,
+  MASS_ONE_GIF_ALL_MODELS, MASS_SAVE_ONE_CREATOR, massMessageReducer, validateMass,
+  type MassAction, type MassCtx, type MassForm, type MassPreset, type MassResolved,
 } from "@/components/compose/massMessageReducer";
 import type { TaggedCreatorChoice, VaultMedia } from "@/lib/relay";
 import { TEXT_TOO_LONG } from "@/lib/ofRichText";
 import { PLAIN_MODE } from "@/lib/ofRichMode";
 import { PRICE_NOTE } from "@/lib/sendGuards";
+import { MASS_NO_SCHEDULE, SAVE_NO_DATE, THRESHOLDS_ONLINE_LATER } from "@/components/compose/massSendGate";
 import { SENSITIVE_BLOCK_MESSAGE } from "@/lib/sensitiveWords";
 
 const run = (s: MassForm, ...actions: MassAction[]) => actions.reduce(massMessageReducer, s);
@@ -34,12 +35,26 @@ const DEFAULT_AUDIENCE = {
 };
 
 describe("initMassForm", () => {
-  it("a fresh compose defaults to fans + following, online-only on, the opener's account", () => {
+  it("a fresh compose defaults to fans + following, Online fans off, no filters, the opener's account", () => {
     const f = initMassForm("acc1");
     expect(audience(f)).toEqual(DEFAULT_AUDIENCE);
-    expect(f.onlineOnly).toBe(true);
+    expect(f.onlineOnly).toBe(false);
+    expect([f.minTotalSpent, f.minTipped, f.subscribedOverMonths, f.expiredOverDays]).toEqual(["", "", "", ""]);
     expect(f.accountId).toBe("acc1");
     expect(initMassForm().accountId).toBeNull();
+  });
+  it.each<[string, string | null, MassPreset | undefined, Partial<MassForm>]>([
+    ["no preset", "acc1", undefined, { onlineOnly: false, allModels: false, accountId: "acc1" }],
+    ["empty preset", "acc1", {}, { onlineOnly: false, allModels: false, accountId: "acc1" }],
+    ["Online fans entry ticks Online fans", "acc1", { onlineOnly: true }, { onlineOnly: true, allModels: false, accountId: "acc1" }],
+    ["Mass all creators entry fans out", "acc1", { allModels: true }, { onlineOnly: false, allModels: true, accountId: null }],
+    ["both", null, { allModels: true, onlineOnly: true }, { onlineOnly: true, allModels: true, accountId: null }],
+  ])("preset: %s", (_, id, preset, want) => {
+    expect(initMassForm(id, "onlyfans", null, preset)).toMatchObject(want);
+  });
+  it("an all-models preset equals switching all models on after opening", () => {
+    expect(initMassForm("acc1", "onlyfans", null, { allModels: true }))
+      .toEqual(massMessageReducer(initMassForm("acc1"), { type: "setAllModels", on: true }));
   });
 });
 
@@ -331,6 +346,22 @@ describe("validateMass — what a Live-check grant covers", () => {
   });
 });
 
+describe("validateMass — Save (OF's Saved for Later)", () => {
+  it.each<[string, Partial<MassForm>, Partial<MassCtx>, string | null]>([
+    ["a ready one-Creator draft", {}, {}, null],
+    ["send-now not granted: Save still works", {}, { sendNow: false }, null],
+    ["a picked date: Save refuses instead of dropping it", { schedule: "2030-01-01T10:00" }, {}, SAVE_NO_DATE],
+    ["a past date refuses too", { schedule: "2000-01-01T10:00" }, {}, SAVE_NO_DATE],
+    ["all models", { allModels: true, accountId: null }, {}, MASS_SAVE_ONE_CREATOR],
+    ["no scheduling grant", {}, { schedule: false }, MASS_NO_SCHEDULE],
+    ["an invalid draft", { text: " " }, {}, "Add text, media, or a GIF"],
+    ["thresholds + online fans", { onlineOnly: true, minTipped: "5" }, {}, THRESHOLDS_ONLINE_LATER],
+    ["online fans alone", { onlineOnly: true }, {}, null],
+  ])("%s", (_n, over, c, want) => {
+    expect(validateMass(form(over), ctx(c), "save")).toBe(want);
+  });
+});
+
 describe("gifNote — the GIF strip's note", () => {
   it.each<[string, Partial<MassForm>, string]>([
     ["one GIF", { pickedGifs: [gif("g1")] }, "1 GIF attached"],
@@ -360,7 +391,7 @@ describe("confirmPrompt", () => {
 
 describe("buildMassBody — the one body", () => {
   it("a free text broadcast", () => {
-    expect(buildMassBody(form({ text: " hi " }), false)).toEqual({
+    expect(buildMassBody(form({ text: " hi " }))).toEqual({
       text: "hi", scheduled_date: null, user_lists: ["fans", "following"], user_ids: [], excluded_users: [],
       excluded_user_lists: [], price: 0, locked_text: false, media_files: [],
     });
@@ -381,7 +412,15 @@ describe("buildMassBody — the one body", () => {
     ["the schedule as ISO", { schedule: "2030-01-01T10:00" },
       { scheduled_date: new Date(2030, 0, 1, 10, 0).toISOString() }, []],
   ])("%s", (_n, over, want, absent) => {
-    const body = buildMassBody(form(over), false);
+    const body = buildMassBody(form(over));
+    expect(body).toMatchObject(want);
+    for (const k of absent) expect(body).not.toHaveProperty(k);
+  });
+  it.each<[string, Partial<MassForm>, boolean, Record<string, unknown>, string[]]>([
+    ["Save: saved for later, no date", {}, true, { save_for_later: true, scheduled_date: null }, []],
+    ["Publish unchanged", { unsendAfterHours: "2" }, false, { scheduled_date: null, unsend_after_hours: 2 }, ["save_for_later"]],
+  ])("%s", (_n, over, later, want, absent) => {
+    const body = buildMassBody(form(over), {}, { later });
     expect(body).toMatchObject(want);
     for (const k of absent) expect(body).not.toHaveProperty(k);
   });
@@ -390,23 +429,109 @@ describe("buildMassBody — the one body", () => {
     ["a PAID template sends its price and lock", { price: 25, lockedText: true }, { price: 25, locked_text: true }],
   ])("%s", (_n, t, want) => {
     const s = massMessageReducer(form({ price: "25", lockedText: true }), { type: "pickTemplate", t: tpl(t), rich: false });
-    expect(buildMassBody(s, false)).toMatchObject(want);
+    expect(buildMassBody(s)).toMatchObject(want);
   });
   it("a template picked in all-models mode never sends its tags", () => {
     const s = run(form(), { type: "setAllModels", on: true }, { type: "pickTemplate", t: tpl({ taggedUsers: [9] }), rich: false });
-    expect(buildMassBody(s, false)).not.toHaveProperty("tagged_users");
+    expect(buildMassBody(s)).not.toHaveProperty("tagged_users");
   });
   it("an include segment replaces the list chips (OF unions lists and ids)", () => {
-    const body = buildMassBody(form(), false, { userIds: [1, 2], excludeUserIds: [3] });
-    expect(body).toMatchObject({ user_lists: [], user_ids: [1, 2], excluded_users: [3] });
+    const body = buildMassBody(form(), { userIds: [1, 2], excludeUserIds: [3] });
+    expect(body).toMatchObject({ user_lists: [], user_ids: [1, 2], excluded_users: [3], require_recipients: true });
   });
-  it("online mode: only set, positive filters", () => {
-    const f = form({ unreadLimit: "10.7", recentChatHours: "", excludeRepliedHours: "0", minTipped: "20", unsendAfterHours: "2" });
-    const live = buildMassBody(f, true);
-    expect(live).toMatchObject({ online_only: true, unread_limit: 10, min_tipped: 20, unsend_after_hours: 2 });
-    expect(live).not.toHaveProperty("recent_chat_hours");
-    expect(live).not.toHaveProperty("exclude_replied_hours");
-    expect(buildMassBody(f, false)).not.toHaveProperty("online_only");
+  it.each<[string, MassResolved, boolean]>([
+    ["no segment", {}, false],
+    ["segment, online ticked", { userIds: [1] }, true],
+  ])("require_recipients: %s -> %s (exclusions emptying a segment must not widen to online)", (_n, r, want) => {
+    expect(buildMassBody(form({ onlineOnly: true }), r).require_recipients === true).toBe(want);
+  });
+  const FILTER_KEYS = [
+    "online_only", "min_total_spent", "min_tipped", "subscribed_over_days", "expired_over_days", "unread_limit",
+    "recent_chat_hours", "recent_chat_limit", "exclude_replied_hours", "exclude_inbound_hours", "unsend_after_hours",
+  ];
+  it.each<[string, Partial<MassForm>, Record<string, unknown>]>([
+    ["unset filters are absent", {}, {}],
+    ["zero / blank filters are absent", { minTotalSpent: "0", minTipped: "", subscribedOverMonths: "0", excludeRepliedHours: "0" }, {}],
+    ["set filters ride a standard send", { minTotalSpent: "50", minTipped: "20" }, { min_total_spent: 62.5, min_tipped: 20 }],
+    ["spend is shown net of OF's 20% fee, sent gross", { minTotalSpent: "1" }, { min_total_spent: 1.25 }],
+    ["months go out as days", { subscribedOverMonths: "3" }, { subscribed_over_days: 90 }],
+    ["online_only only when ticked", { onlineOnly: true }, { online_only: true }],
+    ["online extras stay set-and-positive only",
+      { onlineOnly: true, unreadLimit: "10.7", recentChatHours: "", excludeRepliedHours: "0", minTipped: "20", unsendAfterHours: "2" },
+      { online_only: true, unread_limit: 10, min_tipped: 20, unsend_after_hours: 2 }],
+    ["expired over", { expiredOverDays: "60" }, { expired_over_days: 60 }],
+    ["kept extras ride their own keys",
+      { unreadLimit: "50", recentChatHours: "3", recentChatLimit: "20.9", excludeInboundHours: "4" },
+      { unread_limit: 50, recent_chat_hours: 3, recent_chat_limit: 20, exclude_inbound_hours: 4 }],
+    ["recently sent on: total hours", { recentSentOn: true, excludeRepliedHours: "26" }, { exclude_replied_hours: 26 }],
+    ["recently sent off: absent", { recentSentOn: false, excludeRepliedHours: "26" }, {}],
+    ["recently sent on, blank: absent", { recentSentOn: true, excludeRepliedHours: "" }, {}],
+    ["recently sent on, 0: absent", { recentSentOn: true, excludeRepliedHours: "0" }, {}],
+    ["auto-unsend is dropped once a date is set", { unsendAfterHours: "2", schedule: "2026-12-20T10:00" }, {}],
+  ])("filters: %s", (_n, over, want) => {
+    const body = buildMassBody(form(over));
+    const got = Object.fromEntries(FILTER_KEYS.filter((k) => k in body).map((k) => [k, body[k]]));
+    expect(got).toEqual(want);
+  });
+  it.each(["fansly", "fanvue"] as const)("a %s sender never carries auto-unsend", (platform) => {
+    expect(buildMassBody(form({ platform, unsendAfterHours: "2" }))).not.toHaveProperty("unsend_after_hours");
+  });
+  it.each(["fansly", "fanvue"] as const)("a %s sender never carries online_only or thresholds, whatever the form holds", (platform) => {
+    const over = { platform, onlineOnly: true, minTotalSpent: "5", minTipped: "20", subscribedOverMonths: "1", expiredOverDays: "9" };
+    const body = buildMassBody(form(over));
+    for (const k of ["online_only", "min_total_spent", "min_tipped", "subscribed_over_days", "expired_over_days"]) {
+      expect(body).not.toHaveProperty(k);
+    }
+  });
+  it.each(["fansly", "fanvue"] as const)("a %s sender never carries the kept extras (no UI for them there)", (platform) => {
+    const over = {
+      platform, unreadLimit: "5", recentChatHours: "2", recentChatLimit: "3", excludeInboundHours: "4",
+      recentSentOn: true, excludeRepliedHours: "26",
+    };
+    const body = buildMassBody(form(over));
+    for (const k of ["unread_limit", "recent_chat_hours", "recent_chat_limit", "exclude_inbound_hours", "exclude_replied_hours"]) {
+      expect(body).not.toHaveProperty(k);
+    }
+  });
+  it("all-models carries the same filters", () => {
+    const over = { minTipped: "20", subscribedOverMonths: "1", onlineOnly: true };
+    const all = run(form(over), { type: "setAllModels", on: true });
+    expect(buildMassBody(all)).toMatchObject({ min_tipped: 20, subscribed_over_days: 30, online_only: true });
+  });
+});
+
+describe("recently sent: D day(s) + H hour(s) -> exclude_replied_hours", () => {
+  it.each<[string, string, boolean, number | undefined]>([
+    ["", "", true, undefined],
+    ["0", "0", true, undefined],
+    ["0", "", true, undefined],
+    ["1", "2", true, 26],
+    ["", "5", true, 5],
+    ["2", "", true, 48],
+    ["", "24", true, 24],
+    ["1", "30", true, 54],
+    ["1", "2", false, undefined],
+  ])("%s d + %s h, on=%s -> %s", (recentSentDays, excludeRepliedHours, recentSentOn, want) => {
+    expect(buildMassBody(form({ recentSentOn, recentSentDays, excludeRepliedHours })).exclude_replied_hours).toBe(want);
+  });
+  it("recentSentOn defaults off", () => {
+    expect(initMassForm("acc1").recentSentOn).toBe(false);
+  });
+});
+
+describe("additive Include extras", () => {
+  it.each<[string, Partial<MassForm>, Record<string, unknown>]>([
+    ["a cap alone is left out", { recentChatLimit: "20" }, {}],
+    ["a cap with 0 hours is left out", { recentChatHours: "0", recentChatLimit: "20" }, {}],
+    ["a cap with hours rides", { recentChatHours: "3", recentChatLimit: "20" }, { recent_chat_hours: 3, recent_chat_limit: 20 }],
+    ["a Smart List include drops them",
+      { smartInclude: new Set([1]), unreadLimit: "5", recentChatHours: "3", recentChatLimit: "20", excludeInboundHours: "4" },
+      { exclude_inbound_hours: 4 }],
+  ])("%s", (_n, over, want) => {
+    const body = buildMassBody(form(over));
+    for (const k of ["unread_limit", "recent_chat_hours", "recent_chat_limit", "exclude_inbound_hours"]) {
+      expect(body[k]).toBe(want[k]);
+    }
   });
 });
 
@@ -414,19 +539,19 @@ describe("gifOnlyForm — a trailing GIF's own send", () => {
   const full = form({
     text: "paid text", price: "20", lockedText: true, attached: [media(5)], previewCount: 1, funnelId: 4,
     taggedCreators: [tag(9)], pickedGifs: [gif("g1"), gif("g2")], schedule: "2030-01-01T10:00",
-    includes: new Set(["fans"]), excludes: new Set(["X"]), unreadLimit: "5",
+    includes: new Set(["fans"]), excludes: new Set(["X"]), unreadLimit: "5", onlineOnly: true,
   });
   it("carries only its GIF: no text, media, price, lock, previews, tags or funnel", () => {
-    const body = buildMassBody(gifOnlyForm(full, gif("g2")), true, { userIds: [1], excludeUserIds: [2] });
+    const body = buildMassBody(gifOnlyForm(full, gif("g2")), { userIds: [1], excludeUserIds: [2] });
     expect(body).toEqual({
       text: "", scheduled_date: new Date(2030, 0, 1, 10, 0).toISOString(), user_lists: [], user_ids: [1],
       excluded_users: [2], excluded_user_lists: ["X"], price: 0, locked_text: false, media_files: [],
-      giphy_id: "g2", online_only: true, unread_limit: 5,
+      giphy_id: "g2", online_only: true, unread_limit: 5, require_recipients: true,
     });
   });
   it("…to the same audience as the main send", () => {
-    const main = buildMassBody(full, true);
-    const trailing = buildMassBody(gifOnlyForm(full, gif("g2")), true);
+    const main = buildMassBody(full);
+    const trailing = buildMassBody(gifOnlyForm(full, gif("g2")));
     for (const k of ["scheduled_date", "user_lists", "user_ids", "excluded_users", "excluded_user_lists", "online_only", "unread_limit"]) {
       expect(trailing[k]).toEqual(main[k]);
     }
@@ -456,7 +581,7 @@ describe("OF rich text in the mass composer (item 2)", () => {
   });
   it("the wire carries the markup", () => {
     const s = run(form(), { type: "pickTemplate", t: tpl({ text: "Hey babe", displayText: F }), rich: true });
-    expect(buildMassBody(s, false).text).toBe(F);
+    expect(buildMassBody(s).text).toBe(F);
   });
 });
 

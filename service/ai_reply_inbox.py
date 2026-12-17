@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from db.models import Chat, Message
 
@@ -9,8 +9,8 @@ def recent_ai_threads(stmt, account_ids: list[str] | None, now: datetime):
     latest = select(
         Message.account_id, Message.fan_id, func.max(Message.created_at).label("ai_reply_at"),
     ).where(
-        Message.direction == "out",
-        Message.automation_kind == "full_ai_chat",
+        text("messages.direction = 'out'"),
+        text("messages.automation_kind = 'full_ai_chat'"),
         Message.mass_run_id.is_(None),
         Message.is_unsent.is_(False),
         Message.created_at >= now - timedelta(hours=24),

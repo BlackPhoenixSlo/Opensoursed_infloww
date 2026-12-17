@@ -52,7 +52,7 @@ export function PostComposer({
 }) {
   const qc = useQueryClient();
   const activeAccounts = useUngroupedPlatformAccounts();
-  const { isIncluded } = useAllModelsInclude();
+  const include = useAllModelsInclude();
   const [form, rawDispatch] = useReducer(postComposerReducer, null, initPostForm);
   const { touched, dispatch } = useTouched(form, rawDispatch, isAudienceSeed);
   const { allModels, text, attached, price, previewCount, schedule, progress, results, taggedCreators } = form;
@@ -66,7 +66,7 @@ export function PostComposer({
   const { isPaidPage } = usePaidPage(accountId);
 
   const postsP = useCapability(accountId, "posts");
-  const included = activeAccounts.filter((a) => isIncluded(a.id));
+  const included = activeAccounts.filter((a) => include.isIncluded(a.id));
   const targets = fanOutTargets(results, included.filter(canPost).map((a) => a.id));
 
   const invalid = validatePost(form, {
@@ -172,7 +172,7 @@ export function PostComposer({
       >
         <div className="space-y-4">
           <IncludeModelsChips
-            noun="post" accounts={activeAccounts} allModels={allModels} locked={locked}
+            noun="post" accounts={activeAccounts} allModels={allModels} locked={locked} include={include}
             onAllModels={(on) => dispatch({ type: "setAllModels", on })}
             accountId={accountId} onAccount={setAccountId}
           />

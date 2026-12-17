@@ -260,6 +260,11 @@ export interface ModelCardSnapshotData {
   refreshing: boolean;
 }
 
+export interface NewSubsPart { n: number; spent: number; usd: number | null }
+export type NewSubsWindow = Record<"subs" | "fans" | "new_fans" | "returning" | "repeat", NewSubsPart>;
+export type NssKey = "24h" | "48h" | "7d" | "30d";
+export type NewSubsSpent = { covered_since: string | null } & Record<NssKey, NewSubsWindow | null>;
+
 export interface PerModelRow {
   account_id: string;
   display_name: string | null;
@@ -287,6 +292,8 @@ export interface PerModelRow {
   ltv_cents: number | null;
   arpu_cents: number | null;
   spenders_count: number;
+  of_active_fans?: number | null;
+  new_subs_spent?: NewSubsSpent;
   avg_spend_per_spender_cents: number | null;
   avg_spend_per_transaction_cents: number | null;
   of_visitors: number | null;

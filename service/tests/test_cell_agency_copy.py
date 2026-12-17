@@ -600,6 +600,20 @@ async def case_predrain_ends_held_polls_so_stop_is_quick() -> None:
             t0 = time.monotonic()
             r = await asyncio.wait_for(wire.get(url), 3)
             assert r.status_code == 200 and time.monotonic() - t0 < ac.DRAINED_HOLD_S + 0.5
+    with (patch.dict(os.environ, {"OI_CELL_MAP": str(placement),
+                                  "OI_CELL_COPY_KEYS": f"s02:{hashlib.sha256(key.encode()).hexdigest()}"}),
+          patch("db.engine.sync_database_url", return_value=f"sqlite:///{ctl}"),
+          patch.object(relay_drain, "_state", "idle"),
+          patch.object(relay_drain, "_terminating", False)):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     headers={"Authorization": f"Bearer {key}"}) as wire:
+            held = asyncio.create_task(wire.get(url))
+            await asyncio.sleep(0.3)
+            assert not held.done(), "an unchanged poll must hold before SIGTERM"
+            relay_drain.mark_term()
+            t0 = time.monotonic()
+            r = await asyncio.wait_for(held, 2)
+            assert r.status_code == 200 and time.monotonic() - t0 < 0.5, (r.status_code, time.monotonic() - t0)
 
 def _wire_rows(path: str) -> dict:
     with contextlib.closing(_db(path)) as db:

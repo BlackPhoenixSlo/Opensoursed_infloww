@@ -76,17 +76,22 @@ describe("OutboundTranslation", () => {
   it("a send joins the in-flight preview request instead of asking again", async () => {
     localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
     const client = translationReadyClient();
-    const user = userEvent.setup();
     let finishPreview!: (value: { results: { text: string; lang: string }[] }) => void;
     relayPost.mockImplementationOnce(() => new Promise((resolve) => { finishPreview = resolve; }));
-    await renderComposer({ fanId: FAN }, client);
-    await user.type(textbox(), "hello");
-    await waitFor(() => expect(translateCalls()).toHaveLength(1), SETTLE);
+    vi.useFakeTimers();
+    try {
+      await renderComposer({ fanId: FAN }, client);
+      fireEvent.change(textbox(), { target: { value: "hello" } });
+      await act(async () => vi.advanceTimersByTimeAsync(1_200));
+      expect(translateCalls()).toHaveLength(1);
 
-    const send = translateForSend(client, "acct-1", "es", ["hello"]);
-    await act(async () => { finishPreview({ results: [{ text: "hola", lang: "en" }] }); });
-    await expect(send).resolves.toEqual(["hola"]);
-    expect(translateCalls()).toHaveLength(1);
+      const send = translateForSend(client, "acct-1", "es", ["hello"]);
+      await act(async () => { finishPreview({ results: [{ text: "hola", lang: "en" }] }); });
+      await expect(send).resolves.toEqual(["hola"]);
+      expect(translateCalls()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("Enter before the pause ends: the preview that settles during the send reuses the send request", async () => {
@@ -166,84 +171,120 @@ describe("OutboundTranslation", () => {
   });
 
   it("Alt+T opens the strip; the Fan's language is kept and the draft is translated into it; Use translation replaces the draft", async () => {
-    const user = userEvent.setup();
-    await renderComposer({ fanId: FAN }, translationReadyClient());
-    expect(strip()).toBeNull();
+    vi.useFakeTimers();
+    try {
+      await renderComposer({ fanId: FAN }, translationReadyClient());
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(strip()).toBeNull();
 
-    await user.click(textbox());
-    await user.keyboard("{Alt>}t{/Alt}");
-    expect(strip()).not.toBeNull();
-    await user.selectOptions(screen.getByRole("combobox", { name: "Translate into" }), "es");
-    expect(localStorage.getItem(fanLanguageKey("acct-1", FAN))).toBe("es");
+      textbox().focus();
+      fireEvent.keyDown(textbox(), { key: "t", code: "KeyT", altKey: true });
+      expect(strip()).not.toBeNull();
+      fireEvent.change(screen.getByRole("combobox", { name: "Translate into" }), { target: { value: "es" } });
+      expect(localStorage.getItem(fanLanguageKey("acct-1", FAN))).toBe("es");
 
-    await user.type(textbox(), "see you soon");
-    await waitFor(() => expect(screen.getByText("[es] see you soon")).toBeInTheDocument(), SETTLE);
-    expect(translateCalls().at(-1)).toEqual(["/admin/translate", { texts: ["see you soon"], target: "es", hint: "en" }, { accountId: "acct-1" }, expect.any(AbortSignal)]);
+      fireEvent.change(textbox(), { target: { value: "see you soon" } });
+      await act(async () => vi.advanceTimersByTimeAsync(1_200));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText("[es] see you soon")).toBeInTheDocument();
+      expect(translateCalls().at(-1)).toEqual(["/admin/translate", { texts: ["see you soon"], target: "es", hint: "en" }, { accountId: "acct-1" }, expect.any(AbortSignal)]);
 
-    await user.click(screen.getByRole("button", { name: "Use translation" }));
-    expect(textbox().value).toBe("[es] see you soon");
+      fireEvent.click(screen.getByRole("button", { name: "Use translation" }));
+      expect(textbox().value).toBe("[es] see you soon");
 
-    cleanup();
-    await renderComposer({ fanId: FAN });
-    await waitFor(() => expect(strip()).not.toBeNull());
+      cleanup();
+      await renderComposer({ fanId: FAN });
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(strip()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("previews the detected language without requiring a manual selection", async () => {
-    const user = userEvent.setup();
-    await renderComposer({ fanId: FAN, detectedLanguage: "de" });
-    await user.click(screen.getByRole("button", { name: "Translation" }));
-    expect(screen.getByRole("combobox", { name: "Translate into" })).toHaveDisplayValue("German (detected)");
-    await user.type(textbox(), "hello");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Use translation" })).toBeEnabled(), SETTLE);
-    expect(translateCalls()).toEqual([["/admin/translate", { texts: ["hello"], target: "de", hint: "en" },
-      { accountId: "acct-1" }, expect.any(AbortSignal)]]);
+    vi.useFakeTimers();
+    try {
+      await renderComposer({ fanId: FAN, detectedLanguage: "de" }, translationReadyClient());
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      fireEvent.click(screen.getByRole("button", { name: "Translation" }));
+      expect(screen.getByRole("combobox", { name: "Translate into" })).toHaveDisplayValue("German (detected)");
+      fireEvent.change(textbox(), { target: { value: "hello" } });
+      await act(async () => vi.advanceTimersByTimeAsync(1_200));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByRole("button", { name: "Use translation" })).toBeEnabled();
+      expect(translateCalls()).toEqual([["/admin/translate", { texts: ["hello"], target: "de", hint: "en" },
+        { accountId: "acct-1" }, expect.any(AbortSignal)]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("Send translation and Ctrl+Enter send the translation in place of the draft", async () => {
     localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
-    const user = userEvent.setup();
-    const { onSend } = await renderComposer({ fanId: FAN });
+    vi.useFakeTimers();
+    try {
+      const { onSend } = await renderComposer({ fanId: FAN }, translationReadyClient());
 
-    await user.type(textbox(), "hello");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Send translation" })).toBeEnabled(), SETTLE);
-    await user.click(screen.getByRole("button", { name: "Send translation" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0]).toEqual({ text: "[es] hello", clickedAt: expect.any(Number) });
-    expect(textbox().value).toBe("");
+      fireEvent.change(textbox(), { target: { value: "hello" } });
+      await act(async () => vi.advanceTimersByTimeAsync(1_200));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByRole("button", { name: "Send translation" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Send translation" }));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(onSend).toHaveBeenCalledTimes(1);
+      expect(onSend.mock.calls[0][0]).toEqual({ text: "[es] hello", clickedAt: expect.any(Number) });
+      expect(textbox().value).toBe("");
 
-    cleanup();
-    const again = await renderComposer({ fanId: FAN });
-    await user.type(textbox(), "bye");
-    await waitFor(() => expect(screen.getByText("[es] bye")).toBeInTheDocument(), SETTLE);
-    await user.keyboard("{Control>}{Enter}{/Control}");
-    await waitFor(() => expect(again.onSend).toHaveBeenCalledTimes(1));
-    expect(again.onSend.mock.calls[0][0]).toEqual({ text: "[es] bye", clickedAt: expect.any(Number) });
+      cleanup();
+      const again = await renderComposer({ fanId: FAN }, translationReadyClient());
+      fireEvent.change(textbox(), { target: { value: "bye" } });
+      await act(async () => vi.advanceTimersByTimeAsync(1_200));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText("[es] bye")).toBeInTheDocument();
+      fireEvent.keyDown(textbox(), { key: "Enter", ctrlKey: true });
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(again.onSend).toHaveBeenCalledTimes(1);
+      expect(again.onSend.mock.calls[0][0]).toEqual({ text: "[es] bye", clickedAt: expect.any(Number) });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a held Ctrl+Shift+Enter never sends the translation that lands while it repeats", async () => {
     localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
-    const user = userEvent.setup();
-    const { onSend } = await renderComposer({ fanId: FAN });
-    await user.type(textbox(), "bye");
-    await waitFor(() => expect(screen.getByText("[es] bye")).toBeInTheDocument(), SETTLE);
-    fireEvent.keyDown(textbox(), { key: "Enter", ctrlKey: true, shiftKey: true, repeat: true });
-    fireEvent.keyDown(textbox(), { key: "Enter", metaKey: true, shiftKey: true, repeat: true });
-    expect(onSend).not.toHaveBeenCalled();
-    expect(textbox().value).toBe("bye");
+    vi.useFakeTimers();
+    try {
+      const { onSend } = await renderComposer({ fanId: FAN }, translationReadyClient());
+      fireEvent.change(textbox(), { target: { value: "bye" } });
+      await act(async () => vi.advanceTimersByTimeAsync(1_200));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText("[es] bye")).toBeInTheDocument();
+      fireEvent.keyDown(textbox(), { key: "Enter", ctrlKey: true, shiftKey: true, repeat: true });
+      fireEvent.keyDown(textbox(), { key: "Enter", metaKey: true, shiftKey: true, repeat: true });
+      expect(onSend).not.toHaveBeenCalled();
+      expect(textbox().value).toBe("bye");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("while the strip is open, Ctrl+Enter with no translation ready sends nothing (never the untranslated draft)", async () => {
     localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
     relayPost.mockImplementation((path: string) => (path === "/admin/translate" ? new Promise(() => {}) : Promise.resolve({})));
-    const user = userEvent.setup();
-    const { onSend } = await renderComposer({ fanId: FAN });
+    vi.useFakeTimers();
+    try {
+      const { onSend } = await renderComposer({ fanId: FAN });
 
-    await user.type(textbox(), "hello");
-    await waitFor(() => expect(translateCalls()).toHaveLength(1), SETTLE);
-    await user.keyboard("{Control>}{Enter}{/Control}");
-    await user.keyboard("{Meta>}{Enter}{/Meta}");
-    expect(onSend).not.toHaveBeenCalled();
-    expect(textbox().value).toBe("hello");
+      fireEvent.change(textbox(), { target: { value: "hello" } });
+      await act(async () => vi.advanceTimersByTimeAsync(1_200));
+      expect(translateCalls()).toHaveLength(1);
+      fireEvent.keyDown(textbox(), { key: "Enter", ctrlKey: true });
+      fireEvent.keyDown(textbox(), { key: "Enter", metaKey: true });
+      expect(onSend).not.toHaveBeenCalled();
+      expect(textbox().value).toBe("hello");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the composer's Translation button opens and closes the strip in one click and shows it pressed while open", async () => {
@@ -269,16 +310,23 @@ describe("OutboundTranslation", () => {
         ? { results: (body as { texts: string[] }).texts.map((t) => (fail ? null : { text: `[de] ${t}`, lang: "en" })) }
         : {},
     ));
-    const user = userEvent.setup();
-    await renderComposer({ fanId: FAN });
+    vi.useFakeTimers();
+    try {
+      await renderComposer({ fanId: FAN }, translationReadyClient());
 
-    await user.type(textbox(), "want to see");
-    await waitFor(() => expect(screen.getByText("Translation failed.")).toBeInTheDocument(), SETTLE);
-    expect(screen.getByRole("button", { name: "Send translation" })).toBeDisabled();
+      fireEvent.change(textbox(), { target: { value: "want to see" } });
+      await act(async () => vi.advanceTimersByTimeAsync(1_200));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText("Translation failed.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Send translation" })).toBeDisabled();
 
-    fail = false;
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.getByText("[de] want to see")).toBeInTheDocument(), SETTLE);
-    expect(screen.queryByText("Translation failed.")).toBeNull();
+      fail = false;
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText("[de] want to see")).toBeInTheDocument();
+      expect(screen.queryByText("Translation failed.")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

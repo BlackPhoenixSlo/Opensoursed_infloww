@@ -67,8 +67,14 @@ export function buildConfig(s: Pick<NudgeOnlineState, "form" | "slots">): NudgeC
   return { ...s.form, slots: s.slots };
 }
 
+export const nudgeOn = (s: Pick<NudgeOnlineState, "base">, rule: { is_enabled: boolean } | null): boolean =>
+  !!rule?.is_enabled && s.base?.enabled !== false;
+
+export const nudgeSaveConfig = (s: Pick<NudgeOnlineState, "form" | "slots">, on: boolean, to?: boolean): NudgeConfig =>
+  ({ ...buildConfig(s), enabled: to ?? on });
+
 export function sameConfig(a: NudgeConfig, b: NudgeConfig): boolean {
-  const norm = (c: NudgeConfig) => stableJSON({ ...c, slots: c.slots ?? {} });
+  const norm = (c: NudgeConfig) => stableJSON({ ...c, slots: c.slots ?? {}, enabled: undefined });
   return norm(a) === norm(b);
 }
 
@@ -93,7 +99,7 @@ export function keptDraft(
   s: Pick<NudgeOnlineState, "form" | "slots" | "base" | "jsonDraft" | "saving">,
 ): KeptDraft | null {
   return s.base !== null && (hasUnsavedEdits(s) || s.saving)
-    ? { draft: buildConfig(s), base: s.base } : null;
+    ? { draft: s.saving ? { ...buildConfig(s), enabled: s.saving.enabled } : buildConfig(s), base: s.base } : null;
 }
 
 export function parseSlotsJson(text: string): { slots: NudgeSlots } | { error: string } {
@@ -112,9 +118,9 @@ export function pickedIds(selected: ReadonlySet<string> | null, all: readonly st
   return selected === null ? [...all] : all.filter((id) => selected.has(id));
 }
 
-export function shareBlock(s: Pick<NudgeOnlineState, "base">, picked: readonly string[]): string | null {
+export function shareBlock(s: Pick<NudgeOnlineState, "base">, picked: readonly string[], ready: boolean): string | null {
   // Before the load the draft is {slots:{}}: shared, it would wipe every pick's lines.
-  if (s.base === null) return "Wait for this account's settings to load.";
+  if (s.base === null || !ready) return "Wait for this account's settings to load.";
   if (picked.length === 0) return "Pick at least one model.";
   return null;
 }

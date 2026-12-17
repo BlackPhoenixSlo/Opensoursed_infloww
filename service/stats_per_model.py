@@ -4,6 +4,7 @@ import asyncio
 import copy
 import logging
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -271,7 +272,7 @@ def _build_spenders_q(account_ids: list[str] | None, start: datetime, end: datet
 
 
 _PER_MODEL_BASE_TABLES = (
-    "transactions",
+    "transactions.core",
     "tx_daily",
     "tx_hourly",
     "subscriber_snapshot",
@@ -284,6 +285,154 @@ _PER_MODEL_BASE_TABLES = (
 _PER_MODEL_TABLES = (*_PER_MODEL_BASE_TABLES, "messages.chatter_send")
 _PER_MODEL_ENGAGEMENT_TABLES = (*_PER_MODEL_BASE_TABLES, "messages")
 _DEFAULT_WINDOW_BUCKET_S = 60.0
+
+
+_PER_MODEL_INFLIGHT: dict[Any, asyncio.Task[dict[str, Any]]] = {}
+
+
+def _fan_sub_tables() -> tuple[str, ...]:
+    if "fans.subscription" in read_cache._VIRTUAL_ALL.get("fans", ()):
+        return ("fans.subscription",)
+    return ("fans",)
+
+
+def _msg_send_tables() -> tuple[str, ...]:
+    if "messages.chatter_send" in read_cache._VIRTUAL_ALL.get("messages", ()):
+        return ("messages.chatter_send",)
+    return ("messages",)
+
+
+async def _cached_active_subs(
+    account_ids: list[str], end: datetime, end_key: Any, ttl_s: float | None,
+) -> list[Any]:
+    tables = _fan_sub_tables()
+    uniq = list(dict.fromkeys(account_ids))
+    vals: dict[str, int] = {}
+    miss: list[str] = []
+    for aid in uniq:
+        hit, val = read_cache.get(tables, ("pm_act_sub", aid, end_key), account_id=aid, ttl_s=ttl_s)
+        if hit:
+            vals[aid] = val
+        else:
+            miss.append(aid)
+    if miss:
+        stamps = {aid: read_cache.stamp(tables, account_id=aid) for aid in miss}
+        q = select(
+            Fan.account_id.label("account_id"),
+            func.count().label("active_subs"),
+        ).where(
+            Fan.account_id.in_(miss),
+            Fan.subscription_expires_at.is_not(None),
+            Fan.subscription_expires_at > end,
+            or_(Fan.subscribed_at.is_(None), Fan.subscribed_at <= end),
+        ).group_by(Fan.account_id)
+        async with get_session() as s:
+            rows = (await s.execute(q)).all()
+        found = {r.account_id: int(r.active_subs or 0) for r in rows}
+        for aid in miss:
+            cnt = found.get(aid, 0)
+            read_cache.store(tables, ("pm_act_sub", aid, end_key), cnt, stamps[aid], account_id=aid, ttl_s=ttl_s)
+            vals[aid] = cnt
+    return [SimpleNamespace(account_id=aid, active_subs=vals[aid]) for aid in uniq if vals.get(aid, 0) > 0]
+
+
+async def _cached_new_subs(
+    account_ids: list[str], start: datetime, end: datetime,
+    start_key: Any, end_key: Any, ttl_s: float | None,
+) -> list[Any]:
+    tables = ("transactions.core", "subscriber_snapshot")
+    uniq = list(dict.fromkeys(account_ids))
+    vals: dict[str, int] = {}
+    miss: list[str] = []
+    for aid in uniq:
+        hit, val = read_cache.get(tables, ("pm_new_sub", aid, start_key, end_key), account_id=aid, ttl_s=ttl_s)
+        if hit:
+            vals[aid] = val
+        else:
+            miss.append(aid)
+    if miss:
+        stamps = {aid: read_cache.stamp(tables, account_id=aid) for aid in miss}
+        async with get_session() as s:
+            rows = (await s.execute(_new_subs_by_acct_q(miss, start, end))).all()
+        found = {r.account_id: int(r.new_subs or 0) for r in rows}
+        for aid in miss:
+            cnt = found.get(aid, 0)
+            read_cache.store(
+                tables, ("pm_new_sub", aid, start_key, end_key), cnt, stamps[aid], account_id=aid, ttl_s=ttl_s,
+            )
+            vals[aid] = cnt
+    return [SimpleNamespace(account_id=aid, new_subs=vals[aid]) for aid in uniq if vals.get(aid, 0) > 0]
+
+
+async def _cached_spenders(
+    account_ids: list[str], start: datetime, end: datetime,
+    start_key: Any, end_key: Any, ttl_s: float | None,
+) -> list[Any]:
+    tables = ("transactions.core",)
+    uniq = list(dict.fromkeys(account_ids))
+    vals: dict[str, tuple[int, int, int] | None] = {}
+    miss: list[str] = []
+    for aid in uniq:
+        hit, val = read_cache.get(tables, ("pm_spend", aid, start_key, end_key), account_id=aid, ttl_s=ttl_s)
+        if hit:
+            vals[aid] = val
+        else:
+            miss.append(aid)
+    if miss:
+        stamps = {aid: read_cache.stamp(tables, account_id=aid) for aid in miss}
+        async with get_session() as s:
+            rows = (await s.execute(_build_spenders_q(miss, start, end))).all()
+        found = {r.account_id: (int(r.spenders), int(r.cents or 0), int(r.sales)) for r in rows}
+        for aid in miss:
+            val = found.get(aid)
+            read_cache.store(
+                tables, ("pm_spend", aid, start_key, end_key), val, stamps[aid], account_id=aid, ttl_s=ttl_s,
+            )
+            vals[aid] = val
+    out: list[Any] = []
+    for aid in uniq:
+        v = vals.get(aid)
+        if v is not None:
+            out.append(SimpleNamespace(account_id=aid, spenders=v[0], cents=v[1], sales=v[2]))
+    return out
+
+
+async def _cached_chatter_msgs(
+    account_ids: list[str], start: datetime, end: datetime,
+    start_key: Any, end_key: Any, ttl_s: float | None,
+) -> list[Any]:
+    tables = (*_msg_send_tables(), "employees")
+    uniq = list(dict.fromkeys(account_ids))
+    vals: dict[str, int] = {}
+    miss: list[str] = []
+    for aid in uniq:
+        hit, val = read_cache.get(tables, ("pm_msg", aid, start_key, end_key), account_id=aid, ttl_s=ttl_s)
+        if hit:
+            vals[aid] = val
+        else:
+            miss.append(aid)
+    if miss:
+        stamps = {aid: read_cache.stamp(tables, account_id=aid) for aid in miss}
+        chatter_pred = await msg_stats.chatter_sends()
+        q = select(
+            Message.account_id.label("account_id"),
+            func.count().label("messages_sent"),
+        ).where(
+            *chatter_pred,
+            Message.account_id.in_(miss),
+            Message.created_at >= start,
+            Message.created_at <= end,
+        ).group_by(Message.account_id)
+        async with get_session() as s:
+            rows = (await s.execute(q)).all()
+        found = {r.account_id: int(r.messages_sent or 0) for r in rows}
+        for aid in miss:
+            cnt = found.get(aid, 0)
+            read_cache.store(
+                tables, ("pm_msg", aid, start_key, end_key), cnt, stamps[aid], account_id=aid, ttl_s=ttl_s,
+            )
+            vals[aid] = cnt
+    return [SimpleNamespace(account_id=aid, messages_sent=vals[aid]) for aid in uniq if vals.get(aid, 0) > 0]
 
 
 @router.get("/admin/stats/per-model")
@@ -334,9 +483,9 @@ async def per_model(
                              (`of_stats_daily.window_figures`), null unless
                              every day is stored
 
-    The heavy sub-queries (money, new-subs, active-subs, messages) run
-    concurrently via asyncio.gather to keep p95 latency under 500ms with 30+
-    accounts.
+    The heavy sub-queries (money, new-subs, active-subs, messages, spenders)
+    are sub-cached per account and missed branches run batched concurrently via
+    asyncio.gather (coalesced across concurrent cold callers).
 
     Caveat: `fans.subscription_status` is currently never populated, so we
     fall back to `subscription_expires_at > end`. If THAT column is also
@@ -360,12 +509,14 @@ async def per_model(
     scope_aid = scoped_ids[0] if scoped_ids is not None and len(scoped_ids) == 1 else None
     bucket = now.replace(second=0, microsecond=0)
     ttl_s = _DEFAULT_WINDOW_BUCKET_S if (not from_ or not to) else None
+    start_key = ("exact", start) if from_ else ("default", bucket)
+    end_key = ("exact", end) if to else ("default", bucket)
     cache_key = (
         "stats_per_model",
         scoped_ids,
         zone.key if zone is not None else None,
-        ("exact", start) if from_ else ("default", bucket),
-        ("exact", end) if to else ("default", bucket),
+        start_key,
+        end_key,
         bool(engagement),
         now.date(),
     )
@@ -375,152 +526,227 @@ async def per_model(
     hit, cached = read_cache.get(tables, cache_key, account_id=scope_aid, ttl_s=ttl_s)
     if hit:
         out = copy.deepcopy(cached)
-        if want_cards:
-            await _attach_cards(out, start.date(), end.date(), force_refresh=want_refresh)
+        await _attach_extras(out, start.date(), end.date(), want_cards, want_refresh)
         return out
+
     st = read_cache.stamp(tables, account_id=scope_aid)
+    flight_key = (read_cache.db_engine.engine.url, tables, cache_key, scope_aid, st)
+    task = _PER_MODEL_INFLIGHT.get(flight_key)
+    if task is not None:
+        out = copy.deepcopy(await asyncio.shield(task))
+        await _attach_extras(out, start.date(), end.date(), want_cards, want_refresh)
+        return out
 
-    async with get_session() as ss:
-        book = await tx_rollup.ledger(ss, account_ids)
+    async def _compute() -> dict[str, Any]:
+        use_per_acct = account_ids is not None and 1 <= len(account_ids) <= 50
 
-    async def _sums() -> list[Any]:
-        async with get_session() as ss:
-            return await tx_rollup.window_sums(ss, ("account_id", "kind", "status"), account_ids=account_ids,
-                                               start=start, end=end, ledger=book, currency=tx_rollup.SPLIT)
+        window = tx_rollup.Binds()
+        acct_in = "" if account_ids is None else " AND " + window.in_("account_id", account_ids)
+        s_, e_ = window.bind(start.strftime(tx_rollup.TS_FORMAT)), window.bind(end.strftime(tx_rollup.TS_FORMAT))
+        pending_q = text(
+            "SELECT account_id, MAX(datetime(occurred_at, printf('%+d days', COALESCE(payout_pending_days, 0)))) "
+            f"AS clears FROM transactions WHERE status = 'pending' AND occurred_at >= {s_} AND occurred_at <= {e_}{acct_in} "
+            "GROUP BY account_id").bindparams(**window)
 
-    new_subs_by_acct = _new_subs_by_acct_q(account_ids, start, end)
-    window = tx_rollup.Binds()
-    acct_in = "" if account_ids is None else " AND " + window.in_("account_id", account_ids)
-    s_, e_ = window.bind(start.strftime(tx_rollup.TS_FORMAT)), window.bind(end.strftime(tx_rollup.TS_FORMAT))
-
-    pending_q = text(
-        "SELECT account_id, MAX(datetime(occurred_at, printf('%+d days', COALESCE(payout_pending_days, 0)))) "
-        f"AS clears FROM transactions WHERE status = 'pending' AND occurred_at >= {s_} AND occurred_at <= {e_}{acct_in} "
-        "GROUP BY account_id").bindparams(**window)
-
-    active_subs_q = select(
-        Fan.account_id.label("account_id"),
-        func.count().label("active_subs"),
-    ).where(
-        Fan.subscription_expires_at.is_not(None),
-        Fan.subscription_expires_at > end,
-        or_(Fan.subscribed_at.is_(None), Fan.subscribed_at <= end),
-    )
-    if account_ids is not None:
-        active_subs_q = active_subs_q.where(Fan.account_id.in_(account_ids))
-    active_subs_q = active_subs_q.group_by(Fan.account_id)
-
-    tx_active_subs_q = select(
-        Transaction.account_id.label("account_id"),
-        func.count(func.distinct(Transaction.fan_id)).label("active_subs"),
-    ).where(
-        Transaction.kind.in_(("subscription", "rebill")),
-        Transaction.status.in_(TRACKED_STATUSES),
-        Transaction.fan_id.is_not(None),
-        # 31 days is the period a standard monthly OF sub covers; yearly subscribers under-report.
-        Transaction.occurred_at >= end - timedelta(days=31),
-        Transaction.occurred_at <= end,
-    )
-    if account_ids is not None:
-        tx_active_subs_q = tx_active_subs_q.where(Transaction.account_id.in_(account_ids))
-    tx_active_subs_q = tx_active_subs_q.group_by(Transaction.account_id)
-
-    messages_q = select(
-        Message.account_id.label("account_id"),
-        func.count().label("messages_sent"),
-    ).where(
-        *await msg_stats.chatter_sends(),
-        Message.created_at >= start,
-        Message.created_at <= end,
-    )
-    if account_ids is not None:
-        messages_q = messages_q.where(Message.account_id.in_(account_ids))
-    messages_q = messages_q.group_by(Message.account_id)
-
-    async def _messages() -> list[Any]:
-        if not engagement:
-            return await _run(messages_q)
-        async with get_session() as ss:
-            return await msg_stats.creator_sends(ss, account_ids=account_ids, start=start, end=end)
-
-    async def _replies() -> list[Any]:
-        if not engagement:
-            return []
-        async with get_session() as ss:
-            return await msg_stats.reply_stats(ss, account_ids=account_ids, start=start, end=end)
-
-    spenders_q = _build_spenders_q(account_ids, start, end)
-
-    async def _run(stmt: Any) -> list[Any]:
-        async with get_session() as ss:
-            return (await ss.execute(stmt)).all()
-
-    async def _run_spenders() -> list[Any]:
-        if account_ids is not None and not account_ids:
-            return []
-        return await _run(spenders_q)
-
-    pending_failed = False
-
-    async def _run_pending(stmt: Any) -> list[Any]:
-        nonlocal pending_failed
-        try:
-            return await _run(stmt)
-        except Exception:
-            # A failing pending query must not 500 the dashboard.
-            pending_failed = True
-            log.warning("per-model pending_q failed; reporting 0 pending", exc_info=True)
-            return []
-
-    r_sums, r_new, r_act, r_msg, r_reply, r_pending, r_spend, r_of, (of_cells, _) = await asyncio.gather(
-        _sums(),
-        _run(new_subs_by_acct),
-        _run(active_subs_q),
-        _messages(),
-        _replies(),
-        _run_pending(pending_q),
-        _run_spenders(),
-        of_stats_daily.window_figures(account_ids, start, end),
-        of_stats_daily.earnings_window(account_ids, start, end),
-    )
-
-    r_act_tx: list[Any] = (
-        [] if any(int(r.active_subs or 0) > 0 for r in r_act)
-        else await _run(tx_active_subs_q)
-    )
-
-    async with get_session() as s:
-        acct_q = select(Account.id, Account.nickname)
+        tx_active_subs_q = select(
+            Transaction.account_id.label("account_id"),
+            func.count(func.distinct(Transaction.fan_id)).label("active_subs"),
+        ).where(
+            Transaction.kind.in_(("subscription", "rebill")),
+            Transaction.status.in_(TRACKED_STATUSES),
+            Transaction.fan_id.is_not(None),
+            # 31 days is the period a standard monthly OF sub covers; yearly subscribers under-report.
+            Transaction.occurred_at >= end - timedelta(days=31),
+            Transaction.occurred_at <= end,
+        )
         if account_ids is not None:
-            acct_q = acct_q.where(Account.id.in_(account_ids))
-        acct_rows = (await s.execute(acct_q)).all()
+            tx_active_subs_q = tx_active_subs_q.where(Transaction.account_id.in_(account_ids))
+        tx_active_subs_q = tx_active_subs_q.group_by(Transaction.account_id)
 
-    active_subs_source = pick_active_subs_source(r_act, r_act_tx)
-    if active_subs_source == "transactions_31d":
-        r_act = r_act_tx
+        async with get_session() as s:
+            book = await tx_rollup.ledger(s, account_ids)
+            acct_q = select(Account.id, Account.nickname)
+            if account_ids is not None:
+                acct_q = acct_q.where(Account.id.in_(account_ids))
+            acct_rows = (await s.execute(acct_q)).all()
 
-    top: list[dict[str, Any]] = []
-    if of_cells:
-        async with get_session() as ss:
-            top = await stats._of_top_ups(ss, of_cells, ("account_id",))
-    per_model_rows = pivot_models(acct_rows=acct_rows, r_sums=r_sums, top=top, r_new=r_new, r_act=r_act,
-                                  r_msg=r_msg, r_reply=r_reply, r_pending=r_pending, r_spend=r_spend, r_of=r_of,
-                                  active_subs_source=active_subs_source, engagement=engagement)
-    for row in per_model_rows:
-        row["currency"] = book.of(row["account_id"])
-    per_model_rows.sort(key=lambda r: (r["currency"] != tx_rollup.USD, r["currency"] is None, r["currency"] or ""))
+        async def _run(stmt: Any) -> list[Any]:
+            async with get_session() as ss:
+                return (await ss.execute(stmt)).all()
 
-    out = {
-        "from": start.strftime("%Y-%m-%d"),
-        "to": end.strftime("%Y-%m-%d"),
-        "active_subs_source": active_subs_source,
-        "per_model": per_model_rows,
-    }
-    if not pending_failed:
-        read_cache.store(tables, cache_key, copy.deepcopy(out), st, account_id=scope_aid, ttl_s=ttl_s)
-    if want_cards:
-        await _attach_cards(out, start.date(), end.date(), force_refresh=want_refresh)
+        async def _run_sums() -> list[Any]:
+            sums_tables = ("transactions.core", "tx_daily", "tx_hourly", "accounts")
+            sums_key = ("pm_sums", scoped_ids, start_key, end_key)
+            sums_hit, sums_cached = read_cache.get(sums_tables, sums_key, account_id=scope_aid, ttl_s=ttl_s)
+            if sums_hit:
+                return list(sums_cached)
+            sums_st = read_cache.stamp(sums_tables, account_id=scope_aid)
+            async with get_session() as ss:
+                rows = await tx_rollup.window_sums(
+                    ss, ("account_id", "kind", "status"), account_ids=account_ids,
+                    start=start, end=end, ledger=book, currency=tx_rollup.SPLIT,
+                )
+            read_cache.store(sums_tables, sums_key, tuple(rows), sums_st, account_id=scope_aid, ttl_s=ttl_s)
+            return rows
+
+        async def _run_act() -> list[Any]:
+            if use_per_acct:
+                assert account_ids is not None
+                return await _cached_active_subs(account_ids, end, end_key, ttl_s)
+            active_subs_q = select(
+                Fan.account_id.label("account_id"),
+                func.count().label("active_subs"),
+            ).where(
+                Fan.subscription_expires_at.is_not(None),
+                Fan.subscription_expires_at > end,
+                or_(Fan.subscribed_at.is_(None), Fan.subscribed_at <= end),
+            )
+            if account_ids is not None:
+                active_subs_q = active_subs_q.where(Fan.account_id.in_(account_ids))
+            return await _run(active_subs_q.group_by(Fan.account_id))
+
+        async def _run_new() -> list[Any]:
+            if use_per_acct:
+                assert account_ids is not None
+                return await _cached_new_subs(account_ids, start, end, start_key, end_key, ttl_s)
+            return await _run(_new_subs_by_acct_q(account_ids, start, end))
+
+        async def _run_spend() -> list[Any]:
+            if use_per_acct:
+                assert account_ids is not None
+                return await _cached_spenders(account_ids, start, end, start_key, end_key, ttl_s)
+            if account_ids is not None and not account_ids:
+                return []
+            return await _run(_build_spenders_q(account_ids, start, end))
+
+        async def _run_msg() -> list[Any]:
+            if engagement:
+                async with get_session() as ss:
+                    return await msg_stats.creator_sends(ss, account_ids=account_ids, start=start, end=end)
+            if use_per_acct:
+                assert account_ids is not None
+                return await _cached_chatter_msgs(account_ids, start, end, start_key, end_key, ttl_s)
+            messages_q = select(
+                Message.account_id.label("account_id"),
+                func.count().label("messages_sent"),
+            ).where(
+                *await msg_stats.chatter_sends(),
+                Message.created_at >= start,
+                Message.created_at <= end,
+            )
+            if account_ids is not None:
+                messages_q = messages_q.where(Message.account_id.in_(account_ids))
+            return await _run(messages_q.group_by(Message.account_id))
+
+        async def _run_reply() -> list[Any]:
+            if not engagement:
+                return []
+            async with get_session() as ss:
+                return await msg_stats.reply_stats(ss, account_ids=account_ids, start=start, end=end)
+
+        pending_failed = False
+
+        async def _run_pending() -> list[Any]:
+            nonlocal pending_failed
+            pend_key = ("pm_pending", scoped_ids, start_key, end_key)
+            pend_hit, pend_cached = read_cache.get(("transactions.core",), pend_key, account_id=scope_aid, ttl_s=ttl_s)
+            if pend_hit:
+                return list(pend_cached)
+            pend_st = read_cache.stamp(("transactions.core",), account_id=scope_aid)
+            try:
+                rows = await _run(pending_q)
+                read_cache.store(("transactions.core",), pend_key, tuple(rows), pend_st, account_id=scope_aid, ttl_s=ttl_s)
+                return rows
+            except Exception:
+                # A failing pending query must not 500 the dashboard.
+                pending_failed = True
+                log.warning("per-model pending_q failed; reporting 0 pending", exc_info=True)
+                return []
+
+        r_sums, r_new, r_act, r_msg, r_reply, r_pending, r_spend, r_of, (of_cells, _) = await asyncio.gather(
+            _run_sums(),
+            _run_new(),
+            _run_act(),
+            _run_msg(),
+            _run_reply(),
+            _run_pending(),
+            _run_spend(),
+            of_stats_daily.window_figures(account_ids, start, end),
+            of_stats_daily.earnings_window(account_ids, start, end),
+        )
+
+        r_act_tx: list[Any] = (
+            [] if any(int(r.active_subs or 0) > 0 for r in r_act)
+            else await _run(tx_active_subs_q)
+        )
+
+        active_subs_source = pick_active_subs_source(r_act, r_act_tx)
+        if active_subs_source == "transactions_31d":
+            r_act = r_act_tx
+
+        top: list[dict[str, Any]] = []
+        if of_cells:
+            async with get_session() as ss:
+                top = await stats._of_top_ups(ss, of_cells, ("account_id",))
+        per_model_rows = pivot_models(acct_rows=acct_rows, r_sums=r_sums, top=top, r_new=r_new, r_act=r_act,
+                                      r_msg=r_msg, r_reply=r_reply, r_pending=r_pending, r_spend=r_spend, r_of=r_of,
+                                      active_subs_source=active_subs_source, engagement=engagement)
+        for row in per_model_rows:
+            row["currency"] = book.of(row["account_id"])
+        per_model_rows.sort(key=lambda r: (r["currency"] != tx_rollup.USD, r["currency"] is None, r["currency"] or ""))
+
+        out = {
+            "from": start.strftime("%Y-%m-%d"),
+            "to": end.strftime("%Y-%m-%d"),
+            "active_subs_source": active_subs_source,
+            "per_model": per_model_rows,
+        }
+        if not pending_failed:
+            read_cache.store(tables, cache_key, out, st, account_id=scope_aid, ttl_s=ttl_s)
+        return out
+
+    task = asyncio.create_task(_compute())
+    _PER_MODEL_INFLIGHT[flight_key] = task
+
+    def _done(t: asyncio.Task[dict[str, Any]], k=flight_key) -> None:
+        if _PER_MODEL_INFLIGHT.get(k) is t:
+            _PER_MODEL_INFLIGHT.pop(k, None)
+        if not t.cancelled():
+            t.exception()
+
+    task.add_done_callback(_done)
+    out = copy.deepcopy(await asyncio.shield(task))
+    await _attach_extras(out, start.date(), end.date(), want_cards, want_refresh)
     return out
+
+
+async def _attach_extras(out: dict[str, Any], first: Any, last: Any, cards: bool, refresh: bool) -> None:
+    if cards:
+        await _attach_cards(out, first, last, force_refresh=refresh)
+    import settings_api
+    if settings_api.spenders_pct_enabled():
+        await _attach_of_subs(out)
+        await _attach_new_subs_spent(out)
+
+
+async def _attach_new_subs_spent(out: dict[str, Any]) -> None:
+    import sub_cohort
+
+    rows = [r for r in out.get("per_model") or [] if r.get("account_id")]
+    got = await sub_cohort.for_accounts([r["account_id"] for r in rows])
+    for row in rows:
+        nss = got[row["account_id"]]
+        row["new_subs_spent"] = nss if row.get("currency") == tx_rollup.USD else sub_cohort.without_money(nss)
+
+
+async def _attach_of_subs(out: dict[str, Any]) -> None:
+    import model_card_snapshot
+
+    rows = [r for r in out.get("per_model") or [] if r.get("account_id")]
+    snaps = await model_card_snapshot.load_snapshots([r["account_id"] for r in rows])
+    for row in rows:
+        snap = snaps.get(row["account_id"])
+        row["of_active_fans"] = snap["active_fans"] if snap else None
 
 
 async def _attach_cards(

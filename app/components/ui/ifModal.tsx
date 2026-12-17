@@ -107,7 +107,8 @@ export function useModalFocus<T extends HTMLElement>(ref: RefObject<T | null>, o
         escape();
       } else if (e.key === "Tab") {
         // A control in a disabled <fieldset> is `:disabled` with no attribute of its own.
-        const items = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => !el.matches(":disabled"));
+        const items = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE))
+          .filter((el) => !el.matches(":disabled") && !el.closest("[hidden]"));
         if (!items.length) { e.preventDefault(); box.focus(); return; }
         const first = items[0];
         const last = items[items.length - 1];
@@ -140,19 +141,40 @@ export function EditorFooter({ children }: { children: ReactNode }) {
   return slot ? createPortal(children, slot) : null;
 }
 
-export type EditorSaveReg = { save: () => Promise<boolean>; canSave: boolean; pending: boolean; error: string | null };
+export type EditorSlotName = "action" | "scheduling";
+
+export const EditorSlotsContext = createContext<Record<EditorSlotName, HTMLElement | null> | undefined>(undefined);
+
+export function EditorSlot({ name, children }: { name: EditorSlotName; children: ReactNode }) {
+  const slots = useContext(EditorSlotsContext);
+  if (slots === undefined) return children;
+  const el = slots[name];
+  return el ? createPortal(children, el) : null;
+}
+
+type Write = () => Promise<boolean>;
+
+export type EditorSaveReg = {
+  save: Write; canSave: boolean; pending: boolean; error: string | null;
+  on: boolean; publish: Write; canPublish: boolean; refusal: string | null; turnOff: Write;
+};
 
 export const EditorSaveContext = createContext<((reg: EditorSaveReg | null) => void) | null>(null);
 
-export function EditorSave({ save, canSave, pending, error, children }: EditorSaveReg & { children?: ReactNode }) {
+export function EditorSave({
+  save, canSave, pending, error, on, publish, canPublish, refusal, turnOff, children,
+}: EditorSaveReg & { children?: ReactNode }) {
   const register = useContext(EditorSaveContext);
-  const saveRef = useRef(save);
+  const writes = useRef({ save, publish, turnOff });
   useLayoutEffect(() => {
-    saveRef.current = save;
+    writes.current = { save, publish, turnOff };
   });
   useEffect(() => {
-    register?.({ save: () => saveRef.current(), canSave, pending, error });
-  }, [register, canSave, pending, error]);
+    register?.({
+      save: () => writes.current.save(), publish: () => writes.current.publish(), turnOff: () => writes.current.turnOff(),
+      canSave, pending, error, on, canPublish, refusal,
+    });
+  }, [register, canSave, pending, error, on, canPublish, refusal]);
   useEffect(() => (register ? () => register(null) : undefined), [register]);
   return register ? null : children;
 }
@@ -173,10 +195,11 @@ function ModalMask({ onMaskClick, children }: { onMaskClick?: () => void; childr
 }
 
 export function IfModal({
-  title, label, width = 520, size, footer, footerSlot = false, onClose, closable = true, keyboard = closable, children,
+  title, label, width = 520, size, header, footer, footerSlot = false, onClose, closable = true, keyboard = closable, children,
   className, maskClosable = false, describedBy,
 }: ModalProps & {
   describedBy?: string;
+  header?: ReactNode;
   size?: "editor";
   footerSlot?: boolean;
   maskClosable?: boolean;
@@ -208,6 +231,7 @@ export function IfModal({
         {title && (
           <h2 id={titleId} className={cn("px-6 pt-[22px] text-[16px] font-semibold text-fg", closable && "pr-12")}>{title}</h2>
         )}
+        {header && <div className={cn("shrink-0", closable && "pr-10")}>{header}</div>}
         <div className="min-h-0 flex-1 overflow-y-auto p-6 text-[14px] text-fg">
           <FooterSlotContext.Provider value={footerSlot ? slot : undefined}>{children}</FooterSlotContext.Provider>
         </div>

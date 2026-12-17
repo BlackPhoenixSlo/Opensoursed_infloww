@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, cast, func, or_, select, text
 
 from attribution_backfill import TRACKED_STATUSES
 from automations._common import build_facts_note
@@ -43,20 +43,60 @@ def _s(v: object) -> str:
 
 
 async def _load_profiles(account_id: str, limit: int, offset: int = 0, q: str = "") -> tuple[list[FanProfile], dict[int, Fan]]:
+    needle = q.strip()
     async with get_session() as s:
-        stmt = (select(FanProfile, Fan)
-                .outerjoin(Fan, (Fan.account_id == FanProfile.account_id) & (Fan.fan_id == FanProfile.fan_id))
-                .where(FanProfile.account_id == account_id))
-        if needle := q.strip():
+        if not needle:
+            pos_stmt = (
+                select(FanProfile, Fan)
+                .select_from(Fan)
+                .join(FanProfile, (FanProfile.account_id == Fan.account_id) & (FanProfile.fan_id == Fan.fan_id))
+                .where(Fan.account_id == account_id, text("fans.lifetime_spend_cents > 0"))
+                .order_by(Fan.lifetime_spend_cents.desc(), Fan.fan_id.asc())
+                .offset(offset)
+                .limit(limit)
+            )
+            pairs = list((await s.execute(pos_stmt)).all())
+            if len(pairs) < limit:
+                if offset == 0 or pairs:
+                    rem_offset = 0
+                else:
+                    total_pos = int((await s.execute(
+                        select(func.count())
+                        .select_from(Fan)
+                        .join(FanProfile, (FanProfile.account_id == Fan.account_id) & (FanProfile.fan_id == Fan.fan_id))
+                        .where(Fan.account_id == account_id, text("fans.lifetime_spend_cents > 0"))
+                    )).scalar() or 0)
+                    rem_offset = max(0, offset - total_pos)
+                rem_limit = limit - len(pairs)
+                zero_stmt = (
+                    select(FanProfile, Fan)
+                    .outerjoin(Fan, (Fan.account_id == FanProfile.account_id) & (Fan.fan_id == FanProfile.fan_id))
+                    .where(
+                        FanProfile.account_id == account_id,
+                        or_(Fan.fan_id.is_(None), Fan.lifetime_spend_cents.is_(None), Fan.lifetime_spend_cents <= 0),
+                    )
+                    .order_by(func.coalesce(Fan.lifetime_spend_cents, 0).desc(), FanProfile.fan_id.asc())
+                    .offset(rem_offset)
+                    .limit(rem_limit)
+                )
+                pairs.extend((await s.execute(zero_stmt)).all())
+        else:
             pat = f"%{needle}%"
-            stmt = stmt.where(or_(
-                Fan.of_display_name.ilike(pat), Fan.of_username.ilike(pat), FanProfile.original_name.ilike(pat),
-                FanProfile.nickname.ilike(pat), Fan.generated_nickname.ilike(pat), Fan.custom_nickname.ilike(pat),
-                FanProfile.short_bio.ilike(pat), FanProfile.q1.ilike(pat), FanProfile.q2.ilike(pat),
-                FanProfile.q3.ilike(pat), cast(FanProfile.fan_id, String).ilike(pat),
-            ))
-        stmt = stmt.order_by(func.coalesce(Fan.lifetime_spend_cents, 0).desc(), FanProfile.fan_id.asc()).offset(offset).limit(limit)
-        pairs = (await s.execute(stmt)).all()
+            stmt = (
+                select(FanProfile, Fan)
+                .outerjoin(Fan, (Fan.account_id == FanProfile.account_id) & (Fan.fan_id == FanProfile.fan_id))
+                .where(FanProfile.account_id == account_id)
+                .where(or_(
+                    Fan.of_display_name.ilike(pat), Fan.of_username.ilike(pat), FanProfile.original_name.ilike(pat),
+                    FanProfile.nickname.ilike(pat), Fan.generated_nickname.ilike(pat), Fan.custom_nickname.ilike(pat),
+                    FanProfile.short_bio.ilike(pat), FanProfile.q1.ilike(pat), FanProfile.q2.ilike(pat),
+                    FanProfile.q3.ilike(pat), cast(FanProfile.fan_id, String).ilike(pat),
+                ))
+                .order_by(func.coalesce(Fan.lifetime_spend_cents, 0).desc(), FanProfile.fan_id.asc())
+                .offset(offset)
+                .limit(limit)
+            )
+            pairs = (await s.execute(stmt)).all()
     return [p for p, _ in pairs], {int(f.fan_id): f for _, f in pairs if f is not None}
 
 

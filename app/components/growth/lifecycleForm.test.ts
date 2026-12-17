@@ -46,7 +46,7 @@ describe("buildPayload pins the old inline save", () => {
       { enabled: false, messages: [{ variants: [EXAMPLE], follow_ups: [], discount: null }], ...EXTRAS }],
     ["expiry: hours as a number, variants trimmed, blanks dropped", [
       { type: "setEnabled", on: true }, { type: "setHours", hours: "36" },
-      { type: "patchMessage", i: 0, patch: { variants: [" hi ", "  "], discount: { percent: 15, months: "2" } } },
+      { type: "patchMessage", id: 0, patch: { variants: [" hi ", "  "], discount: { percent: 15, months: "2" } } },
       { type: "addMessage" },
     ], EXPIRY, {
       enabled: true, messages: [{ variants: ["hi"], follow_ups: [], discount: { percent: 15, months: 2 } }],
@@ -54,14 +54,14 @@ describe("buildPayload pins the old inline save", () => {
     }],
     ["follow-ups cleaned, a removed message gone, extras frequency", [
       { type: "addMessage" },
-      { type: "patchMessage", i: 1, patch: { variants: ["two"], followUps: [{ text: " f ", delay: "60" }, { text: "", delay: "x" }] } },
+      { type: "patchMessage", id: 1, patch: { variants: ["two"], followUps: [{ text: " f ", delay: "60" }, { text: "", delay: "x" }] } },
       { type: "removeMessage", i: 0 },
       { type: "patchExtras", patch: { frequency: "every" } },
     ], PLAIN, {
       enabled: false, messages: [{ variants: ["two"], follow_ups: [{ text: "f", delay_minutes: 60 }], discount: null }],
       ...EXTRAS, frequency: "every",
     }],
-    ["off with every message blank saves no messages", [{ type: "patchMessage", i: 0, patch: { variants: [""] } }], PLAIN,
+    ["off with every message blank saves no messages", [{ type: "patchMessage", id: 0, patch: { variants: [""] } }], PLAIN,
       { enabled: false, messages: [], ...EXTRAS }],
   ])("%s", (_, actions, rules, body) => {
     const s = run(actions);
@@ -74,11 +74,11 @@ describe("one gate: lifecycleIssues / canSubmit / buildPayload agree", () => {
   it.each<[string, LifecycleAction[], LifecycleRules, Partial<ReturnType<typeof lifecycleIssues>>]>([
     ["hours out of range", [{ type: "setHours", hours: "0" }], EXPIRY, { badHours: true }],
     ["hours not whole", [{ type: "setHours", hours: "1.5" }], EXPIRY, { badHours: true }],
-    ["on with no text", [{ type: "setEnabled", on: true }, { type: "patchMessage", i: 0, patch: { variants: [" "] } }], PLAIN,
+    ["on with no text", [{ type: "setEnabled", on: true }, { type: "patchMessage", id: 0, patch: { variants: [" "] } }], PLAIN,
       { missingText: true }],
-    ["a follow-up delay out of range", [{ type: "patchMessage", i: 0, patch: { followUps: [{ text: "f", delay: "0" }] } }], PLAIN,
+    ["a follow-up delay out of range", [{ type: "patchMessage", id: 0, patch: { followUps: [{ text: "f", delay: "0" }] } }], PLAIN,
       { invalid: true }],
-    ["discount months out of range", [{ type: "patchMessage", i: 0, patch: { discount: { percent: 10, months: "13" } } }], PLAIN,
+    ["discount months out of range", [{ type: "patchMessage", id: 0, patch: { discount: { percent: 10, months: "13" } } }], PLAIN,
       { invalid: true }],
     ["switched on on a free page", [{ type: "setEnabled", on: true }], { refusal: "free page" }, { refused: true }],
     ["a price without media", [{ type: "patchExtras", patch: { price: "5" } }], PLAIN, { problem: "Add media to set a price" }],

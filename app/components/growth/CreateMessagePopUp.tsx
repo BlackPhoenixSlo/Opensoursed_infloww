@@ -2,9 +2,10 @@
 
 
 import { useAccountPlatform, useCapability } from "@/hooks/useCan";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useReducer, useState, type ReactNode } from "react";
 
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
+import type { MassPreset } from "@/components/compose/massMessageReducer";
 import { IfButton, IfModal } from "@/components/ui/infloww";
 import { ExtraTag } from "@/components/ui/primitives";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
@@ -12,10 +13,10 @@ import type { Presentation } from "@/lib/capabilityPresentation";
 import { can, useFallbackPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
+import type { NewMessageNav } from "./NewMessageHeader";
+import { initView, newMessageView, viewTypes, type NewMessageType } from "./newMessageView";
 import { PriorityMassComposer } from "./PriorityMass";
 import { SM } from "./smartMessagesControls";
-
-type ComposerMode = "standard" | "online" | "priority";
 
 export default function CreateMessage({
   open, onClose, automatedMessageCards, accountId = null,
@@ -25,28 +26,34 @@ export default function CreateMessage({
   accountId?: string | null;
   automatedMessageCards?: ReactNode;
 }) {
-  const [composer, setComposer] = useState<{ mode: ComposerMode; accountId: string | null } | null>(null);
+  const [view, dispatch] = useReducer(newMessageView, initView);
   const massP = useCapability(accountId, "mass_message", { fallback: !accountId });
   const fallback = useFallbackPlatform();
   const platformMass = can(useAccountPlatform(accountId) ?? fallback, "mass_message");
+  const close = () => {
+    dispatch({ type: "close" });
+    onClose();
+  };
+  const nav: NewMessageNav = {
+    types: viewTypes(massP.mode === "show" && platformMass),
+    onType: (to, id) => dispatch({ type: "switch", to, accountId: id }),
+    onBack: () => dispatch({ type: "close" }),
+  };
   return (
     <>
-      {open && (
+      {open && !view.type && (
         <CreateMessagePopUp
           massP={massP}
           platformMass={platformMass}
           automatedMessageCards={automatedMessageCards}
           onClose={onClose}
-          onNext={(mode) => {
-            onClose();
-            setComposer({ mode, accountId });
-          }}
+          onNext={(mode, preset) => dispatch({ type: "next", mode, accountId, preset })}
         />
       )}
-      {composer?.mode === "priority" && <PriorityMassComposer open initialAccountId={composer.accountId} onClose={() => setComposer(null)} />}
-      {composer && composer.mode !== "priority" && (
+      {view.type === "priority" && <PriorityMassComposer open initialAccountId={view.accountId} preset={view.preset} onClose={close} nav={nav} />}
+      {view.type && view.type !== "priority" && (
         <LazyMassMessageComposer
-          mode={composer.mode} labelExtras forcedAccountId={composer.accountId ?? undefined} onClose={() => setComposer(null)}
+          preset={view.preset} labelExtras forcedAccountId={view.accountId ?? undefined} onClose={close} nav={nav}
         />
       )}
     </>
@@ -116,11 +123,11 @@ function PopUpCard({
   );
 }
 
-function PopUpSection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+function PopUpSection({ id, title, children, wide }: { id: string; title: string; children: ReactNode; wide?: boolean }) {
   return (
     <section aria-labelledby={id} className="space-y-3">
       <h3 id={id} className="text-[14px] font-semibold text-fg">{title}</h3>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{children}</div>
+      <div className={cn("grid grid-cols-1 sm:grid-cols-2 gap-3", wide && "md:grid-cols-4")}>{children}</div>
     </section>
   );
 }
@@ -132,11 +139,11 @@ function CreateMessagePopUp({
   platformMass: boolean;
   automatedMessageCards?: ReactNode;
   onClose: () => void;
-  onNext: (mode: ComposerMode) => void;
+  onNext: (mode: NewMessageType, preset?: MassPreset) => void;
 }) {
-  const [pick, setPick] = useState<Pick | { key: ComposerMode; mode: ComposerMode } | null>(null);
+  const [pick, setPick] = useState<Pick | { key: NewMessageType; mode: NewMessageType } | null>(null);
   const picked = pick?.key ?? null;
-  const pickMode = (mode: ComposerMode) => setPick({ key: mode, mode });
+  const pickMode = (mode: NewMessageType) => setPick({ key: mode, mode });
   const massAllowed = massP.mode === "show";
   const massOff = massP.mode === "grey" ? massP.reason : undefined;
   const next = pick && ("mode" in pick ? (massAllowed ? () => onNext(pick.mode) : null) : pick.next);
@@ -154,6 +161,14 @@ function CreateMessagePopUp({
       )}
     >
       <div className="space-y-6">
+        {massAllowed && platformMass && (
+          <PopUpSection id="sm-create-quick" title="Quick entries" wide>
+            <PopUpCard title="Mass all creators" picked={false} onPick={() => onNext("standard", { allModels: true })} extra />
+            <PopUpCard title="Priority all creators" picked={false} onPick={() => onNext("priority", { allModels: true })} extra />
+            <PopUpCard title="Priority creator mass" picked={false} onPick={() => onNext("priority")} extra />
+            <PopUpCard title="Online fans" picked={false} onPick={() => onNext("standard", { onlineOnly: true })} extra />
+          </PopUpSection>
+        )}
         {(massAllowed || massOff) && (
           <PopUpSection id="sm-create-mass" title={SM.popUpMass.label}>
             {massAllowed && platformMass && (
@@ -163,9 +178,6 @@ function CreateMessagePopUp({
               title={SM.cardOf.label} desc={SM.cardOf.desc} picked={picked === "standard"}
               onPick={() => pickMode("standard")} disabled={!massAllowed} refusal={massOff}
             />
-            {massAllowed && platformMass && (
-              <PopUpCard title="Message online fans" picked={picked === "online"} onPick={() => pickMode("online")} extra />
-            )}
           </PopUpSection>
         )}
         {automatedMessageCards && (

@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-
+import { IfCalendar, IfTimeColumn } from "@/components/ui/IfCalendar";
 import {
-  clampValue, dayAllowed, dayKey, joinValue, minuteOptions, monthGrid, pad, setTimePart, shiftMonth, splitValue, timeKey,
+  clampValue, dayAllowed, dayKey, joinValue, minuteOptions, setTimePart, shiftMonth, splitValue, timeKey,
   type DateMode,
 } from "@/components/ui/ifDateValue";
 import { cn } from "@/lib/utils";
@@ -15,9 +14,7 @@ function emit(el: HTMLInputElement, value: string) {
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
-const CELL = "h-7 rounded text-[13px] tabular-nums";
 
 export function IfDatePopover({
   type, inputRef, value, min, max, step, onClose,
@@ -82,47 +79,19 @@ export function IfDatePopover({
 
   const calendar = (
     <div className="w-[248px]">
-      <div className="flex h-10 items-center justify-between border-b border-border px-2">
-        <button type="button" tabIndex={-1} aria-label="Previous month" onClick={() => setMonth((m) => shiftMonth(m, -1))}
-          className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-bg-elev-2 hover:text-fg">
-          <ChevronLeft aria-hidden className="h-4 w-4" />
-        </button>
-        <span className="font-medium">
-          {month && new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 1)
-            .toLocaleString("en-US", { month: "short", year: "numeric" })}
-        </span>
-        <button type="button" tabIndex={-1} aria-label="Next month" onClick={() => setMonth((m) => shiftMonth(m, 1))}
-          className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-bg-elev-2 hover:text-fg">
-          <ChevronRight aria-hidden className="h-4 w-4" />
-        </button>
-      </div>
-      <div className="grid grid-cols-7 gap-y-1 p-2">
-        {WEEKDAYS.map((w) => <span key={w} className="grid h-7 place-items-center text-[12px] text-muted">{w}</span>)}
-        {month && monthGrid(month).map((d) => {
-          const ok = dayAllowed(d, min, max);
-          return btn(d, String(Number(d.slice(8))), () => {
-            if (d.slice(0, 7) !== month) setMonth(d.slice(0, 7));
-            pick(joinValue(type, d, time), type === "date");
-          }, cn(CELL, "mx-auto w-7",
-            d.slice(0, 7) !== month && "text-muted",
-            d === day ? "bg-accent text-white" : "hover:bg-bg-elev-2",
-            d === today && d !== day && "ring-1 ring-inset ring-accent",
-            !ok && "cursor-not-allowed opacity-30 hover:bg-transparent"),
-          { "aria-label": d, "aria-pressed": d === day, disabled: !ok });
-        })}
-      </div>
+      <IfCalendar month={month} selected={day} min={min} max={max} tabIndex={-1}
+        onMonth={(by) => setMonth((m) => shiftMonth(m, by))}
+        onPick={(d) => {
+          if (d.slice(0, 7) !== month) setMonth(d.slice(0, 7));
+          pick(joinValue(type, d, time), type === "date");
+        }} />
     </div>
   );
 
   const column = (label: string, items: number[], part: "h" | "m") => (
-    <div data-col aria-label={label} className="relative h-[232px] w-14 overflow-y-auto py-1 [scrollbar-width:thin]">
-      {items.map((n) => {
-        const sel = !!time && Number(time.slice(part === "h" ? 0 : 3, part === "h" ? 2 : 5)) === n;
-        return btn(String(n), pad(n), () => pick(joinValue(type, day || today, setTimePart(time, part, n)), false),
-          cn(CELL, "block w-full", sel ? "bg-selected font-medium text-fg" : "hover:bg-bg-elev-2"),
-          { "aria-label": `${label} ${pad(n)}`, "aria-pressed": sel });
-      })}
-    </div>
+    <IfTimeColumn label={label} items={items} tabIndex={-1}
+      selected={time ? Number(time.slice(part === "h" ? 0 : 3, part === "h" ? 2 : 5)) : undefined}
+      onPick={(n) => pick(joinValue(type, day || today, setTimePart(time, part, n)), false)} />
   );
 
   const clock = (

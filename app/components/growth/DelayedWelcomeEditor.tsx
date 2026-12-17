@@ -53,15 +53,15 @@ function Form({ accountId, live, onTouched }: {
   const { enabled, minutes, afterOf, extras } = draft;
   const { problem, invalid, refused } = welcomeIssues(draft, rules);
 
-  function submit() {
-    const req = accountId ? buildSave(draft, rule, accountId, rules) : null;
+  function send(req: Parameters<typeof save.mutateAsync>[0] | null, marks = true) {
     if (!req) return Promise.resolve(false);
-    rawDispatch({ type: "saved" });
+    if (marks) rawDispatch({ type: "saved" });
     return save.mutateAsync(req).then(
       (r) => { rawDispatch({ type: "landed", rule: r }); return true; },
-      () => { rawDispatch({ type: "failed" }); return false; },
+      () => { if (marks) rawDispatch({ type: "failed" }); return false; },
     );
   }
+  const submit = (publish = false) => send(accountId ? buildSave(draft, rule, accountId, rules, { publish }) : null);
 
   return (
     <div className="space-y-4 text-[14px]">
@@ -77,7 +77,6 @@ function Form({ accountId, live, onTouched }: {
         </>} />
       </div>
       <div className="flex flex-wrap items-center gap-6">
-        <IfSwitch label="Enabled" checked={enabled} onChange={(on) => edit({ enabled: on })} />
         <label className="flex items-center gap-2">
           <span>Check every (minutes)</span>
           <IfInput
@@ -124,8 +123,10 @@ function Form({ accountId, live, onTouched }: {
         )}
       </div>
 
-      <EditorSave save={submit} canSave={!!accountId && !problem && !invalid && !refused} pending={save.isPending}
-        error={save.error ? save.error.message || "Save failed" : null} />
+      <EditorSave save={() => submit()} canSave={!!accountId && !problem && !invalid && !refused} pending={save.isPending}
+        error={save.error ? save.error.message || "Save failed" : null} on={enabled}
+        publish={() => submit(true)} canPublish={!!accountId && !!buildSave(draft, rule, accountId, rules, { publish: true })}
+        refusal={refused ? refusal : null} turnOff={() => send(rule && { id: rule.id, patch: { is_enabled: false } }, false)} />
     </div>
   );
 }

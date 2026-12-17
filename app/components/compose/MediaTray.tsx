@@ -15,7 +15,7 @@ const STEP = "grid h-10 w-10 place-items-center rounded border border-border tex
 
 export function MediaTray({
   accountId, attached, onChange, onOpenVaultPicker,
-  price, previewCount, onPreviewCountChange,
+  price, previewCount, onPreviewCountChange, selectTile = false,
 }: {
   accountId: string | null;
   attached: VaultMedia[];
@@ -24,6 +24,7 @@ export function MediaTray({
   price?: number;
   previewCount?: number;
   onPreviewCountChange?: (n: number) => void;
+  selectTile?: boolean;
 }) {
   const reorder = useReorder(attached, onChange, (m) => m.id);
   const numericPrice = typeof price === "number" && Number.isFinite(price) ? price : 0;
@@ -36,6 +37,13 @@ export function MediaTray({
   const priceLabel = numericPrice > 0
     ? `$${numericPrice % 1 === 0 ? numericPrice : numericPrice.toFixed(2)}`
     : "";
+
+  const tile = selectTile && (
+    <button type="button" onClick={onOpenVaultPicker} disabled={!accountId}
+      className="grid h-16 w-16 place-items-center rounded-md border border-dashed border-border text-[13px] text-fg-dim hover:border-accent hover:text-accent disabled:opacity-40">
+      <span className="inline-flex items-center gap-0.5"><Plus className="h-3.5 w-3.5" aria-hidden />Select</span>
+    </button>
+  );
 
   function remove(id: number) {
     onChange(attached.filter((m) => m.id !== id));
@@ -148,11 +156,13 @@ export function MediaTray({
               </Fragment>
             );
           })}
-          <IfButton icon={ImageIcon} onClick={onOpenVaultPicker} disabled={!accountId} title="Pick from vault">
-            Pick from vault
-          </IfButton>
+          {tile || (
+            <IfButton icon={ImageIcon} onClick={onOpenVaultPicker} disabled={!accountId} title="Pick from vault">
+              Pick from vault
+            </IfButton>
+          )}
         </div>
-      ) : (
+      ) : tile || (
         <IfButton icon={ImageIcon} onClick={onOpenVaultPicker} disabled={!accountId}>
           Add from vault
         </IfButton>

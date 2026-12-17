@@ -38,9 +38,9 @@ export function useSavePurchaseFollowupConfig(accountId: string | null) {
   return useMutation<{ account_id: string; config: PurchaseFollowupConfig }, Error, Partial<PurchaseFollowupConfig>>({
     mutationFn: (config) =>
       relay.put(`/admin/purchase-followup-config`, { account_id: accountId, config }, { cellAccountId: accountId }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: [KEY, accountId] });
-      qc.invalidateQueries({ queryKey: ["automation-rules", accountId] });
-    },
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: [KEY, accountId] }),
+      qc.invalidateQueries({ queryKey: ["automation-rules", accountId] }),
+    ]),
   });
 }

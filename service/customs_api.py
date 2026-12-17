@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import copy
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -59,19 +61,89 @@ def _chat_href(account_id: str, fan_id: int, msg_id) -> str:
     return f"{base}?msg={int(msg_id)}" if msg_id else base
 
 
+_CUSTOMS_TABLES = ("fans", "transactions.core", "accounts", "automation_rules")
+_CUSTOMS_TTL_S = 60.0
+_CUSTOMS_INFLIGHT: dict[Any, asyncio.Task[dict[str, Any]]] = {}
+
+
+async def _load_owed_fans(s: Any, allowed: list[str] | None) -> list[tuple]:
+    import read_cache
+
+    if allowed is not None and 1 <= len(allowed) <= 50:
+        out: list[tuple] = []
+        missing: list[tuple[str, tuple]] = []
+        for aid in sorted(set(allowed)):
+            ck = ("customs_owed_fans", aid)
+            hit, cached = read_cache.get(("fans",), ck, account_id=aid, ttl_s=_CUSTOMS_TTL_S)
+            if hit:
+                out.extend(cached)
+            else:
+                missing.append((aid, read_cache.stamp(("fans",), account_id=aid)))
+        if missing:
+            mids = [aid for aid, _ in missing]
+            rows = (await s.execute(
+                select(Fan.account_id, Fan.fan_id, Fan.customs_owed_at,
+                       Fan.of_display_name, Fan.of_username, Fan.lifetime_spend_cents)
+                .where(Fan.customs_owed_at.is_not(None), Fan.account_id.in_(mids))
+            )).all()
+            by_aid: dict[str, list[tuple]] = {aid: [] for aid in mids}
+            for r in rows:
+                by_aid.setdefault(r[0], []).append(tuple(r))
+            for aid, st in missing:
+                bucket = tuple(by_aid.get(aid, ()))
+                read_cache.store(("fans",), ("customs_owed_fans", aid), bucket, st,
+                                 account_id=aid, ttl_s=_CUSTOMS_TTL_S)
+                out.extend(bucket)
+        return out
+    q = select(Fan.account_id, Fan.fan_id, Fan.customs_owed_at,
+               Fan.of_display_name, Fan.of_username,
+               Fan.lifetime_spend_cents).where(
+        Fan.customs_owed_at.is_not(None))
+    if allowed is not None:
+        q = q.where(Fan.account_id.in_(allowed))
+    return [tuple(r) for r in (await s.execute(q)).all()]
+
+
 @router.get("/admin/customs")
 async def list_customs(account_id: str | None = Query(None)) -> dict[str, Any]:
     """Every fan owed a custom. `account_id` optional — omit for the whole roster."""
+    import read_cache
+
     allowed, _ = await report_scope_ids(account_id)
+    scoped_ids = None if allowed is None else tuple(sorted(set(allowed)))
+    scope_aid = scoped_ids[0] if scoped_ids is not None and len(scoped_ids) == 1 else None
+    ckey = ("list_customs", scoped_ids, cell_mode.cells_on())
+    hit, cached = read_cache.get(_CUSTOMS_TABLES, ckey, account_id=scope_aid, ttl_s=_CUSTOMS_TTL_S)
+    if hit:
+        return copy.deepcopy(cached)
+
+    st = read_cache.stamp(_CUSTOMS_TABLES, account_id=scope_aid)
+    flight_key = (read_cache.db_engine.engine.url, ckey, scope_aid, st)
+    task = _CUSTOMS_INFLIGHT.get(flight_key)
+    if task is None:
+        async def _run() -> dict[str, Any]:
+            res = await _list_customs_uncached(allowed)
+            read_cache.store(_CUSTOMS_TABLES, ckey, copy.deepcopy(res), st, account_id=scope_aid, ttl_s=_CUSTOMS_TTL_S)
+            return res
+
+        task = asyncio.create_task(_run())
+        _CUSTOMS_INFLIGHT[flight_key] = task
+
+        def _done(t: asyncio.Task[dict[str, Any]], k=flight_key) -> None:
+            if _CUSTOMS_INFLIGHT.get(k) is t:
+                _CUSTOMS_INFLIGHT.pop(k, None)
+            if not t.cancelled():
+                t.exception()
+
+        task.add_done_callback(_done)
+    return copy.deepcopy(await asyncio.shield(task))
+
+
+async def _list_customs_uncached(allowed: list[str] | None) -> dict[str, Any]:
+    import read_cache
 
     async with get_session() as s:
-        q = select(Fan.account_id, Fan.fan_id, Fan.customs_owed_at,
-                   Fan.of_display_name, Fan.of_username,
-                   Fan.lifetime_spend_cents).where(
-            Fan.customs_owed_at.is_not(None))
-        if allowed is not None:
-            q = q.where(Fan.account_id.in_(allowed))
-        owed = (await s.execute(q)).all()
+        owed = await _load_owed_fans(s, allowed)
 
         if not owed and not cell_mode.cells_on():
             return {"customs": [], "count": 0,
@@ -82,25 +154,40 @@ async def list_customs(account_id: str | None = Query(None)) -> dict[str, Any]:
         if owed:
             keys = {(r[0], int(r[1])) for r in owed}
             oldest = min((r[2] for r in owed if r[2] is not None), default=None)
-            floor_at = datetime.utcnow() - timedelta(days=_REVIEW_DAYS)
-            since = max(oldest - timedelta(minutes=_customs.BURST_MINUTES),
-                        floor_at) if oldest is not None else floor_at
-            tips = []
-            for chunk in _chunks(sorted(keys)):
-                tips.extend((await s.execute(_order_tips_q(
-                    Transaction.fan_id.is_not(None),
-                    tuple_(Transaction.account_id, Transaction.fan_id).in_(chunk),
-                    Transaction.occurred_at >= since,
-                ))).all())
-            if len(keys) > _KEY_CHUNK:
-                tips.sort(key=lambda r: r[3], reverse=True)
-            all_bursts = {k: v for k, v in _customs.bursts_per_fan(tips).items()
-                          if k in keys}
+            tkey = ("customs_owed_tips", tuple(sorted(keys)), oldest)
+            thit, tcached = read_cache.get(("transactions.core",), tkey, ttl_s=_CUSTOMS_TTL_S)
+            if thit:
+                all_bursts = tcached
+            else:
+                tst = read_cache.stamp(("transactions.core",))
+                floor_at = datetime.utcnow() - timedelta(days=_REVIEW_DAYS)
+                since = max(oldest - timedelta(minutes=_customs.BURST_MINUTES),
+                            floor_at) if oldest is not None else floor_at
+                tips = []
+                for chunk in _chunks(sorted(keys)):
+                    tips.extend((await s.execute(_order_tips_q(
+                        Transaction.fan_id.is_not(None),
+                        tuple_(Transaction.account_id, Transaction.fan_id).in_(chunk),
+                        Transaction.occurred_at >= since,
+                    ))).all())
+                if len(keys) > _KEY_CHUNK:
+                    tips.sort(key=lambda r: r[3], reverse=True)
+                all_bursts = {k: v for k, v in _customs.bursts_per_fan(tips).items()
+                              if k in keys}
+                read_cache.store(("transactions.core",), tkey, all_bursts, tst, ttl_s=_CUSTOMS_TTL_S)
 
-            names = {a: (n or a) for a, n in (await s.execute(
-                select(Account.id, Account.nickname)
-                .where(Account.id.in_({k[0] for k in keys}))
-            )).all()}
+            acct_keys = tuple(sorted({k[0] for k in keys}))
+            nkey = ("customs_acct_names", acct_keys)
+            nhit, ncached = read_cache.get(("accounts",), nkey, ttl_s=_CUSTOMS_TTL_S)
+            if nhit:
+                names = ncached
+            else:
+                nst = read_cache.stamp(("accounts",))
+                names = {a: (n or a) for a, n in (await s.execute(
+                    select(Account.id, Account.nickname)
+                    .where(Account.id.in_(acct_keys))
+                )).all()}
+                read_cache.store(("accounts",), nkey, names, nst, ttl_s=_CUSTOMS_TTL_S)
 
     out = []
     for acct, fid, owed_at, disp, uname, spend in owed:
@@ -133,30 +220,43 @@ async def list_customs(account_id: str | None = Query(None)) -> dict[str, Any]:
 
 async def _unmarked(allowed: list[str] | None,
                     already: set[tuple]) -> list[dict[str, Any]]:
+    import read_cache
+
     # A REVIEW list, not a debt list: a $100 DM tip is an order on male accounts and generosity on female ones, nothing here can tell which.
     since = datetime.utcnow() - timedelta(days=_REVIEW_DAYS)
-    async with get_session() as s:
-        qual_q = (
-            select(Transaction.account_id, Transaction.fan_id)
-            .where(
-                Transaction.kind.in_(_customs.ORDER_KINDS),
-                Transaction.status.in_(_customs.SETTLED_STATUSES),
-                Transaction.occurred_at >= since,
-                Transaction.fan_id.is_not(None),
-                Transaction.amount_cents > 0,
-            )
-            .group_by(Transaction.account_id, Transaction.fan_id)
-            .having(func.sum(Transaction.amount_cents) >= _customs.MIN_CENTS)
-        )
-        if allowed is not None:
-            qual_q = qual_q.where(Transaction.account_id.in_(allowed))
-        qual_pairs = sorted({
-            (a, int(f))
-            for a, f in (await s.execute(qual_q)).all()
-            if f is not None and (a, int(f)) not in already
-        })
+    scoped_ids = None if allowed is None else tuple(sorted(set(allowed)))
+    qkey = ("customs_unmarked_qual", scoped_ids)
+    qhit, qcached = read_cache.get(("transactions.core",), qkey, ttl_s=_CUSTOMS_TTL_S)
+    if qhit:
+        qual_pairs = sorted(p for p in qcached if p not in already)
         if not qual_pairs:
             return []
+    async with get_session() as s:
+        if not qhit:
+            qst = read_cache.stamp(("transactions.core",))
+            qual_q = (
+                select(Transaction.account_id, Transaction.fan_id)
+                .where(
+                    Transaction.kind.in_(_customs.ORDER_KINDS),
+                    Transaction.status.in_(_customs.SETTLED_STATUSES),
+                    Transaction.occurred_at >= since,
+                    Transaction.fan_id.is_not(None),
+                    Transaction.amount_cents > 0,
+                )
+                .group_by(Transaction.account_id, Transaction.fan_id)
+                .having(func.sum(Transaction.amount_cents) >= _customs.MIN_CENTS)
+            )
+            if allowed is not None:
+                qual_q = qual_q.where(Transaction.account_id.in_(allowed))
+            raw_pairs = tuple(sorted({
+                (a, int(f))
+                for a, f in (await s.execute(qual_q)).all()
+                if f is not None
+            }))
+            read_cache.store(("transactions.core",), qkey, raw_pairs, qst, ttl_s=_CUSTOMS_TTL_S)
+            qual_pairs = [p for p in raw_pairs if p not in already]
+            if not qual_pairs:
+                return []
 
         tips = []
         for chunk in _chunks(qual_pairs):
@@ -220,7 +320,16 @@ async def _unmarked(allowed: list[str] | None,
 
 
 async def _untracked(allowed: list[str] | None) -> list[dict[str, Any]]:
+    import read_cache
+
     # Deliberately NOT auto-enabling the watcher: what a $100 DM tip means differs by account, enabling it would mark fans owed and stop the bot selling to them.
+    scoped_ids = None if allowed is None else tuple(sorted(set(allowed)))
+    utables = ("transactions.core", "automation_rules", "accounts")
+    ukey = ("customs_untracked", scoped_ids)
+    uhit, ucached = read_cache.get(utables, ukey, ttl_s=_CUSTOMS_TTL_S)
+    if uhit:
+        return [dict(r) for r in ucached]
+    ust = read_cache.stamp(utables)
     since = datetime.utcnow() - timedelta(days=14)
     async with get_session() as s:
         q = (select(Transaction.account_id, func.count(),
@@ -235,6 +344,7 @@ async def _untracked(allowed: list[str] | None) -> list[dict[str, Any]]:
             q = q.where(Transaction.account_id.in_(allowed))
         tipped = (await s.execute(q)).all()
         if not tipped:
+            read_cache.store(utables, ukey, (), ust, ttl_s=_CUSTOMS_TTL_S)
             return []
 
         watching = {a for (a,) in (await s.execute(
@@ -249,9 +359,11 @@ async def _untracked(allowed: list[str] | None) -> list[dict[str, Any]]:
             .where(Account.id.in_({t[0] for t in tipped}))
         )).all()}
 
-    return [{"account_id": a, "account_name": names.get(a, a),
-             "qualifying_tips": int(n), "biggest_cents": int(mx or 0)}
-            for a, n, mx in tipped if a not in watching]
+    out = [{"account_id": a, "account_name": names.get(a, a),
+            "qualifying_tips": int(n), "biggest_cents": int(mx or 0)}
+           for a, n, mx in tipped if a not in watching]
+    read_cache.store(utables, ukey, [dict(r) for r in out], ust, ttl_s=_CUSTOMS_TTL_S)
+    return out
 
 
 @router.get("/admin/customs/context")

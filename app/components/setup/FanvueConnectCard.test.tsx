@@ -105,7 +105,7 @@ describe("FanvueConnectCard", () => {
     expect(relayGet).not.toHaveBeenCalled();
   });
 
-  it("a blank window closed before start answers is a retryable error, never polling", async () => {
+  it("a blank window closed before start answers is a retryable error, never polling", () => withFakeTimers(async () => {
     let resolve!: (v: unknown) => void;
     relayPost.mockReturnValue(new Promise((r) => { resolve = r; }));
     const popup = { location: { href: "about:blank" }, opener: null, closed: false, close: vi.fn() };
@@ -115,12 +115,12 @@ describe("FanvueConnectCard", () => {
     fireEvent.click(button());
     popup.closed = true;
     await act(async () => { resolve({ link_id: "L1", authorize_url: AUTH }); });
-    expect(await screen.findByText(WINDOW_CLOSED)).toBeInTheDocument();
+    expect(screen.getByText(WINDOW_CLOSED)).toBeInTheDocument();
     expect(popup.location.href).toBe("about:blank");
     expect(button()).toBeEnabled();
-    await new Promise((r) => setTimeout(r, 1700));
+    await tick(1700);
     expect(relayGet).not.toHaveBeenCalled();
-  });
+  }));
 
   it("Start over closes the consent window of the earlier attempt", async () => {
     relayPost.mockResolvedValue({ link_id: "L1", authorize_url: AUTH });
@@ -177,7 +177,7 @@ describe("FanvueConnectCard", () => {
     }
   });
 
-  it("a retry after a failed link closes the earlier consent window first", async () => {
+  it("a retry after a failed link closes the earlier consent window first", () => withFakeTimers(async () => {
     relayPost.mockResolvedValueOnce({ link_id: "L1", authorize_url: AUTH }).mockReturnValueOnce(new Promise(() => {}));
     relayGet.mockRejectedValue(new RelayError(404, { detail: "gone" }));
     const first = { location: { href: "about:blank" }, opener: null, closed: false, close: vi.fn() };
@@ -186,12 +186,14 @@ describe("FanvueConnectCard", () => {
     renderWithProviders(<FanvueConnectCard />);
 
     fireEvent.click(button());
-    expect(await screen.findByText("The Fanvue link expired. Try again.", undefined, { timeout: 3000 })).toBeInTheDocument();
-    await waitFor(() => expect(first.close).toHaveBeenCalled());
+    await tick(0);
+    await tick(1500);
+    expect(screen.getByText("The Fanvue link expired. Try again.")).toBeInTheDocument();
+    expect(first.close).toHaveBeenCalled();
     fireEvent.click(button());
     expect(open).toHaveBeenCalledTimes(2);
     expect(second.close).not.toHaveBeenCalled();
-  });
+  }));
 
   it("a double click before React commits opens one window and one start", () => {
     relayPost.mockReturnValue(new Promise(() => {}));
@@ -214,7 +216,7 @@ describe("FanvueConnectCard", () => {
     expect(signal?.aborted).toBe(true);
   });
 
-  it("a navigation that throws fails like a refused start: window closed, no polling, retryable", async () => {
+  it("a navigation that throws fails like a refused start: window closed, no polling, retryable", () => withFakeTimers(async () => {
     relayPost.mockResolvedValue({ link_id: "L1", authorize_url: AUTH });
     const popup = {
       opener: null, closed: false, close: vi.fn(),
@@ -223,12 +225,13 @@ describe("FanvueConnectCard", () => {
     vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
     renderWithProviders(<FanvueConnectCard />);
     fireEvent.click(button());
-    expect(await screen.findByText("Fanvue link failed (navigation_blocked).")).toBeInTheDocument();
-    await waitFor(() => expect(popup.close).toHaveBeenCalled());
+    await tick(0);
+    expect(screen.getByText("Fanvue link failed (navigation_blocked).")).toBeInTheDocument();
+    expect(popup.close).toHaveBeenCalled();
     expect(button()).toBeEnabled();
-    await new Promise((r) => setTimeout(r, 1700));
+    await tick(1700);
     expect(relayGet).not.toHaveBeenCalled();
-  });
+  }));
 
   it("a consent window closed by hand gets one final read; still pending reads window_closed and stops being busy", () => withFakeTimers(async () => {
     relayPost.mockResolvedValue({ link_id: "L1", authorize_url: AUTH });
@@ -267,16 +270,18 @@ describe("FanvueConnectCard", () => {
     expect(onLinked).toHaveBeenCalledWith("acc-1");
   }));
 
-  it("a poll error closes the consent window", async () => {
+  it("a poll error closes the consent window", () => withFakeTimers(async () => {
     relayPost.mockResolvedValue({ link_id: "L1", authorize_url: AUTH });
     relayGet.mockResolvedValue({ state: "error", error: "account_mismatch" });
     const popup = fakePopup();
     vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
     renderWithProviders(<FanvueConnectCard />);
     fireEvent.click(button());
-    expect(await screen.findByText("That Fanvue account is not the creator being relinked.", undefined, { timeout: 3000 })).toBeInTheDocument();
-    await waitFor(() => expect(popup.close).toHaveBeenCalled());
-  });
+    await tick(0);
+    await tick(1500);
+    expect(screen.getByText("That Fanvue account is not the creator being relinked.")).toBeInTheDocument();
+    expect(popup.close).toHaveBeenCalled();
+  }));
 
   it("stalled polls time out 10 minutes after the start, not after a poll count", () => withFakeTimers(async () => {
     relayGet.mockImplementation((_p: string, _c: unknown, signal?: AbortSignal) => new Promise((_r, reject) => {
@@ -292,13 +297,14 @@ describe("FanvueConnectCard", () => {
     expect(button()).toBeEnabled();
   }));
 
-  it("a 401 while polling reads as a lost session at once", async () => {
+  it("a 401 while polling reads as a lost session at once", () => withFakeTimers(async () => {
     relayGet.mockRejectedValue(new RelayError(401, { detail: "not signed in" }));
     renderWithProviders(<FanvueConnectCard resume={{ linkId: "L9" }} />);
-    expect(await screen.findByText("Your session expired during the Fanvue link. Sign in and try again.", undefined, { timeout: 3000 }))
+    await tick(1500);
+    expect(screen.getByText("Your session expired during the Fanvue link. Sign in and try again."))
       .toBeInTheDocument();
     expect(relayGet).toHaveBeenCalledTimes(1);
-  });
+  }));
 
   it("a not_configured start shows the Setup → Keys link and closes the blank window", async () => {
     relayPost.mockRejectedValue(new RelayError(503, {
@@ -315,7 +321,7 @@ describe("FanvueConnectCard", () => {
     expect(button()).toBeEnabled();
   });
 
-  it("polls the link until linked and hands the account id up", async () => {
+  it("polls the link until linked and hands the account id up", () => withFakeTimers(async () => {
     relayPost.mockResolvedValue({ link_id: "L1", authorize_url: AUTH });
     relayGet.mockResolvedValueOnce({ state: "pending" }).mockResolvedValueOnce({ state: "linked", account_id: "acc-1" });
     vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, opener: null, close: vi.fn() } as unknown as Window);
@@ -323,25 +329,30 @@ describe("FanvueConnectCard", () => {
     renderWithProviders(<FanvueConnectCard onLinked={onLinked} />);
 
     fireEvent.click(button());
-    await waitFor(() => expect(onLinked).toHaveBeenCalledWith("acc-1"), { timeout: 5000 });
+    await tick(0);
+    await tick(1500);
+    await tick(1500);
+    expect(onLinked).toHaveBeenCalledWith("acc-1");
     expect(relayGet).toHaveBeenCalledTimes(2);
     expect(relayGet).toHaveBeenCalledWith("/admin/fanvue/link/L1", undefined, expect.anything());
-  });
+  }));
 
-  it("an iOS return with a link id polls that link", async () => {
+  it("an iOS return with a link id polls that link", () => withFakeTimers(async () => {
     relayGet.mockResolvedValue({ state: "linked", account_id: "acc-9" });
     const onLinked = vi.fn();
     renderWithProviders(<FanvueConnectCard onLinked={onLinked} resume={{ linkId: "L9" }} />);
-    await waitFor(() => expect(onLinked).toHaveBeenCalledWith("acc-9"), { timeout: 3000 });
+    await tick(1500);
+    expect(onLinked).toHaveBeenCalledWith("acc-9");
     expect(relayGet).toHaveBeenCalledWith("/admin/fanvue/link/L9", undefined, expect.anything());
-  });
+  }));
 
-  it("an expired link reads its error and can start again", async () => {
+  it("an expired link reads its error and can start again", () => withFakeTimers(async () => {
     relayGet.mockRejectedValue(new RelayError(404, { detail: "no such Fanvue link (expired?)" }));
     renderWithProviders(<FanvueConnectCard resume={{ linkId: "L9" }} />);
-    expect(await screen.findByText("The Fanvue link expired. Try again.", undefined, { timeout: 3000 })).toBeInTheDocument();
+    await tick(1500);
+    expect(screen.getByText("The Fanvue link expired. Try again.")).toBeInTheDocument();
     expect(button()).toBeEnabled();
-  });
+  }));
 
   it("carries no AI statement or attestation", () => {
     renderWithProviders(<FanvueConnectCard />);

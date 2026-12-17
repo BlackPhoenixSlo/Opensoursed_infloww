@@ -1014,7 +1014,7 @@ describe("FanList", () => {
     const mass = within(newMenu()).getByRole("button", { name: "Mass message" });
     expect([mass.hasAttribute("disabled"), mass.getAttribute("title")]).toEqual([true, why]);
     await user.click(mass);
-    expect(screen.queryByRole("heading", { name: "New mass message" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "New message" })).toBeNull();
   });
 
   it("a Fanvue Creator shows its unpinnable lists as chips with no pencil, and a chip reads with list_id", async () => {
@@ -1101,7 +1101,7 @@ describe("FanList", () => {
       const mass = await massRow(queryClient);
       expect([mass.hasAttribute("disabled"), mass.getAttribute("title")]).toEqual([true, "Not yet checked on Fanvue"]);
       await userEvent.click(mass);
-      expect(screen.queryByRole("heading", { name: "New mass message" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "New message" })).toBeNull();
     });
 
     it("a Fanvue Creator with a Live-check mass grant shows Mass message live; All Models shows it when any Creator can", async () => {
@@ -1168,7 +1168,7 @@ describe("FanList", () => {
       await rowOf("Fixture Fan Three");
       expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
       await userEvent.click(within(newMenu()).getByRole("button", { name: "Mass message" }));
-      expect(await screen.findByRole("heading", { name: "New mass message" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "New message" })).toBeInTheDocument();
       expect(screen.getByDisplayValue("Test Creator")).toHaveValue(ACCOUNT_ID);
     });
 
@@ -1609,18 +1609,18 @@ describe("FanList", () => {
 
     await user.click(within(header()).getByRole("button", { name: "New" }));
     await user.click(within(newMenu()).getByRole("button", { name: "Mass message" }));
-    expect(await screen.findByRole("heading", { name: "New mass message" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "New message" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "New" })).not.toBeInTheDocument();
     expect(screen.getByDisplayValue("Test Creator")).toHaveValue(ACCOUNT_ID);
     expect(screen.getByRole("checkbox", { name: /^Broadcast from ALL models/ })).not.toBeChecked();
 
     await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("heading", { name: "New mass message" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "New message" })).not.toBeInTheDocument();
 
     await user.click(within(header()).getByRole("button", { name: "New" }));
     await user.click(within(newMenu()).getByRole("button", { name: "Message online fans" }));
-    expect(await screen.findByRole("heading", { name: "New Mass Online message" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "New mass message" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "New message" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Online fans" })).toBeChecked();
 
     cleanup();
     scopeKind = "all";
@@ -1629,7 +1629,7 @@ describe("FanList", () => {
     await screen.findAllByRole("button", { name: /Fixture Fan Three/ });
     await user.click(within(header()).getByRole("button", { name: "New" }));
     await user.click(within(newMenu()).getByRole("button", { name: "Mass message" }));
-    expect(await screen.findByRole("heading", { name: "New mass message" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "New message" })).toBeInTheDocument();
     expect(screen.getByDisplayValue("Other Creator")).toHaveValue(OTHER_ACCOUNT.id);
   });
 

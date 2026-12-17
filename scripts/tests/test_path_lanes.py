@@ -61,9 +61,7 @@ def test_lane_commands(monkeypatch, tmp_path):
     assert cmd == ["node", "--test", "test/**/*.test.js", "brands/*/*.test.js"]
     assert cwd == tmp_path / "desktop"
 
-    cmd, cwd = pl.lane_command("mobile", tmp_path, "/py", 4, 300)
-    assert cmd == []
-    assert cwd == tmp_path / "mobile"
+    assert pl.lane_command("mobile", tmp_path, "/py", 4, 300) is None
 
     (tmp_path / "mobile/node_modules").mkdir(parents=True)
     monkeypatch.setattr(pl.sys, "platform", "darwin")
@@ -173,10 +171,17 @@ def test_run_mode_skips_mobile_without_node_modules(capsys, tmp_path):
     assert "skipping path lane (mobile): mobile/node_modules not installed" in capsys.readouterr().out
 
 
+def test_git_failure_fails_run_instead_of_selecting_no_lanes(capsys, tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    rc = pl.main(["--root", str(tmp_path), "--base", "origin/main", "--run"])
+    assert rc == 1
+    assert "cannot diff against origin/main" in capsys.readouterr().err
+
+
 def test_run_tests_sh_wires_path_lanes():
     text = (REPO / "scripts/run-tests.sh").read_text()
-    assert "--list-lanes" in text
-    assert "--lanes" in text
+    assert 'if [ "$PATTERN" = "--list-lanes" ]' in text
+    assert 'if [ "$PATTERN" = "--lanes" ]' in text
     m = re.search(r"checks\(\)\s*\{(.*?)\n\}", text, re.S)
     assert m is not None
     checks_body = m.group(1)

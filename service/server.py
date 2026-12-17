@@ -1457,6 +1457,7 @@ async def _close_streams_on_term() -> None:
     import signal
     import events
     import automation_executor
+    import relay_drain
     import relay_events
     import send_ops
     prev = signal.getsignal(signal.SIGTERM)
@@ -1466,6 +1467,7 @@ async def _close_streams_on_term() -> None:
     def _on_term(sig, frame):
         global _term_mono
         _term_mono = _time_mod.monotonic()
+        relay_drain.mark_term()
         relay_events.mark_term()
         send_ops.stop_admitting()
         events.close_streams()

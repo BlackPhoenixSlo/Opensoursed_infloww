@@ -35,6 +35,8 @@ export function WithEditorSave({ children }: { children: ReactNode }) {
     <EditorSaveContext.Provider value={setReg}>
       {children}
       <button type="button" disabled={!reg?.canSave || reg.pending} onClick={() => void reg?.save()}>Save</button>
+      <button type="button" disabled={!reg?.canPublish || reg.pending} onClick={() => void reg?.publish()}>Publish</button>
+      {reg?.on && <button type="button" disabled={reg.pending} onClick={() => void reg.turnOff()}>Turn off</button>}
     </EditorSaveContext.Provider>
   );
 }

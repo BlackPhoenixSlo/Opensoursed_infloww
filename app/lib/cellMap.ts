@@ -63,12 +63,21 @@ export function loadCellMap(): Promise<CellMap> {
   return refreshCellMap();
 }
 
+function paintTimer(ms = CELL_PAINT_MS) {
+  const ac = new AbortController();
+  const id = setTimeout(() => ac.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), ms);
+  return { signal: ac.signal, clear: () => clearTimeout(id) };
+}
+
 export function refreshCellMap(stale = false): Promise<CellMap> {
   if (typeof window !== "undefined") window.addEventListener(STALE_CELL_GEN_EVENT, refreshOnStale);
   if (flight) return flight;
   const delay = refreshAfter - Date.now();
   const bypass = delay > 0 && stale && !staleBypassUsed;
-  const read = () => relay.get<CellMap>("/auth/cells", undefined, AbortSignal.timeout(CELL_PAINT_MS));
+  const read = () => {
+    const t = paintTimer();
+    return relay.get<CellMap>("/auth/cells", undefined, t.signal).finally(t.clear);
+  };
   const start = () => {
     refreshAfter = Date.now() + REFRESH_INTERVAL_MS;
     staleBypassUsed = bypass;
@@ -616,7 +625,8 @@ export async function askCells<T>(
     const keys = [cellWaitKey(cell), ...ids.map(accountWaitKey)];
     type Failure = { ok: false; error: unknown; late: boolean; controlWait: boolean };
     const attempt = async (retried: boolean): Promise<{ ok: true; got: Awaited<ReturnType<typeof run>> } | Failure> => {
-      const timer = AbortSignal.timeout(CELL_PAINT_MS);
+      const pt = paintTimer();
+      const timer = pt.signal;
       const watch = controlWatch(keys);
       try {
         return { ok: true, got: await run({ cell, accounts: ids, signal: outer ? AbortSignal.any([outer, timer]) : timer }) };
@@ -628,6 +638,7 @@ export async function askCells<T>(
         await abortable(watch.renewed(), outer);
         return attempt(true);
       } finally {
+        pt.clear();
         watch.end();
       }
     };
@@ -739,7 +750,8 @@ type CellRead<T> = (cell: string, signal?: AbortSignal) => Promise<T>;
 
 export function eachCellSettled<T>(read: CellRead<T>, { exclude = false }: { exclude?: boolean } = {}) {
   return withCellRead((cells, token) => Promise.all(cells.map(async (cell) => {
-    const paint = exclude ? AbortSignal.timeout(CELL_PAINT_MS) : undefined;
+    const pt = exclude ? paintTimer() : undefined;
+    const paint = pt?.signal;
     const watch = controlWatch([cellWaitKey(cell)]);
     try {
       const value = await read(cell, paint);
@@ -751,6 +763,7 @@ export function eachCellSettled<T>(read: CellRead<T>, { exclude = false }: { exc
       if (!late) noteVerdict(cell, cellVerdict({ down, timedOut: timedOut(error), controlWait: watch.waited() }), token);
       return { cell, ok: false as const, down, late, error };
     } finally {
+      pt?.clear();
       watch.end();
     }
   })));
@@ -772,8 +785,10 @@ export function cellBundle(m: CellMap, cell: string, accounts: readonly string[]
   if (!f) {
     const qs = new URLSearchParams({ cursor: String(cursor), accounts: accounts.join(","), deadline_ms: String(CELL_DEADLINE_MS) });
     let page: FirstPage | undefined;
-    const flight = relay.get(`/admin/screens/inbox?${qs}`, { cellId: cell, ...(caller ? { caller } : {}), up }, AbortSignal.timeout(CELL_PAINT_MS))
+    const pt = paintTimer();
+    const flight = relay.get(`/admin/screens/inbox?${qs}`, { cellId: cell, ...(caller ? { caller } : {}), up }, pt.signal)
       .finally(() => {
+        pt.clear();
         bundleFlights.delete(key);
         if (page) for (const id of accounts) firstPages.get(id)?.delete(page);
       });

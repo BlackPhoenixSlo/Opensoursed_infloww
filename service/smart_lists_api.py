@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timedelta
@@ -168,14 +169,42 @@ async def _ledger_facts(s, account_id: str, rules: list[dict],
 _SNAPSHOT_MAX_AGE_S = 30 * 60
 
 
+_FAN_CHUNK = 1000
+_SNAP_CHUNK = 2000
+
+
 async def _snapshot(s, account_id: str, now: datetime, *,
-                    roster_fresh: bool = False) -> dict[int, tuple]:
+                    roster_fresh: bool = False,
+                    fan_ids: list[int] | None = None) -> dict[int, tuple]:
     crawl = await s.get(SubscriberCrawl, str(account_id))
     S = SubscriberSnapshot
-    rows = (await s.execute(
-        select(S.fan_id, S.seen_at, S.renew_on, S.subscribe_at, S.expired_at,
-               S.resubscribed_at).where(S.account_id == str(account_id))
-    )).all()
+    rows: list[Any] = []
+    if fan_ids is not None and crawl is not None:
+        if not fan_ids:
+            return {}
+        rows = list((await s.execute(
+            select(S.fan_id, S.seen_at, S.renew_on, S.subscribe_at, S.expired_at,
+                   S.resubscribed_at)
+            .where(S.account_id == str(account_id), S.fan_id.in_(fan_ids))
+        )).all())
+    else:
+        last_fid: int | None = None
+        while True:
+            q = (
+                select(S.fan_id, S.seen_at, S.renew_on, S.subscribe_at, S.expired_at,
+                       S.resubscribed_at)
+                .where(S.account_id == str(account_id))
+                .order_by(S.fan_id.asc())
+                .limit(_SNAP_CHUNK)
+            )
+            if last_fid is not None:
+                q = q.where(S.fan_id > last_fid)
+            chunk = (await s.execute(q)).all()
+            rows.extend(chunk)
+            if len(chunk) < _SNAP_CHUNK:
+                break
+            last_fid = int(chunk[-1][0])
+            await asyncio.sleep(0)
     last = crawl.crawled_at if crawl else max((r.seen_at for r in rows), default=None)
     fresh = last is not None and (
         roster_fresh or (now - last).total_seconds() < _SNAPSHOT_MAX_AGE_S)
@@ -197,15 +226,75 @@ _FAN_COLS = (Fan.fan_id, Fan.tags, Fan.lifetime_spend_cents, Fan.last_message_re
              Fan.of_display_name, Fan.of_username)
 
 
+def _fan_pushdown(rules_obj: dict, now: datetime) -> list[Any]:
+    rules = rules_obj.get("rules") or []
+    if not rules or str(rules_obj.get("match") or "all").lower() == "any":
+        return []
+    conds: list[Any] = []
+    for r in rules:
+        field = r.get("field")
+        op = r.get("op")
+        val = r.get("value")
+        if field == "lifetime_spend":
+            if op == ">" and float(val) >= 0:
+                conds.append(Fan.lifetime_spend_cents > float(val))
+            elif op == ">=" and float(val) > 0:
+                conds.append(Fan.lifetime_spend_cents >= float(val))
+            elif op == "==" and float(val) > 0:
+                conds.append(Fan.lifetime_spend_cents == float(val))
+            elif op == "between" and float(val[0]) > 0:
+                conds.append(Fan.lifetime_spend_cents.between(float(val[0]), float(val[1])))
+        elif field == "last_active_days":
+            conds.append(Fan.last_message_received_at.is_not(None))
+            if op in ("<", "<=", "==", "between"):
+                hi = float(val[1]) if op == "between" else float(val)
+                conds.append(Fan.last_message_received_at >= now - timedelta(days=hi, seconds=1))
+        elif field == "last_message_sent_at":
+            conds.append(Fan.last_message_sent_at.is_not(None))
+            if op in ("within_last", "between"):
+                hi = float(val[1]) if op == "between" else float(val)
+                conds.append(Fan.last_message_sent_at >= now - timedelta(days=hi, seconds=1))
+        elif field == "tag" and op == "has":
+            conds.extend((Fan.tags.is_not(None), Fan.tags != "", Fan.tags != "[]"))
+    return conds
+
+
+async def _fetch_fan_rows(s, account_id: str, pushdown: list[Any]) -> list[Any]:
+    if pushdown:
+        return list((await s.execute(
+            select(*_FAN_COLS).where(Fan.account_id == str(account_id), *pushdown)
+        )).all())
+    rows: list[Any] = []
+    last_fid: int | None = None
+    while True:
+        q = (
+            select(*_FAN_COLS)
+            .where(Fan.account_id == str(account_id))
+            .order_by(Fan.fan_id.asc())
+            .limit(_FAN_CHUNK)
+        )
+        if last_fid is not None:
+            q = q.where(Fan.fan_id > last_fid)
+        chunk = (await s.execute(q)).all()
+        rows.extend(chunk)
+        if len(chunk) < _FAN_CHUNK:
+            break
+        last_fid = int(chunk[-1][0])
+        await asyncio.sleep(0)
+    return rows
+
+
 async def _load_normalised_fans(account_id: str, rules_obj: dict, *,
-                                roster_fresh: bool = False) -> list[dict]:
+                                roster_fresh: bool = False,
+                                pushdown: bool = False,
+                                skip_unused_snapshot: bool = False) -> list[dict]:
     now = datetime.utcnow()
     rules = rules_obj.get("rules") or []
     windows = _windows_in_rules(rules_obj)
+    conds = _fan_pushdown(rules_obj, now) if pushdown else []
+    need_snap = (not skip_unused_snapshot) or uses_subscription_facts(rules_obj)
     async with get_session() as s:
-        fan_rows = (await s.execute(
-            select(*_FAN_COLS).where(Fan.account_id == str(account_id))
-        )).all()
+        fan_rows = await _fetch_fan_rows(s, account_id, conds)
 
         spend_by_window: dict[int, dict[int, int]] = {}
         for days in windows:
@@ -219,10 +308,12 @@ async def _load_normalised_fans(account_id: str, rules_obj: dict, *,
             )).all()
             spend_by_window[days] = {int(fid): int(total or 0) for fid, total in rows}
         ledger = await _ledger_facts(s, account_id, rules, now)
-        snap = await _snapshot(s, account_id, now, roster_fresh=roster_fresh)
+        snap = await _snapshot(s, account_id, now, roster_fresh=roster_fresh) if need_snap else {}
 
     out: list[dict] = []
-    for row in fan_rows:
+    for i, row in enumerate(fan_rows):
+        if i and i % _FAN_CHUNK == 0:
+            await asyncio.sleep(0)
         fid = int(row.fan_id)
         rs = {days: spend_by_window.get(days, {}).get(fid, 0) for days in windows}
         status, renew, sub_at, exp_at, back_at = snap.get(fid, (None, None, None, None, None))
@@ -236,6 +327,52 @@ async def _load_normalised_fans(account_id: str, rules_obj: dict, *,
         facts["idle_days"] = _days_ago(max(touched), now) if touched else None
         out.append(_normalise_fan(row, now, rs, facts, (status, renew)))
     return out
+
+
+async def resolve_fan_ids(account_id: str, rules_obj: dict, *,
+                          roster_fresh: bool = False,
+                          cap: int | None = None) -> tuple[list[int], bool, int]:
+    rules = (rules_obj or {}).get("rules") or []
+    if not rules:
+        async with get_session() as s:
+            total = int((await s.execute(
+                select(func.count()).select_from(Fan).where(Fan.account_id == str(account_id))
+            )).scalar_one())
+            if total == 0:
+                return [], False, 0
+            if cap is not None and total > cap:
+                return [], True, total
+            ids: list[int] = []
+            last_fid: int | None = None
+            while True:
+                q = (
+                    select(Fan.fan_id)
+                    .where(Fan.account_id == str(account_id))
+                    .order_by(Fan.fan_id.asc())
+                    .limit(_SNAP_CHUNK)
+                )
+                if last_fid is not None:
+                    q = q.where(Fan.fan_id > last_fid)
+                chunk = (await s.execute(q)).scalars().all()
+                ids.extend(int(f) for f in chunk)
+                if len(chunk) < _SNAP_CHUNK:
+                    break
+                last_fid = int(chunk[-1])
+                await asyncio.sleep(0)
+        return ids, True, len(ids)
+
+    fans = await _load_normalised_fans(
+        account_id, rules_obj, roster_fresh=roster_fresh,
+        pushdown=True, skip_unused_snapshot=True,
+    )
+    ids = resolve(rules_obj, fans)
+    has_any = bool(fans)
+    if not has_any:
+        async with get_session() as s:
+            has_any = (await s.execute(
+                select(Fan.fan_id).where(Fan.account_id == str(account_id)).limit(1)
+            )).first() is not None
+    return ids, has_any, len(ids)
 
 
 
@@ -492,7 +629,11 @@ async def preview_smart_list(body: _PreviewBody = Body(...)) -> dict[str, Any]:
     assert_account_owned(body.account_id)
     rules = _validate_rules(body.rules)
     _refuse_rules(body.account_id, rules)
-    fans = await _load_normalised_fans(body.account_id, rules)
+    used_pushdown = bool(_fan_pushdown(rules, datetime.utcnow()))
+    need_snap = uses_subscription_facts(rules)
+    fans = await _load_normalised_fans(
+        body.account_id, rules, pushdown=used_pushdown, skip_unused_snapshot=True,
+    )
     matched_ids = set(resolve(rules, fans))
     sample = []
     for f in fans:
@@ -507,7 +648,23 @@ async def preview_smart_list(body: _PreviewBody = Body(...)) -> dict[str, Any]:
             })
             if len(sample) >= _PREVIEW_SAMPLE:
                 break
-    return {"count": len(matched_ids), "total_fans": len(fans), "sample": sample}
+    total_fans = len(fans)
+    if used_pushdown or (not need_snap and sample):
+        async with get_session() as s:
+            if used_pushdown:
+                total_fans = int((await s.execute(
+                    select(func.count()).select_from(Fan).where(Fan.account_id == str(body.account_id))
+                )).scalar_one())
+            if not need_snap and sample:
+                snap = await _snapshot(
+                    s, body.account_id, datetime.utcnow(),
+                    fan_ids=[item["fan_id"] for item in sample],
+                )
+                for item in sample:
+                    st = snap.get(item["fan_id"], (None,))[0]
+                    if st is not None:
+                        item["status"] = st
+    return {"count": len(matched_ids), "total_fans": total_fans, "sample": sample}
 
 
 @router.get("/admin/smart-lists/{list_id}/resolve")
@@ -520,7 +677,6 @@ async def resolve_smart_list(list_id: int) -> dict[str, Any]:
         account_id = row.account_id
         rules = _rules_of(row)
     _refuse_rules(account_id, rules)
-    fans = await _load_normalised_fans(account_id, rules)
-    fan_ids = resolve(rules, fans)
+    fan_ids, _, _ = await resolve_fan_ids(account_id, rules)
     return {"list_id": list_id, "account_id": account_id,
             "fan_ids": fan_ids, "count": len(fan_ids)}

@@ -117,11 +117,17 @@ export const SM_EDITOR = {
   frequency: { label: "Frequency", sources: [`${J} @14940382`] },
   once: { label: "Send only once when the fan matches the trigger", sources: [`${J} @14940448`] },
   every: { label: "Send every time the fan matches the trigger", sources: [`${J} @14940514`] },
+  everyHint: {
+    label: "If you select this option, we recommend having multiple collections for the selected trigger to allow fans to "
+      + "receive different types of content each time the trigger is activated.",
+    sources: [],
+  },
   effective: { label: "Effective", sources: [`${J} @14941093`] },
   immediately: { label: "Immediately", sources: [`${J} @14941173`] },
   scheduledDate: { label: "Scheduled date", sources: [`${J} @14941250`, `${J} @14942010`] },
   expiry: { label: "Expiry", sources: [`${J} @14941870`] },
   never: { label: "Never", sources: [`${J} @14941939`] },
+  action: { label: "Action", sources: [] },
   sendToFans: { label: "Send message to fans", sources: [`${J} @14901318`] },
   delayNone: { label: "immediately", sources: [`${J} @14901373`] },
   delayOn: { label: "after delay", sources: [`${J} @14901407`] },

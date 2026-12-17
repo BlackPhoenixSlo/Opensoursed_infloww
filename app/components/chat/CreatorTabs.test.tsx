@@ -259,6 +259,18 @@ describe("CreatorTabs", () => {
     }
   });
 
+  it("a Creator whose inbox the owner locked counts only that inbox, with no pick saved in this browser", async () => {
+    routeRelayExact("/admin/accounts/roster-counts", () => ({
+      counts: { ...COUNTS, [ZED]: { unread: 3, owe_reply: 2, groups: { "1": { unread: 3, owe_reply: 2 }, "2": { unread: 0, owe_reply: 0 } } } },
+    }));
+    routeRelay("/admin/split-inbox?", (path) => (path.includes(ZED)
+      ? { account_id: ZED, config: { group_count: 2, assignments: {} }, my_group: 2 }
+      : { account_id: path.split("=")[1], config: { group_count: 1, assignments: {} } }));
+    renderStrip();
+    await screen.findByRole("tab", { name: "Amy Creator 9+ unread" });
+    await waitFor(() => expect(strip().getByRole("tab", { name: "Zed Creator" })).toBeInTheDocument());
+  });
+
   it("marks a Creator nobody has open with fans waiting 5+ min, and a Creator no chatter can open", async () => {
     const now = Date.now();
     routeRelayExact("/admin/accounts/roster-counts", () => ({

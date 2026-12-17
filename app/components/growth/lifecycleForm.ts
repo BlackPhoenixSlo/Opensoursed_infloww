@@ -2,6 +2,7 @@ import type { LifecycleMessage, LifecycleMessageConfig } from "@/hooks/useLifecy
 import { PLATFORM_NAME, isPlatform, platformRow, type AccountPlatform, type LifecycleTrigger, type NativeTrigger, type Platform } from "@/lib/platformTable";
 import { platformRefusalText } from "@/lib/refusalDetail";
 
+import { collectionIds, collectionsReducer, type CollectionAction } from "./messageCollections";
 import { collectExtras, extrasDraft, type ExtrasDraft } from "./SmartMessageFields";
 
 export const FOLLOW_UP_DELAY_MAX = 7 * 24 * 60;
@@ -41,9 +42,20 @@ export function badMonths(d: MessageDraft): boolean {
   return !!d.discount && !(Number.isInteger(n) && n >= 1 && n <= 12);
 }
 
+export function orphanMessage(m: MessageDraft): boolean {
+  return !m.variants.some((v) => v.trim()) && (cleanFollowUps(m.followUps).length > 0 || !!m.discount);
+}
+
+export function badMessage(m: MessageDraft): boolean {
+  return m.followUps.some(badDelay) || badMonths(m) || orphanMessage(m);
+}
+
 export interface LifecycleDraft {
   enabled: boolean;
   messages: MessageDraft[];
+  ids: number[];
+  nextId: number;
+  selected: number;
   hours: string;
   extras: ExtrasDraft;
 }
@@ -51,29 +63,42 @@ export interface LifecycleDraft {
 export type LifecycleAction =
   | { type: "setEnabled"; on: boolean }
   | { type: "setHours"; hours: string }
-  | { type: "patchMessage"; i: number; patch: Partial<MessageDraft> }
+  | { type: "patchMessage"; id: number; patch: Partial<MessageDraft> }
   | { type: "addMessage" }
   | { type: "removeMessage"; i: number }
+  | { type: "selectMessage"; i: number }
   | { type: "patchExtras"; patch: Partial<ExtrasDraft> };
 
 export function initLifecycle(initial: LifecycleMessageConfig, example: string): LifecycleDraft {
+  const messages = initial.messages?.length
+    ? initial.messages.map(toDraft) : [{ ...EMPTY_MESSAGE, variants: [initial.text || example] }];
   return {
     enabled: initial.enabled,
-    messages: initial.messages?.length
-      ? initial.messages.map(toDraft) : [{ ...EMPTY_MESSAGE, variants: [initial.text || example] }],
+    messages,
+    ...collectionIds(messages.length),
+    selected: 0,
     hours: String(initial.hours ?? 24),
     extras: extrasDraft(initial),
   };
+}
+
+function collection(s: LifecycleDraft, a: CollectionAction): LifecycleDraft {
+  const c = collectionsReducer({ items: s.messages, ids: s.ids, nextId: s.nextId, selected: s.selected }, a, EMPTY_MESSAGE);
+  return c.items === s.messages && c.selected === s.selected
+    ? s : { ...s, messages: c.items, ids: c.ids, nextId: c.nextId, selected: c.selected };
 }
 
 export function lifecycleReducer(s: LifecycleDraft, a: LifecycleAction): LifecycleDraft {
   switch (a.type) {
     case "setEnabled": return { ...s, enabled: a.on };
     case "setHours": return { ...s, hours: a.hours };
-    case "patchMessage":
-      return { ...s, messages: s.messages.map((m, j) => (j === a.i ? { ...m, ...a.patch } : m)) };
-    case "addMessage": return { ...s, messages: [...s.messages, EMPTY_MESSAGE] };
-    case "removeMessage": return { ...s, messages: s.messages.filter((_, j) => j !== a.i) };
+    case "patchMessage": {
+      const i = s.ids.indexOf(a.id);
+      return i < 0 ? s : { ...s, messages: s.messages.map((m, j) => (j === i ? { ...m, ...a.patch } : m)) };
+    }
+    case "addMessage": return collection(s, { type: "add" });
+    case "removeMessage": return collection(s, { type: "remove", i: a.i });
+    case "selectMessage": return collection(s, { type: "select", i: a.i });
     case "patchExtras": return { ...s, extras: { ...s.extras, ...a.patch } };
   }
 }
@@ -136,7 +161,7 @@ export function lifecycleIssues(s: LifecycleDraft, rules: LifecycleRules) {
     problem: typeof collected === "string" ? collected : null,
     badHours: !!rules.hours && !(Number.isInteger(n) && n >= rules.hours.min && n <= rules.hours.max),
     missingText: s.enabled && !cleanMessages(s).length,
-    invalid: s.messages.some((m) => m.followUps.some(badDelay) || badMonths(m)),
+    invalid: s.messages.some(badMessage),
     refused: !!rules.refusal && s.enabled,
   };
 }
@@ -146,7 +171,10 @@ export function canSubmit(s: LifecycleDraft, rules: LifecycleRules): boolean {
   return !i.problem && !i.badHours && !i.missingText && !i.invalid && !i.refused;
 }
 
-export function buildPayload(s: LifecycleDraft, rules: LifecycleRules): Partial<LifecycleMessageConfig> | null {
+export function buildPayload(
+  draft: LifecycleDraft, rules: LifecycleRules, { publish = false } = {},
+): Partial<LifecycleMessageConfig> | null {
+  const s = publish ? { ...draft, enabled: true } : draft;
   const collected = collect(s);
   if (!canSubmit(s, rules) || typeof collected === "string") return null;
   return { enabled: s.enabled, messages: cleanMessages(s), ...(rules.hours ? { hours: Number(s.hours) } : {}), ...collected };

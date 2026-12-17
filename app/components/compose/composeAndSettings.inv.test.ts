@@ -63,8 +63,7 @@ describe("compose and settings reducers invariants (fast-check)", () => {
       fc.property(
         fc.array(actArb, { maxLength: 15 }),
         fc.boolean(),
-        fc.boolean(),
-        (actions, online, sensitive) => {
+        (actions, sensitive) => {
           const form: MassForm = actions.reduce(massMessageReducer, initMassForm("acc1"));
           const err = validateMass(form, {
             broadcastCount: 1,
@@ -73,7 +72,7 @@ describe("compose and settings reducers invariants (fast-check)", () => {
             schedule: true,
           });
           if (err === null) {
-            const body = buildMassBody(form, online);
+            const body = buildMassBody(form);
             expect(typeof body.price).toBe("number");
             expect(Number.isFinite(body.price as number)).toBe(true);
             expect(body.price as number).toBeGreaterThanOrEqual(0);

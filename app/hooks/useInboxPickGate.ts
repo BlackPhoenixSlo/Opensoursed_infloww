@@ -59,13 +59,6 @@ export function useInboxCreators(forcedAccountId?: string | null): readonly stri
   );
 }
 
-export function useStoredInboxPicks(): InboxGroupPicks {
-  const employeeKey = useEmployeeKey();
-  const storageKey = employeeKey === null ? null : inboxGroupStorageKey(employeeKey);
-  const raw = inboxGroupStore.useRaw(storageKey);
-  return useMemo(() => readInboxPicks(storageKey, raw), [storageKey, raw]);
-}
-
 export function useEffectiveInbox(accountIds: readonly string[], transient?: InboxGroupPicks) {
   const employeeKey = useEmployeeKey();
   const storageKey = employeeKey === null ? null : inboxGroupStorageKey(employeeKey);

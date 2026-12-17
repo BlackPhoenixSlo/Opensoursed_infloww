@@ -1,10 +1,11 @@
 "use client";
 
 
-import { startTransition, useEffect, useId, useRef, useState, type ComponentProps } from "react";
+import { startTransition, useEffect, useId, useRef, useState } from "react";
 import { Image as ImageIcon, Plus, Search } from "lucide-react";
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
 import { massMessageComposerMod } from "@/components/compose/massMessageChunk";
+import type { MassPreset } from "@/components/compose/massMessageReducer";
 import type { FanId } from "@/lib/fanId";
 import { useCanOrFallback, useCapability } from "@/hooks/useCan";
 import { CAPABILITY_HIDDEN_UNRESOLVED, scopePresentation, type Presentation } from "@/lib/capabilityPresentation";
@@ -22,20 +23,18 @@ const G = MP.fanList;
 
 const ICON_BUTTON = "grid place-items-center shrink-0 text-fg-dim hover:text-fg hover:bg-bg-elev-1";
 
-type ComposerMode = NonNullable<ComponentProps<typeof LazyMassMessageComposer>["mode"]>;
-
-type NewMenuItem = { label: string } & ({ composer: ComposerMode } | { href: string });
+type NewMenuItem = { label: string } & ({ composer: MassPreset } | { href: string });
 
 const NEW_MENU_ITEMS: readonly NewMenuItem[] = [
-  { label: "Mass message", composer: "standard" },
-  { label: "Message online fans", composer: "online" },
+  { label: "Mass message", composer: {} },
+  { label: "Message online fans", composer: { onlineOnly: true } },
   { label: "Post", href: "/of-manager/new-post" },
 ];
 
-function NewMenu({ massP, online, onCompose }: { massP: Presentation; online: boolean; onCompose: (mode: ComposerMode) => void }) {
+function NewMenu({ massP, online, onCompose }: { massP: Presentation; online: boolean; onCompose: (preset: MassPreset) => void }) {
   const mass = massP.mode === "show";
   const massOff = massP.mode === "grey" ? massP.reason : undefined;
-  const offered = (item: NewMenuItem) => "href" in item || (item.composer === "online" ? online : mass || !!massOff);
+  const offered = (item: NewMenuItem) => "href" in item || (item.composer.onlineOnly ? online : mass || !!massOff);
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
   const row = (item: NewMenuItem) =>
     "href" in item ? (
@@ -141,7 +140,7 @@ export function FanListHeader({
     : scopePresentation(accounts, [firstPlatform ?? "onlyfans", ...restPlatforms], "mass_message");
   const online = massP.mode === "show" && scopePlatforms.every((p) => can(p, "mass_message"));
   const [searchOpen, setSearchOpen] = useState(false);
-  const [composer, setComposer] = useState<ComposerMode | null>(null);
+  const [composer, setComposer] = useState<MassPreset | null>(null);
   const searchButtonRef = useRef<HTMLButtonElement | null>(null);
   const searchRowId = useId();
   const closeSearch = () => {
@@ -195,7 +194,7 @@ export function FanListHeader({
       )}
       {composer && (
         <LazyMassMessageComposer
-          mode={composer}
+          preset={composer}
           forcedAccountId={creatorId ?? undefined}
           onClose={() => setComposer(null)}
         />

@@ -39,7 +39,7 @@ vi.mock("@/components/compose/LazyMassMessageComposer", async () => {
   return {
     LazyMassMessageComposer: (props: Props) => composer.real
       ? <MassMessageComposer {...props} />
-      : <div data-testid="composer" data-label-extras={String(!!props.labelExtras)}>{props.mode}</div>,
+      : <div data-testid="composer" data-label-extras={String(!!props.labelExtras)}>{JSON.stringify(props.preset ?? {})}</div>,
   };
 });
 vi.mock("@/contexts/EmployeeContext", async (importOriginal) => ({
@@ -625,18 +625,17 @@ describe("the Create message pop-up (ticket 31)", () => {
     expect(screen.queryByTestId("composer")).toBeNull();
   });
 
-  it("its Mass messages section lists the capture's cards in order, then ours, then Cancel and Next", async () => {
+  it("its Mass messages section lists the capture's cards in order, then Cancel and Next", async () => {
     const dialog = await openPopUp();
     const section = within(dialog).getByRole("region", { name: "Mass messages" });
     const cards = within(section).getAllByRole("button");
     expect(cards.map((c) => c.textContent)).toEqual([
       "Priority mass messageSent to priority inbox",
       "OF mass messageSent to general inbox",
-      "Message online fans" + EXTRA_LABEL,
     ]);
     const cancel = within(dialog).getByRole("button", { name: "Cancel" });
     const next = within(dialog).getByRole("button", { name: "Next" });
-    expect(before(cards[2], cancel)).toBe(true);
+    expect(before(cards[1], cancel)).toBe(true);
     expect(before(cancel, next)).toBe(true);
     expect(next).toBeDisabled();
   });
@@ -651,14 +650,14 @@ describe("the Create message pop-up (ticket 31)", () => {
     await act(async () => { fireEvent.click(within(popUp()).getByRole("button", { name: "Next" })); });
     expect(screen.queryByRole("dialog", { name: "Create message" })).toBeNull();
     expect(screen.queryByTestId("composer")).toBeNull();
-    const form = screen.getByRole("dialog", { name: "Priority mass message" });
-    expect(within(form).getByText(/about 300 fans an hour, at most 5,000 fans/)).toBeTruthy();
-    await waitFor(() => expect((within(form).getByRole("combobox") as HTMLSelectElement).value).toBe(ACC));
+    const form = screen.getByRole("dialog", { name: "New message" });
+    expect(within(form).getByRole("note")).toHaveTextContent(/maximum of 5,000 fans.*Up to 300 messages an hour/);
+    await waitFor(() => expect((within(form).getByRole("combobox", { name: "Post as" }) as HTMLSelectElement).value).toBe(ACC));
     fireEvent.change(within(form).getByRole("textbox", { name: "Message" }), { target: { value: "hey {name}" } });
 
     expectWrites("POST /admin/priority-mass/runs");
-    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Send" })); });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Priority mass message" })).toBeNull());
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Publish" })); });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New message" })).toBeNull());
     const posts = relayPost.mock.calls.filter(([p]) => String(p) === "/admin/priority-mass/runs");
     expect(posts).toHaveLength(1);
     expect(posts[0][1]).toEqual({
@@ -675,19 +674,19 @@ describe("the Create message pop-up (ticket 31)", () => {
     expect(screen.queryByTestId("composer")).toBeNull();
     await act(async () => { fireEvent.click(within(popUp()).getByRole("button", { name: "Next" })); });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByTestId("composer").textContent).toBe("standard");
+    expect(screen.getByTestId("composer").textContent).toBe("{}");
     expect(screen.getByTestId("composer").getAttribute("data-label-extras")).toBe("true");
   });
 
-  it('"Message online fans" carries "Inflowwww extra" and, then Next, opens the composer in online mode', async () => {
+  it('the "Online fans" quick entry carries "Inflowwww extra" and opens the composer with Online fans on, no Next', async () => {
     await openPopUp();
-    const online = card(/^Message online fans/);
+    const online = card(/^Online fans/);
     expect(online).toHaveAttribute("title", EXTRA_LABEL);
     const tag = within(online).getByText(EXTRA_LABEL);
     expect(tag.getAttribute("title")).toBe(EXTRA_LABEL);
     await act(async () => { fireEvent.click(online); });
-    await act(async () => { fireEvent.click(within(popUp()).getByRole("button", { name: "Next" })); });
-    expect(screen.getByTestId("composer").textContent).toBe("online");
+    expect(screen.queryByRole("dialog", { name: "Create message" })).toBeNull();
+    expect(screen.getByTestId("composer").textContent).toBe(JSON.stringify({ onlineOnly: true }));
     expect(screen.getByTestId("composer").getAttribute("data-label-extras")).toBe("true");
   });
 
@@ -702,15 +701,15 @@ describe("the Create message pop-up (ticket 31)", () => {
   it("with no child given, the Automated messages slot holds the page's own section after Mass messages", async () => {
     const dialog = await openPopUp();
     expect(within(dialog).getAllByRole("region").map((r) => r.querySelector("h3")?.textContent))
-      .toEqual(["Mass messages", "Automated messages"]);
+      .toEqual(["Quick entries", "Mass messages", "Automated messages"]);
   });
 
   it("a child in the Automated messages slot renders in its own section after Mass messages, before the buttons", async () => {
     const dialog = await openPopUp(undefined, <p>automated cards stub</p>);
     const regions = within(dialog).getAllByRole("region");
-    expect(regions.map((r) => r.querySelector("h3")?.textContent)).toEqual(["Mass messages", "Automated messages"]);
-    expect(within(regions[1]).getByRole("heading", { name: "Automated messages" })).toBeTruthy();
-    const stub = within(regions[1]).getByText("automated cards stub");
+    expect(regions.map((r) => r.querySelector("h3")?.textContent)).toEqual(["Quick entries", "Mass messages", "Automated messages"]);
+    expect(within(regions[2]).getByRole("heading", { name: "Automated messages" })).toBeTruthy();
+    const stub = within(regions[2]).getByText("automated cards stub");
     expect(before(stub, within(dialog).getByRole("button", { name: "Cancel" }))).toBe(true);
   });
 });
@@ -721,8 +720,7 @@ describe("the composer's per-broadcast Auto-unsend field (ticket 31)", () => {
   it("opened from the pop-up, it carries the visible tag and title={EXTRA_LABEL}", async () => {
     composer.real = true;
     await openPopUp();
-    await act(async () => { fireEvent.click(card(/^Message online fans/)); });
-    await act(async () => { fireEvent.click(within(popUp()).getByRole("button", { name: "Next" })); });
+    await act(async () => { fireEvent.click(card(/^Online fans/)); });
     const field = (await screen.findByText("Auto-unsend this broadcast after")).closest("label")!;
     expect(field).toHaveAttribute("title", EXTRA_LABEL);
     const tag = within(field).getByText(EXTRA_LABEL);

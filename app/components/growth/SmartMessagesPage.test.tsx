@@ -39,8 +39,8 @@ vi.mock("@/components/growth/MassMessagesSection", () => ({
   ScheduledSection: () => <div data-testid="scheduled-section">scheduled section</div>,
 }));
 vi.mock("@/components/compose/LazyMassMessageComposer", () => ({
-  LazyMassMessageComposer: ({ mode, forcedAccountId }: { mode?: string; forcedAccountId?: string }) => (
-    <div role="dialog" aria-label={`mass composer ${mode}`} data-account={forcedAccountId ?? ""} />
+  LazyMassMessageComposer: ({ preset, forcedAccountId }: { preset?: { onlineOnly?: boolean }; forcedAccountId?: string }) => (
+    <div role="dialog" aria-label={`mass composer ${preset?.onlineOnly ? "online" : "standard"}`} data-account={forcedAccountId ?? ""} />
   ),
 }));
 
@@ -389,7 +389,7 @@ describe("Automated Messages tab (ticket 41)", () => {
     expect(within(dialog).getByRole("heading", { name: "Nudge online" })).toBeTruthy();
     const tag = within(dialog).getByText(EXTRA_LABEL);
     expect(tag.getAttribute("title")).toBe(EXTRA_LABEL);
-    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: "Save" }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: /^Save (draft|changes)$/ }).length).toBeGreaterThan(0));
     await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Back" })); });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -511,7 +511,7 @@ describe("Automated Messages tab (ticket 41)", () => {
     await act(async () => { fireEvent.click(within(rows()[0]).getByRole("button", { name: "Line of Model B" })); });
     const dialog = editorOf(triggerLabels[0]);
     const save = await waitFor(() => {
-      const b = within(dialog).getAllByRole("button", { name: "Save" })[0];
+      const b = within(dialog).getAllByRole("button", { name: /^Save (draft|changes)$/ })[0];
       expect(b).not.toBeDisabled();
       return b;
     });
@@ -570,7 +570,7 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
     await mount();
     const dialog = await openPopUp();
     const regions = within(dialog).getAllByRole("region");
-    expect(regions.map((r) => r.querySelector("h3")?.textContent)).toEqual([labelOf(106), AUTOMATED]);
+    expect(regions.map((r) => r.querySelector("h3")?.textContent)).toEqual(["Quick entries", labelOf(106), AUTOMATED]);
     const section = automatedSection();
     const scratch = within(section).getByRole("button", { name: SCRATCH });
     expect(section.textContent).toContain(TEMPLATES);
@@ -614,7 +614,7 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
     const dialog = editorOf(triggerLabels[0]);
     expect(within(dialog).getByRole("heading", { name: "Nudge online" })).toBeTruthy();
     expect(within(dialog).getByText(EXTRA_LABEL).getAttribute("title")).toBe(EXTRA_LABEL);
-    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: "Save" }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: /^Save (draft|changes)$/ }).length).toBeGreaterThan(0));
     await waitFor(() => expect(client.isFetching()).toBe(0));
     const nudgeReads = relayGet.mock.calls.slice(reads).map(([p]) => String(p))
       .filter((p) => p.startsWith("/admin/nudge-config"));
@@ -631,8 +631,8 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
     const priority = within(popUp()).getByRole("button", { name: new RegExp(`^${valueOf(107).split(" / ")[0]}`) });
     await act(async () => { fireEvent.click(priority); });
     await act(async () => { fireEvent.click(nextButton()); });
-    const dialog = screen.getByRole("dialog", { name: "Priority mass message" });
-    await waitFor(() => expect((within(dialog).getAllByRole("combobox")[0] as HTMLSelectElement).value).toBe(B.id));
+    const dialog = screen.getByRole("dialog", { name: "New message" });
+    await waitFor(() => expect((within(dialog).getByRole("combobox", { name: "Post as" }) as HTMLSelectElement).value).toBe(B.id));
   });
 
   it("the Mass Auto Unsend column shares the pick: its Creator is the composer's, both ways", async () => {
@@ -647,15 +647,15 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
   });
 
   it.each([
-    [108, "mass composer standard"],
-    ["Message online fans", "mass composer online"],
-  ] as const)("Mass card %s, then Next, opens its composer posting as the chip's Creator", async (card, title) => {
+    [108, "mass composer standard", true],
+    ["Online fans", "mass composer online", false],
+  ] as const)("Mass card %s opens its composer posting as the chip's Creator", async (card, title, next) => {
     await mount();
     await pickCreator(B.nickname);
     await openPopUp();
     const name = typeof card === "number" ? new RegExp(`^${valueOf(card).split(" / ")[0]}`) : new RegExp(`^${card}`);
     await act(async () => { fireEvent.click(within(popUp()).getByRole("button", { name })); });
-    await act(async () => { fireEvent.click(nextButton()); });
+    if (next) await act(async () => { fireEvent.click(nextButton()); });
     expect(screen.getByRole("dialog", { name: title })).toHaveAttribute("data-account", B.id);
   });
 
@@ -667,6 +667,7 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
     expect(card).toBeDisabled();
     expect(card).toHaveAttribute("title", "Not yet checked on Fansly");
     expect(within(popUp()).queryByRole("button", { name: /Priority mass message|Message online fans/i })).toBeNull();
+    expect(within(popUp()).queryByRole("region", { name: "Quick entries" })).toBeNull();
     const calls = relayCalls();
     await act(async () => { fireEvent.click(card); });
     expect(relayCalls()).toEqual(calls);
@@ -719,10 +720,10 @@ const welcomeEditor = () => {
   const d = editorOf(WELCOME);
   return {
     dialog: d,
-    enabled: within(d).getByRole("switch", { name: "Enabled" }),
+    on: within(d).queryByText("Active") !== null,
     delay: within(d).getByRole("spinbutton", { name: "Check every (minutes)" }) as HTMLInputElement,
     message: within(d).getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement,
-    save: within(d).getByRole("button", { name: "Save" }),
+    save: within(d).getByRole("button", { name: /^Save (draft|changes)$/ }),
   };
 };
 
@@ -775,11 +776,17 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     expect(within(e.dialog).getByText(EXTRA_LABEL).getAttribute("title")).toBe(EXTRA_LABEL);
     expect(within(e.dialog).queryByRole("heading", { name: "Welcome message" })).toBeNull();
     await waitFor(() => expect(welcomeEditor().save).not.toBeDisabled());
-    expect(e.enabled).toBeChecked();
+    expect(e.on).toBe(true);
     expect(e.delay.value).toBe("10");
     expect(e.message.value).toBe("");
     expect(e.message.placeholder).toBe("Enter your message...");
     expect(within(e.dialog).queryByText(/Creator's voice/)).toBeNull();
+    expect(within(e.dialog).getByLabelText("Send message to fans").closest("section")!.textContent).toMatch(/^Rules/);
+    const scheduling = within(e.dialog).getByRole("button", { name: /^Frequency & scheduling/ });
+    expect(scheduling.textContent).toBe("Frequency & schedulingEffective immediately, expires never");
+    fireEvent.click(scheduling);
+    expect(within(e.dialog).queryByRole("radiogroup", { name: "Frequency" })).toBeNull();
+    expect(within(e.dialog).getByRole("radiogroup", { name: "Effective" })).toBeTruthy();
 
     expectedWrites.push(`PATCH ${ruleAt(A.id)}`);
     fireEvent.change(e.delay, { target: { value: "15" } });
@@ -811,7 +818,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(welcomeEditor().delay.value).toBe("17");
     expect(welcomeEditor().message.value).toBe("As saved");
-    fireEvent.click(welcomeEditor().enabled);
+    fireEvent.change(welcomeEditor().delay, { target: { value: "18" } });
     await waitFor(() => expect(within(d).queryByText("Saved")).toBeNull());
   });
 
@@ -937,7 +944,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     stubReads({ welcomeRules: { [A.id]: { on: true, everySeconds: 1200, message: "From the server" } } });
     await act(async () => { await client.invalidateQueries(); });
     await waitFor(() => expect(within(d).queryByText(/has none yet/)).toBeNull());
-    expect(welcomeEditor().enabled).toBeChecked();
+    expect(welcomeEditor().on).toBe(true);
     expect(welcomeEditor().delay.value).toBe("20");
     expect(welcomeEditor().message.value).toBe("From the server");
 
@@ -960,7 +967,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     welcomeRules[A.id] = { on: false, everySeconds: 1200, message: "From another tab" };
     await act(async () => { await client.invalidateQueries(); });
     await waitFor(() => expect(welcomeEditor().message.value).toBe("From another tab"));
-    expect(welcomeEditor().enabled).not.toBeChecked();
+    expect(welcomeEditor().on).toBe(false);
     expect(welcomeEditor().delay.value).toBe("20");
 
     expectedWrites.push(`PATCH ${ruleAt(A.id)}`);
@@ -1017,7 +1024,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     stubReads({ welcomeRules: { [A.id]: { on: true, everySeconds: 1200, message: "From the server" } } });
     await act(async () => { await client.invalidateQueries(); });
     await waitFor(() => expect(within(d).queryByText(/has none yet/)).toBeNull());
-    expect(welcomeEditor().enabled).toBeChecked();
+    expect(welcomeEditor().on).toBe(true);
     expect(welcomeEditor().delay.value).toBe("20");
     expect(welcomeEditor().message.value).toBe("From the server");
 
@@ -1036,12 +1043,12 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     await act(async () => { fireEvent.click(within(welcomeRow()!).getByRole("button", { name: "Welcome new subscribers" })); });
     await waitFor(() => expect(welcomeEditor().save).not.toBeDisabled());
     const d = welcomeEditor().dialog;
-    expect(welcomeEditor().enabled).toBeChecked();
+    expect(welcomeEditor().on).toBe(true);
 
     delete welcomeRules[A.id];
     await act(async () => { await client.invalidateQueries(); });
     await waitFor(() => expect(within(d).getByText(/has none yet/)).toBeTruthy());
-    expect(welcomeEditor().enabled).not.toBeChecked();
+    expect(welcomeEditor().on).toBe(false);
     expect(welcomeEditor().delay.value).toBe("5");
     expect(welcomeEditor().message.value).toBe("");
 
@@ -1083,11 +1090,11 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     const e = welcomeEditor();
     expect(within(e.dialog).queryByText(/OnlyFans' own welcome/)).toBeNull();
     expect(within(e.dialog).queryByRole("button", { name: /Turn off OnlyFans/ })).toBeNull();
-    fireEvent.click(e.enabled);
-    expect(e.save).not.toBeDisabled();
+    const publish = within(e.dialog).getByRole("button", { name: "Publish" });
+    await waitFor(() => expect(publish).not.toBeDisabled());
 
     expectedWrites.push(`PATCH ${ruleAt(A.id)}`);
-    await act(async () => { fireEvent.click(e.save); });
+    await act(async () => { fireEvent.click(publish); });
     await waitFor(() => expect(rawCalls(relayPatch, ruleAt(A.id))).toHaveLength(1));
     expect(rawCalls(relayPatch, ruleAt(A.id))[0][1]).toMatchObject({ is_enabled: true, every_seconds: 300 });
     expect(callsTo(relayGet, SETTINGS)).toEqual([]);
@@ -1112,7 +1119,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     const e = welcomeEditor();
     expect(within(e.dialog).getByText(EXTRA_LABEL).getAttribute("title")).toBe(EXTRA_LABEL);
     await waitFor(() => expect(welcomeEditor().save).not.toBeDisabled());
-    expect(e.enabled).not.toBeChecked();
+    expect(e.on).toBe(false);
     expect(e.delay.value).toBe("5");
 
     relayPost.mockResolvedValue({ id: 99 });
@@ -1179,24 +1186,29 @@ describe("the Purchased row and editor (ticket 44)", () => {
     expect(within(dialog).getByText(EXTRA_LABEL).getAttribute("title")).toBe(EXTRA_LABEL);
     expect(await within(dialog).findByRole("heading", { name: "Message on purchase" })).toBeTruthy();
     expect(callsTo(relayGet, `${PF_CONFIG}?account_id=${B.id}`).length).toBeGreaterThan(0);
-    const on = within(dialog).getByRole("switch", { name: "On" });
-    expect(on).not.toBeChecked();
+    expect(within(dialog).queryByText("Active")).toBeNull();
     expect((within(dialog).getByLabelText("Message") as HTMLTextAreaElement).value)
       .toBe("Thanks for your purchase, {name}! You're in for a treat!");
     expect(within(dialog).queryByText(/Purchases more than a day old/)).toBeNull();
-    await act(async () => { fireEvent.click(on); });
-    expect(within(dialog).getByRole("button", { name: "Save" })).not.toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Publish" })).not.toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText("Message"), { target: { value: "  " } });
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Publish" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Save draft" })).not.toBeDisabled();
     expect(within(dialog).getByText("Write a message to turn this on.")).toBeTruthy();
 
     expectedWrites.push(`PUT ${PF_CONFIG}`);
     fireEvent.change(within(dialog).getByLabelText("Message"), { target: { value: "  Thank you, fixture fan  " } });
     expect((within(dialog).getByLabelText("Send message to fans") as HTMLSelectElement).value).toBe("on");
+    expect(within(dialog).getByLabelText("Send message to fans").closest("section")!.textContent).toMatch(/^Rules.*Action/);
+    const scheduling = within(dialog).getByRole("button", { name: /^Frequency & scheduling/ });
+    expect(scheduling).toHaveAttribute("aria-expanded", "false");
+    expect(scheduling.textContent).toBe("Frequency & schedulingEvery time it's triggered · Effective immediately, expires never");
+    expect(within(dialog).queryByRole("radio", { name: "Send every time the fan matches the trigger" })).toBeNull();
+    fireEvent.click(scheduling);
     expect(within(dialog).getByRole("radio", { name: "Send every time the fan matches the trigger" })).toBeChecked();
     fireEvent.change(within(dialog).getByLabelText("Delay from (minutes)"), { target: { value: "15" } });
     fireEvent.change(within(dialog).getByLabelText("Delay to (minutes)"), { target: { value: "15" } });
-    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save" })); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Publish" })); });
     await waitFor(() => expect(relayPut.mock.calls.filter(([p]) => p === PF_CONFIG).map(([, body]) => body)).toEqual([
       { account_id: B.id, config: {
         enabled: true, text: "Thank you, fixture fan", ...EXTRAS_DEFAULTS, frequency: "every",
@@ -1211,7 +1223,7 @@ describe("the Purchased row and editor (ticket 44)", () => {
     await act(async () => { fireEvent.click(within(purchasedRow()!).getByRole("button", { name: FIXTURE_PURCHASE.text })); });
     const dialog = editorOf(PURCHASED);
     expect(await within(dialog).findByRole("heading", { name: "Message on purchase" })).toBeTruthy();
-    expect(within(dialog).getByRole("switch", { name: "On" })).toBeChecked();
+    expect(within(dialog).getByText("Active")).toBeTruthy();
     expect((within(dialog).getByLabelText("Message") as HTMLTextAreaElement).value).toBe(FIXTURE_PURCHASE.text);
   });
 });
@@ -1267,17 +1279,17 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     expect(within(dialog).getByText(EXTRA_LABEL)).toBeTruthy();
     expect(await within(dialog).findByRole("heading", { name: "Expired", level: 3 })).toBeTruthy();
     expect(callsTo(relayGet, `${LM_CONFIG}?account_id=${A.id}&kind=expired_message`).length).toBeGreaterThan(0);
-    expect(within(dialog).getByRole("switch", { name: "On" })).toBeChecked();
+    expect(within(dialog).getByText("Active")).toBeTruthy();
     const hours = within(dialog).getByLabelText("Fan’s subscription expired") as HTMLInputElement;
     expect(hours.value).toBe("48");
     fireEvent.change(hours, { target: { value: "6" } });
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeDisabled();
     expect(within(dialog).getByText("Hours must be a whole number from 12 to 120.")).toBeTruthy();
 
     expectedWrites.push(`PUT ${LM_CONFIG}`);
     fireEvent.change(hours, { target: { value: "72" } });
-    fireEvent.change(within(dialog).getByLabelText("Message"), { target: { value: "  Miss you, {name}  " } });
-    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save" })); });
+    fireEvent.change(within(dialog).getByLabelText("First message"), { target: { value: "  Miss you, {name}  " } });
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" })); });
     await waitFor(() => expect(relayPut.mock.calls.filter(([p]) => p === LM_CONFIG).map(([, body]) => body)).toEqual([
       { account_id: A.id, kind: "expired_message", config: {
         enabled: true, hours: 72, messages: [{ variants: ["Miss you, {name}"], follow_ups: [], discount: null }],
@@ -1296,11 +1308,11 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     await within(dialog).findByRole("heading", { name: "Expired", level: 3 });
     expectedWrites.push(`PUT ${LM_CONFIG}`);
     fireEvent.click(within(dialog).getByRole("button", { name: "Add variant" }));
-    fireEvent.change(within(dialog).getByLabelText("Message, variant 2"), { target: { value: "b" } });
+    fireEvent.change(within(dialog).getByLabelText("First message, variant 2"), { target: { value: "b" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Import captions" }));
     fireEvent.change(within(dialog).getByLabelText("Paste captions"), { target: { value: "c\nb" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add pasted" }));
-    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save" })); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" })); });
     await waitFor(() => expect(relayPut.mock.calls.filter(([p]) => p === LM_CONFIG).map(([, body]) => body)).toEqual([
       { account_id: A.id, kind: "expired_message", config: {
         enabled: true, hours: 48, messages: [{ variants: ["Come back, fixture", "b", "c"], follow_ups: [], discount: null }],
@@ -1316,15 +1328,14 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     await act(async () => { fireEvent.click(nextButton()); });
     const dialog = editorOf(triggerLabels[6]);
     expect((await within(dialog).findAllByRole("heading", { name: "Birthday" })).length).toBeGreaterThan(0);
-    await waitFor(() => expect(within(dialog).getByRole("switch", { name: "On" })).toBeTruthy());
-    expect(within(dialog).getByRole("switch", { name: "On" })).not.toBeChecked();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Publish" })).not.toBeDisabled());
+    expect(within(dialog).queryByText("Active")).toBeNull();
     expect(within(dialog).queryByRole("spinbutton")).toBeNull();
-    const text = within(dialog).getByLabelText("Message") as HTMLTextAreaElement;
+    const text = within(dialog).getByLabelText("First message") as HTMLTextAreaElement;
     expect(text.value).toBe("It's your special day, {name}! Have a fantastic birthday!");
-    await act(async () => { fireEvent.click(within(dialog).getByRole("switch", { name: "On" })); });
-    expect(within(dialog).getByRole("button", { name: "Save" })).not.toBeDisabled();
     fireEvent.change(text, { target: { value: "" } });
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Publish" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Save draft" })).not.toBeDisabled();
   });
 
   it("an Active row's Cancel switches its kind off without opening the row; a Canceled row has none; Duplicate is Not wired", async () => {
@@ -1373,7 +1384,7 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
       return dialog;
     };
     let dialog = await open();
-    expect(within(dialog).getByRole("switch", { name: "On" })).toBeChecked();
+    expect(within(dialog).getByText("Active")).toBeTruthy();
     await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Back" })); });
 
     expectedWrites.push(`POST ${SWITCH}`);
@@ -1381,7 +1392,8 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     await cancelRow(triggerLabels[5]);
     await waitFor(() => expect(client.isFetching()).toBe(0));
     dialog = await open();
-    await waitFor(() => expect(within(editorOf(triggerLabels[5])).getByRole("switch", { name: "On" })).not.toBeChecked());
+    await waitFor(() => expect(within(editorOf(triggerLabels[5])).queryByText("Active")).toBeNull());
+    expect(within(dialog).getByRole("button", { name: "Publish" })).toBeTruthy();
   });
 
   it("on a free page, Expiring soon, Expired and Resubscribe are refused with Infloww's message, in the pop-up and the editor", async () => {
@@ -1404,7 +1416,8 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     await act(async () => { fireEvent.click(within(rowOfTrigger(triggerLabels[4])!).getByRole("button", { name: "Come back, fixture" })); });
     const dialog = editorOf(triggerLabels[4]);
     await within(dialog).findByRole("heading", { name: "Expired", level: 3 });
-    expect(within(dialog).getByRole("switch", { name: "On" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Publish" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Publish" })).toHaveAttribute("title", refusal);
     expect(within(dialog).getByText(refusal)).toBeTruthy();
   });
 
@@ -1572,7 +1585,7 @@ describe("the Smart Message settings on the Trigger editors and the list", () =>
     await act(async () => { fireEvent.click(within(purchasedRow()!).getByRole("button", { name: FIXTURE_PURCHASE.text })); });
     const dialog = editorOf(PURCHASED);
     expect(await within(dialog).findByRole("heading", { name: "Message on purchase" })).toBeTruthy();
-    const save = within(dialog).getByRole("button", { name: "Save" });
+    const save = within(dialog).getByRole("button", { name: "Save changes" });
     const price = within(dialog).getByLabelText("Message price");
     fireEvent.change(price, { target: { value: "2" } });
     expect(save).toBeDisabled();
@@ -1583,6 +1596,7 @@ describe("the Smart Message settings on the Trigger editors and the list", () =>
     fireEvent.change(price, { target: { value: "12.5" } });
     expect(save).not.toBeDisabled();
 
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Frequency & scheduling/ }));
     fireEvent.click(within(dialog).getByRole("radio", { name: "Send only once when the fan matches the trigger" }));
     const effective = within(dialog).getByRole("radiogroup", { name: "Effective" });
     fireEvent.click(within(effective).getByRole("radio", { name: "Scheduled date" }));
@@ -1612,14 +1626,22 @@ describe("the Smart Message settings on the Trigger editors and the list", () =>
     await act(async () => { fireEvent.click(within(rowOfTrigger(triggerLabels[6])!).getByRole("button", { name: "Happy birthday, fixture" })); });
     const dialog = editorOf(triggerLabels[6]);
     expect((await within(dialog).findAllByRole("heading", { name: "Birthday" })).length).toBeGreaterThan(0);
-    await waitFor(() => expect(within(dialog).getByRole("switch", { name: "On" })).toBeTruthy());
-    const save = within(dialog).getByRole("button", { name: "Save" });
+    await waitFor(() => expect(within(dialog).getByText("Active")).toBeTruthy());
+    const save = within(dialog).getByRole("button", { name: "Save changes" });
     expect(within(dialog).queryByLabelText("Send message to fans")).toBeNull();
     fireEvent.change(within(dialog).getByLabelText("Message price"), { target: { value: "5" } });
     expect(within(dialog).getByText("Add media to set a price")).toBeTruthy();
     expect(save).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText("Message price"), { target: { value: "" } });
 
+    const scheduling = within(dialog).getByRole("button", { name: /^Frequency & scheduling/ });
+    expect(scheduling.textContent).toBe("Frequency & schedulingEvery time it's triggered · Effective immediately, expires never");
+    fireEvent.click(scheduling);
+    const frequency = within(dialog).getByRole("radiogroup", { name: "Frequency" });
+    expect(within(frequency).getByRole("radio", { name: "Send every time the fan matches the trigger" })).toBeChecked();
+    expect(within(frequency).getByText(/we recommend having multiple collections/)).toBeTruthy();
+    fireEvent.click(within(frequency).getByRole("radio", { name: "Send only once when the fan matches the trigger" }));
+    expect(within(frequency).queryByText(/we recommend having multiple collections/)).toBeNull();
     fireEvent.click(within(within(dialog).getByRole("radiogroup", { name: "Effective" })).getByRole("radio", { name: "Scheduled date" }));
     fireEvent.change(within(dialog).getByLabelText("Effective date"), { target: { value: "2026-11-02T10:00" } });
     fireEvent.click(within(within(dialog).getByRole("radiogroup", { name: "Expiry" })).getByRole("radio", { name: "Scheduled date" }));
@@ -1689,7 +1711,7 @@ describe("a Trigger editor's dialog: Escape closes only a clean draft", () => {
     await escape();
     expect(editorOf(triggerLabels[4])).toBeTruthy();
   });
-  it("Delayed welcome: untouched Escape closes; a switch flipped holds it", async () => {
+  it("Delayed welcome: untouched Escape closes; an edit holds it", async () => {
     await mount(undefined, { welcomeRules: { [A.id]: { on: true, everySeconds: 600 } } });
     const open = async () => {
       await act(async () => { fireEvent.click(within(welcomeRow()!).getByRole("button", { name: "Welcome new subscribers" })); });
@@ -1699,7 +1721,7 @@ describe("a Trigger editor's dialog: Escape closes only a clean draft", () => {
     await escape();
     expect(screen.queryByRole("dialog")).toBeNull();
     await open();
-    await act(async () => { fireEvent.click(welcomeEditor().enabled); });
+    await act(async () => { fireEvent.change(welcomeEditor().delay, { target: { value: "15" } }); });
     await escape();
     expect(screen.getByRole("dialog")).toBeTruthy();
   });

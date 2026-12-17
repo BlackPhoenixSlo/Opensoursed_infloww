@@ -3,30 +3,35 @@
 
 import { useReducer } from "react";
 
-import { VariantsField } from "@/components/compose/VariantsField";
+import { Plus } from "lucide-react";
+
+import { EditorSlot } from "@/components/ui/ifModal";
 import { IF_TABLE, IfButton, IfHelp, IfInput, IfLearn, IfNativeSelect, IfSwitch, IfTextArea } from "@/components/ui/infloww";
-import { EditorSave } from "@/components/ui/ifModal";
 import {
   useLifecycleMessageBuyers, useLifecycleMessageConfig, useSaveLifecycleMessageConfig,
   type LifecycleKind, type LifecycleMessageConfig,
 } from "@/hooks/useLifecycleMessageConfig";
 import { useAccountPlatform } from "@/hooks/useCan";
+import { useOwnerRefusal } from "@/hooks/useOwnerRefusal";
 import { useFreePageRefusal } from "@/hooks/usePaidPage";
 import { fmtCents, money } from "@/lib/format";
 import type { AccountPlatform, LifecycleTrigger } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 import {
-  FOLLOW_UP_DELAY_MAX as DELAY_MAX, MAX_VARIANTS, TEXT_MAX, badDelay, badMonths, buildPayload, initLifecycle, lifecycleIssues, lifecycleReducer, lifecycleRefusal, lockedOn,
-  nativeAutomationNotice,
+  FOLLOW_UP_DELAY_MAX as DELAY_MAX, MAX_VARIANTS, TEXT_MAX, badDelay, badMessage, badMonths, buildPayload,
+  initLifecycle, lifecycleIssues, lifecycleReducer, lifecycleRefusal, lockedOn, nativeAutomationNotice, orphanMessage,
   type FollowUpDraft, type LifecycleAction, type MessageDraft,
 } from "./lifecycleForm";
-import { SmartMessageFields } from "./SmartMessageFields";
+import { ConfigEditorSave } from "./ConfigEditorSave";
+import { FirstMessageField, MessageCollections } from "./MessageCollectionsCard";
+import { MEDIA_PRICE_NOTE, collectionName } from "./messageCollections";
+import { SmartMessageFields, TriggerMediaPrice } from "./SmartMessageFields";
 import { copyPlatformName } from "@/lib/platform";
 
-const MAX_MESSAGES = 10;
 const MAX_FOLLOW_UPS = 5;
 const DISCOUNT_PERCENTS = Array.from({ length: 12 }, (_, i) => (i + 1) * 5);
+
 
 export const PAID_ONLY_KINDS: ReadonlySet<LifecycleKind> = new Set<LifecycleKind>([
   "expiry_message", "expired_message", "resubscribe_message",
@@ -95,7 +100,7 @@ export function FollowUpsField({ id, steps, onChange }: {
       {steps.map((f, i) => (
         <div key={i} className="space-y-2 rounded-md border border-border p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor={`${id}-${i}-delay`}>Follow-up {i + 1}, if no reply after</label>
+            <label htmlFor={`${id}-${i}-delay`}>Wait</label>
             <IfInput
               id={`${id}-${i}-delay`}
               type="number"
@@ -105,7 +110,7 @@ export function FollowUpsField({ id, steps, onChange }: {
               onChange={(e) => set(i, { delay: e.target.value })}
               className="w-[90px]"
             />
-            <span>minute(s)</span>
+            <span>minute(s) to send this message</span>
             <IfButton variant="link" className="ml-auto" onClick={() => onChange(steps.filter((_, j) => j !== i))}>
               Remove
             </IfButton>
@@ -121,11 +126,13 @@ export function FollowUpsField({ id, steps, onChange }: {
         </div>
       ))}
       {steps.length < MAX_FOLLOW_UPS && (
-        <IfButton variant="link" onClick={() => onChange([...steps, { text: "", delay: "60" }])}>
-          Add follow-up
+        <IfButton variant="link" icon={Plus} onClick={() => onChange([...steps, { text: "", delay: "60" }])}>
+          Add message
         </IfButton>
       )}
-      <IfHelp className="mt-0">Each follow-up waits its delay after the one before; a reply stops the rest.</IfHelp>
+      <IfHelp className="mt-0">
+        Each message waits its minutes after the one before; a fan reply stops the rest. Media and price ride the first message only.
+      </IfHelp>
     </div>
   );
 }
@@ -136,18 +143,22 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
   const copy = LIFECYCLE_COPY[kind];
   const save = useSaveLifecycleMessageConfig(accountId, kind);
   const freeRefusal = useFreePageRefusal(accountId);
+  const ownerRefusal = useOwnerRefusal();
   const platform = useAccountPlatform(accountId);
   const platformName = copyPlatformName(platform);
   const refusal = lifecycleRefusal(copy.title, platformRefusal, PAID_ONLY_KINDS.has(kind) ? freeRefusal : null, platform);
+  const publishRefusal = refusal ?? ownerRefusal;
   const [draft, rawDispatch] = useReducer(lifecycleReducer, undefined, () => initLifecycle(initial, copy.example));
   const dispatch = (a: LifecycleAction) => { onTouched(); rawDispatch(a); };
-  const { enabled, messages, hours, extras } = draft;
+  const { messages, ids, selected, hours, extras } = draft;
+  const m = messages[selected];
   const rules = { hours: copy.hours, refusal };
-  const { problem, badHours, missingText } = lifecycleIssues(draft, rules);
-  const payload = buildPayload(draft, rules);
-  const submit = () => (payload ? save.mutateAsync(payload).then(() => true, () => false) : Promise.resolve(false));
+  const { problem, badHours, missingText } = lifecycleIssues({ ...draft, enabled: true }, rules);
   const id = `lm-${kind}`;
-  const setMessage = (i: number, patch: Partial<MessageDraft>) => dispatch({ type: "patchMessage", i, patch });
+  const mid = ids[selected];
+  const setMessage = (patch: Partial<MessageDraft>) => dispatch({ type: "patchMessage", id: mid, patch });
+  const badAt = messages.findIndex((x, i) => i !== selected && badMessage(x));
+  const hoursProblem = copy.hours && `Hours must be a whole number from ${copy.hours.min} to ${copy.hours.max}.`;
 
   return (
     <div className="space-y-6 text-[14px]">
@@ -161,95 +172,92 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
           </>} />
         </div>
         {!platformRefusal && <NativeAutomationNotice platform={platform} trigger={kind} />}
-        {/* Refused (free page or a Platform that lacks it): it can be switched off, never on. */}
-        <IfSwitch label="On" checked={enabled} disabled={lockedOn(refusal, enabled)} onChange={(on) => dispatch({ type: "setEnabled", on })} />
-        {refusal && <p className="text-warn">{refusal}</p>}
+        {publishRefusal && <p className="text-warn">{publishRefusal}</p>}
         {copy.hours && (
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor={`${id}-hours`}>{copy.hours.before}</label>
-            <IfInput
-              id={`${id}-hours`}
-              type="number"
-              min={copy.hours.min}
-              max={copy.hours.max}
-              value={hours}
-              onChange={(e) => dispatch({ type: "setHours", hours: e.target.value })}
-              className="w-[90px]"
-            />
-            <span>{copy.hours.after}</span>
-          </div>
-        )}
-        {messages.map((m, i) => (
-          <div key={i} className="space-y-4 rounded-md border border-border p-4">
-            <div className="flex items-center justify-between">
-              <span className="font-medium">Message {i + 1}</span>
-              {messages.length > 1 && (
-                <IfButton variant="link" onClick={() => dispatch({ type: "removeMessage", i })}>
-                  Remove message
-                </IfButton>
-              )}
+          <EditorSlot name="action">
+            <div className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
+              <label htmlFor={`${id}-hours`}>{copy.hours.before}</label>
+              <IfInput
+                id={`${id}-hours`}
+                type="number"
+                min={copy.hours.min}
+                max={copy.hours.max}
+                value={hours}
+                onChange={(e) => dispatch({ type: "setHours", hours: e.target.value })}
+                className="w-[90px]"
+              />
+              <span>{copy.hours.after}</span>
             </div>
-            <VariantsField
-              id={i ? `${id}-${i}-text` : `${id}-text`}
-              label="Message"
-              variants={m.variants}
-              placeholder={copy.example}
-              max={MAX_VARIANTS}
-              maxLength={TEXT_MAX}
-              onChange={(variants) => setMessage(i, { variants })}
-            />
-            <FollowUpsField id={`${id}-${i}-fu`} steps={m.followUps} onChange={(followUps) => setMessage(i, { followUps })} />
-            {kind === "expiry_message" && (
-              <div className="flex flex-wrap items-center gap-2">
-                <IfSwitch label="Give a renewal discount of" checked={!!m.discount} disabled={lockedOn(refusal, !!m.discount)}
-                  onChange={(on) => setMessage(i, { discount: on ? { percent: 10, months: "1" } : null })} />
-                <IfNativeSelect
-                  aria-label="Discount percent"
-                  value={m.discount?.percent ?? 10}
-                  disabled={!m.discount}
-                  onChange={(e) => m.discount && setMessage(i, { discount: { ...m.discount, percent: Number(e.target.value) } })}
-                >
-                  {DISCOUNT_PERCENTS.map((p) => <option key={p} value={p}>{p}%</option>)}
-                </IfNativeSelect>
-                <span>for</span>
-                <IfInput
-                  aria-label="Discount months"
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={m.discount?.months ?? "1"}
-                  disabled={!m.discount}
-                  onChange={(e) => m.discount && setMessage(i, { discount: { ...m.discount, months: e.target.value } })}
-                  className="w-[70px]"
-                />
-                <span>month(s), set just before the message goes out</span>
-                {badMonths(m) && <p className="w-full text-warn">The discount runs 1 to 12 months.</p>}
-              </div>
-            )}
-          </div>
-        ))}
-        {messages.length < MAX_MESSAGES && (
-          <div>
-            <IfButton variant="link" onClick={() => dispatch({ type: "addMessage" })}>
-              Add message
-            </IfButton>
-            {messages.length > 1 && <IfHelp className="mt-0">Each fan gets one message at random.</IfHelp>}
-          </div>
+            {badHours && <p className="mt-2 text-[14px] text-warn">{hoursProblem}</p>}
+          </EditorSlot>
         )}
+        <MessageCollections
+          count={messages.length}
+          selected={selected}
+          onSelect={(i) => rawDispatch({ type: "selectMessage", i })}
+          onAdd={() => dispatch({ type: "addMessage" })}
+          onDelete={(i) => dispatch({ type: "removeMessage", i })}
+          shared={<TriggerMediaPrice accountId={accountId} id={id} draft={extras} note={MEDIA_PRICE_NOTE}
+            onChange={(patch) => dispatch({ type: "patchExtras", patch })} />}
+        >
+          <FirstMessageField
+            key={mid}
+            id={selected ? `${id}-${selected}-text` : `${id}-text`}
+            variants={m.variants}
+            placeholder={copy.example}
+            max={MAX_VARIANTS}
+            maxLength={TEXT_MAX}
+            onChange={(variants) => setMessage({ variants })}
+          />
+          <FollowUpsField id={`${id}-${selected}-fu`} steps={m.followUps}
+            onChange={(followUps) => setMessage({ followUps })} />
+          {kind === "expiry_message" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <IfSwitch label="Give a renewal discount of" checked={!!m.discount} disabled={lockedOn(refusal, !!m.discount)}
+                onChange={(on) => setMessage({ discount: on ? { percent: 10, months: "1" } : null })} />
+              <IfNativeSelect
+                aria-label="Discount percent"
+                value={m.discount?.percent ?? 10}
+                disabled={!m.discount}
+                onChange={(e) => m.discount && setMessage({ discount: { ...m.discount, percent: Number(e.target.value) } })}
+              >
+                {DISCOUNT_PERCENTS.map((p) => <option key={p} value={p}>{p}%</option>)}
+              </IfNativeSelect>
+              <span>for</span>
+              <IfInput
+                aria-label="Discount months"
+                type="number"
+                min={1}
+                max={12}
+                value={m.discount?.months ?? "1"}
+                disabled={!m.discount}
+                onChange={(e) => m.discount && setMessage({ discount: { ...m.discount, months: e.target.value } })}
+                className="w-[70px]"
+              />
+              <span>month(s), set just before the message goes out</span>
+              {badMonths(m) && <p className="w-full text-warn">The discount runs 1 to 12 months.</p>}
+            </div>
+          )}
+          {orphanMessage(m) && (
+            <p className="text-warn">Write a first message: its follow-ups and discount go out with it.</p>
+          )}
+        </MessageCollections>
         <SmartMessageFields
           accountId={accountId}
           id={id}
           draft={extras}
           onChange={(patch) => dispatch({ type: "patchExtras", patch })}
           frequency
+          mediaPrice={false}
         />
-        {problem && <p className="text-warn">{problem}</p>}
-        {badHours && copy.hours && (
-          <p className="text-warn">Hours must be a whole number from {copy.hours.min} to {copy.hours.max}.</p>
+        {badAt >= 0 && (
+          <p className="text-warn">{collectionName(badAt)} needs a fix before you can save.</p>
         )}
+        {problem && <p className="text-warn">{problem}</p>}
         {missingText && <p className="text-warn">Write a message to turn this on.</p>}
-        <EditorSave save={submit} canSave={!!payload} pending={save.isPending}
-          error={save.error ? save.error.message || "Save failed" : null} />
+        <ConfigEditorSave draft={draft} build={(d, opts) => buildPayload(d, rules, opts)} write={save.mutateAsync}
+          setEnabled={(on) => rawDispatch({ type: "setEnabled", on })} pending={save.isPending} error={save.error}
+          refusal={publishRefusal} />
       </div>
       <Buyers accountId={accountId} kind={kind} />
     </div>

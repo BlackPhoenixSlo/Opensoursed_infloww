@@ -438,6 +438,27 @@ async def list_paid_messages(
         (before_dt, before_id) if before_dt is not None and before_id is not None else None
     )
 
+    import read_cache
+
+    def _copy_page(p: dict[str, Any]) -> dict[str, Any]:
+        return {**p, "rows": [{**r, "fan": dict(r["fan"])} for r in p["rows"]]}
+
+    scoped_ids = None if account_ids is None else tuple(sorted(set(account_ids)))
+    scope_aid = scoped_ids[0] if scoped_ids is not None and len(scoped_ids) == 1 else None
+    pm_tables = (
+        ("messages", "fans", "employees", "mass_runs", "mass_message_funnels", "mass_broadcast_cache", "transactions.core")
+        if do_collapse else ("messages", "fans", "employees")
+    )
+    pm_key = (
+        "paid_messages", scoped_ids, start, end, employee_id, status, type_, direction,
+        fan_id, fan_query, do_collapse, limit, q, min_price_cents, max_price_cents,
+        unsent_only, sender_type, kind, before, before_id,
+    )
+    hit, cached = read_cache.get(pm_tables, pm_key, account_id=scope_aid)
+    if hit:
+        return _copy_page(cached)
+    st = read_cache.stamp(pm_tables, account_id=scope_aid)
+
     async with get_session() as s:
         mq = _build_messages_query(
             start=start, end=end,
@@ -462,7 +483,9 @@ async def list_paid_messages(
             )
 
     body_cap = 200 if type_ == "paid" else 2000
-    return _page([_paid_row(r, body_cap) for r in rows], mass_rows, limit)
+    out = _page([_paid_row(r, body_cap) for r in rows], mass_rows, limit)
+    read_cache.store(pm_tables, pm_key, _copy_page(out), st, account_id=scope_aid)
+    return out
 
 
 def seed_where() -> tuple[Any, ...]:

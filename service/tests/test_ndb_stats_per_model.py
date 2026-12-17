@@ -20,7 +20,7 @@ if SERVICE_DIR not in sys.path:
 
 import stats_per_model as spm  # noqa: E402
 from db.engine import engine, get_session, init_db  # noqa: E402
-from db.models import Account, Fan, SubscriberSnapshot, Transaction  # noqa: E402
+from db.models import Account, Fan, ModelCardSnapshot, SubscriberSnapshot, Transaction  # noqa: E402
 
 
 @contextmanager
@@ -138,8 +138,34 @@ async def case_plans_and_lazy_fallback():
     assert by_id2[accts[0]]["active_subs_count"] > 0, by_id2[accts[0]]
 
 
+async def case_of_subscribers_ride_along_only_with_the_ae_flag():
+    accts = [f"pm_acct_{i}" for i in range(2)]
+    async with get_session() as s:
+        s.add(ModelCardSnapshot(account_id=accts[0], active_fans=400, active_at=datetime.utcnow()))
+        await s.commit()
+
+    async def _fake_scope(_aid):
+        return accts, None
+
+    async def _rows():
+        with patch.object(spm, "report_scope_ids", _fake_scope):
+            body = await spm.per_model(from_="2026-11-13", to="2026-12-13", account_id=None, engagement=True)
+        return {r["account_id"]: r for r in body["per_model"]}
+
+    os.environ.pop("REPORTS_SPENDERS_PCT", None)
+    assert "of_active_fans" not in (await _rows())[accts[0]]
+    os.environ["REPORTS_SPENDERS_PCT"] = "1"
+    try:
+        rows = await _rows()
+    finally:
+        os.environ.pop("REPORTS_SPENDERS_PCT", None)
+    assert rows[accts[0]]["of_active_fans"] == 400, rows[accts[0]]
+    assert rows[accts[1]]["of_active_fans"] is None, rows[accts[1]]
+
+
 async def main():
     await case_plans_and_lazy_fallback()
+    await case_of_subscribers_ride_along_only_with_the_ae_flag()
     print("OK test_ndb_stats_per_model")
 
 

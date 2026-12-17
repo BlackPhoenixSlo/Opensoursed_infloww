@@ -51,6 +51,35 @@ describe("readAllFanLists", () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
+  it("strict: a later page failing fails the read", async () => {
+    const get = vi.fn(async (path: string): Promise<ListsResp> => {
+      if (path.includes("offset")) throw new Error("502 Bad Gateway");
+      return { list: lists(0, 50), hasMore: true };
+    });
+    await expect(readAllFanLists(get, true)).rejects.toThrow("502 Bad Gateway");
+  });
+
+  it("strict: still more after the last page fails the read", async () => {
+    let n = 0;
+    const get = vi.fn(async (): Promise<ListsResp> => ({ list: lists(50 * n++, 50), hasMore: true }));
+    await expect(readAllFanLists(get, true)).rejects.toThrow("Too many lists");
+  });
+
+  it.each([
+    ["empty", (): FanList[] => []],
+    ["duplicate-only", () => lists(0, 50)],
+  ])("strict: an %s page while hasMore fails the read", async (_n, later) => {
+    const get = vi.fn(async (path: string): Promise<ListsResp> =>
+      ({ list: path.includes("offset") ? later() : lists(0, 50), hasMore: true }));
+    await expect(readAllFanLists(get, true)).rejects.toThrow("stopped loading");
+  });
+
+  it("strict: a complete read returns every list", async () => {
+    const get = vi.fn(async (path: string): Promise<ListsResp> =>
+      path.includes("offset") ? { list: lists(50, 3), hasMore: false } : { list: lists(0, 50), hasMore: true });
+    expect(await readAllFanLists(get, true)).toHaveLength(53);
+  });
+
   it("fails when the first page fails (nothing read)", async () => {
     const get = vi.fn(async (): Promise<ListsResp> => { throw new Error("502 Bad Gateway"); });
     await expect(readAllFanLists(get)).rejects.toThrow("502 Bad Gateway");

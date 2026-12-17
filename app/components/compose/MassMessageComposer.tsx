@@ -2,7 +2,7 @@
 
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Lock, X } from "lucide-react";
+import { X } from "lucide-react";
 
 import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useAccountRow } from "@/hooks/useAccountRow";
@@ -11,25 +11,23 @@ import {
   METHOD_CAPABILITY, UNKNOWN_PLATFORM, accountPlatform, can, canMethod, isPlatform, useFallbackPlatform, type LiveCheckMethod,
 } from "@/lib/platform";
 import { CAPABILITY_HIDDEN_UNRESOLVED, accountPresentation, refusalOf } from "@/lib/capabilityPresentation";
-import { ONLINE_REFETCH_MS, onlineCountLabel, useOnlineRosters, useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
+import { onlineRostersLabel, useOnlineRosters } from "@/hooks/useOnlineSubscribers";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { useSmartLists } from "@/hooks/useSmartLists";
 import { useFunnels } from "@/hooks/useFunnels";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { VaultPicker } from "@/components/chat/VaultPicker";
-import { EmojiQuickRow } from "@/components/chat/EmojiBar";
 import { EmojiPickerButton } from "@/components/chat/EmojiPickerButton";
 import { GifPickerButton, GifPickerStrip } from "@/components/chat/GifPicker";
 import { TemplatePicker, type PickedTemplate } from "@/components/chat/TemplatePicker";
-import { TagCreatorsPicker, TaggedCreatorChips } from "@/components/chat/TagCreatorsPicker";
 import { useFanLists } from "@/components/audience/fanLists";
 import { massExcludeListId } from "@/components/audience/audienceReducer";
 import { useSensitiveHits } from "@/lib/sensitiveWords";
 import { isOfHtml, ofPlainText } from "@/lib/ofRichText";
 import { SensitiveWordWarning } from "@/components/chat/SensitiveWordWarning";
-import { IfButton, IfHelp, IfInput, IfLabel, IfModal, IfNativeSelect } from "@/components/ui/infloww";
-
-import { sanitizePriceInput } from "@/lib/priceInput";
+import { IfHelp, IfLabel, IfModal, IfNativeSelect } from "@/components/ui/infloww";
+import { NewMessageHeader, type NewMessageNav } from "@/components/growth/NewMessageHeader";
+import { ExtraTag } from "@/components/ui/primitives";
 
 import { AccountPicker } from "./AccountPicker";
 import { AudiencePanel } from "./AudiencePanel";
@@ -37,48 +35,53 @@ import { FanOutResults, FanOutStatus } from "./FanOutResults";
 import { IncludeModelsChips } from "./IncludeModelsChips";
 import { massSendFrom, massSenders, openPlatform } from "./massSenders";
 import { fanOutLocked } from "./fanOut";
-import { MediaTray } from "./MediaTray";
-import { AaButton, ComposeTextBox, type ComposeTextBoxHandle } from "./ComposeTextBox";
-import { OnlineTargetingPanel } from "./OnlineTargetingPanel";
-import { ScheduleField } from "./ScheduleField";
+import { type ComposeTextBoxHandle } from "./ComposeTextBox";
+import { MessageCard } from "./MessageCard";
+import { SchedulingCard } from "./SchedulingCard";
+import { massFiltersApply } from "./massSendGate";
 import { useMassSend } from "./useMassSend";
 import { isAudienceSeed, useTouched } from "./useTouched";
 import {
-  confirmPrompt, effectivePrice, fieldAction, gifNote, initMassForm, MASS_NO_SCHEDULE, massMessageReducer, validateMass,
-  type MassAction, type MassField, type MassForm,
+  confirmPrompt, effectivePrice, fieldAction, gifNote, initMassForm, massMessageReducer, validateMass,
+  type MassAction, type MassField, type MassForm, type MassPreset,
 } from "./massMessageReducer";
-import { fmtPrice } from "@/lib/format";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 
 interface MassMessageComposerProps {
   onClose: () => void;
-  mode?: "standard" | "online";
+  preset?: MassPreset;
   forcedAccountId?: string;
   labelExtras?: boolean;
+  nav?: NewMessageNav;
 }
 
 const isMassSeed = (a: MassAction, s: MassForm) =>
   isAudienceSeed(a, s) || (a.type === "field" && a.k === "gifPickerOpen");
 
+function useIdsKey(key: string): string[] {
+  return useMemo(() => (key ? key.split("\n") : []), [key]);
+}
+
 export function MassMessageComposer({
   onClose,
-  mode = "standard",
+  preset,
   forcedAccountId,
   labelExtras = false,
+  nav,
 }: MassMessageComposerProps) {
-  const online = mode === "online";
+  const online = !!preset?.onlineOnly;
   const platformAccounts = useUngroupedPlatformAccounts();
   const fallbackPlatform = useFallbackPlatform();
   const launchPlatform = useAccountPlatform(forcedAccountId);
   const launchRow = useAccountRow(forcedAccountId);
   const launch = forcedAccountId ? launchPlatform ?? UNKNOWN_PLATFORM : null;
-  const { isIncluded } = useAllModelsInclude();
+  const include = useAllModelsInclude();
   // No explicit employeeId attributes the send to the Automation system employee (id=2); X-Employee-Id is opt-in per call.
   const { current: currentEmployee } = useEmployee();
   const [form, rawDispatch] = useReducer(massMessageReducer, null, () => {
     const platform = isPlatform(launchPlatform) ? launchPlatform
       : forcedAccountId || online ? fallbackPlatform : openPlatform(platformAccounts, fallbackPlatform);
-    return initMassForm(forcedAccountId ?? null, platform, launch);
+    return initMassForm(forcedAccountId ?? null, platform, launch, preset);
   });
   const { touched, dispatch } = useTouched(form, rawDispatch, isMassSeed);
   useEffect(() => {
@@ -103,13 +106,8 @@ export function MassMessageComposer({
   // Funnel steps run server-side per replying fan after the opener; inert on the live OF-queue path.
   const funnelsQ = useFunnels();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const senderIds = useMemo(() => (online ? activeAccounts.map((a) => a.id) : []), [online, activeAccounts]);
-  useOnlineRosters(senderIds);
-  const onlineCountQ = useOnlineSubscribers(online && !allModels ? accountId : null, ONLINE_REFETCH_MS);
-  const onlineCount = onlineCountQ.roster ? onlineCountLabel(onlineCountQ.roster) : null;
   const textRef = useRef<ComposeTextBoxHandle | null>(null);
   const allowRich = useCanOrFallback(allModels ? activeAccounts[0]?.id : accountId, "rich_text");
-  const priceId = useId();
   const funnelSelectId = useId();
 
   const { customLists, ...listsQ } = useFanLists(accountId);
@@ -136,17 +134,22 @@ export function MassMessageComposer({
   const priceToSend = effectivePrice(form);
 
   const sendFrom = massSendFrom(
-    { ...form, launch }, platformAccounts, isIncluded, accountMaySend, launchRow,
+    { ...form, launch }, platformAccounts, include.isIncluded, accountMaySend, launchRow,
   );
+  const onlineTargets = useIdsKey(form.onlineOnly && massFiltersApply(form) ? sendFrom.join("\n") : "");
+  const now = Date.now();
+  const onlineLabel = onlineRostersLabel(useOnlineRosters(onlineTargets, now), now);
 
   const sensitiveHits = useSensitiveHits(isOfHtml(text) ? ofPlainText(text) : text, allModels ? null : accountId);
 
-  const invalid = validateMass(form, {
+  const ctx = {
     broadcastCount: sendFrom.length,
     sensitive: sensitiveHits.length > 0,
     sendNow: granted("send_mass_message"),
     schedule: granted("schedule_mass_message"),
-  });
+  };
+  const invalid = validateMass(form, ctx);
+  const saveInvalid = validateMass(form, ctx, "save");
 
   const latestSend = useRef({ targets: sendFrom, platform: form.platform });
   useLayoutEffect(() => {
@@ -154,10 +157,33 @@ export function MassMessageComposer({
   }, [sendFrom, form.platform]);
 
   const send = useMassSend({
-    form, dispatch: rawDispatch, online, invalid, employeeId: currentEmployee?.id,
+    form, dispatch: rawDispatch, invalid, saveInvalid, employeeId: currentEmployee?.id,
     onClose,
     isEligible: (id) => latestSend.current.platform === form.platform && latestSend.current.targets.includes(id),
   });
+
+  const publishing = useRef(false);
+  const saving = send.isPending && !!send.variables?.later;
+
+  function unchangedTargets(): string[] | null {
+    const current = latestSend.current;
+    if (current.platform !== form.platform) return null;
+    if (current.targets.length !== sendFrom.length || !sendFrom.every((id) => current.targets.includes(id))) return null;
+    return current.targets;
+  }
+
+  async function submit(later: boolean) {
+    if (publishing.current) return;
+    publishing.current = true;
+    try {
+      if (!later && !await ifConfirm(confirmPrompt(form, sendFrom.length))) return;
+      const targets = unchangedTargets();
+      if (!targets) return;
+      await send.mutateAsync({ targets, later }).catch(() => {});
+    } finally {
+      publishing.current = false;
+    }
+  }
 
   function close() {
     if (!send.isPending) onClose();
@@ -173,70 +199,92 @@ export function MassMessageComposer({
     setTimeout(() => textRef.current?.focus(), 0);
   }
 
-  const isPPV = priceToSend > 0;
   const isScheduled = !!schedule;
 
   return (
     <>
       <IfModal
-        title={online ? "New Mass Online message" : "New mass message"}
-        width={722}
+        label="New message"
+        width={1200}
         size="editor"
         onClose={close}
         keyboard={!touched}
-        footer={<>
-          <FanOutStatus
-            progress={progress} verb="Sending" invalid={invalid} error={send.error?.message ?? null} results={results}
-          />
-          <IfButton onClick={onClose} disabled={send.isPending}>
-            {gifFailures ? "Close" : "Cancel"}
-          </IfButton>
-          <IfButton
-            variant="primary"
-            onClick={async () => {
-              if (!await ifConfirm(confirmPrompt(form, sendFrom.length))) return;
-              const current = latestSend.current;
-              if (current.platform !== form.platform) return;
-              if (current.targets.length !== sendFrom.length || !sendFrom.every((id) => current.targets.includes(id))) return;
-              send.mutate(current.targets);
+        header={(
+          <NewMessageHeader
+            type="standard" nav={nav} onClose={onClose} accountId={accountId} touched={touched}
+            sent={locked || !!gifFailures} busy={send.isPending}
+            extra={(
+              <FanOutStatus
+                progress={progress} verb="Sending" invalid={invalid} error={send.error?.message ?? null} results={results}
+              />
+            )}
+            save={{
+              label: "Save",
+              onClick: () => void submit(true),
+              disabled: saveInvalid !== null || (send.isPending && !saving),
+              disabledReason: saveInvalid ?? undefined,
+              pending: saving,
+              pendingLabel: "Saving…",
             }}
-            disabled={send.isPending || invalid !== null}
-            title={invalid ?? undefined}
-          >
-            {send.isPending
-              ? (isScheduled ? "Scheduling…" : "Broadcasting…")
-              : (isScheduled ? "Schedule" : "Broadcast")}
-          </IfButton>
-        </>}
+            publish={{
+              label: "Publish",
+              onClick: () => void submit(false),
+              disabled: invalid !== null || saving,
+              disabledReason: invalid ?? undefined,
+              pending: send.isPending && !saving,
+              pendingLabel: isScheduled ? "Scheduling…" : "Broadcasting…",
+            }}
+          />
+        )}
       >
         <div className="space-y-4">
           {!nativeMass ? (
             <AccountPicker accounts={activeAccounts} value={accountId} onChange={setAccountId} />
           ) : (
             <IncludeModelsChips
-              noun="broadcast" accounts={activeAccounts} allModels={allModels} locked={locked}
+              noun="broadcast" accounts={activeAccounts} allModels={allModels} locked={locked} include={include}
               onAllModels={(on) => dispatch({ type: "setAllModels", on })}
               accountId={accountId} onAccount={setAccountId}
             />
           )}
 
-          <fieldset disabled={locked} className="min-w-0 space-y-4 disabled:opacity-60">
-          <div className="space-y-2">
-            <ComposeTextBox
-              ref={textRef}
-              value={text}
-              onChange={set("text")}
-              placeholder="What's the broadcast?"
-              rows={4}
-              rich={allowRich && form.mode.rich}
-              toolbar={form.mode.toolbar}
-              disabled={locked}
-            />
-            <SensitiveWordWarning hits={sensitiveHits} />
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <EmojiQuickRow onInsert={onEmoji} />
+          <AudiencePanel
+            locked={locked}
+            form={form}
+            dispatch={dispatch}
+            customLists={customLists}
+            listsLoading={listsQ.isLoading}
+            smartLists={smartLists}
+            onlineLabel={onlineLabel}
+            labelExtras={labelExtras}
+          />
+
+          <SchedulingCard
+            disabled={locked}
+            scope={allModels ? "all-models" : accountId}
+            value={schedule}
+            onChange={set("schedule")}
+            blocked={scheduleBlocked ?? undefined}
+            showPicker={!scheduleBlocked || !!schedule || (scheduleGap?.mode === "grey" && scheduleGap.kind === "lacks")}
+            canUnsend={massFiltersApply(form)}
+            unsendAfterHours={form.unsendAfterHours}
+            onUnsendAfterHours={set("unsendAfterHours")}
+            labelExtras={labelExtras}
+          />
+
+          <MessageCard
+            accountId={accountId}
+            text={text}
+            onText={set("text")}
+            textRef={textRef}
+            rich={allowRich && form.mode.rich}
+            toolbar={form.mode.toolbar}
+            onAa={allowRich ? () => dispatch({ type: "aa" }) : undefined}
+            onEmoji={onEmoji}
+            disabled={locked}
+            labelExtras={labelExtras}
+            tools={<>
               <EmojiPickerButton align="left" onInsert={onEmoji} />
-              {allowRich && <AaButton on={form.mode.toolbar} onToggle={() => dispatch({ type: "aa" })} />}
               <GifPickerButton
                 open={gifPickerOpen}
                 onToggle={() => set("gifPickerOpen")(!gifPickerOpen)}
@@ -246,145 +294,70 @@ export function MassMessageComposer({
                 onPick={onPickTemplate}
                 hideImageTemplates
               />
-              {!allModels && (
-                <TagCreatorsPicker
+            </>}
+            below={<>
+              <SensitiveWordWarning hits={sensitiveHits} />
+              {gifPickerOpen && (
+                <GifPickerStrip
                   accountId={accountId}
-                  selected={taggedCreators}
-                  onChange={set("taggedCreators")}
+                  onClose={() => set("gifPickerOpen")(false)}
+                  onPick={(gif) => dispatch({ type: "addGif", gif })}
                 />
               )}
-            </div>
-            {gifPickerOpen && (
-              <GifPickerStrip
-                accountId={accountId}
-                onClose={() => set("gifPickerOpen")(false)}
-                onPick={(gif) => dispatch({ type: "addGif", gif })}
-              />
-            )}
-            {pickedGifs.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
-                <span className="mr-1 text-[12px] text-fg-dim">GIFs</span>
-                {pickedGifs.map((g) => (
-                  <div key={g.id} className="relative w-14 h-14 rounded-md overflow-hidden border border-border bg-bg-elev-1">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={g.thumbUrl} alt={g.title || "GIF"} className="w-full h-full object-cover" />
-                    <button
-                      type="button"
-                      onClick={() => dispatch({ type: "removeGif", id: g.id })}
-                      className="absolute top-0.5 right-0.5 w-6 h-6 md:w-4 md:h-4 rounded-full bg-black/70 text-white grid place-items-center opacity-80 hover:opacity-100"
-                      aria-label="Remove GIF"
-                      title="Remove GIF"
-                    >
-                      <X className="h-3 w-3" aria-hidden />
-                    </button>
-                  </div>
-                ))}
-                <span className="ml-auto text-[12px] text-muted">
-                  {gifNote(form)}
-                </span>
-              </div>
-            )}
-            {!allModels && taggedCreators.length > 0 && (
-              <TaggedCreatorChips selected={taggedCreators} onChange={set("taggedCreators")} />
-            )}
-          </div>
-
-          {!allModels && (
-            <MediaTray
-              accountId={accountId}
-              attached={attached}
-              onChange={set("attached")}
-              onOpenVaultPicker={() => setPickerOpen(true)}
-              price={priceToSend}
-              previewCount={previewCount}
-              onPreviewCountChange={set("previewCount")}
-            />
-          )}
-
-          {!allModels && (
-            <div>
-              <IfLabel htmlFor={priceId}>Price (USD)</IfLabel>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <IfInput
-                  id={priceId}
-                  type="text"
-                  inputMode="decimal"
-                  value={price}
-                  onChange={(e) => set("price")(sanitizePriceInput(e.target.value))}
-                  placeholder="0 (free)"
-                  className="w-40 max-md:text-base"
-                />
-                {isPPV ? (
-                  <span className="inline-flex items-center gap-1 text-[14px] text-warn">
-                    <Lock className="h-3.5 w-3.5" aria-hidden />PPV {fmtPrice(Math.round(priceToSend * 100))}
+              {pickedGifs.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
+                  <span className="mr-1 text-[12px] text-fg-dim">GIFs</span>
+                  {pickedGifs.map((g) => (
+                    <div key={g.id} className="relative w-14 h-14 rounded-md overflow-hidden border border-border bg-bg-elev-1">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={g.thumbUrl} alt={g.title || "GIF"} className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => dispatch({ type: "removeGif", id: g.id })}
+                        className="absolute top-0.5 right-0.5 w-6 h-6 md:w-4 md:h-4 rounded-full bg-black/70 text-white grid place-items-center opacity-80 hover:opacity-100"
+                        aria-label="Remove GIF"
+                        title="Remove GIF"
+                      >
+                        <X className="h-3 w-3" aria-hidden />
+                      </button>
+                    </div>
+                  ))}
+                  <span className="ml-auto text-[12px] text-muted">
+                    {gifNote(form)}
                   </span>
-                ) : (
-                  <span className="text-[14px] text-muted">Free</span>
-                )}
-                {isPPV && (
-                  <label className="flex cursor-pointer select-none items-center gap-2 text-[14px] text-fg">
-                    <input
-                      type="checkbox"
-                      checked={lockedText}
-                      onChange={(e) => set("lockedText")(e.target.checked)}
-                      className="h-4 w-4 accent-accent"
-                    />
-                    Lock the text too (fan must pay to read)
-                  </label>
+                </div>
+              )}
+            </>}
+            paid={allModels ? undefined : {
+              attached, onAttached: set("attached"), onOpenVaultPicker: () => setPickerOpen(true),
+              price, onPrice: set("price"), numericPrice: priceToSend,
+              previewCount, onPreviewCount: set("previewCount"), lockedText, onLockedText: set("lockedText"),
+            }}
+            tags={allModels ? undefined : { selected: taggedCreators, onChange: set("taggedCreators") }}
+            extras={
+              <div>
+                <IfLabel htmlFor={funnelSelectId}>Funnel follow-up{labelExtras && <> <ExtraTag /></>}</IfLabel>
+                <IfNativeSelect
+                  id={funnelSelectId}
+                  value={funnelId ?? ""}
+                  onChange={(e) => set("funnelId")(e.target.value ? Number(e.target.value) : null)}
+                  className="w-full min-w-0"
+                >
+                  <option value="">None (just send the opener)</option>
+                  {(funnelsQ.data ?? []).map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.step_count} step{f.step_count === 1 ? "" : "s"})
+                    </option>
+                  ))}
+                </IfNativeSelect>
+                {funnelId != null && (
+                  <IfHelp>
+                    After this opener lands, the funnel walks its reply / PPV steps per replying fan.
+                  </IfHelp>
                 )}
               </div>
-            </div>
-          )}
-
-          {(!scheduleBlocked || !!schedule || (scheduleGap?.mode === "grey" && scheduleGap.kind === "lacks")) && (
-            <ScheduleField
-              scope={allModels ? "all-models" : accountId}
-              value={schedule}
-              onChange={set("schedule")}
-              blocked={scheduleBlocked ?? undefined}
-            />
-          )}
-
-          <div>
-            <IfLabel htmlFor={funnelSelectId}>Funnel follow-up</IfLabel>
-            <IfNativeSelect
-              id={funnelSelectId}
-              value={funnelId ?? ""}
-              onChange={(e) => set("funnelId")(e.target.value ? Number(e.target.value) : null)}
-              className="w-full min-w-0"
-            >
-              <option value="">None (just send the opener)</option>
-              {(funnelsQ.data ?? []).map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name} ({f.step_count} step{f.step_count === 1 ? "" : "s"})
-                </option>
-              ))}
-            </IfNativeSelect>
-            {funnelId != null && (
-              <IfHelp>
-                After this opener lands, the funnel walks its reply / PPV steps per replying fan.
-              </IfHelp>
-            )}
-          </div>
-
-          <AudiencePanel
-            form={form}
-            dispatch={dispatch}
-            customLists={customLists}
-            listsLoading={listsQ.isLoading}
-            smartLists={smartLists}
+            }
           />
-
-          {online && (
-            <OnlineTargetingPanel
-              form={form}
-              set={set}
-              onlineCount={onlineCount}
-              labelExtras={labelExtras}
-              isScheduled={isScheduled}
-            />
-          )}
-          </fieldset>
 
           {gifFailures && (
             <div role="alert" className="space-y-1 rounded-md border border-border p-3 text-[12px]">

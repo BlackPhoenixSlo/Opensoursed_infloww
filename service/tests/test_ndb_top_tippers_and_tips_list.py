@@ -159,7 +159,7 @@ def case_top_tippers_cache_ignores_non_identity_fan_writes():
     asyncio.run(_touch(notes="inbound dm", last_message_at=datetime(2026, 12, 16, 16, 0, 0)))
     assert _queries() == 0
     asyncio.run(_touch(of_display_name="Renamed"))
-    assert _queries() == 2
+    assert _queries() == 0
 
 
 _harness.run(

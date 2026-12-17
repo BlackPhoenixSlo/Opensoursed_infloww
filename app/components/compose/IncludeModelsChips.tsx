@@ -2,14 +2,14 @@
 
 
 import { CreatorPlatformBadge } from "@/components/shell/PlatformBadge";
-import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
+import type { AllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { IfHelp } from "@/components/ui/infloww";
 import type { AccountMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { AccountPicker } from "./AccountPicker";
 
 export function IncludeModelsChips({
-  noun, accounts, allModels, locked, onAllModels, accountId, onAccount,
+  noun, accounts, allModels, locked, onAllModels, accountId, onAccount, include,
 }: {
   noun: "broadcast" | "post";
   accounts: readonly AccountMeta[];
@@ -18,8 +18,9 @@ export function IncludeModelsChips({
   onAllModels: (on: boolean) => void;
   accountId: string | null;
   onAccount: (id: string) => void;
+  include: Pick<AllModelsInclude, "isIncluded" | "toggle">;
 }) {
-  const { isIncluded, toggle } = useAllModelsInclude();
+  const { isIncluded, toggle } = include;
   const includedCount = accounts.filter((a) => isIncluded(a.id)).length;
   return (
     <>

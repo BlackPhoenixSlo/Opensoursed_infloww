@@ -94,7 +94,7 @@ export function CreatorTable({ creators, cols, ctx, view }: {
                   {creatorName(m)}
                 </td>
                 {cols.map((c) => (
-                  <td key={c.key} role="cell" className={cell}>
+                  <td key={c.key} role="cell" className={cell} title={c.tip?.(m, ctx) || undefined}>
                     {c.v && !readOf(c, ctx)
                       ? <NotWired label={`${creatorName(m)} ${c.title}`} />
                       : cellText(c, m, ctx)}

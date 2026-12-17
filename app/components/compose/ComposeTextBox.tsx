@@ -20,10 +20,12 @@ interface Props {
   rich: boolean;
   toolbar: boolean;
   disabled?: boolean;
+  ariaLabel?: string;
+  maxLength?: number;
 }
 
 export const ComposeTextBox = forwardRef<ComposeTextBoxHandle, Props>(function ComposeTextBox(
-  { value, onChange, placeholder, rows, rich, toolbar, disabled }, ref,
+  { value, onChange, placeholder, rows, rich, toolbar, disabled, ariaLabel, maxLength = OF_TEXT_MAX }, ref,
 ) {
   const ta = useRef<HTMLTextAreaElement | null>(null);
   const ed = useRef<OfRichTextEditorHandle | null>(null);
@@ -38,14 +40,14 @@ export const ComposeTextBox = forwardRef<ComposeTextBoxHandle, Props>(function C
 
   if (rich) {
     return (
-      <OfRichTextEditor ref={ed} value={value} onChange={onChange} placeholder={placeholder} aria-label={placeholder}
-        toolbar={toolbar} maxLength={OF_TEXT_MAX} disabled={disabled}
+      <OfRichTextEditor ref={ed} value={value} onChange={onChange} placeholder={placeholder} aria-label={ariaLabel ?? placeholder}
+        toolbar={toolbar} maxLength={maxLength} disabled={disabled}
         inputClassName={cn("max-md:text-base", rows >= 5 ? "min-h-[7.5rem]" : "min-h-24")} />
     );
   }
   return (
     <IfTextArea ref={ta} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
-      rows={rows} maxLength={OF_TEXT_MAX} className="max-md:text-base" />
+      aria-label={ariaLabel} rows={rows} maxLength={maxLength} className="max-md:text-base" />
   );
 });
 

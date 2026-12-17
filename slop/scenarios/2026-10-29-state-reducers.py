@@ -930,14 +930,14 @@ async def _mass(ctx, page, chk) -> None:
     await page.route(lambda u: urlsplit(u).path == QUEUE, queue)
     await page.route(*giphy)
     await _open_create_message(ctx, page, re.compile(r"^OF mass message"))
-    ta = page.get_by_placeholder("What's the broadcast?")
+    ta = page.get_by_placeholder("Enter your message...")
     await ta.wait_for(timeout=WAIT_MS)
     tpl_btn = page.get_by_title("Insert saved template").first
     await page.wait_for_function("(b) => b && !b.disabled", arg=await tpl_btn.element_handle(), timeout=30_000)
     aid = await page.locator("select:has(option[value])").first.input_value()
-    price = page.get_by_placeholder("0 (free)")
+    price = page.get_by_placeholder("0.00")
     lock = page.get_by_label("Lock the text too (fan must pay to read)")
-    send = page.get_by_role("button", name="Broadcast", exact=True)
+    send = page.get_by_role("button", name="Publish", exact=True)
     clicked: list[str] = []
 
     async def click_if_enabled(draft: str) -> None:
@@ -1094,14 +1094,14 @@ async def _mass_retry(ctx, page, chk) -> None:
 
     await page.route(lambda u: urlsplit(u).path == QUEUE, queue)
     await _open_create_message(ctx, page, re.compile(r"^OF mass message"))
-    ta = page.get_by_placeholder("What's the broadcast?")
+    ta = page.get_by_placeholder("Enter your message...")
     await ta.wait_for(timeout=WAIT_MS)
     all_box = page.get_by_label(re.compile(r"Broadcast from ALL models"))
     await all_box.check(timeout=10_000)
     included = await page.get_by_text(re.compile(r"^\(\d+/\d+ included\)$")).first.inner_text()
     n = int(re.match(r"\((\d+)/", included).group(1))
     await ta.fill(MASS_RETRY_TEXT)
-    send = page.get_by_role("button", name="Broadcast", exact=True)
+    send = page.get_by_role("button", name="Publish", exact=True)
     s0, f0 = len(_statuses(page, QUEUE)), of_hits(500)
     with ctx.of_wire.lock:
         ctx.of_wire.fail.add((failing, OF_QUEUE))
@@ -4725,9 +4725,9 @@ async def _shimmer(ctx, page, chk) -> None:
     await page.route(is_scrub, scrub)
     try:
         await _open_create_message(ctx, page, re.compile(r"^OF mass message"))
-        await page.get_by_placeholder("What's the broadcast?").wait_for(timeout=WAIT_MS)
+        await page.get_by_placeholder("Enter your message...").wait_for(timeout=WAIT_MS)
         await page.locator("select:has(option[value])").first.select_option(label=c1["nickname"])
-        await page.get_by_role("button", name="Add from vault").first.click(timeout=10_000)
+        await page.get_by_role("button", name="Select", exact=True).first.click(timeout=10_000)
         tile = page.locator(f"[data-tile-id='{PICKER_VIDEO}']")
         await tile.hover(timeout=WAIT_MS)
         shimmer = tile.locator(".scrub-shimmer")
@@ -5283,7 +5283,7 @@ async def _rt_mass(ctx, page, browser, aid: str, chk, out) -> None:
     await page.route(is_queue, queue)
     try:
         await _open_create_message(ctx, page, re.compile(r"^OF mass message"))
-        box = page.get_by_placeholder("What's the broadcast?", exact=True)
+        box = page.get_by_placeholder("Enter your message...", exact=True)
         ed = box.and_(page.locator("[contenteditable]"))
         await box.wait_for(timeout=WAIT_MS)
         tpl_btn = page.get_by_title("Insert saved template").first
@@ -5297,7 +5297,7 @@ async def _rt_mass(ctx, page, browser, aid: str, chk, out) -> None:
         res["editor_html"] = await ed.inner_html()
         await _painted(page)
         await ui.shot(ctx, page, "rich-mass-trigger")
-        await page.get_by_role("button", name="Broadcast", exact=True).click(timeout=10_000)
+        await page.get_by_role("button", name="Publish", exact=True).click(timeout=10_000)
         await _until(lambda: len(_wire(ctx, "queue").get(aid, [])) > n_q, 30)
         await page.wait_for_timeout(500)
         await _painted(page)
@@ -5310,7 +5310,7 @@ async def _rt_mass(ctx, page, browser, aid: str, chk, out) -> None:
     phone = await _rt_phone(ctx, browser)
     try:
         await _open_create_message(ctx, phone, re.compile(r"^OF mass message"))
-        box = phone.get_by_placeholder("What's the broadcast?", exact=True)
+        box = phone.get_by_placeholder("Enter your message...", exact=True)
         await box.wait_for(timeout=WAIT_MS)
         tpl_btn = phone.get_by_title("Insert saved template").first
         await phone.wait_for_function("(b) => b && !b.disabled", arg=await tpl_btn.element_handle(), timeout=30_000)

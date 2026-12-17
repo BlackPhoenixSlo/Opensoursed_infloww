@@ -98,9 +98,9 @@ export function useSaveNudgeConfig() {
       qc.setQueryData<NudgeConfigResponse>([KEY, vars.account_id], (old) =>
         old ? { ...old, config: echo.config } : old);
     },
-    onSettled: (_r, _e, vars) => {
+    onSettled: async (_r, _e, vars) => {
+      await qc.invalidateQueries({ queryKey: ["automation-rules", vars.account_id] });
       qc.invalidateQueries({ queryKey: [KEY, vars.account_id] });
-      qc.invalidateQueries({ queryKey: ["automation-rules", vars.account_id] });
     },
   });
 }

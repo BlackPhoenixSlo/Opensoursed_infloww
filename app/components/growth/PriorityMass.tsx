@@ -1,29 +1,40 @@
 "use client";
 
 
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CircleAlert } from "lucide-react";
 
 import { AccountPicker } from "@/components/compose/AccountPicker";
-import { MediaTray } from "@/components/compose/MediaTray";
+import { FanOutResults, FanOutStatus } from "@/components/compose/FanOutResults";
+import { IncludeModelsChips } from "@/components/compose/IncludeModelsChips";
+import { fanOutTargets } from "@/components/compose/fanOut";
+import { massSenders } from "@/components/compose/massSenders";
+import type { MassPreset } from "@/components/compose/massMessageReducer";
+import { ifConfirm } from "@/components/ui/ifConfirm";
+import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
+import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
+import { DEFAULT_PLATFORM } from "@/lib/platformTable";
+import { MessageCard } from "@/components/compose/MessageCard";
 import { isAudienceSeed, useTouched } from "@/components/compose/useTouched";
 import { massExcludeListId } from "@/components/audience/audienceReducer";
-import { ListColumn, SYSTEM_AUDIENCES, SysChip, useFanLists } from "@/components/audience/fanLists";
-import { sanitizePriceInput } from "@/lib/priceInput";
+import { readAllFanLists, useFanLists, type ListsResp } from "@/components/audience/fanLists";
+import { SendToCard } from "@/components/compose/SendToCard";
 import { SensitiveWordWarning } from "@/components/chat/SensitiveWordWarning";
 import { VaultPicker } from "@/components/chat/VaultPicker";
-import { IfButton, IfHelp, IfInput, IfLabel, IfModal, IfTextArea } from "@/components/ui/infloww";
+import { IfButton, IfHelp, IfModal } from "@/components/ui/infloww";
+import { NewMessageHeader, type NewMessageNav } from "./NewMessageHeader";
 import { relay } from "@/lib/relay";
 import { useSensitiveHits } from "@/lib/sensitiveWords";
 import { fmtPrice } from "@/lib/format";
 import {
-  buildPayload, initPriorityMass, launchError, numericPrice as priceOf, priorityMassReducer,
+  allModelsError, buildPayload, initPriorityMass, launchError, numericPrice as priceOf, PRIORITY_LIMITS, priorityLocked,
+  priorityMassReducer,
 } from "./priorityMassForm";
+import { priorityFanOutRound } from "./priorityFanOut";
 
 const ROUTE = "/admin/priority-mass/runs";
-const MAX_RECIPIENTS = 5000;
-const HOURLY_RATE = 300;
-const SUB = "mb-1.5 text-[12px] text-fg-dim";
+const PUBLISH_KEY = ["priority-mass-publish"];
 
 export interface PriorityMassRun {
   id: number;
@@ -46,25 +57,53 @@ export interface PriorityMassRun {
 interface RunsResp { runs: PriorityMassRun[]; max_recipients: number; hourly_rate: number }
 
 const runsKey = (accountId: string | null) => ["priority-mass-runs", accountId ?? ""];
+const runsQuery = (accountId: string | null) => ({
+  queryKey: runsKey(accountId),
+  enabled: !!accountId,
+  queryFn: () => relay.get<RunsResp>(`${ROUTE}?account_id=${encodeURIComponent(accountId!)}`),
+});
 
-export function paceLine(hourly = HOURLY_RATE, max = MAX_RECIPIENTS): string {
+export function paceLine(hourly: number = PRIORITY_LIMITS.hourlyRate, max: number = PRIORITY_LIMITS.maxRecipients): string {
   return `One direct message per fan, in their priority inbox: up to about ${hourly} fans an hour, at most ${max.toLocaleString("en-US")} fans.`;
 }
 
-export function PriorityMassComposer({ open, onClose, initialAccountId = null }: {
+export function PriorityBanner({ max = PRIORITY_LIMITS.maxRecipients, hourly = PRIORITY_LIMITS.hourlyRate }: {
+  max?: number;
+  hourly?: number;
+}) {
+  const n = max.toLocaleString("en-US");
+  return (
+    <div role="note" className="flex items-start gap-3 rounded-md border border-warn/40 bg-warn/10 px-4 py-3 text-[14px] text-fg">
+      <CircleAlert aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-warn" />
+      <ul className="list-disc space-y-1 pl-4">
+        <li>Each priority mass message can be sent to a maximum of {n} fans. If there are more than {n} fans on your list, only {n} fans will receive the message.</li>
+        <li>Up to {hourly.toLocaleString("en-US")} messages an hour can be sent to priority inboxes of fans from each Creator.</li>
+      </ul>
+    </div>
+  );
+}
+
+export function PriorityMassComposer({ open, onClose, initialAccountId = null, nav, preset }: {
   open: boolean;
   onClose: () => void;
   initialAccountId?: string | null;
+  nav?: NewMessageNav;
+  preset?: MassPreset;
 }) {
   const qc = useQueryClient();
-  const [form, rawDispatch] = useReducer(priorityMassReducer, initialAccountId, initPriorityMass);
+  const [form, rawDispatch] = useReducer(priorityMassReducer, null, () => initPriorityMass(initialAccountId, preset));
   const { touched, dispatch } = useTouched(form, rawDispatch, isAudienceSeed);
-  const { accountId, includes, excludes, text, attached, price, previewCount, lockedText } = form;
+  const { accountId, includes, excludes, text, attached, price, previewCount, lockedText, allModels, progress, results } = form;
+  const platformAccounts = useUngroupedPlatformAccounts();
+  const senders = useMemo(() => massSenders(platformAccounts, DEFAULT_PLATFORM), [platformAccounts]);
+  const include = useAllModelsInclude();
+  const includedIds = senders.filter((a) => include.isIncluded(a.id)).map((a) => a.id);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { customLists, isLoading, data: lists, isFetching } = useFanLists(accountId);
   const sensitiveHits = useSensitiveHits(text, accountId);
   const numericPrice = priceOf(form);
+  const limits = useQuery({ ...runsQuery(accountId), enabled: open && !!accountId }).data;
 
   useEffect(() => {
     if (!accountId || !lists || isFetching) return;
@@ -77,112 +116,108 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null }:
   const listsFailed = !!accountId && !lists && !isFetching;
 
   const send = useMutation({
-    mutationFn: () => relay.post<PriorityMassRun>(ROUTE, buildPayload(form), { cellAccountId: accountId }),
-    onSuccess: () => {
+    mutationKey: PUBLISH_KEY,
+    mutationFn: async (): Promise<boolean> => {
+      if (allModels) {
+        const round = await priorityFanOutRound(form, includedIds, {
+          runs: async (aid) => (await qc.fetchQuery({ ...runsQuery(aid), staleTime: 0 })).runs,
+          lists: (aid) => readAllFanLists((p) => relay.get<ListsResp>(p, { accountId: aid }), true),
+          post: (aid, body) => relay.post<PriorityMassRun>(ROUTE, body, { cellAccountId: aid }),
+          confirm: ifConfirm,
+          dispatch: rawDispatch,
+        });
+        round?.filter((r) => r.ok).forEach((r) => qc.invalidateQueries({ queryKey: runsKey(r.accountId) }));
+        return !!round?.every((r) => r.ok);
+      }
+      await relay.post<PriorityMassRun>(ROUTE, buildPayload(form), { cellAccountId: accountId });
       qc.invalidateQueries({ queryKey: runsKey(accountId) });
-      onClose();
+      return true;
     },
+    onSuccess: (done) => { if (done) onClose(); },
     onError: (e) => setError((e as Error).message),
   });
 
   function launch() {
-    const why = launchError(form, sensitiveHits.length > 0);
+    if (qc.isMutating({ mutationKey: PUBLISH_KEY }) > 0) return;
+    const why = allModels
+      ? allModelsError(form, sensitiveHits.length > 0, fanOutTargets(results, includedIds).length)
+      : launchError(form, sensitiveHits.length > 0);
     setError(why);
     if (!why) send.mutate();
   }
 
   if (!open) return null;
-  const close = () => { if (!send.isPending) onClose(); };
+  const busy = send.isPending;
+  const sent = priorityLocked(form);
+  const locked = sent || busy;
+  const close = () => { if (!busy) onClose(); };
   return (
     <>
       <IfModal
-        title="Priority mass message"
-        width={722}
+        label="New message"
+        width={1200}
         size="editor"
         onClose={close}
-        // Escape never drops a touched draft; × and Cancel still close.
+        // Escape never drops a touched draft; × still closes.
         keyboard={!touched}
-        footer={<>
-          <IfButton onClick={onClose} disabled={send.isPending}>Cancel</IfButton>
-          <IfButton variant="primary" onClick={launch} disabled={send.isPending || !seeded}
-            title={seeded ? undefined : listsFailed
-              ? "Couldn't load the Creator's lists — reopen to retry"
-              : "Loading the Creator's lists…"}>
-            {send.isPending ? "Starting…" : "Send"}
-          </IfButton>
-        </>}
+        header={(
+          <NewMessageHeader
+            type="priority" nav={nav} onClose={onClose} accountId={accountId} touched={touched} sent={sent} busy={busy}
+            error={error}
+            extra={allModels && <FanOutStatus progress={progress} verb="Starting" invalid={null} error={null} results={results} />}
+            publish={{
+              label: "Publish",
+              onClick: launch,
+              disabled: !seeded,
+              disabledReason: listsFailed ? "Couldn't load the Creator's lists — reopen to retry" : "Loading the Creator's lists…",
+              pending: busy,
+              pendingLabel: "Starting…",
+            }}
+          />
+        )}
       >
         <div className="space-y-4">
-          <IfHelp className="mt-0">{paceLine()}</IfHelp>
-          <AccountPicker value={accountId} onChange={(id) => dispatch({ type: "setAccount", id })} />
-          <div className="space-y-2">
-            <IfTextArea
-              aria-label="Message"
-              value={text}
-              onChange={(e) => dispatch({ type: "setText", text: e.target.value })}
-              placeholder="Hey {name}…"
-              rows={4}
-              maxLength={2000}
-              className="max-md:text-base"
-            />
-            <SensitiveWordWarning hits={sensitiveHits} />
-          </div>
-          <MediaTray
-            accountId={accountId}
-            attached={attached}
-            onChange={(m) => dispatch({ type: "setAttached", attached: m })}
-            onOpenVaultPicker={() => setPickerOpen(true)}
-            price={numericPrice}
-            previewCount={previewCount}
-            onPreviewCountChange={(n) => dispatch({ type: "setPreviewCount", n })}
+          <PriorityBanner max={limits?.max_recipients} hourly={limits?.hourly_rate} />
+          <IncludeModelsChips
+            noun="broadcast" accounts={senders} allModels={allModels} locked={locked} include={include}
+            onAllModels={(on) => dispatch({ type: "setAllModels", on })}
+            accountId={accountId} onAccount={(id) => dispatch({ type: "setAccount", id })}
           />
-          <div>
-            <IfLabel htmlFor="pm-price">Price (USD)</IfLabel>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <IfInput
-                id="pm-price"
-                type="text"
-                inputMode="decimal"
-                value={price}
-                onChange={(e) => dispatch({ type: "setPrice", price: sanitizePriceInput(e.target.value) })}
-                placeholder="0 (free)"
-                className="w-40 max-md:text-base"
-              />
-              {numericPrice > 0 && (
-                <label className="flex cursor-pointer select-none items-center gap-2 text-[14px] text-fg">
-                  <input type="checkbox" checked={lockedText} onChange={(e) => dispatch({ type: "setLockedText", on: e.target.checked })}
-                    className="h-4 w-4 accent-accent" />
-                  Lock the text too (fan must pay to read)
-                </label>
-              )}
-            </div>
+          <div className="space-y-1">
+            <SendToCard
+              customLists={allModels ? [] : customLists}
+              listsLoading={isLoading}
+              includes={includes}
+              excludes={excludes}
+              onToggleSystem={(id) => dispatch({ type: "toggleInclude", id })}
+              onToggleInclude={(id) => dispatch({ type: "toggleInclude", id })}
+              onToggleExclude={(id) => dispatch({ type: "toggleExclude", id })}
+              disabled={locked}
+            />
+            <IfHelp>
+              Skipped: fans messaged in the last 6 hours, fans who wrote in the last 2 hours, and your exclusion lists.
+            </IfHelp>
           </div>
-          <div className="space-y-3">
-            <div>
-              <IfLabel required>Audience</IfLabel>
-              <div className="flex flex-wrap gap-1.5">
-                {SYSTEM_AUDIENCES.map((b) => (
-                  <SysChip key={b.id} state={includes.has(b.id) ? "in" : "off"} onClick={() => dispatch({ type: "toggleInclude", id: b.id })} label={b.label} />
-                ))}
-              </div>
-              <IfHelp>
-                Skipped: fans messaged in the last 6 hours, fans who wrote in the last 2 hours, and your exclusion lists.
-              </IfHelp>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <div className={SUB}>Custom lists — include</div>
-                <ListColumn lists={customLists} loading={isLoading} selected={includes}
-                  onToggle={(id) => dispatch({ type: "toggleInclude", id })} emptyLabel="No custom lists." />
-              </div>
-              <div>
-                <div className={SUB}>Custom lists — exclude</div>
-                <ListColumn lists={customLists} loading={isLoading} selected={excludes}
-                  onToggle={(id) => dispatch({ type: "toggleExclude", id })} emptyLabel="—" />
-              </div>
-            </div>
-          </div>
-          {error && <div role="alert" className="text-[14px] text-err">{error}</div>}
+          <MessageCard
+            accountId={accountId}
+            text={text}
+            onText={(v) => dispatch({ type: "setText", text: v })}
+            maxLength={2000}
+            below={<SensitiveWordWarning hits={sensitiveHits} />}
+            paid={allModels ? undefined : {
+              attached, onAttached: (m) => dispatch({ type: "setAttached", attached: m }),
+              onOpenVaultPicker: () => setPickerOpen(true),
+              price, onPrice: (v) => dispatch({ type: "setPrice", price: v }), numericPrice,
+              previewCount, onPreviewCount: (n) => dispatch({ type: "setPreviewCount", n }),
+              lockedText, onLockedText: (on) => dispatch({ type: "setLockedText", on }),
+            }}
+          />
+          {results && (
+            <FanOutResults
+              results={results} noun="priority message" locked={locked} busy={busy}
+              onStartOver={() => dispatch({ type: "discardResults" })}
+            />
+          )}
         </div>
       </IfModal>
       <VaultPicker
@@ -208,12 +243,10 @@ const STATUS_LABEL: Record<PriorityMassRun["status"], string> = {
 export function PriorityMassRuns() {
   const qc = useQueryClient();
   const [accountId, setAccountId] = useState<string | null>(null);
-  const q = useQuery<RunsResp>({
-    queryKey: runsKey(accountId),
-    enabled: !!accountId,
+  const q = useQuery({
+    ...runsQuery(accountId),
     // eslint-disable-next-line local/no-fixed-polling -- run progress is worker-written, no SSE event (TODO verify: poll only while a run is live)
     refetchInterval: 30_000,
-    queryFn: () => relay.get<RunsResp>(`${ROUTE}?account_id=${encodeURIComponent(accountId!)}`),
   });
   const act = useMutation({
     mutationFn: ({ id, verb, accountId }: { id: number; verb: "cancel" | "resume"; accountId: string }) =>

@@ -12,6 +12,7 @@ import { useAccounts } from "@/hooks/useAccounts";
 import type { AccountMeta } from "@/lib/relay";
 import { accountPlatform } from "@/lib/platform";
 import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivity";
+import { NSS_KEYS, nssPct, nssTip } from "@/components/home/newSubsSpent";
 import {
   fetchPerModelCardsRefresh,
   useAccountProfile,
@@ -19,6 +20,7 @@ import {
   useOfNewFans,
   usePerModel,
   type ModelCardSnapshotData,
+  type NewSubsSpent,
   type OfProfile,
   type PerModelRow,
   type PerModelResp,
@@ -435,7 +437,30 @@ function ModelCardView({
         <Kpi label="Messages"    value={fmtInt(m.messages_sent)} />
         <Kpi label="PPVs sold"   value={fmtInt(m.ppv_conversions)} />
       </dl>
+      {m.new_subs_spent && <NewSubsSpentRow nss={m.new_subs_spent} />}
     </Card>
+  );
+}
+
+function NewSubsSpentRow({ nss }: { nss: NewSubsSpent }) {
+  return (
+    <div data-new-subs-spent className="pt-2 border-t border-border">
+      <div className="text-[11px] uppercase tracking-wide text-fg-dim">New subs → spent</div>
+      <dl className="grid grid-cols-4 gap-2 mt-1">
+        {NSS_KEYS.map((k) => {
+          const w = nss[k];
+          return (
+            <div key={k} title={nssTip(nss, k)} className="min-w-0">
+              <dt className="text-[10px] text-fg-dim">{k}</dt>
+              <dd className={cn("text-xs font-medium tabular-nums truncate", w ? "text-fg" : "text-fg-dim")}>
+                {w ? `${w.subs.spent}/${w.subs.n}` : "…"}
+              </dd>
+              <dd className="text-[10px] tabular-nums text-fg-dim truncate">{w ? nssPct(w.subs) : "collecting"}</dd>
+            </div>
+          );
+        })}
+      </dl>
+    </div>
   );
 }
 

@@ -1,11 +1,20 @@
-import type { VaultMedia } from "@/lib/relay";
+import { parseUtc } from "@/lib/format";
+import { RelayError, type VaultMedia } from "@/lib/relay";
 import { SENSITIVE_BLOCK_MESSAGE } from "@/lib/sensitiveWords";
 import {
-  audienceError, audienceReducer, buildAudiencePayload, initAudience,
+  audienceError, audienceReducer, buildAudiencePayload, initAudience, resetAudience,
   type AudienceAction, type AudienceState,
 } from "@/components/audience/audienceReducer";
+import { SYSTEM_AUDIENCES, type FanList } from "@/components/audience/fanLists";
+import {
+  fanOutLocked, fanOutReducer, initFanOut, noTargetsReason, type FanOutAction, type FanOutState,
+} from "@/components/compose/fanOut";
 
-export interface PriorityMassState extends AudienceState {
+export const PRIORITY_LIMITS = { maxRecipients: 5000, hourlyRate: 300 } as const;
+
+export interface PriorityMassState extends AudienceState, FanOutState {
+  allModels: boolean;
+  unsure: Record<string, number>;
   text: string;
   attached: VaultMedia[];
   price: string;
@@ -19,14 +28,44 @@ export type PriorityMassAction =
   | { type: "setAttached"; attached: VaultMedia[] }
   | { type: "setPrice"; price: string }
   | { type: "setPreviewCount"; n: number }
-  | { type: "setLockedText"; on: boolean };
+  | { type: "setLockedText"; on: boolean }
+  | { type: "setAllModels"; on: boolean }
+  | { type: "idle" }
+  | { type: "unsure"; id: string; at: number }
+  | FanOutAction;
 
-export function initPriorityMass(accountId: string | null): PriorityMassState {
-  return { ...initAudience(accountId), text: "", attached: [], price: "", previewCount: 0, lockedText: false };
+export function initPriorityMass(accountId: string | null, preset: { allModels?: boolean } = {}): PriorityMassState {
+  const s: PriorityMassState = {
+    ...initAudience(accountId), ...initFanOut(), allModels: false, unsure: {},
+    text: "", attached: [], price: "", previewCount: 0, lockedText: false,
+  };
+  return preset.allModels ? priorityMassReducer(s, { type: "setAllModels", on: true }) : s;
 }
 
 export function priorityMassReducer(s: PriorityMassState, a: PriorityMassAction): PriorityMassState {
   switch (a.type) {
+    case "progress":
+      return fanOutReducer(s, a);
+    case "results": {
+      const ok = new Set(a.v.filter((r) => r.ok).map((r) => r.accountId));
+      return { ...fanOutReducer(s, a), unsure: Object.fromEntries(Object.entries(s.unsure).filter(([id]) => !ok.has(id))) };
+    }
+    case "discardResults": {
+      const next = fanOutReducer(s, a);
+      return next === s ? s : { ...next, unsure: {} };
+    }
+    case "unsure":
+      return a.id in s.unsure ? s : { ...s, unsure: { ...s.unsure, [a.id]: a.at } };
+    case "idle":
+      return s.progress === null ? s : { ...s, progress: null };
+  }
+  if (priorityLocked(s)) return s;
+  switch (a.type) {
+    case "setAllModels":
+      if (a.on === s.allModels) return s;
+      return resetAudience(a.on
+        ? { ...s, ...initFanOut(), allModels: true, accountId: null, attached: [], previewCount: 0, price: "", lockedText: false }
+        : { ...s, ...initFanOut(), allModels: false });
     case "setText": return { ...s, text: a.text };
     case "setAttached": return { ...s, attached: a.attached };
     case "setPrice": return { ...s, price: a.price };
@@ -38,6 +77,18 @@ export function priorityMassReducer(s: PriorityMassState, a: PriorityMassAction)
     }
     default: return audienceReducer(s, a);
   }
+}
+
+export const priorityLocked = (s: PriorityMassState): boolean => fanOutLocked(s) || Object.keys(s.unsure).length > 0;
+
+export const RUN_CLOCK_SKEW_MS = 10 * 60_000;
+
+export const unsureFailure = (e: unknown): boolean =>
+  !(e instanceof RelayError && e.status >= 400 && e.status < 500);
+
+export function tookRun(run: { text: string; created_at: string }, text: string, since: number): boolean {
+  const at = parseUtc(run.created_at)?.getTime();
+  return run.text === text && at !== undefined && at >= since - RUN_CLOCK_SKEW_MS;
 }
 
 export const numericPrice = (s: Pick<PriorityMassState, "price">): number => Number(s.price) || 0;
@@ -63,4 +114,41 @@ export function buildPayload(s: PriorityMassState) {
     locked_text: price > 0 && s.lockedText,
     ...buildAudiencePayload(s),
   };
+}
+
+const SYSTEM_IDS = new Set(SYSTEM_AUDIENCES.map((a) => a.id));
+
+export function creatorPayload(s: PriorityMassState, accountId: string, excludeListId: string | null) {
+  return {
+    account_id: accountId,
+    text: s.text.trim(),
+    media_files: [],
+    previews: [],
+    price: 0,
+    locked_text: false,
+    user_lists: [...s.includes].filter((id) => SYSTEM_IDS.has(id)),
+    excluded_user_lists: excludeListId ? [excludeListId] : [],
+  };
+}
+
+export function recipientEstimate(includes: ReadonlySet<string>, lists: readonly FanList[]): number | null {
+  let n = 0;
+  for (const id of includes) {
+    if (!SYSTEM_IDS.has(id)) continue;
+    const count = lists.find((l) => String(l.id) === id)?.usersCount;
+    if (typeof count !== "number") return null;
+    n += count;
+  }
+  return Math.min(n, PRIORITY_LIMITS.maxRecipients);
+}
+
+export function allModelsError(s: PriorityMassState, sensitive: boolean, targets: number): string | null {
+  if (sensitive) return SENSITIVE_BLOCK_MESSAGE;
+  if (targets === 0) return noTargetsReason(s.results);
+  if (!s.text.trim()) return "Add a text.";
+  return audienceError(s);
+}
+
+export function allModelsConfirm(creators: number, fans: number): string {
+  return `Send a priority message from ${creators} Creator${creators === 1 ? "" : "s"} to about ${fans.toLocaleString("en-US")} fans?`;
 }

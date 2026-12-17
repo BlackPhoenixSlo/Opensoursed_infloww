@@ -169,25 +169,34 @@ it("rebuilds offsets from the preceding refetched page after a partial answer", 
 });
 
 it("paints healthy cold seed rows and clears their fallback warning after inbox recovery", async () => {
-  const row = { __accountId: "10", withUser: { id: 11 } };
-  get.mockImplementation(async (path, ctx, signal) => {
-    if (path === "/auth/cells") return {
-      actor: "test", grant_gen: 1, placement_gen: 1, cells: ["a", "b"],
-      accounts: accounts.map(({ id, platform }, i) => ({ account_id: id, platform, cell: i ? "b" : "a" })),
-    } as never;
-    if (ctx?.cellId === "a") return { list: [row] } as never;
-    return new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
-  });
-  const hook = renderHook(() => ({ seed: useRecentChatsLocal(), grey: useGreyAccounts(), loading: useLoadingAccounts() }),
-    { wrapper });
-  await waitFor(() => expect(hook.result.current.seed.rows).toEqual([row]), { timeout: 2_000 });
-  expect([[...hook.result.current.grey], [...hook.result.current.loading]]).toEqual([[], ["20"]]);
-  await waitFor(() => expect([[...hook.result.current.grey], [...hook.result.current.loading]]).toEqual([["20"], []]),
-    { timeout: 4_000 });
-  await act(async () => {
-    await askCells(await loadCellMap(), ["20"], undefined, async () => ({ value: null, partial: [] }));
-  });
-  expect([...hook.result.current.grey]).toEqual([]);
+  vi.useFakeTimers();
+  try {
+    const row = { __accountId: "10", withUser: { id: 11 } };
+    get.mockImplementation(async (path, ctx, signal) => {
+      if (path === "/auth/cells") return {
+        actor: "test", grant_gen: 1, placement_gen: 1, cells: ["a", "b"],
+        accounts: accounts.map(({ id, platform }, i) => ({ account_id: id, platform, cell: i ? "b" : "a" })),
+      } as never;
+      if (ctx?.cellId === "a") return { list: [row] } as never;
+      return new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+    });
+    const hook = renderHook(() => ({ seed: useRecentChatsLocal(), grey: useGreyAccounts(), loading: useLoadingAccounts() }),
+      { wrapper });
+    for (let i = 0; i < 4; i++) await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(hook.result.current.seed.rows).toEqual([row]);
+    expect([[...hook.result.current.grey], [...hook.result.current.loading]]).toEqual([[], ["20"]]);
+    await act(() => vi.advanceTimersByTimeAsync(2_500));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect([[...hook.result.current.grey], [...hook.result.current.loading]]).toEqual([["20"], []]);
+    await act(async () => {
+      await askCells(await loadCellMap(), ["20"], undefined, async () => ({ value: null, partial: [] }));
+    });
+    expect([...hook.result.current.grey]).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 }, 8_000);
 
 const cellsMap = {
@@ -251,20 +260,24 @@ it("All-inbox resync leaves a marked Creator out of the head read and the tail r
 });
 
 it("keeps bundle rows when a direct Creator read outlasts the cell deadline", async () => {
-  get.mockImplementation(async (path) => {
-    if (path === "/auth/cells") return cellsMap as never;
-    if (path.startsWith("/admin/screens/inbox")) return {
-      answers: [
-        { accountId: "10", read: "chats", body: { list: [{ withUser: { id: 11 } }], hasMore: false } },
-        { accountId: "20", read: "*", status: 404, detail: "Not on this screen" },
-      ],
-    } as never;
-    if (path.startsWith("/api/of/v2/chats")) return new Promise<never>(() => {});
-    if (path.startsWith("/admin/fans/") || path.startsWith("/api/of/v2/users/list")) return {} as never;
-    throw new Error(path);
-  });
-  const hook = renderHook(() => useChatList(), { wrapper });
-  await waitFor(() => {
+  vi.useFakeTimers();
+  try {
+    get.mockImplementation(async (path) => {
+      if (path === "/auth/cells") return cellsMap as never;
+      if (path.startsWith("/admin/screens/inbox")) return {
+        answers: [
+          { accountId: "10", read: "chats", body: { list: [{ withUser: { id: 11 } }], hasMore: false } },
+          { accountId: "20", read: "*", status: 404, detail: "Not on this screen" },
+        ],
+      } as never;
+      if (path.startsWith("/api/of/v2/chats")) return new Promise<never>(() => {});
+      if (path.startsWith("/admin/fans/") || path.startsWith("/api/of/v2/users/list")) return {} as never;
+      throw new Error(path);
+    });
+    const hook = renderHook(() => useChatList(), { wrapper });
+    for (let i = 0; i < 4; i++) await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    await act(() => vi.advanceTimersByTimeAsync(0));
     expect([[...hook.result.current.grey], [...hook.result.current.loading]]).toEqual([[], ["20"]]);
     expect(client.getQueryCache().findAll({ queryKey: ["chats"] }).map((q) => q.state.data))
       .toContainEqual(expect.objectContaining({
@@ -273,7 +286,9 @@ it("keeps bundle rows when a direct Creator read outlasts the cell deadline", as
           missing: ["20"],
         })],
       }));
-  }, { timeout: 4_500 });
+  } finally {
+    vi.useRealTimers();
+  }
 }, 6_000);
 
 it("one Creator's view never greys on other Creators' trouble", async () => {

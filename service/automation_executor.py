@@ -109,6 +109,8 @@ _CELLS = bool(os.environ.get("OI_CELL_MAP"))
 log = logging.getLogger("of-relay.automation")
 
 _TICK_INTERVAL_S = 30
+_WAKE_MIN_GAP_S = 1.0
+_HOUSEKEEPING_GAP_S = 10.0
 _MAX_CONCURRENT_RUNS = lane_config.resolve("AUTOMATION_MAX_CONCURRENT_RUNS", 4)
 _MAX_CONCURRENT_BULK = lane_config.resolve("AUTOMATION_MAX_CONCURRENT_BULK", 2)
 _OPERATOR_RESERVED_BULK = 1
@@ -155,12 +157,28 @@ def kind_priority(kind: str) -> int:
 
 
 _wake_event: asyncio.Event | None = None
+_urgent_wake_event: asyncio.Event | None = None
+_urgent_wake = False
 
 
-def wake_supervisor() -> None:
+def wake_supervisor(*, urgent: bool = False) -> None:
+    global _urgent_wake
+    if urgent:
+        _urgent_wake = True
+        uev = _urgent_wake_event
+        if uev is not None:
+            uev.set()
     ev = _wake_event
     if ev is not None:
         ev.set()
+
+
+def mark_operator_wake() -> None:
+    global _urgent_wake
+    _urgent_wake = True
+    uev = _urgent_wake_event
+    if uev is not None:
+        uev.set()
 
 
 _poked: set[tuple[str, str]] = set()
@@ -168,7 +186,7 @@ _poked: set[tuple[str, str]] = set()
 
 def poke_rule(account_id: Any, kind: str) -> None:
     _poked.add((str(account_id), canonical_kind(kind)))
-    wake_supervisor()
+    wake_supervisor(urgent=True)
 
 
 _run_sem: run_slot.SlotPool | None = None
@@ -998,7 +1016,7 @@ async def _reconcile_orphans() -> None:
         jobs = await s.execute(update(ScheduledJob).where(*running).values(status="pending"))
         runs = await s.execute(
             update(AutomationRun)
-            .where(AutomationRun.status == "running", *_owned_only(AutomationRun.account_id))
+            .where(text("automation_runs.status = 'running'"), *_owned_only(AutomationRun.account_id))
             .values(status="error", completed_at=now,
                     error_text="interrupted (relay restart)")
         )
@@ -1053,28 +1071,30 @@ async def _size_bulk_slots(pool: run_slot.SlotPool) -> None:
                       "automation_bulk_slots_resized")
 
 
-async def _drain_due_jobs_once() -> None:
+async def _drain_due_jobs_once(*, housekeeping: bool = True) -> tuple[bool, bool]:
     if send_ops.paused():
-        return
+        return False, False
     notes: _HoldNotes = {}
-    try:
-        await _materialize_due_rules(notes)
-    except Exception:
-        log.warning("automation_rule_materialize_failed", exc_info=True)
-    try:
-        await _sweep_expired_leases()
-    except Exception:
-        log.warning("automation_lease_sweep_failed", exc_info=True)
+    if housekeeping:
+        try:
+            await _materialize_due_rules(notes)
+        except Exception:
+            log.warning("automation_rule_materialize_failed", exc_info=True)
+        try:
+            await _sweep_expired_leases()
+        except Exception:
+            log.warning("automation_lease_sweep_failed", exc_info=True)
 
-    global _session_probe_task
-    if _session_probe_task is None or _session_probe_task.done():
-        _session_probe_task = asyncio.create_task(_probe_dead_sessions())
+        global _session_probe_task
+        if _session_probe_task is None or _session_probe_task.done():
+            _session_probe_task = asyncio.create_task(_probe_dead_sessions())
 
     pairs = await _due_job_pairs(notes)
     if notes:
         await _record_hold_notes(notes)
     if not pairs:
-        return
+        return False, False
+    has_operator = any(p.operator for p in pairs)
 
     served = dict(_last_served)
 
@@ -1124,11 +1144,15 @@ async def _drain_due_jobs_once() -> None:
         t = asyncio.create_task(_one(sp.account_id, sp.kind, sp.operator, sp.bulk, key, sp.kind in per_fan))
         _inflight_tasks.add(t)
         t.add_done_callback(_inflight_tasks.discard)
+    return True, has_operator
 
 
 async def automation_supervisor() -> None:
-    global _wake_event
+    import read_cache
+
+    global _wake_event, _urgent_wake_event, _urgent_wake
     _wake_event = asyncio.Event()
+    _urgent_wake_event = asyncio.Event()
     log.info(
         "automation_supervisor_started tick=%ds max_concurrent=%d",
         _TICK_INTERVAL_S, _MAX_CONCURRENT_RUNS,
@@ -1137,18 +1161,52 @@ async def automation_supervisor() -> None:
         await _reconcile_orphans()
     except Exception:
         log.warning("reconcile_orphans_failed", exc_info=True)
+    last_housekeeping = 0.0
+    last_rules_stamp: tuple | None = None
+    last_wake_cycle = 0.0
+    last_had_pairs = False
+    last_had_operator = False
     while True:
         try:
             cycle_started = time.monotonic()
-            await _drain_due_jobs_once()
+            _wake_event.clear()
+            _urgent_wake_event.clear()
+            _urgent_wake = False
+            rules_stamp = read_cache.stamp(("automation_rules",))
+            need_housekeeping = (
+                last_housekeeping == 0.0
+                or bool(_poked)
+                or rules_stamp != last_rules_stamp
+                or (cycle_started - last_housekeeping) >= _HOUSEKEEPING_GAP_S
+            )
+            last_had_pairs, last_had_operator = await _drain_due_jobs_once(housekeeping=need_housekeeping)
+            if need_housekeeping:
+                last_housekeeping = time.monotonic()
+                last_rules_stamp = rules_stamp
             elapsed = time.monotonic() - cycle_started
+            woken = False
             try:
                 await asyncio.wait_for(
                     _wake_event.wait(), timeout=max(0.0, _TICK_INTERVAL_S - elapsed)
                 )
+                woken = True
             except asyncio.TimeoutError:
                 pass
-            _wake_event.clear()
+            if woken and _WAKE_MIN_GAP_S > 0:
+                now_m = time.monotonic()
+                if (
+                    not _poked
+                    and not _urgent_wake
+                    and not last_had_operator
+                    and (last_had_pairs or (now_m - last_wake_cycle) < _WAKE_MIN_GAP_S)
+                ):
+                    gap = _WAKE_MIN_GAP_S - (now_m - cycle_started)
+                    if gap > 0:
+                        try:
+                            await asyncio.wait_for(_urgent_wake_event.wait(), timeout=gap)
+                        except asyncio.TimeoutError:
+                            pass
+                last_wake_cycle = time.monotonic()
         except asyncio.CancelledError:
             return
         except Exception:

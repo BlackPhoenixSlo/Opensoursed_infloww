@@ -579,8 +579,15 @@ async def _amber_refresh(aid: str) -> int | None:
 
 
 async def fold_restored_windows() -> int:
+    from automations._common import warm_of_restricted_ids
+    candidates = [
+        str(a["id"]) for a in account_registry.list_accounts()
+        if provisional_window(str(a["id"])) is not None and str(a["id"]) not in _amber_ctx
+    ]
+    if candidates:
+        await warm_of_restricted_ids(candidates)
     n = 0
-    for aid in (str(a["id"]) for a in account_registry.list_accounts()):
+    for aid in candidates:
         if provisional_window(aid) is None or aid in _amber_ctx:
             continue
         try:
@@ -846,6 +853,8 @@ async def admin_accounts_roster_counts(
         counts = {bust: value} if value is not None else {}
         return _roster_answer(counts, await _group_counts(counts), response=response)
 
+    from automations._common import warm_of_restricted_ids
+    await warm_of_restricted_ids(ids)
     pairs = await asyncio.gather(*[_served(a) for a in ids])
     counts = {aid: c for aid, c in pairs if c is not None}
     return _roster_answer(counts, await _group_counts(counts),

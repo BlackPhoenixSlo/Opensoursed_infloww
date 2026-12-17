@@ -156,14 +156,14 @@ class _RulesRefused(Exception):
 
 
 async def _resolve_smart_list(smart_list_id, account_id: str) -> list[int]:
-    from smart_lists_api import _load_normalised_fans, resolve
+    from smart_lists_api import resolve_fan_ids
     rules = await _owned_rules(smart_list_id, account_id)
     if rules is None:
         return []
     if reason := rules_refusal(platforms.for_account(str(account_id)), rules):
         raise _RulesRefused(reason)
-    fans = await _load_normalised_fans(account_id, rules)
-    return resolve(rules, fans)
+    ids, _, _ = await resolve_fan_ids(account_id, rules)
+    return ids
 
 
 async def _resolve_targets(account_id: str, targets: dict, cap: int) -> list[int]:

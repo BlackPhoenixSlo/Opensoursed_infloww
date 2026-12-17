@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  initView, newMessageView, viewTypes,
+  type NewMessageView, type ViewAction,
+} from "@/components/growth/newMessageView";
+
+const V = (over: Partial<NewMessageView> = {}): NewMessageView => ({ ...initView, ...over });
+const OPEN = V({ type: "standard", accountId: "a1" });
+
+describe("newMessageView", () => {
+  const cases: Array<[string, NewMessageView, ViewAction, NewMessageView]> = [
+    ["next opens the picked type for the Creator", V(),
+      { type: "next", mode: "priority", accountId: "a1" }, V({ type: "priority", accountId: "a1" })],
+    ["next carries the quick entry's preset", V(), { type: "next", mode: "standard", accountId: null, preset: { onlineOnly: true } },
+      V({ type: "standard", preset: { onlineOnly: true } })],
+    ["switch swaps the type and keeps the picked Creator", OPEN,
+      { type: "switch", to: "priority", accountId: "a2" }, V({ type: "priority", accountId: "a2" })],
+    ["switch to the shown type is a no-op", OPEN, { type: "switch", to: "standard", accountId: "a2" }, OPEN],
+    ["switch to OF mass from an Online fans entry keeps its preset", V({ type: "standard", preset: { onlineOnly: true } }),
+      { type: "switch", to: "standard", accountId: "a2" }, V({ type: "standard", preset: { onlineOnly: true } })],
+    ["switch to priority drops the preset", V({ type: "standard", accountId: "a1", preset: { allModels: true } }),
+      { type: "switch", to: "priority", accountId: "a1" }, V({ type: "priority", accountId: "a1" })],
+    ["switch with no view open is a no-op", V(), { type: "switch", to: "priority", accountId: "a2" }, V()],
+    ["close clears the view", OPEN, { type: "close" }, V()],
+  ];
+  it.each(cases)("%s", (_label, state, action, want) => {
+    expect(newMessageView(state, action)).toEqual(want);
+  });
+
+  it("a switch after a close opens nothing", () => {
+    let s = newMessageView(OPEN, { type: "close" });
+    s = newMessageView(s, { type: "switch", to: "priority", accountId: "a1" });
+    expect(s).toEqual(V());
+  });
+});
+
+describe("viewTypes", () => {
+  it.each([[true, ["priority", "standard"]], [false, ["standard"]]] as const)(
+    "priority allowed %s offers %j", (allowed, want) => expect(viewTypes(allowed)).toEqual(want),
+  );
+});

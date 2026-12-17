@@ -40,7 +40,8 @@ export function canSubmit(s: PurchaseDraft): boolean {
   return !i.problem && !i.missingText;
 }
 
-export function buildPayload(s: PurchaseDraft): Partial<PurchaseFollowupConfig> | null {
+export function buildPayload(draft: PurchaseDraft, { publish = false } = {}): Partial<PurchaseFollowupConfig> | null {
+  const s = publish ? { ...draft, enabled: true } : draft;
   const collected = collect(s);
   if (!canSubmit(s) || typeof collected === "string") return null;
   return { enabled: s.enabled, text: s.text.trim(), ...collected };

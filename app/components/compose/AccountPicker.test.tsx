@@ -49,7 +49,7 @@ describe("the composer's picker and chips carry the Platform badge in the window
   const chips = (allModels: boolean, window: boolean) => {
     const ui = (
       <IncludeModelsChips noun="broadcast" accounts={[of1, fs1]} allModels={allModels} locked={false}
-        onAllModels={vi.fn()} accountId="of1" onAccount={vi.fn()} />
+        include={{ isIncluded: () => true, toggle: vi.fn() }} onAllModels={vi.fn()} accountId="of1" onAccount={vi.fn()} />
     );
     render(window ? <AllPlatformsContext value>{ui}</AllPlatformsContext> : ui);
   };

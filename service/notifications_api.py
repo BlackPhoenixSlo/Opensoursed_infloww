@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import re
-import sys
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -66,18 +67,44 @@ async def _switched_off(s, agency_user_id: str) -> set[str]:
 
 
 async def _unread(s, agency_user_id: str) -> int:
-    return (await s.execute(select(func.count(AgencyNotification.id)).where(or_(
-        (AgencyNotification.agency_user_id == agency_user_id) & AgencyNotification.read_at.is_(None)
-        & (AgencyNotification.kind != PINNED_KIND),
-        _held_pinned(agency_user_id),
-    )))).scalar_one()
+    regular = (
+        select(func.count(AgencyNotification.id))
+        .where(
+            AgencyNotification.agency_user_id == agency_user_id,
+            AgencyNotification.read_at.is_(None),
+            AgencyNotification.kind != PINNED_KIND,
+        )
+        .scalar_subquery()
+    )
+    pinned = (
+        select(func.count(AgencyNotification.id))
+        .where(_held_pinned(agency_user_id))
+        .scalar_subquery()
+    )
+    return int((await s.execute(select(regular + pinned))).scalar_one() or 0)
+
+
+_wake_events: set[asyncio.Event] = set()
+
+
+def wake() -> None:
+    for ev in tuple(_wake_events):
+        ev.set()
+
+
+@contextlib.asynccontextmanager
+async def wake_slot():
+    ev = asyncio.Event()
+    _wake_events.add(ev)
+    try:
+        yield ev
+    finally:
+        _wake_events.discard(ev)
 
 
 def _push(agency_user_id: str, unread: int) -> None:
     events.publish_state("agency_notifications", agency=events.owner_audience(agency_user_id), unread=unread)
-    cn = sys.modules.get("cell_notices")
-    if cn is not None:
-        cn.wake()
+    wake()
 
 
 async def notify(agency_user_id: str, notices: Sequence[Notice]) -> int:
@@ -410,8 +437,9 @@ def _row(n: AgencyNotification) -> dict[str, Any]:
 
 
 async def _pinned(s, agency_user_id: str) -> list[AgencyNotification]:
-    return list((await s.execute(select(AgencyNotification).where(_held_pinned(agency_user_id))
-                                 .order_by(AgencyNotification.created_at, AgencyNotification.id))).scalars().all())
+    rows = list((await s.execute(select(AgencyNotification).where(_held_pinned(agency_user_id)))).scalars().all())
+    rows.sort(key=lambda n: (n.created_at, n.id))
+    return rows
 
 
 @router.get("")
@@ -420,7 +448,16 @@ async def list_notifications(
 ) -> dict[str, Any]:
     """The owner's notifications, newest first, the unread count, and the
     pinned rows apart (not paged)."""
+    import copy
+    import read_cache
+
     user = require_user(detail=_SIGN_IN)
+    tables = ("agency_notifications", "user_accounts")
+    key = ("agency_notifications_list", user.id, limit, offset)
+    hit, cached = read_cache.get(tables, key)
+    if hit:
+        return copy.deepcopy(cached)
+    st = read_cache.stamp(tables)
     async with get_session() as s:
         pinned = await _pinned(s, user.id)
         rows = (await s.execute(
@@ -430,8 +467,10 @@ async def list_notifications(
             .order_by(AgencyNotification.created_at.desc(), AgencyNotification.id.desc())
             .limit(limit).offset(offset)
         )).scalars().all()
-        return {"notifications": [_row(n) for n in rows], "unread": await _unread(s, user.id),
-                "pinned": [_row(n) for n in pinned]}
+        out = {"notifications": [_row(n) for n in rows], "unread": await _unread(s, user.id),
+               "pinned": [_row(n) for n in pinned]}
+    read_cache.store(tables, key, copy.deepcopy(out), st)
+    return out
 
 
 async def _set(user_id: str, notification_id: int | None, pending: ColumnElement[bool], values: dict[str, Any],

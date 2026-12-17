@@ -180,17 +180,44 @@ async def log_out(s, kind: str, principal_id: str, *, sid: str | None = None, ke
 
 async def listed(s, kind: str, principal_id: str, valid_after: datetime | None,
                  current_issued: int | None) -> list[dict]:
-    rows = (await s.execute(select(LoginSession).where(
-        *_where(kind, principal_id), LoginSession.revoked_at.is_(None),
-    ).order_by(LoginSession.last_seen_at.desc()))).scalars().all()
-    return [{
-        "sid": r.sid,
-        "device": device_label(r.user_agent),
-        "country": r.country,
-        "created_at": _iso(r.created_at),
-        "last_seen_at": _iso(r.last_seen_at),
-        "current": r.issued_ms == current_issued,
-    } for r in rows if not session_revoked(r.issued_ms, valid_after, False)]
+    import read_cache
+
+    cutoff_ms = (
+        int(valid_after.replace(tzinfo=timezone.utc).timestamp() * 1000)
+        if valid_after is not None else None
+    )
+    tables = ("login_sessions",)
+    ckey = ("login_sessions_listed", kind, str(principal_id), cutoff_ms)
+    hit, cached = read_cache.get(tables, ckey, s=s)
+    if not hit:
+        st = read_cache.stamp(tables)
+        where = [*_where(kind, principal_id), LoginSession.revoked_at.is_(None)]
+        if cutoff_ms is not None:
+            where.append(LoginSession.issued_ms >= cutoff_ms)
+        rows = (await s.execute(
+            select(
+                LoginSession.sid,
+                LoginSession.user_agent,
+                LoginSession.country,
+                LoginSession.created_at,
+                LoginSession.last_seen_at,
+                LoginSession.issued_ms,
+            )
+            .where(*where)
+            .order_by(LoginSession.last_seen_at.desc())
+        )).all()
+        cached = tuple((
+            int(issued_ms),
+            {
+                "sid": sid,
+                "device": device_label(ua),
+                "country": country,
+                "created_at": _iso(created_at),
+                "last_seen_at": _iso(last_seen_at),
+            },
+        ) for sid, ua, country, created_at, last_seen_at, issued_ms in rows)
+        read_cache.store(tables, ckey, cached, st, s=s)
+    return [{**item, "current": issued_ms == current_issued} for issued_ms, item in cached]
 
 
 def _iso(dt: datetime | None) -> str | None:

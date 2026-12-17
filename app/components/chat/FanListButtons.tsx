@@ -90,7 +90,7 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
         </div>
         <NotificationBell variant="messages-pro" onOpenFan={onOpenFan} classNames={BELL} />
         {shown === "compose" && creatorId && canMessageAll && (
-          <LazyMassMessageComposer mode="online" forcedAccountId={creatorId} onClose={() => setShown(null)} />
+          <LazyMassMessageComposer preset={{ onlineOnly: true }} forcedAccountId={creatorId} onClose={() => setShown(null)} />
         )}
       </div>
     </div>

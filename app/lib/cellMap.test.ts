@@ -161,16 +161,25 @@ describe("cell-mode roster", () => {
 });
 
 it("reloads once and keeps the prior grants when the control Cell fails", async () => {
-  const get = vi.spyOn(relay, "get").mockResolvedValueOnce(MAP).mockRejectedValueOnce(new Error("offline"));
-  await loadCellMap();
-  const reload = refreshCellMap();
-  expect(refreshCellMap()).toBe(reload);
-  await expect(reload).rejects.toThrow("offline");
-  expect(currentCellMap()).toBe(MAP);
-  const revoked = { ...MAP, grant_gen: 5, accounts: [] };
-  get.mockResolvedValueOnce(revoked);
-  await expect(refreshCellMap()).resolves.toBe(revoked);
-  expect(currentCellMap()).toBe(revoked);
+  vi.useFakeTimers();
+  try {
+    const get = vi.spyOn(relay, "get").mockResolvedValueOnce(MAP).mockRejectedValueOnce(new Error("offline"));
+    await loadCellMap();
+    const reload = refreshCellMap();
+    expect(refreshCellMap()).toBe(reload);
+    const failed = expect(reload).rejects.toThrow("offline");
+    await vi.advanceTimersByTimeAsync(2_500);
+    await failed;
+    expect(currentCellMap()).toBe(MAP);
+    const revoked = { ...MAP, grant_gen: 5, accounts: [] };
+    get.mockResolvedValueOnce(revoked);
+    const next = refreshCellMap();
+    await vi.advanceTimersByTimeAsync(2_500);
+    await expect(next).resolves.toBe(revoked);
+    expect(currentCellMap()).toBe(revoked);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("dedupes refresh events from relay failures", async () => {
@@ -242,15 +251,22 @@ it("backs off sequential routing failures and lets stale generation bypass once"
 });
 
 it("aborts a stalled map read and permits a later refresh", async () => {
-  const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
-  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
-  const get = vi.spyOn(relay, "get").mockImplementationOnce((_path, _ctx, signal) => new Promise((_resolve, reject) => {
-    if (!signal) return reject(new Error("missing deadline"));
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  })).mockResolvedValue(MAP);
-  await expect(loadCellMap()).rejects.toMatchObject({ name: "TimeoutError" });
-  await expect(refreshCellMap()).resolves.toBe(MAP);
-  expect(get).toHaveBeenCalledTimes(2);
+  vi.useFakeTimers();
+  try {
+    const get = vi.spyOn(relay, "get").mockImplementationOnce((_path, _ctx, signal) => new Promise((_resolve, reject) => {
+      if (!signal) return reject(new Error("missing deadline"));
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    })).mockResolvedValue(MAP);
+    const stalled = expect(loadCellMap()).rejects.toMatchObject({ name: "TimeoutError" });
+    await vi.advanceTimersByTimeAsync(4_000);
+    await stalled;
+    const next = refreshCellMap();
+    await vi.advanceTimersByTimeAsync(2_500);
+    await expect(next).resolves.toBe(MAP);
+    expect(get).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe("a refused Cell stream with the real Cell map", () => {

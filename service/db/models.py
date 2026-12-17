@@ -380,6 +380,14 @@ class Fan(Base):
             sqlite_where=text("is_bot IS 1"),
             postgresql_where=text("is_bot IS TRUE"),
         ),
+        Index(
+            "ix_fans_acct_spend_fan",
+            "account_id",
+            text("lifetime_spend_cents DESC"),
+            "fan_id",
+            sqlite_where=text("lifetime_spend_cents > 0"),
+            postgresql_where=text("lifetime_spend_cents > 0"),
+        ),
     )
 
 
@@ -609,6 +617,22 @@ class Message(Base):
             sqlite_where=text("sent_by_employee_id IS NOT NULL AND mass_run_id IS NULL AND automation_kind IS NULL"),
             postgresql_where=text("sent_by_employee_id IS NOT NULL AND mass_run_id IS NULL "
                                   "AND automation_kind IS NULL"),
+        ),
+        Index(
+            "ix_messages_full_ai_reply",
+            "automation_kind",
+            "created_at",
+            "account_id",
+            "fan_id",
+            "direction",
+            "mass_run_id",
+            "is_unsent",
+            sqlite_where=text(
+                "automation_kind = 'full_ai_chat' AND direction = 'out' AND mass_run_id IS NULL AND is_unsent IS 0"
+            ),
+            postgresql_where=text(
+                "automation_kind = 'full_ai_chat' AND direction = 'out' AND mass_run_id IS NULL AND is_unsent IS FALSE"
+            ),
         ),
     )
 
@@ -1649,6 +1673,12 @@ class AutomationRun(Base):
         Index("ix_runs_account_kind_started", "account_id", "kind", "started_at"),
         # Must ship WITH ix_runs_account_kind_started: alone the planner prefers it for _last_run and gets ~5x slower.
         Index("ix_runs_account_started", "account_id", "started_at"),
+        Index(
+            "ix_automation_runs_running",
+            "status",
+            sqlite_where=text("status = 'running'"),
+            postgresql_where=text("status = 'running'"),
+        ),
     )
 
 
@@ -1784,6 +1814,17 @@ class ModelCardSnapshot(Base):
     today_at: Mapped[datetime | None] = mapped_column(DateTime)
     attempted_at: Mapped[datetime | None] = mapped_column(DateTime)
     retry_after: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class SubCohort(Base):
+    __tablename__ = "sub_cohort"
+
+    account_id: Mapped[str] = mapped_column(
+        String, ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    fan_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    subscribe_at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+
+    __table_args__ = (Index("ix_sub_cohort_account_at", "account_id", "subscribe_at"),)
 
 
 class OfEarningsDaily(Base):

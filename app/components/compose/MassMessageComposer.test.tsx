@@ -6,7 +6,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { makeTestQueryClient, renderWithProviders as render } from "@/test-utils";
 import { relay, RelayError } from "@/lib/relay";
 import { MassMessageComposer } from "@/components/compose/MassMessageComposer";
-import { MASS_NO_SCHEDULE, MASS_ONE_GIF_ALL_MODELS } from "@/components/compose/massMessageReducer";
+import { MASS_ONE_GIF_ALL_MODELS } from "@/components/compose/massMessageReducer";
+import { MASS_NO_SCHEDULE, THRESHOLDS_ONLINE_LATER } from "@/components/compose/massSendGate";
 import CreateMessage from "@/components/growth/CreateMessagePopUp";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
@@ -99,9 +100,18 @@ afterEach(() => {
 });
 
 const REASON = "Add text, media, or a GIF";
-const broadcast = () => screen.getByRole("button", { name: /^Broadcast$/ });
-const typeText = (v: string) => fireEvent.change(screen.getByPlaceholderText("What's the broadcast?"), { target: { value: v } });
-const typePrice = (v: string) => fireEvent.change(screen.getByPlaceholderText("0 (free)"), { target: { value: v } });
+const broadcast = () => screen.getByRole("button", { name: /^Publish$/ });
+const save = () => screen.getByRole("button", { name: /^Save$/ });
+const typeText = (v: string) => fireEvent.change(screen.getByPlaceholderText("Enter your message..."), { target: { value: v } });
+const typePrice = (v: string) => fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: v } });
+const pickCustomDate = () => {
+  fireEvent.click(screen.getByLabelText("Schedule"));
+  fireEvent.click(screen.getByRole("option", { name: "Custom date" }));
+  const d = within(screen.getByRole("dialog", { name: "Custom date" }));
+  fireEvent.click(d.getByRole("button", { name: "Next month" }));
+  fireEvent.click(d.getByRole("button", { name: /^\d{4}-\d{2}-15$/ }));
+  fireEvent.click(d.getByRole("button", { name: "Next" }));
+};
 
 it.each([["pending roster", undefined], ["absent forced Creator", "absent"]] as const)(
   "keeps OnlyFans Schedule visible with a %s",
@@ -112,6 +122,37 @@ it.each([["pending roster", undefined], ["absent forced Creator", "absent"]] as 
     expect(screen.getByLabelText("Schedule")).toBeVisible();
   },
 );
+
+describe("MassMessageComposer — Scheduling card", () => {
+  it("Custom date sends the picked local time as scheduled_date; auto-unsend only under Immediately", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const onClose = vi.fn();
+    renderWithRoster(<MassMessageComposer onClose={onClose} />);
+    expect(screen.getByRole("heading", { name: "Scheduling" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Auto-unsend this broadcast after (N hrs)")).toBeInTheDocument();
+    typeText("hello");
+    pickCustomDate();
+    expect(screen.queryByLabelText("Auto-unsend this broadcast after (N hrs)")).toBeNull();
+    const btn = screen.getByRole("button", { name: /^Publish$/ });
+    await waitFor(() => expect(btn).toBeEnabled());
+    fireEvent.click(btn);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const body = postSpy.mock.calls[0][1] as { scheduled_date: string };
+    const at = new Date(body.scheduled_date);
+    expect(at.getDate()).toBe(15);
+    expect(at.getTime()).toBeGreaterThan(Date.now());
+  });
+});
+
+describe("MassMessageComposer — Send to card, no priority banner", () => {
+  it("renders the shared Send to card and no priority cap banner", async () => {
+    renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+    expect(screen.getByRole("button", { name: "Send to" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("group", { name: "Include" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Exclude" })).toBeInTheDocument();
+    expect(screen.queryByText(/priority inboxes/)).toBeNull();
+  });
+});
 
 describe("MassMessageComposer — why the button is disabled, visible without hover", () => {
   it("an empty draft shows the reason; typing clears it", async () => {
@@ -176,6 +217,19 @@ describe("MassMessageComposer — the button and the send read one check", () =>
   });
 });
 
+describe("MassMessageComposer — Save stores it in OnlyFans' Saved for Later", () => {
+  it("double click: one POST with save_for_later and no date, then it closes", async () => {
+    const onClose = vi.fn();
+    renderWithRoster(<MassMessageComposer onClose={onClose} />);
+    typeText("hello");
+    await waitFor(() => expect(save()).toBeEnabled());
+    fireEvent.click(save());
+    fireEvent.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(postSpy.mock.calls.map((c) => c[1])).toMatchObject([{ text: "hello", save_for_later: true, scheduled_date: null }]);
+  });
+});
+
 describe("CreateMessage", () => {
   it("a cold Fansly page offers no mass card until the roster arrives, then greys it and never POSTs", async () => {
     const client = makeTestQueryClient();
@@ -193,14 +247,14 @@ describe("CreateMessage", () => {
     expect(postSpy).not.toHaveBeenCalled();
   });
 
-  it("shows all three cards once a cold OnlyFans page's roster arrives and opens the page Creator as sender", async () => {
+  it("shows the cards and quick entries once a cold OnlyFans page's roster arrives and opens the page Creator as sender", async () => {
     fixtures.accounts = [BASE[1], BASE[0]];
     const onClose = vi.fn();
     const popup = render(<CreateMessage open accountId="acct1" onClose={onClose} />);
     expect(screen.queryByRole("button", { name: /Priority mass message/i })).toBeNull();
     await act(async () => { seedRoster(popup.queryClient, fixtures.accounts); });
     expect(await screen.findByRole("button", { name: /Priority mass message/i })).toBeVisible();
-    expect(screen.getByRole("button", { name: /Message online fans/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Online fans/ })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /OF mass message/ }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     popup.rerender(<CreateMessage open={false} accountId="acct1" onClose={onClose} />);
@@ -522,7 +576,7 @@ describe("MassMessageComposer — a granted Fansly Creator gets only the control
     setPlatform("fansly");
     fixtures.accounts = [nova("send_mass_message", "schedule_mass_message")];
     const { queryClient } = renderWithRoster(<MassMessageComposer onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText("Schedule"), { target: { value: "2031-01-02T10:00" } });
+    pickCustomDate();
     await act(async () => { seedRoster(queryClient, [nova("send_mass_message")]); });
     await waitFor(() => expect(screen.getByLabelText("Schedule")).toBeDisabled());
     expect(screen.getByText("Not yet checked on Fansly")).toBeInTheDocument();
@@ -569,11 +623,11 @@ describe("MassMessageComposer — a granted Fansly Creator gets only the control
   it("a schedule set for one Creator stays visible and clearable after switching to one without the schedule grant", async () => {
     onFansly(nova("send_mass_message", "schedule_mass_message"), { ...SKY, live_check: ["send_mass_message"] });
     typeText("hello");
-    fireEvent.change(screen.getByLabelText("Schedule"), { target: { value: "2099-01-01T10:00" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Schedule$/ })).toBeEnabled());
+    pickCustomDate();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Publish$/ })).toBeEnabled());
     fireEvent.change(screen.getByLabelText("Post as"), { target: { value: "fs2" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Schedule$/ }).getAttribute("title")).toBe(MASS_NO_SCHEDULE));
-    expect(screen.getByLabelText("Schedule")).toHaveValue("2099-01-01T10:00");
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Publish$/ }).getAttribute("title")).toBe(MASS_NO_SCHEDULE));
+    expect(screen.getByLabelText("Select date")).toHaveTextContent(/^\d{4}-\d{2}-15 \d{1,2}:\d{2} [AP]M$/);
     expect(screen.getByLabelText("Schedule")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(broadcast()).toBeEnabled());
@@ -609,20 +663,20 @@ describe("MassMessageComposer — a granted Fansly Creator gets only the control
 describe("MassMessageComposer — all-models resets the Smart List picks", () => {
   it("a picked Smart List is cleared by all-models on → off", async () => {
     renderWithRoster(<MassMessageComposer onClose={() => {}} />);
-    const chip = () => screen.getAllByRole("button", { name: "Whales" })[0];
+    const chip = () => screen.getAllByRole("checkbox", { name: /^Whales/ })[0];
     await waitFor(() => expect(chip()).toBeTruthy());
     fireEvent.click(chip());
-    expect(chip().getAttribute("aria-pressed")).toBe("true");
+    expect(chip()).toBeChecked();
 
     const all = screen.getByRole("checkbox", { name: /Broadcast from ALL models/ });
     expect(useSmartListsSpy).toHaveBeenLastCalledWith("acct1");
     fireEvent.click(all);
-    expect(screen.queryByRole("button", { name: "Whales" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /^Whales/ })).toBeNull();
     expect(useSmartListsSpy).toHaveBeenLastCalledWith(null);
     fireEvent.click(all);
     await waitFor(() => expect(chip()).toBeTruthy());
-    expect(screen.getAllByRole("button", { name: "Whales" }).map((b) => b.getAttribute("aria-pressed")))
-      .toEqual(["false", "false"]);
+    expect(screen.getAllByRole("checkbox", { name: /^Whales/ }).map((b) => (b as HTMLInputElement).checked))
+      .toEqual([false, false]);
   });
 });
 
@@ -649,7 +703,7 @@ describe("MassMessageComposer — a failed trailing GIF send never re-arms the b
     expect(alert.textContent).toContain("GIF two — OF said no");
     expect(broadcast()).toHaveProperty("disabled", true);
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.click(broadcast());
@@ -677,7 +731,7 @@ describe("MassMessageComposer — all-models partial failure", () => {
     fireEvent.click(btn);
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("1/2 succeeded"));
     expect(screen.getByText("Fan-out results — 1/2 succeeded")).toBeTruthy();
-    expect(screen.getByPlaceholderText("What's the broadcast?").matches(":disabled")).toBe(true);
+    expect(screen.getByPlaceholderText("Enter your message...").matches(":disabled")).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
 
     postSpy.mockClear();
@@ -765,7 +819,7 @@ describe("MassMessageComposer — Escape never drops a typed draft", () => {
   });
   async function seeded(onClose: () => void) {
     renderWithRoster(<MassMessageComposer onClose={onClose} />);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Whales" })[0]).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByRole("checkbox", { name: /^Whales/ })[0]).toBeTruthy());
   }
   it("seeded and untouched: Escape still closes", async () => {
     const onClose = vi.fn();
@@ -774,8 +828,8 @@ describe("MassMessageComposer — Escape never drops a typed draft", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
   it.each([
-    ["a Smart List", () => fireEvent.click(screen.getAllByRole("button", { name: "Whales" })[0])],
-    ["the audience (All fans off)", () => fireEvent.click(screen.getByRole("button", { name: /All fans/ }))],
+    ["a Smart List", () => fireEvent.click(screen.getAllByRole("checkbox", { name: /^Whales/ })[0])],
+    ["the audience (All fans off)", () => fireEvent.click(screen.getByRole("checkbox", { name: /^All fans/ }))],
   ])("only %s set: Escape does nothing", async (_n, act) => {
     const onClose = vi.fn();
     await seeded(onClose);
@@ -785,9 +839,9 @@ describe("MassMessageComposer — Escape never drops a typed draft", () => {
   });
   it("Mass Online: only a targeting limit set: Escape does nothing", async () => {
     const onClose = vi.fn();
-    renderWithRoster(<MassMessageComposer mode="online" onClose={onClose} />);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Whales" })[0]).toBeTruthy());
-    fireEvent.change(screen.getByLabelText(/Include fans with unread msgs/), { target: { value: "50" } });
+    renderWithRoster(<MassMessageComposer preset={{ onlineOnly: true }} onClose={onClose} />);
+    await waitFor(() => expect(screen.getAllByRole("checkbox", { name: /^Whales/ })[0]).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Fans with unread messages (up to N)"), { target: { value: "50" } });
     escape();
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -807,5 +861,138 @@ describe("MassMessageComposer — Escape in a picker's search box leaves even a 
     input.focus();
     fireEvent.keyDown(input, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("MassMessageComposer — Include → Filter box", () => {
+  const allModels = () => fireEvent.click(screen.getByRole("checkbox", { name: /Broadcast from ALL models/ }));
+  const onlineFans = () => fireEvent.click(screen.getByRole("checkbox", { name: "Online fans" }));
+  const onlineIdsFor = () => vi.mocked(relay.get).mock.calls
+    .filter((c) => c[0] === "/api/of/v2/subscribers/online-ids")
+    .map((c) => (c[1] as { accountId: string }).accountId);
+  const bodies = () => postSpy.mock.calls.map((c) => c[1] as Record<string, unknown>);
+  beforeEach(() => vi.mocked(relay.get).mockClear());
+
+  it("sits inside Include; Online fans starts off and fetches nobody's online list", async () => {
+    renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+    const include = screen.getByRole("group", { name: "Include" });
+    expect(within(include).getByRole("button", { name: "Filter" })).toBeInTheDocument();
+    expect(within(include).getByRole("checkbox", { name: "Online fans" })).not.toBeChecked();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onlineIdsFor()).toEqual([]);
+  });
+
+  it.each([["one Creator", false, ["acct1"]], ["all models", true, ["acct1", "acct2"]]] as const)(
+    "ticking Online fans fetches the online list once per targeted Creator: %s",
+    async (_n, all, ids) => {
+      renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+      if (all) allModels();
+      onlineFans();
+      await waitFor(() => expect([...onlineIdsFor()].sort()).toEqual(ids));
+    },
+  );
+
+  it("filters ride a standard send; online_only only when ticked", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const onClose = vi.fn();
+    renderWithRoster(<MassMessageComposer onClose={onClose} />);
+    typeText("hello");
+    fireEvent.click(screen.getByRole("button", { name: "Increase Tipped over" }));
+    fireEvent.click(screen.getByRole("button", { name: "Increase Subscribed over" }));
+    await waitFor(() => expect(broadcast()).toBeEnabled());
+    fireEvent.click(broadcast());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodies()[0]).toMatchObject({ min_tipped: 1, subscribed_over_days: 30 });
+    expect(bodies()[0]).not.toHaveProperty("online_only");
+  });
+
+  it("all-models fan-out sends the same filtered body to every Creator", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const onClose = vi.fn();
+    renderWithRoster(<MassMessageComposer onClose={onClose} />);
+    typeText("hello all");
+    allModels();
+    fireEvent.click(screen.getByRole("button", { name: "Increase Total spend (excl. 20% fee)" }));
+    onlineFans();
+    await waitFor(() => expect(broadcast()).toBeEnabled());
+    fireEvent.click(broadcast());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodies()).toHaveLength(2);
+    expect(bodies()[0]).toMatchObject({ min_total_spent: 1.25, online_only: true });
+    expect(bodies()[1]).toEqual(bodies()[0]);
+  });
+
+  it("thresholds + Online fans + a schedule: the server's reason, no POST", async () => {
+    renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+    typeText("hello");
+    fireEvent.click(screen.getByRole("button", { name: "Increase Tipped over" }));
+    onlineFans();
+    pickCustomDate();
+    const btn = screen.getByRole("button", { name: /^Publish$/ });
+    await waitFor(() => expect(btn.getAttribute("title")).toBe(THRESHOLDS_ONLINE_LATER));
+    fireEvent.click(btn);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it("Mass Online opens with Online fans ticked and the send carries online_only", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const onClose = vi.fn();
+    renderWithRoster(<MassMessageComposer preset={{ onlineOnly: true }} onClose={onClose} />);
+    expect(screen.getByRole("checkbox", { name: "Online fans" })).toBeChecked();
+    typeText("hello");
+    await waitFor(() => expect(broadcast()).toBeEnabled());
+    fireEvent.click(broadcast());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodies()[0]).toMatchObject({ online_only: true });
+  });
+
+  it.each([
+    ["fanvue", { id: "fv1", nickname: "Vue", color: "#fff", platform: "fanvue", live_check: ["send_mass_message"] }],
+    ["fansly", { id: "fs1", nickname: "Nova", color: "#fff", platform: "fansly", live_check: ["send_mass_message"] }],
+  ] as const)("a granted %s Creator gets no Filter box and never sends online_only", async (platform, who) => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    setPlatform(platform);
+    fixtures.accounts = [{ ...who, live_check: [...who.live_check] }];
+    const onClose = vi.fn();
+    renderWithRoster(<MassMessageComposer preset={{ onlineOnly: true }} onClose={onClose} />);
+    typeText("hello");
+    await waitFor(() => expect(broadcast()).toBeEnabled());
+    expect(screen.queryByRole("checkbox", { name: "Online fans" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Filter" })).toBeNull();
+    expect(screen.queryByLabelText("Fans who messaged me in the last N hrs")).toBeNull();
+    expect(screen.queryByLabelText("Fans with unread messages (up to N)")).toBeNull();
+    fireEvent.click(broadcast());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodies()[0]).not.toHaveProperty("online_only");
+    expect(onlineIdsFor()).toEqual([]);
+  });
+
+  const NONE = "No fan clears these thresholds right now — nothing was sent.";
+  const refuse = () => postSpy.mockImplementationOnce(async () => { throw new RelayError(422, { detail: NONE }, NONE); });
+
+  it("a server 422 shows its text verbatim", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    refuse();
+    renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+    typeText("hello");
+    fireEvent.click(screen.getByRole("button", { name: "Increase Tipped over" }));
+    await waitFor(() => expect(broadcast()).toBeEnabled());
+    fireEvent.click(broadcast());
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(NONE));
+  });
+
+  it("all models: a 422 lands on that Creator's result row only", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    refuse();
+    renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+    typeText("hello all");
+    allModels();
+    fireEvent.click(screen.getByRole("button", { name: "Increase Tipped over" }));
+    await waitFor(() => expect(broadcast()).toBeEnabled());
+    fireEvent.click(broadcast());
+    await waitFor(() => expect(screen.getByText(`acct1 — ${NONE}`)).toBeInTheDocument());
+    expect(screen.getAllByText(new RegExp(NONE))).toHaveLength(1);
+    expect(postSpy).toHaveBeenCalledTimes(2);
   });
 });

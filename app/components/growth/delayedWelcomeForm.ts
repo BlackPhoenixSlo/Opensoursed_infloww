@@ -83,11 +83,18 @@ function reseed(s: WelcomeState, rule: AutomationRule | null): WelcomeState {
   return { ...s, draft, sent: draft };
 }
 
+function landed(s: WelcomeState, rule: AutomationRule): WelcomeState {
+  const r = reseed(s, rule);
+  if (r.draft.enabled === rule.is_enabled) return r;
+  const draft = { ...r.draft, enabled: rule.is_enabled };
+  return { ...r, draft, sent: r.sent === r.draft ? draft : r.sent };
+}
+
 export function welcomeReducer(s: WelcomeState, a: WelcomeAction): WelcomeState {
   switch (a.type) {
     case "saved": return { ...s, ...withSentWelcome(s, a), prior: s.sent };
     case "failed": return { ...s, sent: s.prior };
-    case "landed": return { ...reseed(s, a.rule), written: a.rule };
+    case "landed": return { ...landed(s, a.rule), written: a.rule };
     case "live": return { ...reseed(s, a.rule), live: a.rule, written: null };
     default: return { ...s, ...withSentWelcome(s, a) };
   }
@@ -134,8 +141,9 @@ export function canSubmit(s: WelcomeDraft, rules: WelcomeRules): boolean {
 }
 
 export function buildSave(
-  s: WelcomeDraft, rule: AutomationRule | null, accountId: string, rules: WelcomeRules,
+  draft: WelcomeDraft, rule: AutomationRule | null, accountId: string, rules: WelcomeRules, { publish = false } = {},
 ): { id: number; patch: RulePatch } | { create: RuleDraft } | null {
+  const s = publish ? { ...draft, enabled: true } : draft;
   const collected = collect(s);
   if (!canSubmit(s, rules) || typeof collected === "string") return null;
   const stored = rule?.payload ?? {};

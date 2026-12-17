@@ -216,6 +216,30 @@ describe("PerModelKpiGrid's card copy", () => {
   });
 });
 
+describe("PerModelKpiGrid's New subs → spent row (AE only)", () => {
+  const part = (n: number, spent: number) => ({ n, spent, usd: 0 });
+  const win = (n: number, spent: number) => ({
+    subs: part(n, spent), fans: part(n, spent), new_fans: part(n, spent), returning: part(0, 0), repeat: part(0, 0) });
+  it("shows four windows, collecting where data is short, and nothing without the key", async () => {
+    const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string) => new URL(String(url), "http://localhost").pathname === "/admin/stats/per-model"
+      ? jsonRes({ per_model: [
+        { ...row("nosession", 3400), new_subs_spent: { covered_since: "2026-12-15T10:00:00", "24h": win(106, 9), "48h": win(169, 14), "7d": null, "30d": null } },
+        row("dead", 5600)] })
+      : base(url));
+    renderWithProviders(<PerModelKpiGrid from="2026-10-26T07:00:00.000Z" to="2026-11-02T07:59:59.999Z" />);
+    await screen.findByText("Creator nosession");
+    const box = card("nosession").querySelector<HTMLElement>("[data-new-subs-spent]")!;
+    const c = within(box);
+    expect(c.getByText("9/106")).toBeInTheDocument();
+    expect(c.getByText("8.5%")).toBeInTheDocument();
+    expect(c.getByText("14/169")).toBeInTheDocument();
+    expect(c.getAllByText("collecting")).toHaveLength(2);
+    expect(c.getByText("24h").closest("div")!.getAttribute("title")).toMatch(/All subs: 9\/106/);
+    expect(card("dead").querySelector("[data-new-subs-spent]")).toBeNull();
+  });
+});
+
 describe("ofReadState", () => {
   const pending = { isPending: true, isError: false };
   const done = { isPending: false, isError: false };
