@@ -170,6 +170,22 @@ describe("SmartListsTab", () => {
       .toEqual(["==", "more_than"]);
   });
 
+  it("1-click quick presets inside the editor populate name and rules", async () => {
+    mount();
+    await screen.findByText("Whales");
+    fireEvent.click(screen.getByRole("button", { name: "Create list" }));
+    const dlg = screen.getByRole("dialog", { name: "Create smart list" });
+    const presets = within(dlg).getByRole("group", { name: "Quick presets" });
+    fireEvent.click(within(presets).getByRole("button", { name: "New sub, never chatted" }));
+    expect((within(dlg).getByLabelText("Smart list name") as HTMLInputElement).value).toBe("New sub, never chatted");
+    expect(within(dlg).getAllByRole("combobox", { name: "Condition" }).map((s) => (s as HTMLSelectElement).value))
+      .toEqual(["status", "sub_start", "has_messaged_us"]);
+    fireEvent.click(within(presets).getByRole("button", { name: "Ignored 3+ PPVs" }));
+    expect((within(dlg).getByLabelText("Smart list name") as HTMLInputElement).value).toBe("Ignored 3+ PPVs");
+    expect(within(dlg).getAllByRole("combobox", { name: "Condition" }).map((s) => (s as HTMLSelectElement).value))
+      .toEqual(["ignored_ppvs"]);
+  });
+
   it("with no creator draws the frame with the creator empty state, Create list disabled", () => {
     mount(null);
     expect(screen.getByRole("columnheader", { name: "List name" })).toBeTruthy();

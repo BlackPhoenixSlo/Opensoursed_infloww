@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { floatLabel, objectOf } from "@/lib/ofMirrorDom";
 import { applyAccount, applyEmailFrequency, applyMessaging, applySecurity } from "@/lib/ofMirrorSettingsPages";
 import { drawLinks, LISTS } from "@/lib/ofMirrorProfileLinks";
@@ -355,7 +355,7 @@ export function useOfSettings(frameRef: RefObject<HTMLIFrameElement | null>, src
       if (!doc?.body) return;
       applyLayout(doc, root);
       applySettings(doc, page, data);
-      applyPageExtras(doc, page, data, newWrites, (u) => proxyImage(u, accountId));
+      applyPageExtras(doc, page, data, newWrites, (u) => proxyImage(u, accountId, null, thumbWidth(300)));
     };
     if (frame.contentDocument?.readyState === "complete") apply();
     frame.addEventListener("load", apply);

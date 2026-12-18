@@ -15,7 +15,7 @@ import {
   type SmartScope, type SmartTimeframe,
 } from "@/hooks/useSmartLists";
 import {
-  ENUM_VALUES, FIELD_DEFS, buildRules, defOf, failureOf, fieldHolds, fieldLabel, initEditor, opsFor, rulesHold, rulesReducer, rulesValid,
+  EDITOR_PRESETS, ENUM_VALUES, FIELD_DEFS, buildRules, defOf, failureOf, fieldHolds, fieldLabel, initEditor, opsFor, rulesHold, rulesReducer, rulesValid,
   saveRefusal, validateRule, type FieldHold, type FieldHolds,
 } from "@/components/growth/smartListEditorState";
 import { cn } from "@/lib/utils";
@@ -111,6 +111,7 @@ const PRESETS: Preset[] = [
     rules: all({ field: "total_spend", op: "between", value: [10000, 49999], scope: "creator", timeframe: "30d" }) },
   { group: "Smart Tags", name: "$$$ fans", hint: "Spent $500+ in the last 30 days",
     rules: all({ field: "total_spend", op: ">=", value: 50000, scope: "creator", timeframe: "30d" }) },
+  ...EDITOR_PRESETS.map((p) => ({ group: "Engagement", ...p })),
 ];
 const PRESET_GROUPS = Array.from(new Set(PRESETS.map((p) => p.group)));
 
@@ -401,6 +402,30 @@ function SmartListEditor({
       )}
     >
       <div className="space-y-5">
+        <div className="space-y-1.5">
+          <div className="text-[12px] text-fg-dim">Quick presets</div>
+          <div role="group" aria-label="Quick presets" className="flex flex-wrap gap-1.5">
+            {EDITOR_PRESETS.map((p) => {
+              const pHold = rulesHold(p.rules.rules, holds);
+              return (
+                <button
+                  key={p.name}
+                  type="button"
+                  title={pHold?.reason ?? p.hint}
+                  disabled={!!pHold}
+                  onClick={() => dispatch({ type: "applyPreset", preset: p })}
+                  className={cn(
+                    "rounded-full border border-border px-2.5 py-1 text-[12px] text-fg transition-colors",
+                    pHold ? "cursor-not-allowed opacity-50" : "hover:border-accent hover:text-accent",
+                  )}
+                >
+                  {p.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="space-y-2">
           <label className="block text-[14px] text-fg" htmlFor="smart-list-name">Smart list name</label>
           <IfInput id="smart-list-name" value={name} placeholder="e.g. Active whales" className="w-full"
@@ -425,7 +450,7 @@ function SmartListEditor({
 
           {rows.map((r, i) => {
             const d = defOf(r.field);
-            const unit = d.kind === "money" ? "$" : d.kind === "tag" ? "tag" : "days";
+            const unit = d.kind === "money" ? "$" : d.kind === "tag" ? "tag" : d.kind === "count" ? "count" : "days";
             const rowErr = validateRule(r);
             return (
               <div key={i} className="flex flex-wrap items-center gap-2">

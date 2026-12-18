@@ -16,7 +16,7 @@ import { forgetCellMap } from "./cellMap";
 import type { CellMap } from "./cellInbox";
 import { resetInline, seedInline } from "./inlineBoot";
 import { inlinePaths, startInline } from "./inlineBoot.server";
-import { relay } from "./relay";
+import { relay, RelayError } from "./relay";
 
 const MAP: CellMap = {
   actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02"], control: "s01",
@@ -295,5 +295,45 @@ describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker 
     await waitFor(() => expect(result.current.flags?.leak_tracker).toBe(true));
     expect(get.mock.calls.filter(([p]) => p === "/admin/settings/applied")).toEqual([["/admin/settings/applied", { accountId: "10" }]]);
     expect(get.mock.calls.filter(([p]) => p === "/auth/cells")).toEqual([]);
+  });
+
+  it("falls back to Control settings when the scoped Creator's data Cell returns 502 while reloading", async () => {
+    cellsOn();
+    scopeAccount = "10";
+    vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
+      if (path === "/auth/cells") return MAP;
+      if (path === "/admin/settings/applied?scope_account=10" && ctx?.cellId === "s01") {
+        return {
+          ...applied({ leak_tracker: true }, true),
+          preferences: { tz: "America/New_York", report_tz: "UTC", week_start: "monday" as const },
+        };
+      }
+      if (path === "/admin/settings/applied" && ctx?.accountId === "10") {
+        throw new RelayError(502, "bad gateway");
+      }
+      throw new Error(`unexpected ${path}`);
+    }) as typeof relay.get);
+
+    const { wrapper } = makeWrapper();
+    const { result } = renderHooks(wrapper);
+    await waitFor(() => expect(result.current.settings.data?.preferences.report_tz).toBe("UTC"));
+    expect(result.current.settings.isError).toBe(false);
+    expect(result.current.flags?.leak_tracker).toBe(true);
+  });
+
+  it("does not swallow non-down errors (403) from the scoped Creator's data Cell", async () => {
+    cellsOn();
+    scopeAccount = "10";
+    vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { accountId?: string | null; cellId?: string | null }) => {
+      if (path === "/auth/cells") return MAP;
+      if (path === "/admin/settings/applied?scope_account=10" && ctx?.cellId === "s01") return applied({ leak_tracker: true });
+      if (path === "/admin/settings/applied" && ctx?.accountId === "10") throw new RelayError(403, { detail: "forbidden" });
+      throw new Error(`unexpected ${path}`);
+    }) as typeof relay.get);
+
+    const { wrapper } = makeWrapper();
+    const { result } = renderHooks(wrapper);
+    await waitFor(() => expect(result.current.settings.isError).toBe(true));
+    expect(result.current.settings.data).toBeUndefined();
   });
 });

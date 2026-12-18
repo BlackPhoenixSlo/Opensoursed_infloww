@@ -15,7 +15,7 @@ import os  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
 
 from db.models import (  # noqa: E402
-    Account, AutomationRule, Fan, ScheduledJob, SmartList, SubscriberSnapshot,
+    Account, AutomationRule, Fan, MassRun, Message, ScheduledJob, SmartList, SubscriberSnapshot,
     Transaction, UserAccount,
 )
 import smart_lists_api  # noqa: E402
@@ -511,6 +511,17 @@ async def _orm_load(account_id, rules_obj, now, *, roster_fresh=False, snapshot=
                 .group_by(Transaction.fan_id))).all()
             spend_by_window[days] = {int(f): int(t or 0) for f, t in rows}
         ledger = await m._ledger_facts(s, account_id, rules, now)
+        need_manual = any(r.get("field") == "last_manual_message_at" for r in rules)
+        manual_sent = {}
+        if need_manual:
+            mrows = (await s.execute(
+                select(Message.fan_id, func.max(Message.created_at))
+                .where(Message.account_id == str(account_id),
+                       Message.direction == "out",
+                       Message.mass_run_id.is_(None),
+                       Message.is_unsent.is_(False))
+                .group_by(Message.fan_id))).all()
+            manual_sent = {int(f): ts for f, ts in mrows}
         snap = await m._snapshot(s, account_id, now, roster_fresh=roster_fresh) if snapshot else {}
     out = []
     for row in fan_rows:
@@ -519,6 +530,10 @@ async def _orm_load(account_id, rules_obj, now, *, roster_fresh=False, snapshot=
         status, renew, sub_at, exp_at, back_at = snap.get(fid, (None,) * 5)
         facts = dict(ledger.get(fid, {}))
         facts["last_message_sent_at"] = m._days_ago(row.last_message_sent_at, now)
+        facts["last_message_received_at"] = m._days_ago(row.last_message_received_at, now)
+        facts["last_online_at"] = m._days_ago(row.last_online_at, now)
+        if need_manual:
+            facts["last_manual_message_at"] = m._days_ago(manual_sent.get(fid), now)
         facts["sub_start"] = m._days_ago(sub_at or row.subscribed_at, now)
         facts["expires_at"] = m._days_ago(exp_at or row.subscription_expires_at, now)
         facts["resubscribed_at"] = m._days_ago(back_at, now)
@@ -537,10 +552,10 @@ def case_projection_matches_orm_load():
         dict(fan_id=1, tags='["vip","x"]', lifetime_spend_cents=25000, custom_nickname="Cust",
              generated_nickname="Gen", of_display_name="Disp", of_username="user1",
              subscription_status="active", last_message_received_at=d(1), last_message_sent_at=d(3),
-             subscribed_at=d(40), subscription_expires_at=d(-5)),
+             last_online_at=d(0.25), subscribed_at=d(40), subscription_expires_at=d(-5)),
         dict(fan_id=2, tags="not json", lifetime_spend_cents=500, generated_nickname="Gen2",
              of_display_name="Disp2", subscription_status="expired", last_message_received_at=d(20),
-             last_message_sent_at=d(15), subscribed_at=d(100), subscription_expires_at=d(2)),
+             last_message_sent_at=d(15), last_online_at=d(5), subscribed_at=d(100), subscription_expires_at=d(2)),
         dict(fan_id=3, tags='{"a": 1}', of_display_name="Disp3", of_username="user3",
              last_message_sent_at=d(8)),
         dict(fan_id=4, tags="", of_username="user4", subscription_status="active"),
@@ -583,6 +598,14 @@ def case_projection_matches_orm_load():
         [{"field": "last_purchase_at", "op": "within_last", "value": 7, "scope": "creator"}],
         [{"field": "last_message_sent_at", "op": "within_last", "value": 7}],
         [{"field": "last_message_sent_at", "op": "more_than", "value": 9}],
+        [{"field": "last_message_received_at", "op": "within_last", "value": 5}],
+        [{"field": "last_message_received_at", "op": "more_than", "value": 5}],
+        [{"field": "last_online_at", "op": "within_last", "value": 1}],
+        [{"field": "last_online_at", "op": "more_than", "value": 1}],
+        [{"field": "unreplied", "op": "==", "value": "yes"}],
+        [{"field": "unreplied", "op": "==", "value": "no"}],
+        [{"field": "unreplied", "op": "!=", "value": "yes"}],
+        [{"field": "unreplied", "op": "!=", "value": "no"}],
         [{"field": "sub_start", "op": "between", "value": [30, 90]}],
         [{"field": "expires_at", "op": "within_next", "value": 10}],
         [{"field": "resubscribed_at", "op": "within_last", "value": 30}],
@@ -622,6 +645,142 @@ def case_projection_matches_orm_load():
         smart_lists_api.datetime = real_dt
 
 
+def case_engagement_rules_preview():
+    a, b = "sl_eng_a", "sl_eng_b"
+    now = datetime.utcnow()
+
+    async def seed():
+        await _link(a)
+        await _link(b)
+        async with get_session() as s:
+            s.add(Fan(account_id=a, fan_id=10, subscription_status="active",
+                      subscribed_at=now - timedelta(days=2), last_message_received_at=None))
+            s.add(Fan(account_id=a, fan_id=11, subscription_status="active",
+                      subscribed_at=now - timedelta(days=3),
+                      last_message_received_at=now - timedelta(days=1)))
+            s.add(Fan(account_id=a, fan_id=12, subscription_status="active",
+                      subscribed_at=now - timedelta(days=40),
+                      last_message_received_at=now - timedelta(days=20)))
+
+            s.add(Transaction(account_id=a, fan_id=11, kind="ppv_message", amount_cents=1500,
+                              occurred_at=now - timedelta(days=5)))
+            s.add(Transaction(account_id=b, fan_id=12, kind="ppv_post", amount_cents=2000,
+                              occurred_at=now - timedelta(days=2)))
+            s.add(Transaction(account_id=a, fan_id=11, kind="tip", amount_cents=500,
+                              occurred_at=now - timedelta(days=1)))
+            s.add(Transaction(account_id=b, fan_id=12, kind="tip_post", amount_cents=1000,
+                              occurred_at=now - timedelta(days=1)))
+            s.add(Transaction(account_id=a, fan_id=10, kind="tip", amount_cents=900,
+                              occurred_at=now - timedelta(days=1), status="refunded"))
+
+            for idx, d in enumerate((25, 10, 4, 2), start=1):
+                s.add(Message(account_id=a, fan_id=10, message_id=idx, direction="out",
+                              price_cents=1000, is_paid=False, created_at=now - timedelta(days=d)))
+            s.add(Message(account_id=a, fan_id=10, message_id=5, direction="out",
+                          price_cents=1000, is_paid=False, is_unsent=True,
+                          created_at=now - timedelta(days=1)))
+            s.add(Message(account_id=a, fan_id=10, message_id=6, direction="out",
+                          price_cents=1000, is_paid=False, created_at=now - timedelta(days=45)))
+            s.add(Message(account_id=a, fan_id=10, message_id=7, direction="out",
+                          price_cents=0, is_paid=False, created_at=now - timedelta(days=1)))
+            s.add(Message(account_id=a, fan_id=10, message_id=8, direction="in",
+                          price_cents=1000, is_paid=False, created_at=now - timedelta(days=1)))
+
+            s.add(Message(account_id=a, fan_id=11, message_id=11, direction="out",
+                          price_cents=1000, is_paid=False, created_at=now - timedelta(days=20)))
+            s.add(Message(account_id=a, fan_id=11, message_id=12, direction="out",
+                          price_cents=1000, is_paid=True, created_at=now - timedelta(days=10)))
+            s.add(Message(account_id=a, fan_id=11, message_id=13, direction="out",
+                          price_cents=1000, is_paid=None, created_at=now - timedelta(days=3)))
+    asyncio.run(seed())
+
+    assert _preview_ids(a, {"field": "has_messaged_us", "op": "==", "value": "no"}) == {10}
+    assert _preview_ids(a, {"field": "has_messaged_us", "op": "==", "value": "yes"}) == {11, 12}
+    assert _preview_ids(a, {"field": "has_messaged_us", "op": "!=", "value": "yes"}) == {10}
+
+    assert _preview_ids(a, {"field": "last_ppv_purchased_at", "op": "within_last", "value": 7}) == {11}
+    assert _preview_ids(a, {"field": "last_ppv_purchased_at", "op": "within_last", "value": 7,
+                            "scope": "org"}) == {11, 12}
+    assert _preview_ids(a, {"field": "last_tip_at", "op": "within_last", "value": 2}) == {11}
+    assert _preview_ids(a, {"field": "last_tip_at", "op": "within_last", "value": 2,
+                            "scope": "org"}) == {11, 12}
+
+    assert _preview_ids(a, {"field": "ignored_ppvs", "op": "==", "value": 4}) == {10}
+    assert _preview_ids(a, {"field": "ignored_ppvs", "op": "==", "value": 1}) == {11}
+    assert _preview_ids(a, {"field": "ignored_ppvs", "op": "==", "value": 0}) == {12}
+    assert _preview_ids(a, {"field": "ignored_ppvs", "op": ">=", "value": 3}) == {10}
+
+    called = False
+    real_fn = smart_lists_api._ignored_ppv_counts
+
+    async def spy(*args, **kwargs):
+        nonlocal called
+        called = True
+        return await real_fn(*args, **kwargs)
+
+    smart_lists_api._ignored_ppv_counts = spy
+    try:
+        assert _preview_ids(a, {"field": "has_messaged_us", "op": "==", "value": "no"}) == {10}
+        assert not called
+        assert _preview_ids(a, {"field": "ignored_ppvs", "op": ">=", "value": 3}) == {10}
+        assert called
+    finally:
+        smart_lists_api._ignored_ppv_counts = real_fn
+
+
+def case_activity_and_last_message_rules():
+    aid = "sl_activity"
+    now = datetime.utcnow()
+    ago = lambda h: now - timedelta(hours=h)  # noqa: E731
+
+    async def seed():
+        await _link(aid)
+        async with get_session() as s:
+            mr = MassRun(account_id=aid)
+            s.add(mr)
+            await s.flush()
+            run_id = mr.id
+            s.add(Fan(account_id=aid, fan_id=1,
+                      last_message_received_at=ago(6), last_message_sent_at=ago(24),
+                      last_online_at=ago(3)))
+            s.add(Fan(account_id=aid, fan_id=2,
+                      last_message_received_at=ago(48), last_message_sent_at=ago(12),
+                      last_online_at=ago(72)))
+            s.add(Fan(account_id=aid, fan_id=3,
+                      last_message_received_at=ago(10), last_message_sent_at=None,
+                      last_online_at=None))
+            s.add(Fan(account_id=aid, fan_id=4,
+                      last_message_received_at=None, last_message_sent_at=ago(6),
+                      last_online_at=ago(18)))
+            t_eq = ago(30)
+            s.add(Fan(account_id=aid, fan_id=5,
+                      last_message_received_at=t_eq, last_message_sent_at=t_eq))
+            s.add(Message(account_id=aid, fan_id=1, message_id=101, direction="out",
+                          created_at=ago(24), mass_run_id=None, is_unsent=False))
+            s.add(Message(account_id=aid, fan_id=1, message_id=102, direction="out",
+                          created_at=ago(2), mass_run_id=run_id, is_unsent=False))
+            s.add(Message(account_id=aid, fan_id=1, message_id=103, direction="out",
+                          created_at=ago(1), mass_run_id=None, is_unsent=True))
+            s.add(Message(account_id=aid, fan_id=2, message_id=201, direction="out",
+                          created_at=ago(8), mass_run_id=None, is_unsent=False))
+            s.add(Message(account_id=aid, fan_id=3, message_id=301, direction="in",
+                          created_at=ago(2), mass_run_id=None, is_unsent=False))
+            s.add(Message(account_id=aid, fan_id=4, message_id=401, direction="out",
+                          created_at=ago(4), mass_run_id=run_id, is_unsent=False))
+    asyncio.run(seed())
+
+    assert _preview_ids(aid, {"field": "last_message_received_at", "op": "within_last", "value": 0.5}) == {1, 3}
+    assert _preview_ids(aid, {"field": "last_message_received_at", "op": "more_than", "value": 1}) == {2, 5}
+    assert _preview_ids(aid, {"field": "last_manual_message_at", "op": "within_last", "value": 0.5}) == {2}
+    assert _preview_ids(aid, {"field": "last_manual_message_at", "op": "more_than", "value": 0.5}) == {1}
+    assert _preview_ids(aid, {"field": "unreplied", "op": "==", "value": "yes"}) == {1, 3}
+    assert _preview_ids(aid, {"field": "unreplied", "op": "==", "value": "no"}) == {2, 4, 5}
+    assert _preview_ids(aid, {"field": "unreplied", "op": "!=", "value": "yes"}) == {2, 4, 5}
+    assert _preview_ids(aid, {"field": "last_online_at", "op": "within_last", "value": 0.25}) == {1}
+    assert _preview_ids(aid, {"field": "last_online_at", "op": "between", "value": [0.5, 1]}) == {4}
+    assert _preview_ids(aid, {"field": "last_online_at", "op": "more_than", "value": 1}) == {2}
+
+
 _harness.run(
     case_resolve_empty_matches_all,
     case_resolve_lifetime_spend,
@@ -645,4 +804,6 @@ _harness.run(
     case_stale_snapshot_falls_back_to_fan_row,
     case_ghost_audience_idle_days,
     case_projection_matches_orm_load,
+    case_engagement_rules_preview,
+    case_activity_and_last_message_rules,
 )

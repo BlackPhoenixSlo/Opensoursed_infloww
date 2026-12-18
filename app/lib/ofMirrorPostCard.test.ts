@@ -198,11 +198,11 @@ describe("a poll or quiz (G1, OF's PostVotingWrapper, read-only)", () => {
 });
 
 describe("My profile wall's post date (U14)", () => {
-  it("links the post on onlyfans.com in a new tab once the Creator's handle is known; else stays disabled", () => {
+  it("links the post inside the CRM profile once the Creator's handle is known; else stays disabled", () => {
     let doc = load("profile/index");
     applyData(doc, "profile/index", { posts: [{ id: 77, postedAt: "2026-10-10T10:05:00" }], me: ME }, img);
     const date = rows(doc, WALL_ROWS)[0].querySelector(".b-post__date")!;
-    expect([date.getAttribute("href"), date.getAttribute("target"), date.getAttribute("aria-disabled"), date.getAttribute("title")]).toEqual(["https://onlyfans.com/77/synthcreator", "_blank", null, null]);
+    expect([date.getAttribute("href"), date.getAttribute("target"), date.getAttribute("aria-disabled"), date.getAttribute("title")]).toEqual(["/of-manager/profile", "_top", null, null]);
     doc = load("profile/index");
     applyData(doc, "profile/index", { posts: [{ id: 77, postedAt: "2026-10-10T10:05:00" }] }, img);
     expect(rows(doc, WALL_ROWS)[0].querySelector(".b-post__date")!.getAttribute("title")).toBe(NOT_YET);

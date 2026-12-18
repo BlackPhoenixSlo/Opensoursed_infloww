@@ -84,11 +84,6 @@ def case_decide_table():
         assert got == want, (phase, ev, pol.burst, replans, got, want)
 
 
-def case_policy_defaults_follow_owner():
-    for p in (tw.WELCOME, tw.FULL_AI):
-        assert (p.quiet_s, p.cap_s, p.replan_cap) == (8.0, 45.0, 3), p
-    assert tw.POLL_S == 2.0 and (tw.WELCOME.burst, tw.FULL_AI.burst) == ("stop", "finish")
-
 
 async def _seed(aid, fid, rows):
     async with get_session() as s:

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-BOX="${CELLS_BOX:-root@187.126.20.230}"
-BUCKET="${CELLS_BUCKET:-oi-fleet-ae}"
-DEST="${CELLS_DEST:-$HOME/ae-cells-backup/$BUCKET}"
-DELETED="${CELLS_DELETED:-$HOME/ae-cells-backup/$BUCKET.deleted}"
+BOX="${CELLS_BOX:-root@your-host.example.com}"
+BUCKET="${CELLS_BUCKET:-oi-fleet}"
+DEST="${CELLS_DEST:-$HOME/cells-backup/$BUCKET}"
+DELETED="${CELLS_DELETED:-$HOME/cells-backup/$BUCKET.deleted}"
 STATE="${CELLS_STATE:-$HOME/relay-state/cells-mirror}"
 LOG="${CELLS_LOG:-$HOME/Library/Logs/cells-mirror.log}"
 PORT="${CELLS_PORT:-19000}"

@@ -139,20 +139,60 @@ def _is_batch_fallback_error(e: Exception) -> bool:
     return code in (400, 403, 404, 422)
 
 
+def rejected_batch_ids(e: Exception, list_id: int, chunk: list[int]) -> set[int]:
+    resp = getattr(e, "response", None)
+    if getattr(resp, "status_code", None) != 400:
+        return set()
+    try:
+        data = resp.json()
+    except Exception:
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    errs = data.get("errors")
+    if not isinstance(errs, dict):
+        return set()
+    by_list = errs.get(str(list_id))
+    if not isinstance(by_list, dict):
+        return set()
+    chunk_set = set(chunk)
+    out: set[int] = set()
+    for k in by_list:
+        uid = _valid_raw_id(k)
+        if uid is not None and uid in chunk_set:
+            out.add(uid)
+    return out
+
+
 def batch_add_users(client, list_id: int, uids: list[int], *,
-                    chunk_size: int = LIST_PAGE) -> tuple[list[int], list[int]]:
+                    chunk_size: int | None = None) -> tuple[list[int], list[int]]:
     batch_fn = getattr(client, "add_users_to_lists", None)
     if len(uids) <= 1 or not callable(batch_fn):
         return [], list(uids)
+    size = max(1, int(chunk_size if chunk_size is not None else getattr(client, "LIST_ADD_BATCH", LIST_PAGE)))
     confirmed: list[int] = []
     fallback: list[int] = []
-    for i in range(0, len(uids), chunk_size):
-        chunk = uids[i:i + chunk_size]
+    for i in range(0, len(uids), size):
+        chunk = uids[i:i + size]
         try:
             resp = batch_fn({str(list_id): chunk})
         except Exception as e:
             if not _is_batch_fallback_error(e):
                 raise
+            bad = rejected_batch_ids(e, list_id, chunk)
+            survivors = [u for u in chunk if u not in bad]
+            if bad and survivors:
+                try:
+                    resp = batch_fn({str(list_id): survivors})
+                except Exception as e2:
+                    if not _is_batch_fallback_error(e2):
+                        raise
+                    fallback.extend(chunk)
+                    continue
+                ok = confirmed_batch_ids(resp, list_id, survivors)
+                confirmed.extend(uid for uid in chunk if uid in ok)
+                fallback.extend(uid for uid in chunk if uid not in ok)
+                continue
             fallback.extend(chunk)
             continue
         ok = confirmed_batch_ids(resp, list_id, chunk)

@@ -8,11 +8,12 @@ import { basePage, keepQuery } from "@/lib/ofMirrorRow";
 import { NOT_YET } from "@/lib/ofMirrorWrites";
 import { applyWith, attachmentIcons, chatHref, dollars, fillIcons, icon, setIconName, GALLERY_PAGE, PINNED_PAGE, type ThreadMessage } from "@/lib/ofMirrorThread";
 import { clock, dayOf, dropClass, fill, handleOf, make, nameOf, plain, sameId, setAttr, setAvatar, setOfText, setText, stamp, track, unit, valid, type MorePages } from "@/lib/ofMirrorDom";
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import type { MirrorData } from "@/lib/ofMirrorDataOf";
 
 const CHAT_MARKS = ["current", "m-muted", "m-muted-by-me", "m-muted-notifications", "m-unread", "m-unread-muted"];
 
-export function applyChats(doc: Document, chats: OFChatItem[], open: string | null, img: (u: string) => string, borrowed?: Element, listQuery = "") {
+export function applyChats(doc: Document, chats: OFChatItem[], open: string | null, img: MirrorImg, borrowed?: Element, listQuery = "") {
   let rows = [...doc.querySelectorAll<HTMLElement>(".b-chats__item")];
   const dialogues = doc.querySelector(".b-chats__list-dialogues");
   if (!rows.length && borrowed && dialogues) {
@@ -218,7 +219,7 @@ export function chatMedia(tpl: HTMLElement, media: OFMedia, src: string): HTMLEl
 export const bubbleClass = (b: { media: boolean; photo: boolean; text: boolean; fromMe: boolean; tip?: boolean }) =>
   `b-chat__message${b.media ? " m-has-media" : ""}${b.photo ? " m-photo" : ""}${b.text ? " m-text" : ""}${b.fromMe ? " m-from-me" : ""}${b.tip ? " m-tip" : ""}`;
 
-export function applyThread(doc: Document, page: string, chat: string, thread: NonNullable<MirrorData["thread"]>, img: (u: string) => string, listQuery = "") {
+export function applyThread(doc: Document, page: string, chat: string, thread: NonNullable<MirrorData["thread"]>, img: MirrorImg, listQuery = "") {
   const { fan, messages } = thread;
   if (fan) {
     const name = nameOf(fan);
@@ -272,7 +273,7 @@ export function applyThread(doc: Document, page: string, chat: string, thread: N
     for (const x of el.querySelectorAll(".b-chat__message__media-wrapper, .m-purchase-chat, .b-chat__message__payment-state")) x.remove();
     const body = el.querySelector(".b-chat__message__body");
     if (body && (stills.length || purchase)) {
-      const shown = stills.map((s) => chatMedia(mediaTpl, s.x, img(s.url!)));
+      const shown = stills.map((s) => chatMedia(mediaTpl, s.x, img(s.url!, 280)));
       if (purchase) {
         const box = shown.at(-1) ?? doc.createElement("div");
         box.classList.add("b-chat__message__media-wrapper");

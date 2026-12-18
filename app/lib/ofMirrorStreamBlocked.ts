@@ -4,7 +4,7 @@
 import { useEffect, type RefObject } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { plain } from "@/lib/ofMirrorData";
 import { avatarOf, elOf, iconOf, type AvatarUser } from "@/lib/ofMirrorAvatar";
 import { toast } from "@/lib/ofMirrorToast";
@@ -179,7 +179,7 @@ export function useOfStreamBlocked(frameRef: RefObject<HTMLIFrameElement | null>
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !on) return;
-    const img = (u: string) => proxyImage(u, accountId);
+    const img = (u: string) => proxyImage(u, accountId, null, thumbWidth(50), "cover");
     const reread = (r: unknown) => (qc.invalidateQueries({ queryKey: ["of-stream-blocked", accountId] }), r);
     const handlers: StreamBlockHandlers = {
       block: (username) => relay.post(blockPath(username), undefined, { accountId }).then(reread),

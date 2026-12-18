@@ -81,7 +81,7 @@ Amended 2026-11-26 (R9/R10): Release 1 = AE on one Box (box A, today's KVM 8). T
   - Egress gate loaded on every target Box, spare Box empty;
   - Witness heartbeat fresh, bucket readable and writable (write-then-delete a probe object), source Box backup newer than 1 h;
   - every proxy a Cell can use (bound and pool) on provider credentials no other Cell holds (04 item 3); AMBER on the demo (R9: no proxy revoke, each model keeps its own proxy);
-  - one Box (R9/R10): free disk ≥ 3–4× data (g); free RAM ≥ 2× the old relay's peak RSS (g); wave accounts disjoint from every open Cell; the ae-backup standby bundle off or excluding moved sessions; deploy refuse marker present (story 25);
+  - one Box (R9/R10): free disk ≥ 3–4× data (g); free RAM ≥ 2× the old relay's peak RSS (g); wave accounts disjoint from every open Cell; the box-backup standby bundle off or excluding moved sessions; deploy refuse marker present (story 25);
   - every Phase 3 demo proof record present and green (paths in `fleet.toml`; `GATE build` no longer checked, superseded 2026-11-26);
   - test page sent; 2xx delivery counts as arrival.
 - **Preflight `post-cut` checks** (each RED):

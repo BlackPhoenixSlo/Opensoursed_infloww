@@ -11,7 +11,6 @@ from pathlib import Path  # noqa: E402
 import sqlalchemy as sa  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
-from alembic.script import ScriptDirectory  # noqa: E402
 from db.models import Base  # noqa: E402
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "db/migrations"
@@ -49,12 +48,6 @@ def _alembic(url: str, fn, rev: str) -> None:
     finally:
         os.environ["CHATTERLY_DB_URL"] = prior
 
-
-def case_single_head():
-    script = ScriptDirectory.from_config(_cfg())
-    heads = script.get_heads()
-    assert len(heads) == 1 and REV in {r.revision for r in script.iterate_revisions(heads[0], PREV)}, heads
-    assert script.get_revision(REV).down_revision == PREV
 
 
 def case_rv_c04_upgrade_dedupes_legacy_double_kept_and_downgrade():

@@ -7,6 +7,7 @@ import send_tripwire
 
 
 class SendsMixin:
+    LIST_ADD_BATCH = 500
 
 
     # Co-tag rides `rfTag`, never `userTags`: OF's client never emits userTags and /messages/queue stored releaseForms [] for it; userTags stays as harmless.

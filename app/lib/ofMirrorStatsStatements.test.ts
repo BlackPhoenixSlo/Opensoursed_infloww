@@ -265,9 +265,9 @@ describe("applyTransactions: Statements › Earnings' rows", () => {
     ], D30);
     const descs = [...doc.querySelectorAll(`${TABLE} tbody > tr .b-statements-text-table`)].filter(visible);
     expect(descs.map((d) => [d.textContent, d.classList.contains("m-disabled-username"), [...d.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.getAttribute("data-oi-fan-info"), a.textContent])])).toEqual([
-      ["Subscription from Fan One", false, [["https://onlyfans.com/fanone", "1", "Fan One"]]],
-      ["Payment for message from Fan Two", true, [["https://onlyfans.com/fantwo", "2", "Fan Two"]]],
-      ["Tip from Fan Three", true, [["https://onlyfans.com/fanthree", "3", "Fan Three"]]],
+      ["Subscription from Fan One", false, [["/of-manager/profile?user=fanone", "1", "Fan One"]]],
+      ["Payment for message from Fan Two", true, [["/of-manager/profile?user=fantwo", "2", "Fan Two"]]],
+      ["Tip from Fan Three", true, [["/of-manager/profile?user=fanthree", "3", "Fan Three"]]],
       ["Tip from Nobody", false, []],
     ]);
   });

@@ -106,7 +106,9 @@ function Frame({ src, title, standIn }: { src: string; title: string; standIn: s
     const frame = ref.current;
     if (!frame) return;
     const onClick = (ev: MouseEvent) => {
+      if (ev.defaultPrevented) return;
       const a = (ev.target as Element | null)?.closest?.("a");
+      if (a?.closest("[data-oi-fan-info]")) return;
       const href = a?.getAttribute("href");
       if (!href) return;
       if (href === "#") return ev.preventDefault();

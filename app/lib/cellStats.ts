@@ -1,7 +1,7 @@
 import type { ReferralsResp } from "@/hooks/useReferrals";
 import type { EmployeeSalesPoint, PerEmployeeResp, PerEmployeeRow, PerModelResp } from "@/hooks/useStats";
 import { cellMode } from "@/lib/cellFlag";
-import { eachCell, eachCellSettled } from "@/lib/cellMap";
+import { CELL_FANOUT_TIMEOUT_MS, eachCell, eachCellSettled } from "@/lib/cellMap";
 import { mergeSubtotals, subtotalsOf, type Subtotal } from "@/lib/format";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -13,11 +13,11 @@ export function partialCellsLabel(cells: string[]): string {
   return `Partial data · ${cells.join(", ")} unavailable`;
 }
 
-type CellOptions = RelayContext & { exclude?: boolean };
+type CellOptions = RelayContext & { exclude?: boolean; timeoutMs?: number };
 
 export function acrossCells<T>(path: string, merge: (parts: T[]) => T,
   options?: CellOptions): Promise<T> {
-  const { exclude, ...ctx } = options ?? {};
+  const { exclude, timeoutMs: _timeoutMs, ...ctx } = options ?? {};
   if (!cellMode()) return relay.get<T>(path, options && ctx);
   return eachCell(
     (cellId, signal) => relay.get<T>(path, { ...ctx, cellId }, signal), { exclude },
@@ -34,10 +34,11 @@ export type RevenueSubtotal = Subtotal & { net_cents?: number };
 
 export function acrossCellsPartial<T extends object>(path: string, merge: (parts: T[]) => T,
   options?: CellOptions): Promise<T & CellPartial> {
-  const { exclude, ...ctx } = options ?? {};
+  const { exclude, timeoutMs, ...ctx } = options ?? {};
   if (!cellMode()) return relay.get<T>(path, options && ctx);
   return eachCellSettled(
-    (cellId, signal) => relay.get<T>(path, { ...ctx, cellId }, signal), { exclude },
+    (cellId, signal) => relay.get<T>(path, { ...ctx, cellId }, signal),
+    { exclude, timeoutMs: timeoutMs ?? (exclude ? undefined : CELL_FANOUT_TIMEOUT_MS) },
   ).then((results) => {
     const values = results.flatMap((r) => r.ok ? [r.value] : []);
     const failed = results.filter((r) => !r.ok);
@@ -54,9 +55,13 @@ export function oneOrAcrossCells<T>(
 }
 
 export function oneOrAcrossCellsPartial<T extends object>(
-  path: string, account: string | null | undefined, merge: (parts: T[]) => T, ctx?: RelayContext,
+  path: string, account: string | null | undefined, merge: (parts: T[]) => T, options?: CellOptions,
 ): Promise<T & CellPartial> {
-  return account ? relay.get<T>(path, ctx) : acrossCellsPartial(path, merge, ctx);
+  if (account) {
+    const { exclude: _e, timeoutMs: _t, ...ctx } = options ?? {};
+    return relay.get<T>(path, options && ctx);
+  }
+  return acrossCellsPartial(path, merge, options);
 }
 
 export function revenueSubtotals(parts: { subtotals?: RevenueSubtotal[] }[]): { subtotals?: RevenueSubtotal[] } {

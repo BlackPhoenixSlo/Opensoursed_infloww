@@ -24,6 +24,9 @@ LOCK = Path(os.environ.get("OI_HB_LOCK", "/run/lock/oi-host-backup.lock"))
 DRIVE = os.environ.get("OI_HB_DRIVE", "gdrive:Inflowwww-backups")
 KEEP = os.environ.get("OI_HB_DRIVE_KEEP", "7d")
 BWLIMIT = os.environ.get("OI_HB_BWLIMIT", "20M")
+CHUNK_SIZE = os.environ.get("OI_HB_CHUNK_SIZE", "128M")
+TPSLIMIT = os.environ.get("OI_HB_TPSLIMIT", "2")
+PACER_MIN = os.environ.get("OI_HB_PACER_MIN_SLEEP", "200ms")
 SPARE_GB = int(os.environ.get("OI_HB_SPARE_GB", "10"))
 DRIVE_FRESH = dt.timedelta(hours=16, minutes=30)
 RCLONE = os.environ.get("RCLONE", "rclone")
@@ -238,7 +241,11 @@ def daily(name: str) -> bool:
             subprocess.run(["zstd", "-q", "-T2", "-3", "-o", str(arc)], stdin=tar.stdout, check=True)
             if tar.wait() != 0:
                 raise subprocess.CalledProcessError(tar.returncode, "tar")
-        rclone("copy", "--checksum", "--drive-chunk-size", "128M", "--retries", "60", "--retries-sleep", "60s", "--bwlimit", BWLIMIT, "--tpslimit", "4", str(arc), dest)
+        rclone("copy", "--checksum", "--drive-chunk-size", CHUNK_SIZE,
+               "--tpslimit", TPSLIMIT, "--tpslimit-burst", TPSLIMIT,
+               "--drive-pacer-min-sleep", PACER_MIN,
+               "--retries", "15", "--low-level-retries", "20", "--retries-sleep", "30s",
+               "--bwlimit", BWLIMIT, str(arc), dest)
         remote = json.loads(rclone("lsjson", "--stat", "--hash", f"{dest}/{arc_name}", capture_output=True).stdout)
         hashes = {k.lower(): v for k, v in ((remote or {}).get("Hashes") or {}).items()}
         if remote.get("Size") != arc.stat().st_size or hashes.get("md5") != md5(arc):

@@ -1,3 +1,4 @@
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { stillUrl } from "@/lib/ofMedia";
 import type { OFMedia } from "@/lib/relay";
 import type { ViewerItem } from "@/lib/ofMirrorVault";
@@ -9,12 +10,12 @@ export function ofPrice(v: number | string): string {
 
 export type ViewerMedia = OFMedia & { videoSources?: Record<string, string | null> | null };
 
-export function viewerSrc(m: ViewerMedia, img: (u: string) => string): string | null {
+export function viewerSrc(m: ViewerMedia, img: MirrorImg): string | null {
   const url = ((m.type === "video" || m.type === "gif") && m.videoSources?.["720"]) || m.files?.full?.url || stillUrl(m);
   return url ? img(url) : null;
 }
 
-export function viewerItems(media: readonly ViewerMedia[], img: (u: string) => string): ViewerItem[] {
+export function viewerItems(media: readonly ViewerMedia[], img: MirrorImg): ViewerItem[] {
   return media.flatMap((m) => {
     const src = viewerSrc(m, img);
     return src ? [{ src, type: m.type ?? "photo" }] : [];

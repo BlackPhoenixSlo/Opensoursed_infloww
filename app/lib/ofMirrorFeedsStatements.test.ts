@@ -59,8 +59,8 @@ describe("statements/earnings: the Creator's earning transactions (OF's captured
     expect(txnRows(doc)).toEqual(WANT_TXNS);
     const rows = txns(doc);
     expect(rows.every((r) => r.hasAttribute("data-oi-data"))).toBe(true);
-    const one = ["Synth Fan One", "https://onlyfans.com/synthfan1", "100000"];
-    const two = ["Synth Fan Two", "https://onlyfans.com/synthfan2", "100001"];
+    const one = ["Synth Fan One", "/of-manager/profile?user=synthfan1", "100000"];
+    const two = ["Synth Fan Two", "/of-manager/profile?user=synthfan2", "100001"];
     expect(rows.map((r) => [...r.querySelectorAll(".b-table__desc a")].map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("data-oi-fan-info")]))).toEqual([[one], [two], [two], [two], [two], [two]]);
     expect(rows.map((r) => r.querySelector(".b-field-subscription")!.classList.contains("m-disabled-username"))).toEqual([false, true, true, true, true, true]);
     for (const r of rows) expect(r.textContent).not.toMatch(PLACEHOLDER);

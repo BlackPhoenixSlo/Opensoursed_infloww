@@ -9,7 +9,7 @@ import {
   fanOutLocked, fanOutReducer, initFanOut, noTargetsReason, type FanOutAction, type FanOutState,
 } from "@/components/compose/fanOut";
 
-export const PRIORITY_LIMITS = { maxRecipients: 5000, hourlyRate: 300 } as const;
+export const PRIORITY_LIMITS = { maxRecipients: 34560, hourlyRate: 1440 } as const;
 
 export interface PriorityMassState extends AudienceState, FanOutState {
   allModels: boolean;

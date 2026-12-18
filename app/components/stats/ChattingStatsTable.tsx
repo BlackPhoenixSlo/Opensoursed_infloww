@@ -14,6 +14,7 @@ import { useOptionalUser } from "@/contexts/UserContext";
 import { RelayError } from "@/lib/relay";
 import { calcMinutes, useTimesheet, type TimesheetRow } from "@/lib/shifts";
 import { cn } from "@/lib/utils";
+import { PartialCells } from "@/components/ui/PartialCells";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 
@@ -208,6 +209,7 @@ export default function ChattingStatsTable({
         Percentage changes are calculated based on the change in value in the selected time frame against the same
         time frame preceding it.
       </p>
+      <PartialCells cells={q.data?.failedCells} className="text-xs" />
       {q.isError ? (
         <EmptyState kind="error" text={(q.error as Error)?.message || "Failed to load chatting statistics"}
           onRetry={() => { void q.refetch(); }} className="py-8" />

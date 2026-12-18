@@ -188,7 +188,7 @@ ssh -n "$BOX" "rm -f /root/r1-copy/ae-copy-$TS.db"
 ls -l "$PLAN" | keep W-2-copy
 ```
 
-Expect: `ok` (integrity), then three files in the plan folder. Budget: the 11-26 copy took about 11 s for the DB inside `ae-backup` (measured on the KVM 8, 2026-10-27); the scp depends on the line.
+Expect: `ok` (integrity), then three files in the plan folder. Budget: the 11-26 copy took about 11 s for the DB inside `box-backup` (measured on the KVM 8, 2026-10-27); the scp depends on the line.
 Leaves: `plan/ae-copy-<stamp>.db`, `plan/proxies.json`, `plan/sessions.txt` (W-3 reads all three).
 
 **W-3. Grouping plan.** (AGENT, 2 min, laptop only, read-only)
@@ -263,11 +263,11 @@ Leaves: the laptop crontab line, `evidence/witness.log`, `/var/lib/oi/witness-he
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
-ssh -n "$BOX" 'systemctl disable --now ae-backup.timer ae-backup-check.timer; systemctl is-enabled ae-backup.timer ae-backup-check.timer || true' | keep D-2-standby
+ssh -n "$BOX" 'systemctl disable --now box-backup.timer box-backup-check.timer; systemctl is-enabled box-backup.timer box-backup-check.timer || true' | keep D-2-standby
 ```
 
-Expect: `disabled` twice (`ae-backup-check` pages when the newest bundle is over 2 h old, so it goes off with the bundle timer). From now on no hourly bundle runs, so the source backup ages; C-1 and F-1 take one by hand (ticket 70 finding).
-Leaves: `ae-backup.timer` and `ae-backup-check.timer` off (pre-cut `standby` reads the first).
+Expect: `disabled` twice (`box-backup-check` pages when the newest bundle is over 2 h old, so it goes off with the bundle timer). From now on no hourly bundle runs, so the source backup ages; C-1 and F-1 take one by hand (ticket 70 finding).
+Leaves: `box-backup.timer` and `box-backup-check.timer` off (pre-cut `standby` reads the first).
 
 **D-3. Deploy refuse marker.** (OWNER RUNS, 1 min)
 
@@ -422,11 +422,11 @@ Leaves: `evidence/H-3-ram-disk-*.txt` (C-1 compares).
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
-ssh -n "$BOX" 'systemctl start ae-backup; tail -n 1 /var/log/ae-backup.log'
+ssh -n "$BOX" 'systemctl start box-backup; tail -n 1 /var/log/box-backup.log'
 FLEET preflight --stage pre-cut | keep H-4-precut || rc=$?; echo "exit=${rc:-0}"
 ```
 
-Expect: `ok ae-<stamp>.tar.zst` (the timer is off since D-2, and pre-cut wants a bundle under 1 h old), then `exit=0`, no `RED` line; `OK tools` (D-4); `AMBER spare`, `AMBER witness`, `AMBER vm` (with `single_box`) and maybe `AMBER proxy-creds` are accepted for the demo (R8, R9). With `page_confirm = "delivery"` the `page` line says `confirmed by delivery`.
+Expect: `ok box-<stamp>.tar.zst` (the timer is off since D-2, and pre-cut wants a bundle under 1 h old), then `exit=0`, no `RED` line; `OK tools` (D-4); `AMBER spare`, `AMBER witness`, `AMBER vm` (with `single_box`) and maybe `AMBER proxy-creds` are accepted for the demo (R8, R9). With `page_confirm = "delivery"` the `page` line says `confirmed by delivery`.
 Leaves: `evidence/H-4-precut-*.txt`.
 
 **Go / no-go for Stage 1 → Stage 2 (OWNER):** go only if H-2 says `banner=yes send_refused=yes`, H-4 exited 0 (test page delivered), and the live AE site worked all day.
@@ -451,7 +451,7 @@ Leaves: box A without shadow containers, shadow traefik file, units or trip file
 
 **Ticket 77 runs both waves in one quiet hour.** Ticket 120 dropped the live canary (its twin soak stood in), so 77 runs C-1 to C-4 and then F-1 to F-3 back to back: C-1 at 06:00 UTC, go / no-go at **06:30 UTC** (wave 1 not `live` and C-3/C-4 not clean by then: stop after wave 1; the legacy Cell keeps one inbox), then F-1 to F-3. The days-long canary soak in Stage 2's go / no-go does not apply to 77.
 
-**Cut monitor.** C-1 and F-1 start `aso-box-run.sh watch` on box A (a copy of `deploy/fleet/aso-box-run.sh`): every 15 s it logs load1, the site, the old relay's CPU, MemAvailable, io pressure and free disk, and on the first trip writes its own `/root/aso-test/aso-77-w<wave>.TRIP` (never another monitor's file). It never kills anything. While the cut runs, check for both `TRIP` and `EXPIRED` every minute: either marker before the journal's `epoch` step means stop `fleet.py` and run Abort; after it, forward only. While the old relay is stopped or removed, the monitor logs site and relay CPU in grey; load, memory, io and disk still trip. The site and relay CPU rails resume when the relay restarts. The wall cap writes `EXPIRED` and ends the watch.
+**Cut monitor.** C-1 and F-1 start `aso-box-run.sh watch` on box A (a copy of `deploy/fleet/aso-box-run.sh`, with `target.py` and `deploy/ae/fleet-target.toml` beside it): every 15 s it logs load1, the site, the old relay's CPU, MemAvailable, io pressure and free disk, and on the first trip writes its own `/root/aso-test/aso-77-w<wave>.TRIP` (never another monitor's file). It never kills anything. While the cut runs, check for both `TRIP` and `EXPIRED` every minute: either marker before the journal's `epoch` step means stop `fleet.py` and run Abort; after it, forward only. While the old relay is stopped or removed, the monitor logs site and relay CPU in grey; load, memory, io and disk still trip. The site and relay CPU rails resume when the relay restarts. The wall cap writes `EXPIRED` and ends the watch.
 
 Inside the quiet hour. Grey for wave 1 was 66 s in the drill, an upper bound (measured, `p3-entry-cut-drill.md`).
 
@@ -461,13 +461,13 @@ Inside the quiet hour. Grey for wave 1 was 66 s in the drill, an upper bound (me
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
 monitor_project="$(mapq monitor_project)"
-scp -q "$REPO/deploy/fleet/aso-box-run.sh" "$BOX:/root/aso-test/bin/aso-box-run.sh"
+scp -q "$REPO/deploy/fleet/aso-box-run.sh" "$REPO/deploy/fleet/target.py" "$REPO/deploy/ae/fleet-target.toml" "$BOX:/root/aso-test/bin/"
 watch_cut "$monitor_project-w1" 2700 | keep C-1-watch
-ssh -n "$BOX" 'systemctl start ae-backup; tail -n 1 /var/log/ae-backup.log'
+ssh -n "$BOX" 'systemctl start box-backup; tail -n 1 /var/log/box-backup.log'
 FLEET preflight --stage pre-cut | keep C-1-precut || rc=$?; echo "exit=${rc:-0}"
 ```
 
-Expect: a monitor line ending `ok` and `no trip`, then `ok ae-<stamp>.tar.zst`, `exit=0` and `OK backup ... min old`. A watch that exits at once with `busy` means another run holds `box.lock`: find it before going on. The bundle still goes to the KVM4 with sessions; that is why the KVM4 standby is retired from here on (Rules).
+Expect: a monitor line ending `ok` and `no trip`, then `ok box-<stamp>.tar.zst`, `exit=0` and `OK backup ... min old`. A watch that exits at once with `busy` means another run holds `box.lock`: find it before going on. The bundle still goes to the KVM4 with sessions; that is why the KVM4 standby is retired from here on (Rules).
 Leaves: `evidence/C-1-precut-*.txt` (120's "pre-cut output saved"); the wave-1 watch and its log on box A.
 
 **Go / no-go for Stage 2 (OWNER):** go only if C-1 exited 0, the page was delivered, it is the quiet hour, and you have 60 min free.
@@ -536,7 +536,7 @@ ssh -n "$BOX" "set -e; cd /root/aso-test; touch '$monitor_project-w1.stop'; test
 watch_cut "$monitor_project-w2" 2700 no yes | keep F-1-wave2-watch
 echo "paste Cell 1's [[shard]] block from $PLAN/plan.toml (every Creator left) into $MAP and delete [legacy], then press enter"; read -r _ </dev/tty
 FLEET render
-ssh -n "$BOX" 'systemctl start ae-backup; tail -n 1 /var/log/ae-backup.log'
+ssh -n "$BOX" 'systemctl start box-backup; tail -n 1 /var/log/box-backup.log'
 FLEET preflight --stage pre-cut | keep F-1-precut
 echo "exit=0"
 shasum -a 256 "$MAP" > "$EV/F-1.pass"

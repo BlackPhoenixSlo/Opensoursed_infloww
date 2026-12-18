@@ -569,6 +569,7 @@ def final_audience(
 
 
 AUTO_EXCLUDE_LIST_NAME = "Auto_Exclude"
+AUTO_EXCLUDE_ALT_LIST_NAME = "Auto_Exclude_B"
 
 
 _LIST_PAGE = of_paging.LIST_PAGE
@@ -660,10 +661,10 @@ import time  # noqa: E402
 import auto_exclude_decide as aed  # noqa: E402
 
 
-def _auto_exclude_list_id_blocking(client) -> int:
-    list_id = of_paging.find_list_id(client, AUTO_EXCLUDE_LIST_NAME)
+def _auto_exclude_list_id_blocking(client, name: str = AUTO_EXCLUDE_LIST_NAME) -> int:
+    list_id = of_paging.find_list_id(client, name)
     if list_id is None:
-        list_id = client.create_list(AUTO_EXCLUDE_LIST_NAME).get("id")
+        list_id = client.create_list(name).get("id")
     return list_id
 
 
@@ -712,11 +713,13 @@ def _add_missing_blocking(client, list_id, members: set[int], ids: set[int]) -> 
 
 _ae_mirrors: dict[str, aed.Mirror] = {}
 _ae_refreshes: dict[str, asyncio.Task] = {}
+_ae_active: dict[str, str] = {}
 AE_PAGE_TRIES = 3
 
 
 def _ensure_exclude_blocking(account_id: str, client, ids: set[int]) -> tuple[int, bool]:
-    list_id = int(_auto_exclude_list_id_blocking(client))
+    active_name = _ae_active.get(account_id, AUTO_EXCLUDE_LIST_NAME)
+    list_id = int(_auto_exclude_list_id_blocking(client, active_name))
     m = _ae_mirrors.get(account_id)
     if m is not None and m.list_id == list_id:
         m.guard = frozenset(ids)
@@ -730,7 +733,28 @@ def _ensure_exclude_blocking(account_id: str, client, ids: set[int]) -> tuple[in
     members, truncated = of_paging.list_member_ids(
         client, list_id, list_page=platforms.for_account(account_id).list_page)
     if not truncated:
+        stale = members - ids
+        keep = members & ids
+        can_clear = callable(getattr(type(client), "clear_list", None))
+        if aed.reconcile_mode(len(members), len(stale), len(keep), can_clear=can_clear) == "swap":
+            alt_name = aed.alt_list_name(active_name, AUTO_EXCLUDE_LIST_NAME, AUTO_EXCLUDE_ALT_LIST_NAME)
+            alt_id = int(_auto_exclude_list_id_blocking(client, alt_name))
+            tc = time.monotonic()
+            client.clear_list(alt_id)
+            clear_ms = int((time.monotonic() - tc) * 1000)
+            alt_members: set[int] = set()
+            _add_missing_blocking(client, alt_id, alt_members, ids)
+            _ae_active[account_id] = alt_name
+            log.info("auto_exclude reconcile account-list=%s mode=swap prev_list=%s members=%d "
+                     "stale=%d added=%d clear_ms=%d ms=%d",
+                     alt_id, list_id, len(members), len(stale), len(alt_members),
+                     clear_ms, int((time.monotonic() - t0) * 1000))
+            return alt_id, False
+        n_before = len(members)
         _reconcile_exclude_list_blocking(client, list_id, members, ids)
+        log.info("auto_exclude reconcile account-list=%s mode=per_user members=%d stale=%d "
+                 "target=%d ms=%d",
+                 list_id, n_before, len(stale), len(ids), int((time.monotonic() - t0) * 1000))
         return list_id, False
     log.warning("auto_exclude: Auto_Exclude list=%s past the paging backstop (%d read in "
                 "%.1fs) — incremental: adds only, stale members go in the background refresh",

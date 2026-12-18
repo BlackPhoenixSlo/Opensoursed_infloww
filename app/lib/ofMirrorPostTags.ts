@@ -2,7 +2,7 @@
 
 
 import { toChoice, type TaggedFriendUser } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { avatarOf } from "@/lib/ofMirrorAvatar";
 import { plain } from "@/lib/ofMirrorData";
 import { fill, make, own } from "@/lib/ofMirrorDom";
@@ -145,7 +145,7 @@ export function bindTags(doc: Document, ctx: TagContext, update: (patch: Partial
   const { handlers, tagItems } = ctx;
   const view = ctx.tagView ?? tagViewOf(new URLSearchParams());
   const picked = () => (picks ? picks.ids() : draftOf(ctx).tagged_users);
-  const undo = own(() => applyTagRows(doc, (handlers && tagItems) || [], picked(), (u) => proxyImage(u, ctx.accountId)));
+  const undo = own(() => applyTagRows(doc, (handlers && tagItems) || [], picked(), (u) => proxyImage(u, ctx.accountId, null, thumbWidth(36), "cover")));
   const undoEmpty = view.tab === "forms" && handlers && tagItems && !tagItems.length ? applyFormsEmpty(doc, !!view.q) : () => {};
   const modal = doc.querySelector<HTMLElement>(".modal.show");
   const header = modal?.querySelector<HTMLElement>(".modal-header");

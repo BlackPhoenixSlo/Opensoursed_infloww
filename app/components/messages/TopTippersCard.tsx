@@ -2,6 +2,7 @@
 
 
 import CsvExportButton from "@/components/messages/CsvExportButton";
+import { PartialCells } from "@/components/ui/PartialCells";
 import { Card } from "@/components/ui/primitives";
 import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 import { money } from "@/lib/format";
@@ -36,6 +37,7 @@ export default function TopTippersCard({
             <p className="text-[11px] text-fg-dim mt-0.5">{windowLabel}</p>
           )}
           <OtherCurrencies subs={q.data?.subtotals} own={cur} className="mt-0.5" />
+          <PartialCells cells={q.data?.failedCells} className="mt-0.5 text-[11px]" />
         </div>
         <div className="hidden md:block shrink-0">
           <CsvExportButton

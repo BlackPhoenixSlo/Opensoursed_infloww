@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import { Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { fmtDateTime } from "@/lib/format";
@@ -34,6 +35,7 @@ export default function UnattributedDrawer() {
 
       {open && (
         <div className="border-t border-border">
+          <PartialCells cells={q.data?.failedCells} className="px-4 pt-2 text-xs" />
           {q.isLoading ? (
             <div className="p-4 text-sm text-fg-dim">Loading recent unattributed…</div>
           ) : q.isError ? (

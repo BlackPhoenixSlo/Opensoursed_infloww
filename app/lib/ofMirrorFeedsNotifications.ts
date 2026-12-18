@@ -146,7 +146,12 @@ function notificationHref(raw: string | null): { href: string; here: boolean } |
   }
   if (!raw || url.protocol !== "https:" || (url.hostname !== "onlyfans.com" && url.hostname !== "www.onlyfans.com")) return null;
   const chat = /^\/my\/chats\/chat\/(\d+)/.exec(url.pathname)?.[1];
-  return chat ? { href: `/of-manager/messages/chat?chat=${chat}`, here: true } : { href: url.href, here: false };
+  if (chat) return { href: `/of-manager/messages/chat?chat=${chat}`, here: true };
+  const post = /^\/\d+\/([^/?#]+)\/?$/.exec(url.pathname)?.[1];
+  if (post && post !== "my") return { href: `/of-manager/profile?user=${encodeURIComponent(post)}`, here: true };
+  const user = /^\/([^/?#]+)\/?$/.exec(url.pathname)?.[1];
+  if (user && user !== "my" && user !== "action" && user !== "help") return { href: `/of-manager/profile?user=${encodeURIComponent(user)}`, here: true };
+  return { href: url.href, here: false };
 }
 
 export function notificationText(doc: Document, html: string, user?: OFUserMini | null): Node[] {

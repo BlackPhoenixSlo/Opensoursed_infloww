@@ -56,7 +56,7 @@ describe("schedule form's search (ticket 84)", () => {
     expect([h.searchUsers.mock.calls, h.searchPosts.mock.calls]).toEqual([[["syn"]], [["syn"]]]);
     const links = () => [...d.querySelectorAll<HTMLAnchorElement>("#oi-search-results a")].map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("target")]);
     expect(links()).toEqual([
-      ["Synthetic Fan @fan1", "https://onlyfans.com/fan1", "_blank"],
+      ["Synthetic Fan @fan1", "/of-manager/profile?user=fan1", "_top"],
       ["Hello · @yourmodel", "/of-manager/profile", "_top"],
     ]);
     expect(button(d).disabled).toBe(false);

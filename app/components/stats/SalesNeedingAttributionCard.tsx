@@ -3,6 +3,7 @@
 
 import { useMemo, useState } from "react";
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import { Button, Card } from "@/components/ui/primitives";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { useUser } from "@/contexts/UserContext";
@@ -97,6 +98,7 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
           </label>
         </div>
       </header>
+      <PartialCells cells={q.data?.failedCells} className="text-xs" />
 
       {(q.isLoading || accountsQ.isLoading) && (
         <div className="text-sm text-fg-dim">Loading…</div>

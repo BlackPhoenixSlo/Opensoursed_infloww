@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 
-import { acrossCells } from "@/lib/cellStats";
+import { PartialCells } from "@/components/ui/PartialCells";
+import { acrossCellsPartial } from "@/lib/cellStats";
 import { type CustomsResp, mergeCustoms } from "@/lib/cellReads";
 import { copyText } from "@/lib/clipboard";
 import { relay } from "@/lib/relay";
@@ -336,18 +337,21 @@ const PULL_NOTICE: Record<PullNotice, string> = {
 export default function CustomsTab() {
   const [rows, setRows] = useState<CustomRow[] | null>(null);
   const [untracked, setUntracked] = useState<UntrackedRow[]>([]);
+  const [failedCells, setFailedCells] = useState<string[] | undefined>(undefined);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await acrossCells<CustomsResp<CustomRow, UntrackedRow>>("/admin/customs", mergeCustoms);
+      const res = await acrossCellsPartial<CustomsResp<CustomRow, UntrackedRow>>("/admin/customs", mergeCustoms);
       setRows(res.customs || []);
       setUntracked(res.untracked || []);
+      setFailedCells(res.failedCells);
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "failed to load");
       setRows([]);
+      setFailedCells(undefined);
     }
   }, []);
 
@@ -401,6 +405,8 @@ export default function CustomsTab() {
           Refresh
         </button>
       </header>
+
+      <PartialCells cells={failedCells} className="mb-3 text-xs" />
 
       {err && (
         <div className="mb-4 rounded border border-err/40 bg-err/10 px-3 py-2 text-sm">

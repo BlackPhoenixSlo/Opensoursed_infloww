@@ -4458,12 +4458,17 @@ async def _notifications_read(aid: str, limit: int, offset: int, type: str | Non
         extras += ("counts",)
     coalesce_key = ("notifications", aid) + extras
     async def _fetch():
-        raw = await relay_coalesce.coalesce(coalesce_key, lambda: asyncio.to_thread(
-            _proxy, lambda: _get_client().notifications(
-                limit=limit, offset=offset, type=type,
-                **({"include_counts": True} if include_counts else {}),
-                **({"related_user": related_user} if related_user is not None else {})),
-        ))
+        ctx = relay_cache.write_fence("notifications_count", aid, ()) if include_counts else contextlib.nullcontext()
+        with ctx as fence:
+            raw = await relay_coalesce.coalesce(coalesce_key, lambda: asyncio.to_thread(
+                _proxy, lambda: _get_client().notifications(
+                    limit=limit, offset=offset, type=type,
+                    **({"include_counts": True} if include_counts else {}),
+                    **({"related_user": related_user} if related_user is not None else {})),
+            ))
+            if fence is not None and isinstance(raw, dict) and isinstance(raw.get("counts"), dict):
+                relay_cache.put("notifications_count", aid, (), dict(raw["counts"]),
+                                ttl_seconds=30.0, fence=fence)
         return of_wire_slim.slim_notification_list(raw)
     res = await relay_cache.get_or_fetch(
         "notifications", aid, extras,

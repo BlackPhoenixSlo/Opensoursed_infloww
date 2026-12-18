@@ -4,6 +4,7 @@
 import type { VaultList, VaultMedia } from "@/lib/relay";
 import { LIST_SORTS } from "@/lib/ofMirrorVault";
 import { dayOf, dropClass, duration, fill, fillGrid, make, markOpen, photoGrid, ROW_MARKS, sameId, setAttr, setIcon, setText, stamp, toggleTile, track, valid } from "@/lib/ofMirrorDom";
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import type { MirrorData } from "@/lib/ofMirrorDataOf";
 
 const VAULT_COUNTS: [keyof VaultList, string][] = [
@@ -33,12 +34,12 @@ function setCounts(thumbs: Element, l: Partial<VaultList>) {
   thumbs.replaceChildren(...items);
 }
 
-function setCovers(set: HTMLElement, medias: VaultList["medias"], img: (u: string) => string): number {
+function setCovers(set: HTMLElement, medias: VaultList["medias"], img: MirrorImg): number {
   const tpl = set.querySelector(".b-media-set__item");
   if (!tpl) return 0;
   const covers = (medias ?? []).filter((m) => m?.url).slice(0, 3).map((m) => {
     const it = tpl.cloneNode(true) as HTMLElement;
-    it.querySelector("img")?.setAttribute("src", img(m.url!));
+    it.querySelector("img")?.setAttribute("src", img(m.url!, 180, "cover"));
     return it;
   });
   if (!covers.length) return 0;
@@ -47,7 +48,7 @@ function setCovers(set: HTMLElement, medias: VaultList["medias"], img: (u: strin
   return covers.length;
 }
 
-export function applyVaultAll(doc: Document, all: Partial<VaultList>, base: string, img: (u: string) => string, search?: string | null) {
+export function applyVaultAll(doc: Document, all: Partial<VaultList>, base: string, img: MirrorImg, search?: string | null) {
   const row = [...doc.querySelectorAll<HTMLElement>(".b-rows-lists__item")].find((r) => r.querySelector(`a[href='${base}']`));
   const thumbs = row?.querySelector(".b-content-inside-thumbs");
   if (!row || !thumbs) return;
@@ -80,7 +81,7 @@ export function applyListSort(doc: Document, sort: string, base: string) {
   if (title) setText(doc, title, LIST_SORTS[sort] ?? sort);
 }
 
-export function applyVaultLists(doc: Document, lists: VaultList[], open: string | null, base: string, img: (u: string) => string) {
+export function applyVaultLists(doc: Document, lists: VaultList[], open: string | null, base: string, img: MirrorImg) {
   const rows = [...doc.querySelectorAll<HTMLElement>(".b-rows-lists__item")].filter((r) => r.querySelector("a[href^='/of-manager/vault/list']"));
   if (!rows.length) return;
   const tpl = rows.find((r) => r.querySelector(".b-content-inside-thumbs__icon")) ?? rows[0];
@@ -109,14 +110,14 @@ export function applyVaultLists(doc: Document, lists: VaultList[], open: string 
   }
 }
 
-const tileThumb = (m: VaultMedia, img: (u: string) => string) => {
+const tileThumb = (m: VaultMedia, img: MirrorImg) => {
   const u = m.files?.thumb?.url || m.files?.squarePreview?.url || m.files?.preview?.url;
-  return m._thumb || (u ? img(u) : "");
+  return m._thumb || (u ? img(u, 180, "cover") : "");
 };
 
 const BADGE: Record<string, string> = { video: "icon-video", gif: "icon-gif", audio: "icon-voice" };
 
-export function applyVaultMedia(doc: Document, media: NonNullable<MirrorData["vaultMedia"]>, img: (u: string) => string, picked?: (number | string)[]) {
+export function applyVaultMedia(doc: Document, media: NonNullable<MirrorData["vaultMedia"]>, img: MirrorImg, picked?: (number | string)[]) {
   const { views, tiles } = photoGrid(doc);
   const photoTpl = tiles.find((t) => !t.querySelector(".m-video-duration, .b-photos__item__play-btn"));
   if (!views.length || !photoTpl) return;

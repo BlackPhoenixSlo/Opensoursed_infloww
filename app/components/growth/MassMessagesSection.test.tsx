@@ -651,7 +651,7 @@ describe("the Create message pop-up (ticket 31)", () => {
     expect(screen.queryByRole("dialog", { name: "Create message" })).toBeNull();
     expect(screen.queryByTestId("composer")).toBeNull();
     const form = screen.getByRole("dialog", { name: "New message" });
-    expect(within(form).getByRole("note")).toHaveTextContent(/maximum of 5,000 fans.*Up to 300 messages an hour/);
+    expect(within(form).getByRole("note")).toHaveTextContent(/maximum of 34,560 fans.*Up to 1,440 messages an hour/);
     await waitFor(() => expect((within(form).getByRole("combobox", { name: "Post as" }) as HTMLSelectElement).value).toBe(ACC));
     fireEvent.change(within(form).getByRole("textbox", { name: "Message" }), { target: { value: "hey {name}" } });
 

@@ -6,10 +6,12 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
 import type { OFChatItem, OFUserMini } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { basePage, CHAT_VAULT, HOME_VAULT, homeDraft, MASS_VAULT, VAULT_DIALOG } from "@/lib/ofMirrorRow";
 import { loadDraft } from "@/lib/ofMirrorPost";
 import { loadVaultPick, vaultPickKey } from "@/lib/ofMirrorPick";
+import { isOtherProfileUser, ofUserQuery } from "@/lib/ofMe";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { vaultListsPath, viewOf } from "@/lib/ofMirrorVault";
 import { message } from "@/lib/ofMirrorWrites";
@@ -88,7 +90,7 @@ export const partsOf = (page: string): Part[] => {
   return Object.hasOwn(DATA_PAGES, key) ? DATA_PAGES[key] : [];
 };
 
-export function applyData(doc: Document, page: string, data: MirrorData, img: (u: string) => string = (u) => u): void {
+export function applyData(doc: Document, page: string, data: MirrorData, img: MirrorImg = (u) => u): void {
   restore(doc);
   const parts = partsOf(page);
   const vaultBase =
@@ -131,7 +133,7 @@ export function applyData(doc: Document, page: string, data: MirrorData, img: (u
   const grid = page === "profile/media";
   if (parts.includes("posts") && !grid && data.postsStatus !== undefined) applyProfileStatus(doc, data.postsStatus);
   if (parts.includes("posts") && !grid && data.posts) {
-    applyPosts(doc, data.posts, img, data.me?.username, data.postsMore);
+    applyPosts(doc, data.posts, img, data.profileUsername ?? data.me?.username, data.postsMore, data.profileOwn ?? true, data.profileSubscribed ?? false);
     if (data.posts.length) hideEmpty(doc, ".user_posts");
   }
   if (parts.includes("profileMedia") && grid && data.profileMediaStatus !== undefined) applyProfileStatus(doc, data.profileMediaStatus);
@@ -155,7 +157,7 @@ export function applyData(doc: Document, page: string, data: MirrorData, img: (u
   if (parts.includes("home") && data.homeStatus !== undefined) applyFeedStatus(doc, data.homeStatus);
   if (parts.includes("stories") && (data.stories || data.streams)) applyStories(doc, data.stories ?? [], img, { me: data.me, streams: data.streams, now: data.now });
   if (parts.includes("home") && data.home && data.templates?.post) applyHome(doc, data.home, data.authors ?? {}, data.templates.post, img, data.me && String(data.me.id), data.homeMore);
-  if (parts.includes("promotions") && data.promotions) applyPromotions(doc, data.promotions, data.subscribePrice, data.me, img);
+  if (parts.includes("promotions") && data.promotions && !data.profile?.other) applyPromotions(doc, data.promotions, data.subscribePrice, data.me, img);
   if (parts.includes("events") && data.events) applyEvents(doc, data.events, data.now ?? new Date());
 }
 
@@ -164,6 +166,7 @@ export function useOfData(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   const params = useSearchParams();
   const chat = params.get("chat");
   const label = params.get("label");
+  const userParam = params.get("user");
   const page = /^\/of-mirror\/pages\/(.+)\.html$/.exec(src)?.[1] ?? "";
   const parts = partsOf(page);
   const q = (part: Part, path: string | null) => mirrorQuery(accountId, path, parts.includes(part));
@@ -210,17 +213,22 @@ export function useOfData(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   const listPostRows = useMemo(() => uniqueRows(pageRows<MirrorPost>(listPosts.data?.pages)), [listPosts.data]);
   const fansType = params.get("type");
   const subscribers = useQuery(q("subscribers", subscribersPath(fansType)));
-  const labels = useQuery(mirrorQuery(accountId, "/api/of/v2/labels", parts.includes("labels") || parts.includes("profile")));
   const ofMeQ = useQuery(ofMeQuery(accountId));
   const ofMe = ofMeQ.data;
   const ofMeStatus = ofMeQ.isError ? message(ofMeQ.error) : ofMeQ.isPending ? null : undefined;
   const meId = ofMe?.id;
   const me = meId != null ? `/api/of/v2/users/${enc(String(meId))}` : null;
-  const posts = useInfiniteQuery(markerPagesQuery(accountId, me && `${me}/posts?limit=${POSTS_PAGE}&format=infinite`, parts.includes("posts")));
+  const viewingOther = parts.includes("profile") && isOtherProfileUser(userParam, ofMe);
+  const targetUserQ = useQuery(ofUserQuery(accountId, viewingOther ? userParam : null));
+  const profileUser = viewingOther ? targetUserQ.data : ofMe;
+  const profileUserStatus = viewingOther ? (targetUserQ.isError ? message(targetUserQ.error) : targetUserQ.isPending ? null : undefined) : ofMeStatus;
+  const profileBase = profileUser?.id != null ? `/api/of/v2/users/${enc(String(profileUser.id))}` : null;
+  const labels = useQuery(mirrorQuery(accountId, "/api/of/v2/labels", parts.includes("labels") || (parts.includes("profile") && !viewingOther)));
+  const posts = useInfiniteQuery(markerPagesQuery(accountId, profileBase && `${profileBase}/posts?limit=${POSTS_PAGE}&format=infinite`, parts.includes("posts")));
   const postRows = useMemo(() => uniqueRows(pageRows<MirrorPost>(posts.data?.pages)), [posts.data]);
-  const photos = useQuery(q("profileMedia", me && `${me}/posts/photos?limit=24`));
-  const videos = useQuery(q("profileMedia", me && `${me}/posts/videos?limit=24`));
-  const highlights = useQuery(q("profile", me && `${me}/stories/highlights`));
+  const photos = useQuery(q("profileMedia", profileBase && `${profileBase}/posts/photos?limit=24`));
+  const videos = useQuery(q("profileMedia", profileBase && `${profileBase}/posts/videos?limit=24`));
+  const highlights = useQuery(q("profile", profileBase && `${profileBase}/stories/highlights`));
   const myStories = useQuery(q("stories", me && `${me}/stories`));
   const bookmarks = useQuery(q("bookmarks", "/api/of/v2/posts/bookmarks/all?limit=20"));
   const [month, setMonth] = useState<Month | null>(null);
@@ -261,9 +269,9 @@ export function useOfData(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   const statementsStatus = stmt ? feedStatus(stmt, need ? template : null) : undefined;
   const data = useMemo<MirrorData>(() => {
     // eslint-disable-next-line react-hooks/refs -- by design, as before mirrorDataOf: known's users are read as the memo runs; the loader reads its ref only when the chat list asks for more
-    return mirrorDataOf({ chat, list, label, parts, listQuery, chatList, loadMoreChats: () => void loadMoreChats.current("auto"), pageIds, partners, knownUsers: known.current.users, detail, isPinnedPage, pinned, thread, isGallery, gTab, gallery, vault, vaultSearch, vaultPage, vaultMedia, vaultPages, vaultRead, lists, members, listPostRows, listPosts, need, template, postType, subscribers, fansType, labels, postRows, me, posts, ofMeStatus, photos, videos, ofMe, highlights, bookmarks, queue, zone, notifications, relatedUser, notificationCounts, newTags, pastStreams, transactions, payouts, referrals, statementsStatus, homeRows, home, meId, myStories, stories, streams, authorPages, promotions, events });
+    return mirrorDataOf({ chat, list, label, parts, listQuery, chatList, loadMoreChats: () => void loadMoreChats.current("auto"), pageIds, partners, knownUsers: known.current.users, detail, isPinnedPage, pinned, thread, isGallery, gTab, gallery, vault, vaultSearch, vaultPage, vaultMedia, vaultPages, vaultRead, lists, members, listPostRows, listPosts, need, template, postType, subscribers, fansType, labels, postRows, me, profileBase, profileUser, profileUserStatus, viewingOther, profileHandle: userParam, posts, ofMeStatus, photos, videos, ofMe, highlights, bookmarks, queue, zone, notifications, relatedUser, notificationCounts, newTags, pastStreams, transactions, payouts, referrals, statementsStatus, homeRows, home, meId, myStories, stories, streams, authorPages, promotions, events });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- partnersKey and authorsKey stand for partners and authorPages (new arrays each render)
-  }, [chat, list, label, postType, listPosts.data, listPosts.error, listPosts.isPending, listPosts.isFetchingNextPage, listPosts.isFetchNextPageError, listPosts.hasNextPage, listPosts.fetchNextPage, parts, chatList.pages, chatList.isPending, chatList.isPlaceholderData, chatList.isError, chatList.error, chatList.isFetchingMore, chatList.hasMore, partnersKey, listQuery, detail.data, thread.data, isPinnedPage, pinned.data, isGallery, gTab, gallery.data, gallery.isPlaceholderData, gallery.isError, gallery.error, gallery.isPending, gallery.isFetchingNextPage, gallery.hasNextPage, gallery.isFetchNextPageError, vault.data, vaultSearch, vaultPage, vaultMedia.data, vaultPages.data, vaultRead.error, vaultRead.isPending, lists.data, lists.error, lists.isPending, members.data, members.error, members.isPending, subscribers.data, subscribers.error, subscribers.isPending, fansType, labels.data, labels.error, labels.isPending, postRows, posts.error, posts.isPending, posts.isFetchingNextPage, posts.isFetchNextPageError, posts.hasNextPage, posts.fetchNextPage, photos.data, photos.error, photos.isPending, videos.data, videos.error, videos.isPending, highlights.data, ofMeStatus, bookmarks.data, queue.data, zone, notifications.data, notifications.error, relatedUser, notificationCounts.data, newTags, pastStreams.data, transactions.data, transactions.isFetchingNextPage, transactions.isFetchNextPageError, transactions.error, transactions.hasNextPage, transactions.fetchNextPage, payouts.data, referrals.data, statementsStatus, homeRows, home.error, home.isPending, home.isFetchingNextPage, home.isFetchNextPageError, home.hasNextPage, home.fetchNextPage, stories.data, streams.data, myStories.data, authorsKey, promotions.data, ofMe, meId, events.data, need, template.data, template.error]);
+  }, [chat, list, label, userParam, postType, listPosts.data, listPosts.error, listPosts.isPending, listPosts.isFetchingNextPage, listPosts.isFetchNextPageError, listPosts.hasNextPage, listPosts.fetchNextPage, parts, chatList.pages, chatList.isPending, chatList.isPlaceholderData, chatList.isError, chatList.error, chatList.isFetchingMore, chatList.hasMore, partnersKey, listQuery, detail.data, thread.data, isPinnedPage, pinned.data, isGallery, gTab, gallery.data, gallery.isPlaceholderData, gallery.isError, gallery.error, gallery.isPending, gallery.isFetchingNextPage, gallery.hasNextPage, gallery.isFetchNextPageError, vault.data, vaultSearch, vaultPage, vaultMedia.data, vaultPages.data, vaultRead.error, vaultRead.isPending, lists.data, lists.error, lists.isPending, members.data, members.error, members.isPending, subscribers.data, subscribers.error, subscribers.isPending, fansType, labels.data, labels.error, labels.isPending, postRows, posts.error, posts.isPending, posts.isFetchingNextPage, posts.isFetchNextPageError, posts.hasNextPage, posts.fetchNextPage, photos.data, photos.error, photos.isPending, videos.data, videos.error, videos.isPending, highlights.data, ofMeStatus, profileBase, profileUser, profileUserStatus, viewingOther, bookmarks.data, queue.data, zone, notifications.data, notifications.error, relatedUser, notificationCounts.data, newTags, pastStreams.data, transactions.data, transactions.isFetchingNextPage, transactions.isFetchNextPageError, transactions.error, transactions.hasNextPage, transactions.fetchNextPage, payouts.data, referrals.data, statementsStatus, homeRows, home.error, home.isPending, home.isFetchingNextPage, home.isFetchNextPageError, home.hasNextPage, home.fetchNextPage, stories.data, streams.data, myStories.data, authorsKey, promotions.data, ofMe, meId, events.data, need, template.data, template.error]);
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -289,8 +297,8 @@ export function useOfData(frameRef: RefObject<HTMLIFrameElement | null>, src: st
         list.dataset.oiView = listQuery;
         list.scrollTop = 0;
       }
-      applyData(doc, page, accountId ? { ...shown, picked: picked ?? chatPicked ?? massPicked } : shown, (u) => proxyImage(u, accountId));
-      if (partsOf(page).includes("transactions")) bindFanInfo(doc, { accountId, img: (u) => proxyImage(u, accountId), tz: shown.zone });
+      applyData(doc, page, accountId ? { ...shown, picked: picked ?? chatPicked ?? massPicked } : shown, (u, cssPx, fit) => proxyImage(u, accountId, null, cssPx ? thumbWidth(cssPx) : null, fit));
+      if (partsOf(page).includes("transactions")) bindFanInfo(doc, { accountId, img: (u) => proxyImage(u, accountId, null, thumbWidth(50), "cover"), tz: shown.zone });
       if (shown.thread && chat && partsOf(page).includes("thread")) keepThreadScroll(doc, chat, was);
       if (noted && notedMsg && !noted.isConnected) doc.querySelector(`[data-oi-msg="${CSS.escape(notedMsg)}"]`)?.after(noted);
       for (const id of held) {

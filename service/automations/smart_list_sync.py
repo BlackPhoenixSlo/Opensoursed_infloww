@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass
 from functools import partial
 from datetime import datetime
@@ -14,6 +15,7 @@ from automation_registry import register
 from db.engine import get_session
 from db.models import SmartList
 from of_client import OFAPIError
+from of_paging import rejected_batch_ids
 from relay_shim import ListGone
 from side_effect_gate import delete_list_checked, delete_list_refusal, delete_list_ungranted
 from smart_list_rules import requires_active_subscription, rules_refusal
@@ -25,6 +27,8 @@ _SEND_PURPOSE = "not_fan_dm"
 # Leftover waits for the next run, which also bounds how fast a wrong target could empty a list.
 _MAX_WRITES_PER_RUN = 40  # ≈7.5 min of paced writes per run, all lists together
 _ADD_CHUNK = 100
+_CLEAR_MIN_REMOVES = 50
+_CLEAR_MAX_MEMBERS = 5_000
 _MAX_MEMBERS = 19_000  # under the 20k crawl backstop
 _ROSTER_USABLE = ("crawled", "fresh")
 SYNC_METHODS = ("list_users_in", "add_users_to_lists", "remove_user_from_list", "create_list")
@@ -109,6 +113,14 @@ class _Tally:
     failed: int = 0
 
 
+def _add_chunk_size(platform: platforms.Platform, client) -> int:
+    if platform.list_member_limit is not None:
+        return min(_ADD_CHUNK, platform.list_member_limit)
+    if platform.key == platforms.ONLYFANS.key:
+        return max(1, int(getattr(type(client), "LIST_ADD_BATCH", _ADD_CHUNK)))
+    return _ADD_CHUNK
+
+
 async def _add(run: _Run, row: SmartList, of_list_id: int, chunk: list[int], t: _Tally) -> bool:
     if run.budget <= 0:
         return False
@@ -116,8 +128,27 @@ async def _add(run: _Run, row: SmartList, of_list_id: int, chunk: list[int], t: 
     try:
         resp = await run.write(lambda: run.client.add_users_to_lists({str(of_list_id): chunk}))
     except Exception as e:  # noqa: BLE001 — retried next run
-        t.failed += len(chunk)
-        log.warning("smart_list_sync add failed list=%s (%s)", row.id, _short(e))
+        bad = rejected_batch_ids(e, of_list_id, chunk) if isinstance(e, OFAPIError) else set()
+        if not bad:
+            t.failed += len(chunk)
+            log.warning("smart_list_sync add failed list=%s (%s)", row.id, _short(e))
+            return True
+        t.unconfirmed += len(bad)
+        clean = [uid for uid in chunk if uid not in bad]
+        if not clean:
+            return True
+        if run.budget <= 0:
+            t.left += len(clean)
+            return False
+        try:
+            resp = await run.write(lambda: run.client.add_users_to_lists({str(of_list_id): clean}))
+        except Exception as e2:  # noqa: BLE001 — retried next run
+            t.failed += len(clean)
+            log.warning("smart_list_sync add retry failed list=%s (%s)", row.id, _short(e2))
+            return True
+        ok = _confirmed(resp, of_list_id, clean)
+        t.added += len(ok)
+        t.unconfirmed += len(clean) - len(ok)
         return True
     ok = _confirmed(resp, of_list_id, chunk)
     t.added += len(ok)
@@ -206,8 +237,8 @@ async def _sync_one(run: _Run, row: SmartList) -> tuple[dict, int]:
             return {"sync_state": "error",
                     "sync_error": "no fans stored for this creator — removals held"}, 0
 
-    t = _Tally(left=len(adds) + len(removes))
     if bounded is not None:
+        t = _Tally(left=len(adds) + len(removes))
         for fid in removes:
             if not await _remove(run, row, of_list_id, fid, t, gone_is_removed=False):
                 break
@@ -216,12 +247,32 @@ async def _sync_one(run: _Run, row: SmartList) -> tuple[dict, int]:
             if not await _add(run, row, of_list_id, [fid], t):
                 break
     else:
-        for i in range(0, len(adds), _ADD_CHUNK):
-            if not await _add(run, row, of_list_id, adds[i:i + _ADD_CHUNK], t):
-                break
-        for fid in removes:
-            if not await _remove(run, row, of_list_id, fid, t, gone_is_removed=True):
-                break
+        chunk_size = _add_chunk_size(run.platform, run.client)
+        rebuild_calls = 1 + math.ceil(len(target) / chunk_size)
+        diff_calls = len(removes) + math.ceil(len(adds) / chunk_size)
+        can_clear = (
+            len(removes) >= _CLEAR_MIN_REMOVES
+            and len(members) <= _CLEAR_MAX_MEMBERS
+            and callable(getattr(run.client, "clear_list", None))
+            and platforms.lacks_reason(run.account_id, "clear_list") is None
+            and rebuild_calls < diff_calls
+            and run.budget >= rebuild_calls
+        )
+        if can_clear:
+            await run.write(lambda: run.client.clear_list(of_list_id))
+            target_ids = sorted(target)
+            t = _Tally(left=len(target_ids), removed=len(members))
+            for i in range(0, len(target_ids), chunk_size):
+                if not await _add(run, row, of_list_id, target_ids[i:i + chunk_size], t):
+                    break
+        else:
+            t = _Tally(left=len(adds) + len(removes))
+            for i in range(0, len(adds), chunk_size):
+                if not await _add(run, row, of_list_id, adds[i:i + chunk_size], t):
+                    break
+            for fid in removes:
+                if not await _remove(run, row, of_list_id, fid, t, gone_is_removed=True):
+                    break
 
     notes = []
     if t.unconfirmed:

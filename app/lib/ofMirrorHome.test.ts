@@ -105,10 +105,10 @@ describe("home: the home feed", () => {
     expect(rs.map((r) => r.querySelector(".b-post__date-remaining"))).toEqual([null, null]);
     for (const r of rs) expect(r.textContent).not.toMatch(PLACEHOLDER);
     expect(rs.map((r) => [...r.querySelectorAll(".b-post__avatar a, a.b-username")].map((a) => `${a.getAttribute("href")} ${a.getAttribute("target")} ${a.getAttribute("rel")}`))).toEqual([
-      ["https://onlyfans.com/deltafour _blank noopener noreferrer", "https://onlyfans.com/deltafour _blank noopener noreferrer"],
+      ["/of-manager/profile?user=deltafour _top null", "/of-manager/profile?user=deltafour _top null"],
       ["/of-manager/profile _top null", "/of-manager/profile _top null"],
     ]);
-    expect(rs.map((r) => r.querySelector(".b-post__date")!.getAttribute("href"))).toEqual(["https://onlyfans.com/11/deltafour", "https://onlyfans.com/12/synthcreator"]);
+    expect(rs.map((r) => r.querySelector(".b-post__date")!.getAttribute("href"))).toEqual(["/of-manager/profile?user=deltafour", "/of-manager/profile"]);
     expect(visible(doc.querySelector(".b-feed-content .user_posts > .empty-message")!)).toBe(false);
     expect(rs.map((r) => !!r.querySelector(".b-post__labels-controls"))).toEqual([false, true]);
     const tool = rs.map((r) => r.querySelector<HTMLButtonElement>(".b-post__tools__item.m-with-text-button button")!);

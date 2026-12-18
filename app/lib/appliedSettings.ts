@@ -5,7 +5,7 @@ import { useCallback, useMemo } from "react";
 import { keepPreviousData, skipToken, useQuery } from "@tanstack/react-query";
 
 import { cellMode } from "@/lib/cellFlag";
-import { loadCellMap } from "@/lib/cellMap";
+import { cellIsDown, loadCellMap } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
 import { useScope } from "@/contexts/ScopeContext";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
@@ -89,9 +89,12 @@ export function useAppliedSettings() {
   );
   return useMemo(() => {
     if (!controlRead) return { ...q, leakTrackerPending: false };
+    if (!q.data && q.isError && cellIsDown(q.error) && control.data) {
+      return { ...q, data: control.data, isError: false, error: null, isSuccess: true, status: "success" as const, leakTrackerPending: false };
+    }
     if (!q.data || !data || data === q.data) return { ...q, leakTrackerPending };
     return { ...q, data, leakTrackerPending };
-  }, [controlRead, q, data, leakTrackerPending]);
+  }, [controlRead, q, data, control.data, leakTrackerPending]);
 }
 
 export function useAppliedSettingsAfterMount(enabled: boolean): { settings?: AppliedSettings; failed: boolean; retry: () => void; key: string } {

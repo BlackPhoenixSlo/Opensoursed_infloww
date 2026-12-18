@@ -63,6 +63,8 @@ export function loadCellMap(): Promise<CellMap> {
   return refreshCellMap();
 }
 
+export const CELL_FANOUT_TIMEOUT_MS = 8_000;
+
 function paintTimer(ms = CELL_PAINT_MS) {
   const ac = new AbortController();
   const id = setTimeout(() => ac.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), ms);
@@ -697,12 +699,12 @@ export async function controlCell(): Promise<string | null> {
   return cellMode() ? (await loadCellMap()).control ?? null : null;
 }
 
-export async function perRelay<T>(read: (cellId: string | null) => Promise<T>): Promise<RelayPart<T>[]> {
+export async function perRelay<T>(read: (cellId: string | null, signal?: AbortSignal) => Promise<T>): Promise<RelayPart<T>[]> {
   const m = cellMode() ? await loadCellMap() : null;
-  return settleReads(m ? relaysOf(m) : [null], m?.control ?? null, read);
+  return settleReads(m ? relaysOf(m) : [null], m?.control ?? null, read, m ? CELL_FANOUT_TIMEOUT_MS : undefined);
 }
 
-export async function creatorAndControl<T>(accountId: string, read: (cellId: string | null) => Promise<T>,
+export async function creatorAndControl<T>(accountId: string, read: (cellId: string | null, signal?: AbortSignal) => Promise<T>,
 ): Promise<RelayPart<T>[]> {
   let m = await loadCellMap();
   let placed = m.accounts.find((a) => a.account_id === accountId)?.cell ?? null;
@@ -712,21 +714,28 @@ export async function creatorAndControl<T>(accountId: string, read: (cellId: str
   }
   const control = m.control ?? null;
   const cells = [...new Set([placed, control].filter((c): c is string => !!c))];
-  const parts = await settleReads(cells, control, read);
+  const parts = await settleReads(cells, control, read, CELL_FANOUT_TIMEOUT_MS);
   if (!placed) {
     parts.push({ cell: "unknown", control: false, ok: false, error: new Error(`Creator ${accountId} is not in the Cell map`) });
   }
   return parts;
 }
 
-export function perCreatorCell<T>(read: (cellId: string | null) => Promise<T>): Promise<RelayPart<T>[]> {
-  return withCellRead((cells) => settleReads(cells, null, read));
+export function perCreatorCell<T>(read: (cellId: string | null, signal?: AbortSignal) => Promise<T>): Promise<RelayPart<T>[]> {
+  return withCellRead((cells) => settleReads(cells, null, read, CELL_FANOUT_TIMEOUT_MS));
 }
 
 async function settleReads<T>(cells: (string | null)[], controlCell: string | null,
-  read: (cellId: string | null) => Promise<T>,
+  read: (cellId: string | null, signal?: AbortSignal) => Promise<T>, timeoutMs?: number,
 ): Promise<RelayPart<T>[]> {
-  const settled = await Promise.allSettled(cells.map((cell) => read(cell)));
+  const settled = await Promise.allSettled(cells.map(async (cell) => {
+    const pt = timeoutMs != null ? paintTimer(timeoutMs) : undefined;
+    try {
+      return await abortable(read(cell, pt?.signal), pt?.signal);
+    } finally {
+      pt?.clear();
+    }
+  }));
   return settled.map((s, i) => {
     const cell = cells[i];
     const control = cell === controlCell;
@@ -748,13 +757,16 @@ export async function withCellRead<T>(read: (cells: string[], token: string) => 
 
 type CellRead<T> = (cell: string, signal?: AbortSignal) => Promise<T>;
 
-export function eachCellSettled<T>(read: CellRead<T>, { exclude = false }: { exclude?: boolean } = {}) {
+export function eachCellSettled<T>(
+  read: CellRead<T>,
+  { exclude = false, timeoutMs }: { exclude?: boolean; timeoutMs?: number } = {},
+) {
   return withCellRead((cells, token) => Promise.all(cells.map(async (cell) => {
-    const pt = exclude ? paintTimer() : undefined;
+    const pt = exclude || timeoutMs != null ? paintTimer(timeoutMs ?? CELL_PAINT_MS) : undefined;
     const paint = pt?.signal;
     const watch = controlWatch([cellWaitKey(cell)]);
     try {
-      const value = await read(cell, paint);
+      const value = await abortable(read(cell, paint), paint);
       noteOutcome(cell, false, token);
       return { cell, ok: true as const, value };
     } catch (error) {

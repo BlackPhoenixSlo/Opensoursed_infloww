@@ -34,6 +34,7 @@ export interface TipsListPage {
   limit: number;
   next_before_id: number | null;
   next?: CellCursor | null;
+  failedCells?: string[];
 }
 
 export interface UseTipsListParams extends ReportQueryParams {
@@ -72,7 +73,7 @@ export function useTipsList(params: UseTipsListParams) {
     initialPageParam: null as number | null,
     queryFn: ({ pageParam }) => cellMode() && !params.account_id
       ? pagedAcrossCells<TipsListRow>("/admin/tips-list", TIPS_LIST, new URLSearchParams(buildTipsListQuery(params, null)),
-        pageParam as CellCursor | null).then(({ rows, next }) => ({ rows, next, limit: params.limit ?? 50, next_before_id: null }))
+        pageParam as CellCursor | null).then(({ rows, next, failedCells }) => ({ rows, next, limit: params.limit ?? 50, next_before_id: null, ...(failedCells ? { failedCells } : {}) }))
       : relay.get<TipsListPage>(
         `/admin/tips-list?${buildTipsListQuery(params, pageParam as number | null)}`,
       ),

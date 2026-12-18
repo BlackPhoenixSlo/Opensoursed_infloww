@@ -6,14 +6,14 @@ import { useMemo } from "react";
 
 import { cellMode } from "@/lib/cellFlag";
 import { groupByCell } from "@/lib/cellInbox";
-import { loadCellMap, withCellRead } from "@/lib/cellMap";
-import { acrossCells, mergeReferrals } from "@/lib/cellStats";
+import { CELL_FANOUT_TIMEOUT_MS, loadCellMap, withCellRead } from "@/lib/cellMap";
+import { acrossCellsPartial, type CellPartial, mergeReferrals } from "@/lib/cellStats";
 import { relay, type RelayContext } from "@/lib/relay";
 
 const BG_CTX: RelayContext = { priority: "background" };
 
 export interface ReferralsRow { account_id: string; total_cents: number; by_day: { day: string; cents: number }[] }
-export interface ReferralsResp { rows: ReferralsRow[]; unavailable: string[] }
+export interface ReferralsResp extends CellPartial { rows: ReferralsRow[]; unavailable: string[] }
 
 export type ReferralsQuery = Omit<UseQueryResult<ReferralsResp>, "data"> & { data: ReferralsResp | undefined };
 
@@ -25,7 +25,7 @@ export function useReferrals(
     queryKey: ["stats", "referrals", from, to, id],
     queryFn: () => {
       const qs = new URLSearchParams({ from: from!, to: to! });
-      if (!id) return acrossCells<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, mergeReferrals, BG_CTX);
+      if (!id) return acrossCellsPartial<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, mergeReferrals, BG_CTX);
       if (cellMode() && id.includes(",")) return referralsPerCreator(qs, id.split(","));
       qs.set("account_id", id);
       return relay.get<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, BG_CTX);
@@ -43,7 +43,7 @@ export function referralsPerCreator(qs: URLSearchParams, ids: string[]): Promise
     const parts = await Promise.all(groups.flatMap(([cellId, accounts]) => accounts.map((account) => {
       const params = new URLSearchParams(qs);
       params.set("account_id", account);
-      return relay.get<ReferralsResp>(`/admin/stats/referrals?${params}`, { ...BG_CTX, cellId })
+      return relay.get<ReferralsResp>(`/admin/stats/referrals?${params}`, { ...BG_CTX, cellId }, AbortSignal.timeout(CELL_FANOUT_TIMEOUT_MS))
         .catch((): ReferralsResp => ({ rows: [], unavailable: [account] }));
     })));
     return mergeReferrals([...parts, { rows: [], unavailable: ids.filter((a) => !placed.has(a)) }]);
@@ -58,7 +58,7 @@ export function dayIn(iso: string, timeZone: string | null): string {
 export type ReferralsGap = "none" | "some" | "all";
 export function referralsGap(q: { isError: boolean; data?: ReferralsResp }): ReferralsGap {
   if (q.isError) return "all";
-  if (!q.data?.unavailable?.length) return "none";
+  if (!q.data?.unavailable?.length && !q.data?.failedCells?.length) return "none";
   return (q.data.rows ?? []).length === 0 ? "all" : "some";
 }
 

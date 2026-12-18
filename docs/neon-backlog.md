@@ -33,7 +33,7 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 | 28 | C91 | re-run NTS | App vitest lane: re-measure long pole first | wall s A/B same box | done #2939, #2940, #2948, #2950, #2951 |
 | 29 | C36 | re-run NOC | of-manager mirror: vault refresh=1, streaks probe gate, blocked-list 10× loop | calls on repeat open | done #2958, #2959, #2961 |
 | 30 | C28 | NH4 scope | Pop-out windows: one EventSource per window, MoneyRail on in pop-outs | per-window cost | done #2966, #2967 |
-| 31 | C40 | NMP scope | 25 of 27 mirror proxyImage sites skip `?w=` | decoded px vs rendered | open |
+| 31 | C40 | NMP scope | 25 of 27 mirror proxyImage sites skip `?w=` | decoded px vs rendered | done #2978, #2979, #2980 |
 | 32 | NPH | run, gated | Phone touchstart forced layouts + `--vvh/--vvt` writes; only after NRU shows phone long frames | forced layouts per swipe | open |
-| 33 | C92 | re-run NDT | `service/tests` automations dead tests, mutation-proof table | low priority | open |
-| 34 | C38 | re-run NOC | fanvue-manager mirror (Fanvue not on AE) | low priority | open |
+| 33 | C92 | re-run NDT | `service/tests` automations dead tests, mutation-proof table | low priority | done #2991 |
+| 34 | C38 | re-run NOC | fanvue-manager mirror (Fanvue not on AE) | low priority | done #2993, #2995 |

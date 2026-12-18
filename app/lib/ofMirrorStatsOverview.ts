@@ -11,7 +11,7 @@ import type { Period } from "@/lib/ofMirrorStatsPeriod";
 import { monthBack, type Picks, type StatsData } from "@/lib/ofMirrorStatsSources";
 import { add, agendaText, at, dateOf, dayText, display, elOf, enable, iconOf, isObj, level, num, ofCount, pad, setAttr, setClass, setText, track, wallOf, MONTHS, type Wall } from "@/lib/ofMirrorStatsDom";
 import { amount, drawLine, mediaCounts, moreButton, openUsers, topCard, topItems, usersLink, type MoreItem, type TopPostItem } from "@/lib/ofMirrorStatsKit";
-import { avatarOf, type Fan } from "@/lib/ofMirrorAvatar";
+import { avatarOf, type Fan, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { markFan } from "@/lib/ofMirrorFanInfo";
 import { usd } from "@/lib/ofMirrorMoney";
 import { toast } from "@/lib/ofMirrorPost";
@@ -108,11 +108,11 @@ export function postMenu(doc: Document, post: Record<string, unknown>, x: Pick<O
   return [first, [{ label: "View detailed statistics", onPick: x.v3 && id != null ? () => openPostStats(doc, id, tz, undefined, !!post.streamId) : undefined }]];
 }
 
-function picture(doc: Document, url: unknown, img: ((u: string) => string) | undefined, cls = "b-top-statistic__img") {
+function picture(doc: Document, url: unknown, img: MirrorImg | undefined, cls = "b-top-statistic__img") {
   if (typeof url !== "string" || !url || !img) return null;
   const box = elOf(doc)("div", cls);
   const i = elOf(doc)("img") as HTMLImageElement;
-  i.src = img(url);
+  i.src = img(url, 80, "cover");
   i.alt = "";
   box.append(i);
   return box;

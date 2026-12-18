@@ -131,7 +131,7 @@ Sharpest first; each ASSUMPTION with what falls if it is wrong.
 50. `relink_orphan_ppvs` skips only Fanvue (phase-04). Wrong → Fansly orphans fixed in the same change.
 51. Lift table stays one table in `fansly/FANSLY_PARITY_STATUS.md` (phase-01, phase-04). Wrong → both Phases follow the move.
 52. Recipe edit lands in phase-01's separate commit in `docs/platform-recipe.md` (phase-01). Wrong (per-site doc wanted) → section and phase-04 pointers move.
-53. Backup exclusion is a code edit to `deploy/ae/ae-backup` (phase-01). Wrong (owner wants the key backed up) → contradicts ADR-0086.
+53. Backup exclusion is a code edit to the box backup script (phase-01). Wrong (owner wants the key backed up) → contradicts ADR-0086.
 54. Manager page keys follow OF section names; every Fanvue prefix in `READ_ONLY_GRANTS` (phase-01). Wrong → one `PAGE_MAP` edit.
 55. Cursor walk ≤ 5 pages before 409; refresh floor 10 s (phase-01). Wrong → app paging hits 409 or Refresh feels stale; numbers change.
 56. Laptop redirect `http://127.0.0.1:3000/admin/fanvue/oauth/callback` (phase-01). Wrong port → `FANVUE_REDIRECT_URIS` and the app's list change together.

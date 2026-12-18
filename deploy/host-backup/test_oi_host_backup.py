@@ -23,6 +23,9 @@ def hit(cmd):
             Path(flag).write_text("1")
         sys.exit(1)
 cmd, *args = sys.argv[1:]
+if log_path := os.environ.get("FAKE_RCLONE_LOG"):
+    with open(log_path, "a") as lf:
+        lf.write(json.dumps([cmd, *args]) + "\n")
 if cmd == "config":
     print('{"gdrive":{"token":"x"}}')
 elif cmd == "copy":
@@ -300,3 +303,17 @@ def test_copy_db_uses_chunked_read_snapshot_and_honors_tuning(tmp_path, monkeypa
     monkeypatch.setenv("OI_BACKUP_PAGES", "0")
     with pytest.raises(ValueError, match="invalid backup tuning"):
         mod["copy_db"](src, tmp_path / "copy3.db")
+
+
+def test_daily_paces_rclone_upload(env):
+    tmp, _, e = env
+    log_file = tmp / "rclone.log"
+    r = run({**e, "FAKE_RCLONE_LOG": str(log_file)}, "daily", "pub")
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = [json.loads(line) for line in log_file.read_text().splitlines()]
+    copy_cmd = next(c for c in calls if c[0] == "copy")
+    assert "--drive-chunk-size" in copy_cmd and copy_cmd[copy_cmd.index("--drive-chunk-size") + 1] == "128M"
+    assert "--tpslimit" in copy_cmd and copy_cmd[copy_cmd.index("--tpslimit") + 1] == "2"
+    assert "--tpslimit-burst" in copy_cmd and copy_cmd[copy_cmd.index("--tpslimit-burst") + 1] == "2"
+    assert "--drive-pacer-min-sleep" in copy_cmd and copy_cmd[copy_cmd.index("--drive-pacer-min-sleep") + 1] == "200ms"
+    assert "--low-level-retries" in copy_cmd and copy_cmd[copy_cmd.index("--low-level-retries") + 1] == "20"

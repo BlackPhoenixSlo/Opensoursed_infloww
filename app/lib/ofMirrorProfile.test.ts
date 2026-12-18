@@ -531,3 +531,44 @@ describe("standInModel: My profile and Messages in All models show the first mod
     expect(standInModel("/of-mirror/pages/statements/stats/earnings.html", null, accounts)).toBeNull();
   });
 });
+
+
+describe("viewing another user's profile (?user=<handle>)", () => {
+  it("applies target user identity inside #content, rewrites profile tabs, hides owner controls, and keeps post links in CRM", () => {
+    const doc = load("profile/index");
+    applyIdentity(
+      doc,
+      { id: 1, name: "My Creator", username: "mycreator", avatar: "https://cdn.example/me.jpg" },
+      (u) => `/img?u=${u}`,
+      { id: 2, name: "Andie", username: "andiegen", avatar: "https://cdn.example/andie.jpg", header: "https://cdn.example/andie-h.jpg", rawAbout: "Andie bio" },
+    );
+    const content = doc.querySelector("#content")!;
+    expect(content.textContent).toContain("Andie");
+    expect(content.textContent).toContain("@andiegen");
+    expect(content.textContent).toContain("Andie bio");
+    expect(content.querySelector("img.b-profile__header__cover-img")?.getAttribute("src")).toBe("/img?u=https://cdn.example/andie-h.jpg");
+    expect(content.querySelector("[data-oi-avatar-remove]")).toBeNull();
+
+    applyData(
+      doc,
+      "profile/index",
+      {
+        profile: { user: { postsCount: 12, mediasCount: 8, photosCount: 5, videosCount: 3 }, other: true, handle: "andiegen" },
+        posts: [{ id: 901, text: "Hello from Andie", postedAt: "2026-10-10T10:05:00" }],
+        profileUsername: "andiegen",
+        profileOwn: false,
+      },
+      (u) => `/img?u=${u}`,
+    );
+    const mediaLink = content.querySelector("a[href^='/of-manager/profile/media']");
+    expect(mediaLink?.getAttribute("href")).toBe("/of-manager/profile/media?user=andiegen");
+    expect(shown(doc, "#content [data-oi-user-status]")).toEqual([]);
+    expect(shown(doc, "#content [data-oi-story-archive]")).toEqual([]);
+    expect(shown(doc, "#content .b-profile__header__cover__btns")).toEqual([]);
+    const postRow = doc.querySelector(".user_posts [data-oi-post='901']")!;
+    expect(postRow.querySelector(".b-post__labels-controls")).toBeNull();
+    expect(postRow.querySelector("div.b-post")?.classList.contains("m-from-me")).toBe(false);
+    const date = postRow.querySelector(".b-post__date")!;
+    expect([date.getAttribute("href"), date.getAttribute("target")]).toEqual(["/of-manager/profile?user=andiegen", "_top"]);
+  });
+});

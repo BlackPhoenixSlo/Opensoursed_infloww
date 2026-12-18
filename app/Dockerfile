@@ -52,6 +52,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=3001
+ENV NODE_OPTIONS=--max-old-space-size=640
 
 RUN corepack enable && corepack prepare pnpm@9 --activate
 

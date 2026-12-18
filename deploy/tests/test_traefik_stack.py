@@ -41,7 +41,7 @@ def test_traefik_every_router_retries_and_services_are_health_checked():
     assert [s["url"] for s in lb["oi-relay"]["servers"]] == ["http://127.0.0.1:8789", "http://127.0.0.1:8889"]
     assert [s["url"] for s in lb["oi-app"]["servers"]] == ["http://127.0.0.1:3003", "http://127.0.0.1:3103"]
     assert lb["oi-relay"]["healthCheck"]["path"] == "/readyz"
-    assert lb["oi-app"]["healthCheck"]["path"] == "/login"
+    assert lb["oi-app"]["healthCheck"]["path"] == "/api/build-id"
     for b in lb.values():
         assert seconds(b["healthCheck"]["interval"]) <= 2
     by_service = {}

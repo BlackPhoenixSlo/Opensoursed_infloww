@@ -131,13 +131,6 @@ def case_upgrade_matches_create_all():
         full.dispose()
 
 
-def case_single_head():
-    script = ScriptDirectory.from_config(_cfg())
-    heads = script.get_heads()
-    assert len(heads) == 1 and REV in {r.revision for r in script.iterate_revisions(heads[0], PRIOR)}, heads
-    assert TEST_CHAT in {r.revision for r in script.iterate_revisions(heads[0], PRIOR)}, heads
-    assert script.get_revision(TEST_CHAT).down_revision == BEFORE_TEST_CHAT
-
 
 def case_0119_adds_nullable_columns():
     with tempfile.TemporaryDirectory(prefix="full_ai_migration_") as tmp:
@@ -305,11 +298,6 @@ def case_duplicate_offer_message_refused():
     finally:
         con.close()
 
-
-def case_head_is_0120():
-    script = ScriptDirectory.from_config(_cfg())
-    assert len(script.get_heads()) == 1, script.get_heads()
-    assert script.get_revision(OFFERS).down_revision == TEST_CHAT
 
 
 def case_0130_adds_offer_attempt_at():

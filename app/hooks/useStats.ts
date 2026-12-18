@@ -10,7 +10,7 @@ import { ssePoll } from "@/lib/events";
 import { ofProfileQuery } from "@/hooks/useAccountAvatar";
 import { cellMode } from "@/lib/cellFlag";
 import { mergeChattingSeries, mergeChattingStats, mergeCoverage, mergeIngestHealth, mergeRecent, mergeSalesAttr } from "@/lib/cellMerges";
-import { acrossCells, mergePerEmployee, mergePerModel, oneOrAcrossCells } from "@/lib/cellStats";
+import { acrossCellsPartial, type CellPartial, mergePerEmployee, mergePerModel, oneOrAcrossCellsPartial } from "@/lib/cellStats";
 import { loadCellMap } from "@/lib/cellMap";
 import { mergeCellAnswers, windowPosts, type CellOutcome, type SalesWindow } from "@/lib/clockReassign";
 import { relay, type RelayContext } from "@/lib/relay";
@@ -50,7 +50,7 @@ export interface CoverageAccountRow {
   coverage_pct: number;
 }
 
-export interface CoverageResp {
+export interface CoverageResp extends CellPartial {
   from: string | null;
   to: string | null;
   automation_employee_present: boolean;
@@ -72,7 +72,7 @@ export function useAttributionCoverage(
       if (accountId) qs.set("account_id", accountId);
       const s = qs.toString();
       const path = `/admin/stats/attribution-coverage${s ? `?${s}` : ""}`;
-      return oneOrAcrossCells<CoverageResp>(path, accountId, mergeCoverage, BG_CTX);
+      return oneOrAcrossCellsPartial<CoverageResp>(path, accountId, mergeCoverage, BG_CTX);
     },
     ...CACHE,
   });
@@ -109,7 +109,7 @@ export interface EmployeeSalesPoint {
   start: string; revenue_cents: number; messages_cents: number; tips_cents: number;
 }
 
-export interface PerEmployeeResp {
+export interface PerEmployeeResp extends CellPartial {
   employees: PerEmployeeRow[];
   attribution_fallback: string | null;
   subtotals?: Subtotal[];
@@ -135,7 +135,7 @@ export function usePerEmployee(
       if (to) qs.set("to", to);
       if (byAccount) qs.set("by_account", "true");
       if (chatterOnly) qs.set("chatter_only", "true");
-      return acrossCells<PerEmployeeResp>(
+      return acrossCellsPartial<PerEmployeeResp>(
         `/admin/stats/per-employee?${qs.toString()}`,
         mergePerEmployee,
         BG_CTX,
@@ -143,6 +143,7 @@ export function usePerEmployee(
     },
     select: (data) => ({
       attribution_fallback: data.attribution_fallback ?? null,
+      ...(data.failedCells ? { failedCells: data.failedCells } : {}),
       employees: (data.employees ?? []).map((r) => ({
         ...r,
         revenue_by_kind: r.revenue_by_kind ?? ZERO_KIND,
@@ -186,7 +187,7 @@ export interface ChattingStatsRow {
   fans_chatted_per_clocked_hour: number | null;
 }
 
-export interface ChattingStatsResp {
+export interface ChattingStatsResp extends CellPartial {
   employees: ChattingStatsRow[];
   attribution_fallback: string | null;
   chatter_ids: number[] | null;
@@ -200,7 +201,7 @@ export function useChattingStats(from: string | null, to: string | null, chatter
     queryFn: () => {
       const qs = dateParams(from, to);
       const only = chatterOnly ? `${qs ? "&" : "?"}chatter_only=true` : "";
-      return acrossCells<ChattingStatsResp>(`/admin/stats/chatting-stats${qs}${only}`, mergeChattingStats, BG_CTX);
+      return acrossCellsPartial<ChattingStatsResp>(`/admin/stats/chatting-stats${qs}${only}`, mergeChattingStats, BG_CTX);
     },
     enabled,
     ...CACHE,
@@ -219,7 +220,7 @@ export interface ChattingSeriesPoint extends ChattingSeriesFigures {
   start: string;
 }
 
-export interface ChattingSeriesResp {
+export interface ChattingSeriesResp extends CellPartial {
   bucket: Gran;
   series: ChattingSeriesPoint[];
   by_employee: Record<string, ChattingSeriesFigures[]>;
@@ -233,7 +234,7 @@ export function useChattingSeries(from: string | null, to: string | null, bucket
   if (chatterOnly) qs.set("chatter_only", "true");
   return useQuery<ChattingSeriesResp>({
     queryKey: ["stats", "chatting-series", from, to, bucket, chatterOnly],
-    queryFn: () => acrossCells<ChattingSeriesResp>(`/admin/stats/chatting-stats?${qs}`,
+    queryFn: () => acrossCellsPartial<ChattingSeriesResp>(`/admin/stats/chatting-stats?${qs}`,
       (parts) => mergeChattingSeries(parts, bucket), BG_CTX),
     ...CACHE,
   });
@@ -306,7 +307,7 @@ export interface PerModelRow {
   card?: ModelCardSnapshotData;
 }
 
-export interface PerModelResp {
+export interface PerModelResp extends CellPartial {
   from: string | null;
   to: string | null;
   active_subs_source: "subscription_expires_at" | "unavailable" | string;
@@ -328,7 +329,7 @@ function perModelUrl(from: string | null, to: string | null, { engagement = fals
 }
 
 export function fetchPerModelCardsRefresh(from: string | null, to: string | null): Promise<PerModelResp> {
-  return acrossCells<PerModelResp>(perModelUrl(from, to, { cards: true, refresh: true }), mergePerModel, BG_CTX);
+  return acrossCellsPartial<PerModelResp>(perModelUrl(from, to, { cards: true, refresh: true }), mergePerModel, BG_CTX);
 }
 
 export const perModelKey = (from: string | null, to: string | null, { engagement = false, cards = false } = {}) =>
@@ -341,7 +342,7 @@ export function usePerModel(
   return useQuery<PerModelResp>({
     queryKey: perModelKey(from, to, { engagement, cards }),
     enabled,
-    queryFn: () => acrossCells<PerModelResp>(perModelUrl(from, to, { engagement, cards }), mergePerModel, BG_CTX),
+    queryFn: () => acrossCellsPartial<PerModelResp>(perModelUrl(from, to, { engagement, cards }), mergePerModel, BG_CTX),
     select: (data) => ({
       ...data,
       per_model: (data.per_model ?? []).map((m) => ({
@@ -364,7 +365,7 @@ export interface UnattributedRecentRow {
   media_count: number;
 }
 
-export interface UnattributedRecentResp {
+export interface UnattributedRecentResp extends CellPartial {
   messages: UnattributedRecentRow[];
 }
 
@@ -373,7 +374,7 @@ export function useUnattributedRecent(limit: number = 20, enabled: boolean = fal
     queryKey: ["stats", "unattributed-recent", limit],
     enabled,
     queryFn: () =>
-      acrossCells<UnattributedRecentResp>(
+      acrossCellsPartial<UnattributedRecentResp>(
         `/admin/stats/attribution-coverage/recent?limit=${limit}`,
         (parts) => mergeRecent(parts, limit),
         BG_CTX,
@@ -433,7 +434,7 @@ export interface IngestAccountRow {
   tier: IngestTier;
 }
 
-export interface IngestHealthResp {
+export interface IngestHealthResp extends CellPartial {
   overall_status: IngestTier;
   as_of: string;
   accounts: IngestAccountRow[];
@@ -445,7 +446,7 @@ export function useIngestHealth() {
   return useQuery<IngestHealthResp>({
     queryKey: INGEST_HEALTH_KEY,
     queryFn: () =>
-      acrossCells<IngestHealthResp>("/admin/ingest/transactions/health", mergeIngestHealth, BG_CTX),
+      acrossCellsPartial<IngestHealthResp>("/admin/ingest/transactions/health", mergeIngestHealth, BG_CTX),
     staleTime: 30_000,
     // eslint-disable-next-line local/no-fixed-polling -- ingest staleness grows with time, no event when a feed goes quiet
     refetchInterval: 60_000,
@@ -595,7 +596,7 @@ export interface SaleNeedingAttribution {
   attributed_employee_name: string | null;
   candidate_chatters: CandidateChatter[];
 }
-export interface SalesNeedingAttributionResp {
+export interface SalesNeedingAttributionResp extends CellPartial {
   rows: SaleNeedingAttribution[];
 }
 
@@ -614,7 +615,7 @@ export function useSalesNeedingAttribution(opts: OrphanTipsOpts) {
       if (from) qs.set("from", from);
       if (to) qs.set("to", to);
       if (includeAssigned) qs.set("include_assigned", "true");
-      return acrossCells<SalesNeedingAttributionResp>(
+      return acrossCellsPartial<SalesNeedingAttributionResp>(
         `/admin/ingest/transactions/sales-needing-attribution?${qs.toString()}`,
         (parts) => mergeSalesAttr(parts, 200),
         BG_CTX,

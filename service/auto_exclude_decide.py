@@ -9,6 +9,21 @@ REFRESH_EVERY_S = 600.0
 BATCH = 10
 # Runaway bound, not a size cap; hitting it is logged loud and changes nothing.
 REFRESH_MAX_PAGES = 5_000
+WIPE_MIN_STALE = 50
+WIPE_RATIO = 10
+WIPE_MAX_MEMBERS = 5_000
+
+
+def reconcile_mode(n_members: int, n_stale: int, n_keep: int, *,
+                   can_clear: bool) -> Literal["swap", "per_user"]:
+    if (can_clear and 0 < n_members <= WIPE_MAX_MEMBERS
+            and n_stale >= WIPE_MIN_STALE and n_stale * WIPE_RATIO >= n_keep):
+        return "swap"
+    return "per_user"
+
+
+def alt_list_name(active: str, primary: str, alt: str) -> str:
+    return alt if active == primary else primary
 
 
 @dataclass

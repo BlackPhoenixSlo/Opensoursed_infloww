@@ -3,6 +3,7 @@
 
 import { Fragment, useMemo, useState } from "react";
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import { Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { fmtCentsBlankZero, mergeSubtotals, otherSubtotals } from "@/lib/format";
@@ -87,6 +88,7 @@ export default function PerEmployeeTable({ from, to, chatterOnly = false }: Prop
                 </span>
               )}
             </p>
+            <PartialCells cells={q.data?.failedCells} className="mt-1 text-xs" />
           </div>
           <div className="flex flex-wrap md:flex-nowrap items-center gap-4 shrink-0">
             <label className="flex items-center gap-2 py-2 md:py-0 text-xs text-fg-dim">

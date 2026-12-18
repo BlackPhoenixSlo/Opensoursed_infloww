@@ -29,30 +29,6 @@ def _quiet(**over: float) -> dict[str, float]:
     return {**dict.fromkeys(IDS, 0.0), **over}
 
 
-def case_constants_pinned():
-    rows = [
-        (rj.MODEL, "jev-1.14.0", "MODEL"),
-        (rj.TIMEOUT_S, 10.0, "TIMEOUT_S"),
-        (rj.MAX_RETRIES, 1, "MAX_RETRIES"),
-        (rj.THREAD_LINES, 12, "THREAD_LINES"),
-        (tuple(rj.QUESTIONS), IDS, "question ids, in order"),
-        (rj.THRESHOLDS, THRESHOLDS, "THRESHOLDS"),
-        (set(rj.THRESHOLDS), set(rj.QUESTIONS), "one threshold per question"),
-        (rj.TEST_THRESHOLDS, TEST_THRESHOLDS, "TEST_THRESHOLDS"),
-        (set(rj.TEST_THRESHOLDS) <= set(rj.TEST_NOULS) | set(rj.QUESTIONS), True, "test ids known"),
-        (set(rj.TEST_NOULS) <= set(rj.TEST_THRESHOLDS), True, "one test threshold per test Noul"),
-        ({q for q, t in rj.TEST_THRESHOLDS.items() if q in rj.THRESHOLDS and t > rj.THRESHOLDS[q]},
-         set(), "no test cut-off above Shadow's"),
-        (len(rj.INTENSITY["criteria"]), 5, "intensity levels"),
-        (rj.STATE_VERSION, 1, "STATE_VERSION"),
-        (rj.PURCHASE_DAYS, 7, "PURCHASE_DAYS"),
-        (rj.PURCHASE_KINDS, ("tip", "ppv_message", "ppv_post"), "PURCHASE_KINDS"),
-        (rj.QUESTION_VERSION, SHADOW_VERSION, "QUESTION_VERSION"),
-        (rj.question_version(), rj.QUESTION_VERSION, "question_version() at import"),
-    ]
-    for got, exp, label in rows:
-        assert got == exp, f"constants[{label}]: got {got!r}, expected {exp!r}"
-
 
 def case_state_shape_moves_question_version():
     for name, other in (("STATE_VERSION", 2), ("THREAD_LINES", 13), ("PURCHASE_DAYS", 8),

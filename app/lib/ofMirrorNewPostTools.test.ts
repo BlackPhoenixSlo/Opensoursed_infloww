@@ -416,16 +416,16 @@ describe("Right column search", () => {
     expect(h.searchPosts).toHaveBeenCalledWith("syn");
     const links = [...d.querySelectorAll<HTMLAnchorElement>("#oi-search-results a")].map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("target")]);
     expect(links).toEqual([
-      ["Synthetic Fan @fan1", "https://onlyfans.com/fan1", "_blank"],
-      ["Fan & Co @fan2", "https://onlyfans.com/fan2", "_blank"],
+      ["Synthetic Fan @fan1", "/of-manager/profile?user=fan1", "_top"],
+      ["Fan & Co @fan2", "/of-manager/profile?user=fan2", "_top"],
       ["Hello · @yourmodel", "/of-manager/profile", "_top"],
-      ["Other <3 & more · @creator2", "https://onlyfans.com/creator2", "_blank"],
+      ["Other <3 & more · @creator2", "/of-manager/profile?user=creator2", "_top"],
     ]);
     expect(d.getElementById("oi-note")).toBeNull();
   });
 
   it("searchHref: a user's OF profile; the model's own post its profile", () => {
-    expect(searchHref("user", { id: 1 })).toBe("https://onlyfans.com/u1");
+    expect(searchHref("user", { id: 1 })).toBe("/of-manager/profile?user=1");
     expect(searchHref("user", { id: 1, username: "fan1" }, 1)).toBe("/of-manager/profile");
     expect(searchHref("post", { id: 2, author: { id: 3 } }, 3)).toBe("/of-manager/profile");
     expect(searchHref("post", { id: 2 })).toBeNull();

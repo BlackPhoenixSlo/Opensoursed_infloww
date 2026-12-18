@@ -502,6 +502,37 @@ describe("AppShell on OF Manager from lg up: Infloww's icon rail", () => {
     }
   });
 
+  it("opens a single-option flyout on hover for standalone rail links (e.g. Vault Pro) without a native title tooltip", () => {
+    vi.useFakeTimers();
+    try {
+      desktop();
+      pathname = "/of-manager/home";
+      render(<AppShell>page</AppShell>);
+      const vault = screen.getByRole("link", { name: "Vault Pro" });
+      expect(vault).not.toHaveAttribute("title");
+
+      fireEvent.mouseEnter(vault);
+      act(() => vi.advanceTimersByTime(100));
+      const flyout = screen.getByRole("menu", { name: "Vault Pro" });
+      const items = screen.getAllByRole("menuitem");
+      expect(items).toHaveLength(1);
+      expect(items[0]).toHaveTextContent("Vault Pro");
+      expect(items[0]).toHaveAttribute("href", "/growth/vault-pro");
+
+      fireEvent.keyDown(flyout, { key: "Escape" });
+      expect(screen.queryByRole("menu")).toBeNull();
+
+      fireEvent.mouseEnter(vault);
+      act(() => vi.advanceTimersByTime(100));
+      expect(screen.getByRole("menu", { name: "Vault Pro" })).toBeInTheDocument();
+      fireEvent.mouseLeave(vault);
+      act(() => vi.advanceTimersByTime(100));
+      expect(screen.queryByRole("menu")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("below lg OF Manager keeps the full sidebar in the drawer", async () => {
     pathname = "/of-manager/home";
     render(<AppShell>page</AppShell>);

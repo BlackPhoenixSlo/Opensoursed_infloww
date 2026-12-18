@@ -7,8 +7,11 @@ _harness.bootstrap()
 import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
+from unittest.mock import patch  # noqa: E402
+
 from sqlalchemy import select  # noqa: E402
 
+import accounts  # noqa: E402
 import automation_executor as ax  # noqa: E402
 from automations import smart_list_sync as sls  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -340,6 +343,176 @@ async def case_delete_of_list():
     assert PURPOSES == ["not_fan_dm", "not_fan_dm"], PURPOSES
 
 
+class ClearableOF(FakeOF):
+    LIST_ADD_BATCH = 500
+
+    def clear_list(self, list_id):
+        self.calls.append(("clear_list", int(list_id)))
+        self.lists[int(list_id)] = set()
+        return {}
+
+
+class BadIdsOF(ClearableOF):
+    def __init__(self, *, bad_ids, **kw):
+        super().__init__(**kw)
+        self.bad_ids = set(bad_ids)
+
+    def add_users_to_lists(self, users_by_list):
+        self.calls.append(("add_users_to_lists", {k: list(v) for k, v in users_by_list.items()}))
+        errors = {}
+        for lid, ids in users_by_list.items():
+            hits = {str(uid): "User not found" for uid in ids if uid in self.bad_ids}
+            if hits:
+                errors[str(lid)] = hits
+        if errors:
+            resp = type("R", (), {"status_code": 400, "json": staticmethod(lambda: {"errors": errors})})()
+            raise OFAPIError("400 bad user", response=resp)
+        out = {}
+        for lid, ids in users_by_list.items():
+            self.lists.setdefault(int(lid), set()).update(ids)
+            out[lid] = list(ids) if self.echo else []
+        return out
+
+
+async def case_small_churn_uses_diff_not_clear():
+    aid = "sls_small_churn"
+    lid = await _seed(aid, spenders=(1, 2, 3), small=(4,), of_list_id=820)
+    fake = _use(ClearableOF(lists={820: {1, 2, 4}}))
+    try:
+        out = await _sync(aid)
+    finally:
+        _restore()
+    assert out["ok"] == 1, out
+    assert fake.lists[820] == {1, 2, 3}, fake.lists
+    assert not any(c[0] == "clear_list" for c in fake.calls), fake.calls
+    assert ("remove_user_from_list", 820, 4) in fake.calls, fake.calls
+    assert (await _row(lid)).member_count == 3
+
+
+async def case_large_removes_uses_clear_and_chunked_rebuild():
+    aid = "sls_clear_rebuild"
+    target = tuple(range(1, 601))
+    lid = await _seed(aid, spenders=target, small=(), of_list_id=821)
+    members = set(range(1, 660))
+    fake = _use(ClearableOF(lists={821: members}))
+    try:
+        out = await _sync(aid)
+    finally:
+        _restore()
+    assert out["ok"] == 1 and out["writes"] == 3, out
+    assert fake.lists[821] == set(target)
+    assert ("clear_list", 821) in fake.calls, fake.calls
+    assert not any(c[0] == "remove_user_from_list" for c in fake.calls), fake.calls
+    add_sizes = [len(c[1]["821"]) for c in fake.calls if c[0] == "add_users_to_lists"]
+    assert add_sizes == [500, 100], add_sizes
+    row = await _row(lid)
+    assert row.sync_state == "ok" and row.member_count == 600, (row.sync_state, row.member_count)
+
+
+async def case_insufficient_budget_refuses_clear_and_diffs():
+    aid = "sls_clear_no_budget"
+    target = tuple(range(1, 1001))
+    lid = await _seed(aid, spenders=target, small=(), of_list_id=822)
+    members = set(range(1, 1060))
+    fake = _use(ClearableOF(lists={822: members}))
+    try:
+        sls._MAX_WRITES_PER_RUN = 2
+        out = await _sync(aid)
+    finally:
+        _restore()
+    assert out["pending"] == 1 and out["writes"] == 2, out
+    assert not any(c[0] == "clear_list" for c in fake.calls), fake.calls
+    removed = [c[2] for c in fake.calls if c[0] == "remove_user_from_list"]
+    assert len(removed) == 2 and len(fake.lists[822]) == 1057, (removed, len(fake.lists[822]))
+    assert (await _row(lid)).sync_state == "pending"
+
+
+async def case_bad_id_400_strips_and_retries_once():
+    aid = "sls_bad_id"
+    lid = await _seed(aid, spenders=(1, 2, 3), small=(), of_list_id=823)
+    fake = _use(BadIdsOF(bad_ids={2}, lists={823: set()}))
+    try:
+        out = await _sync(aid)
+    finally:
+        _restore()
+    assert out["ok"] == 1 and out["writes"] == 2, out
+    assert fake.lists[823] == {1, 3}, fake.lists
+    add_calls = [c[1]["823"] for c in fake.calls if c[0] == "add_users_to_lists"]
+    assert add_calls == [[1, 2, 3], [1, 3]], add_calls
+    row = await _row(lid)
+    assert row.sync_state == "ok" and row.member_count == 2, (row.sync_state, row.member_count)
+    assert "1 fans could not be added" in (row.sync_error or ""), row.sync_error
+
+    aid_all = "sls_bad_id_all"
+    lid_all = await _seed(aid_all, spenders=(10, 11), small=(), of_list_id=824)
+    fake_all = _use(BadIdsOF(bad_ids={10, 11}, lists={824: set()}))
+    try:
+        out_all = await _sync(aid_all)
+    finally:
+        _restore()
+    assert out_all["ok"] == 1 and out_all["writes"] == 1, out_all
+    assert fake_all.lists[824] == set()
+    row_all = await _row(lid_all)
+    assert row_all.sync_state == "ok" and row_all.member_count == 0
+    assert "2 fans could not be added" in (row_all.sync_error or ""), row_all.sync_error
+
+
+async def case_fanvue_and_bounded_never_clear_and_respect_cap():
+    aid_fv = "sls_fanvue_cap"
+    target_fv = tuple(range(1, 151))
+    lid_fv = await _seed(aid_fv, spenders=target_fv, small=(), of_list_id=825)
+    fake_fv = _use(ClearableOF(lists={825: set(range(1, 160))}))
+    try:
+        with patch.object(accounts, "get_platform", return_value="fanvue"):
+            out_fv = await _sync(aid_fv)
+    finally:
+        _restore()
+    assert out_fv["ok"] == 1, out_fv
+    assert not any(c[0] == "clear_list" for c in fake_fv.calls), fake_fv.calls
+    assert len([c for c in fake_fv.calls if c[0] == "remove_user_from_list"]) == 9
+    assert (await _row(lid_fv)).member_count == 150
+
+    aid_fv_add = "sls_fanvue_chunk"
+    await _seed(aid_fv_add, spenders=target_fv, small=(), of_list_id=826)
+    fake_fv_add = _use(ClearableOF(lists={826: set()}))
+    try:
+        with patch.object(accounts, "get_platform", return_value="fanvue"):
+            await _sync(aid_fv_add)
+    finally:
+        _restore()
+    add_sizes = [len(c[1]["826"]) for c in fake_fv_add.calls if c[0] == "add_users_to_lists"]
+    assert add_sizes == [100, 50], add_sizes
+
+    aid_fl = "sls_fansly_bounded"
+    tag_rules = {"rules": [{"field": "tag", "op": "has", "value": "vip"}]}
+    async with get_session() as s:
+        s.add(Account(id=aid_fl))
+    async with get_session() as s:
+        for f in (1, 2, 3):
+            s.add(Fan(account_id=aid_fl, fan_id=f, tags=json.dumps(["vip"])))
+        row_fl = SmartList(account_id=aid_fl, name="VIPs", rules_json=json.dumps(tag_rules),
+                           is_active=True, of_list_id=827, of_list_name="VIPs")
+        s.add(row_fl)
+        await s.flush()
+        lid_fl = int(row_fl.id)
+
+    class BoundedOF(ClearableOF):
+        def list_users_in(self, list_id, *, limit=20, offset=0):
+            members = sorted(self.lists[int(list_id)])
+            return {"list": [{"id": m} for m in members[offset:offset + limit]], "hasMore": False}
+
+    fake_fl = _use(BoundedOF(lists={827: {1, 2, 3, 10, 11, 12, 13, 14}}))
+    try:
+        with patch.object(accounts, "get_platform", return_value="fansly"):
+            out_fl = await _sync(aid_fl)
+    finally:
+        _restore()
+    assert out_fl["ok"] == 1, out_fl
+    assert not any(c[0] == "clear_list" for c in fake_fl.calls), fake_fl.calls
+    assert {c[2] for c in fake_fl.calls if c[0] == "remove_user_from_list"} == {10, 11, 12, 13, 14}
+    assert (await _row(lid_fl)).member_count == 3
+
+
 _harness.run(
     case_first_sync_creates_and_adds,
     case_diff_removes_after_full_crawl,
@@ -353,4 +526,9 @@ _harness.run(
     case_of_list_gone_is_forgotten,
     case_rename_waits_for_the_crawl,
     case_delete_of_list,
+    case_small_churn_uses_diff_not_clear,
+    case_large_removes_uses_clear_and_chunked_rebuild,
+    case_insufficient_budget_refuses_clear_and_diffs,
+    case_bad_id_400_strips_and_retries_once,
+    case_fanvue_and_bounded_never_clear_and_respect_cap,
 )

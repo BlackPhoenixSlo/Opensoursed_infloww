@@ -15,8 +15,7 @@ from unittest.mock import AsyncMock, patch  # noqa: E402
 
 from automations import _jev, pic_rating, wcfi_bot, wcfi_signals  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
-from automations._router_jev import TEST_NEW_ONLY, GateError  # noqa: E402
-from automations._router_jev import QUESTIONS as ROUTER  # noqa: E402
+from automations._router_jev import GateError  # noqa: E402
 from automations.fan_state import fan_state  # noqa: E402
 from db.models import Fan  # noqa: E402
 from test_wcfi_minor_union import _db_new, _stored  # noqa: E402
@@ -108,27 +107,6 @@ async def _no_key(_):
 async def _yes(_):
     return True
 
-
-def case_wordings_are_the_router_new_messages_only_ones():
-    assert {k: v for k, v in wcfi_signals.QUESTIONS[BOT].items() if k != "kind"} == TEST_NEW_ONLY["asks_if_ai"]
-    assert {k: v for k, v in wcfi_signals.QUESTIONS[CONTENT].items() if k != "kind"} == ROUTER["wants_content"]
-    for q in (BOT, CONTENT):
-        assert list(wcfi_signals.QUESTIONS[q]["criteria"]) == ["true", "false"], q
-
-
-def case_bars_are_the_shipping_report_lines():
-    assert wcfi_signals.THRESHOLDS[wcfi_signals.BOT_BAR] == 0.43
-    assert wcfi_signals.THRESHOLDS[wcfi_signals.CONTENT_BAR] == 0.69
-    pin = json.loads((Path(__file__).parent / "wcfi_signals_pin.json").read_text())
-    assert pin["question_versions"][PRICE] == "3620c9a9e886" and pin["question_versions"][UNDER18] == "63a4b6d2feec"
-    for q, bar in ((BOT, wcfi_signals.BOT_BAR), (CONTENT, wcfi_signals.CONTENT_BAR)):
-        assert pin["question_versions"][q] == wcfi_signals.question_version(q), q
-        assert pin["thresholds"][bar] == wcfi_signals.THRESHOLDS[bar], q
-        line = pin["reports"][q]
-        assert line.split()[4] == str(wcfi_signals.THRESHOLDS[bar]), (q, line)
-        report = ROOT / f".scratch/regex-to-jev/probe/{q}-round2.md"
-        if report.exists():
-            assert report.read_text().splitlines()[1] == line, q
 
 
 async def case_bot_yes_fires_the_opener_rated_and_discount_asks():

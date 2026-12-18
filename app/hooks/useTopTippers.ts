@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { reportQuery, type ReportQueryParams } from "@/hooks/reportQuery";
 import { mergeTopTippers } from "@/lib/cellReads";
-import { oneOrAcrossCells } from "@/lib/cellStats";
+import { type CellPartial, oneOrAcrossCellsPartial } from "@/lib/cellStats";
 import { type FanId } from "@/lib/fanId";
 import { type Subtotal } from "@/lib/format";
 
@@ -26,7 +26,7 @@ export interface TopTipperRow {
   currency?: string | null;
 }
 
-export interface TopTippersResp {
+export interface TopTippersResp extends CellPartial {
   rows: TopTipperRow[];
   subtotals?: Subtotal[];
   currency?: string | null;
@@ -56,7 +56,7 @@ export function useTopTippers(params: UseTopTippersParams) {
       params.limit ?? 20,
     ],
     enabled,
-    queryFn: () => oneOrAcrossCells<TopTippersResp>(
+    queryFn: () => oneOrAcrossCellsPartial<TopTippersResp>(
       `/admin/top-tippers?${buildTopTippersQuery(params)}`, params.account_id, mergeTopTippers(params.limit ?? 20)),
     staleTime: 2 * 60_000,
     gcTime: 5 * 60 * 1000,

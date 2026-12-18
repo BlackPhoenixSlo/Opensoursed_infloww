@@ -20,9 +20,10 @@ import { useOptionalUser } from "@/contexts/UserContext";
 import { useAppliedSettings, useLeftCreatorSalesEnabled } from "@/lib/appliedSettings";
 import { cellMode } from "@/lib/cellFlag";
 import { groupByCell } from "@/lib/cellInbox";
-import { loadCellMap, withCellRead } from "@/lib/cellMap";
+import { PartialCells } from "@/components/ui/PartialCells";
+import { CELL_FANOUT_TIMEOUT_MS, loadCellMap, withCellRead } from "@/lib/cellMap";
 import { mergeReportRevenue } from "@/lib/cellReads";
-import { acrossCells } from "@/lib/cellStats";
+import { acrossCellsPartial, type CellPartial } from "@/lib/cellStats";
 import { priorRange, toLocalIso } from "@/lib/dateRange";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { relay, type RelayContext } from "@/lib/relay";
@@ -76,19 +77,30 @@ function revenueQuery(
         return withCellRead(async () => {
           const ids = id.split(",");
           const groups = groupByCell(ids, await loadCellMap());
-          if (groups.reduce((count, [, accounts]) => count + accounts.length, 0) !== ids.length) {
-            throw new Error("Selected Creator missing from Cell map");
-          }
-          const parts = await Promise.all(groups.flatMap(([cellId, accounts]) => accounts.map((account) => {
+          const tasks = groups.flatMap(([cellId, accounts]) => accounts.map((account) => ({ cellId, account })));
+          if (!tasks.length) throw new Error("Selected Creator missing from Cell map");
+          const settled = await Promise.allSettled(tasks.map(({ cellId, account }) => {
             const params = new URLSearchParams(qs);
             params.set("account_id", account);
-            return relay.get<RevResp>(`/admin/stats/revenue?${params}`, { ...BG_CTX, cellId });
-          })));
-          return mergeReportRevenue(parts);
+            return relay.get<RevResp>(`/admin/stats/revenue?${params}`, { ...BG_CTX, cellId }, AbortSignal.timeout(CELL_FANOUT_TIMEOUT_MS));
+          }));
+          const parts: RevResp[] = [];
+          const failed = new Set<string>();
+          let firstErr: unknown;
+          for (const [i, s] of settled.entries()) {
+            if (s.status === "fulfilled") parts.push(s.value);
+            else {
+              failed.add(tasks[i].cellId);
+              if (firstErr === undefined) firstErr = s.reason;
+            }
+          }
+          if (!parts.length && failed.size) throw firstErr;
+          const merged = mergeReportRevenue(parts);
+          return failed.size ? { ...merged, failedCells: [...failed].sort((a, b) => a.localeCompare(b)) } : merged;
         });
       }
       if (id !== "__all__") qs.set("account_id", id);
-      else if (cellMode()) return acrossCells<RevResp>(`/admin/stats/revenue?${qs.toString()}`, mergeReportRevenue, BG_CTX);
+      else if (cellMode()) return acrossCellsPartial<RevResp>(`/admin/stats/revenue?${qs.toString()}`, mergeReportRevenue, BG_CTX);
       return relay.get<RevResp>(`/admin/stats/revenue?${qs.toString()}`, BG_CTX);
     },
     staleTime: 60_000,
@@ -511,6 +523,14 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           {referralsUnavailableNote(refs.data?.unavailable?.length ?? null)}
         </p>
       )}
+      <PartialCells
+        cells={[...new Set([
+          ...(perModel.data?.failedCells ?? []),
+          ...[...revByDayQueries, ...revByKindQueries, ...revReversedQueries, ...revByHourQueries]
+            .flatMap((q) => (q.data as (RevResp & CellPartial) | undefined)?.failedCells ?? []),
+        ])]}
+        className="px-4 pb-2 text-xs"
+      />
 
       {tab === "performance" && (
         <CreatorPerformance

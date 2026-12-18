@@ -8,22 +8,22 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import case, delete as sa_delete, func, or_, select, update
+from sqlalchemy import and_, case, delete as sa_delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from attribution_backfill import REVENUE_KINDS, TRACKED_STATUSES
+from attribution_backfill import PPV_KINDS, REVENUE_KINDS, TIP_KINDS, TRACKED_STATUSES
 from auth import assert_account_owned
 from db.engine import get_session
 from db.models import (
-    Fan, ScheduledJob, SmartList, SubscriberCrawl, SubscriberSnapshot, Transaction,
+    Fan, Message, ScheduledJob, SmartList, SubscriberCrawl, SubscriberSnapshot, Transaction,
     User, UserAccount,
 )
 from isotime import iso_plain
 import platforms
 from side_effect_gate import delete_list_ungranted, raise_if_refused
 from smart_list_rules import (  # noqa: F401
-    _LEDGER_MONEY, _SUM_FIELDS, _validate_rules, _windows_in_rules, resolve,
-    rules_refusal, uses_subscription_facts,
+    _LEDGER_MONEY, _SCOPED_DATES, _SUM_FIELDS, _validate_rules, _windows_in_rules, resolve,
+    rules_refusal, uses_ignored_ppvs, uses_subscription_facts,
 )
 
 log = logging.getLogger("of-relay.smart_lists_api")
@@ -54,13 +54,17 @@ def _normalise_fan(row: Fan, now: datetime, recent_spend: dict[int, int],
     la: float | None = None
     if row.last_message_received_at is not None:
         la = max(0.0, (now - row.last_message_received_at).total_seconds() / 86400.0)
+    recv, sent = row.last_message_received_at, row.last_message_sent_at
+    unreplied = "yes" if recv is not None and (sent is None or recv > sent) else "no"
     status, renew = sub
     return {
         "fan_id": int(row.fan_id),
         "lifetime_spend": int(row.lifetime_spend_cents or 0),
         "last_active_days": la,
+        "has_messaged_us": "yes" if row.last_message_received_at is not None else "no",
         "status": status or row.subscription_status,
         "renew": renew,
+        "unreplied": unreplied,
         "tags": tags if isinstance(tags, list) else [],
         "recent_spend": recent_spend,
         "facts": facts or {},
@@ -112,7 +116,7 @@ async def _ledger_facts(s, account_id: str, rules: list[dict],
         f = r.get("field")
         if f == "last_spend_amount":
             last_scopes.add(r.get("scope") or "creator")
-        elif f == "last_purchase_at":
+        elif f in _SCOPED_DATES:
             combos.add((r.get("scope") or "creator", "all"))
         elif f == "idle_days":
             combos.add(("creator", "all"))
@@ -139,7 +143,9 @@ async def _ledger_facts(s, account_id: str, rules: list[dict],
         start, end = _timeframe_start_end(tf, now)
         q = select(T.fan_id, *(_cat(k) for k in _SUM_FIELDS.values()),
                    func.max(T.amount_cents), func.max(T.occurred_at),
-                   func.max(case((T.kind.in_(REVENUE_KINDS), T.occurred_at)))
+                   func.max(case((T.kind.in_(REVENUE_KINDS), T.occurred_at))),
+                   func.max(case((T.kind.in_(PPV_KINDS), T.occurred_at))),
+                   func.max(case((T.kind.in_(TIP_KINDS), T.occurred_at))),
                    ).where(*_base(scope))
         if start is not None:
             q = q.where(T.occurred_at >= start)
@@ -152,6 +158,8 @@ async def _ledger_facts(s, account_id: str, rules: list[dict],
             facts[f"highest_spend:{scope}:{tf}"] = int(vals[4] or 0)
             if tf == "all":
                 facts[f"last_purchase_at:{scope}"] = _days_ago(vals[5], now)
+                facts[f"last_ppv_purchased_at:{scope}"] = _days_ago(vals[7], now)
+                facts[f"last_tip_at:{scope}"] = _days_ago(vals[8], now)
                 if scope == "creator":
                     facts[_LAST_REVENUE] = vals[6]
 
@@ -163,6 +171,40 @@ async def _ledger_facts(s, account_id: str, rules: list[dict],
         for fid, amt in rows:
             out.setdefault(int(fid), {})[f"last_spend_amount:{scope}"] = int(amt or 0)
     return out
+
+
+_IGNORED_PPV_WINDOW_DAYS = 30
+
+
+async def _ignored_ppv_counts(s, account_id: str, now: datetime) -> dict[int, int]:
+    M = Message
+    cutoff = now - timedelta(days=_IGNORED_PPV_WINDOW_DAYS)
+    base = (
+        M.account_id == str(account_id),
+        M.direction == "out",
+        M.price_cents > 0,
+        M.is_unsent.is_(False),
+        M.created_at >= cutoff,
+    )
+    paid = or_(M.is_paid.is_(True), M.purchased_at.is_not(None))
+    last_paid = (
+        select(M.fan_id.label("fan_id"), func.max(M.created_at).label("last_paid_at"))
+        .where(*base, paid)
+        .group_by(M.fan_id)
+        .subquery()
+    )
+    q = (
+        select(M.fan_id, func.count())
+        .outerjoin(last_paid, M.fan_id == last_paid.c.fan_id)
+        .where(
+            *base,
+            or_(M.is_paid.is_(None), M.is_paid.is_(False)),
+            M.purchased_at.is_(None),
+            or_(last_paid.c.last_paid_at.is_(None), M.created_at > last_paid.c.last_paid_at),
+        )
+        .group_by(M.fan_id)
+    )
+    return {int(fid): int(cnt or 0) for fid, cnt in (await s.execute(q)).all()}
 
 
 # Only a fresh roster snapshot speaks for status/renew/dates: a stale one would call every fan who subscribed since "expired", so those fall back to the fan row.
@@ -222,9 +264,15 @@ async def _snapshot(s, account_id: str, now: datetime, *,
 
 # Core rows skip hydrating ~50-column ORM Fans per call, which starved every route under concurrent previews.
 _FAN_COLS = (Fan.fan_id, Fan.tags, Fan.lifetime_spend_cents, Fan.last_message_received_at,
-             Fan.last_message_sent_at, Fan.subscription_status, Fan.subscribed_at,
+             Fan.last_message_sent_at, Fan.last_online_at, Fan.subscription_status, Fan.subscribed_at,
              Fan.subscription_expires_at, Fan.custom_nickname, Fan.generated_nickname,
              Fan.of_display_name, Fan.of_username)
+
+_DATE_COL = {
+    "last_message_sent_at": Fan.last_message_sent_at,
+    "last_message_received_at": Fan.last_message_received_at,
+    "last_online_at": Fan.last_online_at,
+}
 
 
 def _fan_pushdown(rules_obj: dict, now: datetime) -> list[Any]:
@@ -250,11 +298,29 @@ def _fan_pushdown(rules_obj: dict, now: datetime) -> list[Any]:
             if op in ("<", "<=", "==", "between"):
                 hi = float(val[1]) if op == "between" else float(val)
                 conds.append(Fan.last_message_received_at >= now - timedelta(days=hi, seconds=1))
-        elif field == "last_message_sent_at":
-            conds.append(Fan.last_message_sent_at.is_not(None))
+        elif field in _DATE_COL:
+            col = _DATE_COL[field]
+            conds.append(col.is_not(None))
             if op in ("within_last", "between"):
                 hi = float(val[1]) if op == "between" else float(val)
-                conds.append(Fan.last_message_sent_at >= now - timedelta(days=hi, seconds=1))
+                conds.append(col >= now - timedelta(days=hi, seconds=1))
+        elif field == "has_messaged_us":
+            want_yes = (op == "==" and val == "yes") or (op == "!=" and val == "no")
+            want_no = (op == "==" and val == "no") or (op == "!=" and val == "yes")
+            if want_yes:
+                conds.append(Fan.last_message_received_at.is_not(None))
+            elif want_no:
+                conds.append(Fan.last_message_received_at.is_(None))
+        elif field == "unreplied":
+            want = str(val or "").lower()
+            if (op == "==" and want == "yes") or (op == "!=" and want == "no"):
+                conds.append(Fan.last_message_received_at.is_not(None))
+                conds.append(or_(Fan.last_message_sent_at.is_(None),
+                                 Fan.last_message_received_at > Fan.last_message_sent_at))
+            elif (op == "==" and want == "no") or (op == "!=" and want == "yes"):
+                conds.append(or_(Fan.last_message_received_at.is_(None),
+                                 and_(Fan.last_message_sent_at.is_not(None),
+                                      Fan.last_message_received_at <= Fan.last_message_sent_at)))
         elif field == "tag" and op == "has":
             conds.extend((Fan.tags.is_not(None), Fan.tags != "", Fan.tags != "[]"))
     return conds
@@ -275,6 +341,8 @@ async def _load_normalised_fans(account_id: str, rules_obj: dict, *,
     windows = _windows_in_rules(rules_obj)
     conds = _fan_pushdown(rules_obj, now)
     need_snap = uses_subscription_facts(rules_obj)
+    need_ignored_ppvs = uses_ignored_ppvs(rules_obj)
+    need_manual = any(r.get("field") == "last_manual_message_at" for r in rules)
     async with get_session() as s:
         fan_rows = await _fetch_fan_rows(s, account_id, conds)
 
@@ -289,8 +357,20 @@ async def _load_normalised_fans(account_id: str, rules_obj: dict, *,
                 .group_by(Transaction.fan_id)
             )).all()
             spend_by_window[days] = {int(fid): int(total or 0) for fid, total in rows}
+        manual_sent: dict[int, datetime | None] = {}
+        if need_manual and fan_rows:
+            mrows = (await s.execute(
+                select(Message.fan_id, func.max(Message.created_at))
+                .where(Message.account_id == str(account_id),
+                       Message.direction == "out",
+                       Message.mass_run_id.is_(None),
+                       Message.is_unsent.is_(False))
+                .group_by(Message.fan_id)
+            )).all()
+            manual_sent = {int(fid): ts for fid, ts in mrows}
         ledger = await _ledger_facts(s, account_id, rules, now)
         snap = await _snapshot(s, account_id, now, roster_fresh=roster_fresh) if need_snap else {}
+        ignored_ppvs = await _ignored_ppv_counts(s, account_id, now) if need_ignored_ppvs else {}
 
     out: list[dict] = []
     for i, row in enumerate(fan_rows):
@@ -300,7 +380,13 @@ async def _load_normalised_fans(account_id: str, rules_obj: dict, *,
         rs = {days: spend_by_window.get(days, {}).get(fid, 0) for days in windows}
         status, renew, sub_at, exp_at, back_at = snap.get(fid, (None, None, None, None, None))
         facts = dict(ledger.get(fid, {}))
+        if need_ignored_ppvs:
+            facts["ignored_ppvs"] = ignored_ppvs.get(fid, 0)
         facts["last_message_sent_at"] = _days_ago(row.last_message_sent_at, now)
+        facts["last_message_received_at"] = _days_ago(row.last_message_received_at, now)
+        facts["last_online_at"] = _days_ago(row.last_online_at, now)
+        if need_manual:
+            facts["last_manual_message_at"] = _days_ago(manual_sent.get(fid), now)
         facts["sub_start"] = _days_ago(sub_at or row.subscribed_at, now)
         facts["expires_at"] = _days_ago(exp_at or row.subscription_expires_at, now)
         facts["resubscribed_at"] = _days_ago(back_at, now)

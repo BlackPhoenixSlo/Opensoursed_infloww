@@ -78,7 +78,7 @@ The user picks Fanvue in Add Creator, clicks "Connect with Fanvue", approves on 
   - App: `app/lib/platform.ts`, `app/lib/relay.ts` (`describeLoadError`), `AddCreatorModal` and `addCreatorWizard`, new `FanvueConnectCard` and `fanvueConnect` (+ tests).
   - Demo: `scripts/verify-app/drive.py` `--fanvue`, a new `scripts/demo-shots/fanvue_demo.py` (subcommands `creator-id`, `fan-name` and `calls` read the running fake), and the `relay_guarded` hook.
   - Packaging: `Dockerfile`, `.dockerignore` (the four modules only; `service/secrets/` is already ignored, `.dockerignore:10`), `docker-compose.yml`.
-  - Backup: `deploy/ae/ae-backup` leaves `service/secrets/fanvue_token_key` out of the bundle and drops any `FANVUE_TOKEN_KEY` line from the bundled `.env` copy (ADR-0086). A code change on this branch only; nothing runs against AE.
+  - Backup: the box backup script leaves `service/secrets/fanvue_token_key` out of the bundle and drops any `FANVUE_TOKEN_KEY` line from the bundled `.env` copy (ADR-0086). A code change on this branch only; nothing runs against AE.
   - Separate commit: `docs/platform-recipe.md` (the API-only variant, the decided "account-id prefixing: no prefix" row, and a Fanvue section holding the Id width trap row (UUIDs never leave the Shim; Id aliases stay under 2^53, ADR-0088) plus an empty Proofs table `| Lack | Proof (fixture or W-read record) | Date | Relay sha |` that Phase 04 fills, with its money, time and purchase-visibility rows).
 - **Interfaces.**
   - `platforms`:
@@ -313,7 +313,7 @@ test -s docs/fanvue-read-surface.md
 test -s app/lib/__fixtures__/fanvue-read-surface.json
 for m in fanvue_client.py fanvue_grant.py fanvue_ids.py fanvue_shim.py; do grep -q "$m" Dockerfile; done
 grep -qx 'service/secrets/' .dockerignore
-grep -q 'fanvue_token_key' deploy/ae/ae-backup
+grep -q 'fanvue_token_key' path/to/box-backup
 if git grep -nE 'access_token"?: ?"[A-Za-z0-9._-]{20,}' -- fanvue service app/lib/__fixtures__; then exit 1; fi
 D=scripts/verify-app/drive.py
 F=scripts/demo-shots/fanvue_demo.py
@@ -402,7 +402,7 @@ The Phase still owes every route row an outcome before ping #1. The isolation fi
 - ASSUMPTION: background sweeps that call OF-only client methods on every account skip or refuse a Fanvue creator through the Shim's missing-method refusal. Any crash the demo stack logs is a Phase 01 bug, not Phase 02's.
 - ASSUMPTION: the Lift table stays one table in `fansly/FANSLY_PARITY_STATUS.md`, with a reason shared by Fansly and Fanvue keeping one row that names both (rung 3, `test_platform_lift_table.PARITY`).
 - ASSUMPTION: the recipe-doc edit (`docs/platform-recipe.md`) lands in this Phase as a separate commit, opening the Fanvue section with the Id width trap row and the Proofs table Phase 04 fills; the map lists it with no Phase and no other doc for Fanvue recipes exists (rung 4). Overturned if a per-site `fanvue/` recipes doc is wanted; then the section moves there and Phase 04's pointers follow. The `.dockerignore` secrets line already landed (`.dockerignore:10`, measured).
-- ASSUMPTION: the backup exclusion is a code edit to `deploy/ae/ae-backup` here (skip `service/secrets/fanvue_token_key`, drop `FANVUE_TOKEN_KEY` from the bundled `.env`); nothing runs on AE (rung 4, ADR-0086 needs it, owner: local branch only). Overturned if the owner wants the key in backups, which ADR-0086 rejects.
+- ASSUMPTION: the backup exclusion is a code edit to the box backup script here (skip `service/secrets/fanvue_token_key`, drop `FANVUE_TOKEN_KEY` from the bundled `.env`); nothing runs on AE (rung 4, ADR-0086 needs it, owner: local branch only). Overturned if the owner wants the key in backups, which ADR-0086 rejects.
 - ASSUMPTION: `describeLoadError`'s platform label and `reauth_required` branch (reading `body.detail.error`) are built here because ticket 12 §2 needs them for the read surface. Phase 03 (11 §6) adds only its 501 branch and call sites.
 - ASSUMPTION: Fanvue refusals the app branches on use FastAPI's `{detail: {error, message}}` shape (dead grant, missing scope, app not configured), one shape for Phase 01 and Phase 03 (rung 3: `HTTPException(detail=dict)` is house practice; six-hats Black). Overturned if the Backend API-error handler cannot emit a dict detail; then both Phases read the flat `error` field instead.
 - ASSUMPTION: `fanvue_ids` gets no prune path; it lives and dies like `messages` because Creator delete prunes no Creator table (rung 3, `service/accounts.py:311`). Overturned if a Creator-data purge is built; then `fanvue_ids` joins it.
@@ -430,7 +430,7 @@ Blind call:
 - B5 Revenue scopes from its query and reads rollups. **reject**: the spec already serves `/admin/stats/revenue` from relay rollups and earnings from insights; the Fanvue revenue lane is Phase 04.
 - B6 Registration starts a pump, supervisor and `revenue_tick`; Verdict inventory. **partial**: idle `ws`, empty `revenue_tick` and full Verdict rows were already specced; added a normal-boot demo (supervisors on) with no Traceback in `stack.log`.
 - B7 Isolation scans digits only, `PAGE_MAP` grants writes, `/img` checks cache before a client. **partial**: UUID isolation was already in; read-only grants accepted (Permissions); `/img` cache-first is house behaviour and a signed URL needs no client, so only a no-`Authorization` test is added.
-- B8 Durable link completion, persist failure, generation fences, redaction, backup without the key. **accept**: `linked` only after grant re-read, first-link failure cleanup, older-generation updates discarded, sink canaries, `ae-backup` exclusion.
+- B8 Durable link completion, persist failure, generation fences, redaction, backup without the key. **accept**: `linked` only after grant re-read, first-link failure cleanup, older-generation updates discarded, sink canaries, `box-backup` exclusion.
 - B9 Fake at outbound HTTP, two creators, two principals, restart. **accept**: two creators in two agencies, foreign-principal callback and poll, restart via `drop` then re-read.
 - B10 Paging falsifier: >50 messages on one date, tied timestamps, broadcasts. **accept**: Message paging section (date pair, +1 ms, drop ≥X, walk past 50), fake pages per OpenAPI, test case.
 - B11 Per-Creator counters let different fans share an alias for blacklist. **partial**: the per-Creator map is ADR-0088 (rung 2); lookups take the request's account, and an account-scoped blacklist match is a Phase 02 lift precondition; nothing reads the blacklist while every kind is Blocked.
@@ -453,7 +453,7 @@ Draft call:
 - D13 One-head and grep checks pass without a working migration or image. **partial**: all four modules grepped and a built-image import added as a manual line (floor 2: image build); upgrade-from-base rejected because it fails today at `0002_saved_replies` (measured), replaced by a house per-revision migration test.
 - D14 Drift test rejects `consent`; route and cell goldens. **accept**: validator edit, goldens and Cell scope regenerated, both suites in Acceptance.
 - D15 `.dockerignore` `service/secrets/` already landed. **accept**: dropped from the separate commits.
-- D16 Backup exclusion unowned. **accept**: `deploy/ae/ae-backup` edit owned and grepped; nothing runs on AE.
+- D16 Backup exclusion unowned. **accept**: the box backup script edit owned and grepped; nothing runs on AE.
 - D17 P0 floor and reverse borrowing exceed the re-cut; app `cursor_lost` belongs to the Manager thread. **accept**: floor and P0 borrowing dropped; 409 `cursor_lost` is a documented contract only.
 - D18 "None" is right only for predecessor phases. **partial**: kept "no earlier Phase", added the in-Phase order and the owner hand steps the manual proof waits on.
 

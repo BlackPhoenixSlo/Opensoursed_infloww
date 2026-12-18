@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  EMPTY_RULE, buildRules, failureOf, fieldHolds, initEditor, rulesHold, rulesReducer, rulesValid, saveRefusal, validateRule,
+  EDITOR_PRESETS, EMPTY_RULE, ENUM_VALUES, FIELD_DEFS, buildRules, failureOf, fieldHolds, initEditor, opsFor, rulesHold, rulesReducer, rulesValid, saveRefusal, validateRule,
   type Action, type EditorState, type FieldHolds, type RuleUI,
 } from "@/components/growth/smartListEditorState";
 import type { SmartField, SmartPreview } from "@/hooks/useSmartLists";
@@ -26,11 +26,21 @@ describe("validateRule", () => {
     ["days, empty", rule({ field: "last_active_days", value: "" }), "Enter a value"],
     ["days, a number", rule({ field: "last_active_days", value: "7" }), null],
     ["date, not a number", rule({ field: "last_purchase_at", op: "within_last", value: "x" }), "The value must be a number"],
+    ["date, fractional days", rule({ field: "last_message_received_at", op: "within_last", value: "0.25" }), null],
+    ["date, fractional between", rule({ field: "last_online_at", op: "between", value: "0.25", value2: "0.5" }), null],
     ["date, a between", rule({ field: "last_purchase_at", op: "between", value: "3", value2: "" }), "Enter both bounds"],
     ["recent spend, empty days", rule({ field: "recent_spend", days: "" }), "Enter the number of days"],
     ["recent spend, non-number days", rule({ field: "recent_spend", days: "abc" }), "Enter the number of days"],
     ["recent spend, days", rule({ field: "recent_spend", days: "14" }), null],
+    ["count, valid", rule({ field: "ignored_ppvs", op: ">=", value: "3" }), null],
+    ["count, zero", rule({ field: "ignored_ppvs", op: "==", value: "0" }), null],
+    ["count, negative", rule({ field: "ignored_ppvs", op: ">=", value: "-1" }), "Count cannot be negative"],
+    ["count, negative between", rule({ field: "ignored_ppvs", op: "between", value: "-1", value2: "3" }), "Count cannot be negative"],
+    ["has_messaged_us enum", rule({ field: "has_messaged_us", op: "==", value: "no" }), null],
+    ["last_ppv_purchased_at date", rule({ field: "last_ppv_purchased_at", op: "within_last", value: "30" }), null],
+    ["last_tip_at date", rule({ field: "last_tip_at", op: "within_last", value: "2" }), null],
     ["enum, any value", rule({ field: "status", op: "==", value: "" }), null],
+    ["unreplied enum", rule({ field: "unreplied", op: "==", value: "yes" }), null],
     ["tag, empty", rule({ field: "tag", op: "has", value: "" }), null],
   ])("%s", (_, r, want) => {
     expect(validateRule(r)).toBe(want);
@@ -97,6 +107,36 @@ describe("rulesReducer", () => {
     const s0 = rulesReducer(initEditor("", null), { type: "row", i: 0, patch: { op: "between", value2: "9" } });
     expect(rulesReducer(s0, { type: "field", i: 0, field: "status" }).rows[0])
       .toMatchObject({ field: "status", op: "==", value: "active", value2: "" });
+    expect(rulesReducer(s0, { type: "field", i: 0, field: "has_messaged_us" }).rows[0])
+      .toMatchObject({ field: "has_messaged_us", op: "==", value: "yes", value2: "" });
+    expect(rulesReducer(s0, { type: "field", i: 0, field: "ignored_ppvs" }).rows[0])
+      .toMatchObject({ field: "ignored_ppvs", op: ">=", value: "3", value2: "" });
+    expect(rulesReducer(s0, { type: "field", i: 0, field: "last_tip_at" }).rows[0])
+      .toMatchObject({ field: "last_tip_at", op: "within_last", value: "30", value2: "" });
+  });
+
+  it("applyPreset populates name and rules, clears nameErr/preview/err, bumps rev", () => {
+    const s0 = rulesReducer(
+      { ...previewed(), err: "boom" },
+      { type: "saveRefused", reason: "name" },
+    );
+    const preset = EDITOR_PRESETS[0];
+    const s = rulesReducer(s0, { type: "applyPreset", preset });
+    expect(s.name).toBe(preset.name);
+    expect(s.nameErr).toBe(false);
+    expect(s.preview).toBeNull();
+    expect(s.err).toBeNull();
+    expect(s.rev).toBe(1);
+    expect(buildRules(s)).toEqual(preset.rules);
+  });
+
+  it("every EDITOR_PRESET round-trips cleanly and validates", () => {
+    expect(EDITOR_PRESETS.length).toBeGreaterThanOrEqual(5);
+    for (const preset of EDITOR_PRESETS) {
+      const s = rulesReducer(initEditor("", null), { type: "applyPreset", preset });
+      expect(saveRefusal(s)).toBeNull();
+      expect(buildRules(s)).toEqual(preset.rules);
+    }
   });
 });
 
@@ -128,6 +168,43 @@ describe("rulesValid / saveRefusal / buildRules", () => {
     const s = initEditor("Low", { match: "all", rules: [{ field: "lifetime_spend", op: "between", value: [100, 9999] }] });
     expect(s.rows[0]).toMatchObject({ op: "between", value: "1", value2: "99.99" });
     expect(rulesValid(s)).toBe(true);
+  });
+
+  it("activity last-message and online fields support fractional days and unreplied enum", () => {
+    const activity = FIELD_DEFS.filter((f) => f.group === "Activity").map((f) => [f.field, f.label, f.kind]);
+    expect(activity).toEqual(expect.arrayContaining([
+      ["last_message_received_at", "Last message from fan", "date"],
+      ["last_manual_message_at", "Last manual message sent", "date"],
+      ["unreplied", "Waiting on reply", "enum"],
+      ["last_online_at", "Last seen online", "date"],
+    ]));
+    expect(ENUM_VALUES.unreplied).toEqual(["yes", "no"]);
+    expect(opsFor("unreplied")).toEqual(["==", "!="]);
+    expect(opsFor("last_manual_message_at")).toEqual(["within_last", "more_than", "between"]);
+    const switched = rulesReducer(initEditor("Unreplied", null), { type: "field", i: 0, field: "unreplied" });
+    expect(switched.rows[0]).toMatchObject({ field: "unreplied", op: "==", value: "yes", value2: "" });
+    const built = buildRules({
+      match: "all",
+      rows: [
+        rule({ field: "last_message_received_at", op: "within_last", value: "0.25" }),
+        rule({ field: "last_manual_message_at", op: "between", value: "0.5", value2: "1.5" }),
+        rule({ field: "last_online_at", op: "within_last", value: "0.5" }),
+        rule({ field: "unreplied", op: "==", value: "yes" }),
+      ],
+    });
+    expect(built.rules).toEqual([
+      { field: "last_message_received_at", op: "within_last", value: 0.25 },
+      { field: "last_manual_message_at", op: "between", value: [0.5, 1.5] },
+      { field: "last_online_at", op: "within_last", value: 0.5 },
+      { field: "unreplied", op: "==", value: "yes" },
+    ]);
+    const roundTrip = initEditor("RT", built);
+    expect(roundTrip.rows.map((r) => [r.field, r.value, r.value2])).toEqual([
+      ["last_message_received_at", "0.25", ""],
+      ["last_manual_message_at", "0.5", "1.5"],
+      ["last_online_at", "0.5", ""],
+      ["unreplied", "yes", ""],
+    ]);
   });
 });
 

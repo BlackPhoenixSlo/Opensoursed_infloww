@@ -214,8 +214,8 @@ describe("PriorityMassComposer — priority banner above Send to", () => {
   it("runs API unreachable: shows the fallback cap and pace", async () => {
     mount();
     const note = screen.getByRole("note");
-    expect(note).toHaveTextContent("maximum of 5,000 fans");
-    expect(note).toHaveTextContent("Up to 300 messages an hour");
+    expect(note).toHaveTextContent("maximum of 34,560 fans");
+    expect(note).toHaveTextContent("Up to 1,440 messages an hour");
     expect(note.compareDocumentPosition(screen.getByRole("button", { name: "Send to" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

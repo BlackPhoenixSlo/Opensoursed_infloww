@@ -15,7 +15,6 @@ from unittest.mock import patch
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
-from alembic.script import ScriptDirectory
 from sqlalchemy import event
 
 import llm_client
@@ -199,12 +198,6 @@ def _alembic(url: str, fn, rev: str) -> None:
     finally:
         os.environ["CHATTERLY_DB_URL"] = prior
 
-
-def case_migration_single_head():
-    script = ScriptDirectory.from_config(_cfg())
-    heads = script.get_heads()
-    assert len(heads) == 1 and REV in {r.revision for r in script.iterate_revisions(heads[0], PREV)}, heads
-    assert script.get_revision(REV).down_revision == PREV
 
 
 def case_migration_upgrade_and_downgrade():

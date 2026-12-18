@@ -18,6 +18,7 @@ import { MAX_BATCH, useAttributeTip, useBatchAttribute, type SaleRef } from "@/h
 import { groupsInTreeOrder, useEmployeeGroups } from "@/lib/employeeGroups";
 import { fmtPrice } from "@/lib/format";
 import { cellMode } from "@/lib/cellFlag";
+import { PartialCells } from "@/components/ui/PartialCells";
 import { type CellCursor, pagedAcrossCells, SALES_RECORDS } from "@/lib/cellReads";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -87,6 +88,7 @@ interface SalesRecordsPage {
   rows: SalesRecord[];
   next_before_id?: number | null;
   next?: CellCursor | null;
+  failedCells?: string[];
 }
 
 const DATE_PRESETS = ["day", "7d", "30d"] as const;
@@ -228,6 +230,7 @@ export default function SalesRecords() {
     enabled: ready,
   });
   const rows = pages.data?.pages.flatMap((p) => p.rows) ?? [];
+  const failedCells = [...new Set(pages.data?.pages.flatMap((p) => p.failedCells ?? []) ?? [])];
   const loadedIds = [...new Map(rows.map((r): [string, SaleRef] => [`${r.account_id}:${r.tx_id}`, saleRef(r)])).values()];
   const pickable = loadedIds.slice(0, MAX_BATCH);
   const allPicked = pickable.length > 0 && pickable.every(isPicked);
@@ -359,6 +362,7 @@ export default function SalesRecords() {
       </div>
 
       <section aria-label="Sales records">
+        <PartialCells cells={failedCells} className="px-4 py-2 text-xs" />
         {user && selected.length > 0 && (
           <BatchReassign sales={selected} employees={pickers} onDone={() => select([])}
             capped={full && loadedIds.length > selected.length} />

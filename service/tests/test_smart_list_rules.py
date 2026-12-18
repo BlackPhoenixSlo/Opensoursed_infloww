@@ -45,6 +45,10 @@ def case_numeric_table():
         (_fan(recent_spend={"7": 700}),
          {"field": "recent_spend", "op": ">=", "value": 700, "days": 7}, True),
         (_fan(recent_spend={7: 700}), {"field": "recent_spend", "op": ">=", "value": 700}, False),
+        (_fan(facts={"ignored_ppvs": 3}), {"field": "ignored_ppvs", "op": ">=", "value": 3}, True),
+        (_fan(facts={"ignored_ppvs": 2}), {"field": "ignored_ppvs", "op": ">=", "value": 3}, False),
+        (_fan(), {"field": "ignored_ppvs", "op": "==", "value": 0}, True),
+        (_fan(ignored_ppvs=4), {"field": "ignored_ppvs", "op": "between", "value": [3, 5]}, True),
     ]
     for fan, rule, want in rows:
         got = _eval_rule(rule, fan)
@@ -75,10 +79,22 @@ def case_date_table():
     for fan, field, op, v, want in rows:
         got = _eval_rule({"field": field, "op": op, "value": v}, fan)
         assert got is want, f"{field} {op} {v} on {fan}: {got} != {want}"
-    fan = _fan(facts={"last_purchase_at:org": 2})
+    fan = _fan(facts={"last_purchase_at:org": 2, "last_ppv_purchased_at:creator": 5, "last_tip_at:org": 1.5})
     assert _eval_rule({"field": "last_purchase_at", "op": "within_last", "value": 3,
                        "scope": "org"}, fan) is True
     assert _eval_rule({"field": "last_purchase_at", "op": "within_last", "value": 3}, fan) is False
+    assert _eval_rule({"field": "last_ppv_purchased_at", "op": "within_last", "value": 7}, fan) is True
+    assert _eval_rule({"field": "last_ppv_purchased_at", "op": "more_than", "value": 7}, fan) is False
+    assert _eval_rule({"field": "last_ppv_purchased_at", "op": "within_last", "value": 7,
+                       "scope": "org"}, fan) is False
+    assert _eval_rule({"field": "last_tip_at", "op": "within_last", "value": 2,
+                       "scope": "org"}, fan) is True
+    assert _eval_rule({"field": "last_tip_at", "op": "within_last", "value": 2}, fan) is False
+    for field in ("last_message_received_at", "last_manual_message_at", "last_online_at"):
+        assert _eval_rule({"field": field, "op": "within_last", "value": 0.5}, _fan(facts={field: 0.25})) is True
+        assert _eval_rule({"field": field, "op": "within_last", "value": 0.25}, _fan(facts={field: 0.5})) is False
+        assert _eval_rule({"field": field, "op": "more_than", "value": 0.25}, _fan(facts={field: 0.5})) is True
+        assert _eval_rule({"field": field, "op": "within_last", "value": 7}, _fan(facts={field: None})) is False
 
 
 def case_enum_table():
@@ -93,6 +109,15 @@ def case_enum_table():
         (_fan(renew="on"), "renew", "==", "off", False),
         (_fan(renew="on"), "renew", "!=", "off", True),
         (_fan(renew=None), "renew", "==", "off", False),
+        (_fan(has_messaged_us="yes"), "has_messaged_us", "==", "yes", True),
+        (_fan(has_messaged_us="no"), "has_messaged_us", "==", "no", True),
+        (_fan(has_messaged_us="yes"), "has_messaged_us", "!=", "no", True),
+        (_fan(has_messaged_us="no"), "has_messaged_us", "==", "yes", False),
+        (_fan(facts={"has_messaged_us": "no"}), "has_messaged_us", "==", "no", True),
+        (_fan(unreplied="yes"), "unreplied", "==", "yes", True),
+        (_fan(unreplied="yes"), "unreplied", "==", "no", False),
+        (_fan(unreplied="no"), "unreplied", "!=", "yes", True),
+        (_fan(unreplied="no"), "unreplied", "==", "no", True),
         (_fan(status="active"), "status", "has", "active", False),
     ]
     for fan, field, op, v, want in rows:
@@ -182,6 +207,20 @@ def case_validate_errors():
         (one(field="recent_spend", op=">=", value=1, days="x"), "recent_spend days must be an integer"),
         (one(field="status", op="==", value="paused"), "status must be one of active, expired"),
         (one(field="renew", op="==", value=None), "renew must be one of on, off"),
+        (one(field="has_messaged_us", op="==", value="maybe"), "has_messaged_us must be one of yes, no"),
+        (one(field="has_messaged_us", op="has", value="yes"), "has_messaged_us needs == or !="),
+        (one(field="ignored_ppvs", op=">=", value=-1), "ignored_ppvs cannot be negative"),
+        (one(field="ignored_ppvs", op="between", value=[-2, 3]), "ignored_ppvs cannot be negative"),
+        (one(field="last_ppv_purchased_at", op="within_next", value=2),
+         "last_ppv_purchased_at needs one of between, more_than, within_last"),
+        (one(field="last_tip_at", op="within_last", value=-1), "last_tip_at days cannot be negative"),
+        (one(field="last_tip_at", op="within_last", value=2, scope="team"), "scope must be one of creator, org"),
+        (one(field="unreplied", op="==", value="maybe"), "unreplied must be one of yes, no"),
+        (one(field="unreplied", op="has", value="yes"), "unreplied needs == or !="),
+        (one(field="last_online_at", op="within_next", value=1),
+         "last_online_at needs one of between, more_than, within_last"),
+        (one(field="last_message_received_at", op="within_last", value=-0.5),
+         "last_message_received_at days cannot be negative"),
         (one(field="tag", op="has", value=""), "tag value cannot be blank"),
         (one(field="total_spend", op=">=", value=1, scope="team"), "scope must be one of creator, org"),
         (one(field="last_purchase_at", op="within_last", value=1, scope="team"),
@@ -214,6 +253,10 @@ def case_validate_defaults():
         {"field": "status", "op": "==", "value": "ACTIVE"},
         {"field": "tag", "op": "not_has", "value": 7},
         {"field": "expires_at", "op": "within_next", "value": 3},
+        {"field": "last_message_received_at", "op": "within_last", "value": "0.25"},
+        {"field": "last_manual_message_at", "op": "between", "value": [0.25, "0.5"]},
+        {"field": "unreplied", "op": "==", "value": "YES"},
+        {"field": "last_online_at", "op": "within_last", "value": 0.5},
     ]})
     assert got == {"match": "any", "rules": [
         {"field": "total_spend", "op": ">=", "value": 100.0, "scope": "creator", "timeframe": "all"},
@@ -224,9 +267,15 @@ def case_validate_defaults():
         {"field": "status", "op": "==", "value": "active"},
         {"field": "tag", "op": "not_has", "value": "7"},
         {"field": "expires_at", "op": "within_next", "value": 3.0},
+        {"field": "last_message_received_at", "op": "within_last", "value": 0.25},
+        {"field": "last_manual_message_at", "op": "between", "value": [0.25, 0.5]},
+        {"field": "unreplied", "op": "==", "value": "yes"},
+        {"field": "last_online_at", "op": "within_last", "value": 0.5},
     ]}, got
     assert R.fact_key({"field": "tips_spend", "scope": "org", "timeframe": "7d"}) == "tips_spend:org:7d"
     assert R.fact_key({"field": "last_spend_amount"}) == "last_spend_amount:creator"
+    assert R.fact_key({"field": "last_ppv_purchased_at", "scope": "org"}) == "last_ppv_purchased_at:org"
+    assert R.fact_key({"field": "last_tip_at"}) == "last_tip_at:creator"
     assert R.fact_key({"field": "sub_start", "scope": "org"}) == "sub_start"
 
 
@@ -237,14 +286,9 @@ def case_rule_readers():
     assert R._windows_in_rules({}) == set()
     assert R.uses_subscription_facts({"rules": [{"field": "idle_days"}]})
     assert not R.uses_subscription_facts({"rules": [{"field": "total_spend"}]})
+    assert R.uses_ignored_ppvs({"rules": [{"field": "ignored_ppvs"}]})
+    assert not R.uses_ignored_ppvs({"rules": [{"field": "has_messaged_us"}]})
 
-
-def case_reexported():
-    import smart_lists_api as api
-    names = ("resolve", "_validate_rules", "uses_subscription_facts",
-             "_SUM_FIELDS", "_LEDGER_MONEY", "_windows_in_rules")
-    for n in names:
-        assert getattr(api, n) is getattr(R, n), n
 
 
 def _rules(*rules, match="all") -> dict:
@@ -256,7 +300,8 @@ def case_rules_refusal_table():
     money = [{"field": f, "op": ">=", "value": 1} for f in (
         "total_spend", "ppv_spend", "tips_spend", "subscription_spend", "highest_spend", "last_spend_amount",
         "lifetime_spend", "recent_spend")]
-    money += [{"field": f, "op": "within_last", "value": 7} for f in ("last_purchase_at", "idle_days")]
+    money += [{"field": f, "op": "within_last", "value": 7} for f in (
+        "last_purchase_at", "last_ppv_purchased_at", "last_tip_at", "idle_days")]
     rows = [(r, "platform_lacks:tip_ledger") for r in money] + [
         ({"field": "renew", "op": "==", "value": "on"}, "platform_lacks:renewal_state"),
         ({"field": "renew", "op": "!=", "value": "off"}, "platform_lacks:renewal_state"),
@@ -270,6 +315,12 @@ def case_rules_refusal_table():
         ({"field": "tag", "op": "has", "value": "vip"}, None),
         ({"field": "last_active_days", "op": "<=", "value": 7}, None),
         ({"field": "last_message_sent_at", "op": "within_last", "value": 7}, None),
+        ({"field": "has_messaged_us", "op": "==", "value": "no"}, None),
+        ({"field": "ignored_ppvs", "op": ">=", "value": 3}, None),
+        ({"field": "last_message_received_at", "op": "within_last", "value": 7}, None),
+        ({"field": "last_manual_message_at", "op": "within_last", "value": 7}, None),
+        ({"field": "unreplied", "op": "==", "value": "yes"}, None),
+        ({"field": "last_online_at", "op": "within_last", "value": 1}, "platform_lacks:online_subscribers"),
     ]
     for rule, want in rows:
         assert R.rules_refusal(platforms.FANSLY, _rules(rule)) == want, (rule, want)

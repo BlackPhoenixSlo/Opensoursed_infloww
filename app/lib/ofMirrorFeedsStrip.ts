@@ -3,7 +3,7 @@
 
 import type { OFMedia, OFUserMini } from "@/lib/relay";
 import { stillUrl } from "@/lib/ofMedia";
-import { avatarOf, iconOf, type AvatarUser } from "@/lib/ofMirrorAvatar";
+import { avatarOf, iconOf, type AvatarUser, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { viewerItems } from "@/lib/ofMirrorPostCard";
 import type { ViewerItem } from "@/lib/ofMirrorVault";
 import { clock, dayOf, fill, make, plain, setAvatar, track, valid } from "@/lib/ofMirrorDom";
@@ -72,7 +72,7 @@ export function stripUsers(me: StoryUser | undefined, mine: StoryEntry[] | undef
   return [{ ...me, stories: mine }, ...(feed ?? []).filter((u) => String(u.id) !== id)];
 }
 
-export function storyItems(stories: StoryEntry[], img: (u: string) => string): ViewerItem[] {
+export function storyItems(stories: StoryEntry[], img: MirrorImg): ViewerItem[] {
   return viewerItems(stories.flatMap((s) => s.media ?? []), img);
 }
 
@@ -84,7 +84,7 @@ export interface StripExtras {
   now?: Date;
 }
 
-export function applyStories(doc: Document, users: StoryUser[], img: (u: string) => string, extras: StripExtras = {}) {
+export function applyStories(doc: Document, users: StoryUser[], img: MirrorImg, extras: StripExtras = {}) {
   const own = doc.querySelector<HTMLElement>(".stories-list .b-story-item.m-story-item-own");
   const view = own?.closest<HTMLElement>(".vue-recycle-scroller__item-view");
   const wrapper = view?.parentElement;
@@ -97,7 +97,7 @@ export function applyStories(doc: Document, users: StoryUser[], img: (u: string)
   const span = (cls: string) => scoped(Object.assign(doc.createElement("span"), { className: cls }));
   const still = (src: string, cls = "img-responsive") => {
     const pic = scoped(doc.createElement("img"));
-    pic.src = img(src);
+    pic.src = img(src, 128, "cover");
     pic.alt = cls === "img-responsive" ? "thumb" : "";
     pic.draggable = false;
     pic.className = cls;

@@ -5,7 +5,7 @@ import { useEffect, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { mirrorQuery, rowsOf } from "@/lib/ofMirrorData";
 import { own } from "@/lib/ofMirrorDom";
 import { closeMenu } from "@/lib/ofMirrorMenu";
@@ -32,7 +32,7 @@ export function bindReleaseForms(doc: Document, ctx: ReleaseFormsContext): () =>
   const { handlers, items, view } = ctx;
   const root = doc.querySelector<HTMLElement>(".b-release-form");
   if (!root) return () => {};
-  const undo = own(() => applyTagRows(doc, (handlers && items) || [], [], (u) => proxyImage(u, ctx.accountId ?? null)));
+  const undo = own(() => applyTagRows(doc, (handlers && items) || [], [], (u) => proxyImage(u, ctx.accountId ?? null, null, thumbWidth(36), "cover")));
   const undoEmpty = view.tab === "forms" && handlers && items && !items.length ? applyFormsEmpty(doc, !!view.q) : () => {};
   const tabs = [...root.querySelectorAll<HTMLButtonElement>("button.b-tabs__nav__link")];
   markTagTabs(tabs, view);

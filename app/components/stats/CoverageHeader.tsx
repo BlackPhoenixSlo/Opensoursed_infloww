@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import { Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { useAttributionCoverage, type CoverageAccountRow } from "@/hooks/useStats";
@@ -65,6 +66,7 @@ export default function CoverageHeader({ from, to }: Props) {
               </>
             )}
           </div>
+          <PartialCells cells={q.data?.failedCells} className="mt-1 text-xs" />
         </div>
         <div className="text-fg-dim text-sm select-none">{expanded ? "▴" : "▾"}</div>
       </button>

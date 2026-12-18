@@ -285,6 +285,108 @@ async def case_resolve_window_hours():
     assert resolve_window_hours("garbage", 12) == 12.0
 
 
+class _ABSwapFake:
+    LIST_ADD_BATCH = 500
+
+    def __init__(self, a_members, b_members=(), *, fail_clear=False, fail_add=False):
+        self.lists = {7: ("Auto_Exclude", set(a_members))}
+        if b_members:
+            self.lists[8] = ("Auto_Exclude_B", set(b_members))
+        self.next_id = 8 if 8 not in self.lists else 9
+        self.cleared: list[int] = []
+        self.removed: list[tuple[int, int]] = []
+        self.fail_clear = fail_clear
+        self.fail_add = fail_add
+
+    def get_lists(self, *, limit=100, offset=0):
+        rows = [{"id": lid, "name": name} for lid, (name, _) in self.lists.items()]
+        return {"list": rows[offset:offset + limit], "hasMore": offset + limit < len(rows)}
+
+    def create_list(self, name):
+        lid = self.next_id
+        self.next_id += 1
+        self.lists[lid] = (name, set())
+        return {"id": lid, "name": name}
+
+    def list_users_in(self, list_id, *, limit=100, offset=0):
+        ids = sorted(self.lists[int(list_id)][1])
+        return [{"id": i} for i in ids[offset:offset + limit]]
+
+    def clear_list(self, list_id):
+        if self.fail_clear:
+            raise TimeoutError("clear timeout")
+        self.cleared.append(int(list_id))
+        self.lists[int(list_id)][1].clear()
+
+    def add_users_to_lists(self, users_by_list):
+        if self.fail_add:
+            raise RuntimeError("add boom")
+        out = {}
+        for k, uids in users_by_list.items():
+            lid = int(k)
+            self.lists[lid][1].update(int(u) for u in uids)
+            out[k] = list(uids)
+        return out
+
+    def add_user_to_list(self, lid, uid):
+        if self.fail_add:
+            raise RuntimeError("add boom")
+        self.lists[int(lid)][1].add(int(uid))
+
+    def remove_user_from_list(self, lid, uid):
+        self.removed.append((int(lid), int(uid)))
+        self.lists[int(lid)][1].discard(int(uid))
+
+
+async def case_reconcile_mode_table():
+    assert aed.reconcile_mode(100, 49, 51, can_clear=True) == "per_user"
+    assert aed.reconcile_mode(550, 50, 500, can_clear=True) == "swap"
+    assert aed.reconcile_mode(551, 50, 501, can_clear=True) == "per_user"
+    assert aed.reconcile_mode(5001, 5000, 1, can_clear=True) == "per_user"
+    assert aed.reconcile_mode(100, 80, 20, can_clear=False) == "per_user"
+    assert aed.reconcile_mode(0, 0, 0, can_clear=True) == "per_user"
+
+
+async def case_ab_swap_clears_standby_and_flips_back():
+    audiences._ae_active.clear()
+    try:
+        fake = _ABSwapFake(a_members=range(1000, 1100))
+        lid1 = await ensure_exclude_list("acc_ab", range(1, 21), client=fake)
+        assert lid1 == 8, lid1
+        assert fake.cleared == [8]
+        assert fake.removed == []
+        assert fake.lists[7][1] == set(range(1000, 1100))
+        assert fake.lists[8][1] == set(range(1, 21))
+
+        lid2 = await ensure_exclude_list("acc_ab", range(1, 26), client=fake)
+        assert lid2 == 8 and fake.cleared == [8]
+
+        fake.lists[8][1].update(range(2000, 2100))
+        lid3 = await ensure_exclude_list("acc_ab", range(50, 70), client=fake)
+        assert lid3 == 7 and fake.cleared == [8, 7] and fake.removed == []
+        assert fake.lists[7][1] == set(range(50, 70))
+        assert 2050 in fake.lists[8][1]
+    finally:
+        audiences._ae_active.clear()
+
+
+async def case_ab_swap_failure_keeps_active_untouched():
+    audiences._ae_active.clear()
+    try:
+        for kw in ({"fail_clear": True}, {"fail_add": True}):
+            fake = _ABSwapFake(a_members=range(1000, 1100), b_members={999}, **kw)
+            try:
+                await ensure_exclude_list("acc_ab_fail", range(1, 21), client=fake)
+            except Exception:
+                pass
+            else:
+                raise AssertionError(f"expected failure for {kw}")
+            assert audiences._ae_active.get("acc_ab_fail", "Auto_Exclude") == "Auto_Exclude"
+            assert fake.lists[7][1] == set(range(1000, 1100))
+    finally:
+        audiences._ae_active.clear()
+
+
 _harness.run(
     case_outbound_and_nudgestate_union,
     case_keeps_bots_and_blacklisted,
@@ -300,4 +402,7 @@ _harness.run(
     case_big_rule_matches_pager,
     case_big_coverage_zero,
     case_resolve_window_hours,
+    case_reconcile_mode_table,
+    case_ab_swap_clears_standby_and_flips_back,
+    case_ab_swap_failure_keeps_active_untouched,
 )

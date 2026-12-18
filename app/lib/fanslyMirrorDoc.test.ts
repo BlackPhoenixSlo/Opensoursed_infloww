@@ -54,11 +54,26 @@ describe("prepareFanslyDoc", () => {
     expect($(doc, "input").getAttribute("placeholder")).toBe("Write to Mr yourmodel");
   });
 
-  it("loads avatar and banner through the /img proxy for the shown creator", () => {
+  it("loads avatar and banner through the /img proxy with width params for the shown creator", () => {
     const doc = fresh();
     prepareFanslyDoc(doc, { me: A, accountId: "fa", dark: false });
-    expect($(doc, "img[data-oi-avatar]").getAttribute("src")).toBe("/img?u=https%3A%2F%2Fcdn.example.invalid%2Fa.jpg&account_id=fa");
-    expect(($(doc, "[data-oi-banner]") as HTMLElement).style.backgroundImage).toContain("/img?u=https%3A%2F%2Fcdn.example.invalid%2Fa-banner.jpg&account_id=fa");
+    const avatarSrc = $(doc, "img[data-oi-avatar]").getAttribute("src") ?? "";
+    const avatarParams = new URLSearchParams(avatarSrc.split("?")[1]);
+    expect(avatarSrc).toMatch(/^\/img\?/);
+    expect(avatarParams.get("u")).toBe(A.avatar);
+    expect(avatarParams.get("account_id")).toBe("fa");
+    expect(Number(avatarParams.get("w"))).toBeGreaterThanOrEqual(160);
+    expect(Number(avatarParams.get("w"))).toBeLessThanOrEqual(320);
+    expect(avatarParams.get("fit")).toBe("cover");
+
+    const bg = ($(doc, "[data-oi-banner]") as HTMLElement).style.backgroundImage;
+    const bannerUrl = /url\("?([^")]+)"?\)/.exec(bg)?.[1] ?? "";
+    const bannerParams = new URLSearchParams(bannerUrl.split("?")[1]);
+    expect(bannerUrl).toMatch(/^\/img\?/);
+    expect(bannerParams.get("u")).toBe(A.header);
+    expect(bannerParams.get("account_id")).toBe("fa");
+    expect(Number(bannerParams.get("w"))).toBe(960);
+    expect(bannerParams.get("fit")).toBeNull();
   });
 
   it("hides the rail with one chrome style however often it runs", () => {

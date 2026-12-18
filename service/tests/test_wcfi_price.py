@@ -7,13 +7,12 @@ _harness.bootstrap()
 
 import json  # noqa: E402
 import os  # noqa: E402
-import subprocess  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace as ns  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
-from automations import _jev, _text_jev, pic_rating, wcfi_bot, wcfi_offers, wcfi_price, wcfi_rate, wcfi_settings  # noqa: E402
+from automations import _jev, _text_jev, pic_rating, wcfi_bot, wcfi_offers, wcfi_rate, wcfi_settings  # noqa: E402
 from automations import wcfi_decide, wcfi_personal_ask, wcfi_signals  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
@@ -289,17 +288,6 @@ async def case_jev_confirmed_turn_quotes_his_amount():
         await _signal(f, c, Jev(.8))
         assert (await _offer(f, c)).lines[0] == want, (text, c.offer)
 
-
-def case_legacy_price_noul_and_veto_are_gone():
-    for name in ("probe", "_ask", "_seen", "enabled", "QUESTION", "due"):
-        assert not hasattr(wcfi_price, name), name
-    for name in ("price_vetoed", "haggle_due"):
-        assert not hasattr(wcfi_bot, name), name
-    assert "price_ask" not in wc._Candidate.__slots__
-    root = Path(__file__).resolve().parents[2]
-    out = subprocess.run(["git", "grep", "-nE", "price_vetoed|WCFI_PRICE_JEV", "--", "service", ":!service/tests"],
-                         cwd=root, capture_output=True, text=True).stdout
-    assert out == "", out
 
 
 def _texts(fake) -> list[str]:

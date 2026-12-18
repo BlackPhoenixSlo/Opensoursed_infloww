@@ -2,11 +2,12 @@
 
 
 import { useEffect, type RefObject } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { useOfManagerAccounts } from "@/hooks/useAccounts";
-import { ofMeQuery, type OfMe } from "@/lib/ofMe";
-import { proxyImage } from "@/lib/mediaUrl";
+import { isOtherProfileUser, ofMeQuery, ofUserQuery, type OfMe } from "@/lib/ofMe";
+import { proxyImage, thumbWidth, type ImageFit } from "@/lib/mediaUrl";
 import { fillSlot, htmlLines } from "@/lib/ofMirrorDom";
 import { setOfHtml } from "@/lib/ofMirrorFormat";
 import { hasOfFormatting } from "@/lib/ofRichText";
@@ -134,11 +135,17 @@ function applyBioDetails(doc: Document, me: OfMe): void {
   fitBio(doc);
 }
 
-export function applyIdentity(doc: Document, me: OfMe, imageUrl: (url: string) => string = (u) => u): void {
-  const username = str(me.username);
-  const name = str(me.name);
-  const bio = bioOf(me);
-  const price = typeof me.subscribePrice === "number" ? me.subscribePrice : null;
+function applyScopeIdentity(
+  doc: Document,
+  root: Element,
+  u: OfMe,
+  imageUrl: (url: string, cssPx?: number, fit?: ImageFit) => string,
+  opts: { skip?: Element | null; ownerAvatarRemove: boolean; hideMissingHeader: boolean },
+): void {
+  const username = str(u.username);
+  const name = str(u.name);
+  const bio = bioOf(u);
+  const price = typeof u.subscribePrice === "number" ? u.subscribePrice : null;
   const priceText = price === null ? null : price === 0 ? "Free" : `$${price.toFixed(2)}`;
 
   const swap = (t: string) => {
@@ -146,9 +153,11 @@ export function applyIdentity(doc: Document, me: OfMe, imageUrl: (url: string) =
     if (name) t = t.split(PH.name).join(name);
     return t;
   };
+  const skipped = (node: Node) => !!opts.skip && (node === opts.skip || opts.skip.contains(node));
 
-  const walker = doc.createTreeWalker(doc.body, 4 );
+  const walker = doc.createTreeWalker(root, 4);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (skipped(n)) continue;
     let t = origText.get(n) ?? n.nodeValue ?? "";
     const trimmed = t.trim();
     if (bio !== null && trimmed === PH.bio) t = bio;
@@ -163,7 +172,8 @@ export function applyIdentity(doc: Document, me: OfMe, imageUrl: (url: string) =
     }
   }
 
-  for (const input of doc.querySelectorAll<HTMLInputElement>("input")) {
+  for (const input of root.querySelectorAll<HTMLInputElement>("input")) {
+    if (skipped(input)) continue;
     const v = input.id === "input-login" ? username : input.id === "input-name" ? name : null;
     if (v) {
       input.value = v;
@@ -171,22 +181,32 @@ export function applyIdentity(doc: Document, me: OfMe, imageUrl: (url: string) =
       if (counter) counter.textContent = (counter.textContent ?? "").replace(/^\s*\d+/, String([...v].length));
     }
   }
-  if (priceText) for (const el of doc.querySelectorAll<HTMLElement>("[data-oi-price]")) el.style.removeProperty("display");
+  if (priceText) {
+    for (const el of root.querySelectorAll<HTMLElement>("[data-oi-price]")) {
+      if (!skipped(el)) el.style.removeProperty("display");
+    }
+  }
   if (price) {
-    const priceInput = doc.querySelector<HTMLInputElement>("input[placeholder='Free']");
-    if (priceInput) priceInput.value = String(price);
+    const priceInput = root.querySelector<HTMLInputElement>("input[placeholder='Free']");
+    if (priceInput && !skipped(priceInput)) priceInput.value = String(price);
   }
 
-  const about = typeof me.rawAbout === "string" ? me.rawAbout : typeof me.about === "string" ? me.about : null;
-  if (about && hasOfFormatting(about)) for (const el of doc.querySelectorAll("[data-placeholder='Bio']")) setOfHtml(el, about);
+  const about = typeof u.rawAbout === "string" ? u.rawAbout : typeof u.about === "string" ? u.about : null;
+  if (about && hasOfFormatting(about)) {
+    for (const el of root.querySelectorAll("[data-placeholder='Bio']")) {
+      if (!skipped(el)) setOfHtml(el, about);
+    }
+  }
   if (bio !== null) {
-    for (const el of doc.querySelectorAll("[data-placeholder='Bio']")) {
+    for (const el of root.querySelectorAll("[data-placeholder='Bio']")) {
+      if (skipped(el)) continue;
       const counter = el.closest(".g-input__wrapper")?.querySelector(".count-block");
       if (counter) counter.textContent = (counter.textContent ?? "").replace(/\d+/, String([...bio].length));
     }
   }
 
-  for (const el of doc.querySelectorAll("[title], [aria-label], [alt]")) {
+  for (const el of root.querySelectorAll("[title], [aria-label], [alt]")) {
+    if (skipped(el)) continue;
     for (const attr of ["title", "aria-label", "alt"]) {
       const cur = el.getAttribute(attr);
       const v = origAttr.get(el)?.get(attr) ?? cur;
@@ -196,24 +216,35 @@ export function applyIdentity(doc: Document, me: OfMe, imageUrl: (url: string) =
       el.setAttribute(attr, swap(v));
     }
   }
-  applyNavCounts(doc, me);
-  applyDrawer(doc, me);
-  applyBioDetails(doc, me);
-  const header = str(me.header);
-  if (header) doc.querySelector("img.b-profile__header__cover-img")?.setAttribute("src", imageUrl(header));
-  const avatar = str(me.avatar);
-  if (avatar) {
-    for (const ph of doc.querySelectorAll<HTMLElement>(".g-avatar__placeholder.m-text-avatar:not(.of-fan)")) {
+  const cover = root.querySelector<HTMLElement>("img.b-profile__header__cover-img");
+  const header = str(u.header);
+  if (cover && !skipped(cover)) {
+    if (header) {
+      cover.setAttribute("src", imageUrl(header, 600));
+      cover.style.removeProperty("display");
+    } else if (opts.hideMissingHeader) {
+      cover.style.display = "none";
+    }
+  }
+  const avatar = str(u.avatar);
+  for (const ph of root.querySelectorAll<HTMLElement>(".g-avatar__placeholder.m-text-avatar:not(.of-fan)")) {
+    if (skipped(ph)) continue;
+    if (avatar) {
       const pic = ph.querySelector<HTMLImageElement>("img[data-oi-avatar]") ?? doc.createElement("img");
       pic.setAttribute("data-oi-avatar", "");
       pic.alt = "";
-      pic.src = imageUrl(avatar);
+      pic.src = imageUrl(avatar, ph.closest(".b-profile__user") ? 100 : 36, "cover");
       pic.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:inherit;";
       if (!pic.isConnected) ph.replaceChildren(pic);
+    } else if (opts.hideMissingHeader) {
+      ph.querySelector("img[data-oi-avatar]")?.remove();
+      if (name) ph.textContent = ` ${[...name][0]} `;
     }
-    const btns = doc.querySelector(".b-profile__user .g-avatar .b-profile__header__cover__btns");
-    const close = doc.querySelector(".b-profile__header > .b-profile__header__cover__btns > button");
-    if (btns && close && !btns.querySelector("[data-oi-avatar-remove]")) {
+  }
+  if (avatar && opts.ownerAvatarRemove) {
+    const btns = root.querySelector(".b-profile__user .g-avatar .b-profile__header__cover__btns");
+    const close = root.querySelector(".b-profile__header > .b-profile__header__cover__btns > button");
+    if (btns && close && !skipped(btns) && !btns.querySelector("[data-oi-avatar-remove]")) {
       const x = close.cloneNode(true) as Element;
       x.removeAttribute("data-v-234719ad");
       x.querySelector("svg")?.removeAttribute("data-v-234719ad");
@@ -221,6 +252,27 @@ export function applyIdentity(doc: Document, me: OfMe, imageUrl: (url: string) =
       x.setAttribute("data-oi-avatar-remove", "");
       fillSlot(btns, "append", x);
     }
+  }
+}
+
+export function applyIdentity(doc: Document, me: OfMe, imageUrl: (url: string, cssPx?: number, fit?: ImageFit) => string = (u) => u, profileUser?: OfMe | null): void {
+  const content = profileUser !== undefined ? doc.querySelector("#content") : null;
+  applyScopeIdentity(doc, doc.body, me, imageUrl, {
+    skip: content,
+    ownerAvatarRemove: profileUser === undefined,
+    hideMissingHeader: false,
+  });
+  applyNavCounts(doc, me);
+  applyDrawer(doc, me);
+  if (profileUser === undefined) {
+    applyBioDetails(doc, me);
+  } else if (profileUser && content) {
+    applyScopeIdentity(doc, content, profileUser, imageUrl, {
+      skip: null,
+      ownerAvatarRemove: false,
+      hideMissingHeader: true,
+    });
+    applyBioDetails(doc, profileUser);
   }
 }
 
@@ -379,9 +431,15 @@ export function switcherModels(accounts: readonly { id: string; nickname?: strin
   });
 }
 
+const PROFILE_SRC = /^\/of-mirror\/pages\/profile\//;
+
 export function useOfIdentity(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
   const { accountId, setScope } = useScope();
+  const params = useSearchParams();
+  const userParam = params.get("user");
   const { data: me } = useQuery(ofMeQuery(accountId));
+  const viewingOther = PROFILE_SRC.test(src) && isOtherProfileUser(userParam, me);
+  const { data: otherUser } = useQuery(ofUserQuery(accountId, viewingOther ? userParam : null));
   const accounts = useOfManagerAccounts();
 
   useEffect(() => {
@@ -393,7 +451,7 @@ export function useOfIdentity(frameRef: RefObject<HTMLIFrameElement | null>, src
       unbind();
       const doc = frame.contentDocument;
       unbind = doc?.body
-        ? bindSwitcher(doc, models, accountId, (id) => setScope({ kind: "model", accountId: id }), (u) => proxyImage(u, accountId))
+        ? bindSwitcher(doc, models, accountId, (id) => setScope({ kind: "model", accountId: id }), (u) => proxyImage(u, accountId, null, thumbWidth(36), "cover"))
         : () => {};
     };
     if (frame.contentDocument?.readyState === "complete") bind();
@@ -409,10 +467,10 @@ export function useOfIdentity(frameRef: RefObject<HTMLIFrameElement | null>, src
     if (!frame || !me || !accountId) return;
     const apply = () => {
       const doc = frame.contentDocument;
-      if (doc?.body) applyIdentity(doc, me, (u) => proxyImage(u, accountId));
+      if (doc?.body) applyIdentity(doc, me, (u, cssPx, fit) => proxyImage(u, accountId, null, thumbWidth(cssPx ?? 100), fit), viewingOther ? (otherUser ?? null) : undefined);
     };
     if (frame.contentDocument?.readyState === "complete") apply();
     frame.addEventListener("load", apply);
     return () => frame.removeEventListener("load", apply);
-  }, [frameRef, src, me, accountId]);
+  }, [frameRef, src, me, accountId, viewingOther, otherUser]);
 }

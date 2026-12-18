@@ -7,7 +7,7 @@ import { IfCard, IfSegmented } from "@/components/ui/infloww";
 import type { IfOption } from "@/components/ui/ifSelect";
 import { fanvueQuery, refusalOf, toCents, useFanvueReads } from "@/lib/fanvueReads";
 import { fmtPrice } from "@/lib/format";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { useManagerControl } from "@/lib/useManagerControl";
 
 import { FanvueAvatar } from "./FanvueAvatar";
@@ -46,7 +46,7 @@ function ProfileCard() {
       <ReadFrame query={q} isEmpty={(me) => !me.name && !me.username} empty="No profile details yet." failed="Couldn't load the profile.">
         {(me) => (
           <div className="mt-4 flex min-w-0 items-center gap-3">
-            <FanvueAvatar src={proxyImage(me.avatar, accountId)} name={me.name ?? me.username ?? ""} className="size-12 text-[14px]" />
+            <FanvueAvatar src={proxyImage(me.avatar, accountId, null, thumbWidth(48), "cover")} name={me.name ?? me.username ?? ""} className="size-12 text-[14px]" />
             <div className="min-w-0">
               {me.name && <p className="truncate text-[16px] font-medium text-fg">{me.name}</p>}
               {me.username && <p className="truncate text-[14px] text-fg-dim">@{me.username}</p>}
@@ -87,10 +87,14 @@ function EarningsCard() {
 function NotificationsCard() {
   const { accountId } = useFanvueCreator();
   const reads = useFanvueReads(accountId);
-  const q = useQuery(fanvueQuery(reads, accountId, "notifications", { limit: 5 }));
-  const count = useQuery(fanvueQuery(reads, accountId, "notificationCount"));
-  const badge = useManagerControl("/home#unread", { refusal: refusalOf(count.error) });
-  const unread = count.error ? undefined : count.data?.all;
+  const q = useQuery(fanvueQuery(reads, accountId, "notifications", { limit: 5, include_counts: 1 }));
+  const feedCounts = q.data?.counts;
+  const count = useQuery({
+    ...fanvueQuery(reads, accountId, "notificationCount"),
+    enabled: !!accountId && !q.isPending && !feedCounts,
+  });
+  const badge = useManagerControl("/home#unread", { refusal: refusalOf(feedCounts ? null : count.error) });
+  const unread = feedCounts ? feedCounts.all : count.error ? undefined : count.data?.all;
   return (
     <IfCard title="Notifications" className="lg:col-span-2" extra={badge && (badge.greyed ? (
       <span className="relative inline-flex">

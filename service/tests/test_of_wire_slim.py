@@ -68,12 +68,19 @@ def case_slim_users_list_and_profile_preserve_required_fields():
 
     prof_in = {
         **u0, "isBlocked": False, "canTrialSend": True, "subscribedOn": True,
+        "header": "https://cdn.example/h.jpg", "about": "<p>Hi</p>", "rawAbout": "Hi",
+        "location": "LA", "website": "https://example.com", "wishlist": "https://wish.example",
+        "postsCount": 42, "mediasCount": 30, "photosCount": 20, "videosCount": 10,
+        "favoritedCount": 100, "subscribersCount": 5, "subscribePrice": 9.99,
+        "isPerformer": True, "canChat": True, "isFree": False,
         "subscribedOnData": {"status": "active", "totalSumm": 125, "subscribes": [{"big": 1}] * 50},
         "listsStates": [{"id": 1, "type": "custom", "name": "VIP", "hasUser": True, "extra": "drop"}],
     }
     prof = slim.slim_user_profile(prof_in)
-    assert len(json.dumps(prof)) < len(json.dumps(prof_in)) * 0.40
+    assert len(json.dumps(prof)) < len(json.dumps(prof_in)) * 0.50
     assert prof["canTrialSend"] is True
+    assert prof["header"] == "https://cdn.example/h.jpg"
+    assert prof["about"] == "<p>Hi</p>" and prof["postsCount"] == 42 and prof["subscribePrice"] == 9.99
     assert prof["subscribedOnData"]["totalSumm"] == 125
     assert "subscribes" not in prof["subscribedOnData"]
     assert prof["listsStates"] == [{"id": 1, "type": "custom", "name": "VIP", "hasUser": True}]

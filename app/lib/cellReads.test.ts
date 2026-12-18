@@ -268,6 +268,32 @@ describe("mergeNewestFirst / pagedAcrossCells", () => {
     const { got, want } = await pageToEnd("/admin/tips-list", TIPS_LIST, tips, server, new URLSearchParams({ limit: "25" }));
     expect(got).toEqual(want);
   });
+
+  it("pagedAcrossCells: one reloading Cell (502) returns surviving rows + failedCells and closes failed Cell cursor", async () => {
+    cellsOn(true);
+    const row1 = r(2, "2026-11-02T10:00:00", "10");
+    const row2 = r(1, "2026-11-01T10:00:00", "10");
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      if (ctx?.cellId === "s03") return Promise.reject(new RelayError(502, "bad gateway"));
+      return Promise.resolve({ rows: [row1], next_before_id: 2 });
+    }) as typeof relay.get);
+    const page1 = await pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, new URLSearchParams({ limit: "1" }), null);
+    expect(page1.rows).toEqual([row1]);
+    expect(page1.failedCells).toEqual(["s03"]);
+    expect(page1.next?.positions).toEqual({ s02: { before_id: "2" }, s03: null });
+    expect(row2.tx_id).toBe(1);
+  });
+
+  it("pagedAcrossCells: throws when all Cells fail", async () => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      return Promise.reject(new RelayError(503, "unavailable"));
+    }) as typeof relay.get);
+    await expect(pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, new URLSearchParams({ limit: "10" }), null))
+      .rejects.toThrow(RelayError);
+  });
 });
 
 describe("mergeTopTippers", () => {

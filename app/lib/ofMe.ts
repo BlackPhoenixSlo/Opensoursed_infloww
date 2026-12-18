@@ -33,6 +33,7 @@ export interface OfMe {
   isVisibleOnline?: boolean;
   canReceiveManualPayout?: boolean;
   tipsEnabled?: boolean | null;
+  subscribedBy?: boolean;
 }
 
 export const ofMeQuery = (accountId: string | null) => ({
@@ -41,5 +42,22 @@ export const ofMeQuery = (accountId: string | null) => ({
     relay.get<OfMe>("/api/of/v2/users/me", { accountId, priority: "background" }, signal),
   enabled: !!accountId,
   staleTime: 5 * 60 * 1000,
+  retry: false,
+});
+
+export function isOtherProfileUser(userParam: string | null, me: OfMe | undefined): boolean {
+  const trimmed = userParam?.trim();
+  if (!trimmed) return false;
+  if (me?.id != null && String(me.id) === trimmed) return false;
+  if (me?.username && me.username.toLowerCase() === trimmed.toLowerCase()) return false;
+  return true;
+}
+
+export const ofUserQuery = (accountId: string | null, user: string | null) => ({
+  queryKey: ["of-user", accountId, user?.trim() ?? null],
+  queryFn: ({ signal }: { signal?: AbortSignal }) =>
+    relay.get<OfMe>(`/api/of/v2/users/${encodeURIComponent(user!.trim())}`, { accountId, priority: "user" }, signal),
+  enabled: !!accountId && !!user?.trim(),
+  staleTime: 60 * 1000,
   retry: false,
 });

@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { controlCell, forgetCellMap, loadCellMap, refreshCellMap } from "./cellMap";
 import type { CellMap } from "./cellInbox";
-import { acrossCells, mergePerEmployee, mergePerModel, mergeReferrals } from "./cellStats";
+import { acrossCells, acrossCellsPartial, mergePerEmployee, mergePerModel, mergeReferrals, oneOrAcrossCellsPartial } from "./cellStats";
 import { mergeReportRevenue, type ReportRevResp, type ReportRevRow } from "@/lib/cellReads";
-import { relay } from "./relay";
+import { relay, RelayError } from "./relay";
 import type { PerEmployeeRow, PerModelRow } from "@/hooks/useStats";
 
 const MAP: CellMap = {
@@ -218,6 +218,41 @@ describe("acrossCells", () => {
       return ctx?.cellId === "s03" ? Promise.reject(new Error("down")) : Promise.resolve({ rows: [] });
     }) as typeof relay.get);
     await expect(acrossCells<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue)).rejects.toThrow("down");
+  });
+});
+
+describe("acrossCellsPartial", () => {
+  it("Cell mode: one reloading Cell (502) returns surviving Cell's rows + failedCells", async () => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      if (ctx?.cellId === "s03") return Promise.reject(new RelayError(502, "bad gateway"));
+      return Promise.resolve({ rows: [kind("tip", 300, 240)] });
+    }) as typeof relay.get);
+    const got = await acrossCellsPartial<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue);
+    expect(got.rows).toEqual([kind("tip", 300, 240)]);
+    expect(got.failedCells).toEqual(["s03"]);
+  });
+
+  it("Cell mode: one hanging Cell times out and returns surviving Cell's rows + failedCells", async () => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      if (ctx?.cellId === "s03") return new Promise(() => {});
+      return Promise.resolve({ rows: [kind("tip", 300, 240)] });
+    }) as typeof relay.get);
+    const got = await oneOrAcrossCellsPartial<ReportRevResp>("/admin/stats/revenue", null, mergeReportRevenue, { timeoutMs: 25 });
+    expect(got.rows).toEqual([kind("tip", 300, 240)]);
+    expect(got.failedCells).toEqual(["s03"]);
+  });
+
+  it("Cell mode: throws when every Cell fails", async () => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      return Promise.reject(new RelayError(503, "unavailable"));
+    }) as typeof relay.get);
+    await expect(acrossCellsPartial<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue)).rejects.toThrow(RelayError);
   });
 });
 

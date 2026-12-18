@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay, type OFMedia } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { stillUrl } from "@/lib/ofMedia";
 import { plain } from "@/lib/ofMirrorData";
 import { hasOfFormatting, isOfHtml, ofPlainText } from "@/lib/ofRichText";
@@ -541,7 +541,7 @@ export function useOfQueue(frameRef: RefObject<HTMLIFrameElement | null>, src: s
             const storage = window.sessionStorage;
             if (kind === "post") {
               const post = await relay.get<EditablePost>(`/api/of/v2/posts/${enc(id)}`, ctx);
-              saveDraft(storage, accountId, postEditDraft(post, (u) => proxyImage(u, accountId)));
+              saveDraft(storage, accountId, postEditDraft(post, (u) => proxyImage(u, accountId, null, thumbWidth(64), "cover")));
               return open("/of-manager/new-post");
             }
             storage.setItem(massDraftKey(accountId), JSON.stringify(messageEditDraft(await relay.get<QueuedMessage>(`/api/of/v2/messages/queue/${enc(id)}`, ctx))));

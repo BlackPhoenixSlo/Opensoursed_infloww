@@ -100,6 +100,11 @@ export function AutoUnsendPanel({ accountId, label }: { accountId: string; label
         </div>
         <span className="text-[12px] text-fg-dim">Runs hourly</span>
       </div>
+      {rulesQ.isError && (
+        <p role="alert" className="text-xs text-err">
+          Could not load auto-unsend settings: {rulesQ.error.message}
+        </p>
+      )}
       {enabled && ([["text", "Free text-only"], ["img", "With image / video"], ["price", "PPV (priced)"]] as const).map(([cls, l]) => (
         <AutoClassRow key={cls} label={l} v={form[cls]}
           onOn={(on) => dispatch({ type: "classOn", cls, on })}

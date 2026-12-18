@@ -12,7 +12,7 @@ import { withCreator } from "@/lib/creatorHref";
 import { FIXTURE_ACCOUNT } from "@/lib/fanvueFixtures";
 import { fanvueRosterSettled, inventoryRow, isFanvueAccount, type InventoryKey } from "@/lib/fanvueManagerRoute";
 import { fanvueFixturesOn, fanvueQuery, readFailure, useFanvueReads } from "@/lib/fanvueReads";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import type { AccountMeta } from "@/lib/relayTypes";
 import { liveSession } from "@/lib/sessionConnectivity";
 import { useManagerControl } from "@/lib/useManagerControl";
@@ -145,7 +145,7 @@ function HeaderIdentity({ account }: { account: AccountMeta }) {
   const name = me?.name || account.nickname || "";
   return (
     <div data-testid="fanvue-identity" className="flex min-w-0 items-center gap-2">
-      <FanvueAvatar src={me ? proxyImage(me.avatar, account.id) : ""} name={name} className="size-8" />
+      <FanvueAvatar src={me ? proxyImage(me.avatar, account.id, null, thumbWidth(32), "cover") : ""} name={name} className="size-8" />
       <div className="hidden min-w-0 lg:block">
         <p className="truncate text-[14px] font-medium text-fg">{name}</p>
         {me?.username && <p className="truncate text-[12px] text-fg-dim">@{me.username}</p>}

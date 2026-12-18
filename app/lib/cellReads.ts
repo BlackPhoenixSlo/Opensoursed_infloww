@@ -1,5 +1,5 @@
 import type { FanInsights } from "@/hooks/useFanInsights";
-import { eachCellSettled, withCellRead } from "@/lib/cellMap";
+import { CELL_FANOUT_TIMEOUT_MS, eachCellSettled, withCellRead } from "@/lib/cellMap";
 import { type CellPartial, revenueSubtotals, type RevenueSubtotal } from "@/lib/cellStats";
 import { type FanId } from "@/lib/fanId";
 import { codeOf, currencyOf, sameCurrencyParts, subtotalsOf, type Subtotal } from "@/lib/format";
@@ -86,23 +86,64 @@ export function mergeNewestFirst<R>(
 
 export const CELL_PAGE_LIMIT = 50;
 
+function combineSignal(outer: AbortSignal | undefined, timeoutMs: number): { signal: AbortSignal; clear: () => void } {
+  const ac = new AbortController();
+  const id = setTimeout(() => ac.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), timeoutMs);
+  const onOuter = () => ac.abort(outer?.reason);
+  if (outer) {
+    if (outer.aborted) ac.abort(outer.reason);
+    else outer.addEventListener("abort", onOuter, { once: true });
+  }
+  return {
+    signal: ac.signal,
+    clear: () => {
+      clearTimeout(id);
+      outer?.removeEventListener("abort", onOuter);
+    },
+  };
+}
+
 export async function pagedAcrossCells<R>(
   route: string, spec: PagedRoute<R>, qs: URLSearchParams, cursor: CellCursor | null, signal?: AbortSignal,
   ctx?: RelayContext,
-): Promise<{ rows: R[]; next: CellCursor | null }> {
+): Promise<{ rows: R[]; next: CellCursor | null; failedCells?: string[] }> {
   const limit = Number(qs.get("limit") ?? CELL_PAGE_LIMIT);
   return withCellRead(async (cells, token) => {
     if (cursor && cursor.token !== token) throw new Error("Cell map changed between pages");
     const positions = cursor?.positions ?? {};
-    const parts = await Promise.all(cells.filter((cell) => positions[cell] !== null).map(async (cell) => {
+    const active = cells.filter((cell) => positions[cell] !== null);
+    const settled = await Promise.allSettled(active.map(async (cell) => {
       const page = new URLSearchParams(qs);
       page.set("limit", String(limit));
       for (const [k, v] of Object.entries(positions[cell] ?? {})) page.set(k, v);
-      const res = await relay.get<{ rows: R[]; next_before_id: number | null }>(`${route}?${page}`, { ...ctx, cellId: cell }, signal);
-      return { cell, rows: res.rows ?? [], more: res.next_before_id != null };
+      const t = combineSignal(signal, CELL_FANOUT_TIMEOUT_MS);
+      try {
+        const res = await relay.get<{ rows: R[]; next_before_id: number | null }>(`${route}?${page}`, { ...ctx, cellId: cell }, t.signal);
+        return { cell, rows: res.rows ?? [], more: res.next_before_id != null };
+      } finally {
+        t.clear();
+      }
     }));
-    const { rows, next } = mergeNewestFirst(spec, parts, positions, limit);
-    return { rows, next: next && { token, positions: next } };
+    if (signal?.aborted) throw signal.reason;
+    const parts: CellPart<R>[] = [];
+    const failedCells: string[] = [];
+    let firstError: unknown;
+    for (const [i, s] of settled.entries()) {
+      if (s.status === "fulfilled") parts.push(s.value);
+      else {
+        failedCells.push(active[i]);
+        if (firstError === undefined) firstError = s.reason;
+      }
+    }
+    if (!parts.length && failedCells.length) throw firstError;
+    const basePositions = { ...positions };
+    for (const cell of failedCells) basePositions[cell] = null;
+    const { rows, next } = mergeNewestFirst(spec, parts, basePositions, limit);
+    return {
+      rows,
+      next: next && { token, positions: next },
+      ...(failedCells.length ? { failedCells } : {}),
+    };
   });
 }
 

@@ -1,6 +1,9 @@
 import hashlib
 import ipaddress
 import json
+import os
+import re
+from collections.abc import Iterable
 from typing import NamedTuple
 
 
@@ -18,6 +21,7 @@ PRIVACY = PlatformMetadata("privacy", "privacy_session.json", True)
 METADATA = {platform.key: platform for platform in (ONLYFANS, FANSLY, FANVUE, PRIVACY)}
 PLATFORM_KEYS = tuple(METADATA)
 ADMITTED_PLATFORMS = frozenset(METADATA)
+USERS_COPY_ENV = "OI_USERS_COPY"
 PASTED_SESSION_PLATFORMS = {
     f"POST /admin/session/{platform.key}": platform.key for platform in (FANSLY, PRIVACY)
 }
@@ -57,3 +61,16 @@ def proxy_conflicts(bindings: set[tuple[str, str, str]]) -> set[tuple[str, str]]
     for identity, platform, aid in bindings:
         held.setdefault((identity, platform), set()).add(aid)
     return {key for key, ids in held.items() if len(ids) > 1}
+
+
+def users_copy(names: Iterable[str]) -> tuple[str, ...]:
+    out = tuple(names)
+    if bad := [c for c in out if not re.fullmatch(r"[a-z_][a-z0-9_]*", c)
+               or re.search("password|totp|secret|recovery|token|key|hash", c)]:
+        raise ValueError(f"{bad[0]!r} is not a copyable users column (secrets never leave Control)")
+    return out
+
+
+def with_users_copy(cols: tuple[str, ...]) -> tuple[str, ...]:
+    extra = tuple(dict.fromkeys(users_copy(c for c in os.environ.get(USERS_COPY_ENV, "").split(",") if c)))
+    return tuple(c for c in cols if c not in extra) + extra

@@ -196,7 +196,7 @@ services:
       SESSION_SECRET: "${SESSION_SECRET:-}"
       CHATTER_SESSION_SECRET: "${CHATTER_SESSION_SECRET:-}"
       # Web Push (service/push_send.py). The VAPID key: this env (b64url raw or PEM), else
-      # service/secrets/vapid_private.pem (bind-mounted below, in ae-backup), made once on first
+      # service/secrets/vapid_private.pem (bind-mounted below, in the box backup), made once on first
       # start. NEVER rotate it: every browser subscription is bound to it. The subject (a mailto:
       # or https: with a real host; Apple refuses localhost) comes from VAPID_SUBJECT, else
       # SITE_URL; with neither, push stays off and GET /push/key answers 503.

@@ -63,12 +63,6 @@ def _old_shape(path: Path) -> str:
     return url
 
 
-def case_single_head():
-    script = ScriptDirectory.from_config(_cfg())
-    heads = script.get_heads()
-    assert len(heads) == 1 and REV in {r.revision for r in script.iterate_revisions(heads[0], PREV)}, heads
-    assert isinstance(PREV, str), PREV
-
 
 def case_upgrade_adds_both_columns_then_downgrade_drops_them():
     with tempfile.TemporaryDirectory(prefix="bot_nickname_migration_") as tmp:

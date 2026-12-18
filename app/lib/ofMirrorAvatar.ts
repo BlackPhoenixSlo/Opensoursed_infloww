@@ -1,5 +1,9 @@
 "use client";
 
+import type { ImageFit } from "@/lib/mediaUrl";
+
+export type MirrorImg = (u: string, cssPx?: number, fit?: ImageFit) => string;
+
 
 export const elOf = (doc: Document) => (tag: string, cls = "", text?: string) => {
   const e = doc.createElement(tag);
@@ -45,7 +49,7 @@ export const initials = (u: AvatarUser) => {
   if (!name || (!u.displayName && u.name === `u${u.id}`)) return "";
   return textAvatar(name);
 };
-export function avatarOf(doc: Document, u: AvatarUser, size: 36 | 50, img: ((u: string) => string) | undefined, cls = "m-absolute") {
+export function avatarOf(doc: Document, u: AvatarUser, size: 36 | 50, img: MirrorImg | undefined, cls = "m-absolute") {
   const el = elOf(doc);
   const box = el("span", `g-avatar m-reset-wcag-link-focus ${cls} m-w${size}`);
   box.setAttribute("data-v-710dd05d", "");
@@ -54,7 +58,7 @@ export function avatarOf(doc: Document, u: AvatarUser, size: 36 | 50, img: ((u: 
     const w = el("div", "g-avatar__img-wrapper");
     w.setAttribute("data-v-710dd05d", "");
     const i = el("img") as HTMLImageElement;
-    i.src = img(pic);
+    i.src = img(pic, size, "cover");
     i.alt = "";
     w.append(i);
     box.append(w);

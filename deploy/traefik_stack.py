@@ -17,7 +17,7 @@ import tempfile
 SERVERS = ("relay", "relay-alt", "app", "app-alt")
 # Traefik starts every server as healthy, so an alt enters rotation only once named (after its copy is ready).
 DEFAULT_SERVERS = ("relay", "app")
-HEALTH = {"relay": "/readyz", "app": "/login"}
+HEALTH = {"relay": "/readyz", "app": "/api/build-id"}
 # Traefik v3.7 re-sends only requests no byte of which reached the backend (retry.go); setting `status` would re-send answered ones.
 RETRY = {"attempts": 8, "initialInterval": "250ms"}
 

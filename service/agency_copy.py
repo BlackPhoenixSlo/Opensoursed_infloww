@@ -70,6 +70,10 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "runtime_switches": ("name", "value_json", "updated_by", "updated_at"),
     "left_creators": ("account_id", "platform", "left_at", "by_user_id", "link_gen"),
 }
+if __name__ != "__main__":
+    from platform_metadata import with_users_copy
+
+    FIELDS["users"] = with_users_copy(FIELDS["users"])
 COPIED = tuple(FIELDS)
 SECRET = frozenset({"password", "totp_secret", "totp_enabled_at", "totp_recovery", "totp_last_step"})
 LOCAL = {"users": ("last_seen_at",), "chatters": ("last_seen_at",), "owner_tokens": ("last_used_at",),

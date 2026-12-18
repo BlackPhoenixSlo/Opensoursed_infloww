@@ -113,7 +113,7 @@ The file defines one TLS router and service, with no retry middleware. Traefik r
 
 ## 5. Deploy and verify
 
-Back up `service/bio_files` and the DB first (public-sync §6 / ae-backup). Then the relay is recreated for the
+Back up `service/bio_files` and the DB first (public-sync §6 / the box backup). Then the relay is recreated for the
 `BIO_HEALTH_URL` default (1-3 min app downtime [i ae-deploy]) and the bio service started (public):
 
 ```bash

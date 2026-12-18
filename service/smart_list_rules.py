@@ -17,12 +17,21 @@ _SUM_FIELDS = {
     "subscription_spend": SUB_KINDS,
 }
 _LEDGER_MONEY = set(_SUM_FIELDS) | {"highest_spend", "last_spend_amount"}
-_DATE_FIELDS = {"last_purchase_at", "last_message_sent_at", "sub_start",
-                "expires_at", "resubscribed_at", "idle_days"}
-_SCOPED = _LEDGER_MONEY | {"last_purchase_at"}
-_ENUMS = {"status": ("active", "expired"), "renew": ("on", "off")}
+_SCOPED_DATES = {"last_purchase_at", "last_ppv_purchased_at", "last_tip_at"}
+_DATE_FIELDS = _SCOPED_DATES | {
+    "last_message_sent_at", "last_message_received_at",
+    "last_manual_message_at", "last_online_at", "sub_start",
+    "expires_at", "resubscribed_at", "idle_days",
+}
+_SCOPED = _LEDGER_MONEY | _SCOPED_DATES
+_ENUMS = {
+    "status": ("active", "expired"),
+    "renew": ("on", "off"),
+    "has_messaged_us": ("yes", "no"),
+    "unreplied": ("yes", "no"),
+}
 
-_NUMERIC_FIELDS = {"lifetime_spend", "recent_spend", "last_active_days"} | _LEDGER_MONEY
+_NUMERIC_FIELDS = {"lifetime_spend", "recent_spend", "last_active_days", "ignored_ppvs"} | _LEDGER_MONEY
 _TAG_FIELDS = {"tag"}
 _FIELDS = _NUMERIC_FIELDS | _DATE_FIELDS | set(_ENUMS) | _TAG_FIELDS
 
@@ -64,9 +73,9 @@ def _num_cmp(a: float, op: str, b: Any) -> bool:
 
 def fact_key(rule: dict) -> str:
     field = rule.get("field")
-    if field in _LEDGER_MONEY or field == "last_purchase_at":
+    if field in _LEDGER_MONEY or field in _SCOPED_DATES:
         scope = rule.get("scope") or "creator"
-        if field in ("last_spend_amount", "last_purchase_at"):
+        if field == "last_spend_amount" or field in _SCOPED_DATES:
             return f"{field}:{scope}"
         return f"{field}:{scope}:{rule.get('timeframe') or 'all'}"
     return str(field)
@@ -97,8 +106,10 @@ def _eval_rule(rule: dict, fan: dict) -> bool:
         return False
 
     if field in _ENUMS:
-        cur = (fan.get("status") if field == "status" else fan.get("renew")) or ""
-        cur, want = str(cur).lower(), str(value or "").lower()
+        cur = fan.get(field)
+        if cur is None:
+            cur = (fan.get("facts") or {}).get(field)
+        cur, want = str(cur or "").lower(), str(value or "").lower()
         return cur == want if op == "==" else (cur != want if op == "!=" else False)
 
     if field == "lifetime_spend":
@@ -115,6 +126,12 @@ def _eval_rule(rule: dict, fan: dict) -> bool:
         if la is None:
             return False
         return _num_cmp(float(la), op, value)
+
+    if field == "ignored_ppvs":
+        cnt = (fan.get("facts") or {}).get("ignored_ppvs")
+        if cnt is None:
+            cnt = fan.get("ignored_ppvs") or 0
+        return _num_cmp(float(cnt), op, value)
 
     if field == "tag":
         tags = {str(t).lower() for t in (fan.get("tags") or [])}
@@ -192,6 +209,8 @@ def _validate_rules(rules_obj: Any) -> dict:
             if op not in _NUMERIC_OPS:
                 raise HTTPException(422, f"{field} needs a numeric operator ({', '.join(sorted(_NUMERIC_OPS))})")
             entry["value"] = _value_for(field, op, r.get("value"))
+            if field == "ignored_ppvs" and min(entry["value"] if op == "between" else [entry["value"]]) < 0:
+                raise HTTPException(422, "ignored_ppvs cannot be negative")
             if field == "recent_spend":
                 days = r.get("days", 30)
                 try:
@@ -250,16 +269,25 @@ def uses_subscription_facts(rules_obj: dict) -> bool:
                for r in (rules_obj.get("rules") or []))
 
 
+def uses_ignored_ppvs(rules_obj: dict) -> bool:
+    return any(r.get("field") == "ignored_ppvs" for r in (rules_obj.get("rules") or []))
+
+
 _RULE_LACKS = {
-    **dict.fromkeys(_LEDGER_MONEY | {"lifetime_spend", "recent_spend", "last_purchase_at", "idle_days"},
+    **dict.fromkeys(_LEDGER_MONEY | _SCOPED_DATES | {"lifetime_spend", "recent_spend", "idle_days"},
                     Lack.TIP_LEDGER),
     "renew": Lack.RENEWAL_STATE,
     "expires_at": Lack.RENEWAL_STATE,
     "resubscribed_at": Lack.RETURN_DETECTION,
     "status": Lack.LAPSE_DETECTION,
+    "last_online_at": Lack.ONLINE_SUBSCRIBERS,
 }
 _SPEND_FIELDS = _LEDGER_MONEY | {"lifetime_spend", "recent_spend"}
-_CHAT_FIELDS = frozenset({"tag", "last_active_days", "last_message_sent_at"})
+_CHAT_FIELDS = frozenset({
+    "tag", "last_active_days", "last_message_sent_at",
+    "last_message_received_at", "last_manual_message_at", "unreplied",
+    "has_messaged_us", "ignored_ppvs",
+})
 PAID_START = f"{PLATFORM_LACKS_PREFIX}subscribers:paid_start"
 _ANY_LACK_REASONS = {"sub_start": PAID_START}
 UNKNOWN_FIELD = f"{PLATFORM_LACKS_PREFIX}rules:unknown_field"

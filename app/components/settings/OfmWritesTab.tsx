@@ -16,6 +16,13 @@ export function OfmWritesCard({ accountId }: { accountId: string }) {
   const q = useOfmWritesCreator(accountId);
   const setM = useSetOfmWritesCreator();
   const d = q.data;
+  if (q.isError) {
+    return (
+      <p role="alert" className="rounded-lg border border-err/30 bg-err/10 p-3 text-xs text-err">
+        Could not load OF Manager writes setting: {q.error.message}
+      </p>
+    );
+  }
   if (!d) return null;
   return (
     <div data-testid="ofm-writes-card" className="rounded-lg border border-border p-3 space-y-1 text-sm">

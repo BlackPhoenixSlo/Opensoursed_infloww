@@ -779,6 +779,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
                      "locked_text": "platform_lacks:locked_text",
                      "accept_consent": "platform_lacks:accept_consent"}
     LIST_PAGE = 50
+    LIST_ADD_BATCH = 100
 
     @classmethod
     def send_refusal(cls, asked: Mapping[str, Any]) -> str | None:

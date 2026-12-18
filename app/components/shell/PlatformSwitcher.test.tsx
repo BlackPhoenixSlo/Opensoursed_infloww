@@ -339,6 +339,38 @@ describe("PlatformSync: a platform change from another window", () => {
   });
 });
 
+describe("PlatformSync: a saved Creator that left the Agency", () => {
+  it("drops to All and saves it once a fresh roster lacks the Creator", async () => {
+    window.localStorage.setItem("chatterly:scope", "model:left-1");
+    render(<Providers><PlatformSync /><Probe /></Providers>);
+    await waitFor(() => expect(probe()).toBe("onlyfans all"));
+    expect(window.localStorage.getItem("chatterly:scope")).toBe("all");
+  });
+
+  it("trusts only a roster fetched this page load, not a stale cached one that still lists the Creator", async () => {
+    client.setQueryData(["accounts", "u1"], { accounts: [...accounts, { id: "left-1" }], active_account_id: null }, { updatedAt: 1 });
+    window.localStorage.setItem("chatterly:scope", "model:left-1");
+    render(<Providers><PlatformSync /><Probe /></Providers>);
+    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/accounts"));
+    await waitFor(() => expect(probe()).toBe("onlyfans all"));
+  });
+
+  it("keeps a saved Creator the roster lists, and a Watcher", async () => {
+    relayGet.mockImplementation((path: string) => Promise.resolve(path === "/admin/accounts"
+      ? { accounts, active_account_id: null, watchers: [{ id: "w-1" }] } : {}));
+    for (const id of ["of-2", "w-1"]) {
+      window.localStorage.setItem("chatterly:scope", `model:${id}`);
+      const { unmount } = render(<Providers><PlatformSync /><Probe /></Providers>);
+      await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/accounts"));
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      expect(probe()).toBe(`onlyfans ${id}`);
+      unmount();
+      client.clear();
+      relayGet.mockClear();
+    }
+  });
+});
+
 describe("PlatformSync: the scope fix-up stays in memory, so Messages Pro keeps its saved Creator", () => {
   const SCOPE_KEY = "chatterly:scope";
   const cookie = () => document.cookie.match(/(?:^|; )chatterly_scope=([^;]*)/)?.[1];

@@ -22,6 +22,7 @@ import {
   type MessageType,
   type PaidStatus,
 } from "@/hooks/usePaidMessages";
+import { PartialCells } from "@/components/ui/PartialCells";
 import { cn } from "@/lib/utils";
 import type { FanId } from "@/lib/fanId";
 import { TableSkeleton } from "@/components/ui/Skeleton";
@@ -45,6 +46,10 @@ function DashboardTab({ from, to, fanId, kind, reportTz = null, range }: Props &
   const params = useMemo(() => ({ from, to, direction: "out" as const, ...applied }), [from, to, applied]);
   const q = usePaidMessages(params);
   const rows = useMemo(() => (q.data?.pages ?? []).flatMap((p) => p.rows), [q.data]);
+  const failedCells = useMemo(
+    () => [...new Set((q.data?.pages ?? []).flatMap((p) => p.failedCells ?? []))],
+    [q.data],
+  );
   const updated = useMemo(() => {
     if (!q.dataUpdatedAt) return "--";
     const at = new Date(q.dataUpdatedAt);
@@ -69,6 +74,7 @@ function DashboardTab({ from, to, fanId, kind, reportTz = null, range }: Props &
           disabled={!from || !to}
         />
       </div>
+      <PartialCells cells={failedCells} className="text-xs" />
       <MessageDashboardTable
         rows={rows}
         reportTz={reportTz}
@@ -129,6 +135,10 @@ function AllTab({ from, to, fanId, onClearFanId }: Props) {
     () => (q.data?.pages ?? []).flatMap((p) => p.rows),
     [q.data],
   );
+  const failedCells = useMemo(
+    () => [...new Set((q.data?.pages ?? []).flatMap((p) => p.failedCells ?? []))],
+    [q.data],
+  );
 
   return (
     <div className="space-y-3">
@@ -172,6 +182,8 @@ function AllTab({ from, to, fanId, onClearFanId }: Props) {
           )}
         </div>
       )}
+
+      <PartialCells cells={failedCells} className="text-xs" />
 
       {q.isError && (
         <div className="p-4 text-sm text-err border border-err/30 bg-err/10 rounded-xl">

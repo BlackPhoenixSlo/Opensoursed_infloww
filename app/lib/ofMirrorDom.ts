@@ -4,7 +4,7 @@
 import type { OFUserMini } from "@/lib/relay";
 import { clockTime } from "@/lib/format";
 import { undoList } from "@/lib/ofMirrorUndo";
-import { initials } from "@/lib/ofMirrorAvatar";
+import { initials, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { setOfHtml } from "@/lib/ofMirrorFormat";
 import { isOfHtml } from "@/lib/ofRichText";
 
@@ -46,7 +46,8 @@ export function userHref(u: { id?: unknown; username?: string | null } | null | 
   const id = u?.id == null || u.id === "" ? null : String(u.id);
   if (id == null && !u?.username) return null;
   if (me != null && id === me) return "/of-manager/profile";
-  return `https://onlyfans.com/${encodeURIComponent(u?.username || `u${id}`)}`;
+  const key = u?.username || id;
+  return key ? `/of-manager/profile?user=${encodeURIComponent(key)}` : null;
 }
 export function linkUser(links: Iterable<Element>, href: string | null) {
   if (!href) return;
@@ -97,7 +98,7 @@ export const clock = clockTime;
 export const dayOf = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 export const stamp = (d: Date) => `${dayOf(d)}, ${clock(d)}`;
 
-export function setAvatar(el: Element | null, u: OFUserMini, img: (u: string) => string) {
+export function setAvatar(el: Element | null, u: OFUserMini, img: MirrorImg) {
   if (!el) return;
   el.classList.remove("has-story", "has-new-story");
   // A login-only name keeps its first letter: OF's profile icon is not in every page's sprite.
@@ -106,7 +107,7 @@ export function setAvatar(el: Element | null, u: OFUserMini, img: (u: string) =>
   if (ph) ph.textContent = ` ${initials(u) || ([...nameOf(u)][0] ?? "")} `;
   if (!u.avatar) return;
   const pic = el.querySelector("img");
-  if (pic) pic.setAttribute("src", img(u.avatar));
+  if (pic) pic.setAttribute("src", img(u.avatar, 50, "cover"));
   else if (ph) {
     const doc = ph.ownerDocument;
     const scope = [...ph.attributes].filter((a) => a.name.startsWith("data-v-"));
@@ -115,7 +116,7 @@ export function setAvatar(el: Element | null, u: OFUserMini, img: (u: string) =>
     wrap.className = "g-avatar__img-wrapper";
     const pic = doc.createElement("img");
     if (scope[0]) pic.setAttribute(scope[0].name, scope[0].value);
-    pic.setAttribute("src", img(u.avatar));
+    pic.setAttribute("src", img(u.avatar, 50, "cover"));
     pic.setAttribute("alt", "");
     pic.setAttribute("loading", "lazy");
     wrap.appendChild(pic);
@@ -123,7 +124,7 @@ export function setAvatar(el: Element | null, u: OFUserMini, img: (u: string) =>
   }
 }
 
-export function otherAvatar(el: Element | null, u: OFUserMini | undefined, img: (u: string) => string) {
+export function otherAvatar(el: Element | null, u: OFUserMini | undefined, img: MirrorImg) {
   setAvatar(el, u ?? { id: "" }, img);
   if (!u?.avatar) {
     const pic = el?.querySelector("img");

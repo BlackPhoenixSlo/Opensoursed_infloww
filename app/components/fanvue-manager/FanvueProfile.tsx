@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { IfCard } from "@/components/ui/infloww";
 import type { ControlId } from "@/lib/fanvueControls";
 import type { MeResp } from "@/lib/fanvueReads";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { useManagerControl } from "@/lib/useManagerControl";
 
 import { ControlButton } from "./ControlButton";
@@ -30,14 +30,14 @@ export function FanvueProfile() {
 }
 
 function Identity({ me, accountId }: { me: MeResp; accountId: string }) {
-  const header = proxyImage(me.header, accountId);
+  const header = proxyImage(me.header, accountId, null, thumbWidth(780));
   return (
     <>
       <div className="-mx-6 -mt-5 h-24 bg-bg-elev-2 lg:h-32">
         {header && <img src={header} alt="" className="size-full object-cover" />}
       </div>
       <div className="-mt-8 flex flex-wrap items-end justify-between gap-3">
-        <FanvueAvatar src={proxyImage(me.avatar, accountId)} name={me.name ?? me.username ?? ""}
+        <FanvueAvatar src={proxyImage(me.avatar, accountId, null, thumbWidth(64), "cover")} name={me.name ?? me.username ?? ""}
           className="size-16 border-4 border-bg-elev-1 text-[16px]" />
         <InventoryLink pattern="/myprofile/edit" className="text-[13px] text-accent hover:text-accent-hover">Edit profile</InventoryLink>
       </div>

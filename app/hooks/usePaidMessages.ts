@@ -52,6 +52,7 @@ export interface PaidMessagesPage {
   next_before_id: number | null;
   next_before_sent_at: string | null;
   next?: CellCursor | null;
+  failedCells?: string[];
 }
 
 export interface PaidMessagesCursor {
@@ -135,7 +136,7 @@ export function usePaidMessages(params: UsePaidMessagesParams) {
     queryFn: ({ pageParam }) => cellMode() && !params.account_id
       ? pagedAcrossCells<PaidMessageRow>("/admin/paid-messages", PAID_MESSAGES,
         new URLSearchParams(buildPaidMessagesQuery(params, null)), pageParam as CellCursor | null)
-        .then(({ rows, next }) => ({ rows, next, next_before_id: null, next_before_sent_at: null }))
+        .then(({ rows, next, failedCells }) => ({ rows, next, next_before_id: null, next_before_sent_at: null, ...(failedCells ? { failedCells } : {}) }))
       : relay.get<PaidMessagesPage>(
         `/admin/paid-messages?${buildPaidMessagesQuery(params, pageParam as PaidMessagesCursor | null)}`,
       ),

@@ -600,7 +600,7 @@ def case_the_list_counts_recipients_and_cancel_and_resume_work():
         row = got["runs"][0]
         assert row["id"] == run["id"] and row["total"] == 30, row
         assert row["counts"] == {"sent": 10, "pending": 20}, row["counts"]
-        assert got["max_recipients"] == 5000 and got["hourly_rate"] == 300, got
+        assert got["max_recipients"] == 34_560 and got["hourly_rate"] == 1440, got
         async with get_session() as s:
             await s.execute(sa.delete(ScheduledJob).where(ScheduledJob.kind == pm.KIND))
         assert OWNER_A.get(ROUTE, params={"account_id": CREATOR_A}).json()["runs"][0]["stalled"]
@@ -720,6 +720,29 @@ def case_the_migration_is_on_the_single_head_and_round_trips():
         assert {"priority_mass_runs", "priority_mass_recipients"} <= tables(), tables()
     finally:
         engine.dispose()
+
+
+def case_priority_mass_uses_dm_gap_spacing():
+    _clear_runs()
+    fake = FakeOF(fans=[801])
+    seen_gaps: list[float | None] = []
+
+    async def go():
+        _use_fake(fake)
+
+        async def _capture(account_id, fn, **kw):
+            seen_gaps.append(kw.get("min_gap_s"))
+            return await _REAL_PACED(account_id, fn, **{**kw, "min_gap_s": 0.0, "pause_s": 0.0})
+
+        prev = executor.of_write_paced
+        executor.of_write_paced = _capture
+        try:
+            OWNER_A.post(ROUTE, json=_body(text="pace check"))
+            await executor.run_once(CREATOR_A, pm.KIND)
+        finally:
+            executor.of_write_paced = prev
+        assert seen_gaps == [pm.DM_GAP_S] and pm.DM_GAP_S == 2.5, seen_gaps
+    _sandboxed(go)
 
 
 _harness.run()

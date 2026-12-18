@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { relay, type OFMedia, type OFMessage, type OFUserMini } from "@/lib/relay";
 import { THREAD_BOX } from "@/lib/ofMirrorDataChats";
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { duration, fill, make, nameOf, setAttr, setAvatar, setText, track } from "@/lib/ofMirrorDom";
 import { message, note } from "@/lib/ofMirrorWrites";
 import { fanIdFromParam } from "@/lib/fanId";
@@ -151,7 +152,7 @@ function galleryTile(tpls: Record<string, Element>, m: ThreadMessage, chat: stri
   el.setAttribute("href", href);
   el.setAttribute("target", "_top");
   const img = el.querySelector<HTMLImageElement>("img.b-photos__item__img");
-  if (pic) img?.setAttribute("src", ctx.img(pic));
+  if (pic) img?.setAttribute("src", ctx.img(pic, 180, "cover"));
   else if (img) {
     const ph = doc.createElement("div");
     ph.className = img.className;
@@ -177,7 +178,7 @@ function galleryTile(tpls: Record<string, Element>, m: ThreadMessage, chat: stri
 
 export interface GalleryContext {
   doc: Document;
-  img: (u: string) => string;
+  img: MirrorImg;
   fan: OFUserMini | null;
   me: OFUserMini | null;
   listQuery: string;

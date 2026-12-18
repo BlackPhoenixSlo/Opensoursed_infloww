@@ -75,7 +75,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-it("merges selected Creator revenue in Cells and fails the read if a selected Cell fails", async () => {
+it("merges selected Creator revenue in Cells and degrades partially with failedCells if a selected Cell fails", async () => {
   const marker = document.createElement("meta");
   marker.name = "oi-cells";
   document.head.append(marker);
@@ -112,7 +112,11 @@ it("merges selected Creator revenue in Cells and fails the read if a selected Ce
     });
     fail = true;
     await act(async () => { await client.invalidateQueries({ queryKey: selected }); });
-    expect(client.getQueriesData({ queryKey: selected }).every(([key]) => client.getQueryState(key)?.status === "error")).toBe(true);
+    await waitFor(() => {
+      const current = client.getQueriesData<{ rows: typeof KIND_ROWS; failedCells?: string[] }>({ queryKey: selected });
+      expect(current.some(([, data]) => data?.failedCells?.includes("s03") && data.rows.some((r) => r.kind === "subscription" && r.net_cents === 12000))).toBe(true);
+    });
+    expect(screen.getByText(/Partial data · s03 unavailable/)).toBeTruthy();
   } finally {
     cleanup();
     forgetCellMap();

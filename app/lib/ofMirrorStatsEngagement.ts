@@ -1,6 +1,7 @@
 "use client";
 
 
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { viewDuration } from "@/lib/ofMirrorChart";
 import { plain } from "@/lib/ofMirrorData";
 import { valid } from "@/lib/ofMirrorDom";
@@ -63,7 +64,7 @@ interface TopRowPost extends TopPostItem {
 }
 const POSTS_COLUMN: Record<PostsBy, string> = { purchases: "Tips", tips: "Tips", views: "Likes", likes: "Likes", comments: "Comments" };
 
-export function applyEngagementPosts(doc: Document, data: StatsData, p: Period, by: PostsBy, img: ((u: string) => string) | undefined, v3 = false) {
+export function applyEngagementPosts(doc: Document, data: StatsData, p: Period, by: PostsBy, img: MirrorImg | undefined, v3 = false) {
   pickTabs(doc, "by", by);
   setText(doc, doc.querySelector("[data-oi-posts-col]"), ` ${POSTS_COLUMN[by]} `);
   const items = listOf<TopRowPost>(data.postsTop);
@@ -102,7 +103,7 @@ export function applyEngagementPosts(doc: Document, data: StatsData, p: Period, 
     const stat = el("div", "b-top-statistic");
     const sb = el("div", "b-top-statistic__body");
     const thumb = post.media?.[0]?.files?.thumb?.url;
-    const src = thumb && img ? img(thumb) : "";
+    const src = thumb && img ? img(thumb, 80, "cover") : "";
     const pic = el("div", `b-top-statistic__img${src ? "" : " b-top-statistic__img--placeholder"}`);
     if (src) {
       const image = el("img") as HTMLImageElement;

@@ -42,6 +42,7 @@ platform_refused = relay_shim.refusing_marker("platform_blocked", FanvueUnsuppor
 class FanvueShimClient(ChatsMixin, DmMixin, EarningsMixin, MassMixin, ListsMixin, NotesMixin, PromosMixin,
                        SubscribersMixin, VaultMixin):
     LIST_PAGE = None
+    LIST_ADD_BATCH = 100
     LACK_GATED = {**EarningsMixin.LACK_GATED, "user_posts": "WALL_MEDIA", "create_promo": "PROMOTION_TYPE"}
     timeout_s = 30
 

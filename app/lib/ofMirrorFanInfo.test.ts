@@ -19,14 +19,14 @@ const render = (html: string | null, u: StatementUser | null) => {
 
 describe("fan link in a statements description", () => {
   it.each([
-    ["active fan: blue link, the rest plain", 'Subscription from <a href="https://onlyfans.com/fanone">Fan One</a>', ACTIVE, "Subscription from Fan One", false, [["https://onlyfans.com/fanone", "1", "Fan One"]]],
-    ["deleted fan (OF's span form): grey link", "Payment for message from <span>Fan Two</span>", DELETED, "Payment for message from Fan Two", true, [["https://onlyfans.com/fantwo", "2", "Fan Two"]]],
-    ["inactive fan: grey link", "Tip from <span>Fan Three</span> on a post", INACTIVE, "Tip from Fan Three on a post", true, [["https://onlyfans.com/fanthree", "3", "Fan Three"]]],
+    ["active fan: blue link, the rest plain", 'Subscription from <a href="https://onlyfans.com/fanone">Fan One</a>', ACTIVE, "Subscription from Fan One", false, [["/of-manager/profile?user=fanone", "1", "Fan One"]]],
+    ["deleted fan (OF's span form): grey link", "Payment for message from <span>Fan Two</span>", DELETED, "Payment for message from Fan Two", true, [["/of-manager/profile?user=fantwo", "2", "Fan Two"]]],
+    ["inactive fan: grey link", "Tip from <span>Fan Three</span> on a post", INACTIVE, "Tip from Fan Three on a post", true, [["/of-manager/profile?user=fanthree", "3", "Fan Three"]]],
     ["no user: plain text", 'Subscription from <a href="https://onlyfans.com/fanone">Fan One</a>', null, "Subscription from Fan One", false, []],
-    ["name only in the text: still linked", "Tip from Fan One, thanks", ACTIVE, "Tip from Fan One, thanks", false, [["https://onlyfans.com/fanone", "1", "Fan One"]]],
+    ["name only in the text: still linked", "Tip from Fan One, thanks", ACTIVE, "Tip from Fan One, thanks", false, [["/of-manager/profile?user=fanone", "1", "Fan One"]]],
     ["the fan's name nowhere: plain text", "Payout", ACTIVE, "Payout", false, []],
-    ["a nameless fan: OF's own mark", "Tip from <span>Someone</span>", { id: 5, isDeleted: true }, "Tip from Someone", true, [["https://onlyfans.com/u5", "5", "Someone"]]],
-    ["XSS in the name stays text", "Tip from <a href=\"https://onlyfans.com/evil\">&lt;img src=x onerror=alert(1)&gt;</a><script>alert(1)</script>", XSS, "Tip from <img src=x onerror=alert(1)>alert(1)", false, [["https://onlyfans.com/evil", "4", "<img src=x onerror=alert(1)>"]]],
+    ["a nameless fan: OF's own mark", "Tip from <span>Someone</span>", { id: 5, isDeleted: true }, "Tip from Someone", true, [["/of-manager/profile?user=5", "5", "Someone"]]],
+    ["XSS in the name stays text", "Tip from <a href=\"https://onlyfans.com/evil\">&lt;img src=x onerror=alert(1)&gt;</a><script>alert(1)</script>", XSS, "Tip from <img src=x onerror=alert(1)>alert(1)", false, [["/of-manager/profile?user=evil", "4", "<img src=x onerror=alert(1)>"]]],
     ["XSS name with no mark stays text", "Tip from <img src=x onerror=alert(1)>", XSS, "Tip from", false, []],
   ] as const)("%s", (_, html, u, text, grey, links) => {
     const h = render(html, u);
@@ -34,7 +34,7 @@ describe("fan link in a statements description", () => {
     expect(h.classList.contains("m-disabled-username")).toBe(grey);
     expect([...h.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.getAttribute("data-oi-fan-info"), a.textContent])).toEqual(links);
     expect(h.querySelectorAll("img, script")).toHaveLength(0);
-    for (const a of h.querySelectorAll("a")) expect([a.getAttribute("target"), a.getAttribute("rel"), a.firstElementChild?.tagName]).toEqual(["_blank", "noopener noreferrer", "SPAN"]);
+    for (const a of h.querySelectorAll("a")) expect([a.getAttribute("target"), a.getAttribute("rel"), a.firstElementChild?.tagName]).toEqual(["_top", null, "SPAN"]);
   });
 
   it("splits around the fan's own mark, not another link", () => {

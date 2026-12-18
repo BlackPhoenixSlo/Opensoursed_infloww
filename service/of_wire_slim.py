@@ -13,7 +13,12 @@ _USER_LIST_KEYS = (
     "subscribedOn", "subscribedBy", "subscribedOnExpire", "subscribedOnExpiredNow",
     "subscribedByExpire", "subscribedIsExpiredNow",
 )
-_USER_PROFILE_KEYS = _USER_LIST_KEYS
+_USER_PROFILE_KEYS = _USER_LIST_KEYS + (
+    "header", "about", "rawAbout", "location", "website", "wishlist",
+    "postsCount", "mediasCount", "photosCount", "videosCount",
+    "favoritedCount", "subscribersCount", "subscribePrice",
+    "isPerformer", "canChat", "isFree",
+)
 _SUB_ON_DATA_KEYS = (
     "price", "newPrice", "regularPrice", "subscribePrice", "subscribeAt",
     "expiredAt", "renewedAt", "status", "isMuted", "unsubscribeReason",

@@ -26,7 +26,7 @@ export const LOAD_FAILED_LINE = "Couldn't load the login — reload the page.";
 export function PlatformSync() {
   const pathname = usePathname() ?? "/";
   const router = useRouter();
-  const { data, isSuccess, isPlaceholderData } = useAccounts();
+  const { data, isSuccess, isPlaceholderData, isFetchedAfterMount } = useAccounts();
   const accounts = data?.accounts;
   const { scope, setScope } = useScope();
   const hydrated = useScopeHydrated();
@@ -63,6 +63,15 @@ export function PlatformSync() {
     }
     setPlatform(owner);
   }, [pathname, creator, loaded]);
+
+  const goneChecked = useRef(false);
+  useEffect(() => {
+    if (goneChecked.current || !hydrated || !loaded || !isFetchedAfterMount) return;
+    goneChecked.current = true;
+    if (scope.kind === "model" && ![...loaded, ...(data?.watchers ?? [])].some((a) => a.id === scope.accountId)) {
+      setScope({ kind: "all" });
+    }
+  }, [hydrated, loaded, isFetchedAfterMount, data, scope, setScope]);
 
   useEffect(() => {
     const now = getPlatform();

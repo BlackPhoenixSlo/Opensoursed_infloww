@@ -5,7 +5,7 @@ import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { chatListAccountKey } from "@/hooks/useChatList";
 import { QueryClient } from "@tanstack/react-query";
 import { relay, RelayError, STALE_CELL_GEN_EVENT } from "./relay";
-import { askCells, creatorAndControl, currentCellMap, eachCell, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useInboxCellStatus } from "./cellMap";
+import { askCells, CELL_FANOUT_TIMEOUT_MS, creatorAndControl, currentCellMap, eachCell, forgetCellMap, loadCellMap, perRelay, refreshCellMap, setStreamGrey, useInboxCellStatus } from "./cellMap";
 import { fetchAccounts, ownerAccountsQuery, type AccountsResp } from "./ownerAccounts";
 import type { CellMap } from "./cellInbox";
 import { routeOf } from "./cellRoute";
@@ -526,5 +526,25 @@ describe("single-Creator audit", () => {
     });
     const got = mergeAudit(parts, 0, 50).value.actions.map((a) => [a.cell, a.action]);
     expect(got).toEqual([["s02", "POST /api/of/v2/chats/1/messages"], ["s01", "clock.in"]]);
+  });
+
+  it("perRelay bounds a hanging Cell at CELL_FANOUT_TIMEOUT_MS so settings/audit tabs do not hang", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.appendChild(meta);
+    resetCellFlagForTests();
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(relay, "get").mockResolvedValue({ ...MAP, control: "s01" });
+      const pending = perRelay((cellId) => (cellId === "s03" ? new Promise<string>(() => {}) : Promise.resolve(`ok:${cellId}`)));
+      await vi.advanceTimersByTimeAsync(CELL_FANOUT_TIMEOUT_MS + 100);
+      const parts = await pending;
+      expect(parts.filter((p) => p.ok).map((p) => p.cell).sort()).toEqual(["s01", "s02"]);
+      expect(parts.filter((p) => !p.ok).map((p) => p.cell)).toEqual(["s03"]);
+    } finally {
+      vi.useRealTimers();
+      meta.remove();
+      resetCellFlagForTests();
+    }
   });
 });

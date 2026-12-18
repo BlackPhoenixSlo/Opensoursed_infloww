@@ -1,6 +1,7 @@
 "use client";
 
 
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { NOT_YET } from "@/lib/ofMirrorWrites";
 import { applyMore, clock, dayOf, dropClass, fill, make, plain, stamp, track, valid, type MorePages } from "@/lib/ofMirrorDom";
 import { fullDay, wallClock } from "@/lib/ofMirrorFeedsShared";
@@ -178,7 +179,7 @@ export interface PastStream {
   startedAt?: string;
 }
 
-export function applyPastStreams(doc: Document, streams: PastStream[], img: (u: string) => string) {
+export function applyPastStreams(doc: Document, streams: PastStream[], img: MirrorImg) {
   const thumbs = doc.querySelector(".b-s-dashboard__thumbs");
   const shown = streams.filter((s) => s.media);
   if (!thumbs || !shown.length) return;
@@ -196,7 +197,7 @@ export function applyPastStreams(doc: Document, streams: PastStream[], img: (u: 
     holder.dataset.oiData = "";
     const preview = built("div", "b-s-dashboard__thumb-holder_preview m-default-bg", holder);
     const thumb = s.media?.files?.thumb?.url;
-    if (thumb) built("img", "", preview).setAttribute("src", img(thumb));
+    if (thumb) built("img", "", preview).setAttribute("src", img(thumb, 220, "cover"));
     const stats = built("button", "g-btn m-rounded", built("div", "b-s-dashboard__btn w-100 text-center", preview), " View stats ");
     stats.setAttribute("type", "button");
     stats.setAttribute("disabled", "disabled");

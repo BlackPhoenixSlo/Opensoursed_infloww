@@ -5,6 +5,7 @@ import type { OFUserMini } from "@/lib/relay";
 import { stillUrl } from "@/lib/ofMedia";
 import { NOT_YET } from "@/lib/ofMirrorWrites";
 import { drawPostCard, stampMedia, viewerItems, visibleMedia, type CardViewer } from "@/lib/ofMirrorPostCard";
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { applyMore, clock, dayOf, fill, fillGrid, linkUser, make, otherAvatar, photoGrid, plain, setOfText, stamp, track, userHref, valid, type MorePages } from "@/lib/ofMirrorDom";
 import { fullDay, type MirrorPost } from "@/lib/ofMirrorFeedsShared";
 
@@ -28,7 +29,7 @@ export function feedTime(at: Date, now = new Date()): string {
   return at.getFullYear() === now.getFullYear() ? dayOf(at) : fullDay(at);
 }
 
-export function applyProfileMedia(doc: Document, posts: MirrorPost[], img: (u: string) => string) {
+export function applyProfileMedia(doc: Document, posts: MirrorPost[], img: MirrorImg) {
   const { views, tiles } = photoGrid(doc);
   const tpl = tiles.find((t) => t.matches("a.b-photos__item[at-attr='photo_item']"));
   if (!views.length || !tpl) return;
@@ -39,7 +40,7 @@ export function applyProfileMedia(doc: Document, posts: MirrorPost[], img: (u: s
     delete el.dataset.oiData;
     const still = stillUrl(visibleMedia(p)[0]);
     const pic = el.querySelector("img.b-photos__item__img");
-    if (still) pic?.setAttribute("src", img(still));
+    if (still) pic?.setAttribute("src", img(still, 180, "cover"));
     else pic?.remove();
     stampMedia(el, viewerItems(visibleMedia(p), img));
     const n = p.mediaCount ?? p.media?.length ?? 0;
@@ -51,7 +52,7 @@ export function applyProfileMedia(doc: Document, posts: MirrorPost[], img: (u: s
   fillGrid(doc, views, els);
 }
 
-function postRows(doc: Document, tpl: Element, posts: MirrorPost[], img: (u: string) => string, viewer: (p: MirrorPost) => CardViewer): HTMLElement[] {
+function postRows(doc: Document, tpl: Element, posts: MirrorPost[], img: MirrorImg, viewer: (p: MirrorPost) => CardViewer): HTMLElement[] {
   return posts.map((p, i) => {
     const el = make(tpl);
     el.style.removeProperty("display");
@@ -82,7 +83,7 @@ function postRows(doc: Document, tpl: Element, posts: MirrorPost[], img: (u: str
     }
     const still = stillUrl(visibleMedia(p)[0]);
     if (still) {
-      for (const pic of el.querySelectorAll(".post_media img.b-post__media__img, .post_media .b-post__media-bg img")) pic.setAttribute("src", img(still));
+      for (const pic of el.querySelectorAll(".post_media img.b-post__media__img, .post_media .b-post__media-bg img")) pic.setAttribute("src", img(still, 480));
       el.querySelector(".post_media__loading")?.remove();
     } else {
       el.querySelector(".post_media")?.remove();
@@ -107,21 +108,29 @@ function postRows(doc: Document, tpl: Element, posts: MirrorPost[], img: (u: str
   });
 }
 
-function postDate(el: Element, id: unknown, username: string | null | undefined) {
+function postDate(el: Element, id: unknown, username: string | null | undefined, own = false) {
   const a = el.querySelector(".b-post__date");
   if (!a || !username || id == null) return;
-  a.setAttribute("href", `https://onlyfans.com/${encodeURIComponent(String(id))}/${encodeURIComponent(username)}`);
-  a.setAttribute("target", "_blank");
-  a.setAttribute("rel", "noopener noreferrer");
+  a.setAttribute("href", own ? "/of-manager/profile" : `/of-manager/profile?user=${encodeURIComponent(username)}`);
+  a.setAttribute("target", "_top");
+  a.removeAttribute("rel");
   a.removeAttribute("aria-disabled");
   a.removeAttribute("title");
 }
 
-export function applyPosts(doc: Document, posts: MirrorPost[], img: (u: string) => string, username?: string | null, more?: MorePages) {
+export function applyPosts(doc: Document, posts: MirrorPost[], img: (u: string) => string, username?: string | null, more?: MorePages, own = true, subscribed = false) {
   const rows = [...doc.querySelectorAll<HTMLElement>(".user_posts .vue-recycle-scroller__item-view")].filter((r) => r.querySelector("div.b-post"));
   if (!rows.length) return;
-  const els = postRows(doc, rows[0], posts, img, () => ({ own: true, subscribed: false }));
-  els.forEach((el, i) => postDate(el, posts[i].id, username));
+  const els = postRows(doc, rows[0], posts, img, () => ({ own, subscribed }));
+  els.forEach((el, i) => {
+    postDate(el, posts[i].id, username, own);
+    if (!own) {
+      el.querySelector(".b-post__labels-controls")?.remove();
+      sendTip(el.querySelector(".b-post__tools__item.m-with-text-button button"));
+      el.querySelector("div.b-post")?.classList.remove("m-from-me");
+      if (username) el.dataset.oiUsername = username;
+    }
+  });
   fill(doc, rows, els);
   const wall = rows[0].closest(".user_posts");
   if (more && wall && posts.length) applyMore(doc, wall, more);
@@ -154,7 +163,7 @@ function authoredRows(doc: Document, tpl: Element, posts: MirrorPost[], authors:
     const href = me === undefined ? null : userHref({ id, username: a?.username }, me);
     if (href) linkUser(links, href);
     else for (const link of links) link.setAttribute("href", "#");
-    postDate(el, posts[i].id, a?.username);
+    postDate(el, posts[i].id, a?.username, ownPost(posts[i]));
     el.querySelector(".b-post__date-remaining")?.remove();
     if (!ownPost(posts[i])) {
       el.querySelector(".b-post__labels-controls")?.remove();

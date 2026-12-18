@@ -322,9 +322,19 @@ describe("Home", () => {
     expect(within(card("Profile")).getByText("Serena Holt")).toBeInTheDocument();
     expect(within(card("Profile")).getByText("@serenaholt")).toBeInTheDocument();
     expect(within(card("Notifications")).getByText("Marcus D. sent a tip")).toBeInTheDocument();
-    expect(within(card("Notifications")).getByLabelText("Unread notifications")).toHaveTextContent("6");
+    expect(await within(card("Notifications")).findByLabelText("Unread notifications")).toHaveTextContent("6");
     expect(reads("fv-a").payoutStats).toHaveBeenCalledWith({ startDate: "2026-11-24", endDate: "2026-11-30" });
     expect(within(card("Earnings")).queryByText(/sync is paused/)).toBeNull();
+  });
+
+  it("home notifications uses inline counts and skips notificationCount", async () => {
+    const base = await fixtureFanvueReads().notifications({ limit: 5 });
+    const counts = await fixtureFanvueReads().notificationCount();
+    tweaks["fv-a"] = { notifications: async () => ({ ...base, counts }) };
+    await openRoute();
+    expect(await within(card("Notifications")).findByLabelText("Unread notifications")).toHaveTextContent(String(counts.all));
+    expect(reads("fv-a").notifications).toHaveBeenCalledWith({ limit: 5, include_counts: 1 });
+    expect(reads("fv-a").notificationCount).not.toHaveBeenCalled();
   });
 
   it("a paused earnings feed for this Creator says so on the earnings card", async () => {

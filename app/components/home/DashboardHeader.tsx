@@ -16,7 +16,8 @@ import { EmployeeSalesChart } from "./EmployeeSalesChart";
 import { PartialMark } from "./PartialMark";
 import { oneCurrency, type OneCurrency } from "./oneCurrency";
 import { type Channel, TILE_ICON } from "./tileIcons";
-import { acrossCells, mergePerEmployee } from "@/lib/cellStats";
+import { PartialCells } from "@/components/ui/PartialCells";
+import { acrossCellsPartial, type CellPartial, mergePerEmployee } from "@/lib/cellStats";
 import { mergeReportRevenue, type ReportRevResp, type ReportRevRow } from "@/lib/cellReads";
 import { utcOffsetLabel } from "@/lib/utcOffset";
 import { cn } from "@/lib/utils";
@@ -278,7 +279,7 @@ export function EmployeeSalesCard() {
     queryKey: ["dashboard", "per-employee", "daily", from, to, tz],
     queryFn: async () => {
       const qs = new URLSearchParams({ from, to, include_series: "true", tz });
-      const res = await acrossCells<EmployeeSalesResp>(`/admin/stats/per-employee?${qs.toString()}`, mergePerEmployee);
+      const res = await acrossCellsPartial<EmployeeSalesResp>(`/admin/stats/per-employee?${qs.toString()}`, mergePerEmployee);
       if (!Array.isArray(res?.series)) throw new Error("the answer has no daily series");
       return res;
     },
@@ -293,6 +294,7 @@ export function EmployeeSalesCard() {
         </h2>
         <Info k="employeeSalesTip" />
       </div>
+      <PartialCells cells={sales.data?.failedCells} className="mb-2 text-xs" />
       <EmployeeSales sales={sales} ready={ready} tz={tz} />
     </IfCard>
   );
@@ -311,13 +313,13 @@ export default function DashboardHeader() {
     queryFn: () => {
       const qs = new URLSearchParams({ from, to, group_by: "kind", include_net: "true" });
       if (reversedOnly) qs.set("status", "reversed");
-      return acrossCells<ReportRevResp>(`/admin/stats/revenue?${qs.toString()}`, mergeReportRevenue);
+      return acrossCellsPartial<ReportRevResp>(`/admin/stats/revenue?${qs.toString()}`, mergeReportRevenue);
     },
     enabled: ready,
     staleTime: 30_000,
   });
-  const revenue = useQuery<ReportRevResp>(byKind(false));
-  const reversed = useQuery<ReportRevResp>(byKind(true));
+  const revenue = useQuery<ReportRevResp & CellPartial>(byKind(false));
+  const reversed = useQuery<ReportRevResp & CellPartial>(byKind(true));
 
   const referrals = useReferrals(dayIn(from, reportTz), dayIn(to, reportTz), null, ready);
   // Total shows without waiting on referrals (an OF read per Creator) and takes them in when they land.
@@ -393,6 +395,10 @@ export default function DashboardHeader() {
           {netMissingNote(netMissing, "Net")}
         </p>
       )}
+      <PartialCells
+        cells={[...new Set([...(revenue.data?.failedCells ?? []), ...(reversed.data?.failedCells ?? []), ...(referrals.data?.failedCells ?? [])])]}
+        className="mt-2 pl-6 text-xs"
+      />
     </IfCard>
   );
 }

@@ -2,7 +2,7 @@
 
 import type { RefObject } from "react";
 
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { nonBlank as str, swapMirrorText, useMirrorDoc, type MirrorDocArgs } from "@/lib/mirrorDoc";
 import type { OfMe } from "@/lib/ofMe";
 
@@ -35,9 +35,9 @@ export function prepareFanslyDoc(doc: Document, args: MirrorDocArgs<Me>): void {
   const name = str(me.name);
   swapMirrorText(doc, [doc.body], (t) => t.replace(PH_RE, (m) => (m === PH.username ? username : name) ?? m));
   const avatar = str(me.avatar);
-  if (avatar) for (const el of doc.querySelectorAll<HTMLElement>("[data-oi-avatar]")) setImage(el, proxyImage(avatar, accountId));
+  if (avatar) for (const el of doc.querySelectorAll<HTMLElement>("[data-oi-avatar]")) setImage(el, proxyImage(avatar, accountId, null, thumbWidth(136), "cover"));
   const header = str(me.header);
-  if (header) for (const el of doc.querySelectorAll<HTMLElement>("[data-oi-banner]")) setImage(el, proxyImage(header, accountId));
+  if (header) for (const el of doc.querySelectorAll<HTMLElement>("[data-oi-banner]")) setImage(el, proxyImage(header, accountId, null, thumbWidth(780)));
 }
 
 export function useFanslyDoc(ref: RefObject<HTMLIFrameElement | null>, src: string, accountId: string | null): void {

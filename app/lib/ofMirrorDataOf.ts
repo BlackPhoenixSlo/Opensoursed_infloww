@@ -52,6 +52,9 @@ export interface MirrorData {
   profileMedia?: MediaPost[];
   profileMediaStatus?: string | null;
   profile?: MirrorProfile;
+  profileUsername?: string | null;
+  profileOwn?: boolean;
+  profileSubscribed?: boolean;
   bookmarks?: MirrorPost[];
   queue?: QueueItem[];
   zone?: string;
@@ -117,6 +120,11 @@ export interface MirrorDataInputs {
   labels: Read;
   postRows: MirrorPost[] | undefined;
   me: string | null;
+  profileBase?: string | null;
+  profileUser?: OfMe | undefined;
+  profileUserStatus?: string | null | undefined;
+  viewingOther?: boolean;
+  profileHandle?: string | null;
   posts: Paged;
   ofMeStatus: string | null | undefined;
   photos: Read;
@@ -147,7 +155,7 @@ export interface MirrorDataInputs {
 }
 
 export function mirrorDataOf(inputs: MirrorDataInputs): MirrorData {
-  const { chat, list, label, parts, listQuery, chatList, loadMoreChats, pageIds, partners, knownUsers, detail, isPinnedPage, pinned, thread, isGallery, gTab, gallery, vault, vaultSearch, vaultPage, vaultMedia, vaultPages, vaultRead, lists, members, listPostRows, listPosts, need, template, postType, subscribers, fansType, labels, postRows, me, posts, ofMeStatus, photos, videos, ofMe, highlights, bookmarks, queue, zone, notifications, relatedUser, notificationCounts, newTags, pastStreams, transactions, payouts, referrals, statementsStatus, homeRows, home, meId, myStories, stories, streams, authorPages, promotions, events } = inputs;
+  const { chat, list, label, parts, listQuery, chatList, loadMoreChats, pageIds, partners, knownUsers, detail, isPinnedPage, pinned, thread, isGallery, gTab, gallery, vault, vaultSearch, vaultPage, vaultMedia, vaultPages, vaultRead, lists, members, listPostRows, listPosts, need, template, postType, subscribers, fansType, labels, postRows, me, profileBase = me, profileUser = inputs.ofMe, profileUserStatus = inputs.ofMeStatus, viewingOther = false, profileHandle = null, posts, ofMeStatus, photos, videos, ofMe, highlights, bookmarks, queue, zone, notifications, relatedUser, notificationCounts, newTags, pastStreams, transactions, payouts, referrals, statementsStatus, homeRows, home, meId, myStories, stories, streams, authorPages, promotions, events } = inputs;
   const pages = chatList.isPending || chatList.isPlaceholderData ? undefined : chatList.pages;
   const chatRows = pages && chatRowsOf(pages, pageIds, partners, knownUsers);
   const messages = isPinnedPage ? pinned.data : thread.data;
@@ -196,11 +204,14 @@ export function mirrorDataOf(inputs: MirrorDataInputs): MirrorData {
     labels: rowsOf<PostLabel>(labels.data),
     labelsStatus: status(labels),
     posts: postRows,
-    postsStatus: me ? feedStatus(posts, null) : ofMeStatus,
+    postsStatus: profileBase ? feedStatus(posts, null) : profileUserStatus,
     postsMore: morePages(posts),
     profileMedia: photoPosts && videoPosts ? [...photoPosts.map((p) => ({ ...p, _kind: "photo" as const })), ...videoPosts.map((p) => ({ ...p, _kind: "video" as const }))] : undefined,
-    profileMediaStatus: !me ? ofMeStatus : photos.isError ? message(photos.error) : videos.isError ? message(videos.error) : photos.isPending || videos.isPending ? null : undefined,
-    profile: ofMe ? { user: ofMe as ProfileUser, labels: rowsOf<PostLabel>(labels.data), highlights: rowsOf<Highlight>(highlights.data) } : undefined,
+    profileMediaStatus: !profileBase ? profileUserStatus : photos.isError ? message(photos.error) : videos.isError ? message(videos.error) : photos.isPending || videos.isPending ? null : undefined,
+    profile: profileUser ? { user: profileUser as ProfileUser, labels: viewingOther ? [] : rowsOf<PostLabel>(labels.data), highlights: rowsOf<Highlight>(highlights.data), other: viewingOther || undefined, handle: viewingOther ? (profileHandle ?? profileUser.username ?? null) : null } : undefined,
+    profileUsername: profileUser?.username ?? null,
+    profileOwn: !viewingOther,
+    profileSubscribed: !!profileUser?.subscribedBy,
     bookmarks: rowsOf<MirrorPost>(bookmarks.data),
     queue: rowsOf<QueueItem>(queue.data),
     zone,

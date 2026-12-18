@@ -776,9 +776,12 @@ def case_the_money_strip_shows_only_amounts_the_seeded_earnings_hold():
 
 
 def case_the_count_reads_only_the_newest_100_notifications():
+    import relay_cache
+
     for i in range(150):
         FAKE.add_notification(B, f"00000000-0000-4000-8000-00044000{i:04x}",
                               datetime(2030, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=i), 10, is_read=False)
+    relay_cache.invalidate("notifications_count", B)
     n = len(FAKE.requests)
     got = _ok(_get("/api/of/v2/users/notifications/count", B, HTTP_B))
     assert got["all"] == got["subscribed"] == 100, got
@@ -928,6 +931,20 @@ def case_manager_notifications_open_walks_feed_and_counts_once():
     paths = [r["path"] for r in FAKE.requests[n:]]
     assert paths.count("/v1/notifications") == 1, paths
     assert feed == {"list": [row for row in NOTES["list"] if row["type"] == "tip"], "hasMore": False}
+    assert counts == COUNT
+
+
+def case_inline_notification_counts_seeds_the_count_cache():
+    import relay_cache
+
+    relay_cache.invalidate("notifications", A)
+    relay_cache.invalidate("notifications_count", A)
+    n = len(FAKE.requests)
+    feed = _ok(_get("/api/of/v2/users/notifications", limit=5, include_counts="true"))
+    counts = _ok(_get("/api/of/v2/users/notifications/count"))
+    paths = [r["path"] for r in FAKE.requests[n:]]
+    assert paths.count("/v1/notifications") == 1, paths
+    assert feed["counts"] == COUNT
     assert counts == COUNT
 
 

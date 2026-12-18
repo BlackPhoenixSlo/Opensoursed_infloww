@@ -1396,8 +1396,8 @@ include or exclude.
 **Prerequisites:** a working OnlyFans session.
 
 **Caveats:**
-- Slow by design: one send every 11 seconds per creator, about 300 fans an
-  hour, and at most 5,000 fans per run.
+- Paced at most one send every 2.5 seconds per creator (up to 1,440 fans an
+  hour, max 34,560 fans per run).
 - Left out on the way: fans outside an include-only audience, the hard skip
   list, the blacklist, fans we messaged or nudged in the last 6 hours or who
   messaged us in the last 2, MASSdmEXCLUDE, fans a queued send is about to

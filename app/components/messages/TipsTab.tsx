@@ -9,6 +9,7 @@ import TipRow from "@/components/messages/TipRow";
 import InfiniteListFooter from "@/components/messages/InfiniteListFooter";
 import { buildTipsListQuery, useTipsList } from "@/hooks/useTipsList";
 import { cn } from "@/lib/utils";
+import { PartialCells } from "@/components/ui/PartialCells";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 
 interface Props {
@@ -40,6 +41,10 @@ export default function TipsTab({ from, to, presetFanQuery }: Props) {
     () => (q.data?.pages ?? []).flatMap((p) => p.rows),
     [q.data],
   );
+  const failedCells = useMemo(
+    () => [...new Set((q.data?.pages ?? []).flatMap((p) => p.failedCells ?? []))],
+    [q.data],
+  );
 
   return (
     <div className="space-y-3">
@@ -64,6 +69,8 @@ export default function TipsTab({ from, to, presetFanQuery }: Props) {
           />
         </div>
       </div>
+
+      <PartialCells cells={failedCells} className="text-xs" />
 
       {q.isError && (
         <div className="p-4 text-sm text-err border border-err/30 bg-err/10 rounded-xl">

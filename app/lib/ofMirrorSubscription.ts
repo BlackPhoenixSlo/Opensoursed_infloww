@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
 import { useOfmNewWrites } from "@/lib/ofMirrorNewWrites";
 import { relay } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { plain } from "@/lib/ofMirrorData";
 import { fillSlot, make, setAvatar, valid } from "@/lib/ofMirrorDom";
 import { onOffer, promotionTitle, type Promotion } from "@/lib/ofMirrorFeedsStrip";
@@ -753,7 +753,7 @@ export function useOfSubscription(frameRef: RefObject<HTMLIFrameElement | null>,
       unbind?.();
       const doc = frame.contentDocument;
       if (!doc?.body) return;
-      applySubscription(doc, page, data, me, newWrites, (u) => proxyImage(u, accountId), trialView.tab === "shared", settings.data, trackingShared);
+      applySubscription(doc, page, data, me, newWrites, (u) => proxyImage(u, accountId, null, thumbWidth(50), "cover"), trialView.tab === "shared", settings.data, trackingShared);
       const unbindRows = bindSubscription(doc, handlers(doc));
       const unbindSort = bindTrackingSort(doc, page, JSON.parse(trackingKey) as TrackingView, accountId ? (href) => router.push(href) : null, share);
       unbind = () => {

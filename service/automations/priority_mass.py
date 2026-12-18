@@ -36,8 +36,9 @@ from side_effect_gate import (
 log = logging.getLogger("of-relay.automation.priority_mass")
 
 KIND = "priority_mass"
-MAX_RECIPIENTS = 5_000
-HOURLY_RATE = 300
+MAX_RECIPIENTS = 34_560
+DM_GAP_S = 2.5
+HOURLY_RATE = 1440
 _SEND_PURPOSE = "gated"
 _LEG = 10
 _LEG_BUDGET_S = 180
@@ -442,7 +443,7 @@ async def _leg(run: PriorityMassRun, gated: bool) -> dict:
                             f, t, price=price, locked_text=bool(run.locked_text and price),
                             media_files=media, previews=previews or None),
                         body={"text": t, "price": price, "media": media, "previews": previews}),
-                    send_purpose=_SEND_PURPOSE, tries=1, dm=True)
+                    send_purpose=_SEND_PURPOSE, min_gap_s=DM_GAP_S, tries=1, dm=True)
             except Exception as exc:  # noqa: BLE001
                 if reason := send_ops.refusal_reason(exc):
                     await _set_recipient(rid, fid, PENDING)

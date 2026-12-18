@@ -3,7 +3,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { acrossCells } from "@/lib/cellStats";
+import { acrossCellsPartial, type CellPartial } from "@/lib/cellStats";
 import { mergeByAccount } from "@/lib/cellReads";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -53,10 +53,10 @@ function browserTz(): string {
 }
 
 export function useAutoFollowStats() {
-  return useQuery<{ rows: AutoFollowStatsRow[] }>({
+  return useQuery<{ rows: AutoFollowStatsRow[] } & CellPartial>({
     queryKey: [STATS],
     queryFn: () =>
-      acrossCells<{ rows: AutoFollowStatsRow[] }>(
+      acrossCellsPartial<{ rows: AutoFollowStatsRow[] }>(
         `/admin/auto-follow/stats?tz=${encodeURIComponent(browserTz())}`, mergeByAccount, BG_CTX),
     refetchOnWindowFocus: false,
   });

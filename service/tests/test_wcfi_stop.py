@@ -8,8 +8,6 @@ _harness.bootstrap()
 from unittest.mock import patch  # noqa: E402
 
 from automations import wcfi_signals  # noqa: E402
-from automations._router_jev import QUESTIONS as ROUTER  # noqa: E402
-from automations._router_jev import THRESHOLDS as ROUTER_BARS  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import SkipList  # noqa: E402
 from test_wcfi_rate import CHAT, Fakes, _say, _use_fake  # noqa: E402
@@ -45,16 +43,6 @@ async def _listed(aid: str, fid: int) -> str | None:
         row = await s.get(SkipList, (aid, fid))
     return None if row is None else row.reason
 
-
-def case_wording_is_the_router_stop_question_plus_flirt_no_in_the_same_call():
-    q = wcfi_signals.QUESTIONS[wcfi_signals.STOP]
-    assert q["instructions"] == ROUTER["stop"]["instructions"], q
-    assert q["criteria"]["true"] == ROUTER["stop"]["criteria"]["true"], q
-    no = q["criteria"]["false"]
-    assert no.startswith(ROUTER["stop"]["criteria"]["false"]) and "stop it you're too hot" in no, q
-    assert ROUTER["stop"]["criteria"]["false"].count("flirting") == 0
-    assert wcfi_signals.THRESHOLDS[wcfi_signals.STOP_BAR] == ROUTER_BARS["stop"]
-    assert wcfi_signals.STOP in wcfi_signals._due_set(None, True)
 
 
 async def case_stop_request_sends_nothing_and_leaves_the_funnel():

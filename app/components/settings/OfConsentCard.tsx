@@ -15,6 +15,13 @@ function ConsentControls({ accountId }: { accountId: string }) {
   const q = useOfConsent(accountId);
   const setM = useSetOfConsent();
   const d = q.data;
+  if (q.isError) {
+    return (
+      <p role="alert" className="rounded-lg border border-err/30 bg-err/10 p-3 text-xs text-err">
+        Could not load OnlyFans consent setting: {q.error.message}
+      </p>
+    );
+  }
   if (!d) return null;
   const ch = d.changed;
   return (

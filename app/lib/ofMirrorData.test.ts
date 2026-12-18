@@ -323,7 +323,7 @@ describe("applyData", () => {
     for (const c of cards) expect(c.textContent).not.toMatch(PLACEHOLDER);
     expect(cards.map((c) => c.querySelector(".b-list-titles a")?.getAttribute("href"))).toEqual(Array(2).fill("/of-manager/collections/user-lists/list?list=31"));
     expect(cards.map((c) => [...c.querySelectorAll(".b-fans__item__header > a.g-avatar, a.b-username, a.g-user-realname__wrapper")].map((a) => `${a.getAttribute("href")} ${a.getAttribute("target")} ${a.getAttribute("rel")}`))).toEqual(
-      ["delta", "echo"].map((h) => Array(3).fill(`https://onlyfans.com/${h} _blank noopener noreferrer`)),
+      ["delta", "echo"].map((h) => Array(3).fill(`/of-manager/profile?user=${h} _top null`)),
     );
     expect(cards.flatMap((c) => [...c.querySelectorAll("a[href='#']")])).toEqual([]);
     expect(doc.querySelector('a[aria-label="Send message"]')!.getAttribute("href")).toBe("/of-manager/messages/send?to=31");
@@ -670,15 +670,15 @@ describe("collections/bookmarks/all: the Creator's bookmarked posts", () => {
     expect(rows.map((r) => r.querySelector(".g-user-username")!.textContent)).toEqual(["@alphaone", "@betatwo", ""]);
     expect(rows.map((r) => [...r.querySelectorAll(".b-post__avatar img")].map((i) => i.getAttribute("src")))).toEqual([["/img?u=https://cdn.example/a51.jpg"], [], []]);
     expect(rows.map((r) => r.querySelector(".b-post__avatar .g-avatar__placeholder")?.textContent ?? null)).toEqual([null, " BT ", "  "]);
-    const profile = (h: string) => [`https://onlyfans.com/${h}`, "_blank", "noopener noreferrer"];
+    const profile = (h: string) => [`/of-manager/profile?user=${h}`, "_top", null];
     expect(rows.map((r) => [...r.querySelectorAll(".b-post__avatar a, a.b-username")].map((a) => [a.getAttribute("href"), a.getAttribute("target"), a.getAttribute("rel")]))).toEqual([
       [profile("alphaone"), profile("alphaone")],
       [profile("betatwo"), profile("betatwo")],
       [["#", "_top", null], ["#", "_top", null]],
     ]);
     expect(rows.map((r) => { const a = r.querySelector(".b-post__date")!; return [a.getAttribute("href"), a.getAttribute("target"), a.getAttribute("aria-disabled")]; })).toEqual([
-      ["https://onlyfans.com/801/alphaone", "_blank", null],
-      ["https://onlyfans.com/802/betatwo", "_blank", null],
+      ["/of-manager/profile?user=alphaone", "_top", null],
+      ["/of-manager/profile?user=betatwo", "_top", null],
       ["#", null, "true"],
     ]);
     expect(rows.map((r) => r.querySelector(".b-post__text")!.textContent!.trim())).toEqual(["Alpha One wall post", "Beta bookmarked post", "No author post"]);
@@ -748,7 +748,7 @@ describe("collections/bookmarks/all: the Creator's bookmarked posts", () => {
     expect(links()).toEqual(Array(3).fill(Array(2).fill("# _top")));
     expect(links({ id: 51 })).toEqual([
       Array(2).fill("/of-manager/profile _top"),
-      Array(2).fill("https://onlyfans.com/betatwo _blank"),
+      Array(2).fill("/of-manager/profile?user=betatwo _top"),
       Array(2).fill("# _top"),
     ]);
   });

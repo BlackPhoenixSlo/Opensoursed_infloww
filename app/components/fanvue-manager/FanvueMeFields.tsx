@@ -7,7 +7,7 @@ import { IfCard } from "@/components/ui/infloww";
 import type { ControlId } from "@/lib/fanvueControls";
 import { fanvueQuery, toCents, useFanvueReads, type MeResp } from "@/lib/fanvueReads";
 import { fmtPrice } from "@/lib/format";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { useManagerControl } from "@/lib/useManagerControl";
 
 import { ControlButton } from "./ControlButton";
@@ -99,5 +99,5 @@ function LacksRow({ id, label, kind }: { id: ControlId; label: string; kind?: "t
 
 export const displayName = (me: MeResp) => me.name || DASH;
 export const avatar = (me: MeResp, accountId: string) => (
-  <FanvueAvatar src={proxyImage(me.avatar, accountId)} name={me.name ?? me.username ?? ""} className="size-12 text-[14px]" />
+  <FanvueAvatar src={proxyImage(me.avatar, accountId, null, thumbWidth(48), "cover")} name={me.name ?? me.username ?? ""} className="size-12 text-[14px]" />
 );

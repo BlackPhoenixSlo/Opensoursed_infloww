@@ -2,6 +2,7 @@
 
 
 import { createContext, useContext, useEffect, type RefObject } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { useUser } from "@/contexts/UserContext";
@@ -9,11 +10,13 @@ import { useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
 import { relay, type AccountMeta } from "@/lib/relay";
 import type { Platform } from "@/lib/platform";
 import { liveSession } from "@/lib/sessionConnectivity";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { stillUrl } from "@/lib/ofMedia";
 import type { PostLabel } from "@/lib/ofMirrorDataLists";
 import { fill, make, setAttr, setText, track, valid } from "@/lib/ofMirrorDom";
 import type { MirrorPost } from "@/lib/ofMirrorFeedsShared";
+import { isOtherProfileUser, ofUserQuery } from "@/lib/ofMe";
 import { fitBio, foldBio, formatCount, ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { showMenu } from "@/lib/ofMirrorMenu";
 import { message, note, SELECT_MODEL } from "@/lib/ofMirrorWrites";
@@ -80,6 +83,8 @@ export interface MirrorProfile {
   user: ProfileUser;
   labels?: PostLabel[];
   highlights?: Highlight[];
+  other?: boolean;
+  handle?: string | null;
 }
 
 export type MediaPost = MirrorPost & { _kind?: "photo" | "video" };
@@ -88,7 +93,7 @@ const num = (n: unknown): n is number => typeof n === "number" && Number.isFinit
 const words = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
 const SYSTEM_LABELS = new Set(["archived", "private_archived"]);
 
-export function applyProfile(doc: Document, p: MirrorProfile, img: (u: string) => string) {
+export function applyProfile(doc: Document, p: MirrorProfile, img: MirrorImg) {
   const u = p.user;
   const sections: [string, unknown][] = [
     ["Photos", u.photosCount],
@@ -140,30 +145,57 @@ export function applyProfile(doc: Document, p: MirrorProfile, img: (u: string) =
 
   const create = [...doc.querySelectorAll<HTMLElement>(".stories-list .b-story-item.m-create")].find((t) => words(t) === "Create highlight");
   const strip = create?.parentElement;
-  if (!create || !strip) return;
-  for (const h of p.highlights ?? []) {
-    const el = make(create);
-    el.removeAttribute("data-index");
-    el.removeAttribute("disabled");
-    el.removeAttribute("title");
-    el.classList.replace("m-create", "m-gradient-overlay");
-    el.querySelector(".b-story-item__icon")?.remove();
-    el.dataset.oiHighlight = String(h.id);
-    const inside = el.querySelector(".b-story-item__inside");
-    inside?.classList.add("m-default-bg");
-    const text = el.querySelector(".b-story-item__text");
-    if (text) text.textContent = ` ${h.title ?? ""} `;
-    if (h.cover && inside) {
-      const pic = doc.createElement("img");
-      const cover = img(h.cover);
-      pic.src = cover;
-      pic.alt = "";
-      inside.append(pic);
-      el.dataset.oiFull = cover;
-      el.dataset.oiType = "photo";
+  if (create && strip) {
+    for (const h of p.highlights ?? []) {
+      const el = make(create);
+      el.removeAttribute("data-index");
+      el.removeAttribute("disabled");
+      el.removeAttribute("title");
+      el.classList.replace("m-create", "m-gradient-overlay");
+      el.querySelector(".b-story-item__icon")?.remove();
+      el.dataset.oiHighlight = String(h.id);
+      const inside = el.querySelector(".b-story-item__inside");
+      inside?.classList.add("m-default-bg");
+      const text = el.querySelector(".b-story-item__text");
+      if (text) text.textContent = ` ${h.title ?? ""} `;
+      if (h.cover && inside) {
+        const pic = doc.createElement("img");
+        pic.src = img(h.cover, 128, "cover");
+        pic.alt = "";
+        inside.append(pic);
+        el.dataset.oiFull = img(h.cover);
+        el.dataset.oiType = "photo";
+      }
+      strip.append(el);
+      track(doc, () => el.remove());
     }
-    strip.append(el);
-    track(doc, () => el.remove());
+  }
+
+  if (p.other) {
+    const content = doc.querySelector("#content") ?? doc.body;
+    const q = p.handle ? `?user=${encodeURIComponent(p.handle)}` : "";
+    if (q) {
+      for (const a of content.querySelectorAll<HTMLAnchorElement>("a[href='/of-manager/profile'], a[href='/of-manager/profile/media']")) {
+        setAttr(doc, a, "href", `${a.getAttribute("href")}${q}`);
+      }
+    }
+    const hide = (el: Element | null) => {
+      if (el) setAttr(doc, el, "style", `${el.getAttribute("style") ?? ""};display:none`);
+    };
+    for (const sel of [
+      ".b-profile__header__cover__btns",
+      "[data-oi-user-status]",
+      "[data-oi-story-archive]",
+      "a[href='/of-manager/settings/profile']",
+      "a[href='/of-manager/profile/state-more-menu']",
+    ]) {
+      for (const el of content.querySelectorAll(sel)) hide(el);
+    }
+    hide(create ?? null);
+    for (const el of content.querySelectorAll("a, button")) {
+      const w = words(el);
+      if (w === "Edit profile" || w === "Sign in with spotify") hide(el);
+    }
   }
 }
 
@@ -172,7 +204,7 @@ export function newestFirst(posts: MirrorPost[]): MirrorPost[] {
   return merged.sort((a, b) => (valid(b.postedAt)?.getTime() ?? 0) - (valid(a.postedAt)?.getTime() ?? 0));
 }
 
-export function applyRecent(doc: Document, posts: MirrorPost[], img: (u: string) => string) {
+export function applyRecent(doc: Document, posts: MirrorPost[], img: MirrorImg) {
   const section = doc.querySelector<HTMLElement>("[data-oi-recent]");
   const tpl = section?.querySelector<HTMLElement>(".m-recent-list a[at-attr='photo_item']");
   if (!section || !tpl?.parentElement) return;
@@ -184,7 +216,7 @@ export function applyRecent(doc: Document, posts: MirrorPost[], img: (u: string)
       const el = make(tpl);
       delete el.dataset.oiData;
       el.style.removeProperty("display");
-      el.querySelector("img.b-photos__item__img")?.setAttribute("src", img(still));
+      el.querySelector("img.b-photos__item__img")?.setAttribute("src", img(still, 180, "cover"));
       return el;
     });
   if (!tiles.length) return;
@@ -385,11 +417,15 @@ export function bindProfile(doc: Document, h: ProfileHandlers): () => void {
 
 export function useOfProfile(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
   const { accountId } = useScope();
+  const params = useSearchParams();
+  const userParam = params.get("user");
   const me = useQuery(ofMeQuery(accountId)).data;
-  const username = me?.username ?? null;
-  const visible = me?.isVisibleOnline;
-  const qc = useQueryClient();
   const mine = PROFILE_SRC.test(src);
+  const viewingOther = mine && isOtherProfileUser(userParam, me);
+  const other = useQuery(ofUserQuery(accountId, viewingOther ? userParam : null)).data;
+  const username = viewingOther ? (other?.username ?? userParam ?? null) : (me?.username ?? null);
+  const visible = viewingOther ? undefined : me?.isVisibleOnline;
+  const qc = useQueryClient();
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -397,11 +433,11 @@ export function useOfProfile(frameRef: RefObject<HTMLIFrameElement | null>, src:
     const h: ProfileHandlers = {
       username: accountId ? username : null,
       visible: accountId ? visible : undefined,
-      setVisible: accountId
+      setVisible: accountId && !viewingOther
         ? (on) => relay.patch("/api/of/v2/users/me", { isVisibleOnline: on }, { accountId }).then(() => qc.invalidateQueries({ queryKey: ofMeQuery(accountId).queryKey }))
         : null,
-      read: accountId ? (path) => relay.get(path, { accountId }) : null,
-      img: (u) => proxyImage(u, accountId),
+      read: accountId && !viewingOther ? (path) => relay.get(path, { accountId }) : null,
+      img: (u) => proxyImage(u, accountId, null, thumbWidth(96)),
     };
     let unbind: (() => void) | undefined;
     const bind = () => {
@@ -415,5 +451,5 @@ export function useOfProfile(frameRef: RefObject<HTMLIFrameElement | null>, src:
       frame.removeEventListener("load", bind);
       unbind?.();
     };
-  }, [frameRef, src, mine, accountId, username, visible, qc]);
+  }, [frameRef, src, mine, accountId, username, visible, viewingOther, qc]);
 }

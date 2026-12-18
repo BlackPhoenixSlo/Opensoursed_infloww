@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import { Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import {
@@ -95,6 +96,7 @@ export default function IngestHealthBanner() {
                   </>
                 )}
           </div>
+          <PartialCells cells={q.data?.failedCells} className="mt-1 text-xs" />
         </div>
         <div className="text-fg-dim text-sm select-none">{expanded ? "▴" : "▾"}</div>
       </button>

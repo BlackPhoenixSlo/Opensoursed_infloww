@@ -7,7 +7,8 @@ import { useScope } from "@/contexts/ScopeContext";
 import { relay, type VaultMedia } from "@/lib/relay";
 import { sendKey, sessionStore, withStoredOp } from "@/lib/opId";
 import { sendFailureMessage } from "@/lib/sendFailure";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { rowsOf } from "@/lib/ofMirrorData";
 import { openViewer, viewerItem, type StoryAuthor, type ViewerItem } from "@/lib/ofMirrorVault";
 import { message, note, READ_ONLY, SELECT_MODEL } from "@/lib/ofMirrorWrites";
@@ -46,7 +47,7 @@ function tileAuthor(tile: HTMLElement): StoryAuthor {
   return { name, avatar: pic?.getAttribute("src") ?? null };
 }
 
-export function highlightItems(r: unknown, img: (u: string) => string): ViewerItem[] {
+export function highlightItems(r: unknown, img: MirrorImg): ViewerItem[] {
   const stories = (r as { stories?: unknown } | null)?.stories;
   return Array.isArray(stories) ? storyItems(stories as StoryEntry[], img) : [];
 }
@@ -154,13 +155,13 @@ export function useOfStory(frameRef: RefObject<HTMLIFrameElement | null>, src: s
   const userStories = useMemo(
     () => async (userId: string) => {
       const r = await relay.get<unknown>(`/api/of/v2/users/${encodeURIComponent(userId)}/stories`, { accountId });
-      return storyItems(rowsOf<StoryEntry>(r) ?? [], (u) => proxyImage(u, accountId));
+      return storyItems(rowsOf<StoryEntry>(r) ?? [], (u, cssPx, fit) => proxyImage(u, accountId, null, cssPx ? thumbWidth(cssPx) : null, fit));
     },
     [accountId],
   );
   const highlightStories = useMemo(
     () => async (id: string) =>
-      highlightItems(await relay.get<unknown>(`/api/of/v2/stories/highlights/${encodeURIComponent(id)}`, { accountId }), (u) => proxyImage(u, accountId)),
+      highlightItems(await relay.get<unknown>(`/api/of/v2/stories/highlights/${encodeURIComponent(id)}`, { accountId }), (u, cssPx, fit) => proxyImage(u, accountId, null, cssPx ? thumbWidth(cssPx) : null, fit)),
     [accountId],
   );
 

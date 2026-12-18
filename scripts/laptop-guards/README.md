@@ -5,7 +5,7 @@ Outside checks for the AE Cells that must not live on the AE box itself.
 | Job | Every | What |
 |---|---|---|
 | `com.founder.frontdoor-watch` | 60 s | GET `https://app.agency.example/` (must be 200) and `https://agency.example/` (200, or 3xx to app.agency.example). Pages Telegram (via `scripts/notify.sh`) after 2 failures in a row, once; one RECOVERED page when it answers again. Undelivered pages retry next minute. Skips counting when neither site nor `api.telegram.org` returns an HTTP response. |
-| `com.founder.cells-mirror` | 1 h | ssh tunnel to the box's MinIO (`127.0.0.1:9000`), `rclone sync` bucket `oi-fleet-ae` to `~/ae-cells-backup/oi-fleet-ae/`; files the bucket dropped (restic prune) go to `~/ae-cells-backup/oi-fleet-ae.deleted/` instead of being lost. Fails (non-zero) unless the bucket is nonempty and local object count and bytes match. |
+| `com.founder.cells-mirror` | 1 h | ssh tunnel to the box's MinIO (`127.0.0.1:9000`), `rclone sync` bucket `oi-fleet` to `~/cells-backup/oi-fleet/`; files the bucket dropped (restic prune) go to `~/cells-backup/oi-fleet.deleted/` instead of being lost. Fails (non-zero) unless the bucket is nonempty and local object count and bytes match. |
 
 Install / remove (copies scripts + `notify.sh` to `~/relay-state/bin/`, so the jobs don't depend on a checkout):
 

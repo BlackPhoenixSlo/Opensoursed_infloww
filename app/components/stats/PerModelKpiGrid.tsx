@@ -4,6 +4,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
+import { PartialCells } from "@/components/ui/PartialCells";
 import { Badge, Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { fmtAgo, fmtCents, fmtDateShort, fmtInt, fmtPrice, money, parseUtc } from "@/lib/format";
@@ -128,6 +129,7 @@ function PerModelKpiGrid({ from, to }: Props) {
           <h2 className="text-sm font-medium text-fg">Per-model KPIs</h2>
           <span className="text-xs text-fg-dim">loading…</span>
         </header>
+      <PartialCells cells={data?.failedCells} className="text-xs" />
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {Array.from({ length: count }).map((_, i) => (
             <SkeletonModelCard
@@ -171,6 +173,7 @@ function PerModelKpiGrid({ from, to }: Props) {
           </button>
         </div>
       </header>
+      <PartialCells cells={data?.failedCells} className="text-xs" />
       <div
         className={cn(
           "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 transition-opacity",

@@ -67,10 +67,14 @@ describe("mirror of the Front door in fleet.py", () => {
     }
   });
   it("account path regexes match", () => {
-    const body = /^ACCOUNT_PATH_RES = \(([\s\S]*?)\n\)\n/m.exec(FLEET)?.[1] ?? "";
-    const res = [...body.matchAll(/\("acct_\w+", ((?:\s*r"[^"]*")+)\)/g)]
-      .map((m) => [...m[1].matchAll(/r"([^"]*)"/g)].map((x) => x[1]).join(""));
-    expect(res).toEqual([...ACCOUNT_PATH_RES]);
+    const raw = (name: string) =>
+      [...(new RegExp(`^${name} = \\(?((?:\\s*r"[^"]*")+)\\)?\\n`, "m").exec(FLEET)?.[1] ?? "").matchAll(/r"([^"]*)"/g)]
+        .map((x) => x[1]).join("");
+    const prefixes = raw("ACCOUNT_PATH_PREFIXES");
+    const seg = raw("ACCOUNT_SEGMENT_RE");
+    expect(prefixes).not.toBe("");
+    expect([`^/admin/(?:${prefixes})/${seg}(?:/|$)`, `^/admin/ingest/transactions/${seg}/(?:pause|resume|run)(?:/|$)`])
+      .toEqual([...ACCOUNT_PATH_RES]);
   });
 });
 

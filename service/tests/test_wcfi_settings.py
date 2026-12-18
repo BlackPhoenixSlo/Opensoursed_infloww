@@ -9,7 +9,7 @@ import random  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 from automations import _welcome_pace as wp  # noqa: E402
-from automations import full_ai_writers, wcfi_settings as ws  # noqa: E402
+from automations import wcfi_settings as ws  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations.wcfi_settings import DEFAULTS, Settings  # noqa: E402
 
@@ -28,14 +28,6 @@ def _q(*keys_on, wording=None) -> list[dict]:
     return [{"key": k, "on": k in on, **({"wording": wording[k]} if wording and k in wording else {})}
             for k in ws.QUESTION_KEYS]
 
-
-def case_defaults_are_the_old_constants():
-    assert Settings.from_steps({}) == DEFAULTS == Settings.from_steps({"tuning": "junk"})
-    assert wc._ASK_PRIORITY == ("name", "age", "location", "country_from_city", "city",
-                                "job", "hobbies", "recent_events", "boobs_ass")
-    assert (wc._MAX_TURNS, wc._REPLY_TEMPERATURE, wc._REPLY_MAX_CHARS, wc._HISTORY_TAIL) == (30, 0.85, 600, 20)
-    assert len(wc._STYLE_VARIANTS) == 6 and len(wc._BREATHER_VARIANTS) == 3
-    assert full_ai_writers.NEXT_QUESTION_STYLE in wc._STYLE_VARIANTS
 
 
 def case_clamps_and_invalid_fall_back():

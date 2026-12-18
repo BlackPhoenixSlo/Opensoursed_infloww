@@ -34,7 +34,7 @@ const notifRows = (doc: Document) =>
   ]);
 const WANT_NOTIFS = [
   [" Alpha One ", " @alphaone ", "subscribed to your profile", " Oct 10 ", "Oct 10, 10:05 am", true, "icon-follow", ["/img?u=https://cdn.example/alphaone.jpg"]],
-  [" alphatwo ", " @alphatwo ", 'tipped you $5.00 on <a href="https://onlyfans.com/1/alpha" target="_blank" rel="noopener noreferrer">your post</a>', " Oct 9 ", "Oct 9, 9:30 pm", false, "icon-price", []],
+  [" alphatwo ", " @alphatwo ", 'tipped you $5.00 on <a href="/of-manager/profile?user=alpha" target="_top">your post</a>', " Oct 9 ", "Oct 9, 9:30 pm", false, "icon-price", []],
   [" 203 ", " @u203 ", "commented: nice", null, null, false, null, []],
 ];
 
@@ -69,7 +69,7 @@ describe("notifications: the Creator's notifications", () => {
     for (const b of rows.flatMap((r) => [...r.querySelectorAll("button[at-attr='add_to_list']")])) expect([b.hasAttribute("disabled"), b.getAttribute("title")]).toEqual([true, NOT_YET]);
     for (const r of rows) expect(r.textContent).not.toMatch(PLACEHOLDER);
     expect(rows.map((r) => [...new Set([...r.querySelectorAll("a.g-avatar, a.b-username, a.g-user-username")].map((a) => `${a.getAttribute("href")} ${a.getAttribute("target")} ${a.getAttribute("rel")}`))])).toEqual(
-      ["alphaone", "alphatwo", "u203"].map((h) => [`https://onlyfans.com/${h} _blank noopener noreferrer`]),
+      ["alphaone", "alphatwo", "203"].map((h) => [`/of-manager/profile?user=${h} _top null`]),
     );
     expect(rows.map((r) => r.querySelectorAll(".m-disabled-username, .m-disable-links, span.g-avatar, div.b-username, div.g-user-username").length)).toEqual([0, 0, 0]);
   });
@@ -83,7 +83,7 @@ describe("notifications: the Creator's notifications", () => {
     expect(html(" <p>bought your <a href='https://onlyfans.com/my/chats/chat/4242?firstId=9'>message</a> for <b>$6.00</b></p> ")).toBe(
       'bought your <a href="/of-manager/messages/chat?chat=4242" target="_top">message</a> for $6.00',
     );
-    expect(html('<a href="/123/alpha">post</a>')).toBe('<a href="https://onlyfans.com/123/alpha" target="_blank" rel="noopener noreferrer">post</a>');
+    expect(html('<a href="/123/alpha">post</a>')).toBe('<a href="/of-manager/profile?user=alpha" target="_top">post</a>');
     expect(html('<a href="javascript:alert(1)">x</a> <a href="https://evil.example/">y</a> <img src=x onerror="alert(1)"><script>alert(1)</script>z')).toBe("x y z");
   });
 
@@ -99,8 +99,8 @@ describe("notifications: the Creator's notifications", () => {
     });
     const text = notifs(doc).map((r) => r.querySelector(".b-notifications__list__item__text .g-truncated-text")!.innerHTML);
     expect(text).toEqual([
-      'Your subscription to <a href="https://onlyfans.com/atown6" target="_blank" rel="noopener noreferrer">Atown.6</a> has expired',
-      'Renewed by <a href="https://onlyfans.com/atown6" target="_blank" rel="noopener noreferrer">Atown.6</a>, Atown.6 again',
+      'Your subscription to <a href="/of-manager/profile?user=atown6" target="_top">Atown.6</a> has expired',
+      'Renewed by <a href="/of-manager/profile?user=atown6" target="_top">Atown.6</a>, Atown.6 again',
       "Gone Fan sent you a message",
       "Off Fan sent you a message",
     ]);

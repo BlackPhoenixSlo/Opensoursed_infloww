@@ -11,9 +11,12 @@ const KEY = "smart-lists";
 export type SmartField =
   | "total_spend" | "ppv_spend" | "tips_spend" | "subscription_spend"
   | "highest_spend" | "last_spend_amount" | "last_purchase_at"
-  | "last_message_sent_at" | "sub_start" | "expires_at" | "resubscribed_at"
+  | "last_ppv_purchased_at" | "last_tip_at"
+  | "last_message_sent_at" | "last_message_received_at" | "last_manual_message_at"
+  | "last_online_at" | "has_messaged_us" | "ignored_ppvs"
+  | "sub_start" | "expires_at" | "resubscribed_at"
   | "idle_days"
-  | "status" | "renew"
+  | "status" | "renew" | "unreplied"
   | "lifetime_spend" | "recent_spend" | "last_active_days" | "tag";
 export type SmartOp =
   | ">" | ">=" | "<" | "<=" | "==" | "!=" | "between"

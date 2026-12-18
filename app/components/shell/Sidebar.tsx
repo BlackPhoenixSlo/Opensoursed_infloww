@@ -125,22 +125,7 @@ export default function Sidebar({
     const greyed = (render: (g: Partial<GreyedLinkProps>) => ReactElement) =>
       l.greyed ? <GreyedNav key={l.href} {...l.greyed}>{render}</GreyedNav> : render({});
     if (collapsed) {
-      return greyed((g) => (
-        <Link
-          key={l.href}
-          href={carry(l.href)}
-          onClick={onClick}
-          data-track="nav-link"
-          data-oi-control={l.control}
-          title={l.label}
-          {...g}
-          aria-label={l.label}
-          aria-current={active === l.href ? "page" : undefined}
-          className={cn(ROW, "w-9 justify-center shrink-0", active === l.href ? ROW_ACTIVE : ROW_IDLE)}
-        >
-          {Icon && <Icon aria-hidden className="w-5 h-5 shrink-0" />}
-        </Link>
-      ));
+      return <RailLink key={l.href} link={l} active={active} onNavigate={onNavigate} carry={carry} />;
     }
     const row = greyed((g) => (
       <Link
@@ -255,29 +240,25 @@ const FLYOUT_DELAY_MS = 100;
 const flyoutMinTop = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--chrome-top")) || 52;
 const FLYOUT_MAX_HEIGHT = 400;
 
-function RailGroup({ group, active, onNavigate, carry }: {
-  group: NavGroup; active: string | null; onNavigate?: () => void; carry: ReturnType<typeof useManagerHref>;
-}) {
-  const Icon = group.icon;
-  const holdsActive = group.children.some((c) => c.href === active);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+function useRailFlyout<T extends HTMLElement>(itemCount: number) {
+  const triggerRef = useRef<T>(null);
   const timer = useRef<number | undefined>(undefined);
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const open = pos !== null;
-  const flyoutId = `rail-${group.label.replace(/\W+/g, "-").toLowerCase()}`;
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const show = () => {
     const r = triggerRef.current?.getBoundingClientRect();
     if (!r) return;
-    const want = Math.min(FLYOUT_MAX_HEIGHT, group.children.length * 44 + 8);
+    const want = Math.min(FLYOUT_MAX_HEIGHT, itemCount * 44 + 8);
     const top = Math.max(flyoutMinTop(), Math.min(r.top, window.innerHeight - want - 8));
     setPos({ top, left: r.right + 4, maxHeight: Math.min(FLYOUT_MAX_HEIGHT, window.innerHeight - top - 8) });
   };
   const hide = () => setPos(null);
+  const clear = () => window.clearTimeout(timer.current);
   const later = (fn: () => void) => {
-    window.clearTimeout(timer.current);
+    clear();
     timer.current = window.setTimeout(fn, FLYOUT_DELAY_MS);
   };
   const hover = { onMouseEnter: () => later(show), onMouseLeave: () => later(hide) };
@@ -287,6 +268,104 @@ function RailGroup({ group, active, onNavigate, carry }: {
     triggerRef.current?.focus();
   };
 
+  return { triggerRef, pos, open, show, hide, clear, hover, onKeyDown };
+}
+
+function RailFlyout({
+  id, label, items, pos, active, hover, onKeyDown, onPick, carry,
+}: {
+  id: string;
+  label: string;
+  items: NavLink[];
+  pos: { top: number; left: number; maxHeight: number } | null;
+  active: string | null;
+  hover: { onMouseEnter: () => void; onMouseLeave: () => void };
+  onKeyDown: (e: React.KeyboardEvent) => void;
+  onPick: (e: React.MouseEvent, l: NavLink) => void;
+  carry: ReturnType<typeof useManagerHref>;
+}) {
+  if (!pos) return null;
+  return createPortal(
+    <div
+      id={id}
+      role="menu"
+      aria-label={label}
+      {...hover}
+      onKeyDown={onKeyDown}
+      style={{ top: pos.top, left: pos.left, maxHeight: pos.maxHeight }}
+      className="fixed z-50 min-w-[180px] overflow-y-auto flex flex-col gap-2 p-2 rounded-lg border border-nav-surface bg-chrome shadow-lg"
+    >
+      {items.map((c) => {
+        const item = (g: Partial<GreyedLinkProps>) => (
+          <Link
+            key={c.href}
+            href={carry(c.href)}
+            role="menuitem"
+            data-track="nav-link"
+            data-oi-control={c.control}
+            onClick={(e) => onPick(e, c)}
+            {...g}
+            aria-current={active === c.href ? "page" : undefined}
+            className={cn(ROW, "shrink-0 px-3 whitespace-nowrap", active === c.href ? ROW_ACTIVE : ROW_IDLE)}
+          >
+            {c.label}
+          </Link>
+        );
+        return c.greyed ? <GreyedNav key={c.href} {...c.greyed}>{item}</GreyedNav> : item({});
+      })}
+    </div>,
+    document.body,
+  );
+}
+
+function RailLink({ link: l, active, onNavigate, carry }: {
+  link: NavLink; active: string | null; onNavigate?: () => void; carry: ReturnType<typeof useManagerHref>;
+}) {
+  const Icon = l.icon;
+  const isActive = active === l.href;
+  const { triggerRef, pos, open, hide, clear, hover, onKeyDown } = useRailFlyout<HTMLAnchorElement>(1);
+  const flyoutId = `rail-${l.label.replace(/\W+/g, "-").toLowerCase()}`;
+  const onPick = (e: React.MouseEvent) => {
+    clear();
+    hide();
+    if (isPopoutRoute(l.href)) onPopoutClick(e, l.href);
+    onNavigate?.();
+  };
+  const trigger = (g: Partial<GreyedLinkProps>) => (
+    <Link
+      ref={triggerRef}
+      href={carry(l.href)}
+      {...hover}
+      onClick={onPick}
+      onKeyDown={onKeyDown}
+      data-track="nav-link"
+      data-oi-control={l.control}
+      {...g}
+      aria-label={l.label}
+      aria-current={isActive ? "page" : undefined}
+      aria-controls={open ? flyoutId : undefined}
+      className={cn(ROW, "w-9 justify-center shrink-0", isActive || open ? ROW_ACTIVE : ROW_IDLE)}
+    >
+      {Icon && <Icon aria-hidden className="w-5 h-5 shrink-0" />}
+    </Link>
+  );
+
+  return (
+    <>
+      {l.greyed ? <GreyedNav {...l.greyed}>{trigger}</GreyedNav> : trigger({})}
+      <RailFlyout id={flyoutId} label={l.label} items={[l]} pos={pos} active={active} hover={hover} onKeyDown={onKeyDown} onPick={onPick} carry={carry} />
+    </>
+  );
+}
+
+function RailGroup({ group, active, onNavigate, carry }: {
+  group: NavGroup; active: string | null; onNavigate?: () => void; carry: ReturnType<typeof useManagerHref>;
+}) {
+  const Icon = group.icon;
+  const holdsActive = group.children.some((c) => c.href === active);
+  const { triggerRef, pos, open, show, hide, clear, hover, onKeyDown } = useRailFlyout<HTMLButtonElement>(group.children.length);
+  const flyoutId = `rail-${group.label.replace(/\W+/g, "-").toLowerCase()}`;
+
   return (
     <>
       <button
@@ -295,7 +374,7 @@ function RailGroup({ group, active, onNavigate, carry }: {
         data-track="nav-group"
         {...hover}
         onClick={() => {
-          window.clearTimeout(timer.current);
+          clear();
           if (open) hide();
           else show();
         }}
@@ -309,41 +388,21 @@ function RailGroup({ group, active, onNavigate, carry }: {
       >
         <Icon aria-hidden className="w-5 h-5 shrink-0" />
       </button>
-      {open &&
-        createPortal(
-          <div
-            id={flyoutId}
-            role="menu"
-            aria-label={group.label}
-            {...hover}
-            onKeyDown={onKeyDown}
-            style={{ top: pos.top, left: pos.left, maxHeight: pos.maxHeight }}
-            className="fixed z-50 min-w-[180px] overflow-y-auto flex flex-col gap-2 p-2 rounded-lg border border-nav-surface bg-chrome shadow-lg"
-          >
-            {group.children.map((c) => {
-              const item = (g: Partial<GreyedLinkProps>) => (
-                <Link
-                  key={c.href}
-                  href={carry(c.href)}
-                  role="menuitem"
-                  data-track="nav-link"
-                  data-oi-control={c.control}
-                  onClick={() => {
-                    hide();
-                    onNavigate?.();
-                  }}
-                  {...g}
-                  aria-current={active === c.href ? "page" : undefined}
-                  className={cn(ROW, "shrink-0 px-3 whitespace-nowrap", active === c.href ? ROW_ACTIVE : ROW_IDLE)}
-                >
-                  {c.label}
-                </Link>
-              );
-              return c.greyed ? <GreyedNav key={c.href} {...c.greyed}>{item}</GreyedNav> : item({});
-            })}
-          </div>,
-          document.body,
-        )}
+      <RailFlyout
+        id={flyoutId}
+        label={group.label}
+        items={group.children}
+        pos={pos}
+        active={active}
+        hover={hover}
+        onKeyDown={onKeyDown}
+        onPick={(e, c) => {
+          if (isPopoutRoute(c.href)) onPopoutClick(e, c.href);
+          hide();
+          onNavigate?.();
+        }}
+        carry={carry}
+      />
     </>
   );
 }
