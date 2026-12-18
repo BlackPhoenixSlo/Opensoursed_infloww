@@ -1,8 +1,12 @@
 import { unsaved, withSent, type Saved, type SentState } from "@/components/automations/sentDraft";
 import type { AutomationRule, RuleDraft, RulePatch } from "@/hooks/useAutomations";
+import { mergeCaptions } from "@/lib/parseCaptions";
 import { can, isPlatform, type AccountPlatform } from "@/lib/platformTable";
 
-import { badDelay, cleanFollowUps, nativeUncheckedCopy, platformPossessive, type FollowUpDraft } from "./lifecycleForm";
+import {
+  MAX_VARIANTS, badDelay, cleanFollowUps, nativeUncheckedCopy, platformPossessive, type FollowUpDraft,
+} from "./lifecycleForm";
+import { collectionIds, collectionsReducer, type CollectionAction } from "./messageCollections";
 import { collectExtras, extrasDraft, extrasOfPayload, type ExtrasDraft } from "./SmartMessageFields";
 
 const WELCOME_DEFAULT_EVERY_S = 300;
@@ -25,20 +29,32 @@ export interface WelcomeDraft {
   enabled: boolean;
   minutes: number;
   variants: string[];
+  ids: number[];
+  nextId: number;
+  selected: number;
   followUps: FollowUpDraft[];
   afterOf: boolean;
+  stopOnReply: boolean | null;
   extras: ExtrasDraft;
 }
 
+export type WelcomePatch = Partial<Omit<WelcomeDraft, "extras" | "variants" | "ids" | "nextId" | "selected">>;
+
 export type WelcomeEdit =
-  | { type: "patch"; patch: Partial<Omit<WelcomeDraft, "extras">> }
-  | { type: "patchExtras"; patch: Partial<ExtrasDraft> };
+  | { type: "patch"; patch: WelcomePatch }
+  | { type: "patchExtras"; patch: Partial<ExtrasDraft> }
+  | { type: "setVariant"; id: number; text: string }
+  | { type: "addVariant" }
+  | { type: "removeVariant"; i: number }
+  | { type: "importVariants"; items: string[] };
+
+export type SelectVariant = { type: "selectVariant"; i: number };
 
 export type Landed = { type: "landed"; rule: AutomationRule };
 export type Failed = { type: "failed" };
 export type Live = { type: "live"; rule: AutomationRule | null };
 
-export type WelcomeAction = WelcomeEdit | Saved | Failed | Landed | Live;
+export type WelcomeAction = WelcomeEdit | SelectVariant | Saved | Failed | Landed | Live;
 
 export interface WelcomeState extends SentState<WelcomeDraft> {
   prior: WelcomeDraft | null;
@@ -48,17 +64,28 @@ export interface WelcomeState extends SentState<WelcomeDraft> {
 
 export const mergeTarget = (s: WelcomeState): AutomationRule | null => s.live ?? s.written;
 
+const storedStop = (p: Record<string, unknown>) => (p.stop_on_reply == null ? true : !!p.stop_on_reply);
+
+export const stopOnReplyOf = (d: WelcomeDraft, rule: AutomationRule | null) => d.stopOnReply ?? storedStop(rule?.payload ?? {});
+
+export const WELCOME_STOP_NOTE =
+  "Once a fan replies, the rest of this welcome is not sent (the bubble being typed finishes). Follow-ups always stop once the fan replies.";
+
 export function initWelcome(rule: AutomationRule | null): WelcomeDraft {
   const stored = rule?.payload ?? {};
   const saved = stored.message;
   const savedVariants = (Array.isArray(saved) ? saved : [saved]).filter((v): v is string => typeof v === "string");
   const savedSteps = Array.isArray(stored.follow_ups) ? stored.follow_ups as { text?: unknown; delay_minutes?: unknown }[] : [];
+  const variants = savedVariants.length ? savedVariants : [""];
   return {
     enabled: rule?.is_enabled ?? false,
     minutes: Math.max(1, Math.round((rule?.every_seconds ?? WELCOME_DEFAULT_EVERY_S) / 60)),
-    variants: savedVariants.length ? savedVariants : [""],
+    variants,
+    ...collectionIds(variants.length),
+    selected: 0,
     followUps: savedSteps.map((f) => ({ text: String(f.text ?? ""), delay: String(f.delay_minutes ?? "") })),
     afterOf: stored.after_of_welcome === true,
+    stopOnReply: null,
     extras: extrasDraft(rule ? extrasOfPayload(rule.payload) : { delay_range: WELCOME_DELAY }, WELCOME_DELAY),
   };
 }
@@ -68,18 +95,45 @@ export function initWelcomeState(live: AutomationRule | null): WelcomeState {
   return { draft, sent: draft, prior: null, live, written: null };
 }
 
+function collection(s: WelcomeDraft, a: CollectionAction): WelcomeDraft {
+  const c = collectionsReducer({ items: s.variants, ids: s.ids, nextId: s.nextId, selected: s.selected }, a, "");
+  return c.items === s.variants && c.selected === s.selected
+    ? s : { ...s, variants: c.items, ids: c.ids, nextId: c.nextId, selected: c.selected };
+}
+
+function imported(s: WelcomeDraft, items: string[]): WelcomeDraft {
+  const { pool, added } = mergeCaptions(s.variants, items, MAX_VARIANTS);
+  if (!added.length) return s;
+  const kept = s.ids.slice(0, pool.length);
+  const fresh = Array.from({ length: pool.length - kept.length }, (_, i) => s.nextId + i);
+  return { ...s, variants: pool, ids: [...kept, ...fresh], nextId: s.nextId + fresh.length };
+}
+
 function editWelcome(s: WelcomeDraft, a: WelcomeEdit): WelcomeDraft {
   switch (a.type) {
     case "patch": return { ...s, ...a.patch };
     case "patchExtras": return { ...s, extras: { ...s.extras, ...a.patch } };
+    case "setVariant": {
+      const i = s.ids.indexOf(a.id);
+      return i < 0 ? s : { ...s, variants: s.variants.map((v, j) => (j === i ? a.text : v)) };
+    }
+    case "addVariant": return collection(s, { type: "add" });
+    case "removeVariant": return collection(s, { type: "remove", i: a.i });
+    case "importVariants": return imported(s, a.items);
   }
+}
+
+function select(s: WelcomeState, i: number): WelcomeState {
+  const draft = collection(s.draft, { type: "select", i });
+  return draft === s.draft ? s : { ...s, draft, sent: s.sent === s.draft ? draft : s.sent };
 }
 
 const withSentWelcome = withSent(editWelcome);
 
 function reseed(s: WelcomeState, rule: AutomationRule | null): WelcomeState {
   if (unsaved(s)) return s;
-  const draft = initWelcome(rule);
+  const fresh = initWelcome(rule);
+  const draft = { ...fresh, selected: Math.min(s.draft.selected, fresh.variants.length - 1) };
   return { ...s, draft, sent: draft };
 }
 
@@ -96,6 +150,7 @@ export function welcomeReducer(s: WelcomeState, a: WelcomeAction): WelcomeState 
     case "failed": return { ...s, sent: s.prior };
     case "landed": return { ...landed(s, a.rule), written: a.rule };
     case "live": return { ...reseed(s, a.rule), live: a.rule, written: null };
+    case "selectVariant": return select(s, a.i);
     default: return { ...s, ...withSentWelcome(s, a) };
   }
 }
@@ -154,6 +209,7 @@ export function buildSave(
     message: variants.length > 1 ? variants : (variants[0] ?? ""),
     ...(followUps.length || "follow_ups" in stored ? { follow_ups: followUps } : {}),
     ...(s.afterOf || "after_of_welcome" in stored ? { after_of_welcome: s.afterOf } : {}),
+    ...(s.stopOnReply !== null ? { stop_on_reply: s.stopOnReply } : {}),
   };
   if (rule) {
     return {

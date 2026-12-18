@@ -261,6 +261,15 @@ export function usePaged(accountId: string | null, route: ((param: PageParam) =>
 
 export const isV2 = (body: unknown) => isObj(body);
 const V2_PROBE = "/api/of/v2/streaks/top";
+const V2_KEY = "oi:ofm:stats:v2";
+export const STATS_NOW_BUCKET_MS = 120_000;
+export const statsNow = (ms = Date.now()) => new Date(Math.floor(ms / STATS_NOW_BUCKET_MS) * STATS_NOW_BUCKET_MS);
+const readV2 = () => {
+  try { return typeof sessionStorage !== "undefined" && sessionStorage.getItem(V2_KEY) === "1"; } catch { return false; }
+};
+const markV2 = () => {
+  try { if (typeof sessionStorage !== "undefined") sessionStorage.setItem(V2_KEY, "1"); } catch {}
+};
 
 export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
   const qc = useQueryClient();
@@ -271,13 +280,15 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
   const page = /^\/of-mirror\/pages\/(.+)\.html$/.exec(src)?.[1] ?? "";
   const sources = statsSources(page);
   const sub = basePage(page).slice("statistics/".length);
-  const now = useMemo(() => new Date(), [key, src]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = useMemo(() => statsNow(), [key, src]); // eslint-disable-line react-hooks/exhaustive-deps
+  const knownV2 = readV2();
+  const needV2Probe = sources.length > 0 && (!knownV2 || sources.includes("streaksTop"));
   let phase2 = false;
-  const query = (source: StatSource | "probe", route: string | null, selection?: string) => ({
+  const query = (source: StatSource | "probe", route: string | null, selection?: string, probeEnabled = sources.length > 0) => ({
     queryKey: statsKey(accountId, route, false),
     meta: { selection },
     queryFn: () => relay.get<unknown>(route!, { accountId }),
-    enabled: !!accountId && !!route && (source === "probe" ? sources.length > 0 : sources.includes(source) && (phase2 || !V2_ONLY.includes(source))),
+    enabled: !!accountId && !!route && (source === "probe" ? probeEnabled : sources.includes(source) && (phase2 || !V2_ONLY.includes(source))),
     staleTime: source === "probe" ? Infinity : 60_000,
     ...(source === "probe" ? { retry: false } : RETRY),
   });
@@ -285,15 +296,16 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
   const [startQ, probeQ, probe3Q] = useQueries({
     queries: [
       query("startDate", fixedRoute("startDate")),
-      query("probe", V2_PROBE),
+      query("probe", V2_PROBE, undefined, needV2Probe),
       { ...query("probe", POST_STATS_PROBE), ...postStatsProbe(accountId) },
     ],
   });
-  const v2 = isV2(probeQ.data);
+  const v2 = knownV2 || isV2(probeQ.data);
+  useEffect(() => { if (isV2(probeQ.data)) markV2(); }, [probeQ.data]);
   const v3 = v2 && probe3Q.data === true;
   const { data: me } = useQuery(ofMeQuery(accountId));
   phase2 = v2;
-  const known = (!probeQ.isPending && !(v2 && probe3Q.isPending)) || !accountId;
+  const known = ((!needV2Probe || !probeQ.isPending) && !(v2 && probe3Q.isPending)) || !accountId;
   const userStart = startOf(startQ.data, tz);
   const p = periodOf(key, now, tz, userStart);
   const selection = selectionOf(p);

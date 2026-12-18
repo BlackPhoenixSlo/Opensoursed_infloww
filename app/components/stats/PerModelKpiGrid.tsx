@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { Badge, Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
-import { fmtCents, fmtDateShort, fmtInt, fmtPrice, money } from "@/lib/format";
+import { fmtAgo, fmtCents, fmtDateShort, fmtInt, fmtPrice, money, parseUtc } from "@/lib/format";
 import { AccountAvatarPicture, type AvatarHealth } from "@/components/ui/AccountAvatarPicture";
 import { useAccounts } from "@/hooks/useAccounts";
 import type { AccountMeta } from "@/lib/relay";
@@ -15,6 +15,7 @@ import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivit
 import { NSS_KEYS, nssPct, nssTip } from "@/components/home/newSubsSpent";
 import {
   fetchPerModelCardsRefresh,
+  perModelKey,
   useAccountProfile,
   useOfSubscriberCounts,
   useOfNewFans,
@@ -52,6 +53,14 @@ export function ofReadState(
 }
 
 const RECHECK_MS = [3_000, 10_000, 30_000] as const;
+const COUNTS_STALE_MS = 2 * 20 * 60_000;
+
+export function countsAsOf(card: Pick<ModelCardSnapshotData, "active_at" | "new_fans_at">, now = Date.now()): string | null {
+  const stamps = [card.active_at, card.new_fans_at].map((s) => parseUtc(s)?.getTime()).filter((t): t is number => t != null);
+  if (stamps.length === 0) return null;
+  const oldest = Math.min(...stamps);
+  return now - oldest > COUNTS_STALE_MS ? fmtAgo(new Date(oldest).toISOString(), now) : null;
+}
 
 function PerModelKpiGrid({ from, to }: Props) {
   const qc = useQueryClient();
@@ -92,7 +101,7 @@ function PerModelKpiGrid({ from, to }: Props) {
     recheckIdx.current = 0;
     try {
       const next = await fetchPerModelCardsRefresh(from, to);
-      qc.setQueryData(["stats", "per-model", from, to, false, "cards"], next);
+      qc.setQueryData(perModelKey(from, to, { cards: true }), next);
     } catch {
       void q.refetch();
     } finally {
@@ -195,7 +204,7 @@ function MetricsLegend() {
   return (
     <dl className="hidden md:block mt-1 rounded-md border border-border bg-bg-elev-1/40 p-3 text-[11px] leading-relaxed text-fg-dim space-y-1">
       <div className="text-fg-dim font-medium uppercase tracking-wide">How these are calculated</div>
-      <div><span className="text-fg font-medium">Fans</span> — OF&apos;s current subscriber count (subscribers.active), the same audience a mass message reaches. Live from OF, not our chat DB.</div>
+      <div><span className="text-fg font-medium">Fans</span> — OF&apos;s subscriber count (subscribers.active), the same audience a mass message reaches. Read from OF and refreshed every 20 min, not our chat DB; an older read shows its age on the card.</div>
       <div><span className="text-fg font-medium">New fans (30d)</span> — new subscribers in the window from OF Statistics (free-inclusive). <em>Paid pages show <span className="text-fg font-medium">New subs</span> instead</em> = fans whose subscription began in the window (a subscription sale or OF&rsquo;s roster start, free and trial included; renewals not).</div>
       <div><span className="text-fg font-medium">LTV</span> — revenue in the window ÷ new acquisitions in that window (New fans on free pages, New subs on paid pages).</div>
       <div><span className="text-fg font-medium">ARPU</span> — revenue in the window ÷ total fans (average revenue per current fan).</div>
@@ -272,6 +281,7 @@ function SnapshotModelCard({ m, card, activeUnavail, account, accountsPending, a
       countsPending={card.refreshing && card.active_fans == null}
       newFans={card.coverage === "unsupported" ? null : card.new_fans}
       newFansPending={card.coverage === "missing" && card.refreshing && card.new_fans == null}
+      countsAge={countsAsOf(card)}
     />
   );
 }
@@ -308,7 +318,7 @@ function LegacyModelCard({ m, activeUnavail, from, to, account, accountsPending,
 
 function ModelCardView({
   m, activeUnavail, color, offline, profile: p, profileSettled, hasOfId, paid,
-  totalFans, countsPending, newFans, newFansPending,
+  totalFans, countsPending, newFans, newFansPending, countsAge = null,
 }: {
   m: PerModelRow;
   activeUnavail: boolean;
@@ -322,6 +332,7 @@ function ModelCardView({
   countsPending: boolean;
   newFans: number | null;
   newFansPending: boolean;
+  countsAge?: string | null;
 }) {
   const kinds = m.revenue_by_kind;
   const pending = m.pending_by_kind;
@@ -437,6 +448,7 @@ function ModelCardView({
         <Kpi label="Messages"    value={fmtInt(m.messages_sent)} />
         <Kpi label="PPVs sold"   value={fmtInt(m.ppv_conversions)} />
       </dl>
+      {countsAge && <div data-counts-as-of className="text-[10px] text-fg-dim">OF counts as of {countsAge}</div>}
       {m.new_subs_spent && <NewSubsSpentRow nss={m.new_subs_spent} />}
     </Card>
   );
@@ -453,9 +465,9 @@ function NewSubsSpentRow({ nss }: { nss: NewSubsSpent }) {
             <div key={k} title={nssTip(nss, k)} className="min-w-0">
               <dt className="text-[10px] text-fg-dim">{k}</dt>
               <dd className={cn("text-xs font-medium tabular-nums truncate", w ? "text-fg" : "text-fg-dim")}>
-                {w ? `${w.subs.spent}/${w.subs.n}` : "…"}
+                {w ? `${w.spent}/${fmtInt(w.of_subs)}` : "…"}
               </dd>
-              <dd className="text-[10px] tabular-nums text-fg-dim truncate">{w ? nssPct(w.subs) : "collecting"}</dd>
+              <dd className="text-[10px] tabular-nums text-fg-dim truncate">{w ? nssPct(w) : "collecting"}</dd>
             </div>
           );
         })}

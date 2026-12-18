@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -68,13 +67,10 @@ class _SpendHistLru:
 
 
 _SPEND_CACHE = _SpendHistLru(_SPEND_CACHE_TTL_S, _SPEND_CACHE_MAX)
-_SPEND_INFLIGHT: dict[tuple, asyncio.Future[_SpendEntry]] = {}
-_SPEND_TASKS: set[asyncio.Task[None]] = set()
 
 
 def reset_spend_cache() -> None:
     _SPEND_CACHE.clear()
-    _SPEND_INFLIGHT.clear()
 
 
 def _org_filter(account_ids: frozenset[str] | None):
@@ -210,6 +206,7 @@ def _spend_cents(ledger_ids: frozenset[str]):
 
 async def _spend_hist(s, actor: frozenset[str] | None) -> _SpendEntry:
     import read_cache
+    import read_cache_load
     org = _org_filter(actor)
     ledger_ids = _ledger_ids(actor)
     cents = _spend_cents(ledger_ids)
@@ -270,31 +267,13 @@ async def _spend_hist(s, actor: frozenset[str] | None) -> _SpendEntry:
         if read_cache.session_dirty(s, ("transactions",)):
             entry = await _build(s)
         else:
-            flight_key = (key, cur_mut_gen, cur_max_id, cur_non_rev)
-            existing = _SPEND_INFLIGHT.get(flight_key)
-            if existing is not None:
-                entry = await asyncio.shield(existing)
-            else:
-                fut: asyncio.Future[_SpendEntry] = asyncio.get_running_loop().create_future()
-                _SPEND_INFLIGHT[flight_key] = fut
+            async def _fresh() -> _SpendEntry:
+                async with get_session() as rs:
+                    return await _build(rs)
 
-                async def _run() -> None:
-                    try:
-                        async with get_session() as rs:
-                            built = await _build(rs)
-                        if not fut.done():
-                            fut.set_result(built)
-                    except BaseException as exc:
-                        if not fut.done():
-                            fut.set_exception(exc)
-                    finally:
-                        if _SPEND_INFLIGHT.get(flight_key) is fut:
-                            _SPEND_INFLIGHT.pop(flight_key, None)
-
-                task = asyncio.create_task(_run())
-                _SPEND_TASKS.add(task)
-                task.add_done_callback(_SPEND_TASKS.discard)
-                entry = await asyncio.shield(fut)
+            entry = await read_cache_load.single_flight(
+                ("fan_spend_hist", key, cur_mut_gen, cur_max_id, cur_non_rev), _fresh,
+            )
     return _SpendEntry(entry.built_at, entry.since, entry.max_id, entry.non_rev, entry.mut_gen, entry.hist)
 
 

@@ -2,15 +2,17 @@
 
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 
 import NudgeOnlineTab from "@/components/settings/NudgeOnlineTab";
 import {
-  EmptyState, IF_TABLE, IfBody, IfButton, IfCard, IfCreatorSelect, IfEditorHeader, IfFilterFold, IfInput, IfModal, IfRangePicker,
+  EmptyState, IF_TABLE, IfBody, IfButton, IfCard, IfCreatorSelect, IfEditorHeader, IfFilterFold, IfHelp, IfInput, IfModal, IfRangePicker,
   IfSelect, countActiveFilters, type IfOption,
 } from "@/components/ui/infloww";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { EditorSaveContext, EditorSlotsContext, type EditorSaveReg } from "@/components/ui/ifModal";
 import { ExtraTag } from "@/components/ui/primitives";
+import { useAccountConfig } from "@/hooks/useAccountConfig";
 import { useAutomationRules, useSwitchKind, type AutomationRule } from "@/hooks/useAutomations";
 import { nudgeDraftKey } from "@/hooks/useNudgeConfig";
 import { clearDraft } from "@/lib/pendingDraft";
@@ -344,7 +346,10 @@ export function AutomatedEditor({
   const [reg, setReg] = useState<EditorSaveReg | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [schedulingSlot, setSchedulingSlot] = useState<HTMLElement | null>(null);
-  const slots = useMemo(() => ({ action: actionSlot, scheduling: schedulingSlot }), [actionSlot, schedulingSlot]);
+  const [unsendSlot, setUnsendSlot] = useState<HTMLElement | null>(null);
+  const [extrasSlot, setExtrasSlot] = useState<HTMLElement | null>(null);
+  const slots = useMemo(() => ({ action: actionSlot, scheduling: schedulingSlot, unsend: unsendSlot, extras: extrasSlot }),
+    [actionSlot, schedulingSlot, unsendSlot, extrasSlot]);
   const { trigger } = state;
   const accountId = state.accountId ?? accounts[0]?.id ?? null;
   const dirty = isDirty(state);
@@ -415,7 +420,7 @@ export function AutomatedEditor({
           <div className="space-y-4">
             <IfCard title="Send to" collapsible>
               <div className="mt-4">
-                <IfCreatorSelect accounts={accounts} value={accountId} onChange={(id) => move({ accountId: id })}
+                <IfCreatorSelect accounts={accounts} value={accountId} onChange={(id) => id !== accountId && move({ accountId: id })}
                   disabled={saving} className="w-full sm:w-[320px]" />
               </div>
             </IfCard>
@@ -429,7 +434,9 @@ export function AutomatedEditor({
               </div>
             </IfCard>
             <div ref={setSchedulingSlot} className="empty:hidden" />
-            <IfCard title="Message" extra={<ExtraTag />}>
+            <IfCard title="Message" extra={(
+              <span className="flex items-center gap-3"><span ref={setUnsendSlot} className="contents" /><ExtraTag /></span>
+            )}>
               <div className="mt-4">
                 {trigger === NUDGE.label
                   ? <NudgeOnlineTab key={key} initialAccountId={accountId} fixedAccount onTouched={onTouched} />
@@ -441,10 +448,30 @@ export function AutomatedEditor({
                       : <DelayedWelcomeEditor key={key} accountId={accountId} onTouched={onTouched} />}
               </div>
             </IfCard>
+            {trigger !== NUDGE.label && <CotagRow accountId={accountId} />}
+            <div ref={setExtrasSlot} className="space-y-4 empty:hidden" />
           </div>
         </EditorSlotsContext.Provider>
       </EditorSaveContext.Provider>
     </IfModal>
+  );
+}
+
+function CotagRow({ accountId }: { accountId: string | null }) {
+  const q = useAccountConfig(accountId);
+  const handle = q.data?.config?.cotag_username;
+  const shown = q.isError ? "Couldn't load" : !q.data?.config ? "…" : handle ? `@${handle}` : "Off";
+  return (
+    <IfCard title="Tag other Creator(s)">
+      <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[14px]">
+        <span className="text-fg-dim">Auto co-tag</span>
+        <span className="text-fg">{shown}</span>
+        <Link href="/settings/cotag" target="_blank" rel="noreferrer" className="text-accent hover:text-accent-hover">
+          Change in Settings
+        </Link>
+      </div>
+      <IfHelp>Set per Creator: this message tags that co-creator when its media isn&apos;t solo.</IfHelp>
+    </IfCard>
   );
 }
 

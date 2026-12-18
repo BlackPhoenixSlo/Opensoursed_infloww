@@ -772,4 +772,112 @@ describe("eventBus multi-window shared SSE leader", () => {
     expect(live()).toHaveLength(1);
     expect(live()[0].url).toContain("last_event_id=e1.12");
   });
+
+  it("opens zero transient EventSources when pop-outs boot with unconfirmed snapshot identity, delivers leader events, and fails over on leader close", async () => {
+    const mainPageHide: Array<() => void> = [];
+    const origAdd = window.addEventListener.bind(window);
+    const addSpy = vi.spyOn(window, "addEventListener").mockImplementation((type: string, fn: EventListenerOrEventListenerObject, opts?: boolean | AddEventListenerOptions) => {
+      if (type === "pagehide" && typeof fn === "function") mainPageHide.push(fn as () => void);
+      return origAdd(type, fn, opts);
+    });
+
+    const bootPopout = async (scope: "all" | `model:${string}`) => {
+      vi.resetModules();
+      const identity = await import("./perfIdentity");
+      const reset = await import("./identityReset");
+      const events = await import("./events");
+      const ctx = { events, identity, reset };
+      opened.push(ctx);
+      identity.setPerfIdentity("user", "u1", null, false);
+      events.eventBus.setScope(scope);
+      await tick(80);
+      identity.setPerfIdentity("user", "u1", null, true);
+      await tick(80);
+      return ctx;
+    };
+
+    const main = await bootPopout("all");
+    addSpy.mockRestore();
+    expect(FakeEventSource.all).toHaveLength(1);
+    expect(live()).toHaveLength(1);
+    const mainSock = live()[0];
+    mainSock.onopen?.();
+    await tick(20);
+
+    const p1 = await bootPopout("model:A");
+    const p2 = await bootPopout("model:B");
+    const p3 = await bootPopout("model:C");
+    expect(FakeEventSource.all).toHaveLength(1);
+    expect(live()).toHaveLength(1);
+
+    const gotP1: unknown[] = [];
+    p1.events.eventBus.on("api2_chat_message", (e) => gotP1.push(e.n));
+    main.events.eventBus.on("api2_chat_message", () => {});
+    mainSock.emit("api2_chat_message", "e1.20", JSON.stringify({ __account_id: "A", n: 42 }));
+    await tick(APPLY_WINDOW_MS + 20);
+    expect(gotP1).toEqual([42]);
+
+    for (const fn of mainPageHide) fn();
+    await tick(120);
+    expect(mainSock.readyState).toBe(FakeEventSource.CLOSED);
+    expect(live()).toHaveLength(1);
+    const failoverSock = live()[0];
+    expect(failoverSock).not.toBe(mainSock);
+    failoverSock.onopen?.();
+    failoverSock.emit("api2_chat_message", "e1.21", JSON.stringify({ __account_id: "A", n: 43 }));
+    await tick(APPLY_WINDOW_MS + 20);
+    expect(gotP1).toEqual([42, 43]);
+    expect(p2.events.eventBus.isConnected()).toBe(true);
+    expect(p3.events.eventBus.isConnected()).toBe(true);
+  });
+
+  it("opens its own EventSource after the unconfirmed deferral cap when confirmation never arrives", async () => {
+    vi.resetModules();
+    const identity = await import("./perfIdentity");
+    const reset = await import("./identityReset");
+    const events = await import("./events");
+    opened.push({ events, identity, reset });
+
+    identity.setPerfIdentity("chatter", "c1", null, false);
+    events.eventBus.setScope("all");
+    await tick(500);
+    expect(FakeEventSource.all).toHaveLength(0);
+
+    await tick(1_200);
+    expect(FakeEventSource.all).toHaveLength(1);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].url).toContain("scope=all");
+  });
+
+  it("still opens its EventSource if the unconfirmed deferral timer fires 2 ms early vs Date.now", async () => {
+    vi.resetModules();
+    const identity = await import("./perfIdentity");
+    const reset = await import("./identityReset");
+    const events = await import("./events");
+    opened.push({ events, identity, reset });
+
+    let deferCb: (() => void) | null = null;
+    const origSetTimeout = globalThis.setTimeout;
+    const setSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: TimerHandler, ms?: number, ...rest: unknown[]) => {
+      if (ms === 1_500 && typeof fn === "function") {
+        deferCb = fn as () => void;
+        return 0 as unknown as ReturnType<typeof setTimeout>;
+      }
+      return origSetTimeout(fn, ms, ...rest);
+    }) as typeof setTimeout);
+
+    identity.setPerfIdentity("chatter", "c1", null, false);
+    events.eventBus.setScope("all");
+    setSpy.mockRestore();
+    expect(deferCb).not.toBeNull();
+
+    await tick(1_498);
+    expect(FakeEventSource.all).toHaveLength(0);
+    deferCb!();
+    await tick(100);
+
+    expect(FakeEventSource.all).toHaveLength(1);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].url).toContain("scope=all");
+  });
 });

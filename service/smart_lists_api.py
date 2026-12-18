@@ -173,6 +173,21 @@ _FAN_CHUNK = 1000
 _SNAP_CHUNK = 2000
 
 
+async def _keyset(s, base: Any, key: Any, chunk: int) -> list[Any]:
+    rows: list[Any] = []
+    last: int | None = None
+    while True:
+        q = base.order_by(key.asc()).limit(chunk)
+        if last is not None:
+            q = q.where(key > last)
+        part = (await s.execute(q)).all()
+        rows.extend(part)
+        if len(part) < chunk:
+            return rows
+        last = int(part[-1][0])
+        await asyncio.sleep(0)
+
+
 async def _snapshot(s, account_id: str, now: datetime, *,
                     roster_fresh: bool = False,
                     fan_ids: list[int] | None = None) -> dict[int, tuple]:
@@ -188,23 +203,9 @@ async def _snapshot(s, account_id: str, now: datetime, *,
             .where(S.account_id == str(account_id), S.fan_id.in_(fan_ids))
         )).all())
     else:
-        last_fid: int | None = None
-        while True:
-            q = (
-                select(S.fan_id, S.seen_at, S.renew_on, S.subscribe_at, S.expired_at,
-                       S.resubscribed_at)
-                .where(S.account_id == str(account_id))
-                .order_by(S.fan_id.asc())
-                .limit(_SNAP_CHUNK)
-            )
-            if last_fid is not None:
-                q = q.where(S.fan_id > last_fid)
-            chunk = (await s.execute(q)).all()
-            rows.extend(chunk)
-            if len(chunk) < _SNAP_CHUNK:
-                break
-            last_fid = int(chunk[-1][0])
-            await asyncio.sleep(0)
+        rows = await _keyset(s, select(S.fan_id, S.seen_at, S.renew_on, S.subscribe_at, S.expired_at,
+                                       S.resubscribed_at).where(S.account_id == str(account_id)),
+                             S.fan_id, _SNAP_CHUNK)
     last = crawl.crawled_at if crawl else max((r.seen_at for r in rows), default=None)
     fresh = last is not None and (
         roster_fresh or (now - last).total_seconds() < _SNAPSHOT_MAX_AGE_S)
@@ -264,35 +265,16 @@ async def _fetch_fan_rows(s, account_id: str, pushdown: list[Any]) -> list[Any]:
         return list((await s.execute(
             select(*_FAN_COLS).where(Fan.account_id == str(account_id), *pushdown)
         )).all())
-    rows: list[Any] = []
-    last_fid: int | None = None
-    while True:
-        q = (
-            select(*_FAN_COLS)
-            .where(Fan.account_id == str(account_id))
-            .order_by(Fan.fan_id.asc())
-            .limit(_FAN_CHUNK)
-        )
-        if last_fid is not None:
-            q = q.where(Fan.fan_id > last_fid)
-        chunk = (await s.execute(q)).all()
-        rows.extend(chunk)
-        if len(chunk) < _FAN_CHUNK:
-            break
-        last_fid = int(chunk[-1][0])
-        await asyncio.sleep(0)
-    return rows
+    return await _keyset(s, select(*_FAN_COLS).where(Fan.account_id == str(account_id)), Fan.fan_id, _FAN_CHUNK)
 
 
 async def _load_normalised_fans(account_id: str, rules_obj: dict, *,
-                                roster_fresh: bool = False,
-                                pushdown: bool = False,
-                                skip_unused_snapshot: bool = False) -> list[dict]:
+                                roster_fresh: bool = False) -> tuple[list[dict], bool]:
     now = datetime.utcnow()
     rules = rules_obj.get("rules") or []
     windows = _windows_in_rules(rules_obj)
-    conds = _fan_pushdown(rules_obj, now) if pushdown else []
-    need_snap = (not skip_unused_snapshot) or uses_subscription_facts(rules_obj)
+    conds = _fan_pushdown(rules_obj, now)
+    need_snap = uses_subscription_facts(rules_obj)
     async with get_session() as s:
         fan_rows = await _fetch_fan_rows(s, account_id, conds)
 
@@ -326,7 +308,7 @@ async def _load_normalised_fans(account_id: str, rules_obj: dict, *,
                                sub_at or row.subscribed_at) if d is not None]
         facts["idle_days"] = _days_ago(max(touched), now) if touched else None
         out.append(_normalise_fan(row, now, rs, facts, (status, renew)))
-    return out
+    return out, bool(conds)
 
 
 async def resolve_fan_ids(account_id: str, rules_obj: dict, *,
@@ -342,32 +324,14 @@ async def resolve_fan_ids(account_id: str, rules_obj: dict, *,
                 return [], False, 0
             if cap is not None and total > cap:
                 return [], True, total
-            ids: list[int] = []
-            last_fid: int | None = None
-            while True:
-                q = (
-                    select(Fan.fan_id)
-                    .where(Fan.account_id == str(account_id))
-                    .order_by(Fan.fan_id.asc())
-                    .limit(_SNAP_CHUNK)
-                )
-                if last_fid is not None:
-                    q = q.where(Fan.fan_id > last_fid)
-                chunk = (await s.execute(q)).scalars().all()
-                ids.extend(int(f) for f in chunk)
-                if len(chunk) < _SNAP_CHUNK:
-                    break
-                last_fid = int(chunk[-1])
-                await asyncio.sleep(0)
+            ids = [int(r[0]) for r in await _keyset(
+                s, select(Fan.fan_id).where(Fan.account_id == str(account_id)), Fan.fan_id, _SNAP_CHUNK)]
         return ids, True, len(ids)
 
-    fans = await _load_normalised_fans(
-        account_id, rules_obj, roster_fresh=roster_fresh,
-        pushdown=True, skip_unused_snapshot=True,
-    )
+    fans, filtered = await _load_normalised_fans(account_id, rules_obj, roster_fresh=roster_fresh)
     ids = resolve(rules_obj, fans)
     has_any = bool(fans)
-    if not has_any:
+    if not has_any and filtered:
         async with get_session() as s:
             has_any = (await s.execute(
                 select(Fan.fan_id).where(Fan.account_id == str(account_id)).limit(1)
@@ -629,11 +593,8 @@ async def preview_smart_list(body: _PreviewBody = Body(...)) -> dict[str, Any]:
     assert_account_owned(body.account_id)
     rules = _validate_rules(body.rules)
     _refuse_rules(body.account_id, rules)
-    used_pushdown = bool(_fan_pushdown(rules, datetime.utcnow()))
     need_snap = uses_subscription_facts(rules)
-    fans = await _load_normalised_fans(
-        body.account_id, rules, pushdown=used_pushdown, skip_unused_snapshot=True,
-    )
+    fans, used_pushdown = await _load_normalised_fans(body.account_id, rules)
     matched_ids = set(resolve(rules, fans))
     sample = []
     for f in fans:

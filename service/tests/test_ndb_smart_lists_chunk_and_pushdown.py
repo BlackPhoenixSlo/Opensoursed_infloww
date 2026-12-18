@@ -105,7 +105,7 @@ def case_full_scan_chunks_fans_and_snapshot_in_pk_order():
     ctx_f = patch.object(smart_lists_api, "_FAN_CHUNK", 20) if hasattr(smart_lists_api, "_FAN_CHUNK") else patch.dict({}, {})
     ctx_s = patch.object(smart_lists_api, "_SNAP_CHUNK", 20) if hasattr(smart_lists_api, "_SNAP_CHUNK") else patch.dict({}, {})
     with ctx_f, ctx_s:
-        fans, sqls = _capture_sql(lambda: asyncio.run(smart_lists_api._load_normalised_fans(_AID, rules)))
+        (fans, _), sqls = _capture_sql(lambda: asyncio.run(smart_lists_api._load_normalised_fans(_AID, rules)))
     assert len(fans) == 60
     fan_sqls = [s for s in sqls if "FROM fans" in s]
     snap_sqls = [s for s in sqls if "FROM subscriber_snapshot" in s]

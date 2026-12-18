@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Collection, Sequence
 
@@ -19,6 +20,8 @@ log = logging.getLogger("of-relay.model_card_snapshot")
 _PROFILE_KEYS = ("id", "name", "username", "avatar", "avatarThumbs", "subscribePrice", "isFree")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _BG_TASKS: set[asyncio.Task[Any]] = set()
+CAPTURE_EVERY_S = 5 * 60
+_captured_at: dict[tuple[str, str], float] = {}
 
 
 def _utc_now(now: datetime | None = None) -> datetime:
@@ -198,14 +201,23 @@ def _spawn(coro: Any) -> None:
     task.add_done_callback(_BG_TASKS.discard)
 
 
+def _claim_capture(account_id: str, kind: str) -> bool:
+    now = time.monotonic()
+    key = (account_id, kind)
+    if now - _captured_at.get(key, float("-inf")) < CAPTURE_EVERY_S:
+        return True
+    _captured_at[key] = now
+    return False
+
+
 def capture_profile_bg(account_id: str | None, raw: Any) -> None:
-    if not account_id or extract_profile(raw) is None:
+    if not account_id or extract_profile(raw) is None or _claim_capture(account_id, "profile"):
         return
     _spawn(save_profile(account_id, raw))
 
 
 def capture_active_fans_bg(account_id: str | None, raw: Any) -> None:
-    if not account_id or extract_active_fans(raw) is None:
+    if not account_id or extract_active_fans(raw) is None or _claim_capture(account_id, "active"):
         return
     _spawn(save_active_fans(account_id, raw))
 
@@ -242,6 +254,8 @@ def capture_active_fans_threadsafe(
     loop: asyncio.AbstractEventLoop | None, account_id: str | None, raw: Any,
 ) -> None:
     if loop is None or loop.is_closed() or not account_id or extract_active_fans(raw) is None:
+        return
+    if _claim_capture(account_id, "active"):
         return
 
     async def _guarded() -> None:

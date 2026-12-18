@@ -44,7 +44,7 @@ import {
   type Chan, type ColCtx, type Money, type RevResp, type Tab, CHANNELS,
   LEDGER_ROWS, STAT_COLS, TABS, agencyCentsOf, creatorDayRows, creatorName, creatorRows, dailyOf, datePresets, daysFrom, grossOf, hoursOf,
   chargebacksCents, forGrowth, isTab, oneCurrency, netOf, readOf, referralsUnavailableNote, revCurrency, rollUp, sumKinds, totalGrowthOf, totalOf,
-  viewOf, wholeHistory,
+  rangeEndsNow, viewOf, wholeHistory,
 } from "./reportsMath";
 import { InfoTip } from "@/components/ui/InfoTip";
 
@@ -284,6 +284,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
     hours: dayDates.length * 24,
     agencyCents: agencyCentsOf(allModels, n),
     net: n,
+    endsNow: rangeEndsNow(toIso),
   });
   const colCtx = ctxFor(net);
   const netMissing = net && revByKindQueries.every((q) => q.isSuccess)

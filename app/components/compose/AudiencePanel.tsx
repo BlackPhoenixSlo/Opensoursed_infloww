@@ -40,7 +40,6 @@ export function AudiencePanel({
         listsLoading={listsLoading}
         includes={form.includes}
         excludes={form.excludes}
-        onToggleSystem={(id) => dispatch({ type: "cycleSystem", id })}
         onToggleInclude={(id) => dispatch({ type: "toggleInclude", id })}
         onToggleExclude={(id) => dispatch({ type: "toggleExclude", id })}
         showLists={!form.allModels}

@@ -8,6 +8,7 @@ import { relay, RelayError } from "@/lib/relay";
 import { MassMessageComposer } from "@/components/compose/MassMessageComposer";
 import { MASS_ONE_GIF_ALL_MODELS } from "@/components/compose/massMessageReducer";
 import { MASS_NO_SCHEDULE, THRESHOLDS_ONLINE_LATER } from "@/components/compose/massSendGate";
+import { LISTS_FAILED, LISTS_LOADING } from "@/components/audience/fanLists";
 import CreateMessage from "@/components/growth/CreateMessagePopUp";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
@@ -158,8 +159,8 @@ describe("MassMessageComposer — why the button is disabled, visible without ho
   it("an empty draft shows the reason; typing clears it", async () => {
     renderWithRoster(<MassMessageComposer onClose={() => {}} />);
     const btn = broadcast();
-    await waitFor(() => expect(btn).toHaveProperty("disabled", true));
-    expect(btn.getAttribute("title")).toBe(REASON);
+    await waitFor(() => expect(btn.getAttribute("title")).toBe(REASON));
+    expect(btn).toHaveProperty("disabled", true);
     expect(screen.getByRole("status").textContent).toBe(REASON);
 
     typeText("hello");
@@ -341,6 +342,7 @@ describe("MassMessageComposer — only massSenders send", () => {
     const picker = screen.getByLabelText("Post as");
     expect(picker).toHaveValue("acct1");
 
+    await waitFor(() => expect(broadcast()).toBeEnabled());
     act(() => selectGroup("acct2"));
     const selected = (picker as HTMLSelectElement).value;
     fireEvent.click(broadcast());
@@ -787,6 +789,72 @@ describe("MassMessageComposer — once touched, Escape stays off until it closes
       escape();
       expect(onClose).not.toHaveBeenCalled();
     } finally {
+      get.mockImplementation((async () => []) as never);
+    }
+  });
+  it("BUG: a later lists page failing shuts Publish and Save (was: partial lists, no MASSDMEXCLUDE, sent)", async () => {
+    const get = vi.mocked(relay.get);
+    get.mockImplementation(((path: string) => !path.startsWith("/api/of/v2/lists") ? Promise.resolve([])
+      : path.includes("offset") ? Promise.reject(new Error("502")) : Promise.resolve({ list: [VIP], hasMore: true })) as never);
+    try {
+      renderWithRoster(<MassMessageComposer forcedAccountId="acct1" onClose={() => {}} />);
+      typeText("hello");
+      await waitFor(() => expect(broadcast().getAttribute("title")).toBe(LISTS_FAILED));
+      expect(broadcast()).toBeDisabled();
+      expect(screen.getByRole("button", { name: /^Save$/ })).toBeDisabled();
+      expect(postSpy).not.toHaveBeenCalled();
+    } finally {
+      get.mockImplementation((async () => []) as never);
+    }
+  });
+  it("BUG: OF lists still loading keep Publish and Save shut (was: sent without the MASSDMEXCLUDE exclude)", async () => {
+    let land!: (v: unknown) => void;
+    const pending = new Promise((r) => { land = r; });
+    const get = vi.mocked(relay.get);
+    get.mockImplementation(((path: string) => (path.startsWith("/api/of/v2/lists") ? pending : Promise.resolve([]))) as never);
+    try {
+      renderWithRoster(<MassMessageComposer forcedAccountId="acct1" onClose={() => {}} />);
+      typeText("hello");
+      await act(async () => {});
+      expect(broadcast()).toBeDisabled();
+      expect(broadcast().getAttribute("title")).toBe(LISTS_LOADING);
+      expect(save()).toBeDisabled();
+      land({ list: [VIP, MASSDM], hasMore: false });
+      await waitFor(() => expect(broadcast()).toBeEnabled());
+      expect(box("MASSDMEXCLUDE", 1)).toBeChecked();
+    } finally {
+      get.mockImplementation((async () => []) as never);
+    }
+  });
+  it("BUG: a click the moment lists land sends (was: refused with the stale 'Loading the Creator's lists…')", async () => {
+    let land!: (v: unknown) => void;
+    const pending = new Promise((r) => { land = r; });
+    const get = vi.mocked(relay.get);
+    get.mockImplementation(((path: string) => (path.startsWith("/api/of/v2/lists") ? pending : Promise.resolve([]))) as never);
+    useSmartListsSpy.mockImplementation(() => {
+      const until = performance.now() + 8;
+      while (performance.now() < until);
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const onClose = vi.fn();
+    const seen = new MutationObserver(() => {
+      if (broadcast().hasAttribute("disabled")) return;
+      seen.disconnect();
+      fireEvent.click(broadcast());
+    });
+    try {
+      renderWithRoster(<MassMessageComposer forcedAccountId="acct1" onClose={onClose} />);
+      typeText("hello");
+      await act(async () => {});
+      expect(broadcast()).toBeDisabled();
+      seen.observe(broadcast(), { attributes: true, attributeFilter: ["disabled"] });
+      land({ list: [VIP, MASSDM], hasMore: false });
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      expect(postSpy.mock.calls[0][1]).toMatchObject({ text: "hello", excluded_user_lists: [String(MASSDM.id)] });
+    } finally {
+      seen.disconnect();
+      useSmartListsSpy.mockReset();
       get.mockImplementation((async () => []) as never);
     }
   });

@@ -13,9 +13,10 @@ import {
   audienceReducer, initAudience, isAccountSwitch, resetAudience, toggled, without,
   type AudienceAction, type AudienceState,
 } from "@/components/audience/audienceReducer";
+import { LISTS_FAILED, LISTS_LOADING } from "@/components/audience/fanLists";
 
 import { fanOutLocked, fanOutReducer, initFanOut, noTargetsReason, type FanOutAction, type FanOutState } from "./fanOut";
-import { addsFans, disabledReason, filterNum, massFiltersApply, type MassSubmit } from "./massSendGate";
+import { addsFans, disabledReason, filterNum, massFiltersApply, recentSentHours, type MassSubmit } from "./massSendGate";
 
 export type MassLaunch = AccountPlatform | null;
 
@@ -72,7 +73,6 @@ export type MassAction =
   | Exclude<AudienceAction, { type: "setAccount" }>
   | { type: "setAccount"; id: string | null; platform?: Platform }
   | { type: "launchPlatform"; platform: MassLaunch }
-  | { type: "cycleSystem"; id: string }
   | { type: "toggleSmartInclude"; id: number }
   | { type: "toggleSmartExclude"; id: number }
   | { type: "setAllModels"; on: boolean }
@@ -188,8 +188,6 @@ function editReducer(s: MassForm, a: MassAction): MassForm {
     case "toggleExclude":
     case "seedExclude":
       return audienceReducer(s, a);
-    case "cycleSystem":
-      return { ...s, includes: toggled(s.includes, a.id) };
     case "toggleSmartInclude":
       return { ...s, smartInclude: toggled(s.smartInclude, a.id), smartExclude: without(s.smartExclude, a.id) };
     case "toggleSmartExclude":
@@ -229,6 +227,7 @@ export interface MassCtx {
   sensitive: boolean;
   sendNow: boolean;
   schedule: boolean;
+  lists: "ready" | "loading" | "failed";
 }
 
 export const MASS_ALREADY_SENT = "The broadcast was sent. Close this and start a new one to send again.";
@@ -246,6 +245,8 @@ export function gifNote(f: Pick<MassForm, "allModels" | "pickedGifs">): string {
 }
 
 export function validateMass(f: MassForm, ctx: MassCtx, action: MassSubmit = "publish"): string | null {
+  if (ctx.lists === "failed") return LISTS_FAILED;
+  if (ctx.lists === "loading") return LISTS_LOADING;
   if (f.gifFailures) return MASS_ALREADY_SENT;
   if (action === "save" && f.allModels) return MASS_SAVE_ONE_CREATOR;
   if (ctx.sensitive) return SENSITIVE_BLOCK_MESSAGE;
@@ -340,12 +341,6 @@ export function buildMassBody(f: MassForm, r: MassResolved = {}, { later = false
   const eod = filterNum(f.expiredOverDays);
   if (eod) body.expired_over_days = eod;
   return body;
-}
-
-const wholeNum = (s: string) => Math.floor(filterNum(s) ?? 0);
-
-export function recentSentHours(f: Pick<MassForm, "recentSentDays" | "excludeRepliedHours">): number {
-  return wholeNum(f.recentSentDays) * 24 + wholeNum(f.excludeRepliedHours);
 }
 
 // A second price would charge the fan again

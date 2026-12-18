@@ -573,6 +573,7 @@ async def case_predrain_ends_held_polls_so_stop_is_quick() -> None:
     from fastapi import FastAPI
 
     import relay_drain
+    import send_ops
 
     ctl = _seeded_control("ctl-drain-hold")
     snap = ac.read_snapshot(ctl)
@@ -604,13 +605,13 @@ async def case_predrain_ends_held_polls_so_stop_is_quick() -> None:
                                   "OI_CELL_COPY_KEYS": f"s02:{hashlib.sha256(key.encode()).hexdigest()}"}),
           patch("db.engine.sync_database_url", return_value=f"sqlite:///{ctl}"),
           patch.object(relay_drain, "_state", "idle"),
-          patch.object(relay_drain, "_terminating", False)):
+          patch.object(send_ops, "_terminating", False)):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      headers={"Authorization": f"Bearer {key}"}) as wire:
             held = asyncio.create_task(wire.get(url))
             await asyncio.sleep(0.3)
             assert not held.done(), "an unchanged poll must hold before SIGTERM"
-            relay_drain.mark_term()
+            send_ops.stop_admitting()
             t0 = time.monotonic()
             r = await asyncio.wait_for(held, 2)
             assert r.status_code == 200 and time.monotonic() - t0 < 0.5, (r.status_code, time.monotonic() - t0)

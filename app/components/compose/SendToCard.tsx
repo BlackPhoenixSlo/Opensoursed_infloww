@@ -18,14 +18,13 @@ export interface SmartAudience {
 const matches = (name: string, q: string) => name.toLowerCase().includes(q.trim().toLowerCase());
 
 export function SendToCard({
-  customLists, listsLoading, includes, excludes, onToggleSystem, onToggleInclude, onToggleExclude,
+  customLists, listsLoading, includes, excludes, onToggleInclude, onToggleExclude,
   showLists = true, smart, includeExtra, excludeExtra, disabled,
 }: {
   customLists: FanList[];
   listsLoading: boolean;
   includes: Set<string>;
   excludes: Set<string>;
-  onToggleSystem: (id: string) => void;
   onToggleInclude: (id: string) => void;
   onToggleExclude: (id: string) => void;
   showLists?: boolean;
@@ -41,7 +40,7 @@ export function SendToCard({
           {(q) => (
             <>
               {SYSTEM_AUDIENCES.filter((a) => matches(a.label, q)).map((a) => (
-                <CheckRow key={a.id} checked={includes.has(a.id)} onChange={() => onToggleSystem(a.id)} label={a.label} />
+                <CheckRow key={a.id} checked={includes.has(a.id)} onChange={() => onToggleInclude(a.id)} label={a.label} />
               ))}
               {showLists && (
                 <CustomRows lists={customLists} loading={listsLoading} q={q} selected={includes} onToggle={onToggleInclude} />

@@ -79,18 +79,6 @@ _latest_message_at: dict[tuple[str, int], int] = {}
 _task: asyncio.Task | None = None
 
 
-@dataclass(frozen=True)
-class UnreadView:
-    fans: frozenset[int]
-    asked_at: int
-
-
-def unread_set(account_id: str) -> UnreadView | None:
-    with _lock:
-        s = _sets.get(str(account_id))
-    return None if s is None else UnreadView(s.fans, s.at)
-
-
 def rescore(account_id: str, window_rows: list[dict] | None, restricted_ids: frozenset[int], as_of: int) -> None:
     aid = str(account_id)
     with _lock:

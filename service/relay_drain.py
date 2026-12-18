@@ -28,16 +28,6 @@ _release: asyncio.TimerHandle | None = None
 _cut: asyncio.Task | None = None
 _out_at: float | None = None
 _routed_at = 0.0
-_terminating = False
-
-
-def mark_term() -> None:
-    global _terminating
-    _terminating = True
-
-
-def terminating() -> bool:
-    return _terminating
 
 
 def status() -> dict:

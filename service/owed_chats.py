@@ -28,7 +28,7 @@ def owed_filter(stmt, now: datetime):
         ~exists(select(later.message_id).where(
             later.account_id == Chat.account_id, later.fan_id == Chat.fan_id,
             later.created_at >= Chat.last_message_at, later.message_id > Chat.last_message_id,
-            later.direction == "out",
+            later.direction == "out", later.is_unsent.is_(False),
         ).correlate(Chat)),
         ~exists(select(muted.fan_id).where(
             muted.account_id == Chat.account_id, muted.fan_id == Chat.fan_id,

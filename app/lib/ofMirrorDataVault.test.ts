@@ -123,7 +123,7 @@ describe("the Vault page's infinite scroll (OF's offset pages)", () => {
     const relay = await import("./relay");
     const get = vi.spyOn(relay.relay, "get").mockResolvedValue(MEDIA("video"));
     await (q.queryFn as (c: { pageParam: number }) => Promise<unknown>)({ pageParam: 24 });
-    expect(get).toHaveBeenCalledWith(`${path}&offset=24`, { accountId: "1" }, undefined, { refresh: true });
+    expect(get).toHaveBeenCalledWith(`${path}&offset=24&revalidate=1`, { accountId: "1" });
     get.mockRestore();
   });
 

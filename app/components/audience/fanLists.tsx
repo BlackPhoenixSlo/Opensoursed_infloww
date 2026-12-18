@@ -14,6 +14,9 @@ export interface FanList extends UserList {
   type?: string;
 }
 
+export const LISTS_FAILED = "Couldn't load the Creator's lists — reopen to retry";
+export const LISTS_LOADING = "Loading the Creator's lists…";
+
 export type ListsResp = { list?: FanList[]; hasMore?: boolean } | FanList[];
 
 // Include-only: OF silently drops built-in names inside excludedLists.
@@ -40,7 +43,6 @@ export const FAN_LISTS_MAX_PAGES = 40;
 // Ids must be OF's /lists ids: local list keys are plain ints too and would silently name another folder.
 export async function readAllFanLists(
   get: (path: string) => Promise<ListsResp>,
-  strict = false,
 ): Promise<FanList[]> {
   const out: FanList[] = [];
   const seen = new Set<string>();
@@ -48,13 +50,7 @@ export async function readAllFanLists(
     const path = page === 0
       ? `/api/of/v2/lists?limit=${FAN_LISTS_PAGE}`
       : `/api/of/v2/lists?limit=${FAN_LISTS_PAGE}&offset=${out.length}`;
-    let r: ListsResp;
-    try {
-      r = await get(path);
-    } catch (e) {
-      if (page === 0 || strict) throw e;
-      break;
-    }
+    const r = await get(path);
     const rows = Array.isArray(r) ? r : (r?.list ?? []);
     let added = 0;
     for (const l of rows) {
@@ -64,14 +60,10 @@ export async function readAllFanLists(
       out.push(l);
       added++;
     }
-    if (Array.isArray(r) || !r?.hasMore) return out;
-    if (rows.length === 0 || added === 0) {
-      if (strict) throw new Error("Lists stopped loading before the last page");
-      return out;
-    }
+    if (Array.isArray(r) || !r?.hasMore || rows.length === 0) return out;
+    if (added === 0) throw new Error("Lists stopped loading before the last page");
   }
-  if (strict) throw new Error("Too many lists to read them all");
-  return out;
+  throw new Error("Too many lists to read them all");
 }
 
 // Every reader of the shared cache key must spread this, or the first screen decides whether it holds every list.

@@ -170,6 +170,7 @@ def _ticks() -> dict:
     import link_prewarm
     import notifications_api
     import model_card_refresh
+    import of_new_subs
     import of_stats_daily
     import proxy_health
     import purchase_poll
@@ -220,6 +221,7 @@ def _ticks() -> dict:
         "tx-ingest-fast-poll": fast_poll,
         "of-stats-daily": lambda: of_stats_daily.tick(pause_s=0),
         "model-card-refresh": model_card_refresh.tick,
+        "of-new-subs": of_new_subs.tick,
         "automation-exec": _drain_due_jobs_once,
         "chat-sweep-cadence": sweep_cadence.tick,
         "auto-mute-cadence": auto_mute_never_buyers.tick,

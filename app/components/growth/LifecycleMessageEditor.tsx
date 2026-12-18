@@ -6,7 +6,7 @@ import { useReducer } from "react";
 import { Plus } from "lucide-react";
 
 import { EditorSlot } from "@/components/ui/ifModal";
-import { IF_TABLE, IfButton, IfHelp, IfInput, IfLearn, IfNativeSelect, IfSwitch, IfTextArea } from "@/components/ui/infloww";
+import { IF_TABLE, IfButton, IfCard, IfHelp, IfInput, IfLearn, IfNativeSelect, IfSwitch, IfTextArea } from "@/components/ui/infloww";
 import {
   useLifecycleMessageBuyers, useLifecycleMessageConfig, useSaveLifecycleMessageConfig,
   type LifecycleKind, type LifecycleMessageConfig,
@@ -208,6 +208,7 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
             max={MAX_VARIANTS}
             maxLength={TEXT_MAX}
             onChange={(variants) => setMessage({ variants })}
+            scripts={{ accountId, extras, onExtras: (patch) => dispatch({ type: "patchExtras", patch }) }}
           />
           <FollowUpsField id={`${id}-${selected}-fu`} steps={m.followUps}
             onChange={(followUps) => setMessage({ followUps })} />
@@ -248,7 +249,7 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
           draft={extras}
           onChange={(patch) => dispatch({ type: "patchExtras", patch })}
           frequency
-          mediaPrice={false}
+          stop="always"
         />
         {badAt >= 0 && (
           <p className="text-warn">{collectionName(badAt)} needs a fix before you can save.</p>
@@ -268,42 +269,45 @@ function Buyers({ accountId, kind }: { accountId: string; kind: LifecycleKind })
   const q = useLifecycleMessageBuyers(accountId, kind);
   const cur = q.data?.currency === undefined ? "USD" : q.data.currency;
   return (
-    <section>
-      <h4 className="font-medium">Buyers</h4>
-      {q.isError && <p className="text-err">Couldn&apos;t load the buyers.</p>}
-      {q.data && (
-        <>
-          <IfHelp className="mb-3">
-            Fans this Trigger messaged who bought within {q.data.window_days} days of it (latest 200).
-          </IfHelp>
-          {q.data.buyers.length === 0 ? (
-            <p className="text-fg-dim">No buyers yet.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className={IF_TABLE.table}>
-                <thead>
-                  <tr>
-                    {["Fan", "Message", "Spent", "Purchases", "Last purchase"].map((h) => (
-                      <th key={h} className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {q.data.buyers.map((b) => (
-                    <tr key={`${b.fan_id}-${b.sent_at}`} className={IF_TABLE.row}>
-                      <td className={IF_TABLE.td}>{b.name || (b.username ? `@${b.username}` : b.fan_id)}</td>
-                      <td className={IF_TABLE.td}>{b.message}</td>
-                      <td className={IF_TABLE.td}>{money(b.spent_cents, cur, fmtCents)}</td>
-                      <td className={IF_TABLE.td}>{b.purchases}</td>
-                      <td className={IF_TABLE.td}>{new Date(b.last_purchase_at).toLocaleDateString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+    <EditorSlot name="extras">
+      <IfCard title="Buyers" collapsible>
+        <div className="mt-4 text-[14px]">
+          {q.isError && <p className="text-err">Couldn&apos;t load the buyers.</p>}
+          {q.data && (
+            <>
+              <IfHelp className="mb-3">
+                Fans this Trigger messaged who bought within {q.data.window_days} days of it (latest 200).
+              </IfHelp>
+              {q.data.buyers.length === 0 ? (
+                <p className="text-fg-dim">No buyers yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className={IF_TABLE.table}>
+                    <thead>
+                      <tr>
+                        {["Fan", "Message", "Spent", "Purchases", "Last purchase"].map((h) => (
+                          <th key={h} className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {q.data.buyers.map((b) => (
+                        <tr key={`${b.fan_id}-${b.sent_at}`} className={IF_TABLE.row}>
+                          <td className={IF_TABLE.td}>{b.name || (b.username ? `@${b.username}` : b.fan_id)}</td>
+                          <td className={IF_TABLE.td}>{b.message}</td>
+                          <td className={IF_TABLE.td}>{money(b.spent_cents, cur, fmtCents)}</td>
+                          <td className={IF_TABLE.td}>{b.purchases}</td>
+                          <td className={IF_TABLE.td}>{new Date(b.last_purchase_at).toLocaleDateString()}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
           )}
-        </>
-      )}
-    </section>
+        </div>
+      </IfCard>
+    </EditorSlot>
   );
 }

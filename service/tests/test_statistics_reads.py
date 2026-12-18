@@ -434,6 +434,32 @@ def case_payout_requests_page_by_dates_and_marker():
         assert status == 422 and sent == [], status
 
 
+def case_repeat_stats_reads_hit_server_ttl():
+    import relay_cache
+    relay_cache.invalidate("me_stats", IDS["creator_a"])
+    relay_cache.invalidate("payouts", IDS["creator_a"])
+    for url, params, reply in (
+        ("/api/of/v2/streaks/top", None, None),
+        ("/api/of/v2/streaks", RANGE, None),
+        ("/api/of/v2/users/me/start-date-model", None, {"startDate": "2024-01-01 00:00:00"}),
+        ("/api/of/v2/payments/referrals/balance", None, {"referralEarnings": 0}),
+    ):
+        c = _fake()
+        if reply is not None:
+            orig_get = c.get_json
+            c.get_json = lambda path, params=None, _r=reply, _c=c: (_c.sent.append((path, params)), _r)[1]
+        orig = server._get_client
+        server._get_client = lambda _c=c: _c
+        try:
+            r1 = http.get(url, params=params)
+            r2 = http.get(url, params=params)
+        finally:
+            server._get_client = orig
+        assert r1.status_code == 200 and r2.status_code == 200, (url, r1.status_code, r2.status_code)
+        assert r1.json() == r2.json(), url
+        assert len(c.sent) == 1, (url, c.sent)
+
+
 def case_fixture_is_synthetic():
     blob = json.dumps(FIX).replace("https://example.invalid/", "")
     assert "http" not in blob and "onlyfans.com" not in blob, "fixture must carry no real URLs"

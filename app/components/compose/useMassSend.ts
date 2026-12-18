@@ -16,7 +16,7 @@ import {
 } from "./massMessageReducer";
 import { SCHEDULE_PAST } from "./massSendGate";
 
-export type MassSendVars = { targets: string[]; later: boolean };
+export type MassSendVars = { targets: string[]; later: boolean; form: MassForm; refusal: string | null };
 
 export const SAVED_NOTICE = "Saved — see Queue > Saved for Later";
 
@@ -33,21 +33,19 @@ function seedQueue(accountId: string, resp: unknown) {
 }
 
 export function useMassSend({
-  form, dispatch, invalid, saveInvalid, employeeId, onClose, isEligible,
+  dispatch, employeeId, onClose, isEligible,
 }: {
-  form: MassForm;
   dispatch: Dispatch<MassAction>;
-  invalid: string | null;
-  saveInvalid: string | null;
   employeeId: number | undefined;
   onClose: () => void;
-  isEligible: (id: string) => boolean;
+  isEligible: (id: string, platform: MassForm["platform"]) => boolean;
 }) {
   const qc = useQueryClient();
-  const { allModels, schedule, smartInclude, smartExclude, pickedGifs } = form;
 
-  async function post(forAccountId: string, body: Record<string, unknown>, opId: string, opPart = 0, later = false) {
-    if (!isEligible(forAccountId)) throw new Error("Creator is no longer eligible to broadcast");
+  async function post(
+    form: MassForm, forAccountId: string, body: Record<string, unknown>, opId: string, opPart = 0, later = false,
+  ) {
+    if (!isEligible(forAccountId, form.platform)) throw new Error("Creator is no longer eligible to broadcast");
     const resp = await relay.post(
       "/api/of/v2/messages/queue",
       body,
@@ -60,12 +58,12 @@ export function useMassSend({
       throw e;
     });
     if (later) return resp;
-    if (schedule) recordSchedule(forAccountId, schedule);
+    if (form.schedule) recordSchedule(forAccountId, form.schedule);
     else seedQueue(forAccountId, resp);
     return resp;
   }
 
-  async function resolveSegments(aid: string): Promise<MassResolved> {
+  async function resolveSegments({ smartInclude, smartExclude }: MassForm, aid: string): Promise<MassResolved> {
     const [userIds, excludeUserIds] = await Promise.all([
       resolveSmartLists(smartInclude, aid),
       resolveSmartLists(smartExclude, aid),
@@ -81,27 +79,27 @@ export function useMassSend({
   }
 
   return useMutation({
-    mutationFn: async ({ targets, later }: MassSendVars): Promise<boolean> => {
-      const refusal = later ? saveInvalid : invalid;
+    mutationFn: async ({ targets, later, form, refusal }: MassSendVars): Promise<boolean> => {
+      const { allModels, pickedGifs } = form;
       if (refusal) throw new Error(refusal);
       if (!later && form.schedule && !isFutureSchedule(form.schedule)) throw new Error(SCHEDULE_PAST);
       const opId = form.opId ?? newOpId();
       if (opId !== form.opId) dispatch({ type: "opMinted", id: opId });
 
       if (allModels) {
-        const round = await massFanOutRound(form, targets, (id, body) => post(id, body, opId), dispatch);
+        const round = await massFanOutRound(form, targets, (id, body) => post(form, id, body, opId), dispatch);
         return round.every((r) => r.ok);
       }
 
       const aid = targets[0];
-      const resolved = await resolveSegments(aid);
-      await post(aid, buildMassBody(form, resolved, { later }), opId, 0, later);
+      const resolved = await resolveSegments(form, aid);
+      await post(form, aid, buildMassBody(form, resolved, { later }), opId, 0, later);
       // The main send landed: a GIF failure must spend the form, not re-arm Broadcast and repeat the paid broadcast.
       const failed: GifFailure[] = [];
       for (const [i, g] of pickedGifs.entries()) {
         if (i === 0) continue;
         try {
-          await post(aid, buildMassBody(gifOnlyForm(form, g), resolved, { later }), opId, i, later);
+          await post(form, aid, buildMassBody(gifOnlyForm(form, g), resolved, { later }), opId, i, later);
         } catch (e) {
           failed.push({ id: g.id, title: g.title, error: (e as Error).message });
         }

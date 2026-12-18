@@ -25,6 +25,7 @@ dist/
 
 # Local state — anything containing real session data, account data, or secrets
 service/proxies.json
+service/proxies.json.lock
 service/secrets.json
 service/secrets/
 service/chatterly.db

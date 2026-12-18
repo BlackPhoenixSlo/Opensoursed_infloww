@@ -85,7 +85,9 @@ export const agencyCentsOf = (rows: readonly PerModelRow[], net: boolean): numbe
   rows.filter(isUsd).reduce((a, m) => a + (net ? m.total_net_revenue_cents : m.total_revenue_cents), 0);
 
 
-export interface ColCtx { hours: number; agencyCents: number; net: boolean }
+export interface ColCtx { hours: number; agencyCents: number; net: boolean; endsNow: boolean }
+export const rangeEndsNow = (toIso: string | null, now = Date.now()): boolean => !toIso || Date.parse(toIso) >= now;
+const NSS_PAST_TIP = "Rolling windows ending now; pick a range ending today";
 export interface StatCol {
   key: string;
   title: string;
@@ -158,7 +160,8 @@ export const STAT_COLS: readonly StatCol[] = [
   { key: "spendersPercent", title: "Spenders %", width: 200, show: true, fmt: "pct", aeOnly: true,
     v: (m) => (m.of_active_fans ? (100 * m.spenders_count) / m.of_active_fans : null) },
   { key: "newSubsSpent", title: "New subs → spent", width: 220, show: true, aeOnly: true,
-    text: (m, c) => nssText(m.new_subs_spent, nssKeyFor(c.hours)), tip: (m, c) => nssTip(m.new_subs_spent, nssKeyFor(c.hours)) },
+    text: (m, c) => (!c.endsNow ? "-" : nssText(m.new_subs_spent, nssKeyFor(c.hours))),
+    tip: (m, c) => (!c.endsNow ? NSS_PAST_TIP : nssTip(m.new_subs_spent, nssKeyFor(c.hours))) },
   { key: "avgSpendPerSpender", title: "Avg spend per spender", width: 263, show: true, fmt: "usd", avg: true, v: (m) => m.avg_spend_per_spender_cents },
   { key: "avgSpendPerTransaction", title: "Avg spend per transaction", width: 280, show: false, fmt: "usd", avg: true, v: (m) => m.avg_spend_per_transaction_cents },
   { key: "totalNumberOfFans", title: "Total number of fans", width: 300, show: false, utc: true },

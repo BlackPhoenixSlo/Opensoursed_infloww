@@ -28,7 +28,7 @@ export interface RosterCount extends InboxCount {
   groups?: Record<string, GroupCount>;
 }
 
-export type GroupCount = Omit<InboxCount, "unread"> & { unread: number | null };
+export type GroupCount = { unread: number | null; owe_reply: number | null };
 
 export interface CreatorWatch {
   state: "open" | "badges" | "none";

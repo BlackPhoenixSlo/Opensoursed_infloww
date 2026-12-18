@@ -117,6 +117,7 @@ def of_stream_blocked_users(limit: int = Query(10, ge=1, le=50), offset: int = Q
     return _proxy(lambda: _get_client().stream_blocked_users(limit=limit, offset=offset, query=query))
 
 @router.get("/api/of/v2/users/me/start-date-model")
+@_account_ttl("me_stats", 3600)
 def of_my_start_date():
     """When I became a creator — used to range-cap charts."""
     return _proxy(lambda: _get_client().my_start_date())
@@ -176,11 +177,13 @@ def of_my_stats_top(kind: str, start: str | None = Query(None), end: str | None 
     return _proxy(lambda: _get_client().stats_top(kind, start=start, end=end))
 
 @router.get("/api/of/v2/streaks")
+@_account_ttl("me_stats", 120)
 def of_streaks(start: str | None = Query(None), end: str | None = Query(None)):
     """Overview › Streaks calendar: {list:[streak]}."""
     return _proxy(lambda: _get_client().streaks(start=start, end=end))
 
 @router.get("/api/of/v2/streaks/top")
+@_account_ttl("me_stats", 300)
 def of_streaks_top():
     """Overview › Streaks: the longest streak (`days`)."""
     return _proxy(lambda: _get_client().streaks_top())
@@ -480,6 +483,7 @@ def of_bookmarks_all(limit: int = Query(10, ge=1, le=50), offset: int = Query(0,
 
 
 @router.get("/api/of/v2/payments/referrals/balance")
+@_account_ttl("payouts", 60)
 def of_referrals_balance():
     """Referral earnings balance."""
     return _proxy(lambda: _get_client().referrals_balance())

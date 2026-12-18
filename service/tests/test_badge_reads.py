@@ -531,7 +531,7 @@ RF, MF, MF2, NF = 9401, 9402, 9403, 9404
 async def _seed(clock: _Clock, n: int) -> None:
     await _frame(n)
     await _tick_at(clock, clock.t + 1500)
-    assert badge_reads.unread_set(A) is not None
+    assert badge_reads._sets.get(A) is not None
 
 
 async def case_restricted_unread_feeds_red():
@@ -550,10 +550,10 @@ async def case_restricted_unread_feeds_red():
             assert (restricted.n, at) == (1, clock.t), ("R at the read's ask time", unread_total._r[A])
             assert unread_total.snapshot(A)["n"] == 9, ("red = counter - R", unread_total.snapshot(A))
             assert lines[-1].endswith("complete=1 mismatch=0 flips=0 restricted=1"), lines
-            view = badge_reads.unread_set(A)
-            assert view.fans == frozenset([RF] + [2000 + i for i in range(9)]) and view.asked_at == clock.t, view
+            view = badge_reads._sets.get(A)
+            assert view.fans == frozenset([RF] + [2000 + i for i in range(9)]) and view.at == clock.t, view
             importlib.reload(badge_reads)
-            assert badge_reads.unread_set(A) is None, "a restart holds no set"
+            assert badge_reads._sets.get(A) is None, "a restart holds no set"
 
 
 async def case_landed_mute_rescores_held_restricted_unread():
@@ -589,7 +589,7 @@ async def case_muted_dm_keeps_restricted():
                 await _tick_at(clock, clock.t + 1500)
                 assert wire.calls == [], (fan, "a DM explains its frame: 0 list calls", wire.calls)
                 assert badge_reads.restricted_unread(A) == 1, (fan, badge_reads.restricted_unread(A))
-                assert fan not in badge_reads.unread_set(A).fans
+                assert fan not in badge_reads._sets.get(A).fans
 
 
 async def case_unmuted_elsewhere_heals_held_row():
@@ -623,7 +623,7 @@ async def case_newer_dm_survives_read():
         await _frame(1)
         await _tick_at(clock, clock.t + 1500)
         assert len(wire.calls) == 2 and "complete=1" in lines[-1], (wire.calls, lines)
-        view = badge_reads.unread_set(A)
+        view = badge_reads._sets.get(A)
         assert NF in view.fans and F in view.fans, ("the newer DM survives the read's replace", view)
 
 
@@ -671,13 +671,13 @@ async def case_echo_branch_flips_read():
     with _world(wire) as (clock, pub, lines):
         await _hold_window([_row(F), _row(K), _row(G, unread=False)])
         await _seed(clock, 3)
-        assert badge_reads.unread_set(A).fans == {F, K, deep}
+        assert badge_reads._sets.get(A).fans == {F, K, deep}
         wire.calls.clear()
         t = clock.t = clock.t + 6000
         await events.handle_event(_echo(F, 1))
         assert _flips(pub) == [(F, 0, t)], ("{F, 0} at the echo's arrival, before any tick", pub)
         assert [(r["hasUnread"], r["unreadMessagesCount"]) for r in _window()] == [(False, 0), (True, 1), (False, 0)]
-        assert badge_reads.unread_set(A).fans == {K, deep}, badge_reads.unread_set(A)
+        assert badge_reads._sets.get(A).fans == {K, deep}, badge_reads._sets.get(A)
         clock.t = t + 200
         await _frame(2)
         for dt in (1700, 5000):
@@ -689,7 +689,7 @@ async def case_echo_branch_flips_read():
         held = _window()
         await events.handle_event(_echo(deep, 3))
         assert _flips(pub)[1:] == [(deep, 0, t + 10_000)] and _window() == held, ("past the window, in the set", pub)
-        assert badge_reads.unread_set(A).fans == {K}
+        assert badge_reads._sets.get(A).fans == {K}
 
 
 def _grey(aid=A):
@@ -721,7 +721,7 @@ async def case_ineligible_creators_read_nothing():
                 for dt in (1500, 3000, 4500):
                     await _tick_at(clock, t + i * 6000 + dt)
             assert wire.calls == [] and lines == [], (why, wire.calls)
-            assert badge_reads.unread_set(A) is None, why
+            assert badge_reads._sets.get(A) is None, why
             if cause:
                 assert _grey() == cause, (why, unread_total.snapshot(A))
             if cause == "dead":
@@ -897,7 +897,7 @@ async def case_fold_rescores_from_set():
                 wire.calls.clear()
                 await _frame(1)
                 await _tick_at(clock, clock.t + 1500)
-                assert badge_reads.unread_set(A) is None and wire.calls == [], "BADGE_READS=off: no read, no set"
+                assert badge_reads._sets.get(A) is None and wire.calls == [], "BADGE_READS=off: no read, no set"
             async with _registry(RF):
                 with _swap(unread_total, "set_restricted_unread", rec):
                     writes.clear()
@@ -926,7 +926,7 @@ async def case_fold_rescores_from_set():
                     assert writes == [(A, 0)], ("a window older than his row leaves it", writes)
                     with _swap(events, "open_tab_accounts", lambda: frozenset()):
                         await _tick_at(clock, clock.t + 1000)
-                    assert badge_reads.unread_set(A) is None, "the tab closed: no set held"
+                    assert badge_reads._sets.get(A) is None, "the tab closed: no set held"
                     await _hold_window(window)
                     writes.clear()
                     await fold()
@@ -1088,9 +1088,9 @@ async def _intent_sites_cost_nothing():
                 await _tick_at(clock, clock.t + 1500)
                 assert wire.calls == [], (site, "its frame beat the response: 0 list calls", wire.calls)
                 if site == "mark read":
-                    assert F not in badge_reads.unread_set(A).fans, "a landed read applies ReadDone to the set"
+                    assert F not in badge_reads._sets.get(A).fans, "a landed read applies ReadDone to the set"
                 if site == "mark unread":
-                    assert F in badge_reads.unread_set(A).fans, "a landed unread applies UnreadDone to the set"
+                    assert F in badge_reads._sets.get(A).fans, "a landed unread applies UnreadDone to the set"
                 if site == "mark all read":
                     await _frame(1)
                     await _tick_at(clock, clock.t + 1500)
@@ -1146,7 +1146,7 @@ async def case_held_answer_does_not_reopen_local_read():
                 release.set()
                 await reader
             assert _flips(pub) == [] and not _window()[0]["hasUnread"]
-            assert F not in badge_reads.unread_set(A).fans
+            assert F not in badge_reads._sets.get(A).fans
 
 
 async def case_known_contradiction_reconciles_elsewhere_drop():
@@ -1176,7 +1176,7 @@ async def case_incomplete_restricted_grey_or_confirmed_floor():
                 clock.t += 6000
                 await _frame(26)
                 await _tick_at(clock, clock.t + 1500)
-                assert RF in badge_reads.unread_set(A).fans
+                assert RF in badge_reads._sets.get(A).fans
                 slot = unread_total.snapshot(A)
                 assert (slot["n"], slot["grey"]) == ((None, "r_unknown") if actionable < 9 else (9, None)), slot
                 clock.t += 100
@@ -1233,7 +1233,7 @@ async def case_replayed_echo_does_not_clear_newer_dm():
             pub.clear()
             clock.t += 1
             await events.handle_event(echo)
-            assert not _flips(pub) and F in badge_reads.unread_set(A).fans and _window()[0]["hasUnread"]
+            assert not _flips(pub) and F in badge_reads._sets.get(A).fans and _window()[0]["hasUnread"]
 
 
 async def case_off_mode_watches_unpeeked_drop():
@@ -1349,7 +1349,7 @@ async def case_mark_read_landing_mid_read_stays_read():
                 await read_flip.after_write(A, F, 0, {}, at=write_at)
             await _held_read(wire, clock, mark_read_lands)
             assert [(f, u) for f, u, _ in _flips(pub)] == [(F, 0)], (seeded, pub)
-            assert F not in badge_reads.unread_set(A).fans, (seeded, badge_reads.unread_set(A))
+            assert F not in badge_reads._sets.get(A).fans, (seeded, badge_reads._sets.get(A))
 
 
 async def case_one_echo_explains_one_drop():

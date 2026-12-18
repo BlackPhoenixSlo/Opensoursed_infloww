@@ -1,18 +1,31 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createElement, useRef, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { RelayError } from "@/lib/relay";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { relay, RelayError } from "@/lib/relay";
 import {
   applyBlocked,
   bindStreamBlock,
+  blockedPath,
   blockPath,
+  BLOCKED_LIMIT,
   BLOCKED_PAGE,
   ENTER_USERNAME,
-  readBlocked,
+  nextBlockedOffset,
   unblockPath,
+  useOfStreamBlocked,
   usernameOf,
   type BlockedUser,
 } from "./ofMirrorStreamBlocked";
+
+vi.mock("@/contexts/ScopeContext", () => ({
+  useScope: () => ({ accountId: "acc1", scope: { kind: "model", accountId: "acc1" }, setScope: () => {} }),
+}));
+vi.mock("@/lib/ofMirrorNewWrites", () => ({
+  useOfmNewWrites: () => false,
+}));
 
 
 const fx = JSON.parse(readFileSync(resolve(__dirname, "__fixtures__/of/settings-stream-blocked.json"), "utf8")) as {
@@ -28,11 +41,42 @@ const form = () => document.querySelector("#content .b-settings__content form")!
 const rows = () => [...document.querySelectorAll<HTMLElement>(".b-rows-lists__item.m-control-right.m-roung-img-left")];
 
 describe("Blocked users", () => {
-  it("reads OF's pages of 10 until hasMore is false", async () => {
-    const get = vi.fn((path: string) => Promise.resolve(fx.pages.find((p) => p.path === path)!.body));
-    const users = await readBlocked(get);
-    expect(get.mock.calls.map((c) => c[0])).toEqual(fx.pages.map((p) => p.path));
-    expect(users.map((u) => u.id)).toEqual([700001, 700002, 700003]);
+  it("builds single-page paths (limit=50) and computes next offset only while hasMore is true", () => {
+    expect(blockedPath(0)).toBe(`/api/of/v2/streams/users/blocked?limit=${BLOCKED_LIMIT}`);
+    expect(blockedPath(50)).toBe(`/api/of/v2/streams/users/blocked?limit=${BLOCKED_LIMIT}&offset=50`);
+    expect(nextBlockedOffset(fx.pages[0].body, [fx.pages[0].body])).toBe(2);
+    expect(nextBlockedOffset(fx.pages[1].body, [fx.pages[0].body, fx.pages[1].body])).toBeUndefined();
+    expect(nextBlockedOffset({ list: [], hasMore: true }, [{ list: [], hasMore: true }])).toBeUndefined();
+  });
+
+  it("useOfStreamBlocked fetches only 1 page on open (not 10x loop) and loads page 2 on demand", async () => {
+    const get = vi.spyOn(relay, "get").mockImplementation(async (path: string) => {
+      const offset = Number(new URL(path, "http://local").searchParams.get("offset") ?? 0);
+      return {
+        list: Array.from({ length: BLOCKED_LIMIT }, (_, i) => ({ id: 700000 + offset + i, name: `Fan ${offset + i}`, username: `fan${offset + i}` })),
+        hasMore: offset + BLOCKED_LIMIT < 100,
+      };
+    });
+    const d = load();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const frame = { contentDocument: d, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as HTMLIFrameElement;
+    renderHook(() => {
+      const ref = useRef<HTMLIFrameElement | null>(frame);
+      useOfStreamBlocked(ref, `/of-mirror/pages/${BLOCKED_PAGE}.html`);
+    }, { wrapper });
+    await waitFor(() => expect(rows()).toHaveLength(BLOCKED_LIMIT));
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get.mock.calls[0][0]).toBe(`/api/of/v2/streams/users/blocked?limit=${BLOCKED_LIMIT}`);
+    const moreBtn = d.querySelector<HTMLButtonElement>("[data-oi-blocked-more]")!;
+    expect(moreBtn).toBeTruthy();
+    moreBtn.click();
+    await waitFor(() => expect(rows()).toHaveLength(100));
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(get.mock.calls[1][0]).toBe(`/api/of/v2/streams/users/blocked?limit=${BLOCKED_LIMIT}&offset=${BLOCKED_LIMIT}`);
+    expect(d.querySelector("[data-oi-blocked-more]")).toBeNull();
+    cleanup();
+    get.mockRestore();
   });
 
   it("draws OF's rows under the form, the remove button disabled with the house tooltip", () => {

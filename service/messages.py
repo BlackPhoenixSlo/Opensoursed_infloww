@@ -4,7 +4,6 @@ import asyncio
 import dataclasses
 import logging
 import os
-import sys
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -908,8 +907,9 @@ async def _sync_mutes(own: str, of_chats: list[dict]) -> None:
     if len(_MUTE_SEEN) > _RECONCILE_MAX:
         _MUTE_SEEN.clear()
     _MUTE_SEEN.update({(own, f): m for f, m in changed.items()})
-    if moved and (admin := sys.modules.get("accounts_admin_api")) is not None:
-        admin.amber_refresh(own)
+    if moved:
+        import accounts_admin_api  # noqa: PLC0415
+        accounts_admin_api.amber_refresh(own)
 
 
 async def _write_mutes(conn, items: list) -> list:

@@ -12,10 +12,11 @@ import {
 import { useOwnerRefusal } from "@/hooks/useOwnerRefusal";
 import { ConfigEditorSave } from "./ConfigEditorSave";
 import { NativeAutomationNotice } from "./LifecycleMessageEditor";
+import { MessageCollections, ScriptsButton } from "./MessageCollectionsCard";
 import {
   buildPayload, initPurchase, purchaseIssues, purchaseReducer, type PurchaseAction,
 } from "./purchaseFollowupForm";
-import { SmartMessageFields } from "./SmartMessageFields";
+import { SmartMessageFields, TriggerMediaPrice } from "./SmartMessageFields";
 
 export const PURCHASE_TEMPLATE = "Thanks for your purchase, {name}! You're in for a treat!";
 
@@ -54,17 +55,24 @@ function Form({ accountId, initial, onTouched }: {
       </div>
       <NativeAutomationNotice platform={platform} trigger="purchase_followup" />
       {ownerRefusal && <p className="text-warn">{ownerRefusal}</p>}
-      <div>
-        <IfLabel htmlFor="pf-text">Message</IfLabel>
-        <IfTextArea
-          id="pf-text"
-          value={text}
-          maxLength={1000}
-          rows={4}
-          onChange={(e) => dispatch({ type: "setText", text: e.target.value })}
-        />
-        <IfHelp>Use {"{name}"} for the fan&apos;s name.</IfHelp>
-      </div>
+      <MessageCollections count={1} selected={0} onSelect={() => {}}
+        shared={<TriggerMediaPrice accountId={accountId} id="pf" draft={extras}
+          onChange={(patch) => dispatch({ type: "patchExtras", patch })} />}>
+        <div>
+          <IfLabel htmlFor="pf-text">Message</IfLabel>
+          <IfTextArea
+            id="pf-text"
+            value={text}
+            maxLength={1000}
+            rows={4}
+            onChange={(e) => dispatch({ type: "setText", text: e.target.value })}
+          />
+          <IfHelp>Use {"{name}"} for the fan&apos;s name.</IfHelp>
+          <ScriptsButton accountId={accountId} extras={extras}
+            onExtras={(patch) => dispatch({ type: "patchExtras", patch })}
+            target={{ id: "pf-text", text, set: (t) => dispatch({ type: "setText", text: t }) }} />
+        </div>
+      </MessageCollections>
       <SmartMessageFields
         accountId={accountId}
         id="pf"

@@ -96,35 +96,30 @@ async def enqueue_job(
     anchored = send_ops.cells() and kind in run_decide.ANCHORED_KINDS
     if anchored:
         payload = {**(payload or {}), "send_anchor": op_anchor or uuid.uuid4().hex}
-        if op_anchor:
-            jid = await _enqueue_anchored(account_id, kind, payload, op_anchor,
-                                          run_at or datetime.utcnow(), rule_id, created_by_employee_id, session)
-            if created_by_employee_id is not None:
-                import automation_executor
-                automation_executor.mark_operator_wake()
-            return jid
-    job = ScheduledJob(
-        account_id=account_id,
-        kind=kind,
-        payload_json=json.dumps(payload or {}, default=str),
-        run_at=run_at or datetime.utcnow(),
-        status="pending",
-        rule_id=rule_id,
-        created_by_employee_id=created_by_employee_id,
-    )
-    if session is not None:
-        session.add(job)
-        await session.flush()
-        _announce_scheduled_send(session, job)
-        if created_by_employee_id is not None:
-            import automation_executor
-            automation_executor.mark_operator_wake()
-        return job.id
-    async with get_session() as s:
-        s.add(job)
-        await s.flush()
-        _announce_scheduled_send(s, job)
-        jid = job.id
+    if anchored and op_anchor:
+        jid = await _enqueue_anchored(account_id, kind, payload, op_anchor,
+                                      run_at or datetime.utcnow(), rule_id, created_by_employee_id, session)
+    else:
+        job = ScheduledJob(
+            account_id=account_id,
+            kind=kind,
+            payload_json=json.dumps(payload or {}, default=str),
+            run_at=run_at or datetime.utcnow(),
+            status="pending",
+            rule_id=rule_id,
+            created_by_employee_id=created_by_employee_id,
+        )
+        if session is not None:
+            session.add(job)
+            await session.flush()
+            _announce_scheduled_send(session, job)
+            jid = job.id
+        else:
+            async with get_session() as s:
+                s.add(job)
+                await s.flush()
+                _announce_scheduled_send(s, job)
+                jid = job.id
     if created_by_employee_id is not None:
         import automation_executor
         automation_executor.mark_operator_wake()

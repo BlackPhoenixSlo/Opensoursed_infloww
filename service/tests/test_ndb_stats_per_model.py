@@ -139,9 +139,10 @@ async def case_plans_and_lazy_fallback():
 
 
 async def case_of_subscribers_ride_along_only_with_the_ae_flag():
-    accts = [f"pm_acct_{i}" for i in range(2)]
+    accts = [f"pm_acct_{i}" for i in range(3)]
     async with get_session() as s:
         s.add(ModelCardSnapshot(account_id=accts[0], active_fans=400, active_at=datetime.utcnow()))
+        s.add(ModelCardSnapshot(account_id=accts[2], active_fans=900, active_at=datetime.utcnow() - timedelta(hours=25)))
         await s.commit()
 
     async def _fake_scope(_aid):
@@ -161,6 +162,7 @@ async def case_of_subscribers_ride_along_only_with_the_ae_flag():
         os.environ.pop("REPORTS_SPENDERS_PCT", None)
     assert rows[accts[0]]["of_active_fans"] == 400, rows[accts[0]]
     assert rows[accts[1]]["of_active_fans"] is None, rows[accts[1]]
+    assert rows[accts[2]]["of_active_fans"] is None, "frozen >24h count must not feed Spenders %"
 
 
 async def main():

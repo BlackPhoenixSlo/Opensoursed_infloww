@@ -8,8 +8,9 @@ import { CircleAlert } from "lucide-react";
 import { AccountPicker } from "@/components/compose/AccountPicker";
 import { FanOutResults, FanOutStatus } from "@/components/compose/FanOutResults";
 import { IncludeModelsChips } from "@/components/compose/IncludeModelsChips";
-import { fanOutTargets } from "@/components/compose/fanOut";
+import { includedTargets } from "@/components/compose/fanOut";
 import { massSenders } from "@/components/compose/massSenders";
+import { LISTS_FAILED, LISTS_LOADING } from "@/components/audience/fanLists";
 import type { MassPreset } from "@/components/compose/massMessageReducer";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
@@ -97,7 +98,7 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
   const platformAccounts = useUngroupedPlatformAccounts();
   const senders = useMemo(() => massSenders(platformAccounts, DEFAULT_PLATFORM), [platformAccounts]);
   const include = useAllModelsInclude();
-  const includedIds = senders.filter((a) => include.isIncluded(a.id)).map((a) => a.id);
+  const { targets } = includedTargets(senders, include.isIncluded, results);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { customLists, isLoading, data: lists, isFetching } = useFanLists(accountId);
@@ -119,9 +120,9 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
     mutationKey: PUBLISH_KEY,
     mutationFn: async (): Promise<boolean> => {
       if (allModels) {
-        const round = await priorityFanOutRound(form, includedIds, {
-          runs: async (aid) => (await qc.fetchQuery({ ...runsQuery(aid), staleTime: 0 })).runs,
-          lists: (aid) => readAllFanLists((p) => relay.get<ListsResp>(p, { accountId: aid }), true),
+        const round = await priorityFanOutRound(form, targets, {
+          runs: (aid) => qc.fetchQuery({ ...runsQuery(aid), staleTime: 0 }),
+          lists: (aid) => readAllFanLists((p) => relay.get<ListsResp>(p, { accountId: aid })),
           post: (aid, body) => relay.post<PriorityMassRun>(ROUTE, body, { cellAccountId: aid }),
           confirm: ifConfirm,
           dispatch: rawDispatch,
@@ -140,7 +141,7 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
   function launch() {
     if (qc.isMutating({ mutationKey: PUBLISH_KEY }) > 0) return;
     const why = allModels
-      ? allModelsError(form, sensitiveHits.length > 0, fanOutTargets(results, includedIds).length)
+      ? allModelsError(form, sensitiveHits.length > 0, targets.length)
       : launchError(form, sensitiveHits.length > 0);
     setError(why);
     if (!why) send.mutate();
@@ -169,7 +170,7 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
               label: "Publish",
               onClick: launch,
               disabled: !seeded,
-              disabledReason: listsFailed ? "Couldn't load the Creator's lists — reopen to retry" : "Loading the Creator's lists…",
+              disabledReason: listsFailed ? LISTS_FAILED : LISTS_LOADING,
               pending: busy,
               pendingLabel: "Starting…",
             }}
@@ -185,11 +186,11 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
           />
           <div className="space-y-1">
             <SendToCard
-              customLists={allModels ? [] : customLists}
+              customLists={customLists}
+              showLists={!allModels}
               listsLoading={isLoading}
               includes={includes}
               excludes={excludes}
-              onToggleSystem={(id) => dispatch({ type: "toggleInclude", id })}
               onToggleInclude={(id) => dispatch({ type: "toggleInclude", id })}
               onToggleExclude={(id) => dispatch({ type: "toggleExclude", id })}
               disabled={locked}

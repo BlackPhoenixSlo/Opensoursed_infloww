@@ -260,8 +260,10 @@ export interface ModelCardSnapshotData {
   refreshing: boolean;
 }
 
-export interface NewSubsPart { n: number; spent: number; usd: number | null }
-export type NewSubsWindow = Record<"subs" | "fans" | "new_fans" | "returning" | "repeat", NewSubsPart>;
+export interface NewSubsWindow {
+  of_subs: number; source: "of_chart" | "ws"; seen: number; deleted: number; new_fans: number; returning: number;
+  spent: number; usd: number | null; partial: boolean;
+}
 export type NssKey = "24h" | "48h" | "7d" | "30d";
 export type NewSubsSpent = { covered_since: string | null } & Record<NssKey, NewSubsWindow | null>;
 
@@ -329,12 +331,15 @@ export function fetchPerModelCardsRefresh(from: string | null, to: string | null
   return acrossCells<PerModelResp>(perModelUrl(from, to, { cards: true, refresh: true }), mergePerModel, BG_CTX);
 }
 
+export const perModelKey = (from: string | null, to: string | null, { engagement = false, cards = false } = {}) =>
+  cards ? ["stats", "per-model", from, to, engagement, "cards"] : ["stats", "per-model", from, to, engagement];
+
 export function usePerModel(
   from: string | null, to: string | null,
   { engagement = false, cards = false, enabled = true }: { engagement?: boolean; cards?: boolean; enabled?: boolean } = {},
 ) {
   return useQuery<PerModelResp>({
-    queryKey: cards ? ["stats", "per-model", from, to, engagement, "cards"] : ["stats", "per-model", from, to, engagement],
+    queryKey: perModelKey(from, to, { engagement, cards }),
     enabled,
     queryFn: () => acrossCells<PerModelResp>(perModelUrl(from, to, { engagement, cards }), mergePerModel, BG_CTX),
     select: (data) => ({

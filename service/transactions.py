@@ -13,6 +13,7 @@ from sqlalchemy import and_, func, select, tuple_
 
 import csv_export
 import read_cache
+import read_cache_load
 import tx_rollup
 from attribution_backfill import TRACKED_STATUSES
 from db.engine import get_session
@@ -44,7 +45,7 @@ def _attribution_source(r: Any) -> str | None:
     return "tip_message" if r.message_id is not None and r.attributed_employee_id is not None else None
 
 
-async def _hydrate_tips_from_tx_cache(s: Any, tx_rows: tuple[tuple, ...]) -> list[Any]:
+async def _hydrate_tips(s: Any, tx_rows: tuple[tuple, ...]) -> list[Any]:
     fan_keys = sorted({(r[1], int(r[2])) for r in tx_rows if r[2] is not None})
     msg_keys = sorted({(r[1], int(r[2]), int(r[5])) for r in tx_rows if r[2] is not None and r[5] is not None})
     fans_by_key: dict[tuple[str, int], tuple] = {}
@@ -81,7 +82,7 @@ async def _hydrate_tips_from_tx_cache(s: Any, tx_rows: tuple[tuple, ...]) -> lis
     return out
 
 
-async def _hydrate_tippers_from_tx_cache(s: Any, agg_tx: tuple[tuple, ...]) -> list[Any]:
+async def _hydrate_tippers(s: Any, agg_tx: tuple[tuple, ...]) -> list[Any]:
     fan_keys = sorted({(r[1], int(r[0])) for r in agg_tx})
     fans_by_key: dict[tuple[str, int], tuple] = {}
     if fan_keys:
@@ -221,19 +222,13 @@ async def tips_list(
             ],
         )
     if tx_key is not None:
-        tx_hit, tx_cached = read_cache.get(("transactions.core",), tx_key, account_id=scope_aid)
-        if tx_hit:
+        async def _tx_rows() -> tuple[tuple, ...]:
             async with get_session() as s:
-                rows = await _hydrate_tips_from_tx_cache(s, tx_cached)
-        else:
-            tx_st = read_cache.stamp(("transactions.core",), account_id=scope_aid)
-            async with get_session() as s:
-                rows = (await s.execute(q.limit(limit))).all()
-            tx_snap = tuple(
-                (r.transaction_id, r.account_id, r.fan_id, r.amount_cents, r.occurred_at, r.message_id)
-                for r in rows
-            )
-            read_cache.store(("transactions.core",), tx_key, tx_snap, tx_st, account_id=scope_aid)
+                return tuple(tuple(r) for r in (await s.execute(inner)).all())
+
+        tx_rows = await read_cache_load.load(("transactions.core",), tx_key, _tx_rows, account_id=scope_aid)
+        async with get_session() as s:
+            rows = await _hydrate_tips(s, tx_rows)
     else:
         async with get_session() as s:
             rows = (await s.execute(q.limit(limit))).all()
@@ -341,37 +336,6 @@ async def top_tippers(
             return copy.deepcopy(cached)
         st = read_cache.stamp(cache_tables, account_id=scope_aid)
 
-        if emp_filter is None:
-            tx_tables = ("transactions.core", "accounts")
-            tx_key = ("top_tippers_tx", scoped_ids, start, end, limit)
-            tx_hit, tx_cached = read_cache.get(tx_tables, tx_key, account_id=scope_aid)
-            if tx_hit:
-                agg_tx, cur, by_cur = tx_cached
-                async with get_session() as s:
-                    agg_rows = await _hydrate_tippers_from_tx_cache(s, agg_tx)
-                out_rows: list[dict[str, Any]] = []
-                for rank, r in enumerate(agg_rows, start=1):
-                    out_rows.append(
-                        {
-                            "rank": rank,
-                            "fan_id": int(r.fan_id),
-                            "account_id": r.account_id,
-                            "fan": {
-                                "username": r.fan_username,
-                                "display_name": r.fan_display_name,
-                                "avatar_url": r.fan_avatar_url,
-                            },
-                            "total_cents": int(r.total_cents or 0),
-                            "currency": cur,
-                            "tip_count": int(r.tip_count or 0),
-                            "last_tip_at": r.last_tip_at.isoformat() if r.last_tip_at else None,
-                        }
-                    )
-                out = {"rows": out_rows, "currency": cur, "subtotals": tx_rollup.subtotals(by_cur)}
-                read_cache.store(cache_tables, cache_key, copy.deepcopy(out), st, account_id=scope_aid)
-                return out
-            tx_st = read_cache.stamp(tx_tables, account_id=scope_aid)
-
     def scoped(*cols: Any):
         q = (select(*cols)
              .where(Transaction.kind.in_(("tip", "tip_post", "tip_stream")))
@@ -394,21 +358,24 @@ async def top_tippers(
             ).where(Message.sent_by_employee_id == emp_filter)
         return q
 
-    async with get_session() as s:
-        book = await tx_rollup.ledger(s, account_ids)
-    cur = book.scope(account_ids)
-    agg = (
-        scoped(
-            Transaction.fan_id.label("fan_id"),
-            Transaction.account_id.label("account_id"),
-            func.sum(Transaction.amount_cents).label("total_cents"),
-            func.count().label("tip_count"),
-            func.max(Transaction.occurred_at).label("last_tip_at"),
+    async def _ledger() -> tuple[tx_rollup.Ledger, str]:
+        async with get_session() as s:
+            book = await tx_rollup.ledger(s, account_ids)
+        return book, book.scope(account_ids)
+
+    def _agg(book: tx_rollup.Ledger, cur: str):
+        return (
+            scoped(
+                Transaction.fan_id.label("fan_id"),
+                Transaction.account_id.label("account_id"),
+                func.sum(Transaction.amount_cents).label("total_cents"),
+                func.count().label("tip_count"),
+                func.max(Transaction.occurred_at).label("last_tip_at"),
+            )
+            .where(book.column(Transaction.account_id) == cur)
+            .group_by(Transaction.fan_id, Transaction.account_id)
+            .order_by(func.sum(Transaction.amount_cents).desc())
         )
-        .where(book.column(Transaction.account_id) == cur)
-        .group_by(Transaction.fan_id, Transaction.account_id)
-        .order_by(func.sum(Transaction.amount_cents).desc())
-    )
 
     def _with_fan(sub):
         return (
@@ -428,8 +395,9 @@ async def top_tippers(
         )
 
     if format == "csv":
+        book, cur = await _ledger()
         rank = itertools.count(1)
-        q_csv = _with_fan(agg.subquery())
+        q_csv = _with_fan(_agg(book, cur).subquery())
         return csv_export.download(
             _csv_filename("top-tippers", from_, to), lambda s: csv_export.query_rows(s, q_csv),
             _TOP_TIPPERS_CSV_HEADER, lambda r: [
@@ -438,11 +406,26 @@ async def top_tippers(
             ],
         )
 
-    q_json = _with_fan(agg.limit(limit).subquery())
+    async def _agg_tx() -> tuple[tuple[tuple, ...], str, dict]:
+        book, cur = await _ledger()
+        top = _agg(book, cur).limit(limit).subquery()
+        async with get_session() as s:
+            agg_tx = tuple(tuple(r) for r in (await s.execute(
+                select(*top.c).select_from(top).order_by(top.c.total_cents.desc())
+            )).all())
+            by_cur = dict((await s.execute(scoped(book.column(Transaction.account_id), func.sum(Transaction.amount_cents))
+                                           .group_by(book.column(Transaction.account_id)))).all())
+        return agg_tx, cur, by_cur
+
+    if emp_filter is None:
+        agg_tx, cur, by_cur = await read_cache_load.load(
+            ("transactions.core", "accounts"), ("top_tippers_tx", scoped_ids, start, end, limit), _agg_tx,
+            account_id=scope_aid,
+        )
+    else:
+        agg_tx, cur, by_cur = await _agg_tx()
     async with get_session() as s:
-        agg_rows = (await s.execute(q_json)).all()
-        by_cur = dict((await s.execute(scoped(book.column(Transaction.account_id), func.sum(Transaction.amount_cents))
-                                       .group_by(book.column(Transaction.account_id)))).all())
+        agg_rows = await _hydrate_tippers(s, agg_tx)
 
     out_rows: list[dict[str, Any]] = []
     for rank, r in enumerate(agg_rows, start=1):
@@ -464,12 +447,6 @@ async def top_tippers(
         )
 
     out = {"rows": out_rows, "currency": cur, "subtotals": tx_rollup.subtotals(by_cur)}
-    if emp_filter is None:
-        agg_snap = tuple((r.fan_id, r.account_id, r.total_cents, r.tip_count, r.last_tip_at) for r in agg_rows)
-        read_cache.store(
-            ("transactions.core", "accounts"), ("top_tippers_tx", scoped_ids, start, end, limit),
-            (agg_snap, cur, dict(by_cur)), tx_st, account_id=scope_aid,
-        )
     read_cache.store(cache_tables, cache_key, copy.deepcopy(out), st, account_id=scope_aid)
     return out
 

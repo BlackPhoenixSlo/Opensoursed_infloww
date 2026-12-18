@@ -416,7 +416,7 @@ def _window_roster_counts(
         if unread_total_decide.excluded_from_badges(fid, ch, exclude):
             continue
         counted += 1
-        if int(ch.get("unreadMessagesCount") or 0) > 0:
+        if int(ch.get("unreadMessagesCount") or 0) > 0 and ch.get("isMutedNotifications") is not True:
             blue += 1
     out = {"unread": blue}
     if len(window) >= unread_total_decide.WINDOW and blue > 0 and blue == counted:
@@ -504,6 +504,7 @@ OWED_TTL_S = 5.0
 AMBER_SETTLE_S = 1.0
 _owed_memo: dict[str, tuple[float, int, dict[int, int], str]] = {}
 _owe_shown: dict[str, int] = {}
+_owed_good: dict[str, tuple[int, dict[int, int], str]] = {}
 
 
 async def owed_counts(aid: str) -> tuple[int, dict[int, int]]:
@@ -515,8 +516,18 @@ async def owed_counts(aid: str) -> tuple[int, dict[int, int]]:
     if held is not None and held[3] == key and _time_mod.monotonic() - held[0] < OWED_TTL_S:
         return held[1], held[2]
     _owed_memo[aid] = token = (float("-inf"), 0, {}, key)
-    n, by_group = await owed_chats.owed_counts(aid, split)
+    try:
+        n, by_group = await owed_chats.owed_counts(aid, split)
+    except Exception:  # noqa: BLE001 — the badge keeps its last count; the next read recounts
+        log.warning("owe_db_failed account=%s", aid, exc_info=True)
+        good = _owed_good.get(aid)
+        if _owed_memo.get(aid) is token:
+            _owed_memo.pop(aid, None)
+        if good is None or good[2] != key:
+            raise
+        return good[0], good[1]
     if _owed_memo.get(aid) is token:
+        _owed_good[aid] = (n, by_group, key)
         _owed_memo[aid] = (_time_mod.monotonic(), n, by_group, key)
     return n, by_group
 
@@ -525,8 +536,7 @@ async def _amber_set(aid: str) -> int:
     import unread_total
     try:
         n, _ = await owed_counts(aid)
-    except Exception:  # noqa: BLE001 — the badge keeps its last count; the next fold recounts
-        log.warning("owe_db_failed account=%s", aid, exc_info=True)
+    except Exception:  # noqa: BLE001 — never counted: keep the last shown count, publish nothing
         return int((_roster_last.get(aid) or {}).get("owe_reply") or 0)
     if _owe_shown.get(aid) != n:
         _owe_shown[aid] = n
@@ -754,14 +764,20 @@ async def _group_counts(counts: dict[str, Any]) -> dict[str, dict[str, Any]]:
             continue
         resp = held_window(aid)
         ctx = _amber_ctx.get(aid)
+        if resp is not None and ctx is not None:
+            import read_flip
+            resp = await read_flip.mirror_unread(aid, resp)
         window = _window_chats(unread_total_decide.window_rows(resp)) if resp is not None and ctx is not None else None
         exclude = ctx[1] if ctx is not None else frozenset()
-        _, owed = await owed_counts(aid)
+        try:
+            _, owed = await owed_counts(aid)
+        except Exception:  # noqa: BLE001 — never counted: the chip shows unknown, not 0
+            owed = None
         groups = {}
         for g in range(1, cfg["group_count"] + 1):
             red = {"unread": None} if window is None else _window_roster_counts(
                 [(f, ch) for f, ch in window if split_inbox.group_of(f, cfg) == g], exclude)
-            groups[str(g)] = {**red, "owe_reply": owed.get(g, 0)}
+            groups[str(g)] = {**red, "owe_reply": None if owed is None else owed.get(g, 0)}
         keep = await split_inbox.filter_for(chatter_id, aid)
         if keep is None:
             out[aid] = {**_red(aid, count), "groups": groups}

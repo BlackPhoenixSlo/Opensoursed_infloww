@@ -137,6 +137,15 @@ describe("MoneyRail surface gate", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("stays off and issues no requests in solo-chat pop-out windows by default", async () => {
+    route.pathname = "/messages-pro/1001/9001";
+    const { container } = renderWithProviders(<MoneyRail />);
+    await flush();
+
+    expect(relayGet).not.toHaveBeenCalled();
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("fans out within one turn on a surface it IS shown on", async () => {
     route.pathname = "/messages-pro";
     renderWithProviders(<MoneyRail />);
@@ -421,6 +430,7 @@ describe("MoneyRail lease gate", () => {
     })) as unknown as typeof window.matchMedia;
     const prevPath = route.pathname;
     try {
+      writeSettings({ ...DEFAULT_SETTINGS, surfaces: ["inbox", "popup", "group"] });
       route.pathname = "/messages-pro/1001/fan-9";
       renderWithProviders(<MoneyRail />);
       await flush();

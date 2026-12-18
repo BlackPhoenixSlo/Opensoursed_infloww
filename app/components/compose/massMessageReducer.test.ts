@@ -10,15 +10,16 @@ import type { TaggedCreatorChoice, VaultMedia } from "@/lib/relay";
 import { TEXT_TOO_LONG } from "@/lib/ofRichText";
 import { PLAIN_MODE } from "@/lib/ofRichMode";
 import { PRICE_NOTE } from "@/lib/sendGuards";
-import { MASS_NO_SCHEDULE, SAVE_NO_DATE, THRESHOLDS_ONLINE_LATER } from "@/components/compose/massSendGate";
+import { MASS_NO_SCHEDULE, RECENT_SENT_BLANK, SAVE_NO_DATE, THRESHOLDS_ONLINE_LATER } from "@/components/compose/massSendGate";
 import { SENSITIVE_BLOCK_MESSAGE } from "@/lib/sensitiveWords";
+import { LISTS_FAILED, LISTS_LOADING } from "@/components/audience/fanLists";
 
 const run = (s: MassForm, ...actions: MassAction[]) => actions.reduce(massMessageReducer, s);
 const sorted = <T,>(set: ReadonlySet<T>) => [...set].sort();
 const media = (id: number, extra: Partial<VaultMedia> = {}) => ({ id, type: "photo", ...extra }) as VaultMedia;
 const tag = (id: number): TaggedCreatorChoice => ({ id, name: `c${id}`, username: "", avatar: null });
 const gif = (id: string) => ({ id, thumbUrl: "", fullUrl: "" });
-const ctx = (over: Partial<MassCtx> = {}): MassCtx => ({ broadcastCount: 2, sensitive: false, sendNow: true, schedule: true, ...over });
+const ctx = (over: Partial<MassCtx> = {}): MassCtx => ({ broadcastCount: 2, sensitive: false, sendNow: true, schedule: true, lists: "ready", ...over });
 const form = (over: Partial<MassForm> = {}): MassForm => ({ ...initMassForm("acc1"), text: "hi", ...over });
 const tpl = (over: Partial<PickedTemplate> = {}): PickedTemplate => ({
   source: "local", text: "t", displayText: "t", mediaCount: 0, price: 0, lockedText: false,
@@ -110,8 +111,7 @@ describe("massMessageReducer — audience", () => {
       ["L", "fans", "following"], []],
     ["toggle twice is off", [{ type: "toggleExclude", id: "L" }, { type: "toggleExclude", id: "L" }],
       ["fans", "following"], []],
-    ["system chip cycles include → off", [{ type: "cycleSystem", id: "fans" }], ["following"], []],
-    ["system chip off → include", [{ type: "cycleSystem", id: "recent" }], ["fans", "following", "recent"], []],
+    ["system chip include → off", [{ type: "toggleInclude", id: "fans" }], ["following"], []],
   ])("%s (include/exclude never share an id)", (_n, actions, inc, exc) => {
     const s = run(form(), ...actions);
     expect(sorted(s.includes)).toEqual(inc);
@@ -163,7 +163,7 @@ describe("massMessageReducer — audience", () => {
   it("re-asserting a scope is not a second reset (same reference back)", () => {
     const s = picked();
     expect(massMessageReducer(s, { type: "setAccount", id: "acc1" })).toBe(s);
-    const on = run(s, { type: "setAllModels", on: true }, { type: "cycleSystem", id: "recent" });
+    const on = run(s, { type: "setAllModels", on: true }, { type: "toggleInclude", id: "fans" });
     expect(massMessageReducer(on, { type: "setAllModels", on: true })).toBe(on);
     expect(massMessageReducer(on, { type: "setAccount", id: null })).toBe(on);
   });
@@ -245,7 +245,7 @@ describe("massMessageReducer — text, template, gifs, fan-out", () => {
     ["schedule", fieldAction("schedule", "2030-01-01T10:00")],
     ["funnel", fieldAction("funnelId", 4)],
     ["online field", fieldAction("unreadLimit", "5")],
-    ["system audience", { type: "cycleSystem", id: "fans" }],
+    ["system audience", { type: "toggleInclude", id: "fans" }],
     ["list include", { type: "toggleInclude", id: "L" }],
     ["GIF", { type: "addGif", gif: gif("g") }],
     ["template", { type: "pickTemplate", t: tpl({ text: "other" }), rich: false }],
@@ -291,6 +291,8 @@ describe("validateMass — the one check (button and mutation)", () => {
   const lists = "Pick at least one audience list to include";
   it.each<[string, Partial<MassForm>, Partial<MassCtx>, string | null]>([
     ["a ready form", {}, {}, null],
+    ["lists still loading first", { text: "" }, { lists: "loading", sensitive: true }, LISTS_LOADING],
+    ["lists failed first", { text: "" }, { lists: "failed", sensitive: true }, LISTS_FAILED],
     ["a spent form (broadcast landed, a GIF send failed) first", { gifFailures: [], text: "" }, { sensitive: true }, MASS_ALREADY_SENT],
     ["sensitive word first", { text: "" }, { sensitive: true }, SENSITIVE_BLOCK_MESSAGE],
     ["no account", { accountId: null }, { broadcastCount: 0 }, "Pick an account"],
@@ -317,6 +319,7 @@ describe("validateMass — the one check (button and mutation)", () => {
     ["all-models forces free (a typed price is moot)", { allModels: true, accountId: null, price: "1" }, {}, null],
     ["invalid price", { price: "abc" }, {}, "Invalid price"],
     ["invalid schedule", { schedule: "not a date" }, {}, "Invalid schedule date"],
+    ["BUG: recently sent on, blank: refused (was: sent with no exclude)", { recentSentOn: true, excludeRepliedHours: "" }, {}, RECENT_SENT_BLANK],
     ["6500 plain characters fit", { text: "x".repeat(6500) }, {}, null],
     ["6501 do not", { text: "x".repeat(6501) }, {}, TEXT_TOO_LONG],
     ["markup's tags are free: 6500 formatted characters fit", { text: `<p><strong>${"x".repeat(6500)}</strong></p>` }, {}, null],
@@ -349,6 +352,8 @@ describe("validateMass — what a Live-check grant covers", () => {
 describe("validateMass — Save (OF's Saved for Later)", () => {
   it.each<[string, Partial<MassForm>, Partial<MassCtx>, string | null]>([
     ["a ready one-Creator draft", {}, {}, null],
+    ["lists still loading", {}, { lists: "loading" }, LISTS_LOADING],
+    ["lists failed", {}, { lists: "failed" }, LISTS_FAILED],
     ["send-now not granted: Save still works", {}, { sendNow: false }, null],
     ["a picked date: Save refuses instead of dropping it", { schedule: "2030-01-01T10:00" }, {}, SAVE_NO_DATE],
     ["a past date refuses too", { schedule: "2000-01-01T10:00" }, {}, SAVE_NO_DATE],
@@ -465,8 +470,6 @@ describe("buildMassBody — the one body", () => {
       { unread_limit: 50, recent_chat_hours: 3, recent_chat_limit: 20, exclude_inbound_hours: 4 }],
     ["recently sent on: total hours", { recentSentOn: true, excludeRepliedHours: "26" }, { exclude_replied_hours: 26 }],
     ["recently sent off: absent", { recentSentOn: false, excludeRepliedHours: "26" }, {}],
-    ["recently sent on, blank: absent", { recentSentOn: true, excludeRepliedHours: "" }, {}],
-    ["recently sent on, 0: absent", { recentSentOn: true, excludeRepliedHours: "0" }, {}],
     ["auto-unsend is dropped once a date is set", { unsendAfterHours: "2", schedule: "2026-12-20T10:00" }, {}],
   ])("filters: %s", (_n, over, want) => {
     const body = buildMassBody(form(over));

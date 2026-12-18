@@ -585,12 +585,14 @@ def _account_candidate(value: str) -> str:
 _FAN_PATH_PARAMS = frozenset({"chat_id", "fan_id"})
 
 
-def _fan_path_values(request: Request) -> set[str]:
+def _fan_path_values(request: Request, named: set[str]) -> set[str]:
     from starlette.routing import Match
     for route in app.router.routes:
         match, scope = route.matches(request.scope)
         if match == Match.FULL:
-            return {str(v) for k, v in scope.get("path_params", {}).items() if k in _FAN_PATH_PARAMS and str(v).isdigit()}
+            params = {k: str(v) for k, v in scope.get("path_params", {}).items()}
+            other = {_account_candidate(v) for k, v in params.items() if k not in _FAN_PATH_PARAMS} | named
+            return {v for k, v in params.items() if k in _FAN_PATH_PARAMS and v.isdigit()} - other
     return set()
 
 
@@ -639,7 +641,8 @@ async def _account_isolation_middleware(request: Request, call_next):
         stray = {_account_candidate(v) for v in (*named, cell_mode.account_path_param(request)) if v} \
             - cell_mode.owned_ids()
     foreign = candidates - allowed_ids - stray
-    if foreign and any(account_registry.is_account(c) for c in foreign - _fan_path_values(request)):
+    hits = {c for c in foreign if account_registry.is_account(c)}
+    if hits and hits - _fan_path_values(request, {_account_candidate(v) for v in named if v}):
         if (hidden := _leak_hidden_if_owned(path)) is not None:
             return hidden
         return Response("not your account", status_code=403)
@@ -1457,7 +1460,6 @@ async def _close_streams_on_term() -> None:
     import signal
     import events
     import automation_executor
-    import relay_drain
     import relay_events
     import send_ops
     prev = signal.getsignal(signal.SIGTERM)
@@ -1467,7 +1469,6 @@ async def _close_streams_on_term() -> None:
     def _on_term(sig, frame):
         global _term_mono
         _term_mono = _time_mod.monotonic()
-        relay_drain.mark_term()
         relay_events.mark_term()
         send_ops.stop_admitting()
         events.close_streams()
@@ -1910,6 +1911,9 @@ async def _boot_leader(b: _Boot) -> None:
 
     import model_card_refresh
     _spawn_bg(boot_defer.after_ready(model_card_refresh.run_loop), "model-card-refresh")
+
+    import of_new_subs
+    _spawn_bg(boot_defer.after_ready(of_new_subs.run_loop), "of-new-subs")
 
     from automation_executor import automation_supervisor as _automation_supervisor
     _automation_exec_task = asyncio.create_task(
@@ -4585,13 +4589,13 @@ async def app_open_warm_reads(account_id: str) -> None:
             for typ in _RAIL_MONEY_TYPES:
                 extras = (_RAIL_PAGE_SIZE, 0, typ)
                 await relay_cache.get_or_fetch(
-                    "notifications", aid, extras, ttl_seconds=30.0,
+                    "notifications", aid, extras, ttl_seconds=30.0, stale_while_revalidate=0.0,
                     fetcher=_warm_fetch(
                         ("notifications", aid) + extras, aid,
                         lambda c, t=typ: of_wire_slim.slim_notification_list(
                             c.notifications(limit=_RAIL_PAGE_SIZE, offset=0, type=t))))
             await relay_cache.get_or_fetch(
-                "notifications_count", aid, (), ttl_seconds=30.0,
+                "notifications_count", aid, (), ttl_seconds=30.0, stale_while_revalidate=0.0,
                 fetcher=_warm_fetch(("notifications_count", aid), aid, lambda c: c.notifications_count()))
     if kept:
         shared_refresher.note_refresh(aid, asked)

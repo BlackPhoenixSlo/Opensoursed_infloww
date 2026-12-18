@@ -1,4 +1,3 @@
-import { parseUtc } from "@/lib/format";
 import { RelayError, type VaultMedia } from "@/lib/relay";
 import { SENSITIVE_BLOCK_MESSAGE } from "@/lib/sensitiveWords";
 import {
@@ -14,7 +13,7 @@ export const PRIORITY_LIMITS = { maxRecipients: 5000, hourlyRate: 300 } as const
 
 export interface PriorityMassState extends AudienceState, FanOutState {
   allModels: boolean;
-  unsure: Record<string, number>;
+  unsure: Record<string, number[]>;
   text: string;
   attached: VaultMedia[];
   price: string;
@@ -31,7 +30,7 @@ export type PriorityMassAction =
   | { type: "setLockedText"; on: boolean }
   | { type: "setAllModels"; on: boolean }
   | { type: "idle" }
-  | { type: "unsure"; id: string; at: number }
+  | { type: "unsure"; id: string; before: number[] }
   | FanOutAction;
 
 export function initPriorityMass(accountId: string | null, preset: { allModels?: boolean } = {}): PriorityMassState {
@@ -55,7 +54,7 @@ export function priorityMassReducer(s: PriorityMassState, a: PriorityMassAction)
       return next === s ? s : { ...next, unsure: {} };
     }
     case "unsure":
-      return a.id in s.unsure ? s : { ...s, unsure: { ...s.unsure, [a.id]: a.at } };
+      return a.id in s.unsure ? s : { ...s, unsure: { ...s.unsure, [a.id]: a.before } };
     case "idle":
       return s.progress === null ? s : { ...s, progress: null };
   }
@@ -81,14 +80,11 @@ export function priorityMassReducer(s: PriorityMassState, a: PriorityMassAction)
 
 export const priorityLocked = (s: PriorityMassState): boolean => fanOutLocked(s) || Object.keys(s.unsure).length > 0;
 
-export const RUN_CLOCK_SKEW_MS = 10 * 60_000;
-
 export const unsureFailure = (e: unknown): boolean =>
   !(e instanceof RelayError && e.status >= 400 && e.status < 500);
 
-export function tookRun(run: { text: string; created_at: string }, text: string, since: number): boolean {
-  const at = parseUtc(run.created_at)?.getTime();
-  return run.text === text && at !== undefined && at >= since - RUN_CLOCK_SKEW_MS;
+export function tookRun(run: { id: number; text: string }, text: string, before: readonly number[]): boolean {
+  return run.text === text && !before.includes(run.id);
 }
 
 export const numericPrice = (s: Pick<PriorityMassState, "price">): number => Number(s.price) || 0;
@@ -131,7 +127,9 @@ export function creatorPayload(s: PriorityMassState, accountId: string, excludeL
   };
 }
 
-export function recipientEstimate(includes: ReadonlySet<string>, lists: readonly FanList[]): number | null {
+export function recipientEstimate(
+  includes: ReadonlySet<string>, lists: readonly FanList[], max: number,
+): number | null {
   let n = 0;
   for (const id of includes) {
     if (!SYSTEM_IDS.has(id)) continue;
@@ -139,7 +137,7 @@ export function recipientEstimate(includes: ReadonlySet<string>, lists: readonly
     if (typeof count !== "number") return null;
     n += count;
   }
-  return Math.min(n, PRIORITY_LIMITS.maxRecipients);
+  return Math.min(n, max);
 }
 
 export function allModelsError(s: PriorityMassState, sensitive: boolean, targets: number): string | null {

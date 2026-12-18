@@ -626,7 +626,6 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         f"{BIO_CONSISTENCY_GUARDRAIL}"
         f"{humanizer}{nonnative}\n\n"
         "Your reply is ONLY the message text — no JSON, quotes, or metadata."
-        + _language.output_language_directive(lang)
         + f"\n\n{day_sys}{clock_block(clock)}"
         f"{need_block}{dodge_note}\n\n"
         f"STYLE FOR THIS MESSAGE — {style}\n\n"
@@ -635,6 +634,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         f"{stickers}"
         + ("\n\nThe final STICKER: <tag> line is ALSO allowed (stripped before "
            "sending — he only sees the gif)." if _sticker_block else "")
+        + _language.output_language_directive(lang)
     )
     # Per-fan, so it rides the user message: in the system prompt it would fragment the shared cached prefix.
     claims_block = fan_claims_block(f)

@@ -91,6 +91,14 @@ async def main() -> None:
         assert res.status_code == 200, f"case3b: fan who is also a Creator was refused on {path}: {res.status_code}"
     res = await _gate(f"/admin/messages/{_THEIRS}/{_MINE}")
     assert res.status_code == 403, f"case3c: other login's account in the account slot was allowed: {res.status_code}"
+    for path, hdrs, query in (
+        (f"/admin/messages/{_THEIRS}/{_THEIRS}", None, b""),
+        (f"/api/of/v2/chats/{_THEIRS}/messages", [(b"x-account-id", _THEIRS.encode())], b""),
+        (f"/api/of/v2/chats/{_THEIRS}/messages", None, f"account_id={_THEIRS}".encode()),
+    ):
+        res = await _gate(path, query, headers=hdrs)
+        assert res.status_code == 403, \
+            f"case3d: other login's account also named outside the fan slot was allowed on {path}: {res.status_code}"
 
     # Under fd exhaustion the gate must still refuse: iterdir needs a descriptor, stat does not.
     real_iterdir = Path.iterdir

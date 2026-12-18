@@ -120,6 +120,7 @@ JOBS = {
     "tx-ingest-supervisor": ("model", "db", "per-Creator ledger ingest"),
     "tx-ingest-fast-poll": ("model", "db", "per-Creator purchase poll from live_account_ids"),
     "model-card-refresh": ("model", "db", "per-Creator model card snapshot refresh"),
+    "of-new-subs": ("model", "registry", "per-Creator OF new-subs chart counts (AE only)"),
     "of-stats-daily": ("model", "db", "per-Creator OF stats snapshot"),
     "automation-exec": ("model", "db", "drains due automation jobs for every Creator in the DB"),
     "chat-sweep-cadence": ("model", "registry", "per-Creator chat sweep"),

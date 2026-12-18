@@ -114,25 +114,33 @@ async def is_hard_skipped(account_id, fan_id: int) -> bool:
 
 
 async def _load_skip_ids(account_id, reasons: frozenset) -> set[int]:
+    return set((await _load_skip_ids_many([account_id], reasons))[str(account_id)])
+
+
+async def _load_skip_ids_many(account_ids, reasons: frozenset) -> dict[str, frozenset[int]]:
     import permission_cache
-    import read_cache
-    tables = ("skip_list",)
-    key = ("skip_ids", str(account_id), frozenset(reasons))
-    hit, cached = read_cache.get(tables, key, ttl_s=permission_cache.SEND_GATE_TTL_S)
-    if hit:
-        return set(cached)
-    st = read_cache.stamp(tables)
+    import read_cache_load
     from sqlalchemy import select
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(SkipList.fan_id).where(
-                SkipList.account_id == str(account_id),
-                SkipList.reason.in_(tuple(reasons)),
-            )
-        )).all()
-    found = frozenset(int(r[0]) for r in rows)
-    read_cache.store(tables, key, found, st, ttl_s=permission_cache.SEND_GATE_TTL_S)
-    return set(found)
+    reasons = frozenset(reasons)
+
+    async def fetch(miss: list[str]) -> dict[str, frozenset[int]]:
+        found: dict[str, set[int]] = {}
+        async with get_session() as s:
+            for i in range(0, len(miss), 500):
+                rows = (await s.execute(
+                    select(SkipList.account_id, SkipList.fan_id).where(
+                        SkipList.account_id.in_(miss[i:i + 500]),
+                        SkipList.reason.in_(tuple(reasons)),
+                    )
+                )).all()
+                for aid, fid in rows:
+                    found.setdefault(str(aid), set()).add(int(fid))
+        return {aid: frozenset(fids) for aid, fids in found.items()}
+
+    return await read_cache_load.load_per_account(
+        ("skip_list",), (str(a) for a in account_ids), lambda aid: ("skip_ids", aid, reasons), fetch,
+        default=frozenset(), ttl_s=permission_cache.SEND_GATE_TTL_S,
+    )
 
 
 # Beats softer reasons but never of_restricted (stronger, drives the unread exclusion).
@@ -181,39 +189,7 @@ async def load_of_restricted_ids(account_id) -> set[int]:
 
 
 async def warm_of_restricted_ids(account_ids) -> None:
-    import permission_cache
-    import read_cache
-    from sqlalchemy import select
-    reasons = frozenset({OF_RESTRICTED_REASON})
-    tables = ("skip_list",)
-    ttl = permission_cache.SEND_GATE_TTL_S
-    missing: list[str] = []
-    seen: set[str] = set()
-    for raw in account_ids:
-        aid = str(raw)
-        if aid in seen:
-            continue
-        seen.add(aid)
-        hit, _ = read_cache.get(tables, ("skip_ids", aid, reasons), ttl_s=ttl)
-        if not hit:
-            missing.append(aid)
-    if not missing:
-        return
-    st = read_cache.stamp(tables)
-    by_acct: dict[str, set[int]] = {aid: set() for aid in missing}
-    async with get_session() as s:
-        for i in range(0, len(missing), 500):
-            chunk = missing[i:i + 500]
-            rows = (await s.execute(
-                select(SkipList.account_id, SkipList.fan_id).where(
-                    SkipList.account_id.in_(chunk),
-                    SkipList.reason == OF_RESTRICTED_REASON,
-                )
-            )).all()
-            for aid, fid in rows:
-                by_acct[str(aid)].add(int(fid))
-    for aid, fids in by_acct.items():
-        read_cache.store(tables, ("skip_ids", aid, reasons), frozenset(fids), st, ttl_s=ttl)
+    await _load_skip_ids_many(account_ids, frozenset({OF_RESTRICTED_REASON}))
 
 
 async def automation_restrict_status(account_id, fan_id) -> dict:

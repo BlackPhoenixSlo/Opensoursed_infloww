@@ -81,6 +81,10 @@ def rules_at(timeline: Timeline | None, at: datetime | None) -> Rules:
     return found
 
 
+def net_of_fee(sales: dict[str, Any]) -> bool:
+    return sales.get("exclude_of_fee") is not False
+
+
 def rules_for(sales: dict[str, Any], time_tracking_on: bool) -> Rules:
     attribution = sales.get("attribution") or {}
     messages = attribution.get("messages", "shift")
@@ -91,7 +95,7 @@ def rules_for(sales: dict[str, Any], time_tracking_on: bool) -> Rules:
         messages, posts_tips, subscriptions = (
             "converters" if r == "shift" else r for r in asked)
     return Rules(messages, posts_tips, subscriptions, not time_tracking_on and "shift" in asked,
-                 sales.get("exclude_welcome") is True, sales.get("exclude_of_fee") is not False,
+                 sales.get("exclude_welcome") is True, net_of_fee(sales),
                  attribution.get("converters_window_seconds", tx_rollup.CONVERTERS_WINDOW_DEFAULT_S))
 
 

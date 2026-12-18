@@ -183,7 +183,7 @@ describe("CreateMessage New message view", () => {
     expect(typeBox()).toHaveTextContent("OF mass message");
     expect(typeOptions()).toEqual(["Priority mass message", "OF mass message"]);
     const save = within(view()).getByRole("button", { name: "Save" });
-    expect([save.hasAttribute("disabled"), save.getAttribute("title")]).toEqual([true, "Add text, media, or a GIF"]);
+    await waitFor(() => expect([save.hasAttribute("disabled"), save.getAttribute("title")]).toEqual([true, "Add text, media, or a GIF"]));
     expect(within(view()).getByRole("button", { name: "Publish" })).toBeInTheDocument();
     for (const gone of ["Cancel", "Broadcast", "Send"]) expect(within(view()).queryByRole("button", { name: gone })).toBeNull();
   });
@@ -315,7 +315,7 @@ describe("CreateMessage quick entries", () => {
     onTestFinished(() => { get.mockImplementation(prev!); });
     get.mockImplementation(async (path: string) => path.startsWith("/api/of/v2/lists")
       ? { list: [{ id: "fans", name: "Fans", usersCount: 10 }, { id: "following", name: "Following", usersCount: 5 }], hasMore: false }
-      : {});
+      : path.startsWith("/admin/priority-mass/runs") ? { runs: [], max_recipients: 5000, hourly_rate: 300 } : {});
     quick("Priority all creators");
     expect(screen.queryByRole("dialog", { name: "Create message" })).toBeNull();
     expect(typeBox()).toHaveTextContent("Priority mass message");

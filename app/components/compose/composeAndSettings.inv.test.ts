@@ -56,7 +56,7 @@ describe("compose and settings reducers invariants (fast-check)", () => {
       fc.boolean().map((v) => fieldAction("lockedText", v)),
       fc.array(mediaArb, { maxLength: 3 }).map((v) => fieldAction("attached", v)),
       fc.boolean().map((on) => ({ type: "setAllModels" as const, on })),
-      fc.constantFrom("fans", "following").map((id) => ({ type: "cycleSystem" as const, id })),
+      fc.constantFrom("fans", "following").map((id) => ({ type: "toggleInclude" as const, id })),
     );
 
     fc.assert(
@@ -70,6 +70,7 @@ describe("compose and settings reducers invariants (fast-check)", () => {
             sensitive,
             sendNow: true,
             schedule: true,
+            lists: "ready",
           });
           if (err === null) {
             const body = buildMassBody(form);

@@ -5,7 +5,7 @@ import { RelayError, type VaultMedia } from "@/lib/relay";
 import { SENSITIVE_BLOCK_MESSAGE } from "@/lib/sensitiveWords";
 import {
   allModelsConfirm, allModelsError, buildPayload, creatorPayload, initPriorityMass, launchError, priorityMassReducer,
-  recipientEstimate, RUN_CLOCK_SKEW_MS, tookRun, unsureFailure,
+  recipientEstimate, tookRun, unsureFailure,
   type PriorityMassAction, type PriorityMassState,
 } from "./priorityMassForm";
 
@@ -118,7 +118,7 @@ describe("all models", () => {
       { type: "results", v: [{ accountId: "a", ok: false, error: "e" }] },
     ];
     expect(run([...failed, { type: "setText", text: "y" }])).toMatchObject({ text: "y" });
-    expect(run([...failed, { type: "unsure", id: "a", at: 5 }, { type: "setText", text: "y" }])).toMatchObject({ text: "x" });
+    expect(run([...failed, { type: "unsure", id: "a", before: [] }, { type: "setText", text: "y" }])).toMatchObject({ text: "x" });
   });
 
   it("preflight progress locks edits; idle unlocks a cancelled preflight", () => {
@@ -167,7 +167,10 @@ describe("recipientEstimate: included system lists, capped per Creator", () => {
     ["included system row missing", ["fans", "following"], [{ id: "fans", name: "Fans", usersCount: 5 }] as FanList[], null],
     ["custom list ignored", ["fans", "9"], lists(10, 300), 10],
   ])("%s", (_, includes, l, want) => {
-    expect(recipientEstimate(new Set(includes), l)).toBe(want);
+    expect(recipientEstimate(new Set(includes), l, 5000)).toBe(want);
+  });
+  it("caps at the server's max_recipients", () => {
+    expect(recipientEstimate(new Set(["fans"]), lists(4800), 4000)).toBe(4000);
   });
 });
 
@@ -194,13 +197,13 @@ it.each<[number, number, string]>([
 
 describe("unsure: maybe-sent marks live in the form, not in the shared results", () => {
   const on: PriorityMassAction = { type: "setAllModels", on: true };
-  it.each<[string, PriorityMassAction[], Record<string, number>]>([
-    ["a mark is kept through a failed result", [on, { type: "unsure", id: "a", at: 5 },
-      { type: "results", v: [{ accountId: "a", ok: false, error: "e" }] }], { a: 5 }],
-    ["the first mark wins", [on, { type: "unsure", id: "a", at: 5 }, { type: "unsure", id: "a", at: 9 }], { a: 5 }],
-    ["an ok result drops only its own mark", [on, { type: "unsure", id: "a", at: 5 }, { type: "unsure", id: "b", at: 6 },
-      { type: "results", v: [{ accountId: "a", ok: true }] }], { b: 6 }],
-    ["Start over drops every mark", [on, { type: "unsure", id: "a", at: 5 },
+  it.each<[string, PriorityMassAction[], Record<string, number[]>]>([
+    ["a mark is kept through a failed result", [on, { type: "unsure", id: "a", before: [5] },
+      { type: "results", v: [{ accountId: "a", ok: false, error: "e" }] }], { a: [5] }],
+    ["the first mark wins", [on, { type: "unsure", id: "a", before: [5] }, { type: "unsure", id: "a", before: [9] }], { a: [5] }],
+    ["an ok result drops only its own mark", [on, { type: "unsure", id: "a", before: [5] }, { type: "unsure", id: "b", before: [6] },
+      { type: "results", v: [{ accountId: "a", ok: true }] }], { b: [6] }],
+    ["Start over drops every mark", [on, { type: "unsure", id: "a", before: [5] },
       { type: "results", v: [{ accountId: "a", ok: false }] }, { type: "discardResults" }], {}],
   ])("%s", (_, actions, want) => {
     expect(run(actions).unsure).toEqual(want);
@@ -218,15 +221,13 @@ describe("unsureFailure: did the run maybe get created?", () => {
   });
 });
 
-describe("tookRun: a run this fan-out created", () => {
-  const since = Date.parse("2026-12-17T12:00:00Z");
-  it.each<[string, { text: string; created_at: string }, boolean]>([
-    ["same text, created after (zone-less UTC)", { text: "hi", created_at: "2026-12-17T12:00:05.123456" }, true],
-    ["same text, within the clock skew", { text: "hi", created_at: new Date(since - RUN_CLOCK_SKEW_MS + 1000).toISOString() }, true],
-    ["same text, client clock 5 minutes ahead", { text: "hi", created_at: "2026-12-17T11:55:00" }, true],
-    ["same text, long before", { text: "hi", created_at: "2026-12-17T11:00:00" }, false],
-    ["other text", { text: "yo", created_at: "2026-12-17T12:00:05" }, false],
-  ])("%s", (_, r, want) => {
-    expect(tookRun(r, "hi", since)).toBe(want);
+describe("tookRun: a run this fan-out created (no clock: the runs read before the POST)", () => {
+  it.each<[string, { id: number; text: string }, number[], boolean]>([
+    ["same text, new id", { id: 12, text: "hi" }, [10, 11], true],
+    ["same text, first run of the Creator", { id: 1, text: "hi" }, [], true],
+    ["BUG: same text, already there before the POST (was: counted as sent)", { id: 11, text: "hi" }, [10, 11], false],
+    ["other text, new id", { id: 12, text: "yo" }, [10, 11], false],
+  ])("%s", (_, r, before, want) => {
+    expect(tookRun(r, "hi", before)).toBe(want);
   });
 });

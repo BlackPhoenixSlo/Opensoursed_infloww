@@ -141,7 +141,7 @@ export function EditorFooter({ children }: { children: ReactNode }) {
   return slot ? createPortal(children, slot) : null;
 }
 
-export type EditorSlotName = "action" | "scheduling";
+export type EditorSlotName = "action" | "scheduling" | "unsend" | "extras";
 
 export const EditorSlotsContext = createContext<Record<EditorSlotName, HTMLElement | null> | undefined>(undefined);
 

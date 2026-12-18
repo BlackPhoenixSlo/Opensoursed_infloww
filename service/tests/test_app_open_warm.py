@@ -768,6 +768,43 @@ async def case_shared_warm_rereads_a_cached_window_older_than_the_floor():
             relay_cache.invalidate(ns, P1A)
 
 
+async def case_warm_refreshes_stale_rail_and_count_before_marking_warmed():
+    import relay_cache
+    import relay_coalesce
+    import server
+    import shared_refresher as sr
+
+    class _MeOF(_OF):
+        def me(self):
+            return {"id": 4242, "username": "c"}
+
+    async def _window(_aid):
+        return None
+
+    keys = [("notifications", (server._RAIL_PAGE_SIZE, 0, t)) for t in server._RAIL_MONEY_TYPES]
+    keys.append(("notifications_count", ()))
+    saved = [(server, "_load_client", lambda _aid: _MeOF()), (sr, "ENABLED", True), (sr, "_window_reader", _window)]
+    old = [(m, k, getattr(m, k)) for m, k, _ in saved]
+    for m, k, v in saved:
+        setattr(m, k, v)
+    try:
+        for ns in ("notifications", "notifications_count", "list_chats", "users_me"):
+            relay_cache.invalidate(ns, P1A)
+        relay_coalesce.reset_for_tests()
+        for ns, extras in keys:
+            relay_cache._cache[(ns, P1A, extras)] = ({"stale": True}, time.monotonic() - 1.0)
+        await server.app_open_warm_reads(P1A)
+        for ns, extras in keys:
+            got = relay_cache.peek_fresh(ns, P1A, extras)
+            assert got is not None and "stale" not in got, (ns, extras, got)
+    finally:
+        for m, k, v in old:
+            setattr(m, k, v)
+        server._chats_window_fetched_at.pop(P1A, None)
+        for ns in ("notifications", "notifications_count", "list_chats", "users_me"):
+            relay_cache.invalidate(ns, P1A)
+
+
 def case_hold_is_capped():
     for asked, lo, hi in ((float("inf"), 899.0, 900.0), (86400.0, 899.0, 900.0), (float("nan"), 899.0, 900.0),
                           (-5.0, 899.0, 900.0), (30.0, 29.0, 30.0)):

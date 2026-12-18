@@ -61,5 +61,18 @@ def case_retention_deletes_use_small_batches():
     assert res_ev["deleted_events"] == 230 and ev_dels >= 3, (res_ev, ev_dels)
 
 
+def case_full_ai_json_null_batches_seek_past_last_id():
+    import sqlite3
+
+    sql = db_retention._FULL_AI_JSON_NULL
+    params = {"cutoff": "2099-01-01", "batch": 50, "last": 100}
+    c = sqlite3.connect(str(_harness.DB_PATH))
+    try:
+        plan = [r[3] for r in c.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()]
+    finally:
+        c.close()
+    assert any("SEARCH d USING INTEGER PRIMARY KEY (rowid>?)" in p for p in plan), plan
+
+
 if __name__ == "__main__":
-    _harness.run(case_retention_deletes_use_small_batches)
+    _harness.run(case_retention_deletes_use_small_batches, case_full_ai_json_null_batches_seek_past_last_id)

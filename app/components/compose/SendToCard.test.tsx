@@ -18,7 +18,6 @@ function mount(over: Partial<Parameters<typeof SendToCard>[0]> = {}) {
     listsLoading: false,
     includes: new Set(["fans", "following"]),
     excludes: new Set<string>(),
-    onToggleSystem: vi.fn(),
     onToggleInclude: vi.fn(),
     onToggleExclude: vi.fn(),
     ...over,
@@ -63,14 +62,14 @@ describe("SendToCard", () => {
   });
 
   it.each([
-    ["Include", /^Following/, "onToggleSystem", "following"],
+    ["Include", /^Following/, "onToggleInclude", "following"],
     ["Include", /^VIP/, "onToggleInclude", "501"],
     ["Exclude", /^VIP/, "onToggleExclude", "501"],
   ] as const)("%s %s calls %s(%s)", (side, name, cb, id) => {
     const p = mount();
     fireEvent.click(col(side).getByRole("checkbox", { name }));
     expect(p[cb]).toHaveBeenCalledWith(id);
-    for (const other of ["onToggleSystem", "onToggleInclude", "onToggleExclude"] as const) {
+    for (const other of ["onToggleInclude", "onToggleExclude"] as const) {
       if (other !== cb) expect(p[other]).not.toHaveBeenCalled();
     }
   });

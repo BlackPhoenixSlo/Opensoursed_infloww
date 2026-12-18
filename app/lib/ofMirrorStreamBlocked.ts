@@ -2,7 +2,7 @@
 
 
 import { useEffect, type RefObject } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { proxyImage } from "@/lib/mediaUrl";
 import { plain } from "@/lib/ofMirrorData";
@@ -15,8 +15,7 @@ import { relay } from "@/lib/relay";
 
 export const BLOCKED_PAGE = "settings/streaming/blocked";
 export const BLOCKED_PATH = "/api/of/v2/streams/users/blocked";
-const LIMIT = 10;
-const MAX_PAGES = 10;
+export const BLOCKED_LIMIT = 50;
 const SCOPE = "data-v-62b39f36";
 
 export interface BlockedUser extends AvatarUser {
@@ -28,16 +27,9 @@ interface Page {
   hasMore?: boolean;
 }
 
-export async function readBlocked(get: (path: string) => Promise<Page>): Promise<BlockedUser[]> {
-  const users: BlockedUser[] = [];
-  for (let i = 0; i < MAX_PAGES; i++) {
-    const page = await get(`${BLOCKED_PATH}?limit=${LIMIT}${users.length ? `&offset=${users.length}` : ""}`);
-    const list = Array.isArray(page?.list) ? page.list : [];
-    users.push(...list);
-    if (!page?.hasMore || !list.length) break;
-  }
-  return users;
-}
+export const blockedPath = (offset = 0) => `${BLOCKED_PATH}?limit=${BLOCKED_LIMIT}${offset ? `&offset=${offset}` : ""}`;
+export const nextBlockedOffset = (last: Page, pages: Page[]): number | undefined =>
+  last?.hasMore && last.list?.length ? pages.reduce((n, p) => n + (p.list?.length ?? 0), 0) : undefined;
 
 function row(doc: Document, u: BlockedUser, img: ((u: string) => string) | undefined, writable: boolean): HTMLElement {
   const el = elOf(doc);
@@ -70,7 +62,7 @@ function row(doc: Document, u: BlockedUser, img: ((u: string) => string) | undef
   return item;
 }
 
-export function applyBlocked(doc: Document, users: BlockedUser[] | null | undefined, img: ((u: string) => string) | undefined, writable: boolean): void {
+export function applyBlocked(doc: Document, users: BlockedUser[] | null | undefined, img: ((u: string) => string) | undefined, writable: boolean, more?: { hasMore: boolean; loading: boolean; load(): void }): void {
   const form = doc.querySelector<HTMLFormElement>("#content .b-settings__content form");
   if (!form) return;
   doc.querySelector("[data-oi-blocked-list]")?.remove();
@@ -81,6 +73,14 @@ export function applyBlocked(doc: Document, users: BlockedUser[] | null | undefi
   list.setAttribute("at-attr", "");
   list.setAttribute("data-oi-blocked-list", "");
   list.append(...users.map((u) => row(doc, u, img, writable)));
+  if (more?.hasMore) {
+    const btn = elOf(doc)("button", "g-btn m-rounded m-border m-block mt-2", more.loading ? "Loading…" : "Load more") as HTMLButtonElement;
+    btn.type = "button";
+    btn.disabled = more.loading;
+    btn.setAttribute("data-oi-blocked-more", "");
+    btn.addEventListener("click", () => more.load());
+    list.append(btn);
+  }
   form.after(list);
 }
 
@@ -163,13 +163,17 @@ export function useOfStreamBlocked(frameRef: RefObject<HTMLIFrameElement | null>
   const { accountId } = useScope();
   const qc = useQueryClient();
   const on = src === `/of-mirror/pages/${BLOCKED_PAGE}.html`;
-  const users = useQuery({
+  const q = useInfiniteQuery({
     queryKey: ["of-stream-blocked", accountId],
-    queryFn: () => readBlocked((path) => relay.get<Page>(path, { accountId })),
+    queryFn: ({ pageParam }) => relay.get<Page>(blockedPath(pageParam), { accountId }),
+    initialPageParam: 0,
+    getNextPageParam: nextBlockedOffset,
     enabled: !!accountId && on,
     staleTime: 60 * 1000,
     retry: false,
-  }).data;
+  });
+  const users = q.data?.pages.flatMap((p) => (Array.isArray(p?.list) ? p.list : []));
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
   const newWrites = useOfmNewWrites(on, accountId);
 
   useEffect(() => {
@@ -185,7 +189,7 @@ export function useOfStreamBlocked(frameRef: RefObject<HTMLIFrameElement | null>
     const apply = () => {
       const doc = frame.contentDocument;
       if (!doc?.body) return;
-      applyBlocked(doc, users, img, !!accountId && newWrites);
+      applyBlocked(doc, users, img, !!accountId && newWrites, { hasMore: !!hasNextPage, loading: isFetchingNextPage, load: () => void fetchNextPage() });
       unbind?.();
       unbind = accountId && newWrites ? bindStreamBlock(doc, handlers) : undefined;
     };
@@ -195,5 +199,5 @@ export function useOfStreamBlocked(frameRef: RefObject<HTMLIFrameElement | null>
       frame.removeEventListener("load", apply);
       unbind?.();
     };
-  }, [frameRef, src, on, users, accountId, qc, newWrites]);
+  }, [frameRef, src, on, users, hasNextPage, isFetchingNextPage, fetchNextPage, accountId, qc, newWrites]);
 }

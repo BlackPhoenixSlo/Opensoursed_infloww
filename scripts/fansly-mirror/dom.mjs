@@ -20,11 +20,7 @@ export function withParsedCleanup(fn) {
 }
 
 function serializeDoc(doc) {
-  const dt = doc.doctype;
-  const head = dt
-    ? `<!DOCTYPE ${dt.name}${dt.publicId ? ` PUBLIC "${dt.publicId}"` : ""}${!dt.publicId && dt.systemId ? " SYSTEM" : ""}${dt.systemId ? ` "${dt.systemId}"` : ""}>`
-    : "";
-  return head + (doc.documentElement ? doc.documentElement.outerHTML : "");
+  return [...doc.childNodes].map((n) => (n.nodeType === 10 ? `<!DOCTYPE ${n.name}>` : n.nodeType === 8 ? `<!--${n.data}-->` : n.outerHTML ?? "")).join("");
 }
 
 export function parse(raw, opts = {}) {

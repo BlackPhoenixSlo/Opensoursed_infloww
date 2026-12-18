@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { IDLE_TOAST_TYPES } from "../lib/eventBusReducer";
+import { MONEY_TOAST_TYPES } from "../lib/sseShare";
 import { ANY_SCOPE, MONEY, UNRINGED } from "./fakeRelay";
 
 const DECIDE = readFileSync(resolve(__dirname, "../../service/events_decide.py"), "utf8");
@@ -15,9 +17,14 @@ function pySet(name: string): string[] {
 describe("fakeRelay mirrors service/events_decide.py", () => {
   it.each([
     ["MONEY_TOAST_TYPES", MONEY],
+    ["MONEY_TOAST_TYPES", MONEY_TOAST_TYPES],
     ["UNRINGED_TYPES", UNRINGED],
     ["ANY_SCOPE_TYPES", ANY_SCOPE],
   ] as const)("%s", (name, mirror) => {
     expect([...mirror].sort()).toEqual(pySet(name));
   });
+});
+
+it("app IDLE_TOAST_TYPES mirrors service/events_decide.py", () => {
+  expect([...IDLE_TOAST_TYPES].sort()).toEqual([...pySet("MONEY_TOAST_TYPES"), ...pySet("SUB_TOAST_TYPES")].sort());
 });

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -10,8 +9,6 @@ from sqlalchemy.orm import aliased
 
 from of_rich_text import of_plain
 from db.models import Employee, Fan, MassBroadcastCache, MassMessageFunnel, MassRun, Message
-
-_COLLAPSED_MASS_AGG_INFLIGHT: dict[Any, asyncio.Task[tuple[list[dict[str, Any]], dict[int, tuple[datetime | None, int | None]]]]] = {}
 
 
 def _build_messages_query(
@@ -312,6 +309,7 @@ async def _collapsed_mass_rows(
     sender_type: str = "any",
 ) -> list[dict[str, Any]]:
     import read_cache
+    import read_cache_load
     from attribution import mass_placeholder_message_id
     from db.engine import get_session
     from messages import local_mass_sales
@@ -457,34 +455,14 @@ async def _collapsed_mass_rows(
         keep = {r["mass_run_id"] for r in rows_out}
         return rows_out, {k: v for k, v in meta.items() if k in keep}
 
-    agg_hit, agg_cached = read_cache.get(agg_tables, agg_key, s=s, account_id=scope_aid)
-    if agg_hit:
-        agg_rows, agg_meta = agg_cached
-        base_out, run_meta = [{**r, "fan": dict(r["fan"])} for r in agg_rows], dict(agg_meta)
-    elif read_cache.session_dirty(s, agg_tables):
+    if read_cache.session_dirty(s, agg_tables):
         base_out, run_meta = await _compute_base(s)
     else:
-        agg_st = read_cache.stamp(agg_tables, account_id=scope_aid)
-        inflight_key = (read_cache.db_engine.engine.url, agg_key, scope_aid, agg_st)
-        task = _COLLAPSED_MASS_AGG_INFLIGHT.get(inflight_key)
-        if task is None:
-            async def _run_and_store():
-                async with get_session() as s2:
-                    res = await _compute_base(s2)
-                read_cache.store(agg_tables, agg_key, res, agg_st, account_id=scope_aid)
-                return res
+        async def _fresh():
+            async with get_session() as s2:
+                return await _compute_base(s2)
 
-            task = asyncio.create_task(_run_and_store())
-            _COLLAPSED_MASS_AGG_INFLIGHT[inflight_key] = task
-
-            def _done(t, k=inflight_key):
-                if _COLLAPSED_MASS_AGG_INFLIGHT.get(k) is t:
-                    _COLLAPSED_MASS_AGG_INFLIGHT.pop(k, None)
-                if not t.cancelled():
-                    t.exception()
-
-            task.add_done_callback(_done)
-        agg_rows, agg_meta = await asyncio.shield(task)
+        agg_rows, agg_meta = await read_cache_load.load(agg_tables, agg_key, _fresh, account_id=scope_aid)
         base_out, run_meta = [{**r, "fan": dict(r["fan"])} for r in agg_rows], dict(agg_meta)
 
     out = base_out

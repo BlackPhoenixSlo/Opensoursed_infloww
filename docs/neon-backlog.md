@@ -30,9 +30,9 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 | 25 | C65 C74 | run NLT | LLM $ + tokens per inbound fan turn, prefix-cache hit rate; eval unchanged | −10..−20% spend (i) | done #2898–#2900 |
 | 26 | NCL | run, measure first | Cell event-loop lag p95 / executor spills at 45 creators / 15 chatters; fix only if lag p95 >15 ms | lag p95 | done #2924 |
 | 27 | NDP | run, measure first | Chatter-visible grey time per Cell in deploy + carve; fix serial steps inside the pause only | pause s per Cell | done #2928, #2932 |
-| 28 | C91 | re-run NTS | App vitest lane: re-measure long pole first | wall s A/B same box | open |
-| 29 | C36 | re-run NOC | of-manager mirror: vault refresh=1, streaks probe gate, blocked-list 10× loop | calls on repeat open | open |
-| 30 | C28 | NH4 scope | Pop-out windows: one EventSource per window, MoneyRail on in pop-outs | per-window cost | open |
+| 28 | C91 | re-run NTS | App vitest lane: re-measure long pole first | wall s A/B same box | done #2939, #2940, #2948, #2950, #2951 |
+| 29 | C36 | re-run NOC | of-manager mirror: vault refresh=1, streaks probe gate, blocked-list 10× loop | calls on repeat open | done #2958, #2959, #2961 |
+| 30 | C28 | NH4 scope | Pop-out windows: one EventSource per window, MoneyRail on in pop-outs | per-window cost | done #2966, #2967 |
 | 31 | C40 | NMP scope | 25 of 27 mirror proxyImage sites skip `?w=` | decoded px vs rendered | open |
 | 32 | NPH | run, gated | Phone touchstart forced layouts + `--vvh/--vvt` writes; only after NRU shows phone long frames | forced layouts per swipe | open |
 | 33 | C92 | re-run NDT | `service/tests` automations dead tests, mutation-proof table | low priority | open |

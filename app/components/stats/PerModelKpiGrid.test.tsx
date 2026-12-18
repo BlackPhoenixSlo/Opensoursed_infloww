@@ -11,7 +11,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => {
   return { ...(await orig<typeof import("@/contexts/ChatterContext")>()), useChatter: value, useOptionalChatter: value };
 });
 
-import PerModelKpiGrid, { ofReadState } from "@/components/stats/PerModelKpiGrid";
+import PerModelKpiGrid, { countsAsOf, ofReadState } from "@/components/stats/PerModelKpiGrid";
 import type { AccountMeta } from "@/lib/relay";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { forgetScreenBundles, resetScreenBundles } from "@/lib/screenBundle";
@@ -217,26 +217,37 @@ describe("PerModelKpiGrid's card copy", () => {
 });
 
 describe("PerModelKpiGrid's New subs → spent row (AE only)", () => {
-  const part = (n: number, spent: number) => ({ n, spent, usd: 0 });
-  const win = (n: number, spent: number) => ({
-    subs: part(n, spent), fans: part(n, spent), new_fans: part(n, spent), returning: part(0, 0), repeat: part(0, 0) });
-  it("shows four windows, collecting where data is short, and nothing without the key", async () => {
+  const win = (of_subs: number, spent: number) => ({
+    of_subs, source: "of_chart", seen: of_subs, deleted: 0, new_fans: of_subs, returning: 0, spent, usd: 0, partial: false });
+  it("shows spent / OF new subs per window, collecting where data is short, and nothing without the key", async () => {
     const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
     fetchMock.mockImplementation(async (url: string) => new URL(String(url), "http://localhost").pathname === "/admin/stats/per-model"
       ? jsonRes({ per_model: [
-        { ...row("nosession", 3400), new_subs_spent: { covered_since: "2026-12-15T10:00:00", "24h": win(106, 9), "48h": win(169, 14), "7d": null, "30d": null } },
+        { ...row("nosession", 3400), new_subs_spent: { covered_since: "2026-12-15T10:00:00", "24h": win(128, 10), "48h": null, "7d": null, "30d": win(1415, 141) } },
         row("dead", 5600)] })
       : base(url));
     renderWithProviders(<PerModelKpiGrid from="2026-10-26T07:00:00.000Z" to="2026-11-02T07:59:59.999Z" />);
     await screen.findByText("Creator nosession");
     const box = card("nosession").querySelector<HTMLElement>("[data-new-subs-spent]")!;
     const c = within(box);
-    expect(c.getByText("9/106")).toBeInTheDocument();
-    expect(c.getByText("8.5%")).toBeInTheDocument();
-    expect(c.getByText("14/169")).toBeInTheDocument();
+    expect(c.getByText("10/128")).toBeInTheDocument();
+    expect(c.getByText("7.8%")).toBeInTheDocument();
+    expect(c.getByText("141/1,415")).toBeInTheDocument();
     expect(c.getAllByText("collecting")).toHaveLength(2);
-    expect(c.getByText("24h").closest("div")!.getAttribute("title")).toMatch(/All subs: 9\/106/);
+    expect(c.getByText("30d").closest("div")!.getAttribute("title")).toMatch(/OF new subs: 1,415/);
     expect(card("dead").querySelector("[data-new-subs-spent]")).toBeNull();
+  });
+});
+
+describe("countsAsOf", () => {
+  const now = Date.parse("2026-12-17T12:00:00Z");
+  it.each([
+    ["fresh reads", "2026-12-17T11:45:00Z", "2026-12-17T11:50:00Z", null],
+    ["no reads", null, null, null],
+    ["active read 3h old", "2026-12-17T09:00:00Z", "2026-12-17T11:50:00Z", "3 h ago"],
+    ["new-fans read 41 min old", "2026-12-17T11:59:00Z", "2026-12-17T11:19:00Z", "41 min ago"],
+  ])("%s", (_name, active_at, new_fans_at, want) => {
+    expect(countsAsOf({ active_at, new_fans_at }, now)).toBe(want);
   });
 });
 

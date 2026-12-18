@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import copy
 import json
 import logging
@@ -63,38 +62,28 @@ def _chat_href(account_id: str, fan_id: int, msg_id) -> str:
 
 _CUSTOMS_TABLES = ("fans", "transactions.core", "accounts", "automation_rules")
 _CUSTOMS_TTL_S = 60.0
-_CUSTOMS_INFLIGHT: dict[Any, asyncio.Task[dict[str, Any]]] = {}
 
 
 async def _load_owed_fans(s: Any, allowed: list[str] | None) -> list[tuple]:
-    import read_cache
+    import read_cache_load
 
     if allowed is not None and 1 <= len(allowed) <= 50:
-        out: list[tuple] = []
-        missing: list[tuple[str, tuple]] = []
-        for aid in sorted(set(allowed)):
-            ck = ("customs_owed_fans", aid)
-            hit, cached = read_cache.get(("fans",), ck, account_id=aid, ttl_s=_CUSTOMS_TTL_S)
-            if hit:
-                out.extend(cached)
-            else:
-                missing.append((aid, read_cache.stamp(("fans",), account_id=aid)))
-        if missing:
-            mids = [aid for aid, _ in missing]
+        async def fetch(miss: list[str]) -> dict[str, tuple]:
             rows = (await s.execute(
                 select(Fan.account_id, Fan.fan_id, Fan.customs_owed_at,
                        Fan.of_display_name, Fan.of_username, Fan.lifetime_spend_cents)
-                .where(Fan.customs_owed_at.is_not(None), Fan.account_id.in_(mids))
+                .where(Fan.customs_owed_at.is_not(None), Fan.account_id.in_(miss))
             )).all()
-            by_aid: dict[str, list[tuple]] = {aid: [] for aid in mids}
+            by_aid: dict[str, list[tuple]] = {}
             for r in rows:
                 by_aid.setdefault(r[0], []).append(tuple(r))
-            for aid, st in missing:
-                bucket = tuple(by_aid.get(aid, ()))
-                read_cache.store(("fans",), ("customs_owed_fans", aid), bucket, st,
-                                 account_id=aid, ttl_s=_CUSTOMS_TTL_S)
-                out.extend(bucket)
-        return out
+            return {aid: tuple(b) for aid, b in by_aid.items()}
+
+        buckets = await read_cache_load.load_per_account(
+            ("fans",), sorted(set(allowed)), lambda aid: ("customs_owed_fans", aid), fetch,
+            default=(), ttl_s=_CUSTOMS_TTL_S,
+        )
+        return [r for b in buckets.values() for r in b]
     q = select(Fan.account_id, Fan.fan_id, Fan.customs_owed_at,
                Fan.of_display_name, Fan.of_username,
                Fan.lifetime_spend_cents).where(
@@ -107,36 +96,15 @@ async def _load_owed_fans(s: Any, allowed: list[str] | None) -> list[tuple]:
 @router.get("/admin/customs")
 async def list_customs(account_id: str | None = Query(None)) -> dict[str, Any]:
     """Every fan owed a custom. `account_id` optional — omit for the whole roster."""
-    import read_cache
+    import read_cache_load
 
     allowed, _ = await report_scope_ids(account_id)
     scoped_ids = None if allowed is None else tuple(sorted(set(allowed)))
     scope_aid = scoped_ids[0] if scoped_ids is not None and len(scoped_ids) == 1 else None
     ckey = ("list_customs", scoped_ids, cell_mode.cells_on())
-    hit, cached = read_cache.get(_CUSTOMS_TABLES, ckey, account_id=scope_aid, ttl_s=_CUSTOMS_TTL_S)
-    if hit:
-        return copy.deepcopy(cached)
-
-    st = read_cache.stamp(_CUSTOMS_TABLES, account_id=scope_aid)
-    flight_key = (read_cache.db_engine.engine.url, ckey, scope_aid, st)
-    task = _CUSTOMS_INFLIGHT.get(flight_key)
-    if task is None:
-        async def _run() -> dict[str, Any]:
-            res = await _list_customs_uncached(allowed)
-            read_cache.store(_CUSTOMS_TABLES, ckey, copy.deepcopy(res), st, account_id=scope_aid, ttl_s=_CUSTOMS_TTL_S)
-            return res
-
-        task = asyncio.create_task(_run())
-        _CUSTOMS_INFLIGHT[flight_key] = task
-
-        def _done(t: asyncio.Task[dict[str, Any]], k=flight_key) -> None:
-            if _CUSTOMS_INFLIGHT.get(k) is t:
-                _CUSTOMS_INFLIGHT.pop(k, None)
-            if not t.cancelled():
-                t.exception()
-
-        task.add_done_callback(_done)
-    return copy.deepcopy(await asyncio.shield(task))
+    return copy.deepcopy(await read_cache_load.load(
+        _CUSTOMS_TABLES, ckey, lambda: _list_customs_uncached(allowed), account_id=scope_aid, ttl_s=_CUSTOMS_TTL_S,
+    ))
 
 
 async def _list_customs_uncached(allowed: list[str] | None) -> dict[str, Any]:

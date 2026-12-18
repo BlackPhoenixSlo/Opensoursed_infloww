@@ -31,8 +31,8 @@ const ANY_SCOPE_TYPES: ReadonlySet<string> = new Set([
   "creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
   "chat_responded", "transaction_recorded", "purchase_notified", "toasts", "chat_bumped",
 ]);
-const MONEY_TOAST_TYPES: ReadonlySet<string> = new Set([
-  "tip", "tips", "purchase", "purchases", "paided_message",
+export const MONEY_TOAST_TYPES: ReadonlySet<string> = new Set([
+  "tip", "tips", "purchase", "purchases", "paided_message", "paided_post",
 ]);
 const SUB_TOAST_TYPES: ReadonlySet<string> = new Set([
   "subscribed", "subscriber", "subscription",

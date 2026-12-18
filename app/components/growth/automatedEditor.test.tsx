@@ -187,6 +187,22 @@ describe("AutomatedEditor: the New message popup", () => {
     await waitFor(() => expect(get.mock.calls.map(([p]) => String(p))).toContain(`/admin/nudge-config?account_id=${A.id}`));
   });
 
+  it("opened before accounts load, re-picking the shown Creator is not a switch: no prompt, edits and draft kept", async () => {
+    const d = await open(NUDGE, null);
+    await waitFor(() => expect(within(d).getByRole("button", { name: "Save draft" })).not.toBeDisabled());
+    await act(async () => { fireEvent.click(within(d).getByRole("switch", { name: "Attach image" })); });
+    await waitFor(() => expect(readDraft(nudgeDraftKey(A.id))).not.toBeNull());
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    await choose(within(d).getByRole("combobox", { name: "Creator" }), new RegExp(A.nickname));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(within(d).getByRole("switch", { name: "Attach image" })).not.toBeChecked();
+    expect(readDraft(nudgeDraftKey(A.id))).not.toBeNull();
+    confirm.mockReturnValue(false);
+    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Back" })); });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("editing Nudge after a save hides Saved and makes Escape ask again", async () => {
     const d = await open(NUDGE);
     await waitFor(() => expect(within(d).getByRole("button", { name: "Save draft" })).not.toBeDisabled());
@@ -434,6 +450,23 @@ describe("AutomatedEditor: Publish turns it on, Save keeps its state, one Turn o
     await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
     expect(lastPut()[1]).toMatchObject({ config: { enabled: false } });
   });
+
+  it("Nudge Turn off with unsaved edits writes the stored config off; the edits stay a dirty draft", async () => {
+    serveRules([{ id: 5, account_id: A.id, kind: "nudge_online", name: "Nudge online", is_enabled: true, every_seconds: 60, payload: {} }]);
+    const d = await open(NUDGE);
+    await waitFor(() => expect(btn(d, "Turn off")).not.toBeDisabled());
+    await act(async () => { fireEvent.click(within(d).getByRole("switch", { name: "Attach image" })); });
+    await act(async () => { fireEvent.click(btn(d, "Turn off")); });
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(lastPut()[1]).toEqual({ account_id: A.id, config: { enabled: false, slots: {} } });
+    expect(within(d).getByRole("switch", { name: "Attach image" })).not.toBeChecked();
+    expect(within(d).queryByText("Saved.")).toBeNull();
+    await waitFor(() => expect(readDraft<{ nudge_line_image?: boolean }>(nudgeDraftKey(A.id))?.draft.nudge_line_image).toBe(false));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await act(async () => { fireEvent.click(btn(d, "Back")); });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });
 
 describe("AutomatedEditor: on/off comes from the write, not a stale draft", () => {
@@ -528,3 +561,44 @@ describe("AutomatedEditor: on/off comes from the write, not a stale draft", () =
   });
 });
 
+
+describe("AutomatedEditor: Auto-unsend in the Message card header", () => {
+  const card = (d: HTMLElement) => within(d).getByRole("heading", { name: "Message", level: 2 }).closest("section") as HTMLElement;
+  const openUnsend = async (d: HTMLElement) => {
+    const header = within(card(d)).getByRole("heading", { name: "Message", level: 2 }).parentElement as HTMLElement;
+    await act(async () => { fireEvent.click(within(header).getByRole("button", { name: "Auto-unsend" })); });
+    return screen.getByRole("dialog", { name: "Auto unsend settings" });
+  };
+  const stopBox = (m: HTMLElement) => within(m).queryByRole("checkbox", { name: "Stop message sequence" }) as HTMLInputElement | null;
+
+  it("welcome: Cancel discards; Save lands unsend + stop on reply in the saved rule", async () => {
+    post.mockImplementation((_p: string, body: Record<string, unknown>) => Promise.resolve({ id: 7, payload: {}, ...body }));
+    const d = await open(WELCOME);
+    expect(within(d).queryByLabelText("Unsend after (hours)")).toBeNull();
+    let m = await openUnsend(d);
+    fireEvent.click(stopBox(m)!);
+    await act(async () => { fireEvent.click(within(m).getByRole("button", { name: "Cancel" })); });
+    expect(screen.queryByRole("dialog", { name: "Auto unsend settings" })).toBeNull();
+    m = await openUnsend(d);
+    expect(stopBox(m)!.checked).toBe(true);
+    expect(within(m).getByText(/Follow-ups always stop once the fan replies/)).toBeTruthy();
+    fireEvent.click(within(m).getByRole("checkbox", { name: "Unsend messages" }));
+    expect(within(m).getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(within(m).getByLabelText("Unsend after (minutes)"), { target: { value: "30" } });
+    fireEvent.click(stopBox(m)!);
+    await act(async () => { fireEvent.click(within(m).getByRole("button", { name: "Save" })); });
+    expect(screen.queryByRole("dialog", { name: "Auto unsend settings" })).toBeNull();
+    await act(async () => { fireEvent.click(btn(d, "Save draft")); });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).toMatchObject({ kind: "send_welcome", payload: { unsend_minutes: 30, stop_on_reply: false } });
+  });
+
+  it("lifecycle: Stop message sequence is always on; purchase: no sequence, no row", async () => {
+    let m = await openUnsend(await open(EXPIRED));
+    expect(stopBox(m)).toMatchObject({ checked: true, disabled: true });
+    cleanup();
+    m = await openUnsend(await open(PURCHASED));
+    expect(stopBox(m)).toBeNull();
+    expect(within(m).getByRole("checkbox", { name: "Unsend messages" })).toBeTruthy();
+  });
+});

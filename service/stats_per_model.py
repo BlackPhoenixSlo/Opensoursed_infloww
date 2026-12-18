@@ -13,6 +13,7 @@ from sqlalchemy import func, literal, or_, select, text, union_all
 import msg_stats
 import of_stats_daily
 import read_cache
+import read_cache_load
 import tx_rollup
 from attribution_backfill import PPV_KINDS, REVENUE_KINDS, REVERSED_STATUSES, TRACKED_STATUSES
 from db.engine import get_session
@@ -287,36 +288,10 @@ _PER_MODEL_ENGAGEMENT_TABLES = (*_PER_MODEL_BASE_TABLES, "messages")
 _DEFAULT_WINDOW_BUCKET_S = 60.0
 
 
-_PER_MODEL_INFLIGHT: dict[Any, asyncio.Task[dict[str, Any]]] = {}
-
-
-def _fan_sub_tables() -> tuple[str, ...]:
-    if "fans.subscription" in read_cache._VIRTUAL_ALL.get("fans", ()):
-        return ("fans.subscription",)
-    return ("fans",)
-
-
-def _msg_send_tables() -> tuple[str, ...]:
-    if "messages.chatter_send" in read_cache._VIRTUAL_ALL.get("messages", ()):
-        return ("messages.chatter_send",)
-    return ("messages",)
-
-
 async def _cached_active_subs(
     account_ids: list[str], end: datetime, end_key: Any, ttl_s: float | None,
 ) -> list[Any]:
-    tables = _fan_sub_tables()
-    uniq = list(dict.fromkeys(account_ids))
-    vals: dict[str, int] = {}
-    miss: list[str] = []
-    for aid in uniq:
-        hit, val = read_cache.get(tables, ("pm_act_sub", aid, end_key), account_id=aid, ttl_s=ttl_s)
-        if hit:
-            vals[aid] = val
-        else:
-            miss.append(aid)
-    if miss:
-        stamps = {aid: read_cache.stamp(tables, account_id=aid) for aid in miss}
+    async def fetch(miss: list[str]) -> dict[str, int]:
         q = select(
             Fan.account_id.label("account_id"),
             func.count().label("active_subs"),
@@ -328,91 +303,51 @@ async def _cached_active_subs(
         ).group_by(Fan.account_id)
         async with get_session() as s:
             rows = (await s.execute(q)).all()
-        found = {r.account_id: int(r.active_subs or 0) for r in rows}
-        for aid in miss:
-            cnt = found.get(aid, 0)
-            read_cache.store(tables, ("pm_act_sub", aid, end_key), cnt, stamps[aid], account_id=aid, ttl_s=ttl_s)
-            vals[aid] = cnt
-    return [SimpleNamespace(account_id=aid, active_subs=vals[aid]) for aid in uniq if vals.get(aid, 0) > 0]
+        return {r.account_id: int(r.active_subs or 0) for r in rows}
+
+    vals = await read_cache_load.load_per_account(
+        ("fans.subscription",), account_ids, lambda aid: ("pm_act_sub", aid, end_key), fetch, default=0, ttl_s=ttl_s,
+    )
+    return [SimpleNamespace(account_id=aid, active_subs=v) for aid, v in vals.items() if v > 0]
 
 
 async def _cached_new_subs(
     account_ids: list[str], start: datetime, end: datetime,
     start_key: Any, end_key: Any, ttl_s: float | None,
 ) -> list[Any]:
-    tables = ("transactions.core", "subscriber_snapshot")
-    uniq = list(dict.fromkeys(account_ids))
-    vals: dict[str, int] = {}
-    miss: list[str] = []
-    for aid in uniq:
-        hit, val = read_cache.get(tables, ("pm_new_sub", aid, start_key, end_key), account_id=aid, ttl_s=ttl_s)
-        if hit:
-            vals[aid] = val
-        else:
-            miss.append(aid)
-    if miss:
-        stamps = {aid: read_cache.stamp(tables, account_id=aid) for aid in miss}
+    async def fetch(miss: list[str]) -> dict[str, int]:
         async with get_session() as s:
             rows = (await s.execute(_new_subs_by_acct_q(miss, start, end))).all()
-        found = {r.account_id: int(r.new_subs or 0) for r in rows}
-        for aid in miss:
-            cnt = found.get(aid, 0)
-            read_cache.store(
-                tables, ("pm_new_sub", aid, start_key, end_key), cnt, stamps[aid], account_id=aid, ttl_s=ttl_s,
-            )
-            vals[aid] = cnt
-    return [SimpleNamespace(account_id=aid, new_subs=vals[aid]) for aid in uniq if vals.get(aid, 0) > 0]
+        return {r.account_id: int(r.new_subs or 0) for r in rows}
+
+    vals = await read_cache_load.load_per_account(
+        ("transactions.core", "subscriber_snapshot"), account_ids,
+        lambda aid: ("pm_new_sub", aid, start_key, end_key), fetch, default=0, ttl_s=ttl_s,
+    )
+    return [SimpleNamespace(account_id=aid, new_subs=v) for aid, v in vals.items() if v > 0]
 
 
 async def _cached_spenders(
     account_ids: list[str], start: datetime, end: datetime,
     start_key: Any, end_key: Any, ttl_s: float | None,
 ) -> list[Any]:
-    tables = ("transactions.core",)
-    uniq = list(dict.fromkeys(account_ids))
-    vals: dict[str, tuple[int, int, int] | None] = {}
-    miss: list[str] = []
-    for aid in uniq:
-        hit, val = read_cache.get(tables, ("pm_spend", aid, start_key, end_key), account_id=aid, ttl_s=ttl_s)
-        if hit:
-            vals[aid] = val
-        else:
-            miss.append(aid)
-    if miss:
-        stamps = {aid: read_cache.stamp(tables, account_id=aid) for aid in miss}
+    async def fetch(miss: list[str]) -> dict[str, tuple[int, int, int]]:
         async with get_session() as s:
             rows = (await s.execute(_build_spenders_q(miss, start, end))).all()
-        found = {r.account_id: (int(r.spenders), int(r.cents or 0), int(r.sales)) for r in rows}
-        for aid in miss:
-            val = found.get(aid)
-            read_cache.store(
-                tables, ("pm_spend", aid, start_key, end_key), val, stamps[aid], account_id=aid, ttl_s=ttl_s,
-            )
-            vals[aid] = val
-    out: list[Any] = []
-    for aid in uniq:
-        v = vals.get(aid)
-        if v is not None:
-            out.append(SimpleNamespace(account_id=aid, spenders=v[0], cents=v[1], sales=v[2]))
-    return out
+        return {r.account_id: (int(r.spenders), int(r.cents or 0), int(r.sales)) for r in rows}
+
+    vals = await read_cache_load.load_per_account(
+        ("transactions.core",), account_ids, lambda aid: ("pm_spend", aid, start_key, end_key), fetch, ttl_s=ttl_s,
+    )
+    return [SimpleNamespace(account_id=aid, spenders=v[0], cents=v[1], sales=v[2])
+            for aid, v in vals.items() if v is not None]
 
 
 async def _cached_chatter_msgs(
     account_ids: list[str], start: datetime, end: datetime,
     start_key: Any, end_key: Any, ttl_s: float | None,
 ) -> list[Any]:
-    tables = (*_msg_send_tables(), "employees")
-    uniq = list(dict.fromkeys(account_ids))
-    vals: dict[str, int] = {}
-    miss: list[str] = []
-    for aid in uniq:
-        hit, val = read_cache.get(tables, ("pm_msg", aid, start_key, end_key), account_id=aid, ttl_s=ttl_s)
-        if hit:
-            vals[aid] = val
-        else:
-            miss.append(aid)
-    if miss:
-        stamps = {aid: read_cache.stamp(tables, account_id=aid) for aid in miss}
+    async def fetch(miss: list[str]) -> dict[str, int]:
         chatter_pred = await msg_stats.chatter_sends()
         q = select(
             Message.account_id.label("account_id"),
@@ -425,14 +360,13 @@ async def _cached_chatter_msgs(
         ).group_by(Message.account_id)
         async with get_session() as s:
             rows = (await s.execute(q)).all()
-        found = {r.account_id: int(r.messages_sent or 0) for r in rows}
-        for aid in miss:
-            cnt = found.get(aid, 0)
-            read_cache.store(
-                tables, ("pm_msg", aid, start_key, end_key), cnt, stamps[aid], account_id=aid, ttl_s=ttl_s,
-            )
-            vals[aid] = cnt
-    return [SimpleNamespace(account_id=aid, messages_sent=vals[aid]) for aid in uniq if vals.get(aid, 0) > 0]
+        return {r.account_id: int(r.messages_sent or 0) for r in rows}
+
+    vals = await read_cache_load.load_per_account(
+        ("messages.chatter_send", "employees"), account_ids,
+        lambda aid: ("pm_msg", aid, start_key, end_key), fetch, default=0, ttl_s=ttl_s,
+    )
+    return [SimpleNamespace(account_id=aid, messages_sent=v) for aid, v in vals.items() if v > 0]
 
 
 @router.get("/admin/stats/per-model")
@@ -523,19 +457,7 @@ async def per_model(
     tables = _PER_MODEL_ENGAGEMENT_TABLES if engagement else _PER_MODEL_TABLES
     want_cards = cards is True
     want_refresh = refresh is True
-    hit, cached = read_cache.get(tables, cache_key, account_id=scope_aid, ttl_s=ttl_s)
-    if hit:
-        out = copy.deepcopy(cached)
-        await _attach_extras(out, start.date(), end.date(), want_cards, want_refresh)
-        return out
-
-    st = read_cache.stamp(tables, account_id=scope_aid)
-    flight_key = (read_cache.db_engine.engine.url, tables, cache_key, scope_aid, st)
-    task = _PER_MODEL_INFLIGHT.get(flight_key)
-    if task is not None:
-        out = copy.deepcopy(await asyncio.shield(task))
-        await _attach_extras(out, start.date(), end.date(), want_cards, want_refresh)
-        return out
+    pending_failed = False
 
     async def _compute() -> dict[str, Any]:
         use_per_acct = account_ids is not None and 1 <= len(account_ids) <= 50
@@ -644,8 +566,6 @@ async def per_model(
             async with get_session() as ss:
                 return await msg_stats.reply_stats(ss, account_ids=account_ids, start=start, end=end)
 
-        pending_failed = False
-
         async def _run_pending() -> list[Any]:
             nonlocal pending_failed
             pend_key = ("pm_pending", scoped_ids, start_key, end_key)
@@ -701,56 +621,58 @@ async def per_model(
             "active_subs_source": active_subs_source,
             "per_model": per_model_rows,
         }
-        if not pending_failed:
-            read_cache.store(tables, cache_key, out, st, account_id=scope_aid, ttl_s=ttl_s)
         return out
 
-    task = asyncio.create_task(_compute())
-    _PER_MODEL_INFLIGHT[flight_key] = task
-
-    def _done(t: asyncio.Task[dict[str, Any]], k=flight_key) -> None:
-        if _PER_MODEL_INFLIGHT.get(k) is t:
-            _PER_MODEL_INFLIGHT.pop(k, None)
-        if not t.cancelled():
-            t.exception()
-
-    task.add_done_callback(_done)
-    out = copy.deepcopy(await asyncio.shield(task))
+    out = copy.deepcopy(await read_cache_load.load(
+        tables, cache_key, _compute, account_id=scope_aid, ttl_s=ttl_s, cacheable=lambda _v: not pending_failed,
+    ))
     await _attach_extras(out, start.date(), end.date(), want_cards, want_refresh)
     return out
 
 
 async def _attach_extras(out: dict[str, Any], first: Any, last: Any, cards: bool, refresh: bool) -> None:
-    if cards:
-        await _attach_cards(out, first, last, force_refresh=refresh)
+    import model_card_snapshot
     import settings_api
-    if settings_api.spenders_pct_enabled():
-        await _attach_of_subs(out)
+
+    spenders = settings_api.spenders_pct_enabled()
+    snaps: dict[str, dict[str, Any]] = {}
+    if cards or spenders:
+        snaps = await model_card_snapshot.load_snapshots(
+            [r["account_id"] for r in out.get("per_model") or [] if r.get("account_id")])
+    if cards:
+        await _attach_cards(out, first, last, snaps, force_refresh=refresh)
+    if spenders:
+        _attach_of_subs(out, snaps)
         await _attach_new_subs_spent(out)
 
 
 async def _attach_new_subs_spent(out: dict[str, Any]) -> None:
+    import of_new_subs
     import sub_cohort
 
     rows = [r for r in out.get("per_model") or [] if r.get("account_id")]
-    got = await sub_cohort.for_accounts([r["account_id"] for r in rows])
+    got = await sub_cohort.for_accounts([r["account_id"] for r in rows], of_new_subs.counts)
     for row in rows:
         nss = got[row["account_id"]]
         row["new_subs_spent"] = nss if row.get("currency") == tx_rollup.USD else sub_cohort.without_money(nss)
 
 
-async def _attach_of_subs(out: dict[str, Any]) -> None:
-    import model_card_snapshot
+OF_SUBS_MAX_AGE = timedelta(hours=24)
 
-    rows = [r for r in out.get("per_model") or [] if r.get("account_id")]
-    snaps = await model_card_snapshot.load_snapshots([r["account_id"] for r in rows])
-    for row in rows:
-        snap = snaps.get(row["account_id"])
-        row["of_active_fans"] = snap["active_fans"] if snap else None
+
+def _attach_of_subs(out: dict[str, Any], snaps: dict[str, dict[str, Any]], *, now: datetime | None = None) -> None:
+    cutoff = (now or datetime.utcnow()) - OF_SUBS_MAX_AGE
+    for row in out.get("per_model") or []:
+        if not row.get("account_id"):
+            continue
+        snap = snaps.get(row["account_id"]) or {}
+        at = snap.get("active_at")
+        fresh = at is not None and datetime.fromisoformat(at.rstrip("Z")) >= cutoff
+        row["of_active_fans"] = snap.get("active_fans") if fresh else None
 
 
 async def _attach_cards(
-    out: dict[str, Any], first: Any, last: Any, *, force_refresh: bool = False,
+    out: dict[str, Any], first: Any, last: Any, snaps: dict[str, dict[str, Any]], *, force_refresh: bool = False,
 ) -> None:
     import model_card_refresh
     import model_card_snapshot
@@ -760,8 +682,7 @@ async def _attach_cards(
     row_ids = [r["account_id"] for r in rows if r.get("account_id")]
     if not row_ids:
         return
-    snaps = await model_card_snapshot.load_snapshots(row_ids)
-    unsup = {aid for aid in row_ids if platforms.lacks_reason(aid, "subscribers_chart") is not None}
+    unsup = {aid for aid in row_ids if platforms.lacks_reason(aid, model_card_refresh.FIELD_METHOD["new_fans"]) is not None}
     nf_map = await model_card_snapshot.window_new_fans(
         row_ids, first, last, snapshots=snaps, unsupported_ids=unsup,
     )

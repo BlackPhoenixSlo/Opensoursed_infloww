@@ -90,9 +90,9 @@ def case_top_tippers_and_tips_list_use_covering_kind_index_and_postjoin():
         assert not any("ix_tx_status_occurred" in l for l in plan), plan
         assert any("ix_tx_kind_occ_cov" in l and "COVERING" in l for l in plan), plan
     main_plan = _plan(captured[0][0], captured[0][1])
-    fan_idx = next(i for i, l in enumerate(main_plan) if "fans" in l)
+    fan_idx = next((i for i, l in enumerate(main_plan) if "fans" in l), None)
     gb_idx = next(i for i, l in enumerate(main_plan) if "GROUP BY" in l)
-    assert fan_idx > gb_idx, f"fans joined before GROUP BY: {main_plan}"
+    assert fan_idx is None or fan_idx > gb_idx, f"fans joined before GROUP BY: {main_plan}"
 
     captured.clear()
     event.listen(engine.sync_engine, "before_cursor_execute", _cap)
@@ -127,9 +127,25 @@ def case_top_tippers_and_tips_list_use_covering_kind_index_and_postjoin():
     tplan = _plan(captured[0][0], captured[0][1])
     assert not any("ix_tx_status_occurred" in l for l in tplan), tplan
     assert any("ix_tx_kind_occ_cov" in l and "COVERING" in l for l in tplan), tplan
-    ob_idx = next(i for i, l in enumerate(tplan) if "ORDER BY" in l)
-    m_idx = next(i for i, l in enumerate(tplan) if "messages" in l)
-    assert m_idx > ob_idx, f"messages joined before ORDER BY/LIMIT: {tplan}"
+    assert not any("messages" in l or "fans" in l for l in tplan), f"unfiltered tips page joined before LIMIT: {tplan}"
+
+    captured.clear()
+    event.listen(engine.sync_engine, "before_cursor_execute", _cap)
+    try:
+        rf = client.get(f"/admin/tips-list?from=2026-12-01&to=2026-12-17&fan_query={A1}_F")
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _cap)
+    assert rf.status_code == 200 and rf.json()["rows"], rf.text
+    assert all(r["account_id"] == A1 for r in rf.json()["rows"]), rf.json()["rows"]
+    assert len(captured) == 1, captured
+    fplan = _plan(captured[0][0], captured[0][1])
+    assert any("ix_tx_kind_occ_cov" in l and "COVERING" in l for l in fplan), fplan
+    m_line = next(l for l in fplan if "messages" in l)
+    f_line = next(l for l in fplan if "fans" in l)
+    assert m_line.startswith("SEARCH") and "account_id=? AND fan_id=? AND message_id=?" in m_line, fplan
+    assert f_line.startswith("SEARCH") and "account_id=? AND fan_id=?" in f_line, fplan
+    ob_idx = next(i for i, l in enumerate(fplan) if "ORDER BY" in l)
+    assert ob_idx > fplan.index(m_line) and ob_idx > fplan.index(f_line), f"filtered tips sorted before join: {fplan}"
 
 
 def case_top_tippers_cache_ignores_non_identity_fan_writes():

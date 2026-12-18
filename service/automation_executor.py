@@ -158,27 +158,20 @@ def kind_priority(kind: str) -> int:
 
 _wake_event: asyncio.Event | None = None
 _urgent_wake_event: asyncio.Event | None = None
-_urgent_wake = False
-
-
-def wake_supervisor(*, urgent: bool = False) -> None:
-    global _urgent_wake
-    if urgent:
-        _urgent_wake = True
-        uev = _urgent_wake_event
-        if uev is not None:
-            uev.set()
-    ev = _wake_event
-    if ev is not None:
-        ev.set()
 
 
 def mark_operator_wake() -> None:
-    global _urgent_wake
-    _urgent_wake = True
     uev = _urgent_wake_event
     if uev is not None:
         uev.set()
+
+
+def wake_supervisor(*, urgent: bool = False) -> None:
+    if urgent:
+        mark_operator_wake()
+    ev = _wake_event
+    if ev is not None:
+        ev.set()
 
 
 _poked: set[tuple[str, str]] = set()
@@ -1150,7 +1143,7 @@ async def _drain_due_jobs_once(*, housekeeping: bool = True) -> tuple[bool, bool
 async def automation_supervisor() -> None:
     import read_cache
 
-    global _wake_event, _urgent_wake_event, _urgent_wake
+    global _wake_event, _urgent_wake_event
     _wake_event = asyncio.Event()
     _urgent_wake_event = asyncio.Event()
     log.info(
@@ -1171,7 +1164,6 @@ async def automation_supervisor() -> None:
             cycle_started = time.monotonic()
             _wake_event.clear()
             _urgent_wake_event.clear()
-            _urgent_wake = False
             rules_stamp = read_cache.stamp(("automation_rules",))
             need_housekeeping = (
                 last_housekeeping == 0.0
@@ -1196,7 +1188,7 @@ async def automation_supervisor() -> None:
                 now_m = time.monotonic()
                 if (
                     not _poked
-                    and not _urgent_wake
+                    and not _urgent_wake_event.is_set()
                     and not last_had_operator
                     and (last_had_pairs or (now_m - last_wake_cycle) < _WAKE_MIN_GAP_S)
                 ):

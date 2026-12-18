@@ -32,12 +32,12 @@ _TEASE_KEEP = ("CASE WHEN json_valid({c}) AND json_extract({c}, '$.chat_tease.ce
                " THEN json_object('chat_tease', json_object('cents', json_extract({c}, '$.chat_tease.cents'))) END")
 _FULL_AI_JSON_NULL = (
     f"UPDATE ai_decisions SET jev_json = NULL, reply_json = {_TEASE_KEEP.format(c='reply_json')} WHERE id IN ("
-    " SELECT d.id FROM ai_decisions d WHERE d.mode != 'test' AND d.created_at < :cutoff"
+    " SELECT d.id FROM ai_decisions d WHERE d.id > :last AND d.mode != 'test' AND d.created_at < :cutoff"
     " AND d.status != 'sending'"
     f" AND (d.jev_json IS NOT NULL OR d.reply_json IS NOT {_TEASE_KEEP.format(c='d.reply_json')})"
     " AND EXISTS (SELECT 1 FROM ai_decisions n WHERE n.account_id = d.account_id AND n.fan_id = d.fan_id"
     " AND n.mode = d.mode AND (n.created_at, n.id) > (d.created_at, d.id))"
-    " LIMIT :batch)")
+    " ORDER BY d.id LIMIT :batch) RETURNING id")
 _AUDIT_EVICT_INTERVAL_S = int(os.environ.get("AUDIT_EVICT_INTERVAL_S", str(24 * 60 * 60)))
 
 
@@ -125,14 +125,15 @@ async def _null_full_ai_json(cutoff: datetime) -> int:
     from sqlalchemy import text
     total, batch = 0, max(1, _FULL_AI_JSON_BATCH)
     # SQLAlchemy's SQLite DateTime text, so the bound cutoff compares as the stored column does.
-    params = {"cutoff": cutoff.strftime("%Y-%m-%d %H:%M:%S.%f"), "batch": batch}
+    params = {"cutoff": cutoff.strftime("%Y-%m-%d %H:%M:%S.%f"), "batch": batch, "last": 0}
     while True:
         async with get_session() as s:
-            n = int((await s.execute(text(_FULL_AI_JSON_NULL), params)).rowcount or 0)
+            ids = (await s.execute(text(_FULL_AI_JSON_NULL), params)).scalars().all()
             await s.commit()
-        total += n
-        if n < batch:
+        total += len(ids)
+        if len(ids) < batch:
             return total
+        params["last"] = max(ids)
         await asyncio.sleep(0)
 
 

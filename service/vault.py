@@ -19,7 +19,6 @@ log = logging.getLogger("of-relay.vault")
 router = APIRouter()
 
 _MEDIA_STATS_PAGE = 200
-_MEDIA_STATS_INFLIGHT: dict[Any, asyncio.Task[dict[str, dict[str, Any]]]] = {}
 
 
 async def _query_media_stats(account_id: str) -> dict[str, dict[str, Any]]:
@@ -69,31 +68,6 @@ async def _query_media_stats(account_id: str) -> dict[str, dict[str, Any]]:
     return by_media
 
 
-async def _load_media_stats(account_id: str, tables: tuple[str, ...], key: tuple) -> dict[str, dict[str, Any]]:
-    import read_cache
-
-    st = read_cache.stamp(tables, account_id=account_id)
-    flight_key = (read_cache.db_engine.engine.url, tables, key, account_id, st)
-    task = _MEDIA_STATS_INFLIGHT.get(flight_key)
-    if task is None:
-        async def _run() -> dict[str, dict[str, Any]]:
-            by_media = await _query_media_stats(account_id)
-            read_cache.store(tables, key, {k: dict(v) for k, v in by_media.items()}, st, account_id=account_id)
-            return by_media
-
-        task = asyncio.create_task(_run())
-        _MEDIA_STATS_INFLIGHT[flight_key] = task
-
-        def _done(t: asyncio.Task[dict[str, dict[str, Any]]], k=flight_key) -> None:
-            if _MEDIA_STATS_INFLIGHT.get(k) is t:
-                _MEDIA_STATS_INFLIGHT.pop(k, None)
-            if not t.cancelled():
-                t.exception()
-
-        task.add_done_callback(_done)
-    return {k: dict(v) for k, v in (await asyncio.shield(task)).items()}
-
-
 def fresh_filter_enabled() -> bool:
     return os.environ.get("VAULT_FRESH_FILTER", "").strip().lower() in ("1", "true", "on", "yes")  ##ae_only
 
@@ -121,14 +95,11 @@ async def vault_media_stats(account_id: str = Query(...)) -> dict[str, Any]:
     allowed = await allowed_folder_ids_for_chatter(account_id)
     if allowed is not None and not allowed:
         return {"by_media": {}}
-    import read_cache
+    import read_cache_load
     tables = ("vault_sends", "messages.mass")
     key = ("vault_media_stats", account_id)
-    hit, cached = read_cache.get(tables, key, account_id=account_id)
-    if hit:
-        by_media = {k: dict(v) for k, v in cached.items()}
-    else:
-        by_media = await _load_media_stats(account_id, tables, key)
+    shared = await read_cache_load.load(tables, key, lambda: _query_media_stats(account_id), account_id=account_id)
+    by_media = {k: dict(v) for k, v in shared.items()}
     if allowed is not None:
         if not by_media:
             return {"by_media": {}}

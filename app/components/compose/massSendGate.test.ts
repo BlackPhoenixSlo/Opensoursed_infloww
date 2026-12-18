@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { initMassForm, validateMass, type MassCtx, type MassForm } from "./massMessageReducer";
 import {
-  canSubmit, disabledReason, MASS_NO_SCHEDULE, SAVE_NO_DATE, SAVE_NO_UNSEND, SCHEDULE_PAST, THRESHOLDS_ONLINE_EXPIRED, THRESHOLDS_ONLINE_LATER, UNREAD_OVER_MAX,
+  disabledReason, MASS_NO_SCHEDULE, RECENT_SENT_BLANK, SAVE_NO_DATE, SAVE_NO_UNSEND, SCHEDULE_PAST, THRESHOLDS_ONLINE_EXPIRED, THRESHOLDS_ONLINE_LATER, UNREAD_OVER_MAX,
   type MassSubmit,
 } from "./massSendGate";
 
-const ctx: MassCtx = { broadcastCount: 2, sensitive: false, sendNow: true, schedule: true };
+const ctx: MassCtx = { broadcastCount: 2, sensitive: false, sendNow: true, schedule: true, lists: "ready" };
 const AT = "2030-01-01T10:00";
 const FILTERS: Record<string, Partial<MassForm>> = {
   none: {},
@@ -47,7 +47,6 @@ describe("disabledReason mirrors threshold_refusal", () => {
       ...FILTERS[filters], onlineOnly: online, schedule: schedule ? AT : "",
     };
     expect(disabledReason(f, ctx, action)).toBe(want);
-    expect(canSubmit(f, ctx, action)).toBe(want === null);
     if (action === "publish") expect(validateMass(f, ctx)).toBe(want);
   });
 
@@ -97,6 +96,19 @@ describe("disabledReason mirrors threshold_refusal", () => {
   it("zero or blank filters are unset", () => {
     const f: MassForm = { ...initMassForm("acc1"), text: "hi", minTipped: "0", minTotalSpent: "", onlineOnly: true, schedule: AT };
     expect(disabledReason(f, ctx, "publish")).toBeNull();
+  });
+
+  it.each<[string, Partial<MassForm>, string | null]>([
+    ["on, blank: refused", { recentSentOn: true, recentSentDays: "", excludeRepliedHours: "" }, RECENT_SENT_BLANK],
+    ["on, 0 d + 0 h: refused", { recentSentOn: true, recentSentDays: "0", excludeRepliedHours: "0" }, RECENT_SENT_BLANK],
+    ["on, 1 d", { recentSentOn: true, recentSentDays: "1" }, null],
+    ["on, 26 h", { recentSentOn: true, excludeRepliedHours: "26" }, null],
+    ["off, blank", { recentSentOn: false }, null],
+    ["on, blank on fansly (never sent there)", { platform: "fansly", recentSentOn: true }, null],
+  ])("recently sent %s", (_n, over, want) => {
+    const f: MassForm = { ...initMassForm("acc1"), text: "hi", ...over };
+    expect(disabledReason(f, ctx, "publish")).toBe(want);
+    expect(validateMass(f, ctx)).toBe(want);
   });
 
   it.each<[string, Partial<MassForm>, string | null]>([

@@ -9,7 +9,7 @@ const count = (text: string, n: number): AmberCircle => ({ kind: "count", text, 
 const slot = (amber: number | null) => ({ n: 2, at: 1, v: 1, grey: null, amber, amber_at: 1 });
 
 describe("amberCircle", () => {
-  it.each<[string, FreshnessValues["unread_total"], "none" | "count" | "grey", number | undefined, AmberCircle]>([
+  it.each<[string, FreshnessValues["unread_total"], "none" | "count" | "grey", number | null | undefined, AmberCircle]>([
     ["null, route known: the route's owe_reply", slot(null), "count", 5, count("5", 5)],
     ["null, route 0: none", slot(null), "count", 0, NONE],
     ["null, no route row: grey", slot(null), "count", undefined, GREY],
@@ -25,6 +25,7 @@ describe("amberCircle", () => {
     ["no slot (Knob off): the route's", undefined, "count", 12, count("9+", 12)],
     ["null slot (non-OF): the route's", null, "count", 0, NONE],
     ["no slot, no route row: none", undefined, "none", undefined, NONE],
+    ["picked inbox, owe never counted: grey", undefined, "count", null, GREY],
   ])("%s", (_name, s, redKind, routeOwe, want) => {
     expect(amberCircle(s, redKind, routeOwe)).toEqual(want);
   });

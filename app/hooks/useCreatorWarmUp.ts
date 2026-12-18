@@ -23,6 +23,10 @@ export function coalesceWarmUp(id: string, run: () => Promise<void>): Promise<vo
   return p;
 }
 
+export async function settleWarmUps(): Promise<void> {
+  while (warming.size) await Promise.allSettled([...warming.values()]);
+}
+
 export function useCreatorWarmUp() {
   const { refreshOne } = useRosterCountActions();
   const qc = useQueryClient();

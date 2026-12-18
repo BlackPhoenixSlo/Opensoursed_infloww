@@ -43,7 +43,7 @@ import { useMassSend } from "./useMassSend";
 import { isAudienceSeed, useTouched } from "./useTouched";
 import {
   confirmPrompt, effectivePrice, fieldAction, gifNote, initMassForm, massMessageReducer, validateMass,
-  type MassAction, type MassField, type MassForm, type MassPreset,
+  type MassAction, type MassCtx, type MassField, type MassForm, type MassPreset,
 } from "./massMessageReducer";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 
@@ -122,11 +122,11 @@ export function MassMessageComposer({
   const scheduleBlocked = scheduleGap && refusalOf(scheduleGap);
 
   // The standing MASSDMEXCLUDE list is pre-selected into exclude so mass sends skip it by default; the operator can untick it.
+  const ofLists = can(accountRow ? accountPlatform(accountRow) : form.platform, "mass_message");
   useEffect(() => {
-    if (!accountId || !accountRow || listsQ.isLoading || listsQ.isFetching) return;
-    const standing = can(accountPlatform(accountRow), "mass_message") ? massExcludeListId(listsQ.data ?? []) : null;
-    rawDispatch({ type: "seedExclude", accountId, listId: standing });
-  }, [accountId, accountRow, allModels, form.seededFor, listsQ.isLoading, listsQ.isFetching, listsQ.data]);
+    if (!accountId || accountRow === undefined || listsQ.isFetching || (ofLists && !listsQ.data)) return;
+    rawDispatch({ type: "seedExclude", accountId, listId: ofLists ? massExcludeListId(listsQ.data ?? []) : null });
+  }, [accountId, accountRow, allModels, form.seededFor, listsQ.isFetching, listsQ.data, ofLists]);
 
   const smartLists = useSmartLists(allModels ? null : accountId).data ?? [];
 
@@ -142,11 +142,13 @@ export function MassMessageComposer({
 
   const sensitiveHits = useSensitiveHits(isOfHtml(text) ? ofPlainText(text) : text, allModels ? null : accountId);
 
-  const ctx = {
+  const unseeded = !allModels && !!accountId && form.seededFor !== accountId;
+  const ctx: MassCtx = {
     broadcastCount: sendFrom.length,
     sensitive: sensitiveHits.length > 0,
     sendNow: granted("send_mass_message"),
     schedule: granted("schedule_mass_message"),
+    lists: !unseeded ? "ready" : ofLists && !listsQ.data && !listsQ.isFetching ? "failed" : "loading",
   };
   const invalid = validateMass(form, ctx);
   const saveInvalid = validateMass(form, ctx, "save");
@@ -157,9 +159,9 @@ export function MassMessageComposer({
   }, [sendFrom, form.platform]);
 
   const send = useMassSend({
-    form, dispatch: rawDispatch, invalid, saveInvalid, employeeId: currentEmployee?.id,
+    dispatch: rawDispatch, employeeId: currentEmployee?.id,
     onClose,
-    isEligible: (id) => latestSend.current.platform === form.platform && latestSend.current.targets.includes(id),
+    isEligible: (id, platform) => latestSend.current.platform === platform && latestSend.current.targets.includes(id),
   });
 
   const publishing = useRef(false);
@@ -179,7 +181,7 @@ export function MassMessageComposer({
       if (!later && !await ifConfirm(confirmPrompt(form, sendFrom.length))) return;
       const targets = unchangedTargets();
       if (!targets) return;
-      await send.mutateAsync({ targets, later }).catch(() => {});
+      await send.mutateAsync({ targets, later, form, refusal: later ? saveInvalid : invalid }).catch(() => {});
     } finally {
       publishing.current = false;
     }

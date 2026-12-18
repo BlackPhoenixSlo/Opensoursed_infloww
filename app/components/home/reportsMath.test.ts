@@ -11,7 +11,7 @@ import { referralsGap } from "@/hooks/useReferrals";
 import { netMissingNote } from "./netMissingNote";
 
 const col = (key: string) => STAT_COLS.find((c) => c.key === key)!;
-const gross: ColCtx = { hours: 24, agencyCents: 10_000, net: false };
+const gross: ColCtx = { hours: 24, agencyCents: 10_000, net: false, endsNow: true };
 const netCtx: ColCtx = { ...gross, net: true };
 
 describe("rollUp", () => {

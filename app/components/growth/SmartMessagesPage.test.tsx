@@ -1603,13 +1603,16 @@ describe("the Smart Message settings on the Trigger editors and the list", () =>
     expect(save).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText("Effective date"), { target: { value: "2026-11-01T09:30" } });
     expect(within(dialog).getByText("Times in Europe/Berlin.")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Unsend messages" }));
-    fireEvent.change(within(dialog).getByLabelText("Unsend after (hours)"), { target: { value: "24" } });
-    expect(within(dialog).getByText("Unsend after 1 minute to 23 hours")).toBeTruthy();
-    expect(save).toBeDisabled();
-    fireEvent.change(within(dialog).getByLabelText("Unsend after (hours)"), { target: { value: "1" } });
-    fireEvent.change(within(dialog).getByLabelText("Unsend after (minutes)"), { target: { value: "30" } });
-    expect(within(dialog).getByText("A paid message is never unsent: only a free one is.")).toBeTruthy();
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Auto-unsend" })); });
+    const unsend = screen.getByRole("dialog", { name: "Auto unsend settings" });
+    fireEvent.click(within(unsend).getByRole("checkbox", { name: "Unsend messages" }));
+    fireEvent.change(within(unsend).getByLabelText("Unsend after (hours)"), { target: { value: "24" } });
+    expect(within(unsend).getByText("Unsend after 1 minute to 23 hours")).toBeTruthy();
+    expect(within(unsend).getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(within(unsend).getByLabelText("Unsend after (hours)"), { target: { value: "1" } });
+    fireEvent.change(within(unsend).getByLabelText("Unsend after (minutes)"), { target: { value: "30" } });
+    expect(within(unsend).getByText("A paid message is never unsent: only a free one is.")).toBeTruthy();
+    await act(async () => { fireEvent.click(within(unsend).getByRole("button", { name: "Save" })); });
 
     expectedWrites.push(`PUT ${PF_CONFIG}`);
     await act(async () => { fireEvent.click(save); });

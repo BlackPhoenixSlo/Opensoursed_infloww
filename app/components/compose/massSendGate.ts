@@ -18,10 +18,11 @@ export const THRESHOLDS_ONLINE_EXPIRED =
 
 export const UNREAD_MAX = 1000;
 export const UNREAD_OVER_MAX = "Fans with unread messages: up to 1,000";
+export const RECENT_SENT_BLANK = "Set how recent: days or hours for 'sent recently'";
 
 export type GateForm = Pick<
   MassForm, "platform" | "schedule" | "onlineOnly" | "minTotalSpent" | "minTipped" | "subscribedOverMonths" | "expiredOverDays"
-  | "unreadLimit" | "smartInclude" | "unsendAfterHours"
+  | "unreadLimit" | "smartInclude" | "unsendAfterHours" | "recentSentOn" | "recentSentDays" | "excludeRepliedHours"
 >;
 
 export function filterNum(s: string): number | null {
@@ -39,6 +40,12 @@ export function addsFans(f: Pick<MassForm, "smartInclude">): boolean {
 
 export function hasThresholds(f: Pick<GateForm, "minTotalSpent" | "minTipped" | "subscribedOverMonths" | "expiredOverDays">): boolean {
   return [f.minTotalSpent, f.minTipped, f.subscribedOverMonths, f.expiredOverDays].some((v) => filterNum(v) !== null);
+}
+
+const wholeNum = (s: string) => Math.floor(filterNum(s) ?? 0);
+
+export function recentSentHours(f: Pick<MassForm, "recentSentDays" | "excludeRepliedHours">): number {
+  return wholeNum(f.recentSentDays) * 24 + wholeNum(f.excludeRepliedHours);
 }
 
 export function disabledReason(
@@ -59,9 +66,6 @@ export function disabledReason(
     if (filterNum(f.expiredOverDays) !== null) return THRESHOLDS_ONLINE_EXPIRED;
   }
   if (massFiltersApply(f) && addsFans(f) && (filterNum(f.unreadLimit) ?? 0) > UNREAD_MAX) return UNREAD_OVER_MAX;
+  if (massFiltersApply(f) && f.recentSentOn && recentSentHours(f) === 0) return RECENT_SENT_BLANK;
   return null;
-}
-
-export function canSubmit(f: GateForm, ctx: Pick<MassCtx, "sendNow" | "schedule">, action: MassSubmit): boolean {
-  return disabledReason(f, ctx, action) === null;
 }

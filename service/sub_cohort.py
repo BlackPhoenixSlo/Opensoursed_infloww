@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -18,7 +18,6 @@ WINDOWS: tuple[tuple[str, timedelta], ...] = (
     ("24h", timedelta(hours=24)), ("48h", timedelta(hours=48)),
     ("7d", timedelta(days=7)), ("30d", timedelta(days=30)),
 )
-PARTS = ("subs", "fans", "new_fans", "returning", "repeat")
 # A sub's own payment can land in transactions a little before OF's WS event; it must not make the fan "returning".
 SAME_SUB_SLACK = timedelta(hours=1)
 _TABLES = ("sub_cohort", "transactions.core")
@@ -39,8 +38,8 @@ def _when(v: Any, fallback: datetime) -> datetime:
         except ValueError:
             at = None
     if at is None:
-        return fallback
-    return at.astimezone(timezone.utc).replace(tzinfo=None) if at.tzinfo else at
+        return fallback.replace(microsecond=0)
+    return (at.astimezone(timezone.utc).replace(tzinfo=None) if at.tzinfo else at).replace(microsecond=0)
 
 
 def cohort_row(account_id: Any, payload: Any, seen_at: datetime) -> dict[str, Any] | None:
@@ -78,68 +77,66 @@ def insert(rows: list[dict[str, Any]]) -> Any:
         index_elements=["account_id", "fan_id", "subscribe_at"])
 
 
-@dataclass
-class _Part:
-    n: int = 0
-    spent: int = 0
-    cents: int = 0
+OF_CHART_WINDOWS = ("7d", "30d")
 
-    def out(self) -> dict[str, Any]:
-        return {"n": self.n, "spent": self.spent, "usd": round(self.cents / 100, 2)}
+
+@dataclass
+class _Cohort:
+    rows: list[tuple[int, datetime]]
+    covered_since: datetime | None
+    first_seen: dict[int, datetime]
+    spend: dict[int, list[tuple[datetime, int]]]
 
 
 def _money_since(spend: list[tuple[datetime, int]], at: datetime) -> int:
     return sum(c for t, c in spend if t >= at)
 
 
-def window_parts(
-    rows: list[tuple[int, datetime]], since: datetime,
-    first_seen: dict[int, datetime], spend: dict[int, list[tuple[datetime, int]]],
-) -> dict[str, dict[str, Any]]:
-    by_fan: dict[int, list[datetime]] = {}
-    for fan, at in rows:
-        if at >= since:
-            by_fan.setdefault(fan, []).append(at)
-    parts = {k: _Part() for k in PARTS}
-
-    def add(part: str, at: datetime | None, cents: int) -> None:
-        p = parts[part]
-        p.n += 1
-        p.spent += int((cents if at is None else _money_since(money, at)) > 0)
-        p.cents += cents
-
-    for fan, ats in by_fan.items():
-        ats.sort()
-        money = spend.get(fan, [])
-        first = ats[0]
-        fan_cents = _money_since(money, first)
-        for i, at in enumerate(ats):
-            add("subs", at, fan_cents if i == 0 else 0)
-            if i:
-                add("repeat", at, _money_since(money, at) if i == 1 else 0)
-        add("fans", None, fan_cents)
-        seen = first_seen.get(fan)
-        add("returning" if seen is not None and seen < first else "new_fans", None, fan_cents)
-    return {k: p.out() for k, p in parts.items()}
+def window_figures(c: _Cohort, since: datetime, of_subs: int, source: str, partial: bool) -> dict[str, Any]:
+    latest: dict[int, datetime] = {}
+    for fan, at in c.rows:
+        if at >= since and at > latest.get(fan, since - timedelta(seconds=1)):
+            latest[fan] = at
+    returning = spent = cents = 0
+    for fan, at in latest.items():
+        seen = c.first_seen.get(fan)
+        returning += int(seen is not None and seen < at)
+        money = _money_since(c.spend.get(fan, []), at)
+        spent += int(money > 0)
+        cents += money
+    return {"of_subs": of_subs, "source": source, "seen": len(latest), "deleted": max(0, of_subs - len(latest)),
+            "new_fans": len(latest) - returning, "returning": returning, "spent": spent,
+            "usd": round(cents / 100, 2), "partial": partial}
 
 
-def summarize(
-    rows: list[tuple[int, datetime]], covered_since: datetime | None, now: datetime,
-    first_seen: dict[int, datetime], spend: dict[int, list[tuple[datetime, int]]],
-) -> dict[str, Any]:
-    out: dict[str, Any] = {"covered_since": covered_since.isoformat() if covered_since else None}
+def summarize(c: _Cohort, now: datetime, of_counts: dict[str, int]) -> dict[str, Any]:
+    out: dict[str, Any] = {"covered_since": c.covered_since.isoformat() if c.covered_since else None}
     for key, span in WINDOWS:
         since = now - span
-        out[key] = (window_parts(rows, since, first_seen, spend)
-                    if covered_since is not None and covered_since <= since else None)
+        covered = c.covered_since is not None and c.covered_since <= since
+        if key in of_counts and (key in OF_CHART_WINDOWS or not covered):
+            out[key] = window_figures(c, since, of_counts[key], "of_chart", not covered)
+        elif covered:
+            out[key] = window_figures(c, since, sum(1 for _, at in c.rows if at >= since), "ws", False)
+        else:
+            out[key] = None
     return out
 
 
 def without_money(nss: dict[str, Any]) -> dict[str, Any]:
-    return {k: v if not isinstance(v, dict) else {p: {**x, "usd": None} for p, x in v.items()} for k, v in nss.items()}
+    return {k: {**v, "usd": None} if isinstance(v, dict) else v for k, v in nss.items()}
 
 
-async def _one(s: Any, aid: str, now: datetime) -> dict[str, Any]:
+async def covered_since(account_ids: list[str]) -> dict[str, datetime]:
+    if not account_ids:
+        return {}
+    async with get_session() as s:
+        return {aid: at for aid, at in (await s.execute(
+            select(SubCohort.account_id, func.min(SubCohort.subscribe_at))
+            .where(SubCohort.account_id.in_(account_ids)).group_by(SubCohort.account_id))).all()}
+
+
+async def _load(s: Any, aid: str, now: datetime) -> _Cohort:
     C, T = SubCohort, Transaction
     since = now - WINDOWS[-1][1]
     covered = (await s.execute(select(func.min(C.subscribe_at)).where(C.account_id == aid))).scalar()
@@ -162,24 +159,25 @@ async def _one(s: Any, aid: str, now: datetime) -> dict[str, Any]:
                 T.account_id == aid, T.fan_id.in_(chunk), T.occurred_at >= since,
                 T.kind.in_(REVENUE_KINDS), T.status.in_(TRACKED_STATUSES), T.amount_cents > 0))).all():
             spend.setdefault(int(f), []).append((at, int(cents)))
-    return summarize(rows, covered, now, first_seen, spend)
+    return _Cohort(rows, covered, first_seen, spend)
 
 
-async def for_accounts(account_ids: list[str], now: datetime | None = None) -> dict[str, dict[str, Any]]:
+async def for_accounts(account_ids: list[str], of_counts: Callable[[str], dict[str, int]],
+                       now: datetime | None = None) -> dict[str, dict[str, Any]]:
     now = now or datetime.utcnow()
-    out: dict[str, dict[str, Any]] = {}
+    cohorts: dict[str, _Cohort] = {}
     miss: list[str] = []
     for aid in dict.fromkeys(account_ids):
         hit, val = read_cache.get(_TABLES, ("sub_cohort", aid), account_id=aid, ttl_s=_CACHE_TTL_S)
         if hit:
-            out[aid] = val
+            cohorts[aid] = val
         else:
             miss.append(aid)
     if miss:
         stamps = {aid: read_cache.stamp(_TABLES, account_id=aid) for aid in miss}
         async with get_session() as s:
             for aid in miss:
-                out[aid] = await _one(s, aid, now)
-                read_cache.store(_TABLES, ("sub_cohort", aid), out[aid], stamps[aid], account_id=aid,
+                cohorts[aid] = await _load(s, aid, now)
+                read_cache.store(_TABLES, ("sub_cohort", aid), cohorts[aid], stamps[aid], account_id=aid,
                                  ttl_s=_CACHE_TTL_S)
-    return out
+    return {aid: summarize(c, now, of_counts(aid)) for aid, c in cohorts.items()}

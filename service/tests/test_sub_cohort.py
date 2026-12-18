@@ -14,6 +14,7 @@ from unittest.mock import patch  # noqa: E402
 from sqlalchemy import select, text  # noqa: E402
 
 import accounts  # noqa: E402
+import of_new_subs  # noqa: E402
 import stats_per_model as spm  # noqa: E402
 import sub_cohort as sc  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -25,8 +26,9 @@ H = timedelta(hours=1)
 D = timedelta(days=1)
 
 
-def _parts(rows, first_seen=None, spend=None, since=NOW - D):
-    return sc.window_parts(rows, since, first_seen or {}, spend or {})
+def _fig(rows, of_subs, first_seen=None, spend=None, since=NOW - D):
+    c = sc._Cohort(rows, NOW - 40 * D, first_seen or {}, spend or {})
+    return sc.window_figures(c, since, of_subs, "of_chart", False)
 
 
 def case_cohort_row_reads_ws_frames():
@@ -49,48 +51,51 @@ def case_cohort_row_reads_ws_frames():
                           {"event_type": "message", "account_id": "a1", "payload_json": "{}"}]) == []
 
 
-def case_same_fan_twice_is_two_subs_one_fan():
-    p = _parts([(1, NOW - 5 * H), (1, NOW - 2 * H)], spend={1: [(NOW - 3 * H, 500)]})
-    assert (p["subs"]["n"], p["subs"]["spent"], p["subs"]["usd"]) == (2, 1, 5.0), p
-    assert (p["fans"]["n"], p["fans"]["spent"], p["fans"]["usd"]) == (1, 1, 5.0), p
-    assert (p["repeat"]["n"], p["repeat"]["spent"], p["repeat"]["usd"]) == (1, 0, 0.0), p
-    assert p["new_fans"]["n"] == 1 and p["returning"]["n"] == 0, p
+def case_of_count_is_the_denominator_and_the_gap_is_deleted_fans():
+    f = _fig([(1, NOW - 5 * H), (2, NOW - 2 * H)], 5, spend={1: [(NOW - 3 * H, 500)]})
+    assert (f["of_subs"], f["seen"], f["deleted"], f["spent"], f["usd"]) == (5, 2, 3, 1, 5.0), f
 
 
-def case_old_fan_resubbing_is_counted_as_returning_and_prior_spend_ignored():
+def case_same_fan_twice_is_one_fan_judged_from_the_latest_subscribe():
+    f = _fig([(1, NOW - 5 * H), (1, NOW - 2 * H)], 1, first_seen={1: NOW - 5 * H}, spend={1: [(NOW - 3 * H, 500)]})
+    assert (f["seen"], f["spent"], f["returning"], f["new_fans"]) == (1, 0, 1, 0), f
+
+
+def case_old_fan_resubbing_is_returning_and_prior_spend_ignored():
     rows = [(2, NOW - 40 * D), (2, NOW - 3 * H)]
-    spend = {2: [(NOW - 10 * H, 900), (NOW - 1 * H, 300)]}
-    p = _parts(rows, first_seen={2: NOW - 40 * D}, spend=spend)
-    assert (p["subs"]["n"], p["subs"]["spent"], p["subs"]["usd"]) == (1, 1, 3.0), p
-    assert (p["returning"]["n"], p["returning"]["spent"]) == (1, 1), p
-    assert p["new_fans"]["n"] == 0 and p["repeat"]["n"] == 0, p
+    f = _fig(rows, 1, first_seen={2: NOW - 40 * D}, spend={2: [(NOW - 10 * H, 900), (NOW - H, 300)]})
+    assert (f["seen"], f["returning"], f["spent"], f["usd"]) == (1, 1, 1, 3.0), f
 
 
 def case_spend_before_subscribe_is_not_spent():
-    p = _parts([(3, NOW - 2 * H)], spend={3: [(NOW - 3 * H, 1000)]})
-    assert (p["subs"]["n"], p["subs"]["spent"], p["subs"]["usd"]) == (1, 0, 0.0), p
-    assert (p["new_fans"]["n"], p["new_fans"]["spent"]) == (1, 0), p
+    f = _fig([(3, NOW - 2 * H)], 1, spend={3: [(NOW - 3 * H, 1000)]})
+    assert (f["spent"], f["usd"], f["new_fans"]) == (0, 0.0, 1), f
 
 
 def case_known_from_transactions_is_returning():
-    p = _parts([(4, NOW - 2 * H), (5, NOW - 2 * H)], first_seen={4: NOW - 10 * D, 5: NOW - 2 * H + sc.SAME_SUB_SLACK})
-    assert (p["returning"]["n"], p["new_fans"]["n"]) == (1, 1), p
+    f = _fig([(4, NOW - 2 * H), (5, NOW - 2 * H)], 2, first_seen={4: NOW - 10 * D, 5: NOW - 2 * H + sc.SAME_SUB_SLACK})
+    assert (f["returning"], f["new_fans"]) == (1, 1), f
 
 
-def case_window_is_null_until_covered():
-    rows = [(1, NOW - 30 * H)]
-    out = sc.summarize(rows, NOW - 30 * H, NOW, {}, {})
+def case_windows_pick_ws_or_of_chart():
+    c = sc._Cohort([(1, NOW - 30 * H), (2, NOW - 2 * H), (2, NOW - H)], NOW - 30 * H, {}, {})
+    out = sc.summarize(c, NOW, {"7d": 513, "30d": 1415, "24h": 99})
     assert out["covered_since"] == (NOW - 30 * H).isoformat(), out
-    assert out["24h"]["subs"]["n"] == 0, out
-    assert out["48h"] is None and out["7d"] is None and out["30d"] is None, out
-    empty = sc.summarize([], None, NOW, {}, {})
-    assert all(empty[k] is None for k, _ in sc.WINDOWS) and empty["covered_since"] is None, empty
+    assert (out["24h"]["source"], out["24h"]["of_subs"], out["24h"]["seen"]) == ("ws", 2, 1), out["24h"]
+    assert out["48h"] is None, out["48h"]
+    assert (out["7d"]["source"], out["7d"]["of_subs"], out["7d"]["seen"], out["7d"]["deleted"], out["7d"]["partial"]) \
+        == ("of_chart", 513, 2, 511, True), out["7d"]
+    assert out["30d"]["of_subs"] == 1415, out["30d"]
+    bare = sc.summarize(c, NOW, {})
+    assert bare["48h"] is None and bare["7d"] is None and bare["30d"] is None, bare
+    assert sc.summarize(sc._Cohort([], None, {}, {}), NOW, {})["24h"] is None
 
 
 def case_non_usd_creator_keeps_counts_but_no_money():
-    out = sc.without_money(sc.summarize([(1, NOW - H)], NOW - 40 * D, NOW, {}, {1: [(NOW, 700)]}))
-    assert out["24h"]["subs"] == {"n": 1, "spent": 1, "usd": None}, out
-    assert out["covered_since"] and all(out[k]["fans"]["usd"] is None for k, _ in sc.WINDOWS), out
+    c = sc._Cohort([(1, NOW - H)], NOW - 40 * D, {}, {1: [(NOW, 700)]})
+    out = sc.without_money(sc.summarize(c, NOW, {"7d": 3, "30d": 4}))
+    assert (out["24h"]["spent"], out["24h"]["usd"]) == (1, None), out
+    assert out["covered_since"] and all(out[k]["usd"] is None for k, _ in sc.WINDOWS), out
 
 
 async def _cohort(aid):
@@ -108,6 +113,12 @@ async def case_ws_subscribed_events_land_once_per_event():
     later = {"subscribed": {"user": {"id": 77}, "timestamp": "2026-12-17T11:00:00Z"}}
     await insert_events([{**row, "payload": later}])
     assert await _cohort(aid) == [(77, datetime(2026, 12, 17, 10)), (77, datetime(2026, 12, 17, 11))], await _cohort(aid)
+
+
+async def case_epoch_ms_timestamp_is_cut_to_whole_seconds():
+    aid = "6101"
+    ms = sc.cohort_row(aid, {"subscribed": {"user": {"id": 1}, "timestamp": 1797508800123}}, NOW)
+    assert ms["subscribe_at"] == datetime(2026, 12, 17, 12), ms
 
 
 async def case_migration_seeds_from_event_inbox():
@@ -136,7 +147,7 @@ async def case_migration_seeds_from_event_inbox():
     assert await _cohort(aid) == [(5, datetime(2026, 12, 16, 8)), (6, datetime(2026, 12, 16, 9, 30))], await _cohort(aid)
 
 
-async def case_per_model_carries_parts_only_with_the_ae_flag():
+async def case_per_model_uses_the_of_count_only_with_the_ae_flag():
     aid = "6103"
     now = datetime.utcnow()
     async with get_session() as s:
@@ -149,6 +160,7 @@ async def case_per_model_carries_parts_only_with_the_ae_flag():
         s.add(Transaction(account_id=aid, fan_id=2, kind="subscription", status="cleared", amount_cents=999, occurred_at=now - 4 * H))
         s.add(Transaction(account_id=aid, fan_id=3, kind="ppv_message", status="refunded", amount_cents=500, occurred_at=now - H))
         await s.commit()
+    of_new_subs._counts[aid] = {"7d": (40, now), "30d": (60, now)}
 
     async def _scope(_aid):
         return [aid], None
@@ -166,11 +178,81 @@ async def case_per_model_carries_parts_only_with_the_ae_flag():
     finally:
         os.environ.pop("REPORTS_SPENDERS_PCT", None)
     d1 = got["24h"]
-    assert {k: v["n"] for k, v in d1.items()} == {"subs": 3, "fans": 2, "new_fans": 1, "returning": 1, "repeat": 1}, d1
-    assert (d1["subs"]["spent"], d1["subs"]["usd"]) == (1, 3.0), d1
-    assert (d1["returning"]["spent"], d1["new_fans"]["spent"]) == (1, 0), d1
-    assert got["48h"]["subs"]["n"] == 4 and got["48h"]["new_fans"]["n"] == 2, got["48h"]
-    assert got["30d"]["subs"]["n"] == 4, got["30d"]
+    assert (d1["source"], d1["of_subs"], d1["seen"], d1["returning"], d1["new_fans"]) == ("ws", 3, 2, 2, 0), d1
+    assert (d1["spent"], d1["usd"]) == (1, 3.0), d1
+    d7 = got["7d"]
+    assert (d7["source"], d7["of_subs"], d7["seen"], d7["deleted"], d7["spent"]) == ("of_chart", 40, 3, 37, 1), d7
+    assert got["30d"]["of_subs"] == 60 and not got["30d"]["partial"], got["30d"]
+
+
+class _Client:
+    def __init__(self, fail=None):
+        self.calls, self.fail = [], fail
+
+    def subscribers_chart(self, *, start, end, by):
+        self.calls.append((start, end, by))
+        if self.fail:
+            raise self.fail
+        return {"subscribes": [{"date": "2026-12-16T00:00:00+00:00", "count": 7}, {"date": "x", "count": 5}]}
+
+
+class _Http429(Exception):
+    status_code = 429
+
+
+async def _tick(client, ids, now):
+    metas = [{"id": a, "has_session": True} for a in ids]
+    with patch.object(of_new_subs.account_registry, "list_accounts", lambda: metas), \
+            patch.object(of_new_subs.platforms, "for_account", lambda _a: of_new_subs.platforms.ONLYFANS), \
+            patch.object(of_new_subs.client_pool, "get", lambda _a: client):
+        return await of_new_subs.tick(now=now, pause_s=0)
+
+
+async def case_refresher_sums_the_chart_caches_and_stops_on_429():
+    assert of_new_subs.parse_count({"subscribes": [{"count": 3}, {"count": 4}]}) == 7
+    assert of_new_subs.parse_count({"subscribes": [{"count": -1}]}) is None and of_new_subs.parse_count([]) is None
+    ids = ["7201", "7202"]
+    of_new_subs._counts.clear()
+    of_new_subs._paused_until = 0.0
+    os.environ.pop("REPORTS_SPENDERS_PCT", None)
+    off = _Client()
+    assert await _tick(off, ids, NOW) == 0 and off.calls == [], "flag off: no OF request"
+    os.environ["REPORTS_SPENDERS_PCT"] = "1"
+    try:
+        c = _Client()
+        assert await _tick(c, ids, NOW) == 8, of_new_subs._counts
+        assert {by for *_, by in c.calls} == {"new"} and len(c.calls) == 8, c.calls
+        assert of_new_subs.counts("7201") == {"24h": 12, "48h": 12, "7d": 12, "30d": 12}
+        assert await _tick(c, ids, NOW + timedelta(minutes=29)) == 0 and len(c.calls) == 8, "cached: no new OF call"
+        hit = _Client(fail=_Http429())
+        assert await _tick(hit, ids, NOW + timedelta(minutes=31)) == 0
+        assert len(hit.calls) == 1, "first 429 stops the pass"
+        assert await _tick(_Client(), ids, NOW + timedelta(minutes=32)) == 0, "paused after a 429"
+    finally:
+        os.environ.pop("REPORTS_SPENDERS_PCT", None)
+        of_new_subs._paused_until = 0.0
+        of_new_subs._counts.clear()
+
+
+async def case_unparseable_chart_backs_off_instead_of_refetching_every_tick():
+    of_new_subs._counts.clear()
+    of_new_subs._retry_at.clear()
+    of_new_subs._paused_until = 0.0
+
+    class _Junk(_Client):
+        def subscribers_chart(self, *, start, end, by):
+            self.calls.append((start, end, by))
+            return {"subscribes": "nope"}
+
+    os.environ["REPORTS_SPENDERS_PCT"] = "1"
+    try:
+        c = _Junk()
+        assert await _tick(c, ["7301"], NOW) == 0 and len(c.calls) == 1, c.calls
+        assert await _tick(c, ["7301"], NOW + timedelta(minutes=1)) == 0 and len(c.calls) == 1, c.calls
+    finally:
+        os.environ.pop("REPORTS_SPENDERS_PCT", None)
+        of_new_subs._retry_at.clear()
+        of_new_subs._counts.clear()
 
 
 with tempfile.TemporaryDirectory() as registry:

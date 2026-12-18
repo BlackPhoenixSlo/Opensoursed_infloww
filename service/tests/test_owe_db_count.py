@@ -116,6 +116,34 @@ def case_group_counts_give_every_inbox_to_the_owner_and_one_to_a_bound_chatter()
     assert set(bound["groups"]) == {"2"}, bound
 
 
+def case_a_picked_inbox_skips_muted_unread_and_keeps_owe_on_a_db_error():
+    split_inbox.remember(A, {"group_count": 2, "assignments": {}, "chatter_groups": {}})
+    aa._owed_memo.pop(A, None)
+    aa._amber_ctx[A] = (str(ME), frozenset())
+    _hold_window([_row(3, unread=1), {**_row(5, unread=1), "isMutedNotifications": True}])
+    real_actor, real_owed = split_inbox.acting_chatter_id, owed_chats.owed_counts
+    try:
+        split_inbox.acting_chatter_id = lambda: None
+        first = asyncio.run(aa._group_counts({A: {"unread": 1, "owe_reply": 0, "as_of": 1}}))[A]["groups"]
+        aa._owed_memo.pop(A, None)
+
+        async def broken(*_a, **_k):
+            raise RuntimeError("db down")
+        owed_chats.owed_counts = broken
+        second = asyncio.run(aa._group_counts({A: {"unread": 1, "owe_reply": 0, "as_of": 1}}))[A]["groups"]
+        aa._owed_good.pop(A, None)
+        never = asyncio.run(aa._group_counts({A: {"unread": 1, "owe_reply": 0, "as_of": 1}}))[A]["groups"]
+    finally:
+        split_inbox.acting_chatter_id, owed_chats.owed_counts = real_actor, real_owed
+        split_inbox._configs.pop(A, None)
+        aa._amber_ctx.pop(A, None)
+        aa._owed_good.pop(A, None)
+        relay_cache.invalidate("list_chats", A)
+    assert first["2"]["unread"] == 1, first
+    assert second == first, (first, second)
+    assert {g: v["owe_reply"] for g, v in never.items()} == {"1": None, "2": None}, never
+
+
 def case_a_mute_made_on_of_reaches_the_db_count():
     import messages
     at = datetime.utcnow().isoformat() + "Z"
@@ -161,6 +189,27 @@ def case_a_count_begun_before_a_refresh_is_not_kept():
         owed_chats.owed_counts = real
         aa._owed_memo.pop(A, None)
     assert (seen, n) == ([1], len(OWED)), (seen, n)
+
+
+def case_an_unsent_later_reply_does_not_clear_the_fan():
+    B, fid = "owe_db_b", 1
+    now = datetime.utcnow()
+
+    async def go():
+        async with get_session() as s:
+            s.add(Account(id=B, nickname="Owe DB B"))
+            s.add(Fan(account_id=B, fan_id=fid, of_display_name="F", of_username="f"))
+            s.add(Message(account_id=B, fan_id=fid, message_id=10, direction="in", body="hi",
+                          created_at=now - timedelta(minutes=1)))
+            s.add(Chat(account_id=B, fan_id=fid, last_message_id=10, last_message_at=now - timedelta(minutes=1),
+                       last_message_preview="hi", unread_count=0))
+            s.add(Message(account_id=B, fan_id=fid, message_id=15, direction="out", body="oops",
+                          created_at=now, is_unsent=True))
+            await s.commit()
+        return await owed_chats.owed_counts(B)
+
+    n, _ = asyncio.run(go())
+    assert n == 1, n
 
 
 _harness.run()

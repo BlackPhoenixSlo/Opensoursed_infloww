@@ -5,6 +5,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 from sqlalchemy import delete  # noqa: E402
 
@@ -153,6 +154,30 @@ def case_t5_per_model_cards_enriches_after_ledger_cache_hit():
             from_="2026-12-15", to="2026-12-16", account_id=A1, engagement=False, cards=True, refresh=False,
         ))
         assert second["per_model"][0]["card"]["active_fans"] == 88
+
+
+def case_passive_capture_writes_once_per_five_minutes_per_kind():
+    writes: list[tuple[str, str]] = []
+
+    async def _prof(aid, _raw, **_kw):
+        writes.append((aid, "profile"))
+        return True
+
+    async def _act(aid, _raw, **_kw):
+        writes.append((aid, "active"))
+        return True
+
+    async def go():
+        getattr(mcs, "_captured_at", {}).clear()
+        with patch.object(mcs, "save_profile", _prof), patch.object(mcs, "save_active_fans", _act):
+            for _ in range(2):
+                mcs.capture_profile_bg(A3, {"id": 1, "name": "x"})
+                mcs.capture_active_fans_bg(A3, {"subscribers": {"active": 4}})
+            await asyncio.gather(*list(mcs._BG_TASKS))
+        getattr(mcs, "_captured_at", {}).clear()
+
+    asyncio.run(go())
+    assert sorted(writes) == [(A3, "active"), (A3, "profile")], writes
 
 
 _harness.run()

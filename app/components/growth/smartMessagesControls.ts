@@ -135,7 +135,6 @@ export const SM_EDITOR = {
   delayTilde: { label: "～", sources: [`${J} @14901671`] },
   delayMinutes: { label: "minutes", sources: [`${J} @14901708`] },
   delayTail: { label: "automatically", sources: [`${J} @14901743`] },
-  media: { label: "Media", sources: [`${J} @15275429`] },
   price: { label: "Message price", sources: [`${J} @15307295`] },
   priceMin: { label: "Minimum $3 USD", sources: [`${J} @15304458`] },
   autoUnsend: { label: "Auto-unsend", sources: [`${J} @14981346`] },

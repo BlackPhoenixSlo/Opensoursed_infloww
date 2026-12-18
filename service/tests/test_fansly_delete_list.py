@@ -492,7 +492,7 @@ async def _never_subscribed_status():
     async with get_session() as s:
         s.add(Fan(account_id=FANSLY_AID, fan_id=int(REAL)))
     rules = {"rules": [{"field": "status", "op": "==", "value": "expired"}]}
-    fans = await smart_lists_api._load_normalised_fans(FANSLY_AID, rules)
+    fans, _ = await smart_lists_api._load_normalised_fans(FANSLY_AID, rules)
     return next(fan["status"] for fan in fans if fan["fan_id"] == int(REAL))
 
 

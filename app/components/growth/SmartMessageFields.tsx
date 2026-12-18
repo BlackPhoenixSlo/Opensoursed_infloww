@@ -1,19 +1,23 @@
 "use client";
 
 
-import { Fragment, useState } from "react";
+import { Settings } from "lucide-react";
+import { Fragment, useReducer, useState } from "react";
 
 import { VaultPicker } from "@/components/chat/VaultPicker";
 import { MediaTray } from "@/components/compose/MediaTray";
 import { ppvLabel } from "@/components/compose/MessageCard";
-import { IfCard, IfHelp, IfInput, IfLabel, IfNativeSelect } from "@/components/ui/infloww";
-import { EditorSlot } from "@/components/ui/ifModal";
+import { IfButton, IfCard, IfHelp, IfInput, IfLabel, IfNativeSelect } from "@/components/ui/infloww";
+import { EditorSlot, IfModal } from "@/components/ui/ifModal";
 import { IF_DATE_FIELD, IfDateInput } from "@/components/ui/ifDateInput";
 import { useReportTimeZone } from "@/lib/appliedSettings";
 import { MIN_PRICE, VAULT_PICK_MAX, readPrice } from "@/lib/sendGuards";
 import { type VaultMedia } from "@/lib/relay";
 import { fromZonedInput, toZonedInput } from "@/lib/shifts";
 
+import {
+  UNSEND_MAX_H, autoUnsendReducer, unsendMinutes, whole, type UnsendDraft,
+} from "./autoUnsend";
 import { scheduleSummary } from "./scheduleSummary";
 import { SM_EDITOR as E } from "./smartMessagesControls";
 
@@ -66,8 +70,6 @@ export type ExtrasDraft = {
 
 const DELAY_MIN = 1;
 const DELAY_MAX = 60;
-// Inside OnlyFans' ~24h per-chat delete window.
-const UNSEND_MAX_H = 23;
 // OnlyFans' PPV ceiling, the Relay's PRICE_MAX_CENTS.
 export const MAX_PRICE = 200;
 export const MAX_PRICE_NOTE = "Maximum $200 USD";
@@ -100,8 +102,6 @@ export function extrasDraft(c: Partial<SmartExtras>, delayDefault: [number, numb
   };
 }
 
-const whole = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s.trim()) : null);
-
 export function collectExtras(
   d: ExtrasDraft, opts: { delay?: boolean; frequency?: boolean; initial?: ExtrasDraft } = {},
 ): SmartExtras | string {
@@ -116,15 +116,8 @@ export function collectExtras(
   if (starts_at && ends_at && Date.parse(ends_at) <= Date.parse(starts_at)) {
     return `The ${E.expiry.label} must come after the ${E.effective.label} date`;
   }
-  let unsend_minutes = 0;
-  if (d.unsendOn) {
-    const h = whole(d.unsendH || "0");
-    const m = whole(d.unsendM || "0");
-    if (h === null || m === null || h > UNSEND_MAX_H || m > 59 || (h === UNSEND_MAX_H && m > 0) || h * 60 + m === 0) {
-      return `Unsend after 1 minute to ${UNSEND_MAX_H} hours`;
-    }
-    unsend_minutes = h * 60 + m;
-  }
+  const unsend_minutes = unsendMinutes(d);
+  if (typeof unsend_minutes === "string") return unsend_minutes;
   const out: SmartExtras = {
     media_ids: d.media.map((m) => m.id),
     price_cents: Math.round(price * 100),
@@ -151,7 +144,7 @@ export function collectExtras(
 const browserTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function SmartMessageFields({
-  accountId, id, draft, onChange, delay = false, frequency = false, mediaPrice = true,
+  accountId, id, draft, onChange, delay = false, frequency = false, stop,
 }: {
   accountId: string;
   id: string;
@@ -159,7 +152,7 @@ export function SmartMessageFields({
   onChange: (patch: Partial<ExtrasDraft>) => void;
   delay?: boolean;
   frequency?: boolean;
-  mediaPrice?: boolean;
+  stop?: Stop;
 }) {
   const tz = useReportTimeZone(accountId) ?? browserTz();
   const price = readPrice(draft.price);
@@ -167,36 +160,14 @@ export function SmartMessageFields({
 
   return (
     <div className="space-y-4 text-[14px] text-fg">
-      {mediaPrice && <TriggerMediaPrice accountId={accountId} id={id} draft={draft} onChange={onChange} />}
-
       {delay && <EditorSlot name="action"><ActionRow id={id} draft={draft} onChange={onChange} /></EditorSlot>}
       <EditorSlot name="scheduling">
         <SchedulingFields id={id} draft={draft} onChange={onChange} frequency={frequency} tz={tz} />
       </EditorSlot>
 
-      <fieldset className="space-y-2">
-        <legend className="mb-2 font-medium">{E.autoUnsend.label}</legend>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={draft.unsendOn} onChange={(e) => onChange({ unsendOn: e.target.checked })}
-            className="accent-accent" />
-          {E.unsend.label}
-        </label>
-        {draft.unsendOn && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span>{E.unsendLead.label}</span>
-            <IfInput aria-label="Unsend after (hours)" type="number" min={0} max={UNSEND_MAX_H} value={draft.unsendH}
-              onChange={(e) => onChange({ unsendH: e.target.value })} className="w-[70px]" />
-            <span>{E.unsendHours.label}</span>
-            <IfInput aria-label="Unsend after (minutes)" type="number" min={0} max={59} value={draft.unsendM}
-              disabled={whole(draft.unsendH) === UNSEND_MAX_H}
-              onChange={(e) => onChange({ unsendM: e.target.value })} className="w-[70px]" />
-            <span>{E.unsendMinutes.label}</span>
-          </div>
-        )}
-        {draft.unsendOn && paid && (
-          <IfHelp className="text-warn">A paid message is never unsent: only a free one is.</IfHelp>
-        )}
-      </fieldset>
+      <EditorSlot name="unsend">
+        <AutoUnsendButton draft={draft} onChange={onChange} paid={paid} stop={stop} />
+      </EditorSlot>
     </div>
   );
 }
@@ -245,6 +216,74 @@ export function TriggerMediaPrice({ accountId, id, draft, onChange, note }: Fiel
         />
       )}
     </section>
+  );
+}
+
+type Stop = { on: boolean; set: (on: boolean) => void; note: string } | "always";
+
+function AutoUnsendButton({ draft, onChange, paid, stop }: Omit<FieldsProps, "id"> & { paid: boolean; stop?: Stop }) {
+  const [open, dispatch] = useReducer(autoUnsendReducer, null);
+  const mode = stop === undefined ? "hidden" : stop === "always" ? "always" : "edit";
+  const seed = (): UnsendDraft => ({
+    unsendOn: draft.unsendOn, unsendH: draft.unsendH, unsendM: draft.unsendM, stop: typeof stop === "object" ? stop.on : true,
+  });
+  const close = () => dispatch({ type: "close" });
+  const problem = open && unsendMinutes(open);
+  const save = () => {
+    if (!open || typeof problem !== "number") return;
+    const { unsendOn, unsendH, unsendM } = open;
+    if (unsendOn !== draft.unsendOn || unsendH !== draft.unsendH || unsendM !== draft.unsendM) {
+      onChange({ unsendOn, unsendH, unsendM });
+    }
+    if (typeof stop === "object" && open.stop !== stop.on) stop.set(open.stop);
+    close();
+  };
+  return (
+    <>
+      <IfButton icon={Settings} onClick={() => dispatch({ type: "open", from: seed() })}>{E.autoUnsend.label}</IfButton>
+      {open && (
+        <IfModal title="Auto unsend settings" width={560} closable={false} keyboard onClose={close} footer={<>
+          <IfButton onClick={close}>Cancel</IfButton>
+          <IfButton variant="primary" disabled={typeof problem !== "number"} onClick={save}>Save</IfButton>
+        </>}>
+          <div className="space-y-3 text-[14px] text-fg">
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" checked={open.unsendOn}
+                onChange={(e) => dispatch({ type: "patch", patch: { unsendOn: e.target.checked } })} className="accent-accent" />
+              {E.unsend.label}
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{E.unsendLead.label}</span>
+              <IfInput aria-label="Unsend after (hours)" type="number" min={0} max={UNSEND_MAX_H}
+                value={open.unsendH} disabled={!open.unsendOn}
+                onChange={(e) => dispatch({ type: "patch", patch: { unsendH: e.target.value } })} className="w-[70px]" />
+              <span>{E.unsendHours.label}</span>
+              <IfInput aria-label="Unsend after (minutes)" type="number" min={0} max={59} value={open.unsendM}
+                disabled={!open.unsendOn || whole(open.unsendH) === UNSEND_MAX_H}
+                onChange={(e) => dispatch({ type: "patch", patch: { unsendM: e.target.value } })} className="w-[70px]" />
+              <span>{E.unsendMinutes.label}</span>
+            </div>
+            {typeof problem === "string" && <p className="text-warn">{problem}</p>}
+            {open.unsendOn && paid && (
+              <IfHelp className="text-warn">A paid message is never unsent: only a free one is.</IfHelp>
+            )}
+            {mode !== "hidden" && (
+              <div>
+                <label className="flex items-center gap-2 font-medium">
+                  <input type="checkbox" checked={mode === "always" || open.stop} disabled={mode === "always"}
+                    onChange={(e) => dispatch({ type: "patch", patch: { stop: e.target.checked } })} className="accent-accent" />
+                  Stop message sequence
+                </label>
+                <IfHelp className="mt-1">
+                  {typeof stop === "object" ? stop.note
+                    : "Once a fan replies to a message, the remaining message sequence will not be sent: always on for this Trigger"}
+                </IfHelp>
+              </div>
+            )}
+          </div>
+        </IfModal>
+      )}
+    </>
   );
 }
 

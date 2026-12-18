@@ -263,7 +263,7 @@ describe("PriorityMassComposer — all Creators fan-out", () => {
       c1: () => Promise.resolve({ list: [...sys(1200, 100), { ...MASSDM, id: 601 }], hasMore: false }),
       c2: () => Promise.resolve({ list: [...sys(4900, 900), { ...MASSDM, id: 602 }], hasMore: false }),
     };
-    runsFor = {};
+    runsFor = { c1: [], c2: [] };
     postFails = new Set();
     postError = () => new RelayError(422, null, "OF refused");
     postsAtConfirm = [];

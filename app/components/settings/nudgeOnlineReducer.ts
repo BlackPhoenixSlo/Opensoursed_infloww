@@ -70,8 +70,10 @@ export function buildConfig(s: Pick<NudgeOnlineState, "form" | "slots">): NudgeC
 export const nudgeOn = (s: Pick<NudgeOnlineState, "base">, rule: { is_enabled: boolean } | null): boolean =>
   !!rule?.is_enabled && s.base?.enabled !== false;
 
-export const nudgeSaveConfig = (s: Pick<NudgeOnlineState, "form" | "slots">, on: boolean, to?: boolean): NudgeConfig =>
-  ({ ...buildConfig(s), enabled: to ?? on });
+export const nudgeSaveConfig = (
+  s: Pick<NudgeOnlineState, "form" | "slots" | "base">, on: boolean, to?: boolean,
+): NudgeConfig =>
+  to === false && s.base ? { ...s.base, enabled: false } : { ...buildConfig(s), enabled: to ?? on };
 
 export function sameConfig(a: NudgeConfig, b: NudgeConfig): boolean {
   const norm = (c: NudgeConfig) => stableJSON({ ...c, slots: c.slots ?? {}, enabled: undefined });

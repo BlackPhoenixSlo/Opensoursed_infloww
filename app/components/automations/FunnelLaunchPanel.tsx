@@ -8,6 +8,7 @@ import { ChevronRight, Play, X } from "lucide-react";
 import { IfButton, IfHelp, IfInput, IfLabel, IfSwitch } from "@/components/ui/infloww";
 import { cn } from "@/lib/utils";
 import { SYSTEM_AUDIENCES, useFanLists } from "@/components/audience/fanLists";
+import { LISTS_FAILED } from "@/components/audience/fanLists";
 import {
   MASS_EXCLUDE_LIST_NAME, audienceError, audienceReducer, buildAudiencePayload, initAudience, massExcludeListId,
 } from "@/components/audience/audienceReducer";
@@ -63,6 +64,7 @@ export function FunnelLaunchPanel({
 
   // Start waits for the seed so the opener never goes out before MASSDMEXCLUDE is excluded.
   const seeded = aud.seededFor === accountId;
+  const listsFailed = !!accountId && !lists && !isFetching;
 
   function toggle(side: "in" | "out", id: string) {
     setDone(null);
@@ -236,6 +238,7 @@ export function FunnelLaunchPanel({
             disabled={send.isPending || !accountId || !seeded}>
             {send.isPending ? "Sending…" : "Start funnel"}
           </IfButton>
+          {listsFailed && <span className="text-[12px] text-err">{LISTS_FAILED}</span>}
           {!done && !send.isError && (
             <span className="text-[12px] text-muted">
               {followUpsOn

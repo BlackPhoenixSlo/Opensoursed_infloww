@@ -28,7 +28,7 @@ export const DEFAULT_SETTINGS: RailSettings = {
   smallRows: 1,
   bigRows: 6,
   accounts: null,
-  surfaces: ["inbox", "popup", "group"],
+  surfaces: ["inbox", "group"],
 };
 
 function clampChoice(v: unknown, choices: readonly number[], fallback: number): number {

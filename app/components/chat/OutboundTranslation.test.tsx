@@ -261,6 +261,7 @@ describe("OutboundTranslation", () => {
       expect(screen.getByText("[es] bye")).toBeInTheDocument();
       fireEvent.keyDown(textbox(), { key: "Enter", ctrlKey: true, shiftKey: true, repeat: true });
       fireEvent.keyDown(textbox(), { key: "Enter", metaKey: true, shiftKey: true, repeat: true });
+      await act(async () => vi.advanceTimersByTimeAsync(1));
       expect(onSend).not.toHaveBeenCalled();
       expect(textbox().value).toBe("bye");
     } finally {
@@ -280,6 +281,7 @@ describe("OutboundTranslation", () => {
       expect(translateCalls()).toHaveLength(1);
       fireEvent.keyDown(textbox(), { key: "Enter", ctrlKey: true });
       fireEvent.keyDown(textbox(), { key: "Enter", metaKey: true });
+      await act(async () => vi.advanceTimersByTimeAsync(1));
       expect(onSend).not.toHaveBeenCalled();
       expect(textbox().value).toBe("hello");
     } finally {

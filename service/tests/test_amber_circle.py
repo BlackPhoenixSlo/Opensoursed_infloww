@@ -279,7 +279,7 @@ async def case_read_elsewhere_moves_red_to_amber():
         after = _slot()
         assert wire.calls == [("GET", CHATS, "unread")], ("one Attribution read, no window read", wire.calls)
         assert after["n"] == 10, (before, after)
-        assert F not in badge_reads.unread_set(A).fans, "F read elsewhere leaves the Unread set"
+        assert F not in badge_reads._sets.get(A).fans, "F read elsewhere leaves the Unread set"
         writer, noted[:], amber = _Writer(), [], after["amber"]
         clock.t += 1000
         with _routes(writer, clock):
@@ -482,17 +482,17 @@ async def case_dm_then_read_elsewhere_moves_the_set():
         wire.unread = [_row(K, unread=1), _row(F, unread=1)]
         await _frame(2)
         await _tick_at(clock, clock.t + 1500)
-        assert F in badge_reads.unread_set(A).fans, ("F lit red by its DM", badge_reads.unread_set(A))
+        assert F in badge_reads._sets.get(A).fans, ("F lit red by its DM", badge_reads._sets.get(A))
         wire.unread = [_row(K, unread=1)]
         clock.t += badge_reads_decide.GAP_MS["full"] + 1000
         await _frame(1)
         await _tick_at(clock, clock.t + 1500)
-        assert F not in badge_reads.unread_set(A).fans, ("F read elsewhere after its DM", badge_reads.unread_set(A))
+        assert F not in badge_reads._sets.get(A).fans, ("F read elsewhere after its DM", badge_reads._sets.get(A))
         wire.unread = [_row(K, unread=1), _row(F, unread=1)]
         clock.t += badge_reads_decide.GAP_MS["full"] + 1000
         await _frame(2)
         await _tick_at(clock, clock.t + 1500)
-        assert F in badge_reads.unread_set(A).fans, ("F marked unread elsewhere: red again", badge_reads.unread_set(A))
+        assert F in badge_reads._sets.get(A).fans, ("F marked unread elsewhere: red again", badge_reads._sets.get(A))
 
 
 async def case_dm_during_read_elsewhere_stays_red():

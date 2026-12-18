@@ -495,7 +495,7 @@ def case_ghost_audience_idle_days():
         raise AssertionError("within_next accepted on idle_days")
 
 
-async def _orm_load(account_id, rules_obj, now, *, roster_fresh=False):
+async def _orm_load(account_id, rules_obj, now, *, roster_fresh=False, snapshot=True):
     m = smart_lists_api
     rules = rules_obj.get("rules") or []
     windows = m._windows_in_rules(rules_obj)
@@ -511,7 +511,7 @@ async def _orm_load(account_id, rules_obj, now, *, roster_fresh=False):
                 .group_by(Transaction.fan_id))).all()
             spend_by_window[days] = {int(f): int(t or 0) for f, t in rows}
         ledger = await m._ledger_facts(s, account_id, rules, now)
-        snap = await m._snapshot(s, account_id, now, roster_fresh=roster_fresh)
+        snap = await m._snapshot(s, account_id, now, roster_fresh=roster_fresh) if snapshot else {}
     out = []
     for row in fan_rows:
         fid = int(row.fan_id)
@@ -605,14 +605,16 @@ def case_projection_matches_orm_load():
         for aid in (fresh, stale):
             for rules in rows:
                 obj = _validate_rules({"match": "all", "rules": rules})
-                new = asyncio.run(smart_lists_api._load_normalised_fans(aid, obj))
-                old = asyncio.run(_orm_load(aid, obj, now))
-                assert sorted(new, key=lambda r: r["fan_id"]) == sorted(old, key=lambda r: r["fan_id"]), (
-                    aid, rules, new, old)
+                new, _ = asyncio.run(smart_lists_api._load_normalised_fans(aid, obj))
+                old = asyncio.run(_orm_load(aid, obj, now, snapshot=smart_lists_api.uses_subscription_facts(obj)))
+                kept = {r["fan_id"] for r in new}
+                assert sorted(new, key=lambda r: r["fan_id"]) == sorted(
+                    (r for r in old if r["fan_id"] in kept), key=lambda r: r["fan_id"]), (aid, rules, new, old)
                 assert resolve(obj, new) == resolve(obj, old), (aid, rules)
         sent = _validate_rules(
             {"match": "all", "rules": [{"field": "last_message_sent_at", "op": "more_than", "value": 9}]})
-        got = asyncio.run(smart_lists_api._load_normalised_fans(stale, sent))
+        every = _validate_rules({"match": "all", "rules": []})
+        got, _ = asyncio.run(smart_lists_api._load_normalised_fans(stale, every))
         names = {f["fan_id"]: f["_name"] for f in got}
         assert names == {1: "Cust", 2: "Gen2", 3: "Disp3", 4: "user4", 5: "5", 6: "Six"}, names
         assert resolve(sent, got) == [2, 6]

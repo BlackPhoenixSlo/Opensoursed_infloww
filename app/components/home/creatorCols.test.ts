@@ -23,7 +23,7 @@ describe("shownKeys", () => {
 
 describe("Spenders %", () => {
   const v = statCol("spendersPercent").v!;
-  const ctx = { hours: 0, agencyCents: 0, net: false };
+  const ctx = { hours: 0, agencyCents: 0, net: false, endsNow: true };
   it.each([
     [25, 100, 25],
     [3, 0, null],

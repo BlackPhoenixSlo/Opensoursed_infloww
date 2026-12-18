@@ -931,7 +931,7 @@ describe("the Messages Pro page", () => {
     expect(railSwitch()).toHaveAttribute("aria-checked", "false");
     expect(tooltipOf(railSwitch())).toBe("BoxNotif off: Buys & tips notifications panel hidden, click to show it on this page");
     await vi.waitFor(() => expect(railShown()).toBe(false));
-    expect(storedSurfaces()).toEqual(["popup", "group"]);
+    expect(storedSurfaces()).toEqual(["group"]);
 
     await userEvent.click(notifications());
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "Notification settings" })).toBeInTheDocument());
@@ -939,7 +939,7 @@ describe("the Messages Pro page", () => {
     await userEvent.click(railSwitch());
     expect(railSwitch()).toHaveAttribute("aria-checked", "true");
     await vi.waitFor(() => expect(railShown()).toBe(true));
-    expect(storedSurfaces()).toEqual(["inbox", "popup", "group"]);
+    expect(storedSurfaces()).toEqual(["inbox", "group"]);
   });
 
   it("the Buys & tips choice survives a reload, and follows the rail's settings written elsewhere", async () => {

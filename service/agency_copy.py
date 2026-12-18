@@ -593,10 +593,11 @@ async def agency_copy(since: str = "0.0", have: str = "", hold: Annotated[float,
     if applied_at is not None:
         _note_cell_seen(cell, applied_at)
     import relay_drain
+    import send_ops
     t0 = time.monotonic()
     deadline = t0 + (0 if full and accept >= FORMAT2 else hold)
     # A predrained relay is about to stop; uvicorn's graceful stop would wait out every held poll.
-    while (not relay_drain.terminating() and (await _version(path))[:2] == mine and time.monotonic() < (
+    while (not send_ops.terminating() and (await _version(path))[:2] == mine and time.monotonic() < (
             min(deadline, t0 + DRAINED_HOLD_S) if relay_drain.draining() else deadline)):
         await asyncio.sleep(_TICK_S)
     snap = await _snapshot(path)

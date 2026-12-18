@@ -37,10 +37,6 @@ describe("purchase: Save keeps enabled as loaded, Publish validates and sends it
     expect(purchaseBuild(d)?.enabled ?? null).toBe(save ? savedOn : null);
     expect(purchaseBuild(d, { publish: true })?.enabled ?? null).toBe(publish ? true : null);
   });
-
-  it("Turn off writes the draft off", () => {
-    expect(purchaseBuild({ ...purchase({ enabled: true, text: "hi" }), enabled: false })?.enabled).toBe(false);
-  });
 });
 
 const LIFECYCLE: LifecycleMessageConfig = {
@@ -65,11 +61,6 @@ describe("lifecycle: Publish runs the issues check on the enabled draft", () => 
     expect(lifecycleCanSave(d, rules)).toBe(save);
     expect(lifecycleBuild(d, rules)?.enabled ?? null).toBe(savedOn);
     expect(lifecycleBuild(d, rules, { publish: true })?.enabled ?? null).toBe(publish ? true : null);
-  });
-
-  it("a refused rule stored on can still be turned off", () => {
-    const d = lifecycle({ enabled: true });
-    expect(lifecycleBuild({ ...d, enabled: false }, { hours: HOURS, refusal: REFUSAL })?.enabled).toBe(false);
   });
 });
 
@@ -129,5 +120,16 @@ describe("nudge: on is the rule ticking and the config on", () => {
     ["Turn off: sends off", true, true, false, false],
   ])("%s", (_, stored, on, to, sent) => {
     expect(nudgeSaveConfig(seededNudge(stored), on, to).enabled).toBe(sent);
+  });
+
+  it("Turn off writes the stored config off, never the edits, and the edits stay dirty", () => {
+    const s0 = nudgeOnlineReducer(seededNudge(true), { type: "field", k: "nudge_line_image", v: false });
+    const cfg = nudgeSaveConfig(s0, true, false);
+    expect(cfg).toEqual({ enabled: false, slots: {} });
+    const s1 = nudgeOnlineReducer(s0, { type: "saveStart", cfg, accountId: "acc" });
+    const s2 = nudgeOnlineReducer(s1, { type: "saveOk", accountId: "acc", at: 2 });
+    expect(s2.base).toEqual(cfg);
+    expect(s2.form.nudge_line_image).toBe(false);
+    expect(nudgeDirty(s2)).toBe(true);
   });
 });

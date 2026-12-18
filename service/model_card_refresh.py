@@ -6,11 +6,12 @@ import logging
 import os
 import time
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Sequence
+from typing import Any, Collection, Sequence
 
 from sqlalchemy import select
 
 import account_health
+import accounts as account_registry
 import client_pool
 import model_card_snapshot as mcs
 import of_stats_daily as osd
@@ -36,6 +37,7 @@ _LAST_DISPATCH: dict[tuple[str, str], float] = {}
 _LAST_MANUAL: dict[str, float] = {}
 _BURST_DEDUPE_S = 5.0
 _SEM: asyncio.Semaphore | None = None
+FIELD_METHOD = {"profile": "me", "active": "subscription_counts_all", "new_fans": "subscribers_chart"}
 
 
 def enabled() -> bool:
@@ -85,18 +87,18 @@ def _retry_blocked(snap: dict[str, Any] | None, now: datetime) -> bool:
 def stale_fields(
     snap: dict[str, Any] | None,
     *,
-    chart_supported: bool,
+    supported: Collection[str],
     now: datetime,
     force: bool = False,
 ) -> tuple[str, ...]:
-    if not force and _retry_blocked(snap, now):
+    if _retry_blocked(snap, now):
         return ()
     fields: list[str] = []
-    if force or not snap or _is_stale(snap.get("profile_at"), PROFILE_TTL_S, now):
+    if "profile" in supported and (force or not snap or _is_stale(snap.get("profile_at"), PROFILE_TTL_S, now)):
         fields.append("profile")
-    if force or not snap or _is_stale(snap.get("active_at"), COUNTS_TTL_S, now):
+    if "active" in supported and (force or not snap or _is_stale(snap.get("active_at"), COUNTS_TTL_S, now)):
         fields.append("active")
-    if chart_supported:
+    if "new_fans" in supported:
         today_iso = now.date().isoformat()
         if (
             force
@@ -114,39 +116,47 @@ async def _refresh_field(account_id: str, field: str, *, backfill_days: int = BA
     async with _sem():
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         try:
-            client = await asyncio.to_thread(client_pool.get, account_id)
-            if field == "profile":
-                raw = await asyncio.to_thread(client.me)
-                return await mcs.save_profile(account_id, raw, now=now)
-            if field == "active":
-                raw = await asyncio.to_thread(client.subscription_counts_all)
-                return await mcs.save_active_fans(account_id, raw, now=now)
-            if field == "new_fans":
-                today = now.date()
-                first = today - timedelta(days=backfill_days)
-                pts, header_total = await asyncio.to_thread(osd.fetch_new_fans_blocking, client, first, today)
-                today_iso = today.isoformat()
-                saved = False
-                if pts is not None:
-                    hist = {d: c for d, c in pts.items() if d < today_iso}
-                    if hist:
-                        await osd.save_new_fans_days(account_id, hist, now=now)
-                        saved = True
-                    if today_iso in pts:
-                        await mcs.save_today_new_fans(account_id, today_iso, pts[today_iso], now=now)
-                        saved = True
-                    elif header_total is not None:
-                        today_val = max(0, header_total - sum(hist.values()))
-                        await mcs.save_today_new_fans(account_id, today_iso, today_val, now=now)
-                        saved = True
-                return saved
-            return False
+            saved = await _fetch_and_save(account_id, field, now, backfill_days)
         except Exception as exc:
             status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
             backoff = RETRY_BACKOFF_S * 2 if status == 429 else RETRY_BACKOFF_S
             await mcs.record_attempt(account_id, retry_after=now + timedelta(seconds=backoff), now=now)
             log.debug("model_card_refresh failed account=%s field=%s: %s", account_id, field, exc)
             return False
+        if not saved:
+            await mcs.record_attempt(account_id, retry_after=now + timedelta(seconds=RETRY_BACKOFF_S), now=now)
+            log.debug("model_card_refresh unparseable reply account=%s field=%s", account_id, field)
+        return saved
+
+
+async def _fetch_and_save(account_id: str, field: str, now: datetime, backfill_days: int) -> bool:
+    client = await asyncio.to_thread(client_pool.get, account_id)
+    if field == "profile":
+        raw = await asyncio.to_thread(client.me)
+        return await mcs.save_profile(account_id, raw, now=now)
+    if field == "active":
+        raw = await asyncio.to_thread(client.subscription_counts_all)
+        return await mcs.save_active_fans(account_id, raw, now=now)
+    if field == "new_fans":
+        today = now.date()
+        first = today - timedelta(days=backfill_days)
+        pts, header_total = await asyncio.to_thread(osd.fetch_new_fans_blocking, client, first, today)
+        today_iso = today.isoformat()
+        saved = False
+        if pts is not None:
+            hist = {d: c for d, c in pts.items() if d < today_iso}
+            if hist:
+                await osd.save_new_fans_days(account_id, hist, now=now)
+                saved = True
+            if today_iso in pts:
+                await mcs.save_today_new_fans(account_id, today_iso, pts[today_iso], now=now)
+                saved = True
+            elif header_total is not None:
+                today_val = max(0, header_total - sum(hist.values()))
+                await mcs.save_today_new_fans(account_id, today_iso, today_val, now=now)
+                saved = True
+        return saved
+    return False
 
 
 def schedule_field(account_id: str, field: str, *, force: bool = False) -> asyncio.Task[Any] | None:
@@ -172,7 +182,7 @@ def schedule_field(account_id: str, field: str, *, force: bool = False) -> async
     return task
 
 
-async def _eligible_accounts(account_ids: Sequence[str] | None = None) -> list[tuple[str, bool]]:
+async def _eligible_accounts(account_ids: Sequence[str] | None = None) -> list[tuple[str, frozenset[str]]]:
     async with get_session() as s:
         q = select(Account.id)
         if account_ids is not None:
@@ -181,11 +191,16 @@ async def _eligible_accounts(account_ids: Sequence[str] | None = None) -> list[t
                 return []
             q = q.where(Account.id.in_(ids))
         rows = (await s.execute(q)).scalars().all()
-    out: list[tuple[str, bool]] = []
+    with_session = {m["id"] for m in await asyncio.to_thread(account_registry.list_accounts) if m.get("has_session")}
+    out: list[tuple[str, frozenset[str]]] = []
     for aid in rows:
+        if aid not in with_session:
+            continue
         if await account_health.is_session_dead(aid) or await account_health.is_deactivated(aid):
             continue
-        out.append((aid, platforms.lacks_reason(aid, "subscribers_chart") is None))
+        fields = frozenset(f for f, method in FIELD_METHOD.items() if platforms.lacks_reason(aid, method) is None)
+        if fields:
+            out.append((aid, fields))
     return out
 
 
@@ -205,12 +220,12 @@ async def enqueue_stale(
     snaps = snapshots if snapshots is not None else await mcs.load_snapshots([aid for aid, _ in eligible])
     scheduled: list[tuple[str, str]] = []
     mono = time.monotonic()
-    for aid, chart_ok in eligible:
+    for aid, supported in eligible:
         if force:
             if mono - _LAST_MANUAL.get(aid, 0.0) < MANUAL_COOLDOWN_S:
                 continue
             _LAST_MANUAL[aid] = mono
-        for field in stale_fields(snaps.get(aid), chart_supported=chart_ok, now=cur_now, force=force):
+        for field in stale_fields(snaps.get(aid), supported=supported, now=cur_now, force=force):
             if schedule_field(aid, field, force=force) is not None:
                 scheduled.append((aid, field))
     return scheduled
@@ -226,9 +241,9 @@ async def tick(*, now: datetime | None = None) -> list[tuple[str, str]]:
     snaps = await mcs.load_snapshots([aid for aid, _ in eligible])
     slot_now = int(cur_now.timestamp()) % COUNTS_TTL_S
     scheduled: list[tuple[str, str]] = []
-    for aid, chart_ok in eligible:
+    for aid, supported in eligible:
         snap = snaps.get(aid)
-        fields = stale_fields(snap, chart_supported=chart_ok, now=cur_now, force=False)
+        fields = stale_fields(snap, supported=supported, now=cur_now)
         if not fields:
             continue
         if snap is not None:

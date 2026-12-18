@@ -2,10 +2,10 @@
 
 
 import { useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
-import { Play, ChevronDown } from "lucide-react";
+import { Play } from "lucide-react";
 
 import {
-  IfButton, IfHelp, IfInput, IfLearn, IfNativeSelect, IfSegmented, IfSwitch, IfTextArea,
+  IfButton, IfCard, IfHelp, IfInput, IfLearn, IfNativeSelect, IfSegmented, IfSwitch, IfTextArea,
 } from "@/components/ui/infloww";
 import { Field, NumInput } from "@/components/ui/fields";
 import { EditorFooter, EditorSave } from "@/components/ui/ifModal";
@@ -102,7 +102,7 @@ export default function NudgeOnlineTab({
   };
   const saveAllowed = canSave(gate);
   const { form, slots, jsonDraft, jsonErr, save: saved, runMsg, preview, previewErr, bulkMsg } = state;
-  const savedOk = saved?.ok === true;
+  const savedOk = saved?.ok === true && !isDirty(state);
   const saveErr = saved?.ok === false ? saved.err : null;
   const busy = useNudgeSavePending(accountId);
 
@@ -119,8 +119,6 @@ export default function NudgeOnlineTab({
   const saveDisabled = busy || !saveAllowed;
   const saveLabel = rule ? "Save changes" : "Create automation";
   const note = gateNote(gate);
-
-  const [advOpen, setAdvOpen] = useState(false);
 
   const others = accounts.filter((a) => a.id !== accountId);
   const otherIds = others.map((a) => a.id);
@@ -317,6 +315,20 @@ export default function NudgeOnlineTab({
               While the Welcome automation is on, a fan it hasn&apos;t welcomed yet (or welcomed in the last hour) is skipped.
               Ignored while Welcome is off.
             </IfHelp>
+            <div>
+              <Field label="Quiet hours">
+                <div className="flex items-center gap-2">
+                  <NumInput min={0} max={23} className="w-20"
+                    value={form.quiet_hours?.[0] ?? 0}
+                    onChange={(v) => set("quiet_hours", [v, form.quiet_hours?.[1] ?? 0])} />
+                  <span>to</span>
+                  <NumInput min={0} max={23} className="w-20" aria-label="Quiet hours end"
+                    value={form.quiet_hours?.[1] ?? 0}
+                    onChange={(v) => set("quiet_hours", [form.quiet_hours?.[0] ?? 0, v])} />
+                </div>
+              </Field>
+              <IfHelp>No nudges in this window, creator-local time; equal = off.</IfHelp>
+            </div>
           </Section>
 
           <Section title="Spend">
@@ -338,22 +350,7 @@ export default function NudgeOnlineTab({
             <IfHelp className="mt-0">Only fans in this spend band; blank or 0 = off. Recent sums the last N days.</IfHelp>
           </Section>
 
-          <div>
-            <Field label="Quiet hours">
-              <div className="flex items-center gap-2">
-                <NumInput min={0} max={23} className="w-20"
-                  value={form.quiet_hours?.[0] ?? 0}
-                  onChange={(v) => set("quiet_hours", [v, form.quiet_hours?.[1] ?? 0])} />
-                <span>to</span>
-                <NumInput min={0} max={23} className="w-20" aria-label="Quiet hours end"
-                  value={form.quiet_hours?.[1] ?? 0}
-                  onChange={(v) => set("quiet_hours", [form.quiet_hours?.[0] ?? 0, v])} />
-              </div>
-            </Field>
-            <IfHelp>No nudges in this window, creator-local time; equal = off.</IfHelp>
-          </div>
-
-          <Section title="Preview">
+          <Section title="Preview a nudge">
             <div className="flex flex-wrap items-end gap-3">
               <Field label="Fan id">
                 <IfInput className="w-40" placeholder="Sample fan" value={preview.fan}
@@ -412,8 +409,7 @@ export default function NudgeOnlineTab({
               onSlot={(bucket, key, entry) => dispatch({ type: "slot", bucket, key, entry })} />
           </Section>
 
-          <Collapsible open={advOpen} onToggle={() => setAdvOpen((v) => !v)}
-            title="Advanced: edit pools as JSON">
+          <Section title="Advanced: edit pools as JSON" defaultOpen={false}>
             <div className="space-y-2">
               <IfTextArea
                 className="h-56 font-mono text-[13px]"
@@ -428,7 +424,7 @@ export default function NudgeOnlineTab({
                 {"Bucket → slot → { text: [...], image: [...] }"}; buckets default, weekend, weekday or a day name (most specific wins).
               </IfHelp>
             </div>
-          </Collapsible>
+          </Section>
 
           {previewErr && <div className="text-err">{previewErr}</div>}
 
@@ -501,15 +497,14 @@ export default function NudgeOnlineTab({
 }
 
 
-function Section({ title, extra, children }: { title: string; extra?: ReactNode; children: ReactNode }) {
+function Section({ title, extra, defaultOpen, children }: {
+  title: string; extra?: ReactNode; defaultOpen?: boolean; children: ReactNode;
+}) {
   return (
-    <section className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="font-medium">{title}</h3>
-        {extra}
-      </div>
-      {children}
-    </section>
+    <IfCard title={title} extra={extra} collapsible defaultOpen={defaultOpen}
+      className="border border-border bg-transparent px-4 pb-3 pt-3">
+      <div className="mt-3 space-y-3">{children}</div>
+    </IfCard>
   );
 }
 
@@ -555,21 +550,6 @@ function PreviewBox({
           ))}
         </div>
       )}
-    </div>
-  );
-}
-
-function Collapsible({
-  open, onToggle, title, children,
-}: { open: boolean; onToggle: () => void; title: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-md border border-border">
-      <button type="button" onClick={onToggle} aria-expanded={open}
-        className="w-full flex items-center justify-between rounded-md px-3 h-10 font-medium hover:bg-bg-elev-1">
-        <span>{title}</span>
-        <ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-      {open && <div className="px-3 pb-3 pt-1">{children}</div>}
     </div>
   );
 }

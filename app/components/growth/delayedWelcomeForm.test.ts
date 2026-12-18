@@ -64,7 +64,9 @@ describe("buildSave pins the old inline requests", () => {
       },
     }],
     ["create with variants and a follow-up", null, [
-      { type: "patch", patch: { enabled: true, minutes: 0.4, variants: [" hi ", "yo", " "] } },
+      { type: "patch", patch: { enabled: true, minutes: 0.4 } },
+      { type: "setVariant", id: 0, text: " hi " }, { type: "addVariant" }, { type: "setVariant", id: 1, text: "yo" },
+      { type: "addVariant" }, { type: "setVariant", id: 2, text: " " },
       { type: "patch", patch: { followUps: [{ text: " f ", delay: "15" }] } },
     ], {
       create: {
@@ -78,7 +80,7 @@ describe("buildSave pins the old inline requests", () => {
     }],
     ["update merges into the stored payload; untouched follow-up knobs keep their shape",
       RULE({}, { question: "q?", gif_id: "g", message: "old" }),
-      [{ type: "patch", patch: { variants: ["new"] } }], {
+      [{ type: "setVariant", id: 0, text: "new" }], {
         id: 7, patch: {
           is_enabled: true, every_seconds: 600,
           payload: { question: "q?", gif_id: "g", message: "new", ...EXTRAS, delay_range: null },
@@ -113,14 +115,14 @@ describe("one gate: welcomeIssues / canSubmit / buildSave agree", () => {
 
 describe("welcomeReducer: saved, then landed", () => {
   const ANSWER = RULE({ every_seconds: 17 * 60 }, { message: "As saved" });
-  const typed: WelcomeEdit = { type: "patch", patch: { variants: ["Typed while saving"] } };
+  const typed: WelcomeEdit = { type: "setVariant", id: 0, text: "Typed while saving" };
   it.each<[string, WelcomeAction[], { minutes: number; variants: string[]; unsaved: boolean }]>([
     ["landed clean: reseeded from the answer, reads saved", [{ type: "saved" }, { type: "landed", rule: ANSWER }],
       { minutes: 17, variants: ["As saved"], unsaved: false }],
     ["landed edited: the edit stays, unsaved", [{ type: "saved" }, typed, { type: "landed", rule: ANSWER }],
       { minutes: 10, variants: ["Typed while saving"], unsaved: true }],
     ["edited back to the sent value while in flight: still unsaved, not reseeded",
-      [{ type: "saved" }, typed, { type: "patch", patch: { variants: [""] } }, { type: "landed", rule: ANSWER }],
+      [{ type: "saved" }, typed, { type: "setVariant", id: 0, text: "" }, { type: "landed", rule: ANSWER }],
       { minutes: 10, variants: [""], unsaved: true }],
     ["an edit after a clean land: unsaved", [{ type: "saved" }, { type: "landed", rule: ANSWER }, typed],
       { minutes: 17, variants: ["Typed while saving"], unsaved: true }],
@@ -138,7 +140,7 @@ describe("welcomeReducer: merge target, live, failed", () => {
   const ON = RULE({ id: 7, every_seconds: 600 }, { message: "On the server" });
   const OTHER = RULE({ id: 9, is_enabled: false, every_seconds: 1200 }, { message: "From another tab" });
   const CREATED = RULE({ id: 8, is_enabled: false, every_seconds: 7 * 60 }, { message: "As created" });
-  const typed: WelcomeEdit = { type: "patch", patch: { variants: ["Typed"] } };
+  const typed: WelcomeEdit = { type: "setVariant", id: 0, text: "Typed" };
   type Want = { enabled: boolean; minutes: number; variants: string[]; unsaved: boolean; target: number | null };
   it.each<[string, AutomationRule | null, WelcomeAction[], Want]>([
     ["mount on the rule: its values, merge into it", ON, [],

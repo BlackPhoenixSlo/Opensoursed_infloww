@@ -29,6 +29,8 @@ export function mirrorQuery<T = unknown>(accountId: string | null, path: string 
   };
 }
 
+const withRevalidate = (path: string) => `${path}${path.includes("?") ? "&" : "?"}revalidate=1`;
+
 export function useRevalidate(accountId: string | null, path: string | null, cached: { isPending: boolean }) {
   const qc = useQueryClient();
   const done = useRef<string | null>(null);
@@ -40,7 +42,7 @@ export function useRevalidate(accountId: string | null, path: string | null, cac
     const key = mirrorQuery(accountId, path, true).queryKey;
     // A write meanwhile (a vault folder write's refetch) is newer than this read.
     const before = cacheMark(qc, key);
-    relay.get(path!, { accountId }, undefined, { refresh: true }).then(
+    relay.get(withRevalidate(path!), { accountId }).then(
       (fresh) => { if (!cacheMovedSince(before, cacheMark(qc, key))) qc.setQueryData(key, fresh); },
       () => {},
     );
@@ -106,11 +108,10 @@ export function nextVaultOffset(pages: readonly Partial<VaultMediaResp>[]): numb
 // OF's offset pages overlap (read live: page 2 repeated two of page 1's).
 export const vaultPageMedia = (pages: readonly Partial<VaultMediaResp>[]): VaultMedia[] => uniqueRows(pages.flatMap((p) => p.list ?? []));
 
-// Every page uses the relay's refresh=1 (past its day-long vault cache), so no tab, folder or page is a day older than the next.
 export function vaultPagesQuery(accountId: string | null, path: string | null) {
   return infiniteQueryOptions({
     queryKey: ["of-mirror-data", accountId, path, "pages"],
-    queryFn: ({ pageParam }) => relay.get<VaultMediaResp>(`${path}&offset=${pageParam}`, { accountId }, undefined, { refresh: true }),
+    queryFn: ({ pageParam }) => relay.get<VaultMediaResp>(withRevalidate(`${path}&offset=${pageParam}`), { accountId }),
     initialPageParam: 0,
     getNextPageParam: (_last: VaultMediaResp, pages: VaultMediaResp[]) => nextVaultOffset(pages),
     enabled: !!accountId && !!path,

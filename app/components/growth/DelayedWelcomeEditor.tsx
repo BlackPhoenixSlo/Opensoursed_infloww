@@ -3,20 +3,22 @@
 
 import { useReducer } from "react";
 
-import { VariantsField } from "@/components/compose/VariantsField";
-import { IfHelp, IfInput, IfLearn, IfSwitch } from "@/components/ui/infloww";
-import { EditorSave } from "@/components/ui/ifModal";
+import { ImportCaptionsButton } from "@/components/compose/ImportCaptionsButton";
+import { IfHelp, IfInput, IfLabel, IfLearn, IfSwitch, IfTextArea } from "@/components/ui/infloww";
+import { EditorSave, EditorSlot } from "@/components/ui/ifModal";
 import { useAutomationRules, useSaveRule, type AutomationRule } from "@/hooks/useAutomations";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { PLATFORM_NAME, useFallbackPlatform } from "@/lib/platform";
 
 import {
-  afterOfDisabled, buildSave, initWelcomeState, mergeTarget, welcomeIssues, welcomePlatformCopy, welcomeRules,
-  welcomeReducer, type WelcomeDraft, type WelcomeEdit,
+  WELCOME_STOP_NOTE, afterOfDisabled, buildSave, initWelcomeState, mergeTarget, stopOnReplyOf, welcomeIssues,
+  welcomePlatformCopy, welcomeRules, welcomeReducer, type WelcomeEdit, type WelcomePatch,
 } from "./delayedWelcomeForm";
 import { MAX_VARIANTS, TEXT_MAX } from "./lifecycleForm";
 import { FollowUpsField } from "./LifecycleMessageEditor";
-import { SmartMessageFields } from "./SmartMessageFields";
+import { MessageCollections, ScriptsButton } from "./MessageCollectionsCard";
+import { MEDIA_PRICE_NOTE, SHARED_FOLLOW_UPS_NOTE } from "./messageCollections";
+import { SmartMessageFields, TriggerMediaPrice } from "./SmartMessageFields";
 
 export function DelayedWelcomeEditor({ accountId, onTouched }: {
   accountId: string | null;
@@ -49,7 +51,7 @@ function Form({ accountId, live, onTouched }: {
     rawDispatch(a);
     if (!save.isPending) save.reset();
   };
-  const edit = (patch: Partial<Omit<WelcomeDraft, "extras">>) => dispatch({ type: "patch", patch });
+  const edit = (patch: WelcomePatch) => dispatch({ type: "patch", patch });
   const { enabled, minutes, afterOf, extras } = draft;
   const { problem, invalid, refused } = welcomeIssues(draft, rules);
 
@@ -76,28 +78,64 @@ function Form({ accountId, live, onTouched }: {
           image. The delay counts from the subscribe, checked as often as set here.
         </>} />
       </div>
-      <div className="flex flex-wrap items-center gap-6">
-        <label className="flex items-center gap-2">
-          <span>Check every (minutes)</span>
-          <IfInput
-            type="number"
-            min={1}
-            value={String(minutes)}
-            onChange={(e) => edit({ minutes: Math.max(1, Number(e.target.value) || 1) })}
-            className="w-20"
+      <EditorSlot name="action">
+        <div className="space-y-2 text-[14px] text-fg">
+          <label className="flex items-center gap-2">
+            <span>Check every (minutes)</span>
+            <IfInput
+              type="number"
+              min={1}
+              value={String(minutes)}
+              onChange={(e) => edit({ minutes: Math.max(1, Number(e.target.value) || 1) })}
+              className="w-20"
+            />
+          </label>
+          <IfHelp className="mt-0">A new fan is welcomed within this many minutes.</IfHelp>
+        </div>
+      </EditorSlot>
+      <MessageCollections
+        count={draft.variants.length}
+        selected={draft.selected}
+        onSelect={(i) => rawDispatch({ type: "selectVariant", i })}
+        onAdd={() => dispatch({ type: "addVariant" })}
+        onDelete={(i) => dispatch({ type: "removeVariant", i })}
+        shared={accountId ? (
+          <>
+            <TriggerMediaPrice accountId={accountId} id="dw" draft={extras} note={MEDIA_PRICE_NOTE}
+              onChange={(patch) => dispatch({ type: "patchExtras", patch })} />
+            <section aria-labelledby="dw-fu-title" className="space-y-2">
+              <div>
+                <h4 id="dw-fu-title" className="font-medium">Follow-up messages</h4>
+                <IfHelp className="mt-0">{SHARED_FOLLOW_UPS_NOTE}</IfHelp>
+              </div>
+              <FollowUpsField id="dw-fu" steps={draft.followUps} onChange={(followUps) => edit({ followUps })} />
+            </section>
+          </>
+        ) : null}
+      >
+        <div>
+          <IfLabel htmlFor={`dw-message-${draft.selected}`}>Message</IfLabel>
+          <IfTextArea
+            key={draft.ids[draft.selected]}
+            id={`dw-message-${draft.selected}`}
+            value={draft.variants[draft.selected]}
+            placeholder="Enter your message..."
+            maxLength={TEXT_MAX}
+            rows={3}
+            onChange={(e) => dispatch({ type: "setVariant", id: draft.ids[draft.selected], text: e.target.value })}
           />
-        </label>
-      </div>
-      <IfHelp className="-mt-2">A new fan is welcomed within this many minutes.</IfHelp>
-      <VariantsField
-        id="dw-message"
-        label="Message"
-        variants={draft.variants}
-        placeholder="Enter your message..."
-        max={MAX_VARIANTS}
-        maxLength={TEXT_MAX}
-        onChange={(variants) => edit({ variants })}
-      />
+          <div className="flex flex-wrap items-center gap-2">
+            <ImportCaptionsButton current={draft.variants} max={MAX_VARIANTS}
+              onImport={(items) => dispatch({ type: "importVariants", items })} />
+            {accountId && (
+              <ScriptsButton accountId={accountId} extras={extras}
+                onExtras={(patch) => dispatch({ type: "patchExtras", patch })}
+                target={{ id: `dw-message-${draft.selected}`, text: draft.variants[draft.selected],
+                  set: (text) => dispatch({ type: "setVariant", id: draft.ids[draft.selected], text }) }} />
+            )}
+          </div>
+        </div>
+      </MessageCollections>
 
       {accountId && (
         <SmartMessageFields
@@ -106,11 +144,11 @@ function Form({ accountId, live, onTouched }: {
           draft={extras}
           onChange={(patch) => dispatch({ type: "patchExtras", patch })}
           delay
+          stop={{ on: stopOnReplyOf(draft, rule), set: (stopOnReply) => edit({ stopOnReply }), note: WELCOME_STOP_NOTE }}
         />
       )}
       {problem && <p className="text-warn">{problem}</p>}
 
-      <FollowUpsField id="dw-fu" steps={draft.followUps} onChange={(followUps) => edit({ followUps })} />
       <div>
         <IfSwitch label={afterLabel}
           checked={afterOf} disabled={afterOfDisabled(draft, rules)} onChange={(on) => edit({ afterOf: on })} />

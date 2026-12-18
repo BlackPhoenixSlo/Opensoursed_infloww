@@ -8,6 +8,8 @@ export const COLLECTION_INFO = {
 
 export const MEDIA_PRICE_NOTE = "Sent with the first message of every collection.";
 
+export const SHARED_FOLLOW_UPS_NOTE = "Sent after every collection.";
+
 export const collectionName = (i: number) => `Collection${i + 1}`;
 
 export interface Collections<T> {

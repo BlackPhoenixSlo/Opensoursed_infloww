@@ -35,7 +35,7 @@ export type Queued = [string, EventEnvelope];
 export type Link = "up" | "reopening" | "down";
 
 export const HEARD_MAX = 500;
-const IDLE_TOAST_TYPES: ReadonlySet<string> = new Set(["tip", "tips", "purchase", "purchases", "paided_message", "subscribed", "subscriber", "subscription"]);
+export const IDLE_TOAST_TYPES: ReadonlySet<string> = new Set(["tip", "tips", "purchase", "purchases", "paided_message", "paided_post", "subscribed", "subscriber", "subscription"]);
 const idleToast = (t: unknown) => !!t && typeof t === "object" && IDLE_TOAST_TYPES.has(String((t as { type?: unknown }).type ?? "").toLowerCase());
 const chatTip = (e: EventEnvelope) => (e.api2_chat_message as { isTip?: unknown; id?: unknown } | undefined);
 

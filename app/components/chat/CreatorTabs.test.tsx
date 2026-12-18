@@ -80,6 +80,7 @@ vi.mock("@/contexts/EmployeeContext", async (orig) => ({
 
 import { ScopeProvider, useScope } from "@/contexts/ScopeContext";
 import { resetRosterCountsModuleState, type RosterCount } from "@/hooks/useRosterCounts";
+import { settleWarmUps } from "@/hooks/useCreatorWarmUp";
 import { resetVisibleWaitForTests } from "@/hooks/useVisibleWait";
 import { perfLogSubscribe, type PerfEvent } from "@/lib/perfLog";
 import { AllPlatformsContext } from "@/lib/platform";
@@ -151,8 +152,9 @@ beforeEach(() => {
   routeRelay("/admin/accounts", () => ({ accounts: relayAccounts, active_account_id: ZED }));
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
+  await settleWarmUps();
   vi.unstubAllGlobals();
   cleanup();
 });

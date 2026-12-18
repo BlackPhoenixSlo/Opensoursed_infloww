@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import datetime
 from typing import Any
@@ -9,7 +8,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-import read_cache
+import read_cache_load
 import vault_settings
 import vault_standard_folders
 from vault_standard_rules import parse_key
@@ -30,7 +29,6 @@ MAX_IDS = 2000
 _BASE = "/admin/vault-ai/internal-folders"
 RETIRED_CREATORS = frozenset({"agency_approved_free"})
 _LIST_FOLDERS_TABLES = ("vault_folders", "vault_folder_items", "vault_items")
-_LIST_FOLDERS_INFLIGHT: dict[Any, asyncio.Task[list[dict[str, Any]]]] = {}
 
 
 
@@ -212,52 +210,35 @@ async def list_internal_folders(account_id: str = Query(...)) -> dict[str, Any]:
         return {"list": []}
     standard = await vault_settings.on(account_id, "standard_folders")
     cache_key = ("vault_internal_folders", account_id, standard)
-    hit, cached = read_cache.get(_LIST_FOLDERS_TABLES, cache_key)
-    if hit:
-        return {"list": [dict(r) for r in cached]}
-    st = read_cache.stamp(_LIST_FOLDERS_TABLES)
-    inflight_key = (read_cache.db_engine.engine.url, cache_key, st)
-    task = _LIST_FOLDERS_INFLIGHT.get(inflight_key)
-    if task is None:
-        async def _load() -> list[dict[str, Any]]:
-            kind_n = lambda k: func.coalesce(func.sum(case((VaultItem.kind == k, 1), else_=0)), 0)  # noqa: E731
-            items = (select(VaultFolderItem.folder_id, func.count().label("n"),
-                            kind_n("photo").label("photos"), kind_n("video").label("videos"))
-                     .join(VaultItem, (VaultItem.account_id == VaultFolderItem.account_id)
-                           & (VaultItem.media_id == VaultFolderItem.media_id))
-                     .where(VaultFolderItem.account_id == account_id, VaultItem.removed_at.is_(None))
-                     .group_by(VaultFolderItem.folder_id).subquery())
-            async with get_session() as s:
-                rows = (await s.execute(
-                    select(VaultFolder.id, VaultFolder.name, func.coalesce(items.c.n, 0),
-                           func.coalesce(items.c.photos, 0), func.coalesce(items.c.videos, 0),
-                           VaultFolder.of_list_id, VaultFolder.created_by)
-                    .outerjoin(items, items.c.folder_id == VaultFolder.id)
-                    .where(VaultFolder.account_id == account_id, VaultFolder.deleted_at.is_(None))
-                    .order_by(func.lower(VaultFolder.name), VaultFolder.id))).all()
-            out = []
-            for i, n, c, p, v, of, by in rows:
-                if by in RETIRED_CREATORS or (not standard and parse_key(by)):
-                    continue
-                row: dict[str, Any] = {
-                    "id": i, "name": n, "items": int(c), "photos": int(p), "videos": int(v),
-                    "of_list_id": of if of and of > 0 else None, "kind": folder_kind(n, by),
-                }
-                out.append(row)
-            read_cache.store(_LIST_FOLDERS_TABLES, cache_key, [dict(r) for r in out], st)
-            return out
 
-        task = asyncio.create_task(_load())
-        _LIST_FOLDERS_INFLIGHT[inflight_key] = task
+    async def _load() -> list[dict[str, Any]]:
+        kind_n = lambda k: func.coalesce(func.sum(case((VaultItem.kind == k, 1), else_=0)), 0)  # noqa: E731
+        items = (select(VaultFolderItem.folder_id, func.count().label("n"),
+                        kind_n("photo").label("photos"), kind_n("video").label("videos"))
+                 .join(VaultItem, (VaultItem.account_id == VaultFolderItem.account_id)
+                       & (VaultItem.media_id == VaultFolderItem.media_id))
+                 .where(VaultFolderItem.account_id == account_id, VaultItem.removed_at.is_(None))
+                 .group_by(VaultFolderItem.folder_id).subquery())
+        async with get_session() as s:
+            rows = (await s.execute(
+                select(VaultFolder.id, VaultFolder.name, func.coalesce(items.c.n, 0),
+                       func.coalesce(items.c.photos, 0), func.coalesce(items.c.videos, 0),
+                       VaultFolder.of_list_id, VaultFolder.created_by)
+                .outerjoin(items, items.c.folder_id == VaultFolder.id)
+                .where(VaultFolder.account_id == account_id, VaultFolder.deleted_at.is_(None))
+                .order_by(func.lower(VaultFolder.name), VaultFolder.id))).all()
+        out = []
+        for i, n, c, p, v, of, by in rows:
+            if by in RETIRED_CREATORS or (not standard and parse_key(by)):
+                continue
+            row: dict[str, Any] = {
+                "id": i, "name": n, "items": int(c), "photos": int(p), "videos": int(v),
+                "of_list_id": of if of and of > 0 else None, "kind": folder_kind(n, by),
+            }
+            out.append(row)
+        return out
 
-        def _done(t: asyncio.Task[list[dict[str, Any]]], k=inflight_key) -> None:
-            if _LIST_FOLDERS_INFLIGHT.get(k) is t:
-                _LIST_FOLDERS_INFLIGHT.pop(k, None)
-            if not t.cancelled():
-                t.exception()
-
-        task.add_done_callback(_done)
-    return {"list": [dict(r) for r in await asyncio.shield(task)]}
+    return {"list": [dict(r) for r in await read_cache_load.load(_LIST_FOLDERS_TABLES, cache_key, _load)]}
 
 
 @router.post(_BASE)

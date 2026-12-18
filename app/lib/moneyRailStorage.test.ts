@@ -76,9 +76,9 @@ describe("dock persistence", () => {
 describe("rail settings", () => {
   beforeEach(() => window.localStorage.clear());
 
-  it("defaults to 1 small row, 6 big rows, all models, chat surfaces only", () => {
+  it("defaults to 1 small row, 6 big rows, all models, main chat surfaces only (off in pop-outs)", () => {
     expect(readSettings()).toEqual({
-      smallRows: 1, bigRows: 6, accounts: null, surfaces: ["inbox", "popup", "group"],
+      smallRows: 1, bigRows: 6, accounts: null, surfaces: ["inbox", "group"],
     });
   });
 
@@ -89,7 +89,7 @@ describe("rail settings", () => {
       "chatterly:money-rail:settings:v1",
       JSON.stringify({ smallRows: 2, bigRows: 6, accounts: null }),
     );
-    expect(readSettings().surfaces).toEqual(["inbox", "popup", "group"]);
+    expect(readSettings().surfaces).toEqual(["inbox", "group"]);
   });
 
   it("round-trips a saved pick", () => {
@@ -175,10 +175,12 @@ describe("surface visibility", () => {
     expect(railVisibleOn({ ...s, surfaces: null }, "other")).toBe(true);
   });
 
-  it("hides the rail on admin pages under the house default", () => {
+  it("hides the rail on admin pages and solo-chat pop-outs under the house default", () => {
     window.localStorage.clear();
     expect(railVisibleOn(readSettings(), "other")).toBe(false);
+    expect(railVisibleOn(readSettings(), "popup")).toBe(false);
     expect(railVisibleOn(readSettings(), "inbox")).toBe(true);
+    expect(railVisibleOn(readSettings(), "group")).toBe(true);
   });
 
   it("withRailOn hides or shows the rail on one surface, keeping the rest and normalising as parseSurfaces does", () => {

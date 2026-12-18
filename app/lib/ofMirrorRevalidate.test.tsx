@@ -22,12 +22,13 @@ const useRead = (path: string | null) => {
   useRevalidate("1", path, r);
   return r;
 };
-const refreshes = () => get.mock.calls.filter((c) => (c[3] as { refresh?: boolean } | undefined)?.refresh);
+const isRevalidate = (c: unknown[]) => typeof c[0] === "string" && c[0].includes("revalidate=1");
+const refreshes = () => get.mock.calls.filter((c) => isRevalidate(c) || !!(c[3] as { refresh?: boolean } | undefined)?.refresh);
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  get = vi.spyOn(relay, "get").mockImplementation(async (path: string, _ctx?: unknown, _s?: unknown, opts?: { refresh?: boolean }) =>
-    path === VAULT_LISTS ? (opts?.refresh ? FRESH : CACHED) : MEDIA,
+  get = vi.spyOn(relay, "get").mockImplementation(async (path: string) =>
+    path.startsWith(VAULT_LISTS) ? (path.includes("revalidate=1") ? FRESH : CACHED) : MEDIA,
   );
 });
 afterEach(() => {
@@ -36,12 +37,13 @@ afterEach(() => {
 });
 
 describe("useRevalidate", () => {
-  it("the folder list: the cached answer first, then exactly one refresh=1 read, whose answer replaces it", async () => {
+  it("the folder list: the cached answer first, then one revalidate=1 read (never refresh=1), whose answer replaces it", async () => {
     const { result, rerender } = renderHook(() => useRead(VAULT_LISTS), { wrapper });
     await waitFor(() => expect(result.current.data).toBeDefined());
     expect(get.mock.calls[0]).toEqual([VAULT_LISTS, { accountId: "1" }]);
     await waitFor(() => expect(result.current.data).toEqual(FRESH));
-    expect(get.mock.calls[1]).toEqual([VAULT_LISTS, { accountId: "1" }, undefined, { refresh: true }]);
+    expect(get.mock.calls[1]).toEqual([`${VAULT_LISTS}&revalidate=1`, { accountId: "1" }]);
+    expect(get.mock.calls.some((c) => (c[3] as { refresh?: boolean } | undefined)?.refresh)).toBe(false);
     for (let i = 0; i < 5; i++) rerender();
     await new Promise((r) => setTimeout(r, 20));
     expect(get).toHaveBeenCalledTimes(2);
@@ -51,8 +53,8 @@ describe("useRevalidate", () => {
     const first = renderHook(() => useRead(VAULT_LISTS), { wrapper });
     await waitFor(() => expect(refreshes()).toHaveLength(1));
     first.unmount();
-    get.mockImplementation(async (_p: string, _c?: unknown, _s?: unknown, opts?: { refresh?: boolean }) => {
-      if (opts?.refresh) throw new Error("OF is down");
+    get.mockImplementation(async (p: string) => {
+      if (p.includes("revalidate=1")) throw new Error("OF is down");
       return CACHED;
     });
     client.setQueryData(mirrorQuery("1", VAULT_LISTS, true).queryKey, CACHED);
@@ -64,8 +66,8 @@ describe("useRevalidate", () => {
 
   it("a folder write's refetch landing while the recheck is out wins: the older recheck does not overwrite it", async () => {
     let answer!: (v: unknown) => void;
-    get.mockImplementation((_p: string, _c?: unknown, _s?: unknown, opts?: { refresh?: boolean }) =>
-      opts?.refresh ? new Promise((r) => { answer = r; }) : Promise.resolve(CACHED));
+    get.mockImplementation((p: string) =>
+      p.includes("revalidate=1") ? new Promise((r) => { answer = r; }) : Promise.resolve(CACHED));
     renderHook(() => useRead(VAULT_LISTS), { wrapper });
     await waitFor(() => expect(refreshes()).toHaveLength(1));
     const WRITTEN = { ...CACHED, list: [...CACHED.list, { id: 9, name: "New folder" }] };
@@ -75,9 +77,9 @@ describe("useRevalidate", () => {
     expect(client.getQueryData(mirrorQuery("1", VAULT_LISTS, true).queryKey)).toEqual(WRITTEN);
   });
 
-  it("a vault dialog's first 24: cached, then one recheck; none for no path or before the cached answer", async () => {
+  it("a vault dialog's first 24: cached, then one revalidate=1 recheck; none for no path or before the cached answer", async () => {
     const { result } = renderHook(() => useRead(DIALOG), { wrapper });
-    await waitFor(() => expect(refreshes()).toEqual([[DIALOG, { accountId: "1" }, undefined, { refresh: true }]]));
+    await waitFor(() => expect(refreshes()).toEqual([[`${DIALOG}&revalidate=1`, { accountId: "1" }]]));
     expect(get.mock.calls[0]).toEqual([DIALOG, { accountId: "1" }]);
     expect(result.current.data).toEqual(MEDIA);
     renderHook(() => useRead(null), { wrapper });

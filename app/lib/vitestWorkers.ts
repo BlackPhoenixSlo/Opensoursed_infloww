@@ -30,5 +30,7 @@ export function resolveVitestMaxWorkers(
   if (cli !== undefined) return cli;
   const fromEnv = Number(env.RUN_TESTS_VITEST_WORKERS);
   if (Number.isInteger(fromEnv) && fromEnv > 0) return fromEnv;
+  const fromJobs = Number(env.RUN_TESTS_JOBS);
+  if (Number.isInteger(fromJobs) && fromJobs > 0) return Math.min(fromJobs, 9);
   return fallback;
 }

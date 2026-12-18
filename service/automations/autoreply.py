@@ -325,11 +325,11 @@ def _build_messages(persona: str, f: Fan, history: list[tuple[str, str]],
         f"{BIO_CONSISTENCY_GUARDRAIL}\n\n"
         f"{v.humanizer + chr(10) + chr(10) if style_on else v.emoji_vocab}"
         f"{NONNATIVE_REGISTER + chr(10) + chr(10) if nonnative_on and lang == 'en' else ''}"
-        "Your reply is ONLY the message text — no JSON, quotes, or metadata."
-        f"{_language.output_language_directive(lang)}\n\n"
+        "Your reply is ONLY the message text — no JSON, quotes, or metadata.\n\n"
         f"{clock_block(clock)}"
         f"{photo_block}"
         f"{directive}"
+        f"{_language.output_language_directive(lang)}"
     )
     user = (
         f"What you know about him:\n{facts_block}\n\n"
