@@ -1,21 +1,32 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { isOtherProfileUser, isValidOfUserHandle, ofUserQuery, useOfProfileTarget } from "./ofMe";
+import { relay } from "./relay";
 import { applyData } from "./ofMirrorData";
+import { bindPostActions } from "./ofMirrorHome";
 import { applyIdentity, formatCount } from "./ofMirrorIdentity";
-import { ARCHIVE_PATH, bindProfile, PROFILE_CHANGE, standInModel, type Highlight, type MediaPost, type MirrorProfile, type ProfileHandlers, type ProfileUser } from "./ofMirrorProfile";
+import { ARCHIVE_PATH, bindProfile, PROFILE_CHANGE, standInModel, STICKY_HEADER_PX, type Highlight, type MediaPost, type MirrorProfile, type ProfileHandlers, type ProfileUser } from "./ofMirrorProfile";
 import type { MirrorPost } from "./ofMirrorFeedsShared";
 import type { Promotion } from "./ofMirrorFeedsStrip";
 import type { PostLabel } from "./ofMirrorDataLists";
 import { bindStory, highlightItems } from "./ofMirrorPost";
 import { STORY_PHOTO_MS, VIEWER } from "./ofMirrorVault";
 
+let searchParamsValue = new URLSearchParams();
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => searchParamsValue,
+}));
+
 const capture = (p: string) => readFileSync(resolve(__dirname, `../public/of-mirror/pages/${p}.html`), "utf8");
 const load = (p: string) => {
   document.documentElement.innerHTML = capture(p);
   return document;
 };
-const visible = (el: Element) => !el.closest("[style*='display:none']");
+const visible = (el: Element) => !el.closest("[style*='display:none'], [style*='display: none']");
 const shown = (doc: Document, sel: string) => [...doc.querySelectorAll(sel)].filter(visible);
 const texts = (doc: Document, sel: string) => shown(doc, sel).map((e) => e.textContent?.replace(/\s+/g, " ").trim());
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -570,5 +581,159 @@ describe("viewing another user's profile (?user=<handle>)", () => {
     expect(postRow.querySelector("div.b-post")?.classList.contains("m-from-me")).toBe(false);
     const date = postRow.querySelector(".b-post__date")!;
     expect([date.getAttribute("href"), date.getAttribute("target")]).toEqual(["/of-manager/profile?user=andiegen", "_top"]);
+  });
+
+  it("F1: rejects traversal, query injection, 'me', and static /users/* segments in handle validation and ofUserQuery", async () => {
+    const get = vi.spyOn(relay, "get").mockResolvedValue({});
+    const me = { id: 1, username: "mycreator" };
+    for (const bad of ["", "  ", ".", "..", "../payouts/balances", "foo?bar=1", "a/b", "bad name", "a".repeat(65), "me", "ME", "list", "notifications", "links", "search", "performers-search", "chats", "stories"]) {
+      expect(isValidOfUserHandle(bad), bad).toBe(false);
+      expect(isOtherProfileUser(bad, me), bad).toBe(false);
+      const q = ofUserQuery("acct-1", bad);
+      expect(q.enabled, bad).toBe(false);
+      await expect(q.queryFn({})).rejects.toThrow("Invalid user");
+    }
+    expect(get).not.toHaveBeenCalled();
+    expect(isValidOfUserHandle("andie_gen-1.2")).toBe(true);
+    expect(isOtherProfileUser("andie_gen-1.2", me)).toBe(true);
+    expect(ofUserQuery("acct-1", "andie_gen-1.2").enabled).toBe(true);
+    get.mockRestore();
+  });
+
+  it("F2: foreign profile posts without author.id are marked non-owned (no edit/delete menu, proper like query)", async () => {
+    const doc = load("profile/index");
+    applyData(doc, "profile/index", {
+      profile: { user: { postsCount: 1 }, other: true, handle: "andiegen" },
+      profileUserId: "202",
+      profileUsername: "andiegen",
+      profileOwn: false,
+      posts: [{ id: 901, text: "Foreign post", postedAt: "2026-10-10T10:05:00", canToggleFavorite: true, canComment: true, media: [] }],
+    });
+    const row = doc.querySelector<HTMLElement>(".user_posts [data-oi-post='901']")!;
+    expect(row.dataset.oiAuthor).toBe("202");
+
+    const write = vi.fn(() => Promise.resolve({ isFavorite: true }));
+    const unbind = bindPostActions(doc, { me: "1", write, read: vi.fn(), refresh: vi.fn(), likes: vi.fn(), stats: null });
+    row.querySelector<HTMLButtonElement>(".b-post__tools__more button")!.click();
+    const actions = [...doc.querySelectorAll<HTMLElement>("[data-oi-post-menu] [data-oi-action]")].map((e) => e.dataset.oiAction);
+    expect(actions).toEqual(["copy", "report"]);
+    row.querySelector<HTMLButtonElement>(".set-favorite-btn")!.click();
+    await flush();
+    expect(write).toHaveBeenLastCalledWith("POST", "/api/of/v2/posts/901/like?author_id=202");
+    unbind();
+
+    applyData(doc, "profile/index", {
+      profile: { user: { postsCount: 1 }, other: true, handle: "andiegen" },
+      profileUserId: null,
+      profileUsername: "andiegen",
+      profileOwn: false,
+      posts: [{ id: 902, text: "Unknown id", postedAt: "2026-10-10T10:05:00", canToggleFavorite: true, canComment: true, media: [] }],
+    });
+    const fallbackRow = doc.querySelector<HTMLElement>(".user_posts [data-oi-post='902']")!;
+    expect(fallbackRow.dataset.oiAuthor).toBe("other");
+    const write2 = vi.fn(() => Promise.resolve({ isFavorite: true }));
+    const unbind2 = bindPostActions(doc, { me: "1", write: write2, read: vi.fn(), refresh: vi.fn(), likes: vi.fn(), stats: null });
+    fallbackRow.querySelector<HTMLButtonElement>(".set-favorite-btn")!.click();
+    await flush();
+    expect(write2).toHaveBeenLastCalledWith("POST", "/api/of/v2/posts/902/like");
+    unbind2();
+  });
+
+  it("F3: pending/error foreign profile hides owner controls and suppresses own promotions; other -> own identity resets cleanly", () => {
+    const doc = load("profile/index");
+    applyData(doc, "profile/index", {
+      profileOwn: false,
+      promotions: [{ id: 1, price: 3, message: "Creator promo", canClaim: true, isFinished: false }],
+      subscribePrice: 10,
+      me: { id: 1, name: "My Creator", username: "mycreator" },
+    });
+    expect(shown(doc, ".b-offer-join")).toEqual([]);
+    expect(shown(doc, "#content [data-oi-user-status]")).toEqual([]);
+    expect(shown(doc, "#content [data-oi-story-archive]")).toEqual([]);
+    expect(shown(doc, "#content a[href='/of-manager/settings/profile']")).toEqual([]);
+    expect(shown(doc, "#content .stories-list .b-story-item.m-create")).toEqual([]);
+
+    const idDoc = load("profile/index");
+    applyIdentity(
+      idDoc,
+      { id: 1, name: "My Creator", username: "mycreator", avatar: null, header: null, rawAbout: "Own bio" },
+      (u) => `/img?u=${u}`,
+      { id: 2, name: "Andie", username: "andiegen", avatar: "https://cdn.example/andie.jpg", header: "https://cdn.example/andie-h.jpg", rawAbout: "<b>Andie bold</b>" },
+    );
+    expect(idDoc.querySelector("#content img.b-profile__header__cover-img")?.getAttribute("src")).toBe("/img?u=https://cdn.example/andie-h.jpg");
+    expect(idDoc.querySelector("#content .b-profile__user img[data-oi-avatar]")).not.toBeNull();
+    applyIdentity(
+      idDoc,
+      { id: 1, name: "My Creator", username: "mycreator", avatar: null, header: null, rawAbout: "Own bio" },
+      (u) => `/img?u=${u}`,
+    );
+    expect(idDoc.querySelector<HTMLElement>("#content img.b-profile__header__cover-img")?.style.display).toBe("none");
+    expect(idDoc.querySelector("#content .b-profile__user img[data-oi-avatar]")).toBeNull();
+    expect(idDoc.querySelector("#content .b-profile__user [data-oi-avatar-remove]")).toBeNull();
+  });
+
+  it("F3: useOfProfileTarget waits for ofMe to settle before enabling ofUserQuery (no redundant query for ?user=<ownHandle>)", async () => {
+    let resolveMe!: (v: unknown) => void;
+    const mePromise = new Promise((r) => (resolveMe = r));
+    const get = vi.spyOn(relay, "get").mockImplementation((path: string) => {
+      if (path === "/api/of/v2/users/me") return mePromise;
+      return Promise.resolve({ id: 2, username: "andiegen" });
+    });
+
+    searchParamsValue = new URLSearchParams("user=mycreator");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const { result } = renderHook(() => useOfProfileTarget("acct-1", "/of-mirror/pages/profile/index.html"), { wrapper });
+    expect(get.mock.calls.map((c) => c[0])).toEqual(["/api/of/v2/users/me"]);
+    resolveMe({ id: 1, username: "mycreator" });
+    await waitFor(() => expect(result.current.ofMe?.username).toBe("mycreator"));
+    expect(result.current.viewingOther).toBe(false);
+    expect(get.mock.calls.map((c) => c[0])).toEqual(["/api/of/v2/users/me"]);
+    cleanup();
+
+    searchParamsValue = new URLSearchParams("user=andiegen");
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper2 = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc2 }, children);
+    const { result: r2 } = renderHook(() => useOfProfileTarget("acct-1", "/of-mirror/pages/profile/index.html"), { wrapper: wrapper2 });
+    await waitFor(() => expect(r2.current.targetUserQ.data?.username).toBe("andiegen"));
+    expect(get.mock.calls.map((c) => c[0])).toEqual(["/api/of/v2/users/me", "/api/of/v2/users/me", "/api/of/v2/users/andiegen"]);
+    cleanup();
+    searchParamsValue = new URLSearchParams();
+    get.mockRestore();
+  });
+
+  it("F4 & F8: foreign profile hides Go live, keeps sticky Edit profile hidden past 180px scroll, and restores cleanly", () => {
+    const doc = load("profile/index");
+    applyData(doc, "profile/index", {
+      profile: { user: { postsCount: 4 }, other: true, handle: "andiegen" },
+      profileOwn: false,
+    });
+    expect(shown(doc, "#content .stories-list .b-story-item.m-create")).toEqual([]);
+    const stickyEdit = doc.querySelector<HTMLElement>(".js-compact-sticky-header a[href='/of-manager/settings/profile'][data-oi-sticky-only]")!;
+    const stickyCopy = doc.querySelector<HTMLElement>(".js-compact-sticky-header [data-oi-copy-link][data-oi-sticky-only]")!;
+    expect(stickyEdit.hasAttribute("data-oi-other-hidden")).toBe(true);
+    expect(stickyEdit.getAttribute("style")).not.toContain("display:none;display:none");
+
+    const unbind = bindProfile(doc, { username: "andiegen", read: null, img: (u) => u });
+    Object.defineProperty(window, "scrollY", { configurable: true, value: STICKY_HEADER_PX + 50 });
+    window.dispatchEvent(new Event("scroll"));
+    expect(doc.querySelector(".js-compact-sticky-header")?.classList.contains("m-sticky")).toBe(true);
+    expect(stickyEdit.style.display).toBe("none");
+    expect(stickyCopy.style.display).toBe("");
+    unbind();
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 0 });
+
+    applyData(doc, "profile/index", {});
+    expect(stickyEdit.hasAttribute("data-oi-other-hidden")).toBe(false);
+  });
+
+  it("F14: pending/404 foreign profile keeps ?user=<handle> on /of-manager/profile/media tab link", () => {
+    const doc = load("profile/index");
+    applyData(doc, "profile/index", {
+      profileOwn: false,
+      profileUsername: "andiegen",
+    });
+    expect(doc.querySelector("#content a[href^='/of-manager/profile/media']")?.getAttribute("href")).toBe("/of-manager/profile/media?user=andiegen");
+    expect(doc.querySelector("#content a[href='/of-manager/profile?user=andiegen']")).not.toBeNull();
   });
 });

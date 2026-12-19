@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import badge_watch
+
+_OF_USER_SEGMENT = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def is_valid_of_user_segment(value: str) -> bool:
+    return value not in (".", "..") and bool(_OF_USER_SEGMENT.fullmatch(value))
 
 # OF marks a chat read on any first-page GET without an `id` cursor; Int64 max returns the newest page and leaves it unread.
 PEEK_CURSOR = 9223372036854775807
@@ -61,7 +68,10 @@ class ReadsMixin:
 
 
     def get_user(self, user_id_or_username: str | int) -> dict:
-        return self.get_json(f"{API_BASE}/users/{user_id_or_username}")
+        seg = str(user_id_or_username)
+        if not is_valid_of_user_segment(seg):
+            raise ValueError("invalid user")
+        return self.get_json(f"{API_BASE}/users/{seg}")
 
     def list_users(self, user_ids: list[str | int], *, view: str = "m") -> dict:
         if not user_ids:

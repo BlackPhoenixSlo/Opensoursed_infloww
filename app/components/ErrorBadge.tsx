@@ -40,8 +40,8 @@ export function useRecentErrors(enabled = true) {
   // The Top bar defers the first read ~1s so it doesn't compete with the chat-list fetch for relay threads on cold load.
   const q = useQuery<MergedErrors>({
     queryKey: ["app-errors", "recent"],
-    queryFn: async () => mergeErrors(
-      await perRelay((cellId) => relay.get<ErrorListResp>("/admin/errors?since_hours=24&limit=50", { cellId }))),
+    queryFn: async ({ signal }) => mergeErrors(
+      await perRelay((cellId, s) => relay.get<ErrorListResp>("/admin/errors?since_hours=24&limit=50", { cellId }, s), { signal })),
     enabled,
     refetchInterval: ssePoll(15 * 60_000, 5 * 60_000),
     refetchOnWindowFocus: false,
@@ -57,7 +57,7 @@ export function ErrorPanel({ className, onCleared }: { className?: string; onCle
   const chatterOnly = isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
   const clear = useMutation({
     mutationFn: async () => settleAll(
-      await perRelay((cellId) => relay.delete<{ ok: boolean; deleted: number }>("/admin/errors?since_hours=24", { cellId }))),
+      await perRelay((cellId) => relay.delete<{ ok: boolean; deleted: number }>("/admin/errors?since_hours=24", { cellId }), { timeoutMs: null })),
     onSuccess: () => {
       qc.setQueryData<MergedErrors>(["app-errors", "recent"], (prev) =>
         prev ? { ...prev, value: { ...prev.value, count: 0, list: [] } } : prev,

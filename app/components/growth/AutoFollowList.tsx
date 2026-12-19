@@ -6,6 +6,7 @@ import Link from "next/link";
 import { StickyNote } from "lucide-react";
 
 import { ExtraTag } from "@/components/ui/primitives";
+import { PartialCells } from "@/components/ui/PartialCells";
 import {
   EmptyState, IF_TABLE, IfButton, IfFilterFold, IfPager, IfRangePicker, IfSelect, IfSwitch, InflowwPageHeader,
   countActiveFilters, type IfOption,
@@ -88,10 +89,11 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
     return m;
   }, [stats.data]);
 
+  const partial = !!stats.data?.failedCells?.length;
   const rows = accounts
     .map((a) => ({ account: a, s: byId.get(a.id) ?? null }))
     .filter(({ account }) => creator === "all" || account.id === creator)
-    .filter(({ s }) => onFilter === "all" || (onFilter === "on") === !!s?.on);
+    .filter(({ s }) => onFilter === "all" || (s != null ? (onFilter === "on") === !!s.on : !partial && onFilter === "off"));
 
   const creators: IfOption[] = [
     { value: "all", label: "All creators" },
@@ -133,6 +135,7 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
         <IfButton className={RESET} onClick={() => { setCreator("all"); setOnFilter("all"); }}>Reset</IfButton>
       </div>
       {stats.isError && <div className="text-sm text-err">{errMsg(stats.error, "Could not load Auto-follow stats")}</div>}
+      <PartialCells cells={stats.data?.failedCells} className="text-xs" />
       {sw.isError && <div className="text-sm text-err">{errMsg(sw.error, "Could not switch Auto-follow")}</div>}
       <div className="overflow-x-auto">
         <table className={cn(IF_TABLE.table, "md:min-w-[880px]")}>
@@ -154,6 +157,7 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
               <tr><td colSpan={8}><EmptyState className="min-h-[400px]" /></td></tr>
             )}
             {rows.map(({ account, s }) => {
+              const missing = partial && !s;
               const on = !!s?.on;
               const label = account.nickname || account.id;
               const follow = accountPresentation(account, "follow");
@@ -171,17 +175,17 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
                       {label}
                     </span>
                   </td>
-                  <td className={IF_TABLE.td}>{s?.total ?? 0}</td>
-                  <td className={IF_TABLE.td}>{s?.today ?? 0}</td>
-                  <td className={IF_TABLE.td}>{s?.yesterday ?? 0}</td>
-                  <td className={IF_TABLE.td}>{s?.d7 ?? 0}</td>
-                  <td className={IF_TABLE.td}>{s?.d30 ?? 0}</td>
+                  <td className={IF_TABLE.td}>{missing ? "—" : (s?.total ?? 0)}</td>
+                  <td className={IF_TABLE.td}>{missing ? "—" : (s?.today ?? 0)}</td>
+                  <td className={IF_TABLE.td}>{missing ? "—" : (s?.yesterday ?? 0)}</td>
+                  <td className={IF_TABLE.td}>{missing ? "—" : (s?.d7 ?? 0)}</td>
+                  <td className={IF_TABLE.td}>{missing ? "—" : (s?.d30 ?? 0)}</td>
                   <td className={cn(IF_TABLE.td, "whitespace-nowrap")}>
                     <LastFollowed iso={s?.last_followed_at ?? null} />
                   </td>
                   <td className={cn(IF_TABLE.td, PIN_SHADOW, "sticky right-0 bg-bg")} onClick={(e) => e.stopPropagation()}>
                     <RowSwitch label={label} on={on} offReason={gap && !on ? gap : undefined}
-                      disabled={sw.isPending || stats.isLoading}
+                      disabled={sw.isPending || stats.isLoading || missing}
                       onChange={(enable) => sw.mutate({ accountId: account.id, enable })} />
                   </td>
                 </tr>

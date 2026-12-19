@@ -1,8 +1,13 @@
 "use client";
 
-import type { ImageFit } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth, type ImageFit } from "@/lib/mediaUrl";
 
 export type MirrorImg = (u: string, cssPx?: number, fit?: ImageFit) => string;
+
+export const mirrorImg =
+  (accountId: string | null | undefined): MirrorImg =>
+  (u, cssPx, fit) =>
+    proxyImage(u, accountId, null, cssPx ? thumbWidth(cssPx) : null, fit);
 
 
 export const elOf = (doc: Document) => (tag: string, cls = "", text?: string) => {

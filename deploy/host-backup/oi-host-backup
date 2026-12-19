@@ -5,6 +5,7 @@ import datetime as dt
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -34,6 +35,10 @@ CONFIG_FILES = (".env", "docker-compose.override.yml", "service/proxies.json")
 CONFIG_DIRS = ("service/secrets", "service/sessions")
 SMALL = 10 * 2**20
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,30}")
+
+
+def _burst(tps: str) -> str:
+    return str(max(1, math.ceil(float(tps))))
 
 
 def log(msg: str) -> None:
@@ -242,7 +247,7 @@ def daily(name: str) -> bool:
             if tar.wait() != 0:
                 raise subprocess.CalledProcessError(tar.returncode, "tar")
         rclone("copy", "--checksum", "--drive-chunk-size", CHUNK_SIZE,
-               "--tpslimit", TPSLIMIT, "--tpslimit-burst", TPSLIMIT,
+               "--tpslimit", TPSLIMIT, "--tpslimit-burst", _burst(TPSLIMIT),
                "--drive-pacer-min-sleep", PACER_MIN,
                "--retries", "15", "--low-level-retries", "20", "--retries-sleep", "30s",
                "--bwlimit", BWLIMIT, str(arc), dest)

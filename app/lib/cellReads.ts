@@ -1,5 +1,5 @@
 import type { FanInsights } from "@/hooks/useFanInsights";
-import { CELL_FANOUT_TIMEOUT_MS, eachCellSettled, withCellRead } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellIsDown, cellTimeoutSignal, eachCellSettled, timedOut, withCellRead } from "@/lib/cellMap";
 import { type CellPartial, revenueSubtotals, type RevenueSubtotal } from "@/lib/cellStats";
 import { type FanId } from "@/lib/fanId";
 import { codeOf, currencyOf, sameCurrencyParts, subtotalsOf, type Subtotal } from "@/lib/format";
@@ -86,23 +86,6 @@ export function mergeNewestFirst<R>(
 
 export const CELL_PAGE_LIMIT = 50;
 
-function combineSignal(outer: AbortSignal | undefined, timeoutMs: number): { signal: AbortSignal; clear: () => void } {
-  const ac = new AbortController();
-  const id = setTimeout(() => ac.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), timeoutMs);
-  const onOuter = () => ac.abort(outer?.reason);
-  if (outer) {
-    if (outer.aborted) ac.abort(outer.reason);
-    else outer.addEventListener("abort", onOuter, { once: true });
-  }
-  return {
-    signal: ac.signal,
-    clear: () => {
-      clearTimeout(id);
-      outer?.removeEventListener("abort", onOuter);
-    },
-  };
-}
-
 export async function pagedAcrossCells<R>(
   route: string, spec: PagedRoute<R>, qs: URLSearchParams, cursor: CellCursor | null, signal?: AbortSignal,
   ctx?: RelayContext,
@@ -116,9 +99,12 @@ export async function pagedAcrossCells<R>(
       const page = new URLSearchParams(qs);
       page.set("limit", String(limit));
       for (const [k, v] of Object.entries(positions[cell] ?? {})) page.set(k, v);
-      const t = combineSignal(signal, CELL_FANOUT_TIMEOUT_MS);
+      const t = cellTimeoutSignal(signal, CELL_FANOUT_TIMEOUT_MS);
       try {
-        const res = await relay.get<{ rows: R[]; next_before_id: number | null }>(`${route}?${page}`, { ...ctx, cellId: cell }, t.signal);
+        const res = await abortable(
+          relay.get<{ rows: R[]; next_before_id: number | null }>(`${route}?${page}`, { ...ctx, cellId: cell }, t.signal),
+          t.signal,
+        );
         return { cell, rows: res.rows ?? [], more: res.next_before_id != null };
       } finally {
         t.clear();
@@ -131,6 +117,7 @@ export async function pagedAcrossCells<R>(
     for (const [i, s] of settled.entries()) {
       if (s.status === "fulfilled") parts.push(s.value);
       else {
+        if (!cellIsDown(s.reason) && !timedOut(s.reason)) throw s.reason;
         failedCells.push(active[i]);
         if (firstError === undefined) firstError = s.reason;
       }
@@ -162,7 +149,7 @@ export interface ReportRevRow extends RevSums {
   day?: string | null; kind: string | null; total_cents: number; count: number;
   weekday?: number; hour?: number; by_kind?: (RevSums & { kind: string | null; total_cents: number; count: number })[];
 }
-export interface ReportRevResp<R extends ReportRevRow = ReportRevRow> {
+export interface ReportRevResp<R extends ReportRevRow = ReportRevRow> extends CellPartial {
   rows: R[]; history_missing_days?: number; currency?: string | null; subtotals?: RevenueSubtotal[];
 }
 

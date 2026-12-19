@@ -151,17 +151,20 @@ async def _ledger_facts(s, account_id: str, rules: list[dict],
             q = q.where(T.occurred_at >= start)
         if end is not None:
             q = q.where(T.occurred_at < end)
+        n_sums = len(_SUM_FIELDS)
         for fid, *vals in (await s.execute(q.group_by(T.fan_id))).all():
             facts = out.setdefault(int(fid), {})
-            for field, v in zip(_SUM_FIELDS, vals[:4]):
+            sums = vals[:n_sums]
+            highest, last_at, last_rev, last_ppv, last_tip = vals[n_sums:]
+            for field, v in zip(_SUM_FIELDS, sums):
                 facts[f"{field}:{scope}:{tf}"] = int(v or 0)
-            facts[f"highest_spend:{scope}:{tf}"] = int(vals[4] or 0)
+            facts[f"highest_spend:{scope}:{tf}"] = int(highest or 0)
             if tf == "all":
-                facts[f"last_purchase_at:{scope}"] = _days_ago(vals[5], now)
-                facts[f"last_ppv_purchased_at:{scope}"] = _days_ago(vals[7], now)
-                facts[f"last_tip_at:{scope}"] = _days_ago(vals[8], now)
+                facts[f"last_purchase_at:{scope}"] = _days_ago(last_at, now)
+                facts[f"last_ppv_purchased_at:{scope}"] = _days_ago(last_ppv, now)
+                facts[f"last_tip_at:{scope}"] = _days_ago(last_tip, now)
                 if scope == "creator":
-                    facts[_LAST_REVENUE] = vals[6]
+                    facts[_LAST_REVENUE] = last_rev
 
     for scope in sorted(last_scopes):
         rn = func.row_number().over(
@@ -364,6 +367,7 @@ async def _load_normalised_fans(account_id: str, rules_obj: dict, *,
                 .where(Message.account_id == str(account_id),
                        Message.direction == "out",
                        Message.mass_run_id.is_(None),
+                       Message.automation_kind.is_(None),
                        Message.is_unsent.is_(False))
                 .group_by(Message.fan_id)
             )).all()

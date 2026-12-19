@@ -7,14 +7,14 @@ import type { Period } from "@/lib/ofMirrorStatsPeriod";
 import type { PagedBody, Picks, StatsData } from "@/lib/ofMirrorStatsSources";
 import { add, at, dateOf, display, elOf, enable, isObj, level, moreAt, num, pickTabs, setClass, setText, swapIn, track, dayText } from "@/lib/ofMirrorStatsDom";
 import { fanCell, topItems } from "@/lib/ofMirrorStatsKit";
-import { avatarOf, type Fan } from "@/lib/ofMirrorAvatar";
+import { avatarOf, type Fan, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { FANS_FAN_TABS, fanSum } from "@/lib/ofMirrorStatsOverview";
 import { usd } from "@/lib/ofMirrorMoney";
 
 export interface FansCtx {
   picks: Picks;
   v2: boolean;
-  img?: (u: string) => string;
+  img?: MirrorImg;
 }
 
 const SUBS_COLUMN: Record<string, string> = { total: "Total duration", renew: "Renew date", new: "Subscription date" };

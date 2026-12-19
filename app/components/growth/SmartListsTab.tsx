@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { GrowthRailFrame } from "@/components/growth/GrowthFrame";
 import { useGrowthCreator } from "@/hooks/useAccounts";
 import { useAccountPlatform, useCapability } from "@/hooks/useCan";
+import { capsPending } from "@/lib/capabilityPresentation";
 import { DEFAULT_PLATFORM, platformRow, type AccountPlatform } from "@/lib/platformTable";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { copyPlatformName, aOrAn } from "@/lib/platform";
@@ -149,7 +150,11 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
   const platform = useAccountPlatform(accountId);
   const platformName = copyPlatformName(platform);
   const renewal = useCapability(accountId, "renewal_state");
-  const holds = fieldHolds(renewal.mode === "grey", platform);
+  const online = useCapability(accountId, "online_subscribers");
+  const holds = fieldHolds({
+    renewal_state: !capsPending(renewal) && renewal.mode !== "show",
+    online_subscribers: !capsPending(online) && online.mode !== "show",
+  }, platform);
   const listHost = platformRow(platform ?? DEFAULT_PLATFORM)?.label;
 
   const [draft, setDraft] = useState<Draft | null>(null);

@@ -10,6 +10,7 @@ vi.mock("@/contexts/UserContext", () => ({
 }));
 
 import ChattingStatsTable, { chattingKpis } from "@/components/stats/ChattingStatsTable";
+import { employeeExport } from "@/components/stats/employeeExport";
 import type { TimesheetRow } from "@/lib/shifts";
 import { type ChattingStatsRow } from "@/hooks/useStats";
 import { fmtReplyTime } from "@/lib/format";
@@ -306,5 +307,35 @@ describe("ChattingStatsTable", () => {
   it("formats response times", () => {
     expect([fmtReplyTime(null), fmtReplyTime(45.4), fmtReplyTime(185), fmtReplyTime(7620)])
       .toEqual(["—", "45s", "3m 05s", "2h 07m"]);
+  });
+
+  it("shows PartialCells and disables Export when prior-period or current chatting stats have failedCells", async () => {
+    const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).split("?")[0] === "/admin/stats/chatting-stats") {
+        const prior = new URL(String(url), "http://relay.test").searchParams.get("from") === PRIOR_FROM;
+        return jsonRes({
+          employees: prior ? [ROW] : [ROW],
+          attribution_fallback: null,
+          ...(prior ? { failedCells: ["s03"] } : {}),
+        });
+      }
+      return base(url);
+    });
+    renderWithProviders(<ChattingStatsTable from={FROM} to={TO} priorFrom={PRIOR_FROM} priorTo={PRIOR_TO} />);
+    await screen.findByText(/Partial data · s03 unavailable/);
+    expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
+  });
+
+  it("employeeExport throws naming failedCells instead of silently exporting partial data", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).startsWith("/admin/stats/chatting-stats")) {
+        return jsonRes({ series: [], by_employee: {}, failedCells: ["s03"] });
+      }
+      return jsonRes({ employees: [], failedCells: ["s04"] });
+    });
+    const run = employeeExport({ rows: [ROW], columns: [{ key: "sales_cents", label: "Sales" }], from: FROM, to: TO, chatterOnly: false });
+    await expect(run({ displays: ["day"], allFields: false, net: false, format: "csv" })).rejects.toThrow("s03");
+    await expect(run({ displays: ["creator"], allFields: false, net: false, format: "csv" })).rejects.toThrow("s04");
   });
 });

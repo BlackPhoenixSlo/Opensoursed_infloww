@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 
 from db.engine import get_session
 from db.models import (
-    Blacklist, Fan, FunnelResponder, FunnelState, List as ListModel, ListMember,
+    Account, Blacklist, Fan, FunnelResponder, FunnelState, List as ListModel, ListMember,
     MassRun, Message, NudgeState, ScheduledJob, SubscriberSnapshot, Transaction,
 )
 import of_pacing
@@ -570,6 +570,7 @@ def final_audience(
 
 AUTO_EXCLUDE_LIST_NAME = "Auto_Exclude"
 AUTO_EXCLUDE_ALT_LIST_NAME = "Auto_Exclude_B"
+AUTO_EXCLUDE_KIND = "auto_exclude"
 
 
 _LIST_PAGE = of_paging.LIST_PAGE
@@ -735,7 +736,7 @@ def _ensure_exclude_blocking(account_id: str, client, ids: set[int]) -> tuple[in
     if not truncated:
         stale = members - ids
         keep = members & ids
-        can_clear = callable(getattr(type(client), "clear_list", None))
+        can_clear = of_paging.can_clear_list(account_id, client)
         if aed.reconcile_mode(len(members), len(stale), len(keep), can_clear=can_clear) == "swap":
             alt_name = aed.alt_list_name(active_name, AUTO_EXCLUDE_LIST_NAME, AUTO_EXCLUDE_ALT_LIST_NAME)
             alt_id = int(_auto_exclude_list_id_blocking(client, alt_name))
@@ -871,6 +872,45 @@ def _schedule_auto_exclude_refresh(account_id: str, client):
     return t
 
 
+async def _load_ae_active(account_id: str) -> str:
+    async with get_session() as s:
+        name = (await s.execute(
+            select(ListModel.name).where(
+                ListModel.account_id == account_id,
+                ListModel.kind == AUTO_EXCLUDE_KIND,
+            )
+        )).scalars().first()
+    if name in (AUTO_EXCLUDE_LIST_NAME, AUTO_EXCLUDE_ALT_LIST_NAME):
+        return name
+    return AUTO_EXCLUDE_LIST_NAME
+
+
+async def _save_ae_active(account_id: str, name: str, of_list_id: int) -> None:
+    now = datetime.utcnow()
+    async with get_session() as s:
+        if await s.get(Account, account_id) is None:
+            return
+        row = (await s.execute(
+            select(ListModel).where(
+                ListModel.account_id == account_id,
+                ListModel.kind == AUTO_EXCLUDE_KIND,
+            )
+        )).scalars().first()
+        if row is None:
+            s.add(ListModel(
+                account_id=account_id,
+                of_list_id=int(of_list_id),
+                name=name,
+                kind=AUTO_EXCLUDE_KIND,
+                is_system=True,
+                synced_at=now,
+            ))
+        else:
+            row.name = name
+            row.of_list_id = int(of_list_id)
+            row.synced_at = now
+
+
 async def ensure_exclude_list(
     account_id: str,
     ids: Iterable[int],
@@ -886,8 +926,18 @@ async def ensure_exclude_list(
         import automation_executor as ax
         c = await asyncio.to_thread(ax._make_client, account_id)
     aid = str(account_id)
+    if aid not in _ae_active:
+        _ae_active[aid] = await _load_ae_active(aid)
+    prev_active = _ae_active[aid]
     with claim.preparing() if claim is not None else contextlib.nullcontext():
         list_id, refresh = await asyncio.to_thread(_ensure_exclude_blocking, aid, c, idset)
+    cur_active = _ae_active.get(aid, AUTO_EXCLUDE_LIST_NAME)
+    if cur_active != prev_active:
+        try:
+            await _save_ae_active(aid, cur_active, list_id)
+        except Exception:
+            _ae_active[aid] = prev_active
+            raise
     if refresh:
         _schedule_auto_exclude_refresh(aid, c)
     log.info("auto_exclude synced account=%s list=%s ids=%d",

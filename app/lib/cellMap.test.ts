@@ -547,4 +547,56 @@ describe("single-Creator audit", () => {
       resetCellFlagForTests();
     }
   });
+
+  it("perRelay with timeoutMs: null does not abort slow writes/exports past CELL_FANOUT_TIMEOUT_MS", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.appendChild(meta);
+    resetCellFlagForTests();
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(relay, "get").mockResolvedValue({ ...MAP, control: "s01" });
+      let finish!: (v: string) => void;
+      const slow = new Promise<string>((r) => { finish = r; });
+      const signals: (AbortSignal | undefined)[] = [];
+      const pending = perRelay((cellId, signal) => {
+        signals.push(signal);
+        return cellId === "s03" ? slow : Promise.resolve(`ok:${cellId}`);
+      }, { timeoutMs: null });
+      await vi.advanceTimersByTimeAsync(CELL_FANOUT_TIMEOUT_MS + 5_000);
+      finish("ok:s03");
+      const parts = await pending;
+      expect(parts.every((p) => p.ok)).toBe(true);
+      expect(signals.every((s) => s === undefined)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      meta.remove();
+      resetCellFlagForTests();
+    }
+  });
+
+  it("perRelay forwards outer signal abort and rejects with AbortError", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.appendChild(meta);
+    resetCellFlagForTests();
+    try {
+      vi.spyOn(relay, "get").mockResolvedValue({ ...MAP, control: "s01" });
+      const ac = new AbortController();
+      const received: (AbortSignal | undefined)[] = [];
+      const pending = perRelay((_cellId, signal) => {
+        received.push(signal);
+        return new Promise<string>(() => {});
+      }, { signal: ac.signal });
+      await Promise.resolve();
+      await Promise.resolve();
+      ac.abort(new DOMException("cancelled", "AbortError"));
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      expect(received.length).toBeGreaterThan(0);
+      expect(received.every((s) => s?.aborted)).toBe(true);
+    } finally {
+      meta.remove();
+      resetCellFlagForTests();
+    }
+  });
 });

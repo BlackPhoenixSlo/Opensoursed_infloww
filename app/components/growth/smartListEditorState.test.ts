@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   EDITOR_PRESETS, EMPTY_RULE, ENUM_VALUES, FIELD_DEFS, buildRules, failureOf, fieldHolds, initEditor, opsFor, rulesHold, rulesReducer, rulesValid, saveRefusal, validateRule,
-  type Action, type EditorState, type FieldHolds, type RuleUI,
+  type Action, type CapabilityHolds, type EditorState, type FieldHolds, type RuleUI,
 } from "@/components/growth/smartListEditorState";
 import type { SmartField, SmartPreview } from "@/hooks/useSmartLists";
 import type { AccountPlatform } from "@/lib/platformTable";
@@ -209,38 +209,45 @@ describe("rulesValid / saveRefusal / buildRules", () => {
 });
 
 const RENEWAL = "platform_lacks:renewal_state";
+const ONLINE = "platform_lacks:online_subscribers";
 
 describe("fieldHolds / rulesHold", () => {
-  it.each<[string, boolean, AccountPlatform | null, FieldHolds]>([
-    ["available renewal state holds nothing", false, "onlyfans", {}],
-    ["renewal state held on Fanvue", true, "fanvue", {
+  it.each<[string, CapabilityHolds, AccountPlatform | null, FieldHolds]>([
+    ["available capabilities hold nothing", { renewal_state: false, online_subscribers: false }, "onlyfans", {}],
+    ["renewal state held on Fanvue", { renewal_state: true }, "fanvue", {
       renew: { code: RENEWAL, reason: "Auto-renew: not on Fanvue" },
       expires_at: { code: RENEWAL, reason: "Subscription expires: not on Fanvue" },
     }],
-    ["renewal state held on Fansly", true, "fansly", {
+    ["renewal and online held on Fansly", { renewal_state: true, online_subscribers: true }, "fansly", {
+      last_online_at: { code: ONLINE, reason: "Last seen online: not on Fansly" },
       renew: { code: RENEWAL, reason: "Auto-renew: not on Fansly" },
       expires_at: { code: RENEWAL, reason: "Subscription expires: not on Fansly" },
     }],
-    ["renewal state held, platform unknown", true, null, {
+    ["online held alone on Fanvue", { online_subscribers: true }, "fanvue", {
+      last_online_at: { code: ONLINE, reason: "Last seen online: not on Fanvue" },
+    }],
+    ["capabilities held, platform unknown", { renewal_state: true, online_subscribers: true }, null, {
+      last_online_at: { code: ONLINE, reason: "Last seen online: not on this platform" },
       renew: { code: RENEWAL, reason: "Auto-renew: not on this platform" },
       expires_at: { code: RENEWAL, reason: "Subscription expires: not on this platform" },
     }],
-  ])("%s", (_, renewalHeld, platform, want) => {
-    expect(fieldHolds(renewalHeld, platform)).toEqual(want);
+  ])("%s", (_, caps, platform, want) => {
+    expect(fieldHolds(caps, platform)).toEqual(want);
   });
 
-  const held = fieldHolds(true, "fanvue");
+  const held = fieldHolds({ renewal_state: true, online_subscribers: true }, "fanvue");
   it.each<[string, SmartField[], string | null]>([
     ["no rows", [], null],
     ["free fields only", ["status", "tag"], null],
     ["the first held field names the reason", ["status", "expires_at", "renew"], "Subscription expires: not on Fanvue"],
     ["auto-renew alone", ["renew"], "Auto-renew: not on Fanvue"],
+    ["last seen online alone", ["last_online_at"], "Last seen online: not on Fanvue"],
   ])("rulesHold: %s", (_, fields, want) => {
     expect(rulesHold(fields.map((field) => ({ field })), held)?.reason ?? null).toBe(want);
   });
 
   it("nothing held: no row is held", () => {
-    expect(rulesHold([{ field: "renew" }, { field: "expires_at" }], {})).toBeNull();
+    expect(rulesHold([{ field: "renew" }, { field: "expires_at" }, { field: "last_online_at" }], {})).toBeNull();
   });
 });
 

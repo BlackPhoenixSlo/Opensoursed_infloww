@@ -223,6 +223,20 @@ describe("AutoFollowList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Auto-Follow" }));
     expect(await screen.findByTestId("af-row-a1")).toBeTruthy();
   });
+
+  it("renders PartialCells and shows em-dash + disabled switch for rows missing from partial stats", async () => {
+    relayGet.mockImplementation((path: string) => {
+      if (String(path).startsWith("/admin/auto-follow/stats")) {
+        return Promise.resolve({ rows: [STATS.rows[0]], failedCells: ["s03"] });
+      }
+      return Promise.resolve({});
+    });
+    mount();
+    expect(await screen.findByText(/Partial data · s03 unavailable/)).toBeTruthy();
+    const row2 = screen.getByTestId("af-row-a2");
+    expect(within(row2).getAllByText("—")).toHaveLength(5);
+    expect(within(row2).getByRole("switch", { name: "Auto-follow Bella" })).toBeDisabled();
+  });
 });
 
 describe("Auto-follow copy names the Creator's platform", () => {

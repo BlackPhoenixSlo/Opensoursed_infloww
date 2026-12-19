@@ -318,6 +318,12 @@ describe("Cell mode: useAppliedSettings + useFlags keeps Control's leak_tracker 
     const { result } = renderHooks(wrapper);
     await waitFor(() => expect(result.current.settings.data?.preferences.report_tz).toBe("UTC"));
     expect(result.current.settings.isError).toBe(false);
+    expect(result.current.settings.isLoadingError).toBe(false);
+    expect(result.current.settings.isSuccess).toBe(true);
+    expect(result.current.settings.status).toBe("success");
+    expect(result.current.settings.failureCount).toBe(0);
+    expect(result.current.settings.failureReason).toBeNull();
+    expect(result.current.settings.dataUpdatedAt).toBeGreaterThan(0);
     expect(result.current.flags?.leak_tracker).toBe(true);
   });
 

@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import Link from "next/link";
 
 import { PartialCells } from "@/components/ui/PartialCells";
@@ -15,21 +15,12 @@ import CustomsPane from "./CustomsPane";
 import {
   customsPaneReducer, fanKey, handoffText, initialCustomsPane, initialReopenLedger, isFailed,
   mayReopen, pullTicket, reopenLedger, rowKey,
-  type Brief, type ContextMsg, type Failed, type OrderLines, type Pane, type PaneRow, type PullNotice,
+  type Brief, type ContextMsg, type Failed, type OrderLines, type Pane, type PullNotice,
 } from "./customsPaneReducer";
-
-interface UntrackedRow {
-  account_id: string;
-  account_name: string;
-  qualifying_tips: number;
-  biggest_cents: number;
-}
-
-interface CustomRow extends PaneRow {
-  order_count?: number;
-  lifetime_spend_cents: number;
-  chat_href: string;
-}
+import {
+  buildClearPayload, customsTabReducer, INITIAL_CUSTOMS_TAB,
+  type Busy, type CustomRow, type UntrackedRow,
+} from "./customsTabState";
 
 function waited(iso: string | null): { label: string; hours: number } {
   if (!iso) return { label: "unknown", hours: 0 };
@@ -47,11 +38,6 @@ async function lookup<T>(path: string, q: URLSearchParams): Promise<T | Failed> 
   } catch (e) {
     return { error: e instanceof Error ? e.message : "lookup failed" };
   }
-}
-
-interface Busy {
-  key: string;
-  fan: string;
 }
 
 // Owed lives in fans.customs_owed_at: the OF-nickname marker was rewritten by the chat engines within a minute. One clear settles every order of the fan.
@@ -335,23 +321,15 @@ const PULL_NOTICE: Record<PullNotice, string> = {
 };
 
 export default function CustomsTab() {
-  const [rows, setRows] = useState<CustomRow[] | null>(null);
-  const [untracked, setUntracked] = useState<UntrackedRow[]>([]);
-  const [failedCells, setFailedCells] = useState<string[] | undefined>(undefined);
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState<Busy | null>(null);
+  const [state, dispatch] = useReducer(customsTabReducer, INITIAL_CUSTOMS_TAB);
+  const { rows, untracked, failedCells, err, busy } = state;
 
   const load = useCallback(async () => {
     try {
       const res = await acrossCellsPartial<CustomsResp<CustomRow, UntrackedRow>>("/admin/customs", mergeCustoms);
-      setRows(res.customs || []);
-      setUntracked(res.untracked || []);
-      setFailedCells(res.failedCells);
-      setErr(null);
+      dispatch({ type: "loadOk", rows: res.customs || [], untracked: res.untracked || [], failedCells: res.failedCells });
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "failed to load");
-      setRows([]);
-      setFailedCells(undefined);
+      dispatch({ type: "loadErr", err: e instanceof Error ? e.message : "failed to load" });
     }
   }, []);
 
@@ -361,23 +339,14 @@ export default function CustomsTab() {
 
   const clear = useCallback(
     async (r: CustomRow): Promise<boolean> => {
-      setBusy({ key: rowKey(r), fan: fanKey(r) });
+      dispatch({ type: "clearStart", busy: { key: rowKey(r), fan: fanKey(r) } });
       try {
-        await relay.post("/admin/customs/clear", {
-          account_id: r.account_id,
-          fan_id: r.fan_id,
-        }, { cellAccountId: r.account_id });
-        setRows((prev) =>
-          (prev || []).filter(
-            (x) => !(x.account_id === r.account_id && x.fan_id === r.fan_id),
-          ),
-        );
+        await relay.post("/admin/customs/clear", buildClearPayload(r), { cellAccountId: r.account_id });
+        dispatch({ type: "clearOk", accountId: r.account_id, fanId: r.fan_id });
         return true;
       } catch (e) {
-        setErr(e instanceof Error ? e.message : "failed to clear");
+        dispatch({ type: "clearErr", err: e instanceof Error ? e.message : "failed to clear" });
         return false;
-      } finally {
-        setBusy(null);
       }
     },
     [],

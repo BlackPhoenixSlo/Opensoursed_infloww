@@ -358,6 +358,9 @@ async def case_run_config_fill_blocks_the_bot_lane_on_a_jev_only_rule():
         assert any(s == {wcfi_bot.FORBIDS_AI_FIELD: SNEAKY} for s, _ in fake.calls) is has_keys, fake.calls
 
 
+def case_scene_choice_lists_every_scene_plus_none():
+    assert list(pa.SCENE_Q["criteria"]) == list(pa.SCENE_LINES) + ["none"]
+
 
 def case_scene_bar_and_wording_are_the_shipping_report_line():
     pin = json.loads((Path(__file__).parent / "wcfi_signals_pin.json").read_text())["scene"]

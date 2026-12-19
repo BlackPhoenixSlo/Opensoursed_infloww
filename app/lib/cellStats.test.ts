@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { controlCell, forgetCellMap, loadCellMap, refreshCellMap } from "./cellMap";
 import type { CellMap } from "./cellInbox";
-import { acrossCells, acrossCellsPartial, mergePerEmployee, mergePerModel, mergeReferrals, oneOrAcrossCellsPartial } from "./cellStats";
+import { acrossCells, acrossCellsPartial, failedCellsOfPages, mergePerEmployee, mergePerModel, mergeReferrals, oneOrAcrossCellsPartial } from "./cellStats";
 import { mergeReportRevenue, type ReportRevResp, type ReportRevRow } from "@/lib/cellReads";
 import { relay, RelayError } from "./relay";
 import type { PerEmployeeRow, PerModelRow } from "@/hooks/useStats";
@@ -253,6 +253,28 @@ describe("acrossCellsPartial", () => {
       return Promise.reject(new RelayError(503, "unavailable"));
     }) as typeof relay.get);
     await expect(acrossCellsPartial<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue)).rejects.toThrow(RelayError);
+  });
+
+  it.each([401, 403, 409])("Cell mode: re-throws %i refusal instead of degrading to failedCells", async (status) => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      if (ctx?.cellId === "s03") return Promise.reject(new RelayError(status, { error: "refused" }));
+      return Promise.resolve({ rows: [kind("tip", 300, 240)] });
+    }) as typeof relay.get);
+    await expect(acrossCellsPartial<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue)).rejects.toMatchObject({ status });
+  });
+
+  it("oneOrAcrossCellsPartial respects timeoutMs on single-account reads", async () => {
+    vi.spyOn(relay, "get").mockImplementation((() => new Promise(() => {})) as typeof relay.get);
+    await expect(oneOrAcrossCellsPartial<ReportRevResp>("/admin/stats/revenue", "10", mergeReportRevenue, { timeoutMs: 20 }))
+      .rejects.toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("failedCellsOfPages deduplicates failedCells across pages", () => {
+    expect(failedCellsOfPages(undefined)).toEqual([]);
+    expect(failedCellsOfPages([{ failedCells: ["s03", "s02"] }, {}, { failedCells: ["s03", "s04"] }]))
+      .toEqual(["s03", "s02", "s04"]);
   });
 });
 

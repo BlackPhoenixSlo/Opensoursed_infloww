@@ -2,7 +2,7 @@
 
 
 import type { OFChatItem, OFMessage, OFUserMini, VaultAiFields, VaultList, VaultMedia, VaultMediaResp } from "@/lib/relay";
-import type { OfMe } from "@/lib/ofMe";
+import { isValidOfUserHandle, type OfMe } from "@/lib/ofMe";
 import { message } from "@/lib/ofMirrorWrites";
 import { pageRows, rowsOf } from "@/lib/ofMirrorPaging";
 import type { GalleryData, GalleryTab } from "@/lib/ofMirrorThread";
@@ -52,6 +52,7 @@ export interface MirrorData {
   profileMedia?: MediaPost[];
   profileMediaStatus?: string | null;
   profile?: MirrorProfile;
+  profileUserId?: string | null;
   profileUsername?: string | null;
   profileOwn?: boolean;
   profileSubscribed?: boolean;
@@ -164,6 +165,7 @@ export function mirrorDataOf(inputs: MirrorDataInputs): MirrorData {
   const fan = (opened && chatUser(opened)) ?? chatRows?.find((c) => sameId(c.withUser.id, chat))?.withUser ?? null;
   const status = (r: { isError: boolean; error: unknown; isPending: boolean }) => (r.isError ? message(r.error) : r.isPending ? null : undefined);
   const people = parts.includes("subscribers") ? subscribers : list ? members : lists;
+  const otherHandle = viewingOther && isValidOfUserHandle(profileHandle) ? profileHandle!.trim() : null;
   return {
     chat,
     list,
@@ -208,8 +210,9 @@ export function mirrorDataOf(inputs: MirrorDataInputs): MirrorData {
     postsMore: morePages(posts),
     profileMedia: photoPosts && videoPosts ? [...photoPosts.map((p) => ({ ...p, _kind: "photo" as const })), ...videoPosts.map((p) => ({ ...p, _kind: "video" as const }))] : undefined,
     profileMediaStatus: !profileBase ? profileUserStatus : photos.isError ? message(photos.error) : videos.isError ? message(videos.error) : photos.isPending || videos.isPending ? null : undefined,
-    profile: profileUser ? { user: profileUser as ProfileUser, labels: viewingOther ? [] : rowsOf<PostLabel>(labels.data), highlights: rowsOf<Highlight>(highlights.data), other: viewingOther || undefined, handle: viewingOther ? (profileHandle ?? profileUser.username ?? null) : null } : undefined,
-    profileUsername: profileUser?.username ?? null,
+    profile: profileUser ? { user: profileUser as ProfileUser, labels: viewingOther ? [] : rowsOf<PostLabel>(labels.data), highlights: rowsOf<Highlight>(highlights.data), other: viewingOther || undefined, handle: viewingOther ? (otherHandle ?? profileUser.username ?? null) : null } : undefined,
+    profileUserId: profileUser?.id != null ? String(profileUser.id) : null,
+    profileUsername: profileUser?.username ?? otherHandle,
     profileOwn: !viewingOther,
     profileSubscribed: !!profileUser?.subscribedBy,
     bookmarks: rowsOf<MirrorPost>(bookmarks.data),

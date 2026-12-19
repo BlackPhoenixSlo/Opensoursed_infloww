@@ -88,13 +88,13 @@ function NotificationsCard() {
   const { accountId } = useFanvueCreator();
   const reads = useFanvueReads(accountId);
   const q = useQuery(fanvueQuery(reads, accountId, "notifications", { limit: 5, include_counts: 1 }));
-  const feedCounts = q.data?.counts;
+  const feedCounts = q.isSuccess ? q.data?.counts : undefined;
   const count = useQuery({
     ...fanvueQuery(reads, accountId, "notificationCount"),
-    enabled: !!accountId && !q.isPending && !feedCounts,
+    enabled: !!accountId && q.isSuccess && !feedCounts,
   });
-  const badge = useManagerControl("/home#unread", { refusal: refusalOf(feedCounts ? null : count.error) });
-  const unread = feedCounts ? feedCounts.all : count.error ? undefined : count.data?.all;
+  const badge = useManagerControl("/home#unread", { refusal: refusalOf(feedCounts ? null : q.error ?? count.error) });
+  const unread = feedCounts ? feedCounts.all : q.isError || count.error ? undefined : count.data?.all;
   return (
     <IfCard title="Notifications" className="lg:col-span-2" extra={badge && (badge.greyed ? (
       <span className="relative inline-flex">

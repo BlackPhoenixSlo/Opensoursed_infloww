@@ -35,8 +35,8 @@ export default function ManagedAgencyKeysCard() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const merged = mergeKeyStatus(await perRelay((cellId) => relay.get<{ agencies: AgencyKeyStatus[] }>(
-        "/admin/users/llm-key-status", { cellId },
+      const merged = mergeKeyStatus(await perRelay((cellId, s) => relay.get<{ agencies: AgencyKeyStatus[] }>(
+        "/admin/users/llm-key-status", { cellId }, s,
       )));
       setRoster(merged);
     } catch (err) {

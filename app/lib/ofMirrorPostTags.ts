@@ -2,8 +2,7 @@
 
 
 import { toChoice, type TaggedFriendUser } from "@/lib/relay";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
-import { avatarOf } from "@/lib/ofMirrorAvatar";
+import { avatarOf, mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { plain } from "@/lib/ofMirrorData";
 import { fill, make, own } from "@/lib/ofMirrorDom";
 import { closeMenu, ORDER_GROUP, showMenu, type MenuGroup } from "@/lib/ofMirrorMenu";
@@ -25,7 +24,7 @@ export const LIST_ROW = "label.b-rows-lists__item";
 const TAGS = "/api/of/v2/posts/tagged-friend-users?limit=50&offset=0";
 const NEW_LABEL = ".b-rows-lists__modal__add-list-btn";
 
-export function applyTagRows(doc: Document, items: TaggedFriendUser[], picked: number[], img?: (u: string) => string): void {
+export function applyTagRows(doc: Document, items: TaggedFriendUser[], picked: number[], img?: MirrorImg): void {
   const examples = [...(doc.querySelector(".modal.show") ?? doc).querySelectorAll<HTMLElement>(`${LIST_ROW}:not([data-oi-user])`)];
   if (!examples.length) return;
   const rows = items.map((item) => {
@@ -145,7 +144,7 @@ export function bindTags(doc: Document, ctx: TagContext, update: (patch: Partial
   const { handlers, tagItems } = ctx;
   const view = ctx.tagView ?? tagViewOf(new URLSearchParams());
   const picked = () => (picks ? picks.ids() : draftOf(ctx).tagged_users);
-  const undo = own(() => applyTagRows(doc, (handlers && tagItems) || [], picked(), (u) => proxyImage(u, ctx.accountId, null, thumbWidth(36), "cover")));
+  const undo = own(() => applyTagRows(doc, (handlers && tagItems) || [], picked(), mirrorImg(ctx.accountId)));
   const undoEmpty = view.tab === "forms" && handlers && tagItems && !tagItems.length ? applyFormsEmpty(doc, !!view.q) : () => {};
   const modal = doc.querySelector<HTMLElement>(".modal.show");
   const header = modal?.querySelector<HTMLElement>(".modal-header");

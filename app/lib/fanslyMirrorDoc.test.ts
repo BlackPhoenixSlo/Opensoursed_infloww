@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { FANSLY_LIGHT_CLASS, FANSLY_CHROME_STYLE_ID, prepareFanslyDoc } from "./fanslyMirrorDoc";
+import { thumbWidth } from "./mediaUrl";
 
 const PAGE = `<!doctype html><html class="bright-theme"><head><title>x</title></head><body>
 <div class="left-side" data-oi-nav><a href="/fansly-manager/home">Home</a></div>
@@ -62,8 +63,7 @@ describe("prepareFanslyDoc", () => {
     expect(avatarSrc).toMatch(/^\/img\?/);
     expect(avatarParams.get("u")).toBe(A.avatar);
     expect(avatarParams.get("account_id")).toBe("fa");
-    expect(Number(avatarParams.get("w"))).toBeGreaterThanOrEqual(160);
-    expect(Number(avatarParams.get("w"))).toBeLessThanOrEqual(320);
+    expect(avatarParams.get("w")).toBe(String(thumbWidth(136)));
     expect(avatarParams.get("fit")).toBe("cover");
 
     const bg = ($(doc, "[data-oi-banner]") as HTMLElement).style.backgroundImage;
@@ -72,7 +72,7 @@ describe("prepareFanslyDoc", () => {
     expect(bannerUrl).toMatch(/^\/img\?/);
     expect(bannerParams.get("u")).toBe(A.header);
     expect(bannerParams.get("account_id")).toBe("fa");
-    expect(Number(bannerParams.get("w"))).toBe(960);
+    expect(bannerParams.get("w")).toBe(String(thumbWidth(780)));
     expect(bannerParams.get("fit")).toBeNull();
   });
 

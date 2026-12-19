@@ -316,7 +316,7 @@ def case_rules_refusal_table():
         ({"field": "last_active_days", "op": "<=", "value": 7}, None),
         ({"field": "last_message_sent_at", "op": "within_last", "value": 7}, None),
         ({"field": "has_messaged_us", "op": "==", "value": "no"}, None),
-        ({"field": "ignored_ppvs", "op": ">=", "value": 3}, None),
+        ({"field": "ignored_ppvs", "op": ">=", "value": 3}, "platform_lacks:purchase_linkage"),
         ({"field": "last_message_received_at", "op": "within_last", "value": 7}, None),
         ({"field": "last_manual_message_at", "op": "within_last", "value": 7}, None),
         ({"field": "unreplied", "op": "==", "value": "yes"}, None),
@@ -325,6 +325,11 @@ def case_rules_refusal_table():
     for rule, want in rows:
         assert R.rules_refusal(platforms.FANSLY, _rules(rule)) == want, (rule, want)
         assert R.rules_refusal(platforms.ONLYFANS, _rules(rule)) is None, rule
+    ignored = _rules({"field": "ignored_ppvs", "op": ">=", "value": 3})
+    assert R.rules_refusal(platforms.ONLYFANS, ignored) is None
+    assert R.rules_refusal(platforms.FANVUE, ignored) is None
+    assert R.rules_refusal(platforms.FANSLY, ignored) == "platform_lacks:purchase_linkage"
+    assert R.rules_refusal(platforms.PRIVACY, ignored) == "platform_lacks:purchase_linkage"
 
 
 def case_rules_refusal_names_the_first_refused_rule():

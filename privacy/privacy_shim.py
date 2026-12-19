@@ -150,7 +150,6 @@ class PrivacyShimClient(PrivacyClient):
         "is_forward", "rf_guest", "rf_partner", "accept_consent")}
     MAX_ROOM_PAGES = 50
     MESSAGE_PAGE = 10
-    LIST_ADD_BATCH = 100
     SENT_AT_MAX = 4096
     LIST_ADD_BATCH = 100
 

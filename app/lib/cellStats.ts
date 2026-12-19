@@ -1,7 +1,7 @@
 import type { ReferralsResp } from "@/hooks/useReferrals";
 import type { EmployeeSalesPoint, PerEmployeeResp, PerEmployeeRow, PerModelResp } from "@/hooks/useStats";
 import { cellMode } from "@/lib/cellFlag";
-import { CELL_FANOUT_TIMEOUT_MS, eachCell, eachCellSettled } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellTimeoutSignal, eachCell, eachCellSettled } from "@/lib/cellMap";
 import { mergeSubtotals, subtotalsOf, type Subtotal } from "@/lib/format";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -13,14 +13,21 @@ export function partialCellsLabel(cells: string[]): string {
   return `Partial data · ${cells.join(", ")} unavailable`;
 }
 
-type CellOptions = RelayContext & { exclude?: boolean; timeoutMs?: number };
+export function failedCellsOfPages(pages?: readonly CellPartial[]): string[] {
+  if (!pages?.length) return [];
+  const seen = new Set<string>();
+  for (const p of pages) for (const c of p.failedCells ?? []) seen.add(c);
+  return [...seen];
+}
+
+type CellOptions = RelayContext & { exclude?: boolean; timeoutMs?: number; signal?: AbortSignal };
 
 export function acrossCells<T>(path: string, merge: (parts: T[]) => T,
-  options?: CellOptions): Promise<T> {
-  const { exclude, timeoutMs: _timeoutMs, ...ctx } = options ?? {};
-  if (!cellMode()) return relay.get<T>(path, options && ctx);
+  options?: Omit<CellOptions, "timeoutMs">): Promise<T> {
+  const { exclude, signal, ...ctx } = options ?? {};
+  if (!cellMode()) return signal ? relay.get<T>(path, ctx, signal) : relay.get<T>(path, options && ctx);
   return eachCell(
-    (cellId, signal) => relay.get<T>(path, { ...ctx, cellId }, signal), { exclude },
+    (cellId, cellSignal) => relay.get<T>(path, { ...ctx, cellId }, cellSignal), { exclude, signal },
   ).then(merge);
 }
 
@@ -34,14 +41,16 @@ export type RevenueSubtotal = Subtotal & { net_cents?: number };
 
 export function acrossCellsPartial<T extends object>(path: string, merge: (parts: T[]) => T,
   options?: CellOptions): Promise<T & CellPartial> {
-  const { exclude, timeoutMs, ...ctx } = options ?? {};
-  if (!cellMode()) return relay.get<T>(path, options && ctx);
+  const { exclude, timeoutMs, signal, ...ctx } = options ?? {};
+  if (!cellMode()) return signal ? relay.get<T>(path, ctx, signal) : relay.get<T>(path, options && ctx);
   return eachCellSettled(
-    (cellId, signal) => relay.get<T>(path, { ...ctx, cellId }, signal),
-    { exclude, timeoutMs: timeoutMs ?? (exclude ? undefined : CELL_FANOUT_TIMEOUT_MS) },
+    (cellId, cellSignal) => relay.get<T>(path, { ...ctx, cellId }, cellSignal),
+    { exclude, timeoutMs: timeoutMs ?? (exclude ? undefined : CELL_FANOUT_TIMEOUT_MS), signal },
   ).then((results) => {
     const values = results.flatMap((r) => r.ok ? [r.value] : []);
     const failed = results.filter((r) => !r.ok);
+    const hard = failed.find((r) => !r.down && !r.late);
+    if (hard) throw hard.error;
     if (!values.length && failed.length) throw failed[0].error;
     const merged = merge(values);
     return failed.length ? { ...merged, failedCells: failed.map((r) => r.cell) } : merged;
@@ -58,8 +67,10 @@ export function oneOrAcrossCellsPartial<T extends object>(
   path: string, account: string | null | undefined, merge: (parts: T[]) => T, options?: CellOptions,
 ): Promise<T & CellPartial> {
   if (account) {
-    const { exclude: _e, timeoutMs: _t, ...ctx } = options ?? {};
-    return relay.get<T>(path, options && ctx);
+    const { exclude: _e, timeoutMs, signal, ...ctx } = options ?? {};
+    if (timeoutMs == null) return signal ? relay.get<T>(path, ctx, signal) : relay.get<T>(path, options && ctx);
+    const t = cellTimeoutSignal(signal, timeoutMs);
+    return abortable(relay.get<T>(path, ctx, t.signal), t.signal).finally(t.clear);
   }
   return acrossCellsPartial(path, merge, options);
 }

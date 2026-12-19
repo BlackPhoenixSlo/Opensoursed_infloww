@@ -18,6 +18,9 @@ import {
 } from "@/lib/cellUpdating";
 import type { WaitCause } from "@/lib/perfSpans";
 import { heldAccounts, holdExpiry, holdReducer, inboxReads, INITIAL_HOLD, type HoldAction, type HoldState } from "@/lib/streamHold";
+import { abortable } from "@/lib/screenBundle";
+
+export { abortable };
 
 // Never persisted: a revoke bumps grant_gen, and a stale copy would key the inbox to the pre-revoke cache.
 let map: CellMap | null = null;
@@ -65,10 +68,39 @@ export function loadCellMap(): Promise<CellMap> {
 
 export const CELL_FANOUT_TIMEOUT_MS = 8_000;
 
-function paintTimer(ms = CELL_PAINT_MS) {
+export function cellTimeoutSignal(outer: AbortSignal | undefined, ms: number): { signal: AbortSignal; clear: () => void; timedOut: () => boolean };
+export function cellTimeoutSignal(outer: AbortSignal | undefined, ms: number | null | undefined): { signal: AbortSignal | undefined; clear: () => void; timedOut: () => boolean };
+export function cellTimeoutSignal(
+  outer: AbortSignal | undefined, ms: number | null | undefined,
+): { signal: AbortSignal | undefined; clear: () => void; timedOut: () => boolean } {
+  if (ms == null) return { signal: outer, clear: () => {}, timedOut: () => false };
   const ac = new AbortController();
-  const id = setTimeout(() => ac.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), ms);
-  return { signal: ac.signal, clear: () => clearTimeout(id) };
+  if (outer?.aborted) {
+    ac.abort(outer.reason);
+    return { signal: ac.signal, clear: () => {}, timedOut: () => false };
+  }
+  let late = false;
+  const id = setTimeout(() => {
+    late = true;
+    ac.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+  }, ms);
+  const onOuter = () => {
+    clearTimeout(id);
+    ac.abort(outer?.reason);
+  };
+  outer?.addEventListener("abort", onOuter, { once: true });
+  return {
+    signal: ac.signal,
+    clear: () => {
+      clearTimeout(id);
+      outer?.removeEventListener("abort", onOuter);
+    },
+    timedOut: () => late,
+  };
+}
+
+function paintTimer(ms = CELL_PAINT_MS) {
+  return cellTimeoutSignal(undefined, ms);
 }
 
 export function refreshCellMap(stale = false): Promise<CellMap> {
@@ -400,7 +432,7 @@ async function downIfNotLive(cell: string): Promise<void> {
   if (!ready) noteOutcome(cell, true, scope);
 }
 
-const timedOut = (e: unknown) => (e as Error | null)?.name === "TimeoutError";
+export const timedOut = (e: unknown) => (e as Error | null)?.name === "TimeoutError";
 
 function noteVerdict(cell: string, verdict: CellVerdict, scope = cellScopeToken()): boolean {
   if (verdict === "down") return noteOutcome(cell, true, scope);
@@ -699,12 +731,24 @@ export async function controlCell(): Promise<string | null> {
   return cellMode() ? (await loadCellMap()).control ?? null : null;
 }
 
-export async function perRelay<T>(read: (cellId: string | null, signal?: AbortSignal) => Promise<T>): Promise<RelayPart<T>[]> {
-  const m = cellMode() ? await loadCellMap() : null;
-  return settleReads(m ? relaysOf(m) : [null], m?.control ?? null, read, m ? CELL_FANOUT_TIMEOUT_MS : undefined);
+export interface PerRelayOptions {
+  timeoutMs?: number | null;
+  signal?: AbortSignal;
 }
 
-export async function creatorAndControl<T>(accountId: string, read: (cellId: string | null, signal?: AbortSignal) => Promise<T>,
+export async function perRelay<T>(
+  read: (cellId: string | null, signal?: AbortSignal) => Promise<T>,
+  opts?: PerRelayOptions,
+): Promise<RelayPart<T>[]> {
+  const m = cellMode() ? await loadCellMap() : null;
+  const timeoutMs = opts?.timeoutMs === undefined ? (m ? CELL_FANOUT_TIMEOUT_MS : null) : opts.timeoutMs;
+  return settleReads(m ? relaysOf(m) : [null], m?.control ?? null, read, { timeoutMs, signal: opts?.signal });
+}
+
+export async function creatorAndControl<T>(
+  accountId: string,
+  read: (cellId: string | null, signal?: AbortSignal) => Promise<T>,
+  opts?: PerRelayOptions,
 ): Promise<RelayPart<T>[]> {
   let m = await loadCellMap();
   let placed = m.accounts.find((a) => a.account_id === accountId)?.cell ?? null;
@@ -714,28 +758,34 @@ export async function creatorAndControl<T>(accountId: string, read: (cellId: str
   }
   const control = m.control ?? null;
   const cells = [...new Set([placed, control].filter((c): c is string => !!c))];
-  const parts = await settleReads(cells, control, read, CELL_FANOUT_TIMEOUT_MS);
+  const timeoutMs = opts?.timeoutMs === undefined ? CELL_FANOUT_TIMEOUT_MS : opts.timeoutMs;
+  const parts = await settleReads(cells, control, read, { timeoutMs, signal: opts?.signal });
   if (!placed) {
     parts.push({ cell: "unknown", control: false, ok: false, error: new Error(`Creator ${accountId} is not in the Cell map`) });
   }
   return parts;
 }
 
-export function perCreatorCell<T>(read: (cellId: string | null, signal?: AbortSignal) => Promise<T>): Promise<RelayPart<T>[]> {
-  return withCellRead((cells) => settleReads(cells, null, read, CELL_FANOUT_TIMEOUT_MS));
+export function perCreatorCell<T>(
+  read: (cellId: string | null, signal?: AbortSignal) => Promise<T>,
+  opts?: PerRelayOptions,
+): Promise<RelayPart<T>[]> {
+  const timeoutMs = opts?.timeoutMs === undefined ? CELL_FANOUT_TIMEOUT_MS : opts.timeoutMs;
+  return withCellRead((cells) => settleReads(cells, null, read, { timeoutMs, signal: opts?.signal }));
 }
 
 async function settleReads<T>(cells: (string | null)[], controlCell: string | null,
-  read: (cellId: string | null, signal?: AbortSignal) => Promise<T>, timeoutMs?: number,
+  read: (cellId: string | null, signal?: AbortSignal) => Promise<T>, opts?: PerRelayOptions,
 ): Promise<RelayPart<T>[]> {
   const settled = await Promise.allSettled(cells.map(async (cell) => {
-    const pt = timeoutMs != null ? paintTimer(timeoutMs) : undefined;
+    const t = cellTimeoutSignal(opts?.signal, opts?.timeoutMs);
     try {
-      return await abortable(read(cell, pt?.signal), pt?.signal);
+      return await abortable(read(cell, t.signal), t.signal);
     } finally {
-      pt?.clear();
+      t.clear();
     }
   }));
+  if (opts?.signal?.aborted) throw opts.signal.reason;
   return settled.map((s, i) => {
     const cell = cells[i];
     const control = cell === controlCell;
@@ -759,30 +809,31 @@ type CellRead<T> = (cell: string, signal?: AbortSignal) => Promise<T>;
 
 export function eachCellSettled<T>(
   read: CellRead<T>,
-  { exclude = false, timeoutMs }: { exclude?: boolean; timeoutMs?: number } = {},
+  { exclude = false, timeoutMs, signal }: { exclude?: boolean; timeoutMs?: number; signal?: AbortSignal } = {},
 ) {
   return withCellRead((cells, token) => Promise.all(cells.map(async (cell) => {
-    const pt = exclude || timeoutMs != null ? paintTimer(timeoutMs ?? CELL_PAINT_MS) : undefined;
-    const paint = pt?.signal;
+    const cap = exclude || timeoutMs != null ? (timeoutMs ?? CELL_PAINT_MS) : null;
+    const t = cellTimeoutSignal(signal, cap);
     const watch = controlWatch([cellWaitKey(cell)]);
     try {
-      const value = await abortable(read(cell, paint), paint);
+      const value = await abortable(read(cell, t.signal), t.signal);
       noteOutcome(cell, false, token);
       return { cell, ok: true as const, value };
     } catch (error) {
-      const late = paint?.aborted === true;
+      if (signal?.aborted) throw error;
+      const late = t.timedOut();
       const down = !late && cellIsDown(error);
       if (!late) noteVerdict(cell, cellVerdict({ down, timedOut: timedOut(error), controlWait: watch.waited() }), token);
       return { cell, ok: false as const, down, late, error };
     } finally {
-      pt?.clear();
+      t.clear();
       watch.end();
     }
   })));
 }
 
-export async function eachCell<T>(read: CellRead<T>, { exclude = false }: { exclude?: boolean } = {}): Promise<T[]> {
-  const settled = await eachCellSettled(read, { exclude });
+export async function eachCell<T>(read: CellRead<T>, { exclude = false, signal }: { exclude?: boolean; signal?: AbortSignal } = {}): Promise<T[]> {
+  const settled = await eachCellSettled(read, { exclude, signal });
   const ok = settled.flatMap((s) => s.ok ? [s.value] : []);
   const failed = settled.filter((s) => !s.ok);
   const hard = failed.find((s) => !exclude || (!s.down && !s.late));
@@ -812,15 +863,6 @@ export function cellBundle(m: CellMap, cell: string, accounts: readonly string[]
     }
   }
   return abortable(f, signal);
-}
-
-function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return p;
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) return reject(signal.reason);
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    p.then(resolve, reject);
-  });
 }
 
 export async function firstPageFlight(accountId: string, waitMs: number, signal?: AbortSignal): Promise<unknown> {

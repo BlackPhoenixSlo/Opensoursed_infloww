@@ -6,6 +6,7 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { reportQuery, type ReportQueryParams } from "@/hooks/reportQuery";
 import { cellMode } from "@/lib/cellFlag";
 import { type CellCursor, PAID_MESSAGES, pagedAcrossCells } from "@/lib/cellReads";
+import type { CellPartial } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 
@@ -47,12 +48,11 @@ export interface PaidMessageRow {
   unsent_reason?: string | null;
 }
 
-export interface PaidMessagesPage {
+export interface PaidMessagesPage extends CellPartial {
   rows: PaidMessageRow[];
   next_before_id: number | null;
   next_before_sent_at: string | null;
   next?: CellCursor | null;
-  failedCells?: string[];
 }
 
 export interface PaidMessagesCursor {

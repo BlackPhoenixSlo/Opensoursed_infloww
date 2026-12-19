@@ -97,6 +97,7 @@ export function useAccounts() {
         // A granted watcher goes to `watchers`, never a Creator roster.
         watchers: chatterRows.filter((a): a is WatcherAccount => a.role === "watcher"),
         ...(staleAccounts.length ? { staleAccounts } : {}),
+        ...(chatterQ.data?.partial ? { partial: true } : {}),
       };
     },
     [chatterRows, chatterQ.data, chatterQ.isError],

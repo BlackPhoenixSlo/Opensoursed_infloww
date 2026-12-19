@@ -17,7 +17,7 @@ import { setIconName } from "@/lib/ofMirrorThread";
 import { ELSEWHERE } from "@/lib/ofMirrorTooltip";
 import { asHandoff, HANDOFF_TITLE, reportHandoffUrl } from "@/lib/ofMirrorHandoffs";
 import { message, modalButton, note, NOT_YET, openModal, SELECT_MODEL } from "@/lib/ofMirrorWrites";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import {
   DISCOUNT_PERIODS, discountPercents, discountShown, discountSummary, MIN_DISCOUNT, months, offListDiscount, putFanDiscount, wasSubscriber,
 } from "@/lib/fanDiscount";
@@ -90,7 +90,7 @@ export interface ChatToolsContext {
   back: string;
   navigate(href: string, toast?: string): void;
   copy(text: string): Promise<void>;
-  img(url: string): string;
+  img: MirrorImg;
 }
 
 const TOOL = "[data-oi-tool]";
@@ -546,7 +546,7 @@ export function useOfChatTools(frameRef: RefObject<HTMLIFrameElement | null>, sr
         back,
         navigate: frameNavigate(frameRef, (href) => router.push(href)),
         copy: (text) => copyTextOrThrow(text, doc),
-        img: (u) => proxyImage(u, accountId, null, thumbWidth(50), "cover"),
+        img: mirrorImg(accountId),
       });
     };
     if (frame.contentDocument?.readyState === "complete") bind();

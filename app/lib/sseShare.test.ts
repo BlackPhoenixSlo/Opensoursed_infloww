@@ -880,4 +880,50 @@ describe("eventBus multi-window shared SSE leader", () => {
     expect(live()).toHaveLength(1);
     expect(live()[0].url).toContain("scope=all");
   });
+
+  it("Cell mode: post-unwatch deferred setScope reconnects on identity confirmation and mid-session suspend does not stall", async () => {
+    vi.resetModules();
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.appendChild(meta);
+    const cellFlag = await import("./cellFlag");
+    cellFlag.resetCellFlagForTests();
+    const relayMod = await import("./relay");
+    const identity = await import("./perfIdentity");
+    const reset = await import("./identityReset");
+    const events = await import("./events");
+    opened.push({ events, identity, reset });
+    const getSpy = vi.spyOn(relayMod.relay, "get").mockResolvedValue({
+      actor: "chatter:c1", grant_gen: 1, placement_gen: 1, cells: ["s02"], control: "s01",
+      accounts: [{ platform: "onlyfans", account_id: "10", cell: "s02" }],
+    });
+
+    try {
+      identity.setPerfIdentity("chatter", "c1", null, true);
+      events.eventBus.setScope("all");
+      await tick(60);
+      const initialCount = FakeEventSource.all.length;
+      expect(initialCount).toBeGreaterThan(0);
+
+      events.eventBus.unwatch();
+      identity.suspendSseIdentity();
+      events.eventBus.setScope("all");
+      await tick(60);
+      expect(FakeEventSource.all).toHaveLength(initialCount);
+
+      identity.setPerfIdentity("chatter", "c1", null, true);
+      await tick(60);
+      expect(FakeEventSource.all.length).toBeGreaterThan(initialCount);
+      expect(live().length).toBeGreaterThan(0);
+
+      identity.suspendSseIdentity();
+      events.eventBus.setScope("model:10");
+      await tick(60);
+      expect(live().length).toBeGreaterThan(0);
+    } finally {
+      getSpy.mockRestore();
+      meta.remove();
+      cellFlag.resetCellFlagForTests();
+    }
+  });
 });

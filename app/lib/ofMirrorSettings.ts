@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay } from "@/lib/relay";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { floatLabel, objectOf } from "@/lib/ofMirrorDom";
 import { applyAccount, applyEmailFrequency, applyMessaging, applySecurity } from "@/lib/ofMirrorSettingsPages";
 import { drawLinks, LISTS } from "@/lib/ofMirrorProfileLinks";
@@ -271,7 +271,7 @@ function watermarkText(doc: Document, _base: string, data: SettingsData): void {
 
 interface PageExtra {
   sources: SettingsSource[];
-  apply(doc: Document, base: string, data: SettingsData, img: (url: string) => string, writable: boolean): void;
+  apply(doc: Document, base: string, data: SettingsData, img: MirrorImg, writable: boolean): void;
 }
 const ACCOUNT: PageExtra = { sources: [], apply: applyAccount };
 const PAGE_EXTRAS: Record<string, PageExtra> = {
@@ -298,7 +298,7 @@ function settingsRead(doc: Document): void {
 }
 const extraFor = (base: string): PageExtra | null => (Object.hasOwn(PAGE_EXTRAS, base) ? PAGE_EXTRAS[base] : base.startsWith("account/") ? ACCOUNT : null);
 
-export function applyPageExtras(doc: Document, page: string, data: SettingsData, writable: boolean, img: (url: string) => string = (u) => u): void {
+export function applyPageExtras(doc: Document, page: string, data: SettingsData, writable: boolean, img: MirrorImg = (u) => u): void {
   const base = page.replace(/\/state-[^/]+$/, "");
   extraFor(base)?.apply(doc, base, data, img, writable);
 }
@@ -355,7 +355,7 @@ export function useOfSettings(frameRef: RefObject<HTMLIFrameElement | null>, src
       if (!doc?.body) return;
       applyLayout(doc, root);
       applySettings(doc, page, data);
-      applyPageExtras(doc, page, data, newWrites, (u) => proxyImage(u, accountId, null, thumbWidth(300)));
+      applyPageExtras(doc, page, data, newWrites, mirrorImg(accountId));
     };
     if (frame.contentDocument?.readyState === "complete") apply();
     frame.addEventListener("load", apply);

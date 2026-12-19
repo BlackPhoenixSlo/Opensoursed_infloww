@@ -57,17 +57,28 @@ const NUMERIC_OPS: SmartOp[] = [">=", "<=", ">", "<", "==", "!=", "between"];
 export type FieldHold = { reason: string; code: string };
 export type FieldHolds = Partial<Record<SmartField, FieldHold>>;
 
+export type CapabilityHolds = { renewal_state?: boolean; online_subscribers?: boolean };
+
+const FIELD_CAP: Partial<Record<SmartField, keyof CapabilityHolds>> = {
+  renew: "renewal_state",
+  expires_at: "renewal_state",
+  last_online_at: "online_subscribers",
+};
+
 const FIELD_LACK: Partial<Record<SmartField, string>> = {
   renew: "platform_lacks:renewal_state",
   expires_at: "platform_lacks:renewal_state",
+  last_online_at: "platform_lacks:online_subscribers",
 };
 
-export function fieldHolds(renewalHeld: boolean, platform: AccountPlatform | null): FieldHolds {
-  if (!renewalHeld) return {};
+export function fieldHolds(held: CapabilityHolds, platform: AccountPlatform | null): FieldHolds {
   const out: FieldHolds = {};
   for (const f of FIELD_DEFS) {
+    const cap = FIELD_CAP[f.field];
     const code = FIELD_LACK[f.field];
-    if (code) out[f.field] = { code, reason: platformRefusalText(`${f.label}: not on this platform`, platform) };
+    if (cap && code && held[cap]) {
+      out[f.field] = { code, reason: platformRefusalText(`${f.label}: not on this platform`, platform) };
+    }
   }
   return out;
 }

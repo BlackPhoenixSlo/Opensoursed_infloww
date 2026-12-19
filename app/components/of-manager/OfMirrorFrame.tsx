@@ -2,9 +2,10 @@
 
 
 import { useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ScopeOverride, useScope } from "@/contexts/ScopeContext";
+import { isProfileSrc } from "@/lib/ofMe";
 import { useAccountLabel } from "@/hooks/useAccounts";
 import { useOfChat } from "@/lib/ofMirrorChat";
 import { useOfCollections } from "@/lib/ofMirrorCollections";
@@ -44,9 +45,12 @@ const NEW_POST_SRC = /^\/of-mirror\/pages\/new-post\//;
 
 export function OfMirrorFrame({ src, title }: { src: string; title: string }) {
   const standIn = useStandIn(src);
+  const params = useSearchParams();
+  const isProfile = isProfileSrc(src);
+  const frameKey = isProfile ? `${src}|${params.get("user")?.trim() ?? ""}` : src;
   return (
     <ScopeOverride accountId={standIn}>
-      <Frame src={src} title={title} standIn={standIn} />
+      <Frame key={isProfile ? frameKey : undefined} frameKey={frameKey} src={src} title={title} standIn={standIn} />
     </ScopeOverride>
   );
 }
@@ -61,7 +65,7 @@ function StandInHint({ accountId }: { accountId: string }) {
   );
 }
 
-function Frame({ src, title, standIn }: { src: string; title: string; standIn: string | null }) {
+function Frame({ frameKey, src, title, standIn }: { frameKey: string; src: string; title: string; standIn: string | null }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const router = useRouter();
   const { setScope } = useScope();
@@ -135,7 +139,7 @@ function Frame({ src, title, standIn }: { src: string; title: string; standIn: s
     <div className="flex flex-col h-chat">
       {standIn && <StandInHint accountId={standIn} />}
       {/* key: fresh frame per page, so Back stays one step per page; one tree with or without the hint, so the stand-in arriving does not remount it */}
-      <iframe key={src} ref={ref} src={src} title={title} className={`block w-full flex-1 min-w-0 min-h-0 border-0 ${dark ? "bg-[#161618]" : "bg-white"}`} />
+      <iframe key={frameKey} ref={ref} src={src} title={title} className={`block w-full flex-1 min-w-0 min-h-0 border-0 ${dark ? "bg-[#161618]" : "bg-white"}`} />
     </div>
   );
 }

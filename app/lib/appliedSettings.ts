@@ -90,11 +90,11 @@ export function useAppliedSettings() {
   return useMemo(() => {
     if (!controlRead) return { ...q, leakTrackerPending: false };
     if (!q.data && q.isError && cellIsDown(q.error) && control.data) {
-      return { ...q, data: control.data, isError: false, error: null, isSuccess: true, status: "success" as const, leakTrackerPending: false };
+      return { ...control, refetch: q.refetch, leakTrackerPending: false };
     }
     if (!q.data || !data || data === q.data) return { ...q, leakTrackerPending };
     return { ...q, data, leakTrackerPending };
-  }, [controlRead, q, data, control.data, leakTrackerPending]);
+  }, [controlRead, q, data, control, leakTrackerPending]);
 }
 
 export function useAppliedSettingsAfterMount(enabled: boolean): { settings?: AppliedSettings; failed: boolean; retry: () => void; key: string } {

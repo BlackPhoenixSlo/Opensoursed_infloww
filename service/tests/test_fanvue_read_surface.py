@@ -1380,5 +1380,58 @@ def case_a_failed_refresh_leaves_the_floor_open_for_an_immediate_retry():
     assert now["all"] == was["all"] + 1, (was, now)
 
 
+def case_inline_counts_cancelled_leader_and_joiner_do_not_bypass_count_fence():
+    import relay_cache
+    import relay_coalesce
+    import server
+    from starlette.requests import Request
+
+    req = Request({"type": "http", "method": "GET", "path": "/api/of/v2/users/notifications",
+                   "headers": [(b"x-account-id", A.encode())], "query_string": b""})
+    client = fanvue_backend.get_client(A).api
+    real = client.transport
+
+    async def run_once(reseed: dict | None) -> None:
+        gated = _GatedFirst(real, "/v1/notifications")
+        relay_cache.invalidate("notifications", A)
+        relay_cache.invalidate("notifications_count", A)
+        token = server._request_ctx.set(req)
+        client.transport = gated
+        try:
+            leader = asyncio.create_task(
+                server._notifications_read(A, 5, 0, None, None, False, include_counts=True)
+            )
+            assert await asyncio.to_thread(gated.held.wait, 5)
+            leader.cancel()
+            try:
+                await leader
+            except asyncio.CancelledError:
+                pass
+            relay_cache.invalidate("notifications_count", A)
+            if reseed is not None:
+                relay_cache.put("notifications_count", A, (), reseed, ttl_seconds=30.0)
+            hits_before = relay_coalesce.stats()["coalesced_hits"].get("notifications", 0)
+            joiner = asyncio.create_task(
+                server._notifications_read(A, 5, 0, None, None, False, include_counts=True)
+            )
+            deadline = time.monotonic() + 5
+            while relay_coalesce.stats()["coalesced_hits"].get("notifications", 0) == hits_before:
+                assert time.monotonic() < deadline, "joiner did not coalesce onto leader flight"
+                await asyncio.sleep(0.005)
+            gated.gate.set()
+            await joiner
+            assert relay_cache.peek_fresh("notifications_count", A, ()) == reseed, \
+                relay_cache.peek_fresh("notifications_count", A, ())
+        finally:
+            gated.gate.set()
+            client.transport = real
+            server._request_ctx.reset(token)
+            relay_cache.invalidate("notifications", A)
+            relay_cache.invalidate("notifications_count", A)
+
+    asyncio.run(run_once(None))
+    asyncio.run(run_once({**COUNT, "all": COUNT["all"] + 99}))
+
+
 if __name__ == "__main__":
     _harness.run()

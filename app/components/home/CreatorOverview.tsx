@@ -47,7 +47,7 @@ const REFUNDS_COL = statCol("refunds");
 
 export default function CreatorOverview({
   ids, view, totalCents, buckets, prior, growthNow, totalGrowth, trendPoints, chanPick, setChanPick,
-  channelLines, from, to, net, buildExport, perModel, visibleCreators, colKeys,
+  channelLines, from, to, net, buildExport, exportDisabled = false, perModel, visibleCreators, colKeys,
   setColKeys, retryCols, aeCols, orderedCols, colCtx, grossCents, netLedger, chargebacksCents, chargebacksView, referralsGap,
   referralsShown, cur, others,
 }: {
@@ -58,6 +58,7 @@ export default function CreatorOverview({
   chanPick: Set<Chan>; setChanPick: (next: Set<Chan>) => void;
   channelLines: ((typeof CHANNELS)[number] & { points: Point[] })[];
   from: string | null; to: string | null; net: boolean; buildExport: (c: ExportChoice) => Promise<Section[]>;
+  exportDisabled?: boolean;
   perModel: { isPending: boolean; isError: boolean }; visibleCreators: PerModelRow[];
   colKeys: string[]; setColKeys: ((next: string[]) => void) | null;
   retryCols?: (() => void) | null;
@@ -230,7 +231,7 @@ export default function CreatorOverview({
         </h2>
         <CustomMetricsPill keys={colKeys} onChange={setColKeys} onRetry={retryCols} aeOn={aeCols} />
         <ExportMenu fileName={`creator-reports_${from ?? ""}_${to ?? ""}`} sheet="Creator reports"
-          displays={["total", "day"]} fields net={net} build={buildExport} className="self-start" />
+          displays={["total", "day"]} fields net={net} build={buildExport} disabled={exportDisabled} className="self-start" />
       </div>
 
       <ul aria-label="Creator statistics cards" className="grid grid-cols-2 gap-2 md:flex md:flex-row md:gap-0 mb-4">

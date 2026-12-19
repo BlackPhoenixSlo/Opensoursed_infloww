@@ -317,3 +317,14 @@ def test_daily_paces_rclone_upload(env):
     assert "--tpslimit-burst" in copy_cmd and copy_cmd[copy_cmd.index("--tpslimit-burst") + 1] == "2"
     assert "--drive-pacer-min-sleep" in copy_cmd and copy_cmd[copy_cmd.index("--drive-pacer-min-sleep") + 1] == "200ms"
     assert "--low-level-retries" in copy_cmd and copy_cmd[copy_cmd.index("--low-level-retries") + 1] == "20"
+
+
+def test_daily_fractional_tpslimit_uses_integer_burst(env):
+    tmp, _, e = env
+    log_file = tmp / "rclone.log"
+    r = run({**e, "FAKE_RCLONE_LOG": str(log_file), "OI_HB_TPSLIMIT": "0.5"}, "daily", "pub")
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = [json.loads(line) for line in log_file.read_text().splitlines()]
+    copy_cmd = next(c for c in calls if c[0] == "copy")
+    assert copy_cmd[copy_cmd.index("--tpslimit") + 1] == "0.5"
+    assert copy_cmd[copy_cmd.index("--tpslimit-burst") + 1] == "1"

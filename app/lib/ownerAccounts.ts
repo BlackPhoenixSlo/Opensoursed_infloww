@@ -12,6 +12,7 @@ export interface AccountsResp {
   active_account_id: string | null;
   watchers?: WatcherAccount[];
   staleAccounts?: string[];
+  partial?: boolean;
 }
 
 type CellRoster = AccountsResp & { cellRoster: { scope: string; answers: Record<string, AccountsResp> } };
@@ -58,7 +59,12 @@ async function cellsRoster(ctx?: QueryFunctionContext): Promise<AccountsResp> {
       });
     }
     const staleAccounts = m.accounts.flatMap((a) => heard.has(a.cell) ? [] : [a.account_id]);
-    return { accounts: [...byId.values()], watchers: [...watchers.values()], active_account_id: active, staleAccounts, cellRoster: { scope, answers } };
+    const partial = results.some((r) => !r.ok);
+    return {
+      accounts: [...byId.values()], watchers: [...watchers.values()], active_account_id: active, staleAccounts,
+      ...(partial ? { partial: true } : {}),
+      cellRoster: { scope, answers },
+    };
   }
 }
 

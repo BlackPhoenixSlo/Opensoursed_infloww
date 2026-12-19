@@ -118,13 +118,14 @@ function postDate(el: Element, id: unknown, username: string | null | undefined,
   a.removeAttribute("title");
 }
 
-export function applyPosts(doc: Document, posts: MirrorPost[], img: (u: string) => string, username?: string | null, more?: MorePages, own = true, subscribed = false) {
+export function applyPosts(doc: Document, posts: MirrorPost[], img: MirrorImg, username?: string | null, more?: MorePages, own = true, subscribed = false, authorId?: string | null) {
   const rows = [...doc.querySelectorAll<HTMLElement>(".user_posts .vue-recycle-scroller__item-view")].filter((r) => r.querySelector("div.b-post"));
   if (!rows.length) return;
   const els = postRows(doc, rows[0], posts, img, () => ({ own, subscribed }));
   els.forEach((el, i) => {
     postDate(el, posts[i].id, username, own);
     if (!own) {
+      if (!el.dataset.oiAuthor) el.dataset.oiAuthor = authorId || "other";
       el.querySelector(".b-post__labels-controls")?.remove();
       sendTip(el.querySelector(".b-post__tools__item.m-with-text-button button"));
       el.querySelector("div.b-post")?.classList.remove("m-from-me");
@@ -136,7 +137,7 @@ export function applyPosts(doc: Document, posts: MirrorPost[], img: (u: string) 
   if (more && wall && posts.length) applyMore(doc, wall, more);
 }
 
-function authoredRows(doc: Document, tpl: Element, posts: MirrorPost[], authors: Record<string, OFUserMini>, img: (u: string) => string, me?: string, copyLink = false) {
+function authoredRows(doc: Document, tpl: Element, posts: MirrorPost[], authors: Record<string, OFUserMini>, img: MirrorImg, me?: string, copyLink = false) {
   const authorOf = (p: MirrorPost) => (p.author?.id != null && authors[String(p.author.id)]) || p.author;
   const ownPost = (p: MirrorPost) => me !== undefined && p.author?.id != null && String(p.author.id) === me;
   const els = postRows(doc, doc.importNode(tpl, true), posts, img, (p) => ({ own: ownPost(p), subscribed: !!(authorOf(p) as { subscribedBy?: unknown } | undefined)?.subscribedBy }));
@@ -207,7 +208,7 @@ export function applyFeedStatus(doc: Document, error: string | null, feed = HOME
   if (error !== null) text.style.color = "#ff4545";
 }
 
-export function applyHome(doc: Document, posts: MirrorPost[], authors: Record<string, OFUserMini>, tpl: Element, img: (u: string) => string, me?: string, more?: MorePages) {
+export function applyHome(doc: Document, posts: MirrorPost[], authors: Record<string, OFUserMini>, tpl: Element, img: MirrorImg, me?: string, more?: MorePages) {
   const feed = doc.querySelector(HOME_FEED);
   const empty = feed?.querySelector<HTMLElement>(":scope > .empty-message");
   if (!feed || !empty || !posts.length) return;
@@ -223,7 +224,7 @@ export interface ColumnPosts {
   more?: MorePages;
 }
 
-export function applyColumnPosts(doc: Document, { posts, tpl, me, authors = {}, more }: ColumnPosts, img: (u: string) => string) {
+export function applyColumnPosts(doc: Document, { posts, tpl, me, authors = {}, more }: ColumnPosts, img: MirrorImg) {
   const body = doc.querySelector(COLUMN_FEED);
   const empty = body?.querySelector<HTMLElement>(":scope > .empty-message");
   const scroller = body?.querySelector(":scope > .vue-recycle-scroller > .vue-recycle-scroller__item-wrapper");

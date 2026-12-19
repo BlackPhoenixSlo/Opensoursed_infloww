@@ -32,6 +32,7 @@ vi.mock("@/components/shell/PlatformGate", () => ({ default: () => null, Platfor
 
 import BootSkeleton from "@/components/shell/BootSkeleton";
 import AppShell, { fullAppShell } from "@/components/shell/AppShell";
+import * as nav from "@/lib/nav";
 import { useContext } from "react";
 import { AllPlatformsContext } from "@/lib/platform";
 import { settled } from "@/test-utils";
@@ -528,6 +529,44 @@ describe("AppShell on OF Manager from lg up: Infloww's icon rail", () => {
       fireEvent.mouseLeave(vault);
       act(() => vi.advanceTimersByTime(100));
       expect(screen.queryByRole("menu")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("RailGroup click cancels a pending hover-open timer, and Escape closes a greyed RailLink flyout", () => {
+    vi.useFakeTimers();
+    try {
+      desktop();
+      pathname = "/of-manager/home";
+      const drawn = vi.spyOn(nav, "drawnSidebar").mockImplementation((nodes) => [
+        ...nodes,
+        {
+          label: "Greyed Tool",
+          href: "/greyed-tool",
+          greyed: { reason: "not wired", text: "Read-only" },
+        },
+      ]);
+      try {
+        render(<AppShell>page</AppShell>);
+        const group = screen.getByRole("button", { name: "OF Manager" });
+        fireEvent.click(group);
+        const menu = screen.getByRole("menu", { name: "OF Manager" });
+        fireEvent.mouseEnter(menu);
+        fireEvent.click(screen.getByRole("menuitem", { name: "Vault" }));
+        expect(screen.queryByRole("menu")).toBeNull();
+        act(() => vi.advanceTimersByTime(150));
+        expect(screen.queryByRole("menu")).toBeNull();
+
+        const greyLink = screen.getByRole("link", { name: "Greyed Tool" });
+        fireEvent.mouseEnter(greyLink);
+        act(() => vi.advanceTimersByTime(100));
+        expect(screen.getByRole("menu", { name: "Greyed Tool" })).toBeInTheDocument();
+        fireEvent.keyDown(greyLink, { key: "Escape" });
+        expect(screen.queryByRole("menu")).toBeNull();
+      } finally {
+        drawn.mockRestore();
+      }
     } finally {
       vi.useRealTimers();
     }

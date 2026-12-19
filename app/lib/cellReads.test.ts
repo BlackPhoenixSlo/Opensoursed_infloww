@@ -294,6 +294,31 @@ describe("mergeNewestFirst / pagedAcrossCells", () => {
     await expect(pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, new URLSearchParams({ limit: "10" }), null))
       .rejects.toThrow(RelayError);
   });
+
+  it.each([401, 403, 409])("pagedAcrossCells: re-throws %i refusal instead of degrading to failedCells", async (status) => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      if (ctx?.cellId === "s03") return Promise.reject(new RelayError(status, { error: "refused" }));
+      return Promise.resolve({ rows: [r(2, "2026-11-02T10:00:00", "10")], next_before_id: null });
+    }) as typeof relay.get);
+    await expect(pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, new URLSearchParams({ limit: "10" }), null))
+      .rejects.toMatchObject({ status });
+  });
+
+  it("pagedAcrossCells: aborts promptly when outer signal cancels a hanging Cell", async () => {
+    cellsOn(true);
+    const ac = new AbortController();
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      if (ctx?.cellId === "s03") return new Promise(() => {});
+      return Promise.resolve({ rows: [r(2, "2026-11-02T10:00:00", "10")], next_before_id: null });
+    }) as typeof relay.get);
+    const p = pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, new URLSearchParams({ limit: "10" }), null, ac.signal);
+    await Promise.resolve();
+    ac.abort(new DOMException("cancelled", "AbortError"));
+    await expect(p).rejects.toMatchObject({ name: "AbortError" });
+  });
 });
 
 describe("mergeTopTippers", () => {
@@ -413,7 +438,7 @@ describe("oneOrAcrossCellsPartial", () => {
     cellsOn(true);
     vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) =>
       path !== "/admin/x" ? Promise.resolve(route(path, ctx))
-        : ctx?.cellId === "s03" ? Promise.reject(new Error("down")) : Promise.resolve({ ids: [ctx?.cellId] })) as typeof relay.get);
+        : ctx?.cellId === "s03" ? Promise.reject(new RelayError(502, "bad gateway")) : Promise.resolve({ ids: [ctx?.cellId] })) as typeof relay.get);
     const out = await oneOrAcrossCellsPartial<{ ids: string[] }>(
       "/admin/x", null, (parts) => ({ ids: parts.flatMap((p) => p.ids) }));
     expect(out.ids).not.toContain("s03");

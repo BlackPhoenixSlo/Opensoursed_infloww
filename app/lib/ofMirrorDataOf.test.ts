@@ -110,6 +110,10 @@ describe("mirrorDataOf: each part's rows, or its status while they are not here"
     ["home error", { home: { ...paged, isError: true, error: new Error("feed down") } }, { home: undefined, homeStatus: "feed down" }],
     ["home empty", { homeRows: [] }, { home: [], homeStatus: undefined }],
     ["home's next page failing is its own prompt, not the feed's status", { homeRows: [], home: { ...paged, isError: true, isFetchNextPageError: true, error: new Error("p2") } }, { homeStatus: undefined, homeMore: { loading: false, error: "p2", next: null } }],
+    ["pending/404 foreign profile falls back to trimmed valid profileHandle", { viewingOther: true, profileUser: undefined, profileHandle: " andiegen " }, { profile: undefined, profileOwn: false, profileUsername: "andiegen" }],
+    ["pending/404 foreign profile ignores invalid profileHandle", { viewingOther: true, profileUser: undefined, profileHandle: "../bad" }, { profile: undefined, profileOwn: false, profileUsername: null }],
+    ["own profile keeps profileUsername null while ofMe is pending even if profileHandle is set", { viewingOther: false, profileUser: undefined, ofMe: undefined, profileHandle: "andiegen" }, { profileOwn: true, profileUsername: null }],
+    ["resolved foreign profile prefers profileUser.username over profileHandle", { viewingOther: true, profileUser: { id: 2, username: "realandie" }, profileHandle: "2" }, { profileOwn: false, profileUsername: "realandie" }],
   ])("%s", (_, over, want) => {
     const d = mirrorDataOf(inputs(over));
     expect(pick(d, want)).toEqual(want);

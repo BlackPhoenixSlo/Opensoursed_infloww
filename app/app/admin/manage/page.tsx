@@ -64,7 +64,7 @@ function ManageUsers({ meId }: { meId: string }) {
     // Must fail independently: Promise.all left rows null and the page on "Loading…" forever.
     const [users, roster] = await Promise.allSettled([
       relay.get<AdminUserRow[]>("/admin/users"),
-      perRelay((cellId) => relay.get<{ agencies: AgencyKeyStatus[] }>("/admin/users/llm-key-status", { cellId }))
+      perRelay((cellId, s) => relay.get<{ agencies: AgencyKeyStatus[] }>("/admin/users/llm-key-status", { cellId }, s))
         .then((parts) => mergeKeyStatus(parts)),
     ]);
     dispatch({ type: "refreshSettled", seq, users, roster });
@@ -204,8 +204,8 @@ function GrantForm({ user, onChanged }: { user: AdminUserRow; onChanged: () => v
   const load = useCallback(async () => {
     setError(null);
     try {
-      const parts = await perRelay((cellId) => relay.get<GrantOverview>(
-        `/admin/users/${encodeURIComponent(user.id)}/accounts`, { cellId },
+      const parts = await perRelay((cellId, s) => relay.get<GrantOverview>(
+        `/admin/users/${encodeURIComponent(user.id)}/accounts`, { cellId }, s,
       ));
       setOverview(mergeGrants(parts));
     } catch (err) {

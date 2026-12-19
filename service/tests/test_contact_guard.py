@@ -9,6 +9,9 @@ import contextlib  # noqa: E402
 from _of_fixtures import UNLISTABLE_403, of_error  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
+from unittest.mock import patch  # noqa: E402
+
+import accounts  # noqa: E402
 import audiences  # noqa: E402
 import auto_exclude_decide as aed  # noqa: E402
 import of_paging  # noqa: E402
@@ -19,7 +22,8 @@ from audiences import (  # noqa: E402
     resolve_window_hours,
 )
 from db.engine import get_session  # noqa: E402
-from db.models import Account, Blacklist, Fan, Message, NudgeState  # noqa: E402
+from db.models import Account, Blacklist, Fan, List as ListModel, Message, NudgeState  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 
 async def _seed_account(aid: str) -> None:
     async with get_session() as s:
@@ -387,6 +391,65 @@ async def case_ab_swap_failure_keeps_active_untouched():
         audiences._ae_active.clear()
 
 
+async def case_non_of_shim_with_clear_stub_uses_per_user():
+    class _RefusingClearFake(_ABSwapFake):
+        def clear_list(self, list_id):
+            raise AssertionError("clear_list must not be called on non-OF platforms")
+
+    for plat in ("fansly", "fanvue", "privacy"):
+        fake_check = _RefusingClearFake(a_members=range(1000, 1100))
+        with patch.object(accounts, "get_platform", return_value=plat):
+            assert of_paging.can_clear_list(f"acc_chk_{plat}", fake_check) is False, plat
+
+    for plat in ("fanvue", "privacy"):
+        audiences._ae_active.clear()
+        audiences._ae_mirrors.clear()
+        aid = f"acc_non_of_{plat}"
+        fake = _RefusingClearFake(a_members=range(1000, 1100))
+        try:
+            with patch.object(accounts, "get_platform", return_value=plat):
+                lid = await ensure_exclude_list(aid, range(1, 21), client=fake)
+            assert lid == 7, (plat, lid)
+            assert fake.cleared == [], (plat, fake.cleared)
+            assert 8 not in fake.lists, (plat, fake.lists.keys())
+            assert fake.lists[7][1] == set(range(1, 21))
+            assert len(fake.removed) == 100
+        finally:
+            audiences._ae_active.clear()
+            audiences._ae_mirrors.clear()
+
+
+async def case_ab_swap_survives_restart():
+    aid = "acc_ab_restart"
+    await _seed_account(aid)
+    audiences._ae_active.clear()
+    try:
+        fake = _ABSwapFake(a_members=range(1000, 1100))
+        lid1 = await ensure_exclude_list(aid, range(1, 21), client=fake)
+        assert lid1 == 8 and fake.cleared == [8]
+        async with get_session() as s:
+            row = (await s.execute(
+                select(ListModel).where(ListModel.account_id == aid, ListModel.kind == audiences.AUTO_EXCLUDE_KIND)
+            )).scalars().one()
+            assert row.name == audiences.AUTO_EXCLUDE_ALT_LIST_NAME and row.of_list_id == 8 and row.is_system
+
+        audiences._ae_active.clear()
+        lid2 = await ensure_exclude_list(aid, range(1, 26), client=fake)
+        assert lid2 == 8 and fake.cleared == [8], (lid2, fake.cleared)
+        assert fake.lists[8][1] == set(range(1, 26))
+
+        fake.lists[8][1].update(range(2000, 2100))
+        lid3 = await ensure_exclude_list(aid, range(50, 70), client=fake)
+        assert lid3 == 7 and fake.cleared == [8, 7]
+
+        audiences._ae_active.clear()
+        lid4 = await ensure_exclude_list(aid, range(50, 75), client=fake)
+        assert lid4 == 7 and fake.cleared == [8, 7]
+        assert fake.lists[7][1] == set(range(50, 75))
+    finally:
+        audiences._ae_active.clear()
+
+
 _harness.run(
     case_outbound_and_nudgestate_union,
     case_keeps_bots_and_blacklisted,
@@ -405,4 +468,6 @@ _harness.run(
     case_reconcile_mode_table,
     case_ab_swap_clears_standby_and_flips_back,
     case_ab_swap_failure_keeps_active_untouched,
+    case_non_of_shim_with_clear_stub_uses_per_user,
+    case_ab_swap_survives_restart,
 )

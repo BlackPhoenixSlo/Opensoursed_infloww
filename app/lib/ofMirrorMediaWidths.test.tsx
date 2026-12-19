@@ -3,8 +3,8 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
-import { avatarOf, type MirrorImg } from "@/lib/ofMirrorAvatar";
+import { thumbWidth } from "@/lib/mediaUrl";
+import { avatarOf, mirrorImg as makeMirrorImg } from "@/lib/ofMirrorAvatar";
 import { applyThread } from "@/lib/ofMirrorDataChats";
 import { applyVaultMedia } from "@/lib/ofMirrorDataVault";
 import { setAvatar } from "@/lib/ofMirrorDom";
@@ -12,7 +12,7 @@ import { applyPastStreams } from "@/lib/ofMirrorFeedsStatements";
 import { viewerItems } from "@/lib/ofMirrorPostCard";
 import { highlightItems } from "@/lib/ofMirrorStory";
 
-const mirrorImg: MirrorImg = (u, cssPx, fit) => proxyImage(u, "acct-1", null, cssPx ? thumbWidth(cssPx) : null, fit);
+const mirrorImg = makeMirrorImg("acct-1");
 const loadPage = (p: string) =>
   new DOMParser().parseFromString(readFileSync(resolve(__dirname, `../public/of-mirror/pages/${p}.html`), "utf8"), "text/html");
 

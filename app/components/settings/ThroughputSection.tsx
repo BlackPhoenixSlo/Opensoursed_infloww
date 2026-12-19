@@ -130,7 +130,7 @@ export default function ThroughputSection() {
   const [hours, setHours] = useState<number>(1);
   const q = useQuery({
     queryKey: ["system-throughput", hours],
-    queryFn: async () => partsOf(await perRelay((cellId) => relay.get<Throughput>(`/admin/system/throughput?hours=${hours}`, { cellId }))),
+    queryFn: async ({ signal }) => partsOf(await perRelay((cellId, s) => relay.get<Throughput>(`/admin/system/throughput?hours=${hours}`, { cellId }, s), { signal })),
     refetchInterval: 60_000,
     retry: false,
   });

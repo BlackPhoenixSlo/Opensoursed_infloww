@@ -218,7 +218,10 @@ function find(read: Read, now: number): Flight | null {
 
 export function abortable<T>(p: Promise<T>, signal?: AbortSignal | null): Promise<T> {
   if (!signal) return p;
-  signal.throwIfAborted();
+  if (signal.aborted) {
+    p.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });

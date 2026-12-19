@@ -129,7 +129,6 @@ function PerModelKpiGrid({ from, to }: Props) {
           <h2 className="text-sm font-medium text-fg">Per-model KPIs</h2>
           <span className="text-xs text-fg-dim">loading…</span>
         </header>
-      <PartialCells cells={data?.failedCells} className="text-xs" />
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {Array.from({ length: count }).map((_, i) => (
             <SkeletonModelCard
@@ -144,11 +143,14 @@ function PerModelKpiGrid({ from, to }: Props) {
 
   if (models.length === 0) {
     return (
-      <Card>
-        <div className="text-sm text-fg-dim text-center py-6">
-          No model activity in this window.
-        </div>
-      </Card>
+      <div className="space-y-3">
+        <PartialCells cells={data?.failedCells} className="text-xs" />
+        <Card>
+          <div className="text-sm text-fg-dim text-center py-6">
+            No model activity in this window.
+          </div>
+        </Card>
+      </div>
     );
   }
 

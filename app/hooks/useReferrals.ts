@@ -6,7 +6,7 @@ import { useMemo } from "react";
 
 import { cellMode } from "@/lib/cellFlag";
 import { groupByCell } from "@/lib/cellInbox";
-import { CELL_FANOUT_TIMEOUT_MS, loadCellMap, withCellRead } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellTimeoutSignal, loadCellMap, withCellRead } from "@/lib/cellMap";
 import { acrossCellsPartial, type CellPartial, mergeReferrals } from "@/lib/cellStats";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -23,12 +23,12 @@ export function useReferrals(
   const id = accountId === "__all__" ? null : accountId ?? null;
   const q = useQuery<ReferralsResp>({
     queryKey: ["stats", "referrals", from, to, id],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const qs = new URLSearchParams({ from: from!, to: to! });
-      if (!id) return acrossCellsPartial<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, mergeReferrals, BG_CTX);
-      if (cellMode() && id.includes(",")) return referralsPerCreator(qs, id.split(","));
+      if (!id) return acrossCellsPartial<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, mergeReferrals, { ...BG_CTX, signal });
+      if (cellMode() && id.includes(",")) return referralsPerCreator(qs, id.split(","), signal);
       qs.set("account_id", id);
-      return relay.get<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, BG_CTX);
+      return relay.get<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, BG_CTX, signal);
     },
     enabled: enabled && !!from && !!to,
     staleTime: 60_000,
@@ -36,15 +36,25 @@ export function useReferrals(
   return q.isError ? { ...q, data: undefined } : q;
 }
 
-export function referralsPerCreator(qs: URLSearchParams, ids: string[]): Promise<ReferralsResp> {
+export function referralsPerCreator(qs: URLSearchParams, ids: string[], signal?: AbortSignal): Promise<ReferralsResp> {
   return withCellRead(async () => {
     const groups = groupByCell(ids, await loadCellMap());
     const placed = new Set(groups.flatMap(([, accounts]) => accounts));
-    const parts = await Promise.all(groups.flatMap(([cellId, accounts]) => accounts.map((account) => {
+    const parts = await Promise.all(groups.flatMap(([cellId, accounts]) => accounts.map(async (account) => {
       const params = new URLSearchParams(qs);
       params.set("account_id", account);
-      return relay.get<ReferralsResp>(`/admin/stats/referrals?${params}`, { ...BG_CTX, cellId }, AbortSignal.timeout(CELL_FANOUT_TIMEOUT_MS))
-        .catch((): ReferralsResp => ({ rows: [], unavailable: [account] }));
+      const t = cellTimeoutSignal(signal, CELL_FANOUT_TIMEOUT_MS);
+      try {
+        return await abortable(
+          relay.get<ReferralsResp>(`/admin/stats/referrals?${params}`, { ...BG_CTX, cellId }, t.signal),
+          t.signal,
+        );
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        return { rows: [], unavailable: [account] };
+      } finally {
+        t.clear();
+      }
     })));
     return mergeReferrals([...parts, { rows: [], unavailable: ids.filter((a) => !placed.has(a)) }]);
   });

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import logging
 from collections.abc import Callable
 
@@ -139,29 +140,61 @@ def _is_batch_fallback_error(e: Exception) -> bool:
     return code in (400, 403, 404, 422)
 
 
-def rejected_batch_ids(e: Exception, list_id: int, chunk: list[int]) -> set[int]:
+def list_add_batch_size(client, default: int = LIST_PAGE) -> int:
+    raw = inspect.getattr_static(client, "LIST_ADD_BATCH", None)
+    return max(1, int(default if raw is None else raw))
+
+
+def can_clear_list(account_id: str, client) -> bool:
+    import platforms
+    fn = inspect.getattr_static(client, "clear_list", None)
+    return (
+        (callable(fn) or isinstance(fn, (staticmethod, classmethod)))
+        and platforms.lacks_reason(account_id, "clear_list") is None
+    )
+
+
+def _reason_text(v) -> str:
+    if isinstance(v, list):
+        return " ".join(str(x) for x in v)
+    return str(v or "")
+
+
+def _is_unlistable_reason(v) -> bool:
+    text = _reason_text(v)
+    return any(msg in text for msg in UNLISTABLE.values())
+
+
+def split_rejected_ids(e: Exception, list_id: int, chunk: list[int]) -> tuple[set[int], set[int]]:
     resp = getattr(e, "response", None)
     if getattr(resp, "status_code", None) != 400:
-        return set()
+        return set(), set()
     try:
         data = resp.json()
     except Exception:
-        return set()
+        return set(), set()
     if not isinstance(data, dict):
-        return set()
+        return set(), set()
     errs = data.get("errors")
     if not isinstance(errs, dict):
-        return set()
+        return set(), set()
     by_list = errs.get(str(list_id))
     if not isinstance(by_list, dict):
-        return set()
+        return set(), set()
     chunk_set = set(chunk)
-    out: set[int] = set()
-    for k in by_list:
+    dead: set[int] = set()
+    other: set[int] = set()
+    for k, v in by_list.items():
         uid = _valid_raw_id(k)
-        if uid is not None and uid in chunk_set:
-            out.add(uid)
-    return out
+        if uid is None or uid not in chunk_set:
+            continue
+        (dead if _is_unlistable_reason(v) else other).add(uid)
+    return dead, other
+
+
+def rejected_batch_ids(e: Exception, list_id: int, chunk: list[int]) -> set[int]:
+    dead, other = split_rejected_ids(e, list_id, chunk)
+    return dead | other
 
 
 def batch_add_users(client, list_id: int, uids: list[int], *,
@@ -169,7 +202,7 @@ def batch_add_users(client, list_id: int, uids: list[int], *,
     batch_fn = getattr(client, "add_users_to_lists", None)
     if len(uids) <= 1 or not callable(batch_fn):
         return [], list(uids)
-    size = max(1, int(chunk_size if chunk_size is not None else getattr(client, "LIST_ADD_BATCH", LIST_PAGE)))
+    size = max(1, int(chunk_size)) if chunk_size is not None else list_add_batch_size(client)
     confirmed: list[int] = []
     fallback: list[int] = []
     for i in range(0, len(uids), size):

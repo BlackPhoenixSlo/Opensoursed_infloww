@@ -26,6 +26,7 @@ const LISTS = [
 ];
 
 const RENEWAL = "platform_lacks:renewal_state";
+const ONLINE = "platform_lacks:online_subscribers";
 
 let lists: unknown[] = [];
 let expiryRefusal: string | null = null;
@@ -283,7 +284,7 @@ describe("SmartListsTab", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
-    it("the field menu greys Auto-renew and Subscription expires with the reason and code", async () => {
+    it("the field menu greys Last seen online, Auto-renew and Subscription expires with the reason and code", async () => {
       onFanvue();
       mount();
       await screen.findByText("Whales");
@@ -293,10 +294,33 @@ describe("SmartListsTab", () => {
       const options = () => Array.from(within(dlg).getByRole("combobox", { name: "Condition" }).querySelectorAll("option"));
       await waitFor(() => expect(options().filter((o) => o.disabled).map((o) => [o.value, o.textContent, o.title, o.dataset.oiReason]))
         .toEqual([
+          ["last_online_at", "Last seen online: not on Fanvue", "Last seen online: not on Fanvue", ONLINE],
           ["renew", "Auto-renew: not on Fanvue", "Auto-renew: not on Fanvue", RENEWAL],
           ["expires_at", "Subscription expires: not on Fanvue", "Subscription expires: not on Fanvue", RENEWAL],
         ]));
       expect(options().filter((o) => !o.disabled).every((o) => o.dataset.oiReason === undefined)).toBe(true);
+    });
+
+    it("Last seen online is held on Fansly and allowed on OnlyFans", async () => {
+      client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "a1", platform: "fansly" }]);
+      mount();
+      await screen.findByText("Whales");
+      fireEvent.click(screen.getByRole("button", { name: "Create list" }));
+      const dlg = screen.getByRole("dialog", { name: "Create smart list" });
+      const opt = Array.from(within(dlg).getByRole("combobox", { name: "Condition" }).querySelectorAll("option"))
+        .find((o) => o.value === "last_online_at")!;
+      expect(opt.disabled).toBe(true);
+      expect(opt.dataset.oiReason).toBe(ONLINE);
+      cleanup();
+
+      client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "a1", platform: "onlyfans" }]);
+      mount();
+      await screen.findByText("Whales");
+      fireEvent.click(screen.getByRole("button", { name: "Create list" }));
+      const ofDlg = screen.getByRole("dialog", { name: "Create smart list" });
+      const ofDisabled = Array.from(within(ofDlg).getByRole("combobox", { name: "Condition" }).querySelectorAll("option"))
+        .filter((o) => o.disabled);
+      expect(ofDisabled).toEqual([]);
     });
 
     it("an edited list that uses a held field: Preview count is greyed, a tap shows the reason and asks nothing", async () => {

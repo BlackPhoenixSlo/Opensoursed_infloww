@@ -1,6 +1,7 @@
 import { type Gran, fmtDollars } from "@/components/stats/chart";
 import { referralsGap, type ReferralsResp } from "@/hooks/useReferrals";
 import type { PerModelRow } from "@/hooks/useStats";
+import type { CellPartial } from "@/lib/cellStats";
 import { presetRange, todayISO } from "@/lib/dateRange";
 import { codeOf, fmtPrice, fmtReplyTime, mergeSubtotals, money, plainAmount, type Subtotal } from "@/lib/format";
 import { type Cell, mapLimit, usd } from "@/lib/reportExport";
@@ -16,7 +17,7 @@ interface RevRow extends RevKindRow {
   weekday?: number; hour?: number;
 }
 // Creator-days before a Creator was added have no OnlyFans figure: the window sum is not its earnings.
-export interface RevResp {
+export interface RevResp extends CellPartial {
   rows: RevRow[]; history_missing_days?: number; currency?: string | null; subtotals?: (Subtotal & { net_cents?: number })[];
 }
 export const wholeHistory = (qs: readonly { isSuccess: boolean; data?: RevResp }[]) =>

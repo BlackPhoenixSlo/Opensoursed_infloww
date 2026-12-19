@@ -281,12 +281,13 @@ _RULE_LACKS = {
     "resubscribed_at": Lack.RETURN_DETECTION,
     "status": Lack.LAPSE_DETECTION,
     "last_online_at": Lack.ONLINE_SUBSCRIBERS,
+    "ignored_ppvs": Lack.PURCHASE_LINKAGE,
 }
 _SPEND_FIELDS = _LEDGER_MONEY | {"lifetime_spend", "recent_spend"}
 _CHAT_FIELDS = frozenset({
     "tag", "last_active_days", "last_message_sent_at",
     "last_message_received_at", "last_manual_message_at", "unreplied",
-    "has_messaged_us", "ignored_ppvs",
+    "has_messaged_us",
 })
 PAID_START = f"{PLATFORM_LACKS_PREFIX}subscribers:paid_start"
 _ANY_LACK_REASONS = {"sub_start": PAID_START}

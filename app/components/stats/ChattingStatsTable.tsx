@@ -191,6 +191,10 @@ export default function ChattingStatsTable({
   const arrow = (k: Key) => (k === sortKey ? (desc ? " ↓" : " ↑") : "");
   const columns = rows.some((r) => r.clocked_minutes != null) ? COLUMNS
     : COLUMNS.filter((c) => !CLOCKED.includes(c.key));
+  const failedCells = useMemo(
+    () => [...new Set([...(q.data?.failedCells ?? []), ...(pq.data?.failedCells ?? [])])],
+    [q.data?.failedCells, pq.data?.failedCells],
+  );
 
   return (
     <section aria-label="Chatting statistics" className="space-y-4">
@@ -201,6 +205,7 @@ export default function ChattingStatsTable({
           <div className="ml-auto">
             <ExportMenu className={EXPORT_OUTLINE} fileName={`employee-reports_${(from ?? "").slice(0, 10)}_${(to ?? "").slice(0, 10)}`}
               sheet="Employee reports" displays={["total", "day", "creator"]}
+              disabled={failedCells.length > 0}
               build={employeeExport({ rows, columns, from, to, chatterOnly })} />
           </div>
         )}
@@ -209,7 +214,7 @@ export default function ChattingStatsTable({
         Percentage changes are calculated based on the change in value in the selected time frame against the same
         time frame preceding it.
       </p>
-      <PartialCells cells={q.data?.failedCells} className="text-xs" />
+      <PartialCells cells={failedCells} className="text-xs" />
       {q.isError ? (
         <EmptyState kind="error" text={(q.error as Error)?.message || "Failed to load chatting statistics"}
           onRetry={() => { void q.refetch(); }} className="py-8" />

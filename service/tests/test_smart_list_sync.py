@@ -18,7 +18,8 @@ from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
     Account, Fan, SmartList, SubscriberSnapshot,
 )
-from of_client import OFAPIError  # noqa: E402
+from of_client import OFAPIError, OFDeniedError  # noqa: E402
+from send_tripwire import CellHeld  # noqa: E402
 
 _REAL_PACED = ax.of_write_paced
 _REAL_MAKE_CLIENT = ax._make_client
@@ -475,6 +476,7 @@ async def case_fanvue_and_bounded_never_clear_and_respect_cap():
     aid_fv_add = "sls_fanvue_chunk"
     await _seed(aid_fv_add, spenders=target_fv, small=(), of_list_id=826)
     fake_fv_add = _use(ClearableOF(lists={826: set()}))
+    fake_fv_add.LIST_ADD_BATCH = 100
     try:
         with patch.object(accounts, "get_platform", return_value="fanvue"):
             await _sync(aid_fv_add)
@@ -513,6 +515,108 @@ async def case_fanvue_and_bounded_never_clear_and_respect_cap():
     assert (await _row(lid_fl)).member_count == 3
 
 
+async def case_clear_budget_requires_retry_headroom():
+    aid = "sls_clear_headroom"
+    target = tuple(range(1, 1001))
+    lid = await _seed(aid, spenders=target, small=(), of_list_id=828)
+    members = set(range(1, 1060))
+    fake = _use(BadIdsOF(bad_ids={2}, lists={828: members}))
+    try:
+        sls._MAX_WRITES_PER_RUN = 4
+        out = await _sync(aid)
+    finally:
+        _restore()
+    assert out["pending"] == 1 and out["writes"] == 4, out
+    assert not any(c[0] == "clear_list" for c in fake.calls), fake.calls
+    assert (await _row(lid)).sync_state == "pending"
+
+    aid_ok = "sls_clear_headroom_ok"
+    lid_ok = await _seed(aid_ok, spenders=target, small=(), of_list_id=829)
+    fake_ok = _use(BadIdsOF(bad_ids={2}, lists={829: set(range(1, 1060))}))
+    try:
+        sls._MAX_WRITES_PER_RUN = 5
+        out_ok = await _sync(aid_ok)
+    finally:
+        _restore()
+    assert out_ok["ok"] == 1 and out_ok["writes"] == 4, out_ok
+    assert ("clear_list", 829) in fake_ok.calls, fake_ok.calls
+    assert fake_ok.lists[829] == set(target) - {2}
+    row_ok = await _row(lid_ok)
+    assert row_ok.sync_state == "ok" and row_ok.member_count == 999
+
+
+async def case_rate_limit_and_fatal_errors_stop_add_loop():
+    class _FailAddOF(ClearableOF):
+        def __init__(self, exc, **kw):
+            super().__init__(**kw)
+            self._exc = exc
+
+        def add_users_to_lists(self, users_by_list):
+            self.calls.append(("add_users_to_lists", {k: list(v) for k, v in users_by_list.items()}))
+            raise self._exc
+
+    target = tuple(range(1, 601))
+    resp429 = type("R", (), {"status_code": 429, "text": "", "headers": {"Retry-After": "1"}})()
+    aid_429 = "sls_429_stop"
+    lid_429 = await _seed(aid_429, spenders=target, small=(), of_list_id=830)
+    fake_429 = _use(_FailAddOF(OFAPIError("429", response=resp429), lists={830: {999}}))
+    try:
+        out_429 = await _sync(aid_429)
+    finally:
+        _restore()
+    assert out_429["pending"] == 1, out_429
+    add_calls = [c for c in fake_429.calls if c[0] == "add_users_to_lists"]
+    assert len(add_calls) == 1 and len(add_calls[0][1]["830"]) == 500, add_calls
+    assert not any(c[0] == "remove_user_from_list" for c in fake_429.calls), fake_429.calls
+    row_429 = await _row(lid_429)
+    assert row_429.sync_state == "pending" and "500 list writes failed" in (row_429.sync_error or "")
+
+    resp401 = type("R", (), {"status_code": 401, "text": "Wrong user"})()
+    for tag, exc in (
+        ("cell_held", CellHeld(type("H", (), {"why": "held"})())),
+        ("denied", OFDeniedError("denied")),
+        ("dead_session", OFAPIError("401 Wrong user", response=resp401)),
+    ):
+        aid_f = f"sls_fatal_{tag}"
+        lid_f = await _seed(aid_f, spenders=target, small=(), of_list_id=831)
+        fake_f = _use(_FailAddOF(exc, lists={831: set()}))
+        try:
+            out_f = await _sync(aid_f)
+        finally:
+            _restore()
+        assert out_f["error"] == 1, (tag, out_f)
+        seen_adds = [c for c in fake_f.calls if c[0] == "add_users_to_lists"]
+        assert all(len(c[1]["831"]) == 500 for c in seen_adds), (tag, seen_adds)
+        assert (await _row(lid_f)).sync_state == "error"
+
+
+async def case_non_unlistable_400_marks_failed_pending():
+    class _Other400Err(Exception):
+        def __init__(self, payload):
+            super().__init__("400 other")
+            self.response = type("R", (), {"status_code": 400, "json": staticmethod(lambda: payload)})()
+
+    class _Other400OF(ClearableOF):
+        def add_users_to_lists(self, users_by_list):
+            self.calls.append(("add_users_to_lists", {k: list(v) for k, v in users_by_list.items()}))
+            for lid, ids in users_by_list.items():
+                if 2 in ids:
+                    raise _Other400Err({"errors": {str(lid): {"2": ["Temporarily locked"]}}})
+            return super().add_users_to_lists(users_by_list)
+
+    aid = "sls_other_400"
+    lid = await _seed(aid, spenders=(1, 2, 3), small=(), of_list_id=832)
+    fake = _use(_Other400OF(lists={832: set()}))
+    try:
+        out = await _sync(aid)
+    finally:
+        _restore()
+    assert out["pending"] == 1 and fake.lists[832] == {1, 3}, (out, fake.lists)
+    row = await _row(lid)
+    assert row.sync_state == "pending" and row.member_count == 2
+    assert "1 list writes failed" in (row.sync_error or ""), row.sync_error
+
+
 _harness.run(
     case_first_sync_creates_and_adds,
     case_diff_removes_after_full_crawl,
@@ -531,4 +635,7 @@ _harness.run(
     case_insufficient_budget_refuses_clear_and_diffs,
     case_bad_id_400_strips_and_retries_once,
     case_fanvue_and_bounded_never_clear_and_respect_cap,
+    case_clear_budget_requires_retry_headroom,
+    case_rate_limit_and_fatal_errors_stop_add_loop,
+    case_non_unlistable_400_marks_failed_pending,
 )

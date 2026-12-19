@@ -40,14 +40,14 @@ export default function AuditTab() {
   const merged = cellMode();
   const auditQ = useQuery<AuditParts>({
     queryKey: ["audit", query],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!merged) {
-        const one = await relay.get<AuditResp>(`/admin/audit?${query}`, { cellAccountId: f.accountId });
+        const one = await relay.get<AuditResp>(`/admin/audit?${query}`, { cellAccountId: f.accountId }, signal);
         return { value: { ...one, actions: one.actions.map((a) => ({ ...a, cell: null })) }, missing: [] };
       }
       const all = auditAcross(query, f.offset, AUDIT_PAGE);
-      const read = (cellId: string | null) => relay.get<AuditResp>(`/admin/audit?${all}`, { cellId });
-      const parts = f.accountId ? await creatorAndControl(f.accountId, read) : await perRelay(read);
+      const read = (cellId: string | null, s?: AbortSignal) => relay.get<AuditResp>(`/admin/audit?${all}`, { cellId }, s);
+      const parts = f.accountId ? await creatorAndControl(f.accountId, read, { signal }) : await perRelay(read, { signal });
       return mergeAudit<AuditAction>(parts, f.offset, AUDIT_PAGE);
     },
     staleTime: 5_000,

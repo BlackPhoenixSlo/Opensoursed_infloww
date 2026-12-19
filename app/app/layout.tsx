@@ -120,6 +120,7 @@ export default async function RootLayout({
     <html lang="en" className={`${ui.variable} ${videoSans.variable} ${videoSerif.variable}`} suppressHydrationWarning>
       <body className="min-h-dvh bg-bg text-fg antialiased" suppressHydrationWarning>
         {process.env.OI_CELL_MAP ? <meta name="oi-cells" content="1" /> : null}
+        {process.env.OI_CELL_MAP && process.env.OI_ACCOUNT_PATHS ? <meta name="oi-account-paths" content={process.env.OI_ACCOUNT_PATHS} /> : null}
         {/* Boot scripts sit in <body>: App Router's <head> can drop inline scripts in dev. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: SHELL_BOOT_SCRIPT }} />

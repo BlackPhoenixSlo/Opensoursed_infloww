@@ -2,28 +2,25 @@
 
 
 import { createContext, useContext, useEffect, type RefObject } from "react";
-import { useSearchParams } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { useUser } from "@/contexts/UserContext";
 import { useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
 import { relay, type AccountMeta } from "@/lib/relay";
 import type { Platform } from "@/lib/platform";
 import { liveSession } from "@/lib/sessionConnectivity";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
-import type { MirrorImg } from "@/lib/ofMirrorAvatar";
+import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { stillUrl } from "@/lib/ofMedia";
 import type { PostLabel } from "@/lib/ofMirrorDataLists";
 import { fill, make, setAttr, setText, track, valid } from "@/lib/ofMirrorDom";
 import type { MirrorPost } from "@/lib/ofMirrorFeedsShared";
-import { isOtherProfileUser, ofUserQuery } from "@/lib/ofMe";
+import { useOfProfileTarget } from "@/lib/ofMe";
 import { fitBio, foldBio, formatCount, ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { showMenu } from "@/lib/ofMirrorMenu";
 import { message, note, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 import { toast } from "@/lib/ofMirrorPost";
 import { copyText } from "@/lib/clipboard";
 
-const PROFILE_SRC = /^\/of-mirror\/pages\/profile\//;
 const STAND_IN_SRC = /^\/of-mirror\/pages\/(?:profile\/|release-forms\/|messages\/|queue\/|new-post\/|statistics\/|vault\/|settings\/|home\/state-avatar-menu\.html|statements\/(?:index|earnings)\.html$)/;
 
 type StandInCandidate = Pick<AccountMeta, "id" | "has_session" | "session_dead_at">;
@@ -171,31 +168,42 @@ export function applyProfile(doc: Document, p: MirrorProfile, img: MirrorImg) {
     }
   }
 
-  if (p.other) {
-    const content = doc.querySelector("#content") ?? doc.body;
-    const q = p.handle ? `?user=${encodeURIComponent(p.handle)}` : "";
-    if (q) {
-      for (const a of content.querySelectorAll<HTMLAnchorElement>("a[href='/of-manager/profile'], a[href='/of-manager/profile/media']")) {
-        setAttr(doc, a, "href", `${a.getAttribute("href")}${q}`);
-      }
+  if (p.other) hideForeignOwnerControls(doc, p.handle);
+}
+
+export function hideForeignOwnerControls(doc: Document, handle?: string | null): void {
+  const content = doc.querySelector("#content") ?? doc.body;
+  const q = handle ? `?user=${encodeURIComponent(handle)}` : "";
+  if (q) {
+    for (const a of content.querySelectorAll<HTMLAnchorElement>("a[href='/of-manager/profile'], a[href='/of-manager/profile/media']")) {
+      setAttr(doc, a, "href", `${a.getAttribute("href")}${q}`);
     }
-    const hide = (el: Element | null) => {
-      if (el) setAttr(doc, el, "style", `${el.getAttribute("style") ?? ""};display:none`);
-    };
-    for (const sel of [
-      ".b-profile__header__cover__btns",
-      "[data-oi-user-status]",
-      "[data-oi-story-archive]",
-      "a[href='/of-manager/settings/profile']",
-      "a[href='/of-manager/profile/state-more-menu']",
-    ]) {
-      for (const el of content.querySelectorAll(sel)) hide(el);
-    }
-    hide(create ?? null);
-    for (const el of content.querySelectorAll("a, button")) {
-      const w = words(el);
-      if (w === "Edit profile" || w === "Sign in with spotify") hide(el);
-    }
+  }
+  const toHide = new Set<HTMLElement>();
+  for (const sel of [
+    ".b-profile__header__cover__btns",
+    "[data-oi-user-status]",
+    "[data-oi-story-archive]",
+    "a[href='/of-manager/settings/profile']",
+    "a[href='/of-manager/profile/state-more-menu']",
+    ".stories-list .b-story-item.m-create",
+  ]) {
+    for (const el of content.querySelectorAll<HTMLElement>(sel)) toHide.add(el);
+  }
+  for (const el of content.querySelectorAll<HTMLElement>("a, button")) {
+    const w = words(el).toLowerCase();
+    if (w === "edit profile" || w === "sign in with spotify") toHide.add(el);
+  }
+  for (const el of toHide) {
+    const prevStyle = el.getAttribute("style");
+    const hadMark = el.hasAttribute("data-oi-other-hidden");
+    el.setAttribute("data-oi-other-hidden", "");
+    el.style.setProperty("display", "none");
+    track(doc, () => {
+      if (!hadMark) el.removeAttribute("data-oi-other-hidden");
+      if (prevStyle === null) el.removeAttribute("style");
+      else el.setAttribute("style", prevStyle);
+    });
   }
 }
 
@@ -242,7 +250,7 @@ export interface ProfileHandlers {
   visible?: boolean;
   setVisible?: ((on: boolean) => Promise<unknown>) | null;
   read: ((path: string) => Promise<unknown>) | null;
-  img: (u: string) => string;
+  img: MirrorImg;
 }
 
 export const ARCHIVE_PATH = "/api/of/v2/stories/archive?limit=20";
@@ -286,7 +294,7 @@ function openArchive(doc: Document, tile: HTMLElement, h: ProfileHandlers) {
           const still = stillUrl(story.media?.[0]);
           if (still) {
             const pic = doc.createElement("img");
-            pic.src = h.img(still);
+            pic.src = h.img(still, 96);
             pic.alt = "";
             pic.style.cssText = "width:100%;height:100%;object-fit:cover;";
             el.append(pic);
@@ -323,7 +331,9 @@ function stickHeader(doc: Document): void {
   const sections = header.querySelector(".b-profile__sections");
   sections?.classList.toggle("d-flex", !on);
   sections?.classList.toggle("align-items-center", !on);
-  for (const el of header.querySelectorAll<HTMLElement>("[data-oi-sticky-only]")) el.style.display = on ? "" : "none";
+  for (const el of header.querySelectorAll<HTMLElement>("[data-oi-sticky-only]")) {
+    el.style.display = on && !el.hasAttribute("data-oi-other-hidden") ? "" : "none";
+  }
 }
 
 export function bindProfile(doc: Document, h: ProfileHandlers): () => void {
@@ -417,12 +427,8 @@ export function bindProfile(doc: Document, h: ProfileHandlers): () => void {
 
 export function useOfProfile(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
   const { accountId } = useScope();
-  const params = useSearchParams();
-  const userParam = params.get("user");
-  const me = useQuery(ofMeQuery(accountId)).data;
-  const mine = PROFILE_SRC.test(src);
-  const viewingOther = mine && isOtherProfileUser(userParam, me);
-  const other = useQuery(ofUserQuery(accountId, viewingOther ? userParam : null)).data;
+  const { userParam, isProfile: mine, ofMe: me, viewingOther, targetUserQ } = useOfProfileTarget(accountId, src);
+  const other = targetUserQ.data;
   const username = viewingOther ? (other?.username ?? userParam ?? null) : (me?.username ?? null);
   const visible = viewingOther ? undefined : me?.isVisibleOnline;
   const qc = useQueryClient();
@@ -437,7 +443,7 @@ export function useOfProfile(frameRef: RefObject<HTMLIFrameElement | null>, src:
         ? (on) => relay.patch("/api/of/v2/users/me", { isVisibleOnline: on }, { accountId }).then(() => qc.invalidateQueries({ queryKey: ofMeQuery(accountId).queryKey }))
         : null,
       read: accountId && !viewingOther ? (path) => relay.get(path, { accountId }) : null,
-      img: (u) => proxyImage(u, accountId, null, thumbWidth(96)),
+      img: mirrorImg(accountId),
     };
     let unbind: (() => void) | undefined;
     const bind = () => {

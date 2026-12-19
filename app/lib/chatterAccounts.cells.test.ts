@@ -299,6 +299,7 @@ describe("chatterAccountsQuery in Cell mode", () => {
     expect(rows.map((r) => r.account_id)).toEqual(["100"]);
     expect(rows[0].nickname).toBe("Live100");
     expect(rows[0].cell_stale).toBeUndefined();
+    expect(rows.partial).toBe(true);
   });
 
   it("never reuses prior cache across different actors", async () => {
@@ -347,5 +348,23 @@ describe("chatterAccountsQuery in Cell mode", () => {
     }));
     await expect(chatterAccountsQuery.queryFn({ client: fakeClient(undefined) }))
       .rejects.toThrow("Cell map changed during read");
+  });
+
+  it("structuralSharing preserves reference identity on equal refetches and tracks .partial transitions", () => {
+    const a = [dto({ account_id: "100" })];
+    const b = [dto({ account_id: "100" })];
+    expect(chatterAccountsQuery.structuralSharing(a, b)).toBe(a);
+
+    const partialNext = Object.defineProperty([dto({ account_id: "100" })], "partial", { value: true, enumerable: false });
+    const transitioned = chatterAccountsQuery.structuralSharing(a, partialNext) as typeof a & { partial?: boolean };
+    expect(transitioned).not.toBe(a);
+    expect(transitioned.partial).toBe(true);
+
+    const partialSame = Object.defineProperty([dto({ account_id: "100" })], "partial", { value: true, enumerable: false });
+    expect(chatterAccountsQuery.structuralSharing(transitioned, partialSame)).toBe(transitioned);
+
+    const recovered = chatterAccountsQuery.structuralSharing(transitioned, [dto({ account_id: "100" })]) as typeof a & { partial?: boolean };
+    expect(recovered).not.toBe(transitioned);
+    expect(recovered.partial).toBeUndefined();
   });
 });

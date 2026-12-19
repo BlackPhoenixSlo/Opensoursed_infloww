@@ -29,6 +29,11 @@ def _quiet(**over: float) -> dict[str, float]:
     return {**dict.fromkeys(IDS, 0.0), **over}
 
 
+def case_threshold_dicts_consistent():
+    assert set(rj.THRESHOLDS) == set(rj.QUESTIONS)
+    assert set(rj.TEST_NOULS) <= set(rj.TEST_THRESHOLDS) <= set(rj.TEST_NOULS) | set(rj.QUESTIONS)
+    assert {q for q, t in rj.TEST_THRESHOLDS.items() if q in rj.THRESHOLDS and t > rj.THRESHOLDS[q]} == set()
+
 
 def case_state_shape_moves_question_version():
     for name, other in (("STATE_VERSION", 2), ("THREAD_LINES", 13), ("PURCHASE_DAYS", 8),

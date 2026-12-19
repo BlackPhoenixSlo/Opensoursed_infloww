@@ -2,12 +2,10 @@
 
 
 import { useEffect, type RefObject } from "react";
-import { useSearchParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { useOfManagerAccounts } from "@/hooks/useAccounts";
-import { isOtherProfileUser, ofMeQuery, ofUserQuery, type OfMe } from "@/lib/ofMe";
-import { proxyImage, thumbWidth, type ImageFit } from "@/lib/mediaUrl";
+import { ofMeQuery, useOfProfileTarget, type OfMe } from "@/lib/ofMe";
+import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { fillSlot, htmlLines } from "@/lib/ofMirrorDom";
 import { setOfHtml } from "@/lib/ofMirrorFormat";
 import { hasOfFormatting } from "@/lib/ofRichText";
@@ -139,7 +137,7 @@ function applyScopeIdentity(
   doc: Document,
   root: Element,
   u: OfMe,
-  imageUrl: (url: string, cssPx?: number, fit?: ImageFit) => string,
+  imageUrl: MirrorImg,
   opts: { skip?: Element | null; ownerAvatarRemove: boolean; hideMissingHeader: boolean },
 ): void {
   const username = str(u.username);
@@ -154,6 +152,12 @@ function applyScopeIdentity(
     return t;
   };
   const skipped = (node: Node) => !!opts.skip && (node === opts.skip || opts.skip.contains(node));
+
+  for (const el of root.querySelectorAll("[data-placeholder='Bio']")) {
+    if (skipped(el)) continue;
+    if (!origHtml.has(el)) origHtml.set(el, el.innerHTML);
+    else el.innerHTML = origHtml.get(el)!;
+  }
 
   const walker = doc.createTreeWalker(root, 4);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -194,7 +198,8 @@ function applyScopeIdentity(
   const about = typeof u.rawAbout === "string" ? u.rawAbout : typeof u.about === "string" ? u.about : null;
   if (about && hasOfFormatting(about)) {
     for (const el of root.querySelectorAll("[data-placeholder='Bio']")) {
-      if (!skipped(el)) setOfHtml(el, about);
+      if (skipped(el)) continue;
+      setOfHtml(el, about);
     }
   }
   if (bio !== null) {
@@ -221,8 +226,10 @@ function applyScopeIdentity(
   if (cover && !skipped(cover)) {
     if (header) {
       cover.setAttribute("src", imageUrl(header, 600));
+      cover.setAttribute("data-oi-header", "");
       cover.style.removeProperty("display");
-    } else if (opts.hideMissingHeader) {
+    } else if (opts.hideMissingHeader || cover.hasAttribute("data-oi-header")) {
+      cover.removeAttribute("data-oi-header");
       cover.style.display = "none";
     }
   }
@@ -236,26 +243,30 @@ function applyScopeIdentity(
       pic.src = imageUrl(avatar, ph.closest(".b-profile__user") ? 100 : 36, "cover");
       pic.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:inherit;";
       if (!pic.isConnected) ph.replaceChildren(pic);
-    } else if (opts.hideMissingHeader) {
+    } else if (opts.hideMissingHeader || ph.querySelector("img[data-oi-avatar]")) {
       ph.querySelector("img[data-oi-avatar]")?.remove();
       if (name) ph.textContent = ` ${[...name][0]} `;
     }
   }
-  if (avatar && opts.ownerAvatarRemove) {
-    const btns = root.querySelector(".b-profile__user .g-avatar .b-profile__header__cover__btns");
-    const close = root.querySelector(".b-profile__header > .b-profile__header__cover__btns > button");
-    if (btns && close && !skipped(btns) && !btns.querySelector("[data-oi-avatar-remove]")) {
-      const x = close.cloneNode(true) as Element;
-      x.removeAttribute("data-v-234719ad");
-      x.querySelector("svg")?.removeAttribute("data-v-234719ad");
-      x.setAttribute("data-v-710dd05d", "");
-      x.setAttribute("data-oi-avatar-remove", "");
-      fillSlot(btns, "append", x);
+  const btns = root.querySelector(".b-profile__user .g-avatar .b-profile__header__cover__btns");
+  if (btns && !skipped(btns)) {
+    if (avatar && opts.ownerAvatarRemove) {
+      const close = root.querySelector(".b-profile__header > .b-profile__header__cover__btns > button");
+      if (close && !btns.querySelector("[data-oi-avatar-remove]")) {
+        const x = close.cloneNode(true) as Element;
+        x.removeAttribute("data-v-234719ad");
+        x.querySelector("svg")?.removeAttribute("data-v-234719ad");
+        x.setAttribute("data-v-710dd05d", "");
+        x.setAttribute("data-oi-avatar-remove", "");
+        fillSlot(btns, "append", x);
+      }
+    } else {
+      btns.querySelector("[data-oi-avatar-remove]")?.remove();
     }
   }
 }
 
-export function applyIdentity(doc: Document, me: OfMe, imageUrl: (url: string, cssPx?: number, fit?: ImageFit) => string = (u) => u, profileUser?: OfMe | null): void {
+export function applyIdentity(doc: Document, me: OfMe, imageUrl: MirrorImg = (u) => u, profileUser?: OfMe | null): void {
   const content = profileUser !== undefined ? doc.querySelector("#content") : null;
   applyScopeIdentity(doc, doc.body, me, imageUrl, {
     skip: content,
@@ -300,7 +311,7 @@ const el = (doc: Document, tag: string, cls: string, text?: string) => {
   return e;
 };
 
-function switcherRow(doc: Document, m: SwitcherModel, current: boolean, imageUrl: (url: string) => string): HTMLElement {
+function switcherRow(doc: Document, m: SwitcherModel, current: boolean, imageUrl: MirrorImg): HTMLElement {
   const row = el(doc, "div", `connected-accounts${current ? " m-current" : ""}`);
   row.setAttribute("data-v-5d71f54a", "");
   const round = el(doc, "span", "connected-accounts__round");
@@ -308,7 +319,7 @@ function switcherRow(doc: Document, m: SwitcherModel, current: boolean, imageUrl
   if (m.avatar) {
     const img = doc.createElement("img");
     img.alt = "";
-    img.src = imageUrl(m.avatar);
+    img.src = imageUrl(m.avatar, 36, "cover");
     img.style.cssText = "width:36px;height:36px;object-fit:cover;border-radius:50%;";
     avatar.append(img);
   } else {
@@ -342,7 +353,7 @@ export function bindSwitcher(
   models: readonly SwitcherModel[],
   current: string | null,
   onPick: (accountId: string) => void,
-  imageUrl: (url: string) => string = (u) => u,
+  imageUrl: MirrorImg = (u) => u,
 ): () => void {
   const wrap = doc.querySelector<HTMLElement>("[data-oi-switcher]");
   const toggle = wrap?.querySelector<HTMLButtonElement>("button");
@@ -431,15 +442,10 @@ export function switcherModels(accounts: readonly { id: string; nickname?: strin
   });
 }
 
-const PROFILE_SRC = /^\/of-mirror\/pages\/profile\//;
-
 export function useOfIdentity(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
   const { accountId, setScope } = useScope();
-  const params = useSearchParams();
-  const userParam = params.get("user");
-  const { data: me } = useQuery(ofMeQuery(accountId));
-  const viewingOther = PROFILE_SRC.test(src) && isOtherProfileUser(userParam, me);
-  const { data: otherUser } = useQuery(ofUserQuery(accountId, viewingOther ? userParam : null));
+  const { ofMe: me, viewingOther, targetUserQ } = useOfProfileTarget(accountId, src);
+  const otherUser = targetUserQ.data;
   const accounts = useOfManagerAccounts();
 
   useEffect(() => {
@@ -451,7 +457,7 @@ export function useOfIdentity(frameRef: RefObject<HTMLIFrameElement | null>, src
       unbind();
       const doc = frame.contentDocument;
       unbind = doc?.body
-        ? bindSwitcher(doc, models, accountId, (id) => setScope({ kind: "model", accountId: id }), (u) => proxyImage(u, accountId, null, thumbWidth(36), "cover"))
+        ? bindSwitcher(doc, models, accountId, (id) => setScope({ kind: "model", accountId: id }), mirrorImg(accountId))
         : () => {};
     };
     if (frame.contentDocument?.readyState === "complete") bind();
@@ -467,7 +473,7 @@ export function useOfIdentity(frameRef: RefObject<HTMLIFrameElement | null>, src
     if (!frame || !me || !accountId) return;
     const apply = () => {
       const doc = frame.contentDocument;
-      if (doc?.body) applyIdentity(doc, me, (u, cssPx, fit) => proxyImage(u, accountId, null, thumbWidth(cssPx ?? 100), fit), viewingOther ? (otherUser ?? null) : undefined);
+      if (doc?.body) applyIdentity(doc, me, mirrorImg(accountId), viewingOther ? (otherUser ?? null) : undefined);
     };
     if (frame.contentDocument?.readyState === "complete") apply();
     frame.addEventListener("load", apply);

@@ -38,6 +38,7 @@ const PERF_TIPS = {
 
 export default function CreatorPerformance({
   ids, perModel, hideZero, setHideZero, perfAll, perfList, picked, setPickedId, exportAllowed, exportPerf,
+  exportDisabled = false,
   perfChan, setPerfChan, perfView, perfRetry, perfPoints, perfBuckets, perfPrior, perfDaily, perfHeat, perfChargebacks,
   perfChargebacksCents, perfRefsShown, perfRefsGap, cur,
 }: {
@@ -46,6 +47,7 @@ export default function CreatorPerformance({
   hideZero: boolean; setHideZero: (v: boolean) => void;
   perfAll: PerModelRow[]; perfList: PerModelRow[]; picked: PerModelRow | null; setPickedId: (id: string) => void;
   exportAllowed: boolean; exportPerf: () => void;
+  exportDisabled?: boolean;
   perfChan: Chan | "all"; setPerfChan: (c: Chan | "all") => void;
   perfView: View; perfRetry: () => void;
   perfPoints: Point[]; perfBuckets: Record<Bucket, number>; perfPrior: Partial<Record<Bucket, number>> | null;
@@ -91,7 +93,7 @@ export default function CreatorPerformance({
           {exportAllowed && <button
             type="button"
             onClick={exportPerf}
-            disabled={perfList.length === 0}
+            disabled={perfList.length === 0 || exportDisabled}
             className="inline-flex items-center gap-1 p-1.5 rounded-md min-h-7 text-sm font-medium disabled:opacity-50"
             style={{ color: "var(--color-fg)", background: "var(--color-bg-elev-1)" }}
           >

@@ -100,7 +100,7 @@ export function mergeCsvTexts(texts: readonly string[]): string {
 export async function exportCsvAcrossCells(path: string, query: string): Promise<{ missing: string[] }> {
   const clean = query.startsWith("?") ? query.slice(1) : query;
   const full = clean ? `${path}?${clean}` : path;
-  const parts = await perCreatorCell((cellId) => relayFile(full, { cellId }));
+  const parts = await perCreatorCell((cellId) => relayFile(full, { cellId }), { timeoutMs: null });
   const ok = answered(parts);
   const dec = new TextDecoder("utf-8", { ignoreBOM: true });
   const texts = await Promise.all(ok.map(async (p) => dec.decode(await p.value.blob.arrayBuffer())));

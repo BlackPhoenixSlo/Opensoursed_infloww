@@ -153,7 +153,7 @@ export function useRosterCountsRead() {
         value = await relay.get<RosterCountsResp>(path);
         missing = EMPTY_MISSING;
       } else {
-        const parts = await perCreatorCell((cellId) => relay.get<RosterCountsResp>(path, { cellId }));
+        const parts = await perCreatorCell((cellId, s) => relay.get<RosterCountsResp>(path, { cellId }, s));
         value = mergeRosterCounts(parts.flatMap((part) => part.ok ? [part.value] : []));
         missing = missingCells(parts);
       }

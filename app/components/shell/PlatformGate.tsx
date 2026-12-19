@@ -6,12 +6,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useScope, useScopeHydrated } from "@/contexts/ScopeContext";
 import { useAccounts } from "@/hooks/useAccounts";
+import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { lazyModule } from "@/lib/lazyModule";
 import { useNoClickModule } from "@/lib/noClickModule";
 import { AUTOMATION_PAGES, firstPage, isPlatformPage, platformOfPath } from "@/lib/nav";
 import {
   accountPlatform, foreignCreator, getPlatform, hasSession, onPlatformChange, platformRow, setPlatform, usePlatform,
-  type Platform,
 } from "@/lib/platform";
 
 const loadAddCreatorModal = () => import("@/components/setup/AddCreatorModal").then((m) => m.default);
@@ -31,7 +31,8 @@ export function PlatformSync() {
   const { scope, setScope } = useScope();
   const hydrated = useScopeHydrated();
   const platform = usePlatform();
-  const [checked, setChecked] = useState<Platform | null>(null);
+  const principalId = usePrincipalId();
+  const [checked, setChecked] = useState<string | null>(null);
   const pathRef = useRef(pathname);
   useEffect(() => {
     pathRef.current = pathname;
@@ -64,22 +65,32 @@ export function PlatformSync() {
     setPlatform(owner);
   }, [pathname, creator, loaded]);
 
-  const goneChecked = useRef(false);
+  const rosterComplete = !data?.staleAccounts?.length && !data?.partial;
+  const goneChecked = useRef<string | null>(null);
+  const hiddenForeign = useRef<{ principalId: string; accountId: string } | null>(null);
   useEffect(() => {
-    if (goneChecked.current || !hydrated || !loaded || !isFetchedAfterMount) return;
-    goneChecked.current = true;
-    if (scope.kind === "model" && ![...loaded, ...(data?.watchers ?? [])].some((a) => a.id === scope.accountId)) {
+    if (goneChecked.current === principalId || !hydrated || !loaded || !isFetchedAfterMount || !rosterComplete) return;
+    goneChecked.current = principalId;
+    const savedId = scope.kind === "model"
+      ? scope.accountId
+      : (hiddenForeign.current?.principalId === principalId ? hiddenForeign.current.accountId : null);
+    hiddenForeign.current = null;
+    if (savedId && ![...loaded, ...(data?.watchers ?? [])].some((a) => a.id === savedId)) {
       setScope({ kind: "all" });
     }
-  }, [hydrated, loaded, isFetchedAfterMount, data, scope, setScope]);
+  }, [principalId, hydrated, loaded, isFetchedAfterMount, rosterComplete, data, scope, setScope]);
 
   useEffect(() => {
     const now = getPlatform();
-    if (checked === now || !isSuccess || isPlaceholderData || !accounts || !hydrated) return;
-    setChecked(now);
+    const key = `${principalId}:${now}`;
+    if (checked === key || !isSuccess || isPlaceholderData || !accounts || !hydrated) return;
+    setChecked(key);
     if (scope.kind !== "model") return;
-    if (foreignCreator(accounts, scope.accountId, now)) setScope({ kind: "all" }, { persist: false });
-  }, [checked, platform, isSuccess, isPlaceholderData, accounts, hydrated, scope, setScope]);
+    if (foreignCreator(accounts, scope.accountId, now)) {
+      if (goneChecked.current !== principalId) hiddenForeign.current = { principalId, accountId: scope.accountId };
+      setScope({ kind: "all" }, { persist: false });
+    }
+  }, [checked, principalId, platform, isSuccess, isPlaceholderData, accounts, hydrated, scope, setScope]);
 
   return null;
 }

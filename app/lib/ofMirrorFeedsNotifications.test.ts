@@ -85,6 +85,20 @@ describe("notifications: the Creator's notifications", () => {
     );
     expect(html('<a href="/123/alpha">post</a>')).toBe('<a href="/of-manager/profile?user=alpha" target="_top">post</a>');
     expect(html('<a href="javascript:alert(1)">x</a> <a href="https://evil.example/">y</a> <img src=x onerror="alert(1)"><script>alert(1)</script>z')).toBe("x y z");
+    for (const sys of ["/privacy", "/terms", "/support", "/faq", "/dmca", "/settings", "/statements", "/me", "/notifications"]) {
+      expect(html(`<a href="https://onlyfans.com${sys}">link</a>`)).toBe(
+        `<a href="https://onlyfans.com${sys}" target="_blank" rel="noopener noreferrer">link</a>`,
+      );
+    }
+    expect(html('<a href="https://onlyfans.com/alice%2Ebob">alice</a>')).toBe(
+      '<a href="/of-manager/profile?user=alice.bob" target="_top">alice</a>',
+    );
+    expect(html('<a href="https://onlyfans.com/..%2Fpayouts">bad</a>')).toBe(
+      '<a href="https://onlyfans.com/..%2Fpayouts" target="_blank" rel="noopener noreferrer">bad</a>',
+    );
+    expect(html('<a href="https://onlyfans.com/%E0%A4%A">bad2</a>')).toBe(
+      '<a href="https://onlyfans.com/%E0%A4%A" target="_blank" rel="noopener noreferrer">bad2</a>',
+    );
   });
 
   it.each(NOTIF_TABS)("%s: the fan's name in the text links to the fan; a deleted fan keeps OF's disabled row", (p) => {

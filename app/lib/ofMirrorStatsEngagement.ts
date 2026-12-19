@@ -139,7 +139,7 @@ export interface EngagementCtx {
   picks: Picks;
   v2: boolean;
   by: PostsBy;
-  img?: (u: string) => string;
+  img?: MirrorImg;
   pick: (name: "q", value: string) => void;
 }
 

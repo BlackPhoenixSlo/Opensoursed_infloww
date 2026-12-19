@@ -37,7 +37,7 @@ async function readDisconnected(signal: AbortSignal): Promise<{ creators: LeftCr
     const r = await relay.get<LeftCreatorSalesResponse>(DISCONNECTED_ROUTE, undefined, signal);
     return { creators: r.creators ?? [], partial: false };
   }
-  const parts = await perCreatorCell((cellId) => relay.get<LeftCreatorSalesResponse>(DISCONNECTED_ROUTE, { cellId }, signal));
+  const parts = await perCreatorCell((cellId, s) => relay.get<LeftCreatorSalesResponse>(DISCONNECTED_ROUTE, { cellId }, s), { signal });
   const creators = parts.flatMap((p) => (p.ok ? (p.value.creators ?? []).map((c) => ({ ...c, cell: p.cell })) : []));
   return { creators, partial: parts.some((p) => !p.ok) };
 }

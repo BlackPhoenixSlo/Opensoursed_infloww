@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ACCOUNT_PATH_RES, CELL_FIRST_PATHS, CELL_PATHS, CONTROL_PATHS, CONTROL_READS, CONTROL_WRITES, INTAKE_PATHS, RELAY_PATHS, accountOf, routeOf,
+  ACCOUNT_PATH_RES, CELL_FIRST_PATHS, CELL_PATHS, CONTROL_PATHS, CONTROL_READS, CONTROL_WRITES, INTAKE_PATHS, RELAY_PATHS, accountOf, resetAccountPaths, routeOf,
 } from "@/lib/cellRoute";
 
 const FLEET = readFileSync(resolve(__dirname, "../../deploy/fleet/fleet.py"), "utf8");
@@ -144,5 +144,42 @@ describe("routeOf", () => {
 
   it("keeps ids above 2^53 as strings", () => {
     expect(accountOf("/admin/messages/900539700124344321/x", h())).toBe("900539700124344321");
+  });
+});
+
+describe("extra OI_ACCOUNT_PATHS", () => {
+  const prevEnv = process.env.OI_ACCOUNT_PATHS;
+
+  afterEach(() => {
+    if (prevEnv === undefined) delete process.env.OI_ACCOUNT_PATHS;
+    else process.env.OI_ACCOUNT_PATHS = prevEnv;
+    vi.unstubAllGlobals();
+    resetAccountPaths();
+  });
+
+  it("routes extra env prefixes like Caddy and ignores invalid entries", () => {
+    delete process.env.OI_ACCOUNT_PATHS;
+    resetAccountPaths();
+    expect(routeOf("/admin/handoffs/80000112/h1/seen", h())).toBeNull();
+    process.env.OI_ACCOUNT_PATHS = "handoffs,x/notes,Bad,hand.*,/leading,trailing/";
+    resetAccountPaths();
+    expect(routeOf("/admin/handoffs/80000112", h())).toBe("account");
+    expect(accountOf("/admin/handoffs/80000112/h1/seen", h())).toBe("80000112");
+    expect(accountOf(`/admin/x/notes/${FANVUE}/`, h())).toBe(FANVUE);
+    expect(routeOf("/admin/handoffsx/80000112", h())).toBeNull();
+    expect(routeOf("/admin/Bad/80000112", h())).toBeNull();
+    expect(routeOf("/admin/handab/80000112", h())).toBeNull();
+  });
+
+  it("reads and caches browser meta tag until resetAccountPaths", () => {
+    const querySelector = vi.fn(() => ({ getAttribute: () => "handoffs,x/notes" }));
+    vi.stubGlobal("document", { querySelector });
+    resetAccountPaths();
+    expect(accountOf("/admin/handoffs/80000112", h())).toBe("80000112");
+    expect(routeOf("/admin/x/notes/80000112/sub", h())).toBe("account");
+    expect(querySelector).toHaveBeenCalledTimes(1);
+    resetAccountPaths();
+    expect(accountOf("/admin/handoffs/80000112", h())).toBe("80000112");
+    expect(querySelector).toHaveBeenCalledTimes(2);
   });
 });

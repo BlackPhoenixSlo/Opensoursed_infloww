@@ -22,7 +22,7 @@ import { copyText } from "@/lib/clipboard";
 export interface OverviewCtx {
   picks: Picks;
   v2: boolean;
-  img?: (u: string) => string;
+  img?: MirrorImg;
   userStart: Date | null;
   v3?: boolean;
   username?: string | null;
@@ -264,7 +264,7 @@ function topMessage(doc: Document, body: unknown, p: Period, x: OverviewCtx) {
 const linked = (doc: Document, n: number, kind: "streams" | "stories", id: unknown, tips: boolean, links: boolean): string | Node =>
   links && n > 0 && id !== undefined ? usersLink(doc, ofCount(n), kind, id, tips) : ofCount(n);
 
-export function streamBody(doc: Document, s: Record<string, unknown>, k: string, tz: string | null, img: ((u: string) => string) | undefined, links: boolean): Node[] {
+export function streamBody(doc: Document, s: Record<string, unknown>, k: string, tz: string | null, img: MirrorImg | undefined, links: boolean): Node[] {
   const el = elOf(doc);
   const pic = picture(doc, at(s, "media.files.thumb.url"), img, "b-top-statistic__img b-photos m-reset-grid");
   const b = el("div", `b-top-statistic__body ${pic ? "m-img-size-lg" : "m-without-img"}`);
@@ -280,7 +280,7 @@ export function streamBody(doc: Document, s: Record<string, unknown>, k: string,
   return [header(doc, dateOf(s.startedAt), num(s.price), tz, [s.media && s.canAddToPosts ? COMPOSE : [], DETAILED]), b];
 }
 
-export function storyBody(doc: Document, s: Record<string, unknown>, k: string, tz: string | null, img: ((u: string) => string) | undefined, links: boolean): Node[] {
+export function storyBody(doc: Document, s: Record<string, unknown>, k: string, tz: string | null, img: MirrorImg | undefined, links: boolean): Node[] {
   const el = elOf(doc);
   const pic = picture(doc, at(s, "media.0.files.thumb.url") ?? at(s, "media.files.thumb.url"), img);
   const b = el("div", `b-top-statistic__body ${pic ? "m-img-size-lg" : "m-without-img"}`);
@@ -318,7 +318,7 @@ function topStory(doc: Document, body: unknown, p: Period, x: OverviewCtx) {
 const FAN_SUMS: Record<string, string> = { total: "totalSumm", subscriptions: "subscribesSumm", tips: "tipsSumm", messages: "messagesSumm", streams: "streamsSumm" };
 export const fanSum = (fan: Record<string, unknown>, key: string) => num(at(fan, `subscribedOnData.${FAN_SUMS[key]}`) ?? fan[FAN_SUMS[key]]);
 
-export function topFanBody(doc: Document, fan: Record<string, unknown>, key: string, img: ((u: string) => string) | undefined) {
+export function topFanBody(doc: Document, fan: Record<string, unknown>, key: string, img: MirrorImg | undefined) {
   const el = elOf(doc);
   const stat = el("div", "b-top-statistic");
   const t = el("table", "table m-reset-mb m-user-economy");

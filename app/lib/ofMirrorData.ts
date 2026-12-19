@@ -6,13 +6,11 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
 import type { OFChatItem, OFUserMini } from "@/lib/relay";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
-import type { MirrorImg } from "@/lib/ofMirrorAvatar";
+import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { basePage, CHAT_VAULT, HOME_VAULT, homeDraft, MASS_VAULT, VAULT_DIALOG } from "@/lib/ofMirrorRow";
 import { loadDraft } from "@/lib/ofMirrorPost";
 import { loadVaultPick, vaultPickKey } from "@/lib/ofMirrorPick";
-import { isOtherProfileUser, ofUserQuery } from "@/lib/ofMe";
-import { ofMeQuery } from "@/lib/ofMirrorIdentity";
+import { useOfProfileTarget } from "@/lib/ofMe";
 import { vaultListsPath, viewOf } from "@/lib/ofMirrorVault";
 import { message } from "@/lib/ofMirrorWrites";
 import { nextFeedOffset, pageRows, POSTS_PAGE, rowsOf, uniqueRows } from "@/lib/ofMirrorPaging";
@@ -25,7 +23,7 @@ import { useChatMessages } from "@/hooks/useChatMessages";
 import { useChatPinned } from "@/hooks/useChatPinned";
 import { useFanChatMedia } from "@/hooks/useFanChatMedia";
 import { applyGallery, galleryRequest, galleryTab, useThreadFind } from "@/lib/ofMirrorThread";
-import { applyProfile, applyProfileStatus, applyRecent, mediaKind, ofKind, PROFILE_CHANGE } from "@/lib/ofMirrorProfile";
+import { applyProfile, applyProfileStatus, applyRecent, hideForeignOwnerControls, mediaKind, ofKind, PROFILE_CHANGE } from "@/lib/ofMirrorProfile";
 import { restore, sameId, setText, toggleTile, type Part } from "@/lib/ofMirrorDom";
 import { applyChatLinks, applyChats, applyChatsMore, applyChatsStatus, applyThread, keepThreadScroll, OLDER_PX, THREAD_BOX, threadScroll } from "@/lib/ofMirrorDataChats";
 import { applyListSort, applyVaultAll, applyVaultLists, applyVaultMedia, applyVaultStatus } from "@/lib/ofMirrorDataVault";
@@ -133,7 +131,7 @@ export function applyData(doc: Document, page: string, data: MirrorData, img: Mi
   const grid = page === "profile/media";
   if (parts.includes("posts") && !grid && data.postsStatus !== undefined) applyProfileStatus(doc, data.postsStatus);
   if (parts.includes("posts") && !grid && data.posts) {
-    applyPosts(doc, data.posts, img, data.profileUsername ?? data.me?.username, data.postsMore, data.profileOwn ?? true, data.profileSubscribed ?? false);
+    applyPosts(doc, data.posts, img, data.profileUsername ?? data.me?.username, data.postsMore, data.profileOwn ?? true, data.profileSubscribed ?? false, data.profileUserId);
     if (data.posts.length) hideEmpty(doc, ".user_posts");
   }
   if (parts.includes("profileMedia") && grid && data.profileMediaStatus !== undefined) applyProfileStatus(doc, data.profileMediaStatus);
@@ -143,7 +141,10 @@ export function applyData(doc: Document, page: string, data: MirrorData, img: Mi
     if (grid && shown.length) hideEmpty(doc, ".user_posts");
     applyRecent(doc, data.profileMedia, img);
   }
-  if (parts.includes("profile") && data.profile) applyProfile(doc, data.profile, img);
+  if (parts.includes("profile")) {
+    if (data.profile) applyProfile(doc, data.profile, img);
+    else if (data.profileOwn === false) hideForeignOwnerControls(doc, data.profileUsername);
+  }
   if (parts.includes("bookmarks") && data.bookmarks && data.templates?.post) applyColumnPosts(doc, { posts: data.bookmarks, tpl: data.templates.post, me: data.me && String(data.me.id) }, img);
   if (parts.includes("queue") && data.queue) applyQueue(doc, page, data.queue, data.templates?.agenda, data.zone);
   if (parts.includes("notifications") && data.notificationsStatus !== undefined) applyNotificationsStatus(doc, data.notificationsStatus);
@@ -157,7 +158,7 @@ export function applyData(doc: Document, page: string, data: MirrorData, img: Mi
   if (parts.includes("home") && data.homeStatus !== undefined) applyFeedStatus(doc, data.homeStatus);
   if (parts.includes("stories") && (data.stories || data.streams)) applyStories(doc, data.stories ?? [], img, { me: data.me, streams: data.streams, now: data.now });
   if (parts.includes("home") && data.home && data.templates?.post) applyHome(doc, data.home, data.authors ?? {}, data.templates.post, img, data.me && String(data.me.id), data.homeMore);
-  if (parts.includes("promotions") && data.promotions && !data.profile?.other) applyPromotions(doc, data.promotions, data.subscribePrice, data.me, img);
+  if (parts.includes("promotions") && data.promotions && data.profileOwn !== false && !data.profile?.other) applyPromotions(doc, data.promotions, data.subscribePrice, data.me, img);
   if (parts.includes("events") && data.events) applyEvents(doc, data.events, data.now ?? new Date());
 }
 
@@ -166,7 +167,6 @@ export function useOfData(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   const params = useSearchParams();
   const chat = params.get("chat");
   const label = params.get("label");
-  const userParam = params.get("user");
   const page = /^\/of-mirror\/pages\/(.+)\.html$/.exec(src)?.[1] ?? "";
   const parts = partsOf(page);
   const q = (part: Part, path: string | null) => mirrorQuery(accountId, path, parts.includes(part));
@@ -213,13 +213,10 @@ export function useOfData(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   const listPostRows = useMemo(() => uniqueRows(pageRows<MirrorPost>(listPosts.data?.pages)), [listPosts.data]);
   const fansType = params.get("type");
   const subscribers = useQuery(q("subscribers", subscribersPath(fansType)));
-  const ofMeQ = useQuery(ofMeQuery(accountId));
-  const ofMe = ofMeQ.data;
+  const { userParam, ofMeQ, ofMe, viewingOther, targetUserQ } = useOfProfileTarget(accountId, src);
   const ofMeStatus = ofMeQ.isError ? message(ofMeQ.error) : ofMeQ.isPending ? null : undefined;
   const meId = ofMe?.id;
   const me = meId != null ? `/api/of/v2/users/${enc(String(meId))}` : null;
-  const viewingOther = parts.includes("profile") && isOtherProfileUser(userParam, ofMe);
-  const targetUserQ = useQuery(ofUserQuery(accountId, viewingOther ? userParam : null));
   const profileUser = viewingOther ? targetUserQ.data : ofMe;
   const profileUserStatus = viewingOther ? (targetUserQ.isError ? message(targetUserQ.error) : targetUserQ.isPending ? null : undefined) : ofMeStatus;
   const profileBase = profileUser?.id != null ? `/api/of/v2/users/${enc(String(profileUser.id))}` : null;
@@ -249,7 +246,7 @@ export function useOfData(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   const streams = useQuery(q("stories", STREAMS_FEED));
   const feedPages = parts.includes("listPosts") ? (listPosts.data?.pages ?? []).map((p) => rowsOf<MirrorPost>(p) ?? []) : (home.data?.pages ?? []).map((p) => rowsOf<MirrorPost>(p) ?? []);
   const { reads: authorPages, key: authorsKey } = usePageUsers(accountId, feedPages, (p: MirrorPost) => p.author?.id, parts.includes("home") || parts.includes("listPosts"));
-  const promotions = useQuery(q("promotions", "/api/of/v2/promotions"));
+  const promotions = useQuery(mirrorQuery(accountId, "/api/of/v2/promotions", parts.includes("promotions") && !viewingOther));
   const events = useQuery(q("events", eventsRoute(new Date())));
   const need = (Object.keys(TEMPLATES) as Template[]).find((t) => TEMPLATES[t]!.parts.some((p) => parts.includes(p)) && TEMPLATES[t]!.page !== page);
   const from = need && TEMPLATES[need]!.page;
@@ -297,8 +294,9 @@ export function useOfData(frameRef: RefObject<HTMLIFrameElement | null>, src: st
         list.dataset.oiView = listQuery;
         list.scrollTop = 0;
       }
-      applyData(doc, page, accountId ? { ...shown, picked: picked ?? chatPicked ?? massPicked } : shown, (u, cssPx, fit) => proxyImage(u, accountId, null, cssPx ? thumbWidth(cssPx) : null, fit));
-      if (partsOf(page).includes("transactions")) bindFanInfo(doc, { accountId, img: (u) => proxyImage(u, accountId, null, thumbWidth(50), "cover"), tz: shown.zone });
+      const img = mirrorImg(accountId);
+      applyData(doc, page, accountId ? { ...shown, picked: picked ?? chatPicked ?? massPicked } : shown, img);
+      if (partsOf(page).includes("transactions")) bindFanInfo(doc, { accountId, img, tz: shown.zone });
       if (shown.thread && chat && partsOf(page).includes("thread")) keepThreadScroll(doc, chat, was);
       if (noted && notedMsg && !noted.isConnected) doc.querySelector(`[data-oi-msg="${CSS.escape(notedMsg)}"]`)?.after(noted);
       for (const id of held) {

@@ -15,7 +15,7 @@ vi.mock("@/lib/relay", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/relay")>()),
   relay: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
-const owner = { user_id: "u1", username: "owner" };
+let owner = { user_id: "u1", username: "owner" };
 let chatterOnly = false;
 const chatter = { chatter_id: "c1" };
 vi.mock("@/contexts/UserContext", () => ({
@@ -67,6 +67,7 @@ beforeEach(() => {
   resetPlatformForTests();
   pathname = "/";
   search = "";
+  owner = { user_id: "u1", username: "owner" };
   chatterOnly = false;
   push.mockReset();
   counts = {};
@@ -368,6 +369,47 @@ describe("PlatformSync: a saved Creator that left the Agency", () => {
       client.clear();
       relayGet.mockClear();
     }
+  });
+
+  it("keeps a saved Creator when the roster is stale or partial, then drops it once a complete fresh roster lacks it", async () => {
+    let roster: Record<string, unknown> = { accounts, active_account_id: null, staleAccounts: ["of-9"] };
+    relayGet.mockImplementation((path: string) => Promise.resolve(path === "/admin/accounts" ? roster : {}));
+    window.localStorage.setItem("chatterly:scope", "model:left-1");
+    render(<Providers><PlatformSync /><Probe /></Providers>);
+    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/accounts"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(probe()).toBe("onlyfans left-1");
+    expect(window.localStorage.getItem("chatterly:scope")).toBe("model:left-1");
+
+    roster = { accounts, active_account_id: null, partial: true };
+    await act(async () => { await client.refetchQueries({ queryKey: ["accounts"] }); });
+    expect(probe()).toBe("onlyfans left-1");
+    expect(window.localStorage.getItem("chatterly:scope")).toBe("model:left-1");
+
+    roster = { accounts, active_account_id: null };
+    await act(async () => { await client.refetchQueries({ queryKey: ["accounts"] }); });
+    await waitFor(() => expect(probe()).toBe("onlyfans all"));
+    expect(window.localStorage.getItem("chatterly:scope")).toBe("all");
+  });
+
+  it("persists 'all' when a stale-cached cross-platform Creator is absent from the fresh roster, and re-checks on principal switch", async () => {
+    client.setQueryData(
+      ["accounts", "u1"],
+      { accounts: [...accounts, { id: "fy-gone", platform: "fansly", has_session: true }], active_account_id: null },
+      { updatedAt: 1 },
+    );
+    window.localStorage.setItem("chatterly:scope", "model:fy-gone");
+    const { rerender } = render(<Providers><PlatformSync /><Probe /></Providers>);
+    await waitFor(() => expect(window.localStorage.getItem("chatterly:scope")).toBe("all"));
+    expect(probe()).toBe("onlyfans all");
+
+    window.localStorage.setItem("chatterly:scope", "model:of-1");
+    owner = { user_id: "u2", username: "owner2" };
+    accounts = [{ id: "of-9", nickname: "Other", platform: "onlyfans", has_session: true }];
+    client.clear();
+    rerender(<Providers><PlatformSync /><Probe /></Providers>);
+    await waitFor(() => expect(relayGet).toHaveBeenCalledTimes(2));
+    expect(probe()).toBe("onlyfans all");
   });
 });
 

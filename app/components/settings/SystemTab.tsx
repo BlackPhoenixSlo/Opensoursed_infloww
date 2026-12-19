@@ -277,7 +277,7 @@ function RuntimeSwitchesSection() {
   const [adminPassword, setAdminPassword] = useState("");
   const q = useQuery<SwitchParts>({
     queryKey: ["system-switches"],
-    queryFn: async () => partsOf(await perRelay((cellId) => relay.get<SystemSwitches>("/admin/system/switches", { cellId }))),
+    queryFn: async ({ signal }) => partsOf(await perRelay((cellId, s) => relay.get<SystemSwitches>("/admin/system/switches", { cellId }, s), { signal })),
     staleTime: 15_000,
     retry: false,
   });
@@ -355,8 +355,8 @@ function RuntimeSwitchesSection() {
 function AutomationsSection() {
   const q = useQuery({
     queryKey: ["system-automations"],
-    queryFn: async () => mergeAutomations(
-      await perRelay((cellId) => relay.get<SystemAutomations>("/admin/system/automations", { cellId }))),
+    queryFn: async ({ signal }) => mergeAutomations(
+      await perRelay((cellId, s) => relay.get<SystemAutomations>("/admin/system/automations", { cellId }, s), { signal })),
     staleTime: 30_000,
     retry: false,
   });
@@ -409,7 +409,7 @@ function RunsSection() {
   const qs = params.toString();
   const q = useQuery({
     queryKey: ["system-runs", qs],
-    queryFn: async () => mergeRuns(await perRelay((cellId) => relay.get<SystemRuns>(`/admin/system/runs?${qs}`, { cellId }))),
+    queryFn: async ({ signal }) => mergeRuns(await perRelay((cellId, s) => relay.get<SystemRuns>(`/admin/system/runs?${qs}`, { cellId }, s), { signal })),
     staleTime: 15_000,
     retry: false,
   });

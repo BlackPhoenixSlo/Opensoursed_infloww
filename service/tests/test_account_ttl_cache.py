@@ -322,4 +322,35 @@ def case_automation_nick_and_note_push_busts_get_user_cache():
     assert FAKES[A].gets("/api2/v2/users/777") == 2
 
 
+def case_get_user_rejects_traversal_and_invalid_segments():
+    from fastapi import HTTPException
+    from of_client import OFClient
+
+    _fresh()
+    r_slash = MASTER.get("/api/of/v2/users/..%2Fpayouts%2Fbalances", headers={"X-Account-Id": A})
+    assert r_slash.status_code in (404, 422), (r_slash.status_code, r_slash.text)
+    for bad in ("foo%3Fbar=1", "foo%23bar", "%2E%2E", "%2E", "bad%20name", "a" * 65):
+        r = MASTER.get(f"/api/of/v2/users/{bad}", headers={"X-Account-Id": A})
+        assert r.status_code == 422, (bad, r.status_code, r.text)
+    assert FAKES[A].calls == [], FAKES[A].calls
+
+    for bad in ("../payouts/balances", "foo?bar=1", ".", "..", "a/b", "bad name", "", "a" * 65):
+        try:
+            asyncio.run(server.get_user(bad))
+        except HTTPException as exc:
+            assert exc.status_code == 422, (bad, exc.status_code)
+        else:
+            raise AssertionError(f"server.get_user accepted {bad!r}")
+
+    stub = object.__new__(OFClient)
+    stub.get_json = lambda url, **kw: (_ for _ in ()).throw(AssertionError(f"must not call {url}"))
+    for bad in ("../payouts/balances", "foo?bar=1", ".", "..", "a/b", "bad name", "", "a" * 65):
+        try:
+            stub.get_user(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"OFClient.get_user accepted {bad!r}")
+
+
 _harness.run()

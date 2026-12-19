@@ -98,7 +98,7 @@ export function ErrorRows({ parts }: { parts: ReadonlyArray<{ cell: string | nul
 export default function ErrorsSection() {
   const q = useQuery({
     queryKey: ["system-error-groups"],
-    queryFn: async () => partsOf(await perRelay((cellId) => relay.get<{ list: ErrorGroup[] }>("/admin/errors/groups", { cellId }))),
+    queryFn: async ({ signal }) => partsOf(await perRelay((cellId, s) => relay.get<{ list: ErrorGroup[] }>("/admin/errors/groups", { cellId }, s), { signal })),
     refetchInterval: 60_000,
     retry: false,
   });

@@ -25,7 +25,7 @@ const DISPLAY_LABEL: Record<ExportDisplay, string> = {
 const LEGEND = "text-[11px] uppercase tracking-wide text-fg-dim mb-1";
 const OPTION = "flex items-center gap-2 py-0.5 text-xs text-fg";
 
-export default function ExportMenu({ fileName, sheet, displays, fields = false, net, build, className }: {
+export default function ExportMenu({ fileName, sheet, displays, fields = false, net, build, className, disabled = false }: {
   fileName: string;
   sheet: string;
   displays: readonly ExportDisplay[];
@@ -33,6 +33,7 @@ export default function ExportMenu({ fileName, sheet, displays, fields = false, 
   net?: boolean;
   build: (choice: ExportChoice) => Section[] | Promise<Section[]>;
   className?: string;
+  disabled?: boolean;
 }) {
   const allowed = useActionAllowed("export");
   const { open, setOpen, ref } = useOutsideClose();
@@ -66,12 +67,13 @@ export default function ExportMenu({ fileName, sheet, displays, fields = false, 
 
   return (
     <div ref={ref} className="relative inline-block text-left">
-      <Button type="button" size="sm" variant="secondary" aria-haspopup="dialog" aria-expanded={open}
-        onClick={() => setOpen((o) => !o)} className={className}>
+      <Button type="button" size="sm" variant="secondary" aria-haspopup="dialog" aria-expanded={open && !disabled}
+        disabled={disabled}
+        onClick={() => !disabled && setOpen((o) => !o)} className={className}>
         <Upload size={16} aria-hidden />
         Export
       </Button>
-      {open && (
+      {open && !disabled && (
         <div role="dialog" aria-label="Export" className={cn(MENU_PANEL, "right-0 w-60 p-3 space-y-3")}>
           {fields && (
             <fieldset>

@@ -210,11 +210,11 @@ export function promotionTitle(p: Promotion, subscribePrice?: number | null): st
   return `Limited offer${price !== null ? ` - $${price.toFixed(2)}` : ""}${days}`;
 }
 
-export function applyPromotions(doc: Document, promos: Promotion[], subscribePrice: number | null | undefined, me: OFUserMini | undefined, img: (u: string) => string) {
+export function applyPromotions(doc: Document, promos: Promotion[], subscribePrice: number | null | undefined, me: OFUserMini | undefined, img: MirrorImg) {
   for (const tpl of doc.querySelectorAll<HTMLElement>("[data-oi-template='promotion']")) promotionCards(doc, tpl, promos, subscribePrice, me, img);
 }
 
-function promotionCards(doc: Document, tpl: HTMLElement, promos: Promotion[], subscribePrice: number | null | undefined, me: OFUserMini | undefined, img: (u: string) => string) {
+function promotionCards(doc: Document, tpl: HTMLElement, promos: Promotion[], subscribePrice: number | null | undefined, me: OFUserMini | undefined, img: MirrorImg) {
   const wrapper = tpl.parentElement;
   const on = promos.filter(onOffer);
   if (!wrapper || !on.length) return;

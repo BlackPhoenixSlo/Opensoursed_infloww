@@ -57,7 +57,7 @@ export function mergeSecrets(parts: readonly RelayPart<SecretsResp>[]): SecretsR
 export function useSecrets() {
   return useQuery<SecretsResp>({
     queryKey: ["secrets"],
-    queryFn: async () => mergeSecrets(await perRelay((cellId) => relay.get<SecretsResp>("/admin/secrets", { cellId }))),
+    queryFn: async ({ signal }) => mergeSecrets(await perRelay((cellId, s) => relay.get<SecretsResp>("/admin/secrets", { cellId }, s), { signal })),
     staleTime: 30_000,
   });
 }
@@ -66,7 +66,7 @@ export function useSaveSecrets() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (values: Record<string, string>) => {
-      const parts = await perRelay((cellId) => relay.put<SecretsResp>("/admin/secrets", values, { cellId }));
+      const parts = await perRelay((cellId) => relay.put<SecretsResp>("/admin/secrets", values, { cellId }), { timeoutMs: null });
       settleAll(parts);
       return mergeSecrets(parts);
     },

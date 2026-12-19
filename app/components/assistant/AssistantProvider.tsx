@@ -169,9 +169,10 @@ export function AssistantProvider({
   useEffect(() => {
     if (!wantHistory) return;
     dispatch({ type: "history_requested" });
-    perRelay((cellId) => (cellId
-      ? relay.get<{ turns: HistoryRow[] }>(`/admin/assistant/history?limit=${HISTORY_LIMIT}`, { cellId })
-      : relay.get<{ turns: HistoryRow[] }>(`/admin/assistant/history?limit=${HISTORY_LIMIT}`)))
+    perRelay((cellId, s) => (cellId
+      ? relay.get<{ turns: HistoryRow[] }>(`/admin/assistant/history?limit=${HISTORY_LIMIT}`, { cellId }, s)
+      : s ? relay.get<{ turns: HistoryRow[] }>(`/admin/assistant/history?limit=${HISTORY_LIMIT}`, undefined, s)
+        : relay.get<{ turns: HistoryRow[] }>(`/admin/assistant/history?limit=${HISTORY_LIMIT}`)))
       .then((parts) => dispatch({ type: "history_loaded", turns: historyFromParts(parts), principal: asWho }))
       .catch(() => dispatch({ type: "history_failed" }));
   }, [wantHistory, asWho]);

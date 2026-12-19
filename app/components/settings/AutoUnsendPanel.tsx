@@ -70,7 +70,7 @@ export function AutoUnsendPanel({ accountId, label }: { accountId: string; label
   const body = saveBody(form, existing?.id ?? null);
 
   const save = () => {
-    if (!body) return;
+    if (!rulesQ.isSuccess || !body) return;
     if (body.kind === "update") {
       updateM.mutate({
         id: body.id, every_seconds: AUTO_EVERY_SECONDS, is_enabled: body.is_enabled,
@@ -88,11 +88,23 @@ export function AutoUnsendPanel({ accountId, label }: { accountId: string; label
     }
   };
 
+  if (rulesQ.isError) {
+    return (
+      <div className="rounded-md border border-border p-4 space-y-2 text-[14px]">
+        <div className="font-medium">{label}</div>
+        <p role="alert" className="text-xs text-err">
+          Could not load auto-unsend settings: {rulesQ.error.message}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-md border border-border p-4 space-y-3 text-[14px]">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <IfSwitch label={<span className="font-medium">{label}</span>} checked={enabled}
+            disabled={!rulesQ.isSuccess}
             onChange={(on) => dispatch({ type: "enabled", on })} />
           {existing?.is_enabled && (
             <span className="rounded-[4px] bg-accent/15 px-1.5 text-[12px] text-accent">Active</span>
@@ -100,18 +112,13 @@ export function AutoUnsendPanel({ accountId, label }: { accountId: string; label
         </div>
         <span className="text-[12px] text-fg-dim">Runs hourly</span>
       </div>
-      {rulesQ.isError && (
-        <p role="alert" className="text-xs text-err">
-          Could not load auto-unsend settings: {rulesQ.error.message}
-        </p>
-      )}
       {enabled && ([["text", "Free text-only"], ["img", "With image / video"], ["price", "PPV (priced)"]] as const).map(([cls, l]) => (
         <AutoClassRow key={cls} label={l} v={form[cls]}
           onOn={(on) => dispatch({ type: "classOn", cls, on })}
           onHours={(hours) => dispatch({ type: "hours", cls, hours })} />
       ))}
       <div className="flex items-center gap-3 pt-1 flex-wrap">
-        <IfButton onClick={save} disabled={saving || !body}>
+        <IfButton onClick={save} disabled={saving || !rulesQ.isSuccess || !body}>
           {saving ? "Saving…" : existing ? "Update" : "Save"}
         </IfButton>
         {!body && enabled && (

@@ -21,9 +21,9 @@ import { useAppliedSettings, useLeftCreatorSalesEnabled } from "@/lib/appliedSet
 import { cellMode } from "@/lib/cellFlag";
 import { groupByCell } from "@/lib/cellInbox";
 import { PartialCells } from "@/components/ui/PartialCells";
-import { CELL_FANOUT_TIMEOUT_MS, loadCellMap, withCellRead } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellIsDown, cellTimeoutSignal, loadCellMap, timedOut, withCellRead } from "@/lib/cellMap";
 import { mergeReportRevenue } from "@/lib/cellReads";
-import { acrossCellsPartial, type CellPartial } from "@/lib/cellStats";
+import { acrossCellsPartial, partialCellsLabel } from "@/lib/cellStats";
 import { priorRange, toLocalIso } from "@/lib/dateRange";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { relay, type RelayContext } from "@/lib/relay";
@@ -67,7 +67,7 @@ function revenueQuery(
 ) {
   return {
     queryKey: ["competitor", `revenue-${kind}`, id, f, t, n, reversed] as const,
-    queryFn: () => {
+    queryFn: ({ signal }: { signal?: AbortSignal }) => {
       const qs = new URLSearchParams(kind === "day" || kind === "hour" ? { group_by: kind, by_kind: "true" } : { group_by: kind });
       if (n) qs.set("include_net", "true");
       if (reversed) qs.set("status", "reversed");
@@ -78,18 +78,29 @@ function revenueQuery(
           const ids = id.split(",");
           const groups = groupByCell(ids, await loadCellMap());
           const tasks = groups.flatMap(([cellId, accounts]) => accounts.map((account) => ({ cellId, account })));
-          if (!tasks.length) throw new Error("Selected Creator missing from Cell map");
-          const settled = await Promise.allSettled(tasks.map(({ cellId, account }) => {
+          const placed = new Set(tasks.map((task) => task.account));
+          if (ids.some((a) => !placed.has(a))) throw new Error("Selected Creator missing from Cell map");
+          const settled = await Promise.allSettled(tasks.map(async ({ cellId, account }) => {
             const params = new URLSearchParams(qs);
             params.set("account_id", account);
-            return relay.get<RevResp>(`/admin/stats/revenue?${params}`, { ...BG_CTX, cellId }, AbortSignal.timeout(CELL_FANOUT_TIMEOUT_MS));
+            const timer = cellTimeoutSignal(signal, CELL_FANOUT_TIMEOUT_MS);
+            try {
+              return await abortable(
+                relay.get<RevResp>(`/admin/stats/revenue?${params}`, { ...BG_CTX, cellId }, timer.signal),
+                timer.signal,
+              );
+            } finally {
+              timer.clear();
+            }
           }));
+          if (signal?.aborted) throw signal.reason;
           const parts: RevResp[] = [];
           const failed = new Set<string>();
           let firstErr: unknown;
           for (const [i, s] of settled.entries()) {
             if (s.status === "fulfilled") parts.push(s.value);
             else {
+              if (!cellIsDown(s.reason) && !timedOut(s.reason)) throw s.reason;
               failed.add(tasks[i].cellId);
               if (firstErr === undefined) firstErr = s.reason;
             }
@@ -100,8 +111,8 @@ function revenueQuery(
         });
       }
       if (id !== "__all__") qs.set("account_id", id);
-      else if (cellMode()) return acrossCellsPartial<RevResp>(`/admin/stats/revenue?${qs.toString()}`, mergeReportRevenue, BG_CTX);
-      return relay.get<RevResp>(`/admin/stats/revenue?${qs.toString()}`, BG_CTX);
+      else if (cellMode()) return acrossCellsPartial<RevResp>(`/admin/stats/revenue?${qs.toString()}`, mergeReportRevenue, { ...BG_CTX, signal });
+      return relay.get<RevResp>(`/admin/stats/revenue?${qs.toString()}`, BG_CTX, signal);
     },
     staleTime: 60_000,
     // Never across the net switch: a gross answer has no net_cents and would read as $0 net.
@@ -370,11 +381,26 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
       ? forGrowth(sumKinds(perfOne.reads([...perfPriorQueries, { data: perfRefPriorRevKind }]), money), perfGrowth) : null),
     [perfOn, perfOne, perfPriorQueries, perfRefPriorRevKind, money, perfGrowth],
   );
-  const exportPerf = () => noticeOnFailure(exportSections(`creator-performance_${from ?? ""}_${to ?? ""}`, "Creator performance",
-    [{ title: "Total", rows: creatorRows(orderedCols, perfList, colCtx) }], "csv"));
+  const failedCells = useMemo(() => [...new Set([
+    ...(perModel.data?.failedCells ?? []),
+    ...[...revByDayQueries, ...revByKindQueries, ...revPriorQueries, ...revReversedQueries, ...revByHourQueries]
+      .flatMap((q) => q.data?.failedCells ?? []),
+    ...(refs.data?.failedCells ?? []),
+    ...(refsPrior.data?.failedCells ?? []),
+  ])], [
+    perModel.data?.failedCells, revByDayQueries, revByKindQueries, revPriorQueries, revReversedQueries,
+    revByHourQueries, refs.data?.failedCells, refsPrior.data?.failedCells,
+  ]);
+  const exportBlocked = failedCells.length > 0;
+  const exportPerf = () => {
+    if (exportBlocked) return;
+    noticeOnFailure(exportSections(`creator-performance_${from ?? ""}_${to ?? ""}`, "Creator performance",
+      [{ title: "Total", rows: creatorRows(orderedCols, perfList, colCtx) }], "csv"));
+  };
   const exportAllowed = useActionAllowed("export");
   const canManageReportData = useActionAllowed("manage-report-data");
   const buildExport = async (c: ExportChoice): Promise<Section[]> => {
+    if (exportBlocked) throw new Error(partialCellsLabel(failedCells));
     const ctx = ctxFor(c.net);
     const sections: Section[] = [];
     if (c.displays.includes("total")) {
@@ -387,6 +413,8 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           qc.fetchQuery(revenueQuery("day", id, fromIso, toIso, c.net)),
           qc.fetchQuery(revenueQuery("day", id, fromIso, toIso, c.net, true)),
         ]);
+        const missing = [...new Set([...(earned.failedCells ?? []), ...(reversed.failedCells ?? [])])];
+        if (missing.length) throw new Error(partialCellsLabel(missing));
         return { earned, reversed };
       };
       sections.push({ title: "By day", rows: await creatorDayRows(visibleCreators, dayDates, c.net, read) });
@@ -520,22 +548,16 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
       )}
       {refGap !== "none" && (
         <p title={EXTRA_LABEL} className="px-4 pb-2 text-[12px] leading-[17px]" style={{ color: "var(--color-fg-dim)" }}>
-          {referralsUnavailableNote(refs.data?.unavailable?.length ?? null)}
+          {referralsUnavailableNote(refs.data?.unavailable?.length || null)}
         </p>
       )}
-      <PartialCells
-        cells={[...new Set([
-          ...(perModel.data?.failedCells ?? []),
-          ...[...revByDayQueries, ...revByKindQueries, ...revReversedQueries, ...revByHourQueries]
-            .flatMap((q) => (q.data as (RevResp & CellPartial) | undefined)?.failedCells ?? []),
-        ])]}
-        className="px-4 pb-2 text-xs"
-      />
+      <PartialCells cells={failedCells} className="px-4 pb-2 text-xs" />
 
       {tab === "performance" && (
         <CreatorPerformance
           ids={ids} perModel={perModel} hideZero={hideZero} setHideZero={setHideZero} perfAll={perfAll} perfList={perfList}
           picked={picked} setPickedId={setPickedId} exportAllowed={exportAllowed} exportPerf={exportPerf}
+          exportDisabled={exportBlocked}
           perfChan={perfChan} setPerfChan={setPerfChan} perfView={perfView} perfRetry={perfRetry} perfPoints={perfPoints}
           perfBuckets={perfBuckets} perfPrior={perfPrior} perfDaily={perfDaily} perfHeat={perfHeat}
           perfChargebacks={perfChargebacks} perfChargebacksCents={perfChargebacksCents}
@@ -550,7 +572,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           ids={ids} view={view} totalCents={totalCents} buckets={buckets} prior={prior} growthNow={growthNow}
           totalGrowth={totalGrowth}
           trendPoints={trendPoints} chanPick={chanPick} setChanPick={setChanPick} channelLines={channelLines}
-          from={from} to={to} net={net} buildExport={buildExport} perModel={perModel} visibleCreators={visibleCreators}
+          from={from} to={to} net={net} buildExport={buildExport} exportDisabled={exportBlocked} perModel={perModel} visibleCreators={visibleCreators}
           colKeys={colKeys} setColKeys={setColKeys} retryCols={retryCols} aeCols={aeCols} orderedCols={orderedCols} colCtx={colCtx}
           grossCents={grossCents} netLedger={netLedger} chargebacksCents={cbCents}
           chargebacksView={chargebacksView} referralsGap={refGap}

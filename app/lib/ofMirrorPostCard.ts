@@ -231,7 +231,7 @@ export function mediaCounter(doc: Document, n: number): HTMLElement {
 
 const showVoting = (p: CardPost, v: CardViewer) => !!p.voting?.options?.length && (opened(p, v) || (p.preview ?? []).includes("poll"));
 
-export function drawPostCard(doc: Document, el: HTMLElement, p: CardPost, v: CardViewer, img: (u: string) => string, now = new Date()) {
+export function drawPostCard(doc: Document, el: HTMLElement, p: CardPost, v: CardViewer, img: MirrorImg, now = new Date()) {
   const badge = priceBadge(doc, p, v);
   const details = el.querySelectorAll(".b-post__header .b-username-row .b-post__profile-details")[1];
   if (badge && details) details.append(badge);

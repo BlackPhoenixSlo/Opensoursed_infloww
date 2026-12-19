@@ -1,7 +1,7 @@
 "use client";
 
 import { errText } from "@/lib/errText";
-import { avatarOf, type Fan } from "@/lib/ofMirrorAvatar";
+import { avatarOf, type Fan, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { linkUser, plain, userHref } from "@/lib/ofMirrorDom";
 import { usd } from "@/lib/ofMirrorMoney";
 import { dateOf, dayText, isObj, num } from "@/lib/ofMirrorStatsDom";
@@ -117,7 +117,7 @@ export function fanInfoRows(u: FanInfoUser, tab: FanTab, tz: string | null, now:
 
 export interface FanInfoCtx {
   accountId?: string | null;
-  img?: (u: string) => string;
+  img?: MirrorImg;
   tz?: string | null;
 }
 

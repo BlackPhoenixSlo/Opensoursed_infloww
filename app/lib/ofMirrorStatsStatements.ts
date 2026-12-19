@@ -11,7 +11,7 @@ import type { Period } from "@/lib/ofMirrorStatsPeriod";
 import { TIPS_SOURCES, inPeriod, listOf, pagedDone, valueOf, type EarningsType, type PagedBody, type PayoutRow, type Picks, type StatsData } from "@/lib/ofMirrorStatsSources";
 import { add, at, cell, dateOf, dayText, display, elOf, enable, iconOf, isObj, level, loadingRow, money, moreAt, num, pickTabs, setClass, swapIn, timeText, zero } from "@/lib/ofMirrorStatsDom";
 import { drawLine, drawPair, earningsSeries, fanCell, fillChartBox, intoRows, rowsOrEmpty } from "@/lib/ofMirrorStatsKit";
-import type { Fan } from "@/lib/ofMirrorAvatar";
+import type { Fan, MirrorImg } from "@/lib/ofMirrorAvatar";
 import { usd } from "@/lib/ofMirrorMoney";
 import { fanDescription } from "@/lib/ofMirrorFanInfo";
 
@@ -220,7 +220,7 @@ export interface StatementsCtx {
   v2: boolean;
   type: EarningsType;
   accountId?: string | null;
-  img?: (u: string) => string;
+  img?: MirrorImg;
 }
 
 export function statementsSeries(data: StatsData, type: EarningsType, tips: string) {

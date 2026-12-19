@@ -149,6 +149,33 @@ describe("applyIdentity", () => {
     expect([more.style.display, box.classList.contains("m-over-limit")]).toEqual(["none", false]);
   });
 
+  it("F12: switching between formatted, plain, and null bios restores the placeholder cleanly without leaking markup", () => {
+    const bioEl = (d: Document) => d.querySelector<HTMLElement>("[data-placeholder='Bio']")!;
+
+    const d1 = doc();
+    applyIdentity(d1, { ...me, rawAbout: "<p><strong>Bold</strong> bio</p>" });
+    expect(bioEl(d1).querySelector("strong")?.textContent).toBe("Bold");
+    applyIdentity(d1, { ...me, rawAbout: "Plain bio" });
+    expect(bioEl(d1).querySelector("strong")).toBeNull();
+    expect(bioEl(d1).innerHTML).toBe("<p>Plain bio</p>");
+
+    const d2 = doc();
+    applyIdentity(d2, { ...me, rawAbout: "First plain" });
+    expect(bioEl(d2).innerHTML).toBe("<p>First plain</p>");
+    applyIdentity(d2, { ...me, rawAbout: "<p><em>Italic</em> bio</p>" });
+    expect(bioEl(d2).querySelector("em")?.textContent).toBe("Italic");
+    applyIdentity(d2, { ...me, rawAbout: "Second plain" });
+    expect(bioEl(d2).querySelector("em")).toBeNull();
+    expect(bioEl(d2).innerHTML).toBe("<p>Second plain</p>");
+
+    const d3 = doc();
+    applyIdentity(d3, { ...me, rawAbout: "<p><strong>Bold</strong> bio</p>" });
+    expect(bioEl(d3).querySelector("strong")?.textContent).toBe("Bold");
+    applyIdentity(d3, { ...me, rawAbout: null, about: null });
+    expect(bioEl(d3).querySelector("strong")).toBeNull();
+    expect(bioEl(d3).innerHTML).toBe("<p>Welcome to my page.</p>");
+  });
+
   it("formatCount: OF's B4, by digit count, OF's own rounding at the edges", () => {
     const ns = [0, 16, 867, 999, 1000, 1530, 1999, 2698, 9999, 14_093, 99_999, 123_456, 999_950, 999_999, 1_000_000, 1_234_567, 9_999_999, 12_345_678];
     expect(ns.map(formatCount)).toEqual(["0", "16", "867", "999", "1.0K", "1.5K", "2.0K", "2.7K", "10.0K", "14.1K", "100.0K", "123.5K", "1000.0K", "1000.0K", "1.00M", "1.23M", "10.00M", "12.3M"]);

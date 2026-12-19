@@ -5,7 +5,7 @@ import { useEffect, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { downloadBlob, noticeOnFailure } from "@/lib/saveFile";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import { mirrorImg } from "@/lib/ofMirrorAvatar";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { relay } from "@/lib/relay";
 import QRCode from "@/lib/vendor/qrcode-svg";
@@ -246,7 +246,7 @@ export function useOfQr(frameRef: RefObject<HTMLIFrameElement | null>, src: stri
   const on = page === QR_PAGE;
   const me = useQuery({ ...ofMeQuery(accountId), enabled: !!accountId && on }).data;
   const username = me?.username ?? null;
-  const avatar = me?.avatar ? proxyImage(me.avatar, accountId, null, thumbWidth(MARK), "cover") : null;
+  const avatar = me?.avatar ? mirrorImg(accountId)(me.avatar, MARK, "cover") : null;
   const scans = useQuery({
     queryKey: ["of-qr-views", accountId],
     queryFn: () => relay.get<{ count?: number }>("/api/of/v2/users/me/profile/views/qr", { accountId }),

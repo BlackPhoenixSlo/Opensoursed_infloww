@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay, type OFMedia } from "@/lib/relay";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { stillUrl } from "@/lib/ofMedia";
 import { plain } from "@/lib/ofMirrorData";
 import { hasOfFormatting, isOfHtml, ofPlainText } from "@/lib/ofRichText";
@@ -435,7 +435,7 @@ export interface EditablePost {
   canEditSchedule?: boolean;
 }
 
-export function postEditDraft(post: EditablePost, img: (url: string) => string = (u) => u): PostDraft {
+export function postEditDraft(post: EditablePost, img: MirrorImg = (u) => u): PostDraft {
   const media = (post.media ?? []).filter((m) => m.id != null);
   const price = Number(post.price) || 0;
   const labels = (post.labelStates ?? []).filter((l) => l.isAdded !== false && Number.isInteger(Number(l.id))).map((l) => Number(l.id));
@@ -446,7 +446,7 @@ export function postEditDraft(post: EditablePost, img: (url: string) => string =
     media_files: media.map((m) => Number(m.id)),
     thumbs: media.map((m) => {
       const url = stillUrl(m);
-      return url ? img(url) : "";
+      return url ? img(url, 64, "cover") : "";
     }),
     ...(price ? { price } : {}),
     ...(labels.length ? { label_ids: labels } : {}),
@@ -541,7 +541,7 @@ export function useOfQueue(frameRef: RefObject<HTMLIFrameElement | null>, src: s
             const storage = window.sessionStorage;
             if (kind === "post") {
               const post = await relay.get<EditablePost>(`/api/of/v2/posts/${enc(id)}`, ctx);
-              saveDraft(storage, accountId, postEditDraft(post, (u) => proxyImage(u, accountId, null, thumbWidth(64), "cover")));
+              saveDraft(storage, accountId, postEditDraft(post, mirrorImg(accountId)));
               return open("/of-manager/new-post");
             }
             storage.setItem(massDraftKey(accountId), JSON.stringify(messageEditDraft(await relay.get<QueuedMessage>(`/api/of/v2/messages/queue/${enc(id)}`, ctx))));

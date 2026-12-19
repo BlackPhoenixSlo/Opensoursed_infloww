@@ -19,7 +19,7 @@ import { serverOffset, setRelayOffset } from "./ageClock";
 import { lagInit, lagReduce, recvNow, setArrival } from "./streamExcess";
 import { registerIdentityReset } from "./identityReset";
 import { confirmedActor, isSseIdentityUnconfirmed, onPerfIdentity, perfPrincipal, sseImpersonator, ssePrincipal } from "./perfIdentity";
-import { canShareSse, filterSseEvents, SseSharePeer } from "./sseShare";
+import { canShareSse, filterSseEvents, SseSharePeer, sseShareSupported } from "./sseShare";
 import { scheduleFrameTask } from "./frameNotify";
 
 export type { EventEnvelope, Scope } from "./eventBusReducer";
@@ -617,7 +617,7 @@ class EventBus implements Host {
   private watching: (() => void)[] | null = null;
   private wakeOff: (() => void) | null = null;
   private mapRetry: ReturnType<typeof setTimeout> | null = null;
-  private unconfirmedSince: number | null = null;
+  private unconfirmedPhase: "idle" | "waiting" | "done" = "idle";
   private unconfirmedTimer: ReturnType<typeof setTimeout> | null = null;
   private mapLoad = INITIAL_MAP_LOAD;
   private mapShownAt = -Infinity;
@@ -698,40 +698,37 @@ class EventBus implements Host {
     }
   }
 
-  private clearUnconfirmedDefer() {
+  private clearUnconfirmedTimer() {
     if (this.unconfirmedTimer) clearTimeout(this.unconfirmedTimer);
     this.unconfirmedTimer = null;
-    this.unconfirmedSince = null;
+  }
+
+  private resetUnconfirmedDefer() {
+    this.clearUnconfirmedTimer();
+    this.unconfirmedPhase = "idle";
   }
 
   private deferUnconfirmed(): boolean {
-    const want = this.streams.size === 0 && isSseIdentityUnconfirmed() && !resolveShareToken() && canShareSse("probe");
-    if (!want) {
-      this.clearUnconfirmedDefer();
+    if (this.unconfirmedPhase === "done") return false;
+    if (this.streams.size > 0 || !isSseIdentityUnconfirmed() || !sseShareSupported()) {
+      this.clearUnconfirmedTimer();
+      this.unconfirmedPhase = "done";
       return false;
     }
-    const now = Date.now();
-    if (this.unconfirmedSince === null) {
-      this.unconfirmedSince = now;
-      this.unconfirmedTimer = setTimeout(() => {
-        this.unconfirmedTimer = null;
-        this.unconfirmedSince = -Infinity;
-        this.syncShare();
-      }, UNCONFIRMED_DEFER_MS);
-      return true;
-    }
-    if (now - this.unconfirmedSince >= UNCONFIRMED_DEFER_MS) {
-      if (this.unconfirmedTimer) clearTimeout(this.unconfirmedTimer);
+    if (this.unconfirmedPhase === "waiting") return true;
+    this.unconfirmedPhase = "waiting";
+    this.unconfirmedTimer = setTimeout(() => {
       this.unconfirmedTimer = null;
-      return false;
-    }
+      this.unconfirmedPhase = "done";
+      this.syncShare();
+    }, UNCONFIRMED_DEFER_MS);
     return true;
   }
 
   private syncShare() {
     if (this.deferUnconfirmed()) return;
     if (cellMode()) {
-      if (this.streams.size === 0 && this.scope && !this.map && (perfPrincipal() || resolveShareToken())) {
+      if (this.streams.size === 0 && this.scope && (perfPrincipal() || resolveShareToken())) {
         this.replan();
         return;
       }
@@ -768,7 +765,7 @@ class EventBus implements Host {
   }
 
   resetIdentity() {
-    this.clearUnconfirmedDefer();
+    this.resetUnconfirmedDefer();
     this.cursors.clear();
     this.pendingResyncCells.clear();
     this.idleFrom.clear();
@@ -838,7 +835,8 @@ class EventBus implements Host {
   }
 
   unwatch() {
-    this.clearUnconfirmedDefer();
+    this.resetUnconfirmedDefer();
+    this.map = null;
     for (const stop of this.watching ?? []) stop();
     this.watching = null;
     this.wakeOff?.();

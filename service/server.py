@@ -72,6 +72,7 @@ import token_auth as _token_auth  # noqa: E402  # owner-token cookie strip (ASGI
 from of_client import DEFAULT_TIMEOUT_S, IMPERSONATE, INTERACTIVE_READ, OF_CDN_SUFFIXES, READ_TIMING, OFClient, OFAPIError, OFDeactivatedError, OFDeniedError, OFDispatchRefused, OFSessionRetired, OFSignedPoolBusy, PRE_DISPATCH, err_class, timing_add  # noqa: E402
 from lazy_routers import LazyFastAPI  # noqa: E402
 from of_sends import SendsMixin  # noqa: E402
+from of_reads import is_valid_of_user_segment  # noqa: E402
 
 
 def positive_reply_id(value: Any) -> int | None:
@@ -4458,17 +4459,20 @@ async def _notifications_read(aid: str, limit: int, offset: int, type: str | Non
         extras += ("counts",)
     coalesce_key = ("notifications", aid) + extras
     async def _fetch():
-        ctx = relay_cache.write_fence("notifications_count", aid, ()) if include_counts else contextlib.nullcontext()
-        with ctx as fence:
-            raw = await relay_coalesce.coalesce(coalesce_key, lambda: asyncio.to_thread(
-                _proxy, lambda: _get_client().notifications(
-                    limit=limit, offset=offset, type=type,
-                    **({"include_counts": True} if include_counts else {}),
-                    **({"related_user": related_user} if related_user is not None else {})),
-            ))
-            if fence is not None and isinstance(raw, dict) and isinstance(raw.get("counts"), dict):
-                relay_cache.put("notifications_count", aid, (), dict(raw["counts"]),
-                                ttl_seconds=30.0, fence=fence)
+        async def _upstream():
+            ctx = relay_cache.write_fence("notifications_count", aid, ()) if include_counts else contextlib.nullcontext()
+            with ctx as fence:
+                raw = await asyncio.to_thread(
+                    _proxy, lambda: _get_client().notifications(
+                        limit=limit, offset=offset, type=type,
+                        **({"include_counts": True} if include_counts else {}),
+                        **({"related_user": related_user} if related_user is not None else {})),
+                )
+                if fence is not None and isinstance(raw, dict) and isinstance(raw.get("counts"), dict):
+                    relay_cache.put("notifications_count", aid, (), dict(raw["counts"]),
+                                    ttl_seconds=30.0, fence=fence)
+            return raw
+        raw = await relay_coalesce.coalesce(coalesce_key, _upstream)
         return of_wire_slim.slim_notification_list(raw)
     res = await relay_cache.get_or_fetch(
         "notifications", aid, extras,
@@ -5326,6 +5330,8 @@ async def get_user(user_id_or_username: str) -> dict[str, Any]:
     /`Fan.notes` to match. Without this, the chat-list rail keeps
     showing the stale value because enrichWithUsers short-circuits to
     the local `by-ids` lookup for any fan we already know."""
+    if not is_valid_of_user_segment(user_id_or_username):
+        raise HTTPException(status_code=422, detail="invalid user")
     aid = _current_aid()
     key = ("get_user", aid, user_id_or_username)
 

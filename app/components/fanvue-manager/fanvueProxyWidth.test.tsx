@@ -88,8 +88,12 @@ describe("fanvue-manager proxyImage width params", () => {
         </FanvueCreatorProvider>
       </FanvueReadsProvider>,
     );
-    await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
-    const q = imgParams(container.querySelector("img")!.getAttribute("src"));
+    const findAvatar = () =>
+      [...container.querySelectorAll("img")]
+        .map((i) => imgParams(i.getAttribute("src")))
+        .find((q) => q.get("u") === AVATAR_URL);
+    await waitFor(() => expect(findAvatar()).toBeDefined());
+    const q = findAvatar()!;
     expect(q.get("w")).toBe(String(thumbWidth(48)));
     expect(q.get("fit")).toBe("cover");
   });

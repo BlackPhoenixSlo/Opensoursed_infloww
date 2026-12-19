@@ -7,7 +7,7 @@ import { aiFixtureFetch } from "@/lib/fanvueAiFixtures";
 import { FanvueReadsProvider, type FanvueReads, type ReadName } from "@/lib/fanvueReads";
 import { FIXTURE_ACCOUNT_ID, fixtureFanvueReads, type FixtureOverrides } from "@/lib/fanvueFixtures";
 import type { AccountMeta } from "@/lib/relayTypes";
-import { renderWithProviders } from "@/test-utils";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
 import { noticeLine } from "./FanvueNoticeRows";
 
@@ -104,12 +104,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function openRoute(url = "/fanvue-manager/home") {
+async function openRoute(url = "/fanvue-manager/home", client?: Parameters<typeof renderWithProviders>[1]) {
   window.history.replaceState(null, "", url);
   const u = new URL(url, "http://localhost");
   const [section, ...path] = u.pathname.split("/").slice(2);
   const page = await Page({ params: Promise.resolve({ section, path }), searchParams: Promise.resolve({}) });
-  return renderWithProviders(<FanvueReadsProvider factory={factory}><Layout>{page}</Layout></FanvueReadsProvider>);
+  return renderWithProviders(<FanvueReadsProvider factory={factory}><Layout>{page}</Layout></FanvueReadsProvider>, client);
 }
 
 const root = () => screen.getByTestId("fanvue-manager");
@@ -445,6 +445,68 @@ describe("Home", () => {
     expect(link).toHaveAttribute("href", "/creators");
     expect(screen.queryByRole("heading", { name: "Earnings" })).not.toBeInTheDocument();
     expect(screen.queryByText("Retry")).not.toBeInTheDocument();
+    expect(reads("fv-a").notificationCount).not.toHaveBeenCalled();
+  });
+
+  it("a failed notifications feed skips notificationCount", async () => {
+    overrides["fv-a"] = { notifications: "error" };
+    await openRoute();
+    expect(await screen.findByText("Couldn't load notifications.")).toBeInTheDocument();
+    expect(reads("fv-a").notificationCount).not.toHaveBeenCalled();
+    expect(within(card("Notifications")).queryByLabelText("Unread notifications")).not.toBeInTheDocument();
+  });
+
+  it("a failed notifications feed hides a stale cached unread badge", async () => {
+    overrides["fv-a"] = { notifications: "error" };
+    const client = makeTestQueryClient();
+    client.setQueryData(["fanvue-manager", "fv-a", "notificationCount"], { all: 6 });
+    await openRoute("/fanvue-manager/home", client);
+    expect(await screen.findByText("Couldn't load notifications.")).toBeInTheDocument();
+    expect(reads("fv-a").notificationCount).not.toHaveBeenCalled();
+    expect(within(card("Notifications")).queryByLabelText("Unread notifications")).not.toBeInTheDocument();
+  });
+
+  it("a notifications refusal skips notificationCount and greys /home#unread with its reason", async () => {
+    overrides["fv-a"] = { notifications: { lacks: "notifications" } };
+    await openRoute();
+    const badge = await within(card("Notifications")).findByLabelText("Unread notifications");
+    expect(badge).toHaveAttribute("data-oi-control", "/home#unread");
+    expect(badge).toHaveAttribute("aria-disabled", "true");
+    expect(badge).toHaveAttribute("data-oi-reason", "platform_lacks:notifications");
+    expect(badge).not.toHaveTextContent("6");
+    expect(reads("fv-a").notificationCount).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, "error" | { lacks: string }]>([
+    ["error", "error"],
+    ["refusal", { lacks: "notifications" }],
+  ])("a notifications refetch %s after inline counts clears the stale badge without calling notificationCount", async (_, fail) => {
+    const base = await fixtureFanvueReads().notifications({ limit: 5 });
+    const counts = await fixtureFanvueReads().notificationCount();
+    let call = 0;
+    tweaks["fv-a"] = {
+      notifications: () => (++call === 1 ? Promise.resolve({ ...base, counts }) : fixtureFanvueReads({ notifications: fail }).notifications({ limit: 5 })),
+    };
+    const { queryClient } = await openRoute();
+    expect(await within(card("Notifications")).findByLabelText("Unread notifications")).toHaveTextContent(String(counts.all));
+    expect(reads("fv-a").notificationCount).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ["fanvue-manager", "fv-a", "notifications"] });
+    });
+
+    if (fail === "error") {
+      expect(await within(card("Notifications")).findByText("Couldn't load notifications.")).toBeInTheDocument();
+      expect(within(card("Notifications")).queryByLabelText("Unread notifications")).not.toBeInTheDocument();
+    } else {
+      expect(await within(card("Notifications")).findByText("Fanvue's official API doesn't offer this", { selector: `[data-oi-reason="platform_lacks:${fail.lacks}"] > p` })).toBeInTheDocument();
+      const badge = within(card("Notifications")).getByLabelText("Unread notifications");
+      expect(badge).toHaveAttribute("data-oi-control", "/home#unread");
+      expect(badge).toHaveAttribute("aria-disabled", "true");
+      expect(badge).toHaveAttribute("data-oi-reason", `platform_lacks:${fail.lacks}`);
+      expect(badge).not.toHaveTextContent(String(counts.all));
+    }
+    expect(reads("fv-a").notificationCount).not.toHaveBeenCalled();
   });
 
 });

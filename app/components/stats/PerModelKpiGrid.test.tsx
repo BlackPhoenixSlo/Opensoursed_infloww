@@ -435,4 +435,16 @@ describe("PerModelKpiGrid T6/T8 snapshot rendering and manual refresh", () => {
       spy.mockRestore();
     }
   });
+
+  it("shows PartialCells even when per_model is empty due to a failed Cell", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      const u = new URL(String(url), "http://localhost");
+      if (u.pathname === "/admin/accounts") return accounts();
+      if (u.pathname === "/admin/stats/per-model") return jsonRes({ per_model: [], failedCells: ["s03"] });
+      return jsonRes({ detail: "unmocked" }, 404);
+    });
+    renderWithProviders(<PerModelKpiGrid from={FROM} to={TO} />);
+    expect(await screen.findByText(/Partial data · s03 unavailable/)).toBeInTheDocument();
+    expect(screen.getByText("No model activity in this window.")).toBeInTheDocument();
+  });
 });

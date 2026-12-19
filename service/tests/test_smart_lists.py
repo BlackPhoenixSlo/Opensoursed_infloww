@@ -519,6 +519,7 @@ async def _orm_load(account_id, rules_obj, now, *, roster_fresh=False, snapshot=
                 .where(Message.account_id == str(account_id),
                        Message.direction == "out",
                        Message.mass_run_id.is_(None),
+                       Message.automation_kind.is_(None),
                        Message.is_unsent.is_(False))
                 .group_by(Message.fan_id))).all()
             manual_sent = {int(f): ts for f, ts in mrows}
@@ -761,12 +762,18 @@ def case_activity_and_last_message_rules():
                           created_at=ago(2), mass_run_id=run_id, is_unsent=False))
             s.add(Message(account_id=aid, fan_id=1, message_id=103, direction="out",
                           created_at=ago(1), mass_run_id=None, is_unsent=True))
+            s.add(Message(account_id=aid, fan_id=1, message_id=104, direction="out",
+                          created_at=ago(1.5), mass_run_id=None,
+                          automation_kind="priority_mass", is_unsent=False))
             s.add(Message(account_id=aid, fan_id=2, message_id=201, direction="out",
                           created_at=ago(8), mass_run_id=None, is_unsent=False))
             s.add(Message(account_id=aid, fan_id=3, message_id=301, direction="in",
                           created_at=ago(2), mass_run_id=None, is_unsent=False))
             s.add(Message(account_id=aid, fan_id=4, message_id=401, direction="out",
                           created_at=ago(4), mass_run_id=run_id, is_unsent=False))
+            s.add(Message(account_id=aid, fan_id=4, message_id=402, direction="out",
+                          created_at=ago(1), mass_run_id=None,
+                          automation_kind="full_ai_chat", is_unsent=False))
     asyncio.run(seed())
 
     assert _preview_ids(aid, {"field": "last_message_received_at", "op": "within_last", "value": 0.5}) == {1, 3}

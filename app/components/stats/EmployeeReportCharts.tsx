@@ -13,6 +13,7 @@ import { fmtCents, fmtInt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
+import { PartialCells } from "@/components/ui/PartialCells";
 
 const COLORS = ["#3467FF", "#2AD4AC", "#FFA15F", "#ac72d2"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -53,6 +54,7 @@ export function ShownBySelect({ days, value, onChange }: { days: number; value: 
 export type ChartProps = {
   data: ChattingSeriesResp | null; error: boolean; bucket: Gran; rows: ChattingStatsRow[];
   rowsPending: boolean;
+  failedCells?: string[];
   onRetry?: () => void;
 };
 
@@ -60,6 +62,10 @@ export function useEmployeeCharts(from: string | null, to: string | null, bucket
   const stats = useChattingStats(from, to, chatterOnly);
   const rows = useMemo(() => stats.data?.employees ?? [], [stats.data]);
   const series = useChattingSeries(from, to, bucket, chatterOnly);
+  const failedCells = useMemo(
+    () => [...new Set([...(stats.data?.failedCells ?? []), ...(series.isPlaceholderData ? [] : series.data?.failedCells ?? [])])],
+    [stats.data?.failedCells, series.isPlaceholderData, series.data?.failedCells],
+  );
   const onRetry = () => {
     if (series.isError) void series.refetch();
     if (stats.isError) void stats.refetch();
@@ -67,7 +73,7 @@ export function useEmployeeCharts(from: string | null, to: string | null, bucket
   return {
     // placeholder data is another window's bars: show Loading until the new range lands
     data: series.isPlaceholderData ? null : series.data ?? null, error: series.isError || stats.isError, bucket, rows,
-    rowsPending: stats.isPending, onRetry,
+    rowsPending: stats.isPending, failedCells, onRetry,
   };
 }
 
@@ -84,7 +90,7 @@ function ChartsError({ onRetry }: { onRetry?: () => void }) {
   return <EmptyState kind="error" text="Failed to load" onRetry={onRetry} className="py-16" />;
 }
 
-export function EmployeeOverviewCharts({ data, error, bucket, rows, rowsPending, onRetry }: ChartProps) {
+export function EmployeeOverviewCharts({ data, error, bucket, rows, rowsPending, failedCells, onRetry }: ChartProps) {
   const [slots, setSlots] = useState<(number | null)[]>([null, null, null]);
   if (error) return <ChartsError onRetry={onRetry} />;
   const names = new Map(rows.map((r) => [r.employee_id, name(r)]));
@@ -95,6 +101,7 @@ export function EmployeeOverviewCharts({ data, error, bucket, rows, rowsPending,
 
   return (
     <>
+      <PartialCells cells={failedCells} className="text-xs" />
       <Section title="Employee sales" tip="Sales of every employee, according to your sales settings">
         <EmployeeSalesBars labels={labels} values={data ? (data.series ?? []).map((p) => p.sales_cents) : null} />
         <OtherCurrencies subs={data?.subtotals} />
@@ -195,18 +202,26 @@ function SalesRanking({ rows, pending }: { rows: ChattingStatsRow[]; pending: bo
   );
 }
 
-export function EmployeePerformance({ data, error, bucket, rows, rowsPending, onRetry }: ChartProps) {
+export function EmployeePerformance({ data, error, bucket, rows, rowsPending, failedCells, onRetry }: ChartProps) {
   const [picked, setPicked] = useState<number | null>(null);
   if (error) return <ChartsError onRetry={onRetry} />;
   if (rowsPending) return <RowsLoading className="py-16" />;
   const top = rows.reduce<ChattingStatsRow | null>((t, r) => (!t || r.sales_cents > t.sales_cents ? r : t), null);
   const id = picked != null && rows.some((r) => r.employee_id === picked) ? picked : top?.employee_id ?? null;
-  if (id == null) return <EmptyState text="No chatting in this window." className="py-16" />;
+  if (id == null) {
+    return (
+      <>
+        <PartialCells cells={failedCells} className="text-xs" />
+        <EmptyState text="No chatting in this window." className="py-16" />
+      </>
+    );
+  }
   const points = data ? pointsOf(data, id) : null;
   const labels = labelsOf(data, bucket);
   const current = rows.find((r) => r.employee_id === id);
   return (
     <>
+      <PartialCells cells={failedCells} className="text-xs" />
       <div className="flex items-center justify-between gap-3">
         <span className="inline-flex h-8 items-center rounded-[4px] bg-accent px-4 text-[14px] text-white">
           {current ? name(current) : `Employee #${id}`}

@@ -187,4 +187,12 @@ describe("EmployeeReportCharts", () => {
     fireEvent.click(retry);
     expect((await screen.findAllByText("Beta Two")).length).toBeGreaterThan(0);
   });
+
+  it("renders PartialCells in both EmployeeOverviewCharts and EmployeePerformance (including empty state)", () => {
+    renderWithProviders(<EmployeeOverviewCharts data={null} error={false} bucket="day" rows={ROWS} rowsPending={false} failedCells={["s03"]} />);
+    expect(screen.getByText(/Partial data · s03 unavailable/)).toBeInTheDocument();
+    cleanup();
+    renderWithProviders(<EmployeePerformance data={null} error={false} bucket="day" rows={[]} rowsPending={false} failedCells={["s04"]} />);
+    expect(screen.getByText(/Partial data · s04 unavailable/)).toBeInTheDocument();
+  });
 });

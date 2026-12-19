@@ -215,7 +215,37 @@ const controlRoutes = [...CONTROL_READS, ...CONTROL_WRITES].map((key) => {
 });
 
 const ACCOUNT_RES = ACCOUNT_PATH_RES.map((r) => new RegExp(r));
+const ACCOUNT_SEGMENT = String.raw`([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`;
+const EXTRA_ACCOUNT_PREFIX = /^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*$/;
 const FANVUE_LINK_POLL = /^\/admin\/fanvue\/link\/s\d{2,}\.[A-Za-z0-9_-]{22}$/;
+
+let cachedExtraRe: RegExp | null | undefined;
+let cachedEnvRaw: string | undefined;
+
+export function resetAccountPaths(): void {
+  cachedExtraRe = undefined;
+  cachedEnvRaw = undefined;
+}
+
+function compileExtraAccountRe(raw: string): RegExp | null {
+  const parts = raw.split(",").map((s) => s.trim()).filter((s) => EXTRA_ACCOUNT_PREFIX.test(s));
+  return parts.length ? new RegExp(`^/admin/(?:${parts.join("|")})/${ACCOUNT_SEGMENT}(?:/|$)`) : null;
+}
+
+function extraAccountRe(): RegExp | null {
+  if (typeof document !== "undefined") {
+    if (cachedExtraRe !== undefined) return cachedExtraRe;
+    const meta = document.querySelector('meta[name="oi-account-paths"]')?.getAttribute("content");
+    const raw = meta ?? (typeof process !== "undefined" ? (process.env.OI_ACCOUNT_PATHS ?? "") : "");
+    cachedExtraRe = compileExtraAccountRe(raw);
+    return cachedExtraRe;
+  }
+  const raw = typeof process !== "undefined" ? (process.env.OI_ACCOUNT_PATHS ?? "") : "";
+  if (raw === cachedEnvRaw && cachedExtraRe !== undefined) return cachedExtraRe;
+  cachedEnvRaw = raw;
+  cachedExtraRe = compileExtraAccountRe(raw);
+  return cachedExtraRe;
+}
 
 function matches(path: string, pattern: string): boolean {
   return pattern.endsWith("/*") ? path.startsWith(pattern.slice(0, -1)) : path === pattern;
@@ -228,6 +258,8 @@ export function accountOf(url: string, headers: Headers): string | null {
   const u = new URL(url, "http://x");
   let account: string | null = null;
   for (const re of ACCOUNT_RES) account = re.exec(u.pathname)?.[1] ?? account;
+  const extra = extraAccountRe();
+  if (extra) account = extra.exec(u.pathname)?.[1] ?? account;
   for (const v of [u.searchParams.get("account"), u.searchParams.get("account_id"), headers.get("X-Account-Id")]) {
     if (v) account = v;
   }

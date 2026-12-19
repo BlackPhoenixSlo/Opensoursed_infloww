@@ -11,6 +11,7 @@ import InfiniteListFooter from "@/components/messages/InfiniteListFooter";
 import { buildPaidMessagesQuery, usePaidMessages, type PaidStatus } from "@/hooks/usePaidMessages";
 import { cn } from "@/lib/utils";
 import { PartialCells } from "@/components/ui/PartialCells";
+import { failedCellsOfPages } from "@/lib/cellStats";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 
 interface Props {
@@ -45,10 +46,7 @@ export default function PaidMessagesTab({ from, to }: Props) {
     () => (q.data?.pages ?? []).flatMap((p) => p.rows),
     [q.data],
   );
-  const failedCells = useMemo(
-    () => [...new Set((q.data?.pages ?? []).flatMap((p) => p.failedCells ?? []))],
-    [q.data],
-  );
+  const failedCells = useMemo(() => failedCellsOfPages(q.data?.pages), [q.data]);
 
   return (
     <div className="space-y-3">

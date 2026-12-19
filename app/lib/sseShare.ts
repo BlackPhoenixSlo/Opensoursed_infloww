@@ -6,15 +6,18 @@ export const FOLLOWER_TIMEOUT_MS = 25_000;
 export const HIDDEN_STEAL_DELAY_MS = 15_000;
 export const PROBE_TIMEOUT_MS = 1_000;
 
-export function canShareSse(channelKey?: string | null): boolean {
+export function sseShareSupported(): boolean {
   return (
-    !!channelKey &&
     typeof window !== "undefined" &&
     typeof BroadcastChannel === "function" &&
     typeof navigator !== "undefined" &&
     typeof navigator.locks?.request === "function" &&
     !resolveShareToken()
   );
+}
+
+export function canShareSse(channelKey?: string | null): boolean {
+  return !!channelKey && sseShareSupported();
 }
 
 export function unionSseScopes(scopes: readonly Scope[]): Scope {

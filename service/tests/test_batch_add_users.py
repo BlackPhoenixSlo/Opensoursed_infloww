@@ -122,3 +122,25 @@ def test_non_fallback_error_on_first_or_retry_propagates():
         except Exception as got:
             raised = got is exc
         assert raised, exc
+
+
+def test_list_add_batch_none_falls_back_to_default():
+    seen: list[int] = []
+    client = SimpleNamespace(
+        LIST_ADD_BATCH=None,
+        add_users_to_lists=lambda body: (seen.append(len(next(iter(body.values())))), body)[1],
+    )
+    assert of_paging.list_add_batch_size(client) == of_paging.LIST_PAGE
+    ok, fb = of_paging.batch_add_users(client, 7, list(range(1, 251)))
+    assert seen == [100, 100, 50] and len(ok) == 250 and fb == []
+
+
+def test_split_rejected_ids_separates_unlistable_from_other():
+    err = _HttpErr(400, {"errors": {"42": {
+        "1": ["User not found"],
+        "2": "Unable to add user to user list",
+        "3": ["Temporarily locked"],
+        "99": ["User not found"],
+    }}})
+    dead, other = of_paging.split_rejected_ids(err, 42, [1, 2, 3, 4])
+    assert dead == {1, 2} and other == {3}

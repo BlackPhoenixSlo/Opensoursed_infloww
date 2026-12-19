@@ -6,8 +6,7 @@ import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstac
 import { useScope } from "@/contexts/ScopeContext";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { relay, RelayError } from "@/lib/relay";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
-import type { MirrorImg } from "@/lib/ofMirrorAvatar";
+import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { rowsOf } from "@/lib/ofMirrorData";
 import type { Transaction } from "@/lib/ofMirrorFeedsStatements";
 import { DASH, usd } from "@/lib/ofMirrorMoney";
@@ -352,7 +351,7 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
       if (!doc?.body) return;
       bindMenu(doc, p, userStart);
       bindPicks(doc);
-      applyStats(doc, page, data, p, { picks: pk, v2, v3, me, accountId, img: (u, cssPx, fit) => proxyImage(u, accountId, null, thumbWidth(cssPx ?? 80), fit ?? "cover"), retry, asOf, tz });
+      applyStats(doc, page, data, p, { picks: pk, v2, v3, me, accountId, img: mirrorImg(accountId), retry, asOf, tz });
     };
     if (frame.contentDocument?.readyState === "complete") apply();
     frame.addEventListener("load", apply);

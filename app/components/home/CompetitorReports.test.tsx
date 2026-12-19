@@ -23,7 +23,7 @@ import { REFERRALS_FAILED, TOTAL_GROWTH_EXCL } from "@/components/home/netMissin
 import * as reportsMath from "@/components/home/reportsMath";
 import { SUMMARY_TEXT } from "@/components/home/reportsMath";
 import { TILE_ICON } from "@/components/home/tileIcons";
-import { relay } from "@/lib/relay";
+import { relay, RelayError } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap } from "@/lib/cellMap";
 import { onNotice, type Notice } from "@/lib/notices";
@@ -94,7 +94,7 @@ it("merges selected Creator revenue in Cells and degrades partially with failedC
     if (path.startsWith("/admin/stats/revenue")) {
       const id = new URLSearchParams(path.split("?")[1]).get("account_id");
       if (id && !accounts.some((a) => a.account_id === id && a.cell === ctx?.cellId)) throw new Error("not_owner");
-      if (id === "acc-2" && fail) throw new Error("Cell unavailable");
+      if (id === "acc-2" && fail) throw new RelayError(502, "bad gateway");
       return { rows: id ? KIND_ROWS : [] };
     }
     return { rows: [] };
@@ -117,12 +117,88 @@ it("merges selected Creator revenue in Cells and degrades partially with failedC
       expect(current.some(([, data]) => data?.failedCells?.includes("s03") && data.rows.some((r) => r.kind === "subscription" && r.net_cents === 12000))).toBe(true);
     });
     expect(screen.getByText(/Partial data · s03 unavailable/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
   } finally {
     cleanup();
     forgetCellMap();
     marker.remove();
     resetCellFlagForTests();
   }
+});
+
+it("rejects 403/409 in multi-Creator revenueQuery and rejects when a selected Creator is missing from the Cell map", async () => {
+  const marker = document.createElement("meta");
+  marker.name = "oi-cells";
+  document.head.append(marker);
+  resetCellFlagForTests();
+  let mapAccounts = ["acc-1", "acc-2", "acc-3"].map((account_id, i) => ({
+    account_id, platform: "onlyfans", cell: `s0${i + 2}`,
+  }));
+  let mode: "ok" | "forbid" | "drop" = "ok";
+  get.mockImplementation(async (path: string, ctx?: { cellId?: string }) => {
+    if (path === "/auth/cells") {
+      const active = mode === "drop" ? mapAccounts.filter((a) => a.account_id !== "acc-2") : mapAccounts;
+      return { actor: "owner", grant_gen: mode === "drop" ? 2 : 1, placement_gen: 1, accounts: active, cells: active.map((a) => a.cell) };
+    }
+    if (path.startsWith("/admin/settings/applied")) return APPLIED;
+    if (path.startsWith("/admin/stats/per-model")) {
+      return { per_model: mapAccounts.filter((a) => a.cell === ctx?.cellId)
+        .map((a) => ({ ...CREATOR, account_id: a.account_id, display_name: a.account_id })) };
+    }
+    if (path.startsWith("/admin/stats/revenue")) {
+      const id = new URLSearchParams(path.split("?")[1]).get("account_id");
+      if (id === "acc-2" && mode === "forbid") throw new RelayError(403, { error: "forbidden" });
+      return { rows: id ? KIND_ROWS : [] };
+    }
+    return { rows: [] };
+  });
+  try {
+    const { client } = renderCard();
+    await screen.findByRole("cell", { name: "acc-3" });
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Creator$/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "acc-3" }));
+    const selected = ["competitor", "revenue-kind", "acc-1,acc-2"];
+    await waitFor(() => {
+      const current = client.getQueriesData<{ rows: typeof KIND_ROWS }>({ queryKey: selected });
+      expect(current.some(([, data]) => data?.rows.length)).toBe(true);
+    });
+    mode = "forbid";
+    await act(async () => { await client.invalidateQueries({ queryKey: selected }); });
+    await waitFor(() => {
+      const states = client.getQueryCache().findAll({ queryKey: selected }).map((q) => q.state);
+      expect(states.some((s) => s.status === "error" && (s.error as RelayError)?.status === 403)).toBe(true);
+    });
+    mode = "drop";
+    forgetCellMap();
+    await act(async () => { await client.invalidateQueries({ queryKey: selected }); });
+    await waitFor(() => {
+      const states = client.getQueryCache().findAll({ queryKey: selected }).map((q) => q.state);
+      expect(states.some((s) => s.status === "error" && String(s.error).includes("Selected Creator missing from Cell map"))).toBe(true);
+    });
+  } finally {
+    cleanup();
+    forgetCellMap();
+    marker.remove();
+    resetCellFlagForTests();
+  }
+});
+
+it("avoids 'unavailable for 0 creators' on referrals failedCells and surfaces prior/referrals failedCells", async () => {
+  get.mockImplementation(async (path: string) => {
+    if (path.startsWith("/admin/settings/applied")) return APPLIED;
+    if (path.startsWith("/admin/stats/per-model")) return { per_model: [CREATOR] };
+    if (path.startsWith("/admin/stats/referrals")) return { rows: [], unavailable: [], failedCells: ["s04"] };
+    if (path.startsWith("/admin/stats/revenue")) {
+      const qs = new URLSearchParams(path.split("?")[1]);
+      if (qs.get("from")?.startsWith("2026-08")) return { rows: KIND_ROWS, failedCells: ["s05"] };
+      return { rows: KIND_ROWS };
+    }
+    return { rows: [] };
+  });
+  renderCard();
+  await waitFor(() => expect(screen.getByText(/Partial data · s05, s04 unavailable|Partial data · s04, s05 unavailable/)).toBeTruthy());
+  expect(screen.queryByText(/unavailable for 0 creators/i)).toBeNull();
 });
 
 describe("CompetitorReports labels", () => {

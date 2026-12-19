@@ -1,6 +1,8 @@
 "use client";
 
 import type { OFUserMini } from "@/lib/relay";
+import { isValidOfUserHandle } from "@/lib/ofMe";
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { fanGrey, type StatementUser } from "@/lib/ofMirrorFanInfo";
 import { dayOf, dropClass, fill, handleOf, linkUser, make, nameOf, otherAvatar, setIcon, stamp, track, userHref, valid } from "@/lib/ofMirrorDom";
 
@@ -69,7 +71,7 @@ export function applyNotificationCounts(doc: Document, counts: NotificationCount
 
 const NOTIFICATION_ICONS: Record<string, string> = { subscribed: "icon-follow", tip: "icon-price", tipped: "icon-price" };
 
-export function applyNotifications(doc: Document, items: MirrorNotification[], img: (u: string) => string) {
+export function applyNotifications(doc: Document, items: MirrorNotification[], img: MirrorImg) {
   const views = [...doc.querySelectorAll<HTMLElement>(".b-notifications__list .vue-recycle-scroller__item-view")];
   const tpl = views.find((v) => v.querySelector(".b-notifications__list__item") && !v.querySelector(".b-list-titles a"));
   if (!tpl) return;
@@ -137,6 +139,25 @@ function linkName(doc: Document, out: Node[], u: OFUserMini) {
   }
 }
 
+const RESERVED_OF_PATHS = new Set([
+  "my", "action", "help", "privacy", "terms", "support", "faq", "dmca",
+  "contact", "about", "login", "settings", "statements", "streams",
+  "bookmarks", "collections", "posts", "me", "vault", "queue", "statistics",
+  "notifications", "messages", "search", "explore", "home",
+]);
+
+function profileHandleOf(rawSeg: string | undefined): string | null {
+  if (!rawSeg) return null;
+  let seg: string;
+  try {
+    seg = decodeURIComponent(rawSeg);
+  } catch {
+    return null;
+  }
+  if (!isValidOfUserHandle(seg) || RESERVED_OF_PATHS.has(seg.toLowerCase())) return null;
+  return seg;
+}
+
 function notificationHref(raw: string | null): { href: string; here: boolean } | null {
   let url: URL;
   try {
@@ -147,10 +168,10 @@ function notificationHref(raw: string | null): { href: string; here: boolean } |
   if (!raw || url.protocol !== "https:" || (url.hostname !== "onlyfans.com" && url.hostname !== "www.onlyfans.com")) return null;
   const chat = /^\/my\/chats\/chat\/(\d+)/.exec(url.pathname)?.[1];
   if (chat) return { href: `/of-manager/messages/chat?chat=${chat}`, here: true };
-  const post = /^\/\d+\/([^/?#]+)\/?$/.exec(url.pathname)?.[1];
-  if (post && post !== "my") return { href: `/of-manager/profile?user=${encodeURIComponent(post)}`, here: true };
-  const user = /^\/([^/?#]+)\/?$/.exec(url.pathname)?.[1];
-  if (user && user !== "my" && user !== "action" && user !== "help") return { href: `/of-manager/profile?user=${encodeURIComponent(user)}`, here: true };
+  const post = profileHandleOf(/^\/\d+\/([^/?#]+)\/?$/.exec(url.pathname)?.[1]);
+  if (post) return { href: `/of-manager/profile?user=${encodeURIComponent(post)}`, here: true };
+  const user = profileHandleOf(/^\/([^/?#]+)\/?$/.exec(url.pathname)?.[1]);
+  if (user) return { href: `/of-manager/profile?user=${encodeURIComponent(user)}`, here: true };
   return { href: url.href, here: false };
 }
 

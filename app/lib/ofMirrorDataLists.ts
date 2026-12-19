@@ -6,7 +6,7 @@ import { ORDER_GROUP, showMenu, type MenuOption } from "@/lib/ofMirrorMenu";
 import { basePage, keepQuery } from "@/lib/ofMirrorRow";
 import { MASS_SEND } from "@/lib/ofMirrorPick";
 import { formatCount } from "@/lib/ofMirrorIdentity";
-import { avatarOf } from "@/lib/ofMirrorAvatar";
+import { avatarOf, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { fill, handleOf, linkUser, make, markOpen, nameOf, ROW_MARKS, sameId, setAttr, setAvatar, setClass, setText, track, unit, userHref } from "@/lib/ofMirrorDom";
 
 export const LIST_POSTS = "collections/user-lists/list/posts";
@@ -81,7 +81,7 @@ const shown = (tpl: Element) => {
   return el;
 };
 
-export function applyUserLists(doc: Document, lists: UserList[], open: string | null, borrowed?: Element, img: (u: string) => string = (u) => u) {
+export function applyUserLists(doc: Document, lists: UserList[], open: string | null, borrowed?: Element, img: MirrorImg = (u) => u) {
   let rows = [...doc.querySelectorAll<HTMLElement>(`${LISTS_COLUMN} .b-rows-lists__item`)];
   const wrapper = doc.querySelector(`${LISTS_COLUMN} .vue-recycle-scroller__item-wrapper`);
   if (!rows.length && borrowed && wrapper) {
@@ -124,7 +124,7 @@ export function applyUserLists(doc: Document, lists: UserList[], open: string | 
   if (name) setHeading(doc, name);
 }
 
-export function applyListUsers(doc: Document, page: string, list: string | null, people: OFUserMini[], listName: string | null, img: (u: string) => string) {
+export function applyListUsers(doc: Document, page: string, list: string | null, people: OFUserMini[], listName: string | null, img: MirrorImg) {
   if (list) {
     keepQuery(doc, basePage(page), `?list=${encodeURIComponent(list)}`);
     track(doc, () => keepQuery(doc, basePage(page), ""));

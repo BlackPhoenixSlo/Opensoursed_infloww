@@ -6,6 +6,7 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { reportQuery, type ReportQueryParams } from "@/hooks/reportQuery";
 import { cellMode } from "@/lib/cellFlag";
 import { type CellCursor, pagedAcrossCells, TIPS_LIST } from "@/lib/cellReads";
+import type { CellPartial } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 
@@ -29,12 +30,11 @@ export interface TipsListRow {
   attribution_source: "tip_message" | null;
 }
 
-export interface TipsListPage {
+export interface TipsListPage extends CellPartial {
   rows: TipsListRow[];
   limit: number;
   next_before_id: number | null;
   next?: CellCursor | null;
-  failedCells?: string[];
 }
 
 export interface UseTipsListParams extends ReportQueryParams {

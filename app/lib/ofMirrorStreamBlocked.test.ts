@@ -9,6 +9,7 @@ import {
   applyBlocked,
   bindStreamBlock,
   blockedPath,
+  blockedUsersOf,
   blockPath,
   BLOCKED_LIMIT,
   BLOCKED_PAGE,
@@ -109,6 +110,46 @@ describe("Blocked users", () => {
     expect(textOf(d.querySelector("#content .b-settings__content"))).not.toBe(before);
     applyBlocked(d, undefined, undefined, false);
     expect(rows()).toHaveLength(0);
+  });
+
+  it("deduplicates overlapping users across pages and shows load-more error feedback", async () => {
+    expect(
+      blockedUsersOf([
+        { list: [{ id: 1, name: "A", username: "a" }, { id: 2, name: "B", username: "b" }], hasMore: true },
+        { list: [{ id: 2, name: "B", username: "b" }, { id: 3, name: "C", username: "c" }], hasMore: false },
+      ])?.map((u) => u.id),
+    ).toEqual([1, 2, 3]);
+
+    let calls = 0;
+    const get = vi.spyOn(relay, "get").mockImplementation(async () => {
+      calls++;
+      if (calls === 1) return { list: [{ id: 701, name: "Alpha", username: "alpha" }], hasMore: true };
+      throw new Error("gateway 502");
+    });
+    const d = load();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const frame = { contentDocument: d, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as HTMLIFrameElement;
+    const { rerender } = renderHook(
+      ({ tick }: { tick: number }) => {
+        void tick;
+        const ref = useRef<HTMLIFrameElement | null>(frame);
+        useOfStreamBlocked(ref, `/of-mirror/pages/${BLOCKED_PAGE}.html`);
+      },
+      { wrapper, initialProps: { tick: 0 } },
+    );
+    await waitFor(() => expect(rows()).toHaveLength(1));
+
+    const firstRow = rows()[0];
+    rerender({ tick: 1 });
+    expect(rows()[0]).toBe(firstRow);
+
+    d.querySelector<HTMLButtonElement>("[data-oi-blocked-more]")!.click();
+    await waitFor(() => expect(d.querySelector("[data-oi-blocked-error]")?.textContent).toContain("gateway 502"));
+    expect(d.querySelector("[data-oi-blocked-more]")).toBeTruthy();
+
+    cleanup();
+    get.mockRestore();
   });
 });
 

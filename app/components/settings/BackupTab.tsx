@@ -89,7 +89,7 @@ export async function exportSalesBackupZip(): Promise<{ missing: string[] }> {
 
     for (const kind of BACKUP_KINDS) {
       const [liveParts, leftRes] = await Promise.all([
-        perCreatorCell((cellId) => relayFile(`/admin/backup/sales/${kind}.csv${qs}`, { cellId })),
+        perCreatorCell((cellId) => relayFile(`/admin/backup/sales/${kind}.csv${qs}`, { cellId }), { timeoutMs: null }),
         readRelayCsv(() => relayFile(`/admin/left-creators/backup/${kind}.csv${qs}`)),
       ]);
       assertSameIdentity();

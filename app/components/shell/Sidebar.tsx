@@ -240,11 +240,12 @@ const FLYOUT_DELAY_MS = 100;
 const flyoutMinTop = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--chrome-top")) || 52;
 const FLYOUT_MAX_HEIGHT = 400;
 
-function useRailFlyout<T extends HTMLElement>(itemCount: number) {
+function useRailFlyout<T extends HTMLElement>(label: string, itemCount: number, onNavigate?: () => void) {
   const triggerRef = useRef<T>(null);
   const timer = useRef<number | undefined>(undefined);
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const open = pos !== null;
+  const flyoutId = `rail-${label.replace(/\W+/g, "-").toLowerCase()}`;
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -267,8 +268,14 @@ function useRailFlyout<T extends HTMLElement>(itemCount: number) {
     hide();
     triggerRef.current?.focus();
   };
+  const pick = (e: React.MouseEvent, l: NavLink) => {
+    clear();
+    hide();
+    if (isPopoutRoute(l.href)) onPopoutClick(e, l.href);
+    onNavigate?.();
+  };
 
-  return { triggerRef, pos, open, show, hide, clear, hover, onKeyDown };
+  return { triggerRef, flyoutId, pos, open, show, hide, clear, hover, onKeyDown, pick };
 }
 
 function RailFlyout({
@@ -323,24 +330,20 @@ function RailLink({ link: l, active, onNavigate, carry }: {
 }) {
   const Icon = l.icon;
   const isActive = active === l.href;
-  const { triggerRef, pos, open, hide, clear, hover, onKeyDown } = useRailFlyout<HTMLAnchorElement>(1);
-  const flyoutId = `rail-${l.label.replace(/\W+/g, "-").toLowerCase()}`;
-  const onPick = (e: React.MouseEvent) => {
-    clear();
-    hide();
-    if (isPopoutRoute(l.href)) onPopoutClick(e, l.href);
-    onNavigate?.();
-  };
+  const { triggerRef, flyoutId, pos, open, hover, onKeyDown, pick } = useRailFlyout<HTMLAnchorElement>(l.label, 1, onNavigate);
   const trigger = (g: Partial<GreyedLinkProps>) => (
     <Link
       ref={triggerRef}
       href={carry(l.href)}
       {...hover}
-      onClick={onPick}
-      onKeyDown={onKeyDown}
+      onClick={(e) => pick(e, l)}
       data-track="nav-link"
       data-oi-control={l.control}
       {...g}
+      onKeyDown={(e) => {
+        onKeyDown(e);
+        g.onKeyDown?.(e);
+      }}
       aria-label={l.label}
       aria-current={isActive ? "page" : undefined}
       aria-controls={open ? flyoutId : undefined}
@@ -353,7 +356,7 @@ function RailLink({ link: l, active, onNavigate, carry }: {
   return (
     <>
       {l.greyed ? <GreyedNav {...l.greyed}>{trigger}</GreyedNav> : trigger({})}
-      <RailFlyout id={flyoutId} label={l.label} items={[l]} pos={pos} active={active} hover={hover} onKeyDown={onKeyDown} onPick={onPick} carry={carry} />
+      <RailFlyout id={flyoutId} label={l.label} items={[l]} pos={pos} active={active} hover={hover} onKeyDown={onKeyDown} onPick={pick} carry={carry} />
     </>
   );
 }
@@ -363,8 +366,7 @@ function RailGroup({ group, active, onNavigate, carry }: {
 }) {
   const Icon = group.icon;
   const holdsActive = group.children.some((c) => c.href === active);
-  const { triggerRef, pos, open, show, hide, clear, hover, onKeyDown } = useRailFlyout<HTMLButtonElement>(group.children.length);
-  const flyoutId = `rail-${group.label.replace(/\W+/g, "-").toLowerCase()}`;
+  const { triggerRef, flyoutId, pos, open, show, hide, clear, hover, onKeyDown, pick } = useRailFlyout<HTMLButtonElement>(group.label, group.children.length, onNavigate);
 
   return (
     <>
@@ -396,11 +398,7 @@ function RailGroup({ group, active, onNavigate, carry }: {
         active={active}
         hover={hover}
         onKeyDown={onKeyDown}
-        onPick={(e, c) => {
-          if (isPopoutRoute(c.href)) onPopoutClick(e, c.href);
-          hide();
-          onNavigate?.();
-        }}
+        onPick={pick}
         carry={carry}
       />
     </>

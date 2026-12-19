@@ -9,7 +9,7 @@ import { usd } from "@/lib/ofMirrorMoney";
 import { openModal } from "@/lib/ofMirrorWrites";
 import { showMenu, type MenuGroup } from "@/lib/ofMirrorMenu";
 import { relay } from "@/lib/relay";
-import { avatarOf, type Fan } from "@/lib/ofMirrorAvatar";
+import { avatarOf, type Fan, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { errText } from "@/lib/errText";
 import { markFan } from "@/lib/ofMirrorFanInfo";
 
@@ -67,7 +67,7 @@ export function fillChartBox(doc: Document, key: string, total: number | null, d
   drawPair(doc, box, main, aside, tz);
 }
 
-export function fanCell(doc: Document, u: Fan, img: ((u: string) => string) | undefined) {
+export function fanCell(doc: Document, u: Fan, img: MirrorImg | undefined) {
   const el = elOf(doc);
   const td = el("td", "m-responsive__equal-width_float m-fans-table-cell m-fans-cell-long");
   const head = el("div", "b-user-header m-reset-mb m-size-avatar-36");
@@ -221,7 +221,7 @@ export function usersRoute(mark: string, offset = 0): string | null {
   return `/api/of/v2/${list[0]}?${q}`;
 }
 
-type UsersCtx = { accountId?: string | null; img?: (u: string) => string };
+type UsersCtx = { accountId?: string | null; img?: MirrorImg };
 const usersCtx = new WeakMap<Document, UsersCtx>();
 export const readsCtx = (doc: Document): UsersCtx => usersCtx.get(doc) ?? {};
 

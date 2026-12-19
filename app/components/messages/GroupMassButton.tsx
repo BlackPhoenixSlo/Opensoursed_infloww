@@ -39,7 +39,7 @@ export default function GroupMassButton({ accountId, disabled }: Props) {
         runs = res?.runs_created ?? 0;
         tagged = res?.rows_tagged ?? 0;
       } else if (cellMode()) {
-        const parts = await perCreatorCell((cellId) => relay.post<DetectResult>("/admin/messages/detect-mass", undefined, { cellId }));
+        const parts = await perCreatorCell((cellId) => relay.post<DetectResult>("/admin/messages/detect-mass", undefined, { cellId }), { timeoutMs: null });
         for (const p of answered(parts)) {
           runs += p.value?.runs_created ?? 0;
           tagged += p.value?.rows_tagged ?? 0;

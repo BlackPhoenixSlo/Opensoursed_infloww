@@ -1,5 +1,6 @@
 import type { OFMedia } from "@/lib/relay";
 import { stillUrl } from "@/lib/ofMedia";
+import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { bubbleClass, chatMedia, chatMediaTemplate } from "@/lib/ofMirrorDataChats";
 import { clock, fillSlot, floatLabel, htmlLines, make, objectOf } from "@/lib/ofMirrorDom";
 import type { SettingsData } from "@/lib/ofMirrorSettings";
@@ -53,7 +54,7 @@ export function applyAccount(doc: Document, base: string, data: SettingsData, _i
   if (base === "account/sessions" && Array.isArray(data.sessions)) loginSessions(doc, data.sessions as LoginSession[]);
 }
 
-export function applyMessaging(doc: Document, _base: string, data: SettingsData, img: (url: string) => string, writable: boolean): void {
+export function applyMessaging(doc: Document, _base: string, data: SettingsData, img: MirrorImg, writable: boolean): void {
   const me = objectOf<{ subscribePrice?: unknown; canChat?: unknown }>(data.me);
   if (!me) return;
   const settings = objectOf<{ canAcceptMessageOnlyFromFriends?: unknown; replyOnSubscribe?: unknown }>(data.settings);
@@ -196,7 +197,7 @@ interface Welcome {
   text?: unknown;
   media?: unknown;
 }
-function welcomeTemplate(doc: Document, tpl: Welcome | null, on: boolean | null, img: (url: string) => string) {
+function welcomeTemplate(doc: Document, tpl: Welcome | null, on: boolean | null, img: MirrorImg) {
   for (const old of doc.querySelectorAll("[data-oi-welcome]")) old.remove();
   const like = doc.getElementById("autoMessage")?.closest(".g-input__wrapper");
   if (!tpl || !like) return;
@@ -218,7 +219,7 @@ function welcomeTemplate(doc: Document, tpl: Welcome | null, on: boolean | null,
   const body = div("b-chat__message__body");
   const mediaTpl = chatMediaTemplate(doc, null);
   for (const { x, url } of stills) {
-    const media = chatMedia(mediaTpl, x, img(url!));
+    const media = chatMedia(mediaTpl, x, img(url!, 300));
     for (const el of [media, ...media.querySelectorAll("div")]) el.setAttribute(V, "");
     media.querySelector("img")!.style.cssText = "display:block;width:100%;height:auto";
     body.append(media);

@@ -11,7 +11,7 @@ import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { message, note, NOT_YET } from "@/lib/ofMirrorWrites";
 import { asHandoff, HANDOFF_TITLE, reportHandoffUrl } from "@/lib/ofMirrorHandoffs";
 import { useAppliedSettings } from "@/lib/appliedSettings";
-import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
+import { mirrorImg } from "@/lib/ofMirrorAvatar";
 import { bindUserLists, openUsers } from "@/lib/ofMirrorStatsKit";
 import { openPostStats, postStatsProbe } from "@/lib/ofMirrorStatsPostStat";
 import { MEDIA, mediaOf } from "@/lib/ofMirrorPostCard";
@@ -294,7 +294,7 @@ export function bindPostActions(doc: Document, h: PostHandlers): () => void {
       owned();
       if (like.disabled || like.dataset.oiBusy) return;
       like.dataset.oiBusy = "";
-      const query = own ? "" : `?author_id=${encodeURIComponent(author!)}`;
+      const query = own || !author || author === "other" ? "" : `?author_id=${encodeURIComponent(author)}`;
       h.write("POST", `${postPath(id)}/like${query}`).then(
         (r) => {
           delete like.dataset.oiBusy;
@@ -432,7 +432,7 @@ export function useOfPostActions(frameRef: RefObject<HTMLIFrameElement | null>, 
       unbind?.();
       const doc = frame.contentDocument;
       if (!doc?.body) return void (unbind = undefined);
-      bindUserLists(doc, { accountId, img: (u) => proxyImage(u, accountId, null, thumbWidth(36), "cover") });
+      bindUserLists(doc, { accountId, img: mirrorImg(accountId) });
       unbind = bindPostActions(doc, {
         me,
         write: (method, path, body) => (method === "DELETE" ? relay.delete(path, ctx) : method === "PUT" ? relay.put(path, body, ctx) : relay.post(path, body, ctx)),

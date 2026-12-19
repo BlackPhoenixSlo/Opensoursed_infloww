@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from "@tanstack/react-query";
 import type { ChatterFlatAccountDTO } from "@/contexts/ChatterContext";
 import { CHATTER_ACCOUNTS_PATH } from "@/lib/bootPaths";
 import type { SeedRow } from "@/lib/creatorFreshness";
@@ -95,8 +96,21 @@ async function fetchControl(ctx?: ChatterAccountsQueryContext, timeoutMs?: numbe
   return (await r.json()) as ChatterFlatAccountDTO[];
 }
 
-function tagActor(rows: ChatterFlatAccountDTO[], actor: string): ChatterFlatAccountDTO[] {
-  return rows.map((row) => ({ ...row, cell_actor: actor }));
+export type ChatterAccountsResult = ChatterFlatAccountDTO[] & { partial?: boolean };
+
+function tagActor(rows: ChatterFlatAccountDTO[], actor: string, partial = false): ChatterAccountsResult {
+  const tagged: ChatterAccountsResult = rows.map((row) => ({ ...row, cell_actor: actor }));
+  if (partial) Object.defineProperty(tagged, "partial", { value: true, enumerable: false });
+  return tagged;
+}
+
+function hasMissingFailed(
+  rows: readonly ChatterFlatAccountDTO[],
+  accounts: readonly { account_id: string; cell: string }[],
+  failedCells: ReadonlySet<string>,
+): boolean {
+  const ids = new Set(rows.map((r) => r.account_id));
+  return accounts.some((a) => failedCells.has(a.cell) && !ids.has(a.account_id));
 }
 
 function assertMapUnchanged(expected: { actor: string; grant_gen: number; placement_gen: number | null }): void {
@@ -108,9 +122,23 @@ function assertMapUnchanged(expected: { actor: string; grant_gen: number; placem
   }
 }
 
+function shareChatterAccounts(prev: unknown, next: unknown): unknown {
+  const prevPartial = !!(prev as ChatterAccountsResult | undefined)?.partial;
+  const nextPartial = !!(next as ChatterAccountsResult | undefined)?.partial;
+  const shared = replaceEqualDeep(prev, next);
+  if (shared === prev && prevPartial === nextPartial) return prev;
+  if (Array.isArray(shared)) {
+    const out: ChatterAccountsResult = shared === prev ? [...shared] : shared;
+    if (nextPartial) Object.defineProperty(out, "partial", { value: true, enumerable: false });
+    return out;
+  }
+  return shared;
+}
+
 export const chatterAccountsQuery = {
   queryKey: ["chatter", "self", "accounts"] as const,
-  queryFn: async (ctx?: ChatterAccountsQueryContext): Promise<ChatterFlatAccountDTO[]> => {
+  structuralSharing: shareChatterAccounts,
+  queryFn: async (ctx?: ChatterAccountsQueryContext): Promise<ChatterAccountsResult> => {
     if (!cellMode()) return fetchControl(ctx);
     const initialMap = await loadCellMap();
     if (!initialMap.accounts.length) return [];
@@ -149,6 +177,10 @@ export const chatterAccountsQuery = {
     const hasRevoked = sameActor && rawPrior.some((row) => !placedIds.has(row.account_id));
     const validPrior = sameActor ? rawPrior.filter((row) => placedIds.has(row.account_id)) : undefined;
 
+    const failedCells = new Set(failed.map((f) => f.cell));
+    const finalize = (merged: ChatterFlatAccountDTO[]) =>
+      tagActor(merged, activeMap.actor, hasMissingFailed(merged, activeMap.accounts, failedCells));
+
     if (failed.length === results.length) {
       if (validPrior !== undefined && !hasRevoked) throw failed[0].error;
       if (validPrior !== undefined) {
@@ -163,21 +195,17 @@ export const chatterAccountsQuery = {
           }
           assertMapUnchanged(activeMap);
         }
-        return tagActor(mergeChatterAccounts(results, placedByCell, platformById, validPrior, controlFallback), activeMap.actor);
+        return finalize(mergeChatterAccounts(results, placedByCell, platformById, validPrior, controlFallback));
       }
       const controlFallback = await fetchControl(ctx, FALLBACK_TIMEOUT_MS);
       assertMapUnchanged(activeMap);
-      return tagActor(
-        mergeChatterAccounts(results, placedByCell, platformById, undefined, controlFallback),
-        activeMap.actor,
-      );
+      return finalize(mergeChatterAccounts(results, placedByCell, platformById, undefined, controlFallback));
     }
 
-    const failedCells = new Set(failed.map((f) => f.cell));
     const missingIds = activeMap.accounts.filter((a) => failedCells.has(a.cell)).map((a) => a.account_id);
     const priorIds = new Set((validPrior ?? []).map((row) => row.account_id));
     if (missingIds.every((id) => priorIds.has(id))) {
-      return tagActor(mergeChatterAccounts(results, placedByCell, platformById, validPrior), activeMap.actor);
+      return finalize(mergeChatterAccounts(results, placedByCell, platformById, validPrior));
     }
     let controlFallback: ChatterFlatAccountDTO[] | undefined;
     try {
@@ -187,7 +215,7 @@ export const chatterAccountsQuery = {
       if (err instanceof RelayError && (err.status === 401 || err.status === 403)) throw err;
     }
     assertMapUnchanged(activeMap);
-    return tagActor(mergeChatterAccounts(results, placedByCell, platformById, validPrior, controlFallback), activeMap.actor);
+    return finalize(mergeChatterAccounts(results, placedByCell, platformById, validPrior, controlFallback));
   },
 };
 

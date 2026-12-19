@@ -20,6 +20,7 @@ import { fmtPrice } from "@/lib/format";
 import { cellMode } from "@/lib/cellFlag";
 import { PartialCells } from "@/components/ui/PartialCells";
 import { type CellCursor, pagedAcrossCells, SALES_RECORDS } from "@/lib/cellReads";
+import { type CellPartial, failedCellsOfPages } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { TableSkeleton } from "@/components/ui/Skeleton";
@@ -84,11 +85,10 @@ export interface SalesRecord {
   status: string;
 }
 
-interface SalesRecordsPage {
+interface SalesRecordsPage extends CellPartial {
   rows: SalesRecord[];
   next_before_id?: number | null;
   next?: CellCursor | null;
-  failedCells?: string[];
 }
 
 const DATE_PRESETS = ["day", "7d", "30d"] as const;
@@ -230,7 +230,7 @@ export default function SalesRecords() {
     enabled: ready,
   });
   const rows = pages.data?.pages.flatMap((p) => p.rows) ?? [];
-  const failedCells = [...new Set(pages.data?.pages.flatMap((p) => p.failedCells ?? []) ?? [])];
+  const failedCells = failedCellsOfPages(pages.data?.pages);
   const loadedIds = [...new Map(rows.map((r): [string, SaleRef] => [`${r.account_id}:${r.tx_id}`, saleRef(r)])).values()];
   const pickable = loadedIds.slice(0, MAX_BATCH);
   const allPicked = pickable.length > 0 && pickable.every(isPicked);

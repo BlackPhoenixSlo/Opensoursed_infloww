@@ -142,6 +142,6 @@ describe("Edit profile's About format button (ticket 68)", () => {
     applyIdentity(d, { id: 1, username: "alphaone", name: "Alpha", about: '<p><strong>Hi</strong> <img src=x onerror=alert(1)>there</p>' } as never);
     expect(bio(d).innerHTML).toBe("<p><strong>Hi</strong> there</p>");
     applyIdentity(d, { id: 1, username: "alphaone", name: "Alpha", about: "<p>Plain bio</p>" } as never);
-    expect(bio(d).textContent).toContain("Hi");
+    expect(bio(d).innerHTML).toBe("<p>Plain bio</p>");
   });
 });
