@@ -307,9 +307,9 @@ export default function ScriptsPage() {
   const fillLeft = activeKey ? fill.left[activeKey] : undefined;
 
   const list = (
-    <div className="flex-1 min-w-0 min-h-0 md:overflow-y-auto pb-[var(--assistant-clear-bottom,0px)]">
+    <div className="flex flex-1 min-w-0 min-h-0 flex-col">
       {view === "sequences" && activeSeq && (
-        <section className="mx-4 mt-3 rounded-lg border border-border bg-bg-elev-1 px-4 py-3">
+        <section className="mx-4 mt-3 shrink-0 rounded-lg border border-border bg-bg-elev-1 px-4 py-3">
           <div className="flex items-center gap-2 flex-wrap">
             <Workflow size={20} aria-hidden />
             <h2 className="min-w-0 break-all text-base font-semibold">{activeSeq}</h2>
@@ -339,9 +339,9 @@ export default function ScriptsPage() {
             </div>
           </div>
           <div className="mt-2 flex flex-wrap justify-between gap-x-4 text-xs text-fg-dim">
-            {createdBy && <span>Created by{"："}{createdBy}</span>}
-            <span>Created on{"："}{fmt(created)}</span>
-            <span>Last modified on{"："}{fmt(modified)}</span>
+            {createdBy && <span>Created by: {createdBy}</span>}
+            <span>Created on: {fmt(created)}</span>
+            <span>Last modified on: {fmt(modified)}</span>
           </div>
           {gap != null && (
             <div className="mt-1 text-xs text-warn">
@@ -392,7 +392,7 @@ export default function ScriptsPage() {
         </section>
       )}
 
-      <div className={cn("h-8 pl-4 pr-6 flex items-center gap-2", view === "manage" && "h-10")}>
+      <div className={cn("h-8 shrink-0 pl-4 pr-6 flex items-center gap-2", view === "manage" && "h-10")}>
         <input
           type="checkbox"
           aria-label="Select all"
@@ -434,7 +434,7 @@ export default function ScriptsPage() {
       {!replyQ.isLoading && !replyQ.error && rows.length === 0 && (
         <EmptyState size="sm" text="No data" />
       )}
-      <ul aria-label="Scripts list">
+      <ul aria-label="Scripts list" className="flex-1 min-h-0 md:overflow-y-auto pb-[var(--assistant-clear-bottom,0px)]">
         {rows.slice(0, listShown).map(({ r, stepLabel }, i) => (
           <ScriptRow
             key={`${r.id}:${expanded}`}
@@ -466,7 +466,7 @@ export default function ScriptsPage() {
         <div
           role="toolbar"
           aria-label="Selection"
-          className="sticky bottom-0 z-10 ml-4 mr-[max(1rem,var(--assistant-clear-right,0px))] my-2 min-h-10 px-3 py-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-accent text-white text-sm whitespace-nowrap shadow-lg"
+          className="sticky bottom-0 z-10 shrink-0 ml-4 mr-[max(1rem,var(--assistant-clear-right,0px))] my-2 min-h-10 px-3 py-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-accent text-white text-sm whitespace-nowrap shadow-lg"
         >
           <span>Selected</span>
           <span className="font-semibold">{checkedInList.length}</span>
@@ -542,7 +542,7 @@ export default function ScriptsPage() {
           className="md:flex border-r border-border"
         />
       )}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col md:h-[calc(var(--vvh)-var(--shell-top))] md:overflow-y-auto">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col md:h-[calc(var(--vvh)-var(--shell-top))]">
         {hasPicker && (
           <IfCreatorSelect
             accounts={accounts}

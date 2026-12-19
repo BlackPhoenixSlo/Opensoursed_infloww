@@ -4,7 +4,7 @@ import {
   forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type MouseEvent as ReactMouseEvent,
   type ReactNode, type SelectHTMLAttributes,
 } from "react";
-import { Loader2, Search, type LucideIcon } from "lucide-react";
+import { Loader2, Search, X, type LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -55,17 +55,31 @@ IfButton.displayName = "IfButton";
 
 export const IfInput = forwardRef<
   HTMLInputElement,
-  Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & { size?: "md" | "lg"; search?: boolean }
->(({ size = "md", search, className, ...rest }, ref) => (
-  <span className={cn(IF_FIELD, "relative inline-flex items-center focus-within:border-accent", size === "lg" ? "h-9" : "h-8", className)}>
-    <input
-      ref={ref}
-      className={cn("h-full w-full min-w-0 bg-transparent px-[11px] outline-none placeholder:text-muted", search && "pr-8")}
-      {...rest}
-    />
-    {search && <Search aria-hidden className="pointer-events-none absolute right-[11px] h-3.5 w-3.5 text-muted" />}
-  </span>
-));
+  Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & { size?: "md" | "lg"; search?: boolean; onClear?: () => void }
+>(({ size = "md", search, onClear, className, ...rest }, ref) => {
+  const showClear = Boolean(onClear && rest.value);
+  return (
+    <span className={cn(IF_FIELD, "relative inline-flex items-center focus-within:border-accent", size === "lg" ? "h-9" : "h-8", className)}>
+      <input
+        ref={ref}
+        className={cn("h-full w-full min-w-0 bg-transparent px-[11px] outline-none placeholder:text-muted", (search || showClear) && "pr-8")}
+        {...rest}
+      />
+      {showClear ? (
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={onClear}
+          className="absolute right-[11px] text-muted hover:text-fg"
+        >
+          <X aria-hidden className="h-3.5 w-3.5" />
+        </button>
+      ) : search ? (
+        <Search aria-hidden className="pointer-events-none absolute right-[11px] h-3.5 w-3.5 text-muted" />
+      ) : null}
+    </span>
+  );
+});
 IfInput.displayName = "IfInput";
 
 export const IfNativeSelect = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(

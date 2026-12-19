@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import sqlite3
 import time
 from contextlib import asynccontextmanager
@@ -516,6 +517,13 @@ async def init_db() -> None:
 
         if _is_sqlite:
             try:
+                adopt_legacy_ai_notes_once(sync_engine)
+            except Exception:
+                import logging as _logging
+                _logging.getLogger("of-relay.engine").exception("legacy ai notes adopt failed")
+
+        if _is_sqlite:
+            try:
                 # create_all builds no views and nothing here runs alembic.
                 ensure_attribution_view(sync_engine)
             except Exception:
@@ -852,6 +860,52 @@ def compact_vault_list_states_once(sync_engine, batch: int = _VAULT_COMPACT_BATC
                      {"n": _VAULT_LIST_STATES_COMPACT})
     log.info("vault listStates compact: %d row(s) rewritten", changed)
     return changed
+
+
+_LEGACY_AI_NOTES = "20261219_adopt_legacy_ai_notes"
+_LEGACY_AI_NOTE_LINE = re.compile(r"^(Recent|Intr|Job|Rel|Kinks):\s*\S")
+
+
+def _legacy_ai_note(notes: str, short_bio: str | None) -> bool:
+    lines = [ln.strip() for ln in notes.splitlines() if ln.strip()]
+    bio = (short_bio or "").strip()
+    if bio and lines and not _LEGACY_AI_NOTE_LINE.match(lines[-1]) and bio.startswith(lines[-1]):
+        lines = lines[:-1]
+    return bool(lines) and all(_LEGACY_AI_NOTE_LINE.match(ln) for ln in lines)
+
+
+def adopt_legacy_ai_notes_once(sync_engine, batch: int = 500) -> int:
+    import logging
+    from datetime import datetime
+    from sqlalchemy import text
+
+    with sync_engine.begin() as conn:
+        conn.execute(text(_DATA_MIGRATIONS_DDL))
+        if conn.execute(text("SELECT 1 FROM data_migrations WHERE name = :n"),
+                        {"n": _LEGACY_AI_NOTES}).first() is not None:
+            return 0
+    adopted, last = 0, 0
+    while True:
+        with sync_engine.begin() as conn:
+            rows = conn.execute(text(
+                "SELECT f.rowid, f.notes, p.short_bio FROM fans f LEFT JOIN fan_profiles p "
+                "ON p.account_id = f.account_id AND p.fan_id = f.fan_id "
+                "WHERE f.rowid > :r AND trim(coalesce(f.notes, '')) != '' "
+                "AND (f.applied_notes IS NULL OR trim(f.applied_notes) != trim(f.notes)) "
+                "ORDER BY f.rowid LIMIT :n"), {"r": last, "n": batch}).all()
+            if not rows:
+                break
+            last = rows[-1][0]
+            now = datetime.utcnow()
+            for rid, notes, bio in rows:
+                if _legacy_ai_note(notes, bio):
+                    conn.execute(text("UPDATE fans SET applied_notes = notes, applied_notes_at = :t "
+                                      "WHERE rowid = :r"), {"t": now, "r": rid})
+                    adopted += 1
+    with sync_engine.begin() as conn:
+        conn.execute(text("INSERT OR IGNORE INTO data_migrations (name) VALUES (:n)"), {"n": _LEGACY_AI_NOTES})
+    logging.getLogger("of-relay.engine").info("legacy ai notes adopted: %d fan(s)", adopted)
+    return adopted
 
 
 # Ingest answers 503 to v2 batches while this is False: without the unique index a replayed chunk is stored twice.

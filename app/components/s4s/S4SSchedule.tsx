@@ -59,13 +59,13 @@ export default function S4SSchedule({ profile, profileId, unavailable, livePosti
   const pickedDate = new Date(`${picked}T00:00:00Z`);
 
   return (
-    <div className="grid grid-cols-1 pl-6 md:grid-cols-[minmax(0,1fr)_265px] md:grid-rows-[auto_1fr]">
+    <div className="grid grid-cols-1 pl-6 md:h-full md:overflow-hidden md:grid-cols-[minmax(0,1fr)_265px] md:grid-rows-[auto_1fr]">
       <aside aria-label="S4S calendar"
         className="border-border pt-6 pr-3 md:col-start-2 md:row-start-1 md:border-l md:pl-6">
         <MonthCalendar month={month} picked={picked} today={utcDay(today)} marked={new Set(byDay.keys())}
           onMonth={(n) => setMonth((m) => addMonths(m, n))} onPick={setPicked} />
       </aside>
-      <section aria-label="Scheduled S4S" className="min-w-0 pr-6 pt-6 pb-6 md:col-start-1 md:row-span-2 md:row-start-1">
+      <section aria-label="Scheduled S4S" className="min-w-0 pr-6 pt-6 pb-6 md:col-start-1 md:row-span-2 md:row-start-1 md:h-full md:overflow-y-auto">
         <h2 className="text-[16px] font-medium text-fg">Scheduled S4S</h2>
         <p className="mt-1 text-[14px] text-accent">{utcDate(pickedDate)}</p>
         {livePosting === false && (
@@ -92,7 +92,7 @@ export default function S4SSchedule({ profile, profileId, unavailable, livePosti
         )}
       </section>
       <section aria-label="S4S statistics"
-        className="border-border pt-6 pr-3 pb-[50px] md:col-start-2 md:row-start-2 md:border-l md:pl-6">
+        className="border-border pt-6 pr-3 pb-[50px] md:col-start-2 md:row-start-2 md:h-full md:overflow-y-auto md:border-l md:pl-6">
         <h3 className="text-[16px] font-medium text-fg">S4S statistics</h3>
         <div className="mt-4 space-y-4">
           <Tile figure={String(daySlots.length)} caption={`Scheduled for ${monthName(pickedDate.getUTCMonth()).slice(0, 3)} ${pickedDate.getUTCDate()}`} />

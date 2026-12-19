@@ -161,8 +161,8 @@ export const COMMON_NAV_DATA: NavNodeData[] = [
 
 export const BUILT_PAGES_DATA: NavLinkData[] = [
   { label: "Scripts", href: "/growth/scripts" },
-  { label: "Message pro", href: "/messages-pro", popout: true },
-  { label: "Vault pro", href: "/growth/vault-pro", chatterHidden: true },
+  { label: "Messages Pro", href: "/messages-pro", popout: true },
+  { label: "Vault Pro", href: "/growth/vault-pro", chatterHidden: true },
 ];
 
 export const FANSLY_MANAGER_LINKS: NavLinkData[] = [

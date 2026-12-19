@@ -898,7 +898,7 @@ describe("ManageEmployees", () => {
     for (const label of ["By employee:", "By Creator:", "By status:", "By role:"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
-    expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Search" })).toBeTruthy();
     expect(within(rowOf(OWNER)).getByRole("checkbox")).toBeDisabled();
     expect(within(rowOf(OWNER)).getAllByRole("cell")[3].textContent).toBe("Owner");
   });

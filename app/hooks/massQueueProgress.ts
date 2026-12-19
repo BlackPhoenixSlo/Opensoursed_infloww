@@ -28,7 +28,6 @@ export type Action =
   | { type: "canceled"; queueId: number; at: number }
   | { type: "cleared"; accounts: readonly string[] | null }
   | { type: "dismissed"; queueId: number }
-  | { type: "scoped"; accounts: readonly string[] }
   | { type: "expired"; at: number };
 
 export const ENDED_MS = 2 * 60 * 1000;
@@ -97,10 +96,6 @@ export function massQueueProgressReducer(state: QueueProgress, action: Action): 
       const queues = new Map([...state.queues].filter(([, q]) => accounts !== null && !accounts.includes(q.accountId)));
       return queues.size === state.queues.size ? state : { ...state, queues };
     }
-    case "scoped": {
-      const queues = new Map([...state.queues].filter(([, q]) => action.accounts.includes(q.accountId)));
-      return queues.size === state.queues.size ? state : { ...state, queues };
-    }
     case "dismissed":
       return state.queues.get(action.queueId)?.done ? { ...state, queues: without(state.queues, action.queueId) } : state;
     case "expired": {
@@ -132,9 +127,9 @@ export function queueFrameAction(
   return { type: kind === "chat_queue_update" ? "updated" : "finished", frame, accountId, at };
 }
 
-export function queueSeedAction(env: Record<string, unknown>, scope: readonly string[] | null, at: number): Action | null {
+export function queueSeedAction(env: Record<string, unknown>, at: number): Action | null {
   const accountId = env.__account_id;
   const id = (env.mass_queue_seed as { id?: unknown } | undefined)?.id;
-  if (typeof accountId !== "string" || (scope !== null && !scope.includes(accountId)) || typeof id !== "number") return null;
+  if (typeof accountId !== "string" || typeof id !== "number") return null;
   return { type: "seeded", queueId: id, accountId, at };
 }

@@ -3,12 +3,12 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { StickyNote } from "lucide-react";
+import { MessageSquare, StickyNote } from "lucide-react";
 
 import { ExtraTag } from "@/components/ui/primitives";
 import { PartialCells } from "@/components/ui/PartialCells";
 import {
-  EmptyState, IF_TABLE, IfButton, IfFilterFold, IfPager, IfRangePicker, IfSelect, IfSwitch, InflowwPageHeader,
+  EmptyState, IF_TABLE, IfButton, IfFilterFold, IfPager, IfRangePicker, IfSegmented, IfSelect, IfSwitch, InflowwPageHeader,
   countActiveFilters, type IfOption,
 } from "@/components/ui/infloww";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
@@ -96,7 +96,7 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
     .filter(({ s }) => onFilter === "all" || (s != null ? (onFilter === "on") === !!s.on : !partial && onFilter === "off"));
 
   const creators: IfOption[] = [
-    { value: "all", label: "All creators" },
+    { value: "all", label: "Search Creator name" },
     ...accounts.map((a) => ({ value: a.id, label: a.nickname || a.id })),
   ];
 
@@ -137,9 +137,9 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
       {stats.isError && <div className="text-sm text-err">{errMsg(stats.error, "Could not load Auto-follow stats")}</div>}
       <PartialCells cells={stats.data?.failedCells} className="text-xs" />
       {sw.isError && <div className="text-sm text-err">{errMsg(sw.error, "Could not switch Auto-follow")}</div>}
-      <div className="overflow-x-auto">
+      <div className="max-h-[calc(100dvh-280px)] overflow-auto">
         <table className={cn(IF_TABLE.table, "md:min-w-[880px]")}>
-          <thead>
+          <thead className="sticky top-0 z-10">
             <tr>
               <th className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>Creator name</th>
               <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, W.total)}>Total follows</th>
@@ -148,7 +148,7 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
               <th className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>7 days</th>
               <th className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>30 days</th>
               <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, W.last)}>Last followed</th>
-              <th className={cn(IF_TABLE.th, PIN_SHADOW, "sticky right-0", W.action)}>Action</th>
+              <th className={cn(IF_TABLE.th, PIN_SHADOW, "sticky right-0 z-20", W.action)}>Action</th>
             </tr>
           </thead>
           <tbody>
@@ -233,6 +233,39 @@ function localMidnight(day: string, plusDays = 0): string | null {
   return new Date(y, m - 1, d + plusDays).toISOString();
 }
 
+function localDay(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+type HistoryPeriod = "total" | "today" | "yesterday" | "7d" | "30d" | "custom";
+
+const PERIOD_OPTIONS: IfOption<Exclude<HistoryPeriod, "custom">>[] = [
+  { value: "total", label: "Total" },
+  { value: "today", label: "Today" },
+  { value: "yesterday", label: "Yesterday" },
+  { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
+];
+
+function periodRange(p: Exclude<HistoryPeriod, "custom">): { from: string; to: string } {
+  if (p === "total") return { from: "", to: "" };
+  const today = localDay(0);
+  if (p === "today") return { from: today, to: today };
+  if (p === "yesterday") { const y = localDay(-1); return { from: y, to: y }; }
+  if (p === "7d") return { from: localDay(-6), to: today };
+  return { from: localDay(-29), to: today };
+}
+
+function activePeriod(from: string, to: string): HistoryPeriod {
+  for (const o of PERIOD_OPTIONS) {
+    const r = periodRange(o.value);
+    if (r.from === from && r.to === to) return o.value;
+  }
+  return "custom";
+}
+
 export function AutoFollowDetails({ account, stats, onBack }: {
   account: AccountMeta;
   stats?: AutoFollowStatsRow | null;
@@ -246,6 +279,7 @@ export function AutoFollowDetails({ account, stats, onBack }: {
     limit: PAGE, offset: (page - 1) * PAGE,
   });
   const total = q.data?.total ?? 0;
+  const period = activePeriod(from, to);
 
   const sortBy = (key: RecordSort) =>
     set(key === sort ? { order: order === "desc" ? "asc" : "desc" } : { sort: key, order: "desc" });
@@ -256,19 +290,43 @@ export function AutoFollowDetails({ account, stats, onBack }: {
         <button type="button" className="text-fg-dim hover:text-accent" onClick={onBack}>Auto-Follow</button>
         <span className="text-fg-dim">/</span>
         <span className="font-medium text-fg">Details</span>
-        <span className="text-fg-dim">· {account.nickname || account.id}</span>
       </nav>
-      <dl className="flex flex-wrap gap-10">
-        {([["Total", stats?.total], ["Today", stats?.today], ["Yesterday", stats?.yesterday]] as const).map(([k, v]) => (
-          <div key={k}>
-            <dt className="text-[14px] text-fg-dim">{k}</dt>
-            <dd className="mt-1 text-[20px] font-medium text-fg">{v ?? 0}</dd>
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-bg-elev-1 px-4 py-3">
+        <div className="flex items-center gap-3">
+          <span className="relative block size-10 shrink-0 overflow-hidden rounded-full">
+            <AccountAvatarPicture account={account} letters={1} initialClassName="text-sm" />
+          </span>
+          <div>
+            <div className="text-[16px] font-medium text-fg">{account.nickname || account.id}</div>
+            <div className="text-[12px] text-fg-dim">
+              Last auto-follow: {formatFollowedAt(stats?.last_followed_at ?? null)}
+            </div>
           </div>
-        ))}
-      </dl>
-      <div className="flex flex-wrap items-center gap-4">
-        <IfRangePicker from={from} to={to} onChange={(r) => set({ from: r.from, to: r.to })} />
-        <IfButton className={RESET} onClick={() => set({ from: "", to: "" })}>Reset</IfButton>
+        </div>
+        <dl className="flex flex-wrap gap-8">
+          {([["Total", stats?.total], ["Today", stats?.today], ["Yesterday", stats?.yesterday], ["7 days", stats?.d7], ["30 days", stats?.d30]] as const).map(([k, v]) => (
+            <div key={k}>
+              <dt className="text-[12px] text-fg-dim">{k}</dt>
+              <dd className="mt-0.5 text-[18px] font-medium tabular-nums text-fg">{v ?? 0}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[14px] font-medium text-fg">Follow history</span>
+          <IfSegmented
+            aria-label="Follow history period"
+            options={PERIOD_OPTIONS}
+            value={period as Exclude<HistoryPeriod, "custom">}
+            onChange={(p) => set(periodRange(p))}
+            compact
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <IfRangePicker from={from} to={to} onChange={(r) => set({ from: r.from, to: r.to })} />
+          <IfButton className={RESET} onClick={() => set({ from: "", to: "" })}>Reset</IfButton>
+        </div>
       </div>
       {q.isError && <div className="text-sm text-err">{errMsg(q.error, "Could not load the fans followed")}</div>}
       <div className="overflow-x-auto">
@@ -307,17 +365,25 @@ export function AutoFollowDetails({ account, stats, onBack }: {
                 <td className={IF_TABLE.td}>{formatDate(r.expires_at)}</td>
                 <td className={cn(IF_TABLE.td, "whitespace-nowrap")}>{formatFollowedAt(r.followed_at)}</td>
                 <td className={IF_TABLE.td}>
-                  <Link aria-label={`Chat with ${r.name || r.fan_id}`}
+                  <Link
+                    aria-label="Chat"
+                    title={`Chat with ${r.name || r.fan_id}`}
                     href={`/messages-pro/${encodeURIComponent(account.id)}/${r.fan_id}`}
                     onClick={(e) => onPopoutClick(e, `/messages-pro/${encodeURIComponent(account.id)}/${r.fan_id}`)}
-                    className="text-accent hover:text-accent-hover">Chat</Link>
+                    className="inline-flex h-7 w-7 items-center justify-center rounded text-accent hover:bg-bg-elev-2 hover:text-accent-hover"
+                  >
+                    <MessageSquare className="h-4 w-4" aria-hidden />
+                  </Link>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {total > PAGE && <IfPager total={total} noun={total === 1 ? "record" : "records"} page={page} size={PAGE} onPage={setPage} />}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="text-[13px] text-fg-dim">Followed: {total} {total === 1 ? "fan" : "fans"}</span>
+        {total > PAGE && <IfPager total={total} noun={total === 1 ? "record" : "records"} page={page} size={PAGE} onPage={setPage} />}
+      </div>
     </div>
   );
 }
@@ -325,7 +391,7 @@ export function AutoFollowDetails({ account, stats, onBack }: {
 export function AutoFollowPage() {
   return (
     <div className="flex min-h-full flex-col">
-      <InflowwPageHeader title="Auto-follow" />
+      <InflowwPageHeader title="Auto-Follow" />
       <AutoFollowList accounts={useActiveAccounts()} accountsLoading={useAccounts().isLoading} />
     </div>
   );

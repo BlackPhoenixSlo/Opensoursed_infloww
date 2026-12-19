@@ -531,7 +531,8 @@ ACTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
         "POST /api/of/v2/messages/queue",
         "POST /api/of/v2/messages/queue/later", "PUT /api/of/v2/messages/queue/*",
         "DELETE /api/of/v2/messages/queue/*", "PUT /api/of/v2/schedules/*/publish",
-        "POST /admin/priority-mass/runs", "POST /admin/priority-mass/runs/*/resume")),
+        "POST /admin/priority-mass/runs", "POST /admin/priority-mass/runs/*/resume",
+        "PUT /admin/mass-composer-settings")),
     "block-fan": ("Block or restrict fans", (
         "POST /api/of/v2/users/*/block", "DELETE /api/of/v2/users/*/block",
         "POST /api/of/v2/users/*/restrict", "DELETE /api/of/v2/users/*/restrict",

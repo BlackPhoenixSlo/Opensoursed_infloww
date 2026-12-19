@@ -9,7 +9,8 @@ from typing import Iterable, NamedTuple
 from sqlalchemy import func, select
 
 import of_paging
-from audiences import batch_add_users, resolve_window_hours
+from audiences import resolve_window_hours
+from auto_exclude import batch_add_users
 from db.engine import get_session
 import platforms
 from db.models import (

@@ -78,7 +78,7 @@ function EmployeeReportBody({ routeTab }: { routeTab: EmployeeTab }) {
       <InflowwPageHeader title="Employee Reports" utc={reportTz} />
       <IfBody className={styles.body}>
         <SalesSettingsNotice fallback={stats.data?.attribution_fallback ?? null} />
-        <IfTabs<EmployeeTab> aria-label="Employee reports" className={cn(styles.toolbar, "px-0", BRIGHT_BAR)} value={tab}
+        <IfTabs<EmployeeTab> aria-label="Employee reports" className={cn(styles.toolbar, "sticky top-[var(--chrome-top,0px)] z-20 bg-bg px-0", BRIGHT_BAR)} value={tab}
           onChange={go} tabs={tabs}
           extra={tab === "sales" ? <StatsRefreshButton /> : (
             <>

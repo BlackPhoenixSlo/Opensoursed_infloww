@@ -52,6 +52,9 @@ export function SendToCard({
         <Column title="Exclude" top={excludeExtra}>
           {(q) => (
             <>
+              {SYSTEM_AUDIENCES.filter((a) => matches(a.label, q)).map((a) => (
+                <CheckRow key={a.id} checked={excludes.has(a.id)} onChange={() => onToggleExclude(a.id)} label={a.label} />
+              ))}
               {showLists && (
                 <CustomRows lists={customLists} loading={listsLoading} q={q} selected={excludes} onToggle={onToggleExclude} />
               )}

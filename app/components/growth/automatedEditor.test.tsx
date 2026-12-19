@@ -177,7 +177,7 @@ describe("AutomatedEditor: the New message popup", () => {
     expect(within(d).getByRole("button", { name: "Saving…" })).toBeDisabled();
     expect(put).toHaveBeenCalledTimes(1);
     await act(async () => { land(undefined); });
-    await waitFor(() => expect(within(d).getByText("Saved")).toBeTruthy());
+    await waitFor(() => expect(within(d).getByText(/^Saved at:/)).toBeTruthy());
     expect(put).toHaveBeenCalledTimes(1);
   });
 
@@ -207,9 +207,9 @@ describe("AutomatedEditor: the New message popup", () => {
     const d = await open(NUDGE);
     await waitFor(() => expect(within(d).getByRole("button", { name: "Save draft" })).not.toBeDisabled());
     await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Save draft" })); });
-    await waitFor(() => expect(within(d).getByText("Saved")).toBeTruthy());
+    await waitFor(() => expect(within(d).getByText(/^Saved at:/)).toBeTruthy());
     await act(async () => { fireEvent.click(within(d).getByRole("switch", { name: "Attach image" })); });
-    expect(within(d).queryByText("Saved")).toBeNull();
+    expect(within(d).queryByText(/^Saved at:/)).toBeNull();
     await escape();
     expect(onClose).not.toHaveBeenCalled();
   });

@@ -6,7 +6,7 @@ import { ArrowLeft, Info, Search, Upload } from "lucide-react";
 import { ExtraTag } from "@/components/ui/primitives";
 import { HbButton, HbFilterLg } from "@/components/ui/infloww";
 import {
-  ACT, LEAD, Pager, TD, TH, TipHead, dateOnly, downloadCsv, useReportTz, DEFAULT_PAGE_SIZE, type PageSize,
+  ACT, LEAD, Pager, STICKY_TD, TD, TH, TipHead, dateOnly, downloadCsv, useReportTz, DEFAULT_PAGE_SIZE, type PageSize,
 } from "@/components/growth/LinksListFrame";
 import { fmtCents, money } from "@/lib/format";
 import { coverageText } from "@/components/growth/linkMetrics";
@@ -121,7 +121,7 @@ export function LinkDetails({ accountId, link, net, onBack }: {
         <table aria-label="Link fans" className="w-full border-collapse table-fixed">
           <thead>
             <tr>
-              <th className={cn(TH, NAME_W)}>Fan</th>
+              <th className={cn(TH, NAME_W, "md:sticky md:left-0 md:z-10")}>Fan</th>
               {first && <th className={cn(TH, NUM_W)}>{first.title}</th>}
               <th className={cn(TH, NUM_W)}><TipHead title="Lifetime" tip={LIFETIME_TIP} /></th>
               {rest.map((c) => <th key={c.key} className={cn(TH, NUM_W)}>{c.title}</th>)}
@@ -140,7 +140,7 @@ export function LinkDetails({ accountId, link, net, onBack }: {
               <>
                 {shown.map((f) => (
                   <tr key={f.fan_id}>
-                    <td className={TD}>
+                    <td className={cn(TD, STICKY_TD, "md:sticky md:left-0 md:z-[1]")}>
                       <div className="flex flex-col">
                         <span className="truncate text-sm">{f.name || f.username || f.fan_id}</span>
                         <span className="truncate text-[11px] text-fg-dim">
@@ -155,7 +155,7 @@ export function LinkDetails({ accountId, link, net, onBack }: {
                   </tr>
                 ))}
                 <tr className="font-medium">
-                  <td className={TD}>{needle ? "Total (filtered):" : "Total:"}</td>
+                  <td className={cn(TD, STICKY_TD, "md:sticky md:left-0 md:z-[1]")}>{needle ? "Total (filtered):" : "Total:"}</td>
                   {first && totalCell(first)}
                   <td className={TD} />
                   {rest.map(totalCell)}

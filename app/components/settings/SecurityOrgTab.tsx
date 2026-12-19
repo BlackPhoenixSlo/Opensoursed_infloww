@@ -27,7 +27,7 @@ const SWITCH_COPY = {
       + "Employees without it are signed out until they set it up.",
   },
   off: {
-    title: "Disable two-factor authentication for organisation?",
+    title: "Disable two-factor authentication for organization?",
     body: "All employees will no longer be required to use two-factor authentication to log in to their accounts.",
   },
 };

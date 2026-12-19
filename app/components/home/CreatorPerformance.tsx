@@ -74,7 +74,7 @@ export default function CreatorPerformance({
   const figureColor = (cents: number) => (perfReady && isLoss(cents) ? "var(--color-err)" : "var(--color-fg)");
   return (
     <div className="flex flex-col md:flex-row text-[13px]">
-      <aside className="md:w-[240px] shrink-0 px-4 md:pr-0 pt-2 md:pt-6 pb-4">
+      <aside className="md:w-[240px] shrink-0 px-4 md:pr-0 pt-2 md:pt-6 pb-4 md:sticky md:top-[calc(var(--chrome-top,0px)+52px)] md:self-start md:max-h-[calc(100dvh-var(--chrome-top)-120px)] md:overflow-y-auto">
         <div role="group" aria-label="Creator list tools" title={EXTRA_LABEL} className="flex flex-col items-start gap-2 mb-3">
           <label className="flex items-center gap-2 text-sm cursor-pointer" style={{ color: "var(--color-fg)" }}>
             <input
@@ -171,7 +171,11 @@ export default function CreatorPerformance({
           {perfView === "error" ? perfFailed(250) : (
             <div className="flex flex-col md:flex-row border rounded-lg" style={{ borderColor: "var(--color-border)" }}>
               <div className="flex-1 min-w-0 p-4">
-                <Donut perf slices={perfReady ? CHANNELS.map((c) => ({ color: PERF_COLORS[c.key], cents: perfBuckets[c.key] })) : null} />
+                <Donut
+                  perf
+                  fmt={fmtRev}
+                  slices={perfReady ? CHANNELS.map((c) => ({ color: PERF_COLORS[c.key], cents: perfBuckets[c.key], label: c.label })) : null}
+                />
                 <ul aria-label="Earnings breakdown legend" className="flex flex-wrap">
                   {rows.map((c) => (
                     <li key={c.key} className="w-1/3 mb-2 flex flex-col">

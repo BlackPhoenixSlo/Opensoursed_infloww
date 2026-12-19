@@ -18,11 +18,11 @@ def _refresh_blocks_send() -> None:
     import contextlib
     import contextvars
 
-    import audiences
+    import auto_exclude
 
     inline = contextvars.ContextVar("slop_ae_inline", default=False)
     pending: dict = {}
-    real_ensure, real_lock = audiences.ensure_exclude_list, audiences.broadcast_lock
+    real_ensure, real_lock = auto_exclude.ensure_exclude_list, auto_exclude.broadcast_lock
 
     def schedule(account_id, client):
         pending[str(account_id)] = client
@@ -37,29 +37,29 @@ def _refresh_blocks_send() -> None:
         if c is not None:
             tok = inline.set(True)
             try:
-                await audiences._refresh_auto_exclude(str(account_id), c)
+                await auto_exclude._refresh_auto_exclude(str(account_id), c)
             finally:
                 inline.reset(tok)
         return lid
 
-    audiences._schedule_auto_exclude_refresh = schedule
-    audiences.broadcast_lock = broadcast_lock
-    audiences.ensure_exclude_list = ensure_exclude_list
+    auto_exclude._schedule_auto_exclude_refresh = schedule
+    auto_exclude.broadcast_lock = broadcast_lock
+    auto_exclude.ensure_exclude_list = ensure_exclude_list
 
 
 def _remove_unlocked() -> None:
     import contextlib
     import contextvars
 
-    import audiences
+    import auto_exclude
     import auto_exclude_decide
 
     began = contextvars.ContextVar("slop_ae_guard_at_begin", default=None)
-    real_refresh, real_lock = audiences._refresh_auto_exclude, audiences.broadcast_lock
+    real_refresh, real_lock = auto_exclude._refresh_auto_exclude, auto_exclude.broadcast_lock
     real_next = auto_exclude_decide.next_batch
 
     async def _refresh_auto_exclude(account_id, client, *a, **kw):
-        m = audiences._ae_mirrors.get(str(account_id))
+        m = auto_exclude._ae_mirrors.get(str(account_id))
         tok = began.set(m.guard if m is not None else frozenset())
         try:
             return await real_refresh(account_id, client, *a, **kw)
@@ -73,8 +73,8 @@ def _remove_unlocked() -> None:
         g = began.get()
         return real_next(set(members), guard if g is None else g, n, skip)
 
-    audiences._refresh_auto_exclude = _refresh_auto_exclude
-    audiences.broadcast_lock = broadcast_lock
+    auto_exclude._refresh_auto_exclude = _refresh_auto_exclude
+    auto_exclude.broadcast_lock = broadcast_lock
     auto_exclude_decide.next_batch = next_batch
 
 
@@ -90,12 +90,12 @@ def _refresh_skips_readd() -> None:
 
 
 def _readds_whole_guard() -> None:
-    import audiences
+    import auto_exclude
 
-    real = audiences._add_missing_blocking
+    real = auto_exclude._add_missing_blocking
 
     def _add_missing_blocking(client, list_id, members, ids):
-        if not any(m.members is members for m in list(audiences._ae_mirrors.values())):
+        if not any(m.members is members for m in list(auto_exclude._ae_mirrors.values())):
             return real(client, list_id, members, ids)
         added: set = set()
         try:
@@ -103,7 +103,7 @@ def _readds_whole_guard() -> None:
         finally:
             members |= added
 
-    audiences._add_missing_blocking = _add_missing_blocking
+    auto_exclude._add_missing_blocking = _add_missing_blocking
 
 
 def _manual_lock_early() -> None:

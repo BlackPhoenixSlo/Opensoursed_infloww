@@ -95,6 +95,36 @@ describe("VaultTile", () => {
     expect(tileSpy).toHaveBeenCalledWith(items[0]);
     addSpy.mockRestore();
   });
+
+  it("renders a hover scrim and a top-right selection checkbox that stops propagation without opening preview", () => {
+    const onClick = vi.fn();
+    const onCheck = vi.fn();
+    const media = tile("photo", PICTURE_FILES, CACHED);
+    const { container, rerender } = render(
+      <VaultTile media={media} accountId={ACCT} onClick={onClick} onCheck={onCheck} checked={false} selectMode={false} thumbs={THUMBS} />,
+    );
+
+    expect(container.querySelector(".bg-black\\/35")).toBeInTheDocument();
+    const cb = screen.getByRole("checkbox", { name: `Select media #${media.id}` });
+    expect(cb).toHaveAttribute("aria-checked", "false");
+    expect(cb.className).toContain("opacity-0");
+    expect(cb.className).toContain("md:group-hover/tile:opacity-100");
+
+    fireEvent.click(cb);
+    expect(onCheck).toHaveBeenCalledTimes(1);
+    expect(onCheck).toHaveBeenCalledWith(media);
+    expect(onClick).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTitle(new RegExp(`^#${media.id} · photo`)));
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <VaultTile media={media} accountId={ACCT} onClick={onClick} onCheck={onCheck} checked selectMode={false} thumbs={THUMBS} />,
+    );
+    const checkedCb = screen.getByRole("checkbox", { name: `Deselect media #${media.id}` });
+    expect(checkedCb).toHaveAttribute("aria-checked", "true");
+    expect(checkedCb.className).toContain("opacity-100");
+  });
 });
 
 describe("VaultTile hover preview", () => {

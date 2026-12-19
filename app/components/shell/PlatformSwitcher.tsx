@@ -23,7 +23,8 @@
  * the other platform shows, as it does for a switch from another window.
  */
 
-import { useMemo, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 
@@ -100,9 +101,34 @@ export default function PlatformSwitcher({ collapsed = false }: { collapsed?: bo
   const platform = usePlatform();
   const unread = usePlatformUnread();
   const shown: Platform = isFanvuePath(usePathname() ?? "/") ? "fanvue" : platform;
-  const { open, setOpen, ref } = useOutsideClose();
+  const menuRef = useRef<HTMLDivElement>(null);
+  const { open, setOpen, ref } = useOutsideClose(menuRef);
+  const [pos, setPos] = useState<{ top: number; left: number; width?: number } | null>(null);
   const anyUnread = PLATFORMS.some(({ key }) => unread[key].count > 0);
   const name = PLATFORM_NAME[shown];
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    const update = () => {
+      const r = ref.current?.getBoundingClientRect();
+      if (!r) return;
+      setPos(
+        collapsed
+          ? { top: r.top, left: r.right + 8 }
+          : { top: r.bottom + 8, left: r.left, width: r.width > 0 ? r.width : undefined },
+      );
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [open, collapsed, ref]);
 
   const pick = (p: Platform) => {
     setOpen(false);
@@ -137,13 +163,15 @@ export default function PlatformSwitcher({ collapsed = false }: { collapsed?: bo
           <span data-testid="platform-unread-dot" aria-hidden className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-pink" />
         )}
       </button>
-      {open && (
+      {open && pos && createPortal(
         <div
+          ref={menuRef}
           role="menu"
           aria-label="Platform"
+          style={{ top: pos.top, left: pos.left, width: pos.width }}
           className={cn(
-            "absolute z-50 flex flex-col gap-1 p-2 rounded-lg border border-nav-surface bg-chrome shadow-lg",
-            collapsed ? "left-full top-0 ml-2 w-56" : "left-0 right-0 top-full mt-2",
+            "fixed z-50 flex flex-col gap-1 p-2 rounded-lg border border-nav-surface bg-chrome shadow-lg",
+            collapsed && "w-56",
           )}
         >
           {PLATFORMS.map(({ key: p }) => (
@@ -169,7 +197,8 @@ export default function PlatformSwitcher({ collapsed = false }: { collapsed?: bo
             </button>
           ))}
           <ComingSoonRow name={MYM.name} logo={MYM.logo} />
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

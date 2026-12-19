@@ -226,6 +226,7 @@ function reactProps(el: Element): Record<string, unknown> | null {
 }
 
 export function isInteractive(el: Element): boolean {
+  if (el.hasAttribute("data-chart-hover")) return false;
   if (el.matches(INTERACTIVE)) return true;
   const props = reactProps(el);
   return !!props && HANDLERS.some((h) => typeof props[h] === "function");

@@ -740,11 +740,14 @@ export function VaultPicker(props: VaultPickerProps) {
       <button
         type="button"
         data-track="vault-close"
-        onClick={onClose}
+        onClick={() => {
+          if (selectedIds.size > 0) return;
+          onClose();
+        }}
         aria-label="Close vault picker"
         className="absolute inset-0 bg-black/70 cursor-default"
       />
-      <div className={cn("relative bg-panel border-border flex flex-col shadow-2xl [contain:layout_style]", sheet ? cn(VAULT_SHEET.panel, sheet.panel) : "ml-auto w-full max-w-3xl border-l")}>
+      <div className={cn("relative bg-panel border-border flex flex-col shadow-2xl [contain:layout_style]", sheet ? cn(VAULT_SHEET.panel, sheet.panel) : "ml-auto w-full max-w-4xl border-l")}>
         <header className={cn("flex items-center justify-between px-6 py-4 border-b border-border", sheet?.pickerHead)}>
           <div>
             <h2 className={cn("text-[16px] font-semibold inline-flex items-center gap-1.5", sheet?.pickerTitle)}>
@@ -803,8 +806,11 @@ export function VaultPicker(props: VaultPickerProps) {
           {folderItems.length > 0 && (
             <IfNativeSelect
               value={listId ?? ""}
-              onChange={(e) => dispatch({ type: "setListId", value: e.target.value ? Number(e.target.value) : null })}
-              className="shrink-0 ml-2 max-w-[9rem] md:max-w-none"
+              onChange={(e) => {
+                const pickedFolder = folderItems.find((f) => String(f.id) === e.target.value);
+                dispatch({ type: "setListId", value: pickedFolder ? pickedFolder.id : null });
+              }}
+              className="shrink-0 ml-2 max-w-[9rem] md:hidden"
               title="Filter by folder"
             >
               {!restricted && <option value="">All folders</option>}
@@ -941,14 +947,58 @@ export function VaultPicker(props: VaultPickerProps) {
           </div>
         )}
 
-        <div
-          ref={scrollerRef}
-          className="flex-1 min-h-0 overflow-y-auto px-6 py-3 [contain:layout_paint_style]"
-          onScroll={onGridScroll}
-          onWheel={cancelPendingScrollRestore}
-          onPointerDown={cancelPendingScrollRestore}
-          onTouchStart={cancelPendingScrollRestore}
-        >
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          {folderItems.length > 0 && (
+            <aside
+              aria-label="Folders"
+              className="hidden md:flex flex-col w-[208px] shrink-0 border-r border-border bg-bg/30 overflow-y-auto py-2 px-2 gap-0.5"
+            >
+              {!restricted && (
+                <button
+                  type="button"
+                  aria-current={listId == null ? "true" : undefined}
+                  onClick={() => dispatch({ type: "setListId", value: null })}
+                  className={cn(
+                    "w-full text-left px-2.5 py-1.5 rounded-md text-[13px] transition-colors truncate",
+                    listId == null
+                      ? "bg-accent/15 text-accent font-medium"
+                      : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
+                  )}
+                >
+                  All folders
+                </button>
+              )}
+              {folderItems.map((f) => {
+                const active = effectiveListId === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-current={active ? "true" : undefined}
+                    title={f.label}
+                    onClick={() => dispatch({ type: "setListId", value: f.id })}
+                    className={cn(
+                      "w-full text-left px-2.5 py-1.5 rounded-md text-[13px] transition-colors truncate",
+                      active
+                        ? "bg-accent/15 text-accent font-medium"
+                        : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </aside>
+          )}
+
+          <div
+            ref={scrollerRef}
+            className="flex-1 min-h-0 overflow-y-auto px-6 py-3 [contain:layout_paint_style]"
+            onScroll={onGridScroll}
+            onWheel={cancelPendingScrollRestore}
+            onPointerDown={cancelPendingScrollRestore}
+            onTouchStart={cancelPendingScrollRestore}
+          >
           {vault.isLoading && vault.items.length === 0 && (
             <div className="text-sm text-fg-dim text-center py-12">Loading vault…</div>
           )}
@@ -1023,6 +1073,7 @@ export function VaultPicker(props: VaultPickerProps) {
                 ? <button type="button" onClick={vault.loadMore} className="text-err hover:underline">Failed to load more — retry</button>
                 : vault.hasMore || renderedItems.length < visibleItems.length ? "" : (vault.items.length > 0 ? "End of vault." : "")}
           </div>
+          </div>
         </div>
 
         <footer className="border-t border-border px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex items-center gap-3 bg-panel">
@@ -1031,6 +1082,15 @@ export function VaultPicker(props: VaultPickerProps) {
               ? "No items selected"
               : `${attachableCount} item${attachableCount === 1 ? "" : "s"} selected`}
           </span>
+          {selectedIds.size > 0 && (
+            <button
+              type="button"
+              onClick={() => pick({ type: "reset", ids: [] })}
+              className="text-[12px] text-accent hover:underline"
+            >
+              Clear all
+            </button>
+          )}
           {historyChecking && (
             <span role="status" className="text-[12px] text-fg-dim inline-flex items-center gap-1.5">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" aria-hidden />

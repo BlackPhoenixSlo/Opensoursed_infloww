@@ -962,6 +962,8 @@ describe("Home: the static card set and per-card permissions", () => {
     await screen.findByRole("radio", { name: "This week" });
     expect(document.querySelector('[data-control="title"]')).toBeNull();
     const toolbar = screen.getByTestId("dashboard-toolbar");
+    expect(toolbar.className).toContain("sticky");
+    expect(toolbar.className).toContain("top-[var(--chrome-top,0px)]");
     expect(within(toolbar).getByRole("radio", { name: "This week" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(within(toolbar).getByRole("radio", { name: "This month" }));
     await waitFor(() => expect(perEmployeeReads().at(-1)?.url.searchParams.get("from")).toBe(periodWindow("month", HONOLULU, "sunday")[0]));

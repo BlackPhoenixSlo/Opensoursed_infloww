@@ -4,7 +4,7 @@
 import { useEffect, useReducer, useRef } from "react";
 
 import { useDragPress } from "./useDragPress";
-import { DEFAULT_DOCK, readDock, writeDock, type DockState, type Surface } from "@/lib/moneyRailStorage";
+import { DEFAULT_DOCK, onMessagesProSurface, readDock, writeDock, type DockState, type Surface } from "@/lib/moneyRailStorage";
 
 const PANEL_W = 290;
 export const ROW_H = 68;
@@ -14,17 +14,15 @@ const VIEWPORT_MARGIN = 12;
 const DEFAULT_EDGE_GAP = 12;
 
 export function railPanelBounds({
-  placed,
   dockY,
   onMessagesPro,
   viewportH,
 }: {
-  placed: boolean;
   dockY: number | null;
   onMessagesPro: boolean;
   viewportH: number;
 }): { edgeGap: number; maxPanelH: number | undefined; settingsMaxH: number | undefined } {
-  const rawGap = placed ? dockY! : onMessagesPro ? 0 : DEFAULT_EDGE_GAP;
+  const rawGap = dockY ?? (onMessagesPro ? 0 : DEFAULT_EDGE_GAP);
   if (viewportH <= 0) return { edgeGap: Math.max(0, rawGap), maxPanelH: undefined, settingsMaxH: undefined };
   const maxGap = Math.max(0, viewportH - HEADER_H - VIEWPORT_MARGIN);
   const edgeGap = Math.max(0, Math.min(rawGap, maxGap));
@@ -60,7 +58,7 @@ export const initialRailDock: RailDockState = { dock: DEFAULT_DOCK, viewportH: 0
 export type RailDockAction =
   | { type: "load"; dock: DockState; viewportH: number }
   | { type: "dragMove"; x: number; y: number; panelH: number; viewportW: number; viewportH: number }
-  | { type: "drop"; rect: { left: number; top: number; bottom: number; height: number } | null; viewportH: number; snapBottomLeft?: boolean }
+  | { type: "drop"; rect: { left: number; top: number; bottom: number; height: number } | null; viewportH: number; snapBottomLeft: boolean }
   | { type: "resize"; viewportW: number; viewportH: number; panelH: number }
   | { type: "toggle" };
 
@@ -144,7 +142,7 @@ export function useRailDock(surface: Surface) {
         type: "drop",
         rect: r ? { left: r.left, top: r.top, bottom: r.bottom, height: r.height } : null,
         viewportH: window.innerHeight,
-        snapBottomLeft: surface === "inbox" || surface === "popup",
+        snapBottomLeft: onMessagesProSurface(surface),
       });
     },
   });

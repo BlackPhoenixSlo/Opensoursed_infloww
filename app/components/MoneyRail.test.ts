@@ -342,7 +342,7 @@ describe("railDockReducer", () => {
       { type: "drop", rect: { left: 10, top: 500, bottom: 568, height: 68 }, viewportH: 800, snapBottomLeft: true } as const,
       { open: false, x: 100, y: 232, anchor: "bottom" }, 1],
     ["an unmeasurable drop still saves the dock as it is",
-      { type: "drop", rect: null, viewportH: 800 } as const,
+      { type: "drop", rect: null, viewportH: 800, snapBottomLeft: false } as const,
       { open: false, x: 100, y: 100, anchor: "top" }, 1],
     ["toggle flips open and saves",
       { type: "toggle" } as const,
@@ -377,15 +377,15 @@ describe("railDockReducer", () => {
 
 describe("railPanelBounds", () => {
   it.each([
-    ["unplaced on messages-pro leaves top margin", { placed: false, dockY: null, onMessagesPro: true, viewportH: 800 },
+    ["unplaced on messages-pro leaves top margin", { dockY: null, onMessagesPro: true, viewportH: 800 },
       { edgeGap: 0, maxPanelH: 788, settingsMaxH: 750 }],
-    ["unplaced off messages-pro keeps 12px bottom + top margins", { placed: false, dockY: null, onMessagesPro: false, viewportH: 800 },
+    ["unplaced off messages-pro keeps 12px bottom + top margins", { dockY: null, onMessagesPro: false, viewportH: 800 },
       { edgeGap: 12, maxPanelH: 776, settingsMaxH: 738 }],
-    ["placed bottom-anchored caps height so header stays inside viewport", { placed: true, dockY: 60, onMessagesPro: true, viewportH: 700 },
+    ["placed bottom-anchored caps height so header stays inside viewport", { dockY: 60, onMessagesPro: true, viewportH: 700 },
       { edgeGap: 60, maxPanelH: 628, settingsMaxH: 590 }],
-    ["stale dockY larger than viewport clamps edgeGap so header stays reachable", { placed: true, dockY: 750, onMessagesPro: true, viewportH: 600 },
+    ["stale dockY larger than viewport clamps edgeGap so header stays reachable", { dockY: 750, onMessagesPro: true, viewportH: 600 },
       { edgeGap: 550, maxPanelH: 38, settingsMaxH: 0 }],
-    ["zero viewportH skips height cap", { placed: true, dockY: 40, onMessagesPro: true, viewportH: 0 },
+    ["zero viewportH skips height cap", { dockY: 40, onMessagesPro: true, viewportH: 0 },
       { edgeGap: 40, maxPanelH: undefined, settingsMaxH: undefined }],
   ])("%s", (_l, input, want) => {
     expect(railPanelBounds(input)).toEqual(want);

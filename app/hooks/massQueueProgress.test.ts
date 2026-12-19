@@ -60,8 +60,6 @@ describe("massQueueProgressReducer", () => {
     ["framed entry kept past seed TTL", [seed(7, 0), upd(7, 3, 1), { type: "expired", at: STALE_MS - 1 }],
       [{ queueId: 7, accountId: "a1", total: 3, startedAt: 0, done: false }]],
     ["framed entry with lost finish expires after STALE_MS", [upd(7, 3, 0), { type: "expired", at: STALE_MS }], []],
-    ["scope change drops out-of-scope queues", [upd(7, 1), upd(9, 2, 0, "b1"), fin(9, 2, 1, "b1"), { type: "scoped", accounts: ["b1"] }],
-      [{ queueId: 9, accountId: "b1", total: 2, startedAt: 0, done: true, doneAt: 1 }]],
     ["done entry expires TTL after doneAt", [upd(7, 3), fin(7, 3, 5), { type: "expired", at: 5 + TTL_MS }], []],
   ])("%s", (_name, actions, want) => {
     expect(sendingList(run(actions))).toEqual(want);
@@ -76,7 +74,6 @@ describe("massQueueProgressReducer", () => {
     ["dismiss in-flight", [upd(7, 1)], { type: "dismissed", queueId: 7 }],
     ["expired with nothing due", [upd(7, 1)], { type: "expired", at: 1 }],
     ["zombie seed", [fin(7, 1, 10)], seed(7, 11)],
-    ["scope covering every queue", [upd(7, 1), upd(9, 2, 0, "b1")], { type: "scoped", accounts: ["a1", "b1"] }],
   ])("no-op returns the same state: %s", (_name, before, action) => {
     const s = run(before);
     expect(massQueueProgressReducer(s, action)).toBe(s);

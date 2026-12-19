@@ -76,14 +76,14 @@ const rowOf = (name: string) => screen.getByText(name).closest("tr")!;
 const metric = (row: string, title: string) => rowOf(row).querySelector(`[data-metric="${title}"]`)?.textContent;
 
 describe("TrialLinksTab on the Tracking links frame", () => {
-  it("draws the frame: Create free trial link, the search, the switches and Infloww's columns; no Dashboard tab", async () => {
+  it("draws the frame: Create free trial link, the search, the switches and Infloww's columns; includes Dashboard tab", async () => {
     links = [trial({ of_trial_id: 9002, name: "Fresh link", claim_counts: 1 })];
     mount();
     await screen.findByText("Fresh link");
     expect(screen.getByRole("button", { name: "Create free trial link" })).toBeTruthy();
     expect(screen.getByPlaceholderText("Search free trial link name")).toBeTruthy();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Links list", "Share links"]);
-    expect(screen.getByRole("switch", { name: "Show deactivated links" })).toHaveProperty("disabled", true);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Links list", "Dashboard", "Share links"]);
+    expect(screen.getByRole("switch", { name: "Show deactivated links" })).toHaveProperty("disabled", false);
     expect(screen.getByRole("switch", { name: "Show net earnings" }).getAttribute("aria-checked")).toBe("true");
     const heads = within(screen.getByRole("table", { name: "Links list" })).getAllByRole("columnheader").map((h) => h.textContent);
     expect(heads).toEqual(["", "Free trial links", "Date created", "Claim", "Spend/Claim", "Promo cost", "Earnings",

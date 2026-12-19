@@ -4,7 +4,6 @@
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient, type QueryCacheNotifyEvent } from "@tanstack/react-query";
-import { X } from "lucide-react";
 
 import { useFan } from "@/hooks/useFan";
 import { useExitGhost } from "@/hooks/useExitGhost";
@@ -40,8 +39,6 @@ import { IfButton } from "@/components/ui/ifControls";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
-import { afterChatWrite } from "@/lib/ofMirrorKeys";
-import { message as writeError } from "@/lib/ofMirrorWrites";
 import { fanName, fanSources } from "@/lib/fanName";
 import { fanInboxGroup } from "@/lib/splitInbox";
 import { FanOnlineDot } from "./OnlineDot";
@@ -57,7 +54,7 @@ import {
   fmtChartDate, fmtSummDollars, ledgerHasMore, PPV_LEDGER_MAX, PPV_WINDOW, ppvTimeline, salesSummary,
   spendDetail, tipAvgCents, totalSpendText, unsoldOf, type LightboxMedia,
 } from "./fanDrawerSales";
-import { applyListMembership, INITIAL_LIST_DROP, listDropReducer, rowLocked } from "./saveToLists";
+import { FanListChips } from "./FanDrawerListChips";
 import { UnsoldPpvsSection } from "./FanDrawerUnsoldSection";
 import { PpvChartModal } from "./PpvChartModal";
 import { PpvTimelineChart } from "./PpvTimelineChart";
@@ -256,7 +253,6 @@ export const FanDrawer = memo(function FanDrawer({
   const [listsFor, setListsFor] = useState<string | null>(null);
   const listsOpen = listsFor === fanKey;
   const listsUi = useLazyModule(saveToListsMod, listsOpen);
-  const [listDrop, dispatchListDrop] = useReducer(listDropReducer, INITIAL_LIST_DROP);
   const [notesGearFor, setNotesGearFor] = useState<string | null>(null);
   const notesGearOpen = notesGearFor === fanKey && noteTemplate !== undefined;
   const notesGearUi = useLazyModule(editDefaultNotesMod, notesGearOpen);
@@ -276,19 +272,6 @@ export const FanDrawer = memo(function FanDrawer({
     sub?.expiredAt ?? null,
   );
   const fanLists = (ofUserQ.data?.listsStates ?? []).filter((l) => l.hasUser && l.name);
-  const dropList = (id: string, listName: string) => {
-    if (listDrop.fanKey === fanKey && listDrop.pending[id]) return;
-    const key = fanKey;
-    dispatchListDrop({ type: "start", fanKey: key, id });
-    relay.delete(`/api/of/v2/lists/${encodeURIComponent(id)}/users/${encodeURIComponent(String(fanId))}`, { accountId }).then(
-      () => {
-        dispatchListDrop({ type: "done", fanKey: key, id });
-        void afterChatWrite(qc, accountId);
-        applyListMembership(qc, accountId, fanId, id, listName, false);
-      },
-      (e) => dispatchListDrop({ type: "failed", fanKey: key, id, name: listName, message: writeError(e) }),
-    );
-  };
   // Largest wins: OF's totalSumm briefly reads 0; the recent and stored fallbacks keep known spend showing; insights carries Fanvue's banked total, fresher than the 24 h fan record. With ledger net it is OF net vs ledger net only: stored and recent are gross.
   const { cents: spendCents, last: ledgerLast, net: spendNet } = drawerSpend(spendFromLedger, {
     ofTotalDollars: sub?.totalSumm,
@@ -555,46 +538,7 @@ export const FanDrawer = memo(function FanDrawer({
         onSettings={() => setListsFor(fanKey)}
         trail={
           fanLists.length ? (
-            <>
-              <ul className="flex flex-wrap gap-1">
-                {fanLists.map((l) => {
-                  const id = String(l.id);
-                  const locked = rowLocked(l);
-                  const pending = listDrop.fanKey === fanKey && !!listDrop.pending[id];
-                  return (
-                    <li
-                      key={l.id}
-                      aria-busy={pending || undefined}
-                      className={cn(MP.ours.FanDrawer.listChip, "bg-bg-elev-1 border-border", !locked && "group relative inline-flex items-center", pending && "opacity-50")}
-                    >
-                      {l.name}
-                      {!locked && (
-                        <button
-                          type="button"
-                          disabled={pending}
-                          aria-label={`Remove from ${l.name}`}
-                          title={`Remove from ${l.name}`}
-                          onClick={() => dropList(id, l.name!)}
-                          className={cn(
-                            "grid h-3.5 w-3.5 place-items-center rounded-full bg-bg-elev-1 text-fg-dim hover:text-err focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-                            "absolute right-0.5 top-1/2 -translate-y-1/2",
-                            "opacity-0 pointer-events-none transition-opacity",
-                            "group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto",
-                            "[@media(hover:none)]:static [@media(hover:none)]:translate-y-0 [@media(hover:none)]:ml-1 [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto",
-                            "disabled:cursor-not-allowed",
-                          )}
-                        >
-                          <X className="h-2.5 w-2.5" aria-hidden />
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-              {listDrop.fanKey === fanKey && listDrop.error && (
-                <p role="alert" className="mt-1 text-xs text-err">{listDrop.error}</p>
-              )}
-            </>
+            <FanListChips accountId={accountId} fanId={fanId} lists={fanLists} />
           ) : (
             <p className={MP.insights.metricPlain}>—</p>
           )

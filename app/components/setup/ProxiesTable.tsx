@@ -337,7 +337,7 @@ function Pager({ page, pageCount, onPage, pageSize, onPageSize }: {
 }) {
   const box = "min-w-8 h-8 px-1.5 rounded-md text-sm disabled:opacity-50 disabled:cursor-not-allowed";
   return (
-    <nav aria-label="Pagination" className="flex items-center gap-2 mt-4 mb-10">
+    <nav aria-label="Pagination" className="flex items-center justify-end gap-2 mt-4 mb-10">
       <button type="button" aria-label="Previous page" className={box} disabled={page <= 1} onClick={() => onPage(page - 1)}>
         ‹
       </button>

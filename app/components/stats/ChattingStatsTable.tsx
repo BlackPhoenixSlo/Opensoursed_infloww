@@ -229,15 +229,15 @@ export default function ChattingStatsTable({
           {rows.length === 0 ? (
             <EmptyState size="sm" text="No chatting in this window." />
           ) : (
-        <div className="overflow-x-auto rounded-[4px]">
+        <div className="max-h-[calc(100dvh-260px)] overflow-auto rounded-[4px]">
           <table className={cn(IF_TABLE.table, "transition-opacity", q.isFetching && q.isPlaceholderData && "opacity-60")}>
-            <thead>
+            <thead className="sticky top-0 z-10">
               <tr>
-                <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, CELL, "cursor-pointer select-none", PIN_EMP, "z-[2]")}
+                <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, CELL, "cursor-pointer select-none", PIN_EMP, "z-20")}
                   onClick={() => sortBy("display_name")}>
                   Employees{arrow("display_name")}
                 </th>
-                <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, CELL, PIN_CREATORS, "z-[2]")}>Creators</th>
+                <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, CELL, PIN_CREATORS, "z-20")}>Creators</th>
                 {columns.map((c) => (
                   <th key={c.key} title={c.tip} onClick={() => sortBy(c.key)}
                     className={cn(IF_TABLE.th, IF_TABLE.thDivider, CELL, "text-right cursor-pointer select-none",

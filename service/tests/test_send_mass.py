@@ -215,7 +215,7 @@ async def case_a_refused_post_closes_its_minted_run():
 
 async def case_an_exclude_sync_the_proxy_refused_raises_for_the_proxy_wait():
     from curl_cffi.requests.exceptions import ProxyError
-    import audiences
+    import auto_exclude
     import run_decide
     for aid, err in (("acc_excl_refused", ProxyError("CONNECT tunnel failed, response 403")),
                      ("acc_excl_broken", RuntimeError("lists 500"))):
@@ -224,13 +224,13 @@ async def case_an_exclude_sync_the_proxy_refused_raises_for_the_proxy_wait():
 
         async def _boom(*a, _err=err, **kw):
             raise _err
-        real, audiences.ensure_exclude_list = audiences.ensure_exclude_list, _boom
+        real, auto_exclude.ensure_exclude_list = auto_exclude.ensure_exclude_list, _boom
         try:
             job_id = await enqueue_job(aid, "send_mass_message", payload={
                 "text": "hi", "user_lists": ["fans"], "excluded_users": [2002]})
             res = await run_once(aid, "send_mass_message")
         finally:
-            audiences.ensure_exclude_list = real
+            auto_exclude.ensure_exclude_list = real
         async with get_session() as s:
             assert (await s.execute(select(MassRun).where(MassRun.account_id == aid))).scalars().all() == []
             job = await s.get(ScheduledJob, job_id)
@@ -376,7 +376,7 @@ async def case_exclude_sync_failure_fails_closed():
 
 
 async def case_exclude_sync_tolerates_one_bad_user():
-    from audiences import _ensure_exclude_blocking
+    from auto_exclude import _ensure_exclude_blocking
 
     fake = FakeListClient()
     fake.lists.append({"id": FakeListClient.AUTO_LID, "name": "Auto_Exclude"})
@@ -404,7 +404,7 @@ async def case_exclude_sync_tolerates_one_bad_user():
 
 
 async def case_exclude_sync_steady_state_straggler():
-    from audiences import _ensure_exclude_blocking
+    from auto_exclude import _ensure_exclude_blocking
 
     fake = FakeListClient()
     fake.lists.append({"id": FakeListClient.AUTO_LID, "name": "Auto_Exclude"})

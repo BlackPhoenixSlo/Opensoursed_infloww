@@ -130,7 +130,7 @@ export default function ShiftGrid({
   } else {
     body = rows.map(({ account, name }) => (
       <div key={account.id} role="row" aria-label={name} className={cn("flex", B_TH)}>
-        <div role="rowheader" className="flex min-h-[60px] w-20 shrink-0 flex-col items-center justify-center px-1">
+        <div role="rowheader" className="sticky left-0 z-[2] flex min-h-[60px] w-20 shrink-0 flex-col items-center justify-center bg-bg px-1">
           <span className="mb-1 block h-6 w-6 overflow-hidden rounded-full">
             <AccountAvatarPicture account={account} letters={1} initialClassName="text-[10px] font-medium" />
           </span>

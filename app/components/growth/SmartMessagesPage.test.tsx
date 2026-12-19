@@ -24,9 +24,11 @@ vi.mock("@/contexts/ChatterContext", () => ({
   useChatter: () => ({ chatter: null }),
   useOptionalChatter: () => ({ chatter: null }),
 }));
-vi.mock("@/contexts/ScopeContext", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/contexts/ScopeContext")>()),
-  useScope: () => ({ scope: { kind: "all" }, accountId: null, setScope: () => {} }),
+vi.mock("@/contexts/ScopeContext", () => ({
+  useScope: () => ({ scope: { kind: "all" }, accountId: null, setScope: () => {}, eventScope: "all" }),
+  useScopeAccountId: () => null,
+  useScopeHydrated: () => true,
+  useEventScopeOverride: () => {},
 }));
 vi.mock("@/hooks/useRosterCounts", () => ({ useRosterCounts: () => ({}) }));
 vi.mock("@/components/growth/MassMessagesSection", () => ({
@@ -816,12 +818,12 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     fireEvent.change(welcomeEditor().delay, { target: { value: "15" } });
     await act(async () => { fireEvent.click(welcomeEditor().save); });
     const d = welcomeEditor().dialog;
-    expect(await within(d).findByText("Saved")).toBeTruthy();
+    expect(await within(d).findByText(/^Saved at:/)).toBeTruthy();
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(welcomeEditor().delay.value).toBe("17");
     expect(welcomeEditor().message.value).toBe("As saved");
     fireEvent.change(welcomeEditor().delay, { target: { value: "18" } });
-    await waitFor(() => expect(within(d).queryByText("Saved")).toBeNull());
+    await waitFor(() => expect(within(d).queryByText(/^Saved at:/)).toBeNull());
   });
 
   it("a rule appearing mid-typing (a refetch) keeps the typed draft, and Save then PATCHes that rule", async () => {
@@ -880,7 +882,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     await waitFor(() => expect(within(d).queryByText(/has none yet/)).toBeNull());
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(welcomeEditor().message.value).toBe("Typed while saving");
-    expect(within(d).queryByText("Saved")).toBeNull();
+    expect(within(d).queryByText(/^Saved at:/)).toBeNull();
     expect(rawCalls(relayPost, RULES)).toHaveLength(1);
 
     expectedWrites.push(`PATCH ${ruleAt(A.id)}`);
@@ -894,7 +896,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     const { d, land, saving } = await createHeldOpen();
     expect(saving()).toBeDisabled();
     await land();
-    expect(await within(d).findByText("Saved")).toBeTruthy();
+    expect(await within(d).findByText(/^Saved at:/)).toBeTruthy();
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(welcomeEditor().delay.value).toBe("7");
     expect(welcomeEditor().message.value).toBe("As created");
@@ -921,14 +923,14 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     expect(await within(d).findByText("relay down")).toBeTruthy();
     expect(welcomeEditor().message.value).toBe("Typed while saving");
     expect(welcomeEditor().delay.value).toBe("15");
-    expect(within(d).queryByText("Saved")).toBeNull();
+    expect(within(d).queryByText(/^Saved at:/)).toBeNull();
 
     await act(async () => { fireEvent.click(welcomeEditor().save); });
     await waitFor(() => expect(rawCalls(relayPatch, ruleAt(A.id))).toHaveLength(2));
     expect(rawCalls(relayPatch, ruleAt(A.id))[1][1]).toMatchObject({
       every_seconds: 900, payload: { message: "Typed while saving" },
     });
-    expect(await within(d).findByText("Saved")).toBeTruthy();
+    expect(await within(d).findByText(/^Saved at:/)).toBeTruthy();
     expect(rawCalls(relayPatch, ruleAt(A.id))).toHaveLength(2);
     expect(rawCalls(relayPost, RULES)).toEqual([]);
   });
@@ -1073,7 +1075,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     stubReads({ failRules: true });
     expectedWrites.push(`POST ${RULES}`);
     await act(async () => { fireEvent.click(welcomeEditor().save); });
-    expect(await within(d).findByText("Saved")).toBeTruthy();
+    expect(await within(d).findByText(/^Saved at:/)).toBeTruthy();
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(within(d).queryByText(/has none yet/)).toBeNull();
     expect(welcomeEditor().message.value).toBe("As created");
@@ -1217,7 +1219,7 @@ describe("the Purchased row and editor (ticket 44)", () => {
         delay_range: [15, 16],
       } },
     ]));
-    expect(await within(dialog).findByText("Saved")).toBeTruthy();
+    expect(await within(dialog).findByText(/^Saved at:/)).toBeTruthy();
   });
 
   it("opening the row opens the same editor with the rule's saved config", async () => {
@@ -1264,7 +1266,11 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
       } },
     });
     expect(rows().map(triggerOf)).toEqual([PURCHASED, ...LIFECYCLE_ROWS.map(([t]) => t)]);
-    const cells = within(rowOfTrigger(triggerLabels[6])!).getAllByRole("cell").map((c) => c.textContent);
+    const msgHead = screen.getByRole("columnheader", { name: "Messages" });
+    expect(msgHead).toHaveClass("md:sticky", "md:left-0");
+    const firstRowCells = within(rowOfTrigger(triggerLabels[6])!).getAllByRole("cell");
+    expect(firstRowCells[0]).toHaveClass("md:sticky", "md:left-0", "bg-bg");
+    const cells = firstRowCells.map((c) => c.textContent);
     expect(messageOf(rowOfTrigger(triggerLabels[6])!)).toBe("Happy birthday, fixture");
     expect(cells[1]).toBe(statusValues[3]);
     expect(within(rowOfTrigger(triggerLabels[3])!).getAllByRole("cell")[1].textContent).toBe(statusValues[1]);
@@ -1298,7 +1304,7 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
         ...EXTRAS_DEFAULTS, frequency: "every",
       } },
     ]));
-    expect(await within(dialog).findByText("Saved")).toBeTruthy();
+    expect(await within(dialog).findByText(/^Saved at:/)).toBeTruthy();
   });
 
   it("a lifecycle message's variant pool: typed, added and imported variants save in order", async () => {

@@ -34,13 +34,15 @@ describe("SendToCard", () => {
     expect(col("Include").getByRole("checkbox", { name: /^VIP\s*3 fans in the list$/ })).toBeInTheDocument();
     expect(col("Exclude").getByRole("checkbox", { name: /^Renew On\s*143 fans in the list$/ })).toBeInTheDocument();
     expect(col("Include").getByRole("checkbox", { name: /^All fans/ })).toBeChecked();
-    expect(col("Exclude").queryByRole("checkbox", { name: /^All fans/ })).toBeNull();
+    expect(col("Exclude").getByRole("checkbox", { name: /^All fans/ })).not.toBeChecked();
+    expect(col("Exclude").getByRole("checkbox", { name: /^Following/ })).not.toBeChecked();
   });
 
   it.each([
     ["Include", "ren", ["Renew On"], ["VIP", "All fans", "Following"]],
     ["Include", "FOLL", ["Following"], ["VIP", "Renew On", "All fans"]],
-    ["Exclude", "vi", ["VIP"], ["Renew On"]],
+    ["Exclude", "vi", ["VIP"], ["Renew On", "All fans", "Following"]],
+    ["Exclude", "FOLL", ["Following"], ["VIP", "Renew On", "All fans"]],
   ] as const)("%s search %s filters its own column only", (side, q, shown, hidden) => {
     mount();
     fireEvent.change(col(side).getByPlaceholderText("input search text"), { target: { value: q } });
@@ -64,6 +66,8 @@ describe("SendToCard", () => {
   it.each([
     ["Include", /^Following/, "onToggleInclude", "following"],
     ["Include", /^VIP/, "onToggleInclude", "501"],
+    ["Exclude", /^All fans/, "onToggleExclude", "fans"],
+    ["Exclude", /^Following/, "onToggleExclude", "following"],
     ["Exclude", /^VIP/, "onToggleExclude", "501"],
   ] as const)("%s %s calls %s(%s)", (side, name, cb, id) => {
     const p = mount();
@@ -92,6 +96,8 @@ describe("SendToCard", () => {
   it("showLists false without smart hides custom and Smart Lists, system audiences stay", () => {
     mount({ showLists: false });
     expect(col("Include").getByRole("checkbox", { name: /^All fans/ })).toBeInTheDocument();
+    expect(col("Exclude").getByRole("checkbox", { name: /^All fans/ })).toBeInTheDocument();
+    expect(col("Exclude").getByRole("checkbox", { name: /^Following/ })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: /^VIP/ })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /^Whales/ })).toBeNull();
   });

@@ -129,6 +129,7 @@ type ModalProps = {
   onClose: () => void;
   closable?: boolean;
   keyboard?: boolean;
+  maskClosable?: boolean;
   children?: ReactNode;
   className?: string;
 };
@@ -184,8 +185,39 @@ export const IF_MODAL_BOX = "rounded-[10px] bg-[#1f1f1f] text-fg shadow-2xl outl
 
 const widthStyle = (width: number) => ({ width: `min(${width}px, calc(100vw - 32px))` });
 
+let lockCount = 0;
+let prevOverflowY = "";
+let prevPaddingRight = "";
+
+function useModalScrollLock() {
+  useEffect(() => {
+    const { body, documentElement } = document;
+    if (lockCount === 0) {
+      prevOverflowY = body.style.overflowY;
+      prevPaddingRight = body.style.paddingRight;
+      const scrollbar = documentElement.clientWidth > 0
+        ? Math.max(0, window.innerWidth - documentElement.clientWidth)
+        : 0;
+      body.style.overflowY = "hidden";
+      if (scrollbar > 0) {
+        const current = parseFloat(getComputedStyle(body).paddingRight) || 0;
+        body.style.paddingRight = `${current + scrollbar}px`;
+      }
+    }
+    lockCount += 1;
+    return () => {
+      lockCount = Math.max(0, lockCount - 1);
+      if (lockCount === 0) {
+        body.style.overflowY = prevOverflowY;
+        body.style.paddingRight = prevPaddingRight;
+      }
+    };
+  }, []);
+}
+
 function ModalMask({ onMaskClick, children }: { onMaskClick?: () => void; children: ReactNode }) {
   const maskRef = useRef<HTMLDivElement>(null);
+  useModalScrollLock();
   useExitGhost(true, maskRef);
   return (
     <div ref={maskRef} onClick={onMaskClick && ((e) => { if (e.target === e.currentTarget) onMaskClick(); })} className={cn("pop-backdrop fixed inset-x-0 top-[var(--vvt,0px)] z-50 grid h-[var(--vvh,100dvh)] place-items-center overflow-y-auto p-4 max-sm:items-start", IF_MODAL_MASK)}>
@@ -202,7 +234,6 @@ export function IfModal({
   header?: ReactNode;
   size?: "editor";
   footerSlot?: boolean;
-  maskClosable?: boolean;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   useModalFocus(boxRef, keyboard ? onClose : undefined);
@@ -247,12 +278,12 @@ export function IfModal({
   );
 }
 
-export function HbModal({ title, label, width = 600, footer, onClose, closable = true, keyboard = closable, children, className }: ModalProps) {
+export function HbModal({ title, label, width = 600, footer, onClose, closable = true, keyboard = closable, maskClosable = false, children, className }: ModalProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   useModalFocus(boxRef, keyboard ? onClose : undefined);
   const titleId = useId();
   return (
-    <ModalMask>
+    <ModalMask onMaskClick={maskClosable ? onClose : undefined}>
       <div
         ref={boxRef}
         role="dialog"

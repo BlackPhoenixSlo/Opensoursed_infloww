@@ -168,7 +168,7 @@ export default function SensitiveWordsPage() {
             ) : shown.length === 0 ? (
               <EmptyState kind="data" size="md" className={EMPTY_BOX}
                 text={words?.length ? undefined : "No sensitive words yet"}
-                action={<IfButton variant="primary" icon={Plus} onClick={() => setEditor({ mode: "add" })}>Add word</IfButton>} />
+                action={<IfButton variant="primary" icon={Plus} onClick={() => setEditor({ mode: "add" })}>Add Sensitive Word</IfButton>} />
             ) : (
               <ul className="flex flex-wrap" aria-label="Sensitive words">
                 {shown.map((w) => (
@@ -207,7 +207,8 @@ function WordCard({ word, busy, onEdit, onDelete }: {
 }) {
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
-  const action = "text-white hover:text-accent focus-visible:text-accent focus-visible:outline-none";
+  const open = hover || focus;
+  const action = "text-fg hover:text-accent focus-visible:text-accent focus-visible:outline-none";
   return (
     <li
       tabIndex={0}
@@ -216,13 +217,17 @@ function WordCard({ word, busy, onEdit, onDelete }: {
       onMouseLeave={() => setHover(false)}
       onFocus={() => setFocus(true)}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocus(false); }}
-      className="relative m-2.5 inline-flex h-[70px] w-[calc(50%-20px)] cursor-pointer items-center justify-center rounded-[10px] border border-border text-[14px] text-fg outline-none focus-visible:border-accent sm:w-[182px]"
+      className={cn(
+        "relative m-2.5 inline-flex h-[70px] w-[calc(50%-20px)] cursor-pointer items-center justify-center rounded-[10px] border border-border text-[14px] text-fg outline-none transition-colors focus-visible:border-accent sm:w-[182px]",
+        open && "border-accent",
+      )}
     >
-      <span className={cn("line-clamp-2 max-w-[90px] break-all text-center", (hover || focus) && "invisible")}>{word}</span>
-      {(hover || focus) && (
-        <span className="absolute inset-0 flex items-center justify-center gap-2.5 rounded-[10px] bg-black/60">
+      <span className="line-clamp-2 max-w-[140px] break-all px-2 text-center">{word}</span>
+      {open && (
+        <span className="absolute left-1/2 top-0 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-bg-elev-2 px-2.5 py-0.5 text-xs shadow-md">
           <button type="button" className={action} onClick={onEdit}>Edit</button>
-          <button type="button" className={cn(action, "disabled:opacity-50")} disabled={busy} onClick={onDelete}>
+          <span aria-hidden className="text-border">|</span>
+          <button type="button" className={cn(action, "hover:text-err focus-visible:text-err disabled:opacity-50")} disabled={busy} onClick={onDelete}>
             Delete
           </button>
         </span>
@@ -319,12 +324,17 @@ function WordDialog({ editing, onClose, onDone }: {
 
 function ImportDialog({ onClose, onImported }: { onClose: () => void; onImported: () => void }) {
   const [file, setFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const upload = useMutation({
     mutationFn: (f: File) => relay.uploadFile<ImportResult>(`${ROUTE}/import`, f),
     onSuccess: (r) => { setResult(r); onImported(); },
   });
+  const pickFile = (f: File | null) => {
+    setFile(f);
+    upload.reset();
+  };
 
   if (result) {
     return (
@@ -374,10 +384,24 @@ function ImportDialog({ onClose, onImported }: { onClose: () => void; onImported
           <button
             type="button"
             onClick={() => input.current?.click()}
-            className={cn("flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#bfbfbf] py-8 text-accent hover:border-accent", M_B1)}
+            onDragEnter={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragOver={(e) => { e.preventDefault(); if (!dragging) setDragging(true); }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              const dropped = e.dataTransfer?.files?.[0] ?? null;
+              if (dropped) pickFile(dropped);
+            }}
+            className={cn(
+              "flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed py-8 text-accent hover:border-accent",
+              dragging ? "border-accent bg-accent/10" : "border-[#bfbfbf]",
+              M_B1,
+            )}
           >
             <Upload size={24} aria-hidden />
             <span className="w-[95%] truncate text-center">{file ? file.name : "Upload"}</span>
+            {!file && <span className="text-xs text-fg-dim">Drag and drop or click to select</span>}
           </button>
           <input
             ref={input}
@@ -385,7 +409,7 @@ function ImportDialog({ onClose, onImported }: { onClose: () => void; onImported
             hidden
             aria-label="Excel file"
             accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            onChange={(e) => { setFile(e.target.files?.[0] ?? null); upload.reset(); }}
+            onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
           />
         </div>
         {upload.isError && (

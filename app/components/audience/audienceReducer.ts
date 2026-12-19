@@ -1,4 +1,4 @@
-import { DEFAULT_BROADCAST_LISTS, type FanList } from "@/components/audience/fanLists";
+import { DEFAULT_BROADCAST_LISTS, SYSTEM_AUDIENCES, type FanList } from "@/components/audience/fanLists";
 
 // Standing "never mass send" list: per-account, exact name, matched trimmed and case-insensitively.
 export const MASS_EXCLUDE_LIST_NAME = "MASSDMEXCLUDE";
@@ -67,6 +67,27 @@ export function audienceReducer<S extends AudienceState>(s: S, a: AudienceAction
 export function massExcludeListId(lists: readonly FanList[]): string | null {
   const match = lists.find((l) => String(l.name ?? "").trim().toUpperCase() === MASS_EXCLUDE_LIST_NAME);
   return match ? String(match.id) : null;
+}
+
+export function validAudienceIds(customLists: readonly FanList[]): Set<string> {
+  const valid = new Set(SYSTEM_AUDIENCES.map((a) => a.id));
+  for (const l of customLists) valid.add(String(l.id));
+  return valid;
+}
+
+export function applySavedAudience(
+  current: Pick<AudienceState, "includes" | "excludes">,
+  saved: { includes?: unknown; excludes?: unknown },
+  validIds?: ReadonlySet<string>,
+): Pick<AudienceState, "includes" | "excludes"> {
+  const ok = (id: string) => !validIds || validIds.has(id);
+  const includes = Array.isArray(saved.includes)
+    ? new Set(saved.includes.map(String).filter(ok))
+    : current.includes;
+  const excludes = Array.isArray(saved.excludes)
+    ? new Set(saved.excludes.map(String).filter((id) => ok(id) && !includes.has(id)))
+    : current.excludes;
+  return { includes, excludes };
 }
 
 export function audienceError(s: Pick<AudienceState, "includes">): string | null {

@@ -1,10 +1,10 @@
 "use client";
 
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
-  Calendar, ChevronDown, EllipsisVertical, GitMerge, MessageSquareWarning, Pencil, Plus, Search, Tag, Upload, X,
+  Calendar, ChevronDown, EllipsisVertical, ExternalLink, GitMerge, MessageSquareWarning, Pencil, Search, Tag, Upload, X,
 } from "lucide-react";
 
 import { ExtraTag } from "@/components/ui/primitives";
@@ -144,6 +144,12 @@ const EDGE = cn(PIN_SHADOW, "after:border-l after:border-border "
   + "before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-6 before:bg-linear-to-l before:to-transparent before:content-['']");
 const ACTIONS_EDGE_HEAD = cn(EDGE, "before:from-panel");
 const ACTIONS_EDGE = cn(EDGE, "before:from-hb-bg");
+const NAME_EDGE_BASE = "after:pointer-events-none after:absolute after:inset-0 after:content-[''] "
+  + "after:shadow-[8px_0_8px_-4px_rgba(0,0,0,.5)] [html[data-theme=light]_&]:after:shadow-[8px_0_8px_-4px_rgba(0,0,0,.2)] "
+  + "after:border-r after:border-border "
+  + "before:pointer-events-none before:absolute before:inset-y-0 before:left-full before:w-6 before:bg-linear-to-r before:to-transparent before:content-['']";
+const NAME_EDGE_HEAD = cn(NAME_EDGE_BASE, "before:from-panel");
+const NAME_EDGE = cn(NAME_EDGE_BASE, "before:from-hb-bg");
 export const FIT_PAD = "px-3";
 const FIT_NAME = 200;
 const FIT_ACTIONS = 160;
@@ -398,8 +404,9 @@ export type RowMenuAction = {
   run?: () => Promise<unknown>;
 };
 
-export function RowActions({ name, onDetails, detailsOpen, onEdit, action }: {
+export function RowActions({ name, url, onDetails, detailsOpen, onEdit, action }: {
   name: string;
+  url?: string | null;
   onDetails?: () => void;
   detailsOpen?: boolean;
   onEdit?: () => void;
@@ -408,6 +415,15 @@ export function RowActions({ name, onDetails, detailsOpen, onEdit, action }: {
   return (
     <div className="inline-flex items-center gap-2">
       <button type="button" disabled={!onDetails} onClick={onDetails} className={ACT}>{detailsOpen ? "Hide" : "Details"}</button>
+      {url ? (
+        <a href={url} target="_blank" rel="noreferrer" aria-label={`Open ${name}`} title={`Open ${name}`} className={ACT}>
+          <ExternalLink size={14} aria-hidden />
+        </a>
+      ) : (
+        <button type="button" disabled aria-label={`Open ${name}`} className={ACT}>
+          <ExternalLink size={14} aria-hidden />
+        </button>
+      )}
       <button type="button" disabled={!onEdit} onClick={onEdit} aria-label={`Edit ${name}`} className={ACT}>
         <Pencil size={14} aria-hidden />
       </button>
@@ -573,6 +589,31 @@ export default function LinksListFrame<T>({
     ? [...new Set([...sel.selected, ...pageKeys])] : sel.selected.filter((k) => !pageKeys.includes(k)));
   const pick = (k: string, on: boolean) => sel?.onChange(on ? [...sel.selected, k] : sel.selected.filter((x) => x !== k));
   const phone = useMediaQuery(PHONE);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollEdge, setScrollEdge] = useState({ left: false, right: false });
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (phone || !el) return;
+    const sync = () => {
+      const left = el.scrollLeft > 0;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setScrollEdge((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
+    sync();
+    el.addEventListener("scroll", sync, { passive: true });
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(sync);
+      ro.observe(el);
+      if (el.firstElementChild) ro.observe(el.firstElementChild);
+    }
+    return () => {
+      el.removeEventListener("scroll", sync);
+      ro?.disconnect();
+    };
+  }, [phone, columns.length, shown.length]);
+  const pingLeft = scrollEdge.left;
+  const pingRight = scrollEdge.right;
   const rowBox = (r: T) => (sel && sel.canSelect(r) ? (
     <input type="checkbox" aria-label={`Select ${rowName(r)}`} checked={sel.selected.includes(rowKey(r))}
       onChange={(e) => pick(rowKey(r), e.target.checked)} />
@@ -605,7 +646,7 @@ export default function LinksListFrame<T>({
             {switches}
           </IfFilterFold>
           <div className="mb-4 ml-auto flex flex-wrap items-center gap-4">
-            <HbButton size="lg" icon={Plus} onClick={onCreate} disabled={!accountId}>
+            <HbButton size="lg" onClick={onCreate} disabled={!accountId}>
               {text.create}
             </HbButton>
             {exportAllowed && (
@@ -638,23 +679,23 @@ export default function LinksListFrame<T>({
             metrics={phoneMetrics.map((t) => columns.find((c) => c.title === t)).filter((c): c is FrameCol<T> => !!c).slice(0, 3)}
           />
         ) : (
-        <div className="overflow-x-auto">
+        <div ref={scrollRef} className="max-h-[calc(100dvh-300px)] overflow-auto">
           <table aria-label="Links list" className={cn(HB_TABLE.table, "min-w-[1000px] table-fixed")}>
-            <thead>
+            <thead className="sticky top-0 z-10">
               <tr>
-                <th className={cn(TH, "w-12 md:sticky left-0")}>
+                <th className={cn(TH, "w-12 md:sticky left-0 md:z-20")}>
                   {sel ? (
                     <input type="checkbox" aria-label="Select all" checked={pagePicked} disabled={pageKeys.length === 0}
                       onChange={(e) => pickPage(e.target.checked)} />
                   ) : <input type="checkbox" disabled title={NOT_WIRED} aria-label="Select all" />}
                 </th>
-                <th className={cn(TH, "md:sticky left-12")} style={{ width: FIT_NAME }}>{text.name}</th>
+                <th className={cn(TH, pingLeft && NAME_EDGE_HEAD, "md:sticky left-12 md:z-20")} style={{ width: FIT_NAME }}>{text.name}</th>
                 {columns.map((c) => (
                   <th key={c.title} className={cn(TH, FIT_PAD)} style={{ width: c.width }}>
                     {c.tip ? <TipHead title={c.title} tip={c.tip} /> : c.title}
                   </th>
                 ))}
-                <th className={cn(TH, ACTIONS_EDGE_HEAD, "md:sticky right-0 px-2")} style={{ width: FIT_ACTIONS }}>Actions</th>
+                <th className={cn(TH, pingRight && ACTIONS_EDGE_HEAD, "md:sticky right-0 md:z-20 px-2")} style={{ width: FIT_ACTIONS }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -666,14 +707,14 @@ export default function LinksListFrame<T>({
                 <tr><td colSpan={span} className="h-[250px]"><EmptyState kind="search" text="No data" /></td></tr>
               ) : shown.map((r) => (
                 <FrameRows key={rowKey(r)} span={span} more={expanded?.(r)}>
-                  <td className={cn(TD, STICKY_TD, "md:sticky left-0 overflow-visible")}>{rowBox(r)}</td>
-                  <td className={cn(TD, STICKY_TD, "md:sticky left-12")}>{nameCell(r)}</td>
+                  <td className={cn(TD, STICKY_TD, "md:sticky left-0 md:z-[1] overflow-visible")}>{rowBox(r)}</td>
+                  <td className={cn(TD, STICKY_TD, pingLeft && NAME_EDGE, "md:sticky left-12 md:z-[1] overflow-visible")}>{nameCell(r)}</td>
                   {columns.map((c) => (
                     <td key={c.title} className={cn(TD, FIT_PAD, "tabular-nums")} title={c.hint?.(r)} data-metric={c.title}>
                       {c.cell(r)}
                     </td>
                   ))}
-                  <td className={cn(TD, STICKY_TD, ACTIONS_EDGE, "md:sticky right-0 overflow-visible px-2")}>
+                  <td className={cn(TD, STICKY_TD, pingRight && ACTIONS_EDGE, "md:sticky right-0 md:z-[1] overflow-visible px-2")}>
                     {actions(r)}
                   </td>
                 </FrameRows>

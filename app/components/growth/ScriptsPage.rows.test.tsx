@@ -230,8 +230,8 @@ describe("row menus, card selection and the Selection bar", () => {
     const head = screen.getByRole("heading", { name: "New Sub" }).closest("section")!;
     expect(within(head).getByRole("button", { name: "Fill with content" }).parentElement).toHaveAttribute("title", EXTRA_LABEL);
     expect(within(head).getByRole("button", { name: "Add step" })).toHaveAttribute("title", EXTRA_LABEL);
-    expect(head).toHaveTextContent(/Created on：/);
-    expect(head).toHaveTextContent(/Last modified on：/);
+    expect(head).toHaveTextContent(/Created on:/);
+    expect(head).toHaveTextContent(/Last modified on:/);
     expect(head).not.toHaveTextContent(/Created by/);
     const open = () => {
       fireEvent.click(within(head).getByRole("button", { name: "Sequence actions" }));

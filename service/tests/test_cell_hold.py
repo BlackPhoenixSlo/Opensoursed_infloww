@@ -744,9 +744,9 @@ class _ExcludeHttp(FakeHttp):
 
 
 def _fresh_auto_exclude():
-    import audiences
-    audiences._ae_mirrors.clear()
-    audiences._ae_active.clear()
+    import auto_exclude
+    auto_exclude._ae_mirrors.clear()
+    auto_exclude._ae_active.clear()
 
 
 async def case_auto_exclude_hold_defers_scheduled_broadcast():

@@ -13,7 +13,7 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from automations._fan_notes import NOTE_FACT_COLS, mark_note_unpushed
+from automations._fan_notes import NOTE_FACT_COLS, is_manual_note, mark_note_unpushed, note_template
 from db import account_purge
 from db.engine import get_session
 from db.models import (
@@ -793,7 +793,9 @@ async def _apply_fan_update(s: AsyncSession, f: Fan, payload: dict[str, Any]) ->
             f.language_source = "manual" if v else None
         else:
             setattr(f, k, v)
-    if "notes" in payload and (f.notes or "").strip() != (f.applied_notes or "").strip():
+    if "notes" in payload and (f.notes or "").strip() != (f.applied_notes or "").strip() and (
+            (template := await note_template(f.account_id, s)) is None
+            or is_manual_note(f.notes, f.applied_notes, template)):
         f.applied_notes = None
         f.applied_notes_at = None
     f.updated_at = datetime.utcnow()

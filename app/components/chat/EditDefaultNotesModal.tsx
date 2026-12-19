@@ -25,7 +25,7 @@ export function EditDefaultNotesModal({ initial, aiLabels, onClose }: {
   const done = () => {
     if (busy.current || !canSubmit(form)) return;
     busy.current = true;
-    save.mutate(buildPayload(form));
+    save.mutate(buildPayload(form, DEFAULT_FAN_NOTE));
   };
   const { ai, you } = splitLabels(form.text, aiLabels);
   const tooLong = labelsLength(form.text) > LABELS_WARN_CHARS;

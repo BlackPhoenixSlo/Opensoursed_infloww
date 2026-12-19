@@ -7,7 +7,7 @@ import { Upload } from "lucide-react";
 
 import CsvExportButton from "@/components/messages/CsvExportButton";
 import DateRangePicker, { type RangePreset } from "@/components/stats/DateRangePicker";
-import { EmptyState, IF_TABLE, IfButton, IfSelect, type IfOption } from "@/components/ui/infloww";
+import { EmptyState, IF_TABLE, IfButton, IfSelect, IfSwitch, type IfOption } from "@/components/ui/infloww";
 import { useUser } from "@/contexts/UserContext";
 import { useReportAccounts } from "@/hooks/useAccounts";
 import { useLoadMoreSentinel } from "@/hooks/useLoadMoreSentinel";
@@ -134,6 +134,9 @@ function fmtWhen(iso: string, timeZone: string | null): string {
 
 const CELL = cn(IF_TABLE.td, "whitespace-nowrap py-2 h-12");
 const HEAD = cn(IF_TABLE.th, IF_TABLE.thDivider);
+const PIN_CHECK = "w-12 min-w-12 md:sticky md:left-0";
+const PIN_DATE = "w-[190px] min-w-[190px] md:sticky";
+const PIN_EMP = "w-[160px] min-w-[160px] md:sticky md:shadow-[6px_0_6px_-4px_rgba(0,0,0,.35)] md:[html[data-theme=light]_&]:shadow-[6px_0_6px_-4px_#f5f6fa]";
 
 const saleRef = (r: SalesRecord): SaleRef => ({ txId: r.tx_id, accountId: r.account_id });
 const sameSale = (a: SaleRef) => (b: SaleRef) => a.txId === b.txId && a.accountId === b.accountId;
@@ -250,19 +253,25 @@ export default function SalesRecords() {
   } else if (rows.length === 0) {
     body = <EmptyState className="py-12" />;
   } else {
+    const dateLeft = user ? "md:left-12" : "md:left-0";
+    const empLeft = user ? "md:left-[238px]" : "md:left-[190px]";
+    const pinHead = (c: string) =>
+      c === "Date & time" ? cn(PIN_DATE, dateLeft, "md:z-20")
+      : c === "Employee" ? cn(PIN_EMP, empLeft, "md:z-20")
+      : undefined;
     body = (
-      <div className="overflow-x-auto">
+      <div className="max-h-[calc(100dvh-260px)] overflow-auto">
         <table className={IF_TABLE.table}>
-          <thead>
+          <thead className="sticky top-0 z-10">
             <tr>
               {user && (
-                <th className={cn(HEAD, "w-12")}>
+                <th className={cn(HEAD, PIN_CHECK, "md:z-20")}>
                   <input type="checkbox" aria-label="Select all" checked={allPicked} className="accent-accent"
                     onChange={() => select(allPicked ? [] : pickable)} />
                 </th>
               )}
               {COLUMNS.map((c) => (
-                <th key={c} className={HEAD}>
+                <th key={c} className={cn(HEAD, pinHead(c))}>
                   {c === "Earnings" ? (
                     <span className="inline-flex items-center gap-1">
                       Earnings
@@ -271,7 +280,7 @@ export default function SalesRecords() {
                   ) : c}
                 </th>
               ))}
-              {user && <th className={cn(HEAD, IF_TABLE.fixedRightHead, IF_TABLE.unpinPhone)}>Action</th>}
+              {user && <th className={cn(HEAD, IF_TABLE.fixedRightHead, IF_TABLE.unpinPhone, "z-20")}>Action</th>}
             </tr>
           </thead>
           <tbody>
@@ -281,7 +290,7 @@ export default function SalesRecords() {
                 // A split sale is one row per credited Employee and Rule: the sale id alone repeats.
                 <tr key={`${r.account_id}:${r.tx_id}:${r.employee_id}:${r.rule}`} className={IF_TABLE.row}>
                   {user && (
-                    <td className={CELL}>
+                    <td className={cn(CELL, PIN_CHECK, "md:z-[1] md:bg-bg")}>
                       <input type="checkbox" aria-label={`Select sale ${r.tx_id}`} className="accent-accent"
                         checked={isPicked(saleRef(r))}
                         disabled={full && !isPicked(saleRef(r))}
@@ -289,8 +298,8 @@ export default function SalesRecords() {
                           ? selected.filter((p) => !sameSale(p)(saleRef(r))) : [...selected, saleRef(r)])} />
                     </td>
                   )}
-                  <td className={cn(CELL, "tabular-nums")}>{fmtWhen(r.occurred_at, reportTz)}</td>
-                  <td className={CELL}>
+                  <td className={cn(CELL, "tabular-nums", PIN_DATE, dateLeft, "md:z-[1] md:bg-bg")}>{fmtWhen(r.occurred_at, reportTz)}</td>
+                  <td className={cn(CELL, PIN_EMP, empLeft, "md:z-[1] md:bg-bg")}>
                     {r.employee_name
                       ?? (r.employee_id != null ? `Employee #${r.employee_id}` : r.rule === "manual" ? "No one" : "Unassigned")}
                   </td>
@@ -323,50 +332,59 @@ export default function SalesRecords() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4 max-sm:flex-wrap">
-        <div className="flex flex-wrap items-center gap-2">
-          <span title="not wired">
-            <IfSelect aria-label="Creator tag" value="" options={[]} onChange={() => {}} disabled
-              placeholder="Creator tag" className="w-[140px]" />
-          </span>
-          <IfSelect aria-label="Creator" value={accountId} onChange={setAccountId} searchable className="w-[160px]"
-            options={[
-              { value: "", label: "All creators" },
-              ...accounts.map((a) => ({ value: a.id, label: a.nickname || a.id })),
-            ]} />
-          {user && (
-            <IfSelect aria-label="Employees" value={employeeId} onChange={setEmployeeId} searchable
-              disabled={assigned === "unassigned"} className="w-[210px]"
+      <div className="sticky top-[var(--shell-top,0px)] z-20 bg-bg py-2 space-y-2">
+        <div className="flex items-start justify-between gap-4 max-sm:flex-wrap">
+          <div className="flex flex-wrap items-center gap-2">
+            <span title="not wired">
+              <IfSelect aria-label="Creator tag" value="" options={[]} onChange={() => {}} disabled
+                placeholder="Creator tag" className="w-[140px]" />
+            </span>
+            <IfSelect aria-label="Creator" value={accountId} onChange={setAccountId} searchable className="w-[160px]"
               options={[
-                { value: "", label: "All employees" },
-                ...employees.map((e) => ({ value: String(e.id), label: e.display_name })),
-                ...groups.map(({ group }) => ({ value: `${GROUP}${group.id}`, label: `Group: ${group.name}` })),
+                { value: "", label: "All creators" },
+                ...accounts.map((a) => ({ value: a.id, label: a.nickname || a.id })),
               ]} />
-          )}
-          <IfSelect aria-label="Assigned" value={assigned} onChange={setAssigned} className="w-[272px]"
-            options={assignedOptions(!!employeeId)} />
-          <IfSelect aria-label="Sales types" value={kind} onChange={setKind} className="w-[160px]"
-            options={[
-              { value: "", label: "All sales types" },
-              ...SALES_TYPES.map((t) => ({ value: t.kind, label: t.label })),
-            ]} />
-          <DateRangePicker from={fromDay} to={toDay} preset={preset} onChange={handleRange} timeZone={reportTz}
-            presets={DATE_PRESETS} labels={DATE_LABELS} />
-          <button type="button" onClick={reset}
-            className="ml-2 text-[14px] font-medium text-cta hover:opacity-80">
-            Reset
-          </button>
+            {user && (
+              <IfSelect aria-label="Employees" value={employeeId} onChange={setEmployeeId} searchable
+                disabled={assigned === "unassigned"} className="w-[210px]"
+                options={[
+                  { value: "", label: "All employees" },
+                  ...employees.map((e) => ({ value: String(e.id), label: e.display_name })),
+                  ...groups.map(({ group }) => ({ value: `${GROUP}${group.id}`, label: `Group: ${group.name}` })),
+                ]} />
+            )}
+            <IfSelect aria-label="Assigned" value={assigned} onChange={setAssigned} className="w-[272px]"
+              options={assignedOptions(!!employeeId)} />
+            <IfSwitch
+              aria-label="Show unassigned sales"
+              label="Show unassigned sales"
+              checked={assigned !== "assigned"}
+              onChange={(on) => setAssigned(on ? "" : "assigned")}
+              className="mx-1"
+            />
+            <IfSelect aria-label="Sales types" value={kind} onChange={setKind} className="w-[160px]"
+              options={[
+                { value: "", label: "All sales types" },
+                ...SALES_TYPES.map((t) => ({ value: t.kind, label: t.label })),
+              ]} />
+            <DateRangePicker from={fromDay} to={toDay} preset={preset} onChange={handleRange} timeZone={reportTz}
+              presets={DATE_PRESETS} labels={DATE_LABELS} />
+            <button type="button" onClick={reset}
+              className="ml-2 text-[14px] font-medium text-cta hover:opacity-80">
+              Reset
+            </button>
+          </div>
+          <CsvExportButton path={ROUTE} query={csvQuery.toString()} label="Export" icon={Upload}
+            title="Download the filtered sales as CSV (up to 50,000 rows)" />
         </div>
-        <CsvExportButton path={ROUTE} query={csvQuery.toString()} label="Export" icon={Upload}
-          title="Download the filtered sales as CSV (up to 50,000 rows)" />
-      </div>
-
-      <section aria-label="Sales records">
-        <PartialCells cells={failedCells} className="px-4 py-2 text-xs" />
         {user && selected.length > 0 && (
           <BatchReassign sales={selected} employees={pickers} onDone={() => select([])}
             capped={full && loadedIds.length > selected.length} />
         )}
+      </div>
+
+      <section aria-label="Sales records">
+        <PartialCells cells={failedCells} className="px-4 py-2 text-xs" />
         {body}
         {hasNextPage && (
           <div ref={sentinel} className="py-4 text-center text-[14px] text-fg-dim">

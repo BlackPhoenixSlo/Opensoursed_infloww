@@ -22,8 +22,12 @@ export function splitLabels(text: string, aliases: Record<string, string>): { ai
   const ai: string[] = [];
   const you: string[] = [];
   const seen = new Set<string>();
+  const listed = new Set<string>();
   for (const label of labelsIn(text)) {
-    const fact = aliases[label.toLowerCase()];
+    const key = label.toLowerCase();
+    if (listed.has(key)) continue;
+    listed.add(key);
+    const fact = aliases[key];
     if (fact && !seen.has(fact)) {
       seen.add(fact);
       ai.push(label);
@@ -38,4 +42,7 @@ export const labelsLength = (text: string) => labelsIn(text).map((l) => `${l}:`)
 
 export const canSubmit = (state: EditDefaultNotesForm) => state.text.trim() !== "";
 
-export const buildPayload = (state: EditDefaultNotesForm) => ({ default_fan_note: state.text.trim() });
+export const buildPayload = (state: EditDefaultNotesForm, builtIn: string) => {
+  const text = state.text.trim();
+  return { default_fan_note: text === builtIn.trim() ? "" : text };
+};

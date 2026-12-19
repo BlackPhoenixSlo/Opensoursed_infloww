@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
 
@@ -107,8 +107,20 @@ export default function Sidebar({
   const footer = visibleLinks(SIDEBAR_FOOTER, filter);
   const active = activeHref(sidebarHref(pathname, filter.grantedPages), [...flatten(nodes), ...footer]);
   const where = `${platform} ${active}`;
-  const [choice, setChoice] = useState<{ label: string | null; where: string } | null>(null);
-  const openGroup = choice?.where === where ? choice.label : undefined;
+  const activeGroup = nodes.find((n): n is NavGroup => isGroup(n) && n.children.some((c) => c.href === active))?.label ?? null;
+  const [openKeys, setOpenKeys] = useState<Set<string>>(() => new Set(activeGroup ? [activeGroup] : []));
+  useEffect(() => {
+    if (!activeGroup) return;
+    setOpenKeys((prev) => (prev.has(activeGroup) ? prev : new Set(prev).add(activeGroup)));
+  }, [where, activeGroup]);
+  const toggleGroup = (label: string) => {
+    setOpenKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(label)) next.delete(label);
+      else next.add(label);
+      return next;
+    });
+  };
   const carry = useManagerHref(pathname);
   const navRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -201,14 +213,14 @@ export default function Sidebar({
           if (!isGroup(n)) return link(n);
           if (collapsed) return <RailGroup key={n.label} group={n} active={active} onNavigate={onNavigate} carry={carry} />;
           const holdsActive = n.children.some((c) => c.href === active);
-          const open = openGroup === undefined ? holdsActive : openGroup === n.label;
+          const open = openKeys.has(n.label);
           const Icon = n.icon;
           return (
             <div key={n.label}>
               <button
                 type="button"
                 data-track="nav-group"
-                onClick={() => setChoice({ label: open ? null : n.label, where })}
+                onClick={() => toggleGroup(n.label)}
                 aria-expanded={open}
                 className={cn(ROW, "w-full px-3", holdsActive ? ROW_ACTIVE : ROW_IDLE)}
               >
@@ -242,12 +254,25 @@ const FLYOUT_MAX_HEIGHT = 400;
 
 function useRailFlyout<T extends HTMLElement>(label: string, itemCount: number, onNavigate?: () => void) {
   const triggerRef = useRef<T>(null);
+  const flyoutRef = useRef<HTMLDivElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const open = pos !== null;
   const flyoutId = `rail-${label.replace(/\W+/g, "-").toLowerCase()}`;
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || flyoutRef.current?.contains(target)) return;
+      window.clearTimeout(timer.current);
+      setPos(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
 
   const show = () => {
     const r = triggerRef.current?.getBoundingClientRect();
@@ -275,11 +300,11 @@ function useRailFlyout<T extends HTMLElement>(label: string, itemCount: number, 
     onNavigate?.();
   };
 
-  return { triggerRef, flyoutId, pos, open, show, hide, clear, hover, onKeyDown, pick };
+  return { triggerRef, flyoutRef, flyoutId, pos, open, show, hide, clear, hover, onKeyDown, pick };
 }
 
 function RailFlyout({
-  id, label, items, pos, active, hover, onKeyDown, onPick, carry,
+  id, label, items, pos, active, hover, onKeyDown, onPick, carry, flyoutRef,
 }: {
   id: string;
   label: string;
@@ -290,10 +315,12 @@ function RailFlyout({
   onKeyDown: (e: React.KeyboardEvent) => void;
   onPick: (e: React.MouseEvent, l: NavLink) => void;
   carry: ReturnType<typeof useManagerHref>;
+  flyoutRef: RefObject<HTMLDivElement | null>;
 }) {
   if (!pos) return null;
   return createPortal(
     <div
+      ref={flyoutRef}
       id={id}
       role="menu"
       aria-label={label}
@@ -330,7 +357,7 @@ function RailLink({ link: l, active, onNavigate, carry }: {
 }) {
   const Icon = l.icon;
   const isActive = active === l.href;
-  const { triggerRef, flyoutId, pos, open, hover, onKeyDown, pick } = useRailFlyout<HTMLAnchorElement>(l.label, 1, onNavigate);
+  const { triggerRef, flyoutRef, flyoutId, pos, open, hover, onKeyDown, pick } = useRailFlyout<HTMLAnchorElement>(l.label, 1, onNavigate);
   const trigger = (g: Partial<GreyedLinkProps>) => (
     <Link
       ref={triggerRef}
@@ -356,7 +383,7 @@ function RailLink({ link: l, active, onNavigate, carry }: {
   return (
     <>
       {l.greyed ? <GreyedNav {...l.greyed}>{trigger}</GreyedNav> : trigger({})}
-      <RailFlyout id={flyoutId} label={l.label} items={[l]} pos={pos} active={active} hover={hover} onKeyDown={onKeyDown} onPick={pick} carry={carry} />
+      <RailFlyout id={flyoutId} label={l.label} items={[l]} pos={pos} active={active} hover={hover} onKeyDown={onKeyDown} onPick={pick} carry={carry} flyoutRef={flyoutRef} />
     </>
   );
 }
@@ -366,7 +393,7 @@ function RailGroup({ group, active, onNavigate, carry }: {
 }) {
   const Icon = group.icon;
   const holdsActive = group.children.some((c) => c.href === active);
-  const { triggerRef, flyoutId, pos, open, show, hide, clear, hover, onKeyDown, pick } = useRailFlyout<HTMLButtonElement>(group.label, group.children.length, onNavigate);
+  const { triggerRef, flyoutRef, flyoutId, pos, open, show, hide, clear, hover, onKeyDown, pick } = useRailFlyout<HTMLButtonElement>(group.label, group.children.length, onNavigate);
 
   return (
     <>
@@ -400,6 +427,7 @@ function RailGroup({ group, active, onNavigate, carry }: {
         onKeyDown={onKeyDown}
         onPick={pick}
         carry={carry}
+        flyoutRef={flyoutRef}
       />
     </>
   );

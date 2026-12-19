@@ -102,7 +102,7 @@ describe("EditDefaultNotesModal", () => {
     expect(within(dialog).getByRole("status")).toHaveTextContent("of the 200 characters");
   });
 
-  it("an empty box disables Save; Reset puts the built-in layout back and saves it", async () => {
+  it("an empty box disables Save; Reset puts the built-in layout back and saves it as unset", async () => {
     const { user, dialog } = modal();
     await user.clear(box(dialog));
     const save = within(dialog).getByRole("button", { name: "Save as default" });
@@ -113,7 +113,7 @@ describe("EditDefaultNotesModal", () => {
     expect(box(dialog).value).toBe(DEFAULT_FAN_NOTE);
     expect(within(dialog).getByTestId("note-fill-split")).toHaveTextContent("AI fills: Recent, Intr, Job, Rel, Kinks · You fill: —");
     await user.click(save);
-    await waitFor(() => expect(relayPut.mock.calls).toEqual([["/admin/settings/messaging", { ...STORED, default_fan_note: DEFAULT_FAN_NOTE }]]));
+    await waitFor(() => expect(relayPut.mock.calls).toEqual([["/admin/settings/messaging", { ...STORED, default_fan_note: "" }]]));
   });
 
   it("Cancel discards the edit without a write", async () => {

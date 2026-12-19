@@ -271,8 +271,8 @@ describe("session sidebars (Owner, Team Leader, Chatter)", () => {
     ]);
     expect(drawn("fansly", OWNER)).toEqual([
       "Scripts",
-      "Message pro",
-      "Vault pro",
+      "Messages Pro",
+      "Vault Pro",
       "My Automations: Full AI Chat",
       "—",
       "Creators: Manage creators / Custom proxy",
@@ -290,7 +290,7 @@ describe("session sidebars (Owner, Team Leader, Chatter)", () => {
       "My Automations: Welcome chat",
       "—",
     ]);
-    expect(drawn("fansly", employee(TEAM_LEADER))).toEqual(["Scripts", "Message pro", "—"]);
+    expect(drawn("fansly", employee(TEAM_LEADER))).toEqual(["Scripts", "Messages Pro", "—"]);
   });
 
   it("a Chatter sees its chatting pages only", () => {
@@ -302,7 +302,7 @@ describe("session sidebars (Owner, Team Leader, Chatter)", () => {
       "My Automations: Welcome chat",
       "—",
     ]);
-    expect(drawn("fansly", employee(["/", ...CHATTING]))).toEqual(["Scripts", "Message pro", "—"]);
+    expect(drawn("fansly", employee(["/", ...CHATTING]))).toEqual(["Scripts", "Messages Pro", "—"]);
   });
 
   it("does not draw a group whose children are all hidden", () => {
@@ -390,8 +390,8 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
   it("Fansly mode with fansly_manager off: no Fansly Manager group; Scripts, Message pro, Vault pro, Full AI, the divider, Creators and Employees", () => {
     expect(outline(visibleSidebar(sidebarFor("fansly"), OWNER))).toEqual([
       "Scripts",
-      "Message pro",
-      "Vault pro",
+      "Messages Pro",
+      "Vault Pro",
       "My Automations: Full AI Chat",
       "—",
       "Creators: Manage creators / Custom proxy",
@@ -491,7 +491,7 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
 
   it("a chatter's Fansly rail hides Vault pro, as its OnlyFans one does", () => {
     const chatter = { chatterOnly: true, grantedPages: null };
-    expect(outline(visibleSidebar(sidebarFor("fansly"), chatter))).not.toContain("Vault pro");
+    expect(outline(visibleSidebar(sidebarFor("fansly"), chatter))).not.toContain("Vault Pro");
   });
 
   it("platformOfPath: a page only one platform shows, else null", () => {
@@ -548,7 +548,7 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
 
   it("privacy.com.br draws its Manager group, Fansly's built pages and Full AI Chat over the common nav; a switch lands on the first unflagged page", () => {
     expect(outline(sidebarFor("privacy")).slice(1)).toEqual([
-      "Scripts", "Message pro", "Vault pro", "My Automations: Full AI Chat / AI rules",
+      "Scripts", "Messages Pro", "Vault Pro", "My Automations: Full AI Chat / AI rules",
       "—", "Creators: Manage creators / Custom proxy / Leak tracker", "Employees: Manage employees / Shift schedule",
     ]);
     expect(sidebarFor("privacy")[0]).toBe(PRIVACY_NAV[0]);
@@ -857,8 +857,8 @@ describe("Fanvue Manager nav (fanvue-manager-ui phase-02)", () => {
     expect(outline(visibleSidebar(sidebarFor(platform, "/fanvue-manager/home"), { ...OWNER, flags: on }))).toEqual([
       "Fanvue Manager: Home / Profile / Create / Messages / Insights / Vault / Queue / Mass messages / Lists / Notifications / Tracking links / Earnings / Settings / My AI / My Automations",
       "Scripts",
-      "Message pro",
-      "Vault pro",
+      "Messages Pro",
+      "Vault Pro",
       "—",
       "Creators: Manage creators / Custom proxy",
       "Employees: Manage employees / Shift schedule",
@@ -945,15 +945,15 @@ describe("Fanvue Manager nav (fanvue-manager-ui phase-02)", () => {
     expect(tail(FANVUE_NAV)).toEqual(tail(FANSLY_NAV));
     expect(tail(FANVUE_NAV).map((l) => [l.label, l.href, l.flag])).toEqual([
       ["Scripts", "/growth/scripts", undefined],
-      ["Message pro", "/messages-pro", undefined],
-      ["Vault pro", "/growth/vault-pro", undefined],
+      ["Messages Pro", "/messages-pro", undefined],
+      ["Vault Pro", "/growth/vault-pro", undefined],
     ]);
     expect(outline(visibleSidebar(sidebarFor("fanvue", "/messages-pro"), { ...OWNER, flags: off }))).toEqual([
-      "Scripts", "Message pro", "Vault pro", "—",
+      "Scripts", "Messages Pro", "Vault Pro", "—",
       "Creators: Manage creators / Custom proxy",
       "Employees: Manage employees / Shift schedule",
     ]);
-    expect(outline(visibleSidebar(sidebarFor("fanvue", "/growth/vault-pro"), { chatterOnly: true, grantedPages: null, flags: on }))).not.toContain("Vault pro");
+    expect(outline(visibleSidebar(sidebarFor("fanvue", "/growth/vault-pro"), { chatterOnly: true, grantedPages: null, flags: on }))).not.toContain("Vault Pro");
     for (const p of ["/growth/scripts", "/messages-pro", "/growth/vault-pro"]) {
       expect(isPlatformPage("fanvue", p)).toBe(true);
       expect(platformOfPath(p)).toBeNull();

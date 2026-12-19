@@ -17,6 +17,7 @@ from sqlalchemy import select  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import automation_executor as ax  # noqa: E402
 import audiences  # noqa: E402
+import auto_exclude  # noqa: E402
 import automations.lifecycle_messages as lm  # noqa: E402
 import automations.mass_premade  # noqa: E402,F401
 import automations.send_mass_message  # noqa: E402,F401
@@ -47,7 +48,7 @@ account_registry.MIGRATED_MARKER = Path(_TMP.name) / ".migrated"
 _REAL_MAKE_CLIENT = ax._make_client
 _REAL_PACED = ax.of_write_paced
 _REAL_MARK_WELCOMED = send_welcome._mark_welcomed
-_REAL_EXCLUDE_LIST = audiences.ensure_exclude_list
+_REAL_EXCLUDE_LIST = auto_exclude.ensure_exclude_list
 
 
 class _Recorder:
@@ -145,7 +146,7 @@ def _restore() -> None:
     ax._make_client = _REAL_MAKE_CLIENT  # type: ignore[assignment]
     ax.of_write_paced = _REAL_PACED  # type: ignore[assignment]
     send_welcome._mark_welcomed = _REAL_MARK_WELCOMED  # type: ignore[assignment]
-    audiences.ensure_exclude_list = _REAL_EXCLUDE_LIST  # type: ignore[assignment]
+    auto_exclude.ensure_exclude_list = _REAL_EXCLUDE_LIST  # type: ignore[assignment]
 
 
 async def _account(aid: str, *fans: int) -> None:
@@ -496,7 +497,7 @@ def _spy_exclude_list(fake) -> None:
         fake.calls.append(("exclude_list", tuple(sorted(ids))))
         return 4343
 
-    audiences.ensure_exclude_list = record  # type: ignore[assignment]
+    auto_exclude.ensure_exclude_list = record  # type: ignore[assignment]
 
 
 async def _mass_state(aid: str) -> tuple[int, list[str]]:

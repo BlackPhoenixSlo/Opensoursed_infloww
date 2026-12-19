@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { RowMenu, type RowMenuItem } from "@/components/employees/EmployeeModals";
+import { ifConfirm } from "@/components/ui/ifConfirm";
 import { IfButton, IfInput, IfModal, IfSelect, type IfOption } from "@/components/ui/infloww";
 import { useUser } from "@/contexts/UserContext";
 import { GROUPS_KEY, groupsInTreeOrder, useEmployeeGroups, type EmployeeGroup } from "@/lib/employeeGroups";
@@ -79,7 +80,11 @@ export default function GroupTree({ selected, onSelect }: {
       });
       items.push({
         label: "Delete group",
-        onClick: () => del.mutate(group.id),
+        onClick: () => {
+          void ifConfirm("Delete group?", { confirmLabel: "Delete", danger: true }).then((ok) => {
+            if (ok) del.mutate(group.id);
+          });
+        },
         disabled: !empty,
         title: empty ? undefined : "Only a group with no sub-groups and no Employees can be deleted",
         className: "text-[#e05757]",

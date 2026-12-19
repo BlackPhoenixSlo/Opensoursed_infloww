@@ -925,6 +925,55 @@ describe.each([
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("locks document.body scroll with ref-counting and scrollbar compensation", () => {
+    const prevOverflow = document.body.style.overflowY;
+    const prevPad = document.body.style.paddingRight;
+    const clientWidth = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(window.innerWidth - 15);
+    document.body.style.overflowY = "auto";
+    document.body.style.paddingRight = "4px";
+    function Pair() {
+      const [a, setA] = useState(true);
+      const [b, setB] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setA(false)}>Close A</button>
+          <button type="button" onClick={() => setB(false)}>Close B</button>
+          {a && <Modal title="A" onClose={() => setA(false)}><p>a</p></Modal>}
+          {b && <Modal title="B" onClose={() => setB(false)}><p>b</p></Modal>}
+        </>
+      );
+    }
+    try {
+      render(<Pair />);
+      expect(document.body.style.overflowY).toBe("hidden");
+      expect(document.body.style.paddingRight).toBe("19px");
+      fireEvent.click(screen.getByRole("button", { name: "Close B" }));
+      expect(document.body.style.overflowY).toBe("hidden");
+      expect(document.body.style.paddingRight).toBe("19px");
+      fireEvent.click(screen.getByRole("button", { name: "Close A" }));
+      expect(document.body.style.overflowY).toBe("auto");
+      expect(document.body.style.paddingRight).toBe("4px");
+    } finally {
+      clientWidth.mockRestore();
+      document.body.style.overflowY = prevOverflow;
+      document.body.style.paddingRight = prevPad;
+    }
+  });
+
+  it("closes on backdrop click only when maskClosable is true", () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<Modal title="Default" onClose={onClose}><p>body</p></Modal>);
+    const mask = () => screen.getByRole("dialog").parentElement!;
+    fireEvent.click(mask());
+    expect(onClose).not.toHaveBeenCalled();
+
+    rerender(<Modal title="Closable" maskClosable onClose={onClose}><p>body</p></Modal>);
+    fireEvent.click(screen.getByText("body"));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(mask());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
 
 const ACCOUNTS: AccountMeta[] = [

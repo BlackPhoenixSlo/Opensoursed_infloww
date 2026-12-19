@@ -18,7 +18,7 @@ import llm_client
 import tx_rollup
 from llm_client import LLMCapExceeded, LLMError
 from ._prompt_rules import a_or_an
-from ._fan_notes import build_facts_note, facts_from_fan, is_manual_note, note_template, push_nick_and_notes
+from ._fan_notes import ai_note, facts_from_fan, note_template, push_nick_and_notes
 from ._knobs import bool_knob, coerce_ids
 from ._model_pick import resolve_model
 from ._skiplist import load_promo_spam_ids
@@ -334,11 +334,10 @@ async def _sync_of_fan_info(
     nick = build_structured_nickname(ftmp) if push_nick else ""
     if nick == ftmp.custom_nickname or ("/" not in nick and nick == ftmp.of_display_name):
         nick = ""
-    notes = build_facts_note(facts_from_fan(ftmp), max_len=200, short_bio=short_bio, template=template)
     current = str(c.known.get("notes") or "").strip()
-    if is_manual_note(current, c.known.get("applied_notes"), template):
-        notes = ""
-    if notes and notes == current:
+    notes = ai_note(facts_from_fan(ftmp), current=current, applied=c.known.get("applied_notes"),
+                    template=template, max_len=200, short_bio=short_bio)
+    if notes == current:
         notes = ""
     if not nick and not notes:
         return

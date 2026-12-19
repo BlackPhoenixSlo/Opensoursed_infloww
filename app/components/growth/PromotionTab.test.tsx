@@ -499,13 +499,13 @@ describe("Profile promotion's Add fans to list", () => {
   const answer = (name: string, button: "Cancel" | "Confirm") =>
     fireEvent.click(within(dialog(name)).getByRole("button", { name: button }));
 
-  it("sits on Profile promotion under Campaign insights, after Auto-activate", async () => {
+  it("sits on Profile promotion above Campaign insights, after Auto-activate", async () => {
     mount(<PromotionTab accountId="a1" />);
     const row = await screen.findByRole("region", { name: "Add fans to list" });
     const insights = screen.getByRole("region", { name: "Campaign insights" });
     const auto = screen.getByRole("region", { name: "Auto-activate campaign" });
-    expect(insights.compareDocumentPosition(auto) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(auto.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row.compareDocumentPosition(insights) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("offers the custom lists; the switch needs a list; the first pick turns it on with no confirm", async () => {
@@ -633,7 +633,7 @@ describe("PromotionTab Revenue", () => {
     const [a, b] = [...document.querySelectorAll<HTMLElement>("[data-revenue]")];
     expect(a.textContent).toBe("$72from 1 fanSpend/Claim 50.00%AEPS $36");
     expect(b.textContent).toBe("—Spend/Claim —AEPS —");
-    expect(document.querySelector("[data-metrics-updated]")?.textContent).toMatch(/Revenue updated 5 min ago/);
+    expect(document.querySelector("[data-metrics-updated]")?.textContent).toMatch(/Data updated on /);
   });
 });
 

@@ -492,7 +492,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
         </section>
       )}
 
-      <div className={styles.toolbar}>
+      <div className={cn(styles.toolbar, "sticky top-[var(--chrome-top,0px)] z-20 bg-bg")}>
       <div role="tablist" aria-label="Creator reports" className="flex px-4 mb-4">
         {tabs.map((t) => {
           const on = tab === t.key;

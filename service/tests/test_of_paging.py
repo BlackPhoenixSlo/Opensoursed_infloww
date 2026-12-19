@@ -6,6 +6,7 @@ import _harness
 import logging  # noqa: E402
 
 import audiences  # noqa: E402
+import auto_exclude  # noqa: E402
 import of_paging  # noqa: E402
 
 
@@ -202,7 +203,7 @@ def case_resumable_lists_reads_using_account_page():
     import platforms
 
     c = _OnePage({7: {"list": _rows("11"), "hasMore": False}})
-    lists = audiences._ResumableLists(c)
+    lists = auto_exclude._ResumableLists(c)
     with _on_platform("fansly"):
         page = platforms.for_account("aid").list_page
         assert of_paging.list_member_ids(lists, 7, list_page=page, max_pages=3) == ({11}, False)

@@ -408,7 +408,7 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
     expect(rail.textContent).not.toContain("Dashboard");
   });
 
-  it("opens one sidebar group at a time: opening one closes the open one", () => {
+  it("supports multi-open sidebar groups: opening one keeps siblings open", () => {
     desktop();
     pathname = "/analytics/creator-reports";
     render(<AppShell>page</AppShell>);
@@ -418,11 +418,12 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
 
     fireEvent.click(group("Growth"));
     expect(group("Growth")).toHaveAttribute("aria-expanded", "true");
-    expect(group("Analytics")).toHaveAttribute("aria-expanded", "false");
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "true");
 
     fireEvent.click(group("My Automations"));
     expect(group("My Automations")).toHaveAttribute("aria-expanded", "true");
-    expect(group("Growth")).toHaveAttribute("aria-expanded", "false");
+    expect(group("Growth")).toHaveAttribute("aria-expanded", "true");
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "true");
     // Full AI Chat and Welcome chat are My Automations links; the My AI Chatter group and AI rules are not drawn (owner 11-15).
     expect(screen.getByRole("link", { name: "Full AI Chat" })).toHaveAttribute("href", "/full-ai-chatter");
     expect(screen.getByRole("link", { name: "Welcome chat" })).toHaveAttribute("href", "/growth/get-to-know-fans");
@@ -430,10 +431,12 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
     for (const name of ["Auto-reply", "AI rules"]) expect(screen.queryByRole("link", { name })).toBeNull();
 
     fireEvent.click(group("My Automations"));
-    expect(screen.getAllByRole("button", { expanded: true }).map((b) => b.textContent)).not.toContain("My Automations");
+    expect(group("My Automations")).toHaveAttribute("aria-expanded", "false");
+    expect(group("Growth")).toHaveAttribute("aria-expanded", "true");
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("a toggled group does not hide the new page's group after navigation", () => {
+  it("keeps user-opened groups open across navigation and auto-opens the active route's group", () => {
     desktop();
     pathname = "/analytics/creator-reports";
     const { rerender } = render(<AppShell>page</AppShell>);
@@ -449,7 +452,8 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
     pathname = "/growth/auto-mass";
     act(() => rerender(<AppShell>page</AppShell>));
     expect(group("My Automations")).toHaveAttribute("aria-expanded", "true");
-    expect(group("Growth")).toHaveAttribute("aria-expanded", "false");
+    expect(group("Growth")).toHaveAttribute("aria-expanded", "true");
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "true");
   });
 });
 
@@ -501,6 +505,19 @@ describe("AppShell on OF Manager from lg up: Infloww's icon rail", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("dismisses a click-opened RailGroup flyout on outside pointerdown without closing on inside pointerdown", () => {
+    desktop();
+    pathname = "/of-manager/home";
+    render(<AppShell>page</AppShell>);
+    const group = screen.getByRole("button", { name: "OF Manager" });
+    fireEvent.click(group);
+    const menu = screen.getByRole("menu", { name: "OF Manager" });
+    fireEvent.pointerDown(screen.getByRole("menuitem", { name: "Vault" }));
+    expect(menu).toBeInTheDocument();
+    fireEvent.pointerDown(main());
+    expect(screen.queryByRole("menu", { name: "OF Manager" })).toBeNull();
   });
 
   it("opens a single-option flyout on hover for standalone rail links (e.g. Vault Pro) without a native title tooltip", () => {

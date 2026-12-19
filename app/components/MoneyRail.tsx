@@ -7,7 +7,7 @@ import { BELOW_LG, PHONE } from "@/hooks/useIsDesktop";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useRailSettings } from "@/hooks/useRailSettings";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { parseSurfaces, railVisibleOn, surfaceOf } from "@/lib/moneyRailStorage";
+import { onMessagesProSurface, parseSurfaces, railVisibleOn, surfaceOf } from "@/lib/moneyRailStorage";
 
 const railPanel = lazyModule(() => import("./MoneyRailPanel"));
 
@@ -41,7 +41,7 @@ export function MoneyRailRestoreButton() {
 // Gate must be a mount, not a flag in the panel: hooks can't be conditional, so a self-hiding panel would still fire its ~14 OF reads on every route.
 export function MoneyRail() {
   const surface = surfaceOf(usePathname());
-  const narrow = useMediaQuery(surface === "inbox" || surface === "popup" ? BELOW_LG : PHONE);
+  const narrow = useMediaQuery(onMessagesProSurface(surface) ? BELOW_LG : PHONE);
   const { settings, commit } = useRailSettings();
   const show = !narrow && !!settings && railVisibleOn(settings, surface);
   const panel = useLazyModule(railPanel, show);

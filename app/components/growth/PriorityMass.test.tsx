@@ -455,7 +455,7 @@ describe("PriorityMassComposer — all Creators fan-out", () => {
 describe("PriorityMassComposer — Save per-model settings", () => {
   it("Save PUTs priority settings and keeps the modal open", async () => {
     mount();
-    const saveBtn = screen.getByRole("button", { name: "Save" });
+    const saveBtn = screen.getByRole("button", { name: "Save Draft" });
     await waitFor(() => expect(saveBtn).toBeEnabled());
     fireEvent.click(box("VIP", 0));
     fireEvent.click(saveBtn);
@@ -468,14 +468,14 @@ describe("PriorityMassComposer — Save per-model settings", () => {
     expect(relay.post).not.toHaveBeenCalled();
   });
 
-  it("loads saved priority settings on open instead of default MASSDMEXCLUDE", async () => {
+  it("loads saved priority settings on open instead of default MASSDMEXCLUDE and drops stale IDs", async () => {
     (relay.get as Mock).mockImplementation((path: string) => {
       if (path.startsWith("/api/of/v2/lists")) return lists;
       if (path.startsWith("/admin/mass-composer-settings")) {
         return Promise.resolve({
           account_id: ACCOUNT,
           kind: "priority",
-          settings: { includes: ["501"], excludes: ["fans"] },
+          settings: { includes: ["501", "999-deleted"], excludes: ["fans", "888-deleted"] },
           updated_at: "2026-12-19T12:00:00",
         });
       }
@@ -484,5 +484,35 @@ describe("PriorityMassComposer — Save per-model settings", () => {
     mount();
     await waitFor(() => expect(box("VIP", 0)).toBeChecked());
     expect(box("MASSDMEXCLUDE", 1)).not.toBeChecked();
+    expect(box("All fans", 1)).toBeChecked();
+    const body = await sentBody();
+    expect(body.user_lists).toEqual(["501"]);
+    expect(body.excluded_user_lists).toEqual(["fans"]);
+  });
+
+  it("settings GET failure blocks Publish and Save Draft and shows an error instead of falling back", async () => {
+    (relay.get as Mock).mockImplementation((path: string) => {
+      if (path.startsWith("/api/of/v2/lists")) return lists;
+      if (path.startsWith("/admin/mass-composer-settings")) return Promise.reject(new Error("500"));
+      return Promise.reject(new Error(`unexpected GET ${path}`));
+    });
+    mount();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load the Creator's saved settings"));
+    expect(send()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save Draft" })).toBeDisabled();
+    expect(box("MASSDMEXCLUDE", 1)).not.toBeChecked();
+  });
+
+  it("does not show LISTS_LOADING on Publish while saving a seeded form", async () => {
+    let resolveSave!: (v: unknown) => void;
+    (relay.put as Mock).mockImplementationOnce(() => new Promise((r) => { resolveSave = r; }));
+    mount();
+    const saveBtn = screen.getByRole("button", { name: "Save Draft" });
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(send()).toBeDisabled());
+    expect(send().getAttribute("title")).toBeNull();
+    resolveSave({ account_id: ACCOUNT, kind: "priority", settings: {}, updated_at: "2026-12-19T12:00:00" });
+    await waitFor(() => expect(send()).toBeEnabled());
   });
 });

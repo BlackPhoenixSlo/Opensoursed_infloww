@@ -10,6 +10,8 @@ export const SURFACE_VALUES = ["inbox", "popup", "group", "other"] as const;
 
 export type Surface = (typeof SURFACE_VALUES)[number];
 
+export const onMessagesProSurface = (s: Surface) => s === "inbox" || s === "popup";
+
 export function surfaceOf(pathname: string | null): Surface {
   if (pathname?.startsWith("/group")) return "group";
   if (pathname === "/messages-pro" || (pathname !== null && POPOUT_MODE_ROUTES.has(pathname))) return "inbox";

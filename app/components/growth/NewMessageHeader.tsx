@@ -9,28 +9,41 @@ import { ifConfirm } from "@/components/ui/ifConfirm";
 import { IF_FIELD, Listbox } from "@/components/ui/ifSelect";
 import { IfEditorHeader, type EditorAction } from "@/components/ui/infloww";
 
-import type { NewMessageType } from "./newMessageView";
+import {
+  AUTOMATED_MESSAGE_TYPES, type AutomatedMessageType, type NewMessageType,
+} from "./newMessageView";
 import { SM, SM_TRIGGERS } from "./smartMessagesControls";
 
 export interface NewMessageNav {
   types: readonly NewMessageType[];
   onType: (to: NewMessageType, accountId: string | null) => void;
+  onAccount?: (accountId: string | null) => void;
   onBack: () => void;
 }
+
+const AUTOMATED_ICON = {
+  Nudge: Zap,
+  "Delayed welcome": UserPlus,
+  Purchased: ShoppingBag,
+  "Nearing expiry": Clock,
+  Expired: UserX,
+  Resubscribe: RefreshCw,
+  Birthday: Cake,
+} as const satisfies Record<AutomatedMessageType, LucideIcon>;
+
+const TRIGGER_CARD_LABEL = new Map<AutomatedMessageType, string>(
+  SM_TRIGGERS
+    .filter((t): t is Extract<(typeof SM_TRIGGERS)[number], { card: object }> => t.card !== null)
+    .map((t) => [t.label, t.card.label]),
+);
 
 const TYPE: Record<NewMessageType, { label: string; Icon: LucideIcon; separatorBefore?: boolean }> = {
   priority: { label: SM.cardPriority.label, Icon: MessageCircleWarning },
   standard: { label: SM.cardOf.label, Icon: Megaphone, separatorBefore: true },
-  [SM_TRIGGERS[0].label]: { label: SM_TRIGGERS[0].card.label, Icon: Zap },
-  [SM_TRIGGERS[1].label]: { label: SM_TRIGGERS[1].card.label, Icon: UserPlus },
-  [SM_TRIGGERS[2].label]: { label: SM_TRIGGERS[2].card.label, Icon: ShoppingBag },
-  [SM_TRIGGERS[3].label]: { label: SM_TRIGGERS[3].card.label, Icon: Clock },
-  [SM_TRIGGERS[4].label]: { label: SM_TRIGGERS[4].card.label, Icon: UserX },
-  [SM_TRIGGERS[5].label]: { label: SM_TRIGGERS[5].card.label, Icon: RefreshCw },
-  [SM_TRIGGERS[6].label]: { label: SM_TRIGGERS[6].card.label, Icon: Cake },
+  ...(Object.fromEntries(
+    AUTOMATED_MESSAGE_TYPES.map((t) => [t, { label: TRIGGER_CARD_LABEL.get(t) ?? t, Icon: AUTOMATED_ICON[t] }]),
+  ) as Record<AutomatedMessageType, { label: string; Icon: LucideIcon }>),
 };
-
-const SAVE: EditorAction = { label: "Save", onClick: () => {}, disabled: true, disabledReason: "not wired" };
 
 export function NewMessageTypeSelect({
   type, nav, accountId, touched, sent = false, busy,
@@ -64,7 +77,10 @@ export function NewMessageTypeSelect({
         };
       })}
       onChange={(to) => void onType(to)}
-      renderValue={(o) => <span className="flex items-center gap-2">{o?.label}</span>}
+      renderValue={(o) => {
+        const { label, Icon } = TYPE[type];
+        return <span className="flex items-center gap-2">{o?.label ?? <><Icon aria-hidden className="h-4 w-4 shrink-0" />{label}</>}</span>;
+      }}
       triggerClassName={`${IF_FIELD} h-8 px-[11px] font-normal`}
       menuClassName="border border-border bg-panel"
     />
@@ -72,7 +88,7 @@ export function NewMessageTypeSelect({
 }
 
 export function NewMessageHeader({
-  type, nav, onClose, accountId, touched, sent = false, busy, save = SAVE, publish, extra, error,
+  type, nav, onClose, accountId, touched, sent = false, busy, save, publish, extra, error,
 }: {
   type: NewMessageType;
   nav?: NewMessageNav;
@@ -81,7 +97,7 @@ export function NewMessageHeader({
   touched: boolean;
   sent?: boolean;
   busy: boolean;
-  save?: EditorAction;
+  save: EditorAction;
   publish: EditorAction;
   extra?: ReactNode;
   error?: string | null;

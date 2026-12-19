@@ -1054,6 +1054,25 @@ def case_a_denied_mass_message_refuses_starting_or_resuming_a_priority_mass_run(
         _reset()
 
 
+def case_a_denied_mass_message_refuses_saving_mass_composer_settings_and_keeps_reads_open():
+    url = f"/admin/mass-composer-settings?account_id={IDS['creator_a']}"
+    body = {"kind": "standard", "settings": {"includes": ["fans"]}}
+    refused = {"detail": "Your role does not allow Send or unsend mass messages"}
+    try:
+        role_denied = _role("role-pro-nomass", {**_only("/messages-pro"), "/messages-pro#mass-message": False})
+        _roles(OWNER_A, True, {EMP_A: "role-pro-nomass"}, role_denied)
+        r = CHATTER_A.put(url, json=body)
+        assert r.status_code == 403 and r.json() == refused, f"{r.status_code} {r.text}"
+        assert CHATTER_A.get(f"{url}&kind=standard").status_code == 200
+
+        role_allowed = _role("role-pro-mass", _only("/messages-pro"))
+        _roles(OWNER_A, True, {EMP_A: "role-pro-mass"}, role_allowed)
+        r2 = CHATTER_A.put(url, json=body)
+        assert r2.status_code == 200, f"{r2.status_code} {r2.text}"
+    finally:
+        _reset()
+
+
 def case_an_export_action_refuses_the_csv_form_only():
     role = _role("role-sr", {**_only("/analytics/sales-records"), "/analytics/sales-records#export": False})
     _roles(OWNER_A, True, {EMP_A: "role-sr"}, role)
@@ -1169,6 +1188,8 @@ def case_each_actions_alternate_routes_map_to_it():
             ("POST", "/api/of/v2/messages/queue", "mass-message"),
             ("POST", "/admin/priority-mass/runs", "mass-message"),
             ("POST", "/admin/priority-mass/runs/9/resume", "mass-message"),
+            ("PUT", "/admin/mass-composer-settings", "mass-message"),
+            ("GET", "/admin/mass-composer-settings", None),
             ("POST", "/admin/priority-mass/runs/9/cancel", None),
             ("DELETE", "/api/of/v2/campaigns/9", "delete-link"),
             ("DELETE", "/api/of/v2/trials/9", "delete-link"),

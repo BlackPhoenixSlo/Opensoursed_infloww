@@ -16,14 +16,22 @@ import {
   allPages, assignedRole, isBuiltIn, withBuiltIns, type RolesBlob,
 } from "@/lib/roles";
 import { IF_MODAL_BOX, IF_MODAL_MASK } from "@/components/ui/ifModal";
+import { IfButton, IfInput, IfSelect, type IfOption } from "@/components/ui/infloww";
 import { cn } from "@/lib/utils";
 import { ifAlert, ifConfirm } from "@/components/ui/ifConfirm";
 
 const ENFORCE = "Enforce role permissions";
 
 const COLUMNS: TableColumn[] = [
-  "Name", { label: "Description", className: "hidden sm:table-cell" }, "Status",
+  "Role", { label: "Description", className: "hidden sm:table-cell" }, "Status",
   "Operations",
+];
+
+type StatusFilter = "" | "active" | "inactive";
+const STATUS_OPTIONS: IfOption<StatusFilter>[] = [
+  { value: "", label: "All statuses" },
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
 ];
 
 const BUILT_IN_DESCRIPTIONS: Record<string, string> = {
@@ -105,9 +113,18 @@ export default function RoleSettingsTab() {
   const [modal, setModal] = useState<{ role?: PermissionRole } | null>(null);
   const close = () => setModal(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [roleSearch, setRoleSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("");
   const editRole = roles.find((r) => r.id === editing);
   const { query: rosterQuery, rows: employees } = useRoster({ includeDisabled: false });
   const assignments = blob.value.assignments ?? {};
+  const needle = roleSearch.trim().toLowerCase();
+  const visibleRoles = roles.filter((r) => {
+    if (needle && !r.name.toLowerCase().includes(needle)) return false;
+    if (statusFilter === "active" && isOff(r)) return false;
+    if (statusFilter === "inactive" && !isOff(r)) return false;
+    return true;
+  });
 
   const pageless = employees.filter((e) => {
     const role = assignedRole(roles, { [String(e.id)]: DEFAULT_ROLE, ...assignments }, e.id);
@@ -157,11 +174,11 @@ export default function RoleSettingsTab() {
 
   const operations = (r: PermissionRole) => (
     <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-4">
+      <button type="button" className={OPERATION} disabled={!blob.loaded} onClick={() => setEditing(r.id)}>
+        Set permissions
+      </button>
       <button type="button" className={OPERATION} disabled={!blob.loaded} onClick={() => setModal({ role: r })}>
         Edit
-      </button>
-      <button type="button" className={OPERATION} disabled={!blob.loaded} onClick={() => setEditing(r.id)}>
-        Set Permissions
       </button>
       {!isBuiltIn(r.id) && (
         <button type="button" className={DELETE} disabled={!blob.loaded} onClick={() => removeRole(r)}>
@@ -175,7 +192,7 @@ export default function RoleSettingsTab() {
     <Dialog.Root open={modal !== null} onOpenChange={(open) => setModal(open ? {} : null)}>
       <Dialog.Trigger asChild>
         <button type="button" className={IF_BTN_PRIMARY} disabled={!blob.loaded}>
-          + Add Role
+          Add role
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
@@ -253,8 +270,36 @@ export default function RoleSettingsTab() {
         )}
       </div>
       <TableBlock title="Roles">
+        <div className="mb-4 flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-[14px] text-fg-dim">
+            By role:
+            <IfInput
+              search
+              aria-label="By role"
+              placeholder="Role name"
+              value={roleSearch}
+              onChange={(e) => setRoleSearch(e.target.value)}
+              onClear={() => setRoleSearch("")}
+              className="w-[180px]"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-[14px] text-fg-dim">
+            By status:
+            <IfSelect
+              aria-label="By status"
+              placeholder="All statuses"
+              value={statusFilter || null}
+              options={STATUS_OPTIONS}
+              onChange={(v) => setStatusFilter(v)}
+              className="w-[150px]"
+            />
+          </label>
+          {(roleSearch || statusFilter) && (
+            <IfButton onClick={() => { setRoleSearch(""); setStatusFilter(""); }}>Reset</IfButton>
+          )}
+        </div>
         <SettingsTable aria-label="Roles" columns={COLUMNS}>
-          {roles.map((r) => (
+          {visibleRoles.map((r) => (
             <tr key={r.id} className={TABLE_ROW}>
               <td className={TABLE_CELL}>{r.name}</td>
               <td className={cn(TABLE_CELL, "hidden sm:table-cell text-[var(--if-fg-2)]")}>{roleDescription(r)}</td>

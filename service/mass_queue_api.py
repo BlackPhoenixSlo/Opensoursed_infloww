@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import logging
 import time
 from collections.abc import Awaitable
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 import mass_queue_decide
 import platforms
 import send_ops
+from auth import assert_account_owned
 from automations.send_mass_decide import audience_filter_json, echoed_of
 from relay_host import (
     get_client as _get_client,
@@ -53,7 +55,8 @@ def _reserve_send(key: tuple[str, str]) -> None:
 
 @contextlib.asynccontextmanager
 async def _exclude_list_held(account_id: str, excluded_users: list[int], claim: send_ops.Claim | None):
-    from audiences import broadcast_lock, ensure_exclude_list
+    from audiences import broadcast_lock
+    from auto_exclude import ensure_exclude_list
     async with broadcast_lock(account_id):
         yield await ensure_exclude_list(account_id, excluded_users, client=_get_client(), claim=claim)
 
@@ -274,7 +277,8 @@ def _mass_digest_body(body: _MassScheduleBody) -> dict[str, Any]:
 
 
 async def _resolve_audience(aid: str, body: _MassScheduleBody) -> dict:
-    from audiences import MASSDMEXCLUDE_LIST, AudienceUnknown, resolve_mass_audience, vault_media_ids
+    from audiences import MASSDMEXCLUDE_LIST, AudienceUnknown, resolve_mass_audience
+    from mass_excludes import vault_media_ids
     thresholds = body.has_thresholds()
     online_now = bool(body.online_only or (body.filters or {}).get("online"))
     open_audience = not thresholds and bool(body.user_lists or body.online_only or body.filters)
@@ -362,6 +366,9 @@ async def of_send_or_schedule_mass(
         refuse_if_platform_lacks(aid, "send_mass_message", "mass message")
     if body.expired_over_days:
         raise_if_refused(platforms.lack_refusal(aid, platforms.Lack.LAPSE_DETECTION), "'Expired over' filter",
+                         account_id=aid)
+    if body.exclude_viewed_media or body.exclude_unread or body.exclude_creators:
+        raise_if_refused(platforms.lack_refusal(aid, platforms.Lack.ONLINE_SUBSCRIBERS), "'Exclude' filters",
                          account_id=aid)
     claim = None
     key = _send_key(aid, body)
@@ -475,6 +482,24 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
         except AudienceUnknown as e:
             raise HTTPException(422, str(e))
         _listed_out = _kept - len(set(body.user_ids))
+    elif (not _thresholds and not list_broadcast and body.excluded_user_lists
+            and (body.user_lists or body.online_only or body.filters)):
+        from audiences import BROADCAST_LISTS, resolve_builtin_exclude_lists
+        _builtin_excl = {str(n).strip().lower() for n in body.excluded_user_lists} & set(BROADCAST_LISTS)
+        if _builtin_excl:
+            body.user_lists = [u for u in body.user_lists if str(u).strip().lower() not in _builtin_excl]
+            if body.user_ids or body.user_lists or body.online_only or body.filters:
+                try:
+                    body.excluded_user_lists, _builtin_ids = await resolve_builtin_exclude_lists(
+                        _get_client(), body.excluded_user_lists, account_id=_aid)
+                except AudienceUnknown as e:
+                    raise HTTPException(422, str(e))
+                if _builtin_ids:
+                    body.excluded_users = sorted(set(body.excluded_users) | _builtin_ids)
+                    body.user_ids = mass_queue_decide.strip_excluded(body.user_ids, body.excluded_users)
+            else:
+                body.excluded_user_lists = [
+                    n for n in body.excluded_user_lists if str(n).strip().lower() not in _builtin_excl]
     # What OF does with an empty audience is unknown: fail closed with 422.
     if (not (body.user_ids or body.user_lists or body.online_only or body.filters)
             or (body.require_recipients and not body.user_lists and not body.user_ids)):
@@ -735,20 +760,22 @@ class _ComposerSettingsBody(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
 
 
+def _composer_settings_aid(account_id: str) -> str:
+    aid = account_id.strip()
+    if not aid:
+        raise HTTPException(400, {"error": "account_id_required"})
+    return aid
+
+
 @router.get("/admin/mass-composer-settings")
 async def get_mass_composer_settings(
-    request: Request,
     kind: _ComposerKind = Query(...),
-    account_id: str | None = Query(None),
+    account_id: str = Query(...),
 ):
-    import json
-    from auth import assert_account_owned
     from db.engine import get_session
     from db.models import MassComposerSetting
 
-    aid = (account_id or request.headers.get("x-account-id") or "").strip()
-    if not aid:
-        raise HTTPException(400, {"error": "account_id_required"})
+    aid = _composer_settings_aid(account_id)
     assert_account_owned(aid)
     async with get_session() as s:
         row = await s.get(MassComposerSetting, (aid, kind))
@@ -770,31 +797,30 @@ async def get_mass_composer_settings(
 
 @router.put("/admin/mass-composer-settings")
 async def put_mass_composer_settings(
-    request: Request,
     body: _ComposerSettingsBody = Body(...),
-    account_id: str | None = Query(None),
+    account_id: str = Query(...),
 ):
-    import json
-    from auth import assert_account_owned
     from db.engine import get_session
     from db.models import MassComposerSetting
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-    aid = (account_id or request.headers.get("x-account-id") or "").strip()
-    if not aid:
-        raise HTTPException(400, {"error": "account_id_required"})
+    aid = _composer_settings_aid(account_id)
     assert_account_owned(aid)
     raw = json.dumps(body.settings, separators=(",", ":"))
     if len(raw.encode("utf-8")) > _COMPOSER_SETTINGS_MAX_BYTES:
         raise HTTPException(422, "Settings payload too large")
     now = datetime.utcnow()
+    stmt = sqlite_insert(MassComposerSetting).values(
+        account_id=aid,
+        kind=body.kind,
+        settings_json=raw,
+        updated_at=now,
+    ).on_conflict_do_update(
+        index_elements=["account_id", "kind"],
+        set_={"settings_json": raw, "updated_at": now},
+    )
     async with get_session() as s:
-        row = await s.get(MassComposerSetting, (aid, body.kind))
-        if row is None:
-            row = MassComposerSetting(account_id=aid, kind=body.kind, settings_json=raw, updated_at=now)
-            s.add(row)
-        else:
-            row.settings_json = raw
-            row.updated_at = now
+        await s.execute(stmt)
         await s.commit()
     return {
         "account_id": aid,

@@ -145,3 +145,8 @@ export function listDropReducer(state: ListDropState, action: ListDropAction): L
     ? { ...state, pending }
     : { ...state, pending, error: `Could not remove from ${action.name}: ${action.message}` };
 }
+
+const NO_DROP: Pick<ListDropState, "pending" | "error"> = { pending: {}, error: null };
+
+export const listDropFor = (s: ListDropState, fanKey: string): Pick<ListDropState, "pending" | "error"> =>
+  s.fanKey === fanKey ? s : NO_DROP;

@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { pushNotice } from "@/lib/notices";
 import { relay } from "@/lib/relay";
 
+import type { StandardFilterSettings } from "./massMessageReducer";
+
 export type MassComposerKind = "standard" | "priority";
 
 export interface PriorityMassSettings {
@@ -10,24 +12,10 @@ export interface PriorityMassSettings {
   excludes: string[];
 }
 
-export interface StandardMassSettings extends PriorityMassSettings {
+export type StandardMassSettings = PriorityMassSettings & {
   smartInclude: number[];
   smartExclude: number[];
-  onlineOnly: boolean;
-  unreadLimit: string;
-  recentChatHours: string;
-  recentChatLimit: string;
-  recentSentOn: boolean;
-  recentSentDays: string;
-  excludeRepliedHours: string;
-  excludeInboundHours: string;
-  unsendAfterHours: string;
-  minTotalSpent: string;
-  minTipped: string;
-  subscribedOverMonths: string;
-  expiredOverDays: string;
-  funnelId: number | null;
-}
+} & StandardFilterSettings;
 
 export interface MassComposerSettingsResp<T> {
   account_id: string;
@@ -37,6 +25,8 @@ export interface MassComposerSettingsResp<T> {
 }
 
 export const SETTINGS_SAVED_NOTICE = "Settings saved — next time you open this for this Creator, they will load automatically";
+export const SETTINGS_FAILED = "Couldn't load the Creator's saved settings — reopen to retry";
+export const SETTINGS_LOADING = "Loading the Creator's saved settings…";
 
 export const massComposerSettingsKey = (accountId: string | null, kind: MassComposerKind) =>
   ["mass-composer-settings", accountId ?? "", kind] as const;

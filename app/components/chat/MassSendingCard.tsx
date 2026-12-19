@@ -11,7 +11,7 @@ import { useIfConfirm } from "@/hooks/useIfConfirm";
 import { cancelMassMessage, useMassQueueProgress, type MassQueueSending } from "@/hooks/useMassMessages";
 import { fmtAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { canAsk, dismissals, INITIAL_UNSEND, unsendReducer } from "./massSendingCardState";
+import { canAsk, dismissals, groupSummary, INITIAL_UNSEND, unsendReducer } from "./massSendingCardState";
 
 export function MassSendingCards({ accountIds }: { accountIds: readonly string[] }) {
   const { sending, dispatch } = useMassQueueProgress(accountIds);
@@ -19,11 +19,11 @@ export function MassSendingCards({ accountIds }: { accountIds: readonly string[]
   const [unsend, act] = useReducer(unsendReducer, INITIAL_UNSEND);
   const { ask, modal } = useIfConfirm();
   const [now, setNow] = useState(() => Date.now());
-  const [expanded, setExpanded] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const ticking = sending.length > 0;
   const grouped = sending.length > 1;
-  const open = grouped && expanded;
+  if (!grouped && unsend.expanded) act({ type: "ungrouped" });
+  const open = grouped && unsend.expanded;
 
   useEffect(() => {
     if (!ticking) return;
@@ -39,18 +39,12 @@ export function MassSendingCards({ accountIds }: { accountIds: readonly string[]
   }, [sending, unsend, dispatch]);
 
   useEffect(() => {
-    if (!grouped && expanded) setExpanded(false);
-  }, [grouped, expanded]);
-
-  useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (unsend.asking !== null) return;
-      if (!wrapRef.current?.contains(e.target as Node)) setExpanded(false);
+      if (!wrapRef.current?.contains(e.target as Node)) act({ type: "collapsed" });
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (unsend.asking !== null) return;
-      if (e.key === "Escape") setExpanded(false);
+      if (e.key === "Escape") act({ type: "collapsed" });
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -58,7 +52,7 @@ export function MassSendingCards({ accountIds }: { accountIds: readonly string[]
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, unsend.asking]);
+  }, [open]);
 
   const startUnsend = async ({ queueId, accountId }: MassQueueSending, name: string) => {
     if (!canAsk(unsend, queueId)) return;
@@ -102,7 +96,7 @@ export function MassSendingCards({ accountIds }: { accountIds: readonly string[]
           sending={sending}
           now={now}
           open={open}
-          onToggle={() => setExpanded((v) => !v)}
+          onToggle={() => act({ type: "toggled" })}
         />
       )}
       {open && (
@@ -135,29 +129,15 @@ function MassSendingGroupSummary({ sending, now, open, onToggle }: {
   open: boolean;
   onToggle: () => void;
 }) {
-  const inProgress = sending.filter((q) => !q.done).length;
-  const doneCount = sending.length - inProgress;
   const newestAt = Math.max(...sending.map((q) => q.startedAt));
-  const totalKnown = sending.reduce((sum, q) => sum + (q.total ?? 0), 0);
-
-  const headline = inProgress === sending.length
-    ? `${sending.length} messages sending`
-    : inProgress === 0
-      ? `${sending.length} messages sent`
-      : `${sending.length} mass messages`;
-
-  const subline = inProgress === sending.length
-    ? (totalKnown > 0 ? `${totalKnown} people · In progress…` : "In progress…")
-    : inProgress === 0
-      ? (totalKnown > 0 ? `${totalKnown} people · Sent` : "Sent")
-      : `${inProgress} in progress · ${doneCount} sent`;
+  const { headline, subline } = groupSummary(sending);
 
   return (
     <button
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className="w-full rounded-lg bg-bg-elev-2 px-3 py-2.5 text-left text-[13px] leading-[1.4] transition-colors hover:bg-bg-elev-3"
+      className="w-full rounded-lg bg-bg-elev-2 px-3 py-2.5 text-left text-[13px] leading-[1.4] transition-colors hover:bg-bg-elev-2/80"
     >
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">

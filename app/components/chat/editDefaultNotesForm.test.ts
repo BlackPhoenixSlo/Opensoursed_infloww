@@ -21,6 +21,8 @@ describe("splitLabels", () => {
     ["unknown labels are the chatter's", "Age:\nOthers:\nJOB:", ["Age", "JOB"], ["Others"]],
     ["a second alias of the same fact is the chatter's", "Job:\nWork:", ["Job"], ["Work"]],
     ["blank lines and lines without a colon", "\nJob:\nfree text\n  \n", ["Job"], ["free text"]],
+    ["a repeated label is one line", "Job:\njob:\nOthers:\nOthers:", ["Job"], ["Others"]],
+    ["a label without a colon is the chatter's", "Notes\nAge", ["Age"], ["Notes"]],
     ["empty box", "", [], []],
   ])("%s", (_n, text, ai, you) => {
     expect(splitLabels(text, ALIASES)).toEqual({ ai, you });
@@ -40,7 +42,10 @@ describe("labelsLength / canSubmit / buildPayload", () => {
     ["  \n ", false],
   ])("canSubmit(%j) = %s", (text, ok) => expect(canSubmit({ text })).toBe(ok));
 
-  it("buildPayload trims the layout", () => {
-    expect(buildPayload({ text: "\nAge:\nJob:\n\n" })).toEqual({ default_fan_note: "Age:\nJob:" });
+  it.each([
+    ["trims the layout", "\nAge:\nJob:\n\n", "Age:\nJob:"],
+    ["the built-in layout is stored as unset", "Recent:\nJob:\n", ""],
+  ])("buildPayload %s", (_n, text, saved) => {
+    expect(buildPayload({ text }, "Recent:\nJob:")).toEqual({ default_fan_note: saved });
   });
 });

@@ -2,6 +2,7 @@
 
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { ChartTooltip, useChartHover } from "@/components/stats/ChartTooltip";
 import { fmtCents } from "@/lib/format";
 
 export type Gran = "hour" | "day" | "week" | "month";
@@ -133,6 +134,7 @@ export function LineChart({
   legend?: boolean;
 }) {
   const [ref, W] = useChartWidth();
+  const hover = useChartHover<number>();
   const H = height;
   const f = plotFrame(W, H);
   const n = labels.length;
@@ -141,14 +143,28 @@ export function LineChart({
   const xAt = (i: number) => (n <= 1 ? (f.L + f.R) / 2 : f.L + (i / (n - 1)) * (f.R - f.L));
   const yAt = (v: number) => f.B - (v / max) * (f.B - f.T);
   const slot = (f.R - f.L) / Math.max(1, n - 1);
+  const active = hover.active !== null && lines && lines.length > 0 && hover.active < n ? hover.active : null;
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative" {...hover.containerProps}>
       {lines && lines.length === 0 && empty}
       <ChartMessage message={lines ? "" : message} title={messageTitle} />
       <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} className="block">
         {!lines ? <BlankChart W={W} H={H} /> : (
           <>
             <ChartAxes W={W} H={H} max={max} labels={labels} xAt={xAt} fmt={fmt} />
+            {active !== null && (
+              <line
+                data-testid="chart-guide"
+                x1={xAt(active)}
+                x2={xAt(active)}
+                y1={f.T}
+                y2={f.B}
+                strokeWidth={1}
+                strokeDasharray="3 3"
+                style={{ stroke: "var(--color-border-strong, var(--color-border))" }}
+                pointerEvents="none"
+              />
+            )}
             {lines.map((l, k) => {
               const d = linePaths(l.values, (i) => `${xAt(i).toFixed(2)},${yAt(l.values[i]).toFixed(2)}`, partial);
               return (
@@ -159,19 +175,60 @@ export function LineChart({
                     <path data-partial d={d.dashed} fill="none" stroke={l.color} strokeWidth={2} strokeDasharray="4 4"
                       aria-hidden />
                   )}
+                  {active !== null && (
+                    <circle
+                      cx={xAt(active)}
+                      cy={yAt(l.values[active] ?? 0)}
+                      r={4.5}
+                      fill="white"
+                      stroke={l.color}
+                      strokeWidth={2}
+                      pointerEvents="none"
+                    />
+                  )}
                 </Fragment>
               );
             })}
-            {labels.map((label, i) => (
-              <rect key={i} data-testid="chart-hover" x={xAt(i) - slot / 2} y={f.T} width={Math.max(slot, 1)}
-                height={f.B - f.T} fill="transparent">
-                <title>{[partial?.[i] ? `${label} (${partial[i]})` : label,
-                  ...lines.map((l) => `${l.name}: ${valueFmt(l.values[i] ?? 0)}`)].join("\n")}</title>
-              </rect>
-            ))}
+            {labels.map((label, i) => {
+              const header = partial?.[i] ? `${label} (${partial[i]})` : label;
+              const tip = [header, ...lines.map((l) => `${l.name}: ${valueFmt(l.values[i] ?? 0)}`)].join("\n");
+              return (
+                <rect
+                  key={i}
+                  data-testid="chart-hover"
+                  x={xAt(i) - slot / 2}
+                  y={f.T}
+                  width={Math.max(slot, 1)}
+                  height={f.B - f.T}
+                  fill="transparent"
+                  aria-label={tip}
+                  className="outline-none"
+                  {...hover.bind(i)}
+                >
+                  <title>{tip}</title>
+                </rect>
+              );
+            })}
           </>
         )}
       </svg>
+      {active !== null && lines && (
+        <ChartTooltip
+          x={xAt(active)}
+          y={Math.min(...lines.map((l) => yAt(l.values[active] ?? 0)))}
+          width={W}
+          height={H}
+          tipHeight={Math.max(64, 32 + lines.length * 20)}
+        >
+          <div className="font-medium">{partial?.[active] ? `${labels[active]} (${partial[active]})` : labels[active]}</div>
+          {lines.map((l, k) => (
+            <div key={k} className="flex items-center gap-1.5">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: l.color }} aria-hidden />
+              <span>{`${l.name}: ${valueFmt(l.values[active] ?? 0)}`}</span>
+            </div>
+          ))}
+        </ChartTooltip>
+      )}
       {legend && lines && lines.length > 0 && (
         <ul className="flex flex-wrap justify-center gap-4 mt-1 text-xs" style={{ color: "var(--color-fg-dim)" }}>
           {lines.map((l, k) => (

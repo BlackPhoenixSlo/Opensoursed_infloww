@@ -14,6 +14,7 @@ export interface EditorState {
   savingAt: number | null;
   running: EditorRun | null;
   savedAt: number | null;
+  savedTime: number | null;
   pendingSwitch: EditorTarget | null;
   discarded: EditorPlace | null;
   closed: boolean;
@@ -22,7 +23,7 @@ export interface EditorState {
 export type EditorAction =
   | { type: "touch" }
   | { type: "saveStart"; run: EditorRun }
-  | { type: "saved" }
+  | { type: "saved"; at?: number }
   | { type: "saveFailed" }
   | { type: "switch"; to: EditorTarget }
   | { type: "close" }
@@ -30,7 +31,7 @@ export type EditorAction =
   | { type: "cancel" };
 
 export const initAutomatedEditor = (trigger: WiredTrigger, accountId: string | null): EditorState => ({
-  trigger, accountId, edits: 0, cleanAt: 0, savingAt: null, running: null, savedAt: null, pendingSwitch: null,
+  trigger, accountId, edits: 0, cleanAt: 0, savingAt: null, running: null, savedAt: null, savedTime: null, pendingSwitch: null,
   discarded: null, closed: false,
 });
 
@@ -60,9 +61,9 @@ export function automatedEditorReducer(s: EditorState, a: EditorAction): EditorS
       if (s.savingAt === null) return s;
       return s.running === "turnOff"
         ? { ...s, savingAt: null, running: null }
-        : { ...s, cleanAt: s.savingAt, savedAt: s.savingAt, savingAt: null, running: null };
+        : { ...s, cleanAt: s.savingAt, savedAt: s.savingAt, savedTime: a.at ?? null, savingAt: null, running: null };
     case "saveFailed":
-      return { ...s, savingAt: null, running: null, savedAt: null };
+      return { ...s, savingAt: null, running: null, savedAt: null, savedTime: null };
     case "switch":
       return s.savingAt !== null || !moves(s, a.to) ? s : leave(s, a.to);
     case "close":

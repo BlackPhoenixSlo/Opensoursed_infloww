@@ -338,4 +338,13 @@ describe("ChattingStatsTable", () => {
     await expect(run({ displays: ["day"], allFields: false, net: false, format: "csv" })).rejects.toThrow("s03");
     await expect(run({ displays: ["creator"], allFields: false, net: false, format: "csv" })).rejects.toThrow("s04");
   });
+
+  it("renders a sticky thead inside a bounded vertical scroll container", async () => {
+    renderWithProviders(<ChattingStatsTable from={FROM} to={TO} />);
+    const table = await screen.findByRole("table");
+    expect(table.parentElement!.className).toContain("max-h-[calc(100dvh-260px)]");
+    expect(table.parentElement!.className).toContain("overflow-auto");
+    expect(table.querySelector("thead")!.className).toContain("sticky");
+    expect(table.querySelector("thead")!.className).toContain("top-0");
+  });
 });

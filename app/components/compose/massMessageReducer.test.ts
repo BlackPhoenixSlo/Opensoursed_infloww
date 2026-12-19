@@ -2,17 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import type { PickedTemplate } from "@/components/chat/TemplatePicker";
 import {
-  buildMassBody, confirmPrompt, fieldAction, gifNote, gifOnlyForm, initMassForm, MASS_ALREADY_SENT,
-  MASS_ONE_GIF_ALL_MODELS, MASS_SAVE_ONE_CREATOR, massMessageReducer, validateMass,
+  buildMassBody, canSaveMassSettings, confirmPrompt, extractMassSettings, fieldAction, gifNote, gifOnlyForm,
+  initMassForm, MASS_ALREADY_SENT, MASS_ONE_GIF_ALL_MODELS, MASS_SAVE_ONE_CREATOR, massMessageReducer, validateMass,
   type MassAction, type MassCtx, type MassForm, type MassPreset, type MassResolved,
 } from "@/components/compose/massMessageReducer";
 import type { TaggedCreatorChoice, VaultMedia } from "@/lib/relay";
 import { TEXT_TOO_LONG } from "@/lib/ofRichText";
 import { PLAIN_MODE } from "@/lib/ofRichMode";
 import { PRICE_NOTE } from "@/lib/sendGuards";
-import { MASS_NO_SCHEDULE, RECENT_SENT_BLANK, SAVE_NO_DATE, THRESHOLDS_ONLINE_LATER } from "@/components/compose/massSendGate";
+import { RECENT_SENT_BLANK } from "@/components/compose/massSendGate";
 import { SENSITIVE_BLOCK_MESSAGE } from "@/lib/sensitiveWords";
 import { LISTS_FAILED, LISTS_LOADING } from "@/components/audience/fanLists";
+import { SETTINGS_FAILED, SETTINGS_LOADING } from "@/components/compose/useMassComposerSettings";
 
 const run = (s: MassForm, ...actions: MassAction[]) => actions.reduce(massMessageReducer, s);
 const sorted = <T,>(set: ReadonlySet<T>) => [...set].sort();
@@ -349,21 +350,128 @@ describe("validateMass — what a Live-check grant covers", () => {
   });
 });
 
-describe("validateMass — Save (OF's Saved for Later)", () => {
+describe("canSaveMassSettings — Save Draft validation table", () => {
   it.each<[string, Partial<MassForm>, Partial<MassCtx>, string | null]>([
-    ["a ready one-Creator draft", {}, {}, null],
-    ["lists still loading", {}, { lists: "loading" }, LISTS_LOADING],
-    ["lists failed", {}, { lists: "failed" }, LISTS_FAILED],
-    ["send-now not granted: Save still works", {}, { sendNow: false }, null],
-    ["a picked date: Save refuses instead of dropping it", { schedule: "2030-01-01T10:00" }, {}, SAVE_NO_DATE],
-    ["a past date refuses too", { schedule: "2000-01-01T10:00" }, {}, SAVE_NO_DATE],
+    ["a ready one-Creator draft (no text needed)", { text: "" }, {}, null],
+    ["settings failed first", {}, { settings: "failed", lists: "loading" }, SETTINGS_FAILED],
+    ["lists failed before settings loading", {}, { lists: "failed", settings: "loading" }, LISTS_FAILED],
+    ["settings loading", {}, { settings: "loading" }, SETTINGS_LOADING],
+    ["lists loading", {}, { lists: "loading" }, LISTS_LOADING],
+    ["spent form (GIF failure)", { gifFailures: [] }, {}, MASS_ALREADY_SENT],
+    ["locked fan-out", { allModels: true, accountId: null, results: [ok("a")] }, {}, MASS_ALREADY_SENT],
     ["all models", { allModels: true, accountId: null }, {}, MASS_SAVE_ONE_CREATOR],
-    ["no scheduling grant", {}, { schedule: false }, MASS_NO_SCHEDULE],
-    ["an invalid draft", { text: " " }, {}, "Add text, media, or a GIF"],
-    ["thresholds + online fans", { onlineOnly: true, minTipped: "5" }, {}, THRESHOLDS_ONLINE_LATER],
-    ["online fans alone", { onlineOnly: true }, {}, null],
+    ["no account", { accountId: null }, {}, "Pick an account"],
   ])("%s", (_n, over, c, want) => {
-    expect(validateMass(form(over), ctx(c), "save")).toBe(want);
+    expect(canSaveMassSettings(form(over), ctx(c))).toBe(want);
+  });
+});
+
+describe("extractMassSettings / applySavedSettings — round-trip, validation, and leaks", () => {
+  it("round-trips every saved field including excludeViewedMedia, excludeUnread, excludeCreators", () => {
+    const edited = run(
+      initMassForm("acc1"),
+      { type: "toggleInclude", id: "fans" },
+      { type: "toggleInclude", id: "L1" },
+      { type: "toggleExclude", id: "fans" },
+      { type: "toggleExclude", id: "L2" },
+      { type: "toggleSmartInclude", id: 7 },
+      { type: "toggleSmartExclude", id: 8 },
+      fieldAction("onlineOnly", true),
+      fieldAction("unreadLimit", "25"),
+      fieldAction("recentChatHours", "4"),
+      fieldAction("recentChatLimit", "10"),
+      fieldAction("recentSentOn", true),
+      fieldAction("recentSentDays", "1"),
+      fieldAction("excludeRepliedHours", "6"),
+      fieldAction("excludeInboundHours", "2"),
+      fieldAction("excludeViewedMedia", true),
+      fieldAction("excludeUnread", true),
+      fieldAction("excludeCreators", true),
+      fieldAction("unsendAfterHours", "12"),
+      fieldAction("minTotalSpent", "50"),
+      fieldAction("minTipped", "10"),
+      fieldAction("subscribedOverMonths", "3"),
+      fieldAction("expiredOverDays", "30"),
+      fieldAction("funnelId", 9),
+    );
+    const saved = extractMassSettings(edited);
+    expect(saved).toMatchObject({
+      includes: ["following", "L1"],
+      excludes: ["fans", "L2"],
+      smartInclude: [7],
+      smartExclude: [8],
+      excludeViewedMedia: true,
+      excludeUnread: true,
+      excludeCreators: true,
+      funnelId: 9,
+      unsendAfterHours: "12",
+    });
+    const restored = massMessageReducer(initMassForm("acc1"), {
+      type: "applySavedSettings",
+      accountId: "acc1",
+      settings: saved,
+      valid: { listIds: new Set(["fans", "following", "L1", "L2"]), smartListIds: new Set([7, 8]), funnelIds: new Set([9]) },
+    });
+    expect(extractMassSettings(restored)).toEqual(saved);
+    expect(restored.seededFor).toBe("acc1");
+  });
+
+  it("drops stale/deleted custom list, Smart List, and funnel IDs while preserving fans/following in excludes", () => {
+    const restored = massMessageReducer(initMassForm("acc1"), {
+      type: "applySavedSettings",
+      accountId: "acc1",
+      settings: {
+        includes: ["following", "live-1", "deleted-9"],
+        excludes: ["fans", "live-2", "deleted-8", "live-1"],
+        smartInclude: [7, 999],
+        smartExclude: [8, 888, 7],
+        funnelId: 404,
+      },
+      valid: {
+        listIds: new Set(["fans", "following", "live-1", "live-2"]),
+        smartListIds: new Set([7, 8]),
+        funnelIds: new Set([10]),
+      },
+    });
+    expect(sorted(restored.includes)).toEqual(["following", "live-1"]);
+    expect(sorted(restored.excludes)).toEqual(["fans", "live-2"]);
+    expect(sorted(restored.smartInclude)).toEqual([7]);
+    expect(sorted(restored.smartExclude)).toEqual([8]);
+    expect(restored.funnelId).toBeNull();
+  });
+
+  it("resets excludeViewedMedia/excludeUnread/excludeCreators and filters on account switch and All models toggle", () => {
+    const edited = run(
+      initMassForm("acc1"),
+      fieldAction("excludeViewedMedia", true),
+      fieldAction("excludeUnread", true),
+      fieldAction("excludeCreators", true),
+      fieldAction("funnelId", 5),
+      fieldAction("unsendAfterHours", "24"),
+    );
+    const switched = massMessageReducer(edited, { type: "setAccount", id: "acc2" });
+    expect(switched).toMatchObject({
+      accountId: "acc2",
+      excludeViewedMedia: false,
+      excludeUnread: false,
+      excludeCreators: false,
+      funnelId: null,
+      unsendAfterHours: "",
+    });
+    const viaAll = run(
+      edited,
+      { type: "setAllModels", on: true },
+      { type: "setAllModels", on: false },
+      { type: "setAccount", id: "acc2" },
+    );
+    expect(viaAll).toMatchObject({
+      accountId: "acc2",
+      excludeViewedMedia: false,
+      excludeUnread: false,
+      excludeCreators: false,
+      funnelId: null,
+      unsendAfterHours: "",
+    });
   });
 });
 
@@ -421,13 +529,10 @@ describe("buildMassBody — the one body", () => {
     expect(body).toMatchObject(want);
     for (const k of absent) expect(body).not.toHaveProperty(k);
   });
-  it.each<[string, Partial<MassForm>, boolean, Record<string, unknown>, string[]]>([
-    ["Save: saved for later, no date", {}, true, { save_for_later: true, scheduled_date: null }, []],
-    ["Publish unchanged", { unsendAfterHours: "2" }, false, { scheduled_date: null, unsend_after_hours: 2 }, ["save_for_later"]],
-  ])("%s", (_n, over, later, want, absent) => {
-    const body = buildMassBody(form(over), {}, { later });
-    expect(body).toMatchObject(want);
-    for (const k of absent) expect(body).not.toHaveProperty(k);
+  it("auto-unsend rides on Publish without save_for_later", () => {
+    const body = buildMassBody(form({ unsendAfterHours: "2" }));
+    expect(body).toMatchObject({ scheduled_date: null, unsend_after_hours: 2 });
+    expect(body).not.toHaveProperty("save_for_later");
   });
   it.each<[string, Partial<PickedTemplate>, Record<string, unknown>]>([
     ["a FREE template after a PAID draft sends free and unlocked", {}, { price: 0, locked_text: false }],
@@ -505,8 +610,7 @@ describe("buildMassBody — the one body", () => {
     }
   });
   it("all-models carries the same filters", () => {
-    const over = { minTipped: "20", subscribedOverMonths: "1", onlineOnly: true };
-    const all = run(form(over), { type: "setAllModels", on: true });
+    const all = form({ allModels: true, accountId: null, minTipped: "20", subscribedOverMonths: "1", onlineOnly: true });
     expect(buildMassBody(all)).toMatchObject({ min_tipped: 20, subscribed_over_days: 30, online_only: true });
   });
 });

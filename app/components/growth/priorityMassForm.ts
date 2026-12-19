@@ -1,14 +1,17 @@
 import { RelayError, type VaultMedia } from "@/lib/relay";
 import { SENSITIVE_BLOCK_MESSAGE } from "@/lib/sensitiveWords";
 import {
-  audienceError, audienceReducer, buildAudiencePayload, initAudience, resetAudience,
+  applySavedAudience, audienceError, audienceReducer, buildAudiencePayload, initAudience, resetAudience,
   type AudienceAction, type AudienceState,
 } from "@/components/audience/audienceReducer";
-import { SYSTEM_AUDIENCES, type FanList } from "@/components/audience/fanLists";
+import { LISTS_FAILED, LISTS_LOADING, SYSTEM_AUDIENCES, type FanList } from "@/components/audience/fanLists";
 import {
   fanOutLocked, fanOutReducer, initFanOut, noTargetsReason, type FanOutAction, type FanOutState,
 } from "@/components/compose/fanOut";
-import type { PriorityMassSettings } from "@/components/compose/useMassComposerSettings";
+import { MASS_SAVE_ONE_CREATOR } from "@/components/compose/massMessageReducer";
+import {
+  SETTINGS_FAILED, SETTINGS_LOADING, type PriorityMassSettings,
+} from "@/components/compose/useMassComposerSettings";
 
 export const PRIORITY_LIMITS = { maxRecipients: 34560, hourlyRate: 1440 } as const;
 
@@ -32,8 +35,29 @@ export type PriorityMassAction =
   | { type: "setAllModels"; on: boolean }
   | { type: "idle" }
   | { type: "unsure"; id: string; before: number[] }
-  | { type: "applySavedSettings"; accountId: string; settings: Partial<PriorityMassSettings> }
+  | { type: "applySavedSettings"; accountId: string; settings: Partial<PriorityMassSettings>; validListIds?: ReadonlySet<string> }
   | FanOutAction;
+
+export interface PrioritySaveCtx {
+  lists: "ready" | "loading" | "failed";
+  settings?: "ready" | "loading" | "failed";
+}
+
+export const PRIORITY_ALREADY_SENT = "The priority message was started. Close this and start a new one to send again.";
+
+export function canSavePrioritySettings(
+  s: Pick<PriorityMassState, "allModels" | "accountId" | "results" | "progress" | "unsure">,
+  ctx: PrioritySaveCtx,
+): string | null {
+  if (ctx.settings === "failed") return SETTINGS_FAILED;
+  if (ctx.lists === "failed") return LISTS_FAILED;
+  if (ctx.lists === "loading") return LISTS_LOADING;
+  if (ctx.settings === "loading") return SETTINGS_LOADING;
+  if (priorityLocked(s)) return PRIORITY_ALREADY_SENT;
+  if (s.allModels) return MASS_SAVE_ONE_CREATOR;
+  if (!s.accountId) return "Pick a Creator.";
+  return null;
+}
 
 export function extractPrioritySettings(s: Pick<PriorityMassState, "includes" | "excludes">): PriorityMassSettings {
   return { includes: Array.from(s.includes), excludes: Array.from(s.excludes) };
@@ -82,17 +106,14 @@ export function priorityMassReducer(s: PriorityMassState, a: PriorityMassAction)
     }
     case "applySavedSettings": {
       if (s.accountId !== a.accountId || s.seededFor === a.accountId) return s;
-      const includes = Array.isArray(a.settings.includes) ? new Set(a.settings.includes.map(String)) : s.includes;
-      const excludes = Array.isArray(a.settings.excludes)
-        ? new Set(a.settings.excludes.map(String).filter((id) => !includes.has(id)))
-        : s.excludes;
-      return { ...s, seededFor: a.accountId, includes, excludes };
+      return { ...s, seededFor: a.accountId, ...applySavedAudience(s, a.settings, a.validListIds) };
     }
     default: return audienceReducer(s, a);
   }
 }
 
-export const priorityLocked = (s: PriorityMassState): boolean => fanOutLocked(s) || Object.keys(s.unsure).length > 0;
+export const priorityLocked = (s: Pick<PriorityMassState, "progress" | "results" | "unsure">): boolean =>
+  fanOutLocked(s) || Object.keys(s.unsure).length > 0;
 
 export const unsureFailure = (e: unknown): boolean =>
   !(e instanceof RelayError && e.status >= 400 && e.status < 500);
@@ -129,6 +150,7 @@ export function buildPayload(s: PriorityMassState) {
 const SYSTEM_IDS = new Set(SYSTEM_AUDIENCES.map((a) => a.id));
 
 export function creatorPayload(s: PriorityMassState, accountId: string, excludeListId: string | null) {
+  const sysExcludes = [...s.excludes].filter((id) => SYSTEM_IDS.has(id));
   return {
     account_id: accountId,
     text: s.text.trim(),
@@ -137,7 +159,7 @@ export function creatorPayload(s: PriorityMassState, accountId: string, excludeL
     price: 0,
     locked_text: false,
     user_lists: [...s.includes].filter((id) => SYSTEM_IDS.has(id)),
-    excluded_user_lists: excludeListId ? [excludeListId] : [],
+    excluded_user_lists: excludeListId ? [...sysExcludes, excludeListId] : sysExcludes,
   };
 }
 

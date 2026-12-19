@@ -52,6 +52,13 @@ const RECREATE_LIMITS = [{ value: NO_LIMIT, label: "No limit" }, ...Array.from({
 })];
 const isTrial = (c: PromoCampaign) => c.discount_percent === 100;
 const PAGE_SIZE = 10;
+function formatUpdatedOn(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 const TITLE = "text-[16px] font-semibold text-fg";
 
 function Revenue({ m }: { m: PromoCampaign["metrics"] }) {
@@ -156,10 +163,22 @@ export default function PromotionTab({ accountId, creatorsLoading = false }: { a
         )}
       </section>
 
+      <PromoReactivateCard accountId={accountId} />
+
+      <PromoListRow accountId={accountId} />
+
       <section aria-label="Campaign insights" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className={TITLE}>Campaign insights</h2>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            {promosQ.data && (
+              <span data-metrics-updated className="text-[12px] text-fg-dim">
+                {formatUpdatedOn(promosQ.data.metrics_updated_at)
+                  ? `Data updated on ${formatUpdatedOn(promosQ.data.metrics_updated_at)}`
+                  : `Revenue ${updatedAgo(promosQ.data.metrics_updated_at).replace(/^U/, "u")}`}
+                {promosQ.data.metrics_refreshing && " · refreshing…"}
+              </span>
+            )}
             <IfSwitch aria-label="Show expired" label="Show expired" checked={showExpired}
               onChange={(on) => set({ showExpired: on })} />
             <button type="button" aria-label="Refresh" title={readAgainTitle(platform)}
@@ -265,23 +284,22 @@ export default function PromotionTab({ accountId, creatorsLoading = false }: { a
           </table>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {shown.length > 0 ? (
-            <IfPager total={shown.length} noun={shown.length === 1 ? "record" : "records"} page={current} size={PAGE_SIZE} onPage={setPage} />
-          ) : <span />}
-          <span className="text-[12px] text-fg-dim">
-            {promosQ.data && (
-              <span data-metrics-updated>Revenue {updatedAgo(promosQ.data.metrics_updated_at).replace(/^U/, "u")}
-                {promosQ.data.metrics_refreshing && " · refreshing…"}</span>
-            )}
-            {finishM.error && <span className="ml-2 text-err">{ofErrorMessage(finishM.error) ?? finishM.error.message}</span>}
-            {deleteM.error && <span className="ml-2 text-err" role="alert">{ofErrorMessage(deleteM.error) ?? deleteM.error.message}</span>}
+          <span className="text-[13px] text-fg-dim">
+            Total: {shown.length} {shown.length === 1 ? "record" : "records"}
           </span>
+          <div className="flex flex-wrap items-center gap-3">
+            {shown.length > PAGE_SIZE && (
+              <IfPager total={shown.length} noun={shown.length === 1 ? "record" : "records"} page={current} size={PAGE_SIZE} onPage={setPage} />
+            )}
+            {(finishM.error || deleteM.error) && (
+              <span className="text-[12px] text-err" role="alert">
+                {finishM.error && (ofErrorMessage(finishM.error) ?? finishM.error.message)}
+                {deleteM.error && ` ${ofErrorMessage(deleteM.error) ?? deleteM.error.message}`}
+              </span>
+            )}
+          </div>
         </div>
       </section>
-
-      <PromoReactivateCard accountId={accountId} />
-
-      <PromoListRow accountId={accountId} />
 
       <SubscriptionBundles accountId={accountId} />
 
@@ -474,7 +492,7 @@ function CreatePromotionModal({ accountId, kept, onClose, onCreated }: {
             <NumSelect label="Discount percent" value={form.percent} options={discountSteps(price)} onChange={(percent) => set({ percent })} />
           </Row>
         )}
-        <Row label="Message" htmlFor="promo-new-message">
+        <Row label="Message (optional):" htmlFor="promo-new-message">
           <IfTextArea id="promo-new-message" value={form.message} maxLength={MESSAGE_MAX} rows={3}
             onChange={(e) => set({ message: e.target.value })} placeholder="Shown with the promotion" />
           <span className="self-end text-[12px] text-fg-dim tabular-nums">{form.message.length}/{MESSAGE_MAX}</span>

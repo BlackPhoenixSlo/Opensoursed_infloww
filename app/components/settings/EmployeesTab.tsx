@@ -452,7 +452,10 @@ export default function EmployeesTab() {
             <IfSelect aria-label="By role" placeholder="Role" value={filters.role || null} options={roleOptions}
               onChange={(v) => refilter({ role: v })} className="w-[150px]" />
           </label>
-          <IfButton onClick={() => refilter(NO_FILTERS)} className="ml-auto">Reset</IfButton>
+          <div className="ml-auto flex items-center gap-2">
+            <IfButton onClick={() => refilter(NO_FILTERS)}>Reset</IfButton>
+            <IfButton variant="primary" onClick={() => refilter()}>Search</IfButton>
+          </div>
         </div>
 
         {(q.error || saveError) && (

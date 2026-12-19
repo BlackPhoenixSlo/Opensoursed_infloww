@@ -83,25 +83,35 @@ function PopoverBox({ children, anchor }: { children: React.ReactNode; anchor: "
   );
 }
 
+const DATE_POPOVER_W = 400;
+
 export function DateRangePill({ from, to, preset, reportTz, onChange, onPreset }: {
   from: string | null; to: string | null; preset: RangeKey; reportTz: string | null;
   onChange: (f: string | null, t: string | null) => void;
   onPreset: (key: RangeKey) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
+  const [popover, setPopover] = useState({ open: false, alignRight: false });
+  const ref = useClickOutside<HTMLDivElement>(popover.open, () => setPopover((p) => ({ ...p, open: false })));
   const [minDay, maxDay] = dateBounds(reportTz);
   const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= minDay && v <= maxDay;
+  const toggle = () => {
+    setPopover((prev) => {
+      if (prev.open) return { ...prev, open: false };
+      const box = ref.current?.getBoundingClientRect();
+      const alignRight = !!box && box.left + DATE_POPOVER_W > window.innerWidth && box.right >= DATE_POPOVER_W;
+      return { open: true, alignRight };
+    });
+  };
   return (
     <div ref={ref} data-track="date-range" style={{ position: "relative" }}>
-      <PillTrigger open={open} ariaLabel="Date range" className={FILTER_FIELD} onClick={() => setOpen((v) => !v)}>
+      <PillTrigger open={popover.open} ariaLabel="Date range" className={FILTER_FIELD} onClick={toggle}>
         <span style={{ color: "var(--color-fg)" }}>{fmtRangeLabel(from)}</span>
         <span style={{ color: "var(--color-fg-dim)" }}>{"  →  "}</span>
         <span style={{ color: "var(--color-fg)" }}>{fmtRangeLabel(to)}</span>
         <CalIcon />
       </PillTrigger>
-      {open && (
-        <PopoverBox anchor="left">
+      {popover.open && (
+        <PopoverBox anchor={popover.alignRight ? "right" : "left"}>
           <div className="flex gap-3">
           <div role="group" aria-label="Date presets" className="flex flex-col pr-3 border-r" style={{ borderColor: "var(--color-border)" }}>
             {datePresets(reportTz).map((p) => (

@@ -146,6 +146,15 @@ describe("sseShare pure scope helpers", () => {
     expect(badgeOut).toHaveLength(1);
     expect((badgeOut[0][1].chat_responded as Record<string, unknown>).message).toBeUndefined();
   });
+
+  it.each(["model:a", "badges"] as const)("passes another Creator's queue frames on %s", (scope) => {
+    const frames: Parameters<typeof filterSseEvents>[0] = [
+      ["chat_queue_update", { __account_id: "b", chat_queue_update: { queue_id: "q1", sent: 1 } }],
+      ["chat_queue_finish", { __account_id: "b", chat_queue_finish: { queue_id: "q1" } }],
+      ["notif_counts_changed", { __account_id: "b", notif_counts_changed: {} }],
+    ];
+    expect(filterSseEvents(frames, scope, false).map((q) => q[0])).toEqual(frames.map((q) => q[0]));
+  });
 });
 
 describe("eventBus multi-window shared SSE leader", () => {

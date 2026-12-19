@@ -7,7 +7,7 @@
  * app in w5-a. The neighbours are stubbed so only TopBar's own order and look are under test.
  */
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("@/components/shifts/ClockButton", () => ({ default: () => <button type="button">Clock in</button> }));
 vi.mock("@/components/NotificationBell", () => ({ NotificationBell: () => <button type="button">Notifications</button> }));
@@ -58,6 +58,26 @@ describe("TopBar order", () => {
     const sfw = screen.getByRole("button", { name: "SFW" });
     expect(sfw).toHaveClass("flex-col");
     expect(sfw).toHaveTextContent("SFW");
+    expect(sfw).not.toHaveAttribute("title");
     expect(container.querySelector("header [class~='border']")).toBeNull();
+  });
+
+  it("shows a styled hover/focus tooltip on SfwSwitch and hides it on leave or Escape", () => {
+    render(<TopBar onToggleSidebar={() => {}} sidebarExpanded sidebarId="sidebar" />);
+    const sfw = screen.getByRole("button", { name: "SFW" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.pointerEnter(sfw, { pointerType: "mouse" });
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("Turn off and on Safe For Work mode");
+    expect(sfw).toHaveAttribute("aria-describedby", tip.id);
+
+    fireEvent.pointerLeave(sfw, { pointerType: "mouse" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.focus(sfw);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Turn off and on Safe For Work mode");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });

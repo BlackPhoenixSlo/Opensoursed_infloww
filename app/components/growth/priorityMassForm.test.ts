@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import type { FanList } from "@/components/audience/fanLists";
+import { LISTS_FAILED, LISTS_LOADING, type FanList } from "@/components/audience/fanLists";
+import { MASS_SAVE_ONE_CREATOR } from "@/components/compose/massMessageReducer";
+import { SETTINGS_FAILED, SETTINGS_LOADING } from "@/components/compose/useMassComposerSettings";
 import { RelayError, type VaultMedia } from "@/lib/relay";
 import { SENSITIVE_BLOCK_MESSAGE } from "@/lib/sensitiveWords";
 import {
-  allModelsConfirm, allModelsError, buildPayload, creatorPayload, initPriorityMass, launchError, priorityMassReducer,
-  recipientEstimate, tookRun, unsureFailure,
-  type PriorityMassAction, type PriorityMassState,
+  allModelsConfirm, allModelsError, buildPayload, canSavePrioritySettings, creatorPayload, extractPrioritySettings,
+  initPriorityMass, launchError, PRIORITY_ALREADY_SENT, priorityMassReducer, recipientEstimate, tookRun, unsureFailure,
+  type PriorityMassAction, type PriorityMassState, type PrioritySaveCtx,
 } from "./priorityMassForm";
 
 const m = (id: number) => ({ id }) as VaultMedia;
@@ -229,5 +231,39 @@ describe("tookRun: a run this fan-out created (no clock: the runs read before th
     ["other text, new id", { id: 12, text: "yo" }, [10, 11], false],
   ])("%s", (_, r, before, want) => {
     expect(tookRun(r, "hi", before)).toBe(want);
+  });
+});
+
+describe("canSavePrioritySettings / extractPrioritySettings / applySavedSettings", () => {
+  const ready: PrioritySaveCtx = { lists: "ready", settings: "ready" };
+  it.each<[string, PriorityMassState, PrioritySaveCtx, string | null]>([
+    ["ready single creator", initPriorityMass("a"), ready, null],
+    ["settings failed", initPriorityMass("a"), { lists: "ready", settings: "failed" }, SETTINGS_FAILED],
+    ["lists failed", initPriorityMass("a"), { lists: "failed", settings: "ready" }, LISTS_FAILED],
+    ["settings loading", initPriorityMass("a"), { lists: "ready", settings: "loading" }, SETTINGS_LOADING],
+    ["lists loading", initPriorityMass("a"), { lists: "loading", settings: "ready" }, LISTS_LOADING],
+    ["locked after send", run([{ type: "results", v: [{ accountId: "a", ok: true }] }]), ready, PRIORITY_ALREADY_SENT],
+    ["all models", initPriorityMass("a", { allModels: true }), ready, MASS_SAVE_ONE_CREATOR],
+    ["no creator", initPriorityMass(null), ready, "Pick a Creator."],
+  ])("canSavePrioritySettings: %s", (_n, s, c, want) => {
+    expect(canSavePrioritySettings(s, c)).toBe(want);
+  });
+
+  it("round-trips and intersects saved audience against live IDs (keeping fans/following in excludes)", () => {
+    const edited = run([
+      { type: "toggleInclude", id: "fans" },
+      { type: "toggleInclude", id: "501" },
+      { type: "toggleExclude", id: "fans" },
+      { type: "toggleExclude", id: "502" },
+    ]);
+    expect(extractPrioritySettings(edited)).toEqual({ includes: ["following", "501"], excludes: ["fans", "502"] });
+    const restored = priorityMassReducer(initPriorityMass("a"), {
+      type: "applySavedSettings",
+      accountId: "a",
+      settings: { includes: ["following", "501", "deleted"], excludes: ["fans", "502", "deleted-2", "501"] },
+      validListIds: new Set(["fans", "following", "501", "502"]),
+    });
+    expect(extractPrioritySettings(restored)).toEqual({ includes: ["following", "501"], excludes: ["fans", "502"] });
+    expect(restored.seededFor).toBe("a");
   });
 });

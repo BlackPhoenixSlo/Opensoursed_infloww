@@ -149,10 +149,10 @@ def _arm() -> dict:
 
 
 def wire(app, loopback, _relay) -> None:
-    import audiences
+    import auto_exclude
     import automation_executor as ax
 
-    real_refresh = audiences._refresh_auto_exclude
+    real_refresh = auto_exclude._refresh_auto_exclude
 
     async def journaled(account_id, client, *a, **kw):
         aid = str(account_id)
@@ -175,9 +175,9 @@ def wire(app, loopback, _relay) -> None:
                    "stats": dataclasses.asdict(stats) if stats is not None else None,
                    "members": len(members), "dropped_back": sorted(_drops.get(aid, set()) & members)})
 
-    audiences._refresh_auto_exclude = journaled
+    auto_exclude._refresh_auto_exclude = journaled
 
-    real_apply = audiences._ae_apply_batch_blocking
+    real_apply = auto_exclude._ae_apply_batch_blocking
 
     def apply_batch(*a, **kw):
         _tl.via = "refresh"
@@ -186,9 +186,9 @@ def wire(app, loopback, _relay) -> None:
         finally:
             _tl.via = None
 
-    audiences._ae_apply_batch_blocking = apply_batch
+    auto_exclude._ae_apply_batch_blocking = apply_batch
 
-    real_lock = audiences.broadcast_lock
+    real_lock = auto_exclude.broadcast_lock
 
     class _TimedHold:
         def __init__(self, inner, aid):
@@ -211,7 +211,7 @@ def wire(app, loopback, _relay) -> None:
         aid = _in_refresh.get()
         return _TimedHold(inner, aid) if aid is not None and aid == str(account_id) else inner
 
-    audiences.broadcast_lock = broadcast_lock
+    auto_exclude.broadcast_lock = broadcast_lock
 
     import server
     real_load = server._load_client

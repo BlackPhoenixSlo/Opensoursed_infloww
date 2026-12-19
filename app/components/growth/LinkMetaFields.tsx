@@ -84,13 +84,32 @@ export function useLinkMetaFields(initial: LinkMetaValues = {}) {
   };
 }
 
-export default function LinkMetaFields({ f, id, accountId, sources, tags: tagOptions, noList }: {
+export function LinkSourceField({ f, id, sources }: { f: LinkMetaState; id: string; sources: string[] }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <FieldLabel htmlFor={`${id}-source`} text="Source" optional />
+      <Input
+        id={`${id}-source`}
+        className="h-9"
+        list={`${id}-sources`}
+        placeholder="Source name"
+        maxLength={TEXT_MAX}
+        value={f.source}
+        onChange={(e) => f.setSource(e.target.value)}
+      />
+      <datalist id={`${id}-sources`}>{sources.map((s) => <option key={s} value={s} />)}</datalist>
+    </div>
+  );
+}
+
+export default function LinkMetaFields({ f, id, accountId, sources, tags: tagOptions, noList, noSource }: {
   f: LinkMetaState;
   id: string;
   accountId: string | null;
   sources: string[];
   tags: string[];
   noList?: boolean;
+  noSource?: boolean;
 }) {
   const platform = copyPlatformName(useAccountPlatform(accountId));
   const { customLists, isLoading } = useFanLists(noList ? null : accountId);
@@ -102,19 +121,7 @@ export default function LinkMetaFields({ f, id, accountId, sources, tags: tagOpt
 
   return (
     <>
-      <div className="flex flex-col gap-2">
-        <FieldLabel htmlFor={`${id}-source`} text="Source" optional />
-        <Input
-          id={`${id}-source`}
-          className="h-9"
-          list={`${id}-sources`}
-          placeholder="Source name"
-          maxLength={TEXT_MAX}
-          value={f.source}
-          onChange={(e) => f.setSource(e.target.value)}
-        />
-        <datalist id={`${id}-sources`}>{sources.map((s) => <option key={s} value={s} />)}</datalist>
-      </div>
+      {!noSource && <LinkSourceField f={f} id={id} sources={sources} />}
       <div className="flex flex-col gap-2">
         <FieldLabel htmlFor={`${id}-cost`} text="Promo cost" optional />
         <div className="relative">

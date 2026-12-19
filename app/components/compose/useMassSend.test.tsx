@@ -4,7 +4,6 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 
 import { eventBus } from "@/lib/events";
-import { onNotice } from "@/lib/notices";
 import { makeTestQueryClient } from "@/test-utils";
 
 import { initMassForm, type MassForm } from "./massMessageReducer";
@@ -31,7 +30,7 @@ describe("useMassSend POSTs exactly sendFrom", () => {
       <QueryClientProvider client={makeTestQueryClient()}>{children}</QueryClientProvider>
     );
     const { result } = renderHook(() => useMassSend({ dispatch: vi.fn(), employeeId: 1, onClose: vi.fn(), isEligible: () => true }), { wrapper });
-    await act(() => result.current.mutateAsync({ targets: sendFrom, later: false, form, refusal: null }));
+    await act(() => result.current.mutateAsync({ targets: sendFrom, form, refusal: null }));
     expect(postSpy.mock.calls.map((c) => (c[2] as { accountId: string }).accountId)).toEqual(sendFrom);
   });
 });
@@ -54,7 +53,7 @@ it("invalidates the original targets after results shrink the retry set", async 
   const form = { ...initMassForm(), allModels: true, text: "hi" };
   const { result } = renderHook(() => useMassSend({ dispatch: vi.fn(), employeeId: 1, onClose: vi.fn(), isEligible: () => true }), { wrapper });
 
-  act(() => result.current.mutate({ targets: ["of1", "of2"], later: false, form, refusal: null }));
+  act(() => result.current.mutate({ targets: ["of1", "of2"], form, refusal: null }));
   await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(2));
   await act(async () => finish({}));
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -74,7 +73,7 @@ describe("useMassSend op ids", () => {
       dispatch, employeeId: 1, onClose: vi.fn(), isEligible: () => true,
     }), { wrapper });
     const form = { ...initMassForm("of1"), text: "hi", pickedGifs: gifs };
-    await act(() => result.current.mutateAsync({ targets: ["of1"], later: false, form, refusal: null }));
+    await act(() => result.current.mutateAsync({ targets: ["of1"], form, refusal: null }));
     const op = ctxs()[0].opId;
     expect(op).toMatch(/^[0-9a-f-]{36}$/);
     expect(ctxs()).toEqual([0, 1, 2].map((opPart) => expect.objectContaining({ opId: op, opPart })));
@@ -84,7 +83,7 @@ describe("useMassSend op ids", () => {
   it("a schedule that slipped into the past refuses at submit, before any POST", async () => {
     const { result } = renderHook(() => useMassSend({ dispatch: vi.fn(), employeeId: 1, onClose: vi.fn(), isEligible: () => true }), { wrapper });
     const form = { ...initMassForm("of1"), text: "hi", schedule: "2020-01-01T10:00" };
-    await expect(act(() => result.current.mutateAsync({ targets: ["of1"], later: false, form, refusal: null })))
+    await expect(act(() => result.current.mutateAsync({ targets: ["of1"], form, refusal: null })))
       .rejects.toThrow(SCHEDULE_PAST);
     expect(postSpy).not.toHaveBeenCalled();
   });
@@ -97,7 +96,7 @@ describe("useMassSend op ids", () => {
     const { result } = renderHook(() => useMassSend({
       dispatch, employeeId: 1, onClose: vi.fn(), isEligible: () => true,
     }), { wrapper });
-    await act(() => result.current.mutateAsync({ targets, later: false, form, refusal: null }));
+    await act(() => result.current.mutateAsync({ targets, form, refusal: null }));
     expect(ctxs().map((c) => [c.opId, c.opPart])).toEqual(targets.map(() => ["op-kept", 0]));
     expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "opMinted" }));
   });
@@ -115,7 +114,7 @@ it.each([
   );
   const { result } = renderHook(() => useMassSend({ dispatch: vi.fn(), employeeId: 1, onClose: vi.fn(), isEligible: () => true }), { wrapper });
   const form = { ...initMassForm("fv1", "fanvue"), text: "hi" };
-  await expect(act(() => result.current.mutateAsync({ targets: ["fv1"], later: false, form, refusal: null })))
+  await expect(act(() => result.current.mutateAsync({ targets: ["fv1"], form, refusal: null })))
     .rejects.toThrow(want);
 });
 
@@ -130,7 +129,7 @@ describe("useMassSend seeds the in-flight queue", () => {
     const { result } = renderHook(() => useMassSend({
       dispatch: vi.fn(), employeeId: 1, onClose, isEligible: () => true,
     }), { wrapper });
-    const ok = await act(() => result.current.mutateAsync({ targets, later: false, form, refusal: null }));
+    const ok = await act(() => result.current.mutateAsync({ targets, form, refusal: null }));
     off();
     return { seeds, ok, onClose };
   };
@@ -173,39 +172,13 @@ describe("useMassSend seeds the in-flight queue", () => {
   });
 });
 
-it("Save: every part is saved for later, nothing seeds, the queues refresh, it closes and says where", async () => {
-  const client = makeTestQueryClient();
-  client.setQueryDefaults(["mass-messages"], { gcTime: Infinity });
-  client.setQueryData(["mass-messages", "of1"], []);
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
-  postSpy.mockImplementation(async () => ({ id: 9 }));
-  const seen: unknown[] = [];
-  const offSeed = eventBus.on("mass_queue_seed", (env) => { seen.push(env); });
-  const offNotice = onNotice((n) => seen.push(n.text));
-  const onClose = vi.fn();
-  const gifs = ["g0", "g1"].map((id) => ({ id, title: id })) as MassForm["pickedGifs"];
-  const { result } = renderHook(() => useMassSend({
-    dispatch: vi.fn(), employeeId: 1, onClose, isEligible: () => true,
-  }), { wrapper });
-  const form = { ...initMassForm("of1"), text: "hi", pickedGifs: gifs };
-  await act(() => result.current.mutateAsync({ targets: ["of1"], later: true, form, refusal: null }));
-  offSeed();
-  offNotice();
-  expect(postSpy.mock.calls.map((c) => c[1])).toMatchObject([0, 1].map(() => ({ save_for_later: true, scheduled_date: null })));
-  expect(seen).toEqual(["Saved — see Queue > Saved for Later"]);
-  expect(client.getQueryState(["mass-messages", "of1"])?.isInvalidated).toBe(true);
-  expect(onClose).toHaveBeenCalledTimes(1);
-});
-
-it("Save refuses with its own reason before any POST", async () => {
+it("refusal stops submit before any POST", async () => {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={makeTestQueryClient()}>{children}</QueryClientProvider>
   );
   const { result } = renderHook(() => useMassSend({ dispatch: vi.fn(), employeeId: 1, onClose: vi.fn(), isEligible: () => true }), { wrapper });
   const form = { ...initMassForm("of1"), text: "hi" };
-  await expect(act(() => result.current.mutateAsync({ targets: ["of1"], later: true, form, refusal: "no save" })))
-    .rejects.toThrow("no save");
+  await expect(act(() => result.current.mutateAsync({ targets: ["of1"], form, refusal: "blocked" })))
+    .rejects.toThrow("blocked");
   expect(postSpy).not.toHaveBeenCalled();
 });

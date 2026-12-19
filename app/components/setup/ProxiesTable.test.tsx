@@ -354,5 +354,6 @@ describe("ProxiesTable speed, quality, failover, shared, pool", () => {
     expect(screen.getByText(/^failed over 1 → another proxy at .+$/)).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Inflowwww pool" })).toBeNull();
     expect(screen.queryByText(/Inflowwww pool/)).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Pagination" })).toHaveClass("justify-end");
   });
 });

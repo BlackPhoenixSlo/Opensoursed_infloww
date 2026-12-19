@@ -19,7 +19,6 @@ export const LISTS_LOADING = "Loading the Creator's lists…";
 
 export type ListsResp = { list?: FanList[]; hasMore?: boolean } | FanList[];
 
-// Include-only: OF silently drops built-in names inside excludedLists.
 export const SYSTEM_AUDIENCES: Array<{ id: string; label: string }> = [
   { id: "fans",      label: "All fans"  },
   { id: "following", label: "Following" },

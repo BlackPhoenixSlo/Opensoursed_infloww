@@ -2,7 +2,7 @@
 
 
 import {
-  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useEffect,
+  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject, useEffect,
   useLayoutEffect, useRef, useState,
 } from "react";
 
@@ -31,13 +31,16 @@ export type MenuTriggerProps = {
 export const MENU_PANEL = "pop-menu origin-top absolute z-10 mt-1 rounded-md border border-border bg-bg py-1 shadow-lg";
 export const MENU_ITEM = "block w-full px-3 py-1.5 text-left text-xs";
 
-export function useOutsideClose<T extends HTMLElement = HTMLDivElement>() {
+export function useOutsideClose<T extends HTMLElement = HTMLDivElement>(
+  extraRef?: RefObject<HTMLElement | null>,
+) {
   const [open, setOpen] = useState(false);
   const ref = useRef<T>(null);
   useEffect(() => {
     if (!open) return;
     const close = (ev: MouseEvent) => {
-      if (!ref.current?.contains(ev.target as Node)) setOpen(false);
+      const target = ev.target as Node;
+      if (!ref.current?.contains(target) && !extraRef?.current?.contains(target)) setOpen(false);
     };
     const esc = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") setOpen(false);
@@ -48,7 +51,7 @@ export function useOutsideClose<T extends HTMLElement = HTMLDivElement>() {
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", esc);
     };
-  }, [open]);
+  }, [open, extraRef]);
   return { open, setOpen, ref };
 }
 

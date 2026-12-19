@@ -896,4 +896,63 @@ describe("CompetitorReports page-parity 26 (#7, #148, #172)", () => {
       rollSpy.mockRestore();
     }
   });
+
+  it("keeps the tab/filter toolbar sticky, gives CreatorPerformance sidebar independent scroll, sorts CreatorTable columns with aria-sort, and flips DateRangePill at viewport edge", async () => {
+    const creatorB = {
+      ...CREATOR,
+      account_id: "acc-b",
+      display_name: "Creator B",
+      total_revenue_cents: 50000,
+      total_net_revenue_cents: 40000,
+      revenue_by_kind: { subscription: 50000, tip: 0 },
+      net_revenue_by_kind: { subscription: 40000, tip: 0 },
+    };
+    relayWith([CREATOR, creatorB]);
+    renderCard();
+    const table = await screen.findByRole("table", { name: "Creator statistics" });
+    await within(table).findByRole("cell", { name: "Creator B" });
+
+    const tablist = screen.getByRole("tablist", { name: "Creator reports" });
+    expect(tablist.parentElement!.className).toContain("sticky");
+    expect(tablist.parentElement!.className).toContain("top-[var(--chrome-top,0px)]");
+
+    const creatorHeader = within(table).getByRole("columnheader", { name: "Creator" });
+    expect(creatorHeader).toHaveAttribute("aria-sort", "none");
+    const totalHeader = within(table).getByRole("columnheader", { name: "Total earnings" });
+    expect(totalHeader).toHaveAttribute("aria-sort", "none");
+
+    fireEvent.click(totalHeader);
+    expect(totalHeader).toHaveAttribute("aria-sort", "descending");
+    expect(totalHeader.textContent).toContain("↓");
+    const bodyRowsDesc = within(within(table).getAllByRole("rowgroup")[1]).getAllByRole("row");
+    expect(within(bodyRowsDesc[0]).getAllByRole("cell")[0]).toHaveTextContent("Creator B");
+
+    fireEvent.click(totalHeader);
+    expect(totalHeader).toHaveAttribute("aria-sort", "ascending");
+    expect(totalHeader.textContent).toContain("↑");
+    const bodyRowsAsc = within(within(table).getAllByRole("rowgroup")[1]).getAllByRole("row");
+    expect(within(bodyRowsAsc[0]).getAllByRole("cell")[0]).toHaveTextContent("Creator A");
+
+    fireEvent.click(creatorHeader);
+    expect(creatorHeader).toHaveAttribute("aria-sort", "ascending");
+    fireEvent.click(creatorHeader);
+    expect(creatorHeader).toHaveAttribute("aria-sort", "descending");
+    expect(within(within(table).getAllByRole("rowgroup")[1]).getAllByRole("row")[0]).toHaveTextContent("Creator B");
+
+    const dateBtn = screen.getByRole("button", { name: "Date range" });
+    const dateWrap = dateBtn.parentElement!;
+    vi.spyOn(dateWrap, "getBoundingClientRect").mockReturnValue({
+      left: window.innerWidth - 100, right: window.innerWidth - 10, top: 0, bottom: 32, width: 90, height: 32,
+      x: window.innerWidth - 100, y: 0, toJSON: () => {},
+    });
+    fireEvent.click(dateBtn);
+    const presetsGroup = screen.getByRole("group", { name: "Date presets" });
+    const popover = presetsGroup.parentElement!.parentElement as HTMLElement;
+    expect(popover.style.right).toBe("0px");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Creator performance" }));
+    const creatorsList = await screen.findByRole("list", { name: "Creators" });
+    expect(creatorsList.closest("aside")!.className).toContain("md:max-h-[calc(100dvh-var(--chrome-top)-120px)]");
+    expect(creatorsList.closest("aside")!.className).toContain("md:overflow-y-auto");
+  });
 });

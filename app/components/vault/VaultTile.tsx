@@ -104,18 +104,42 @@ function VaultTileFrame({
 
       {previewMedia}
 
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 bg-black/35 opacity-0 transition-opacity group-hover/tile:opacity-100"
+      />
+
       {caption && <VaultAiCaptionOverlay caption={caption} />}
 
       {slot}
 
-      {selectMode && (
-        <div
-          className={`absolute top-1 right-1 w-5 h-5 rounded-full border-2 grid place-items-center text-[11px] ${
-            checked ? "bg-accent border-accent text-white" : "bg-black/40 border-white/70 text-transparent"
+      {(selectMode || onCheck) && (
+        <span
+          role="checkbox"
+          aria-checked={!!checked}
+          aria-label={checked ? `Deselect media #${m.id}` : `Select media #${m.id}`}
+          tabIndex={0}
+          onClick={(e) => {
+            e.stopPropagation();
+            onCheck?.(m);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.stopPropagation();
+              onCheck?.(m);
+            }
+          }}
+          className={`absolute top-1 right-1 z-[1] w-5 h-5 rounded-full border-2 grid place-items-center text-[11px] select-none transition-opacity ${
+            checked
+              ? "bg-accent border-accent text-white opacity-100"
+              : selectMode
+                ? "bg-black/40 border-white/70 text-transparent opacity-100"
+                : "bg-black/40 border-white/70 text-transparent opacity-0 md:group-hover/tile:opacity-100 focus-visible:opacity-100"
           }`}
         >
           ✓
-        </div>
+        </span>
       )}
 
       {showOrder && (

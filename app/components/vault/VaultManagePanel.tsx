@@ -30,7 +30,8 @@ import {
   type Tile,
 } from "@/components/vault/vaultManageActions";
 import VaultFolderRail, { FolderCounts } from "@/components/vault/VaultFolderRail";
-import VaultMediaToolbar, { type MediaSort, type TypeCounts } from "@/components/vault/VaultMediaToolbar";
+import VaultMediaToolbar, { type MediaSort, type TypeCounts, type VaultViewMode } from "@/components/vault/VaultMediaToolbar";
+import VaultTableView from "@/components/vault/VaultTableView";
 import VaultTagChips from "@/components/vault/VaultTagChips";
 import VaultStandardFolders from "@/components/vault/VaultStandardFolders";
 import { VaultSyncToast } from "@/components/vault/VaultSyncToast";
@@ -92,7 +93,17 @@ export const VAULT_PANES_CLASS =
   "flex flex-col md:flex-row items-stretch overflow-hidden h-[70vh] md:h-auto md:flex-1 md:min-h-0";
 export const VAULT_GRID_CLASS = "px-3 md:px-6 flex-1 min-h-0 overflow-y-auto";
 export const FOLDER_LOADING = "The folder list is still loading";
+const VAULT_VIEW_KEY = "vaultView";
 const scopeOff = (reason: string): DlGate => ({ reason, desktopOnly: false, queues: false });
+
+function readVaultView(): VaultViewMode {
+  if (typeof window === "undefined") return "grid";
+  try {
+    return window.localStorage.getItem(VAULT_VIEW_KEY) === "table" ? "table" : "grid";
+  } catch {
+    return "grid";
+  }
+}
 
 export const ofSearchCopy = (platform: string) => ({
   searching: `Searching ${platform}…`,
@@ -128,6 +139,13 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
     pending={standard.data?.pending ?? 0} syncing={standard.syncing}
     error={standard.isError || standard.syncError} onSelect={selectStandard} onRefresh={standard.refresh} mobile={mobile} />;
   const selectedIds = useMemo(() => new Set(selected.keys()), [selected]);
+  const [view, setViewState] = useState<VaultViewMode>(readVaultView);
+  const setView = useCallback((next: VaultViewMode) => {
+    setViewState(next);
+    try {
+      window.localStorage.setItem(VAULT_VIEW_KEY, next);
+    } catch {}
+  }, []);
   const [sort, setSort] = useState<MediaSort>("newest");
   const [searchRaw, setSearchRaw] = useState(query);
   const [preview, setPreview] = useState<Tile | null>(null);
@@ -344,7 +362,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
 
   const extrasUi = useLazyModule(vaultExtrasMod, extrasOpen);
   const settingsUi = useLazyModule(vaultSettingsMod, extrasOpen && access === "all");
-  const selectionBarUi = useLazyModule(vaultSelectionBarMod, selectMode && selected.size > 0);
+  const selectionBarUi = useLazyModule(vaultSelectionBarMod, selected.size > 0);
   const itemModalUi = useLazyModule(vaultItemModalMod, Boolean(preview && !selectMode));
   const videoPreviewUi = useLazyModule(vaultVideoPreviewMod, Boolean(playMedia));
   const dupesUi = useLazyModule(vaultDupesMod, open === "dupes" && canRemove);
@@ -428,6 +446,8 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
             selectAllOff={gridStale}
             selectMode={selectMode}
             onToggleSelect={() => dispatchBrowse({ type: "toggleSelectMode" })}
+            view={view}
+            onView={setView}
           />
           <VaultTagChips
             accountId={accountId}
@@ -443,8 +463,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           <div
             ref={scrollRef}
             onScroll={onGridScroll}
-            className={cn(VAULT_GRID_CLASS, selectMode && selected.size > 0 && "pb-20")}
-
+            className={cn(VAULT_GRID_CLASS, selected.size > 0 && "pb-20")}
           >
             {showLoading ? (
               <div role="status" aria-label="Loading" className="grid grid-cols-3 md:grid-cols-6 gap-2 py-4">
@@ -482,28 +501,43 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                     {searchCopy.more}
                   </div>
                 )}
-                <div
-                  className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"
-                  onPointerEnter={() => preloadQuietly(vaultItemModalMod)}
-                >
-                  {items.map((m) => (
-                    <VaultTile
-                      key={m.id}
-                      media={m}
-                      accountId={accountId}
-                      onClick={setPreview}
-                      onPlay={setPlayMedia}
-                      selected={preview?.id === m.id}
+                {view === "table" ? (
+                  <div onPointerEnter={() => preloadQuietly(vaultItemModalMod)}>
+                    <VaultTableView
+                      items={items}
+                      selectedIds={selectedIds}
+                      previewId={preview?.id ?? null}
                       selectMode={selectMode}
-                      checked={selected.has(m.id)}
-                      onCheck={handleTileCheck}
-                      showOrder={usingFolder}
-                      onOrder={handleTileOrder}
-                      aiCaption={managerCaptionOn}
                       thumbs={thumbs}
+                      onSelect={setPreview}
+                      onCheck={handleTileCheck}
+                      onPlay={setPlayMedia}
                     />
-                  ))}
-                </div>
+                  </div>
+                ) : (
+                  <div
+                    className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"
+                    onPointerEnter={() => preloadQuietly(vaultItemModalMod)}
+                  >
+                    {items.map((m) => (
+                      <VaultTile
+                        key={m.id}
+                        media={m}
+                        accountId={accountId}
+                        onClick={setPreview}
+                        onPlay={setPlayMedia}
+                        selected={preview?.id === m.id}
+                        selectMode={selectMode}
+                        checked={selected.has(m.id)}
+                        onCheck={handleTileCheck}
+                        showOrder={usingFolder}
+                        onOrder={handleTileOrder}
+                        aiCaption={managerCaptionOn}
+                        thumbs={thumbs}
+                      />
+                    ))}
+                  </div>
+                )}
                 <div ref={sentinelRef} className="h-8" />
                 <div title={EXTRA_LABEL} className="text-center text-xs text-fg-dim pt-1 pb-2">
                   {pageFetching ? (
@@ -524,7 +558,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
             )}
           </div>
 
-          {selectMode && selected.size > 0 && selectionBarUi && (
+          {selected.size > 0 && selectionBarUi && (
             <selectionBarUi.default
               count={selected.size}
               hidden={hiddenByFilter(browse)}

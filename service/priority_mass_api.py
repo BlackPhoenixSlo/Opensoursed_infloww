@@ -53,6 +53,16 @@ def _id_list(v: Any, field: str) -> list[int]:
     return list(dict.fromkeys(out))
 
 
+def _audience_list(v: list, field: str) -> list[str]:
+    out: list[str] = []
+    for x in v:
+        name = str(x).strip().lower() if isinstance(x, (str, int)) and not isinstance(x, bool) else ""
+        if name not in ("fans", "following") and not (name.isdigit() and int(name) > 0):
+            raise HTTPException(422, f'{field} holds "fans", "following" or list ids')
+        out.append(name)
+    return list(dict.fromkeys(out))
+
+
 def _validate(body: dict) -> dict:
     account_id = body.get("account_id")
     if not isinstance(account_id, str) or not account_id:
@@ -81,19 +91,21 @@ def _validate(body: dict) -> dict:
     user_lists = body.get("user_lists")
     if not isinstance(user_lists, list) or not user_lists:
         raise HTTPException(422, "pick at least one list to include")
-    lists: list[str] = []
-    for x in user_lists:
-        name = str(x).strip().lower() if isinstance(x, (str, int)) and not isinstance(x, bool) else ""
-        if name not in ("fans", "following") and not name.isdigit():
-            raise HTTPException(422, 'user_lists holds "fans", "following" or list ids')
-        lists.append(name)
-    excluded = _id_list(body.get("excluded_user_lists"), "excluded_user_lists")
+    lists = _audience_list(user_lists, "user_lists")
+    raw_excluded = body.get("excluded_user_lists")
+    if raw_excluded is None:
+        excluded: list[str | int] = []
+    elif not isinstance(raw_excluded, list):
+        raise HTTPException(422, "excluded_user_lists must be a list")
+    else:
+        excluded = [n if n in ("fans", "following") else int(n)
+                    for n in _audience_list(raw_excluded, "excluded_user_lists")]
     locked = body.get("locked_text", False)
     if not isinstance(locked, bool):
         raise HTTPException(422, "locked_text must be true or false")
     return {"account_id": account_id, "text": text, "media": media, "previews": previews,
             "price_cents": cents_or_zero(price), "locked_text": bool(locked and price),
-            "audience": {"user_lists": list(dict.fromkeys(lists)),
+            "audience": {"user_lists": lists,
                          "excluded_user_lists": excluded}}
 
 

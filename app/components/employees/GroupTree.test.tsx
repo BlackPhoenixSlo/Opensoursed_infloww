@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { jsonRes, renderWithProviders } from "@/test-utils";
@@ -7,8 +7,12 @@ vi.mock("@/contexts/UserContext", () => ({
   useUser: () => ({ user: { user_id: "u1", username: "fixture_owner" }, loading: false, logout: vi.fn() }),
 }));
 vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: null, logout: vi.fn() }) }));
+vi.mock("@/components/ui/ifConfirm", () => ({ ifConfirm: vi.fn() }));
 
 import GroupTree from "@/components/employees/GroupTree";
+import { ifConfirm } from "@/components/ui/ifConfirm";
+
+const confirmMock = ifConfirm as unknown as Mock;
 
 type Group = { id: number; name: string; parent_id: number | null; employee_count: number };
 
@@ -32,6 +36,8 @@ function calls() {
 const writes = () => calls().filter((c) => c.method !== "GET");
 
 beforeEach(() => {
+  confirmMock.mockReset();
+  confirmMock.mockResolvedValue(true);
   groups = GROUPS.map((g) => ({ ...g }));
   agencyName = "Fixture Agency";
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -195,7 +201,14 @@ describe("GroupTree", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for Fixture Support" }));
     const nights = item("Fixture Nights");
     expect(nights).toBeEnabled();
+    confirmMock.mockResolvedValueOnce(false);
     fireEvent.click(nights);
+    await waitFor(() => expect(confirmMock).toHaveBeenCalledWith("Delete group?", { confirmLabel: "Delete", danger: true }));
+    expect(writes()).toEqual([]);
+    expect(tree()).toContain("    Fixture Nights");
+
+    confirmMock.mockResolvedValueOnce(true);
+    fireEvent.click(item("Fixture Nights"));
     await waitFor(() => expect(tree()).toEqual(["Fixture Agency", "  Fixture Sales", "  Fixture Support"]));
     expect(writes()).toEqual([{ method: "DELETE", url: "/admin/employee-groups/3", body: undefined }]);
     expect(item("Fixture Sales")).toBeEnabled();

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { OFListState } from "@/hooks/useOFUser";
 import {
-  buildPayload, canCreate, createdListId, INITIAL_LIST_DROP, INITIAL_SAVE_TO_LISTS, listDropReducer, listRows, rowLocked, saveToListsReducer, subline, withMembership,
+  buildPayload, canCreate, createdListId, INITIAL_LIST_DROP, INITIAL_SAVE_TO_LISTS, listDropFor, listDropReducer, listRows, rowLocked, saveToListsReducer, subline, withMembership,
   type Action, type ListDropAction, type ListDropState, type SaveToLists,
 } from "./saveToLists";
 
@@ -182,5 +182,16 @@ describe("listDropReducer", () => {
     ], { fanKey: "a:8", pending: { "5": true }, error: null }],
   ])("%s", (_name, actions, want) => {
     expect(drop(actions)).toEqual(want);
+  });
+});
+
+describe("listDropFor", () => {
+  const s: ListDropState = { fanKey: "a:7", pending: { "2": true }, error: "boom" };
+  it.each<[string, string, Pick<ListDropState, "pending" | "error">]>([
+    ["the drawer's fan sees its pending and error", "a:7", { pending: { "2": true }, error: "boom" }],
+    ["another fan sees nothing", "a:8", { pending: {}, error: null }],
+  ])("%s", (_name, fanKey, want) => {
+    const { pending, error } = listDropFor(s, fanKey);
+    expect({ pending, error }).toEqual(want);
   });
 });

@@ -2,16 +2,18 @@
 
 
 import { useAccountPlatform, useCapability } from "@/hooks/useCan";
-import { createContext, useContext, useReducer, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useReducer, useState, type ReactNode } from "react";
 
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
 import type { MassPreset } from "@/components/compose/massMessageReducer";
+import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { IfButton, IfModal } from "@/components/ui/infloww";
 import { ExtraTag } from "@/components/ui/primitives";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
-import type { Presentation } from "@/lib/capabilityPresentation";
+import { scopePresentation, type Presentation } from "@/lib/capabilityPresentation";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { can, useFallbackPlatform } from "@/lib/platform";
+import { accountPlatform, can, useFallbackPlatform, type AccountPlatform } from "@/lib/platform";
+import type { AccountMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
 import type { NewMessageNav } from "./NewMessageHeader";
@@ -25,11 +27,13 @@ import { SM } from "./smartMessagesControls";
 const automatedTabMod = lazyModule(() => import("./AutomatedMessagesTab"));
 
 export default function CreateMessage({
-  open, onClose, automatedMessageCards, accountId = null, initialView,
+  open, onClose, automatedMessageCards, accountId = null, accounts, scopePlatforms, initialView,
 }: {
   open: boolean;
   onClose: () => void;
   accountId?: string | null;
+  accounts?: readonly Pick<AccountMeta, "platform" | "live_check">[];
+  scopePlatforms?: readonly AccountPlatform[];
   automatedMessageCards?: ReactNode;
   initialView?: { mode: NewMessageType; preset?: MassPreset };
 }) {
@@ -38,18 +42,37 @@ export default function CreateMessage({
     initialView,
     (iv) => (iv ? { type: iv.mode, accountId, preset: iv.preset ?? {} } : initView),
   );
-  const massP = useCapability(accountId, "mass_message", { fallback: !accountId });
+  const grantedPages = useGrantedPages();
+  const smartMessagesAllowed = grantedPages === null || grantedPages.has("/growth/smart-messages");
   const fallback = useFallbackPlatform();
-  const platformMass = can(useAccountPlatform(accountId) ?? fallback, "mass_message");
+  const hasScope = !accountId && (accounts !== undefined || scopePlatforms !== undefined);
+  const scopeFallback: readonly [AccountPlatform, ...AccountPlatform[]] =
+    scopePlatforms && scopePlatforms.length > 0 ? [scopePlatforms[0], ...scopePlatforms.slice(1)] : [fallback];
+  const singleMassP = useCapability(accountId, "mass_message", { fallback: !accountId });
+  const massP = hasScope ? scopePresentation(accounts ?? [], scopeFallback, "mass_message") : singleMassP;
+  const scopedPlatforms = accounts && accounts.length > 0 ? accounts.map(accountPlatform) : scopeFallback;
+  const accountPlat = useAccountPlatform(accountId);
+  const platformMass = hasScope
+    ? scopedPlatforms.some((p) => can(p, "mass_message"))
+    : can(accountPlat ?? fallback, "mass_message");
+  const navAccountId = view.accountId ?? accountId;
+  const navSingleMassP = useCapability(navAccountId, "mass_message", { fallback: !navAccountId });
+  const navMassP = !navAccountId && hasScope ? massP : navSingleMassP;
+  const navAccountPlat = useAccountPlatform(navAccountId);
+  const navPlatformMass = navAccountId
+    ? can(navAccountPlat ?? fallback, "mass_message")
+    : platformMass;
   const wantAutomated = !!view.type && isAutomatedType(view.type);
   const automatedMod = useLazyModule(automatedTabMod, wantAutomated);
+  const onAccount = useCallback((id: string | null) => dispatch({ type: "account", accountId: id }), []);
   const close = () => {
     dispatch({ type: "close" });
     onClose();
   };
   const nav: NewMessageNav = {
-    types: viewTypes(massP.mode === "show" && platformMass),
+    types: viewTypes(navMassP.mode === "show" && navPlatformMass && smartMessagesAllowed),
     onType: (to, id) => dispatch({ type: "switch", to, accountId: id }),
+    onAccount,
     onBack: initialView ? close : () => dispatch({ type: "close" }),
   };
   return (
@@ -58,6 +81,7 @@ export default function CreateMessage({
         <CreateMessagePopUp
           massP={massP}
           platformMass={platformMass}
+          smartMessagesAllowed={smartMessagesAllowed}
           automatedMessageCards={automatedMessageCards}
           onClose={onClose}
           onNext={(mode, preset) => dispatch({ type: "next", mode, accountId, preset })}
@@ -82,21 +106,20 @@ export default function CreateMessage({
   );
 }
 
-type Pick = { key: string; next: () => void } | { key: string; mode: NewMessageType };
-const PickContext = createContext<{ picked: string | null; pick: (p: Pick) => void } | null>(null);
+type CardPick = { key: string; mode: NewMessageType };
+const PickContext = createContext<{ picked: string | null; pick: (p: CardPick) => void } | null>(null);
 
 export function AutomatedCard({
-  title, desc, tag, onNext, trigger, refusal,
+  title, desc, tag, trigger, refusal,
 }: {
   title: string;
   desc: string;
   tag?: string;
-  onNext?: () => void;
   trigger?: AutomatedMessageType;
   refusal?: string | null;
 }) {
   const ctx = useContext(PickContext);
-  const live = (!!onNext || !!trigger) && !refusal;
+  const live = !!trigger && !refusal;
   return (
     <PopUpCard
       title={title}
@@ -104,9 +127,8 @@ export function AutomatedCard({
       tag={tag}
       picked={live && ctx?.picked === title}
       onPick={() => {
-        if (!live) return;
-        if (onNext) ctx?.pick({ key: title, next: onNext });
-        else if (trigger) ctx?.pick({ key: title, mode: trigger });
+        if (!live || !trigger) return;
+        ctx?.pick({ key: title, mode: trigger });
       }}
       disabled={!live}
       refusal={refusal ?? undefined}
@@ -160,25 +182,26 @@ function PopUpSection({ id, title, children, wide }: { id: string; title: string
 }
 
 function CreateMessagePopUp({
-  automatedMessageCards, massP, platformMass, onClose, onNext,
+  automatedMessageCards, massP, platformMass, smartMessagesAllowed, onClose, onNext,
 }: {
   massP: Presentation;
   platformMass: boolean;
+  smartMessagesAllowed: boolean;
   automatedMessageCards?: ReactNode;
   onClose: () => void;
   onNext: (mode: NewMessageType, preset?: MassPreset) => void;
 }) {
-  const [pick, setPick] = useState<Pick | null>(null);
+  const [pick, setPick] = useState<CardPick | null>(null);
   const picked = pick?.key ?? null;
   const pickMode = (mode: NewMessageType) => setPick({ key: mode, mode });
   const massAllowed = massP.mode === "show";
   const massOff = massP.mode === "grey" ? massP.reason : undefined;
-  const next = pick && ("mode" in pick
-    ? (isAutomatedType(pick.mode) || massAllowed ? () => onNext(pick.mode) : null)
-    : pick.next);
-  const pickAutomated = (p: Pick) => setPick(
-    "mode" in p ? p : { key: p.key, next: () => { onClose(); p.next(); } },
-  );
+  const smartOfAllowed = massAllowed && platformMass && smartMessagesAllowed;
+  const next = pick
+    ? (isAutomatedType(pick.mode) || pick.mode === "priority"
+      ? (smartOfAllowed ? () => onNext(pick.mode) : null)
+      : (massAllowed ? () => onNext(pick.mode) : null))
+    : null;
   return (
     <IfModal
       width={722}
@@ -195,14 +218,18 @@ function CreateMessagePopUp({
         {massAllowed && platformMass && (
           <PopUpSection id="sm-create-quick" title="Quick entries" wide>
             <PopUpCard title="Mass all creators" picked={false} onPick={() => onNext("standard", { allModels: true })} extra />
-            <PopUpCard title="Priority all creators" picked={false} onPick={() => onNext("priority", { allModels: true })} extra />
-            <PopUpCard title="Priority creator mass" picked={false} onPick={() => onNext("priority")} extra />
+            {smartMessagesAllowed && (
+              <PopUpCard title="Priority all creators" picked={false} onPick={() => onNext("priority", { allModels: true })} extra />
+            )}
+            {smartMessagesAllowed && (
+              <PopUpCard title="Priority creator mass" picked={false} onPick={() => onNext("priority")} extra />
+            )}
             <PopUpCard title="Online fans" picked={false} onPick={() => onNext("standard", { onlineOnly: true })} extra />
           </PopUpSection>
         )}
         {(massAllowed || massOff) && (
           <PopUpSection id="sm-create-mass" title={SM.popUpMass.label}>
-            {massAllowed && platformMass && (
+            {smartOfAllowed && (
               <PopUpCard title={SM.cardPriority.label} desc={SM.cardPriority.desc} picked={picked === "priority"} onPick={() => pickMode("priority")} />
             )}
             <PopUpCard
@@ -211,8 +238,8 @@ function CreateMessagePopUp({
             />
           </PopUpSection>
         )}
-        {automatedMessageCards && (
-          <PickContext.Provider value={{ picked, pick: pickAutomated }}>
+        {smartOfAllowed && automatedMessageCards && (
+          <PickContext.Provider value={{ picked, pick: setPick }}>
             <PopUpSection id="sm-create-automated" title={SM.popUpAutomated.label}>
               {automatedMessageCards}
             </PopUpSection>

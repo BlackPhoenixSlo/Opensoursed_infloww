@@ -94,6 +94,19 @@ describe("MassSendingCards", () => {
     expect(screen.queryByRole("region", { name: "Sending mass messages" })).toBeNull();
   });
 
+  it("an open group that shrinks to one card starts closed when it groups again", () => {
+    const two = [q({ queueId: 1 }), q({ queueId: 2, accountId: "fy-1" })];
+    const view = show(two);
+    fireEvent.click(screen.getByRole("button", { name: /2 messages sending/ }));
+    expect(screen.getByRole("region", { name: "Sending mass messages" })).toBeInTheDocument();
+    progress.sending = [q({ queueId: 1 })];
+    view.rerender(<MassSendingCards accountIds={["of-1", "fy-1"]} />);
+    progress.sending = [q({ queueId: 1 }), q({ queueId: 3, accountId: "fy-1" })];
+    view.rerender(<MassSendingCards accountIds={["of-1", "fy-1"]} />);
+    expect(screen.getByRole("button", { name: /2 messages sending/ })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Sending mass messages" })).toBeNull();
+  });
+
   it("grouped popover stays open while Unsend confirm is open, then cancels the chosen queue", async () => {
     relayDelete.mockResolvedValue({});
     show([q({ queueId: 1, total: 42 }), q({ queueId: 2, total: 10 })]);

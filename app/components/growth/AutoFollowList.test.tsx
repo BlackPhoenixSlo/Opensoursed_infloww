@@ -91,7 +91,12 @@ describe("AutoFollowList", () => {
     }
     const row = screen.getByTestId("af-row-a1");
     expect([...row.querySelectorAll("td")].some((td) => /(^| )hidden( |$)/.test(td.className))).toBe(false);
-    expect(screen.getByRole("table").parentElement?.classList.contains("overflow-x-auto")).toBe(true);
+    const scroller = screen.getByRole("table").parentElement!;
+    expect(scroller.classList.contains("overflow-auto")).toBe(true);
+    expect(scroller.classList.contains("max-h-[calc(100dvh-280px)]")).toBe(true);
+    const thead = screen.getByRole("table").querySelector("thead")!;
+    expect(thead.classList.contains("sticky")).toBe(true);
+    expect(thead.classList.contains("top-0")).toBe(true);
     const pinned = [screen.getByRole("columnheader", { name: "Action" }), row.querySelector("td:last-child")!];
     for (const el of pinned) expect(el.className).toMatch(/sticky.*after:shadow-\[|after:shadow-\[.*sticky/);
   });
@@ -130,7 +135,7 @@ describe("AutoFollowList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(screen.getByTestId("af-row-a1")).toBeTruthy();
     expect(screen.getByTestId("af-row-a2")).toBeTruthy();
-    expect(screen.getByRole("combobox", { name: "Creator" }).textContent).toContain("All creators");
+    expect(screen.getByRole("combobox", { name: "Creator" }).textContent).toContain("Search Creator name");
     expect(screen.getByRole("combobox", { name: "Auto-follow" }).textContent).toContain("All");
   });
 
@@ -210,7 +215,7 @@ describe("AutoFollowList", () => {
       expect(screen.getByRole("columnheader", { name: new RegExp(h) })).toBeTruthy();
     }
     expect(screen.getByText("$123")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Chat with Rob" }).getAttribute("href"))
+    expect(screen.getByRole("link", { name: "Chat" }).getAttribute("href"))
       .toBe("/messages-pro/a1/777");
     const first = String(relayGet.mock.calls.find((c) => String(c[0]).startsWith("/admin/auto-follow/records"))![0]);
     expect(first).toContain("account_id=a1");

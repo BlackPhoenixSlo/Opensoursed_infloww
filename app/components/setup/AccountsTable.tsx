@@ -3,7 +3,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  EllipsisVertical, Link2, Pencil, Plus, Trash2, UserCheck, UserX,
+  Pencil, Plus, Trash2, UserCheck, UserX,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -18,14 +18,13 @@ import { fetchAccounts, type AccountsResp } from "@/hooks/useAccounts";
 import {
   DEFAULT_PLATFORM, PLATFORM_NAME, accountPlatform, hasSession, isPlatform, platformRow, type AccountPlatform, type Platform,
 } from "@/lib/platform";
-import { useOutsideClose } from "@/components/ui/Menu";
 import { LINKERS, ROW_LINK_TITLE as ROW_LINK, type SectionKey } from "@/components/setup/addCreatorMeta";
 import { FANSLY_T } from "@/components/setup/fanslyStrings";
 import {
   CreatorToaster, INFLOWWWW_PROXY, deletedCreatorText, leftCreatorText, toast, useProxyList,
 } from "@/components/setup/creatorToast";
 import {
-  ACT, DraftRow, MENU_BOX, MENU_OFF, MENU_ON, MENU_ROW, MENU_RULE, NOT_WIRED, STICKY,
+  ACT, DraftRow, MENU_OFF, MENU_ON, MENU_ROW, MENU_RULE, NOT_WIRED, ROW_HOVER, RowActionMenu, STICKY, STICKY_ROW,
 } from "@/components/setup/AccountsTableRowShared";
 import { useCreatorProfiles, type CreatorDetails, type CreatorProfile, type DraftCreator } from "@/lib/creatorProfiles";
 import CreatorFilterBar, { NO_FILTERS, type CreatorFilters } from "@/components/setup/CreatorFilterBar";
@@ -581,7 +580,7 @@ function Row({
             onClick={() => onLink?.()}
             className={ACT}
           >
-            <Link2 className="h-4 w-4" aria-hidden />
+            <Plus className="h-4 w-4" aria-hidden />
           </button>
         )}
         <RowMenu
@@ -603,10 +602,10 @@ function Row({
 
   const cells: RowCells = { account, conn, employees, isDefault, name, tag, translate, actions };
   return (
-    <tr className={cn(HB_TABLE.row, conn.cellDown && "opacity-60")} data-testid={watcher ? "accounts-watcher-row" : undefined}
+    <tr className={cn(HB_TABLE.row, ROW_HOVER, conn.cellDown && "opacity-60")} data-testid={watcher ? "accounts-watcher-row" : undefined}
       data-cell-down={conn.cellDown ? account.id : undefined}>
       {COLUMNS.map((c) => (
-        <td key={c.key} className={cn(HB_TABLE.td, c.sticky && STICKY)}>{c.cell(cells)}</td>
+        <td key={c.key} className={cn(HB_TABLE.td, c.sticky && STICKY_ROW)}>{c.cell(cells)}</td>
       ))}
     </tr>
   );
@@ -629,15 +628,8 @@ function RowMenu({
   active: boolean;
   onToggleActive: () => void;
 }) {
-  const { open, setOpen, ref } = useOutsideClose();
-  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
-
-  function toggle(e: React.MouseEvent<HTMLButtonElement>) {
-    const r = e.currentTarget.getBoundingClientRect();
-    setPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
-    setOpen((o) => !o);
-  }
   const item = (
+    close: () => void,
     text: string, run?: () => void,
     opts: { title?: string; disabled?: boolean; danger?: boolean; icon?: LucideIcon } = {},
   ) => {
@@ -646,7 +638,7 @@ function RowMenu({
     return (
       <button
         type="button" role="menuitem" disabled={off} title={opts.title ?? (off ? NOT_WIRED : undefined)}
-        onClick={() => { setOpen(false); run?.(); }}
+        onClick={() => { close(); run?.(); }}
         className={cn(
           MENU_ROW, Icon && "flex items-center gap-2",
           off ? MENU_OFF : MENU_ON, opts.danger && !off && "text-err",
@@ -659,34 +651,28 @@ function RowMenu({
   };
 
   return (
-    <div ref={ref} className="inline-flex">
-      <button
-        type="button" aria-label={`More actions for ${label}`} aria-haspopup="menu" aria-expanded={open}
-        onClick={toggle} className={ACT}
-      >
-        <EllipsisVertical className="h-4 w-4" aria-hidden />
-      </button>
-      {open && pos && (
-        <div role="menu" aria-label={`Actions for ${label}`} className={MENU_BOX} style={{ top: pos.top, right: pos.right }}>
-          {caps.edit && item("Edit", onEdit, { icon: Pencil })}
-          {caps.linkAnother && item("Link another account", onLinkAnother, { icon: Plus })}
+    <RowActionMenu label={`More actions for ${label}`} menuLabel={`Actions for ${label}`}>
+      {(close) => (
+        <>
+          {caps.edit && item(close, "Edit", onEdit, { icon: Pencil })}
+          {caps.linkAnother && item(close, "Link another account", onLinkAnother, { icon: Plus })}
           {caps.toggleActive && (active
-            ? item("Deactivate", onToggleActive, { icon: UserX })
-            : item("Activate", onToggleActive, { icon: UserCheck }))}
-          {item("Delete", onDelete, { danger: true, icon: Trash2 })}
+            ? item(close, "Deactivate", onToggleActive, { icon: UserX })
+            : item(close, "Activate", onToggleActive, { icon: UserCheck }))}
+          {item(close, "Delete", onDelete, { danger: true, icon: Trash2 })}
           {caps.recovery && (
             <div role="group" aria-label="Recovery" className={MENU_RULE}>
-              {item(`Log in to account via ${site}`, onLink)}
-              {item("Log in to account via Login+")}
+              {item(close, `Log in to account via ${site}`, onLink)}
+              {item(close, "Log in to account via Login+")}
             </div>
           )}
           <div role="group" aria-label={EXTRA_LABEL} className={MENU_RULE}>
             <div className="px-3 py-1"><ExtraTag /></div>
-            {item("Rename", onRename, { title: EXTRA_LABEL })}
-            {caps.makeDefault && item("Make default", onActivate, { title: EXTRA_LABEL })}
+            {item(close, "Rename", onRename, { title: EXTRA_LABEL })}
+            {caps.makeDefault && item(close, "Make default", onActivate, { title: EXTRA_LABEL })}
           </div>
-        </div>
+        </>
       )}
-    </div>
+    </RowActionMenu>
   );
 }

@@ -499,5 +499,32 @@ describe("SalesRecords", () => {
     await pick("Sales types", "Tip");
     await waitFor(() => expect(screen.queryByRole("group", { name: "Batch reassign" })).toBeNull());
   });
+
+  it("keeps the filter bar + BatchReassign sticky, bounds table vertical scroll with sticky thead, and pins Date & time / Employee on desktop", async () => {
+    renderWithProviders(<SalesRecords />);
+    const table = await screen.findByRole("table");
+    const resetBtn = screen.getByRole("button", { name: "Reset" });
+    const stickyBar = resetBtn.closest(".sticky");
+    expect(stickyBar).not.toBeNull();
+    expect(stickyBar!.className).toContain("top-[var(--shell-top,0px)]");
+    expect(stickyBar!.className).toContain("z-20");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select sale 41" }));
+    const batchBar = screen.getByRole("group", { name: "Batch reassign" });
+    expect(stickyBar!.contains(batchBar)).toBe(true);
+
+    const scrollBox = table.parentElement!;
+    expect(scrollBox.className).toContain("max-h-[calc(100dvh-260px)]");
+    expect(scrollBox.className).toContain("overflow-auto");
+    expect(table.querySelector("thead")!.className).toContain("sticky");
+    expect(table.querySelector("thead")!.className).toContain("top-0");
+
+    expect(within(table).getByRole("columnheader", { name: "Date & time" }).className).toContain("md:sticky");
+    expect(within(table).getByRole("columnheader", { name: "Employee" }).className).toContain("md:sticky");
+    const [, first] = within(table).getAllByRole("row");
+    const rowCells = within(first).getAllByRole("cell");
+    expect(rowCells[1].className).toContain("md:sticky");
+    expect(rowCells[2].className).toContain("md:sticky");
+  });
 });
 

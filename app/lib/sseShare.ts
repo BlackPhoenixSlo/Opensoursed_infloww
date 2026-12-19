@@ -30,9 +30,10 @@ export function unionSseScopes(scopes: readonly Scope[]): Scope {
   return picked ?? "all";
 }
 
-const ANY_SCOPE_TYPES: ReadonlySet<string> = new Set([
+export const ANY_SCOPE_TYPES: ReadonlySet<string> = new Set([
   "creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
   "chat_responded", "transaction_recorded", "purchase_notified", "toasts", "chat_bumped",
+  "notif_counts_changed", "chat_queue_update", "chat_queue_finish",
 ]);
 export const MONEY_TOAST_TYPES: ReadonlySet<string> = new Set([
   "tip", "tips", "purchase", "purchases", "paided_message", "paided_post",

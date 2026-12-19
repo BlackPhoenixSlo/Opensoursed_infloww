@@ -1810,7 +1810,9 @@ runs automatically as the second half of Onboard pre-AI fans.
   reached. Raise the limit, not the cadence.
 - The note only lands on OnlyFans for **current subscribers**; an expired fan gets
   the nickname and no note, and the run still says success.
-- `push_to_of` **overwrites** whatever a human typed in those OnlyFans fields.
+- `push_to_of` **overwrites** a nickname a human typed on OnlyFans. Fan notes
+  are kept once a human edits an AI-filled line; lines the layout leaves for the
+  chatter ("You fill") can be filled without stopping AI updates.
 
 ## kind: process_old_fans — Onboard pre-AI fans
 

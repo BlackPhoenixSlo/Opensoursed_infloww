@@ -68,12 +68,14 @@ describe("SensitiveWordsPage", () => {
     expect(screen.getByRole("listitem", { name: "#tag" })).toBeInTheDocument();
   });
 
-  it("shows Edit and Delete on a word card while focus is inside it", async () => {
+  it("shows Edit and Delete in a floating pill while keeping the word readable", async () => {
     await renderPage();
     const card = screen.getByRole("listitem", { name: "apple" });
     expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
 
     fireEvent.focus(card);
+    const wordText = within(card).getByText("apple");
+    expect(wordText).not.toHaveClass("invisible");
     const edit = within(card).getByRole("button", { name: "Edit" });
     expect(within(card).getByRole("button", { name: "Delete" })).toBeInTheDocument();
 
@@ -82,6 +84,20 @@ describe("SensitiveWordsPage", () => {
 
     fireEvent.blur(card, { relatedTarget: document.body });
     expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("supports drag-and-drop file selection in ImportDialog", async () => {
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Import from Excel" }));
+    const dialog = screen.getByRole("dialog", { name: "Import from Excel" });
+    const dropzone = within(dialog).getByRole("button", { name: /Upload/i });
+    const file = new File(["xlsx"], "words.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    fireEvent.dragOver(dropzone, { dataTransfer: { files: [file] } });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+    expect(within(dialog).getByText("words.xlsx")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Import" })).toBeEnabled();
   });
 
   it("deletes the focused card's word", async () => {
@@ -128,11 +144,11 @@ describe("SensitiveWordsPage", () => {
     expect(screen.getByRole("tab", { name: "C" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("offers Add word on an empty list, opening the Add dialog", async () => {
+  it("offers Add Sensitive Word on an empty list, opening the Add dialog", async () => {
     get.mockResolvedValue({ words: [] });
     renderWithProviders(<SensitiveWordsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add word" }));
-    expect(screen.getByText("No sensitive words yet")).toBeInTheDocument();
+    expect(await screen.findByText("No sensitive words yet")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Add Sensitive Word" })[1]);
     expect(screen.getByRole("dialog", { name: "Add Sensitive Word" })).toBeInTheDocument();
   });
 

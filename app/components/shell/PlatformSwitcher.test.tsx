@@ -277,6 +277,31 @@ describe("PlatformSwitcher", () => {
     expect(screen.getByRole("button", { name: "Platform: OnlyFans" })).not.toHaveTextContent("OnlyFans");
   });
 
+  it("portals the menu to document.body with fixed positioning, closes on outside click and Escape, and picks inside the portal", () => {
+    const { container } = render(<Providers><aside><PlatformSwitcher collapsed /></aside><button type="button">outside</button></Providers>);
+    const btn = screen.getByRole("button", { name: "Platform: OnlyFans" });
+    fireEvent.click(btn);
+    const menu = screen.getByRole("menu", { name: "Platform" });
+    expect(menu.parentElement).toBe(document.body);
+    expect(container.querySelector("aside")).not.toContainElement(menu);
+    expect(menu).toHaveClass("fixed", "z-50", "w-56");
+
+    fireEvent.mouseDown(screen.getByRole("button", { name: "outside" }));
+    expect(screen.queryByRole("menu", { name: "Platform" })).toBeNull();
+
+    fireEvent.click(btn);
+    expect(screen.getByRole("menu", { name: "Platform" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Platform" })).toBeNull();
+
+    fireEvent.click(btn);
+    const fansly = row("Fansly");
+    fireEvent.mouseDown(fansly);
+    fireEvent.click(fansly);
+    expect(window.localStorage.getItem(PLATFORM_KEY)).toBe("fansly");
+    expect(screen.queryByRole("menu", { name: "Platform" })).toBeNull();
+  });
+
   it("draws Infloww's 20px brand marks: the OnlyFans swirl on the trigger, the Fansly one in the list", () => {
     render(<Providers><PlatformSwitcher /></Providers>);
     const logo = within(trigger()).getByTestId("platform-logo-onlyfans");
@@ -494,7 +519,7 @@ describe("Sidebar per platform", () => {
     act(() => setPlatform("fansly"));
     expect(within(nav()).queryByRole("link", { name: "Dashboard" })).toBeNull();
     expect(within(nav()).getByRole("button", { name: "Fansly Manager" })).toBeInTheDocument();
-    expect(within(nav()).getAllByRole("link").map((l) => l.textContent)).toEqual(expect.arrayContaining(["Scripts", "Message pro", "Vault pro"]));
+    expect(within(nav()).getAllByRole("link").map((l) => l.textContent)).toEqual(expect.arrayContaining(["Scripts", "Messages Pro", "Vault Pro"]));
     expect(within(nav()).getByRole("button", { name: "Creators" })).toBeInTheDocument();
 
     act(() => setPlatform("onlyfans"));
@@ -511,7 +536,7 @@ describe("Sidebar per platform", () => {
     render(<Providers><Sidebar /></Providers>);
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).queryByRole("button", { name: "Fansly Manager" })).toBeNull();
-    expect(within(nav).getByRole("link", { name: "Vault pro" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Vault Pro" })).toBeInTheDocument();
   });
 
   it("a build without the Fansly mirror has no Fansly Manager group", () => {
@@ -521,7 +546,7 @@ describe("Sidebar per platform", () => {
       render(<Providers><Sidebar /></Providers>);
       const nav = screen.getByRole("navigation", { name: "Main" });
       expect(within(nav).queryByRole("button", { name: "Fansly Manager" })).toBeNull();
-      expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scripts", "Message pro", "Vault pro"]);
+      expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scripts", "Messages Pro", "Vault Pro"]);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -538,7 +563,7 @@ describe("Sidebar per platform", () => {
       const { unmount } = render(<Providers><Sidebar /></Providers>);
       const nav = screen.getByRole("navigation", { name: "Main" });
       expect(within(nav).getAllByRole("button").map((b) => b.textContent).filter(Boolean)).toEqual(["Fanvue Manager", "Creators", "Employees"]);
-      expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(expect.arrayContaining(["Scripts", "Message pro", "Vault pro"]));
+      expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(expect.arrayContaining(["Scripts", "Messages Pro", "Vault Pro"]));
       const home = within(nav).getByRole("link", { name: "Home" });
       expect(home).toHaveAttribute("href", "/fanvue-manager/home");
       expect(home).toHaveAttribute("aria-current", "page");
@@ -614,7 +639,7 @@ describe("Sidebar per platform", () => {
     pathname = "/full-ai-chatter";
     render(<Providers><PlatformSync /><Sidebar /><Probe /></Providers>);
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(expect.arrayContaining(["Scripts", "Message pro", "Vault pro", "Full AI Chat"]));
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(expect.arrayContaining(["Scripts", "Messages Pro", "Vault Pro", "Full AI Chat"]));
     expect(within(nav).getByRole("link", { name: "Full AI Chat" })).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/accounts"));
     expect(probe()).toBe("privacy all");
@@ -639,7 +664,7 @@ describe("Sidebar per platform", () => {
     render(<Providers><Sidebar collapsed /></Providers>);
     expect(screen.getByRole("button", { name: "Platform: Fansly" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Fansly Manager" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Vault pro" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Vault Pro" })).toBeInTheDocument();
   });
 });
 

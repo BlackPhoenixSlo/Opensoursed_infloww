@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 
 import { AutomatedCard } from "./CreateMessagePopUp";
 import { NewMessageTypeSelect, type NewMessageNav } from "./NewMessageHeader";
+import { AUTOMATED_MESSAGE_TYPES, type AutomatedMessageType, type NewMessageType } from "./newMessageView";
 import { type ColumnLabel, dayOf, extrasCells, shortDate, slotLines, statusOf } from "./automatedRows";
 import {
   automatedEditorReducer, initAutomatedEditor, isDirty, showSaved, type EditorPlace, type EditorRun, type EditorTarget,
@@ -37,25 +38,18 @@ import { StatusPill } from "@/components/automations/StatusPill";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 
-const NUDGE = SM_TRIGGERS[0];
-const WELCOME = SM_TRIGGERS[1];
-const PURCHASED = SM_TRIGGERS[2];
-const NEARING_EXPIRY = SM_TRIGGERS[3];
-const EXPIRED = SM_TRIGGERS[4];
-const RESUBSCRIBE = SM_TRIGGERS[5];
-const BIRTHDAY = SM_TRIGGERS[6];
+export type WiredTrigger = AutomatedMessageType;
+const NUDGE: WiredTrigger = "Nudge";
+const WELCOME: WiredTrigger = "Delayed welcome";
+const PURCHASED: WiredTrigger = "Purchased";
 const LIFECYCLE = [
-  [NEARING_EXPIRY.label, "expiry_message"],
-  [EXPIRED.label, "expired_message"],
-  [RESUBSCRIBE.label, "resubscribe_message"],
-  [BIRTHDAY.label, "birthday_message"],
-] as const satisfies readonly (readonly [string, LifecycleKind])[];
-type LifecycleTrigger = (typeof LIFECYCLE)[number][0];
+  ["Nearing expiry", "expiry_message"],
+  ["Expired", "expired_message"],
+  ["Resubscribe", "resubscribe_message"],
+  ["Birthday", "birthday_message"],
+] as const satisfies readonly (readonly [WiredTrigger, LifecycleKind])[];
 const LIFECYCLE_KIND = new Map<string, LifecycleKind>(LIFECYCLE);
-export type WiredTrigger = typeof NUDGE.label | typeof WELCOME.label | typeof PURCHASED.label | LifecycleTrigger;
-const WIRED_TRIGGERS: ReadonlySet<string> = new Set<WiredTrigger>([
-  NUDGE.label, WELCOME.label, PURCHASED.label, ...LIFECYCLE.map(([label]) => label),
-]);
+const WIRED_TRIGGERS: ReadonlySet<string> = new Set<string>(AUTOMATED_MESSAGE_TYPES);
 const STATUS_VALUES = [SM.statusScheduled, SM.statusActive, SM.statusCompleted, SM.statusCanceled];
 const WIRED_STATUS: ReadonlySet<string> = new Set(STATUS_VALUES.map((s) => s.label));
 
@@ -104,16 +98,16 @@ export default function AutomatedMessagesTab({ accountId }: { accountId: string 
       const lines = slotLines({ ...cfg?.defaults, ...cfg?.config }.slots);
       const status = statusOf(rule.is_enabled);
       out.push({
-        trigger: NUDGE.label,
+        trigger: NUDGE,
         kind: rule.kind,
         on: rule.is_enabled,
         created: dayOf(rule.created_at, reportTz),
         search: [rule.name, ...lines],
         status,
         cells: {
-          Messages: messages(NUDGE.label, lines[0] ?? rule.name, status),
+          Messages: messages(NUDGE, lines[0] ?? rule.name, status),
           Status: <SmPill status={status} />,
-          Trigger: NUDGE.label,
+          Trigger: NUDGE,
           "Date created": shortDate(rule.created_at, reportTz) ?? undefined,
         },
       });
@@ -125,23 +119,23 @@ export default function AutomatedMessagesTab({ accountId }: { accountId: string 
       const text = typeof saved === "string" && saved.trim() ? saved : welcome.name;
       const status = statusOf(welcome.is_enabled, welcome.payload);
       out.push({
-        trigger: WELCOME.label,
+        trigger: WELCOME,
         kind: welcome.kind,
         on: welcome.is_enabled,
         created: dayOf(welcome.created_at, reportTz),
         search: [welcome.name, text],
         status,
         cells: {
-          Messages: messages(WELCOME.label, text, status),
+          Messages: messages(WELCOME, text, status),
           Status: <SmPill status={status} />,
-          Trigger: WELCOME.label,
+          Trigger: WELCOME,
           Sent: sentOf(welcome),
           ...extrasCells(typeof saved === "string" && saved.trim() ? welcome.payload : { ...welcome.payload, media_ids: [] }, reportTz),
           "Date created": shortDate(welcome.created_at, reportTz) ?? undefined,
         },
       });
     }
-    const textRules: (readonly [WiredTrigger, string])[] = [[PURCHASED.label, "purchase_followup"], ...LIFECYCLE];
+    const textRules: (readonly [WiredTrigger, string])[] = [[PURCHASED, "purchase_followup"], ...LIFECYCLE];
     for (const [trigger, kind] of textRules) {
       const r = (rulesQ.data ?? []).find((x) => x.kind === kind && x.account_id === accountId);
       if (!r) continue;
@@ -237,7 +231,13 @@ export default function AutomatedMessagesTab({ accountId }: { accountId: string 
             <tr>
               {SM_AUTOMATED_COLUMNS.map((c) => (
                 <th key={c.id} style={{ width: c.width }}
-                  className={cn(IF_TABLE.th, IF_TABLE.thDivider, "border-b border-border", c.id === ACTIONS && cn(IF_TABLE.fixedRightHead, "z-[1] text-center"))}>
+                  className={cn(
+                    IF_TABLE.th,
+                    IF_TABLE.thDivider,
+                    "border-b border-border",
+                    c.id === MESSAGES && "md:sticky md:left-0 md:z-[1] md:shadow-[6px_0_6px_-4px_rgba(0,0,0,.35)] md:[html[data-theme=light]_&]:shadow-[6px_0_6px_-4px_#f5f6fa]",
+                    c.id === ACTIONS && cn(IF_TABLE.fixedRightHead, "z-[1] text-center"),
+                  )}>
                   {c.label}
                 </th>
               ))}
@@ -254,7 +254,11 @@ export default function AutomatedMessagesTab({ accountId }: { accountId: string 
                       const v = c.id === ACTIONS
                         ? <RowActions row={r} pending={switchKind.isPending} onCancel={() => setCancelling(r)} />
                         : r.cells[c.label];
-                      const fixed = c.id === ACTIONS && cn(IF_TABLE.fixedRight, "z-[1] text-center group-hover:bg-bg-elev-1");
+                      const fixed = c.id === ACTIONS
+                        ? cn(IF_TABLE.fixedRight, "z-[1] text-center group-hover:bg-bg-elev-1")
+                        : c.id === MESSAGES
+                          ? "md:sticky md:left-0 md:z-[1] bg-bg group-hover:bg-bg-elev-1 md:shadow-[6px_0_6px_-4px_rgba(0,0,0,.35)] md:[html[data-theme=light]_&]:shadow-[6px_0_6px_-4px_#f5f6fa]"
+                          : false;
                       return v === undefined
                         ? <td key={c.id} title="not wired" className={cn(IF_TABLE.td, "text-muted", fixed)}>—</td>
                         : <td key={c.id} className={cn(IF_TABLE.td, fixed)}>{v}</td>;
@@ -324,13 +328,13 @@ function SmPill({ status }: { status: string }) {
 }
 
 export const TRIGGER_TEXT = {
-  [NUDGE.label]: "Fan comes online",
-  [WELCOME.label]: "Fan subscribes for the first time",
-  [PURCHASED.label]: "Fan purchases PPV",
-  [NEARING_EXPIRY.label]: "Fan's subscription near expiry",
-  [EXPIRED.label]: "Fan's subscription expired",
-  [RESUBSCRIBE.label]: "Fan resubscribes after a break",
-  [BIRTHDAY.label]: "Fan's birthday",
+  Nudge: "Fan comes online",
+  "Delayed welcome": "Fan subscribes for the first time",
+  Purchased: "Fan purchases PPV",
+  "Nearing expiry": "Fan's subscription near expiry",
+  Expired: "Fan's subscription expired",
+  Resubscribe: "Fan resubscribes after a break",
+  Birthday: "Fan's birthday",
 } as const satisfies Record<WiredTrigger, string>;
 const TRIGGER_OPTIONS: IfOption[] = Object.entries(TRIGGER_TEXT).map(([value, label]) => ({ value, label }));
 export const RANDOM_PICK_HINT = "If several messages share the same condition, the system will randomly select one to execute.";
@@ -354,6 +358,10 @@ export function AutomatedEditor({
     [actionSlot, schedulingSlot, unsendSlot, extrasSlot]);
   const { trigger } = state;
   const accountId = state.accountId ?? accounts[0]?.id ?? null;
+  const onNavAccount = nav?.onAccount;
+  useEffect(() => {
+    onNavAccount?.(accountId);
+  }, [accountId, onNavAccount]);
   const dirty = isDirty(state);
   const saving = state.savingAt !== null || !!reg?.pending;
   const onTouched = useCallback(() => dispatch({ type: "touch" }), []);
@@ -373,11 +381,34 @@ export function AutomatedEditor({
     if (!discarded || cleared.current === discarded) return;
     cleared.current = discarded;
     const id = discarded.accountId ?? fallbackAccount;
-    if (discarded.trigger === NUDGE.label && id) clearDraft(nudgeDraftKey(id));
+    if (discarded.trigger === NUDGE && id) clearDraft(nudgeDraftKey(id));
   }, [discarded, fallbackAccount]);
   useEffect(() => {
     if (closed) (nav?.onBack ?? onClose)();
   }, [closed, nav, onClose]);
+  const [leavingTo, setLeavingTo] = useState<{ to: NewMessageType; accountId: string | null } | null>(null);
+  useEffect(() => {
+    if (!leavingTo) return;
+    if (leavingTo.accountId) clearDraft(nudgeDraftKey(leavingTo.accountId));
+    nav?.onType(leavingTo.to, leavingTo.accountId);
+  }, [leavingTo, nav]);
+  const leaveViaNav = (to: NewMessageType, id: string | null) => {
+    if (!nav) return;
+    if (dirty && trigger === NUDGE && id) {
+      setLeavingTo({ to, accountId: id });
+      return;
+    }
+    nav.onType(to, id);
+  };
+  const editorNav: NewMessageNav | undefined = nav && {
+    ...nav,
+    onType: (to, id) => leaveViaNav(to, id),
+  };
+  async function switchTriggerViaNav(to: WiredTrigger) {
+    if (!nav || to === trigger) return;
+    if (dirty && !await ifConfirm("Discard your unsaved changes?", { confirmLabel: "Discard", danger: true })) return;
+    leaveViaNav(to, accountId);
+  }
   const requestClose = () => dispatch({ type: "close" });
   const inFlight = useRef(false);
   const run = async (what: EditorRun) => {
@@ -386,12 +417,12 @@ export function AutomatedEditor({
     dispatch({ type: "saveStart", run: what });
     const ok = await reg[what]();
     inFlight.current = false;
-    dispatch({ type: ok ? "saved" : "saveFailed" });
+    dispatch(ok ? { type: "saved", at: Date.now() } : { type: "saveFailed" });
   };
   const on = !!reg?.on;
   const busyWith = (what: EditorRun) => saving && state.running === what;
   const key = `${trigger}|${accountId ?? ""}`;
-  if (closed) return null;
+  if (closed || leavingTo) return null;
   return (
     <IfModal label="New message" width={722} size="editor" onClose={requestClose} keyboard={!dirty} closable={false} footerSlot>
       <EditorSaveContext.Provider value={setReg}>
@@ -400,17 +431,23 @@ export function AutomatedEditor({
             <IfEditorHeader title="New message" onBack={requestClose} error={reg?.error}
               status={(
                 <span className="flex items-center gap-2">
-                  {nav && (
+                  {editorNav && (
                     <NewMessageTypeSelect
                       type={trigger}
-                      nav={nav}
+                      nav={editorNav}
                       accountId={accountId}
                       touched={dirty}
                       busy={saving}
                     />
                   )}
                   {on && <StatusPill status={{ label: "Active", tone: "active" }} className="leading-4" />}
-                  {showSaved(state) && !saving && <span className="text-[12px] text-ok">Saved</span>}
+                  {showSaved(state) && !saving && (
+                    <span className="text-[12px] text-ok">
+                      {state.savedTime != null
+                        ? `Saved at: ${new Date(state.savedTime).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
+                        : "Saved"}
+                    </span>
+                  )}
                 </span>
               )}
               extra={on && (
@@ -439,7 +476,11 @@ export function AutomatedEditor({
               <div className="mt-4 space-y-2">
                 <label htmlFor="ae-trigger" className="block text-[14px] font-medium text-fg">Trigger</label>
                 <IfSelect id="ae-trigger" aria-label="Trigger" value={trigger} options={TRIGGER_OPTIONS}
-                  onChange={(v) => move({ trigger: v as WiredTrigger })} disabled={saving} className="w-full sm:w-[320px]" />
+                  onChange={(v) => {
+                    const to = v as WiredTrigger;
+                    if (nav) void switchTriggerViaNav(to);
+                    else move({ trigger: to });
+                  }} disabled={saving} className="w-full sm:w-[320px]" />
                 <p className="text-[14px] text-fg-dim">{RANDOM_PICK_HINT}</p>
                 <div ref={setActionSlot} className="pt-2 empty:hidden" />
               </div>
@@ -449,9 +490,9 @@ export function AutomatedEditor({
               <span className="flex items-center gap-3"><span ref={setUnsendSlot} className="contents" /><ExtraTag /></span>
             )}>
               <div className="mt-4">
-                {trigger === NUDGE.label
+                {trigger === NUDGE
                   ? <NudgeOnlineTab key={key} initialAccountId={accountId} fixedAccount onTouched={onTouched} />
-                  : trigger === PURCHASED.label
+                  : trigger === PURCHASED
                     ? <PurchaseFollowupEditor key={key} accountId={accountId} onTouched={onTouched} />
                     : LIFECYCLE_KIND.has(trigger)
                       ? <LifecycleMessageEditor key={key} accountId={accountId} kind={LIFECYCLE_KIND.get(trigger)!}
@@ -459,7 +500,7 @@ export function AutomatedEditor({
                       : <DelayedWelcomeEditor key={key} accountId={accountId} onTouched={onTouched} />}
               </div>
             </IfCard>
-            {trigger !== NUDGE.label && <CotagRow accountId={accountId} />}
+            {trigger !== NUDGE && <CotagRow accountId={accountId} />}
             <div ref={setExtrasSlot} className="space-y-4 empty:hidden" />
           </div>
         </EditorSlotsContext.Provider>
@@ -486,8 +527,7 @@ function CotagRow({ accountId }: { accountId: string | null }) {
   );
 }
 
-export function AutomatedMessageCards({ onOpen, accountId = null }: {
-  onOpen?: (trigger: WiredTrigger) => void;
+export function AutomatedMessageCards({ accountId = null }: {
   accountId?: string | null;
 }) {
   const freeRefusal = useFreePageRefusal(accountId);
@@ -515,7 +555,6 @@ export function AutomatedMessageCards({ onOpen, accountId = null }: {
           desc={t.card.desc}
           tag={"tag" in t.card ? t.card.tag : undefined}
           trigger={WIRED_TRIGGERS.has(t.label) ? (t.label as WiredTrigger) : undefined}
-          onNext={onOpen && WIRED_TRIGGERS.has(t.label) ? () => onOpen(t.label as WiredTrigger) : undefined}
           refusal={refusalOf(t.label)}
         />
       ))}
@@ -552,6 +591,7 @@ function FilterSelect({ id, value = "", options = [], onChange, disabled }: {
   );
 }
 
+const MESSAGES = "growth-smart-messages#39";
 const ACTIONS = "growth-smart-messages#52";
 
 function Field({ id, label, labelWidth = 70, children }: { id: string; label: string; labelWidth?: number; children: ReactNode }) {

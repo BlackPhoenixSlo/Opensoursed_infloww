@@ -15,8 +15,8 @@ from automation_registry import register
 from db.engine import get_session
 from db.models import Blacklist, Fan, FanProfile
 from of_client import OFClient
-from ._common import build_facts_note, coerce_ids
-from ._fan_notes import NOTE_FACT_COLS, is_manual_note, note_template
+from ._common import coerce_ids
+from ._fan_notes import NOTE_FACT_COLS, ai_note, facts_from_fan, note_template
 from .names import strip_spend_tier
 
 log = logging.getLogger("of-relay.automation.apply_profiles")
@@ -48,10 +48,9 @@ def _clean_nickname(s: str | None) -> str:
     return _WS_RE.sub(" ", "/".join(parts)).strip()
 
 
-def _facts_note(prof: "_Prof", template: str | None = None) -> str:
-    if is_manual_note(prof.notes, prof.applied_notes, template):
-        return ""
-    return build_facts_note(prof.facts, _NOTES_MAX, short_bio=prof.short_bio, template=template)
+def _facts_note(prof: "_Prof", template: str | None) -> str:
+    return ai_note(prof.facts, current=prof.notes, applied=prof.applied_notes, template=template,
+                   max_len=_NOTES_MAX, short_bio=prof.short_bio)
 
 
 def _within_cooldown(last_applied_at: datetime | None, now: datetime) -> bool:
@@ -72,14 +71,15 @@ class _Plan(NamedTuple):
     note_due: bool = False
 
 
-def _plan(prof: "_Prof", force_ids: set[int], now: datetime, template: str | None = None) -> _Plan:
+def _plan(prof: "_Prof", force_ids: set[int], now: datetime, template: str | None) -> _Plan:
     target_nick = _clean_nickname(prof.nickname)
     target_notes = _facts_note(prof, template)
     if not target_nick and not target_notes:
         return _Plan("empty")
     forced = prof.fan_id in force_ids
     nick_due = forced or _is_due(prof.last_applied_nickname, target_nick, prof.last_applied_at, now)
-    note_due = forced or _is_due(prof.last_applied_notes, target_notes, prof.last_applied_at, now)
+    note_due = template is not None and (
+        forced or _is_due(prof.last_applied_notes, target_notes, prof.last_applied_at, now))
     if not nick_due and not note_due:
         return _Plan("cooldown")
     return _Plan(None, target_nick, target_notes, nick_due, note_due)
@@ -100,17 +100,7 @@ class _Prof:
         self.last_applied_at = row.last_applied_at
         self.last_applied_nickname = row.last_applied_nickname
         self.last_applied_notes = row.last_applied_notes
-        self.facts = {
-            "job": (fan.occupation or "").strip(),
-            "hobbies": (fan.hobbies or "").strip(),
-            "relationship": (fan.relationship_status or "").strip(),
-            "fetishes": (fan.fetishes or "").strip(),
-            "recent_events": (fan.recent_events or "").strip(),
-            "his_age": (fan.his_age or "").strip(),
-            "real_name": (fan.real_name or "").strip(),
-            "home_city": (fan.home_city or "").strip(),
-            "home_country": (fan.home_country or "").strip(),
-        }
+        self.facts = facts_from_fan(fan)
         self.notes = fan.notes or ""
         self.applied_notes = fan.applied_notes or ""
 
@@ -219,7 +209,7 @@ async def _count_after(account_id: str, force_ids: set[int], now: datetime,
 
 def _build_apply_sets(
     target_nick: str, target_notes: str, now: datetime,
-    *, nick: Outcome | None, note: Outcome | None, on_of: bool = False,
+    *, nick: Outcome | None, note: Outcome | None, of_nick: str = "", of_note: str = "",
 ) -> tuple[dict, dict]:
     prof_set: dict = {"last_applied_at": now}
     if nick is not None:
@@ -233,15 +223,18 @@ def _build_apply_sets(
 
     # Never writes fans.generated_nickname: gen_info owns it, and writing here would race a regen and clobber a fresher nickname.
     fan_set: dict = {"updated_at": now}
-    if on_of and target_notes and note == _OK:
-        fan_set.update(applied_notes=target_notes, applied_notes_at=now)
+    if of_nick:
+        fan_set["custom_nickname"] = of_nick
+    if of_note:
+        fan_set.update(notes=of_note, applied_notes=of_note, applied_notes_at=now)
     return prof_set, fan_set
 
 
 async def _apply(account_id: str, fan_id: int, target_nick: str,
                  target_notes: str, now: datetime, *, nick: Outcome | None,
-                 note: Outcome | None, on_of: bool = False) -> None:
-    prof_set, fan_set = _build_apply_sets(target_nick, target_notes, now, nick=nick, note=note, on_of=on_of)
+                 note: Outcome | None, of_nick: str = "", of_note: str = "") -> None:
+    prof_set, fan_set = _build_apply_sets(target_nick, target_notes, now, nick=nick, note=note,
+                                          of_nick=of_nick, of_note=of_note)
 
     async with get_session() as s:
         await s.execute(
@@ -328,23 +321,6 @@ async def _push_to_of(client: OFClient | None, fan_id: int, nick: str | None,
     return nk, await _push_one(client.set_fan_note, fan_id, notes, "note")
 
 
-async def _write_mirror(account_id: str, fan_id: int, *, nick: str, notes: str,
-                        now: datetime) -> None:
-    set_: dict = {"updated_at": now}
-    if nick:
-        set_["custom_nickname"] = nick
-    if notes:
-        set_["notes"] = notes
-    if len(set_) == 1:
-        return
-    async with get_session() as s:
-        await s.execute(
-            sqlite_insert(Fan)
-            .values(account_id=str(account_id), fan_id=int(fan_id), **set_)
-            .on_conflict_do_update(index_elements=["account_id", "fan_id"], set_=set_)
-        )
-
-
 @register("apply_profiles")
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     if reason := platforms.unknown_refusal(account_id):
@@ -406,18 +382,15 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     nk, nt = await _push_to_of(of_client_obj, prof.fan_id,
                                                plan.nick if plan.nick_due else None,
                                                plan.notes if plan.note_due else None)
+                on_of = of_client_obj is not None
+                nick_ok = on_of and bool(plan.nick) and nk == _OK
+                note_ok = on_of and bool(plan.notes) and nt == _OK
                 await _apply(account_id, prof.fan_id, plan.nick, plan.notes, now, nick=nk, note=nt,
-                             on_of=of_client_obj is not None)
-                if of_client_obj is not None:
-                    nick_ok = bool(plan.nick) and nk == _OK
-                    note_ok = bool(plan.notes) and nt == _OK
-                    pushed_nick += int(nick_ok)
-                    pushed_note += int(note_ok)
-                    if nick_ok or note_ok:
-                        pushed_fan_ids.append(prof.fan_id)
-                    await _write_mirror(account_id, prof.fan_id,
-                                        nick=plan.nick if nick_ok else "",
-                                        notes=plan.notes if note_ok else "", now=now)
+                             of_nick=plan.nick if nick_ok else "", of_note=plan.notes if note_ok else "")
+                pushed_nick += int(nick_ok)
+                pushed_note += int(note_ok)
+                if nick_ok or note_ok:
+                    pushed_fan_ids.append(prof.fan_id)
                 applied += int(_FAILED not in (nk, nt))
             except Exception:
                 errors += 1

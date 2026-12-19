@@ -118,7 +118,7 @@ function mount() {
   );
 }
 
-const addRole = () => screen.getByRole("button", { name: "+ Add Role" });
+const addRole = () => screen.getByRole("button", { name: "Add role" });
 const rows = () =>
   within(screen.getByRole("table", { name: "Roles" })).getAllByRole("row").slice(1)
     .map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
@@ -147,7 +147,7 @@ async function openEdit(name: string) {
 async function openPermissions(name: string) {
   await waitFor(() => expect(addRole()).toBeEnabled());
   const row = within(screen.getByRole("table", { name: "Roles" })).getByRole("cell", { name }).closest("tr")!;
-  fireEvent.click(within(row).getByRole("button", { name: "Set Permissions" }));
+  fireEvent.click(within(row).getByRole("button", { name: "Set permissions" }));
   expect(screen.getByRole("heading", { name })).toBeInTheDocument();
 }
 
@@ -163,12 +163,12 @@ describe("RoleSettingsTab", () => {
     mount();
     expect(screen.getByRole("heading", { name: "Role Settings" })).toBeInTheDocument();
     expect(within(screen.getByRole("table", { name: "Roles" })).getAllByRole("columnheader").map((h) => h.textContent))
-      .toEqual(["Name", "Description", "Status", "Operations"]);
+      .toEqual(["Role", "Description", "Status", "Operations"]);
     await waitFor(() => expect(addRole()).toBeEnabled());
-    expect(rows()).toEqual(BUILT_IN_NAMES.map((n, i) => [n, BUILT_IN_DESCRIPTIONS[i], "", "EditSet Permissions"]));
+    expect(rows()).toEqual(BUILT_IN_NAMES.map((n, i) => [n, BUILT_IN_DESCRIPTIONS[i], "", "Set permissionsEdit"]));
     for (const row of within(screen.getByRole("table", { name: "Roles" })).getAllByRole("row").slice(1)) {
       const ops = within(row).getAllByRole("cell")[3];
-      expect(within(ops).getAllByRole("button").map((b) => b.textContent)).toEqual(["Edit", "Set Permissions"]);
+      expect(within(ops).getAllByRole("button").map((b) => b.textContent)).toEqual(["Set permissions", "Edit"]);
     }
     expect(screen.queryByText(NOT_ENFORCED)).toBeNull();
     expect(screen.queryByText(/learn more/i)).toBeNull();
@@ -221,7 +221,7 @@ describe("RoleSettingsTab", () => {
     getReply = () => jsonRes({ tab: "roles", config: stored });
     mount();
     await waitFor(() => expect(rows().map((r) => r[0])).toEqual([...BUILT_IN_NAMES, "Alpha Role"]));
-    expect(rows()[0]).toEqual(["Owner", "Stored owner", "", "EditSet Permissions"]);
+    expect(rows()[0]).toEqual(["Owner", "Stored owner", "", "Set permissionsEdit"]);
     const submit = await fillAddRole("Beta Role");
     vi.spyOn(Date, "now").mockReturnValue(1760000000000);
     fireEvent.click(submit);
@@ -363,7 +363,7 @@ describe("RoleSettingsTab", () => {
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(addRole()).toBeDisabled();
     const edits = () => within(screen.getByRole("table", { name: "Roles" })).getAllByRole("button", { name: "Edit" });
-    const setPerms = () => within(screen.getByRole("table", { name: "Roles" })).getAllByRole("button", { name: "Set Permissions" });
+    const setPerms = () => within(screen.getByRole("table", { name: "Roles" })).getAllByRole("button", { name: "Set permissions" });
     expect(edits()).toHaveLength(5);
     edits().forEach((b) => expect(b).toBeDisabled());
     expect(setPerms()).toHaveLength(5);
@@ -390,7 +390,7 @@ describe("RoleSettingsTab", () => {
     await waitFor(() => expect(addRole()).toBeEnabled());
     expect(screen.queryByRole("heading", { name: "Employee roles" })).toBeNull();
     expect(screen.queryByRole("table", { name: "Employee roles" })).toBeNull();
-    expect(screen.queryAllByRole("combobox")).toEqual([]);
+    expect(screen.queryAllByRole("combobox").map((el) => el.getAttribute("aria-label"))).toEqual(["By status"]);
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(screen.getByRole("link", { name: "Employees" })).toHaveAttribute("href", "/employees");
   });

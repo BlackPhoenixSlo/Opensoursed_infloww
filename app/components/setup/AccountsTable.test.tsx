@@ -1029,3 +1029,60 @@ describe("AccountsTable — the Translation switch", () => {
     expect(relayPatch).not.toHaveBeenCalled();
   });
 });
+
+describe("AccountsTable — row action menu portal, flip, scroll-close, and sticky hover", () => {
+  function serve(accounts: object[], drafts: object[] = []) {
+    relayGet.mockImplementation((path: string) => {
+      if (path === "/admin/accounts") return Promise.resolve({ accounts, active_account_id: null });
+      if (path.startsWith("/health")) return Promise.resolve({ ok: true, accounts: [] });
+      if (path === "/admin/settings/account") return Promise.resolve({ tab: "account", config: { creators: { profiles: {}, drafts } } });
+      return Promise.resolve({});
+    });
+  }
+
+  it("portals RowMenu and DraftRow menus to document.body, flips near bottom, and closes on scroll, Escape, and outside click", async () => {
+    serve(
+      [{ id: "acct-1", nickname: "Alpha" }],
+      [{ id: "d1", name: "Draft One", gender: "" }],
+    );
+    const { container } = render(<AccountsTable />, { wrapper });
+    const rowBtn = await screen.findByRole("button", { name: "More actions for Alpha" });
+    const draftBtn = await screen.findByRole("button", { name: "More actions for Draft One" });
+
+    vi.spyOn(rowBtn, "getBoundingClientRect").mockReturnValue({
+      top: 760, bottom: 788, left: 860, right: 888, width: 28, height: 28, x: 860, y: 760, toJSON: () => ({}),
+    });
+    vi.stubGlobal("innerHeight", 800);
+    vi.stubGlobal("innerWidth", 1000);
+
+    fireEvent.click(rowBtn);
+    const rowMenu = screen.getByRole("menu", { name: "Actions for Alpha" });
+    expect(rowMenu.parentElement).toBe(document.body);
+    expect(container.contains(rowMenu)).toBe(false);
+    expect(rowMenu).toHaveAttribute("data-side", "top");
+    expect(rowMenu.style.bottom).toBe("44px");
+
+    fireEvent.scroll(window);
+    expect(screen.queryByRole("menu", { name: "Actions for Alpha" })).toBeNull();
+
+    fireEvent.click(rowBtn);
+    expect(screen.getByRole("menu", { name: "Actions for Alpha" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Actions for Alpha" })).toBeNull();
+
+    fireEvent.click(draftBtn);
+    const draftMenu = screen.getByRole("menu", { name: "Actions for Draft One" });
+    expect(draftMenu.parentElement).toBe(document.body);
+    expect(container.contains(draftMenu)).toBe(false);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu", { name: "Actions for Draft One" })).toBeNull();
+
+    const row = rowBtn.closest("tr")!;
+    const actionCell = rowBtn.closest("td")!;
+    expect(row.className).toContain("group");
+    expect(row.className).toContain("hover:bg-");
+    expect(actionCell.className).toContain("sticky");
+    expect(actionCell.className).toContain("z-10");
+    expect(actionCell.className).toContain("group-hover:bg-");
+  });
+});

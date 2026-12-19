@@ -12,15 +12,15 @@ from datetime import datetime, timedelta  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 import accounts  # noqa: E402
-import audiences  # noqa: E402
+import auto_exclude  # noqa: E402
 import auto_exclude_decide as aed  # noqa: E402
 import of_paging  # noqa: E402
 from audiences import (  # noqa: E402
     contact_guard_excludes,
-    ensure_exclude_list,
     resolve_mass_audience,
     resolve_window_hours,
 )
+from auto_exclude import ensure_exclude_list  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Blacklist, Fan, List as ListModel, Message, NudgeState  # noqa: E402
 from sqlalchemy import select  # noqa: E402
@@ -169,14 +169,14 @@ class _BigListFake(_BareListFake):
 def _backstop_3():
     saved = of_paging.MAX_PAGES, aed.REFRESH_EVERY_S, aed.REFRESH_MAX_PAGES
     of_paging.MAX_PAGES = 3
-    audiences._ae_mirrors.clear()
-    audiences._ae_refreshes.clear()
+    auto_exclude._ae_mirrors.clear()
+    auto_exclude._ae_refreshes.clear()
     try:
         yield
     finally:
         of_paging.MAX_PAGES, aed.REFRESH_EVERY_S, aed.REFRESH_MAX_PAGES = saved
-        audiences._ae_mirrors.clear()
-        audiences._ae_refreshes.clear()
+        auto_exclude._ae_mirrors.clear()
+        auto_exclude._ae_refreshes.clear()
 
 
 _GUARD = frozenset(range(1, 331)) | {400}
@@ -186,7 +186,7 @@ _STALE = frozenset(range(1000, 1040))
 async def _warm(aid: str) -> _BigListFake:
     fake = _BigListFake((_GUARD - {7, 400}) | _STALE, refuse={7})
     await ensure_exclude_list(aid, _GUARD, client=fake)
-    await audiences._ae_refreshes[aid]
+    await auto_exclude._ae_refreshes[aid]
     fake.added.clear()
     fake.removed.clear()
     return fake
@@ -199,12 +199,12 @@ async def case_big_cold_then_refresh():
         assert fake.pages == 3, fake.pages
         assert fake.added == list(range(302, 331)) + [400], fake.added[:5]
         assert fake.removed == [], fake.removed[:5]
-        m = audiences._ae_mirrors["acc_big"]
+        m = auto_exclude._ae_mirrors["acc_big"]
         assert 7 not in m.members and _GUARD - {7} <= m.members
-        await audiences._ae_refreshes["acc_big"]
+        await auto_exclude._ae_refreshes["acc_big"]
         assert fake.members == _GUARD - {7}, sorted(fake.members ^ (_GUARD - {7}))[:5]
         assert sorted(fake.removed) == sorted(_STALE), len(fake.removed)
-        assert audiences._ae_mirrors["acc_big"] is m and m.members == fake.members
+        assert auto_exclude._ae_mirrors["acc_big"] is m and m.members == fake.members
 
 
 async def case_big_warm_adds_only():
@@ -214,7 +214,7 @@ async def case_big_warm_adds_only():
         await ensure_exclude_list("acc_big", (_GUARD - set(range(1, 11))) | {500}, client=fake)
         assert (fake.pages, fake.added, fake.removed) == (pages, [500], []), (
             fake.pages - pages, fake.added, fake.removed)
-        assert audiences._ae_refreshes["acc_big"].done()
+        assert auto_exclude._ae_refreshes["acc_big"].done()
 
 
 async def case_big_refresh_readds():
@@ -225,7 +225,7 @@ async def case_big_refresh_readds():
         fake.members -= dropped
         aed.REFRESH_EVERY_S = 0.0
         await ensure_exclude_list("acc_big", g2, client=fake)
-        await audiences._ae_refreshes["acc_big"]
+        await auto_exclude._ae_refreshes["acc_big"]
         assert fake.members == g2 - {7}, sorted(fake.members ^ (g2 - {7}))[:5]
         assert dropped <= set(fake.added) and set(range(1, 11)) - {7} <= set(fake.removed)
 
@@ -238,18 +238,18 @@ async def case_big_list_id_swap():
         assert await ensure_exclude_list("acc_big", _GUARD, client=fake) == 8
         assert fake.pages == pages + 1, fake.pages - pages
         assert fake.members == _GUARD - {7}, len(fake.members)
-        assert "acc_big" not in audiences._ae_mirrors
+        assert "acc_big" not in auto_exclude._ae_mirrors
 
 
 async def case_big_failed_refresh_stamped():
     with _backstop_3():
         fake = await _warm("acc_big")
-        m = audiences._ae_mirrors["acc_big"]
+        m = auto_exclude._ae_mirrors["acc_big"]
         fake.members |= {2000, 2001}
         aed.REFRESH_MAX_PAGES, before = 2, m.refreshed_at
-        stats = await audiences._refresh_auto_exclude("acc_big", fake)
+        stats = await auto_exclude._refresh_auto_exclude("acc_big", fake)
         assert stats.crawled == 200 and fake.removed == [], (stats, fake.removed)
-        assert m.refreshed_at > before and audiences._ae_mirrors["acc_big"] is m
+        assert m.refreshed_at > before and auto_exclude._ae_mirrors["acc_big"] is m
         assert not aed.refresh_due(m, m.refreshed_at + 1)
 
 
@@ -258,13 +258,13 @@ async def case_big_rule_matches_pager():
         guard = set(range(1, 151))
         fake = _BigListFake(guard | set(range(1000, 1060)))
         await ensure_exclude_list("acc_big", guard, client=fake)
-        m = audiences._ae_mirrors["acc_big"]
-        await audiences._ae_refreshes["acc_big"]
-        assert fake.members == guard and audiences._ae_mirrors.get("acc_big") is m
+        m = auto_exclude._ae_mirrors["acc_big"]
+        await auto_exclude._ae_refreshes["acc_big"]
+        assert fake.members == guard and auto_exclude._ae_mirrors.get("acc_big") is m
         aed.REFRESH_EVERY_S = 0.0
         await ensure_exclude_list("acc_big", guard, client=fake)
-        await audiences._ae_refreshes["acc_big"]
-        assert "acc_big" not in audiences._ae_mirrors
+        await auto_exclude._ae_refreshes["acc_big"]
+        assert "acc_big" not in auto_exclude._ae_mirrors
 
 
 async def case_big_coverage_zero():
@@ -278,7 +278,7 @@ async def case_big_coverage_zero():
             raise AssertionError("coverage 0 must raise")
         some = _BigListFake(range(2000, 2400), refuse={9})
         assert await ensure_exclude_list("acc_big1", {9, 2001}, client=some) == _BigListFake.LID
-        await audiences._ae_refreshes["acc_big1"]
+        await auto_exclude._ae_refreshes["acc_big1"]
 
 
 async def case_resolve_window_hours():
@@ -349,13 +349,13 @@ class _ABSwapFake:
 
 @contextlib.contextmanager
 def _fresh_ae():
-    audiences._ae_active.clear()
-    audiences._ae_mirrors.clear()
+    auto_exclude._ae_active.clear()
+    auto_exclude._ae_mirrors.clear()
     try:
         yield
     finally:
-        audiences._ae_active.clear()
-        audiences._ae_mirrors.clear()
+        auto_exclude._ae_active.clear()
+        auto_exclude._ae_mirrors.clear()
 
 
 async def case_reconcile_mode_table():
@@ -374,7 +374,7 @@ async def case_mirror_cold_start_swaps_without_crawl():
         assert (fake.reads, fake.cleared, fake.removed) == (0, [8], [])
         assert fake.lists[7][1] == set(range(1000, 1100))
         assert fake.lists[8][1] == set(range(1, 21))
-        m = audiences._ae_mirrors["acc_ab"]
+        m = auto_exclude._ae_mirrors["acc_ab"]
         assert m.list_id == 8 and m.members == set(range(1, 21))
 
 
@@ -388,13 +388,13 @@ async def case_mirror_warm_sends_never_crawl():
         assert await ensure_exclude_list("acc_warm", range(5, 110), client=fake) == 8
         assert fake.removed == [(8, u) for u in range(1, 5)] and fake.cleared == [8]
         assert fake.lists[8][1] == set(range(5, 110))
-        assert audiences._ae_mirrors["acc_warm"].members == set(range(5, 110))
+        assert auto_exclude._ae_mirrors["acc_warm"].members == set(range(5, 110))
 
         fake.removed.clear()
         assert await ensure_exclude_list("acc_warm", range(200, 220), client=fake) == 7
         assert fake.cleared == [8, 7] and fake.removed == []
         assert fake.lists[7][1] == set(range(200, 220))
-        m = audiences._ae_mirrors["acc_warm"]
+        m = auto_exclude._ae_mirrors["acc_warm"]
         assert m.list_id == 7 and m.members == set(range(200, 220))
         assert fake.reads == 0, fake.reads
 
@@ -406,12 +406,12 @@ async def case_mirror_list_id_changed_swaps():
         fake.lists[9], fake.next_id = fake.lists.pop(8), 10
         assert await ensure_exclude_list("acc_gone", range(1, 21), client=fake) == 7
         assert fake.cleared == [8, 7] and fake.lists[7][1] == set(range(1, 21))
-        assert audiences._ae_mirrors["acc_gone"].list_id == 7
+        assert auto_exclude._ae_mirrors["acc_gone"].list_id == 7
 
         del fake.lists[7]
         assert await ensure_exclude_list("acc_gone", range(1, 23), client=fake) == 10
         assert fake.lists[10] == ("Auto_Exclude", set(range(1, 23))) and fake.cleared == [8, 7]
-        assert audiences._ae_mirrors["acc_gone"].list_id == 10 and fake.reads == 0
+        assert auto_exclude._ae_mirrors["acc_gone"].list_id == 10 and fake.reads == 0
 
 
 async def case_mirror_failed_remove_rebuilds_next_send():
@@ -419,7 +419,7 @@ async def case_mirror_failed_remove_rebuilds_next_send():
         fake = _ABSwapFake(a_members=range(1000, 1100), fail_remove={3})
         await ensure_exclude_list("acc_rm", range(1, 21), client=fake)
         assert await ensure_exclude_list("acc_rm", range(4, 21), client=fake) == 8
-        assert 3 in fake.lists[8][1] and "acc_rm" not in audiences._ae_mirrors
+        assert 3 in fake.lists[8][1] and "acc_rm" not in auto_exclude._ae_mirrors
         assert await ensure_exclude_list("acc_rm", range(1, 21), client=fake) == 7
         assert fake.cleared == [8, 7] and fake.lists[7][1] == set(range(1, 21))
         assert fake.reads == 0
@@ -444,7 +444,7 @@ async def case_mirror_mid_batch_add_error_fails_closed():
             pass
         else:
             raise AssertionError("mid-batch 429 must fail the send closed")
-        assert "acc_429" not in audiences._ae_mirrors
+        assert "acc_429" not in auto_exclude._ae_mirrors
         assert set(range(21, 26)) <= fake.lists[8][1]
         fake.add_users_to_lists = real
         assert await ensure_exclude_list("acc_429", range(1, 41), client=fake) == 7
@@ -457,19 +457,19 @@ async def case_mirror_save_active_failure_drops_mirror():
 
     with _fresh_ae():
         fake = _ABSwapFake(a_members=range(1000, 1100))
-        with patch.object(audiences, "_save_ae_active", boom):
+        with patch.object(auto_exclude, "_save_ae_active", boom):
             try:
                 await ensure_exclude_list("acc_save", range(1, 21), client=fake)
             except RuntimeError:
                 pass
             else:
                 raise AssertionError("save failure must raise")
-        assert audiences._ae_active["acc_save"] == "Auto_Exclude"
-        assert "acc_save" not in audiences._ae_mirrors
+        assert auto_exclude._ae_active["acc_save"] == "Auto_Exclude"
+        assert "acc_save" not in auto_exclude._ae_mirrors
 
 
 async def case_ab_swap_failure_keeps_active_untouched():
-    audiences._ae_active.clear()
+    auto_exclude._ae_active.clear()
     try:
         for kw in ({"fail_clear": True}, {"fail_add": True}):
             fake = _ABSwapFake(a_members=range(1000, 1100), b_members={999}, **kw)
@@ -479,10 +479,10 @@ async def case_ab_swap_failure_keeps_active_untouched():
                 pass
             else:
                 raise AssertionError(f"expected failure for {kw}")
-            assert audiences._ae_active.get("acc_ab_fail", "Auto_Exclude") == "Auto_Exclude"
+            assert auto_exclude._ae_active.get("acc_ab_fail", "Auto_Exclude") == "Auto_Exclude"
             assert fake.lists[7][1] == set(range(1000, 1100))
     finally:
-        audiences._ae_active.clear()
+        auto_exclude._ae_active.clear()
 
 
 async def case_non_of_shim_with_clear_stub_uses_per_user():
@@ -496,8 +496,8 @@ async def case_non_of_shim_with_clear_stub_uses_per_user():
             assert of_paging.can_clear_list(f"acc_chk_{plat}", fake_check) is False, plat
 
     for plat in ("fanvue", "privacy"):
-        audiences._ae_active.clear()
-        audiences._ae_mirrors.clear()
+        auto_exclude._ae_active.clear()
+        auto_exclude._ae_mirrors.clear()
         aid = f"acc_non_of_{plat}"
         fake = _RefusingClearFake(a_members=range(1000, 1100))
         try:
@@ -509,8 +509,8 @@ async def case_non_of_shim_with_clear_stub_uses_per_user():
             assert fake.lists[7][1] == set(range(1, 21))
             assert len(fake.removed) == 100
         finally:
-            audiences._ae_active.clear()
-            audiences._ae_mirrors.clear()
+            auto_exclude._ae_active.clear()
+            auto_exclude._ae_mirrors.clear()
 
 
 async def case_ab_swap_survives_restart():
@@ -520,21 +520,21 @@ async def case_ab_swap_survives_restart():
     async def row():
         async with get_session() as s:
             r = (await s.execute(
-                select(ListModel).where(ListModel.account_id == aid, ListModel.kind == audiences.AUTO_EXCLUDE_KIND)
+                select(ListModel).where(ListModel.account_id == aid, ListModel.kind == auto_exclude.AUTO_EXCLUDE_KIND)
             )).scalars().one()
             return r.name, r.of_list_id, r.is_system
 
     with _fresh_ae():
         fake = _ABSwapFake(a_members=range(1000, 1100))
         assert await ensure_exclude_list(aid, range(1, 21), client=fake) == 8
-        assert await row() == (audiences.AUTO_EXCLUDE_ALT_LIST_NAME, 8, True)
+        assert await row() == (auto_exclude.AUTO_EXCLUDE_ALT_LIST_NAME, 8, True)
 
-        audiences._ae_active.clear()
-        audiences._ae_mirrors.clear()
+        auto_exclude._ae_active.clear()
+        auto_exclude._ae_mirrors.clear()
         assert await ensure_exclude_list(aid, range(1, 26), client=fake) == 7
         assert fake.cleared == [8, 7] and fake.lists[7][1] == set(range(1, 26))
         assert fake.lists[8][1] == set(range(1, 21))
-        assert await row() == (audiences.AUTO_EXCLUDE_LIST_NAME, 7, True)
+        assert await row() == (auto_exclude.AUTO_EXCLUDE_LIST_NAME, 7, True)
 
         assert await ensure_exclude_list(aid, range(1, 30), client=fake) == 7
         assert fake.cleared == [8, 7] and fake.reads == 0
@@ -571,23 +571,23 @@ async def case_incomplete_refresh_removes_observed_keeps_mirror():
             logged.append(record)
 
     h = _H(level=logging.WARNING)
-    audiences.log.addHandler(h)
-    audiences._ae_mirrors.clear()
+    auto_exclude.log.addHandler(h)
+    auto_exclude._ae_mirrors.clear()
     try:
         fake = _StaleCountFake({1, 2, 3, 4, 5, 6, 7, 8}, reported_count=9)
         guard = frozenset({1, 2, 3, 4, 5, 6, 999})
-        m = audiences._ae_mirrors["acc_maddie"] = aed.Mirror(1330049575, {1, 2, 999}, guard, 0.0)
-        stats = await audiences._refresh_auto_exclude("acc_maddie", fake)
+        m = auto_exclude._ae_mirrors["acc_maddie"] = aed.Mirror(1330049575, {1, 2, 999}, guard, 0.0)
+        stats = await auto_exclude._refresh_auto_exclude("acc_maddie", fake)
         assert stats is not None and stats.crawled == 8, stats
         assert fake.removed == [7, 8], fake.removed
         assert fake.added == [], fake.added
         assert 999 in m.members and {7, 8}.isdisjoint(m.members), m.members
-        assert audiences._ae_mirrors.get("acc_maddie") is m
+        assert auto_exclude._ae_mirrors.get("acc_maddie") is m
         assert any(r.levelno == logging.WARNING and "crawl incomplete" in r.getMessage() for r in logged), logged
         assert not any(r.levelno >= logging.ERROR or "backstop" in r.getMessage() for r in logged), logged
     finally:
-        audiences.log.removeHandler(h)
-        audiences._ae_mirrors.clear()
+        auto_exclude.log.removeHandler(h)
+        auto_exclude._ae_mirrors.clear()
 
 
 _harness.run(

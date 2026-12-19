@@ -44,7 +44,7 @@ export function ensureMassQueueListening(): void {
     onFrame("chat_queue_update"),
     onFrame("chat_queue_finish"),
     eventBus.on("mass_queue_seed", (env) => {
-      const action = queueSeedAction(env, null, Date.now());
+      const action = queueSeedAction(env, Date.now());
       if (action) dispatchMassQueue(action);
     }),
     eventBus.on("resync", (env) => dispatchMassQueue({

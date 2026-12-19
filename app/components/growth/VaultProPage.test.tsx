@@ -574,7 +574,7 @@ describe("the Creator selector", () => {
     expectBefore(r, search);
     expectBefore(search, line);
     expect(screen.getByRole("combobox", { name: "Search type" })).toBeDisabled();
-    for (const l of ["Recent", "All", "Photo", "Refresh", "Grid view", "Select"]) {
+    for (const l of ["Recent", "All", "Photo", "Refresh", "Grid view", "Table view", "Select"]) {
       expect(screen.getByRole("button", { name: l })).toBeDisabled();
     }
     expect(within(column()).queryAllByTestId("of-creator-row")).toEqual([]);
@@ -963,7 +963,6 @@ describe("Not wired toolbar controls", () => {
       notWired.push(within(g).getByRole("menuitemradio", { name: l }));
     }
     notWired.push(within(g).getByRole("menuitemcheckbox", { name: SWITCH }));
-    notWired.push(within(g).getByRole("button", { name: "Table view" }));
     fireEvent.click(within(g).getByRole("button", { name: "Video" }));
     expectInCapture("growth-vault-pro#62", "\"Video length:\"");
     expect(within(g).getByText("Video length:")).toBeTruthy();

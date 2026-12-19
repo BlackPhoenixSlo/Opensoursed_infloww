@@ -5,6 +5,7 @@ import _harness
 
 _harness.bootstrap()
 
+import dataclasses  # noqa: E402
 import json  # noqa: E402
 import sqlite3  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
@@ -17,9 +18,12 @@ from sqlalchemy import event  # noqa: E402
 
 import accounts  # noqa: E402
 import audiences  # noqa: E402
+import auto_exclude  # noqa: E402
 import automation_executor as ax  # noqa: E402
+import mass_excludes  # noqa: E402
 import mass_queue_api  # noqa: E402
 import ownership  # noqa: E402
+import platforms  # noqa: E402
 import send_ops  # noqa: E402
 import server  # noqa: E402
 from automations import send_mass_message  # noqa: E402
@@ -46,7 +50,15 @@ class FakeOF:
         self.sent: list[dict] = []
         self.lists: dict[int, str] = {}
         self.members: dict[int, set[int]] = {}
+        self.subs: list[int] = []
+        self.follows: list[int] = []
         self._next_lid = 8000
+
+    def subscribers(self, type: str = "active", limit: int = 100, offset: int = 0):
+        return [{"id": i} for i in self.subs[offset:offset + limit]]
+
+    def following(self, type: str = "active", limit: int = 100, offset: int = 0):
+        return [{"id": i} for i in self.follows[offset:offset + limit]]
 
     def get_lists(self, limit: int = 100, offset: int = 0):
         items = [{"id": lid, "name": name} for lid, name in self.lists.items()]
@@ -185,13 +197,13 @@ async def _seed_viewed_fixture(aid: str, media_id: int) -> None:
 
 
 async def case_vault_media_ids_extracts_positive_ints_only():
-    got = audiences.vault_media_ids([
+    got = mass_excludes.vault_media_ids([
         101, True, False, 0, -5, "101", "303", {"processId": "p1"}, {"id": 202},
         {"id": True}, {"id": 0}, {"id": -3}, {"id": "notint"}, {"id": "404"}, 101,
     ])
     assert got == [101, 202], got
-    assert audiences.vault_media_ids([]) == []
-    assert audiences.vault_media_ids(None) == []
+    assert mass_excludes.vault_media_ids([]) == []
+    assert mass_excludes.vault_media_ids(None) == []
     for bad in ([True], [False], [0], [-1], ["0"], ["-1"], ["abc"]):
         try:
             mass_queue_api._MassScheduleBody(text="x", user_ids=[1], media_files=bad)
@@ -206,14 +218,14 @@ async def case_vault_media_ids_extracts_positive_ints_only():
 async def case_viewed_media_sources_and_unpaid_ppv_untouched():
     aid = "acc_vm_sources"
     await _seed_viewed_fixture(aid, 501)
-    got = await audiences.viewed_media_fan_ids(aid, [501])
+    got = await mass_excludes.viewed_media_fan_ids(aid, [501])
     assert got == {1, 2, 3, 4, 5, 6, 7}, got
 
-    scoped = await audiences.viewed_media_fan_ids(aid, [501], fan_ids=[2, 5, 8, 9, 10, 11])
+    scoped = await mass_excludes.viewed_media_fan_ids(aid, [501], fan_ids=[2, 5, 8, 9, 10, 11])
     assert scoped == {2, 5}, scoped
 
-    assert await audiences.viewed_media_fan_ids(aid, []) == set()
-    assert await audiences.viewed_media_fan_ids(aid, [{"processId": "fresh"}, True, 0]) == set()
+    assert await mass_excludes.viewed_media_fan_ids(aid, []) == set()
+    assert await mass_excludes.viewed_media_fan_ids(aid, [{"processId": "fresh"}, True, 0]) == set()
 
 
 async def case_resolve_mass_audience_scopes_owners_of_media():
@@ -519,7 +531,7 @@ async def case_viewed_media_mass_edge_cases():
 
     event.listen(eng, "before_cursor_execute", _on_sql)
     try:
-        got_mid = await audiences.viewed_media_fan_ids(aid, [mid])
+        got_mid = await mass_excludes.viewed_media_fan_ids(aid, [mid])
     finally:
         event.remove(eng, "before_cursor_execute", _on_sql)
         con.close()
@@ -530,7 +542,7 @@ async def case_viewed_media_mass_edge_cases():
     assert any("ix_messages_queue_paid" in line for plan in queue_plans for line in plan), queue_plans
     assert any("ix_messages_queue_unsent" in line for plan in queue_plans for line in plan), queue_plans
 
-    got_locked = await audiences.viewed_media_fan_ids(aid, [locked_mid])
+    got_locked = await mass_excludes.viewed_media_fan_ids(aid, [locked_mid])
     assert got_locked == set(), got_locked
 
 
@@ -610,9 +622,9 @@ async def case_unread_chat_db_fan_ids_filters_by_account_and_scope():
 
     event.listen(eng, "before_cursor_execute", _on_sql)
     try:
-        got_all = await audiences.unread_chat_db_fan_ids(aid)
-        got_scoped = await audiences.unread_chat_db_fan_ids(aid, fan_ids=[2, 3, 4, 5, 6])
-        got_empty = await audiences.unread_chat_db_fan_ids(aid, fan_ids=[])
+        got_all = await mass_excludes.unread_chat_db_fan_ids(aid)
+        got_scoped = await mass_excludes.unread_chat_db_fan_ids(aid, fan_ids=[2, 3, 4, 5, 6])
+        got_empty = await mass_excludes.unread_chat_db_fan_ids(aid, fan_ids=[])
     finally:
         event.remove(eng, "before_cursor_execute", _on_sql)
         con.close()
@@ -628,7 +640,7 @@ async def case_resolve_mass_audience_exclude_unread_scoping_and_no_of_call():
     aid = "acc_unr_scope"
     await _seed_unread_fixture(aid)
     seen_fan_ids: list[object] = []
-    real_unread = audiences.unread_chat_db_fan_ids
+    real_unread = mass_excludes.unread_chat_db_fan_ids
 
     async def spy_unread(account_id, *, fan_ids=None):
         seen_fan_ids.append(None if fan_ids is None else sorted(fan_ids))
@@ -638,7 +650,7 @@ async def case_resolve_mass_audience_exclude_unread_scoping_and_no_of_call():
         def unread_chat_fan_ids(self, **_kw):
             raise AssertionError("exclude_unread must not call OF unread_chat_fan_ids")
 
-    with patch.object(audiences, "unread_chat_db_fan_ids", spy_unread):
+    with patch.object(mass_excludes, "unread_chat_db_fan_ids", spy_unread):
         res_concrete = await audiences.resolve_mass_audience(
             aid,
             included_users=[1, 3, 4, 5, 6],
@@ -860,9 +872,9 @@ async def case_creator_fan_ids_filters_by_account_and_scope():
 
     event.listen(eng, "before_cursor_execute", _on_sql)
     try:
-        got_all = await audiences.creator_fan_ids(aid)
-        got_scoped = await audiences.creator_fan_ids(aid, fan_ids=[2, 3, 4, 5, 6])
-        got_empty = await audiences.creator_fan_ids(aid, fan_ids=[])
+        got_all = await mass_excludes.creator_fan_ids(aid)
+        got_scoped = await mass_excludes.creator_fan_ids(aid, fan_ids=[2, 3, 4, 5, 6])
+        got_empty = await mass_excludes.creator_fan_ids(aid, fan_ids=[])
     finally:
         event.remove(eng, "before_cursor_execute", _on_sql)
         con.close()
@@ -879,13 +891,13 @@ async def case_resolve_mass_audience_exclude_creators_scoping():
     aid = "acc_cr_scope"
     await _seed_creators_fixture(aid)
     seen_fan_ids: list[object] = []
-    real_creators = audiences.creator_fan_ids
+    real_creators = mass_excludes.creator_fan_ids
 
     async def spy_creators(account_id, *, fan_ids=None):
         seen_fan_ids.append(None if fan_ids is None else sorted(fan_ids))
         return await real_creators(account_id, fan_ids=fan_ids)
 
-    with patch.object(audiences, "creator_fan_ids", spy_creators):
+    with patch.object(mass_excludes, "creator_fan_ids", spy_creators):
         res_concrete = await audiences.resolve_mass_audience(
             aid,
             included_users=[1, 3, 4, 5, 6],
@@ -1103,6 +1115,34 @@ async def case_send_mass_message_automation_excludes_creators():
     assert set(sent_list["excluded_users"]) == {1, 2}, sent_list
     auto_lid = int(sent_list["excluded_user_lists"][0])
     assert fake.members[auto_lid] == {1, 2}, fake.members
+
+
+_EXCLUDE_FLAGS = ("exclude_viewed_media", "exclude_unread", "exclude_creators")
+_NO_ONLINE = dataclasses.replace(platforms.ONLYFANS, lacks=platforms.ONLYFANS.lacks | {platforms.Lack.ONLINE_SUBSCRIBERS})
+
+
+async def case_exclude_flags_refused_without_online_subscribers_before_any_send():
+    assert all(platforms.Lack.ONLINE_SUBSCRIBERS in p.lacks
+               for p in (platforms.FANSLY, platforms.FANVUE, platforms.PRIVACY))
+    assert platforms.Lack.ONLINE_SUBSCRIBERS not in platforms.ONLYFANS.lacks
+    aid = "acc_cr_lacks"
+    await _seed_creators_fixture(aid)
+    reason = platforms.lack_reason(platforms.Lack.ONLINE_SUBSCRIBERS)
+    for flag in _EXCLUDE_FLAGS:
+        fake = FakeOF()
+        with _Patch(aid, fake), patch.object(platforms, "for_account", lambda _a: _NO_ONLINE):
+            try:
+                await mass_queue_api.of_send_or_schedule_mass(None, mass_queue_api._MassScheduleBody(
+                    text=f"queue {flag}", user_ids=[1, 2, 3], media_files=[7], **{flag: True}))
+                raise AssertionError(f"expected 501 for {flag}")
+            except HTTPException as exc:
+                assert exc.status_code == 501 and "Exclude" in str(exc.detail), (flag, exc.detail)
+            got = await send_mass_message._run(aid, {
+                "text": f"auto {flag}", "fan_ids": [1, 2, 3], "media_files": [7], flag: True,
+                "exclude_replied_hours": 0, "exclude_inbound_hours": 0,
+            }, run_id=0)
+        assert got == {"status": "skipped", "reason": reason}, (flag, got)
+        assert fake.sent == [], (flag, fake.sent)
 
 
 async def case_is_performer_writers_bool_only_and_preserve_true():
@@ -1346,6 +1386,113 @@ def case_fan_is_performer_migration_roundtrip():
             command.upgrade(cfg, "0205_fan_is_performer")
         finally:
             os.environ["CHATTERLY_DB_URL"] = prior
+
+
+async def _seed_account(aid: str) -> None:
+    async with get_session() as s:
+        if await s.get(Account, aid) is None:
+            s.add(Account(id=aid))
+
+
+async def case_roster_audience_excludes_builtin_fans_and_following():
+    aid = "acc_builtin_excl_roster"
+    await _seed_account(aid)
+    fake = FakeOF()
+    fake.subs = [1, 2, 3]
+    fake.follows = [2, 4]
+    fake.lists[501] = "VIP"
+    fake.members[501] = {1, 2, 4, 5}
+    assert audiences.roster_audience_blocking(
+        fake, user_lists=["fans"], excluded_user_lists=["following"], account_id=aid,
+    ) == [1, 3]
+    assert audiences.roster_audience_blocking(
+        fake, user_lists=["501"], excluded_user_lists=["fans"], account_id=aid,
+    ) == [4, 5]
+
+
+async def case_mass_queue_api_excludes_builtin_fans_and_following():
+    from fastapi import HTTPException
+    aid = "acc_builtin_excl_queue"
+    await _seed_account(aid)
+    fake = FakeOF()
+    fake.subs = [10, 20, 30]
+    fake.follows = [20, 40]
+    with _Patch(aid, fake):
+        await mass_queue_api.of_send_or_schedule_mass(
+            None,
+            mass_queue_api._MassScheduleBody(
+                text="fans not following",
+                user_lists=["fans"],
+                excluded_user_lists=["following", "501"],
+            ),
+        )
+    (sent,) = fake.sent
+    assert sent["user_lists"] == ["fans"], sent
+    assert "following" not in sent["excluded_user_lists"], sent
+    assert "501" in sent["excluded_user_lists"], sent
+    auto_lids = [lid for lid, name in fake.lists.items() if name == auto_exclude.AUTO_EXCLUDE_LIST_NAME]
+    assert len(auto_lids) == 1 and auto_lids[0] in sent["excluded_user_lists"], (auto_lids, sent)
+    assert fake.members[auto_lids[0]] == {20, 40}, fake.members
+
+    fake_same = FakeOF()
+    fake_same.subs = [10, 20]
+    with _Patch(aid, fake_same):
+        try:
+            await mass_queue_api.of_send_or_schedule_mass(
+                None,
+                mass_queue_api._MassScheduleBody(
+                    text="self cancel",
+                    user_lists=["fans"],
+                    excluded_user_lists=["fans"],
+                ),
+            )
+        except HTTPException as e:
+            assert e.status_code == 422, e
+        else:
+            raise AssertionError("expected 422 when user_lists and excluded_user_lists cancel out")
+    assert fake_same.sent == [], fake_same.sent
+
+
+async def case_send_mass_message_excludes_builtin_fans_and_following():
+    aid = "acc_builtin_excl_auto"
+    await _seed_account(aid)
+    fake = FakeOF()
+    fake.subs = [10, 20, 30]
+    fake.follows = [20, 40]
+    with _Patch(aid, fake):
+        res = await send_mass_message.run(
+            aid,
+            {
+                "text": "auto fans not following",
+                "user_lists": ["fans"],
+                "excluded_user_lists": ["following"],
+                "exclude_replied_hours": 0,
+                "exclude_inbound_hours": 0,
+            },
+            run_id=0,
+        )
+    assert res.get("mass_run_id"), res
+    (sent,) = fake.sent
+    assert sent["user_lists"] == ["fans"], sent
+    assert "following" not in sent["excluded_user_lists"], sent
+    auto_lids = [lid for lid, name in fake.lists.items() if name == auto_exclude.AUTO_EXCLUDE_LIST_NAME]
+    assert len(auto_lids) == 1 and fake.members[auto_lids[0]] == {20, 40}, (auto_lids, fake.members)
+
+    fake_same = FakeOF()
+    with _Patch(aid, fake_same):
+        res_empty = await send_mass_message.run(
+            aid,
+            {
+                "text": "auto self cancel",
+                "user_lists": ["fans"],
+                "excluded_user_lists": ["fans"],
+                "exclude_replied_hours": 0,
+                "exclude_inbound_hours": 0,
+            },
+            run_id=0,
+        )
+    assert res_empty["status"] == "skipped" and res_empty["reason"] == "audience_empty", res_empty
+    assert fake_same.sent == [], fake_same.sent
 
 
 _harness.run()

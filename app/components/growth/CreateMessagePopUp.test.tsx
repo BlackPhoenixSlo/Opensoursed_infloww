@@ -7,9 +7,16 @@ import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { relay } from "@/lib/relay";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import type { ChatterFlatAccountDTO } from "@/contexts/ChatterContext";
+import { AutomatedMessageCards } from "./AutomatedMessagesTab";
+import { nudgeDraftKey } from "@/hooks/useNudgeConfig";
+import { readDraft } from "@/lib/pendingDraft";
 import CreateMessage from "./CreateMessagePopUp";
 
 const signedIn = vi.hoisted(() => ({ value: { user: { user_id: "popup-owner" } } as { user: { user_id: string } } | null }));
+const mockGranted = vi.hoisted(() => ({ value: null as Set<string> | null }));
+vi.mock("@/components/shell/useGrantedPages", () => ({
+  useGrantedPages: () => mockGranted.value,
+}));
 vi.mock("@/contexts/UserContext", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/contexts/UserContext")>(),
   useOptionalUser: () => signedIn.value,
@@ -76,6 +83,8 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   signedIn.value = { user: { user_id: "popup-owner" } };
+  mockGranted.value = null;
+  window.localStorage.clear();
 });
 
 function renderAsChatter(accountId: string, platform: string) {
@@ -151,6 +160,45 @@ describe("CreateMessage pop-up mass cards", () => {
     fireEvent.click(card);
     expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
   });
+
+  it("hides Automated messages for non-OF Creators even when automatedMessageCards is passed", () => {
+    renderWithProviders(
+      <CreateMessage open accountId={GRANTED.id} automatedMessageCards={<AutomatedMessageCards accountId={GRANTED.id} />} onClose={vi.fn()} />,
+      rosterClient(),
+    );
+    expect(massCards()).toEqual(["OF mass message"]);
+    expect(screen.queryByRole("region", { name: "Automated messages" })).toBeNull();
+  });
+
+  it("Combined All Models with only Fanvue/Fansly Creators uses scopePresentation and hides OF-only cards", () => {
+    renderWithProviders(
+      <CreateMessage
+        open
+        accountId={null}
+        accounts={[FANVUE]}
+        scopePlatforms={["fanvue"]}
+        automatedMessageCards={<AutomatedMessageCards accountId={FANVUE.id} />}
+        onClose={vi.fn()}
+      />,
+      rosterClient(),
+    );
+    expectGrey("Not yet checked on Fanvue");
+    expect(screen.queryByRole("region", { name: "Automated messages" })).toBeNull();
+  });
+
+  it("chatter granted only /messages-pro sees standard mass + standard quick entries only, no Priority or Automated", () => {
+    mockGranted.value = new Set(["/messages-pro"]);
+    renderWithProviders(
+      <CreateMessage open accountId={OF.id} automatedMessageCards={<AutomatedMessageCards accountId={OF.id} />} onClose={vi.fn()} />,
+      rosterClient(),
+    );
+    expect(quickEntries()).toEqual(["Mass all creators", "Online fans"]);
+    expect(massCards()).toEqual(["OF mass message"]);
+    expect(screen.queryByRole("region", { name: "Automated messages" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /OF mass message/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(typeOptions()).toEqual(["OF mass message"]);
+  });
 });
 
 const view = () => screen.getByRole("dialog", { name: "New message" });
@@ -199,7 +247,7 @@ describe("CreateMessage New message view", () => {
     const items = Array.from(list.children).map((el) => el.getAttribute("role") === "separator" ? "---" : el.textContent);
     expect(items).toEqual([ALL_TYPES[0], "---", ...ALL_TYPES.slice(1)]);
     fireEvent.click(typeBox());
-    const save = within(view()).getByRole("button", { name: "Save" });
+    const save = within(view()).getByRole("button", { name: "Save Draft" });
     await waitFor(() => expect(save).toBeEnabled());
     expect(within(view()).getByRole("button", { name: "Publish" })).toBeInTheDocument();
     for (const gone of ["Cancel", "Broadcast", "Send"]) expect(within(view()).queryByRole("button", { name: gone })).toBeNull();
@@ -225,6 +273,62 @@ describe("CreateMessage New message view", () => {
     expect(postAs()).toHaveValue(OF.id);
   });
 
+  it("changing #ae-trigger inside AutomatedEditor updates CreateMessage view.type so header dropdown can switch back", async () => {
+    const get = vi.mocked(relay.get);
+    const prev = get.getMockImplementation();
+    onTestFinished(() => { get.mockImplementation(prev!); });
+    const pfDefaults = { enabled: false, text: "", media_ids: [], price_cents: 0, starts_at: null, ends_at: null, unsend_minutes: 0, frequency: "every", delay_range: [1, 3] };
+    get.mockImplementation(async (path: string) =>
+      path.startsWith("/admin/purchase-followup-config")
+        ? { account_id: OF.id, defaults: pfDefaults, config: pfDefaults }
+        : path.startsWith("/admin/nudge-config")
+          ? { account_id: OF.id, config: { enabled: true, slots: {} }, defaults: {} }
+          : {});
+    openView(OF.id, /OF mass message/);
+    pickType("Nudge");
+    await waitFor(() => expect(typeBox()).toHaveTextContent("Nudge"));
+    const trigBox = within(view()).getByRole("combobox", { name: "Trigger" });
+    fireEvent.click(trigBox);
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Fan purchases PPV" }));
+    await waitFor(() => expect(typeBox()).toHaveTextContent("Purchases"));
+    pickType("Nudge");
+    await waitFor(() => expect(typeBox()).toHaveTextContent("Nudge"));
+    expect(within(view()).getByRole("heading", { name: "Nudge online" })).toBeInTheDocument();
+  });
+
+  it("leaving a dirty Nudge editor via header type dropdown clears the Nudge draft after confirm", async () => {
+    const get = vi.mocked(relay.get);
+    const prev = get.getMockImplementation();
+    onTestFinished(() => { get.mockImplementation(prev!); });
+    get.mockImplementation(async (path: string) =>
+      path.startsWith("/admin/nudge-config")
+        ? { account_id: OF.id, config: { enabled: true, slots: {} }, defaults: {} }
+        : {});
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openView(OF.id, /OF mass message/);
+    pickType("Nudge");
+    const toggle = await waitFor(() => within(view()).getByRole("switch", { name: "Attach image" }));
+    fireEvent.click(toggle);
+    pickType("OF mass message");
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(typeBox()).toHaveTextContent("OF mass message"));
+    expect(readDraft(nudgeDraftKey(OF.id))).toBeNull();
+  });
+
+  it("switching Creator to a non-OF Creator inside the composer immediately drops OF-only header options", async () => {
+    openView(OF.id, /OF mass message/);
+    pickType("Nudge");
+    await waitFor(() => expect(typeBox()).toHaveTextContent("Nudge"));
+    const creatorBox = within(view()).getByRole("combobox", { name: "Creator" });
+    fireEvent.click(creatorBox);
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: /Nova/ }));
+    expect(typeOptions()).toEqual(["OF mass message"]);
+    expect(typeBox()).toHaveTextContent("Nudge");
+    pickType("OF mass message");
+    await waitFor(() => expect(typeBox()).toHaveTextContent("OF mass message"));
+    expect(typeOptions()).toEqual(["OF mass message"]);
+  });
+
   it("switching type swaps the composer in place and keeps the picked Creator", async () => {
     openView(OF.id, /OF mass message/);
     await waitFor(() => expect(postAs()).toHaveValue(OF.id));
@@ -232,7 +336,7 @@ describe("CreateMessage New message view", () => {
     pickType("Priority mass message");
     expect(within(view()).getByRole("note")).toHaveTextContent(/priority inboxes/);
     expect(typeBox()).toHaveTextContent("Priority mass message");
-    await waitFor(() => expect(within(view()).getByRole("button", { name: "Save" })).toBeEnabled());
+    await waitFor(() => expect(within(view()).getByRole("button", { name: "Save Draft" })).toBeEnabled());
     expect(postAs()).toHaveValue(OF.id);
     pickType("OF mass message");
     expect(within(view()).queryByRole("note")).toBeNull();

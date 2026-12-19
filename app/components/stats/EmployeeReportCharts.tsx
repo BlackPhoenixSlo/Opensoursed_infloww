@@ -5,6 +5,7 @@
 import { useMemo, useState } from "react";
 
 import { type Gran, LineChart, granAllowed, ChartAxes, ChartMessage, BlankChart, niceMax, plotFrame, useChartWidth } from "@/components/stats/chart";
+import { ChartTooltip, useChartHover } from "@/components/stats/ChartTooltip";
 import { EmptyState, IfSelect } from "@/components/ui/infloww";
 import {
   type ChattingSeriesFigures, type ChattingSeriesResp, type ChattingStatsRow, useChattingSeries, useChattingStats,
@@ -138,30 +139,58 @@ export function EmployeeOverviewCharts({ data, error, bucket, rows, rowsPending,
 
 function EmployeeSalesBars({ labels, values }: { labels: string[]; values: number[] | null }) {
   const [ref, width] = useChartWidth();
+  const hover = useChartHover<number>();
   const height = 270;
   const frame = plotFrame(width, height);
   const max = niceMax(Math.max(400, ...(values ?? [])), 4);
   const slot = (frame.R - frame.L) / Math.max(1, labels.length);
   const barWidth = Math.min(60, slot * 0.67);
   const xAt = (i: number) => frame.L + slot * (i + 0.5);
-  return <div ref={ref} className="relative">
+  const active = hover.active !== null && values && hover.active < values.length ? hover.active : null;
+  return <div ref={ref} className="relative" {...hover.containerProps}>
     <ChartMessage message={values ? "" : LOADING} />
     <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} className="block">
       {values ? <>
         <ChartAxes W={width} H={height} max={max} labels={labels} xAt={xAt} />
+        {active !== null && (
+          <rect
+            data-testid="chart-guide"
+            x={xAt(active) - slot / 2}
+            y={frame.T}
+            width={slot}
+            height={frame.B - frame.T}
+            fill="currentColor"
+            opacity={0.06}
+            pointerEvents="none"
+          />
+        )}
         {values.map((value, i) => {
           const h = Math.max(0, value / max * (frame.B - frame.T));
           return <g key={i}>
             <rect role="img" aria-label={`${labels[i]}: ${fmtCents(value)}`} data-testid="sales-bar"
-              x={xAt(i) - barWidth / 2} y={frame.B - h} width={barWidth} height={h} fill="#2f55ff" />
-            <rect data-testid="chart-hover" x={xAt(i) - slot / 2} y={frame.T} width={slot}
-              height={frame.B - frame.T} fill="transparent">
+              x={xAt(i) - barWidth / 2} y={frame.B - h} width={barWidth} height={h} fill="#2f55ff"
+              opacity={active !== null && active !== i ? 0.55 : 1} className="transition-opacity" />
+            <rect data-testid="chart-hover" x={xAt(i) - slot / 2} y={frame.T} width={Math.max(slot, 1)}
+              height={frame.B - frame.T} fill="transparent" aria-label={`${labels[i]}: ${fmtCents(value)}`}
+              className="outline-none" {...hover.bind(i)}>
               <title>{`${labels[i]}\nEmployee sales: ${fmtCents(value)}`}</title>
             </rect>
           </g>;
         })}
       </> : <BlankChart W={width} H={height} />}
     </svg>
+    {active !== null && values && (
+      <ChartTooltip
+        x={xAt(active)}
+        y={frame.B - Math.max(0, values[active] / max * (frame.B - frame.T))}
+        width={width}
+        height={height}
+        tipHeight={64}
+      >
+        <div className="font-medium">{labels[active]}</div>
+        <div>{`Employee sales: ${fmtCents(values[active])}`}</div>
+      </ChartTooltip>
+    )}
   </div>;
 }
 

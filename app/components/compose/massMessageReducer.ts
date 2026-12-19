@@ -10,18 +10,46 @@ import { priceNote } from "@/lib/sendGuards";
 import type { PickedGif } from "@/components/chat/GifPicker";
 import type { TaggedCreatorChoice, VaultMedia } from "@/lib/relay";
 import {
-  audienceReducer, initAudience, isAccountSwitch, resetAudience, toggled, without,
+  applySavedAudience, audienceReducer, initAudience, isAccountSwitch, resetAudience, toggled, without,
   type AudienceAction, type AudienceState,
 } from "@/components/audience/audienceReducer";
 import { LISTS_FAILED, LISTS_LOADING } from "@/components/audience/fanLists";
 
 import { fanOutLocked, fanOutReducer, initFanOut, noTargetsReason, type FanOutAction, type FanOutState } from "./fanOut";
-import { addsFans, disabledReason, filterNum, massFiltersApply, recentSentHours, type MassSubmit } from "./massSendGate";
-import type { StandardMassSettings } from "./useMassComposerSettings";
+import { addsFans, disabledReason, filterNum, massFiltersApply, recentSentHours } from "./massSendGate";
+import { SETTINGS_FAILED, SETTINGS_LOADING, type StandardMassSettings } from "./useMassComposerSettings";
 
 export type MassLaunch = AccountPlatform | null;
 
-export interface MassForm extends AudienceState, FanOutState {
+export const DEFAULT_FILTER_SETTINGS = {
+  onlineOnly: false,
+  unreadLimit: "",
+  recentChatHours: "",
+  recentChatLimit: "",
+  excludeRepliedHours: "",
+  recentSentDays: "",
+  recentSentOn: false,
+  excludeInboundHours: "",
+  excludeViewedMedia: false,
+  excludeUnread: false,
+  excludeCreators: false,
+  unsendAfterHours: "",
+  minTotalSpent: "",
+  minTipped: "",
+  subscribedOverMonths: "",
+  expiredOverDays: "",
+  funnelId: null as number | null,
+};
+
+export type StandardFilterSettings = typeof DEFAULT_FILTER_SETTINGS;
+
+export interface SavedSettingsValid {
+  listIds?: ReadonlySet<string>;
+  smartListIds?: ReadonlySet<number>;
+  funnelIds?: ReadonlySet<number>;
+}
+
+export interface MassForm extends AudienceState, FanOutState, StandardFilterSettings {
   platform: Platform;
   launch: MassLaunch;
   allModels: boolean;
@@ -34,27 +62,10 @@ export interface MassForm extends AudienceState, FanOutState {
   smartInclude: Set<number>;
   smartExclude: Set<number>;
   schedule: string;
-  funnelId: number | null;
   taggedCreators: TaggedCreatorChoice[];
   pickedGifs: PickedGif[];
   gifPickerOpen: boolean;
   gifFailures: GifFailure[] | null;
-  onlineOnly: boolean;
-  unreadLimit: string;
-  recentChatHours: string;
-  recentChatLimit: string;
-  excludeRepliedHours: string;
-  recentSentDays: string;
-  recentSentOn: boolean;
-  excludeInboundHours: string;
-  excludeViewedMedia: boolean;
-  excludeUnread: boolean;
-  excludeCreators: boolean;
-  unsendAfterHours: string;
-  minTotalSpent: string;
-  minTipped: string;
-  subscribedOverMonths: string;
-  expiredOverDays: string;
   opId: string | null;
 }
 
@@ -90,6 +101,7 @@ export type MassAction =
     accountId: string;
     settings: Partial<StandardMassSettings>;
     preserveOnlineOnly?: boolean;
+    valid?: SavedSettingsValid;
   }
   | FanOutAction;
 
@@ -108,6 +120,7 @@ export function initMassForm(
   const form: MassForm = {
     ...initAudience(accountId),
     ...initFanOut(),
+    ...DEFAULT_FILTER_SETTINGS,
     platform,
     launch,
     allModels: false,
@@ -120,51 +133,23 @@ export function initMassForm(
     smartInclude: new Set(),
     smartExclude: new Set(),
     schedule: "",
-    funnelId: null,
     taggedCreators: [],
     pickedGifs: [],
     gifPickerOpen: false,
     gifFailures: null,
     onlineOnly: !!preset.onlineOnly,
-    unreadLimit: "",
-    recentChatHours: "",
-    recentChatLimit: "",
-    excludeRepliedHours: "",
-    recentSentDays: "",
-    recentSentOn: false,
-    excludeInboundHours: "",
-    excludeViewedMedia: false,
-    excludeUnread: false,
-    excludeCreators: false,
-    unsendAfterHours: "",
-    minTotalSpent: "",
-    minTipped: "",
-    subscribedOverMonths: "",
-    expiredOverDays: "",
     opId: null,
   };
-  return preset.allModels ? massMessageReducer(form, { type: "setAllModels", on: true }) : form;
+  const next = preset.allModels ? massMessageReducer(form, { type: "setAllModels", on: true }) : form;
+  return preset.onlineOnly && !next.onlineOnly ? { ...next, onlineOnly: true } : next;
 }
-
-const DEFAULT_FILTER_SETTINGS = {
-  onlineOnly: false,
-  unreadLimit: "",
-  recentChatHours: "",
-  recentChatLimit: "",
-  excludeRepliedHours: "",
-  recentSentDays: "",
-  recentSentOn: false,
-  excludeInboundHours: "",
-  unsendAfterHours: "",
-  minTotalSpent: "",
-  minTipped: "",
-  subscribedOverMonths: "",
-  expiredOverDays: "",
-  funnelId: null as number | null,
-};
 
 function strOr(v: unknown, fallback: string): string {
   return typeof v === "string" ? v : fallback;
+}
+
+function boolOr(v: unknown, fallback: boolean): boolean {
+  return typeof v === "boolean" ? v : fallback;
 }
 
 export function extractMassSettings(f: MassForm): StandardMassSettings {
@@ -181,6 +166,9 @@ export function extractMassSettings(f: MassForm): StandardMassSettings {
     recentSentDays: f.recentSentDays,
     excludeRepliedHours: f.excludeRepliedHours,
     excludeInboundHours: f.excludeInboundHours,
+    excludeViewedMedia: f.excludeViewedMedia,
+    excludeUnread: f.excludeUnread,
+    excludeCreators: f.excludeCreators,
     unsendAfterHours: f.unsendAfterHours,
     minTotalSpent: f.minTotalSpent,
     minTipped: f.minTipped,
@@ -248,14 +236,18 @@ function editReducer(s: MassForm, a: MassAction): MassForm {
     case "applySavedSettings": {
       if (s.accountId !== a.accountId || s.seededFor === a.accountId) return s;
       const cfg = a.settings;
-      const includes = Array.isArray(cfg.includes) ? new Set(cfg.includes.map(String)) : s.includes;
-      const excludes = Array.isArray(cfg.excludes)
-        ? new Set(cfg.excludes.map(String).filter((id) => !includes.has(id)))
-        : s.excludes;
-      const smartInclude = Array.isArray(cfg.smartInclude) ? new Set(cfg.smartInclude.map(Number).filter(Number.isFinite)) : s.smartInclude;
+      const { includes, excludes } = applySavedAudience(s, cfg, a.valid?.listIds);
+      const validSmart = a.valid?.smartListIds;
+      const smartOk = (id: number) => Number.isFinite(id) && (!validSmart || validSmart.has(id));
+      const smartInclude = Array.isArray(cfg.smartInclude)
+        ? new Set(cfg.smartInclude.map(Number).filter(smartOk))
+        : s.smartInclude;
       const smartExclude = Array.isArray(cfg.smartExclude)
-        ? new Set(cfg.smartExclude.map(Number).filter((id) => Number.isFinite(id) && !smartInclude.has(id)))
+        ? new Set(cfg.smartExclude.map(Number).filter((id) => smartOk(id) && !smartInclude.has(id)))
         : s.smartExclude;
+      const rawFunnel = typeof cfg.funnelId === "number" && Number.isFinite(cfg.funnelId) ? cfg.funnelId : null;
+      const validFunnels = a.valid?.funnelIds;
+      const funnelId = rawFunnel !== null && (!validFunnels || validFunnels.has(rawFunnel)) ? rawFunnel : null;
       return {
         ...s,
         seededFor: a.accountId,
@@ -263,20 +255,23 @@ function editReducer(s: MassForm, a: MassAction): MassForm {
         excludes,
         smartInclude,
         smartExclude,
-        onlineOnly: a.preserveOnlineOnly ? true : typeof cfg.onlineOnly === "boolean" ? cfg.onlineOnly : DEFAULT_FILTER_SETTINGS.onlineOnly,
+        onlineOnly: a.preserveOnlineOnly ? true : boolOr(cfg.onlineOnly, DEFAULT_FILTER_SETTINGS.onlineOnly),
         unreadLimit: strOr(cfg.unreadLimit, DEFAULT_FILTER_SETTINGS.unreadLimit),
         recentChatHours: strOr(cfg.recentChatHours, DEFAULT_FILTER_SETTINGS.recentChatHours),
         recentChatLimit: strOr(cfg.recentChatLimit, DEFAULT_FILTER_SETTINGS.recentChatLimit),
-        recentSentOn: typeof cfg.recentSentOn === "boolean" ? cfg.recentSentOn : DEFAULT_FILTER_SETTINGS.recentSentOn,
+        recentSentOn: boolOr(cfg.recentSentOn, DEFAULT_FILTER_SETTINGS.recentSentOn),
         recentSentDays: strOr(cfg.recentSentDays, DEFAULT_FILTER_SETTINGS.recentSentDays),
         excludeRepliedHours: strOr(cfg.excludeRepliedHours, DEFAULT_FILTER_SETTINGS.excludeRepliedHours),
         excludeInboundHours: strOr(cfg.excludeInboundHours, DEFAULT_FILTER_SETTINGS.excludeInboundHours),
+        excludeViewedMedia: boolOr(cfg.excludeViewedMedia, DEFAULT_FILTER_SETTINGS.excludeViewedMedia),
+        excludeUnread: boolOr(cfg.excludeUnread, DEFAULT_FILTER_SETTINGS.excludeUnread),
+        excludeCreators: boolOr(cfg.excludeCreators, DEFAULT_FILTER_SETTINGS.excludeCreators),
         unsendAfterHours: strOr(cfg.unsendAfterHours, DEFAULT_FILTER_SETTINGS.unsendAfterHours),
         minTotalSpent: strOr(cfg.minTotalSpent, DEFAULT_FILTER_SETTINGS.minTotalSpent),
         minTipped: strOr(cfg.minTipped, DEFAULT_FILTER_SETTINGS.minTipped),
         subscribedOverMonths: strOr(cfg.subscribedOverMonths, DEFAULT_FILTER_SETTINGS.subscribedOverMonths),
         expiredOverDays: strOr(cfg.expiredOverDays, DEFAULT_FILTER_SETTINGS.expiredOverDays),
-        funnelId: typeof cfg.funnelId === "number" && Number.isFinite(cfg.funnelId) ? cfg.funnelId : null,
+        funnelId,
       };
     }
     case "toggleSmartInclude":
@@ -292,8 +287,8 @@ function editReducer(s: MassForm, a: MassAction): MassForm {
     case "setAllModels":
       if (a.on === s.allModels) return s;
       return audienceReset(a.on
-        ? { ...dropAccountScoped(s), ...initFanOut(), allModels: true, accountId: null, price: "", lockedText: false }
-        : { ...s, ...initFanOut(), allModels: false });
+        ? { ...dropAccountScoped(s), ...DEFAULT_FILTER_SETTINGS, ...initFanOut(), allModels: true, accountId: null, price: "", lockedText: false }
+        : { ...s, ...DEFAULT_FILTER_SETTINGS, ...initFanOut(), allModels: false });
     case "pickTemplate":
     case "aa":
       return textBoxReducer(s, a);
@@ -321,6 +316,7 @@ export interface MassCtx {
   sendNow: boolean;
   schedule: boolean;
   lists: "ready" | "loading" | "failed";
+  settings?: "ready" | "loading" | "failed";
 }
 
 export const MASS_ALREADY_SENT = "The broadcast was sent. Close this and start a new one to send again.";
@@ -338,22 +334,25 @@ export function gifNote(f: Pick<MassForm, "allModels" | "pickedGifs">): string {
 }
 
 export function canSaveMassSettings(
-  f: Pick<MassForm, "allModels" | "accountId" | "gifFailures">,
-  ctx: Pick<MassCtx, "lists">,
+  f: Pick<MassForm, "allModels" | "accountId" | "gifFailures" | "progress" | "results">,
+  ctx: Pick<MassCtx, "lists" | "settings">,
 ): string | null {
+  if (ctx.settings === "failed") return SETTINGS_FAILED;
   if (ctx.lists === "failed") return LISTS_FAILED;
   if (ctx.lists === "loading") return LISTS_LOADING;
-  if (f.gifFailures) return MASS_ALREADY_SENT;
+  if (ctx.settings === "loading") return SETTINGS_LOADING;
+  if (f.gifFailures || fanOutLocked(f)) return MASS_ALREADY_SENT;
   if (f.allModels) return MASS_SAVE_ONE_CREATOR;
   if (!f.accountId) return "Pick an account";
   return null;
 }
 
-export function validateMass(f: MassForm, ctx: MassCtx, action: MassSubmit = "publish"): string | null {
+export function validateMass(f: MassForm, ctx: MassCtx): string | null {
+  if (ctx.settings === "failed") return SETTINGS_FAILED;
   if (ctx.lists === "failed") return LISTS_FAILED;
   if (ctx.lists === "loading") return LISTS_LOADING;
+  if (ctx.settings === "loading") return SETTINGS_LOADING;
   if (f.gifFailures) return MASS_ALREADY_SENT;
-  if (action === "save" && f.allModels) return MASS_SAVE_ONE_CREATOR;
   if (ctx.sensitive) return SENSITIVE_BLOCK_MESSAGE;
   if (ctx.broadcastCount === 0) return f.allModels ? noTargetsReason(f.results) : "Pick an account";
   if (!f.text.trim() && liveMedia(f).length === 0 && f.pickedGifs.length === 0) {
@@ -370,7 +369,7 @@ export function validateMass(f: MassForm, ctx: MassCtx, action: MassSubmit = "pu
   if (!Number.isFinite(price) || price < 0) return "Invalid price";
   const note = priceNote(price);
   if (note) return note;
-  return disabledReason(f, ctx, action);
+  return disabledReason(f, ctx);
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -395,7 +394,7 @@ export interface MassResolved {
   excludeUserIds?: number[];
 }
 
-export function buildMassBody(f: MassForm, r: MassResolved = {}, { later = false } = {}): Record<string, unknown> {
+export function buildMassBody(f: MassForm, r: MassResolved = {}): Record<string, unknown> {
   const price = effectivePrice(f);
   const media = liveMedia(f);
   const userIds = r.userIds ?? [];
@@ -412,7 +411,6 @@ export function buildMassBody(f: MassForm, r: MassResolved = {}, { later = false
     locked_text: !f.allModels && f.lockedText && price > 0,
     media_files: media.map(wireMedia),
   };
-  if (later) body.save_for_later = true;
   if (segmentIsAudience) body.require_recipients = true;
   const previews = previewIdsFor(media, f.previewCount, price);
   if (previews.length > 0) body.previews = previews;
@@ -438,7 +436,7 @@ export function buildMassBody(f: MassForm, r: MassResolved = {}, { later = false
   if (f.excludeUnread) body.exclude_unread = true;
   if (f.excludeCreators) body.exclude_creators = true;
   const uah = filterNum(f.unsendAfterHours);
-  if (uah && !f.schedule && !later) body.unsend_after_hours = uah;
+  if (uah && !f.schedule) body.unsend_after_hours = uah;
   if (f.onlineOnly) body.online_only = true;
   const mts = filterNum(f.minTotalSpent);
   if (mts) body.min_total_spent = Math.round(mts / (1 - OF_FEE) * 100) / 100;

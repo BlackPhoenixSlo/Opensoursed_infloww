@@ -4,6 +4,7 @@
 import { ArrowDownLeft, ArrowUpRight, type LucideIcon } from "lucide-react";
 
 import { BlankChart, ChartAxes, ChartMessage, fmtUsd, niceMax, plotFrame, useChartWidth } from "@/components/stats/chart";
+import { ChartTooltip, useChartHover } from "@/components/stats/ChartTooltip";
 import { growthOf, type Growth, type Subtotal } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
@@ -148,6 +149,7 @@ export function TrendBars({ points, message, height = 220, perf = false, fmt = f
   points: Point[] | null; message: string; height?: number; perf?: boolean; fmt?: (cents: number) => string;
 }) {
   const [ref, W] = useChartWidth();
+  const hover = useChartHover<number>();
   const H = height;
   const f = plotFrame(W, H);
   const n = points?.length ?? 0;
@@ -156,69 +158,147 @@ export function TrendBars({ points, message, height = 220, perf = false, fmt = f
   const raw = slot * 0.8;
   const bw = perf ? Math.min(25, slot) : Math.min(96, raw > 1 ? Math.floor(raw) : raw);
   const xAt = (i: number) => f.L + slot * (i + 0.5);
+  const active = hover.active !== null && points && hover.active < points.length ? hover.active : null;
+  const activePoint = active !== null && points ? points[active] : null;
+  const activeGrowth = active !== null && points ? growthOf(points[active].value, active > 0 ? points[active - 1].value : null) : null;
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative" {...hover.containerProps}>
       <ChartMessage message={points ? "" : message} title={EXTRA_LABEL} />
       <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} className="block">
         {!points ? <BlankChart W={W} H={H} /> : (
           <>
             <ChartAxes W={W} H={H} max={max} labels={points.map((p) => p.label)} xAt={xAt} labelGap={perf ? 16 : undefined} fmt={fmt} />
+            {active !== null && (
+              <rect
+                data-testid="chart-guide"
+                x={xAt(active) - slot / 2}
+                y={f.T}
+                width={slot}
+                height={f.B - f.T}
+                fill="currentColor"
+                opacity={0.06}
+                pointerEvents="none"
+              />
+            )}
             {points.map((p, i) => {
               const h = (p.value / max) * (f.B - f.T);
-              const growth = growthOf(p.value, i > 0 ? points[i - 1].value : null);
-              const g = (growth.dir === "down" ? "-" : "") + growth.text;
+              const dimmed = active !== null && active !== i;
+              const opacity = p.partial ? (dimmed ? 0.35 : 0.65) : dimmed ? 0.55 : undefined;
               return (
-                <rect
-                  key={i}
-                  role="img"
-                  aria-label={`${p.label}: ${fmt(p.value)}`}
-                  x={xAt(i) - bw / 2}
-                  y={f.B - h}
-                  width={bw}
-                  height={h}
-                  className="fill-accent"
-                  opacity={p.partial ? 0.5 : undefined}
-                  data-partial={p.partial ? "" : undefined}
-                >
-                  <title>{`${p.label}${p.partial ? ` (${p.partial})` : ""}\nEarnings ${fmt(p.value)}\nGrowth ${g}`}</title>
-                </rect>
+                <g key={i}>
+                  <rect
+                    role="img"
+                    aria-label={`${p.label}: ${fmt(p.value)}`}
+                    x={xAt(i) - bw / 2}
+                    y={f.B - h}
+                    width={bw}
+                    height={h}
+                    className="fill-accent transition-opacity"
+                    opacity={opacity}
+                    data-partial={p.partial ? "" : undefined}
+                  />
+                  <rect
+                    data-testid="chart-hover"
+                    x={xAt(i) - slot / 2}
+                    y={f.T}
+                    width={Math.max(slot, 1)}
+                    height={f.B - f.T}
+                    fill="transparent"
+                    aria-label={`${p.label}: ${fmt(p.value)}`}
+                    className="outline-none"
+                    {...hover.bind(i)}
+                  />
+                </g>
               );
             })}
           </>
         )}
       </svg>
+      {active !== null && activePoint && activeGrowth && (
+        <ChartTooltip
+          x={xAt(active)}
+          y={f.B - (activePoint.value / max) * (f.B - f.T)}
+          width={W}
+          height={H}
+          tipHeight={80}
+        >
+          <div className="font-medium">{`${activePoint.label}${activePoint.partial ? ` (${activePoint.partial})` : ""}`}</div>
+          <div>{`Earnings ${fmt(activePoint.value)}`}</div>
+          <div>{`Growth ${(activeGrowth.dir === "down" ? "-" : "") + activeGrowth.text}`}</div>
+        </ChartTooltip>
+      )}
     </div>
   );
 }
 
-export function Donut({ slices, perf = false }: { slices: { color: string; cents: number }[] | null; perf?: boolean }) {
+export function Donut({ slices, perf = false, fmt = fmtUsd }: {
+  slices: { color: string; cents: number; label?: string }[] | null; perf?: boolean; fmt?: (cents: number) => string;
+}) {
+  const [ref, W] = useChartWidth();
+  const hover = useChartHover<number>();
   const H = perf ? 180 : 200;
   const [inner, outer] = perf ? [0.69 * 90, 0.8 * 90] : [55, 85];
   const cx = 172, cy = H / 2, r = (inner + outer) / 2, sw = outer - inner, C = 2 * Math.PI * r;
   const sum = (slices ?? []).reduce((a, s) => a + s.cents, 0);
-  let at = 0;
-  return (
-    <svg
-      viewBox={`0 0 344 ${H}`}
-      className={cn("block w-full", perf ? "h-[180px] mt-[35px]" : "h-[200px] my-2")}
-      role="img"
-      aria-label={sum > 0 ? "Earnings breakdown chart" : "No earnings"}
-    >
-      <circle cx={cx} cy={cy} r={r} fill="none" strokeWidth={sw} style={{ stroke: "color-mix(in srgb, var(--color-fg) 24%, transparent)" }} />
-      {sum > 0 && slices!.map((s, i) => {
-        const len = (C * s.cents) / sum;
-        const offset = -at;
+  const arcs: { index: number; slice: { color: string; cents: number; label?: string }; len: number; offset: number; midAngle: number }[] = [];
+  if (sum > 0 && slices) {
+    let at = 0;
+    slices.forEach((s, i) => {
+      const len = (C * s.cents) / sum;
+      if (len > 0) {
+        const midAngle = -Math.PI / 2 + ((at + len / 2) / C) * 2 * Math.PI;
+        arcs.push({ index: i, slice: s, len, offset: -at, midAngle });
         at += len;
-        return len > 0 ? (
-          <circle
-            key={i}
-            cx={cx} cy={cy} r={r} fill="none" stroke={s.color} strokeWidth={sw}
-            strokeDasharray={`${len.toFixed(2)} ${(C - len).toFixed(2)}`}
-            strokeDashoffset={offset.toFixed(2)}
-            transform={`rotate(-90 ${cx} ${cy})`}
-          />
-        ) : null;
-      })}
-    </svg>
+      }
+    });
+  }
+  const activeArc = hover.active !== null ? arcs.find((a) => a.index === hover.active) ?? null : null;
+  const scale = Math.min(W / 344, 1);
+  const ox = (W - 344 * scale) / 2;
+  const tipX = activeArc ? ox + (cx + r * Math.cos(activeArc.midAngle)) * scale : W / 2;
+  const tipY = activeArc ? (cy + r * Math.sin(activeArc.midAngle)) * scale : H / 2;
+  return (
+    <div ref={ref} className="relative" {...hover.containerProps}>
+      <svg
+        viewBox={`0 0 344 ${H}`}
+        className={cn("block w-full", perf ? "h-[180px] mt-[35px]" : "h-[200px] my-2")}
+        role="img"
+        aria-label={sum > 0 ? "Earnings breakdown chart" : "No earnings"}
+      >
+        <circle cx={cx} cy={cy} r={r} fill="none" strokeWidth={sw} style={{ stroke: "color-mix(in srgb, var(--color-fg) 24%, transparent)" }} />
+        {arcs.map(({ index, slice: s, len, offset }) => {
+          const isActive = hover.active === index;
+          const pct = ((100 * s.cents) / sum).toFixed(2);
+          return (
+            <circle
+              key={index}
+              data-testid="donut-slice"
+              cx={cx}
+              cy={cy}
+              r={r}
+              fill="none"
+              stroke={s.color}
+              strokeWidth={isActive ? sw + 3 : sw}
+              strokeDasharray={`${len.toFixed(2)} ${(C - len).toFixed(2)}`}
+              strokeDashoffset={offset.toFixed(2)}
+              transform={`rotate(-90 ${cx} ${cy})`}
+              opacity={hover.active !== null && !isActive ? 0.55 : 1}
+              aria-label={`${s.label ? `${s.label}: ` : ""}${fmt(s.cents)} (${pct}%)`}
+              className="cursor-pointer outline-none transition-opacity"
+              {...hover.bind(index)}
+            />
+          );
+        })}
+      </svg>
+      {activeArc && sum > 0 && (
+        <ChartTooltip x={tipX} y={tipY} width={W} height={H} tipWidth={180} tipHeight={64}>
+          <div className="flex items-center gap-1.5 font-medium">
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: activeArc.slice.color }} aria-hidden />
+            <span>{activeArc.slice.label ?? "Share"}</span>
+          </div>
+          <div>{`${fmt(activeArc.slice.cents)} (${((100 * activeArc.slice.cents) / sum).toFixed(2)}%)`}</div>
+        </ChartTooltip>
+      )}
+    </div>
   );
 }

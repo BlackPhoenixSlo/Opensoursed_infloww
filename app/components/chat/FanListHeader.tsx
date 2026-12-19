@@ -116,6 +116,8 @@ export function FanListHeader({
         </button>
         <CreateMessageButton
           accountId={creatorId}
+          accounts={accounts}
+          scopePlatforms={scopePlatforms}
           className={cn(G.iconButton, ICON_BUTTON)}
           iconClassName={G.iconButtonIcon}
         />

@@ -8,7 +8,7 @@ _harness.bootstrap()
 from types import SimpleNamespace  # noqa: E402
 
 import audience_include as ai  # noqa: E402
-import audiences  # noqa: E402
+import auto_exclude  # noqa: E402
 from of_client import OFAPIError  # noqa: E402
 
 
@@ -53,7 +53,7 @@ def case_auto_exclude_batches_adds_into_one_post():
     fake = _BatchAudienceOF({700: {1}}, unlistable={55})
     members = {1}
     target = set(range(10, 60))
-    audiences._add_missing_blocking(fake, 700, members, target)
+    auto_exclude._add_missing_blocking(fake, 700, members, target)
     assert members == ({1} | target) - {55}, len(members)
     assert fake.batch_adds == 1, f"expected 1 batch add for 50 fans, got {fake.batch_adds}"
     assert fake.single_adds == 1, f"expected 1 fallback single add for unlistable id 55, got {fake.single_adds}"
@@ -77,7 +77,7 @@ def case_auto_exclude_empty_batch_response_falls_back_and_429_aborts():
     fake = _BatchAudienceOF({702: set()})
     fake.add_users_to_lists = lambda _body: (setattr(fake, "batch_adds", fake.batch_adds + 1), None)[1]
     members: set[int] = set()
-    audiences._add_missing_blocking(fake, 702, members, {10, 11, 12})
+    auto_exclude._add_missing_blocking(fake, 702, members, {10, 11, 12})
     assert members == {10, 11, 12} and fake.batch_adds == 1 and fake.single_adds == 3
 
     fake429 = _BatchAudienceOF({703: set()})
@@ -87,7 +87,7 @@ def case_auto_exclude_empty_batch_response_falls_back_and_429_aborts():
         raise err
     fake429.add_users_to_lists = _boom
     try:
-        audiences._add_missing_blocking(fake429, 703, set(), set(range(1, 150)))
+        auto_exclude._add_missing_blocking(fake429, 703, set(), set(range(1, 150)))
         assert False, "expected 429 to propagate"
     except OFAPIError as caught:
         assert caught is err

@@ -174,4 +174,10 @@ describe("S4SSchedule", () => {
     fireEvent.click(day("May 20, 2030"));
     expect(within(await card("Fixture Upcoming")).getByText("Partner's post: post deleted")).toBeInTheDocument();
   });
+
+  it("scrolls the scheduled list and stats panel independently on desktop", () => {
+    mount(true);
+    expect(screen.getByRole("region", { name: "Scheduled S4S" })).toHaveClass("md:h-full", "md:overflow-y-auto");
+    expect(screen.getByRole("region", { name: "S4S statistics" })).toHaveClass("md:h-full", "md:overflow-y-auto");
+  });
 });

@@ -21,7 +21,7 @@ import { EmojiPickerButton } from "@/components/chat/EmojiPickerButton";
 import { GifPickerButton, GifPickerStrip } from "@/components/chat/GifPicker";
 import { TemplatePicker, type PickedTemplate } from "@/components/chat/TemplatePicker";
 import { useFanLists } from "@/components/audience/fanLists";
-import { massExcludeListId } from "@/components/audience/audienceReducer";
+import { massExcludeListId, validAudienceIds } from "@/components/audience/audienceReducer";
 import { useSensitiveHits } from "@/lib/sensitiveWords";
 import { isOfHtml, ofPlainText } from "@/lib/ofRichText";
 import { SensitiveWordWarning } from "@/components/chat/SensitiveWordWarning";
@@ -124,24 +124,53 @@ export function MassMessageComposer({
     : accountRow ? accountPresentation(accountRow, "scheduled_mass") : CAPABILITY_HIDDEN_UNRESOLVED;
   const scheduleBlocked = scheduleGap && refusalOf(scheduleGap);
 
+  const smartListsQ = useSmartLists(allModels ? null : accountId);
+  const smartLists = smartListsQ.data ?? [];
   const settingsQ = useMassComposerSettings<StandardMassSettings>(allModels ? null : accountId, "standard");
   const saveSettings = useSaveMassComposerSettings<StandardMassSettings>("standard");
+  const resetSaveSettings = saveSettings.reset;
+  useEffect(() => {
+    resetSaveSettings();
+  }, [accountId, allModels, resetSaveSettings]);
+  const onNavAccount = nav?.onAccount;
+  useEffect(() => {
+    onNavAccount?.(allModels ? null : accountId);
+  }, [accountId, allModels, onNavAccount]);
 
   // Saved per-model settings win on open; otherwise the standing MASSDMEXCLUDE list is pre-selected into exclude.
   const ofLists = can(accountRow ? accountPlatform(accountRow) : form.platform, "mass_message");
+  const savedSettings = !settingsQ.isFetching && !settingsQ.isError ? settingsQ.data?.settings : undefined;
+  const savedDepsFailed = !!savedSettings && (
+    (((savedSettings.smartInclude?.length ?? 0) > 0 || (savedSettings.smartExclude?.length ?? 0) > 0)
+      && smartListsQ.isError && !smartListsQ.data && !smartListsQ.isFetching)
+    || (savedSettings.funnelId != null && funnelsQ.isError && !funnelsQ.data && !funnelsQ.isFetching)
+  );
   useEffect(() => {
     if (allModels || !accountId || form.seededFor === accountId) return;
-    if (settingsQ.isLoading) return;
-    const saved = settingsQ.data?.settings;
-    if (saved) {
-      rawDispatch({ type: "applySavedSettings", accountId, settings: saved, preserveOnlineOnly: online });
+    if (settingsQ.isFetching || settingsQ.isError || settingsQ.data === undefined) return;
+    if (accountRow === undefined || listsQ.isFetching || (ofLists && !listsQ.data)) return;
+    if (savedSettings) {
+      if (smartListsQ.isLoading || smartListsQ.isFetching || funnelsQ.isLoading || funnelsQ.isFetching) return;
+      if (savedDepsFailed) return;
+      rawDispatch({
+        type: "applySavedSettings",
+        accountId,
+        settings: savedSettings,
+        preserveOnlineOnly: online,
+        valid: {
+          listIds: validAudienceIds(ofLists ? customLists : []),
+          smartListIds: new Set(smartLists.map((l) => l.id)),
+          funnelIds: new Set((funnelsQ.data ?? []).map((f) => f.id)),
+        },
+      });
       return;
     }
-    if (accountRow === undefined || listsQ.isFetching || (ofLists && !listsQ.data)) return;
     rawDispatch({ type: "seedExclude", accountId, listId: ofLists ? massExcludeListId(listsQ.data ?? []) : null });
-  }, [accountId, accountRow, allModels, form.seededFor, listsQ.isFetching, listsQ.data, ofLists, online, settingsQ.data, settingsQ.isLoading]);
-
-  const smartLists = useSmartLists(allModels ? null : accountId).data ?? [];
+  }, [
+    accountId, accountRow, allModels, customLists, form.seededFor, funnelsQ.data, funnelsQ.isFetching,
+    funnelsQ.isLoading, listsQ.data, listsQ.isFetching, ofLists, online, savedDepsFailed, savedSettings,
+    settingsQ.data, settingsQ.isError, settingsQ.isFetching, smartLists, smartListsQ.isFetching, smartListsQ.isLoading,
+  ]);
 
   // All-models broadcasts force free + unlocked text; per-employee, a typed price > 0 is the sole paid signal.
   const priceToSend = effectivePrice(form);
@@ -161,7 +190,11 @@ export function MassMessageComposer({
     sensitive: sensitiveHits.length > 0,
     sendNow: granted("send_mass_message"),
     schedule: granted("schedule_mass_message"),
-    lists: !unseeded ? "ready" : ofLists && !listsQ.data && !listsQ.isFetching ? "failed" : "loading",
+    lists: !unseeded ? "ready"
+      : ofLists && !listsQ.data && !listsQ.isFetching ? "failed"
+      : accountRow === undefined || listsQ.isFetching || (ofLists && !listsQ.data) ? "loading"
+      : "ready",
+    settings: !unseeded ? "ready" : (settingsQ.isError || savedDepsFailed) ? "failed" : "loading",
   };
   const invalid = validateMass(form, ctx);
   const saveInvalid = canSaveMassSettings(form, ctx);
@@ -199,14 +232,14 @@ export function MassMessageComposer({
       if (!await ifConfirm(confirmPrompt(form, sendFrom.length))) return;
       const targets = unchangedTargets();
       if (!targets) return;
-      await send.mutateAsync({ targets, later: false, form, refusal: invalid }).catch(() => {});
+      await send.mutateAsync({ targets, form, refusal: invalid }).catch(() => {});
     } finally {
       publishing.current = false;
     }
   }
 
   function close() {
-    if (!send.isPending) onClose();
+    if (!send.isPending && !saving) onClose();
   }
 
   function onEmoji(em: string) {
@@ -232,7 +265,7 @@ export function MassMessageComposer({
         header={(
           <NewMessageHeader
             type="standard" nav={nav} onClose={onClose} accountId={accountId} touched={touched}
-            sent={locked || !!gifFailures} busy={send.isPending}
+            sent={locked || !!gifFailures} busy={send.isPending || saving}
             extra={(
               <FanOutStatus
                 progress={progress} verb="Sending" invalid={invalid}
@@ -240,7 +273,7 @@ export function MassMessageComposer({
               />
             )}
             save={{
-              label: "Save",
+              label: "Save Draft",
               onClick: () => void onSaveSettings(),
               disabled: saveInvalid !== null || send.isPending || saving,
               disabledReason: saveInvalid ?? undefined,

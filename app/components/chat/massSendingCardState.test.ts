@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { MassQueueSending } from "@/hooks/massQueueProgress";
 import {
-  canAsk, dismissals, held, HIDE_AFTER_MS, INITIAL_UNSEND, unsendReducer, type UnsendAction, type UnsendState,
+  canAsk, dismissals, groupSummary, held, HIDE_AFTER_MS, INITIAL_UNSEND, unsendReducer, type UnsendAction, type UnsendState,
 } from "./massSendingCardState";
 
 const run = (actions: UnsendAction[]): UnsendState => actions.reduce(unsendReducer, INITIAL_UNSEND);
@@ -62,5 +62,35 @@ describe("dismissals", () => {
       [{ queueId: 1, inMs: HIDE_AFTER_MS }]],
   ])("%s", (_name, sending, actions, now, want) => {
     expect(dismissals(sending, run(actions), now)).toEqual(want);
+  });
+});
+
+describe("expanded", () => {
+  it.each<[string, UnsendAction[], boolean]>([
+    ["toggled opens", [{ type: "toggled" }], true],
+    ["toggled twice closes", [{ type: "toggled" }, { type: "toggled" }], false],
+    ["collapsed closes", [{ type: "toggled" }, { type: "collapsed" }], false],
+    ["collapsed while asking keeps it open", [{ type: "toggled" }, { type: "asked", queueId: 1 }, { type: "collapsed" }], true],
+    ["toggled while asking is ignored", [{ type: "toggled" }, { type: "asked", queueId: 1 }, { type: "toggled" }], true],
+    ["group dissolving closes it, even while asking", [{ type: "toggled" }, { type: "asked", queueId: 1 }, { type: "ungrouped" }], false],
+    ["collapsed after the confirm closes", [{ type: "toggled" }, { type: "asked", queueId: 1 }, { type: "declined", queueId: 1, at: 1 }, { type: "collapsed" }], false],
+  ])("%s", (_name, actions, want) => {
+    expect(run(actions).expanded).toBe(want);
+  });
+
+  it("collapsed when already closed returns the same state", () => {
+    expect(unsendReducer(INITIAL_UNSEND, { type: "collapsed" })).toBe(INITIAL_UNSEND);
+  });
+});
+
+describe("groupSummary", () => {
+  it.each<[string, MassQueueSending[], { headline: string; subline: string }]>([
+    ["all sending, totals known", [q(1, { total: 3 }), q(2, { total: 4 })], { headline: "2 messages sending", subline: "7 people · In progress…" }],
+    ["all sending, no totals", [q(1, { total: null }), q(2, { total: null })], { headline: "2 messages sending", subline: "In progress…" }],
+    ["all sent, totals known", [q(1, { done: true, total: 2 }), q(2, { done: true, total: 5 })], { headline: "2 messages sent", subline: "7 people · Sent" }],
+    ["all sent, no totals", [q(1, { done: true, total: null }), q(2, { done: true, total: null })], { headline: "2 messages sent", subline: "Sent" }],
+    ["mixed", [q(1), q(2, { done: true }), q(3, { done: true })], { headline: "3 mass messages", subline: "1 in progress · 2 sent" }],
+  ])("%s", (_name, sending, want) => {
+    expect(groupSummary(sending)).toEqual(want);
   });
 });

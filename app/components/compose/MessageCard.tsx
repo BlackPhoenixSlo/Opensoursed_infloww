@@ -46,13 +46,12 @@ export interface MessageCardProps {
   below?: ReactNode;
   paid?: MessageCardPaid;
   tags?: { selected: TaggedCreatorChoice[]; onChange: (next: TaggedCreatorChoice[]) => void };
-  extras?: ReactNode;
   labelExtras?: boolean;
 }
 
 export function MessageCard({
   accountId, text, onText, textRef, rich = false, toolbar = false, onAa, onEmoji, maxLength, disabled,
-  tools, below, paid, tags, extras, labelExtras = false,
+  tools, below, paid, tags, labelExtras = false,
 }: MessageCardProps) {
   const ownRef = useRef<ComposeTextBoxHandle | null>(null);
   const ref = textRef ?? ownRef;
@@ -145,7 +144,6 @@ export function MessageCard({
               <TaggedCreatorChips selected={tags.selected} onChange={tags.onChange} />
             </div>
           )}
-          {extras}
         </div>
       </div>
     </IfCard>

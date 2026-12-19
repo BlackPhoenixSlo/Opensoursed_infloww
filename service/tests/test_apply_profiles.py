@@ -718,6 +718,33 @@ async def case_a_hand_edited_note_is_never_overwritten_even_when_forced():
     assert not [c for c in _FakeOF.calls if c[0] == "note"], _FakeOF.calls
 
 
+async def case_a_crash_after_the_of_push_never_leaves_the_note_looking_hand_edited():
+    from automations import apply_profiles as _ap
+    aid, fan = "acc_ap_atomic", 17501
+    await _seed_account(aid)
+    await _seed_fan(aid, fan, occupation="Pilot", notes="Job: Old", applied_notes="Job: Old")
+    await _seed_profile(aid, fan, nickname="Max")
+    real, opened = _ap.get_session, []
+
+    def _dies_after_one_write():
+        opened.append(1)
+        if len(opened) > 2:
+            raise RuntimeError("process killed")
+        return real()
+
+    _ap.get_session = _dies_after_one_write
+    try:
+        await _run_on_fake_of(aid, {})
+    finally:
+        _ap.get_session = real
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fan))
+        assert (f.notes, f.applied_notes) == ("Job: Pilot", "Job: Pilot"), (f.notes, f.applied_notes)
+        f.occupation = "Chef"
+    await _run_on_fake_of(aid, {}, force_ids=[fan])
+    assert ("note", fan, "Job: Chef") in _FakeOF.calls, _FakeOF.calls
+
+
 _harness.run(
     case_apply_acceptance,
     case_cooldown_and_force,
@@ -744,4 +771,5 @@ _harness.run(
     case_every_non_gen_info_fact_writer_makes_the_note_due,
     case_agency_layout_drives_the_pushed_note_and_applied_notes_follows_of,
     case_a_hand_edited_note_is_never_overwritten_even_when_forced,
+    case_a_crash_after_the_of_push_never_leaves_the_note_looking_hand_edited,
 )

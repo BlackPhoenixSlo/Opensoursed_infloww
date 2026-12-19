@@ -59,7 +59,7 @@ function DashboardGrid() {
   const shown = DASHBOARD_CARDS.map((c) => c.id).filter(allowed);
   return (
     <>
-      <div data-testid="dashboard-toolbar" className="mb-4 flex flex-wrap items-center justify-end gap-3">
+      <div data-testid="dashboard-toolbar" className="sticky top-[var(--chrome-top,0px)] z-20 bg-bg py-2 mb-4 flex flex-wrap items-center justify-end gap-3">
         <DashboardPeriodTabs />
       </div>
       <CellDownNote className="mb-4" />

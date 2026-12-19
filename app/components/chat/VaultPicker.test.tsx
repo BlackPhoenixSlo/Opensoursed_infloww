@@ -71,6 +71,7 @@ let fanHistoryReply: () => unknown;
 let mirrorCount: number;
 let mirrorComplete: boolean | undefined;
 let mediaReply: VaultMedia[];
+let listsReply: { id: number; name: string; type: string; hasMedia: boolean; photosCount?: number; videosCount?: number }[];
 let itemsReply: () => unknown;
 let revalidateMedia: (() => unknown) | null;
 let revalidateLists: (() => unknown) | null;
@@ -84,6 +85,7 @@ beforeEach(() => {
   session.user = { username: "owner" };
   session.chatter = null;
   mediaReply = MEDIA;
+  listsReply = [];
   itemsReply = () => ({ list: [MIRROR_PHOTO], hasMore: false, source: "mirror" });
   revalidateMedia = null;
   revalidateLists = null;
@@ -91,7 +93,7 @@ beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", observerStub);
   routeRelay("/admin/vault-ai/cache/summary", () => ({ account_id: "acct-1", count: mirrorCount, complete: mirrorComplete, running: false, last_run: null }));
   routeRelay("/api/of/v2/vault/lists", (path) =>
-    revalidateLists && path.includes("revalidate=1") ? revalidateLists() : { list: [], hasMore: false });
+    revalidateLists && path.includes("revalidate=1") ? revalidateLists() : { list: listsReply, hasMore: false });
   routeRelay("/api/of/v2/vault/media", (path) => mediaRoute ? mediaRoute(path)
     : revalidateMedia && path.includes("revalidate=1") ? revalidateMedia() : { list: mediaReply, hasMore: false });
   routeRelay("/admin/vault/fan-history", () => fanHistoryReply());
@@ -1059,5 +1061,65 @@ describe("VaultPicker Fresh only switch (VAULT_FRESH_FILTER)", () => {
     expect(requestedPaths().some((p) => p.startsWith("/admin/vault/used-media"))).toBe(false);
     await user.click(sw);
     await waitFor(() => expect(screen.getAllByTitle(TILE_HINT)).toHaveLength(2));
+  });
+});
+
+describe("VaultPicker selection UX & desktop folder sidebar", () => {
+  it("shows Clear all in footer when items are selected and clears the selection", async () => {
+    const user = userEvent.setup();
+    renderPicker(null);
+    await waitFor(() => expect(tiles()).toHaveLength(MEDIA.length));
+
+    expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+    await user.click(tiles()[0]);
+    await user.click(tiles()[1]);
+    expect(selectedText()).toBe("2 items selected");
+
+    const clearBtn = screen.getByRole("button", { name: "Clear all" });
+    await user.click(clearBtn);
+    expect(screen.getByText("No items selected")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+  });
+
+  it("ignores backdrop dismiss while items are selected, and allows it when 0 are selected", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    renderWithProviders(
+      <VaultPicker open onClose={onClose} accountId="acct-1" fanId={null} initialSelectedIds={[]} onConfirm={() => {}} />,
+    );
+    await waitFor(() => expect(tiles()).toHaveLength(MEDIA.length));
+
+    await user.click(tiles()[0]);
+    await user.click(screen.getByRole("button", { name: "Close vault picker" }));
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    await user.click(screen.getByRole("button", { name: "Close vault picker" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders a 208px desktop folder sidebar alongside the grid and keeps the mobile folder select hidden on md+", async () => {
+    const user = userEvent.setup();
+    listsReply = [
+      { id: 101, name: "Beach", type: "custom", hasMedia: true, photosCount: 4, videosCount: 0 },
+      { id: 102, name: "Studio", type: "custom", hasMedia: true, photosCount: 2, videosCount: 1 },
+    ];
+    renderPicker(null);
+    await waitFor(() => expect(tiles()).toHaveLength(MEDIA.length));
+
+    const sidebar = await screen.findByRole("complementary", { name: "Folders" });
+    expect(sidebar.className).toContain("hidden");
+    expect(sidebar.className).toContain("md:flex");
+    expect(sidebar.className).toContain("w-[208px]");
+
+    const mobileSelect = screen.getByTitle("Filter by folder");
+    expect(mobileSelect.className).toContain("md:hidden");
+
+    const beachBtn = within(sidebar).getByRole("button", { name: /Beach/ });
+    await user.click(beachBtn);
+    expect(beachBtn).toHaveAttribute("aria-current", "true");
+    await waitFor(() =>
+      expect(requestedPaths().some((p) => p.startsWith("/api/of/v2/vault/media?") && p.includes("list_id=101"))).toBe(true),
+    );
   });
 });

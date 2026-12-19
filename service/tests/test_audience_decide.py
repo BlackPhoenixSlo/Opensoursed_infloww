@@ -8,6 +8,7 @@ from _of_fixtures import UNLISTABLE_403, of_error  # noqa: E402
 from datetime import datetime  # noqa: E402
 
 import audiences  # noqa: E402
+import auto_exclude  # noqa: E402
 import of_paging  # noqa: E402
 from audience_include import AudiencePolicy, IncludeDecision, include_decide  # noqa: E402
 from audiences import Audience, Fail, final_audience  # noqa: E402
@@ -116,7 +117,7 @@ class _AutoExclude(_Roster):
         self.fail_add, self.fail_remove = set(fail_add), set(fail_remove)
 
     def get_lists(self, **kw):
-        return {"list": [{"id": 50, "name": audiences.AUTO_EXCLUDE_LIST_NAME}], "hasMore": False}
+        return {"list": [{"id": 50, "name": auto_exclude.AUTO_EXCLUDE_LIST_NAME}], "hasMore": False}
 
     def add_user_to_list(self, lid, uid):
         if uid in self.fail_add:
@@ -137,20 +138,20 @@ def case_exclude_sync_truncated_logs_loud():
         def emit(self, record):
             logged.append(record)
     h = H(level=logging.WARNING)
-    audiences.log.addHandler(h)
+    auto_exclude.log.addHandler(h)
     try:
         c = _AutoExclude(endless={50})
-        assert audiences._ensure_exclude_blocking("of-cut", c, {1, 10_000}) == (50, True)
+        assert auto_exclude._ensure_exclude_blocking("of-cut", c, {1, 10_000}) == (50, True)
         assert c.added == [1], c.added
         assert c.removed == []
         assert any("incremental" in r.getMessage() for r in logged), logged
 
         logged.clear()
         ok = _AutoExclude(members={50: [{"id": 1}, {"id": 9}]})
-        assert audiences._ensure_exclude_blocking("of-complete", ok, {1, 2}) == (50, False)
+        assert auto_exclude._ensure_exclude_blocking("of-complete", ok, {1, 2}) == (50, False)
         assert (ok.added, ok.removed, logged) == ([2], [9], []), (ok.added, ok.removed, logged)
     finally:
-        audiences.log.removeHandler(h)
+        auto_exclude.log.removeHandler(h)
 
 
 def case_exclude_add_failure_table():
@@ -176,7 +177,7 @@ def case_exclude_add_failure_table():
             c.added.append(uid)
         c.add_user_to_list = add
         try:
-            got = audiences._ensure_exclude_blocking("of-add-errors", c, {1, 2, 3}) == (50, False)
+            got = auto_exclude._ensure_exclude_blocking("of-add-errors", c, {1, 2, 3}) == (50, False)
         except Exception:
             got = False
         if got != goes_on:
@@ -199,15 +200,15 @@ def case_auto_exclude_lookup_incomplete_never_creates():
 
     stall = _Lists([{"id": 9, "name": "VIP"}], True)
     try:
-        audiences._auto_exclude_list_id_blocking(stall)
+        auto_exclude._auto_exclude_list_id_blocking(stall)
         raised = False
     except of_paging.ListLookupIncomplete:
         raised = True
     assert raised and stall.created == [], (raised, stall.created)
 
     done = _Lists([{"id": 9, "name": "VIP"}], False)
-    assert audiences._auto_exclude_list_id_blocking(done) == 77
-    assert done.created == [audiences.AUTO_EXCLUDE_LIST_NAME], done.created
+    assert auto_exclude._auto_exclude_list_id_blocking(done) == 77
+    assert done.created == [auto_exclude.AUTO_EXCLUDE_LIST_NAME], done.created
 
 
 def P(mode, *, healthy=True, paused=False, reason=None, members=()):

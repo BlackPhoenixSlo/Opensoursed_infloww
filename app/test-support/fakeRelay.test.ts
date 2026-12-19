@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { IDLE_TOAST_TYPES } from "../lib/eventBusReducer";
-import { MONEY_TOAST_TYPES } from "../lib/sseShare";
+import { ANY_SCOPE_TYPES, MONEY_TOAST_TYPES } from "../lib/sseShare";
 import { ANY_SCOPE, MONEY, UNRINGED } from "./fakeRelay";
 
 const DECIDE = readFileSync(resolve(__dirname, "../../service/events_decide.py"), "utf8");
@@ -20,6 +20,7 @@ describe("fakeRelay mirrors service/events_decide.py", () => {
     ["MONEY_TOAST_TYPES", MONEY_TOAST_TYPES],
     ["UNRINGED_TYPES", UNRINGED],
     ["ANY_SCOPE_TYPES", ANY_SCOPE],
+    ["ANY_SCOPE_TYPES", ANY_SCOPE_TYPES],
   ] as const)("%s", (name, mirror) => {
     expect([...mirror].sort()).toEqual(pySet(name));
   });

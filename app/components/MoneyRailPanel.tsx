@@ -9,11 +9,11 @@ import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { useOnScreenLease } from "@/hooks/useViewLease";
 import { cn } from "@/lib/utils";
 import { GROUP_SLOT_CAP, openGroupTabWithSlots, type GroupSlot } from "@/lib/groupChannel";
-import type { RailSettings, Surface } from "@/lib/moneyRailStorage";
+import { onMessagesProSurface, type RailSettings, type Surface } from "@/lib/moneyRailStorage";
 import { fanInboxGroup } from "@/lib/splitInbox";
 import { Row } from "./MoneyRailRow";
 import { SettingsPanel } from "./MoneyRailSettings";
-import { ROW_H, railPanelBounds, useRailDock } from "./useRailDock";
+import { HEADER_H, ROW_H, railPanelBounds, useRailDock } from "./useRailDock";
 import { distinctPayers, payerIdOf, useMoneyRailFeed } from "./useMoneyRailFeed";
 
 export function MoneyRailPanel({
@@ -53,10 +53,9 @@ export function MoneyRailPanel({
 
   const placed = dock.x != null && dock.y != null;
 
-  const onMessagesPro = surface === "inbox" || surface === "popup";
+  const onMessagesPro = onMessagesProSurface(surface);
   const { edgeGap, maxPanelH, settingsMaxH } = railPanelBounds({
-    placed,
-    dockY: dock.y,
+    dockY: placed ? dock.y : null,
     onMessagesPro,
     viewportH,
   });
@@ -87,7 +86,8 @@ export function MoneyRailPanel({
         <div
           onPointerDown={onHeaderPointerDown}
           title="Drag to move"
-          className="shrink-0 flex items-center gap-1 h-[38px] pr-2 bg-[var(--inf-card,var(--color-bg-elev-1))] border-b border-[var(--inf-rule,var(--color-border))] cursor-grab active:cursor-grabbing touch-none select-none"
+          style={{ height: HEADER_H }}
+          className="shrink-0 flex items-center gap-1 pr-2 bg-[var(--inf-card,var(--color-bg-elev-1))] border-b border-[var(--inf-rule,var(--color-border))] cursor-grab active:cursor-grabbing touch-none select-none"
         >
           <button
             type="button"

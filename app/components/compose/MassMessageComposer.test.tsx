@@ -72,13 +72,19 @@ vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => fixtures.scope }));
 vi.mock("@/hooks/useAllModelsInclude", () => ({
   useAllModelsInclude: () => ({ isIncluded: () => true, toggle: vi.fn() }),
 }));
-const { useSmartListsSpy } = vi.hoisted(() => ({ useSmartListsSpy: vi.fn() }));
+const { useSmartListsSpy, smartListsMock } = vi.hoisted(() => ({
+  useSmartListsSpy: vi.fn(),
+  smartListsMock: {
+    override: null as { data?: Array<{ id: number; name: string }>; isError?: boolean; isLoading?: boolean; isFetching?: boolean } | null,
+  },
+}));
 vi.mock("@/hooks/useSmartLists", () => {
   const lists = { data: [{ id: 7, name: "Whales" }] };
   return {
     useSmartLists: (accountId: string | null) => {
       useSmartListsSpy(accountId);
-      return accountId ? lists : { data: undefined };
+      if (!accountId) return { data: undefined };
+      return smartListsMock.override ?? lists;
     },
     resolveSmartLists: vi.fn(async (ids: ReadonlySet<number>) => (ids.size ? [101, 102] : [])),
   };
@@ -100,10 +106,13 @@ vi.mock("@/components/chat/GifPicker", () => ({
 beforeEach(() => {
   fixtures.accounts = BASE;
   fixtures.scope = { scope: { kind: "all" } };
+  smartListsMock.override = null;
 });
 afterEach(() => {
   cleanup();
   postSpy.mockClear();
+  putSpy.mockClear();
+  smartListsMock.override = null;
   vi.restoreAllMocks();
   window.localStorage.clear();
   resetPlatformForTests();
@@ -111,7 +120,7 @@ afterEach(() => {
 
 const REASON = "Add text, media, or a GIF";
 const broadcast = () => screen.getByRole("button", { name: /^Publish$/ });
-const save = () => screen.getByRole("button", { name: /^Save$/ });
+const save = () => screen.getByRole("button", { name: /^Save Draft$/ });
 const typeText = (v: string) => fireEvent.change(screen.getByPlaceholderText("Enter your message..."), { target: { value: v } });
 const typePrice = (v: string) => fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: v } });
 const pickCustomDate = () => {
@@ -250,7 +259,15 @@ describe("MassMessageComposer — Save stores per-model settings", () => {
         return {
           account_id: "acct1",
           kind: "standard",
-          settings: { includes: ["recent"], excludes: ["fans"], unsendAfterHours: "12", onlineOnly: true },
+          settings: {
+            includes: ["following", "999-deleted"],
+            excludes: ["fans"],
+            smartInclude: [7, 999],
+            funnelId: 404,
+            unsendAfterHours: "12",
+            onlineOnly: true,
+            excludeViewedMedia: true,
+          },
           updated_at: "2026-12-19T12:00:00",
         };
       }
@@ -261,9 +278,135 @@ describe("MassMessageComposer — Save stores per-model settings", () => {
       await waitFor(() => expect(save()).toBeEnabled());
       const unsend = screen.getByLabelText("Auto-unsend after") as HTMLInputElement;
       expect(unsend.value).toBe("12");
+      putSpy.mockResolvedValueOnce({ account_id: "acct1", kind: "standard", settings: {}, updated_at: "2026-12-19T12:00:00" });
+      fireEvent.click(save());
+      await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+      expect(putSpy.mock.calls[0][1]).toMatchObject({
+        kind: "standard",
+        settings: expect.objectContaining({
+          includes: ["following"],
+          excludes: ["fans"],
+          smartInclude: [7],
+          funnelId: null,
+          excludeViewedMedia: true,
+        }),
+      });
+    } finally {
+      putSpy.mockClear();
+      vi.mocked(relay.get).mockImplementation(async () => []);
+    }
+  });
+
+  it("settings GET failure blocks Publish and Save Draft without falling back to defaults", async () => {
+    vi.mocked(relay.get).mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/mass-composer-settings")) throw new Error("500");
+      return [];
+    });
+    try {
+      renderWithRoster(<MassMessageComposer onClose={vi.fn()} />);
+      typeText("hello");
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Couldn't load the Creator's saved settings"));
+      expect(broadcast()).toBeDisabled();
+      expect(save()).toBeDisabled();
     } finally {
       vi.mocked(relay.get).mockImplementation(async () => []);
     }
+  });
+
+  it("smartListsQ failure when saved settings reference Smart Lists blocks Publish and Save Draft", async () => {
+    smartListsMock.override = { data: undefined, isError: true, isLoading: false, isFetching: false };
+    vi.mocked(relay.get).mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/mass-composer-settings")) {
+        return {
+          account_id: "acct1",
+          kind: "standard",
+          settings: { includes: ["fans"], smartExclude: [7] },
+          updated_at: "2026-12-19T12:00:00",
+        };
+      }
+      return [];
+    });
+    try {
+      renderWithRoster(<MassMessageComposer onClose={vi.fn()} />);
+      typeText("hello");
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Couldn't load the Creator's saved settings"));
+      expect(broadcast()).toBeDisabled();
+      expect(save()).toBeDisabled();
+      expect(save().getAttribute("title")).toContain("Couldn't load the Creator's saved settings");
+    } finally {
+      smartListsMock.override = null;
+      vi.mocked(relay.get).mockImplementation(async () => []);
+    }
+  });
+
+  it("funnelsQ failure when saved settings reference a funnel blocks Publish and Save Draft", async () => {
+    vi.mocked(relay.get).mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/mass-composer-settings")) {
+        return {
+          account_id: "acct1",
+          kind: "standard",
+          settings: { includes: ["fans"], funnelId: 42 },
+          updated_at: "2026-12-19T12:00:00",
+        };
+      }
+      if (path.startsWith("/admin/funnels")) throw new Error("500");
+      return [];
+    });
+    try {
+      renderWithRoster(<MassMessageComposer onClose={vi.fn()} />);
+      typeText("hello");
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Couldn't load the Creator's saved settings"));
+      expect(broadcast()).toBeDisabled();
+      expect(save()).toBeDisabled();
+      expect(save().getAttribute("title")).toContain("Couldn't load the Creator's saved settings");
+    } finally {
+      vi.mocked(relay.get).mockImplementation(async () => []);
+    }
+  });
+
+  it("waits for fresh settings refetch instead of applying stale cached settings", async () => {
+    const client = makeTestQueryClient();
+    client.setQueryData(
+      ["mass-composer-settings", "acct1", "standard"],
+      { account_id: "acct1", kind: "standard", settings: { unsendAfterHours: "6" }, updated_at: "2026-12-19T11:00:00" },
+      { updatedAt: 0 },
+    );
+    let resolveFresh!: (v: unknown) => void;
+    vi.mocked(relay.get).mockImplementation((path: string) => {
+      if (path.startsWith("/admin/mass-composer-settings")) {
+        return new Promise((r) => { resolveFresh = r; });
+      }
+      return Promise.resolve([]);
+    });
+    try {
+      renderWithRoster(<MassMessageComposer onClose={vi.fn()} />, client);
+      expect(save()).toBeDisabled();
+      await act(async () => {
+        resolveFresh({ account_id: "acct1", kind: "standard", settings: { unsendAfterHours: "18" }, updated_at: "2026-12-19T12:00:00" });
+      });
+      await waitFor(() => expect(save()).toBeEnabled());
+      expect((screen.getByLabelText("Auto-unsend after") as HTMLInputElement).value).toBe("18");
+    } finally {
+      vi.mocked(relay.get).mockImplementation(async () => []);
+    }
+  });
+
+  it("blocks close while Save Draft is in flight and clears save error when switching accounts", async () => {
+    const onClose = vi.fn();
+    let rejectSave!: (e: Error) => void;
+    putSpy.mockImplementationOnce(() => new Promise((_r, rej) => { rejectSave = rej; }));
+    renderWithRoster(<MassMessageComposer onClose={onClose} />);
+    await waitFor(() => expect(save()).toBeEnabled());
+    fireEvent.click(save());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => { rejectSave(new Error("Save failed")); });
+    typeText("hello");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Save failed"));
+    fireEvent.change(screen.getByLabelText("Post as"), { target: { value: "acct2" } });
+    await waitFor(() => expect(screen.queryByText("Save failed")).toBeNull());
+    putSpy.mockClear();
   });
 });
 
@@ -837,7 +980,7 @@ describe("MassMessageComposer — once touched, Escape stays off until it closes
       typeText("hello");
       await waitFor(() => expect(broadcast().getAttribute("title")).toBe(LISTS_FAILED));
       expect(broadcast()).toBeDisabled();
-      expect(screen.getByRole("button", { name: /^Save$/ })).toBeDisabled();
+      expect(screen.getByRole("button", { name: /^Save Draft$/ })).toBeDisabled();
       expect(postSpy).not.toHaveBeenCalled();
     } finally {
       get.mockImplementation((async () => []) as never);
@@ -933,7 +1076,7 @@ describe("MassMessageComposer — Escape never drops a typed draft", () => {
   });
   it.each([
     ["a Smart List", () => fireEvent.click(screen.getAllByRole("checkbox", { name: /^Whales/ })[0])],
-    ["the audience (All fans off)", () => fireEvent.click(screen.getByRole("checkbox", { name: /^All fans/ }))],
+    ["the audience (All fans off)", () => fireEvent.click(screen.getAllByRole("checkbox", { name: /^All fans/ })[0])],
   ])("only %s set: Escape does nothing", async (_n, act) => {
     const onClose = vi.fn();
     await seeded(onClose);

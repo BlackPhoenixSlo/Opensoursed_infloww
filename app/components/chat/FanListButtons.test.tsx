@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const { scope, onlineIds } = vi.hoisted(() => ({
+const { scope, onlineIds, granted } = vi.hoisted(() => ({
   scope: { current: { kind: "all" } as { kind: "all" } | { kind: "model"; accountId: string } },
   onlineIds: { current: [] as string[] },
+  granted: { current: null as Set<string> | null },
 }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ scope: scope.current }) }));
+vi.mock("@/components/shell/useGrantedPages", () => ({ useGrantedPages: () => granted.current }));
 vi.mock("@/hooks/useCan", () => ({
   useCanOrFallback: () => true,
   useCapability: () => ({ mode: "show" }),
@@ -34,6 +36,7 @@ import { FanListButtons } from "./FanListButtons";
 afterEach(() => {
   cleanup();
   onlineIds.current = [];
+  granted.current = null;
 });
 
 describe("FanListButtons mass sending cards scope", () => {
@@ -62,6 +65,21 @@ describe("FanListButtons Online Fans → Message all", () => {
       preset: { onlineOnly: true },
       forcedAccountId: "b2",
       types: ["priority", "standard", "Nudge", "Delayed welcome", "Purchased", "Nearing expiry", "Expired", "Resubscribe", "Birthday"],
+    });
+  });
+
+  it("chatter without /growth/smart-messages gets only standard in message-type nav", async () => {
+    scope.current = { kind: "model", accountId: "b2" };
+    onlineIds.current = ["b2"];
+    granted.current = new Set(["/messages-pro"]);
+    render(<FanListButtons rowAccountIds={[]} onOpenFan={vi.fn()} onOpenOnlineFan={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Online Fans/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Message all" }));
+    const props = JSON.parse(screen.getByTestId("composer").textContent ?? "{}");
+    expect(props).toEqual({
+      preset: { onlineOnly: true },
+      forcedAccountId: "b2",
+      types: ["standard"],
     });
   });
 });

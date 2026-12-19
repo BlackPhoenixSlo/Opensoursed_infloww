@@ -11,9 +11,9 @@ import { IncludeModelsChips } from "@/components/compose/IncludeModelsChips";
 import { includedTargets } from "@/components/compose/fanOut";
 import { massSenders } from "@/components/compose/massSenders";
 import { LISTS_FAILED, LISTS_LOADING } from "@/components/audience/fanLists";
-import { MASS_SAVE_ONE_CREATOR, type MassPreset } from "@/components/compose/massMessageReducer";
+import { type MassPreset } from "@/components/compose/massMessageReducer";
 import {
-  useMassComposerSettings, useSaveMassComposerSettings, type PriorityMassSettings,
+  SETTINGS_FAILED, SETTINGS_LOADING, useMassComposerSettings, useSaveMassComposerSettings, type PriorityMassSettings,
 } from "@/components/compose/useMassComposerSettings";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
@@ -21,7 +21,7 @@ import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { DEFAULT_PLATFORM } from "@/lib/platformTable";
 import { MessageCard } from "@/components/compose/MessageCard";
 import { isAudienceSeed, useTouched } from "@/components/compose/useTouched";
-import { massExcludeListId } from "@/components/audience/audienceReducer";
+import { massExcludeListId, validAudienceIds } from "@/components/audience/audienceReducer";
 import { readAllFanLists, useFanLists, type ListsResp } from "@/components/audience/fanLists";
 import { SendToCard } from "@/components/compose/SendToCard";
 import { SensitiveWordWarning } from "@/components/chat/SensitiveWordWarning";
@@ -32,8 +32,9 @@ import { relay } from "@/lib/relay";
 import { useSensitiveHits } from "@/lib/sensitiveWords";
 import { fmtPrice } from "@/lib/format";
 import {
-  allModelsError, buildPayload, extractPrioritySettings, initPriorityMass, launchError, numericPrice as priceOf,
-  PRIORITY_LIMITS, priorityLocked, priorityMassReducer, type PriorityMassAction, type PriorityMassState,
+  allModelsError, buildPayload, canSavePrioritySettings, extractPrioritySettings, initPriorityMass, launchError,
+  numericPrice as priceOf, PRIORITY_LIMITS, priorityLocked, priorityMassReducer,
+  type PriorityMassAction, type PriorityMassState, type PrioritySaveCtx,
 } from "./priorityMassForm";
 import { priorityFanOutRound } from "./priorityFanOut";
 
@@ -113,23 +114,40 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
   const limits = useQuery({ ...runsQuery(accountId), enabled: open && !!accountId }).data;
   const settingsQ = useMassComposerSettings<PriorityMassSettings>(open && !allModels ? accountId : null, "priority");
   const saveSettings = useSaveMassComposerSettings<PriorityMassSettings>("priority");
+  const resetSaveSettings = saveSettings.reset;
+  useEffect(() => {
+    resetSaveSettings();
+  }, [accountId, allModels, resetSaveSettings]);
+  const onNavAccount = nav?.onAccount;
+  useEffect(() => {
+    if (open) onNavAccount?.(allModels ? null : accountId);
+  }, [accountId, allModels, onNavAccount, open]);
 
   useEffect(() => {
     if (!open || allModels || !accountId || form.seededFor === accountId) return;
-    if (settingsQ.isLoading) return;
+    if (settingsQ.isFetching || settingsQ.isError || settingsQ.data === undefined) return;
+    if (!lists || isFetching) return;
     const saved = settingsQ.data?.settings;
     if (saved) {
-      rawDispatch({ type: "applySavedSettings", accountId, settings: saved });
+      rawDispatch({
+        type: "applySavedSettings",
+        accountId,
+        settings: saved,
+        validListIds: validAudienceIds(customLists),
+      });
       return;
     }
-    if (!lists || isFetching) return;
     rawDispatch({ type: "seedExclude", accountId, listId: massExcludeListId(lists) });
-  }, [accountId, allModels, form.seededFor, isFetching, lists, open, settingsQ.data, settingsQ.isLoading]);
+  }, [
+    accountId, allModels, customLists, form.seededFor, isFetching, lists, open,
+    settingsQ.data, settingsQ.isError, settingsQ.isFetching,
+  ]);
 
   // Send waits for that seed, so a run never goes out before MASSDMEXCLUDE is excluded.
-  const seeded = !accountId || form.seededFor === accountId;
+  const seeded = allModels || !accountId || form.seededFor === accountId;
   // Read failed: Send stays shut, a missing exclusion would reach excluded fans.
-  const listsFailed = !!accountId && !lists && !isFetching;
+  const listsFailed = !allModels && !!accountId && !lists && !isFetching;
+  const settingsFailed = !allModels && !!accountId && settingsQ.isError;
 
   const send = useMutation({
     mutationKey: PUBLISH_KEY,
@@ -168,13 +186,14 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
   const sent = priorityLocked(form);
   const locked = sent || busy;
   const close = () => { if (!busy && !saving) onClose(); };
-  const saveReason = allModels
-    ? MASS_SAVE_ONE_CREATOR
-    : !accountId
-      ? "Pick a Creator."
-      : !seeded
-        ? (listsFailed ? LISTS_FAILED : LISTS_LOADING)
-        : undefined;
+  const saveCtx: PrioritySaveCtx = {
+    lists: seeded ? "ready" : listsFailed ? "failed" : (!lists || isFetching) ? "loading" : "ready",
+    settings: seeded ? "ready" : settingsFailed ? "failed" : "loading",
+  };
+  const saveReason = canSavePrioritySettings(form, saveCtx) ?? undefined;
+  const publishDisabledReason = !seeded
+    ? (settingsFailed ? SETTINGS_FAILED : listsFailed ? LISTS_FAILED : (!lists || isFetching) ? LISTS_LOADING : SETTINGS_LOADING)
+    : undefined;
   async function onSaveSettings() {
     if (saveReason || !accountId || saving || busy || sent) return;
     await saveSettings.mutateAsync({ accountId, settings: extractPrioritySettings(form) }).catch(() => {});
@@ -191,10 +210,10 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
         header={(
           <NewMessageHeader
             type="priority" nav={nav} onClose={onClose} accountId={accountId} touched={touched} sent={sent} busy={busy || saving}
-            error={error ?? saveSettings.error?.message ?? null}
+            error={error ?? saveSettings.error?.message ?? (settingsFailed ? SETTINGS_FAILED : null)}
             extra={allModels && <FanOutStatus progress={progress} verb="Starting" invalid={null} error={null} results={results} />}
             save={{
-              label: "Save",
+              label: "Save Draft",
               onClick: () => void onSaveSettings(),
               disabled: Boolean(saveReason) || busy || saving || sent,
               disabledReason: saveReason,
@@ -205,7 +224,7 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
               label: "Publish",
               onClick: launch,
               disabled: !seeded || saving,
-              disabledReason: listsFailed ? LISTS_FAILED : LISTS_LOADING,
+              disabledReason: publishDisabledReason,
               pending: busy,
               pendingLabel: "Starting…",
             }}

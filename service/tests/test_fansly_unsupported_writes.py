@@ -560,6 +560,7 @@ _MASS_REFUSALS = ("platform_lacks:send_mass_message:exclude_lists",
 
 
 import audiences  # noqa: E402
+import auto_exclude  # noqa: E402
 import mass_queue_api  # noqa: E402
 
 @contextmanager
@@ -582,7 +583,7 @@ def _mass_spies():
 
     with (patch.object(mass_queue_api, "_reserve_send", reserve),
           patch.object(audiences, "resolve_mass_audience", resolve),
-          patch.object(audiences, "ensure_exclude_list", exclude_list)):
+          patch.object(auto_exclude, "ensure_exclude_list", exclude_list)):
         yield seen
 
 

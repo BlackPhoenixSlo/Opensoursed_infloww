@@ -7,7 +7,7 @@ import {
 import { useDeferredClick } from "@/hooks/useDeferredClick";
 import { filterByQuery, needleOf } from "@/lib/scriptSearch";
 import {
-  ArrowRight, AtSign, ChevronDown, ChevronRight, Coins, LayoutTemplate, List, ListFilter, MoreHorizontal, Percent, Plus,
+  ArrowRight, AtSign, ChevronDown, ChevronRight, Coins, FileText, LayoutTemplate, List, ListFilter, MoreHorizontal, Percent, Plus,
   PlusSquare, Search, Send, Share2, ShoppingBag, StickyNote, Tags, Workflow, type LucideIcon,
 } from "lucide-react";
 
@@ -202,7 +202,10 @@ export function EntryList({
             </div>
             {statsRow && (
               <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-dim">
-                <span>{i.count} {i.count === 1 ? "script" : "scripts"}</span>
+                <span className="inline-flex items-center gap-1">
+                  {kind === "tag" && <FileText size={11} aria-hidden className="shrink-0" />}
+                  {i.count} {i.count === 1 ? "script" : "scripts"}
+                </span>
                 {i.stats && (
                   <>
                     <span aria-hidden>·</span>
@@ -531,7 +534,7 @@ export function ScriptCard({
               aria-label={clampText ? "Expand script" : "Collapse script"}
               aria-expanded={!clampText}
               onClick={onToggleClamp}
-              className="text-fg-dim hover:text-fg"
+              className="text-fg-dim hover:text-fg transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
             >
               <ChevronDown size={12} aria-hidden className={cn("transition-transform", !clampText && "rotate-180")} />
             </button>
@@ -582,7 +585,7 @@ export function ScriptRow({
         if (!write.disabled && !onControl(e)) onEdit();
       }}
       className={cn(
-        "flex items-stretch min-h-10",
+        "group flex items-stretch min-h-10",
         inSequence
           ? "relative mx-4 my-3 rounded-lg border border-border"
           : "border-b border-border",

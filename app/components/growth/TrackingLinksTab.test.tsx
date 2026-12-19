@@ -1128,14 +1128,26 @@ describe("earnings: claimers x the ledger", () => {
     expect([width("Subscription CVR"), width("Earnings"), width("Fans who spent"), width("Spending CVR"), width("EPC"), width("AEPS")])
       .toEqual([179, 139, 185, 159, 123, 123]);
     expect(ths.every((th) => th.classList.contains("whitespace-normal"))).toBe(true);
-    expect(table.parentElement?.classList.contains("overflow-x-auto")).toBe(true);
+    expect(table.parentElement?.classList.contains("overflow-auto")).toBe(true);
+    expect(table.parentElement?.classList.contains("max-h-[calc(100dvh-300px)]")).toBe(true);
   });
 
-  it("casts a shadow left of the fixed Actions column, head and cells, so what scrolls under it reads as more", async () => {
+  it("casts a shadow left of the fixed Actions column when more content exists to the right, and right of Tracking link when scrolled right", async () => {
     await mountWithEarnings();
     const table = screen.getByRole("table", { name: "Links list" });
+    const wrapper = table.parentElement as HTMLElement;
     const actions = [within(table).getByRole("columnheader", { name: "Actions" }), cell("Link one", "Actions")];
+    const names = [within(table).getByRole("columnheader", { name: "Tracking link" }), cell("Link one", "Tracking link")];
+    Object.defineProperty(wrapper, "clientWidth", { configurable: true, value: 600 });
+    Object.defineProperty(wrapper, "scrollWidth", { configurable: true, value: 1200 });
+    Object.defineProperty(wrapper, "scrollLeft", { configurable: true, value: 0 });
+    fireEvent.scroll(wrapper);
     for (const el of actions) expect(el.className).toMatch(/(^| )after:shadow-\[/);
+    for (const el of names) expect(el.className).not.toMatch(/(^| )after:shadow-\[/);
+    Object.defineProperty(wrapper, "scrollLeft", { configurable: true, value: 600 });
+    fireEvent.scroll(wrapper);
+    for (const el of actions) expect(el.className).not.toMatch(/(^| )after:shadow-\[/);
+    for (const el of names) expect(el.className).toMatch(/(^| )after:shadow-\[/);
   });
 
   it("switches every money cell to gross with Show net earnings off, and the Dashboard follows the same switch", async () => {

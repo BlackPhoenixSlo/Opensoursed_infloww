@@ -226,6 +226,9 @@ async def mass_gate(account_id: str, args: dict) -> dict | None:
     if (args.get("scheduled_date") or args.get("save_for_later")) and (
             reason := side_effect_gate.hard_lacks(account_id, "schedule_mass_message")):
         return {"status": "skipped", "reason": reason}
+    if any(args.get(k) for k in ("exclude_viewed_media", "exclude_unread", "exclude_creators")) and (
+            reason := platforms.lack_refusal(account_id, platforms.Lack.ONLINE_SUBSCRIBERS)):
+        return {"status": "skipped", "reason": reason}
     if not side_effect_gate.broadcast_gated(account_id):
         if reason := platforms.lacks_reason(account_id, method):
             return {"status": "skipped", "reason": reason}
@@ -292,8 +295,8 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
         MASSDMEXCLUDE_LIST,
         resolve_mass_audience,
         resolve_window_hours,
-        vault_media_ids,
     )
+    from mass_excludes import vault_media_ids
     # Contact-guard windows are default-on (absent: 6 h outbound / 2 h inbound, explicit 0 = off) so a blast that forgets them cannot re-touch a fan just messaged.
     out_h = resolve_window_hours(
         payload.get("exclude_replied_hours"), BROADCAST_DEFAULT_OUTBOUND_H)
@@ -366,7 +369,8 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
     except Exception:
         log.debug("automation employee lookup failed; mass run attribution NULL", exc_info=True)
 
-    from audiences import AudienceRefusal, broadcast_lock, ensure_exclude_list, lacks_reason
+    from audiences import AudienceRefusal, broadcast_lock, lacks_reason
+    from auto_exclude import ensure_exclude_list
     client = await asyncio.to_thread(ax._make_client, account_id)
     is_list_audience = p.is_list_audience
 
@@ -410,6 +414,27 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
         p = replace(p, recipients=kept)
         if not p.recipients:
             return {"status": "skipped", "reason": "audience_empty"}
+    elif is_list_audience and not fansly and p.excluded_user_lists:
+        from audiences import BROADCAST_LISTS, AudienceUnknown, resolve_builtin_exclude_lists
+        _builtin_excl = {str(n).strip().lower() for n in p.excluded_user_lists} & set(BROADCAST_LISTS)
+        if _builtin_excl:
+            kept_lists = [u for u in p.user_lists if str(u).strip().lower() not in _builtin_excl]
+            if not (kept_lists or p.online_only or p.filters or p.recipients):
+                return {"status": "skipped", "reason": "audience_empty"}
+            try:
+                custom_excl, builtin_ids = await resolve_builtin_exclude_lists(
+                    client, p.excluded_user_lists, account_id=account_id)
+            except AudienceUnknown:
+                log.warning("send_mass_message: built-in exclude list(s) %s unreadable — skipping "
+                            "broadcast account=%s", p.excluded_user_lists, account_id)
+                return {"status": "error", "reason": "excluded_lists_unreadable"}
+            p = replace(
+                p,
+                user_lists=kept_lists,
+                excluded_user_lists=custom_excl,
+                excl_set=p.excl_set | builtin_ids,
+                recipients=[i for i in p.recipients if i not in builtin_ids],
+            )
 
     fence_attached = False
     auto_lid = None

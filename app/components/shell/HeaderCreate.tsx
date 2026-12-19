@@ -6,15 +6,21 @@ import { Plus } from "lucide-react";
 import { HEADER_TILE, HEADER_TILE_ICON } from "@/components/shell/headerTile";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import type { AccountPlatform } from "@/lib/platform";
+import type { AccountMeta } from "@/lib/relay";
 
 const popUpMod = lazyModule(() => import("./HeaderCreatePopUp"));
 
 export function CreateMessageButton({
   accountId = null,
+  accounts,
+  scopePlatforms,
   className = HEADER_TILE,
   iconClassName = HEADER_TILE_ICON,
 }: {
   accountId?: string | null;
+  accounts?: readonly Pick<AccountMeta, "platform" | "live_check">[];
+  scopePlatforms?: readonly AccountPlatform[];
   className?: string;
   iconClassName?: string;
 } = {}) {
@@ -37,7 +43,15 @@ export function CreateMessageButton({
       >
         <Plus aria-hidden className={iconClassName} />
       </button>
-      {used && mod && <mod.HeaderCreatePopUp open={open} accountId={accountId} onClose={() => setOpen(false)} />}
+      {used && mod && (
+        <mod.HeaderCreatePopUp
+          open={open}
+          accountId={accountId}
+          accounts={accounts}
+          scopePlatforms={scopePlatforms}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   );
 }

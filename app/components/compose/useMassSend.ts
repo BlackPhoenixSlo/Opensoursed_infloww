@@ -4,7 +4,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { resolveSmartLists } from "@/hooks/useSmartLists";
 import { newOpId } from "@/lib/opId";
 import { eventBus } from "@/lib/events";
-import { pushNotice } from "@/lib/notices";
 import { PLATFORM_NAME } from "@/lib/platformTable";
 import { relay } from "@/lib/relay";
 import { isFutureSchedule, recordSchedule } from "@/lib/scheduleHistory";
@@ -16,9 +15,7 @@ import {
 } from "./massMessageReducer";
 import { SCHEDULE_PAST } from "./massSendGate";
 
-export type MassSendVars = { targets: string[]; later: boolean; form: MassForm; refusal: string | null };
-
-export const SAVED_NOTICE = "Saved — see Queue > Saved for Later";
+export type MassSendVars = { targets: string[]; form: MassForm; refusal: string | null };
 
 const listGap = (platform: string) =>
   `${platform} won't let us read one of the lists you picked, so nothing was sent. Pick other lists and try again.`;
@@ -43,7 +40,7 @@ export function useMassSend({
   const qc = useQueryClient();
 
   async function post(
-    form: MassForm, forAccountId: string, body: Record<string, unknown>, opId: string, opPart = 0, later = false,
+    form: MassForm, forAccountId: string, body: Record<string, unknown>, opId: string, opPart = 0,
   ) {
     if (!isEligible(forAccountId, form.platform)) throw new Error("Creator is no longer eligible to broadcast");
     const resp = await relay.post(
@@ -57,7 +54,6 @@ export function useMassSend({
         ? listGap(platform) : plainReason(e.message, undefined, platform) ?? e.message;
       throw e;
     });
-    if (later) return resp;
     if (form.schedule) recordSchedule(forAccountId, form.schedule);
     else seedQueue(forAccountId, resp);
     return resp;
@@ -79,10 +75,10 @@ export function useMassSend({
   }
 
   return useMutation({
-    mutationFn: async ({ targets, later, form, refusal }: MassSendVars): Promise<boolean> => {
+    mutationFn: async ({ targets, form, refusal }: MassSendVars): Promise<boolean> => {
       const { allModels, pickedGifs } = form;
       if (refusal) throw new Error(refusal);
-      if (!later && form.schedule && !isFutureSchedule(form.schedule)) throw new Error(SCHEDULE_PAST);
+      if (form.schedule && !isFutureSchedule(form.schedule)) throw new Error(SCHEDULE_PAST);
       const opId = form.opId ?? newOpId();
       if (opId !== form.opId) dispatch({ type: "opMinted", id: opId });
 
@@ -93,13 +89,13 @@ export function useMassSend({
 
       const aid = targets[0];
       const resolved = await resolveSegments(form, aid);
-      await post(form, aid, buildMassBody(form, resolved, { later }), opId, 0, later);
+      await post(form, aid, buildMassBody(form, resolved), opId, 0);
       // The main send landed: a GIF failure must spend the form, not re-arm Broadcast and repeat the paid broadcast.
       const failed: GifFailure[] = [];
       for (const [i, g] of pickedGifs.entries()) {
         if (i === 0) continue;
         try {
-          await post(form, aid, buildMassBody(gifOnlyForm(form, g), resolved, { later }), opId, i, later);
+          await post(form, aid, buildMassBody(gifOnlyForm(form, g), resolved), opId, i);
         } catch (e) {
           failed.push({ id: g.id, title: g.title, error: (e as Error).message });
         }
@@ -119,9 +115,8 @@ export function useMassSend({
         },
       });
     },
-    onSuccess: (mayClose, vars) => {
+    onSuccess: (mayClose) => {
       if (!mayClose) return;
-      if (vars.later) pushNotice({ id: `mass-saved:${Date.now()}`, label: "Saved for Later", text: SAVED_NOTICE });
       onClose();
     },
   });

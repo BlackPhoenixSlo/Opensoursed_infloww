@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 
 export type MediaType = "all" | "photo" | "video" | "gif" | "audio";
 export type MediaSort = "newest" | "oldest";
+export type VaultViewMode = "grid" | "table";
 export type TypeCounts = Partial<Record<Exclude<MediaType, "all">, number>> | null;
 
 const TYPE_TABS: { key: MediaType; label: string }[] = [
@@ -146,6 +147,8 @@ export default function VaultMediaToolbar({
   selectMode,
   onToggleSelect,
   selectAllOff = false,
+  view = "grid",
+  onView,
   disabled = false,
 }: {
   search: string;
@@ -163,6 +166,8 @@ export default function VaultMediaToolbar({
   selectMode: boolean;
   onToggleSelect: () => void;
   selectAllOff?: boolean;
+  view?: VaultViewMode;
+  onView?: (v: VaultViewMode) => void;
   disabled?: boolean;
 }) {
   const iconBox =
@@ -262,18 +267,27 @@ export default function VaultMediaToolbar({
               type="button"
               aria-label="Grid view"
               title="Grid view"
-              aria-pressed
+              aria-pressed={view === "grid"}
               disabled={disabled}
-              className="px-1.5 py-0.5 border border-border rounded-l bg-[#666] text-white disabled:opacity-50 disabled:cursor-not-allowed"
+              onClick={() => onView?.("grid")}
+              className={cn(
+                "px-1.5 py-0.5 border border-border rounded-l disabled:opacity-50 disabled:cursor-not-allowed",
+                view === "grid" ? "bg-[#666] text-white" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
+              )}
             >
               <LayoutGrid size={16} aria-hidden />
             </button>
             <button
               type="button"
               aria-label="Table view"
-              disabled
-              title={NOT_WIRED}
-              className="px-1.5 py-0.5 border border-l-0 border-border rounded-r text-fg-dim disabled:opacity-50 disabled:cursor-not-allowed"
+              title="Table view"
+              aria-pressed={view === "table"}
+              disabled={disabled}
+              onClick={() => onView?.("table")}
+              className={cn(
+                "px-1.5 py-0.5 border border-l-0 border-border rounded-r disabled:opacity-50 disabled:cursor-not-allowed",
+                view === "table" ? "bg-[#666] text-white" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
+              )}
             >
               <List size={16} aria-hidden />
             </button>

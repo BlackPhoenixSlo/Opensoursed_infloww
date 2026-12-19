@@ -25,10 +25,21 @@ describe("newMessageView", () => {
     ["switch to priority drops the preset", V({ type: "standard", accountId: "a1", preset: { allModels: true } }),
       { type: "switch", to: "priority", accountId: "a1" }, V({ type: "priority", accountId: "a1" })],
     ["switch with no view open is a no-op", V(), { type: "switch", to: "priority", accountId: "a2" }, V()],
+    ["account updates accountId while preserving type and preset",
+      V({ type: "standard", accountId: "a1", preset: { onlineOnly: true } }),
+      { type: "account", accountId: "a2" },
+      V({ type: "standard", accountId: "a2", preset: { onlineOnly: true } })],
+    ["account clears accountId to null when All models turns on", OPEN,
+      { type: "account", accountId: null }, V({ type: "standard", accountId: null })],
+    ["account with no view open is a no-op", V(), { type: "account", accountId: "a2" }, V()],
     ["close clears the view", OPEN, { type: "close" }, V()],
   ];
   it.each(cases)("%s", (_label, state, action, want) => {
     expect(newMessageView(state, action)).toEqual(want);
+  });
+
+  it("account with the same accountId returns the same state reference", () => {
+    expect(newMessageView(OPEN, { type: "account", accountId: "a1" })).toBe(OPEN);
   });
 
   it("a switch after a close opens nothing", () => {

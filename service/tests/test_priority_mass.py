@@ -564,9 +564,12 @@ def case_the_create_route_validates_refuses_sensitive_words_and_repeats():
     _clear_runs()
     for bad in ({"user_lists": []}, {"user_lists": ["tagged"]}, {"text": "", "media_files": []},
                 {"price": 2, "media_files": [5]}, {"price": 10}, {"previews": [9], "media_files": [5]},
-                {"excluded_user_lists": ["fans"]}):
+                {"excluded_user_lists": ["tagged"]}):
         r = OWNER_A.post(ROUTE, json=_body(**bad))
         assert r.status_code == 422, (bad, r.status_code, r.text)
+    r_excl = OWNER_A.post(ROUTE, json=_body(excluded_user_lists=["following"]))
+    assert r_excl.status_code == 200, r_excl.text
+    _clear_runs()
     asyncio.run(_add_sensitive(IDS["agency_a_owner"], "Snap chat"))
     r = OWNER_A.post(ROUTE, json=_body(text="add me on snap   CHAT"))
     assert r.status_code == 422 and "check the contents" in r.text, r.text

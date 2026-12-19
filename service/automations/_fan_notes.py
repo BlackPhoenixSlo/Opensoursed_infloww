@@ -8,8 +8,10 @@ import re
 from datetime import datetime
 
 from db.engine import get_session, update_if_any
-from db.models import Fan, FanProfile
+from db.models import Fan, FanProfile, UserAccount
 from of_rich_text import is_of_html
+from settings_schema import applied_blob
+from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 log = logging.getLogger("of-relay.automation.common")
@@ -30,11 +32,51 @@ NOTE_LABEL_FACTS: dict[str, str] = {
     "country": "home_country", "nationality": "home_country",
 }
 
+_FACT_COL: dict[str, str] = {
+    "job": "occupation", "hobbies": "hobbies", "relationship": "relationship_status",
+    "fetishes": "fetishes", "recent_events": "recent_events",
+    "his_age": "his_age", "real_name": "real_name", "home_city": "home_city", "home_country": "home_country",
+}
+
 _LABEL_ONLY_RE = re.compile(r"^[^:]*:\s*$")
 
 
 def _label(line: str) -> str:
     return line.split(":", 1)[0].strip()
+
+
+def _split_labels(template: str) -> tuple[dict[str, str], set[str]]:
+    ai: dict[str, str] = {}
+    human: set[str] = set()
+    for ln in template.splitlines():
+        lab = _label(ln).lower()
+        if not lab or lab in ai or lab in human:
+            continue
+        key = NOTE_LABEL_FACTS.get(lab)
+        if key and key not in ai.values():
+            ai[lab] = key
+        else:
+            human.add(lab)
+    return ai, human
+
+
+def _known_labels(template: str) -> set[str]:
+    return {_label(ln).lower() for ln in template.splitlines()} | NOTE_LABEL_FACTS.keys()
+
+
+def _human_lines(note: str | None, labels: set[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for ln in (note or "").splitlines():
+        ln, lab = ln.strip(), _label(ln).lower()
+        if ":" in ln and lab in labels and ln.split(":", 1)[1].strip():
+            out.setdefault(lab, ln)
+    return out
+
+
+def _ai_part(note: str | None, human: set[str], known: set[str]) -> str:
+    return "\n".join(ln.strip() for ln in (note or "").splitlines()
+                     if ln.strip() and _label(ln).lower() not in human
+                     and not (_LABEL_ONLY_RE.match(ln) and _label(ln).lower() in known))
 
 
 def _events_text(raw) -> str:
@@ -46,14 +88,23 @@ def _events_text(raw) -> str:
 
 
 def build_facts_note(facts: dict, max_len: int = _FACTS_NOTE_MAX,
-                     short_bio: str = "", template: str | None = None) -> str:
+                     short_bio: str = "", template: str | None = None, current: str = "") -> str:
     f = facts or {}
+    tpl = template or DEFAULT_FAN_NOTE
+    ai, human_labels = _split_labels(tpl)
+    human = _human_lines(current, human_labels)
+    count = len(human)
+    used = sum(map(len, human.values())) + max(count - 1, 0)
+    if used > max_len:
+        return ""
     out: list[str] = []
-    used = 0
     seen: set[str] = set()
-    for line in (template or DEFAULT_FAN_NOTE).splitlines():
+    for line in tpl.splitlines():
         label = _label(line)
-        key = NOTE_LABEL_FACTS.get(label.lower())
+        if (mine := human.pop(label.lower(), None)) is not None:
+            out.append(mine)
+            continue
+        key = ai.get(label.lower())
         if not key or key in seen:
             continue
         seen.add(key)
@@ -62,33 +113,40 @@ def build_facts_note(facts: dict, max_len: int = _FACTS_NOTE_MAX,
         if not val:
             continue
         piece = f"{label}: {val}"
-        add = (1 if out else 0) + len(piece)
+        add = (1 if count else 0) + len(piece)
         if used + add > max_len:
             continue
         out.append(piece)
         used += add
+        count += 1
     bio = (short_bio or "").strip()
     if bio:
         out.append(bio)
     return "\n".join(out)[:max_len]
 
 
-def is_label_skeleton(note: str | None) -> bool:
+def is_label_skeleton(note: str | None, template: str) -> bool:
+    known = _known_labels(template)
     lines = [ln for ln in (note or "").splitlines() if ln.strip()]
-    return all(_LABEL_ONLY_RE.match(ln) for ln in lines)
+    return all(_LABEL_ONLY_RE.match(ln) and _label(ln).lower() in known for ln in lines)
 
 
-def is_manual_note(current: str | None, applied: str | None, template: str | None = None) -> bool:
+def is_manual_note(current: str | None, applied: str | None, template: str) -> bool:
     cur = (current or "").strip()
-    if not cur or cur == (applied or "").strip():
+    if not cur or cur == template.strip() or is_label_skeleton(cur, template):
         return False
-    return not (is_label_skeleton(cur) or cur == (template or DEFAULT_FAN_NOTE).strip())
+    human, known = _split_labels(template)[1], _known_labels(template)
+    return _ai_part(cur, human, known) != _ai_part(applied, human, known)
+
+
+def ai_note(facts: dict, *, current: str | None, applied: str | None, template: str | None,
+            max_len: int, short_bio: str = "") -> str:
+    if template is None or is_manual_note(current, applied, template):
+        return ""
+    return build_facts_note(facts, max_len, short_bio=short_bio, template=template, current=current or "")
 
 
 async def _note_template_in(s, account_id: str) -> str:
-    from db.models import UserAccount
-    from settings_schema import applied_blob
-    from sqlalchemy import select
     owners = (await s.scalars(select(UserAccount.user_id)
                               .where(UserAccount.account_id == str(account_id))
                               .order_by(UserAccount.user_id))).all()
@@ -99,7 +157,7 @@ async def _note_template_in(s, account_id: str) -> str:
     return DEFAULT_FAN_NOTE
 
 
-async def note_template(account_id: str, s=None) -> str:
+async def note_template(account_id: str, s=None) -> str | None:
     try:
         if s is not None:
             return await _note_template_in(s, account_id)
@@ -107,11 +165,11 @@ async def note_template(account_id: str, s=None) -> str:
             return await _note_template_in(s2, account_id)
     except Exception:
         log.warning("note_template_failed account=%s", account_id, exc_info=True)
-    return DEFAULT_FAN_NOTE
+    return None
 
 
-def template_facts(template: str | None) -> set[str]:
-    return {k for k in (NOTE_LABEL_FACTS.get(_label(ln).lower()) for ln in (template or DEFAULT_FAN_NOTE).splitlines()) if k}
+def template_cols(template: str) -> set[str]:
+    return {_FACT_COL[k] for k in _split_labels(template)[0].values()}
 
 
 # App-only: never pushed to OnlyFans (its note is capped at 200) and never fed to build_facts_note.
@@ -144,15 +202,16 @@ def build_rich_note(bullet_points: str | None, short_bio: str = "",
     return "\n\n".join(parts)[:cap]
 
 
-_LAYOUT_ONLY_COLS = ("his_age", "real_name", "home_city", "home_country")
-NOTE_FACT_COLS = ("occupation", "hobbies", "relationship_status", "fetishes", "recent_events",
-                  *_LAYOUT_ONLY_COLS)
+NOTE_FACT_COLS = tuple(_FACT_COL.values())
+_LAYOUT_ONLY_COLS = set(NOTE_FACT_COLS) - template_cols(DEFAULT_FAN_NOTE)
 
 
 async def mark_note_unpushed(s, account_id: str, fan_id: int, changed) -> None:
     hit = set(changed) & set(NOTE_FACT_COLS)
-    if hit and hit <= set(_LAYOUT_ONLY_COLS):
-        hit &= template_facts(await note_template(account_id, s))
+    if hit and hit <= _LAYOUT_ONLY_COLS:
+        template = await note_template(account_id, s)
+        if template is not None:
+            hit &= template_cols(template)
     if not hit:
         return
     await update_if_any(
@@ -164,17 +223,9 @@ async def mark_note_unpushed(s, account_id: str, fan_id: int, changed) -> None:
 
 
 def facts_from_fan(f: Fan) -> dict:
-    return {
-        "hobbies": f.hobbies or "",
-        "job": f.occupation or "",
-        "relationship": getattr(f, "relationship_status", "") or "",
-        "fetishes": f.fetishes or "",
-        "recent_events": f.recent_events or "[]",
-        "his_age": f.his_age or "",
-        "real_name": f.real_name or "",
-        "home_city": f.home_city or "",
-        "home_country": f.home_country or "",
-    }
+    facts = {k: getattr(f, col, "") or "" for k, col in _FACT_COL.items()}
+    facts["recent_events"] = facts["recent_events"] or "[]"
+    return facts
 
 
 async def push_nick_and_notes(client, account_id: str, fan_id: int, *,

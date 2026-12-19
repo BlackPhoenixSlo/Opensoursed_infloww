@@ -174,4 +174,11 @@ describe("EmployeeReport frame", () => {
     expect(screen.getAllByRole("checkbox", { name: /chatter role only/i })).toHaveLength(1);
     expect(within(card).getByRole("checkbox", { name: "Show employees with chatter role only" })).toBeChecked();
   });
+
+  it("keeps the tab/filter toolbar sticky under chrome-top", async () => {
+    renderWithProviders(<EmployeeReport />);
+    const tablist = await screen.findByRole("tablist", { name: "Employee reports" });
+    expect(tablist.parentElement!.className).toContain("sticky");
+    expect(tablist.parentElement!.className).toContain("top-[var(--chrome-top,0px)]");
+  });
 });

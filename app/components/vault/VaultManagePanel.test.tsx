@@ -1,7 +1,7 @@
 import { ofSearchCopy } from "@/components/vault/VaultManagePanel";
 import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import type { VaultList, VaultMedia } from "@/lib/relay";
@@ -143,9 +143,20 @@ vi.mock("@/components/vault/VaultTile", () => ({
     media: VaultMedia; selectMode: boolean; checked: boolean;
     onClick: (m: VaultMedia) => void; onCheck: (m: VaultMedia) => void;
   }) => (
-    <button type="button" aria-pressed={checked} onClick={() => (selectMode ? onCheck(media) : onClick(media))}>
-      tile {media.id}
-    </button>
+    <div>
+      <button type="button" aria-pressed={checked} onClick={() => (selectMode ? onCheck(media) : onClick(media))}>
+        tile {media.id}
+      </button>
+      <span
+        role="checkbox"
+        aria-checked={checked}
+        aria-label={`Select media #${media.id}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onCheck(media);
+        }}
+      />
+    </div>
   ),
 }));
 vi.mock("@/components/vault/VaultPreviewMedia", () => ({ default: () => null }));
@@ -670,5 +681,55 @@ describe("Vault search copy names the Creator's platform", () => {
     ["more", (p) => ofSearchCopy(p).more, "privacy", "Searching privacy.com.br for more…"],
   ])("%s on %s", (_name, text, p, want) => {
     expect(text(copyPlatformName(p))).toBe(want);
+  });
+});
+
+describe("direct hover checkbox selection and table view toggle", () => {
+  beforeEach(() => {
+    window.localStorage.removeItem("vaultView");
+  });
+
+  it("direct checkbox selection shows the selection bar while tile body click still opens preview", () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select media #1" }));
+    expect(screen.getByTestId("selection-count")).toHaveTextContent(/^Selected\s*1$/);
+    expect(screen.queryByRole("dialog", { name: /^Media #/ })).toBeNull();
+
+    click("tile 2");
+    expect(screen.getByRole("dialog", { name: "Media #2" })).toBeInTheDocument();
+  });
+
+  it("toggles between Grid and Table view, persists localStorage('vaultView'), and supports row actions", () => {
+    renderPanel();
+    const gridBtn = screen.getByRole("button", { name: "Grid view" });
+    const tableBtn = screen.getByRole("button", { name: "Table view" });
+    expect(gridBtn).toHaveAttribute("aria-pressed", "true");
+    expect(tableBtn).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("table")).toBeNull();
+
+    fireEvent.click(tableBtn);
+    expect(tableBtn).toHaveAttribute("aria-pressed", "true");
+    expect(gridBtn).toHaveAttribute("aria-pressed", "false");
+    expect(window.localStorage.getItem("vaultView")).toBe("table");
+
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("old desc")).toBeInTheDocument();
+    expect(within(table).getByText("$12.50 · $50")).toBeInTheDocument();
+    expect(within(table).getByText("a")).toBeInTheDocument();
+
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select media #1" }));
+    expect(screen.getByTestId("selection-count")).toHaveTextContent(/^Selected\s*1$/);
+
+    fireEvent.click(within(table).getByRole("button", { name: "Details for media #1" }));
+    expect(screen.getByRole("dialog", { name: "Media #1" })).toBeInTheDocument();
+
+    cleanup();
+    renderPanel();
+    expect(screen.getByRole("button", { name: "Table view" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("table")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Grid view" }));
+    expect(window.localStorage.getItem("vaultView")).toBe("grid");
+    expect(screen.queryByRole("table")).toBeNull();
   });
 });

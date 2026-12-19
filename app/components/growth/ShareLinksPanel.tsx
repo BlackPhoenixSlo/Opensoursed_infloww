@@ -9,7 +9,7 @@ import { EmptyState, HbButton, HbFilterLg, HbModal } from "@/components/ui/inflo
 import { ConfirmDeleteButton, errMsg } from "@/components/growth/_bits";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { FieldLabel } from "@/components/growth/LinkMetaFields";
-import { CreatorFilter, LEAD, Switch, TD, TH, dateOnly, useReportTz } from "@/components/growth/LinksListFrame";
+import { CreatorFilter, LEAD, STICKY_TD, Switch, TD, TH, dateOnly, useReportTz } from "@/components/growth/LinksListFrame";
 import {
   useCreateLinkShare, useLinkShares, useOfTrackingEarnings, useRevokeLinkShare, type EditableKind,
 } from "@/hooks/useGrowth";
@@ -60,12 +60,12 @@ export default function ShareLinksPanel({ accountId, onAccountChange, kind, link
         <table aria-label="Share links" className="w-full min-w-[800px] border-collapse table-fixed">
           <thead>
             <tr>
-              <th className={TH} style={{ width: 220 }}>Name</th>
+              <th className={cn(TH, "md:sticky md:left-0 md:z-10")} style={{ width: 220 }}>Name</th>
               <th className={TH} style={{ width: 80 }}>Links</th>
               <th className={TH} style={{ width: 140 }}>Include earnings</th>
               <th className={TH} style={{ width: 120 }}>Date created</th>
               <th className={TH} style={{ width: 120 }}>Expires on</th>
-              <th className={TH} style={{ width: 240 }}>Actions</th>
+              <th className={cn(TH, "md:sticky md:right-0 md:z-10")} style={{ width: 240 }}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -75,7 +75,7 @@ export default function ShareLinksPanel({ accountId, onAccountChange, kind, link
               <tr><td colSpan={6} className="h-[250px]"><EmptyState text="No data" /></td></tr>
             ) : shares.map((s) => (
               <tr key={s.id}>
-                <td className={TD} title={s.name}>{s.name}</td>
+                <td className={cn(TD, STICKY_TD, "md:sticky md:left-0 md:z-[1]")} title={s.name}>{s.name}</td>
                 <td className={cn(TD, "tabular-nums")}>{s.of_ids.length}</td>
                 <td className={TD}>{s.include_earnings ? "Yes" : "No"}</td>
                 <td className={TD}>{dateOnly(s.created_at, reportTz)}</td>
@@ -83,7 +83,7 @@ export default function ShareLinksPanel({ accountId, onAccountChange, kind, link
                   {s.status === "expired" ? "Expired" : dateOnly(s.expires_at, reportTz)}
                   {s.status === "preparing" && <span className="ml-2 text-fg-dim">Preparing</span>}
                 </td>
-                <td className={cn(TD, "overflow-visible")}>
+                <td className={cn(TD, STICKY_TD, "md:sticky md:right-0 md:z-[1] overflow-visible")}>
                   <span className="inline-flex items-center gap-2">
                     {s.status !== "expired" && (
                       <>

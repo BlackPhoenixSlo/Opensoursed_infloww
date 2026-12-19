@@ -123,7 +123,11 @@ describe("Scripts follows the capture's order", () => {
     const body = shell.lastElementChild as HTMLElement;
     expect(body.contains(creatorBox())).toBe(true);
     expect(body.contains(screen.getByRole("tab", { name: "Sequence" }))).toBe(true);
-    expect(body).toHaveClass("md:h-[calc(var(--vvh)-var(--shell-top))]", "md:overflow-y-auto", "min-h-0", "min-w-0");
+    expect(body).toHaveClass("md:h-[calc(var(--vvh)-var(--shell-top))]", "min-h-0", "min-w-0");
+    expect(body).not.toHaveClass("md:overflow-y-auto");
+    const listEl = screen.getByRole("list", { name: "Scripts list" });
+    expect(listEl).toHaveClass("md:overflow-y-auto");
+    expect(screen.getByRole("checkbox", { name: "Select all" }).parentElement).toHaveClass("shrink-0");
     const learn = screen.getByRole("button", { name: "Learn" });
     expect(learn.querySelector("svg")).toHaveClass("lucide-book-open");
     expect(learn).toHaveClass("text-fg");
@@ -348,7 +352,10 @@ describe("each row expands on its own (#42)", () => {
   it("only a row whose text runs past two lines gets the arrow", async () => {
     await mount();
     expectInCapture("growth-scripts#42", "expandable");
-    expect(within(rows()[0]).getByRole("button", { name: "Expand script" })).toBeInTheDocument();
+    const toggle = within(rows()[0]).getByRole("button", { name: "Expand script" });
+    expect(toggle).toBeInTheDocument();
+    expect(rows()[0]).toHaveClass("group");
+    expect(toggle).toHaveClass("md:opacity-0", "md:group-hover:opacity-100", "md:group-focus-within:opacity-100");
     expect(within(rows()[1]).queryByRole("button", { name: /(Expand|Collapse) script/ })).toBeNull();
   });
 
@@ -1225,8 +1232,8 @@ describe("an imported library", () => {
     await screen.findByText("Seq 10 text 1");
     fireEvent.click(screen.getByRole("tab", { name: "Sequence" }));
     await waitFor(() => expect(seqOrder()).toEqual(["Seq 10", "Seq 2", "Seq 1"]));
-    expect(screen.getByText(/Created by：Ana/)).toBeInTheDocument();
-    expect(screen.getByText("Created on：Jan 2, 2025")).toBeInTheDocument();
+    expect(screen.getByText(/Created by: Ana/)).toBeInTheDocument();
+    expect(screen.getByText("Created on: Jan 2, 2025")).toBeInTheDocument();
     const sortBy = (item: string) => {
       fireEvent.click(screen.getByRole("button", { name: /^Sort: / }));
       fireEvent.click(within(screen.getByRole("menu", { name: "Sort" })).getByRole("menuitemradio", { name: item }));

@@ -27,7 +27,8 @@
  */
 
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 
 import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
@@ -50,7 +51,7 @@ import { zoneOffsetNow } from "@/lib/creatorClock";
 import { utcOffsetFromMinutes } from "@/lib/utcOffset";
 import { cn } from "@/lib/utils";
 import { BRAND_NAME, DESKTOP_TITLE, DESKTOP_URL } from "@/lib/brand";
-import { InfoTip } from "@/components/ui/InfoTip";
+import { InfoTip, placeTip } from "@/components/ui/InfoTip";
 
 const noSubscribe = () => () => {};
 
@@ -117,23 +118,70 @@ function StatusPill() {
  *  small switch (`.hb-switch-size-small`: a 24×16 pill on the 9% fill, an
  *  8px white knob 4px in, moving 8px when on). */
 function SfwSwitch({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  const [tipOpen, setTipOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const tipId = useId();
+
+  useLayoutEffect(() => {
+    if (!tipOpen) return;
+    const el = tipRef.current;
+    const t = triggerRef.current?.getBoundingClientRect();
+    if (!el || !t) return;
+    const { left, top } = placeTip(t, el.getBoundingClientRect(), window.innerWidth);
+    Object.assign(el.style, { left: `${left}px`, top: `${top}px`, visibility: "visible" });
+  }, [tipOpen]);
+
+  useEffect(() => {
+    if (!tipOpen) return;
+    const close = () => setTipOpen(false);
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", esc);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("keydown", esc);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [tipOpen]);
+
   return (
-    <button
-      type="button"
-      data-track="sfw-toggle"
-      onClick={onToggle}
-      className="flex flex-col items-start shrink-0"
-      aria-label="SFW"
-      aria-pressed={on}
-      title={on ? "SFW on: media blurred" : "SFW off"}
-    >
-      <span aria-hidden className={cn("text-[12px] leading-[14px] font-medium", on ? "text-nav-fg-active" : "text-nav-fg-active/38")}>
-        SFW
-      </span>
-      <span aria-hidden className={cn("relative block w-6 h-4 rounded-full transition-colors", on ? "bg-accent" : "bg-nav-surface")}>
-        <span className={cn("absolute top-1 size-2 rounded-full bg-white transition-[left]", on ? "left-3" : "left-1")} />
-      </span>
-    </button>
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        data-track="sfw-toggle"
+        onClick={onToggle}
+        onPointerEnter={(e) => { if (e.pointerType !== "touch") setTipOpen(true); }}
+        onPointerLeave={(e) => { if (e.pointerType !== "touch") setTipOpen(false); }}
+        onFocus={() => setTipOpen(true)}
+        onBlur={() => setTipOpen(false)}
+        className="flex flex-col items-start shrink-0"
+        aria-label="SFW"
+        aria-pressed={on}
+        aria-describedby={tipOpen ? tipId : undefined}
+      >
+        <span aria-hidden className={cn("text-[12px] leading-[14px] font-medium", on ? "text-nav-fg-active" : "text-nav-fg-active/38")}>
+          SFW
+        </span>
+        <span aria-hidden className={cn("relative block w-6 h-4 rounded-full transition-colors", on ? "bg-accent" : "bg-nav-surface")}>
+          <span className={cn("absolute top-1 size-2 rounded-full bg-white transition-[left]", on ? "left-3" : "left-1")} />
+        </span>
+      </button>
+      {tipOpen && createPortal(
+        <div
+          ref={tipRef}
+          id={tipId}
+          role="tooltip"
+          style={{ left: 0, top: 0, visibility: "hidden" }}
+          className="pointer-events-none fixed z-[2000] max-w-[min(280px,calc(100vw-16px))] whitespace-normal break-words rounded-md bg-[#424242] px-2.5 py-1.5 text-left text-[12px] font-normal leading-[18px] text-white shadow-lg"
+        >
+          Turn off and on Safe For Work mode
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 
