@@ -6,6 +6,7 @@ from sqlalchemy import String, cast, func, or_, select, text
 
 from attribution_backfill import TRACKED_STATUSES
 from automations._common import build_facts_note
+from automations._fan_notes import facts_from_fan, note_template
 from db.engine import get_session
 from db.models import Fan, FanProfile, Transaction
 
@@ -121,6 +122,7 @@ def _build_rows(
     profiles: list[FanProfile],
     fans: dict[int, Fan],
     spend: dict[int, int | None],
+    template: str | None = None,
 ) -> list[_Row]:
     out: list[_Row] = []
     for p in profiles:
@@ -138,14 +140,8 @@ def _build_rows(
             last_updated = p.last_generated_at.isoformat()
         elif fan is not None and fan.updated_at is not None:
             last_updated = fan.updated_at.isoformat()
-        facts = {} if fan is None else {
-            "hobbies": _s(fan.hobbies),
-            "job": _s(fan.occupation),
-            "relationship": _s(fan.relationship_status),
-            "fetishes": _s(fan.fetishes),
-            "recent_events": _s(fan.recent_events),
-        }
-        bullets = build_facts_note(facts, max_len=2000, short_bio=_s(p.short_bio))
+        facts = {} if fan is None else facts_from_fan(fan)
+        bullets = build_facts_note(facts, max_len=2000, short_bio=_s(p.short_bio), template=template)
         # "added" iff the note is on OF: fans.notes is mirrored only when the notice push succeeds; non-subscribers (404) stay "not added".
         note_on_of = "added" if (fan is not None and _s(fan.notes).strip()) else "not added"
         out.append(_Row(
@@ -168,7 +164,7 @@ async def build_fan_data(account_id: str, limit: int = _DEFAULT_LIMIT, offset: i
     profiles, fans = await _load_profiles(account_id, limit, offset, q)
     spend = await _load_spend(account_id, [int(p.fan_id) for p in profiles])
     out: list[dict] = []
-    for r in _build_rows(profiles, fans, spend):
+    for r in _build_rows(profiles, fans, spend, await note_template(account_id)):
         fan = fans.get(int(r.fan_id))
         out.append({
             "account_id": account_id,

@@ -235,7 +235,8 @@ SSE_TYPES = frozenset({
 }) | STATE_TYPES | BROADCAST_TYPES
 
 ANY_SCOPE_TYPES = frozenset({"creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
-                             "notif_counts_changed", "chat_responded", "transaction_recorded", "purchase_notified", "toasts", "chat_bumped"})
+                             "notif_counts_changed", "chat_responded", "transaction_recorded", "purchase_notified",
+                             "toasts", "chat_bumped", "chat_queue_update", "chat_queue_finish"})
 # Live only: a replayed bump counts twice (the app resets its +1s on reconnect), a replayed typing dot is stale.
 UNRINGED_TYPES = frozenset({"chat_bumped", "chat_typing"})
 MONEY_TOAST_TYPES = frozenset({"tip", "tips", "purchase", "purchases", "paided_message", "paided_post"})

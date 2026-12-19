@@ -2,7 +2,7 @@
 
 
 import {
-  useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
+  Fragment, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from "react";
 import { ChevronDown } from "lucide-react";
 
@@ -126,25 +126,29 @@ export function Listbox<T extends string>({
           )}
           <ul role="listbox" id={listId} aria-label={ariaLabel} className="max-h-64 overflow-y-auto">
             {shown.map((o, i) => (
-              <li
-                key={o.value}
-                id={optionId(i)}
-                role="option"
-                aria-selected={o.value === value}
-                aria-disabled={o.disabled || undefined}
-                title={o.title}
-                onMouseEnter={() => setActive(i)}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => pick(o)}
-                className={cn(
-                  "flex min-h-8 cursor-pointer items-center gap-2 whitespace-nowrap px-3 py-1 text-[14px] text-fg",
-                  i === active && "bg-bg-elev-2",
-                  o.value === value && "font-medium text-accent",
-                  o.disabled && "cursor-not-allowed opacity-50",
+              <Fragment key={o.value}>
+                {o.separatorBefore && i > 0 && (
+                  <li role="separator" aria-hidden="true" className="my-1 border-t border-border" />
                 )}
-              >
-                {o.label}
-              </li>
+                <li
+                  id={optionId(i)}
+                  role="option"
+                  aria-selected={o.value === value}
+                  aria-disabled={o.disabled || undefined}
+                  title={o.title}
+                  onMouseEnter={() => setActive(i)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pick(o)}
+                  className={cn(
+                    "flex min-h-8 cursor-pointer items-center gap-2 whitespace-nowrap px-3 py-1 text-[14px] text-fg",
+                    i === active && "bg-bg-elev-2",
+                    o.value === value && "font-medium text-accent",
+                    o.disabled && "cursor-not-allowed opacity-50",
+                  )}
+                >
+                  {o.label}
+                </li>
+              </Fragment>
             ))}
             {!shown.length && <li className="px-3 py-2 text-[14px] text-muted">No data</li>}
           </ul>

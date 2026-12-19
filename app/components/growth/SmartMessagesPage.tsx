@@ -10,7 +10,7 @@ import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useTabParam } from "@/hooks/useTabParam";
 import { SMART_MESSAGES_TABS, type SmartMessagesTab as TabKey } from "@/lib/pageTabs";
 
-import AutomatedMessagesTab, { AutomatedEditor, AutomatedMessageCards, type WiredTrigger } from "./AutomatedMessagesTab";
+import AutomatedMessagesTab, { AutomatedMessageCards } from "./AutomatedMessagesTab";
 import CreateMessage from "./CreateMessagePopUp";
 import MassMessagesSection, { MassAutoUnsendSection, ScheduledSection } from "./MassMessagesSection";
 import { SM } from "./smartMessagesControls";
@@ -43,7 +43,6 @@ export default function SmartMessagesPage({
   };
   const [tab, setTab] = useState<TabKey>("automated");
   const [creating, setCreating] = useState(false);
-  const [opened, setOpened] = useState<WiredTrigger | null>(null);
 
   useTabParam("tab", (v): v is string => Object.hasOwn(LOOKUP, v), (v) => setTab(LOOKUP[v]));
 
@@ -77,9 +76,8 @@ export default function SmartMessagesPage({
         open={creating}
         onClose={() => setCreating(false)}
         accountId={accountId}
-        automatedMessageCards={automatedMessageCards ?? <AutomatedMessageCards onOpen={setOpened} accountId={accountId} />}
+        automatedMessageCards={automatedMessageCards ?? <AutomatedMessageCards accountId={accountId} />}
       />
-      {opened && <AutomatedEditor trigger={opened} accountId={accountId} onClose={() => setOpened(null)} />}
     </div>
   );
 }

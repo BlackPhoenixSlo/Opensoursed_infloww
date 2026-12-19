@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 
 import platforms
 from db.engine import get_session
 from db.models import Fan, Message, SkipList
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 
@@ -46,6 +47,90 @@ def source_self_heal_set(subscribed_on, subscribed_by) -> dict:
             else_=Fan.source,
         )
     }
+
+
+async def persist_performer_ids(
+    account_id: str,
+    fan_ids: Iterable[object],
+    *,
+    now: datetime,
+    session=None,
+) -> int:
+    aid = str(account_id)
+    candidates_set: set[int] = set()
+    for raw in fan_ids:
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            fid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if str(fid) != aid:
+            candidates_set.add(fid)
+    if not candidates_set:
+        return 0
+    candidates = sorted(candidates_set)
+
+    async def _find_to_update(s) -> list[int]:
+        known: set[int] = set()
+        for i in range(0, len(candidates), 400):
+            rows = (await s.execute(
+                select(Fan.fan_id).where(
+                    Fan.account_id == aid,
+                    Fan.is_performer.is_(True),
+                    Fan.fan_id.in_(candidates[i:i + 400]),
+                )
+            )).scalars().all()
+            known.update(int(x) for x in rows)
+        remaining = [fid for fid in candidates if fid not in known]
+        if not remaining:
+            return []
+        to_update: list[int] = []
+        for i in range(0, len(remaining), 400):
+            rows = (await s.execute(
+                select(Fan.fan_id).where(
+                    Fan.account_id == aid,
+                    Fan.fan_id.in_(remaining[i:i + 400]),
+                    Fan.is_performer.is_not(True),
+                )
+            )).scalars().all()
+            to_update.extend(int(x) for x in rows)
+        return to_update
+
+    async def _apply(s, to_update: list[int]) -> int:
+        updated = 0
+        for i in range(0, len(to_update), 400):
+            res = await s.execute(
+                update(Fan)
+                .where(
+                    Fan.account_id == aid,
+                    Fan.fan_id.in_(to_update[i:i + 400]),
+                    Fan.is_performer.is_not(True),
+                )
+                .values(is_performer=True, updated_at=now)
+            )
+            updated += res.rowcount or 0
+        return updated
+
+    if session is not None:
+        to_update = await _find_to_update(session)
+        if not to_update:
+            return 0
+        return await _apply(session, to_update)
+
+    async with get_session() as s:
+        to_update = await _find_to_update(s)
+    if not to_update:
+        return 0
+    async with get_session() as s:
+        return await _apply(s, to_update)
+
+
+async def persist_roster_performers(
+    account_id: str, users: Mapping[int, dict], *, now: datetime, session=None,
+) -> int:
+    perf_ids = [fid for fid, u in users.items() if isinstance(u, dict) and u.get("isPerformer") is True]
+    return await persist_performer_ids(account_id, perf_ids, now=now, session=session)
 
 
 _PROMO_MARKERS = ("m-editor-", "onlyfans.com", "<strong>", "<em>")

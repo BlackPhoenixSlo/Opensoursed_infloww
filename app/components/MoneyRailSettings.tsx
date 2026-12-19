@@ -10,6 +10,7 @@ import {
   type RailSettings,
   type Surface,
 } from "@/lib/moneyRailStorage";
+import { cn } from "@/lib/utils";
 
 export const SURFACE_LABELS: Record<Surface, string> = {
   inbox: "Inbox",
@@ -23,10 +24,12 @@ export function SettingsPanel({
   settings,
   accounts,
   onChange,
+  maxHeight,
 }: {
   settings: RailSettings;
   accounts: readonly { id: string; nickname?: string | null }[];
   onChange: (s: RailSettings) => void;
+  maxHeight?: number;
 }) {
   const picked = settings.accounts;
   const isOn = (id: string) => (picked ? picked.includes(id) : true);
@@ -54,81 +57,102 @@ export function SettingsPanel({
   };
 
   return (
-    <div className="px-3 py-2.5 border-b border-border bg-bg-elev-1/30 text-[11px] space-y-2.5">
+    <div
+      style={maxHeight != null ? { maxHeight } : undefined}
+      className="shrink-0 overflow-y-auto overscroll-contain px-3 py-3 border-b border-[var(--inf-rule,var(--color-border))] bg-[var(--inf-window,var(--color-bg))] text-[12px] space-y-3"
+    >
       <div>
-        <span className="text-fg-dim">Show on</span>
-        <div className="flex items-center flex-wrap gap-x-3 gap-y-1 mt-1">
-          {SURFACE_CHOICES.map((s) => (
-            <label
-              key={s.key}
-              className="flex items-center gap-1.5 cursor-pointer hover:text-fg text-fg-dim"
-            >
-              <input
-                type="checkbox"
-                checked={surfaceOn(s.key)}
-                onChange={() => toggleSurface(s.key)}
-                className="accent-info"
-              />
-              <span>{s.label}</span>
-            </label>
-          ))}
+        <span className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-fg-dim">
+          Show on
+        </span>
+        <div className="flex items-center flex-wrap gap-1.5 mt-1.5">
+          {SURFACE_CHOICES.map((s) => {
+            const checked = surfaceOn(s.key);
+            return (
+              <label
+                key={s.key}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2 py-1 rounded-[7px] border text-[11px] font-medium cursor-pointer transition-colors select-none",
+                  checked
+                    ? "border-accent/60 bg-accent/12 text-fg"
+                    : "border-[var(--inf-card-border,var(--color-border))] bg-[var(--inf-card,var(--color-bg-elev-1))] text-fg-dim hover:text-fg hover:border-[var(--inf-rule,var(--color-border))]",
+                )}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleSurface(s.key)}
+                  className="accent-accent size-3"
+                />
+                <span>{s.label}</span>
+              </label>
+            );
+          })}
         </div>
-        <p className="text-[10px] text-fg-dim mt-1 leading-snug">
+        <p className="text-[10.5px] text-muted mt-1.5 leading-snug">
           Unticking the surface you&apos;re on hides the rail here instantly —
-          bring it back from the 🔔 dropdown.
+          bring it back from the Notifications dropdown.
         </p>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <label htmlFor="rail-small" className="text-fg-dim">Rows when small</label>
-        <select
-          id="rail-small"
-          value={settings.smallRows}
-          onChange={(e) => onChange({ ...settings, smallRows: Number(e.target.value) })}
-          className="bg-panel border border-border rounded px-1.5 py-0.5 text-fg"
-        >
-          {SMALL_ROW_CHOICES.map((n) => (
-            <option key={n} value={n}>{n === 0 ? "0 (bar only)" : n}</option>
-          ))}
-        </select>
-      </div>
+      <div className="rounded-[8px] border border-[var(--inf-card-border,var(--color-border))] bg-[var(--inf-card,var(--color-bg-elev-1))] divide-y divide-[var(--inf-rule,var(--color-border))]/50">
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+          <label htmlFor="rail-small" className="text-[11.5px] text-fg-dim">Rows when small</label>
+          <select
+            id="rail-small"
+            value={settings.smallRows}
+            onChange={(e) => onChange({ ...settings, smallRows: Number(e.target.value) })}
+            className="h-7 rounded-[6px] border border-[var(--inf-rule,var(--color-border))] bg-[var(--inf-pane,var(--color-bg))] px-2 text-[11.5px] text-fg outline-none hover:border-accent focus:border-accent transition-colors"
+          >
+            {SMALL_ROW_CHOICES.map((n) => (
+              <option key={n} value={n}>{n === 0 ? "0 (bar only)" : n}</option>
+            ))}
+          </select>
+        </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <label htmlFor="rail-big" className="text-fg-dim">Rows when big</label>
-        <select
-          id="rail-big"
-          value={settings.bigRows}
-          onChange={(e) => onChange({ ...settings, bigRows: Number(e.target.value) })}
-          className="bg-panel border border-border rounded px-1.5 py-0.5 text-fg"
-        >
-          {BIG_ROW_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+          <label htmlFor="rail-big" className="text-[11.5px] text-fg-dim">Rows when big</label>
+          <select
+            id="rail-big"
+            value={settings.bigRows}
+            onChange={(e) => onChange({ ...settings, bigRows: Number(e.target.value) })}
+            className="h-7 rounded-[6px] border border-[var(--inf-rule,var(--color-border))] bg-[var(--inf-pane,var(--color-bg))] px-2 text-[11.5px] text-fg outline-none hover:border-accent focus:border-accent transition-colors"
+          >
+            {BIG_ROW_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </div>
       </div>
 
       <div>
-        <div className="flex items-center justify-between gap-2 mb-1">
-          <span className="text-fg-dim">Models</span>
-          <span className="text-[10px] text-fg-dim">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-fg-dim">Models</span>
+          <span className="rounded-full bg-[var(--inf-chip,var(--color-bg-elev-2))] px-1.5 py-0.5 text-[10px] font-medium text-fg-dim tabular-nums">
             {picked ? `${picked.length}/${accounts.length}` : `all ${accounts.length}`}
           </span>
         </div>
-        <div className="max-h-[104px] overflow-y-auto space-y-0.5 pr-1">
-          {accounts.map((a) => (
-            <label
-              key={a.id}
-              className="flex items-center gap-2 py-0.5 cursor-pointer hover:text-fg text-fg-dim"
-            >
-              <input
-                type="checkbox"
-                checked={isOn(a.id)}
-                onChange={() => toggleAccount(a.id)}
-                className="accent-info"
-              />
-              <span className="truncate">{a.nickname || a.id}</span>
-            </label>
-          ))}
+        <div className="max-h-[104px] overflow-y-auto rounded-[8px] border border-[var(--inf-card-border,var(--color-border))] bg-[var(--inf-card,var(--color-bg-elev-1))] p-1 space-y-0.5">
+          {accounts.map((a) => {
+            const on = isOn(a.id);
+            return (
+              <label
+                key={a.id}
+                className={cn(
+                  "flex items-center gap-2 px-2 py-1 rounded-[5px] text-[11.5px] cursor-pointer transition-colors hover:bg-[var(--inf-chip-hover,var(--color-bg-elev-2))]",
+                  on ? "text-fg" : "text-fg-dim",
+                )}
+              >
+                <input
+                  type="checkbox"
+                  checked={on}
+                  onChange={() => toggleAccount(a.id)}
+                  className="accent-accent size-3 shrink-0"
+                />
+                <span className="truncate">{a.nickname || a.id}</span>
+              </label>
+            );
+          })}
         </div>
-        <p className="text-[10px] text-fg-dim mt-1 leading-snug">
+        <p className="text-[10.5px] text-muted mt-1.5 leading-snug">
           Independent of the model you&apos;re scoped to — the rail watches all
           models unless you narrow it here.
         </p>

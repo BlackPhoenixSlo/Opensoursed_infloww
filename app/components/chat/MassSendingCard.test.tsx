@@ -54,16 +54,15 @@ afterEach(() => {
 });
 
 describe("MassSendingCards", () => {
-  it("shows count, relative time and In progress…, ticking on one shared interval", () => {
+  it("shows single card count, relative time and In progress…, ticking on one shared interval", () => {
     const spy = vi.spyOn(window, "setInterval");
-    show([q(), q({ queueId: 8, total: 1 })]);
+    show([q()]);
     expect(screen.getByText("Message sent to 42 people")).toBeInTheDocument();
-    expect(screen.getByText("Message sent to 1 person")).toBeInTheDocument();
-    expect(screen.getAllByText("12s ago")).toHaveLength(2);
-    expect(screen.getAllByText("In progress…")).toHaveLength(2);
+    expect(screen.getByText("12s ago")).toBeInTheDocument();
+    expect(screen.getByText("In progress…")).toBeInTheDocument();
     expect(spy.mock.calls.filter(([, ms]) => ms === 1000)).toHaveLength(1);
     act(() => { vi.advanceTimersByTime(3000); });
-    expect(screen.getAllByText("15s ago")).toHaveLength(2);
+    expect(screen.getByText("15s ago")).toBeInTheDocument();
   });
 
   it("unknown count reads Sending message…", () => {
@@ -71,10 +70,49 @@ describe("MassSendingCards", () => {
     expect(screen.getByText("Sending message…")).toBeInTheDocument();
   });
 
-  it("caps at 3 cards then +N more", () => {
-    show([1, 2, 3, 4, 5].map((n) => q({ queueId: n })));
-    expect(screen.getAllByText("In progress…")).toHaveLength(3);
-    expect(screen.getByText("+2 more")).toBeInTheDocument();
+  it("groups 2+ queues into one summary card and expands them in a floating popover", () => {
+    const spy = vi.spyOn(window, "setInterval");
+    show([q({ queueId: 1, total: 42 }), q({ queueId: 2, total: 1, accountId: "fy-1" })]);
+    const toggle = screen.getByRole("button", { name: /2 messages sending/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("43 people · In progress…")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Sending mass messages" })).toBeNull();
+    expect(spy.mock.calls.filter(([, ms]) => ms === 1000)).toHaveLength(1);
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const panel = screen.getByRole("region", { name: "Sending mass messages" });
+    expect(within(panel).getByText("Message sent to 42 people")).toBeInTheDocument();
+    expect(within(panel).getByText("Message sent to 1 person")).toBeInTheDocument();
+    expect(within(panel).getByText("Alpha · In progress…")).toBeInTheDocument();
+    expect(within(panel).getByText("Fanslyer · In progress…")).toBeInTheDocument();
+
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(screen.getAllByText("15s ago")).toHaveLength(3);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Sending mass messages" })).toBeNull();
+  });
+
+  it("grouped popover stays open while Unsend confirm is open, then cancels the chosen queue", async () => {
+    relayDelete.mockResolvedValue({});
+    show([q({ queueId: 1, total: 42 }), q({ queueId: 2, total: 10 })]);
+    fireEvent.click(screen.getByRole("button", { name: /2 messages sending/ }));
+    const panel = screen.getByRole("region", { name: "Sending mass messages" });
+    fireEvent.click(within(panel).getAllByRole("button", { name: "Unsend" })[1]);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.pointerDown(dialog);
+    expect(screen.getByRole("region", { name: "Sending mass messages" })).toBeInTheDocument();
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Unsend" })); });
+    await flush();
+    expect(relayDelete).toHaveBeenCalledWith("/api/of/v2/messages/queue/2", { accountId: "of-1" });
+    expect(progress.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "canceled", queueId: 2 }));
+  });
+
+  it("grouped summary reflects mixed and all-sent states", () => {
+    show([q({ queueId: 1, done: false }), q({ queueId: 2, done: true, doneAt: T0 + 12_000 })]);
+    expect(screen.getByText("2 mass messages")).toBeInTheDocument();
+    expect(screen.getByText("1 in progress · 1 sent")).toBeInTheDocument();
   });
 
   it("renders nothing when idle", () => {

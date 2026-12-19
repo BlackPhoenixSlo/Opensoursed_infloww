@@ -3,14 +3,14 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 
 import { SchedulingCard } from "./SchedulingCard";
 
-const UNSEND = "Auto-unsend this broadcast after (N hrs)";
+const UNSEND = "Auto-unsend after";
 
-function setup(p: { value?: string; blocked?: string; canUnsend?: boolean } = {}) {
+function setup(p: { value?: string; blocked?: string; canUnsend?: boolean; unsendAfterHours?: string } = {}) {
   const onChange = vi.fn();
   const onUnsend = vi.fn();
   const ui = (blocked = p.blocked) => (
     <SchedulingCard scope="acct1" value={p.value ?? ""} onChange={onChange} blocked={blocked} canUnsend={p.canUnsend}
-      unsendAfterHours="" onUnsendAfterHours={onUnsend} />
+      unsendAfterHours={p.unsendAfterHours ?? ""} onUnsendAfterHours={onUnsend} />
   );
   const { rerender } = render(ui());
   return { onChange, onUnsend, block: (why: string) => rerender(ui(why)) };
@@ -113,6 +113,24 @@ describe("SchedulingCard", () => {
     const { onUnsend } = setup();
     fireEvent.change(screen.getByLabelText(UNSEND), { target: { value: "3h" } });
     expect(onUnsend).toHaveBeenCalledWith("3");
+  });
+
+  it("auto-unsend preset pills toggle hours and Clear resets", () => {
+    const { onUnsend } = setup();
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+    const six = screen.getByRole("button", { name: "6h" });
+    expect(six).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(six);
+    expect(onUnsend).toHaveBeenCalledWith("6");
+    cleanup();
+    const active = setup({ unsendAfterHours: "6" });
+    const sixActive = screen.getByRole("button", { name: "6h" });
+    expect(sixActive).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(sixActive);
+    expect(active.onUnsend).toHaveBeenCalledWith("");
+    active.onUnsend.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(active.onUnsend).toHaveBeenCalledWith("");
   });
 
   it("auto-unsend hides while the Custom date modal is open, and where the platform can't unsend", () => {

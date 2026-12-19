@@ -175,22 +175,54 @@ function openView(accountId: string, card: RegExp) {
   return onClose;
 }
 
+const ALL_TYPES = [
+  "Priority mass message",
+  "OF mass message",
+  "Nudge",
+  "Subscriber welcome",
+  "Purchases",
+  "Expiring soon",
+  "Expired",
+  "Resubscribe",
+  "Birthday greetings",
+];
+
 describe("CreateMessage New message view", () => {
-  it("OF mass + Next opens New message: Back, the type dropdown, Save off, Publish; no footer", async () => {
+  it("OF mass + Next opens New message: Back, the type dropdown (Priority, divider, rest of smart messages), Save, Publish; no footer", async () => {
     openView(OF.id, /OF mass message/);
     expect(screen.queryByRole("dialog", { name: "Create message" })).toBeNull();
     expect(within(view()).getByRole("button", { name: "Back" })).toBeEnabled();
     expect(typeBox()).toHaveTextContent("OF mass message");
-    expect(typeOptions()).toEqual(["Priority mass message", "OF mass message"]);
+    expect(typeOptions()).toEqual(ALL_TYPES);
+    fireEvent.click(typeBox());
+    const list = screen.getByRole("listbox", { name: "Message type" });
+    const items = Array.from(list.children).map((el) => el.getAttribute("role") === "separator" ? "---" : el.textContent);
+    expect(items).toEqual([ALL_TYPES[0], "---", ...ALL_TYPES.slice(1)]);
+    fireEvent.click(typeBox());
     const save = within(view()).getByRole("button", { name: "Save" });
-    await waitFor(() => expect([save.hasAttribute("disabled"), save.getAttribute("title")]).toEqual([true, "Add text, media, or a GIF"]));
+    await waitFor(() => expect(save).toBeEnabled());
     expect(within(view()).getByRole("button", { name: "Publish" })).toBeInTheDocument();
     for (const gone of ["Cancel", "Broadcast", "Send"]) expect(within(view()).queryByRole("button", { name: gone })).toBeNull();
   });
 
-  it("a granted Fansly Creator's dropdown offers OF mass message only", () => {
+  it("a granted Fansly Creator's dropdown offers OF mass message only with no separator", () => {
     openView(GRANTED.id, /OF mass message/);
     expect(typeOptions()).toEqual(["OF mass message"]);
+    fireEvent.click(typeBox());
+    expect(within(screen.getByRole("listbox", { name: "Message type" })).queryByRole("separator", { hidden: true })).toBeNull();
+    fireEvent.click(typeBox());
+  });
+
+  it("switching to an automated smart message opens its editor with the same type dropdown and switches back", async () => {
+    openView(OF.id, /OF mass message/);
+    await waitFor(() => expect(postAs()).toHaveValue(OF.id));
+    pickType("Nudge");
+    await waitFor(() => expect(typeBox()).toHaveTextContent("Nudge"));
+    expect(within(view()).getByRole("heading", { name: "Nudge online" })).toBeInTheDocument();
+    expect(typeOptions()).toEqual(ALL_TYPES);
+    pickType("Priority mass message");
+    await waitFor(() => expect(typeBox()).toHaveTextContent("Priority mass message"));
+    expect(postAs()).toHaveValue(OF.id);
   });
 
   it("switching type swaps the composer in place and keeps the picked Creator", async () => {
@@ -200,7 +232,7 @@ describe("CreateMessage New message view", () => {
     pickType("Priority mass message");
     expect(within(view()).getByRole("note")).toHaveTextContent(/priority inboxes/);
     expect(typeBox()).toHaveTextContent("Priority mass message");
-    expect(within(view()).getByRole("button", { name: "Save" })).toHaveAttribute("title", "not wired");
+    await waitFor(() => expect(within(view()).getByRole("button", { name: "Save" })).toBeEnabled());
     expect(postAs()).toHaveValue(OF.id);
     pickType("OF mass message");
     expect(within(view()).queryByRole("note")).toBeNull();

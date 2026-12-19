@@ -452,7 +452,8 @@ describe("buildMassBody — the one body", () => {
   });
   const FILTER_KEYS = [
     "online_only", "min_total_spent", "min_tipped", "subscribed_over_days", "expired_over_days", "unread_limit",
-    "recent_chat_hours", "recent_chat_limit", "exclude_replied_hours", "exclude_inbound_hours", "unsend_after_hours",
+    "recent_chat_hours", "recent_chat_limit", "exclude_replied_hours", "exclude_inbound_hours", "exclude_viewed_media",
+    "exclude_unread", "exclude_creators", "unsend_after_hours",
   ];
   it.each<[string, Partial<MassForm>, Record<string, unknown>]>([
     ["unset filters are absent", {}, {}],
@@ -470,6 +471,12 @@ describe("buildMassBody — the one body", () => {
       { unread_limit: 50, recent_chat_hours: 3, recent_chat_limit: 20, exclude_inbound_hours: 4 }],
     ["recently sent on: total hours", { recentSentOn: true, excludeRepliedHours: "26" }, { exclude_replied_hours: 26 }],
     ["recently sent off: absent", { recentSentOn: false, excludeRepliedHours: "26" }, {}],
+    ["viewed media on: exclude_viewed_media true", { excludeViewedMedia: true }, { exclude_viewed_media: true }],
+    ["viewed media off: absent", { excludeViewedMedia: false }, {}],
+    ["unread on: exclude_unread true", { excludeUnread: true }, { exclude_unread: true }],
+    ["unread off: absent", { excludeUnread: false }, {}],
+    ["creators on: exclude_creators true", { excludeCreators: true }, { exclude_creators: true }],
+    ["creators off: absent", { excludeCreators: false }, {}],
     ["auto-unsend is dropped once a date is set", { unsendAfterHours: "2", schedule: "2026-12-20T10:00" }, {}],
   ])("filters: %s", (_n, over, want) => {
     const body = buildMassBody(form(over));
@@ -489,10 +496,11 @@ describe("buildMassBody — the one body", () => {
   it.each(["fansly", "fanvue"] as const)("a %s sender never carries the kept extras (no UI for them there)", (platform) => {
     const over = {
       platform, unreadLimit: "5", recentChatHours: "2", recentChatLimit: "3", excludeInboundHours: "4",
-      recentSentOn: true, excludeRepliedHours: "26",
+      recentSentOn: true, excludeRepliedHours: "26", excludeViewedMedia: true, excludeUnread: true,
+      excludeCreators: true,
     };
     const body = buildMassBody(form(over));
-    for (const k of ["unread_limit", "recent_chat_hours", "recent_chat_limit", "exclude_inbound_hours", "exclude_replied_hours"]) {
+    for (const k of ["unread_limit", "recent_chat_hours", "recent_chat_limit", "exclude_inbound_hours", "exclude_replied_hours", "exclude_viewed_media", "exclude_unread", "exclude_creators"]) {
       expect(body).not.toHaveProperty(k);
     }
   });
@@ -517,8 +525,12 @@ describe("recently sent: D day(s) + H hour(s) -> exclude_replied_hours", () => {
   ])("%s d + %s h, on=%s -> %s", (recentSentDays, excludeRepliedHours, recentSentOn, want) => {
     expect(buildMassBody(form({ recentSentOn, recentSentDays, excludeRepliedHours })).exclude_replied_hours).toBe(want);
   });
-  it("recentSentOn defaults off", () => {
-    expect(initMassForm("acc1").recentSentOn).toBe(false);
+  it("recentSentOn, excludeViewedMedia, excludeUnread, and excludeCreators default off", () => {
+    const f = initMassForm("acc1");
+    expect(f.recentSentOn).toBe(false);
+    expect(f.excludeViewedMedia).toBe(false);
+    expect(f.excludeUnread).toBe(false);
+    expect(f.excludeCreators).toBe(false);
   });
 });
 

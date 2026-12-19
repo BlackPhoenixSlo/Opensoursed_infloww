@@ -17,6 +17,7 @@ import { LISTS_FAILED, LISTS_LOADING } from "@/components/audience/fanLists";
 
 import { fanOutLocked, fanOutReducer, initFanOut, noTargetsReason, type FanOutAction, type FanOutState } from "./fanOut";
 import { addsFans, disabledReason, filterNum, massFiltersApply, recentSentHours, type MassSubmit } from "./massSendGate";
+import type { StandardMassSettings } from "./useMassComposerSettings";
 
 export type MassLaunch = AccountPlatform | null;
 
@@ -46,6 +47,9 @@ export interface MassForm extends AudienceState, FanOutState {
   recentSentDays: string;
   recentSentOn: boolean;
   excludeInboundHours: string;
+  excludeViewedMedia: boolean;
+  excludeUnread: boolean;
+  excludeCreators: boolean;
   unsendAfterHours: string;
   minTotalSpent: string;
   minTipped: string;
@@ -64,7 +68,7 @@ export type MassField =
   | "text" | "attached" | "price" | "previewCount" | "lockedText" | "schedule" | "funnelId"
   | "taggedCreators" | "gifPickerOpen"
   | "onlineOnly" | "unreadLimit" | "recentChatHours" | "recentChatLimit" | "excludeRepliedHours" | "recentSentDays" | "recentSentOn"
-  | "excludeInboundHours" | "unsendAfterHours" | "minTotalSpent" | "minTipped"
+  | "excludeInboundHours" | "excludeViewedMedia" | "excludeUnread" | "excludeCreators" | "unsendAfterHours" | "minTotalSpent" | "minTipped"
   | "subscribedOverMonths" | "expiredOverDays";
 
 export type MassAction =
@@ -81,6 +85,12 @@ export type MassAction =
   | { type: "removeGif"; id: string }
   | { type: "gifSendsFailed"; failed: GifFailure[] }
   | { type: "opMinted"; id: string }
+  | {
+    type: "applySavedSettings";
+    accountId: string;
+    settings: Partial<StandardMassSettings>;
+    preserveOnlineOnly?: boolean;
+  }
   | FanOutAction;
 
 export function fieldAction<K extends MassField>(
@@ -123,6 +133,9 @@ export function initMassForm(
     recentSentDays: "",
     recentSentOn: false,
     excludeInboundHours: "",
+    excludeViewedMedia: false,
+    excludeUnread: false,
+    excludeCreators: false,
     unsendAfterHours: "",
     minTotalSpent: "",
     minTipped: "",
@@ -131,6 +144,50 @@ export function initMassForm(
     opId: null,
   };
   return preset.allModels ? massMessageReducer(form, { type: "setAllModels", on: true }) : form;
+}
+
+const DEFAULT_FILTER_SETTINGS = {
+  onlineOnly: false,
+  unreadLimit: "",
+  recentChatHours: "",
+  recentChatLimit: "",
+  excludeRepliedHours: "",
+  recentSentDays: "",
+  recentSentOn: false,
+  excludeInboundHours: "",
+  unsendAfterHours: "",
+  minTotalSpent: "",
+  minTipped: "",
+  subscribedOverMonths: "",
+  expiredOverDays: "",
+  funnelId: null as number | null,
+};
+
+function strOr(v: unknown, fallback: string): string {
+  return typeof v === "string" ? v : fallback;
+}
+
+export function extractMassSettings(f: MassForm): StandardMassSettings {
+  return {
+    includes: Array.from(f.includes),
+    excludes: Array.from(f.excludes),
+    smartInclude: Array.from(f.smartInclude),
+    smartExclude: Array.from(f.smartExclude),
+    onlineOnly: f.onlineOnly,
+    unreadLimit: f.unreadLimit,
+    recentChatHours: f.recentChatHours,
+    recentChatLimit: f.recentChatLimit,
+    recentSentOn: f.recentSentOn,
+    recentSentDays: f.recentSentDays,
+    excludeRepliedHours: f.excludeRepliedHours,
+    excludeInboundHours: f.excludeInboundHours,
+    unsendAfterHours: f.unsendAfterHours,
+    minTotalSpent: f.minTotalSpent,
+    minTipped: f.minTipped,
+    subscribedOverMonths: f.subscribedOverMonths,
+    expiredOverDays: f.expiredOverDays,
+    funnelId: f.funnelId,
+  };
 }
 
 function audienceReset(s: MassForm): MassForm {
@@ -188,13 +245,49 @@ function editReducer(s: MassForm, a: MassAction): MassForm {
     case "toggleExclude":
     case "seedExclude":
       return audienceReducer(s, a);
+    case "applySavedSettings": {
+      if (s.accountId !== a.accountId || s.seededFor === a.accountId) return s;
+      const cfg = a.settings;
+      const includes = Array.isArray(cfg.includes) ? new Set(cfg.includes.map(String)) : s.includes;
+      const excludes = Array.isArray(cfg.excludes)
+        ? new Set(cfg.excludes.map(String).filter((id) => !includes.has(id)))
+        : s.excludes;
+      const smartInclude = Array.isArray(cfg.smartInclude) ? new Set(cfg.smartInclude.map(Number).filter(Number.isFinite)) : s.smartInclude;
+      const smartExclude = Array.isArray(cfg.smartExclude)
+        ? new Set(cfg.smartExclude.map(Number).filter((id) => Number.isFinite(id) && !smartInclude.has(id)))
+        : s.smartExclude;
+      return {
+        ...s,
+        seededFor: a.accountId,
+        includes,
+        excludes,
+        smartInclude,
+        smartExclude,
+        onlineOnly: a.preserveOnlineOnly ? true : typeof cfg.onlineOnly === "boolean" ? cfg.onlineOnly : DEFAULT_FILTER_SETTINGS.onlineOnly,
+        unreadLimit: strOr(cfg.unreadLimit, DEFAULT_FILTER_SETTINGS.unreadLimit),
+        recentChatHours: strOr(cfg.recentChatHours, DEFAULT_FILTER_SETTINGS.recentChatHours),
+        recentChatLimit: strOr(cfg.recentChatLimit, DEFAULT_FILTER_SETTINGS.recentChatLimit),
+        recentSentOn: typeof cfg.recentSentOn === "boolean" ? cfg.recentSentOn : DEFAULT_FILTER_SETTINGS.recentSentOn,
+        recentSentDays: strOr(cfg.recentSentDays, DEFAULT_FILTER_SETTINGS.recentSentDays),
+        excludeRepliedHours: strOr(cfg.excludeRepliedHours, DEFAULT_FILTER_SETTINGS.excludeRepliedHours),
+        excludeInboundHours: strOr(cfg.excludeInboundHours, DEFAULT_FILTER_SETTINGS.excludeInboundHours),
+        unsendAfterHours: strOr(cfg.unsendAfterHours, DEFAULT_FILTER_SETTINGS.unsendAfterHours),
+        minTotalSpent: strOr(cfg.minTotalSpent, DEFAULT_FILTER_SETTINGS.minTotalSpent),
+        minTipped: strOr(cfg.minTipped, DEFAULT_FILTER_SETTINGS.minTipped),
+        subscribedOverMonths: strOr(cfg.subscribedOverMonths, DEFAULT_FILTER_SETTINGS.subscribedOverMonths),
+        expiredOverDays: strOr(cfg.expiredOverDays, DEFAULT_FILTER_SETTINGS.expiredOverDays),
+        funnelId: typeof cfg.funnelId === "number" && Number.isFinite(cfg.funnelId) ? cfg.funnelId : null,
+      };
+    }
     case "toggleSmartInclude":
       return { ...s, smartInclude: toggled(s.smartInclude, a.id), smartExclude: without(s.smartExclude, a.id) };
     case "toggleSmartExclude":
       return { ...s, smartExclude: toggled(s.smartExclude, a.id), smartInclude: without(s.smartInclude, a.id) };
     case "setAccount": {
       const next = onPlatform(audienceReducer(s, a), a.platform);
-      return isAccountSwitch(s.accountId, a.id) ? audienceReset(dropAccountScoped(next)) : next;
+      return isAccountSwitch(s.accountId, a.id)
+        ? { ...audienceReset(dropAccountScoped(next)), ...DEFAULT_FILTER_SETTINGS }
+        : next;
     }
     case "setAllModels":
       if (a.on === s.allModels) return s;
@@ -242,6 +335,18 @@ export function gifNote(f: Pick<MassForm, "allModels" | "pickedGifs">): string {
   const n = f.pickedGifs.length;
   if (tooManyGifs(f)) return MASS_ONE_GIF_ALL_MODELS;
   return n > 1 ? `${n} GIFs — first rides this broadcast; rest fan out as standalone sends` : "1 GIF attached";
+}
+
+export function canSaveMassSettings(
+  f: Pick<MassForm, "allModels" | "accountId" | "gifFailures">,
+  ctx: Pick<MassCtx, "lists">,
+): string | null {
+  if (ctx.lists === "failed") return LISTS_FAILED;
+  if (ctx.lists === "loading") return LISTS_LOADING;
+  if (f.gifFailures) return MASS_ALREADY_SENT;
+  if (f.allModels) return MASS_SAVE_ONE_CREATOR;
+  if (!f.accountId) return "Pick an account";
+  return null;
 }
 
 export function validateMass(f: MassForm, ctx: MassCtx, action: MassSubmit = "publish"): string | null {
@@ -329,6 +434,9 @@ export function buildMassBody(f: MassForm, r: MassResolved = {}, { later = false
   if (erh) body.exclude_replied_hours = erh;
   const eih = filterNum(f.excludeInboundHours);
   if (eih) body.exclude_inbound_hours = eih;
+  if (f.excludeViewedMedia) body.exclude_viewed_media = true;
+  if (f.excludeUnread) body.exclude_unread = true;
+  if (f.excludeCreators) body.exclude_creators = true;
   const uah = filterNum(f.unsendAfterHours);
   if (uah && !f.schedule && !later) body.unsend_after_hours = uah;
   if (f.onlineOnly) body.online_only = true;

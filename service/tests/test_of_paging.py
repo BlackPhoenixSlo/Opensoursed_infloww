@@ -532,4 +532,30 @@ def _span(w) -> int:
     return (date.fromisoformat(w[1]) - date.fromisoformat(w[0])).days
 
 
+def case_tail_repeat_short_count_mismatch_stays_incomplete():
+    import logging
+
+    class _ShortStale:
+        def list_users_in(self, lid, limit, offset):
+            return [{"id": i} for i in range(1, 9)]
+
+        def get_list(self, lid):
+            return {"id": lid, "usersCount": 9}
+
+    logged: list[str] = []
+
+    class _H(logging.Handler):
+        def emit(self, record):
+            logged.append(record.getMessage())
+
+    h = _H(level=logging.WARNING)
+    of_paging.log.addHandler(h)
+    try:
+        ids, incomplete = of_paging.list_member_ids(_ShortStale(), 1330049575, list_page=None)
+        assert ids == set(range(1, 9)) and incomplete is True, (ids, incomplete)
+        assert any("usersCount=9 != 8 read" in m for m in logged), logged
+    finally:
+        of_paging.log.removeHandler(h)
+
+
 _harness.run()

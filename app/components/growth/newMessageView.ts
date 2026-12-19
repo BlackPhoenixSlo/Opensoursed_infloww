@@ -1,6 +1,24 @@
 import type { MassPreset } from "@/components/compose/massMessageReducer";
 
-export type NewMessageType = "priority" | "standard";
+import { SM_TRIGGERS } from "./smartMessagesControls";
+
+export type MassMessageType = "priority" | "standard";
+
+export const AUTOMATED_MESSAGE_TYPES = [
+  SM_TRIGGERS[0].label,
+  SM_TRIGGERS[1].label,
+  SM_TRIGGERS[2].label,
+  SM_TRIGGERS[3].label,
+  SM_TRIGGERS[4].label,
+  SM_TRIGGERS[5].label,
+  SM_TRIGGERS[6].label,
+] as const;
+
+export type AutomatedMessageType = (typeof AUTOMATED_MESSAGE_TYPES)[number];
+export type NewMessageType = MassMessageType | AutomatedMessageType;
+
+export const isAutomatedType = (t: NewMessageType): t is AutomatedMessageType =>
+  t !== "priority" && t !== "standard";
 
 export interface NewMessageView {
   type: NewMessageType | null;
@@ -16,7 +34,7 @@ export type ViewAction =
 export const initView: NewMessageView = { type: null, accountId: null, preset: {} };
 
 export const viewTypes = (priorityAllowed: boolean): NewMessageType[] =>
-  priorityAllowed ? ["priority", "standard"] : ["standard"];
+  priorityAllowed ? ["priority", "standard", ...AUTOMATED_MESSAGE_TYPES] : ["standard"];
 
 export function newMessageView(s: NewMessageView, a: ViewAction): NewMessageView {
   switch (a.type) {

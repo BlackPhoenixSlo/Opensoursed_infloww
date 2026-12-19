@@ -16,6 +16,7 @@ import employees  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Employee, Transaction, UserSetting  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
+from automations._fan_notes import DEFAULT_FAN_NOTE, NOTE_LABEL_FACTS  # noqa: E402
 
 APPLIED = "/admin/settings/applied"
 
@@ -55,11 +56,12 @@ FLAGS_DEFAULT = {"fansly_manager": True, "fanvue_manager": True, "leak_tracker":
 FANSLY_OFF = {**FLAGS_DEFAULT, "fansly_manager": False}
 FANVUE_OFF = {**FLAGS_DEFAULT, "fanvue_manager": False}
 PRIVACY_OFF = {**FLAGS_DEFAULT, "privacy_manager": False}
+NOTE = {"default_fan_note": DEFAULT_FAN_NOTE, "fan_note_ai_labels": dict(NOTE_LABEL_FACTS)}
 NO_LAYOUT = {"creator_cols": None}
 
 DEFAULTS = {
     "preferences": {"tz": None, "report_tz": None, "week_start": "monday", "hide_trial_popup": False},
-    "messaging": {"ai_translation": True},
+    "messaging": {**NOTE, "ai_translation": True},
     "permissions": {"enforced": True, "pages": None, "scope": "all", "opt_in": ALL_OPT_IN, "denied_actions": [], "denied_cards": []},
     "flags": FLAGS_DEFAULT,
     "reports": NO_LAYOUT,
@@ -72,8 +74,8 @@ CHATTER_DENIED_ACTIONS = [
     "/analytics/employee-reports#manage-report-data",
     "/analytics/employee-reports#reassign-sales",
 ]
-NO_TRANSLATION = {"ai_translation": False}
-MANUAL_ONLY = {"ai_translation": False, "manual_only": True}
+NO_TRANSLATION = {**NOTE, "ai_translation": False}
+MANUAL_ONLY = {**NOTE, "ai_translation": False, "manual_only": True}
 
 
 def _put(client, tab: str, blob: dict) -> None:
@@ -126,7 +128,7 @@ AGENCY_B_PREFS = {"tz": "Asia/Tokyo", "report_tz": None, "week_start": "monday",
 def case_owner_reads_its_agency_and_is_never_role_checked():
     assert _applied(OWNER_A) == {
         "preferences": AGENCY_A_PREFS,
-        "messaging": {"ai_translation": False},
+        "messaging": {**NOTE, "ai_translation": False},
         "permissions": {"enforced": True, "pages": None, "scope": "all", "opt_in": ALL_OPT_IN, "denied_actions": [], "denied_cards": []},
         "flags": FLAGS_DEFAULT,
         "reports": NO_LAYOUT,
@@ -134,7 +136,7 @@ def case_owner_reads_its_agency_and_is_never_role_checked():
 
 
 def case_owner_naming_its_own_creator_adds_translation_state():
-    assert _applied(OWNER_A, "creator_a") == {**_applied(OWNER_A), "messaging": {"ai_translation": True}}
+    assert _applied(OWNER_A, "creator_a") == {**_applied(OWNER_A), "messaging": {**NOTE, "ai_translation": True}}
 
 
 def case_timed_creator_switch_turns_itself_off_once_its_days_pass():
@@ -159,7 +161,7 @@ def case_timed_creator_switch_turns_itself_off_once_its_days_pass():
 def case_chatter_reads_its_agency_and_its_own_role():
     want = {
         "preferences": AGENCY_A_PREFS,
-        "messaging": {"ai_translation": False},
+        "messaging": {**NOTE, "ai_translation": False},
         "permissions": {"enforced": True, "pages": ["/messages-pro"], "scope": "self", "opt_in": [], "denied_actions": [], "denied_cards": []},
         "flags": FLAGS_DEFAULT,
         "reports": NO_LAYOUT,
@@ -192,7 +194,7 @@ def case_two_agency_chatter_with_no_creator_gets_no_zone_strictest_translation_a
     assert _mirror_count("chatter_ab") == 0
     assert _applied(CHATTER_AB) == {
         "preferences": {"tz": None, "report_tz": None, "week_start": "monday", "hide_trial_popup": False},
-        "messaging": {"ai_translation": False},
+        "messaging": {**NOTE, "ai_translation": False},
         "permissions": {"enforced": True, "pages": None, "scope": "self", "opt_in": [],
                         "denied_actions": CHATTER_DENIED_ACTIONS, "denied_cards": CHATTER_HIDDEN_CARDS},
         "flags": FLAGS_DEFAULT,
@@ -218,7 +220,7 @@ def case_two_agency_chatter_with_no_creator_gets_503_when_a_mirror_cannot_be_res
 def case_two_agency_chatter_follows_the_creator_in_scope():
     assert _applied(CHATTER_AB, "creator_a") == {
         "preferences": AGENCY_A_PREFS,
-        "messaging": {"ai_translation": False},
+        "messaging": {**NOTE, "ai_translation": False},
         "permissions": {"enforced": True, "pages": ["/", "/analytics/employee-reports", "/fanvue-manager/messages",
                                                     "/fanvue-manager/notifications", "/growth/get-to-know-fans",
                                                     "/growth/scripts", "/messages-pro", "/of-manager/messages",
@@ -253,7 +255,7 @@ def case_two_agency_chatter_with_both_enforcing_gets_the_union_of_granted_pages(
             "flags": FLAGS_DEFAULT,
             "reports": NO_LAYOUT,
         }
-        assert _applied(CHATTER_AB, "creator_a")["messaging"] == {"ai_translation": True}
+        assert _applied(CHATTER_AB, "creator_a")["messaging"] == {**NOTE, "ai_translation": True}
         assert _applied(CHATTER_AB, "creator_b")["permissions"] == {
             "enforced": True, "pages": ["/analytics/employee-reports"], "scope": "all", "opt_in": [], "denied_actions": [], "denied_cards": []}
     finally:
@@ -302,7 +304,7 @@ def case_a_stored_invalid_field_reads_as_its_default():
     try:
         assert _applied(OWNER_B, "creator_b") == {
             "preferences": {"tz": None, "report_tz": "Asia/Tokyo", "week_start": "monday", "hide_trial_popup": False},
-            "messaging": {"ai_translation": True},
+            "messaging": {**NOTE, "ai_translation": True},
             "permissions": {"enforced": True, "pages": None, "scope": "all", "opt_in": ALL_OPT_IN, "denied_actions": [], "denied_cards": []},
             "flags": FLAGS_DEFAULT,
             "reports": NO_LAYOUT,
@@ -393,13 +395,19 @@ def case_owner_saves_a_default_fan_note_and_its_chatters_read_it():
     _put(OWNER_A, "messaging", {"ai_translation": False, "prompt": PROMPT, "default_fan_note": note})
     try:
         assert OWNER_A.get("/admin/settings/messaging").json()["config"]["default_fan_note"] == note
-        assert _applied(OWNER_A)["messaging"] == {"ai_translation": False, "default_fan_note": note}
+        assert _applied(OWNER_A)["messaging"] == {**NOTE, "ai_translation": False, "default_fan_note": note}
         assert _applied(CHATTER_A, "creator_a")["messaging"]["default_fan_note"] == note
         assert _applied(CHATTER_AB, "creator_a")["messaging"]["default_fan_note"] == note
-        assert "default_fan_note" not in _applied(CHATTER_AB, "creator_b")["messaging"]
-        assert "default_fan_note" not in _applied(OWNER_B)["messaging"]
+        assert _applied(CHATTER_AB, "creator_b")["messaging"]["default_fan_note"] == DEFAULT_FAN_NOTE
+        assert _applied(OWNER_B)["messaging"]["default_fan_note"] == DEFAULT_FAN_NOTE
+        assert "job" in _applied(OWNER_B)["messaging"]["fan_note_ai_labels"]
         r = OWNER_A.put("/admin/settings/messaging", json={"default_fan_note": "x" * 2001})
         assert r.status_code == 400, f"{r.status_code} {r.text}"
+        for blank in ("", "  \n "):
+            _put(OWNER_A, "messaging", {"ai_translation": False, "prompt": PROMPT, "default_fan_note": note})
+            _put(OWNER_A, "messaging", {"ai_translation": False, "prompt": PROMPT, "default_fan_note": blank})
+            assert "default_fan_note" not in OWNER_A.get("/admin/settings/messaging").json()["config"]
+            assert _applied(OWNER_A)["messaging"]["default_fan_note"] == DEFAULT_FAN_NOTE
         assert CHATTER_A.put("/admin/settings/messaging", json={"default_fan_note": note}).status_code == 401
     finally:
         _put(OWNER_A, "messaging", {"ai_translation": False, "prompt": PROMPT})
@@ -598,11 +606,11 @@ def case_login_devices_needs_the_host_env():
 
 def case_translate_on_send_needs_the_host_env():
     os.environ.pop("TRANSLATE_ON_SEND", None)
-    assert _applied(OWNER_B, "creator_b")["messaging"] == {"ai_translation": True}
+    assert _applied(OWNER_B, "creator_b")["messaging"] == {**NOTE, "ai_translation": True}
     os.environ["TRANSLATE_ON_SEND"] = "1"
     try:
-        assert _applied(OWNER_B, "creator_b")["messaging"] == {"ai_translation": True, "translate_on_send": True}
-        assert _applied(OWNER_B)["messaging"] == {"ai_translation": False}
+        assert _applied(OWNER_B, "creator_b")["messaging"] == {**NOTE, "ai_translation": True, "translate_on_send": True}
+        assert _applied(OWNER_B)["messaging"] == {**NOTE, "ai_translation": False}
     finally:
         os.environ.pop("TRANSLATE_ON_SEND", None)
 
@@ -665,7 +673,7 @@ def case_creator_switch_off_refuses_owner_and_chatter_and_applied_reads_false():
     finally:
         _switch(OWNER_B, "creator_b", True)
     _translated(_translate(OWNER_B, "gate hola trece", "creator_b"), "gate hola trece")
-    assert _applied(OWNER_B, "creator_b")["messaging"] == {"ai_translation": True}
+    assert _applied(OWNER_B, "creator_b")["messaging"] == {**NOTE, "ai_translation": True}
 
 
 def case_creator_switch_off_still_lets_a_manual_click_translate_unless_the_agency_is_off():

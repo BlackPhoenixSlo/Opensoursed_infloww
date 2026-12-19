@@ -25,6 +25,9 @@ from db.models import (  # noqa: E402
     Fan,
     FanProfile,
     ScheduledJob,
+    User,
+    UserAccount,
+    UserSetting,
 )
 
 
@@ -71,8 +74,7 @@ async def case_apply_acceptance():
     note = "Recent: new job\nIntr: gaming\nJob: Dev"
     async with get_session() as s:
         f = await s.get(Fan, (aid, fan))
-        assert f.applied_notes == note, f.applied_notes
-        assert f.applied_notes_at is not None, "applied_notes_at stamped"
+        assert f.applied_notes is None and f.applied_notes_at is None, "local-only run never claims the OF note"
         assert f.generated_nickname is None, f.generated_nickname
 
         prof = await s.get(FanProfile, (aid, fan))
@@ -91,8 +93,7 @@ async def case_apply_acceptance():
         assert stats["applied"] == 1, stats
 
         d = fans_api._row_to_dict(f)
-        assert d["applied_notes"] == note, d.get("applied_notes")
-        assert d["applied_notes_at"] is not None, d.get("applied_notes_at")
+        assert d["applied_notes"] is None, d.get("applied_notes")
 
 
 
@@ -128,7 +129,7 @@ async def case_notes_are_facts_not_qtease():
 
     await run_once(aid, "apply_profiles", payload={})
     async with get_session() as s:
-        f = await s.get(Fan, (aid, fan))
+        f = await s.get(FanProfile, (aid, fan))
         assert (f.applied_notes or "") == "", f"Q/Tease must NOT be used: {f.applied_notes!r}"
 
     async with get_session() as s:
@@ -137,7 +138,7 @@ async def case_notes_are_facts_not_qtease():
         await s.commit()
     await run_once(aid, "apply_profiles", payload={"force_ids": [fan]})
     async with get_session() as s:
-        f = await s.get(Fan, (aid, fan))
+        f = await s.get(FanProfile, (aid, fan))
         note = f.applied_notes or ""
         assert "Intr: yoga" in note and "Job: Nurse" in note, note
         assert "29" not in note, f"age belongs in the nickname, not the note: {note!r}"
@@ -157,7 +158,7 @@ async def case_note_order_and_drops():
 
     await run_once(aid, "apply_profiles", payload={})
     async with get_session() as s:
-        f = await s.get(Fan, (aid, fan))
+        f = await s.get(FanProfile, (aid, fan))
     note = f.applied_notes or ""
     assert note == (
         "Recent: new job; got a puppy\nIntr: gaming, hiking\nJob: Dev\n"
@@ -176,7 +177,7 @@ async def case_short_bio_and_skip_empties():
 
     await run_once(aid, "apply_profiles", payload={})
     async with get_session() as s:
-        f = await s.get(Fan, (aid, fan))
+        f = await s.get(FanProfile, (aid, fan))
     note = f.applied_notes or ""
     assert note == "Intr: gaming\nA devoted Toronto fan", note
     for banned in ("Job:", "Rel:", "Kinks:", "Recent:"):
@@ -199,8 +200,8 @@ async def case_does_not_overwrite_gen_info_nickname():
     async with get_session() as s:
         f = await s.get(Fan, (aid, fan))
         assert f.generated_nickname == "GenInfo/Owned/Nick", f.generated_nickname
-        assert "Job: Pilot" in (f.applied_notes or ""), f.applied_notes
         prof = await s.get(FanProfile, (aid, fan))
+        assert "Job: Pilot" in (prof.applied_notes or ""), prof.applied_notes
         assert prof.last_applied_nickname == "Stale/Different", prof.last_applied_nickname
 
 
@@ -240,7 +241,7 @@ async def case_rule_schedules_apply_profiles():
     await ax._drain_due_jobs_once()
     await ax._join_inflight_runs()
     async with get_session() as s:
-        f = await s.get(Fan, (aid, fan))
+        f = await s.get(FanProfile, (aid, fan))
         assert f.applied_notes is not None, "scheduled apply_profiles wrote the note"
         job = (await s.execute(
             select(ScheduledJob).where(ScheduledJob.account_id == aid,
@@ -602,9 +603,11 @@ async def case_no_client_is_not_an_alarm_and_still_stamps_nothing_due():
     for fan in fans:
         assert await _stamps(aid, fan) == (True, None, None, False), fan
     async with get_session() as s:
-        assert (await s.get(Fan, (aid, 11304))).applied_notes == "Job: Pilot"
+        assert (await s.get(Fan, (aid, 11304))).applied_notes is None, "failed push never claims the OF note"
     res = await _run_on_fake_of(aid, {})
     assert _pushes(res) == (4, 0, 0, 4, 4) and "reason" not in res, res
+    async with get_session() as s:
+        assert (await s.get(Fan, (aid, 11304))).applied_notes == "Job: Pilot"
 
 
 async def _age_last_apply(aid: str, fan: int, by: timedelta) -> None:
@@ -666,6 +669,55 @@ async def case_every_non_gen_info_fact_writer_makes_the_note_due():
         assert [c[0] for c in _FakeOF.calls] == ["note"] and res["pushed_note"] == 1, (fact, res, _FakeOF.calls)
 
 
+async def _seed_layout(aid: str, uid: str, layout: str) -> None:
+    async with get_session() as s:
+        s.add(User(id=uid, username=uid, password="x"))
+        await s.flush()
+        s.add(UserAccount(user_id=uid, account_id=aid))
+        s.add(UserSetting(user_id=uid, tab="messaging", config_json=json.dumps({"default_fan_note": layout})))
+
+
+async def case_agency_layout_drives_the_pushed_note_and_applied_notes_follows_of():
+    aid, fan = "acc_ap_layout", 17301
+    await _seed_account(aid)
+    await _seed_layout(aid, "u_ap_layout", "Age:\nOthers:\nWork:\nINTR:")
+    await _seed_fan(aid, fan, his_age="33", occupation="Pilot", hobbies="golf")
+    await _seed_profile(aid, fan, nickname="Max")
+    res = await _run_on_fake_of(aid, {})
+    assert ("note", fan, "Age: 33\nWork: Pilot\nINTR: golf") in _FakeOF.calls, (res, _FakeOF.calls)
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fan))
+        assert f.applied_notes == f.notes == "Age: 33\nWork: Pilot\nINTR: golf", (f.notes, f.applied_notes)
+
+
+async def case_a_hand_edited_note_is_never_overwritten_even_when_forced():
+    import auth
+    from fans import FanUpdateBody, update_fan
+    aid = "acc_ap_manual"
+    await _seed_account(aid)
+    rows = ((17401, "my own words", "Job: Pilot", False), (17402, "Recent:\nJob:", None, True),
+            (17403, "Job: Pilot", "Job: Pilot", True))
+    for fan, notes, applied, _ in rows:
+        await _seed_fan(aid, fan, occupation="Chef", notes=notes, applied_notes=applied)
+        await _seed_profile(aid, fan, nickname="Max")
+    await _run_on_fake_of(aid, {}, force_ids=[f for f, *_ in rows])
+    noted = {c[1] for c in _FakeOF.calls if c[0] == "note"}
+    assert noted == {f for f, *_, pushed in rows if pushed}, _FakeOF.calls
+
+    tok = auth._request_user.set(auth.AuthedUser("u-ap-m", "ap_owner", frozenset({aid})))
+    try:
+        await update_fan(aid, 17403, FanUpdateBody(notes="Job: Chef\ntall"))
+    finally:
+        auth._request_user.reset(tok)
+    async with get_session() as s:
+        assert (await s.get(Fan, (aid, 17403))).applied_notes is None
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, 17403))
+        f.occupation = "Baker"
+    await _run_on_fake_of(aid, {}, force_ids=[17403])
+    assert not [c for c in _FakeOF.calls if c[0] == "note"], _FakeOF.calls
+
+
 _harness.run(
     case_apply_acceptance,
     case_cooldown_and_force,
@@ -690,4 +742,6 @@ _harness.run(
     case_no_client_is_not_an_alarm_and_still_stamps_nothing_due,
     case_a_hand_edited_fact_is_pushed_on_the_next_run,
     case_every_non_gen_info_fact_writer_makes_the_note_due,
+    case_agency_layout_drives_the_pushed_note_and_applied_notes_follows_of,
+    case_a_hand_edited_note_is_never_overwritten_even_when_forced,
 )

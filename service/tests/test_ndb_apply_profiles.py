@@ -136,8 +136,10 @@ async def case_plans_and_batching():
     async with get_session() as s:
         p55 = await s.get(FanProfile, (aid, 40055))
         assert p55.last_applied_nickname == "Updated55", p55.last_applied_nickname
+        p0 = await s.get(FanProfile, (aid, 40000))
+        assert p0.applied_notes == "Job: Dev\nbio", p0.applied_notes
         f0 = await s.get(Fan, (aid, 40000))
-        assert f0.applied_notes == "Job: Dev\nbio", f0.applied_notes
+        assert f0.applied_notes is None, "local-only run must not mark the OF note AI-owned"
 
 
 async def main():

@@ -25,6 +25,15 @@ def opener_media_of(opening_media_ids: str | None) -> list[int]:
         return []
 
 
+def media_files_of(payload: dict, *, funnel: Funnel | None = None,
+                   opener_media: list[int] = ()) -> list[int]:
+    raw = payload.get("media_files")
+    media_files = int_list([v for v in raw if not isinstance(v, bool)]) if isinstance(raw, list) else []
+    if not media_files and funnel is not None:
+        media_files = list(opener_media)
+    return media_files
+
+
 @dataclass(frozen=True)
 class Funnel:
     id: int
@@ -79,9 +88,7 @@ def plan(payload: dict, *, funnel: Funnel | None, resolved: dict,
     if not recipients and not user_lists and not online_only and not filters:
         return Skip("empty_audience")
 
-    media_files = int_list(payload.get("media_files"))
-    if not media_files and funnel is not None:
-        media_files = list(opener_media)
+    media_files = media_files_of(payload, funnel=funnel, opener_media=opener_media)
     return Plan(
         funnel_id=funnel.id if funnel is not None else None,
         text=text,

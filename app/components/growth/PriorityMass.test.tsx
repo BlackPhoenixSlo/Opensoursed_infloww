@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@/lib/relay", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/relay")>();
-  return { ...mod, relay: { ...mod.relay, get: vi.fn(), post: vi.fn() } };
+  return { ...mod, relay: { ...mod.relay, get: vi.fn(), post: vi.fn(), put: vi.fn() } };
 });
 vi.mock("@/components/compose/AccountPicker", () => ({ AccountPicker: () => null }));
 vi.mock("@/hooks/useAccounts", async (importOriginal) => ({
@@ -30,9 +30,15 @@ let lists: Promise<unknown>;
 
 beforeEach(() => {
   lists = Promise.resolve({ list: [VIP, MASSDM], hasMore: false });
-  (relay.get as Mock).mockImplementation((path: string) =>
-    path.startsWith("/api/of/v2/lists") ? lists : Promise.reject(new Error(`unexpected GET ${path}`)));
+  (relay.get as Mock).mockImplementation((path: string) => {
+    if (path.startsWith("/api/of/v2/lists")) return lists;
+    if (path.startsWith("/admin/mass-composer-settings")) {
+      return Promise.resolve({ account_id: ACCOUNT, kind: "priority", settings: null, updated_at: null });
+    }
+    return Promise.reject(new Error(`unexpected GET ${path}`));
+  });
   (relay.post as Mock).mockResolvedValue({ id: 1 });
+  (relay.put as Mock).mockResolvedValue({ account_id: ACCOUNT, kind: "priority", settings: {}, updated_at: "2026-12-19T12:00:00" });
 });
 afterEach(() => {
   cleanup();
@@ -238,7 +244,7 @@ describe("PriorityMassComposer — Message card", () => {
     expect(screen.getByPlaceholderText("Enter your message...")).toHaveValue("hey {name}");
     expect(screen.getByLabelText("Message price:")).toHaveAttribute("placeholder", "0.00");
     expect(screen.getByText("0 of 0 selected as PPV")).toBeInTheDocument();
-    expect(screen.queryByText("Tag other Creator(s)")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tag creator" })).toBeNull();
     expect(screen.getByPlaceholderText("Enter your message...")).toHaveAttribute("maxlength", "2000");
   });
 });
@@ -443,5 +449,40 @@ describe("PriorityMassComposer — all Creators fan-out", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(relay.get).toHaveBeenCalledWith(`${ROUTE}?account_id=c2`);
     expect(postedTo()).toEqual(want);
+  });
+});
+
+describe("PriorityMassComposer — Save per-model settings", () => {
+  it("Save PUTs priority settings and keeps the modal open", async () => {
+    mount();
+    const saveBtn = screen.getByRole("button", { name: "Save" });
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    fireEvent.click(box("VIP", 0));
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(relay.put).toHaveBeenCalledTimes(1));
+    expect((relay.put as Mock).mock.calls[0][0]).toBe(`/admin/mass-composer-settings?account_id=${ACCOUNT}`);
+    expect((relay.put as Mock).mock.calls[0][1]).toEqual({
+      kind: "priority",
+      settings: { includes: ["fans", "following", "501"], excludes: ["502"] },
+    });
+    expect(relay.post).not.toHaveBeenCalled();
+  });
+
+  it("loads saved priority settings on open instead of default MASSDMEXCLUDE", async () => {
+    (relay.get as Mock).mockImplementation((path: string) => {
+      if (path.startsWith("/api/of/v2/lists")) return lists;
+      if (path.startsWith("/admin/mass-composer-settings")) {
+        return Promise.resolve({
+          account_id: ACCOUNT,
+          kind: "priority",
+          settings: { includes: ["501"], excludes: ["fans"] },
+          updated_at: "2026-12-19T12:00:00",
+        });
+      }
+      return Promise.reject(new Error(`unexpected GET ${path}`));
+    });
+    mount();
+    await waitFor(() => expect(box("VIP", 0)).toBeChecked());
+    expect(box("MASSDMEXCLUDE", 1)).not.toBeChecked();
   });
 });

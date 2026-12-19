@@ -10,26 +10,39 @@ import { IfButton, IfModal } from "@/components/ui/infloww";
 import { ExtraTag } from "@/components/ui/primitives";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import type { Presentation } from "@/lib/capabilityPresentation";
+import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { can, useFallbackPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 import type { NewMessageNav } from "./NewMessageHeader";
-import { initView, newMessageView, viewTypes, type NewMessageType } from "./newMessageView";
+import {
+  initView, isAutomatedType, newMessageView, viewTypes,
+  type AutomatedMessageType, type NewMessageType,
+} from "./newMessageView";
 import { PriorityMassComposer } from "./PriorityMass";
 import { SM } from "./smartMessagesControls";
 
+const automatedTabMod = lazyModule(() => import("./AutomatedMessagesTab"));
+
 export default function CreateMessage({
-  open, onClose, automatedMessageCards, accountId = null,
+  open, onClose, automatedMessageCards, accountId = null, initialView,
 }: {
   open: boolean;
   onClose: () => void;
   accountId?: string | null;
   automatedMessageCards?: ReactNode;
+  initialView?: { mode: NewMessageType; preset?: MassPreset };
 }) {
-  const [view, dispatch] = useReducer(newMessageView, initView);
+  const [view, dispatch] = useReducer(
+    newMessageView,
+    initialView,
+    (iv) => (iv ? { type: iv.mode, accountId, preset: iv.preset ?? {} } : initView),
+  );
   const massP = useCapability(accountId, "mass_message", { fallback: !accountId });
   const fallback = useFallbackPlatform();
   const platformMass = can(useAccountPlatform(accountId) ?? fallback, "mass_message");
+  const wantAutomated = !!view.type && isAutomatedType(view.type);
+  const automatedMod = useLazyModule(automatedTabMod, wantAutomated);
   const close = () => {
     dispatch({ type: "close" });
     onClose();
@@ -37,7 +50,7 @@ export default function CreateMessage({
   const nav: NewMessageNav = {
     types: viewTypes(massP.mode === "show" && platformMass),
     onType: (to, id) => dispatch({ type: "switch", to, accountId: id }),
-    onBack: () => dispatch({ type: "close" }),
+    onBack: initialView ? close : () => dispatch({ type: "close" }),
   };
   return (
     <>
@@ -51,36 +64,50 @@ export default function CreateMessage({
         />
       )}
       {view.type === "priority" && <PriorityMassComposer open initialAccountId={view.accountId} preset={view.preset} onClose={close} nav={nav} />}
-      {view.type && view.type !== "priority" && (
+      {view.type === "standard" && (
         <LazyMassMessageComposer
           preset={view.preset} labelExtras forcedAccountId={view.accountId ?? undefined} onClose={close} nav={nav}
+        />
+      )}
+      {view.type && isAutomatedType(view.type) && automatedMod && (
+        <automatedMod.AutomatedEditor
+          key={view.type}
+          trigger={view.type}
+          accountId={view.accountId}
+          onClose={close}
+          nav={nav}
         />
       )}
     </>
   );
 }
 
-type Pick = { key: string; next: () => void };
+type Pick = { key: string; next: () => void } | { key: string; mode: NewMessageType };
 const PickContext = createContext<{ picked: string | null; pick: (p: Pick) => void } | null>(null);
 
 export function AutomatedCard({
-  title, desc, tag, onNext, refusal,
+  title, desc, tag, onNext, trigger, refusal,
 }: {
   title: string;
   desc: string;
   tag?: string;
   onNext?: () => void;
+  trigger?: AutomatedMessageType;
   refusal?: string | null;
 }) {
   const ctx = useContext(PickContext);
-  const live = !!onNext && !refusal;
+  const live = (!!onNext || !!trigger) && !refusal;
   return (
     <PopUpCard
       title={title}
       desc={desc}
       tag={tag}
       picked={live && ctx?.picked === title}
-      onPick={() => { if (live && onNext) ctx?.pick({ key: title, next: onNext }); }}
+      onPick={() => {
+        if (!live) return;
+        if (onNext) ctx?.pick({ key: title, next: onNext });
+        else if (trigger) ctx?.pick({ key: title, mode: trigger });
+      }}
       disabled={!live}
       refusal={refusal ?? undefined}
     />
@@ -141,13 +168,17 @@ function CreateMessagePopUp({
   onClose: () => void;
   onNext: (mode: NewMessageType, preset?: MassPreset) => void;
 }) {
-  const [pick, setPick] = useState<Pick | { key: NewMessageType; mode: NewMessageType } | null>(null);
+  const [pick, setPick] = useState<Pick | null>(null);
   const picked = pick?.key ?? null;
   const pickMode = (mode: NewMessageType) => setPick({ key: mode, mode });
   const massAllowed = massP.mode === "show";
   const massOff = massP.mode === "grey" ? massP.reason : undefined;
-  const next = pick && ("mode" in pick ? (massAllowed ? () => onNext(pick.mode) : null) : pick.next);
-  const pickAutomated = (p: Pick) => setPick({ key: p.key, next: () => { onClose(); p.next(); } });
+  const next = pick && ("mode" in pick
+    ? (isAutomatedType(pick.mode) || massAllowed ? () => onNext(pick.mode) : null)
+    : pick.next);
+  const pickAutomated = (p: Pick) => setPick(
+    "mode" in p ? p : { key: p.key, next: () => { onClose(); p.next(); } },
+  );
   return (
     <IfModal
       width={722}

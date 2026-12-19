@@ -9,7 +9,7 @@ import { Loader2, Search, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type IfOption<T extends string = string> = {
-  value: T; label: ReactNode; text?: string; disabled?: boolean; title?: string; ariaLabel?: string;
+  value: T; label: ReactNode; text?: string; disabled?: boolean; title?: string; ariaLabel?: string; separatorBefore?: boolean;
 };
 
 export type IconProp = { icon?: LucideIcon };

@@ -357,4 +357,108 @@ def case_unchanged_heal_knob_falls_back_to_default_on_a_bad_value():
             os.environ["SCRAPE_UNCHANGED_HEAL_S"] = saved
 
 
+async def case_list_chats_page_persists_performers_for_unchanged_and_empty_chats():
+    from sqlalchemy import event
+    from db.engine import engine
+
+    aid = "820000"
+    await _seed(aid)
+    recent = datetime.utcnow()
+    old_ts = datetime(2026, 1, 1, 0, 0, 0)
+    pages = [
+        [
+            {"withUser": {"id": 820000, "username": "self_p", "isPerformer": True},
+             "isMutedNotifications": False, "lastMessage": _last(600, 820000, "same")},
+            {"withUser": {"id": 82001, "username": "unchanged_p", "isPerformer": True},
+             "isMutedNotifications": False, "lastMessage": _last(601, 82001, "same")},
+            {"withUser": {"id": 82003, "username": "known_p", "isPerformer": True},
+             "isMutedNotifications": False, "lastMessage": _last(603, 82003, "same")},
+        ],
+        [
+            {"withUser": {"id": 82002, "username": "empty_p", "isPerformer": True},
+             "isMutedNotifications": False, "lastMessage": _last(602, 82002, "new")},
+            {"withUser": {"id": 82004, "username": "keep_true", "isPerformer": False},
+             "isMutedNotifications": False, "lastMessage": _last(604, 82004, "same")},
+            {"withUser": {"id": 82005, "username": "missing_p", "isPerformer": True},
+             "isMutedNotifications": False, "lastMessage": _last(605, 82005, "new")},
+        ],
+    ]
+    async with get_session() as s:
+        s.add_all([
+            Fan(account_id=aid, fan_id=820000, of_username="self_p", is_muted=False, is_performer=False,
+                updated_at=old_ts),
+            Fan(account_id=aid, fan_id=82001, of_username="unchanged_p", is_muted=False, is_performer=False),
+            Fan(account_id=aid, fan_id=82002, of_username="empty_p", is_muted=False, is_performer=False),
+            Fan(account_id=aid, fan_id=82003, of_username="known_p", is_muted=False, is_performer=True,
+                updated_at=old_ts),
+            Fan(account_id=aid, fan_id=82004, of_username="keep_true", is_muted=False, is_performer=True,
+                updated_at=old_ts),
+            ScrapeHistory(account_id=aid, fan_id=820000, last_message_id=600, last_message_text="same",
+                          last_scrape_at=recent),
+            ScrapeHistory(account_id=aid, fan_id=82001, last_message_id=601, last_message_text="same",
+                          last_scrape_at=recent),
+            ScrapeHistory(account_id=aid, fan_id=82002, last_message_id=500, last_message_text="old",
+                          last_scrape_at=recent),
+            ScrapeHistory(account_id=aid, fan_id=82003, last_message_id=603, last_message_text="same",
+                          last_scrape_at=recent),
+            ScrapeHistory(account_id=aid, fan_id=82004, last_message_id=604, last_message_text="same",
+                          last_scrape_at=recent),
+        ])
+        await s.commit()
+
+    class _PagedRoomsClient(_RoomsOnlyClient):
+        def __init__(self, page_list: list[list[dict]]):
+            super().__init__([], thread_reads=True)
+            self._pages = page_list
+            self._idx = 0
+
+        def list_chats(self, **kw) -> dict:
+            self.calls.append("list_chats")
+            if self._idx >= len(self._pages):
+                return {"list": [], "hasMore": False}
+            batch = self._pages[self._idx]
+            self._idx += 1
+            return {"list": batch, "hasMore": self._idx < len(self._pages)}
+
+    fan_writes: list[str] = []
+
+    def _on_sql(_conn, _cursor, stmt, *_a):
+        head = stmt.lstrip().upper()
+        if head.startswith(("UPDATE FANS", "INSERT INTO FANS")):
+            fan_writes.append(stmt)
+
+    client1 = _PagedRoomsClient(pages)
+    event.listen(engine.sync_engine, "before_cursor_execute", _on_sql)
+    try:
+        with _on(platforms.ONLYFANS, client1):
+            out = await scrape_chats._automation_scrape_chats(aid, {}, run_id=1)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _on_sql)
+    assert out["chats_skipped"] == 4 and out["chats_scanned"] == 6, out
+    assert len(fan_writes) == 1, fan_writes
+    async with get_session() as s:
+        f0 = await s.get(Fan, (aid, 820000))
+        f1 = await s.get(Fan, (aid, 82001))
+        f2 = await s.get(Fan, (aid, 82002))
+        f3 = await s.get(Fan, (aid, 82003))
+        f4 = await s.get(Fan, (aid, 82004))
+        f5 = await s.get(Fan, (aid, 82005))
+    assert f0 is not None and f0.is_performer is False and f0.updated_at == old_ts, (f0, f0.updated_at)
+    assert f1 is not None and f1.is_performer is True, f1
+    assert f2 is not None and f2.is_performer is True, f2
+    assert f3 is not None and f3.is_performer is True and f3.updated_at == old_ts, (f3, f3.updated_at)
+    assert f4 is not None and f4.is_performer is True and f4.updated_at == old_ts, (f4, f4.updated_at)
+    assert f5 is None, f5
+
+    fan_writes.clear()
+    client2 = _PagedRoomsClient(pages)
+    event.listen(engine.sync_engine, "before_cursor_execute", _on_sql)
+    try:
+        with _on(platforms.ONLYFANS, client2):
+            await scrape_chats._automation_scrape_chats(aid, {}, run_id=2)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _on_sql)
+    assert fan_writes == [], fan_writes
+
+
 _harness.run()

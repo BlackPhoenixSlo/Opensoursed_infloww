@@ -211,6 +211,10 @@ U = {"id": FAN, "name": "Bob"}
     ({"user": {"id": FAN, "avatarThumbs": {"x": 1, "y": "any"}}}, (FAN, {"avatar_url": "any"})),
     ({"user": {"id": FAN, "username": "bob", "name": "Bob", "avatar": "a"}},
      (FAN, {"avatar_url": "a", "of_display_name": "Bob", "of_username": "bob"})),
+    ({"user": {"id": FAN, "isPerformer": True}}, (FAN, {"is_performer": True})),
+    ({"user": {"id": FAN, "isPerformer": False}}, None),
+    ({"user": {"id": FAN, "name": "Bob", "isPerformer": False}}, (FAN, {"of_display_name": "Bob"})),
+    ({"user": {"id": FAN, "isPerformer": 1}}, None),
     ({"user": {"id": "354841559", "name": "Bob"}}, None),
     ({"user": {"name": "Bob"}}, None),
     ({"user": {"id": FAN}}, None),
@@ -408,6 +412,12 @@ BLANK = dict(of_username=None, of_display_name=None, avatar_url=None)
     ([item(T, subscribedOn=False)], dict(BLANK, source="unknown"),
      {"last_message_received_at": T}, (False, None)),
     ([item(T2), item(T)], dict(BLANK, source="unknown"), {"last_message_received_at": T2}, (None, None)),
+    ([item(T, isPerformer=True)], dict(BLANK, source="unknown", is_performer=True),
+     {"last_message_received_at": T, "is_performer": True}, (None, None)),
+    ([item(T, isPerformer=True), item(T2, isPerformer=False)], dict(BLANK, source="unknown", is_performer=True),
+     {"last_message_received_at": T2, "is_performer": True}, (None, None)),
+    ([item(T, isPerformer=False)], dict(BLANK, source="unknown"),
+     {"last_message_received_at": T}, (None, None)),
 ])
 def test_fan_upsert(items, values, on_conflict, flags):
     before = copy.deepcopy(items)

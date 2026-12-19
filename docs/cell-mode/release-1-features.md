@@ -109,7 +109,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `c59c7aabc173e683`).
+(short form: `b7b7371ae4e1b13b`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -287,11 +287,12 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Mass messages (partial; 17 routes, 3 jobs, 4 send kinds)</summary>
+<details><summary>Mass messages (partial; 19 routes, 3 jobs, 4 send kinds)</summary>
 
 - `DELETE /admin/do-not-mass`
 - `DELETE /api/of/v2/messages/queue/{queue_id}`
 - `GET /admin/do-not-mass`
+- `GET /admin/mass-composer-settings`
 - `GET /admin/mass-messages`
 - `GET /admin/paid-messages`
 - `GET /api/of/v2/messages/queue`
@@ -305,6 +306,7 @@ Generated from `service/cell_features.json` by
 - `POST /admin/messages/detect-mass`
 - `POST /api/of/v2/messages/queue`
 - `POST /api/of/v2/messages/queue/later`
+- `PUT /admin/mass-composer-settings`
 - `PUT /api/of/v2/messages/queue/{queue_id:int}`
 - `automation:mass_premade`
 - `automation:send_mass_message`

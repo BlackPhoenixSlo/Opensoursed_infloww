@@ -24,6 +24,7 @@ import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 
 import { AutomatedCard } from "./CreateMessagePopUp";
+import { NewMessageTypeSelect, type NewMessageNav } from "./NewMessageHeader";
 import { type ColumnLabel, dayOf, extrasCells, shortDate, slotLines, statusOf } from "./automatedRows";
 import {
   automatedEditorReducer, initAutomatedEditor, isDirty, showSaved, type EditorPlace, type EditorRun, type EditorTarget,
@@ -335,11 +336,12 @@ const TRIGGER_OPTIONS: IfOption[] = Object.entries(TRIGGER_TEXT).map(([value, la
 export const RANDOM_PICK_HINT = "If several messages share the same condition, the system will randomly select one to execute.";
 
 export function AutomatedEditor({
-  trigger: opened, accountId: openedAccount, onClose,
+  trigger: opened, accountId: openedAccount, onClose, nav,
 }: {
   trigger: WiredTrigger;
   accountId: string | null;
   onClose: () => void;
+  nav?: NewMessageNav;
 }) {
   const accounts = useActiveAccounts();
   const [state, dispatch] = useReducer(automatedEditorReducer, undefined, () => initAutomatedEditor(opened, openedAccount));
@@ -374,8 +376,8 @@ export function AutomatedEditor({
     if (discarded.trigger === NUDGE.label && id) clearDraft(nudgeDraftKey(id));
   }, [discarded, fallbackAccount]);
   useEffect(() => {
-    if (closed) onClose();
-  }, [closed, onClose]);
+    if (closed) (nav?.onBack ?? onClose)();
+  }, [closed, nav, onClose]);
   const requestClose = () => dispatch({ type: "close" });
   const inFlight = useRef(false);
   const run = async (what: EditorRun) => {
@@ -398,6 +400,15 @@ export function AutomatedEditor({
             <IfEditorHeader title="New message" onBack={requestClose} error={reg?.error}
               status={(
                 <span className="flex items-center gap-2">
+                  {nav && (
+                    <NewMessageTypeSelect
+                      type={trigger}
+                      nav={nav}
+                      accountId={accountId}
+                      touched={dirty}
+                      busy={saving}
+                    />
+                  )}
                   {on && <StatusPill status={{ label: "Active", tone: "active" }} className="leading-4" />}
                   {showSaved(state) && !saving && <span className="text-[12px] text-ok">Saved</span>}
                 </span>
@@ -476,7 +487,7 @@ function CotagRow({ accountId }: { accountId: string | null }) {
 }
 
 export function AutomatedMessageCards({ onOpen, accountId = null }: {
-  onOpen: (trigger: WiredTrigger) => void;
+  onOpen?: (trigger: WiredTrigger) => void;
   accountId?: string | null;
 }) {
   const freeRefusal = useFreePageRefusal(accountId);
@@ -503,7 +514,8 @@ export function AutomatedMessageCards({ onOpen, accountId = null }: {
           title={t.card.label}
           desc={t.card.desc}
           tag={"tag" in t.card ? t.card.tag : undefined}
-          onNext={WIRED_TRIGGERS.has(t.label) ? () => onOpen(t.label as WiredTrigger) : undefined}
+          trigger={WIRED_TRIGGERS.has(t.label) ? (t.label as WiredTrigger) : undefined}
+          onNext={onOpen && WIRED_TRIGGERS.has(t.label) ? () => onOpen(t.label as WiredTrigger) : undefined}
           refusal={refusalOf(t.label)}
         />
       ))}

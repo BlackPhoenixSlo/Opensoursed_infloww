@@ -6,11 +6,18 @@ const { scope, onlineIds } = vi.hoisted(() => ({
   onlineIds: { current: [] as string[] },
 }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ scope: scope.current }) }));
-vi.mock("@/hooks/useCan", () => ({ useCanOrFallback: () => true }));
+vi.mock("@/hooks/useCan", () => ({
+  useCanOrFallback: () => true,
+  useCapability: () => ({ mode: "show" }),
+  useAccountPlatform: () => "onlyfans",
+}));
+vi.mock("@/lib/platform", async (orig) => ({ ...(await orig<typeof import("@/lib/platform")>()), useFallbackPlatform: () => "onlyfans" }));
 vi.mock("@/hooks/useOnlineSubscribers", () => ({ useOnlineCapableIds: () => onlineIds.current }));
 vi.mock("@/components/NotificationBell", () => ({ NotificationBell: () => null }));
 vi.mock("@/components/compose/LazyMassMessageComposer", () => ({
-  LazyMassMessageComposer: (p: object) => <pre data-testid="composer">{JSON.stringify(p)}</pre>,
+  LazyMassMessageComposer: (p: { preset?: unknown; forcedAccountId?: string; nav?: { types: string[] } }) => (
+    <pre data-testid="composer">{JSON.stringify({ preset: p.preset, forcedAccountId: p.forcedAccountId, types: p.nav?.types })}</pre>
+  ),
 }));
 vi.mock("./OnlineFansPanel", () => ({
   OnlineFansPanel: ({ onMessageAll }: { onMessageAll?: () => void }) => <button type="button" onClick={onMessageAll}>Message all</button>,
@@ -44,13 +51,17 @@ describe("FanListButtons mass sending cards scope", () => {
 });
 
 describe("FanListButtons Online Fans → Message all", () => {
-  it("opens the OF mass composer for the Creator with Online fans on", async () => {
+  it("opens the OF mass composer for the Creator with Online fans on and full message-type nav", async () => {
     scope.current = { kind: "model", accountId: "b2" };
     onlineIds.current = ["b2"];
     render(<FanListButtons rowAccountIds={[]} onOpenFan={vi.fn()} onOpenOnlineFan={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /Online Fans/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Message all" }));
     const props = JSON.parse(screen.getByTestId("composer").textContent ?? "{}");
-    expect(props).toEqual({ preset: { onlineOnly: true }, forcedAccountId: "b2" });
+    expect(props).toEqual({
+      preset: { onlineOnly: true },
+      forcedAccountId: "b2",
+      types: ["priority", "standard", "Nudge", "Delayed welcome", "Purchased", "Nearing expiry", "Expired", "Resubscribe", "Birthday"],
+    });
   });
 });

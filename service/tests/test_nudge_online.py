@@ -555,10 +555,65 @@ async def case_a_failed_scan_writes_nothing():
     assert relay_cache.peek_with_expiry(online_ids.NS, "n_writethrough_fail", ()) is None
 
 
+async def case_online_scan_persists_performers_without_clearing_or_touching_known():
+    from sqlalchemy import event
+    from db.engine import engine
+
+    aid = "610000"
+    await _seed_cfg(aid)
+    old_ts = datetime(2026, 1, 1, 0, 0, 0)
+    async with get_session() as s:
+        s.add_all([
+            Fan(account_id=aid, fan_id=610000, source="fan", is_performer=False, updated_at=old_ts),
+            Fan(account_id=aid, fan_id=6101, source="fan", is_performer=True, updated_at=old_ts),
+            Fan(account_id=aid, fan_id=6102, source="fan", is_performer=False, updated_at=old_ts),
+            Fan(account_id=aid, fan_id=6103, source="fan", is_performer=True, updated_at=old_ts),
+        ])
+    _use_fake([
+        _online(610000, isPerformer=True),
+        _online(6101, isPerformer=True),
+        _online(6102, isPerformer=True),
+        _online(6103, isPerformer=False),
+        _online(6104, isPerformer=True),
+        _online(6105, isPerformer=False),
+    ])
+    res = await run_once(aid, "nudge_online", payload={})
+    assert res.get("status") == "ok", res
+    async with get_session() as s:
+        f0 = await s.get(Fan, (aid, 610000))
+        f1 = await s.get(Fan, (aid, 6101))
+        f2 = await s.get(Fan, (aid, 6102))
+        f3 = await s.get(Fan, (aid, 6103))
+        f4 = await s.get(Fan, (aid, 6104))
+        f5 = await s.get(Fan, (aid, 6105))
+    assert f0 is not None and f0.is_performer is False and f0.updated_at == old_ts, (f0, f0.updated_at)
+    assert f1 is not None and f1.is_performer is True and f1.updated_at == old_ts, (f1, f1.updated_at)
+    assert f2 is not None and f2.is_performer is True and f2.updated_at > old_ts, (f2, f2.updated_at)
+    assert f3 is not None and f3.is_performer is True and f3.updated_at == old_ts, (f3, f3.updated_at)
+    assert f4 is None, f4
+    assert f5 is None, f5
+
+    fan_writes: list[str] = []
+
+    def _on_sql(_conn, _cursor, stmt, *_a):
+        head = stmt.lstrip().upper()
+        if head.startswith(("UPDATE FANS", "INSERT INTO FANS")):
+            fan_writes.append(stmt)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _on_sql)
+    try:
+        res2 = await run_once(aid, "nudge_online", payload={})
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _on_sql)
+    assert res2.get("status") == "ok", res2
+    assert fan_writes == [], fan_writes
+
+
 _harness.run(
     case_the_scan_fills_the_online_fans_list,
     case_a_scan_cut_short_by_its_limit_is_kept_as_partial,
     case_a_failed_scan_writes_nothing,
+    case_online_scan_persists_performers_without_clearing_or_touching_known,
     case_warmup_seeds_no_send,
     case_newly_online_enqueues,
     case_pending_dedup_skips,

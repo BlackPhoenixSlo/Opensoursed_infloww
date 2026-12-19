@@ -97,6 +97,7 @@ function HeaderControls({ actions, translate, rows }: {
   rows: { pref: RowsPref; twoRows: boolean; stacked: boolean; setTwoRows: (on: boolean) => void } | null;
 }) {
   const stacked = rows?.stacked === true;
+  const inSettings = chatTogglesInSettings();
   return (
     <div data-testid="mp-header-controls" data-stacked={stacked}
       className={cn(O.controls, G.right, "ml-auto self-center flex shrink-0 items-center")}>
@@ -105,9 +106,11 @@ function HeaderControls({ actions, translate, rows }: {
       </div>
       {translate}
       <div data-testid="mp-header-toggles"
-        className={stacked ? cn(O.toggleGrid, "grid grid-cols-2 justify-items-center") : cn(G.right, "flex items-center")}>
+        className={stacked
+          ? (inSettings ? cn(O.controlsStacked, "flex flex-col items-center") : cn(O.toggleGrid, "grid grid-cols-2 justify-items-center"))
+          : cn(G.right, "flex items-center")}>
         {rows && <RowsSwitch pref={rows.pref} twoRows={rows.twoRows} setTwoRows={rows.setTwoRows} />}
-        {chatTogglesInSettings() ? <SfwSwitch /> : stacked ? (
+        {inSettings ? <SfwSwitch /> : stacked ? (
           <>
             <RailSwitch />
             <SfwSwitch />

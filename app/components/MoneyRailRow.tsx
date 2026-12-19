@@ -2,6 +2,7 @@
 
 
 import { memo, useSyncExternalStore } from "react";
+import { DollarSign, Tag } from "lucide-react";
 
 import { subscribe } from "@/lib/ageClock";
 import { notificationHref, onNotificationClick } from "@/lib/notificationLink";
@@ -57,53 +58,63 @@ export const Row = memo(function Row({
   const body = (
     <>
       <div className="relative shrink-0">
-        <div className="w-7 h-7 rounded-full bg-bg-elev-1 overflow-hidden grid place-items-center relative">
+        <div className="size-8 rounded-full bg-[var(--inf-list-avatar,var(--color-bg-elev-2))] overflow-hidden grid place-items-center">
           {avatar ? (
             <img src={avatar} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
           ) : (
-            <span className="text-[10px] text-fg-dim">{name.slice(0, 1).toUpperCase()}</span>
+            <span className="text-[12px] font-semibold text-fg">{name.slice(0, 1).toUpperCase()}</span>
           )}
-          <span className="absolute -bottom-1 -right-1 text-[10px]" aria-hidden>
-            {typeKey === "tip" ? "💸" : "💰"}
-          </span>
         </div>
+        <span
+          aria-hidden
+          className={cn(
+            "absolute -bottom-0.5 -right-0.5 size-4 rounded-full grid place-items-center ring-2 ring-[var(--inf-pane,var(--color-panel))] group-hover:ring-[var(--inf-chip,var(--color-bg-elev-1))]",
+            typeKey === "tip"
+              ? "bg-[var(--inf-online,var(--color-ok))] text-[#151515]"
+              : "bg-accent text-white",
+          )}
+        >
+          {typeKey === "tip"
+            ? <DollarSign className="size-2.5" strokeWidth={2.75} />
+            : <Tag className="size-2.5" strokeWidth={2.4} />}
+        </span>
         {user.id != null && <FanOnlineDot accountId={accountId} fanId={user.id} className={ONLINE_DOT_TOP_RIGHT} />}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 leading-snug">
-          <span className="text-[12px] font-medium text-fg truncate flex-1">{name}</span>
+        <div className="flex items-center gap-2 leading-tight">
+          <span className="text-[13px] font-semibold text-fg truncate flex-1">{name}</span>
           {amount && (
-            <span className="text-[12px] font-semibold text-ok shrink-0">{amount}</span>
+            <span className="shrink-0 rounded-[5px] bg-[var(--inf-online,var(--color-ok))]/15 px-1.5 py-0.5 text-[11.5px] font-bold leading-none text-[var(--inf-online,var(--color-ok))] [html[data-theme=light]_&]:bg-[#e8f8f0] [html[data-theme=light]_&]:text-[#157a4c] tabular-nums">
+              {amount}
+            </span>
           )}
         </div>
-        <div className="text-[10px] text-fg-dim mt-0.5 flex items-center gap-1.5">
+        <div className="text-[11px] text-fg-dim mt-1 flex items-center flex-wrap gap-1.5 leading-none">
           <span>{kind}</span>
-          <span>·</span>
-          <MoneyAge accountId={accountId} id={n.id} createdAt={n.createdAt} />
+          <span className="text-muted">·</span>
+          <span className="tabular-nums">
+            <MoneyAge accountId={accountId} id={n.id} createdAt={n.createdAt} />
+          </span>
           {inboxGroup != null && (
-            <>
-              <span>·</span>
-              <span
-                data-inbox-group={inboxGroup}
-                title={`Split Inbox: Inbox ${inboxGroup}`}
-                className="px-1 rounded bg-bg-elev-1 border border-border tabular-nums"
-              >
-                Inbox {inboxGroup}
-              </span>
-            </>
+            <span
+              data-inbox-group={inboxGroup}
+              title={`Split Inbox: Inbox ${inboxGroup}`}
+              className="rounded-[4px] bg-[var(--inf-chip,var(--color-bg-elev-2))] px-1.5 py-0.5 text-[10px] font-medium text-fg-dim tabular-nums"
+            >
+              Inbox {inboxGroup}
+            </span>
           )}
           {accountLabel && (
-            <>
-              <span>·</span>
-              <span className="px-1 rounded bg-bg-elev-1 border border-border">{accountLabel}</span>
-            </>
+            <span className="rounded-[4px] bg-accent/12 px-1.5 py-0.5 text-[10px] font-medium text-[var(--inf-accent-text,var(--color-accent))] truncate max-w-[96px]">
+              {accountLabel}
+            </span>
           )}
         </div>
         {reply && <ReplyLine reply={reply} />}
       </div>
     </>
   );
-  const cls = "px-3 py-2 border-b border-border/60 last:border-b-0 flex items-start gap-2.5 hover:bg-bg-elev-1/40";
+  const cls = "group relative px-3 py-2.5 flex items-start gap-2.5 transition-colors hover:bg-[var(--inf-chip,var(--color-bg-elev-1))] after:absolute after:bottom-0 after:left-[54px] after:right-3 after:h-px after:bg-[var(--inf-rule,var(--color-border))]/55 last:after:hidden";
   if (href) {
     return (
       <a
@@ -124,20 +135,20 @@ export const Row = memo(function Row({
 function ReplyLine({ reply }: { reply: ReplyState }) {
   const { text, outbound, seen, unread, byBot, sendState } = reply;
   const tick = sendState === "failed" ? (
-    <span className="shrink-0 text-err" title="Not sent">failed</span>
+    <span className="shrink-0 px-1 py-px rounded bg-err/15 text-err text-[9.5px] font-semibold" title="Not sent">failed</span>
   ) : sendState === "uncertain" ? (
-    <span className="shrink-0 text-warn" title="Not confirmed">?</span>
+    <span className="shrink-0 text-warn font-semibold" title="Not confirmed">?</span>
   ) : sendState === "pending" ? null : (
     <span
-      className={cn("shrink-0", seen ? "text-info" : "text-fg-dim")}
+      className={cn("shrink-0", seen ? "text-[var(--inf-accent-text,var(--color-info))] font-semibold" : "text-muted")}
       title={seen ? "Seen by the fan" : "Delivered — not opened yet"}
     >
       {seen ? "✓✓" : "✓"}
     </span>
   );
   return (
-    <div className="text-[10px] mt-0.5 flex items-center gap-1.5">
-      <span className="truncate flex-1 text-fg-dim italic" title={text}>
+    <div className="text-[11px] mt-1 flex items-center gap-1.5 leading-snug">
+      <span className="truncate flex-1 text-fg-dim" title={text}>
         {outbound ? (byBot ? "ai: " : "you: ") : ""}
         {text || "—"}
       </span>
@@ -146,21 +157,21 @@ function ReplyLine({ reply }: { reply: ReplyState }) {
           {tick}
           {byBot && (
             <span
-              className="w-2 h-2 rounded-full bg-warn"
+              className="size-2 rounded-full bg-warn ring-2 ring-warn/25"
               title="Only the AI has answered — no human reply yet"
             />
           )}
         </span>
       ) : unread ? (
         <span
-          className="shrink-0 px-1 h-[14px] rounded-full bg-info text-white text-[9px] font-semibold grid place-items-center"
+          className="shrink-0 px-1.5 h-[15px] rounded-full bg-accent text-white text-[9px] font-bold tracking-[0.02em] grid place-items-center"
           title="They messaged you — unread"
         >
           new
         </span>
       ) : (
         <span
-          className="shrink-0 w-2 h-2 rounded-full bg-warn"
+          className="shrink-0 size-2 rounded-full bg-warn ring-2 ring-warn/25"
           title="Read · awaiting your reply"
         />
       )}

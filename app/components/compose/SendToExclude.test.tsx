@@ -47,17 +47,59 @@ describe("SendToExclude", () => {
     expect(screen.getByLabelText("Recently sent within N hours")).toHaveValue("30");
   });
 
-  it.each(["Fans who previously viewed attached media", "Fans with unread messages", "Creators"])(
-    "%s renders disabled and not wired",
-    (name) => {
-      const dispatch = setup();
-      const box = screen.getByRole("checkbox", { name: new RegExp(`^${name}$`) });
-      expect(box).toBeDisabled();
-      expect(box.closest("[title]")).toHaveAttribute("title", "not wired");
-      fireEvent.click(box);
-      expect(dispatch).not.toHaveBeenCalled();
-    },
-  );
+  it("viewed attached media starts unchecked and dispatches excludeViewedMedia", () => {
+    const dispatch = setup();
+    const box = screen.getByRole("checkbox", { name: /^Fans who previously viewed attached media$/ });
+    expect(box).toBeEnabled();
+    expect(box).not.toBeChecked();
+    expect(box.closest("[title='not wired']")).toBeNull();
+    fireEvent.click(box);
+    expect(dispatch).toHaveBeenCalledWith(fieldAction("excludeViewedMedia", true));
+  });
+
+  it("unticking viewed attached media dispatches false", () => {
+    const dispatch = setup({ excludeViewedMedia: true });
+    const box = screen.getByRole("checkbox", { name: /^Fans who previously viewed attached media$/ });
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    expect(dispatch).toHaveBeenCalledWith(fieldAction("excludeViewedMedia", false));
+  });
+
+  it("unread messages starts unchecked and dispatches excludeUnread", () => {
+    const dispatch = setup();
+    const box = screen.getByRole("checkbox", { name: /^Fans with unread messages$/ });
+    expect(box).toBeEnabled();
+    expect(box).not.toBeChecked();
+    expect(box.closest("[title='not wired']")).toBeNull();
+    fireEvent.click(box);
+    expect(dispatch).toHaveBeenCalledWith(fieldAction("excludeUnread", true));
+  });
+
+  it("unticking unread messages dispatches false", () => {
+    const dispatch = setup({ excludeUnread: true });
+    const box = screen.getByRole("checkbox", { name: /^Fans with unread messages$/ });
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    expect(dispatch).toHaveBeenCalledWith(fieldAction("excludeUnread", false));
+  });
+
+  it("creators starts unchecked and dispatches excludeCreators", () => {
+    const dispatch = setup();
+    const box = screen.getByRole("checkbox", { name: /^Creators$/ });
+    expect(box).toBeEnabled();
+    expect(box).not.toBeChecked();
+    expect(box.closest("[title='not wired']")).toBeNull();
+    fireEvent.click(box);
+    expect(dispatch).toHaveBeenCalledWith(fieldAction("excludeCreators", true));
+  });
+
+  it("unticking creators dispatches false", () => {
+    const dispatch = setup({ excludeCreators: true });
+    const box = screen.getByRole("checkbox", { name: /^Creators$/ });
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    expect(dispatch).toHaveBeenCalledWith(fieldAction("excludeCreators", false));
+  });
 
   it.each<[string, string]>([["4", "4"], ["1..5", "1.5"], ["2.5.1", "2.51"]])(
     "messaged-me extra: typing %s dispatches %s", (v, want) => {

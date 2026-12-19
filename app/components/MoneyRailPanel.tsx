@@ -1,7 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { ChevronDown, DollarSign, RefreshCw, Settings, Users } from "lucide-react";
 
+import { InflowwPalette } from "@/components/chat/InflowwPalette";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { useOnScreenLease } from "@/hooks/useViewLease";
@@ -11,13 +13,8 @@ import type { RailSettings, Surface } from "@/lib/moneyRailStorage";
 import { fanInboxGroup } from "@/lib/splitInbox";
 import { Row } from "./MoneyRailRow";
 import { SettingsPanel } from "./MoneyRailSettings";
-import { ROW_H, useRailDock } from "./useRailDock";
+import { ROW_H, railPanelBounds, useRailDock } from "./useRailDock";
 import { distinctPayers, payerIdOf, useMoneyRailFeed } from "./useMoneyRailFeed";
-
-const HEADER_H = 38;
-const SETTINGS_H = 280;
-const VIEWPORT_MARGIN = 12;
-const DEFAULT_EDGE_GAP = 12;
 
 export function MoneyRailPanel({
   surface,
@@ -56,133 +53,155 @@ export function MoneyRailPanel({
 
   const placed = dock.x != null && dock.y != null;
 
-  // chrome height is estimated: measuring needs a post-render pass feeding back into the height it caused
-  const chromeH = HEADER_H + (settingsOpen ? SETTINGS_H : 0);
   const onMessagesPro = surface === "inbox" || surface === "popup";
-  const edgeGap = placed ? dock.y! : onMessagesPro ? 0 : DEFAULT_EDGE_GAP;
-  const room = viewportH - edgeGap - chromeH - VIEWPORT_MARGIN;
+  const { edgeGap, maxPanelH, settingsMaxH } = railPanelBounds({
+    placed,
+    dockY: dock.y,
+    onMessagesPro,
+    viewportH,
+  });
   const wantH = visRows * ROW_H;
-  const bodyH = Math.max(ROW_H, Math.min(wantH, room));
 
-  const placedStyle: React.CSSProperties | undefined = placed
+  const panelStyle: React.CSSProperties | undefined = placed
     ? dock.anchor === "bottom"
-      ? { left: dock.x!, bottom: dock.y!, top: "auto", right: "auto" }
-      : { left: dock.x!, top: dock.y!, bottom: "auto", right: "auto" }
-    : undefined;
+      ? { left: dock.x!, bottom: edgeGap, top: "auto", right: "auto", maxHeight: maxPanelH }
+      : { left: dock.x!, top: edgeGap, bottom: "auto", right: "auto", maxHeight: maxPanelH }
+    : maxPanelH != null
+      ? { maxHeight: maxPanelH }
+      : undefined;
 
   return (
-    <div
-      ref={panelRef}
-      style={placedStyle}
-      className={cn(
-        "fixed z-40 hidden w-[290px] flex-col bg-panel border border-border rounded-lg shadow-xl overflow-hidden",
-        onMessagesPro ? "lg:flex" : "md:flex",
-        !placed && (onMessagesPro ? "bottom-0 left-0 w-100 rounded-none border-l-0 border-b-0 shadow-none" : "bottom-3 right-[88px]"),
-      )}
-    >
+    <InflowwPalette className="contents">
       <div
-        onPointerDown={onHeaderPointerDown}
-        title="Drag to move"
-        className="flex items-center gap-1 pr-2 bg-bg-elev-1/50 border-b border-border cursor-grab active:cursor-grabbing touch-none select-none"
+        ref={panelRef}
+        style={panelStyle}
+        className={cn(
+          "fixed z-40 hidden w-[290px] flex-col overflow-hidden bg-[var(--inf-pane,var(--color-panel))] text-fg border border-[var(--inf-rule,var(--color-border))]",
+          onMessagesPro ? "lg:flex" : "md:flex",
+          !placed && onMessagesPro
+            ? "bottom-0 left-0 w-100 rounded-none border-l-0 border-b-0 shadow-[0_-6px_20px_rgb(0_0_0/0.22)]"
+            : "rounded-[12px] shadow-[0_12px_32px_rgb(0_0_0/0.36)]",
+          !placed && !onMessagesPro && "bottom-3 right-[88px]",
+        )}
       >
-        <button
-          type="button"
-          onClick={toggle}
-          className="flex items-center gap-2 flex-1 min-w-0 px-3 py-2 hover:bg-bg-elev-1 text-left"
-          title={open ? "Collapse" : "Expand"}
-          aria-expanded={open}
-        >
-          <span className="text-[11px] text-fg-dim w-3 shrink-0" aria-hidden>
-            {open ? "⌄" : ">"}
-          </span>
-          <span className="text-[12px] font-medium text-fg flex items-center gap-1.5 truncate">
-            <span aria-hidden>💰</span> Buys &amp; tips
-            <span
-              className={cn(
-                "shrink-0 px-1 min-w-[16px] h-[14px] rounded-full text-[9px] font-semibold grid place-items-center",
-                unseen > 0
-                  ? "bg-ok text-white"
-                  : "bg-bg-elev-1 text-fg-dim border border-border",
-              )}
-              title={
-                unseen > 0
-                  ? `${unseen} new sale${unseen === 1 ? "" : "s"} since you last looked`
-                  : "No new sales since you last looked"
-              }
-            >
-              {unseen}
-            </span>
-            {anyRefreshing && (
-              <span className="text-fg-dim animate-pulse" title="Refreshing…" aria-hidden>↻</span>
-            )}
-          </span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (swallowClick()) return;
-            // a drag released over this button must not also open a group tab
-            void openGroupTabWithSlots(groupSlots);
-          }}
-          disabled={groupSlots.length === 0}
-          className="shrink-0 px-1.5 py-1 rounded text-[11px] text-fg-dim hover:text-fg hover:bg-bg-elev-1 disabled:opacity-40 disabled:hover:bg-transparent"
-          title={`Open the last ${Math.min(groupSlots.length, GROUP_SLOT_CAP)} payers in the group tab (click again to refresh it)`}
-        >
-          <span aria-hidden>👥</span> {groupSlots.length}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (swallowClick()) return;
-            setSettingsOpen((v) => !v);
-          }}
-          className={cn(
-            "shrink-0 px-1.5 py-1 rounded text-[11px] hover:text-fg hover:bg-bg-elev-1",
-            settingsOpen ? "text-fg bg-bg-elev-1" : "text-fg-dim",
-          )}
-          title="Rail settings"
-          aria-expanded={settingsOpen}
-        >
-          <span aria-hidden>⚙</span>
-        </button>
-      </div>
-
-      {settingsOpen && (
-        <SettingsPanel
-          settings={settings}
-          accounts={activeAccounts}
-          onChange={onSettingsChange}
-        />
-      )}
-      {visRows > 0 && (
         <div
-          style={{ maxHeight: bodyH }}
-          className="overflow-y-auto overscroll-contain"
+          onPointerDown={onHeaderPointerDown}
+          title="Drag to move"
+          className="shrink-0 flex items-center gap-1 h-[38px] pr-2 bg-[var(--inf-card,var(--color-bg-elev-1))] border-b border-[var(--inf-rule,var(--color-border))] cursor-grab active:cursor-grabbing touch-none select-none"
         >
-          {anyLoading && merged.length === 0 && (
-            <div className="px-3 py-2.5 text-[11px] text-fg-dim">Loading…</div>
-          )}
-          {merged.length === 0 && !anyLoading && (
-            <div className="px-3 py-2.5 text-[11px] text-fg-dim">
-              No recent purchases or tips.
-            </div>
-          )}
-          {merged.map((m, i) => {
-            const fanId = payerIdOf(m);
-            const key = `${m.accountId}:${m.n.id ?? i}`;
-            return (
-              <Row
-                key={key}
-                leaseRef={track(m.accountId, key)}
-                m={m}
-                accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
-                inboxGroup={fanInboxGroup(fanId, splitConfigs.get(m.accountId))}
-                reply={fanId ? (replyStates.get(`${m.accountId}:${fanId}`) ?? null) : null}
-              />
-            );
-          })}
+          <button
+            type="button"
+            onClick={toggle}
+            className="flex items-center gap-2 flex-1 min-w-0 h-full px-3 hover:bg-[var(--inf-chip-hover,var(--color-bg-elev-2))]/60 text-left transition-colors"
+            title={open ? "Collapse" : "Expand"}
+            aria-expanded={open}
+          >
+            <ChevronDown
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0 text-fg-dim transition-transform duration-150",
+                !open && "-rotate-90",
+              )}
+            />
+            <span
+              aria-hidden
+              className="size-5 shrink-0 rounded-[6px] bg-[var(--inf-online,var(--color-ok))]/15 grid place-items-center text-[var(--inf-online,var(--color-ok))] [html[data-theme=light]_&]:bg-[#e8f8f0] [html[data-theme=light]_&]:text-[#157a4c]"
+            >
+              <DollarSign className="size-3" strokeWidth={2.5} />
+            </span>
+            <span className="text-[13px] font-semibold tracking-[-0.01em] text-fg flex items-center gap-1.5 min-w-0">
+              <span className="truncate">Buys &amp; tips</span>
+              <span
+                className={cn(
+                  "shrink-0 px-1.5 min-w-[18px] h-[16px] rounded-full text-[10px] font-bold leading-none tabular-nums grid place-items-center",
+                  unseen > 0
+                    ? "bg-[var(--inf-online,var(--color-ok))] text-[#151515]"
+                    : "bg-[var(--inf-chip,var(--color-bg-elev-2))] text-fg-dim border border-[var(--inf-card-border,var(--color-border))]",
+                )}
+                title={
+                  unseen > 0
+                    ? `${unseen} new sale${unseen === 1 ? "" : "s"} since you last looked`
+                    : "No new sales since you last looked"
+                }
+              >
+                {unseen}
+              </span>
+              {anyRefreshing && (
+                <RefreshCw className="size-3 shrink-0 text-fg-dim animate-spin" aria-hidden />
+              )}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (swallowClick()) return;
+              // a drag released over this button must not also open a group tab
+              void openGroupTabWithSlots(groupSlots);
+            }}
+            disabled={groupSlots.length === 0}
+            className="shrink-0 inline-flex items-center gap-1 h-[26px] px-2 rounded-[7px] text-[11px] font-medium tabular-nums text-fg-dim hover:text-fg hover:bg-[var(--inf-chip-hover,var(--color-bg-elev-2))] disabled:opacity-35 disabled:hover:bg-transparent transition-colors"
+            title={`Open the last ${Math.min(groupSlots.length, GROUP_SLOT_CAP)} payers in the group tab (click again to refresh it)`}
+          >
+            <Users aria-hidden className="size-3.5" />
+            <span>{groupSlots.length}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (swallowClick()) return;
+              setSettingsOpen((v) => !v);
+            }}
+            className={cn(
+              "shrink-0 size-[26px] grid place-items-center rounded-[7px] transition-colors",
+              settingsOpen
+                ? "bg-accent/15 text-[var(--inf-accent-text,var(--color-accent))]"
+                : "text-fg-dim hover:text-fg hover:bg-[var(--inf-chip-hover,var(--color-bg-elev-2))]",
+            )}
+            title="Rail settings"
+            aria-expanded={settingsOpen}
+          >
+            <Settings aria-hidden className="size-3.5" />
+          </button>
         </div>
-      )}
-    </div>
+
+        {settingsOpen && (
+          <SettingsPanel
+            settings={settings}
+            accounts={activeAccounts}
+            onChange={onSettingsChange}
+            maxHeight={settingsMaxH}
+          />
+        )}
+        {visRows > 0 && (
+          <div
+            style={{ maxHeight: wantH }}
+            className="min-h-0 overflow-y-auto overscroll-contain"
+          >
+            {anyLoading && merged.length === 0 && (
+              <div className="px-3 py-3 text-[12px] text-fg-dim">Loading…</div>
+            )}
+            {merged.length === 0 && !anyLoading && (
+              <div className="px-3 py-3 text-[12px] text-fg-dim">
+                No recent purchases or tips.
+              </div>
+            )}
+            {merged.map((m, i) => {
+              const fanId = payerIdOf(m);
+              const key = `${m.accountId}:${m.n.id ?? i}`;
+              return (
+                <Row
+                  key={key}
+                  leaseRef={track(m.accountId, key)}
+                  m={m}
+                  accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
+                  inboxGroup={fanInboxGroup(fanId, splitConfigs.get(m.accountId))}
+                  reply={fanId ? (replyStates.get(`${m.accountId}:${fanId}`) ?? null) : null}
+                />
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </InflowwPalette>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useReducer, useState } from "react";
+import { useId, useReducer, useState } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, Clock } from "lucide-react";
 
@@ -8,6 +8,8 @@ import { IfButton, IfCard, IfHelp, IfModal, IfTabs } from "@/components/ui/inflo
 import { IF_FIELD, Listbox } from "@/components/ui/ifSelect";
 import { IfCalendar, IfTimeColumn } from "@/components/ui/IfCalendar";
 import { minuteOptions } from "@/components/ui/ifDateValue";
+import { ExtraTag } from "@/components/ui/primitives";
+import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { isFutureSchedule } from "@/lib/scheduleHistory";
 import { cn } from "@/lib/utils";
 
@@ -15,10 +17,11 @@ import {
   canSubmit, customDateReducer, dateTabLabel, initCustomDate, scheduleLabel, timeTabLabel, toSchedule,
   type DateTab,
 } from "./customDate";
-import { NumField } from "./NumField";
+import { numeric } from "./NumField";
 import { ScheduleClear, SchedulePredictionChip, useSchedulePrediction } from "./ScheduleField";
 
 const HOURS = Array.from({ length: 12 }, (_, i) => i + 1);
+const UNSEND_PRESETS = [2, 6, 12, 24] as const;
 
 type Mode = "now" | "custom";
 
@@ -73,10 +76,7 @@ export function SchedulingCard({
     >
       {showPicker && blocked && <IfHelp className="mt-2">{blocked}</IfHelp>}
       {mode === "now" && canUnsend && (
-        <div className="mt-4">
-          <NumField label="Auto-unsend this broadcast after" suffix="N hrs" value={unsendAfterHours}
-            onChange={onUnsendAfterHours} placeholder="leave blank to keep it" extra={labelExtras} />
-        </div>
+        <AutoUnsendRow value={unsendAfterHours} onChange={onUnsendAfterHours} extra={labelExtras} />
       )}
       {open && createPortal(
         <CustomDateModal
@@ -88,6 +88,71 @@ export function SchedulingCard({
         document.body,
       )}
     </IfCard>
+  );
+}
+
+function AutoUnsendRow({
+  value, onChange, extra,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  extra: boolean;
+}) {
+  const id = useId();
+  return (
+    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border pt-3.5">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <label
+          htmlFor={id}
+          title={extra ? EXTRA_LABEL : undefined}
+          className="inline-flex items-center gap-1.5 text-[14px] font-medium text-fg"
+        >
+          Auto-unsend after
+          {extra && <ExtraTag />}
+        </label>
+        <span className="text-[12px] text-muted">Leave blank to keep</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Auto-unsend presets" className="inline-flex items-center gap-1">
+          {UNSEND_PRESETS.map((h) => {
+            const active = value === String(h);
+            return (
+              <button
+                key={h}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onChange(active ? "" : String(h))}
+                className={cn(
+                  "h-8 rounded-md border px-2.5 text-[13px] tabular-nums transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                  active
+                    ? "border-accent bg-accent/15 text-accent"
+                    : "border-border bg-bg text-fg-dim hover:border-accent hover:text-fg",
+                )}
+              >
+                {h}h
+              </button>
+            );
+          })}
+        </div>
+        <span className={cn(IF_FIELD, "inline-flex h-8 w-24 items-center gap-1 px-2.5 focus-within:border-accent")}>
+          <input
+            id={id}
+            type="text"
+            inputMode="decimal"
+            value={value}
+            onChange={(e) => onChange(numeric(e.target.value))}
+            placeholder="Off"
+            className="h-full w-full min-w-0 bg-transparent text-right text-[14px] tabular-nums text-fg outline-none placeholder:text-muted max-md:text-base"
+          />
+          <span className="shrink-0 select-none text-[12px] text-muted">hrs</span>
+        </span>
+        {value && (
+          <IfButton variant="link" onClick={() => onChange("")} title="Keep broadcast (don't auto-unsend)">
+            Clear
+          </IfButton>
+        )}
+      </div>
+    </div>
   );
 }
 

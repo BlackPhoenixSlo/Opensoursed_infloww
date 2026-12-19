@@ -3,6 +3,7 @@
 
 import { useEffect } from "react";
 import { useQueryClient, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { ensureMassQueueListening } from "@/hooks/massQueueStore";
 import {
   applyReadFlip, applyRestrictFlip, decodeChatsKey, freshestFanRow, isUnreadList, keyHoldsAccount, parseReadFlip,
   parseRestrictFlip, patchChatCaches, pendingChatPages, type ChatPages, type ReadFlip, type RestrictFlip,
@@ -182,6 +183,7 @@ export function useAccountStateEvents(): void {
   const principalId = usePrincipalId();
   const roster = useRosterRef();
   useEffect(() => {
+    ensureMassQueueListening();
     dispatchRosterBumps(qc, { type: "reset" });
     const offs = [
       eventBus.on("creator_refreshed", (e: EventEnvelope) => {

@@ -16,7 +16,6 @@ from attribution import (
 import automation_executor as ax
 from automation_registry import register
 from automations import send_mass_decide as smd
-from automations._pools import int_list
 from of_client import proxy_refused
 import platforms
 import send_ops
@@ -280,7 +279,7 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
         list_members = await _members_of_lists(s, list_ids)
         exclude_members = await _members_of_lists(s, exclude_list_ids)
         opener_media: list[int] = []
-        if funnel is not None and not int_list(payload.get("media_files")):
+        if funnel is not None and not smd.media_files_of(payload):
             opener_media, _ = await _opener_media(funnel.id, account_id, s)
     included, excluded = smd.seed(payload, list_members, exclude_members)
     if attr_kind != "send_mass_message" or ax.current_rule_id() is not None:
@@ -293,12 +292,22 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
         MASSDMEXCLUDE_LIST,
         resolve_mass_audience,
         resolve_window_hours,
+        vault_media_ids,
     )
     # Contact-guard windows are default-on (absent: 6 h outbound / 2 h inbound, explicit 0 = off) so a blast that forgets them cannot re-touch a fan just messaged.
     out_h = resolve_window_hours(
         payload.get("exclude_replied_hours"), BROADCAST_DEFAULT_OUTBOUND_H)
     in_h = resolve_window_hours(
         payload.get("exclude_inbound_hours"), BROADCAST_DEFAULT_INBOUND_H)
+    viewed_media = (
+        vault_media_ids(smd.media_files_of(payload, funnel=funnel, opener_media=opener_media))
+        if payload.get("exclude_viewed_media") else None
+    )
+    open_audience = bool(
+        payload.get("user_lists")
+        or payload.get("online_only")
+        or (isinstance(payload.get("filters"), dict) and payload.get("filters"))
+    )
     if dry:
         excluded = [*excluded, *sorted(await _pending_send_ids_but_dry(account_id))]
 
@@ -313,6 +322,10 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
             exclude_inbound_hours=in_h or None,
             exclude_last_chat_hours=payload.get("exclude_last_chat_hours"),
             exclude_funnel_responders=funnel.id if funnel else None,
+            exclude_viewed_media_ids=viewed_media,
+            exclude_unread=bool(payload.get("exclude_unread")),
+            exclude_creators=bool(payload.get("exclude_creators")),
+            open_audience=open_audience,
             unread_limit=payload.get("unread_limit"),
             exclude_list_name=MASSDMEXCLUDE_LIST,
             exclude_pending_sends=not dry,

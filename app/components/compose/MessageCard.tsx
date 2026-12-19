@@ -139,9 +139,8 @@ export function MessageCard({
           </div>
           {tags && (
             <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[14px] text-fg">Tag other Creator(s)</span>
-                <TagCreatorsPicker accountId={accountId} selected={tags.selected} onChange={tags.onChange} addLabel="Add Creator" />
+              <div className="flex flex-wrap items-center gap-2">
+                <TagCreatorsPicker accountId={accountId} selected={tags.selected} onChange={tags.onChange} addLabel="Tag creator" />
               </div>
               <TaggedCreatorChips selected={tags.selected} onChange={tags.onChange} />
             </div>

@@ -130,15 +130,19 @@ async def _touch_fan_from_event(account_id: Any, payload: Any) -> None:
     if blob is None:
         return
     fan_id, fields = blob
+    aid = str(account_id)
+    if str(fan_id) == aid:
+        fields = {k: v for k, v in fields.items() if k != "is_performer"}
+        if not fields:
+            return
 
     async with get_session() as s:
         row = (await s.execute(
             select(*(getattr(Fan, k) for k in fields))
-            .where(Fan.account_id == str(account_id), Fan.fan_id == fan_id)
+            .where(Fan.account_id == aid, Fan.fan_id == fan_id)
         )).first()
     if row is None or all(v == cur for v, cur in zip(fields.values(), row)):
         return
-    aid = str(account_id)
     await of_writer.write(_touch_fans, (aid, fan_id, fields), key=("touch", aid, fan_id))
 
 
@@ -147,6 +151,10 @@ async def _touch_fans(conn, items: list) -> list:
     fields: dict[str, Any] = {}
     for _a, _f, f in items:
         fields.update(f)
+    if str(fan_id) == str(aid):
+        fields.pop("is_performer", None)
+        if not fields:
+            return [None] * len(items)
     await conn.execute(
         update(Fan)
         .where(Fan.account_id == aid, Fan.fan_id == fan_id,

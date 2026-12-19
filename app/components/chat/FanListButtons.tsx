@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Users } from "lucide-react";
 
 import { NotificationBell, type OpenNotificationFan } from "@/components/NotificationBell";
-import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
+import CreateMessage from "@/components/growth/CreateMessagePopUp";
 import { useScope } from "@/contexts/ScopeContext";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { useCanOrFallback } from "@/hooks/useCan";
@@ -90,7 +90,12 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
         </div>
         <NotificationBell variant="messages-pro" onOpenFan={onOpenFan} classNames={BELL} />
         {shown === "compose" && creatorId && canMessageAll && (
-          <LazyMassMessageComposer preset={{ onlineOnly: true }} forcedAccountId={creatorId} onClose={() => setShown(null)} />
+          <CreateMessage
+            open
+            accountId={creatorId}
+            initialView={{ mode: "standard", preset: { onlineOnly: true } }}
+            onClose={() => setShown(null)}
+          />
         )}
       </div>
     </div>

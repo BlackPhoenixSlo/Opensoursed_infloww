@@ -81,8 +81,10 @@ def page_all(fetch):
     return page_all_checked(fetch)[0]
 
 
-def ids_from_pages(fetch, **paging) -> tuple[set[int], bool]:
+def ids_from_pages(fetch, *, rows_out: list[dict] | None = None, **paging) -> tuple[set[int], bool]:
     rows, truncated = page_all_checked(fetch, **paging)
+    if rows_out is not None:
+        rows_out.extend(rows)
     return int_ids(rows), truncated
 
 
@@ -234,9 +236,11 @@ def batch_add_users(client, list_id: int, uids: list[int], *,
     return confirmed, fallback
 
 
-def _one_page_member_ids(client, list_id, page: int) -> tuple[set[int], bool]:
+def _one_page_member_ids(client, list_id, page: int, *, rows_out: list[dict] | None = None) -> tuple[set[int], bool]:
     r = client.list_users_in(list_id, limit=page, offset=0)
     items = page_items(r)
+    if rows_out is not None:
+        rows_out.extend(it for it in items if isinstance(it, dict))
     got = [_valid_id(it) for it in items]
     ids = {i for i in got if i is not None}
     complete = isinstance(r, dict) and r.get("hasMore") is False and None not in got
@@ -258,11 +262,12 @@ def list_audience(client, list_id, *, list_page: int | None,
 
 
 def list_member_ids(client, list_id, *, list_page: int | None,
-                    stats: dict | None = None, **paging) -> tuple[set[int], bool]:
+                    stats: dict | None = None, rows_out: list[dict] | None = None,
+                    **paging) -> tuple[set[int], bool]:
     if list_page is not None:
         if stats is not None:
             stats["single_page"] = True
-        return _one_page_member_ids(client, list_id, list_page)
+        return _one_page_member_ids(client, list_id, list_page, rows_out=rows_out)
     pages: list = []
     calls = 0
     non_empty = 0
@@ -281,13 +286,18 @@ def list_member_ids(client, list_id, *, list_page: int | None,
             non_empty += 1
         pages[:] = [*pages[-1:], [it.get("id") for it in items if isinstance(it, dict)]]
         return r
-    ids, incomplete = ids_from_pages(fetch, **paging)
+    ids, incomplete = ids_from_pages(fetch, rows_out=rows_out, **paging)
     # OF answers an offset past a list's end with its last page again, not an empty one (measured).
     tail_repeat = (len(pages) == 2 and any(i is not None for i in pages[1])
                    and pages[0] == pages[1])
-    if incomplete and tail_repeat and list_size(client, list_id) == len(ids):
-        log.info("list_member_ids list=%s: all %d members read (usersCount) — complete", list_id, len(ids))
-        incomplete = False
+    if incomplete and tail_repeat:
+        count = list_size(client, list_id)
+        if count == len(ids):
+            log.info("list_member_ids list=%s: all %d members read (usersCount) — complete", list_id, len(ids))
+            incomplete = False
+        else:
+            log.warning("list_member_ids list=%s: tail repeat with usersCount=%s != %d read — staying incomplete",
+                        list_id, count, len(ids))
     if stats is not None:
         bare_short = (
             not first_is_dict
@@ -312,17 +322,22 @@ class ListLookupIncomplete(RuntimeError):
     pass
 
 
-def find_list_id(client, name: str) -> int | None:
+def find_list(client, name: str) -> dict | None:
     # A name missing from an INCOMPLETE read raises: a find-or-create caller that took it as absent would create a duplicate list.
     rows, incomplete = page_all_checked(
         lambda off: client.get_lists(limit=LIST_PAGE, offset=off))
-    lid = next((it.get("id") for it in rows if (it.get("name") or "") == name), None)
-    if lid is not None:
-        return int(lid)
+    row = next((it for it in rows if (it.get("name") or "") == name and it.get("id") is not None), None)
+    if row is not None:
+        return row
     if incomplete:
         raise ListLookupIncomplete(
             f"OF lists read incomplete ({len(rows)} read), no {name!r} among them")
     return None
+
+
+def find_list_id(client, name: str) -> int | None:
+    row = find_list(client, name)
+    return None if row is None else int(row["id"])
 
 
 # /schedules honours the publishDate range but ignores offset/limit and sends no hasMore/total: walk date chunks, never offset pages.

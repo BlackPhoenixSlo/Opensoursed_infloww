@@ -62,6 +62,10 @@ def dm(aid) -> dict:
     return {"api2_chat_message": {"id": 1, "fromUser": {"id": 7}}, "__account_id": aid}
 
 
+def queue_ev(aid, kind: str = "chat_queue_update") -> dict:
+    return {kind: {"id": 7, "total": 42, "pending": 5}, "__account_id": aid}
+
+
 def chat_tip(aid, fan=7) -> dict:
     return {"api2_chat_message": {"id": 1, "isTip": True, "tipAmount": 5, "fromUser": {"id": fan}}, "__account_id": aid}
 
@@ -104,6 +108,15 @@ def chat_tip(aid, fan=7) -> dict:
     (f"model:{A}", MINE, {"chat_typing": {"fan_id": 7}, "__account_id": B}, False),
     (f"model:{A}", MINE, dm(A), True),
     (f"model:{A}", MINE, warmed(A), True),
+    (f"model:{A}", MINE, queue_ev(B, "chat_queue_update"), True),
+    (f"model:{A}", MINE, queue_ev(B, "chat_queue_finish"), True),
+    (f"model:{A}", MINE, queue_ev(C, "chat_queue_update"), False),
+    (f"model:{A}", None, queue_ev(B, "chat_queue_update"), False),
+    ("badges", MINE, queue_ev(B, "chat_queue_update"), True),
+    ("badges", MINE, queue_ev(B, "chat_queue_finish"), True),
+    ("badges", MINE, queue_ev(C, "chat_queue_update"), False),
+    ("money", MINE, queue_ev(A, "chat_queue_update"), False),
+    ("money", MINE, queue_ev(A, "chat_queue_finish"), False),
     ("all", MINE, warmed(B), True),
     ("all", MINE, warmed(C), False),
     ("all", None, warmed(C), True),
@@ -178,7 +191,7 @@ def test_types():
     assert "creator_warmed" in ed.SSE_TYPES and "creator_refreshed" in ed.SSE_TYPES
     assert ed.ANY_SCOPE_TYPES == frozenset({"creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
                                          "chat_responded", "transaction_recorded", "purchase_notified", "toasts",
-                                         "chat_bumped", "notif_counts_changed"})
+                                         "chat_bumped", "notif_counts_changed", "chat_queue_update", "chat_queue_finish"})
     assert ed.ANY_SCOPE_TYPES <= ed.SSE_TYPES
     assert not (ed.ANY_SCOPE_TYPES & ed.STATE_TYPES)
 

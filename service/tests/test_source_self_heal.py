@@ -153,6 +153,52 @@ async def case_unmute_clears_skip_on_fast_skip_scrape():
     assert await _source_of(556) is None, "fast-skip minted a fans row"
 
 
+async def case_upsert_fan_identity_resolves_performer_across_identities_and_never_clears():
+    fid_a, fid_b = 601, 602
+    await _seed_fan(fid_a, "onlyfans")
+    await _seed_fan(fid_b, "onlyfans")
+    async with get_session() as s:
+        await _upsert_fan_identity(
+            s, ACCT, fid_a, OWN,
+            {"id": fid_a},
+            [
+                {"fromUser": {"id": int(OWN), "isPerformer": True}},
+                {"fromUser": {"id": fid_a}},
+                {"fromUser": {"id": fid_a, "isPerformer": True}},
+            ],
+            last_in_at=None, last_out_at=None,
+        )
+        await _upsert_fan_identity(
+            s, ACCT, fid_b, OWN,
+            None,
+            [
+                {"fromUser": {"id": fid_b, "username": "first"}},
+                {"fromUser": {"id": fid_b, "isPerformer": True}},
+            ],
+            last_in_at=None, last_out_at=None,
+        )
+        await s.commit()
+    async with get_session() as s:
+        assert (await s.get(Fan, (ACCT, fid_a))).is_performer is True
+        assert (await s.get(Fan, (ACCT, fid_b))).is_performer is True
+        await _upsert_fan_identity(
+            s, ACCT, fid_a, OWN,
+            {"id": fid_a, "isPerformer": False},
+            [{"fromUser": {"id": fid_a, "isPerformer": False}}],
+            last_in_at=None, last_out_at=None,
+        )
+        await _upsert_fan_identity(
+            s, ACCT, int(OWN), OWN,
+            {"isPerformer": True},
+            [],
+            last_in_at=None, last_out_at=None,
+        )
+        await s.commit()
+    async with get_session() as s:
+        assert (await s.get(Fan, (ACCT, fid_a))).is_performer is True
+        assert (await s.get(Fan, (ACCT, int(OWN)))).is_performer is False
+
+
 _harness.run(
     case_classify_source_unit,
     case_self_heal_set_only_when_flag_present,
@@ -161,4 +207,5 @@ _harness.run(
     case_subscribed_on_heals_stale_creator_label,
     case_no_flag_leaves_source_untouched,
     case_unmute_clears_skip_on_fast_skip_scrape,
+    case_upsert_fan_identity_resolves_performer_across_identities_and_never_clears,
 )

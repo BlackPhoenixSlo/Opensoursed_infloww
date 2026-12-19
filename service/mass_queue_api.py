@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 import mass_queue_decide
 import platforms
@@ -208,7 +208,7 @@ class _MassScheduleBody(BaseModel):
     excluded_user_lists: list[str] = Field(default_factory=list, description="List ids/names to exclude from the audience")
     price: float = Field(0, ge=0)
     locked_text: bool = False
-    media_files: list[int | dict] = Field(default_factory=list)
+    media_files: list[Annotated[int, Field(gt=0)] | dict] = Field(default_factory=list)
     previews: list[int] = Field(default_factory=list)
     tagged_users: list[int] = Field(default_factory=list)
     giphy_id: str | None = Field(
@@ -229,6 +229,9 @@ class _MassScheduleBody(BaseModel):
     exclude_inbound_hours: float | None = Field(
         None, gt=0, description="Exclude fans who messaged us (inbound) in the last N hours",
     )
+    exclude_viewed_media: bool = False
+    exclude_unread: bool = False
+    exclude_creators: bool = False
     unread_limit: int | None = Field(
         None, gt=0, le=1000, description="Target up to N fans with unread messages",
     )
@@ -246,6 +249,15 @@ class _MassScheduleBody(BaseModel):
         False, description="422 (nothing sent) when no list and no fan id is left after the guards",
     )
 
+    @field_validator("media_files", mode="before")
+    @classmethod
+    def _reject_bool_media_files(cls, v: Any) -> Any:
+        if isinstance(v, list):
+            for item in v:
+                if isinstance(item, bool):
+                    raise ValueError("media_files items must not be booleans")
+        return v
+
     def is_later(self) -> bool:
         return bool(self.scheduled_date or self.save_for_later)
 
@@ -254,10 +266,18 @@ class _MassScheduleBody(BaseModel):
                     or self.subscribed_over_days or self.expired_over_days)
 
 
+_MASS_DIGEST_OMIT_FALSE = ("exclude_viewed_media", "exclude_unread", "exclude_creators")
+
+
+def _mass_digest_body(body: _MassScheduleBody) -> dict[str, Any]:
+    return body.model_dump(exclude={k for k in _MASS_DIGEST_OMIT_FALSE if not getattr(body, k)})
+
+
 async def _resolve_audience(aid: str, body: _MassScheduleBody) -> dict:
-    from audiences import MASSDMEXCLUDE_LIST, AudienceUnknown, resolve_mass_audience
+    from audiences import MASSDMEXCLUDE_LIST, AudienceUnknown, resolve_mass_audience, vault_media_ids
     thresholds = body.has_thresholds()
     online_now = bool(body.online_only or (body.filters or {}).get("online"))
+    open_audience = not thresholds and bool(body.user_lists or body.online_only or body.filters)
     try:
         return await resolve_mass_audience(
             aid,
@@ -268,6 +288,10 @@ async def _resolve_audience(aid: str, body: _MassScheduleBody) -> dict:
             exclude_replied_hours=body.exclude_replied_hours,
             exclude_inbound_hours=body.exclude_inbound_hours,
             exclude_funnel_responders=body.funnel_id,
+            exclude_viewed_media_ids=vault_media_ids(body.media_files) if body.exclude_viewed_media else None,
+            exclude_unread=body.exclude_unread,
+            exclude_creators=body.exclude_creators,
+            open_audience=open_audience,
             unread_limit=body.unread_limit,
             exclude_list_name=MASSDMEXCLUDE_LIST,
             min_spent_cents=round(body.min_total_spent * 100) if body.min_total_spent else None,
@@ -357,7 +381,7 @@ async def of_send_or_schedule_mass(
         import accounts
         platform = accounts.get_platform(aid)
         op = send_ops.op_id(platform, aid, kind, "mass", anchor or uuid4().hex, send_ops.part(request.headers))
-        dig = send_ops.digest(body.model_dump() if wire is None else wire)
+        dig = send_ops.digest(_mass_digest_body(body) if wire is None else wire)
         if list_broadcast:
             if anchor and (replay := send_ops.completed(aid, op, dig)):
                 return send_ops.manual_json(replay.result)
@@ -700,3 +724,81 @@ async def of_cancel_scheduled(request: Request, queue_id: int,
     except Exception as e:
         log.warning("queue unsend mirror flip failed queue_id=%s: %s", queue_id, e)
     return resp
+
+
+_COMPOSER_SETTINGS_MAX_BYTES = 16 * 1024
+_ComposerKind = Literal["standard", "priority"]
+
+
+class _ComposerSettingsBody(BaseModel):
+    kind: _ComposerKind
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/admin/mass-composer-settings")
+async def get_mass_composer_settings(
+    request: Request,
+    kind: _ComposerKind = Query(...),
+    account_id: str | None = Query(None),
+):
+    import json
+    from auth import assert_account_owned
+    from db.engine import get_session
+    from db.models import MassComposerSetting
+
+    aid = (account_id or request.headers.get("x-account-id") or "").strip()
+    if not aid:
+        raise HTTPException(400, {"error": "account_id_required"})
+    assert_account_owned(aid)
+    async with get_session() as s:
+        row = await s.get(MassComposerSetting, (aid, kind))
+    if row is None:
+        return {"account_id": aid, "kind": kind, "settings": None, "updated_at": None}
+    try:
+        parsed = json.loads(row.settings_json)
+        if not isinstance(parsed, dict):
+            parsed = None
+    except ValueError:
+        parsed = None
+    return {
+        "account_id": aid,
+        "kind": kind,
+        "settings": parsed,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+@router.put("/admin/mass-composer-settings")
+async def put_mass_composer_settings(
+    request: Request,
+    body: _ComposerSettingsBody = Body(...),
+    account_id: str | None = Query(None),
+):
+    import json
+    from auth import assert_account_owned
+    from db.engine import get_session
+    from db.models import MassComposerSetting
+
+    aid = (account_id or request.headers.get("x-account-id") or "").strip()
+    if not aid:
+        raise HTTPException(400, {"error": "account_id_required"})
+    assert_account_owned(aid)
+    raw = json.dumps(body.settings, separators=(",", ":"))
+    if len(raw.encode("utf-8")) > _COMPOSER_SETTINGS_MAX_BYTES:
+        raise HTTPException(422, "Settings payload too large")
+    now = datetime.utcnow()
+    async with get_session() as s:
+        row = await s.get(MassComposerSetting, (aid, body.kind))
+        if row is None:
+            row = MassComposerSetting(account_id=aid, kind=body.kind, settings_json=raw, updated_at=now)
+            s.add(row)
+        else:
+            row.settings_json = raw
+            row.updated_at = now
+        await s.commit()
+    return {
+        "account_id": aid,
+        "kind": body.kind,
+        "settings": body.settings,
+        "updated_at": now.isoformat(),
+    }

@@ -1,4 +1,4 @@
-{"openapi_sha1": "79013045e562a9cece53bc31cfe27081e30f9502",
+{"openapi_sha1": "b7ab55c1548e7bcf3900792344fc19d6baff0ba5",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -688,6 +688,8 @@
   ["GET", "/api/of/v2/messages/queue/{queue_id:int}", "of_queued_message"],
   ["PUT", "/api/of/v2/messages/queue/{queue_id:int}", "of_edit_queued_message"],
   ["DELETE", "/api/of/v2/messages/queue/{queue_id}", "of_cancel_scheduled"],
+  ["GET", "/admin/mass-composer-settings", "get_mass_composer_settings"],
+  ["PUT", "/admin/mass-composer-settings", "put_mass_composer_settings"],
   ["POST", "/api/of/v2/posts", "of_create_post"],
   ["PUT", "/api/of/v2/posts/{post_id}", "of_edit_post"],
   ["PUT", "/api/of/v2/queue/posts/{post_id}", "of_save_queued_post"],

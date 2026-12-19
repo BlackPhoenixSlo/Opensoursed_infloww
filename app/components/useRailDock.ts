@@ -8,6 +8,29 @@ import { DEFAULT_DOCK, readDock, writeDock, type DockState, type Surface } from 
 
 const PANEL_W = 290;
 export const ROW_H = 68;
+export const HEADER_H = 38;
+export const SNAP_CORNER_PX = 64;
+const VIEWPORT_MARGIN = 12;
+const DEFAULT_EDGE_GAP = 12;
+
+export function railPanelBounds({
+  placed,
+  dockY,
+  onMessagesPro,
+  viewportH,
+}: {
+  placed: boolean;
+  dockY: number | null;
+  onMessagesPro: boolean;
+  viewportH: number;
+}): { edgeGap: number; maxPanelH: number | undefined; settingsMaxH: number | undefined } {
+  const rawGap = placed ? dockY! : onMessagesPro ? 0 : DEFAULT_EDGE_GAP;
+  if (viewportH <= 0) return { edgeGap: Math.max(0, rawGap), maxPanelH: undefined, settingsMaxH: undefined };
+  const maxGap = Math.max(0, viewportH - HEADER_H - VIEWPORT_MARGIN);
+  const edgeGap = Math.max(0, Math.min(rawGap, maxGap));
+  const maxPanelH = Math.max(HEADER_H, viewportH - edgeGap - VIEWPORT_MARGIN);
+  return { edgeGap, maxPanelH, settingsMaxH: Math.max(0, maxPanelH - HEADER_H) };
+}
 
 export function anchorFor(top: number, height: number, viewportH: number): "top" | "bottom" {
   return top + height / 2 > viewportH / 2 ? "bottom" : "top";
@@ -37,7 +60,7 @@ export const initialRailDock: RailDockState = { dock: DEFAULT_DOCK, viewportH: 0
 export type RailDockAction =
   | { type: "load"; dock: DockState; viewportH: number }
   | { type: "dragMove"; x: number; y: number; panelH: number; viewportW: number; viewportH: number }
-  | { type: "drop"; rect: { top: number; bottom: number; height: number } | null; viewportH: number }
+  | { type: "drop"; rect: { left: number; top: number; bottom: number; height: number } | null; viewportH: number; snapBottomLeft?: boolean }
   | { type: "resize"; viewportW: number; viewportH: number; panelH: number }
   | { type: "toggle" };
 
@@ -53,12 +76,16 @@ export function railDockReducer(state: RailDockState, a: RailDockAction): RailDo
     case "drop": {
       let dock = state.dock;
       if (a.rect) {
+        const bottomGap = a.viewportH - a.rect.bottom;
+        if (a.snapBottomLeft && a.rect.left <= SNAP_CORNER_PX && bottomGap <= SNAP_CORNER_PX) {
+          return { ...state, dock: { ...dock, x: null, y: null, anchor: "bottom" }, saves: state.saves + 1 };
+        }
         const anchor = anchorFor(a.rect.top, a.rect.height, a.viewportH);
         dock = {
           ...dock,
           anchor,
           y: anchor === "bottom"
-            ? Math.max(0, a.viewportH - a.rect.bottom)
+            ? Math.max(0, bottomGap)
             : Math.max(0, a.rect.top),
         };
       }
@@ -115,8 +142,9 @@ export function useRailDock(surface: Surface) {
       const r = panelRef.current?.getBoundingClientRect();
       dispatch({
         type: "drop",
-        rect: r ? { top: r.top, bottom: r.bottom, height: r.height } : null,
+        rect: r ? { left: r.left, top: r.top, bottom: r.bottom, height: r.height } : null,
         viewportH: window.innerHeight,
+        snapBottomLeft: surface === "inbox" || surface === "popup",
       });
     },
   });

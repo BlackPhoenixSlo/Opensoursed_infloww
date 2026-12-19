@@ -17,28 +17,48 @@ log = logging.getLogger("of-relay.automation.common")
 
 _FACTS_NOTE_MAX = 200
 
+DEFAULT_FAN_NOTE = "Recent:\nIntr:\nJob:\nRel:\nKinks:"
+
+NOTE_LABEL_FACTS: dict[str, str] = {
+    "recent": "recent_events", "recent events": "recent_events",
+    "intr": "hobbies", "interests": "hobbies", "hobbies": "hobbies",
+    "job": "job", "work": "job", "occupation": "job",
+    "rel": "relationship", "relationship": "relationship", "gf": "relationship", "status": "relationship",
+    "kinks": "fetishes", "fetishes": "fetishes", "preferences": "fetishes",
+    "age": "his_age", "name": "real_name",
+    "city": "home_city", "location": "home_city",
+    "country": "home_country", "nationality": "home_country",
+}
+
+_LABEL_ONLY_RE = re.compile(r"^[^:]*:\s*$")
+
+
+def _label(line: str) -> str:
+    return line.split(":", 1)[0].strip()
+
+
+def _events_text(raw) -> str:
+    try:
+        ev = json.loads(raw or "[]")
+    except (json.JSONDecodeError, TypeError):
+        return (raw or "").strip().strip("[]")
+    return "; ".join(str(x).strip() for x in ev if str(x).strip()) if isinstance(ev, list) else ""
+
 
 def build_facts_note(facts: dict, max_len: int = _FACTS_NOTE_MAX,
-                     short_bio: str = "") -> str:
+                     short_bio: str = "", template: str | None = None) -> str:
     f = facts or {}
-    events = ""
-    try:
-        ev = json.loads(f.get("recent_events") or "[]")
-        if isinstance(ev, list):
-            events = "; ".join(str(x).strip() for x in ev if str(x).strip())
-    except (json.JSONDecodeError, TypeError):
-        events = (f.get("recent_events") or "").strip().strip("[]")
-    candidates = [
-        ("Recent", events),
-        ("Intr", f.get("hobbies", "")),
-        ("Job", f.get("job", "")),
-        ("Rel", f.get("relationship", "")),
-        ("Kinks", f.get("fetishes", "")),
-    ]
     out: list[str] = []
     used = 0
-    for label, val in candidates:
-        val = (val or "").strip()
+    seen: set[str] = set()
+    for line in (template or DEFAULT_FAN_NOTE).splitlines():
+        label = _label(line)
+        key = NOTE_LABEL_FACTS.get(label.lower())
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        raw = f.get(key, "")
+        val = _events_text(raw) if key == "recent_events" else str(raw or "").strip()
         if not val:
             continue
         piece = f"{label}: {val}"
@@ -51,6 +71,47 @@ def build_facts_note(facts: dict, max_len: int = _FACTS_NOTE_MAX,
     if bio:
         out.append(bio)
     return "\n".join(out)[:max_len]
+
+
+def is_label_skeleton(note: str | None) -> bool:
+    lines = [ln for ln in (note or "").splitlines() if ln.strip()]
+    return all(_LABEL_ONLY_RE.match(ln) for ln in lines)
+
+
+def is_manual_note(current: str | None, applied: str | None, template: str | None = None) -> bool:
+    cur = (current or "").strip()
+    if not cur or cur == (applied or "").strip():
+        return False
+    return not (is_label_skeleton(cur) or cur == (template or DEFAULT_FAN_NOTE).strip())
+
+
+async def _note_template_in(s, account_id: str) -> str:
+    from db.models import UserAccount
+    from settings_schema import applied_blob
+    from sqlalchemy import select
+    owners = (await s.scalars(select(UserAccount.user_id)
+                              .where(UserAccount.account_id == str(account_id))
+                              .order_by(UserAccount.user_id))).all()
+    for owner in owners:
+        note = (await applied_blob(s, owner, "messaging")).get("default_fan_note")
+        if isinstance(note, str) and note.strip():
+            return note
+    return DEFAULT_FAN_NOTE
+
+
+async def note_template(account_id: str, s=None) -> str:
+    try:
+        if s is not None:
+            return await _note_template_in(s, account_id)
+        async with get_session() as s2:
+            return await _note_template_in(s2, account_id)
+    except Exception:
+        log.warning("note_template_failed account=%s", account_id, exc_info=True)
+    return DEFAULT_FAN_NOTE
+
+
+def template_facts(template: str | None) -> set[str]:
+    return {k for k in (NOTE_LABEL_FACTS.get(_label(ln).lower()) for ln in (template or DEFAULT_FAN_NOTE).splitlines()) if k}
 
 
 # App-only: never pushed to OnlyFans (its note is capped at 200) and never fed to build_facts_note.
@@ -83,11 +144,16 @@ def build_rich_note(bullet_points: str | None, short_bio: str = "",
     return "\n\n".join(parts)[:cap]
 
 
-NOTE_FACT_COLS = ("occupation", "hobbies", "relationship_status", "fetishes", "recent_events")
+_LAYOUT_ONLY_COLS = ("his_age", "real_name", "home_city", "home_country")
+NOTE_FACT_COLS = ("occupation", "hobbies", "relationship_status", "fetishes", "recent_events",
+                  *_LAYOUT_ONLY_COLS)
 
 
 async def mark_note_unpushed(s, account_id: str, fan_id: int, changed) -> None:
-    if not set(changed) & set(NOTE_FACT_COLS):
+    hit = set(changed) & set(NOTE_FACT_COLS)
+    if hit and hit <= set(_LAYOUT_ONLY_COLS):
+        hit &= template_facts(await note_template(account_id, s))
+    if not hit:
         return
     await update_if_any(
         s, FanProfile,
@@ -104,6 +170,10 @@ def facts_from_fan(f: Fan) -> dict:
         "relationship": getattr(f, "relationship_status", "") or "",
         "fetishes": f.fetishes or "",
         "recent_events": f.recent_events or "[]",
+        "his_age": f.his_age or "",
+        "real_name": f.real_name or "",
+        "home_city": f.home_city or "",
+        "home_country": f.home_country or "",
     }
 
 
@@ -126,10 +196,10 @@ async def push_nick_and_notes(client, account_id: str, fan_id: int, *,
     mirror: dict = {}
     if nick_ok:
         mirror["custom_nickname"] = nick
+    now = datetime.utcnow()
     if note_ok:
-        mirror["notes"] = notes
+        mirror.update(notes=notes, applied_notes=notes, applied_notes_at=now)
     if mirror:
-        now = datetime.utcnow()
         mirror["updated_at"] = now
         async with get_session() as s:
             await s.execute(

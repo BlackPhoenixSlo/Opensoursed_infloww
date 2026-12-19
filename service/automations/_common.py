@@ -15,7 +15,7 @@ from ._skiplist import (  # noqa: F401
     HARD_SKIP_REASONS, LADDER_STOP_REASON, MANUAL_RESTRICT_REASON, MUTED_CREATOR_REASON,
     OF_RESTRICTED_REASON, _load_skip_ids, automation_restrict_status, classify_source,
     is_hard_skipped, load_hard_skip_ids, load_of_restricted_ids, load_promo_spam_ids,
-    mark_muted_creator_skip, set_of_restricted_skip, should_skip_muted_creator,
+    mark_muted_creator_skip, persist_performer_ids, persist_roster_performers, set_of_restricted_skip, should_skip_muted_creator,
     warm_of_restricted_ids,
     source_self_heal_set,
 )
@@ -104,6 +104,8 @@ __all__ = [
     "warm_of_restricted_ids",
     "load_promo_spam_ids",
     "mark_muted_creator_skip",
+    "persist_performer_ids",
+    "persist_roster_performers",
     "set_of_restricted_skip",
     "should_skip_muted_creator",
     "source_self_heal_set",

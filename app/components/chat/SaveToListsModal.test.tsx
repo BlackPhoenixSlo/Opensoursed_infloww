@@ -306,4 +306,38 @@ describe("FanDrawer Lists card gear", () => {
     expect(relayDelete.mock.calls).toEqual([["/api/of/v2/lists/2/users/7", { accountId: ACCT }]]);
     expect(relayPost).not.toHaveBeenCalled();
   });
+
+  it("custom list chips show an x button on hover that drops the fan from the list; OF auto lists do not", async () => {
+    qc.setQueryData(ofUserFullKey(ACCT, 7), { id: 7, listsStates: STATES });
+    relayDelete.mockImplementation((path: string) => {
+      const m = /^\/api\/of\/v2\/lists\/([^/]+)\/users\/7$/.exec(path);
+      if (m) server = server.map((l) => (String(l.id) === m[1] ? { ...l, hasUser: false } : l));
+      return Promise.resolve({});
+    });
+    const user = userEvent.setup();
+    render(<FanDrawer open onClose={vi.fn()} accountId={ACCT} fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    const card = screen.getByRole("heading", { name: "Lists" }).closest("section")!;
+    expect(within(card).queryByRole("button", { name: "Remove from Following" })).toBeNull();
+    const dropBtn = within(card).getByRole("button", { name: "Remove from DNI" });
+    expect(dropBtn.className).toContain("opacity-0");
+    expect(dropBtn.className).toContain("group-hover:opacity-100");
+    await user.click(dropBtn);
+    await waitFor(() => expect(within(card).queryByText("DNI")).toBeNull());
+    expect(within(card).getByText("Following")).toBeTruthy();
+    expect(relayDelete.mock.calls).toEqual([["/api/of/v2/lists/2/users/7", { accountId: ACCT }]]);
+  });
+
+  it("a failed chip drop keeps the chip, shows an alert, and clears on fan switch", async () => {
+    qc.setQueryData(ofUserFullKey(ACCT, 7), { id: 7, listsStates: STATES });
+    qc.setQueryData(ofUserFullKey(ACCT, 8), { id: 8, listsStates: STATES });
+    relayDelete.mockRejectedValueOnce(new Error("OF said no"));
+    const user = userEvent.setup();
+    const view = render(<FanDrawer open onClose={vi.fn()} accountId={ACCT} fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    const card = screen.getByRole("heading", { name: "Lists" }).closest("section")!;
+    await user.click(within(card).getByRole("button", { name: "Remove from DNI" }));
+    expect((await within(card).findByRole("alert")).textContent).toContain("Could not remove from DNI: OF said no");
+    expect(within(card).getByText("DNI")).toBeTruthy();
+    view.rerender(<FanDrawer open onClose={vi.fn()} accountId={ACCT} fanId={8} chat={CHAT} />);
+    expect(within(card).queryByRole("alert")).toBeNull();
+  });
 });

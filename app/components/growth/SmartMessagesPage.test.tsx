@@ -621,6 +621,8 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
     for (const p of nudgeReads) expect(p).toBe(`/admin/nudge-config?account_id=${B.id}`);
     expect(within(dialog).getByRole("combobox", { name: "Creator" }).textContent).toContain(B.nickname);
     await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Back" })); });
+    expect(screen.getByRole("dialog", { name: POP_UP })).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: labelOf(111) })); });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

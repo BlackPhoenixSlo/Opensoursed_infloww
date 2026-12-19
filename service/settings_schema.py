@@ -188,6 +188,9 @@ def _shifts(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
 
 
 def _messaging(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
+    note = raw.get("default_fan_note")
+    if isinstance(note, str) and not note.strip():
+        raw = {k: v for k, v in raw.items() if k != "default_fan_note"}
     return _fields(raw, {"ai_translation": _bool, "prompt": _text(2000), "auto_mute_never_buyers": _bool,
                          "auto_mute_min_ppvs": _whole(10, 1000), "default_fan_note": _text(2000)}, "messaging", errors)
 

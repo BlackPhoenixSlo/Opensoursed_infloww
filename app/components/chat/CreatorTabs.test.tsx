@@ -1165,6 +1165,24 @@ describe("CreatorTabs: density and rows", () => {
     expect(pair.getByRole("switch", { name: "Pop notifications" })).toBeInTheDocument();
   });
 
+  it("with chat toggles in Settings: two rows stack Rows and SFW in one column; one row keeps them side by side", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CHAT_TOGGLES_IN_SETTINGS", "");
+    stripWidth(300);
+    const rows = renderHeader();
+    await userEvent.click(rows);
+    expect(screen.getByTestId("mp-header-controls")).toHaveAttribute("data-stacked", "true");
+    const toggles = screen.getByTestId("mp-header-toggles");
+    expect(within(toggles).getAllByRole("switch").map((s) => s.textContent)).toEqual(["Rows", "SFW"]);
+    expect(toggles).toHaveClass("flex-col");
+    expect(toggles).not.toHaveClass("grid-cols-2");
+
+    await userEvent.click(rows);
+    expect(screen.getByTestId("mp-header-controls")).toHaveAttribute("data-stacked", "false");
+    expect(toggles).toHaveClass("flex");
+    expect(toggles).not.toHaveClass("flex-col");
+    expect(toggles).not.toHaveClass("grid-cols-2");
+  });
+
   it("names fit in one row: full, one row", async () => {
     stripWidth(600);
     renderStrip();

@@ -196,7 +196,7 @@ TABLES = {
         "account_id fan_id of_username of_display_name avatar_url profile_last_synced_at lifetime_spend_cents "
         "total_likes last_message_received_at last_message_sent_at last_online_at subscribed_at "
         "subscription_expires_at subscription_status is_followed "
-        "is_muted joined_date of_gone_at source raw_json created_at updated_at"),
+        "is_muted is_performer joined_date of_gone_at source raw_json created_at updated_at"),
     "fanvue_ids": ("account_id",
         "account_id kind uuid alias tombstoned_at note_block",
         ""),
@@ -281,6 +281,9 @@ TABLES = {
         "",
         "account_id queue_id sent_at body_text raw_text giphy_id is_free is_tip media_count media_json "
         "previews_json sent_count viewed_count is_canceled can_unsend unsend_seconds template fetched_at"),
+    "mass_composer_settings": ("account_id",
+        "account_id kind settings_json updated_at",
+        ""),
     "login_sessions": ("",
         "sid kind principal_id issued_ms created_at last_seen_at country user_agent revoked_at",
         ""),

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { OFListState } from "@/hooks/useOFUser";
 import {
-  buildPayload, canCreate, createdListId, INITIAL_SAVE_TO_LISTS, listRows, rowLocked, saveToListsReducer, subline, withMembership,
-  type Action, type SaveToLists,
+  buildPayload, canCreate, createdListId, INITIAL_LIST_DROP, INITIAL_SAVE_TO_LISTS, listDropReducer, listRows, rowLocked, saveToListsReducer, subline, withMembership,
+  type Action, type ListDropAction, type ListDropState, type SaveToLists,
 } from "./saveToLists";
 
 const run = (actions: Action[], from: SaveToLists = INITIAL_SAVE_TO_LISTS) => actions.reduce(saveToListsReducer, from);
@@ -155,5 +155,32 @@ describe("createdListId", () => {
     ["no id and no lists", undefined, undefined, "VIP", [], null],
   ])("%s", (_t, made, lists, name, known, want) => {
     expect(createdListId(made as never, lists, name as string, new Set(known as string[]))).toBe(want);
+  });
+});
+
+describe("listDropReducer", () => {
+  const drop = (actions: ListDropAction[]) => actions.reduce(listDropReducer, INITIAL_LIST_DROP);
+  it.each<[string, ListDropAction[], ListDropState]>([
+    ["start marks list pending and clears prior error", [
+      { type: "start", fanKey: "a:7", id: "2" },
+      { type: "failed", fanKey: "a:7", id: "2", name: "DNI", message: "boom" },
+      { type: "start", fanKey: "a:7", id: "3" },
+    ], { fanKey: "a:7", pending: { "3": true }, error: null }],
+    ["done clears only that list from pending", [
+      { type: "start", fanKey: "a:7", id: "2" },
+      { type: "start", fanKey: "a:7", id: "3" },
+      { type: "done", fanKey: "a:7", id: "2" },
+    ], { fanKey: "a:7", pending: { "3": true }, error: null }],
+    ["failed clears pending and records error", [
+      { type: "start", fanKey: "a:7", id: "2" },
+      { type: "failed", fanKey: "a:7", id: "2", name: "DNI", message: "denied" },
+    ], { fanKey: "a:7", pending: {}, error: "Could not remove from DNI: denied" }],
+    ["new fanKey resets pending and ignores stale completions from the old fan", [
+      { type: "start", fanKey: "a:7", id: "2" },
+      { type: "start", fanKey: "a:8", id: "5" },
+      { type: "failed", fanKey: "a:7", id: "2", name: "DNI", message: "late" },
+    ], { fanKey: "a:8", pending: { "5": true }, error: null }],
+  ])("%s", (_name, actions, want) => {
+    expect(drop(actions)).toEqual(want);
   });
 });

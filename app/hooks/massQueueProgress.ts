@@ -121,20 +121,20 @@ export const sendingList = (s: QueueProgress): MassQueueSending[] =>
 export function queueFrameAction(
   env: Record<string, unknown>,
   kind: "chat_queue_update" | "chat_queue_finish",
-  scope: readonly string[],
+  scope: readonly string[] | null,
   at: number,
 ): Action | null {
   const accountId = env.__account_id;
   const f = env[kind] as { id?: unknown; total?: unknown; isCanceled?: unknown } | undefined;
-  if (typeof accountId !== "string" || !scope.includes(accountId) || typeof f?.id !== "number") return null;
+  if (typeof accountId !== "string" || (scope !== null && !scope.includes(accountId)) || typeof f?.id !== "number") return null;
   if (f.isCanceled) return { type: "canceled", queueId: f.id, at };
   const frame: QueueFrame = { id: f.id, total: typeof f.total === "number" ? f.total : undefined };
   return { type: kind === "chat_queue_update" ? "updated" : "finished", frame, accountId, at };
 }
 
-export function queueSeedAction(env: Record<string, unknown>, scope: readonly string[], at: number): Action | null {
+export function queueSeedAction(env: Record<string, unknown>, scope: readonly string[] | null, at: number): Action | null {
   const accountId = env.__account_id;
   const id = (env.mass_queue_seed as { id?: unknown } | undefined)?.id;
-  if (typeof accountId !== "string" || !scope.includes(accountId) || typeof id !== "number") return null;
+  if (typeof accountId !== "string" || (scope !== null && !scope.includes(accountId)) || typeof id !== "number") return null;
   return { type: "seeded", queueId: id, accountId, at };
 }

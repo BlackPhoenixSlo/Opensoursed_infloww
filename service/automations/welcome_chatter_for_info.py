@@ -57,7 +57,9 @@ from ._inbound import (
     TurnHandoff,
     MSG_CLIP, TURN_NEUTRAL_KINDS, _REACTION_TAG, inbound_is_words,
 )
-from ._fan_notes import build_facts_note, facts_from_fan, mark_note_unpushed, push_nick_and_notes
+from ._fan_notes import (
+    build_facts_note, facts_from_fan, is_manual_note, mark_note_unpushed, note_template, push_nick_and_notes,
+)
 from .names import build_structured_nickname, durable_fan_name, resolve_fan_name
 from ._knobs import coerce_ids, test_mode
 from ._intent import content_payer_fans
@@ -893,12 +895,11 @@ async def _graduate(client, account_id: str, fan_id: int, f: Fan) -> None:
 
 async def _push_notes(client, account_id: str, fan_id: int, f: Fan) -> None:
     try:
-        await push_nick_and_notes(
-            client, account_id, fan_id,
-            nick=build_structured_nickname(f),
+        template = await note_template(account_id)
+        notes = "" if is_manual_note(f.notes, f.applied_notes, template) else build_facts_note(
             # 200 pinned: this PUTs the note to OnlyFans, so it must never inherit a widened default.
-            notes=build_facts_note(facts_from_fan(f), max_len=200),
-        )
+            facts_from_fan(f), max_len=200, template=template)
+        await push_nick_and_notes(client, account_id, fan_id, nick=build_structured_nickname(f), notes=notes)
     except Exception:
         log.debug("welcome_chatter_for_info graduation push failed account=%s fan=%s",
                   account_id, fan_id, exc_info=True)

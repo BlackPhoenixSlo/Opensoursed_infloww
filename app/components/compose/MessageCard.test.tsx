@@ -49,8 +49,8 @@ describe("MessageCard", () => {
     expect(screen.getByText("0 of 0 selected as PPV")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Select" }));
     expect(p.paid!.onOpenVaultPicker).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Tag other Creator(s)")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add Creator" })).toBeInTheDocument();
+    expect(screen.queryByText("Tag other Creator(s)")).toBeNull();
+    expect(screen.getByRole("button", { name: "Tag creator" })).toBeInTheDocument();
   });
 
   it.each([
@@ -84,7 +84,7 @@ describe("MessageCard", () => {
   it("picking a Creator in Tag other Creator(s) hands its choice up", async () => {
     getSpy.mockResolvedValue({ items: [{ id: 77, user: { id: 77, name: "Mia", username: "mia" } }], hasMore: false });
     const p = mount();
-    fireEvent.click(screen.getByRole("button", { name: "Add Creator" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tag creator" }));
     fireEvent.click(await screen.findByRole("button", { name: /Mia/ }));
     expect(p.tags!.onChange).toHaveBeenCalledWith([expect.objectContaining({ id: 77 })]);
   });
@@ -94,7 +94,7 @@ describe("MessageCard", () => {
     expect(screen.queryByLabelText("Message price:")).toBeNull();
     expect(screen.queryByText(/selected as PPV/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
-    expect(screen.queryByText("Tag other Creator(s)")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tag creator" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Aa" })).toBeNull();
     expect(screen.getByPlaceholderText("Enter your message...")).toBeInTheDocument();
   });

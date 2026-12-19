@@ -202,7 +202,8 @@ _PICKER = (
     "/api/of/v2/vault/media",
 )
 _MASS = (
-    "/admin/fans", "/admin/fan-insights", "/admin/funnels", "/admin/saved-replies", "/admin/smart-lists",
+    "/admin/fans", "/admin/fan-insights", "/admin/funnels", "/admin/mass-composer-settings",
+    "/admin/saved-replies", "/admin/smart-lists",
     "/admin/smart-lists/", "/api/of/v2/lists", "/api/of/v2/messages/queue",
     "/api/of/v2/subscribers",
     "/api/of/v2/messages/templates", "/api/of/v2/posts/tagged-friend-users", *_PICKER,

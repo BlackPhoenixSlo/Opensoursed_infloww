@@ -26,6 +26,9 @@ from db.models import (  # noqa: E402
     ScheduledJob,
     ScrapeHistory,
     Transaction,
+    User,
+    UserAccount,
+    UserLlmKey, UserSetting,
 )
 
 _GROK_PROFILE = {
@@ -789,6 +792,28 @@ async def case_hand_typed_note_kept():
     assert fake.notes == [(fan, _EXPECTED_NOTE)], fake.notes
 
 
+async def case_agency_layout_shapes_the_note_and_a_label_skeleton_is_filled():
+    aid, fan = "acc_gi_layout", 7702
+    _install_fake_llm()
+    fake = _use_fake_of()
+    await _seed_account(aid)
+    async with get_session() as s:
+        s.add(User(id="u_gi_layout", username="u_gi_layout", password="x"))
+        await s.flush()
+        s.add(UserAccount(user_id="u_gi_layout", account_id=aid))
+        s.add(UserLlmKey(user_id="u_gi_layout", provider="deepseek", api_key="k"))
+        s.add(UserSetting(user_id="u_gi_layout", tab="messaging",
+                          config_json=json.dumps({"default_fan_note": "Age:\nWork:\nOthers:"})))
+    await _seed_fan_with_msgs(aid, fan, in_msgs=9)
+    async with get_session() as s:
+        (await s.get(Fan, (aid, fan))).notes = "Age:\nWork:\nOthers:"
+
+    res = await run_once(aid, "gen_info", payload=_CLASSIC)
+    assert res["generated"] == 1, res
+    want = "Age: 31\nWork: Software Dev\n31yo dev from Toronto who tips often"
+    assert fake.notes == [(fan, want)], fake.notes
+
+
 
 def case_select_candidates_table():
     def C(fid, msgs=0, spend=0, source="", muted=False):
@@ -980,6 +1005,7 @@ _harness.run(
     case_of_nickname_resynced,
     case_name_only_trims_display_name,
     case_hand_typed_note_kept,
+    case_agency_layout_shapes_the_note_and_a_label_skeleton_is_filled,
     case_qualification_gate,
     case_peer_creator_not_profiled,
     case_labelled_fan_without_promo_profiled,

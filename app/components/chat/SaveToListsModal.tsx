@@ -8,7 +8,7 @@ import { ListFilter, Plus, Search } from "lucide-react";
 import { IfButton, IfModal } from "@/components/ui/infloww";
 import { fanListsQuery } from "@/components/audience/fanLists";
 import { useAllChatFolders } from "@/hooks/useChatFolders";
-import { ofUserFullKey, ofUserNameKey, useOFUser, type OFUser } from "@/hooks/useOFUser";
+import { useOFUser } from "@/hooks/useOFUser";
 import { relay } from "@/lib/relay";
 import { proxyImage } from "@/lib/mediaUrl";
 import { chatToolWrites } from "@/lib/ofMirrorChatTools";
@@ -16,7 +16,7 @@ import { message } from "@/lib/ofMirrorWrites";
 import type { FanId } from "@/lib/fanId";
 import { cn } from "@/lib/utils";
 import {
-  buildPayload, canCreate, createdListId, INITIAL_SAVE_TO_LISTS, listRows, saveToListsReducer, subline, withMembership, type ListRow,
+  applyListMembership, buildPayload, canCreate, createdListId, INITIAL_SAVE_TO_LISTS, listRows, saveToListsReducer, subline, type ListRow,
 } from "./saveToLists";
 
 const ICON_BTN = "grid h-8 w-8 place-items-center rounded-md text-fg-dim hover:text-fg aria-pressed:text-fg";
@@ -39,10 +39,7 @@ export function SaveToListsModal({ accountId, fanId, onClose }: { accountId: str
     writes.list(id, on).then(
       () => {
         dispatch({ type: "saved", id });
-        qc.setQueryData<OFUser>(ofUserFullKey(accountId, fanId), (prev) => prev && { ...prev, listsStates: withMembership(prev.listsStates ?? [], id, name, on) });
-        void qc.invalidateQueries({ queryKey: ofUserNameKey(accountId, fanId) });
-        void qc.invalidateQueries({ queryKey: ["chat-folders", accountId] });
-        void qc.invalidateQueries({ queryKey: ["fan-lists", accountId] });
+        applyListMembership(qc, accountId, fanId, id, name, on);
       },
       (e) => dispatch({ type: "failed", id, name, message: message(e) }),
     );

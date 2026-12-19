@@ -16,7 +16,7 @@ from db.engine import get_session
 from db.models import Blacklist, Fan, FanProfile
 from of_client import OFClient
 from ._common import build_facts_note, coerce_ids
-from ._fan_notes import NOTE_FACT_COLS
+from ._fan_notes import NOTE_FACT_COLS, is_manual_note, note_template
 from .names import strip_spend_tier
 
 log = logging.getLogger("of-relay.automation.apply_profiles")
@@ -48,8 +48,10 @@ def _clean_nickname(s: str | None) -> str:
     return _WS_RE.sub(" ", "/".join(parts)).strip()
 
 
-def _facts_note(prof: "_Prof") -> str:
-    return build_facts_note(prof.facts, _NOTES_MAX, short_bio=prof.short_bio)
+def _facts_note(prof: "_Prof", template: str | None = None) -> str:
+    if is_manual_note(prof.notes, prof.applied_notes, template):
+        return ""
+    return build_facts_note(prof.facts, _NOTES_MAX, short_bio=prof.short_bio, template=template)
 
 
 def _within_cooldown(last_applied_at: datetime | None, now: datetime) -> bool:
@@ -70,9 +72,9 @@ class _Plan(NamedTuple):
     note_due: bool = False
 
 
-def _plan(prof: "_Prof", force_ids: set[int], now: datetime) -> _Plan:
+def _plan(prof: "_Prof", force_ids: set[int], now: datetime, template: str | None = None) -> _Plan:
     target_nick = _clean_nickname(prof.nickname)
-    target_notes = _facts_note(prof)
+    target_notes = _facts_note(prof, template)
     if not target_nick and not target_notes:
         return _Plan("empty")
     forced = prof.fan_id in force_ids
@@ -84,11 +86,12 @@ def _plan(prof: "_Prof", force_ids: set[int], now: datetime) -> _Plan:
 
 
 _FACT_COLS = tuple(getattr(Fan, c) for c in NOTE_FACT_COLS)
+_EXTRA_COLS = (Fan.notes, Fan.applied_notes)
 
 
 class _Prof:
     __slots__ = ("fan_id", "nickname", "short_bio", "last_applied_at",
-                 "last_applied_nickname", "last_applied_notes", "facts")
+                 "last_applied_nickname", "last_applied_notes", "facts", "notes", "applied_notes")
 
     def __init__(self, row: FanProfile, fan) -> None:
         self.fan_id = int(row.fan_id)
@@ -103,7 +106,13 @@ class _Prof:
             "relationship": (fan.relationship_status or "").strip(),
             "fetishes": (fan.fetishes or "").strip(),
             "recent_events": (fan.recent_events or "").strip(),
+            "his_age": (fan.his_age or "").strip(),
+            "real_name": (fan.real_name or "").strip(),
+            "home_city": (fan.home_city or "").strip(),
+            "home_country": (fan.home_country or "").strip(),
         }
+        self.notes = fan.notes or ""
+        self.applied_notes = fan.applied_notes or ""
 
 
 def _filled(col):
@@ -112,7 +121,7 @@ def _filled(col):
 
 def _base_where(account_id: str):
     has_text = or_(_filled(FanProfile.nickname), _filled(FanProfile.short_bio),
-                   *(_filled(c) for c in _FACT_COLS[:-1]),
+                   *(_filled(getattr(Fan, c)) for c in NOTE_FACT_COLS if c != "recent_events"),
                    func.trim(func.coalesce(Fan.recent_events, "")).not_in(("", "[]")))
     return and_(FanProfile.account_id == account_id,
                 ~exists().where(Blacklist.fan_id == FanProfile.fan_id),
@@ -175,7 +184,7 @@ async def _candidates(account_id: str, force_ids: set[int], now: datetime,
     async with get_session() as s:
         for branch in _due_branches(force_ids, now, cursor):
             rows = (await s.execute(
-                _from_profiles(select(FanProfile, *_FACT_COLS))
+                _from_profiles(select(FanProfile, *_FACT_COLS, *_EXTRA_COLS))
                 .where(base, branch)
                 .order_by(FanProfile.last_applied_at.asc().nulls_first(), FanProfile.fan_id)
                 .limit(n)
@@ -210,7 +219,7 @@ async def _count_after(account_id: str, force_ids: set[int], now: datetime,
 
 def _build_apply_sets(
     target_nick: str, target_notes: str, now: datetime,
-    *, nick: Outcome | None, note: Outcome | None,
+    *, nick: Outcome | None, note: Outcome | None, on_of: bool = False,
 ) -> tuple[dict, dict]:
     prof_set: dict = {"last_applied_at": now}
     if nick is not None:
@@ -223,18 +232,16 @@ def _build_apply_sets(
         prof_set["applied_notes"] = target_notes
 
     # Never writes fans.generated_nickname: gen_info owns it, and writing here would race a regen and clobber a fresher nickname.
-    fan_set: dict = {
-        "applied_notes": target_notes or None,
-        "applied_notes_at": now,
-        "updated_at": now,
-    }
+    fan_set: dict = {"updated_at": now}
+    if on_of and target_notes and note == _OK:
+        fan_set.update(applied_notes=target_notes, applied_notes_at=now)
     return prof_set, fan_set
 
 
 async def _apply(account_id: str, fan_id: int, target_nick: str,
                  target_notes: str, now: datetime, *, nick: Outcome | None,
-                 note: Outcome | None) -> None:
-    prof_set, fan_set = _build_apply_sets(target_nick, target_notes, now, nick=nick, note=note)
+                 note: Outcome | None, on_of: bool = False) -> None:
+    prof_set, fan_set = _build_apply_sets(target_nick, target_notes, now, nick=nick, note=note, on_of=on_of)
 
     async with get_session() as s:
         await s.execute(
@@ -285,10 +292,7 @@ async def _apply_batch(
             await s.execute(
                 fan_ins.on_conflict_do_update(
                     index_elements=["account_id", "fan_id"],
-                    set_={
-                        k: getattr(fan_ins.excluded, k)
-                        for k in ("applied_notes", "applied_notes_at", "updated_at")
-                    },
+                    set_={"updated_at": fan_ins.excluded.updated_at},
                 )
             )
 
@@ -362,6 +366,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     pushed_to_of = of_client_obj is not None
 
     now = datetime.utcnow()
+    template = await note_template(account_id)
 
     seen = 0
     taken = 0
@@ -386,7 +391,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         for prof in page:
             cursor = (prof.last_applied_at, prof.fan_id)
             seen += 1
-            plan = _plan(prof, force_ids, now)
+            plan = _plan(prof, force_ids, now, template)
             if plan.skip:
                 skips[plan.skip] += 1
                 continue
@@ -401,7 +406,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     nk, nt = await _push_to_of(of_client_obj, prof.fan_id,
                                                plan.nick if plan.nick_due else None,
                                                plan.notes if plan.note_due else None)
-                await _apply(account_id, prof.fan_id, plan.nick, plan.notes, now, nick=nk, note=nt)
+                await _apply(account_id, prof.fan_id, plan.nick, plan.notes, now, nick=nk, note=nt,
+                             on_of=of_client_obj is not None)
                 if of_client_obj is not None:
                     nick_ok = bool(plan.nick) and nk == _OK
                     note_ok = bool(plan.notes) and nt == _OK

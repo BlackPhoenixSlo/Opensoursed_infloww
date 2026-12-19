@@ -20,6 +20,7 @@ export interface AppliedSettings {
   preferences: { tz: string | null; report_tz: string | null; week_start: WeekStart; hide_trial_popup?: boolean };
   messaging: {
     ai_translation: boolean; manual_only?: boolean; translate_on_send?: boolean; ppv_levels?: boolean; default_fan_note?: string;
+    fan_note_ai_labels?: Record<string, string>;
   };
   permissions: {
     enforced: boolean; pages: string[] | null; scope: "all" | "self"; opt_in?: string[]; denied_actions?: string[];
@@ -135,11 +136,14 @@ export function usePpvLevels(accountId: string | null): boolean {
   return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.messaging?.ppv_levels === true;
 }
 
-export const DEFAULT_FAN_NOTE = "Age:\nJob:\nPreferences:\nHobbies:\nNationality:\nGender:\nGF:\nOthers:";
+export const DEFAULT_FAN_NOTE = "Recent:\nIntr:\nJob:\nRel:\nKinks:";
 
-export function useDefaultFanNote(accountId: string | null): string | undefined {
+export function useDefaultFanNote(accountId: string | null): { template: string; aiLabels: Record<string, string> } | undefined {
   const data = useQuery<AppliedSettings>({ ...appliedQuery(usePrincipalId(), accountId), placeholderData: undefined }).data;
-  return data && (data.messaging?.default_fan_note ?? DEFAULT_FAN_NOTE);
+  return data && {
+    template: data.messaging?.default_fan_note || DEFAULT_FAN_NOTE,
+    aiLabels: data.messaging?.fan_note_ai_labels ?? {},
+  };
 }
 
 export function useScriptsSequencesOnly(accountId: string | null): boolean {

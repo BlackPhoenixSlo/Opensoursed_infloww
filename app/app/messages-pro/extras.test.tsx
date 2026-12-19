@@ -251,11 +251,6 @@ async function reach(user: UserEvent, show: (v: Visit) => void | Promise<void>) 
     await user.click(trigger);
   }
 
-  const newButton = screen.getByRole("button", { name: "New" });
-  await user.click(newButton);
-  await visit({ host: "New menu", overflow: null });
-  await user.click(newButton);
-
   const sort = screen.getByRole("button", { name: /^Sort: / });
   await user.click(sort);
   await visit({ host: "Sort menu", overflow: null });
@@ -322,7 +317,6 @@ function extrasOf({ host, overflow }: Visit): Array<[HTMLElement, string]> {
   if (host.startsWith("Fan insights, ")) return at(pinnedInsights()!, "Fan insights");
   const region = /^the (.+) Extras overflow$/.exec(host)?.[1];
   if (overflow && region) return at(overflow, `${region} overflow`);
-  if (host === "New menu") return at(screen.getByRole("region", { name: "New" }), "New menu");
   if (host === "Sort menu") return at(screen.getByRole("region", { name: "Sort" }), "Fan List sort menu");
   if (host === "Kebab") return at(kebabMenu(), "Kebab");
   return [];
@@ -380,18 +374,6 @@ describe("the extras audit", { timeout: 20_000 }, () => {
     expect(empty).toEqual([]);
     const windowHeader = screen.getByRole("region", { name: "Window header" });
     expect(within(windowHeader).queryAllByRole("button", { name: EXTRAS_OVERFLOW_LABEL })).toHaveLength(0);
-  });
-
-  it("the New menu host holds no labelled extra", async () => {
-    const user = userEvent.setup();
-    await renderMessagesPro();
-    const found: Array<[string, string]> = [];
-    await reach(user, ({ host }) => {
-      if (host !== "New menu") return;
-      const menu = screen.getByRole("region", { name: "New" });
-      for (const el of labelledLeaves(menu)) found.push([extraNameOf(el), host]);
-    });
-    expect(found).toEqual([]);
   });
 
   it("2: after the reach routine, the (name, host) pairs of the extras of the whole tree equal the catalogue's", async () => {

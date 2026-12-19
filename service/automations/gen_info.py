@@ -18,7 +18,7 @@ import llm_client
 import tx_rollup
 from llm_client import LLMCapExceeded, LLMError
 from ._prompt_rules import a_or_an
-from ._fan_notes import build_facts_note, facts_from_fan, push_nick_and_notes
+from ._fan_notes import build_facts_note, facts_from_fan, is_manual_note, note_template, push_nick_and_notes
 from ._knobs import bool_knob, coerce_ids
 from ._model_pick import resolve_model
 from ._skiplist import load_promo_spam_ids
@@ -259,7 +259,7 @@ async def _gather_candidates(
 
 async def _persist(
     account_id: str, c: gen_info_plan.Candidate, plan: gen_info_plan.PersistPlan,
-    now: datetime, *, client=None, push_nick: bool = False
+    now: datetime, *, client=None, push_nick: bool = False, template: str | None = None
 ) -> None:
     nickname = plan.profile_set["nickname"]
     fact_update: dict[str, Any] = {**plan.fan_set, **plan.facts, **plan.events}
@@ -303,12 +303,13 @@ async def _persist(
 
     if client is not None:
         await _sync_of_fan_info(client, account_id, c, fact_update,
-                                short_bio=plan.profile_set["short_bio"] or "", push_nick=push_nick)
+                                short_bio=plan.profile_set["short_bio"] or "", push_nick=push_nick,
+                                template=template)
 
 
 async def _sync_of_fan_info(
     client, account_id: str, c: gen_info_plan.Candidate, fact_update: dict[str, Any], *,
-    short_bio: str = "", push_nick: bool,
+    short_bio: str = "", push_nick: bool, template: str | None = None,
 ) -> None:
     def _val(col: str) -> str:
         v = fact_update.get(col)
@@ -333,34 +334,19 @@ async def _sync_of_fan_info(
     nick = build_structured_nickname(ftmp) if push_nick else ""
     if nick == ftmp.custom_nickname or ("/" not in nick and nick == ftmp.of_display_name):
         nick = ""
-    notes = build_facts_note(facts_from_fan(ftmp), max_len=200, short_bio=short_bio)
+    notes = build_facts_note(facts_from_fan(ftmp), max_len=200, short_bio=short_bio, template=template)
     current = str(c.known.get("notes") or "").strip()
-    if notes and current and current != str(c.known.get("applied_notes") or "").strip():
+    if is_manual_note(current, c.known.get("applied_notes"), template):
         notes = ""
     if notes and notes == current:
         notes = ""
     if not nick and not notes:
         return
     try:
-        _nick_ok, note_ok = await push_nick_and_notes(
-            client, account_id, int(c.fan_id), nick=nick, notes=notes)
+        await push_nick_and_notes(client, account_id, int(c.fan_id), nick=nick, notes=notes)
     except Exception:
         log.debug("gen_info of-fan-info push failed account=%s fan=%s",
                   account_id, c.fan_id, exc_info=True)
-        return
-    if note_ok:
-        now = datetime.utcnow()
-        async with get_session() as s:
-            await s.execute(
-                sqlite_insert(Fan)
-                .values(account_id=str(account_id), fan_id=int(c.fan_id),
-                        applied_notes=notes, applied_notes_at=now)
-                .on_conflict_do_update(
-                    index_elements=["account_id", "fan_id"],
-                    set_={"applied_notes": notes, "applied_notes_at": now},
-                )
-            )
-
 
 
 async def _existing_profiles(
@@ -564,6 +550,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         except Exception:
             log.debug("gen_info of-client init failed account=%s", account_id,
                       exc_info=True)
+    template = await note_template(account_id) if of_client is not None else None
 
     async def _one(c: gen_info_plan.Candidate) -> None:
         nonlocal generated, capped, failed, key_error
@@ -605,7 +592,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             try:
                 plan = gen_info_plan.plan_persist(c, data, call_id=result.call_id, now=now)
                 await _persist(account_id, c, plan, now, client=of_client,
-                               push_nick=platform.pushes_fan_nickname)
+                               push_nick=platform.pushes_fan_nickname, template=template)
                 generated += 1
             except Exception:
                 failed += 1

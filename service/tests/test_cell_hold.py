@@ -700,13 +700,16 @@ async def case_mass_cancel_resumes_unfinished_targets():
 class _ExcludeHttp(FakeHttp):
     def __init__(self):
         super().__init__()
-        self.members = []
-        self.lid = None
+        self.lists: dict[str, int] = {}
+        self.users: dict[int, list[int]] = {}
         self.hold_on_read = True
         self.list_writes_inflight = []
 
     def get(self, url, headers=None, timeout=None):
         return self.request("GET", url, headers=headers, timeout=timeout)
+
+    def excluded_members(self):
+        return [self.users[lid] for a in self.accepts for lid in a["excludedLists"]]
 
     def request(self, method, url, json=None, headers=None, timeout=None):
         path = url.split("/api2/v2")[-1].split("?")[0]
@@ -715,24 +718,35 @@ class _ExcludeHttp(FakeHttp):
             if self.hold_on_read:
                 self.hold_on_read = False
                 _set_hold()
-            rows = [] if self.lid is None else [{"id": self.lid, "name": "Auto_Exclude"}]
+            rows = [{"id": lid, "name": name} for name, lid in self.lists.items()]
             return Resp(200, {"list": rows, "hasMore": False}, url)
-        if method == "GET" and path == "/lists/73/users":
-            return Resp(200, {"list": [{"id": uid} for uid in self.members], "hasMore": False}, url)
-        if method != "GET" and (path == "/lists" or path.startswith("/lists/73/users/")):
+        if method != "GET" and path.startswith("/lists"):
             import cell_hold
             self.list_writes_inflight.append(cell_hold._writes_inflight)
         if method == "POST" and path == "/lists":
-            self.lid = 73
-            return Resp(200, {"id": self.lid}, url)
-        if path.startswith("/lists/73/users/"):
-            uid = int(path.rsplit("/", 1)[-1])
-            (self.members.append if method == "POST" else self.members.remove)(uid)
+            lid = self.lists[json["name"]] = 73 + len(self.lists)
+            self.users[lid] = []
+            return Resp(200, {"id": lid}, url)
+        parts = path.split("/")
+        if path.startswith("/lists/") and parts[3:4] == ["users"]:
+            lid = int(parts[2])
+            if len(parts) == 4:
+                assert method == "DELETE", (method, path)
+                self.users[lid] = []
+            else:
+                uid = int(parts[4])
+                (self.users[lid].append if method == "POST" else self.users[lid].remove)(uid)
             return Resp(200, {}, url)
         assert (method, path) == ("POST", "/messages/queue"), (method, path)
-        assert json["excludedLists"] == [73], json
+        assert len(json["excludedLists"]) == 1 and json["excludedLists"][0] in self.users, json
         self.accepts.append(json)
         return Resp(200, {"id": 123}, url)
+
+
+def _fresh_auto_exclude():
+    import audiences
+    audiences._ae_mirrors.clear()
+    audiences._ae_active.clear()
 
 
 async def case_auto_exclude_hold_defers_scheduled_broadcast():
@@ -744,9 +758,10 @@ async def case_auto_exclude_hold_defers_scheduled_broadcast():
     async with held_cell(set_hold=False):
         await _seed()
         for existing in (False, True):
+            _fresh_auto_exclude()
             http = _ExcludeHttp()
             if existing:
-                http.lid, http.members = 73, [801, 802]
+                http.lists, http.users = {"Auto_Exclude": 73}, {73: [801, 802]}
             with _executor(True) as ax, patch.object(ax, "_make_client", return_value=client(http)):
                 of_write._write_gates.pop(AID, None)
                 prior_runs = _db("SELECT id FROM mass_runs WHERE account_id=?", (AID,))
@@ -761,7 +776,7 @@ async def case_auto_exclude_hold_defers_scheduled_broadcast():
                 tick = await ax.run_once(AID, "send_mass_message")
                 assert tick.get("status") == "ok", tick
                 assert _jobs([jid])[jid] == ("done", None)
-                assert len(http.accepts) == 1 and http.members == [802], http.calls
+                assert len(http.accepts) == 1 and http.excluded_members() == [[802]], http.calls
 
 
 async def case_manual_mass_claim_covers_auto_exclude():
@@ -769,6 +784,7 @@ async def case_manual_mass_claim_covers_auto_exclude():
     from _send_kill_cell import request, route
     from _send_kill_manual import rows
 
+    _fresh_auto_exclude()
     http = _ExcludeHttp()
     async with held_cell(set_hold=False):
         await _seed()
@@ -776,7 +792,7 @@ async def case_manual_mass_claim_covers_auto_exclude():
         with route(req, client(http)):
             result = await mq.of_send_or_schedule_mass(
                 req, mq._MassScheduleBody(text="claimed broadcast", user_lists=["fans"], excluded_users=[802]))
-        assert result["id"] == 123 and len(http.accepts) == 1 and http.members == [802], http.calls
+        assert result["id"] == 123 and len(http.accepts) == 1 and http.excluded_members() == [[802]], http.calls
         assert http.list_writes_inflight == [1, 1], http.calls
         row = rows("manual_mass_send", 802, "exclude-after-claim")
         assert [(r["state"], r["attempts"]) for r in row] == [("sent", 1)], row

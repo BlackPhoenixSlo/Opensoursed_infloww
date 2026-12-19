@@ -52,10 +52,10 @@ def case_threshold_count_refusal_table():
 def case_nobody_left_refusal_table():
     _table([
         ("excluded lists held them", (3, 2), "nobody left to send to: the excluded lists hold all 2 "
-                                             "fan(s) left after the opt-out and already-queued checks; "
+                                             "fan(s) left after exclude checks; "
                                              "nothing was sent"),
         ("guards skipped them", (2, 0), "nobody left to send to: 2 of 2 fan(s) skipped "
-                                        "(opted out or already queued); nothing was sent"),
+                                        "(excluded, opted out, or already queued); nothing was sent"),
         ("nothing picked", (0, 0), "nobody left to send to: no fan, list or online audience "
                                    "picked; nothing was sent"),
     ], mqd.nobody_left_refusal)

@@ -8,6 +8,7 @@ import { SYSTEM_AUDIENCES, type FanList } from "@/components/audience/fanLists";
 import {
   fanOutLocked, fanOutReducer, initFanOut, noTargetsReason, type FanOutAction, type FanOutState,
 } from "@/components/compose/fanOut";
+import type { PriorityMassSettings } from "@/components/compose/useMassComposerSettings";
 
 export const PRIORITY_LIMITS = { maxRecipients: 34560, hourlyRate: 1440 } as const;
 
@@ -31,7 +32,12 @@ export type PriorityMassAction =
   | { type: "setAllModels"; on: boolean }
   | { type: "idle" }
   | { type: "unsure"; id: string; before: number[] }
+  | { type: "applySavedSettings"; accountId: string; settings: Partial<PriorityMassSettings> }
   | FanOutAction;
+
+export function extractPrioritySettings(s: Pick<PriorityMassState, "includes" | "excludes">): PriorityMassSettings {
+  return { includes: Array.from(s.includes), excludes: Array.from(s.excludes) };
+}
 
 export function initPriorityMass(accountId: string | null, preset: { allModels?: boolean } = {}): PriorityMassState {
   const s: PriorityMassState = {
@@ -73,6 +79,14 @@ export function priorityMassReducer(s: PriorityMassState, a: PriorityMassAction)
     case "setAccount": {
       const next = audienceReducer(s, a);
       return next === s ? s : { ...next, attached: [], previewCount: 0 };
+    }
+    case "applySavedSettings": {
+      if (s.accountId !== a.accountId || s.seededFor === a.accountId) return s;
+      const includes = Array.isArray(a.settings.includes) ? new Set(a.settings.includes.map(String)) : s.includes;
+      const excludes = Array.isArray(a.settings.excludes)
+        ? new Set(a.settings.excludes.map(String).filter((id) => !includes.has(id)))
+        : s.excludes;
+      return { ...s, seededFor: a.accountId, includes, excludes };
     }
     default: return audienceReducer(s, a);
   }

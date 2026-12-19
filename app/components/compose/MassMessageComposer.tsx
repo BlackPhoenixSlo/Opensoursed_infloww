@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { X } from "lucide-react";
 
 import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
@@ -25,9 +25,8 @@ import { massExcludeListId } from "@/components/audience/audienceReducer";
 import { useSensitiveHits } from "@/lib/sensitiveWords";
 import { isOfHtml, ofPlainText } from "@/lib/ofRichText";
 import { SensitiveWordWarning } from "@/components/chat/SensitiveWordWarning";
-import { IfHelp, IfLabel, IfModal, IfNativeSelect } from "@/components/ui/infloww";
+import { IfModal } from "@/components/ui/infloww";
 import { NewMessageHeader, type NewMessageNav } from "@/components/growth/NewMessageHeader";
-import { ExtraTag } from "@/components/ui/primitives";
 
 import { AccountPicker } from "./AccountPicker";
 import { AudiencePanel } from "./AudiencePanel";
@@ -37,12 +36,17 @@ import { massSendFrom, massSenders, openPlatform } from "./massSenders";
 import { fanOutLocked } from "./fanOut";
 import { type ComposeTextBoxHandle } from "./ComposeTextBox";
 import { MessageCard } from "./MessageCard";
+import { FunnelFollowupCard } from "./FunnelFollowupCard";
 import { SchedulingCard } from "./SchedulingCard";
 import { massFiltersApply } from "./massSendGate";
 import { useMassSend } from "./useMassSend";
+import {
+  useMassComposerSettings, useSaveMassComposerSettings, type StandardMassSettings,
+} from "./useMassComposerSettings";
 import { isAudienceSeed, useTouched } from "./useTouched";
 import {
-  confirmPrompt, effectivePrice, fieldAction, gifNote, initMassForm, massMessageReducer, validateMass,
+  canSaveMassSettings, confirmPrompt, effectivePrice, extractMassSettings, fieldAction, gifNote, initMassForm,
+  massMessageReducer, validateMass,
   type MassAction, type MassCtx, type MassField, type MassForm, type MassPreset,
 } from "./massMessageReducer";
 import { ifConfirm } from "@/components/ui/ifConfirm";
@@ -56,7 +60,7 @@ interface MassMessageComposerProps {
 }
 
 const isMassSeed = (a: MassAction, s: MassForm) =>
-  isAudienceSeed(a, s) || (a.type === "field" && a.k === "gifPickerOpen");
+  isAudienceSeed(a, s) || a.type === "applySavedSettings" || (a.type === "field" && a.k === "gifPickerOpen");
 
 function useIdsKey(key: string): string[] {
   return useMemo(() => (key ? key.split("\n") : []), [key]);
@@ -108,7 +112,6 @@ export function MassMessageComposer({
   const [pickerOpen, setPickerOpen] = useState(false);
   const textRef = useRef<ComposeTextBoxHandle | null>(null);
   const allowRich = useCanOrFallback(allModels ? activeAccounts[0]?.id : accountId, "rich_text");
-  const funnelSelectId = useId();
 
   const { customLists, ...listsQ } = useFanLists(accountId);
 
@@ -121,12 +124,22 @@ export function MassMessageComposer({
     : accountRow ? accountPresentation(accountRow, "scheduled_mass") : CAPABILITY_HIDDEN_UNRESOLVED;
   const scheduleBlocked = scheduleGap && refusalOf(scheduleGap);
 
-  // The standing MASSDMEXCLUDE list is pre-selected into exclude so mass sends skip it by default; the operator can untick it.
+  const settingsQ = useMassComposerSettings<StandardMassSettings>(allModels ? null : accountId, "standard");
+  const saveSettings = useSaveMassComposerSettings<StandardMassSettings>("standard");
+
+  // Saved per-model settings win on open; otherwise the standing MASSDMEXCLUDE list is pre-selected into exclude.
   const ofLists = can(accountRow ? accountPlatform(accountRow) : form.platform, "mass_message");
   useEffect(() => {
-    if (!accountId || accountRow === undefined || listsQ.isFetching || (ofLists && !listsQ.data)) return;
+    if (allModels || !accountId || form.seededFor === accountId) return;
+    if (settingsQ.isLoading) return;
+    const saved = settingsQ.data?.settings;
+    if (saved) {
+      rawDispatch({ type: "applySavedSettings", accountId, settings: saved, preserveOnlineOnly: online });
+      return;
+    }
+    if (accountRow === undefined || listsQ.isFetching || (ofLists && !listsQ.data)) return;
     rawDispatch({ type: "seedExclude", accountId, listId: ofLists ? massExcludeListId(listsQ.data ?? []) : null });
-  }, [accountId, accountRow, allModels, form.seededFor, listsQ.isFetching, listsQ.data, ofLists]);
+  }, [accountId, accountRow, allModels, form.seededFor, listsQ.isFetching, listsQ.data, ofLists, online, settingsQ.data, settingsQ.isLoading]);
 
   const smartLists = useSmartLists(allModels ? null : accountId).data ?? [];
 
@@ -151,7 +164,7 @@ export function MassMessageComposer({
     lists: !unseeded ? "ready" : ofLists && !listsQ.data && !listsQ.isFetching ? "failed" : "loading",
   };
   const invalid = validateMass(form, ctx);
-  const saveInvalid = validateMass(form, ctx, "save");
+  const saveInvalid = canSaveMassSettings(form, ctx);
 
   const latestSend = useRef({ targets: sendFrom, platform: form.platform });
   useLayoutEffect(() => {
@@ -165,7 +178,7 @@ export function MassMessageComposer({
   });
 
   const publishing = useRef(false);
-  const saving = send.isPending && !!send.variables?.later;
+  const saving = saveSettings.isPending;
 
   function unchangedTargets(): string[] | null {
     const current = latestSend.current;
@@ -174,14 +187,19 @@ export function MassMessageComposer({
     return current.targets;
   }
 
-  async function submit(later: boolean) {
+  async function onSaveSettings() {
+    if (saveInvalid || !accountId || saveSettings.isPending || send.isPending) return;
+    await saveSettings.mutateAsync({ accountId, settings: extractMassSettings(form) }).catch(() => {});
+  }
+
+  async function submit() {
     if (publishing.current) return;
     publishing.current = true;
     try {
-      if (!later && !await ifConfirm(confirmPrompt(form, sendFrom.length))) return;
+      if (!await ifConfirm(confirmPrompt(form, sendFrom.length))) return;
       const targets = unchangedTargets();
       if (!targets) return;
-      await send.mutateAsync({ targets, later, form, refusal: later ? saveInvalid : invalid }).catch(() => {});
+      await send.mutateAsync({ targets, later: false, form, refusal: invalid }).catch(() => {});
     } finally {
       publishing.current = false;
     }
@@ -217,23 +235,24 @@ export function MassMessageComposer({
             sent={locked || !!gifFailures} busy={send.isPending}
             extra={(
               <FanOutStatus
-                progress={progress} verb="Sending" invalid={invalid} error={send.error?.message ?? null} results={results}
+                progress={progress} verb="Sending" invalid={invalid}
+                error={send.error?.message ?? saveSettings.error?.message ?? null} results={results}
               />
             )}
             save={{
               label: "Save",
-              onClick: () => void submit(true),
-              disabled: saveInvalid !== null || (send.isPending && !saving),
+              onClick: () => void onSaveSettings(),
+              disabled: saveInvalid !== null || send.isPending || saving,
               disabledReason: saveInvalid ?? undefined,
               pending: saving,
               pendingLabel: "Saving…",
             }}
             publish={{
               label: "Publish",
-              onClick: () => void submit(false),
+              onClick: () => void submit(),
               disabled: invalid !== null || saving,
               disabledReason: invalid ?? undefined,
-              pending: send.isPending && !saving,
+              pending: send.isPending,
               pendingLabel: isScheduled ? "Scheduling…" : "Broadcasting…",
             }}
           />
@@ -336,29 +355,15 @@ export function MassMessageComposer({
               previewCount, onPreviewCount: set("previewCount"), lockedText, onLockedText: set("lockedText"),
             }}
             tags={allModels ? undefined : { selected: taggedCreators, onChange: set("taggedCreators") }}
-            extras={
-              <div>
-                <IfLabel htmlFor={funnelSelectId}>Funnel follow-up{labelExtras && <> <ExtraTag /></>}</IfLabel>
-                <IfNativeSelect
-                  id={funnelSelectId}
-                  value={funnelId ?? ""}
-                  onChange={(e) => set("funnelId")(e.target.value ? Number(e.target.value) : null)}
-                  className="w-full min-w-0"
-                >
-                  <option value="">None (just send the opener)</option>
-                  {(funnelsQ.data ?? []).map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name} ({f.step_count} step{f.step_count === 1 ? "" : "s"})
-                    </option>
-                  ))}
-                </IfNativeSelect>
-                {funnelId != null && (
-                  <IfHelp>
-                    After this opener lands, the funnel walks its reply / PPV steps per replying fan.
-                  </IfHelp>
-                )}
-              </div>
-            }
+          />
+
+          <FunnelFollowupCard
+            funnels={funnelsQ.data ?? []}
+            loading={funnelsQ.isLoading}
+            value={funnelId}
+            onChange={set("funnelId")}
+            disabled={locked}
+            labelExtras={labelExtras}
           />
 
           {gifFailures && (

@@ -721,7 +721,7 @@ describe("the composer's per-broadcast Auto-unsend field (ticket 31)", () => {
     composer.real = true;
     await openPopUp();
     await act(async () => { fireEvent.click(card(/^Online fans/)); });
-    const field = (await screen.findByText("Auto-unsend this broadcast after")).closest("label")!;
+    const field = (await screen.findByText("Auto-unsend after")).closest("label")!;
     expect(field).toHaveAttribute("title", EXTRA_LABEL);
     const tag = within(field).getByText(EXTRA_LABEL);
     expect(tag.getAttribute("title")).toBe(EXTRA_LABEL);

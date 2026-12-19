@@ -392,6 +392,26 @@ async def _upsert_fan_identity(
     if is_muted is not None:
         insert_extra["is_muted"] = bool(is_muted)
         update_set["is_muted"] = bool(is_muted)
+    if str(fan_id) != str(account_id) and str(fan_id) != str(own_user_id):
+        identities: list[dict] = []
+        if (
+            isinstance(with_user, dict)
+            and (not with_user.get("id") or str(with_user.get("id")) == str(fan_id))
+            and str(with_user.get("id") or "") != str(own_user_id)
+        ):
+            identities.append(with_user)
+        for m in collected:
+            fu = m.get("fromUser")
+            if (
+                isinstance(fu, dict)
+                and fu.get("id")
+                and str(fu.get("id")) != str(own_user_id)
+                and str(fu.get("id")) == str(fan_id)
+            ):
+                identities.append(fu)
+        if any(ident.get("isPerformer") is True for ident in identities):
+            insert_extra["is_performer"] = True
+            update_set["is_performer"] = True
     from automations._common import source_self_heal_set
     update_set.update(source_self_heal_set(
         info.get("subscribedOn"), info.get("subscribedBy")))
@@ -987,6 +1007,7 @@ async def _scrape_chats(account_id: str, payload: dict, *, run_id: int) -> dict:
         # OF /chats returns ~10 per page regardless of limit: paginate by offset until limit or hasMore is false.
         limit = int(payload.get("limit") or _SCRAPE_CHAT_LIMIT)
         seen_chat_ids: set[int] = set()
+        performer_ids: set[int] = set()
         offset = 0
         for _ in range(_SCRAPE_MAX_PAGES):
             if len(targets) >= limit:
@@ -1006,6 +1027,13 @@ async def _scrape_chats(account_id: str, payload: dict, *, run_id: int) -> dict:
                 if cid is None or int(cid) in seen_chat_ids:
                     continue
                 seen_chat_ids.add(int(cid))
+                if (
+                    isinstance(wu, dict)
+                    and wu.get("isPerformer") is True
+                    and str(cid) != str(account_id)
+                    and str(cid) != str(own_user_id)
+                ):
+                    performer_ids.add(int(cid))
                 # isMutedNotifications is on the top-level chat object, not withUser.
                 targets.append(_Target(int(cid), wu, bool(ch.get("isMutedNotifications")),
                                        bool(ch.get("hasUnread"))
@@ -1014,6 +1042,9 @@ async def _scrape_chats(account_id: str, payload: dict, *, run_id: int) -> dict:
             offset += len(rows)
             if page.get("hasMore") is False:
                 break
+        if performer_ids:
+            from automations._skiplist import persist_performer_ids
+            await persist_performer_ids(account_id, performer_ids, now=datetime.utcnow())
         targets = targets[:limit]
 
     chats_scanned = 0

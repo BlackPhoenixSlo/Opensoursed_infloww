@@ -10,6 +10,7 @@ from sqlalchemy import (
     case,
     Date,
     DateTime,
+    false,
     ForeignKey,
     Float,
     ForeignKeyConstraint,
@@ -316,6 +317,7 @@ class Fan(Base):
     lifetime_spend_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     total_likes: Mapped[int | None] = mapped_column(Integer)
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_performer: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false(), default=False)
     turn_counter: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     last_message_received_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -379,6 +381,15 @@ class Fan(Base):
             "fan_id",
             sqlite_where=text("is_bot IS 1"),
             postgresql_where=text("is_bot IS TRUE"),
+        ),
+        Index(
+            "ix_fans_is_performer",
+            "account_id",
+            "fan_id",
+            "is_performer",
+            "source",
+            sqlite_where=text("is_performer IS 1 OR source = 'creator_we_follow'"),
+            postgresql_where=text("is_performer IS TRUE OR source = 'creator_we_follow'"),
         ),
         Index(
             "ix_fans_acct_spend_fan",
@@ -3186,6 +3197,17 @@ class PromoListSetting(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"), default=False)
     list_id: Mapped[str | None] = mapped_column(String(32))
     list_name: Mapped[str | None] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = _ts_now()
+
+
+class MassComposerSetting(Base):
+    __tablename__ = "mass_composer_settings"
+
+    account_id: Mapped[str] = mapped_column(
+        String, ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    settings_json: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[datetime] = _ts_now()
 
 

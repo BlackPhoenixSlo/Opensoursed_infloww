@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { focusManager } from "@tanstack/react-query";
 
 const { relayGet, route, accounts } = vi.hoisted(() => ({
@@ -37,6 +37,7 @@ import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import {
   DEFAULT_SETTINGS,
   SETTINGS_KEY,
+  writeDock,
   writeSettings,
   type NotificationItem,
   type RailSettings,
@@ -473,5 +474,30 @@ describe("MoneyRail split inbox tag", () => {
     await screen.findByText("Jim");
     await flush();
     expect(screen.queryByText(/^Inbox \d+$/)).toBeNull();
+  });
+});
+
+describe("MoneyRail viewport height cap", () => {
+  it("caps outer panel and settings height to viewport so header stays reachable to minimize", async () => {
+    const prevH = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { value: 640, configurable: true });
+    writeDock("inbox", { open: true, x: 24, y: 50, anchor: "bottom" });
+    try {
+      renderWithProviders(<MoneyRail />);
+      const collapseBtn = await screen.findByTitle("Collapse");
+      const header = collapseBtn.parentElement!;
+      const panel = header.parentElement!;
+      expect(header.className).toContain("shrink-0");
+      expect(panel.style.bottom).toBe("50px");
+      expect(panel.style.maxHeight).toBe("578px");
+
+      fireEvent.click(screen.getByTitle("Rail settings"));
+      const showOn = await screen.findByText("Show on");
+      const settingsBox = showOn.closest("div.overflow-y-auto") as HTMLElement;
+      expect(settingsBox).not.toBeNull();
+      expect(settingsBox.style.maxHeight).toBe("540px");
+    } finally {
+      Object.defineProperty(window, "innerHeight", { value: prevH, configurable: true });
+    }
   });
 });

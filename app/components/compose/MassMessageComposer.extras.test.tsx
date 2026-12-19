@@ -106,19 +106,19 @@ describe("MassMessageComposer — Exclude rows + kept online extras", () => {
     expect(screen.queryByText("Online targeting")).toBeNull();
   });
 
-  it("Exclude rows sit above the Exclude search and lists; unsupported ones disabled", () => {
+  it("Exclude rows sit above the Exclude search and lists; all wired rows enabled", () => {
     renderWithRoster(<MassMessageComposer onClose={() => {}} />);
     const recent = col("Exclude").getByRole("checkbox", { name: RECENT });
     const search = col("Exclude").getByLabelText("Search Exclude");
     expect(recent.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    for (const n of ["Fans who previously viewed attached media", "Fans with unread messages", "Creators"]) {
-      expect(col("Exclude").getByRole("checkbox", { name: new RegExp(`^${n}$`) })).toBeDisabled();
-    }
+    expect(col("Exclude").getByRole("checkbox", { name: /^Fans who previously viewed attached media$/ })).toBeEnabled();
+    expect(col("Exclude").getByRole("checkbox", { name: /^Fans with unread messages$/ })).toBeEnabled();
+    expect(col("Exclude").getByRole("checkbox", { name: /^Creators$/ })).toBeEnabled();
     expect(col("Include").getByLabelText("Fans with unread messages (up to N)")).toBeInTheDocument();
     expect(col("Include").getByLabelText("Expired over N days")).toBeInTheDocument();
   });
 
-  it("each row round-trips to its body key; unsupported rows never ride", async () => {
+  it("each row round-trips to its body key", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const onClose = vi.fn();
     renderWithRoster(<MassMessageComposer onClose={onClose} />);
@@ -131,15 +131,18 @@ describe("MassMessageComposer — Exclude rows + kept online extras", () => {
     fireEvent.click(col("Exclude").getByRole("checkbox", { name: RECENT }));
     num("Recently sent within N days", "1");
     num("Recently sent within N hours", "2");
+    fireEvent.click(col("Exclude").getByRole("checkbox", { name: /^Fans who previously viewed attached media$/ }));
+    fireEvent.click(col("Exclude").getByRole("checkbox", { name: /^Fans with unread messages$/ }));
+    fireEvent.click(col("Exclude").getByRole("checkbox", { name: /^Creators$/ }));
     await waitFor(() => expect(broadcast()).toBeEnabled());
     fireEvent.click(broadcast());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     const body = postSpy.mock.calls[0][1] as Record<string, unknown>;
     expect(body).toMatchObject({
       unread_limit: 50, recent_chat_hours: 3, recent_chat_limit: 20, expired_over_days: 60,
-      exclude_inbound_hours: 4, exclude_replied_hours: 26,
+      exclude_inbound_hours: 4, exclude_replied_hours: 26, exclude_viewed_media: true, exclude_unread: true,
+      exclude_creators: true,
     });
-    expect(Object.keys(body).filter((k) => /view|unread_ex|creator/i.test(k))).toEqual([]);
   });
 
   it.each([false, true])("kept extras carry the ExtraTag only when labelExtras=%s", (labelExtras) => {
@@ -172,7 +175,7 @@ describe("MassMessageComposer — Message card", () => {
       const onClose = vi.fn();
       renderWithRoster(<MassMessageComposer onClose={onClose} />);
       typeText("hello");
-      fireEvent.click(screen.getByRole("button", { name: "Add Creator" }));
+      fireEvent.click(screen.getByRole("button", { name: "Tag creator" }));
       fireEvent.click(await screen.findByRole("button", { name: /Mia/ }));
       await waitFor(() => expect(broadcast()).toBeEnabled());
       fireEvent.click(broadcast());
@@ -188,8 +191,18 @@ describe("MassMessageComposer — Message card", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Broadcast from ALL models/ }));
     expect(screen.queryByLabelText("Message price:")).toBeNull();
     expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
-    expect(screen.queryByText("Tag other Creator(s)")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tag creator" })).toBeNull();
     expect(screen.getByText("Collection1", { selector: "h4" })).toBeInTheDocument();
+  });
+
+  it("Funnel follow-up lives in its own card directly below Message", () => {
+    renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+    const messageSection = screen.getByRole("button", { name: "Message" }).closest("section");
+    const funnelSection = screen.getByRole("heading", { name: /Funnel follow-up/ }).closest("section");
+    expect(messageSection).not.toBeNull();
+    expect(funnelSection).not.toBeNull();
+    expect(messageSection).not.toBe(funnelSection);
+    expect(messageSection?.nextElementSibling).toBe(funnelSection);
   });
 });
 

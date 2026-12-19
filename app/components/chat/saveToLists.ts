@@ -1,5 +1,8 @@
+import type { QueryClient } from "@tanstack/react-query";
+
 import type { ChatFolder } from "@/hooks/useChatFolders";
-import type { OFListState } from "@/hooks/useOFUser";
+import { ofUserFullKey, ofUserNameKey, type OFListState, type OFUser } from "@/hooks/useOFUser";
+import type { FanId } from "@/lib/fanId";
 import { AUTO_LISTS } from "@/lib/ofMirrorChatTools";
 import { listSubline, type UserList } from "@/lib/ofMirrorDataLists";
 
@@ -108,4 +111,37 @@ export function withMembership(states: OFListState[], id: string, name: string, 
   return states.some((l) => String(l.id) === id)
     ? states.map((l) => (String(l.id) === id ? { ...l, hasUser: on } : l))
     : [...states, { id, type: "custom", name, hasUser: on, canAddUser: true }];
+}
+
+export function applyListMembership(qc: QueryClient, accountId: string, fanId: FanId, id: string, name: string, on: boolean) {
+  qc.setQueryData<OFUser>(ofUserFullKey(accountId, fanId), (prev) => prev && { ...prev, listsStates: withMembership(prev.listsStates ?? [], id, name, on) });
+  void qc.invalidateQueries({ queryKey: ofUserNameKey(accountId, fanId) });
+  void qc.invalidateQueries({ queryKey: ["chat-folders", accountId] });
+  void qc.invalidateQueries({ queryKey: ["fan-lists", accountId] });
+}
+
+export interface ListDropState {
+  fanKey: string;
+  pending: Record<string, true>;
+  error: string | null;
+}
+
+export type ListDropAction =
+  | { type: "start"; fanKey: string; id: string }
+  | { type: "done"; fanKey: string; id: string }
+  | { type: "failed"; fanKey: string; id: string; name: string; message: string };
+
+export const INITIAL_LIST_DROP: ListDropState = { fanKey: "", pending: {}, error: null };
+
+export function listDropReducer(state: ListDropState, action: ListDropAction): ListDropState {
+  if (action.type === "start") {
+    const base = state.fanKey === action.fanKey ? state.pending : {};
+    return { fanKey: action.fanKey, pending: { ...base, [action.id]: true }, error: null };
+  }
+  if (state.fanKey !== action.fanKey) return state;
+  const pending = { ...state.pending };
+  delete pending[action.id];
+  return action.type === "done"
+    ? { ...state, pending }
+    : { ...state, pending, error: `Could not remove from ${action.name}: ${action.message}` };
 }

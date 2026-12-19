@@ -7,10 +7,8 @@ import { CheckRow } from "@/components/audience/fanLists";
 import { ExtraRow, NumInput } from "./NumField";
 import { fieldAction, type MassAction, type MassForm } from "./massMessageReducer";
 
-const NOT_WIRED = ["Fans who previously viewed attached media", "Fans with unread messages", "Creators"];
-
 export function SendToExclude({ form, dispatch, labelExtras = false }: {
-  form: Pick<MassForm, "recentSentOn" | "recentSentDays" | "excludeRepliedHours" | "excludeInboundHours">;
+  form: Pick<MassForm, "recentSentOn" | "recentSentDays" | "excludeRepliedHours" | "excludeInboundHours" | "excludeViewedMedia" | "excludeUnread" | "excludeCreators">;
   dispatch: Dispatch<MassAction>;
   labelExtras?: boolean;
 }) {
@@ -28,11 +26,15 @@ export function SendToExclude({ form, dispatch, labelExtras = false }: {
           onChange={(h) => dispatch(fieldAction("excludeRepliedHours", h))} />
         hour(s)
       </div>
-      {NOT_WIRED.map((label) => (
-        <div key={label} title="not wired" className="opacity-50">
-          <CheckRow checked={false} disabled onChange={() => {}} label={label} />
-        </div>
-      ))}
+      <CheckRow checked={form.excludeViewedMedia}
+        onChange={() => dispatch(fieldAction("excludeViewedMedia", !form.excludeViewedMedia))}
+        label="Fans who previously viewed attached media" />
+      <CheckRow checked={form.excludeUnread}
+        onChange={() => dispatch(fieldAction("excludeUnread", !form.excludeUnread))}
+        label="Fans with unread messages" />
+      <CheckRow checked={form.excludeCreators}
+        onChange={() => dispatch(fieldAction("excludeCreators", !form.excludeCreators))}
+        label="Creators" />
       <ExtraRow extra={labelExtras}>
         Fans who messaged me in the last
         <NumInput label="Fans who messaged me in the last N hrs" value={form.excludeInboundHours}

@@ -133,7 +133,8 @@ def user_blob(payload: Any) -> tuple[int, dict[str, Any]] | None:
             )
     name = user.get("name")
     uname = user.get("username")
-    if not (avatar or name or uname):
+    is_perf = user.get("isPerformer") is True
+    if not (avatar or name or uname or is_perf):
         return None
     fields: dict[str, Any] = {}
     if avatar:
@@ -142,6 +143,8 @@ def user_blob(payload: Any) -> tuple[int, dict[str, Any]] | None:
         fields["of_display_name"] = name
     if uname:
         fields["of_username"] = uname
+    if is_perf:
+        fields["is_performer"] = True
     return fan_id, fields
 
 
@@ -260,10 +263,13 @@ def money_bust(m: dict) -> bool:
 def fan_upsert(plans: list[Inbound]) -> tuple[dict, dict, tuple[Any, Any]]:
     first = plans[0].msg
     user: dict = {}
+    is_perf = False
     for p in plans:
         for k, v in p.from_user.items():
             if v is not None and v != "":
                 user[k] = v
+        if p.from_user.get("isPerformer") is True:
+            is_perf = True
     # The latest DM of the batch, not the last frame: a late older one never wins.
     created_at = max(p.msg["created_at"] for p in plans)
     values = dict(
@@ -286,6 +292,9 @@ def fan_upsert(plans: list[Inbound]) -> tuple[dict, dict, tuple[Any, Any]]:
         on_conflict["of_display_name"] = user["name"]
     if user.get("avatar"):
         on_conflict["avatar_url"] = user["avatar"]
+    if is_perf and str(first["fan_id"]) != str(first["account_id"]):
+        values["is_performer"] = True
+        on_conflict["is_performer"] = True
     return values, on_conflict, (user.get("subscribedOn"), user.get("subscribedBy"))
 
 

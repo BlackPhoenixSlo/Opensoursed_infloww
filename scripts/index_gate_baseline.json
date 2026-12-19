@@ -93,6 +93,7 @@
  ],
  "allow": {
   "fans.ix_fans_acct_spend_fan": "prebuild-measured 0.06 s on 3.0 GB whale-Cell seed; partial spend-ordered",
+  "fans.ix_fans_is_performer": "partial/small: only performer/followed-creator rows (is_performer IS 1 OR source = 'creator_we_follow')",
   "messages.ix_messages_full_ai_reply": "public 2.36 GB: prebuild interrupted at its 15 s cap, boot built it (21-42 s pause, inside the 5 min per-Cell rule); partial covering"
  }
 }

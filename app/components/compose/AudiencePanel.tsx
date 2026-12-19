@@ -21,6 +21,7 @@ export function AudiencePanel({
     MassForm, "platform" | "allModels" | "includes" | "excludes" | "smartInclude" | "smartExclude"
     | "minTotalSpent" | "minTipped" | "subscribedOverMonths" | "expiredOverDays" | "onlineOnly"
     | "unreadLimit" | "recentChatHours" | "recentChatLimit" | "recentSentOn" | "recentSentDays" | "excludeRepliedHours" | "excludeInboundHours"
+    | "excludeViewedMedia" | "excludeUnread" | "excludeCreators"
   >;
   dispatch: Dispatch<MassAction>;
   customLists: FanList[];

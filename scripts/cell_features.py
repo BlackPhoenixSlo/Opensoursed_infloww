@@ -160,7 +160,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "In Cells, `broadcast_cell_refusal` blocks mass sends for Fansly, Fanvue and Privacy. "
      "The same guard blocks scheduled broadcast cancellation for OnlyFans. Native OnlyFans broadcasts still work. "
      "Privacy allows five mass sends per Creator per UTC day outside Cells. The quota row stays behind on carve or move.",
-     ["/api/of/v2/messages", "/admin/mass-messages", "/admin/mass-exclude", "/admin/do-not-mass",
+     ["/api/of/v2/messages", "/admin/mass-messages", "/admin/mass-composer-settings", "/admin/mass-exclude", "/admin/do-not-mass",
       "/admin/messages/detect-mass", "/admin/paid-messages"],
      ["automation:send_mass_message", "automation:mass_premade", "automation:unsend_messages"],
      ["manual_mass_send", "manual_mass_schedule", "mass_job", "mass_premade"]),

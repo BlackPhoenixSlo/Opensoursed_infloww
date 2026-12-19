@@ -119,7 +119,7 @@ async def case_old_fan_profiled_and_applied():
 
         prof = await s.get(FanProfile, (aid, fan))
         assert prof is not None and prof.nickname == "Sam/NYC/40/Lawyer", prof
-        assert f.applied_notes and f.applied_notes_at is not None, f.applied_notes
+        assert prof.applied_notes and f.applied_notes is None, (prof.applied_notes, f.applied_notes)
         assert f.generated_nickname == "Sam/NYC/40/Lawyer", f.generated_nickname
 
         runs = (await s.execute(

@@ -1298,6 +1298,65 @@ def case_pick_targets_table_claimed_and_gated_fans_drop_out_per_kind():
                            hard_skip=set(), blacklist=set(), now=now) == ([], 0)
 
 
+def case_refresh_roster_persists_performers_without_rewriting_known_ones():
+    async def go():
+        from sqlalchemy import event
+        from db.engine import engine
+
+        aid = "910000"
+        await _seed_account(aid)
+        old_ts = datetime(2026, 1, 1, 0, 0, 0)
+        now = datetime(2026, 12, 19, 12, 0, 0)
+        async with get_session() as s:
+            s.add_all([
+                Fan(account_id=aid, fan_id=910000, source="fan", is_performer=False, updated_at=old_ts),
+                Fan(account_id=aid, fan_id=9101, source="fan", is_performer=True, updated_at=old_ts),
+                Fan(account_id=aid, fan_id=9102, source="fan", is_performer=False, updated_at=old_ts),
+                Fan(account_id=aid, fan_id=9103, source="fan", is_performer=True, updated_at=old_ts),
+            ])
+        rows = [
+            {"id": 910000, "isPerformer": True, "subscribedOnData": {"subscribeAt": "2026-12-01T00:00:00Z"}},
+            {"id": 9101, "isPerformer": True, "subscribedOnData": {"subscribeAt": "2026-12-01T00:00:00Z"}},
+            {"id": 9102, "isPerformer": True, "subscribedOnData": {"subscribeAt": "2026-12-01T00:00:00Z"}},
+            {"id": 9103, "isPerformer": False, "subscribedOnData": {"subscribeAt": "2026-12-01T00:00:00Z"}},
+            {"id": 9104, "isPerformer": True, "subscribedOnData": {"subscribeAt": "2026-12-01T00:00:00Z"}},
+            {"id": 9105, "isPerformer": False, "subscribedOnData": {"subscribeAt": "2026-12-01T00:00:00Z"}},
+        ]
+        saved = lm._crawl_blocking
+        lm._crawl_blocking = lambda *_a, **_kw: (rows, False)
+        try:
+            await lm._refresh_roster(aid, object(), now=now, force=True)
+            fan_writes: list[str] = []
+
+            def _on_sql(_conn, _cursor, stmt, *_a):
+                head = stmt.lstrip().upper()
+                if head.startswith(("UPDATE FANS", "INSERT INTO FANS")):
+                    fan_writes.append(stmt)
+
+            event.listen(engine.sync_engine, "before_cursor_execute", _on_sql)
+            try:
+                await lm._refresh_roster(aid, object(), now=now + timedelta(minutes=5), force=True)
+            finally:
+                event.remove(engine.sync_engine, "before_cursor_execute", _on_sql)
+        finally:
+            lm._crawl_blocking = saved
+        assert fan_writes == [], fan_writes
+        async with get_session() as s:
+            f0 = await s.get(Fan, (aid, 910000))
+            f1 = await s.get(Fan, (aid, 9101))
+            f2 = await s.get(Fan, (aid, 9102))
+            f3 = await s.get(Fan, (aid, 9103))
+            f4 = await s.get(Fan, (aid, 9104))
+            f5 = await s.get(Fan, (aid, 9105))
+        assert f0 is not None and f0.is_performer is False and f0.updated_at == old_ts, (f0, f0.updated_at)
+        assert f1 is not None and f1.is_performer is True and f1.updated_at == old_ts, (f1, f1.updated_at)
+        assert f2 is not None and f2.is_performer is True and f2.updated_at == now, (f2, f2.updated_at)
+        assert f3 is not None and f3.is_performer is True and f3.updated_at == old_ts, (f3, f3.updated_at)
+        assert f4 is None, f4
+        assert f5 is None, f5
+    _sandboxed(go)
+
+
 _harness.run(
     case_off_by_default_nothing_is_read_or_sent,
     case_a_free_page_cannot_switch_on_the_paid_only_triggers,
@@ -1337,4 +1396,5 @@ _harness.run(
     case_a_backlog_of_due_follow_ups_never_holds_back_the_rules_own_run,
     case_every_text_is_cut_to_the_cap_on_save,
     case_pick_targets_table_claimed_and_gated_fans_drop_out_per_kind,
+    case_refresh_roster_persists_performers_without_rewriting_known_ones,
 )

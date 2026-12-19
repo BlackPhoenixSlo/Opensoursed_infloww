@@ -69,9 +69,6 @@ export const OURS = {
     panel: "inset-x-4 top-12.5 max-h-[min(30rem,calc(var(--vvh)-16rem))]",
     notifPanel: "left-4 top-12.5 w-[min(560px,calc(100vw-2rem))] max-h-[min(72vh,calc(var(--vvh)-8rem))]",
   },
-  FanListHeader: {
-    menuPlace: "right-0 mt-1 z-50",
-  },
   FanListFilters: {
     chipAge: "ml-1 text-[10px]",
     gearMenuPlace: "left-0 max-md:left-2.75 max-md:top-9 mt-1 z-50",

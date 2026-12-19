@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { amountFrom } from "./MoneyRailRow";
 import { lastOutboundOf, replyStateOf } from "./useMoneyRailFeed";
-import { anchorFor, clampToViewport } from "./useRailDock";
+import { anchorFor, clampToViewport, railPanelBounds } from "./useRailDock";
 import { distinctPayers, mergeMoneyRows, payerIdOf, railCandidates, type MergedItem } from "./useMoneyRailFeed";
 import { initialRailDock, railDockReducer, type RailDockState } from "./useRailDock";
 import type { CachedNotification } from "@/lib/notifSettings";
@@ -324,11 +324,23 @@ describe("railDockReducer", () => {
       { type: "dragMove", x: 9999, y: -5, panelH: 420, viewportW: 1000, viewportH: 800 } as const,
       { open: false, x: 710, y: 0, anchor: "top" }, 0],
     ["drop in the lower half re-anchors to the bottom and saves",
-      { type: "drop", rect: { top: 700, bottom: 768, height: 68 }, viewportH: 800 } as const,
+      { type: "drop", rect: { left: 100, top: 700, bottom: 768, height: 68 }, viewportH: 800, snapBottomLeft: true } as const,
       { open: false, x: 100, y: 32, anchor: "bottom" }, 1],
     ["drop in the upper half keeps the top",
-      { type: "drop", rect: { top: 20, bottom: 88, height: 68 }, viewportH: 800 } as const,
+      { type: "drop", rect: { left: 100, top: 20, bottom: 88, height: 68 }, viewportH: 800, snapBottomLeft: true } as const,
       { open: false, x: 100, y: 20, anchor: "top" }, 1],
+    ["drop in the bottom-left corner snaps back to starting position and saves",
+      { type: "drop", rect: { left: 20, top: 700, bottom: 780, height: 80 }, viewportH: 800, snapBottomLeft: true } as const,
+      { open: false, x: null, y: null, anchor: "bottom" }, 1],
+    ["drop pushed past the bottom edge on the left still snaps to starting position",
+      { type: "drop", rect: { left: 0, top: 720, bottom: 840, height: 120 }, viewportH: 800, snapBottomLeft: true } as const,
+      { open: false, x: null, y: null, anchor: "bottom" }, 1],
+    ["drop in the bottom-left corner without snapBottomLeft stays placed",
+      { type: "drop", rect: { left: 10, top: 720, bottom: 790, height: 70 }, viewportH: 800, snapBottomLeft: false } as const,
+      { open: false, x: 100, y: 10, anchor: "bottom" }, 1],
+    ["drop near the left edge but not the bottom stays placed",
+      { type: "drop", rect: { left: 10, top: 500, bottom: 568, height: 68 }, viewportH: 800, snapBottomLeft: true } as const,
+      { open: false, x: 100, y: 232, anchor: "bottom" }, 1],
     ["an unmeasurable drop still saves the dock as it is",
       { type: "drop", rect: null, viewportH: 800 } as const,
       { open: false, x: 100, y: 100, anchor: "top" }, 1],
@@ -360,6 +372,23 @@ describe("railDockReducer", () => {
   it("a resize that changes nothing keeps the same state (no re-render)", () => {
     const s = placed();
     expect(railDockReducer(s, { type: "resize", viewportW: 1000, viewportH: 800, panelH: 68 })).toBe(s);
+  });
+});
+
+describe("railPanelBounds", () => {
+  it.each([
+    ["unplaced on messages-pro leaves top margin", { placed: false, dockY: null, onMessagesPro: true, viewportH: 800 },
+      { edgeGap: 0, maxPanelH: 788, settingsMaxH: 750 }],
+    ["unplaced off messages-pro keeps 12px bottom + top margins", { placed: false, dockY: null, onMessagesPro: false, viewportH: 800 },
+      { edgeGap: 12, maxPanelH: 776, settingsMaxH: 738 }],
+    ["placed bottom-anchored caps height so header stays inside viewport", { placed: true, dockY: 60, onMessagesPro: true, viewportH: 700 },
+      { edgeGap: 60, maxPanelH: 628, settingsMaxH: 590 }],
+    ["stale dockY larger than viewport clamps edgeGap so header stays reachable", { placed: true, dockY: 750, onMessagesPro: true, viewportH: 600 },
+      { edgeGap: 550, maxPanelH: 38, settingsMaxH: 0 }],
+    ["zero viewportH skips height cap", { placed: true, dockY: 40, onMessagesPro: true, viewportH: 0 },
+      { edgeGap: 40, maxPanelH: undefined, settingsMaxH: undefined }],
+  ])("%s", (_l, input, want) => {
+    expect(railPanelBounds(input)).toEqual(want);
   });
 });
 

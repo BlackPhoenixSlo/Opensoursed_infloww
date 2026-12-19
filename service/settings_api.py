@@ -15,6 +15,7 @@ import cell_mode
 import events
 from account_security import revoke_unenrolled_employees
 from auth import require_user
+from automations._fan_notes import DEFAULT_FAN_NOTE, NOTE_LABEL_FACTS
 from db.engine import _DATA_MIGRATIONS_DDL, get_session
 from db.models import SETTINGS_EPOCH, VERSIONED_SETTINGS_TABS, Employee, SettingsVersion, UserSetting
 from employees import AgencyContext, agency_contexts, is_login
@@ -244,7 +245,8 @@ async def _applied_in(s, ctx: AgencyContext) -> dict[str, Any]:
     messaging = await applied_blob(s, ctx.agency_user_id, "messaging")
     pages = granted_pages(ctx, roles)
     return {
-        "messaging": {k: messaging[k] for k in ("default_fan_note",) if k in messaging},
+        "messaging": {"default_fan_note": str(messaging.get("default_fan_note") or "").strip() or DEFAULT_FAN_NOTE,
+                      "fan_note_ai_labels": dict(NOTE_LABEL_FACTS)},
         "preferences": {
             "tz": prefs.get("tz"),
             "report_tz": prefs.get("report_tz"),

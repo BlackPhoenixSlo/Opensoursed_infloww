@@ -34,11 +34,13 @@ describe("TopBar order", () => {
       .toEqual([true, true, true]);
   });
 
-  it("splits the Operational pill from the error triage badge, and has no model filter", () => {
+  it("splits the Operational pill from the error triage badge, puts + left of Operational, and has no model filter", () => {
     render(<TopBar onToggleSidebar={() => {}} sidebarExpanded sidebarId="sidebar" />);
+    const create = screen.getByRole("button", { name: "Create message" });
     const pill = screen.getByText("Operational");
     const badge = screen.getByRole("button", { name: "Recent errors" });
     expect(pill.closest("button")).toBeNull();
+    expect(create.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(pill.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByTitle(/All models/)).toBeNull();
     expect(screen.queryByText("All")).toBeNull();

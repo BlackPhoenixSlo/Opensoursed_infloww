@@ -4061,6 +4061,7 @@ class _OverlayLocal(NamedTuple):
     """The local Fan columns `_sync_of_user_overlay` reconciles."""
     nick: str | None
     notes: str | None
+    is_performer: bool
 
 
 async def _sync_of_user_overlay(
@@ -4099,7 +4100,7 @@ async def _sync_of_user_overlay(
     async with get_session() as s:
         rows = (await s.execute(
             _select(
-                Fan.fan_id, Fan.custom_nickname, Fan.notes,
+                Fan.fan_id, Fan.custom_nickname, Fan.notes, Fan.is_performer,
             )
             .where(Fan.account_id == account_id, Fan.fan_id.in_(fan_ids))
         )).all()
@@ -4107,6 +4108,7 @@ async def _sync_of_user_overlay(
             int(r.fan_id): _OverlayLocal(
                 nick=r.custom_nickname,
                 notes=r.notes,
+                is_performer=bool(r.is_performer),
             )
             for r in rows
         }
@@ -4131,6 +4133,8 @@ async def _sync_of_user_overlay(
                 patch["custom_nickname"] = norm_display
             if of_notice is not None and norm_notice != local.notes:
                 patch["notes"] = norm_notice
+            if str(fid) != str(account_id) and entry.get("isPerformer") is True and not local.is_performer:
+                patch["is_performer"] = True
             if patch:
                 patch["updated_at"] = datetime.utcnow()
                 await s.execute(
@@ -4142,6 +4146,7 @@ async def _sync_of_user_overlay(
                 local_by_id[fid] = local._replace(
                     nick=patch.get("custom_nickname", local.nick),
                     notes=patch.get("notes", local.notes),
+                    is_performer=patch.get("is_performer", local.is_performer),
                 )
         if dirty:
             await s.commit()
@@ -6751,7 +6756,7 @@ async def cancel_scheduled_send(request: Request, job_id: int):
     return {"cancelled": True, "job_id": job_id}
 
 
-app.add_lazy_router(("/api/of/v2/messages/queue",), "mass_queue_api")
+app.add_lazy_router(("/api/of/v2/messages/queue", "/admin/mass-composer-settings"), "mass_queue_api")
 
 
 async def _refuse_paid_post_on_paid_page(request: Request, price: float | int | None) -> None:

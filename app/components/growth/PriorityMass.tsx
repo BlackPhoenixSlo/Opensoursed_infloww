@@ -11,7 +11,10 @@ import { IncludeModelsChips } from "@/components/compose/IncludeModelsChips";
 import { includedTargets } from "@/components/compose/fanOut";
 import { massSenders } from "@/components/compose/massSenders";
 import { LISTS_FAILED, LISTS_LOADING } from "@/components/audience/fanLists";
-import type { MassPreset } from "@/components/compose/massMessageReducer";
+import { MASS_SAVE_ONE_CREATOR, type MassPreset } from "@/components/compose/massMessageReducer";
+import {
+  useMassComposerSettings, useSaveMassComposerSettings, type PriorityMassSettings,
+} from "@/components/compose/useMassComposerSettings";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
@@ -29,8 +32,8 @@ import { relay } from "@/lib/relay";
 import { useSensitiveHits } from "@/lib/sensitiveWords";
 import { fmtPrice } from "@/lib/format";
 import {
-  allModelsError, buildPayload, initPriorityMass, launchError, numericPrice as priceOf, PRIORITY_LIMITS, priorityLocked,
-  priorityMassReducer,
+  allModelsError, buildPayload, extractPrioritySettings, initPriorityMass, launchError, numericPrice as priceOf,
+  PRIORITY_LIMITS, priorityLocked, priorityMassReducer, type PriorityMassAction, type PriorityMassState,
 } from "./priorityMassForm";
 import { priorityFanOutRound } from "./priorityFanOut";
 
@@ -84,6 +87,9 @@ export function PriorityBanner({ max = PRIORITY_LIMITS.maxRecipients, hourly = P
   );
 }
 
+const isPrioritySeed = (a: PriorityMassAction, s: PriorityMassState) =>
+  isAudienceSeed(a, s) || a.type === "applySavedSettings";
+
 export function PriorityMassComposer({ open, onClose, initialAccountId = null, nav, preset }: {
   open: boolean;
   onClose: () => void;
@@ -93,7 +99,7 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
 }) {
   const qc = useQueryClient();
   const [form, rawDispatch] = useReducer(priorityMassReducer, null, () => initPriorityMass(initialAccountId, preset));
-  const { touched, dispatch } = useTouched(form, rawDispatch, isAudienceSeed);
+  const { touched, dispatch } = useTouched(form, rawDispatch, isPrioritySeed);
   const { accountId, includes, excludes, text, attached, price, previewCount, lockedText, allModels, progress, results } = form;
   const platformAccounts = useUngroupedPlatformAccounts();
   const senders = useMemo(() => massSenders(platformAccounts, DEFAULT_PLATFORM), [platformAccounts]);
@@ -105,11 +111,20 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
   const sensitiveHits = useSensitiveHits(text, accountId);
   const numericPrice = priceOf(form);
   const limits = useQuery({ ...runsQuery(accountId), enabled: open && !!accountId }).data;
+  const settingsQ = useMassComposerSettings<PriorityMassSettings>(open && !allModels ? accountId : null, "priority");
+  const saveSettings = useSaveMassComposerSettings<PriorityMassSettings>("priority");
 
   useEffect(() => {
-    if (!accountId || !lists || isFetching) return;
+    if (!open || allModels || !accountId || form.seededFor === accountId) return;
+    if (settingsQ.isLoading) return;
+    const saved = settingsQ.data?.settings;
+    if (saved) {
+      rawDispatch({ type: "applySavedSettings", accountId, settings: saved });
+      return;
+    }
+    if (!lists || isFetching) return;
     rawDispatch({ type: "seedExclude", accountId, listId: massExcludeListId(lists) });
-  }, [accountId, lists, isFetching]);
+  }, [accountId, allModels, form.seededFor, isFetching, lists, open, settingsQ.data, settingsQ.isLoading]);
 
   // Send waits for that seed, so a run never goes out before MASSDMEXCLUDE is excluded.
   const seeded = !accountId || form.seededFor === accountId;
@@ -149,9 +164,21 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
 
   if (!open) return null;
   const busy = send.isPending;
+  const saving = saveSettings.isPending;
   const sent = priorityLocked(form);
   const locked = sent || busy;
-  const close = () => { if (!busy) onClose(); };
+  const close = () => { if (!busy && !saving) onClose(); };
+  const saveReason = allModels
+    ? MASS_SAVE_ONE_CREATOR
+    : !accountId
+      ? "Pick a Creator."
+      : !seeded
+        ? (listsFailed ? LISTS_FAILED : LISTS_LOADING)
+        : undefined;
+  async function onSaveSettings() {
+    if (saveReason || !accountId || saving || busy || sent) return;
+    await saveSettings.mutateAsync({ accountId, settings: extractPrioritySettings(form) }).catch(() => {});
+  }
   return (
     <>
       <IfModal
@@ -163,13 +190,21 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
         keyboard={!touched}
         header={(
           <NewMessageHeader
-            type="priority" nav={nav} onClose={onClose} accountId={accountId} touched={touched} sent={sent} busy={busy}
-            error={error}
+            type="priority" nav={nav} onClose={onClose} accountId={accountId} touched={touched} sent={sent} busy={busy || saving}
+            error={error ?? saveSettings.error?.message ?? null}
             extra={allModels && <FanOutStatus progress={progress} verb="Starting" invalid={null} error={null} results={results} />}
+            save={{
+              label: "Save",
+              onClick: () => void onSaveSettings(),
+              disabled: Boolean(saveReason) || busy || saving || sent,
+              disabledReason: saveReason,
+              pending: saving,
+              pendingLabel: "Saving…",
+            }}
             publish={{
               label: "Publish",
               onClick: launch,
-              disabled: !seeded,
+              disabled: !seeded || saving,
               disabledReason: listsFailed ? LISTS_FAILED : LISTS_LOADING,
               pending: busy,
               pendingLabel: "Starting…",

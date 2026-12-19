@@ -2,78 +2,21 @@
 
 
 import { startTransition, useEffect, useId, useRef, useState } from "react";
-import { Image as ImageIcon, Plus, Search } from "lucide-react";
-import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
-import { massMessageComposerMod } from "@/components/compose/massMessageChunk";
-import type { MassPreset } from "@/components/compose/massMessageReducer";
+import { Image as ImageIcon, Search } from "lucide-react";
+import { CreateMessageButton } from "@/components/shell/HeaderCreate";
 import type { FanId } from "@/lib/fanId";
-import { useCanOrFallback, useCapability } from "@/hooks/useCan";
-import { CAPABILITY_HIDDEN_UNRESOLVED, scopePresentation, type Presentation } from "@/lib/capabilityPresentation";
-import { can, scopeCan, type AccountPlatform } from "@/lib/platform";
+import { useCanOrFallback } from "@/hooks/useCan";
+import { scopeCan, type AccountPlatform } from "@/lib/platform";
 import type { AccountMeta } from "@/lib/relay";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
-import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { useLazyModule } from "@/lib/lazyModule";
 import { useTrailingDebounce } from "@/hooks/useTrailingDebounce";
 import { chatGalleryMod } from "./chatChunks";
-import { MENU, MENU_ITEM } from "./MenuParts";
-import { useFanListMenu } from "./useFanListMenu";
 
 const G = MP.fanList;
 
 const ICON_BUTTON = "grid place-items-center shrink-0 text-fg-dim hover:text-fg hover:bg-bg-elev-1";
-
-type NewMenuItem = { label: string } & ({ composer: MassPreset } | { href: string });
-
-const NEW_MENU_ITEMS: readonly NewMenuItem[] = [
-  { label: "Mass message", composer: {} },
-  { label: "Message online fans", composer: { onlineOnly: true } },
-  { label: "Post", href: "/of-manager/new-post" },
-];
-
-function NewMenu({ massP, online, onCompose }: { massP: Presentation; online: boolean; onCompose: (preset: MassPreset) => void }) {
-  const mass = massP.mode === "show";
-  const massOff = massP.mode === "grey" ? massP.reason : undefined;
-  const offered = (item: NewMenuItem) => "href" in item || (item.composer.onlineOnly ? online : mass || !!massOff);
-  const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
-  const row = (item: NewMenuItem) =>
-    "href" in item ? (
-      <a key={item.label} href={item.href} target="_blank" rel="noopener" onClick={() => setOpen(false)} className={MENU_ITEM}>
-        {item.label}
-      </a>
-    ) : (
-      <button
-        key={item.label}
-        type="button"
-        onPointerEnter={() => { if (mass) preloadQuietly(massMessageComposerMod); }}
-        onFocus={() => { if (mass) preloadQuietly(massMessageComposerMod); }}
-        onClick={() => { setOpen(false); onCompose(item.composer); }}
-        disabled={!mass}
-        title={mass ? undefined : massOff}
-        className={cn(MENU_ITEM, !mass && "opacity-40 cursor-not-allowed")}
-      >
-        {item.label}
-      </button>
-    );
-  return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        {...triggerProps}
-        className={cn(G.iconButton, ICON_BUTTON)}
-        aria-label="New"
-        title={online ? "New: mass message, message online fans, or post" : mass ? "New: mass message or post" : "New: post"}
-      >
-        <Plus aria-hidden className={G.iconButtonIcon} />
-      </button>
-      {open && (
-        <section {...menuProps} aria-label="New" className={cn(MENU, MP.ours.FanListHeader.menuPlace)}>
-          {NEW_MENU_ITEMS.filter(offered).map(row)}
-        </section>
-      )}
-    </div>
-  );
-}
 
 function FanSearchBox({
   id,
@@ -133,14 +76,7 @@ export function FanListHeader({
   const scopedGallery = useCanOrFallback(scoped, "chat_media");
   const showGallery = scoped ? scopedGallery : scopeCan(accounts, scopePlatforms, "chat_media");
   const chatGallery = useLazyModule(chatGalleryMod, Boolean(galleryFor && showGallery));
-  const scopedMass = useCapability(creatorId, "mass_message");
-  const [firstPlatform, ...restPlatforms] = scopePlatforms;
-  const massP = creatorId ? scopedMass
-    : accounts.length === 0 && !firstPlatform ? CAPABILITY_HIDDEN_UNRESOLVED
-    : scopePresentation(accounts, [firstPlatform ?? "onlyfans", ...restPlatforms], "mass_message");
-  const online = massP.mode === "show" && scopePlatforms.every((p) => can(p, "mass_message"));
   const [searchOpen, setSearchOpen] = useState(false);
-  const [composer, setComposer] = useState<MassPreset | null>(null);
   const searchButtonRef = useRef<HTMLButtonElement | null>(null);
   const searchRowId = useId();
   const closeSearch = () => {
@@ -178,7 +114,11 @@ export function FanListHeader({
         >
           <Search aria-hidden className={G.iconButtonIcon} />
         </button>
-        <NewMenu massP={massP} online={online} onCompose={setComposer} />
+        <CreateMessageButton
+          accountId={creatorId}
+          className={cn(G.iconButton, ICON_BUTTON)}
+          iconClassName={G.iconButtonIcon}
+        />
       </div>
       {searchOpen && (
         <FanSearchBox
@@ -191,13 +131,6 @@ export function FanListHeader({
       )}
       {galleryFor && showGallery && chatGallery && (
         <chatGallery.ChatGallery accountId={galleryFor.accountId} fanId={galleryFor.fanId} onClose={() => setGalleryFor(null)} />
-      )}
-      {composer && (
-        <LazyMassMessageComposer
-          preset={composer}
-          forcedAccountId={creatorId ?? undefined}
-          onClose={() => setComposer(null)}
-        />
       )}
     </>
   );

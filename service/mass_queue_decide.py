@@ -30,10 +30,10 @@ def threshold_count_refusal(n: int, cap: int) -> str | None:
 def nobody_left_refusal(asked: int, listed_out: int) -> str:
     if listed_out:
         return (f"nobody left to send to: the excluded lists hold all {listed_out} fan(s) "
-                "left after the opt-out and already-queued checks; nothing was sent")
+                "left after exclude checks; nothing was sent")
     if asked:
         return (f"nobody left to send to: {asked} of {asked} fan(s) skipped "
-                "(opted out or already queued); nothing was sent")
+                "(excluded, opted out, or already queued); nothing was sent")
     return "nobody left to send to: no fan, list or online audience picked; nothing was sent"
 
 

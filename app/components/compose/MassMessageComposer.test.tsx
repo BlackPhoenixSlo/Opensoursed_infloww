@@ -52,9 +52,18 @@ function renderWithRoster(ui: ReactElement, client = makeTestQueryClient()) {
 }
 
 const postSpy = vi.fn(async (..._a: unknown[]) => ({}));
+const putSpy = vi.fn(async (..._a: unknown[]) => ({}));
 vi.mock("@/lib/relay", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/relay")>();
-  return { ...mod, relay: { ...mod.relay, post: (...a: unknown[]) => postSpy(...a), get: vi.fn(async () => []) } };
+  return {
+    ...mod,
+    relay: {
+      ...mod.relay,
+      post: (...a: unknown[]) => postSpy(...a),
+      put: (...a: unknown[]) => putSpy(...a),
+      get: vi.fn(async () => []),
+    },
+  };
 });
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: { id: 1 } }) }));
 vi.mock("@/hooks/useEmployeeKey", () => ({ useEmployeeKey: () => "1", usePrincipalId: () => "mass-owner" }));
@@ -130,10 +139,10 @@ describe("MassMessageComposer — Scheduling card", () => {
     const onClose = vi.fn();
     renderWithRoster(<MassMessageComposer onClose={onClose} />);
     expect(screen.getByRole("heading", { name: "Scheduling" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Auto-unsend this broadcast after (N hrs)")).toBeInTheDocument();
+    expect(screen.getByLabelText("Auto-unsend after")).toBeInTheDocument();
     typeText("hello");
     pickCustomDate();
-    expect(screen.queryByLabelText("Auto-unsend this broadcast after (N hrs)")).toBeNull();
+    expect(screen.queryByLabelText("Auto-unsend after")).toBeNull();
     const btn = screen.getByRole("button", { name: /^Publish$/ });
     await waitFor(() => expect(btn).toBeEnabled());
     fireEvent.click(btn);
@@ -218,16 +227,43 @@ describe("MassMessageComposer — the button and the send read one check", () =>
   });
 });
 
-describe("MassMessageComposer — Save stores it in OnlyFans' Saved for Later", () => {
-  it("double click: one POST with save_for_later and no date, then it closes", async () => {
+describe("MassMessageComposer — Save stores per-model settings", () => {
+  it("saves settings without requiring text, keeps modal open, and never POSTs a broadcast", async () => {
     const onClose = vi.fn();
+    putSpy.mockResolvedValueOnce({ account_id: "acct1", kind: "standard", settings: {}, updated_at: "2026-12-19T12:00:00" });
     renderWithRoster(<MassMessageComposer onClose={onClose} />);
-    typeText("hello");
     await waitFor(() => expect(save()).toBeEnabled());
     fireEvent.click(save());
-    fireEvent.click(save());
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(postSpy.mock.calls.map((c) => c[1])).toMatchObject([{ text: "hello", save_for_later: true, scheduled_date: null }]);
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    expect(putSpy.mock.calls[0][0]).toBe("/admin/mass-composer-settings?account_id=acct1");
+    expect(putSpy.mock.calls[0][1]).toMatchObject({
+      kind: "standard",
+      settings: expect.objectContaining({ includes: ["fans", "following"], excludes: [] }),
+    });
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("loads saved settings for that Creator on open", async () => {
+    vi.mocked(relay.get).mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/mass-composer-settings")) {
+        return {
+          account_id: "acct1",
+          kind: "standard",
+          settings: { includes: ["recent"], excludes: ["fans"], unsendAfterHours: "12", onlineOnly: true },
+          updated_at: "2026-12-19T12:00:00",
+        };
+      }
+      return [];
+    });
+    try {
+      renderWithRoster(<MassMessageComposer onClose={vi.fn()} />);
+      await waitFor(() => expect(save()).toBeEnabled());
+      const unsend = screen.getByLabelText("Auto-unsend after") as HTMLInputElement;
+      expect(unsend.value).toBe("12");
+    } finally {
+      vi.mocked(relay.get).mockImplementation(async () => []);
+    }
   });
 });
 

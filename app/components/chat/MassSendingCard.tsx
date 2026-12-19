@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { ChevronDown } from "lucide-react";
 
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import { useAccountLabel } from "@/hooks/useAccounts";
@@ -9,9 +10,8 @@ import { rowCan, useAccountRow } from "@/hooks/useAccountRow";
 import { useIfConfirm } from "@/hooks/useIfConfirm";
 import { cancelMassMessage, useMassQueueProgress, type MassQueueSending } from "@/hooks/useMassMessages";
 import { fmtAgo } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { canAsk, dismissals, INITIAL_UNSEND, unsendReducer } from "./massSendingCardState";
-
-const MAX_CARDS = 3;
 
 export function MassSendingCards({ accountIds }: { accountIds: readonly string[] }) {
   const { sending, dispatch } = useMassQueueProgress(accountIds);
@@ -19,7 +19,12 @@ export function MassSendingCards({ accountIds }: { accountIds: readonly string[]
   const [unsend, act] = useReducer(unsendReducer, INITIAL_UNSEND);
   const { ask, modal } = useIfConfirm();
   const [now, setNow] = useState(() => Date.now());
+  const [expanded, setExpanded] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const ticking = sending.length > 0;
+  const grouped = sending.length > 1;
+  const open = grouped && expanded;
+
   useEffect(() => {
     if (!ticking) return;
     setNow(Date.now());
@@ -32,6 +37,28 @@ export function MassSendingCards({ accountIds }: { accountIds: readonly string[]
       window.setTimeout(() => dispatch({ type: "dismissed", queueId }), inMs));
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [sending, unsend, dispatch]);
+
+  useEffect(() => {
+    if (!grouped && expanded) setExpanded(false);
+  }, [grouped, expanded]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (unsend.asking !== null) return;
+      if (!wrapRef.current?.contains(e.target as Node)) setExpanded(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (unsend.asking !== null) return;
+      if (e.key === "Escape") setExpanded(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, unsend.asking]);
 
   const startUnsend = async ({ queueId, accountId }: MassQueueSending, name: string) => {
     if (!canAsk(unsend, queueId)) return;
@@ -56,28 +83,104 @@ export function MassSendingCards({ accountIds }: { accountIds: readonly string[]
   };
 
   if (!ticking && !modal) return null;
-  const more = sending.length - MAX_CARDS;
+
+  const multiCreator = grouped && new Set(sending.map((q) => q.accountId)).size > 1;
+
   return (
-    <div className="flex flex-col gap-2 px-2.5 pt-3">
-      {sending.slice(0, MAX_CARDS).map((q) => (
+    <div ref={wrapRef} className="relative px-2.5 pt-3">
+      {sending.length === 1 && (
         <MassSendingCard
-          key={q.queueId}
-          q={q}
+          q={sending[0]}
           now={now}
-          pending={unsend.pending.has(q.queueId)}
-          error={unsend.errors.get(q.queueId)}
-          onUnsend={(name) => void startUnsend(q, name)}
+          pending={unsend.pending.has(sending[0].queueId)}
+          error={unsend.errors.get(sending[0].queueId)}
+          onUnsend={(name) => void startUnsend(sending[0], name)}
         />
-      ))}
-      {more > 0 && <p className="px-1 text-xs text-fg-dim">+{more} more</p>}
+      )}
+      {grouped && (
+        <MassSendingGroupSummary
+          sending={sending}
+          now={now}
+          open={open}
+          onToggle={() => setExpanded((v) => !v)}
+        />
+      )}
+      {open && (
+        <div
+          role="region"
+          aria-label="Sending mass messages"
+          className="absolute left-2.5 right-2.5 top-full z-30 mt-1.5 flex max-h-72 flex-col gap-2 overflow-y-auto rounded-lg border border-border bg-bg-elev-1 p-2 shadow-xl"
+        >
+          {sending.map((q) => (
+            <MassSendingCard
+              key={q.queueId}
+              q={q}
+              now={now}
+              showCreator={multiCreator}
+              pending={unsend.pending.has(q.queueId)}
+              error={unsend.errors.get(q.queueId)}
+              onUnsend={(name) => void startUnsend(q, name)}
+            />
+          ))}
+        </div>
+      )}
       {modal}
     </div>
   );
 }
 
-function MassSendingCard({ q, now, pending, error, onUnsend }: {
+function MassSendingGroupSummary({ sending, now, open, onToggle }: {
+  sending: readonly MassQueueSending[];
+  now: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const inProgress = sending.filter((q) => !q.done).length;
+  const doneCount = sending.length - inProgress;
+  const newestAt = Math.max(...sending.map((q) => q.startedAt));
+  const totalKnown = sending.reduce((sum, q) => sum + (q.total ?? 0), 0);
+
+  const headline = inProgress === sending.length
+    ? `${sending.length} messages sending`
+    : inProgress === 0
+      ? `${sending.length} messages sent`
+      : `${sending.length} mass messages`;
+
+  const subline = inProgress === sending.length
+    ? (totalKnown > 0 ? `${totalKnown} people · In progress…` : "In progress…")
+    : inProgress === 0
+      ? (totalKnown > 0 ? `${totalKnown} people · Sent` : "Sent")
+      : `${inProgress} in progress · ${doneCount} sent`;
+
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="w-full rounded-lg bg-bg-elev-2 px-3 py-2.5 text-left text-[13px] leading-[1.4] transition-colors hover:bg-bg-elev-3"
+    >
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-fg">
+            <span>{headline}</span>
+            {" "}
+            <span className="text-fg-dim">{fmtAgo(new Date(newestAt).toISOString(), now)}</span>
+          </p>
+          <p className="truncate text-fg-dim">{subline}</p>
+        </div>
+        <ChevronDown
+          aria-hidden
+          className={cn("h-4 w-4 shrink-0 text-fg-dim transition-transform", open && "rotate-180")}
+        />
+      </div>
+    </button>
+  );
+}
+
+function MassSendingCard({ q, now, showCreator, pending, error, onUnsend }: {
   q: MassQueueSending;
   now: number;
+  showCreator?: boolean;
   pending: boolean;
   error: string | undefined;
   onUnsend: (name: string) => void;
@@ -96,7 +199,9 @@ function MassSendingCard({ q, now, pending, error, onUnsend }: {
             {" "}
             <span className="text-fg-dim">{fmtAgo(new Date(q.startedAt).toISOString(), now)}</span>
           </p>
-          <p className="text-fg-dim">{q.done ? "Sent" : "In progress…"}</p>
+          <p className="text-fg-dim">
+            {showCreator ? `${name} · ` : ""}{q.done ? "Sent" : "In progress…"}
+          </p>
         </div>
         {canUnsend && (
           <button

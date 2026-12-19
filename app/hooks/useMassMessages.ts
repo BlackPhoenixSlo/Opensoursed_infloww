@@ -8,16 +8,17 @@ import {
   type QueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { useEffect, useMemo, useReducer, useRef, type Dispatch } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type Dispatch } from "react";
 
 import { eventBus } from "@/lib/events";
 import { relay, type VaultFiles } from "@/lib/relay";
 import { CREATOR_POOL, settlePool } from "@/lib/settlePool";
 
 import {
-  INITIAL_PROGRESS, massQueueProgressReducer, queueFrameAction, queueSeedAction, sendingList,
+  INITIAL_PROGRESS, queueFrameAction, sendingList,
   type Action, type MassQueueSending,
 } from "./massQueueProgress";
+import { dispatchMassQueue, getMassQueueSnapshot, subscribeMassQueue } from "./massQueueStore";
 
 const KEY_PREFIX = "mass-messages";
 
@@ -164,58 +165,32 @@ export function useMassQueueProgress(
   refresh?: { daysBack: number; limit?: number },
 ): { sending: MassQueueSending[]; dispatch: Dispatch<Action> } {
   const qc = useQueryClient();
-  const [state, dispatch] = useReducer(massQueueProgressReducer, INITIAL_PROGRESS);
+  const state = useSyncExternalStore(subscribeMassQueue, getMassQueueSnapshot, () => INITIAL_PROGRESS);
   const scope = useRef({ accountIds, refresh });
   useEffect(() => {
     scope.current = { accountIds, refresh };
   });
 
+  const hasRefresh = !!refresh;
   useEffect(() => {
-    const onFrame = (kind: "chat_queue_update" | "chat_queue_finish") => eventBus.on(kind, (env) => {
-      const action = queueFrameAction(env, kind, scope.current.accountIds, Date.now());
-      if (!action) return;
-      dispatch(action);
+    if (!hasRefresh) return;
+    return eventBus.on("chat_queue_finish", (env) => {
+      const action = queueFrameAction(env, "chat_queue_finish", scope.current.accountIds, Date.now());
       const opt = scope.current.refresh;
-      if (action.type !== "finished" || !opt) return;
+      if (!action || action.type !== "finished" || !opt) return;
       void refreshAccount(action.accountId, opt.daysBack, opt.limit ?? 100)
         .catch(() => undefined)
         .then(() => qc.invalidateQueries({ queryKey: [KEY_PREFIX, action.accountId] }));
     });
-    const offUpdate = onFrame("chat_queue_update");
-    const offFinish = onFrame("chat_queue_finish");
-    const offSeed = eventBus.on("mass_queue_seed", (env) => {
-      const action = queueSeedAction(env, scope.current.accountIds, Date.now());
-      if (action) dispatch(action);
-    });
-    const clear = (accounts: readonly string[] | null) => dispatch({ type: "cleared", accounts });
-    const offResync = eventBus.on("resync", (env) => clear(Array.isArray(env.accounts) ? env.accounts.map(String) : null));
-    const offState = eventBus.onStreamState((c) => { if (!c.connected) clear(c.accounts); });
-    return () => {
-      offUpdate();
-      offFinish();
-      offSeed();
-      offResync();
-      offState();
-    };
-  }, [qc]);
+  }, [qc, hasRefresh]);
 
   const scopeKey = accountIds.join("\n");
-  useEffect(() => {
-    dispatch({ type: "scoped", accounts: scopeKey ? scopeKey.split("\n") : [] });
-  }, [scopeKey]);
-
-  const expiring = state.queues.size > 0;
-  useEffect(() => {
-    if (!expiring) return;
-    const id = window.setInterval(() => dispatch({ type: "expired", at: Date.now() }), 60_000);
-    return () => window.clearInterval(id);
-  }, [expiring]);
-
-  const sending = useMemo(
-    () => sendingList(state).filter((q) => scopeKey.split("\n").includes(q.accountId)),
-    [state, scopeKey],
-  );
-  return { sending, dispatch };
+  const sending = useMemo(() => {
+    if (!scopeKey) return [];
+    const allowed = new Set(scopeKey.split("\n"));
+    return sendingList(state).filter((q) => allowed.has(q.accountId));
+  }, [state, scopeKey]);
+  return { sending, dispatch: dispatchMassQueue };
 }
 
 export async function cancelMassMessage(

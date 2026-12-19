@@ -29,7 +29,7 @@ from automations._send_failure import (
     send_dropping_bad_media_sync, skip_unreachable_fan,
 )
 from automations._skiplist import (
-    is_hard_skipped, load_hard_skip_ids, should_skip_muted_creator,
+    is_hard_skipped, load_hard_skip_ids, persist_roster_performers, should_skip_muted_creator,
 )
 from automations.auto_follow import _NOTIFY_OUTCOMES, gated_follow, stamp_ping
 from automations.names import resolve_fan_name
@@ -299,6 +299,7 @@ async def _refresh_roster(account_id: str, client, *, now: datetime,
                            SubscriberSnapshot.fan_id.in_(absent[i:i + 500]))
                     .values(expired_at=now)
                 )
+        await persist_roster_performers(aid, listed, now=now, session=s)
         await s.execute(
             sqlite_insert(SubscriberCrawl).values(account_id=aid, crawled_at=now)
             .on_conflict_do_update(index_elements=[SubscriberCrawl.account_id],

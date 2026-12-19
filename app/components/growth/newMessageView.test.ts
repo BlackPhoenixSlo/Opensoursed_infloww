@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  initView, newMessageView, viewTypes,
+  AUTOMATED_MESSAGE_TYPES, initView, isAutomatedType, newMessageView, viewTypes,
   type NewMessageView, type ViewAction,
 } from "@/components/growth/newMessageView";
 
@@ -16,6 +16,9 @@ describe("newMessageView", () => {
       V({ type: "standard", preset: { onlineOnly: true } })],
     ["switch swaps the type and keeps the picked Creator", OPEN,
       { type: "switch", to: "priority", accountId: "a2" }, V({ type: "priority", accountId: "a2" })],
+    ["switch to an automated smart message keeps the Creator and drops preset",
+      V({ type: "standard", accountId: "a1", preset: { onlineOnly: true } }),
+      { type: "switch", to: "Nudge", accountId: "a2" }, V({ type: "Nudge", accountId: "a2" })],
     ["switch to the shown type is a no-op", OPEN, { type: "switch", to: "standard", accountId: "a2" }, OPEN],
     ["switch to OF mass from an Online fans entry keeps its preset", V({ type: "standard", preset: { onlineOnly: true } }),
       { type: "switch", to: "standard", accountId: "a2" }, V({ type: "standard", preset: { onlineOnly: true } })],
@@ -36,7 +39,16 @@ describe("newMessageView", () => {
 });
 
 describe("viewTypes", () => {
-  it.each([[true, ["priority", "standard"]], [false, ["standard"]]] as const)(
+  it.each([
+    [true, ["priority", "standard", ...AUTOMATED_MESSAGE_TYPES]],
+    [false, ["standard"]],
+  ] as const)(
     "priority allowed %s offers %j", (allowed, want) => expect(viewTypes(allowed)).toEqual(want),
   );
+
+  it("identifies automated smart message types", () => {
+    expect(isAutomatedType("priority")).toBe(false);
+    expect(isAutomatedType("standard")).toBe(false);
+    for (const t of AUTOMATED_MESSAGE_TYPES) expect(isAutomatedType(t)).toBe(true);
+  });
 });

@@ -11,12 +11,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select, text
 
 from db.engine import get_session
 from db.models import (
-    Account, Blacklist, Fan, FunnelResponder, FunnelState, List as ListModel, ListMember,
-    MassRun, Message, NudgeState, ScheduledJob, SubscriberSnapshot, Transaction,
+    Account, Blacklist, Chat, Fan, FunnelResponder, FunnelState, List as ListModel, ListMember,
+    MassBroadcastCache, MassRun, Message, NudgeState, ScheduledJob, SubscriberSnapshot, Transaction,
+    VaultSend, queue_id_text,
 )
 import of_pacing
 import of_paging
@@ -319,8 +320,14 @@ def audience_refusal(account_id: str, user_lists, excluded) -> str | None:
     return platforms.lacks_reason(account_id, "following")
 
 
-async def _read_list_members(client, names: list[str], what: str, *, account_id: str) -> set[int]:
-    got = await asyncio.to_thread(roster_audience_blocking, client, user_lists=names, account_id=account_id)
+async def _read_list_members(
+    client, names: list[str], what: str, *, account_id: str,
+    rows_out: list[dict] | None = None,
+) -> set[int]:
+    got = await asyncio.to_thread(
+        roster_audience_blocking, client, user_lists=names, account_id=account_id,
+        rows_out=rows_out,
+    )
     if got is None:
         raise AudienceUnknown(f"Couldn't read who is on {what} {', '.join(names)}, so the "
                               "send's audience can't be resolved. Nothing was sent.")
@@ -340,7 +347,7 @@ async def drop_exclude_list_members(client, ids: Iterable, excluded_lists, *, ac
 async def _threshold_base(
     account_id: str, *, user_lists: list | None, excluded_lists: list | None,
     included: list, roster: list[dict] | None, expired_over_days: float | None,
-    client, now: datetime,
+    client, now: datetime, rows_out: list[dict] | None = None,
 ) -> set[int]:
     from automations.lifecycle_messages import expired_fans
     names = [str(n).strip() for n in (user_lists or []) if str(n).strip()]
@@ -361,7 +368,9 @@ async def _threshold_base(
     else:
         base = {int(i) for i in included}
         if names:
-            base |= await _read_list_members(client, names, "the picked list", account_id=account_id)
+            base |= await _read_list_members(
+                client, names, "the picked list", account_id=account_id, rows_out=rows_out,
+            )
         if online is not None:
             base &= online
     if gone is not None:
@@ -434,6 +443,250 @@ async def threshold_fan_ids(
     return pool
 
 
+def vault_media_ids(media_files: Iterable[object] | None) -> list[int]:
+    out: list[int] = []
+    seen: set[int] = set()
+    for item in media_files or ():
+        if isinstance(item, dict):
+            val = item.get("id")
+            if isinstance(val, int) and not isinstance(val, bool) and val > 0 and val not in seen:
+                seen.add(val)
+                out.append(val)
+        elif isinstance(item, int) and not isinstance(item, bool):
+            if item > 0 and item not in seen:
+                seen.add(item)
+                out.append(item)
+    return out
+
+
+def _parse_media_ids_json(raw: str | None) -> set[int]:
+    if not raw or raw == "[]":
+        return set()
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(parsed, list):
+        return set()
+    return set(vault_media_ids(parsed))
+
+
+async def viewed_media_fan_ids(
+    account_id: str,
+    media_ids: Iterable[object],
+    *,
+    fan_ids: Iterable[int] | None = None,
+) -> set[int]:
+    mids = vault_media_ids(media_ids)
+    if not mids:
+        return set()
+    fids: list[int] | None = None
+    if fan_ids is not None:
+        fids = sorted({int(x) for x in fan_ids if x is not None and not isinstance(x, bool)})
+        if not fids:
+            return set()
+    aid = str(account_id)
+    target = set(mids)
+    import ownership
+    out = await ownership.owners_of_media(aid, mids, fan_ids=fids)
+    fan_chunks: list[list[int] | None] = (
+        [fids[i:i + 400] for i in range(0, len(fids), 400)] if fids is not None else [None]
+    )
+    async with get_session() as s:
+        for fchunk in fan_chunks:
+            for j in range(0, len(mids), 400):
+                q = select(VaultSend.fan_id).where(
+                    VaultSend.account_id == aid,
+                    VaultSend.media_id.in_(mids[j:j + 400]),
+                    VaultSend.price_cents == 0,
+                )
+                if fchunk is not None:
+                    q = q.where(VaultSend.fan_id.in_(fchunk))
+                out.update(int(x) for x in (await s.execute(q)).scalars().all() if x is not None)
+
+            for j in range(0, len(mids), 50):
+                mchunk = mids[j:j + 50]
+                mq = select(Message.fan_id, Message.media_ids).where(
+                    Message.account_id == aid,
+                    Message.direction == "out",
+                    Message.media_ids != "[]",
+                    or_(
+                        and_(Message.is_unsent.is_(False), Message.price_cents == 0),
+                        Message.purchased_at.is_not(None),
+                    ),
+                    or_(*(Message.media_ids.like(f"%{m}%") for m in mchunk)),
+                )
+                if fchunk is not None:
+                    mq = mq.where(Message.fan_id.in_(fchunk))
+                for fid, raw in (await s.execute(mq)).all():
+                    if fid is not None and (_parse_media_ids_json(raw) & target):
+                        out.add(int(fid))
+
+        seen_mb: set[tuple[int, int | None]] = set()
+        preview_runs: set[int] = set()
+        preview_queues: set[int] = set()
+        free_runs: set[int] = set()
+        free_queues: set[int] = set()
+        paid_runs: set[int] = set()
+        paid_queues: set[int] = set()
+        for j in range(0, len(mids), 50):
+            mchunk = mids[j:j + 50]
+            mb_rows = (await s.execute(
+                select(
+                    MassBroadcastCache.queue_id,
+                    MassRun.id,
+                    MassBroadcastCache.is_free,
+                    MassBroadcastCache.is_canceled,
+                    MassBroadcastCache.media_json,
+                    MassBroadcastCache.previews_json,
+                )
+                .outerjoin(
+                    MassRun,
+                    (MassRun.account_id == MassBroadcastCache.account_id)
+                    & (MassRun.queue_id == MassBroadcastCache.queue_id),
+                )
+                .where(
+                    MassBroadcastCache.account_id == aid,
+                    or_(
+                        *(MassBroadcastCache.media_json.like(f"%{m}%") for m in mchunk),
+                        *(MassBroadcastCache.previews_json.like(f"%{m}%") for m in mchunk),
+                    ),
+                )
+            )).all()
+            for qid, rid, is_free, is_canceled, media_blob, prev_blob in mb_rows:
+                key = (int(qid), int(rid) if rid is not None else None)
+                if key in seen_mb:
+                    continue
+                seen_mb.add(key)
+                hit_prev = bool(_parse_media_ids_json(prev_blob) & target)
+                hit_media = bool(_parse_media_ids_json(media_blob) & target)
+                if not hit_prev and not hit_media:
+                    continue
+                if not is_canceled and hit_prev:
+                    rset, qset = preview_runs, preview_queues
+                elif not is_canceled and is_free and hit_media:
+                    rset, qset = free_runs, free_queues
+                else:
+                    rset, qset = paid_runs, paid_queues
+                qset.add(int(qid))
+                if rid is not None:
+                    rset.add(int(rid))
+
+        is_sqlite = s.get_bind().dialect.name == "sqlite"
+        queue_pred = (
+            text("messages.raw_json GLOB '*queueId*'")
+            if is_sqlite
+            else Message.raw_json.like("%queueId%")
+        )
+        paid_pred = or_(Message.is_paid.is_(True), Message.purchased_at.is_not(None))
+        run_buckets = (
+            (sorted(preview_runs), or_(Message.is_unsent.is_(False), paid_pred)),
+            (
+                sorted(free_runs),
+                or_(and_(Message.is_unsent.is_(False), Message.price_cents == 0), paid_pred),
+            ),
+            (sorted(paid_runs), paid_pred),
+        )
+        for runs, access_pred in run_buckets:
+            if not runs:
+                continue
+            for fchunk in fan_chunks:
+                for j in range(0, len(runs), 400):
+                    rq = select(Message.fan_id).where(
+                        Message.account_id == aid,
+                        Message.direction == "out",
+                        Message.funnel_step.is_(None),
+                        Message.mass_run_id.is_not(None),
+                        Message.mass_run_id.in_(runs[j:j + 400]),
+                        access_pred,
+                    )
+                    if fchunk is not None:
+                        rq = rq.where(Message.fan_id.in_(fchunk))
+                    out.update(int(x) for x in (await s.execute(rq)).scalars().all() if x is not None)
+
+        all_queues = sorted(preview_queues | free_queues | paid_queues)
+        queue_buckets = (
+            (all_queues, (paid_pred,)),
+            (sorted(preview_queues), (Message.purchased_at.is_(None), Message.is_unsent.is_(False))),
+            (
+                sorted(free_queues),
+                (Message.purchased_at.is_(None), Message.is_unsent.is_(False), Message.price_cents == 0),
+            ),
+        )
+        for queues, extra_preds in queue_buckets:
+            if not queues:
+                continue
+            for fchunk in fan_chunks:
+                for j in range(0, len(queues), 400):
+                    qq = select(Message.fan_id).where(
+                        Message.account_id == aid,
+                        Message.direction == "out",
+                        Message.funnel_step.is_(None),
+                        Message.mass_run_id.is_(None),
+                        queue_pred,
+                        *extra_preds,
+                        queue_id_text(Message.raw_json).in_([str(q) for q in queues[j:j + 400]]),
+                    )
+                    if fchunk is not None:
+                        qq = qq.where(Message.fan_id.in_(fchunk))
+                    out.update(int(x) for x in (await s.execute(qq)).scalars().all() if x is not None)
+    return out
+
+
+async def unread_chat_db_fan_ids(
+    account_id: str,
+    *,
+    fan_ids: Iterable[int] | None = None,
+) -> set[int]:
+    fids: list[int] | None = None
+    if fan_ids is not None:
+        fids = sorted({int(x) for x in fan_ids if x is not None and not isinstance(x, bool)})
+        if not fids:
+            return set()
+    aid = str(account_id)
+    fan_chunks: list[list[int] | None] = (
+        [fids[i:i + 400] for i in range(0, len(fids), 400)] if fids is not None else [None]
+    )
+    out: set[int] = set()
+    async with get_session() as s:
+        for fchunk in fan_chunks:
+            q = select(Chat.fan_id).where(
+                Chat.account_id == aid,
+                Chat.unread_count > 0,
+            )
+            if fchunk is not None:
+                q = q.where(Chat.fan_id.in_(fchunk))
+            out.update(int(x) for x in (await s.execute(q)).scalars().all() if x is not None)
+    return out
+
+
+async def creator_fan_ids(
+    account_id: str,
+    *,
+    fan_ids: Iterable[int] | None = None,
+) -> set[int]:
+    fids: list[int] | None = None
+    if fan_ids is not None:
+        fids = sorted({int(x) for x in fan_ids if x is not None and not isinstance(x, bool)})
+        if not fids:
+            return set()
+    aid = str(account_id)
+    fan_chunks: list[list[int] | None] = (
+        [fids[i:i + 400] for i in range(0, len(fids), 400)] if fids is not None else [None]
+    )
+    out: set[int] = set()
+    async with get_session() as s:
+        for fchunk in fan_chunks:
+            q = select(Fan.fan_id).where(
+                Fan.account_id == aid,
+                or_(Fan.is_performer.is_(True), Fan.source == text("'creator_we_follow'")),
+            )
+            if fchunk is not None:
+                q = q.where(Fan.fan_id.in_(fchunk))
+            out.update(int(x) for x in (await s.execute(q)).scalars().all() if x is not None)
+    return out
+
+
 async def resolve_mass_audience(
     account_id: str,
     *,
@@ -445,6 +698,10 @@ async def resolve_mass_audience(
     exclude_inbound_hours: float | None = None,
     exclude_last_chat_hours: float | None = None,
     exclude_funnel_responders: int | None = None,
+    exclude_viewed_media_ids: Iterable[object] | None = None,
+    exclude_unread: bool = False,
+    exclude_creators: bool = False,
+    open_audience: bool = False,
     unread_limit: int | None = None,
     exclude_pending_sends: bool = True,
     exclude_list_name: str | None = None,
@@ -476,6 +733,8 @@ async def resolve_mass_audience(
         )
         included = list(dict.fromkeys([*included, *unread_ids]))
 
+    roster = None
+    fresh_rows: list[dict] = []
     if (min_spent_cents is not None or min_tips_cents is not None) and not platforms.usd_ledger(account_id):
         included = []
     elif min_spent_cents or min_tips_cents or subscribed_over_days or expired_over_days:
@@ -483,7 +742,6 @@ async def resolve_mass_audience(
         if c is None and (online_now or user_lists or excluded_user_lists):
             import automation_executor as ax
             c = await asyncio.to_thread(ax._make_client, account_id)
-        roster = None
         if online_now:
             roster = await asyncio.to_thread(
                 lambda: c.iter_online_subscribers(max_fans=ONLINE_ROSTER_MAX + 1))
@@ -492,11 +750,13 @@ async def resolve_mass_audience(
                     f"More than {ONLINE_ROSTER_MAX} fans are online right now, more than a "
                     "thresholded online send reads. Turn off online-only to narrow a list "
                     "instead. Nothing was sent.")
+            if exclude_creators:
+                fresh_rows.extend(roster)
         now = datetime.utcnow()
         base = await _threshold_base(
             account_id, user_lists=user_lists, excluded_lists=excluded_user_lists,
             included=included, roster=roster, expired_over_days=expired_over_days,
-            client=c, now=now,
+            client=c, now=now, rows_out=fresh_rows if exclude_creators else None,
         )
         included = sorted(await threshold_fan_ids(
             account_id, base, min_spent_cents=min_spent_cents, min_tips_cents=min_tips_cents,
@@ -518,6 +778,33 @@ async def resolve_mass_audience(
 
     if exclude_pending_sends:
         excludes.append(sorted(await pending_send_fan_ids(account_id)))
+
+    if exclude_viewed_media_ids and (open_audience or included):
+        fan_scope = None if open_audience else included
+        excludes.append(sorted(await viewed_media_fan_ids(
+            account_id, exclude_viewed_media_ids, fan_ids=fan_scope,
+        )))
+
+    if exclude_unread and (open_audience or included):
+        fan_scope = None if open_audience else included
+        excludes.append(sorted(await unread_chat_db_fan_ids(
+            account_id, fan_ids=fan_scope,
+        )))
+
+    if exclude_creators and (open_audience or included):
+        fan_scope = None if open_audience else included
+        creator_ids = await creator_fan_ids(account_id, fan_ids=fan_scope)
+        for u in fresh_rows:
+            if isinstance(u, dict) and u.get("isPerformer") is True:
+                uid = u.get("id")
+                if uid is not None and not isinstance(uid, bool):
+                    try:
+                        fid = int(uid)
+                    except (TypeError, ValueError):
+                        continue
+                    if str(fid) != str(account_id):
+                        creator_ids.add(fid)
+        excludes.append(sorted(creator_ids))
 
     resp: set[int] = set()
     if exclude_funnel_responders:
@@ -615,15 +902,21 @@ def roster_audience_blocking(
     user_lists: Iterable | None = None,
     excluded_user_lists: Iterable | None = None,
     account_id: str,
+    rows_out: list[dict] | None = None,
 ) -> list[int] | None:
     list_page = platforms.for_account(account_id).list_page
     try:
         def roster(page):
             return lambda: of_paging.ids_from_pages(
-                lambda off: page(type="active", limit=of_paging.ROSTER_PAGE, offset=off))
+                lambda off: page(type="active", limit=of_paging.ROSTER_PAGE, offset=off),
+                rows_out=rows_out,
+            )
 
-        def custom(lid):
-            return lambda: of_paging.list_member_ids(client, lid, list_page=list_page)
+        def custom(lid, *, collect_rows: bool = False):
+            return lambda: of_paging.list_member_ids(
+                client, lid, list_page=list_page,
+                rows_out=rows_out if collect_rows else None,
+            )
 
         crawls = []
         for raw in (user_lists or []):
@@ -634,7 +927,7 @@ def roster_audience_blocking(
             elif name == "following":
                 crawls.append((repr(raw), roster(client.following), f"{PLATFORM_LACKS_PREFIX}following"))
             elif name.isdigit():
-                crawls.append((repr(raw), custom(int(name)), LIST_INCOMPLETE))
+                crawls.append((repr(raw), custom(int(name), collect_rows=True), LIST_INCOMPLETE))
             else:
                 log.warning("roster_audience: unknown user_list %r", raw)
                 return None
@@ -662,16 +955,22 @@ import time  # noqa: E402
 import auto_exclude_decide as aed  # noqa: E402
 
 
+def _auto_exclude_list_blocking(client, name: str = AUTO_EXCLUDE_LIST_NAME) -> tuple[int, int | None, bool]:
+    row = of_paging.find_list(client, name)
+    if row is None:
+        return client.create_list(name).get("id"), None, True
+    count = row.get("usersCount")
+    return int(row["id"]), (int(count) if isinstance(count, (int, float)) else None), False
+
+
 def _auto_exclude_list_id_blocking(client, name: str = AUTO_EXCLUDE_LIST_NAME) -> int:
-    list_id = of_paging.find_list_id(client, name)
-    if list_id is None:
-        list_id = client.create_list(name).get("id")
-    return list_id
+    return _auto_exclude_list_blocking(client, name)[0]
 
 
-def _reconcile_exclude_list_blocking(client, list_id, members: set[int], ids: set[int]) -> None:
+def _reconcile_exclude_list_blocking(client, list_id, members: set[int], ids: set[int]) -> int:
     stale = sorted(members - ids)
     _add_missing_blocking(client, list_id, members, ids)
+    failed = 0
     for uid in stale:
         try:
             client.remove_user_from_list(list_id, uid)
@@ -679,8 +978,9 @@ def _reconcile_exclude_list_blocking(client, list_id, members: set[int], ids: se
             raise
         except Exception:  # noqa: BLE001 — a stale member we can't drop is harmless
             log.warning("auto_exclude remove failed account-list=%s uid=%s", list_id, uid)
-            continue
+            failed += 1
         members.discard(uid)
+    return failed
 
 
 def batch_add_users(client, list_id, uids: list[int]) -> tuple[list[int], list[int]]:
@@ -718,7 +1018,59 @@ _ae_active: dict[str, str] = {}
 AE_PAGE_TRIES = 3
 
 
+def _ae_swap_blocking(account_id: str, client, active_name: str, ids: set[int]) -> int:
+    alt_name = aed.alt_list_name(active_name, AUTO_EXCLUDE_LIST_NAME, AUTO_EXCLUDE_ALT_LIST_NAME)
+    alt_id = int(_auto_exclude_list_id_blocking(client, alt_name))
+    client.clear_list(alt_id)
+    alt_members: set[int] = set()
+    _add_missing_blocking(client, alt_id, alt_members, ids)
+    _ae_active[account_id] = alt_name
+    _ae_mirrors[account_id] = aed.Mirror(alt_id, alt_members, frozenset(ids), time.time())
+    return alt_id
+
+
+def _ensure_exclude_mirror_blocking(account_id: str, client, ids: set[int]) -> int:
+    active_name = _ae_active.get(account_id, AUTO_EXCLUDE_LIST_NAME)
+    t0 = time.monotonic()
+    try:
+        list_id, users_count, created = _auto_exclude_list_blocking(client, active_name)
+        list_id = int(list_id)
+        m = _ae_mirrors.pop(account_id, None)
+        if created:
+            m = aed.Mirror(list_id, set(), frozenset(ids), time.time())
+        elif m is not None and m.list_id != list_id:
+            log.warning("auto_exclude: %s list=%s is now list=%s on OF — mirror dropped",
+                        active_name, m.list_id, list_id)
+            m = None
+        if m is None:
+            alt_id = _ae_swap_blocking(account_id, client, active_name, ids)
+            log.info("auto_exclude reconcile account-list=%s mode=cold_swap prev_list=%s added=%d ms=%d",
+                     alt_id, list_id, len(_ae_mirrors[account_id].members),
+                     int((time.monotonic() - t0) * 1000))
+            return alt_id
+        if users_count is not None and users_count != len(m.members):
+            log.info("auto_exclude account-list=%s usersCount=%d mirror=%d",
+                     list_id, users_count, len(m.members))
+        stale = m.members - ids
+        n_members, n_keep = len(m.members), len(m.members & ids)
+        if aed.reconcile_mode(n_members, len(stale), n_keep, can_clear=True) == "swap":
+            alt_id = _ae_swap_blocking(account_id, client, active_name, ids)
+            log.info("auto_exclude reconcile account-list=%s mode=swap prev_list=%s members=%d "
+                     "stale=%d added=%d ms=%d", alt_id, list_id, n_members, len(stale),
+                     len(_ae_mirrors[account_id].members), int((time.monotonic() - t0) * 1000))
+            return alt_id
+        m.guard = frozenset(ids)
+        if _reconcile_exclude_list_blocking(client, list_id, m.members, ids) == 0:
+            _ae_mirrors[account_id] = m
+        return list_id
+    except BaseException:
+        _ae_mirrors.pop(account_id, None)
+        raise
+
+
 def _ensure_exclude_blocking(account_id: str, client, ids: set[int]) -> tuple[int, bool]:
+    if of_paging.can_clear_list(account_id, client):
+        return _ensure_exclude_mirror_blocking(account_id, client, ids), False
     active_name = _ae_active.get(account_id, AUTO_EXCLUDE_LIST_NAME)
     list_id = int(_auto_exclude_list_id_blocking(client, active_name))
     m = _ae_mirrors.get(account_id)
@@ -735,29 +1087,13 @@ def _ensure_exclude_blocking(account_id: str, client, ids: set[int]) -> tuple[in
         client, list_id, list_page=platforms.for_account(account_id).list_page)
     if not truncated:
         stale = members - ids
-        keep = members & ids
-        can_clear = of_paging.can_clear_list(account_id, client)
-        if aed.reconcile_mode(len(members), len(stale), len(keep), can_clear=can_clear) == "swap":
-            alt_name = aed.alt_list_name(active_name, AUTO_EXCLUDE_LIST_NAME, AUTO_EXCLUDE_ALT_LIST_NAME)
-            alt_id = int(_auto_exclude_list_id_blocking(client, alt_name))
-            tc = time.monotonic()
-            client.clear_list(alt_id)
-            clear_ms = int((time.monotonic() - tc) * 1000)
-            alt_members: set[int] = set()
-            _add_missing_blocking(client, alt_id, alt_members, ids)
-            _ae_active[account_id] = alt_name
-            log.info("auto_exclude reconcile account-list=%s mode=swap prev_list=%s members=%d "
-                     "stale=%d added=%d clear_ms=%d ms=%d",
-                     alt_id, list_id, len(members), len(stale), len(alt_members),
-                     clear_ms, int((time.monotonic() - t0) * 1000))
-            return alt_id, False
         n_before = len(members)
         _reconcile_exclude_list_blocking(client, list_id, members, ids)
         log.info("auto_exclude reconcile account-list=%s mode=per_user members=%d stale=%d "
                  "target=%d ms=%d",
                  list_id, n_before, len(stale), len(ids), int((time.monotonic() - t0) * 1000))
         return list_id, False
-    log.warning("auto_exclude: Auto_Exclude list=%s past the paging backstop (%d read in "
+    log.warning("auto_exclude: Auto_Exclude list=%s crawl incomplete (%d read in "
                 "%.1fs) — incremental: adds only, stale members go in the background refresh",
                 list_id, len(members), time.monotonic() - t0)
     m = _ae_mirrors[account_id] = aed.Mirror(list_id, members, frozenset(ids), time.time())
@@ -824,15 +1160,22 @@ async def _refresh_auto_exclude(account_id: str, client) -> aed.RefreshStats | N
             of_paging.list_member_ids, lists, m.list_id, max_pages=aed.REFRESH_MAX_PAGES,
             list_page=platforms.for_account(aid).list_page)
         stats.crawled, stats.crawl_s = len(crawled), round(time.monotonic() - t0, 2)
-        if truncated:
-            log.error("auto_exclude refresh account=%s list=%s crawl hit its %d-page backstop "
-                      "(%d read) — mirror kept, nothing removed", aid, m.list_id,
-                      aed.REFRESH_MAX_PAGES, len(crawled))
-            return stats
         async with broadcast_lock(aid):
             if _ae_mirrors.get(aid) is not m:
                 return stats
-            m.members = crawled | (m.members - snap)
+            if truncated:
+                m.members |= crawled
+            else:
+                m.members = crawled | (m.members - snap)
+        if truncated:
+            if lists.pages >= aed.REFRESH_MAX_PAGES:
+                log.error("auto_exclude refresh account=%s list=%s crawl hit its %d-page backstop "
+                          "(%d read) — mirror kept, reconciling observed members", aid, m.list_id,
+                          aed.REFRESH_MAX_PAGES, len(crawled))
+            else:
+                log.warning("auto_exclude refresh account=%s list=%s crawl incomplete "
+                            "(%d read in %d pages) — mirror kept, reconciling observed members",
+                            aid, m.list_id, len(crawled), lists.pages)
         skip: set[int] = set()
         while True:
             async with broadcast_lock(aid):
@@ -845,7 +1188,7 @@ async def _refresh_auto_exclude(account_id: str, client) -> aed.RefreshStats | N
             if batch is None:
                 break
             await asyncio.sleep(0)
-        if lists.pages <= of_paging.MAX_PAGES and _ae_mirrors.get(aid) is m:
+        if not truncated and lists.pages <= of_paging.MAX_PAGES and _ae_mirrors.get(aid) is m:
             del _ae_mirrors[aid]
     finally:
         m.refreshed_at = time.time()
@@ -937,6 +1280,7 @@ async def ensure_exclude_list(
             await _save_ae_active(aid, cur_active, list_id)
         except Exception:
             _ae_active[aid] = prev_active
+            _ae_mirrors.pop(aid, None)
             raise
     if refresh:
         _schedule_auto_exclude_refresh(aid, c)

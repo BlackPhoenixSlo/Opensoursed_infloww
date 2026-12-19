@@ -174,7 +174,6 @@ const rowOf = (name: string) => screen.findByRole("button", { name: new RegExp(n
 const fire = (name: string) => within(screen.getByRole("button", { name: new RegExp(name) }))
   .queryByRole("img", { name: "Bought a PPV within 7 days" });
 const header = () => screen.getByRole("group", { name: "Fan List header" });
-const newMenu = () => screen.getByRole("region", { name: "New" });
 const filterRow = () => screen.getByRole("group", { name: "Inbox, settings and sort" });
 const openSettings = (user: ReturnType<typeof userEvent.setup>) =>
   user.click(within(filterRow()).getByRole("button", { name: "Inbox settings" }));
@@ -996,8 +995,7 @@ describe("FanList", () => {
   it.each([
     ["fansly", "Not yet checked on Fansly"],
     ["privacy", "Not yet checked on privacy.com.br"],
-  ])("a %s Creator keeps All, Owe reply and Unread, never reads its folders, and its New menu greys Mass message", async (platform, why) => {
-    const user = userEvent.setup();
+  ])("a %s Creator keeps All, Owe reply and Unread and never reads its folders", async (platform) => {
     ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform }];
     serveFolders([{ id: 700000001, name: "Fixture Folder", pinned: true }]);
     serveChats(CHATS);
@@ -1008,13 +1006,6 @@ describe("FanList", () => {
     expect(chips.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["All", "Owe reply", "Unread 2"]);
     expect(within(filterRow()).queryByRole("button", { name: "Pin lists as chips" })).toBeNull();
     expect(relayGet.mock.calls.filter(([path]) => path.startsWith("/api/of/v2/chats/folders"))).toEqual([]);
-
-    await user.click(within(header()).getByRole("button", { name: "New" }));
-    expect(within(newMenu()).getAllByText(/\S/, { selector: "button, a" }).map((e) => e.textContent)).toEqual(["Mass message", "Post"]);
-    const mass = within(newMenu()).getByRole("button", { name: "Mass message" });
-    expect([mass.hasAttribute("disabled"), mass.getAttribute("title")]).toEqual([true, why]);
-    await user.click(mass);
-    expect(screen.queryByRole("heading", { name: "New message" })).toBeNull();
   });
 
   it("a Fanvue Creator shows its unpinnable lists as chips with no pencil, and a chip reads with list_id", async () => {
@@ -1050,8 +1041,7 @@ describe("FanList", () => {
     expect(screen.queryByRole("button", { name: /^Pinned/ })).toBeNull();
   });
 
-  it("All Models in Fansly mode shows no gated chip and a greyed mass row", async () => {
-    const user = userEvent.setup();
+  it("All Models in Fansly mode shows no gated chip", async () => {
     setPlatform("fansly");
     scopeKind = "all";
     ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fansly" }, { ...OTHER_ACCOUNT, platform: "fansly" }];
@@ -1059,60 +1049,6 @@ describe("FanList", () => {
     renderFanList();
     const chips = within(await screen.findByRole("group", { name: "Fan List filters" })).getAllByRole("button");
     expect(chips.map((b) => (b.textContent ?? "").replace(/\s*\d+$/, ""))).toEqual(["All", "Owe reply", "Unread"]);
-    await user.click(within(header()).getByRole("button", { name: "New" }));
-    expect(within(newMenu()).getAllByText(/\S/, { selector: "button, a" }).map((e) => e.textContent)).toEqual(["Mass message", "Post"]);
-    expect(within(newMenu()).getByRole("button", { name: "Mass message" })).toHaveAttribute("title", "Not yet checked on Fansly");
-    expect(within(newMenu()).getByRole("button", { name: "Mass message" })).toBeDisabled();
-  });
-
-  it.each([
-    ["onlyfans", false, undefined],
-    ["fanvue", true, "Not yet checked on Fanvue"],
-  ] as const)("her own scope offers no Mass message until the roster says her Platform, then %s decides it", async (platform, off, reason) => {
-    const user = userEvent.setup();
-    let release!: () => void;
-    const answered = new Promise<void>((r) => { release = r; });
-    routeRelay("/admin/accounts", () => answered.then(() => ({ accounts: [{ ...CREATOR_ACCOUNT, platform }], active_account_id: null })));
-    serveChats([]);
-    renderFanList();
-    await user.click(within(header()).getByRole("button", { name: "New" }));
-    expect(within(newMenu()).queryByRole("button", { name: "Mass message" })).toBeNull();
-
-    await act(async () => release());
-    const mass = await within(newMenu()).findByRole("button", { name: "Mass message" });
-    expect([mass.hasAttribute("disabled"), mass.getAttribute("title") ?? undefined]).toEqual([off, reason]);
-  });
-
-  describe("New menu on Fanvue", () => {
-    async function massRow(queryClient: QueryClient) {
-      await vi.waitFor(() => expect(queryClient.getQueryState(["accounts", "anon"])?.status).toBe("success"));
-      await userEvent.click(within(header()).getByRole("button", { name: "New" }));
-      return within(newMenu()).getByRole("button", { name: "Mass message" });
-    }
-
-    it.each([
-      ["her own scope", "one", [{ platform: "fanvue" }]],
-      ["All Models of Fanvue Creators", "all", [{ platform: "fanvue" }, { platform: "fanvue" }]],
-    ] as const)("%s greys Mass message with the reason and opens nothing", async (_n, kind, rows) => {
-      if (kind === "all") scopeKind = "all";
-      ACCOUNTS = rows.map((r, i) => ({ ...[CREATOR_ACCOUNT, OTHER_ACCOUNT][i], ...r }));
-      serveChats([]);
-      const { queryClient } = renderFanList({}, { allPlatforms: true });
-      const mass = await massRow(queryClient);
-      expect([mass.hasAttribute("disabled"), mass.getAttribute("title")]).toEqual([true, "Not yet checked on Fanvue"]);
-      await userEvent.click(mass);
-      expect(screen.queryByRole("heading", { name: "New message" })).toBeNull();
-    });
-
-    it("a Fanvue Creator with a Live-check mass grant shows Mass message live; All Models shows it when any Creator can", async () => {
-      scopeKind = "all";
-      ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fanvue", live_check: ["send_mass_message"] }, { ...OTHER_ACCOUNT, platform: "fanvue" }];
-      serveChats([]);
-      const { queryClient } = renderFanList({}, { allPlatforms: true });
-      const mass = await massRow(queryClient);
-      expect(mass).toBeEnabled();
-      expect(mass).not.toHaveAttribute("title");
-    });
   });
 
   it("a failed inbox read keeps its line through a no-data retry instead of flickering back to the skeleton", async () => {
@@ -1149,63 +1085,6 @@ describe("FanList", () => {
       expect(await screen.findByText(want)).toBeInTheDocument();
       expect(container.textContent).not.toContain("OnlyFans");
       expect(container.textContent).not.toContain("platform_lacks");
-    });
-  });
-
-  describe("New menu with Fansly Creators in scope", () => {
-    const GRANTED = { platform: "fansly", live_check: ["schedule_mass_message", "send_mass_message"] satisfies LiveCheckMethod[] };
-    async function newMenuRows(queryClient: QueryClient) {
-      await vi.waitFor(() => expect(queryClient.getQueryState(["accounts", "anon"])?.status).toBe("success"));
-      await userEvent.click(within(header()).getByRole("button", { name: "New" }));
-      return within(newMenu()).getAllByText(/\S/, { selector: "button, a" }).map((e) => e.textContent);
-    }
-
-    it("her own scope offers Mass message and Post, never online fans, and Mass message opens her composer", async () => {
-      setPlatform("fansly");
-      ACCOUNTS = [{ ...CREATOR_ACCOUNT, ...GRANTED }];
-      serveChats(CHATS);
-      const { queryClient } = renderFanList();
-      await rowOf("Fixture Fan Three");
-      expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
-      await userEvent.click(within(newMenu()).getByRole("button", { name: "Mass message" }));
-      expect(await screen.findByRole("heading", { name: "New message" })).toBeInTheDocument();
-      expect(screen.getByDisplayValue("Test Creator")).toHaveValue(ACCOUNT_ID);
-    });
-
-    it("All Models in Fansly mode with one granted Creator offers Mass message, not online fans", async () => {
-      setPlatform("fansly");
-      scopeKind = "all";
-      ACCOUNTS = [{ ...CREATOR_ACCOUNT, ...GRANTED }, { ...OTHER_ACCOUNT, platform: "fansly" }];
-      serveChats([]);
-      const { queryClient } = renderFanList();
-      expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
-    });
-
-    it("Combined All Models opens on the only eligible platform", async () => {
-      scopeKind = "all";
-      ACCOUNTS = [{ ...CREATOR_ACCOUNT, ...GRANTED }];
-      serveChats([]);
-      const { queryClient } = renderFanList({}, { allPlatforms: true });
-      expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
-      await userEvent.click(within(newMenu()).getByRole("button", { name: "Mass message" }));
-      expect(await screen.findByLabelText("Post as")).toHaveValue(ACCOUNT_ID);
-      expect(screen.getByRole("option", { name: /Test Creator/ })).toBeInTheDocument();
-    });
-
-    it("Combined All Models with an OnlyFans and a granted Fansly Creator offers Mass message, not online fans", async () => {
-      scopeKind = "all";
-      ACCOUNTS = [CREATOR_ACCOUNT, { ...OTHER_ACCOUNT, ...GRANTED }];
-      serveChats([]);
-      const { queryClient } = renderFanList({}, { allPlatforms: true });
-      expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
-    });
-
-    it("Combined All Models with an OnlyFans and an ungranted Fansly Creator offers Mass message, not online fans", async () => {
-      scopeKind = "all";
-      ACCOUNTS = [CREATOR_ACCOUNT, { ...OTHER_ACCOUNT, platform: "fansly" }];
-      serveChats([]);
-      const { queryClient } = renderFanList({}, { allPlatforms: true });
-      expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
     });
   });
 
@@ -1398,7 +1277,7 @@ describe("FanList", () => {
     await rowOf("Fixture Fan Three");
     expect(within(header()).getByRole("heading")).toHaveTextContent(/^Test Creator$/);
     expect(header()).toHaveTextContent(/^Test Creator$/);
-    expect(within(header()).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Gallery", "Search", "New"]);
+    expect(within(header()).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Gallery", "Search", "Create message"]);
 
     cleanup();
     scopeKind = "all";
@@ -1584,78 +1463,20 @@ describe("FanList", () => {
     expect(listCalls.every((call) => call[2] === undefined)).toBe(true);
   });
 
-  it("the header's \"+\" opens the New menu: \"Mass message\", \"Message online fans\" and \"Post\", in that order", async () => {
+  it("the header's \"+\" opens the same Create message pop-up as the dashboard", async () => {
     const user = userEvent.setup();
     serveChats(CHATS);
     renderFanList();
     await rowOf("Fixture Fan Three");
-    expect(screen.queryByRole("region", { name: "New" })).not.toBeInTheDocument();
 
-    const plus = within(header()).getByRole("button", { name: "New" });
+    const plus = within(header()).getByRole("button", { name: "Create message" });
     expect(plus).toHaveAttribute("aria-expanded", "false");
     await user.click(plus);
-    expect(plus).toHaveAttribute("aria-expanded", "true");
-    const rows = within(newMenu()).getAllByText(/\S/, { selector: "button, a" });
-    expect(rows.map((r) => r.textContent)).toEqual(["Mass message", "Message online fans", "Post"]);
-    expect(within(newMenu()).queryByRole("separator")).not.toBeInTheDocument();
-  });
-
-  it("\"Mass message\" opens the mass-message composer for the Creator in scope with its all-models switch, and \"Message online fans\" opens it in online mode", async () => {
-    const user = userEvent.setup();
-    ACCOUNTS = [OTHER_ACCOUNT, CREATOR_ACCOUNT];
-    serveChats(CHATS);
-    renderFanList();
-    await rowOf("Fixture Fan Three");
-
-    await user.click(within(header()).getByRole("button", { name: "New" }));
-    await user.click(within(newMenu()).getByRole("button", { name: "Mass message" }));
-    expect(await screen.findByRole("heading", { name: "New message" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "New" })).not.toBeInTheDocument();
-    expect(screen.getByDisplayValue("Test Creator")).toHaveValue(ACCOUNT_ID);
-    expect(screen.getByRole("checkbox", { name: /^Broadcast from ALL models/ })).not.toBeChecked();
-
-    await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("heading", { name: "New message" })).not.toBeInTheDocument();
-
-    await user.click(within(header()).getByRole("button", { name: "New" }));
-    await user.click(within(newMenu()).getByRole("button", { name: "Message online fans" }));
-    expect(await screen.findByRole("heading", { name: "New message" })).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "Online fans" })).toBeChecked();
-
-    cleanup();
-    scopeKind = "all";
-    serveChats(CHATS);
-    renderFanList();
-    await screen.findAllByRole("button", { name: /Fixture Fan Three/ });
-    await user.click(within(header()).getByRole("button", { name: "New" }));
-    await user.click(within(newMenu()).getByRole("button", { name: "Mass message" }));
-    expect(await screen.findByRole("heading", { name: "New message" })).toBeInTheDocument();
-    expect(screen.getByDisplayValue("Other Creator")).toHaveValue(OTHER_ACCOUNT.id);
-  });
-
-  it("\"Post\" goes to OF Manager's New post page", async () => {
-    const user = userEvent.setup();
-    serveChats(CHATS);
-    renderFanList();
-    await rowOf("Fixture Fan Three");
-
-    await user.click(within(header()).getByRole("button", { name: "New" }));
-    const post = within(newMenu()).getByRole("link", { name: "Post" });
-    expect(post).toHaveAttribute("href", "/of-manager/new-post");
-    expect(post).toHaveAttribute("target", "_blank");
-  });
-
-  it("the New menu ends at \"Post\", with no divider and no Broadcast link", async () => {
-    const user = userEvent.setup();
-    serveChats(CHATS);
-    renderFanList();
-    await rowOf("Fixture Fan Three");
-
-    await user.click(within(header()).getByRole("button", { name: "New" }));
-    const rows = within(newMenu()).getAllByText(/\S/, { selector: "button, a" });
-    expect(rows.map((r) => r.textContent)).toEqual(["Mass message", "Message online fans", "Post"]);
-    expect(within(newMenu()).queryAllByRole("separator")).toHaveLength(0);
-    expect(within(newMenu()).queryByRole("link", { name: "Broadcast" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Mass messages" }, { timeout: 10_000 })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Quick entries" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Automated messages" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("region", { name: "Mass messages" })).toBeNull();
   });
 
   it("🔥 end to end: a recent \"Payment for message from\" row lights its Fan's row, and a tip or an undone PPV does not", async () => {

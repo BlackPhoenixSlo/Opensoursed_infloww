@@ -25,6 +25,7 @@ const fire = (type: string, env: Record<string, unknown>) =>
   act(() => handlers.get(type)?.forEach((fn) => fn(env)));
 
 import { useMassMessages, useMassQueueProgress, type MassQueueSending } from "@/hooks/useMassMessages";
+import { resetMassQueueStoreForTest } from "@/hooks/massQueueStore";
 import { relay } from "@/lib/relay";
 
 const relayGet = relay.get as unknown as Mock;
@@ -32,6 +33,7 @@ const relayPost = relay.post as unknown as Mock;
 
 afterEach(() => {
   cleanup();
+  resetMassQueueStoreForTest();
   relayGet.mockReset();
   relayPost.mockReset();
 });
@@ -116,7 +118,7 @@ describe("useMassQueueProgress", () => {
     expect(result.current.sending).toEqual([]);
     fire("chat_queue_update", { __account_id: "acct-1", chat_queue_update: { id: 11 } });
     act(() => streamListeners.forEach((fn) => fn({ connected: false, accounts: null })));
-    expect(result.current.sending).toEqual([]);
+    expect(idsOf(result.current.sending)).toEqual([[11, "acct-1", null, false]]);
   });
 
   it("a compose seed lists the queue before any frame; the first frame keeps one entry and its start", () => {
@@ -141,7 +143,7 @@ describe("useMassQueueProgress", () => {
     expect(relayPost).not.toHaveBeenCalled();
   });
 
-  it("a Cell's resync or drop clears only its Creators' queues", () => {
+  it("a Cell's resync clears only its Creators' queues; stream reopen keeps them sticky", () => {
     const { result } = renderHook(() => useMassQueueProgress(["a1", "b1"]), { wrapper: wrap() });
     const both = () => {
       fire("chat_queue_update", { __account_id: "a1", chat_queue_update: { id: 1 } });
@@ -152,9 +154,9 @@ describe("useMassQueueProgress", () => {
     expect(idsOf(result.current.sending)).toEqual([[1, "a1", null, false]]);
     both();
     act(() => streamListeners.forEach((fn) => fn({ connected: false, accounts: ["a1"] })));
-    expect(idsOf(result.current.sending)).toEqual([[2, "b1", null, false]]);
+    expect(idsOf(result.current.sending)).toEqual([[1, "a1", null, false], [2, "b1", null, false]]);
     act(() => streamListeners.forEach((fn) => fn({ connected: true, accounts: ["b1"] })));
-    expect(idsOf(result.current.sending)).toEqual([[2, "b1", null, false]]);
+    expect(idsOf(result.current.sending)).toEqual([[1, "a1", null, false], [2, "b1", null, false]]);
   });
 
   it("a canceled finish frame drops the queue instead of marking it sent", () => {
@@ -164,15 +166,22 @@ describe("useMassQueueProgress", () => {
     expect(result.current.sending).toEqual([]);
   });
 
-  it("switching Creator scope drops the old scope's queues", () => {
-    const { result, rerender } = renderHook(({ ids }: { ids: string[] }) => useMassQueueProgress(ids), {
-      wrapper: wrap(), initialProps: { ids: ["a1", "b1"] },
+  it("tabbing between Creators keeps queues sticky and shows queues that hit before tabbing to a model", () => {
+    const { result, rerender, unmount } = renderHook(({ ids }: { ids: string[] }) => useMassQueueProgress(ids), {
+      wrapper: wrap(), initialProps: { ids: ["a1"] },
     });
     fire("chat_queue_update", { __account_id: "a1", chat_queue_update: { id: 1, total: 3 } });
     fire("chat_queue_update", { __account_id: "b1", chat_queue_update: { id: 2, total: 4 } });
+    expect(idsOf(result.current.sending)).toEqual([[1, "a1", 3, false]]);
+
     rerender({ ids: ["b1"] });
     expect(idsOf(result.current.sending)).toEqual([[2, "b1", 4, false]]);
+
     rerender({ ids: ["a1", "b1"] });
-    expect(idsOf(result.current.sending)).toEqual([[2, "b1", 4, false]]);
+    expect(idsOf(result.current.sending)).toEqual([[1, "a1", 3, false], [2, "b1", 4, false]]);
+
+    unmount();
+    const again = renderHook(() => useMassQueueProgress(["a1", "b1"]), { wrapper: wrap() });
+    expect(idsOf(again.result.current.sending)).toEqual([[1, "a1", 3, false], [2, "b1", 4, false]]);
   });
 });

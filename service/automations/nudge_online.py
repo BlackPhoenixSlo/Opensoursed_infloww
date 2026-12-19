@@ -23,6 +23,7 @@ from db.models import (
 )
 from . import welcome_compose
 from ._fan_notes import substitute_placeholders
+from ._skiplist import persist_roster_performers
 from ._style_flags import load_fan_address
 from ._knobs import bool_knob
 
@@ -665,6 +666,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         online_objs.setdefault(fid, f)
     online_ids = list(online_objs.keys())
     now = datetime.utcnow()
+
+    await persist_roster_performers(account_id, online_objs, now=now)
 
     if not await _account_warmed(account_id):
         if online_ids:
