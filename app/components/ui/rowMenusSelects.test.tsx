@@ -228,16 +228,18 @@ describe("row menus and popups outside chat", () => {
     }
   });
 
-  it("EmployeeSalesChart opens tooltip on tap/click and closes on Escape", () => {
+  it("EmployeeSalesChart keeps the tooltip after a phone tap (mouseenter, focus, click) and closes on Escape", () => {
     const points = [
       { start: "2026-10-01", revenue_cents: 1000, messages_cents: 600, tips_cents: 400 },
       { start: "2026-10-02", revenue_cents: 2500, messages_cents: 1500, tips_cents: 1000 },
     ];
     render(<EmployeeSalesChart points={points} />);
-    const pts = screen.getAllByTestId("sales-point");
-    fireEvent.click(pts[1]);
+    const pt = screen.getAllByTestId("sales-point")[1];
+    fireEvent.mouseEnter(pt);
+    fireEvent.focus(pt);
+    fireEvent.click(pt);
     expect(screen.getByRole("tooltip")).toHaveTextContent("$25.00");
-    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(pt, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 

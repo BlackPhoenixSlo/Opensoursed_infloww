@@ -926,7 +926,16 @@ async def case_roster_counts_report_full_ai_active_ids():
     now = datetime.utcnow()
     try:
         res0 = await accounts_admin_api.admin_accounts_roster_counts(_Resp())
-        assert "full_ai" not in res0, res0
+        assert res0.get("full_ai") == [], res0
+
+        class _NoAccounts:
+            id = 79
+            account_ids = ()
+
+        server._get_request_user = lambda: _NoAccounts()
+        res_none = await accounts_admin_api.admin_accounts_roster_counts(_Resp())
+        assert res_none.get("full_ai") == [], res_none
+        server._get_request_user = lambda: _User()
 
         async with get_session() as s:
             for aid in (A, B, C):
@@ -946,8 +955,32 @@ async def case_roster_counts_report_full_ai_active_ids():
         server._get_request_user = orig_user
 
 
+async def case_roster_counts_omit_full_ai_when_its_read_fails():
+    import importlib
+    engine_mod = importlib.import_module("db.engine")
+
+    class _User:
+        id = 78
+        account_ids = ("fa-err",)
+
+    def _broken():
+        raise RuntimeError("db down")
+
+    orig_user, orig_session = server._get_request_user, engine_mod.get_session
+    server._get_request_user = lambda: _User()
+    try:
+        engine_mod.get_session = _broken
+        res = await accounts_admin_api.admin_accounts_roster_counts(_Resp())
+        assert "full_ai" not in res, res
+        assert accounts_admin_api._roster_etag(res) != accounts_admin_api._roster_etag({**res, "full_ai": []})
+    finally:
+        engine_mod.get_session = orig_session
+        server._get_request_user = orig_user
+
+
 _harness.run(
     case_roster_counts_report_full_ai_active_ids,
+    case_roster_counts_omit_full_ai_when_its_read_fails,
     case_watch_skips_dead_and_other_cells_creators,
     case_roster_counts_carry_watch_marks,
     case_invalidated_window_does_not_cache_roster_count,

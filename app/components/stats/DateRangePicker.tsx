@@ -7,6 +7,7 @@ import { ArrowRight, Calendar } from "lucide-react";
 import { useOutsideClose } from "@/components/ui/Menu";
 import { IfSelect, type IfOption } from "@/components/ui/infloww";
 import { IfDateInput } from "@/components/ui/ifDateInput";
+import { alignRightFor } from "@/lib/anchorPanel";
 import { dateBounds, presetRange, shiftYears, type FixedRangePreset } from "@/lib/dateRange";
 import { cn } from "@/lib/utils";
 
@@ -69,9 +70,7 @@ export default function DateRangePicker({
 
   const toggle = () => {
     if (!open) {
-      const box = ref.current?.getBoundingClientRect();
-      const w = Math.min(POPOVER_W, window.innerWidth - 16);
-      setAlignRight(!!box && box.left + w > window.innerWidth && box.right > window.innerWidth - box.left);
+      setAlignRight(alignRightFor(ref.current?.getBoundingClientRect(), POPOVER_W, window.innerWidth));
     }
     setOpen(!open);
   };

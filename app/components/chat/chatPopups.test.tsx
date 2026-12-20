@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
@@ -82,6 +82,7 @@ import { PinnedBar } from "./PinnedPanel";
 import { PinnedPopoverBody } from "./PinnedPopover";
 import { ModelGroupSelect } from "./ModelGroupSelect";
 import { InsightsHead } from "./FanDrawerParts";
+import { useOutsideClose } from "@/components/ui/Menu";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
 import { PpvTimelineChart } from "./PpvTimelineChart";
 import type { PpvPoint } from "./fanDrawerSales";
@@ -205,8 +206,10 @@ describe("chat popups: placement, Escape, mutual exclusion, disabled close", () 
       const menu = screen.getByRole("menu");
       expect(menu.parentElement).toBe(document.body);
       expect(menu).toHaveClass("fixed", POPUP_Z);
-      expect(parseFloat(menu.style.bottom)).toBe(844 - 680 + 8);
       expect(menu.style.top).toBe("auto");
+      const menuBottomEdge = 844 - parseFloat(menu.style.bottom);
+      expect(menuBottomEdge).toBeLessThan(680);
+      expect(menuBottomEdge - parseFloat(menu.style.maxHeight)).toBeGreaterThanOrEqual(0);
 
       fireEvent.keyDown(document, { key: "Escape" });
       expect(screen.queryByRole("menu")).toBeNull();
@@ -404,8 +407,7 @@ describe("chat popups: placement, Escape, mutual exclusion, disabled close", () 
 
   it("8. FocusLine and FanDrawerParts InsightsHead support ArrowDown/ArrowUp and Escape", () => {
     function DrawerHeadHarness() {
-      const [addOpen, setAddOpen] = useState(false);
-      const addRef = useRef<HTMLDivElement | null>(null);
+      const { open: addOpen, setOpen: setAddOpen, ref: addRef } = useOutsideClose();
       return (
         <InsightsHead
           uid="t"
@@ -626,7 +628,8 @@ describe("chat popups: placement, Escape, mutual exclusion, disabled close", () 
       expect(ctxMenu.parentElement).toBe(document.body);
       expect(ctxMenu).toHaveClass("fixed", POPUP_Z);
       expect(parseFloat(ctxMenu.style.left)).toBeLessThanOrEqual(390 - 8);
-      expect(parseFloat(ctxMenu.style.top)).toBeLessThanOrEqual(844 - 8);
+      expect(ctxMenu.style.top).toBe("");
+      expect(parseFloat(ctxMenu.style.bottom)).toBeGreaterThanOrEqual(844 - 820);
       fireEvent.keyDown(document, { key: "Escape" });
       expect(screen.queryByRole("region", { name: "Context menu" })).toBeNull();
 

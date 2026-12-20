@@ -17,7 +17,7 @@ import { relay } from "@/lib/relay";
 import { isChatterOnly } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { MENU_PANEL } from "./MenuParts";
-import { useMenuDismiss } from "./useMenuDismiss";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 
 const G = MP.ours.HeaderTranslate;
 
@@ -28,7 +28,7 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
   const [menu, setMenu] = useState<"settings" | "enable" | null>(null);
   const open = menu === "settings";
   const rootRef = useRef<HTMLDivElement | null>(null);
-  useMenuDismiss(rootRef, menu !== null, useCallback(() => setMenu(null), []));
+  usePopupDismiss(rootRef, menu !== null, useCallback(() => setMenu(null), []));
   const canSwitch = !isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
   const offerEnable = locked && manual && accountId !== null;
   const id = useId();

@@ -19,7 +19,7 @@ import { ofUserFullKey, useOFUser, type OFUser } from "@/hooks/useOFUser";
 import { ChatHeaderExtras } from "./ChatHeaderExtras";
 import { GreyMenuRow, MENU_BOX, MENU_ITEM, MenuStatusLine, useMenuStatus } from "./MenuParts";
 import { MessageStatsRows } from "./MessageStatsLink";
-import { useMenuDismiss } from "./useMenuDismiss";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 
 export const deleteChatAsk = (platform: string) =>
@@ -56,16 +56,13 @@ export function ChatActionsMenu({
   const [extrasOpen, setExtrasOpen] = useState(false);
   const extrasId = useId();
 
-  useMenuDismiss(
-    ref,
-    true,
-    onClosed,
-    () => {
+  usePopupDismiss(ref, true, onClosed, {
+    onEscape: () => {
       if (extrasOpen) setExtrasOpen(false);
       else onClosed();
     },
-    triggerRef ? { extraRefs: [triggerRef] } : undefined,
-  );
+    ...(triggerRef ? { extraRefs: [triggerRef] } : {}),
+  });
 
   // Not durable: the thread re-surfaces on the fan's next inbound, so a dead thread clears without risking a missed real message.
   const hideChat = useMutation({

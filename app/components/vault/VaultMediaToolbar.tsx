@@ -1,14 +1,14 @@
 "use client";
 
 
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { CheckSquare, LayoutGrid, List, ListFilter, RotateCw, Search } from "lucide-react";
 
 import { MENU_ITEM, MENU_PANEL, menuKeys, useOutsideClose } from "@/components/ui/Menu";
 import { IfSelect, type IfOption } from "@/components/ui/infloww";
+import { useAnchoredPanel } from "@/hooks/useAnchoredPanel";
 import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
-import { anchorPanel } from "@/lib/anchorPanel";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 
@@ -41,39 +41,8 @@ function SortBox({ sort, onSort, disabled }: { sort: MediaSort; onSort: (s: Medi
   const { open, setOpen, ref } = useOutsideClose({ extraRefs: [panelRef] });
   const hydrated = useHydrated();
   usePortalOwner(panelRef, ref, open);
-  const [style, setStyle] = useState<CSSProperties | null>(null);
+  const style = useAnchoredPanel(open, setOpen, ref, panelRef, "right", { width: 256, height: 180 });
   const direction = DIRECTIONS.find((d) => d.sort === sort)!.label;
-  useEffect(() => {
-    if (!open) return;
-    const onScroll = (ev: Event) => {
-      if (ev.target instanceof Node && panelRef.current?.contains(ev.target)) return;
-      setOpen(false);
-    };
-    const onResize = () => setOpen(false);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onResize);
-    };
-  }, [open, setOpen]);
-  useLayoutEffect(() => {
-    if (!open || !ref.current || !panelRef.current) return;
-    const r = ref.current.getBoundingClientRect();
-    const vp = { width: window.innerWidth, height: window.innerHeight };
-    const pr = panelRef.current.getBoundingClientRect();
-    const panelW = Math.min(pr.width || 256, Math.max(0, vp.width - 16));
-    const panelH = pr.height || 180;
-    const coords = anchorPanel(r, { width: panelW, height: panelH }, vp, "right", 8);
-    setStyle({
-      top: coords.top,
-      bottom: coords.bottom,
-      left: coords.left,
-      right: coords.right,
-      maxWidth: "calc(100vw - 16px)",
-      maxHeight: Math.max(0, Math.min(vp.height - 16, coords.maxHeight)),
-    });
-  }, [open, ref]);
   const radio = (label: string, checked: boolean, onClick: () => void) => (
     <button
       key={label}
@@ -91,8 +60,7 @@ function SortBox({ sort, onSort, disabled }: { sort: MediaSort; onSort: (s: Medi
     <div
       ref={panelRef}
       role="menu"
-      style={style ?? { left: 8, top: 8, visibility: "hidden", maxWidth: "calc(100vw - 16px)" }}
-      onKeyDown={(e) => menuKeys(e, close, panelRef.current)}
+      style={style}
       className={cn(
         MENU_PANEL,
         "fixed mt-0 w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border-0 bg-[#1f1f1f] [html[data-theme=light]_&]:bg-white max-md:max-h-72",

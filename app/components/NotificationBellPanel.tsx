@@ -71,15 +71,14 @@ export function NotificationBellPanel({
   counts: NotifCounts;
   refetchCount: () => Promise<unknown>;
   closePanel: () => void;
-  anchorRef?: RefObject<HTMLElement | null>;
-  panelRef?: RefObject<HTMLDivElement | null>;
+  anchorRef: RefObject<HTMLElement | null>;
+  panelRef: RefObject<HTMLDivElement | null>;
 }) {
   const pro = proProps !== null;
   const filters = pro ? PRO_FILTERS : FILTERS;
   const { open, pane, tabsFull } = bell;
   const hydrated = useHydrated();
-  const fallbackAnchor = useRef<HTMLElement | null>(null);
-  const topbarPos = useFixedAnchor(anchorRef ?? fallbackAnchor, open && !pro, true);
+  const topbarPos = useFixedAnchor(anchorRef, open && !pro, true);
   const { accountId } = useScope();
   const activeAccounts = useActiveAccounts();
   const filter = filters.find((f) => f.id === bell.filter) ?? filters[0];

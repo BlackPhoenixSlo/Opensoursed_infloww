@@ -175,10 +175,31 @@ export default function GroupChatPage() {
   const desktop = useIsDesktop();
   const drawerRef = useRef<HTMLDetailsElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  usePopupDismiss(drawerRef, drawerOpen && !desktop, () => {
+  const closeDrawer = () => {
     if (drawerRef.current) drawerRef.current.open = false;
     setDrawerOpen(false);
-  });
+  };
+  const pendingClose = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const pending = pendingClose;
+    return () => pending.current?.();
+  }, [drawerOpen]);
+  usePopupDismiss(drawerRef, drawerOpen && !desktop, () => {
+    if (pendingClose.current) return;
+    const stop = () => {
+      document.removeEventListener("click", closeAfterTapLands, true);
+      document.removeEventListener("pointercancel", closeAfterTapLands, true);
+      pendingClose.current = null;
+    };
+    const closeAfterTapLands = (e: Event) => {
+      stop();
+      const d = drawerRef.current;
+      if (d?.open && !(e.target instanceof Node && d.contains(e.target))) closeDrawer();
+    };
+    document.addEventListener("click", closeAfterTapLands, true);
+    document.addEventListener("pointercancel", closeAfterTapLands, true);
+    pendingClose.current = stop;
+  }, { onEscape: closeDrawer });
   const gridCols =
     slots.length <= 1
       ? "grid-cols-1"

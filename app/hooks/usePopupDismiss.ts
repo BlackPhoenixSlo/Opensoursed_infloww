@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
+import { EXIT_GHOST } from "@/hooks/layerMarks";
+
 export const POPUP_Z = "z-[70]";
 const noSubscribe = () => () => {};
 
@@ -105,7 +107,7 @@ function isBlockedByModal(roots: HTMLElement[]): boolean {
     for (let i = 0; i < modals.length; i++) {
       const m = modals[i];
       if (m === topModal || m === activeModal) continue;
-      if (m.hidden || m.getAttribute("data-state") === "closed" || m.closest("[hidden]")) continue;
+      if (m.hidden || m.getAttribute("data-state") === "closed" || m.closest(`[hidden], .${EXIT_GHOST}`)) continue;
       if (roots.some((r) => isInsidePopup([m], r))) continue;
       const mBody = bodyChildOf(m);
       if (primaryBody && mBody && mBody !== primaryBody && (primaryBody.compareDocumentPosition(mBody) & Node.DOCUMENT_POSITION_FOLLOWING)) {
@@ -118,8 +120,12 @@ function isBlockedByModal(roots: HTMLElement[]): boolean {
 
 function onDocPointerDown(e: Event) {
   const target = e.target as Node | null;
+  const el = target instanceof Element ? target : target?.parentElement;
+  const modal = el?.closest<HTMLElement>("[data-oi-modal-root] > *") ?? null;
   for (const entry of [...popupStack]) {
-    if (!isInsideEntry(entry, target)) entry.onClose();
+    if (isInsideEntry(entry, target)) continue;
+    if (modal && !entry.getRoots().some((r) => r && isInsidePopup([modal], r))) continue;
+    entry.onClose();
   }
 }
 

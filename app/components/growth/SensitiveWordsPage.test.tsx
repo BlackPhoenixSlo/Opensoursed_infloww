@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 vi.mock("@/lib/relay", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/relay")>();
@@ -86,18 +86,71 @@ describe("SensitiveWordsPage", () => {
     expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
-  it("opens Edit and Delete on tap/click and closes on outside pointerdown or Escape", async () => {
+  function tap(card: HTMLElement) {
+    fireEvent.pointerDown(card, { pointerType: "touch" });
+    fireEvent.mouseEnter(card);
+    fireEvent.focus(card);
+    fireEvent.click(card);
+  }
+
+  it("opens Edit and Delete on tap and closes on outside pointerdown", async () => {
     await renderPage();
     const card = screen.getByRole("listitem", { name: "apple" });
-    fireEvent.click(card);
+    tap(card);
     expect(within(card).getByRole("button", { name: "Edit" })).toBeInTheDocument();
     fireEvent.pointerDown(document.body);
     expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
+  });
 
-    fireEvent.click(card);
+  it("closes on a second tap of the same card despite emulated hover and focus", async () => {
+    await renderPage();
+    const card = screen.getByRole("listitem", { name: "apple" });
+    tap(card);
+    expect(within(card).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    tap(card);
+    expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("Escape closes a focused card's pill and blurs the card", async () => {
+    await renderPage();
+    const card = screen.getByRole("listitem", { name: "apple" });
+    act(() => card.focus());
     expect(within(card).getByRole("button", { name: "Edit" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(card).not.toHaveFocus();
+  });
+
+  it("a mouse click does not latch the pill open after the pointer leaves", async () => {
+    await renderPage();
+    const card = screen.getByRole("listitem", { name: "apple" });
+    fireEvent.mouseEnter(card);
+    fireEvent.pointerDown(card, { pointerType: "mouse" });
+    act(() => card.focus());
+    fireEvent.click(card);
+    expect(within(card).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    fireEvent.mouseLeave(card);
+    expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("Edit on a tapped card opens the editor once", async () => {
+    await renderPage();
+    const card = screen.getByRole("listitem", { name: "apple" });
+    tap(card);
+    const edit = within(card).getByRole("button", { name: "Edit" });
+    fireEvent.pointerDown(edit, { pointerType: "touch" });
+    fireEvent.click(edit);
+    expect(screen.getAllByRole("dialog", { name: "Edit Sensitive Word" })).toHaveLength(1);
+  });
+
+  it("keyboard Delete keeps the pill and focus on the card", async () => {
+    await renderPage();
+    const card = screen.getByRole("listitem", { name: "apple" });
+    act(() => card.focus());
+    const del = within(card).getByRole("button", { name: "Delete" });
+    act(() => del.focus());
+    fireEvent.click(del);
+    expect(within(card).getByRole("button", { name: "Delete" })).toHaveFocus();
   });
 
   it("supports drag-and-drop file selection in ImportDialog", async () => {

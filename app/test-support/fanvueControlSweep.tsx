@@ -259,7 +259,7 @@ function inheritedFrom(el: Element): Element | null {
   const seen = new Set<Element>();
   for (let u: Element | null = el; u && !seen.has(u); u = logicalParent(u)) {
     seen.add(u);
-    if (composite(u) || (u.getAttribute("role") === "dialog" && directPortalOwner(u))) return owner;
+    if (composite(u)) return owner;
     if (u === owner) break;
   }
   return null;

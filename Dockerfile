@@ -106,6 +106,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # An env var, so every `uvicorn` command in this image (the fleet override's
 # too) gets it.
 ENV UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN=35
+ENV MALLOC_ARENA_MAX=2
 
 # Single worker on purpose — SQLite write lock + the WebSocket pump is a
 # module-level singleton. Production mode, no --reload.

@@ -300,6 +300,11 @@ def case_budget_fits_the_grace_window() -> None:
     assert worst + 5 <= lane_config_api._RESTART_GRACE_S < grace, (lane_config_api._RESTART_GRACE_S, worst, grace)
 
 
+def case_malloc_arena_capped() -> None:
+    m = re.search(r"^ENV MALLOC_ARENA_MAX=(\d+)$", (ROOT / "Dockerfile").read_text(), re.M)
+    assert m and int(m.group(1)) == 2, f"expected ENV MALLOC_ARENA_MAX=2 in Dockerfile, got {m}"
+
+
 def _open_send(hold_s: float) -> asyncio.Task:
     async def run():
         assert ax.begin_send()

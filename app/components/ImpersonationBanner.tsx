@@ -25,7 +25,7 @@ export function ImpersonationBanner() {
   }
 
   return (
-    <div ref={bannerRef} className="sticky top-[var(--shadow-h,0px)] z-40 bg-warn text-black text-xs sm:text-sm">
+    <div ref={bannerRef} className="sticky top-[var(--shadow-h,0px)] z-40 bg-warn text-on-warn text-xs sm:text-sm">
       <div className="max-w-shell mx-auto px-3 lg:px-6 py-2 flex items-center gap-3 flex-wrap">
         <span className="font-semibold">Viewing as @{user.username}</span>
         <span className="hidden sm:inline opacity-80">

@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { useRef } from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { EmployeeSalesChart, labelled } from "@/components/home/EmployeeSalesChart";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
+
+function OpenPopup({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  usePopupDismiss(ref, true, onClose);
+  return <div ref={ref}>open</div>;
+}
 
 describe("labelled", () => {
   it.each([
@@ -47,5 +55,17 @@ describe("EmployeeSalesChart", () => {
       toLocD.mockRestore();
       toLocN.mockRestore();
     }
+  });
+
+  it("hovering a point leaves another open popup open", () => {
+    const onClose = vi.fn();
+    const points = [
+      { start: "2026-10-01", revenue_cents: 1000, messages_cents: 600, tips_cents: 400 },
+      { start: "2026-10-02", revenue_cents: 2500, messages_cents: 1500, tips_cents: 1000 },
+    ];
+    render(<><OpenPopup onClose={onClose} /><EmployeeSalesChart points={points} /></>);
+    fireEvent.mouseEnter(screen.getAllByTestId("sales-point")[0]);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("$10.00");
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

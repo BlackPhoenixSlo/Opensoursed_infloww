@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 
@@ -8,6 +8,7 @@ import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import { useAccountLabel } from "@/hooks/useAccounts";
 import { rowCan, useAccountRow } from "@/hooks/useAccountRow";
 import { useIfConfirm } from "@/hooks/useIfConfirm";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { cancelMassMessage, useMassQueueProgress, type MassQueueSending } from "@/hooks/useMassMessages";
 import { fmtAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -38,25 +39,8 @@ export function MassSendingCards({ accountIds }: { accountIds: readonly string[]
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [sending, unsend, dispatch]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) act({ type: "collapsed" });
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[aria-modal="true"]')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      act({ type: "collapsed" });
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
+  const collapse = useCallback(() => act({ type: "collapsed" }), []);
+  usePopupDismiss(wrapRef, open, collapse);
 
   const startUnsend = async ({ queueId, accountId }: MassQueueSending, name: string) => {
     if (!canAsk(unsend, queueId)) return;

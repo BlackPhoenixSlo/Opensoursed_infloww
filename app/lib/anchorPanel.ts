@@ -6,6 +6,15 @@ export interface PopoverCoords {
   maxHeight: number;
 }
 
+export function alignRightFor(
+  box: Pick<DOMRect, "left" | "right"> | null | undefined,
+  panelW: number,
+  vw: number,
+): boolean {
+  const w = Math.min(panelW, vw - 16);
+  return !!box && box.left + w > vw && box.right > vw - box.left;
+}
+
 export function anchorPanel(
   r: Pick<DOMRect, "top" | "bottom" | "left" | "right">,
   panel: { width: number; height: number },

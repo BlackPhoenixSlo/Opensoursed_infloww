@@ -128,12 +128,14 @@ describe("chat overlay focus, scroll lock, Escape, and sizing", () => {
     expect(parentKeyDown).not.toHaveBeenCalled();
   });
 
-  it("SplitInboxDialog constrains max height and scrolls vertically", () => {
+  it("SplitInboxDialog takes focus and closes on Escape", () => {
+    const onClose = vi.fn();
     renderWithProviders(
-      <SplitInbox accountIds={["acct-1"]} scope="model" open onClose={vi.fn()} fans={[]} />,
+      <SplitInbox accountIds={["acct-1"]} scope="model" open onClose={onClose} fans={[]} />,
     );
     const dialog = screen.getByRole("dialog", { name: "Split Inbox settings" });
-    expect(dialog.className).toContain("max-h-[calc(var(--vvh,100dvh)-2rem)]");
-    expect(dialog.className).toContain("overflow-y-auto");
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
   });
 });

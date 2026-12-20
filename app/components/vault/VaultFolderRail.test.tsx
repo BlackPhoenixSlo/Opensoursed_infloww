@@ -112,6 +112,20 @@ describe("VaultFolderRail sort", () => {
   });
 });
 
+describe("VaultFolderRail sort menu keyboard", () => {
+  it("ArrowDown twice lands on the second item and Escape gives focus back to the trigger", () => {
+    setup();
+    sortButton().focus();
+    fireEvent.click(sortButton());
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getAllByRole("menuitemradio")[1]);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(sortButton());
+  });
+});
+
 describe("FolderCounts", () => {
   afterEach(cleanup);
   it.each([

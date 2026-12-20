@@ -31,7 +31,7 @@ import { ICON_BUTTON } from "./MenuParts";
 import { OpenInNewTabButton } from "./FanTabs";
 import { isFanOnline, newestSeen, type Seen } from "./isFanOnline";
 import { NotWiredNote, useGreyTap } from "./NotWired";
-import { useMenuDismiss } from "./useMenuDismiss";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 
 const RIGHT_ICON_COLOUR = "text-fg-dim hover:text-fg hover:bg-bg-elev-1";
 
@@ -71,7 +71,7 @@ export const ChatHeader = memo(function ChatHeader({
   const [avatarOpen, setAvatarOpen] = useState(false);
   const avatarRef = useRef<HTMLDivElement | null>(null);
   const avatarMenuId = useId();
-  useMenuDismiss(avatarRef, avatarOpen, useCallback(() => setAvatarOpen(false), []));
+  usePopupDismiss(avatarRef, avatarOpen, useCallback(() => setAvatarOpen(false), []));
   const [galleryOpen, setGalleryOpen] = useState(false);
   const canGallery = useCan(accountId, "chat_media");
   const avatarMenu = useLazyModule(fanAvatarMenuMod, avatarOpen);

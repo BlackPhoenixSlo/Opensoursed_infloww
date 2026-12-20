@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test-utils";
 import type { OFChatItem } from "@/lib/relay";
@@ -45,6 +45,56 @@ describe("/group", () => {
     await screen.findAllByTestId("pane");
     expect(screen.getAllByTestId("fan-list")).toHaveLength(1);
     expect(screen.getAllByTestId("pane")).toHaveLength(1);
+  });
+
+  it("phone drawer stays open through an outside tap's pointerdown and closes once its click lands; Escape closes at once", async () => {
+    renders.desktop = false;
+    renderWithProviders(<GroupChatPage />);
+    const pane = await screen.findByTestId("pane");
+    const drawer = screen.getByText("Group chat").closest("details")!;
+    const toggle = async (open: boolean) => {
+      await act(async () => {
+        drawer.open = open;
+        drawer.dispatchEvent(new Event("toggle"));
+      });
+    };
+    await toggle(true);
+
+    fireEvent.pointerDown(pane);
+    fireEvent.mouseDown(pane);
+    expect(drawer.open).toBe(true);
+    fireEvent.click(pane);
+    expect(drawer.open).toBe(false);
+
+    await toggle(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(drawer.open).toBe(false);
+  });
+
+  it("phone drawer: Escape drops a pending outside close, which registers once and never fires on a click inside the drawer", async () => {
+    renders.desktop = false;
+    renderWithProviders(<GroupChatPage />);
+    const pane = await screen.findByTestId("pane");
+    const drawer = screen.getByText("Group chat").closest("details")!;
+    const toggle = async (open: boolean) => {
+      await act(async () => {
+        drawer.open = open;
+        drawer.dispatchEvent(new Event("toggle"));
+      });
+    };
+    await toggle(true);
+    fireEvent.pointerDown(pane);
+    fireEvent.mouseDown(pane);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(drawer.open).toBe(false);
+
+    await toggle(true);
+    fireEvent.click(pane);
+    expect(drawer.open).toBe(true);
+
+    fireEvent.pointerDown(pane);
+    fireEvent.click(screen.getByTestId("fan-list"));
+    expect(drawer.open).toBe(true);
   });
 
   it("re-renders on a chats write only when the unresponded count changes", async () => {

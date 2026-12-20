@@ -1,11 +1,10 @@
 "use client";
 
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
-import { useMenuDismiss } from "@/components/chat/useMenuDismiss";
-import { menuKeys } from "@/components/ui/Menu";
+import { menuKeys, useOutsideClose } from "@/components/ui/Menu";
 import type { AccountMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import type { Focus } from "./assistantReducer";
@@ -30,16 +29,9 @@ export function FocusLine({
   onPick: (f: Focus) => void;
   onNewChat: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const { open, setOpen, ref } = useOutsideClose<HTMLDivElement>();
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const close = useCallback(() => setOpen(false), []);
-  const closeAndFocus = useCallback(() => {
-    setOpen(false);
-    triggerRef.current?.focus();
-  }, []);
-  useMenuDismiss(ref, open, close, closeAndFocus);
+  const close = useCallback(() => setOpen(false), [setOpen]);
   const options: Array<AccountMeta | null> = [...(canGeneral ? [null] : []), ...accounts];
   const choose = (f: Focus) => { onPick(f); setOpen(false); };
 
@@ -47,11 +39,10 @@ export function FocusLine({
     <div
       ref={ref}
       className="relative flex items-center gap-1.5 px-1 text-[11px]"
-      onKeyDown={(e) => open && menuKeys(e, closeAndFocus, menuRef.current)}
+      onKeyDown={(e) => open && menuKeys(e, close, menuRef.current)}
     >
       <span className="shrink-0 text-muted">Currently selected:</span>
       <button
-        ref={triggerRef}
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"

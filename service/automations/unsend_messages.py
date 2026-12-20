@@ -407,6 +407,12 @@ async def _flip_cache_canceled(account_id: str, queue_id: int) -> int:
     return res.rowcount or 0
 
 
+def _queue_gone(e: OFAPIError) -> bool:
+    resp = getattr(e, "response", None)
+    return (getattr(resp, "status_code", None) == 404
+            and "queue not found" in (getattr(resp, "text", None) or "").lower())
+
+
 async def _flip_cache_unsendable(account_id: str, queue_id: int) -> int:
     async with get_session() as s:
         res = await s.execute(
@@ -559,6 +565,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     rows_flipped = 0
     failed_posts: list[dict] = []
     mass_refused = 0
+    mass_gone = 0
     for i, t in enumerate(targets):
         try:
             if t["kind"] == "mass":
@@ -569,10 +576,11 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     mass_refused += 1
                     continue
                 except OFAPIError as e:
-                    if getattr(getattr(e, "response", None), "status_code", None) == 404:
+                    if _queue_gone(e):
                         await _flip_cache_unsendable(account_id, t["queue_id"])
                         log.info("unsend_mass_gone account=%s queue=%s (404) — marked can_unsend=False",
                                  account_id, t["queue_id"])
+                        mass_gone += 1
                         continue
                     raise
                 if platforms.for_account(account_id).unsends_mass_by_record:
@@ -650,6 +658,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         "targets": len(targets),
         "unsent": unsent,
         "failed": failed,
+        "mass_gone": mass_gone,
         "rows_flipped": rows_flipped,
         "copies_flipped": copies_flipped,
         "mass_refresh_failed": mass_refresh_failed,

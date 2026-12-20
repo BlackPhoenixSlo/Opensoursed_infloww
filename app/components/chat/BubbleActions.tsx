@@ -1,12 +1,11 @@
 "use client";
 
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { EllipsisVertical, Heart, Languages, MessageCircle, Pin } from "lucide-react";
 
-import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
+import { POPUP_Z, useHydrated, usePopupDismiss, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import type { OFMessage } from "@/lib/relay";
 import type { RunLabel } from "./MessageList";
@@ -16,7 +15,6 @@ import { useInflowwPalette } from "./InflowwPalette";
 import { GreyMenuRow, MENU, MENU_ITEM, MENU_ROW } from "./MenuParts";
 import { NotWiredNote, useGreyTap } from "./NotWired";
 import type { BubbleTranslationView } from "./bubbleTranslationView";
-import { useMenuDismiss } from "./useMenuDismiss";
 import { fmtPrice } from "@/lib/format";
 
 const ACTION = cn(MP.messageList.action, "grid place-items-center shrink-0");
@@ -24,6 +22,7 @@ const GREY = "text-[var(--inf-action,var(--color-fg-dim))] hover:text-fg";
 const PRESSED = "text-[var(--inf-accent-text,var(--color-accent))]";
 const ICON = MP.messageList.actionIcon;
 const ITEM = cn(MENU_ITEM, MP.ours.BubbleActions.menuItem);
+const isPhone = () => typeof window !== "undefined" && !!window.matchMedia?.("(max-width: 767.98px)").matches;
 
 
 export interface MessageDetailsInfo {
@@ -70,12 +69,12 @@ export function BubbleActions({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const hydrated = useHydrated();
-  const phone = useMediaQuery("(max-width: 767.98px)");
+  const [phone, setPhone] = useState(false);
   const palette = useInflowwPalette();
   const portaled = phone && panel !== null;
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
   const closeMenu = useCallback(() => setPanel(null), []);
-  useMenuDismiss(menuRef, panel !== null, closeMenu, closeMenu, { extraRefs: [panelRef] });
+  usePopupDismiss(menuRef, panel !== null, closeMenu, { extraRefs: [panelRef] });
   usePortalOwner(panelRef, menuRef, portaled);
 
   useLayoutEffect(() => {
@@ -152,6 +151,17 @@ export function BubbleActions({
     </button>
   );
 
+  const panelStyle = portaled && coords ? {
+    ...palette,
+    top: coords.top ?? "auto",
+    bottom: coords.bottom ?? "auto",
+    right: coords.right ?? "auto",
+    left: coords.left ?? "auto",
+    maxHeight: coords.maxHeight,
+    marginTop: 0,
+  } : undefined;
+  const portal = (el: ReactElement) => (portaled && hydrated ? createPortal(el, document.body) : el);
+
   function pick(action: (m: OFMessage) => void) {
     setPanel(null);
     action(msg);
@@ -209,7 +219,10 @@ export function BubbleActions({
               <button
                 ref={triggerRef}
                 type="button"
-                onClick={() => setPanel((v) => (v ? null : "menu"))}
+                onClick={() => {
+                  if (!panel) setPhone(isPhone());
+                  setPanel((v) => (v ? null : "menu"));
+                }}
                 className={cn(ACTION, panel ? "text-fg" : GREY)}
                 aria-label="More message actions"
                 aria-haspopup="menu"
@@ -223,15 +236,7 @@ export function BubbleActions({
                   <div
                     ref={panelRef}
                     role="menu"
-                    style={portaled && coords ? {
-                      ...palette,
-                      top: coords.top ?? "auto",
-                      bottom: coords.bottom ?? "auto",
-                      right: coords.right ?? "auto",
-                      left: coords.left ?? "auto",
-                      maxHeight: coords.maxHeight,
-                      marginTop: 0,
-                    } : undefined}
+                    style={panelStyle}
                     className={cn(
                       MENU,
                       MP.ours.BubbleActions.menu,
@@ -278,7 +283,7 @@ export function BubbleActions({
                   )}
                   </div>
                 );
-                return portaled && hydrated ? createPortal(menuEl, document.body) : menuEl;
+                return portal(menuEl);
               })()}
               {panel === "details" && details && (() => {
                 const detailsEl = (
@@ -286,15 +291,7 @@ export function BubbleActions({
                     ref={panelRef}
                     role="dialog"
                     aria-label="Message details"
-                    style={portaled && coords ? {
-                      ...palette,
-                      top: coords.top ?? "auto",
-                      bottom: coords.bottom ?? "auto",
-                      right: coords.right ?? "auto",
-                      left: coords.left ?? "auto",
-                      maxHeight: coords.maxHeight,
-                      marginTop: 0,
-                    } : undefined}
+                    style={panelStyle}
                     className={cn(MENU, MP.ours.BubbleActions.details, portaled && cn("fixed right-auto overflow-y-auto", POPUP_Z))}
                   >
                     <dl>
@@ -314,7 +311,7 @@ export function BubbleActions({
                     </dl>
                   </div>
                 );
-                return portaled && hydrated ? createPortal(detailsEl, document.body) : detailsEl;
+                return portal(detailsEl);
               })()}
             </div>
           )}

@@ -252,8 +252,8 @@ function PeekPopover({ anchor, label, onClose, onEnter, onLeave, children }: {
   const hydrated = useHydrated();
   usePopupDismiss(ref, true, onClose);
   if (!hydrated) return null;
-  const vw = typeof window === "undefined" ? 1440 : window.innerWidth;
-  const vh = typeof window === "undefined" ? 900 : window.innerHeight;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
   const width = Math.min(300, Math.max(0, vw - 16));
   const left = Math.max(8, Math.min(anchor.left, vw - width - 8));
   const below = anchor.bottom + 280 <= vh;

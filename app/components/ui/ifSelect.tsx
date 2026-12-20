@@ -104,7 +104,9 @@ export function Listbox<T extends string>({
   useEffect(() => {
     if (!isOpen) return;
     const onScroll = (e: Event) => {
-      if (e.target instanceof Node && panelRef.current?.contains(e.target)) return;
+      const t = e.target;
+      if (t instanceof Node && panelRef.current?.contains(t)) return;
+      if (t instanceof Node && t !== document && triggerRef.current && !t.contains(triggerRef.current)) return;
       setOpen(false);
     };
     window.addEventListener("scroll", onScroll, true);

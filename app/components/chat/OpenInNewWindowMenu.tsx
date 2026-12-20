@@ -1,53 +1,49 @@
 "use client";
 
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
+import { POPUP_Z, useHydrated, usePopupDismiss, usePortalOwner } from "@/hooks/usePopupDismiss";
+import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import { MP } from "@/lib/messagesPro";
 import { useInNativeShell } from "@/lib/nativeShell";
 import { cn } from "@/lib/utils";
 import { useInflowwPalette } from "./InflowwPalette";
 import { MENU_ITEM, MENU_PANEL } from "./MenuParts";
-import { useFanListMenu } from "./useFanListMenu";
 
-const MARGIN = 8;
+type Anchor = Pick<DOMRect, "top" | "bottom" | "left" | "right">;
 
-function clampCoords(left: number, top: number, w: number, h: number) {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  return {
-    left: Math.max(MARGIN, Math.min(left, Math.max(MARGIN, vw - w - MARGIN))),
-    top: Math.max(MARGIN, Math.min(top, Math.max(MARGIN, vh - h - MARGIN))),
-  };
+function place(a: Anchor, panel: HTMLElement | null): PopoverCoords {
+  const box = panel?.getBoundingClientRect();
+  const size = { width: box?.width || 180, height: box?.height || 44 };
+  return anchorPanel(a, size, { width: window.innerWidth, height: window.innerHeight });
 }
 
+const samePlace = (a: PopoverCoords, b: PopoverCoords) =>
+  a.top === b.top && a.bottom === b.bottom && a.left === b.left;
+
 export function OpenInNewWindowMenu({ href, children }: { href: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const hydrated = useHydrated();
   const palette = useInflowwPalette();
-  const { open, setOpen, ref, menuProps } = useFanListMenu<HTMLDivElement>(undefined, { extraRefs: [panelRef] });
-  const [at, setAt] = useState({ top: 0, left: 0 });
-  const anchorRef = useRef<{ left: number; top: number; bottom: number } | null>(null);
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  usePopupDismiss(ref, open, close, { extraRefs: [panelRef] });
+  const [at, setAt] = useState<PopoverCoords>({ top: 0, left: 0, maxHeight: 0 });
+  const anchorRef = useRef<Anchor | null>(null);
   const inShell = useInNativeShell();
   usePortalOwner(panelRef, ref, open);
 
   useLayoutEffect(() => {
-    if (!open || !panelRef.current || !anchorRef.current) return;
-    const { width, height } = panelRef.current.getBoundingClientRect();
-    const w = width > 0 ? width : 180;
-    const h = height > 0 ? height : 44;
-    const a = anchorRef.current;
-    const fitsBelow = a.bottom + h + MARGIN <= window.innerHeight;
-    const rawTop = fitsBelow ? a.bottom : a.top - h;
-    const next = clampCoords(a.left, rawTop, w, h);
-    setAt((prev) => (prev.left === next.left && prev.top === next.top ? prev : next));
+    if (!open || !anchorRef.current) return;
+    const next = place(anchorRef.current, panelRef.current);
+    setAt((prev) => (samePlace(prev, next) ? prev : next));
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
-    const close = () => setOpen(false);
     // Capture: scroll does not bubble.
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
@@ -55,14 +51,13 @@ export function OpenInNewWindowMenu({ href, children }: { href: string; children
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
     };
-  }, [open, setOpen]);
+  }, [open, close]);
   if (inShell) return <>{children}</>;
   const panel = open ? (
     <section
-      {...menuProps}
       ref={panelRef}
       aria-label="Context menu"
-      style={{ ...palette, ...menuProps.style, top: at.top, left: at.left }}
+      style={{ ...palette, top: at.top, bottom: at.bottom, left: at.left }}
       className={cn(MENU_PANEL, MP.ours.OpenInNewWindowMenu.place, "fixed", POPUP_Z)}
     >
       <button
@@ -85,9 +80,8 @@ export function OpenInNewWindowMenu({ href, children }: { href: string; children
         e.preventDefault();
         const child = e.currentTarget.firstElementChild;
         if (!child) throw new Error("OpenInNewWindowMenu: no child element to place the menu under");
-        const box = child.getBoundingClientRect();
-        anchorRef.current = { left: box.left, top: box.top, bottom: box.bottom };
-        setAt(clampCoords(box.left, box.bottom, 180, 44));
+        anchorRef.current = child.getBoundingClientRect();
+        setAt(place(anchorRef.current, panelRef.current));
         setOpen(true);
       }}
     >

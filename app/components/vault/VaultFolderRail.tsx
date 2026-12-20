@@ -10,7 +10,7 @@
  * owns the folder list and the selected folder, and is told to refresh after a write.
  */
 
-import { type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { type DragEvent as ReactDragEvent, type ReactNode, useEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useIsRestoring, useQueryClient } from "@tanstack/react-query";
 import {
@@ -19,8 +19,8 @@ import {
 
 import { MENU_ITEM, MENU_PANEL, Menu, menuKeys, useOutsideClose } from "@/components/ui/Menu";
 import { EmptyState, IfButton, IfModal, IfNativeSelect } from "@/components/ui/infloww";
+import { useAnchoredPanel } from "@/hooks/useAnchoredPanel";
 import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
-import { anchorPanel } from "@/lib/anchorPanel";
 import { useVaultAccountId } from "@/components/vault/VaultAccount";
 import { downloadLabel, type DlGate } from "@/components/vault/vaultDownloadReducer";
 import {
@@ -307,29 +307,7 @@ export default function VaultFolderRail({
   const { open: sortOpen, setOpen: setSortOpen, ref: sortRef } = useOutsideClose({ extraRefs: [sortPanelRef] });
   const hydrated = useHydrated();
   usePortalOwner(sortPanelRef, sortRef, sortOpen);
-  const [sortStyle, setSortStyle] = useState<CSSProperties | null>(null);
-  useEffect(() => {
-    if (!sortOpen) return;
-    const onScroll = (ev: Event) => {
-      if (ev.target instanceof Node && sortPanelRef.current?.contains(ev.target)) return;
-      setSortOpen(false);
-    };
-    const onResize = () => setSortOpen(false);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onResize);
-    };
-  }, [sortOpen, setSortOpen]);
-  useLayoutEffect(() => {
-    if (!sortOpen || !sortRef.current || !sortPanelRef.current) return;
-    const r = sortRef.current.getBoundingClientRect();
-    const vp = { width: window.innerWidth, height: window.innerHeight };
-    const pr = sortPanelRef.current.getBoundingClientRect();
-    const coords = anchorPanel(r, { width: Math.min(pr.width || 160, vp.width - 16), height: pr.height || 240 }, vp, "left", 8);
-    setSortStyle({ top: coords.top, bottom: coords.bottom, left: coords.left, right: coords.right, maxHeight: coords.maxHeight });
-  }, [sortOpen, sortRef]);
+  const sortStyle = useAnchoredPanel(sortOpen, setSortOpen, sortRef, sortPanelRef, "left", { width: 160, height: 240 });
   const [railSearching, setRailSearching] = useState(false);
   const [railSearch, setRailSearch] = useState("");
   const [nameModal, setNameModal] = useState<{ folder: VaultList | null } | null>(null);
@@ -402,8 +380,7 @@ export default function VaultFolderRail({
     <div
       ref={sortPanelRef}
       role="menu"
-      style={sortStyle ?? { left: 8, top: 8, visibility: "hidden" }}
-      onKeyDown={(e) => menuKeys(e, () => setSortOpen(false), sortPanelRef.current)}
+      style={sortStyle}
       className={cn(MENU_PANEL, "fixed mt-0 w-40 overflow-y-auto", POPUP_Z)}
     >
       {FOLDER_SORTS.map((o) => (

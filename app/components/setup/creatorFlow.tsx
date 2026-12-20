@@ -7,7 +7,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from "react-dom";
 
 import { useOutsideClose } from "@/components/ui/Menu";
-import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
+import { POPUP_Z, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { anchorPanel } from "@/lib/anchorPanel";
 
 import { FIELD, HB_DIM, RADIO, RADIO_GROUP, RADIO_ITEM, STEP_TITLE, T } from "@/components/setup/creatorFlowUi";
@@ -152,7 +152,6 @@ function SelectEmployee({ value, onChange, roster }: {
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const { open, setOpen, ref } = useOutsideClose({ extraRefs: [panelRef] });
-  const hydrated = useHydrated();
   usePortalOwner(panelRef, ref, open);
   const [style, setStyle] = useState<CSSProperties | null>(null);
   const [q, setQ] = useState("");
@@ -235,7 +234,7 @@ function SelectEmployee({ value, onChange, roster }: {
       >
         {names.length ? names.join(", ") : T.selectEmployee}
       </button>
-      {panel && (hydrated ? createPortal(panel, document.body) : panel)}
+      {panel && createPortal(panel, document.body)}
     </div>
   );
 }

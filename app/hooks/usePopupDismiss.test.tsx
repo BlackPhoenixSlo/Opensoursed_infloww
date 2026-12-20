@@ -10,19 +10,18 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-import { useMenuDismiss } from "@/components/chat/useMenuDismiss";
 import { useFanListMenu } from "@/components/chat/useFanListMenu";
 import { usePopover } from "@/components/chat/ComposerToolbar";
 import { ScriptHoverPreview } from "@/components/chat/ScriptsPopoverPreview";
 import { DateRangePill } from "@/components/home/ReportsControls";
 import DateRangePicker from "@/components/stats/DateRangePicker";
 import { IfDateInput } from "@/components/ui/ifDateInput";
-import { IfModal } from "@/components/ui/ifModal";
+import { IfModal, useModalFocus } from "@/components/ui/ifModal";
 import { IfSelect } from "@/components/ui/ifSelect";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { MENU_PANEL, Menu, useOutsideClose } from "@/components/ui/Menu";
 import { OfRichTextEditor } from "@/components/ui/OfRichTextEditor";
-import { POPUP_Z } from "@/hooks/usePopupDismiss";
+import { POPUP_Z, usePopupDismiss } from "@/hooks/usePopupDismiss";
 
 const OPTS_A = [
   { value: "a1", label: "Alpha 1" },
@@ -117,12 +116,12 @@ describe("popup core: outside close & mutual exclusion", () => {
     expect(screen.queryByRole("listbox", { name: "First" })).toBeNull();
   });
 
-  it("Addendum A: clicking ScriptHoverPreview (native bubble pointerdown stopPropagation) closes open useMenuDismiss popup", () => {
+  it("Addendum A: clicking ScriptHoverPreview (native bubble pointerdown stopPropagation) closes open usePopupDismiss popup", () => {
     function Harness() {
       const [open, setOpen] = useState(true);
       const ref = useRef<HTMLDivElement>(null);
       const previewRef = useRef<HTMLDivElement>(null);
-      useMenuDismiss(ref, open, () => setOpen(false));
+      usePopupDismiss(ref, open, () => setOpen(false));
       return (
         <>
           <div ref={ref}>
@@ -201,11 +200,11 @@ describe("popup core: outside close & mutual exclusion", () => {
     expect(screen.getByRole("dialog", { name: "Date range" })).toBeInTheDocument();
   });
 
-  it("shared hook powers useMenuDismiss, useOutsideClose, useFanListMenu, usePopover, and ReportsControls", () => {
+  it("shared hook powers usePopupDismiss, useOutsideClose, useFanListMenu, usePopover, and ReportsControls", () => {
     function AllWrappers() {
       const [mOpen, setMOpen] = useState(false);
       const mRef = useRef<HTMLDivElement>(null);
-      useMenuDismiss(mRef, mOpen, () => setMOpen(false));
+      usePopupDismiss(mRef, mOpen, () => setMOpen(false));
 
       const o = useOutsideClose();
       const f = useFanListMenu<HTMLDivElement>();
@@ -349,6 +348,121 @@ describe("popup core: Escape LIFO stack and modal integration", () => {
     expect(screen.getByRole("listbox", { name: "Behind" })).toBeInTheDocument();
   });
 
+  it("pointerdown inside a modal above an open popup keeps the popup open; outside pointerdown closes it once the modal is gone", () => {
+    function Harness() {
+      const [showModal, setShowModal] = useState(false);
+      return (
+        <>
+          <SelectBox label="Behind" />
+          <button type="button" onClick={() => setShowModal(true)}>Open modal</button>
+          <button type="button">Elsewhere</button>
+          {showModal && (
+            <IfModal title="Overlay" onClose={() => setShowModal(false)}>
+              <input aria-label="Modal field" />
+              <button type="button" onClick={() => setShowModal(false)}>Done</button>
+            </IfModal>
+          )}
+        </>
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("combobox", { name: "Behind" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open modal" }));
+    expect(screen.getByRole("listbox", { name: "Behind" })).toBeInTheDocument();
+
+    fireEvent.pointerDown(screen.getByRole("textbox", { name: "Modal field" }));
+    fireEvent.mouseDown(screen.getByRole("textbox", { name: "Modal field" }));
+    expect(screen.getByRole("listbox", { name: "Behind" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog", { name: "Overlay" })).toBeNull();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Elsewhere" }));
+    expect(screen.queryByRole("listbox", { name: "Behind" })).toBeNull();
+  });
+
+  it("pointerdown in a sibling modal on top keeps a popup inside the lower modal open; a tap elsewhere in its own modal closes it", () => {
+    function Harness() {
+      const [showB, setShowB] = useState(false);
+      return (
+        <>
+          <IfModal title="Modal A" onClose={() => {}}>
+            <SelectBox label="In A" />
+            <button type="button" onClick={() => setShowB(true)}>Open B</button>
+            <button type="button">A elsewhere</button>
+          </IfModal>
+          {showB && (
+            <IfModal title="Modal B" onClose={() => setShowB(false)}>
+              <input aria-label="B field" />
+              <button type="button" onClick={() => setShowB(false)}>Close B</button>
+            </IfModal>
+          )}
+        </>
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("combobox", { name: "In A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open B" }));
+    expect(screen.getByRole("listbox", { name: "In A" })).toBeInTheDocument();
+
+    fireEvent.pointerDown(screen.getByRole("textbox", { name: "B field" }));
+    expect(screen.getByRole("listbox", { name: "In A" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close B" }));
+    fireEvent.pointerDown(screen.getByRole("button", { name: "A elsewhere" }));
+    expect(screen.queryByRole("listbox", { name: "In A" })).toBeNull();
+  });
+
+  it("pointerdown inside a slide-over layer outside the modal root still closes an open popup", () => {
+    function SlideOver() {
+      const ref = useRef<HTMLDivElement>(null);
+      useModalFocus(ref, () => {});
+      return (
+        <div ref={ref} role="dialog" aria-modal="true" aria-label="Fan drawer" tabIndex={-1}>
+          <input aria-label="Drawer field" />
+        </div>
+      );
+    }
+    function Harness() {
+      const [showSheet, setShowSheet] = useState(false);
+      return (
+        <>
+          <SelectBox label="Header" />
+          <button type="button" onClick={() => setShowSheet(true)}>Open sheet</button>
+          {showSheet && <SlideOver />}
+        </>
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("combobox", { name: "Header" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open sheet" }));
+    expect(screen.getByRole("listbox", { name: "Header" })).toBeInTheDocument();
+
+    fireEvent.pointerDown(screen.getByRole("textbox", { name: "Drawer field" }));
+    expect(screen.queryByRole("listbox", { name: "Header" })).toBeNull();
+  });
+
+  it("a second Escape right after closing a modal closes the popup behind it", () => {
+    function Harness() {
+      const [showModal, setShowModal] = useState(false);
+      return (
+        <>
+          <SelectBox label="Behind" />
+          <button type="button" onClick={() => setShowModal(true)}>Open modal</button>
+          {showModal && <IfModal title="Overlay" onClose={() => setShowModal(false)}><p>Body</p></IfModal>}
+        </>
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("combobox", { name: "Behind" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open modal" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Overlay" })).toBeNull();
+    expect(screen.getByRole("listbox", { name: "Behind" })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("listbox", { name: "Behind" })).toBeNull();
+  });
+
   it("IfModal portals out of a stacking-context wrapper (TopBar) to document.body", () => {
     render(
       <div data-testid="topbar-wrap" className="sticky top-0 z-30">
@@ -401,16 +515,20 @@ describe("popup core: Listbox portal, placement, scroll, disabled, route, label"
     }
   });
 
-  it("closes on ancestor scroll but stays open when scrolling its own listbox", () => {
+  it("closes on ancestor scroll but stays open when scrolling its own listbox or an unrelated scroller", () => {
     render(
       <div data-testid="scroller">
         <SelectBox label="Scrollable" />
+        <div data-testid="sibling-thread" />
       </div>,
     );
     fireEvent.click(screen.getByRole("combobox", { name: "Scrollable" }));
     const list = screen.getByRole("listbox", { name: "Scrollable" });
 
     fireEvent.scroll(list);
+    expect(screen.getByRole("listbox", { name: "Scrollable" })).toBeInTheDocument();
+
+    fireEvent.scroll(screen.getByTestId("sibling-thread"));
     expect(screen.getByRole("listbox", { name: "Scrollable" })).toBeInTheDocument();
 
     fireEvent.scroll(screen.getByTestId("scroller"));
@@ -495,8 +613,8 @@ describe("popup core: Listbox portal, placement, scroll, disabled, route, label"
       const [innerOpen, setInnerOpen] = useState(true);
       const outerRef = useRef<HTMLDivElement>(null);
       const innerRef = useRef<HTMLDivElement>(null);
-      useMenuDismiss(outerRef, outerOpen, () => setOuterOpen(false), undefined, { exclusive: false });
-      useMenuDismiss(innerRef, innerOpen, () => setInnerOpen(false), undefined, { exclusive: false });
+      usePopupDismiss(outerRef, outerOpen, () => setOuterOpen(false), { exclusive: false });
+      usePopupDismiss(innerRef, innerOpen, () => setInnerOpen(false), { exclusive: false });
       return (
         <>
           <div ref={outerRef}>

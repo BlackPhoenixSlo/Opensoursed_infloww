@@ -71,6 +71,7 @@ import { useIdleChunkPreload } from "./idleChunkPreload";
 import { fanListChips } from "./fanListChipSet";
 import { inboxListState } from "./inboxListState";
 import { FanListFilters, type ActiveChip } from "./FanListFilters";
+import { aiRepliesShown, fanListModeReducer, initialFanListMode } from "./fanListMode";
 import { FanListHeader } from "./FanListHeader";
 import { FanListEmpty, FanListSkeleton, LoadMoreConversations, ShowMoreRows } from "./FanListStates";
 import { FanRow, fanNameOf } from "./FanRow";
@@ -164,7 +165,6 @@ export function FanList({
   const creatorName = useAccountLabel(scope.kind === "model" ? scope.accountId : null);
   const qc = useQueryClient();
   const principal = usePrincipalId();
-  const [picked, setPicked] = useState<ActiveChip>({ kind: "builtin", key: "all" });
   // Settled trimmed search committed by FanListHeader once typing rests SEARCH_DEBOUNCE_MS; clearing applies at once.
   const [query, setQuery] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -174,17 +174,18 @@ export function FanList({
   const [blurMode, setBlurMode] = useBlurMode();
   const [compactMedia, setCompactMedia] = useCompactMedia();
   const [storedSortMode, setSortMode] = useChatSortMode();
-  const [aiRepliesRequested, setAiRepliesRequested] = useState(false);
   const fullAiAccounts = useFullAiAccounts();
   // Folder list + activity deferred so they don't compete with /chats + enrichWithUsers on cold load.
   const foldersReady = useDeferredMount(2500);
   // Pinned chat-folders (per single account). Unified mode hides them
   // because pinning is per-account on OF's side.
   const singleAcctId = scope.kind === "model" ? scope.accountId : null;
+  const [mode, dispatchMode] = useReducer(fanListModeReducer, singleAcctId ?? "all", initialFanListMode);
+  if (mode.scope !== (singleAcctId ?? "all")) dispatchMode({ type: "scopeChanged", scope: singleAcctId ?? "all" });
+  const { chip: picked, picks } = mode;
   const aiScopeIds = useMemo(() => singleAcctId ? [singleAcctId] : accounts.map((a) => a.id), [singleAcctId, accounts]);
   const hasFullAi = useMemo(() => aiScopeIds.some((id) => fullAiAccounts.has(id)), [aiScopeIds, fullAiAccounts]);
-  const aiReplies = aiRepliesRequested && hasFullAi;
-  useEffect(() => { if (!hasFullAi && aiRepliesRequested) setAiRepliesRequested(false); }, [hasFullAi, aiRepliesRequested]);
+  const aiReplies = aiRepliesShown(mode, hasFullAi);
   const shownCreators = useInboxCreators();
   const inbox = useInboxGroup(shownCreators);
   const splitTargets = useMemo(() => singleAcctId === null ? agencyAccounts.map((a) => a.id) : [singleAcctId],
@@ -211,7 +212,7 @@ export function FanList({
     platforms: scopePlatforms, tipsEnabled, pinnedFolderIds: pinnedFolders.map((f) => String(f.id)), active: picked,
   });
   useEffect(() => {
-    if (active !== picked) setPicked(active);
+    if (active !== picked) dispatchMode({ type: "chipShown", chip: active });
   }, [active, picked]);
 
   // The list on screen; a new one gets a fresh paging budget (one action).
@@ -222,8 +223,6 @@ export function FanList({
   // Reset during render, not in an effect: the new list's first render must
   // not draw or page with the old list's budget. `view` is a string: settles.
   if (paging.view !== view) dispatchPaging({ type: "resetFor", view });
-  // Select mode (`FanListBulkBar`): the picked rows' keys, or null outside it.
-  const [picks, setPicks] = useState<ReadonlySet<string> | null>(null);
   const bulkBarUi = useLazyModule(fanListBulkBarMod, picks !== null);
 
   // Hover-prefetch for chat messages. When the pointer rests on a row
@@ -333,9 +332,8 @@ export function FanList({
   const qRef = useRef(q);
   qRef.current = q;
   const pickChip = useCallback((next: ActiveChip) => {
-    setAiRepliesRequested(false);
     if (next.kind === "builtin" && next.key === "unread") qRef.current.unreadClicked();
-    setPicked(next);
+    dispatchMode({ type: "pickChip", chip: next });
   }, []);
   const visibleRowsRef = useRef(0);
   const loadMore = useCallback((caller: ListCaller) => qRef.current.loadMore(caller, visibleRowsRef.current), []);
@@ -820,11 +818,7 @@ export function FanList({
     return views.map((v) => ({ accountId: v.id, cell: cellOf.get(v.id), outcome: creatorOutcome(v) }));
   }, [hidden, views, cellMap]);
   useInboxCreatorOutcomes(q.loadKey, creators, firstFetching);
-  const togglePick = useCallback((c: OFChatItem) => setPicks((prev) => {
-    const next = new Set(prev);
-    if (!next.delete(chatRowKey(c))) next.add(chatRowKey(c));
-    return next;
-  }), []);
+  const togglePick = useCallback((c: OFChatItem) => dispatchMode({ type: "togglePick", key: chatRowKey(c) }), []);
 
   // "Load more conversations" ends the list while more chats exist and
   // nothing is loading: one click, one page, past the automatic budget too.
@@ -892,7 +886,7 @@ export function FanList({
           onBlurModeChange={setBlurMode}
           compactMedia={compactMedia}
           onCompactMediaChange={setCompactMedia}
-          onSelectChats={() => setPicks(new Set())}
+          onSelectChats={() => dispatchMode({ type: "selectStart" })}
           onPreloadSelectChats={preloadBulkBar}
           sortMode={sortMode}
           oldestAllowed={oldestAllowed}
@@ -910,10 +904,7 @@ export function FanList({
           chips={chips}
           showAiReplies={hasFullAi}
           aiRepliesActive={aiReplies}
-          onToggleAiReplies={() => {
-            if (!aiReplies) setPicks(null);
-            setAiRepliesRequested((prev) => !prev);
-          }}
+          onToggleAiReplies={() => dispatchMode({ type: "toggleAi" })}
           onOpenFolderPicker={() => setPickerOpen(true)}
         />
         {!aiReplies && picks && bulkBarUi && (
@@ -921,9 +912,9 @@ export function FanList({
             picked={pickedRows}
             shownCount={sortedDisplayRows.length}
             listsAccountId={scopePlatforms.some((p) => can(p, "filter_folders")) ? singleAcctId : null}
-            onSelectAll={() => setPicks(new Set(sortedDisplayRows.map(chatRowKey)))}
-            onPickOnly={(rows) => setPicks(new Set(rows.map(chatRowKey)))}
-            onDone={() => setPicks(null)}
+            onSelectAll={() => dispatchMode({ type: "setPicks", keys: sortedDisplayRows.map(chatRowKey) })}
+            onPickOnly={(rows) => dispatchMode({ type: "setPicks", keys: rows.map(chatRowKey) })}
+            onDone={() => dispatchMode({ type: "selectDone" })}
             markChatsRead={markChatsRead}
           />
         )}

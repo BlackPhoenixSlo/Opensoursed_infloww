@@ -326,6 +326,40 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     expect(read.result.current.counts.a).toEqual({ unread: 1, owe_reply: 0 });
   });
 
+  it("an answer without full_ai keeps the last known Full AI Creators; a told empty list clears them", async () => {
+    const qc = qcOf();
+    const h = renderHook(() => ({ read: useRosterCountsRead(), fullAi: useFullAiAccounts() }), { wrapper: wrap(qc) });
+    await answer(FULL, { counts: {}, full_ai: ["a"] });
+    await waitFor(() => expect([...h.result.current.fullAi]).toEqual(["a"]));
+    act(() => { void qc.refetchQueries({ queryKey: KEY }); });
+    await answer(FULL, { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await waitFor(() => expect(h.result.current.read.counts.a?.unread).toBe(1));
+    expect([...h.result.current.fullAi]).toEqual(["a"]);
+    act(() => { void qc.refetchQueries({ queryKey: KEY }); });
+    await answer(FULL, { counts: { a: { unread: 1, owe_reply: 0 } }, full_ai: [] });
+    await waitFor(() => expect(h.result.current.fullAi.size).toBe(0));
+  });
+
+  it("a missing Cell keeps its last known Full AI Creators beside the answering Cells' ids", async () => {
+    vi.spyOn(cellFlag, "cellMode").mockReturnValue(true);
+    const up = { s03: true };
+    vi.spyOn(cellMap, "perCreatorCell").mockImplementation(async (read) => [
+      { cell: "s02", control: false, ok: true, value: await read("s02") },
+      up.s03
+        ? { cell: "s03", control: false, ok: true, value: { counts: {}, full_ai: ["b"] } as never }
+        : { cell: "s03", control: false, ok: false, error: new Error("down") },
+    ]);
+    const qc = qcOf();
+    const h = renderHook(() => useFullAiAccounts(), { wrapper: wrap(qc) });
+    renderHook(() => useRosterCountsRead(), { wrapper: wrap(qc) });
+    await answer(FULL, { counts: {}, full_ai: ["a"] });
+    await waitFor(() => expect([...h.result.current].sort()).toEqual(["a", "b"]));
+    up.s03 = false;
+    act(() => { void qc.refetchQueries({ queryKey: KEY }); });
+    await answer(FULL, { counts: {}, full_ai: ["c"] });
+    await waitFor(() => expect([...h.result.current].sort()).toEqual(["b", "c"]));
+  });
+
   it("marks cached counts unknown when the Cell map refresh fails", async () => {
     vi.spyOn(cellFlag, "cellMode").mockReturnValue(true);
     const readCells = vi.spyOn(cellMap, "perCreatorCell").mockImplementation(async (read) => [

@@ -4,7 +4,7 @@
 import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 
-import { useMenuDismiss } from "@/components/chat/useMenuDismiss";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import type { AccountMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { groupByDay, type ThreadSummary } from "./assistantReducer";
@@ -22,7 +22,7 @@ export function ThreadList({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
-  useMenuDismiss(ref, true, onClose);
+  usePopupDismiss(ref, true, onClose);
   useEffect(() => {
     ref.current?.focus({ preventScroll: true });
   }, []);

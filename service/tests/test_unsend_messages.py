@@ -307,19 +307,20 @@ async def case_mass_unsend_404_marks_cache_unsendable_and_stops_retrying():
     aid = "un_404"
     await _seed_account(aid)
     fake = _use_fake()
-    await _add_cast(aid, 5001, hours_old=10)
-    await _add_cast(aid, 5002, hours_old=10)
+    await _add_cast(aid, 5001, hours_old=80)
+    await _add_cast(aid, 5002, hours_old=80)
 
     def _cancel(qid: int):
         fake.cancel_calls.append(int(qid))
         if int(qid) == 5001:
-            raise OFAPIError("404 Queue not found", response=SimpleNamespace(status_code=404))
-        raise OFAPIError("500 upstream", response=SimpleNamespace(status_code=500))
+            raise OFAPIError("404 Queue not found", response=SimpleNamespace(
+                status_code=404, text='{"error":{"code":0,"message":"Queue not found."}}'))
+        raise OFAPIError("500 upstream", response=SimpleNamespace(status_code=500, text=""))
 
     fake.cancel_scheduled = _cancel  # type: ignore[method-assign]
     pol = {"policy": {"mass_text_hours": 8}}
     r1 = await run_once(aid, KIND, payload=pol)
-    assert r1["failed"] == 1 and r1["unsent"] == 0, r1
+    assert r1["failed"] == 1 and r1["unsent"] == 0 and r1["mass_gone"] == 1, r1
     assert sorted(fake.cancel_calls) == [5001, 5002], fake.cancel_calls
     async with get_session() as s:
         gone = await s.get(MassBroadcastCache, (aid, 5001))
@@ -331,6 +332,33 @@ async def case_mass_unsend_404_marks_cache_unsendable_and_stops_retrying():
     fake.cancel_calls.clear()
     r2 = await run_once(aid, KIND, payload=pol)
     assert fake.cancel_calls == [5002] and r2["failed"] == 1, (fake.cancel_calls, r2)
+
+
+async def case_mass_unsend_other_404_fails_and_retries():
+    from types import SimpleNamespace
+    from of_client import OFAPIError
+
+    aid = "un_404_other"
+    await _seed_account(aid)
+    fake = _use_fake()
+    await _add_cast(aid, 5101, hours_old=80)
+
+    def _cancel(qid: int):
+        fake.cancel_calls.append(int(qid))
+        raise OFAPIError("404 Not Found", response=SimpleNamespace(
+            status_code=404, text="<html><body><h1>Not Found</h1></body></html>"))
+
+    fake.cancel_scheduled = _cancel  # type: ignore[method-assign]
+    pol = {"policy": {"mass_text_hours": 8}}
+    r1 = await run_once(aid, KIND, payload=pol)
+    assert r1["failed"] == 1 and r1["mass_gone"] == 0, r1
+    async with get_session() as s:
+        row = await s.get(MassBroadcastCache, (aid, 5101))
+    assert row is not None and row.can_unsend and not row.is_canceled, row
+
+    fake.cancel_calls.clear()
+    r2 = await run_once(aid, KIND, payload=pol)
+    assert fake.cancel_calls == [5101] and r2["failed"] == 1, (fake.cancel_calls, r2)
 
 
 _harness.run()

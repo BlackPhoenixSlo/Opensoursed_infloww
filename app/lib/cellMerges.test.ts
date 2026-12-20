@@ -4,7 +4,7 @@ import {
   floorDiv, mergeChattingSeries, mergeChattingStats, mergeProxies, mergeCoverage, mergeIngestHealth, mergeRecent, mergeSalesAttr, newestLiveRev,
   pyRound2, pyRoundInt,
 } from "./cellMerges";
-import { mergeRosterCounts } from "./rosterMerge";
+import { keepFullAi, mergeRosterCounts } from "./rosterMerge";
 import VECTORS from "./cellMerges.vectors.json";
 import type { RosterCountsResp } from "@/hooks/useRosterCounts";
 import type { ChattingSeriesResp, ChattingStatsResp, SaleNeedingAttribution, UnattributedRecentRow } from "@/hooks/useStats";
@@ -111,10 +111,29 @@ describe("mergeRosterCounts", () => {
       [{ counts: { "10": { unread: 1, owe_reply: 0 } }, watch: { "10": { state: "none", waiting_since: 3, no_chatter: true } } },
         { counts: {}, watch: { "10": { state: "none" } } }],
       { counts: { "10": { unread: 1, owe_reply: 0 } }, watch: { "10": { state: "none", waiting_since: 3, no_chatter: true } } }],
-    ["full_ai union sorted across Cells; absent stays absent",
-      [{ counts: {}, full_ai: ["20"] }, { counts: {} }, { counts: {}, full_ai: ["10", "20"] }],
-      { counts: {}, full_ai: ["10", "20"] }],
   ])("%s", (_n, parts, want) => expect(mergeRosterCounts(parts)).toEqual(want));
+});
+
+describe("keepFullAi", () => {
+  it.each<[string, { cell: string; full_ai?: string[] }[], Record<string, string[]> | undefined, Record<string, string[]>, string[] | undefined]>([
+    ["union sorted across Cells; a silent Cell with nothing kept adds nothing",
+      [{ cell: "s01", full_ai: ["20"] }, { cell: "s02" }, { cell: "s03", full_ai: ["10", "20"] }], undefined,
+      { s01: ["20"], s03: ["10", "20"] }, ["10", "20"]],
+    ["told empty stays an empty list", [{ cell: "s01", full_ai: [] }, { cell: "s02" }], undefined, { s01: [] }, []],
+    ["a Cell drops an id while another Cell is late: the id is gone",
+      [{ cell: "s02", full_ai: ["c"] }, { cell: "s03" }], { s02: ["a"], s03: ["b"] }, { s02: ["c"], s03: ["b"] }, ["b", "c"]],
+    ["a missing Cell keeps its own last ids", [{ cell: "s02", full_ai: [] }, { cell: "s03" }], { s02: ["a"], s03: ["b"] },
+      { s02: [], s03: ["b"] }, ["b"]],
+    ["an old-version Cell without the key keeps its last", [{ cell: "s02", full_ai: ["a"] }, { cell: "s03" }], { s03: ["b"] },
+      { s02: ["a"], s03: ["b"] }, ["a", "b"]],
+    ["a Cell with nothing kept contributes nothing", [{ cell: "s02", full_ai: ["a"] }, { cell: "s03" }], undefined,
+      { s02: ["a"] }, ["a"]],
+    ["a Cell gone from the map is dropped", [{ cell: "s02", full_ai: ["a"] }], { s02: ["a"], s09: ["z"] }, { s02: ["a"] }, ["a"]],
+    ["single box missing key keeps the last", [{ cell: "" }], { "": ["a"] }, { "": ["a"] }, ["a"]],
+    ["single box [] clears", [{ cell: "", full_ai: [] }], { "": ["a"] }, { "": [] }, []],
+    ["nothing known yet: unknown", [{ cell: "" }], undefined, {}, undefined],
+  ])("%s", (_n, reads, last, byCell, fullAi) => expect(keepFullAi(reads, last)).toEqual(
+    fullAi ? { byCell, full_ai: fullAi } : { byCell }));
 });
 
 describe("newestLiveRev", () => {

@@ -238,7 +238,6 @@ function Drawer({ node, onClose, onFlag }: { node: RuleNode; onClose: () => void
   const ref = useRef<HTMLDivElement>(null);
   useModalFocus(ref, onClose);
   useBodyScrollLock();
-  useEffect(() => { ref.current?.focus({ preventScroll: true }); }, [node.id]);
   return (
     <div
       className="fixed inset-0 z-50 bg-black/40"

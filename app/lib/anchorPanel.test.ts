@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
+import { alignRightFor, anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 
 type Rect = { top: number; bottom: number; left: number; right: number };
 const rect = (top: number, left: number, h = 32, w = 32): Rect => ({ top, bottom: top + h, left, right: left + w });
@@ -50,4 +50,14 @@ describe("anchorPanel", () => {
   it.each(legacyRows)("left output equals the pickers' old inline math (%j in %j)", (r, vp) => {
     expect(anchorPanel(r, PANEL, vp)).toEqual(legacyTagPicker(r, vp));
   });
+});
+
+describe("alignRightFor", () => {
+  it.each([
+    ["no trigger box", undefined, 400, 1280, false],
+    ["fits to the right of the trigger", { left: 100, right: 240 }, 400, 1280, false],
+    ["overflows right, trigger near the right edge", { left: 1000, right: 1140 }, 400, 1280, true],
+    ["overflows right, but more room right of the trigger than left", { left: 200, right: 250 }, 400, 500, false],
+    ["phone: a panel wider than the viewport is clamped to vw-16 and stays left", { left: 10, right: 255 }, 256, 260, false],
+  ] as const)("%s", (_name, box, panelW, vw, want) => expect(alignRightFor(box, panelW, vw)).toBe(want));
 });

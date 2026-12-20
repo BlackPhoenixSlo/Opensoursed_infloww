@@ -5,6 +5,7 @@ import { useId, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Filter as FilterFunnel, SlidersHorizontal, X } from "lucide-react";
 
 import { usePopupDismiss } from "@/hooks/usePopupDismiss";
+import { alignRightFor } from "@/lib/anchorPanel";
 
 import { type Gran, granAllowed } from "@/components/stats/chart";
 import { dateBounds } from "@/lib/dateRange";
@@ -84,10 +85,7 @@ export function DateRangePill({ from, to, preset, reportTz, onChange, onPreset }
   const toggle = () => {
     setPopover((prev) => {
       if (prev.open) return { ...prev, open: false };
-      const box = ref.current?.getBoundingClientRect();
-      const w = Math.min(DATE_POPOVER_W, window.innerWidth - 16);
-      const alignRight = !!box && box.left + w > window.innerWidth && box.right > window.innerWidth - box.left;
-      return { open: true, alignRight };
+      return { open: true, alignRight: alignRightFor(ref.current?.getBoundingClientRect(), DATE_POPOVER_W, window.innerWidth) };
     });
   };
   return (
@@ -261,9 +259,7 @@ export function FiltersPill({ models, selected, onChange }: {
   const toggleOpen = () => {
     setPopover((prev) => {
       if (prev.open) return { ...prev, open: false };
-      const box = ref.current?.getBoundingClientRect();
-      const alignRight = !!box && box.left + 256 > window.innerWidth && box.right > window.innerWidth - box.left;
-      return { open: true, alignRight };
+      return { open: true, alignRight: alignRightFor(ref.current?.getBoundingClientRect(), 256, window.innerWidth) };
     });
   };
   const isAll = selected === null;
