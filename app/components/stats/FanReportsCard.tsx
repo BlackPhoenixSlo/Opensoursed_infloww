@@ -17,12 +17,24 @@ import { cn } from "@/lib/utils";
 
 export type EarningsBasis = "gross" | "net";
 
-const SORTS: IfOption<FanReportSort>[] = [
+type RankBy = FanReportSort | "length";
+
+const SORTS: IfOption<RankBy>[] = [
   { value: "total", label: "Rank by total spend" },
   { value: "tips", label: "Rank by tips" },
   { value: "ppv", label: "Rank by PPV sales" },
   { value: "subs", label: "Rank by subscriptions" },
+  { value: "length", label: "Rank by subscription length" },
 ];
+
+export function bySubscriptionLength<T extends { subscribed_at: string | null }>(fans: T[]): T[] {
+  const at = (f: T) => (f.subscribed_at ? Date.parse(f.subscribed_at) : NaN);
+  return [...fans].sort((a, b) => {
+    const x = at(a), y = at(b);
+    if (Number.isNaN(x)) return Number.isNaN(y) ? 0 : 1;
+    return Number.isNaN(y) ? -1 : x - y;
+  });
+}
 const GRANS: { value: Gran; label: string }[] = [
   { value: "hour", label: "Shown by hour" }, { value: "day", label: "Shown by day" },
   { value: "week", label: "Shown by week" }, { value: "month", label: "Shown by month" },
@@ -36,7 +48,6 @@ const RENEW_COLOR = "#2AD4AC";
 const NEW_COLOR = "#FFA15F";
 const NO_NET = "No net figure: the traffic read gives gross spend only";
 const GROSS_ONLY = "Gross: the fan report has a net figure for Total spend only, none per kind";
-const TOTAL_FANS_TIP = "Not wired: no daily subscriber count is stored, so there is no history of active fans or auto-renew changes to draw.";
 
 function subDays(iso: string | null): string {
   if (!iso) return "—";
@@ -109,9 +120,12 @@ export default function FanReportsCard({ from, to, fromDay, toDay, accountId, ti
   range?: ReactNode;
 }) {
   const weekStart = useWeekStart();
-  const [sort, setSort] = useState<FanReportSort>("total");
+  const [ranking, setRanking] = useState<{ sort: FanReportSort; byLength: boolean }>({ sort: "total", byLength: false });
+  const { sort, byLength } = ranking;
+  const rank: RankBy = byLength ? "length" : sort;
+  const setRank = (v: RankBy) => setRanking((r) => (v === "length" ? { ...r, byLength: true } : { sort: v, byLength: false }));
   const [picked, setPicked] = useState<Gran>("day");
-  const [basis, setBasis] = useState<EarningsBasis>("gross");
+  const [basis, setBasis] = useState<EarningsBasis>("net");
   const q = useFanReport(from, to, accountId, sort);
 
   const csv = fanReportQuery(from, to, accountId, sort);
@@ -119,7 +133,8 @@ export default function FanReportsCard({ from, to, fromDay, toDay, accountId, ti
 
   const days = from && to ? rangeDays(from, to) : 30;
   const gran = granShown(picked, days);
-  const top = q.data?.top_fans ?? [];
+  const fetched = q.data?.top_fans ?? [];
+  const top = byLength ? bySubscriptionLength(fetched) : fetched;
   const traffic = q.data?.traffic ?? [];
   const cur = q.data?.currency ?? "USD";
   const amount = (c: number) => (c ? money(c, cur, fmtCentsBlankZero) : fmtCentsBlankZero(c));
@@ -160,15 +175,6 @@ export default function FanReportsCard({ from, to, fromDay, toDay, accountId, ti
             <div className="mt-4">
               <LineChart labels={series.labels} lines={loading ? null : series.lines} message={loading ? "Loading…" : ""}
                 fmt={fmtInt} valueFmt={fmtInt} />
-            </div>
-          </IfCard>
-
-          <IfCard aria-label="Total fans (growth & trends)" title="Total fans (growth & trends)" info={TOTAL_FANS_TIP}>
-            <div title="not wired" aria-disabled="true" data-testid="total-fans-not-wired" className="mt-4">
-              <ul className="flex flex-wrap gap-4 text-xs text-fg-dim opacity-50">
-                {["Active fans", "Turned auto-renew on", "Turned auto-renew off"].map((l) => <li key={l}>{l}</li>)}
-              </ul>
-              <EmptyState className="py-10" />
             </div>
           </IfCard>
 
@@ -215,7 +221,7 @@ export default function FanReportsCard({ from, to, fromDay, toDay, accountId, ti
             info="Spend in the window, cleared and pending. Top 100."
             extra={
               <div className="flex items-center gap-3">
-                <IfSelect<FanReportSort> aria-label="Rank by" className="w-[200px]" value={sort} onChange={setSort} options={SORTS} />
+                <IfSelect<RankBy> aria-label="Rank by" className="w-[240px]" value={rank} onChange={setRank} options={SORTS} />
                 <CsvExportButton path="/admin/stats/fan-report" query={csv.toString()}
                   label="Download report" title="Download the Top fans ranking as CSV (the whole ranking, up to 50,000 rows)" />
               </div>

@@ -24,10 +24,15 @@ describe("selection", () => {
     expect(s.selectMode).toBe(true);
     expect(ids(s)).toEqual([5, 6, 7]);
   });
-  it("leaving or entering select mode drops the ticks", () => {
-    const off = run([{ type: "toggleSelectMode" }], ticked);
-    expect(off.selectMode).toBe(false);
-    expect(off.selected.size).toBe(0);
+  it.each<[string, BrowseAction[], boolean, number[]]>([
+    ["entering select mode keeps hover ticks", [{ type: "toggle", media: m(1) }, { type: "toggleSelectMode" }], true, [1]],
+    ["leaving select mode drops the ticks", [
+      { type: "toggleSelectMode" }, { type: "toggle", media: m(1) }, { type: "toggleSelectMode" },
+    ], false, []],
+  ])("%s", (_, actions, selectMode, want) => {
+    const s = run(actions);
+    expect(s.selectMode).toBe(selectMode);
+    expect(ids(s)).toEqual(want);
   });
   it("clearSelection empties; on an empty set it is a no-op", () => {
     expect(run([{ type: "clearSelection" }], ticked).selected.size).toBe(0);

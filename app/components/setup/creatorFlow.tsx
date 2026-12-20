@@ -148,7 +148,7 @@ function SelectEmployee({ value, onChange, roster }: {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   if (!roster) {
-    return <div aria-disabled="true" title="not wired" className={cn(FIELD, "flex items-center opacity-50")}>{T.selectEmployee}</div>;
+    return <div aria-disabled="true" title="Employee list unavailable" className={cn(FIELD, "flex items-center opacity-50")}>{T.selectEmployee}</div>;
   }
   const all = roster.filter((e) => e.account_ids == null);
   const names = [...all, ...roster.filter((e) => value.includes(e.id))].map((e) => e.display_name);

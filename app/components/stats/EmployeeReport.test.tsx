@@ -24,7 +24,7 @@ import EmployeeReport from "@/components/stats/EmployeeReport";
 
 const EMPLOYEE_PAGE = "/analytics/employee-reports";
 const SALES_PAGE = "/analytics/sales-records";
-const NOTICE = /The sales data is based on the sales settings/;
+const NOTICE = /The sales data is based on your organization's sales settings/;
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -76,6 +76,7 @@ describe("EmployeeReport frame", () => {
     renderWithProviders(<EmployeeReport />);
     expect(screen.getAllByText(NOTICE)).toHaveLength(1);
     const link = screen.getByRole("link", { name: "View sales settings" });
+    expect(link).toHaveTextContent(/^View sales settings$/);
     expect(link).toHaveAttribute("href", "/settings/sales");
     const tablist = screen.getByRole("tablist", { name: "Employee reports" });
     expect(screen.getByText(NOTICE).compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -123,7 +123,7 @@ function pickHour(name: string, label: string) {
 }
 
 describe("StatsReport report header", () => {
-  it.each([["employee", "Employee Reports"], ["fan", "Fan reports"]] as const)(
+  it.each([["employee", "Employee reports"], ["fan", "Fan reports"]] as const)(
     "%s: the title, the report time zone's offset and the icon Refresh", async (view, title) => {
       reportTz = "America/New_York";
       renderWithProviders(<StatsReport view={view} />);
@@ -221,8 +221,8 @@ describe("StatsReport date range", () => {
 });
 
 describe("StatsReport Employee reports notice", () => {
-  const NOTICE = "The sales data is based on the sales settings. View your settings at Settings > Sales Settings.";
-  const FALLBACK = "Shift schedule needs Time tracking on; credited by Converters.";
+  const NOTICE = "The sales data is based on your organization's sales settings. View sales settings";
+  const FALLBACK = "Shift schedule needs Time tracking on; credited by Last message sender.";
 
   it("names the sales settings and links to them, with no fallback line when none is reported", async () => {
     renderWithProviders(<StatsReport view="employee" />);
@@ -233,7 +233,7 @@ describe("StatsReport Employee reports notice", () => {
     expect(screen.queryByRole("img", { name: FALLBACK })).toBeNull();
   });
 
-  it("shows the Relay's fallback line while Shift schedule is credited by Converters", async () => {
+  it("shows the Relay's fallback line while Shift schedule is credited by Last message sender", async () => {
     fallback = FALLBACK;
     renderWithProviders(<StatsReport view="employee" />);
     const fallbackIcon = await screen.findByRole("img", { name: FALLBACK });
@@ -323,13 +323,11 @@ describe("StatsReport Creator reports frame", () => {
     expect(screen.getByText("Earnings summary")).toBeInTheDocument();
   });
 
-  it("marks Creator tag unavailable in Filters, and leaves Earnings basis enabled, net selected", async () => {
+  it("has no dead Creator tag in Filters, and leaves Earnings basis enabled, net selected", async () => {
     renderWithProviders(<StatsReport view="creator" />);
     const bar = await screen.findByRole("group", { name: "Report controls" });
     openFilters();
-    const tag = within(bar).getByRole("button", { name: "Creator tag" });
-    expect(tag).toBeDisabled();
-    expect(tag).toHaveAttribute("title", "Creator tags are not available");
+    expect(within(bar).queryByRole("button", { name: "Creator tag" })).toBeNull();
     const net = within(bar).getByRole("combobox", { name: "Earnings basis" });
     expect(net).toBeEnabled();
     expect(net).not.toHaveAttribute("title", "not wired");
@@ -653,16 +651,10 @@ describe("StatsReport Creator reports Overview", () => {
     const row = (name: string) => within(ledger).getByRole("group", { name });
     await waitFor(() => expect(row("Gross earnings")).toHaveTextContent("$290"));
     expect(row("Refunds")).toHaveTextContent("$0");
-    for (const name of ["Chargeback ratio"]) {
-      const v = within(row(name)).getByRole("button", { name });
-      expect(v).toBeDisabled();
-      expect(v).toHaveAttribute("title", "not wired");
-      expect(row(name)).not.toHaveTextContent("$");
-    }
+    expect(within(ledger).queryByRole("group", { name: "Chargeback ratio" })).toBeNull();
     for (const name of ["Platform fee", "VAT collected", "Net earnings"]) {
-      const v = within(row(name)).getByRole("button", { name });
-      expect(v).toBeDisabled();
-      expect(v).toHaveAttribute("title", "Turn on Show net earnings");
+      const v = within(row(name)).getByTitle("Turn on Show net earnings");
+      expect(v).toHaveTextContent("-");
       expect(row(name)).not.toHaveTextContent("$");
     }
   });
@@ -730,10 +722,10 @@ function captureCsv() {
   return out;
 }
 const CSV_HEADER = "Creator,Total subscription earnings,Tips,Message,Engagement earnings ratio,Total earnings,Contribution %," +
-  "OF ranking,Fans with renew on,Profile visitors,New subscribers,Subscriber renewals,New subscriber LTV," +
-  "New subscriber conversion,Active fans,Number of spenders,Avg spend per spender,Avg earnings per fan,Reply time," +
+  "Fans with renew on,Profile visitors,New subscribers,Subscriber renewals,New subscriber LTV," +
+  "New subscriber conversion,Active fans,Number of spenders,Avg spend per spender,Reply time," +
   "Fans chatted,Messages sent,PPVs sent";
-const ROW_A = "Creator A,150,30,60,60,250,100,,,,4,,22.5,,50,,,,3m 05s,40,120,30";
+const ROW_A = "Creator A,150,30,60,60,250,100,,,4,,22.5,,50,,,3m 05s,40,120,30";
 async function exportFrom(region: HTMLElement, pick: string[] = []) {
   fireEvent.click(within(region).getByRole("button", { name: "Export" }));
   const dialog = within(region).getByRole("dialog", { name: "Export" });
@@ -786,7 +778,6 @@ describe("StatsReport Creator reports Creator statistics", () => {
       "Engagement earnings ratio",
       "Total earnings",
       "Contribution %",
-      "OF rankingUTC+00:00",
       "Fans with renew onUTC+00:00",
       "Profile visitorsUTC+00:00",
       "New subscribersUTC+00:00",
@@ -796,27 +787,18 @@ describe("StatsReport Creator reports Creator statistics", () => {
       "Active fansUTC+00:00",
       "Number of spenders",
       "Avg spend per spender",
-      "Avg earnings per fan",
       "Reply time",
       "Fans chatted",
       "Messages sent",
       "PPVs sent",
     ]);
     await waitFor(() => expect(tableRows(table)).toEqual([
-      ["Creator A", "$150", "$30", "$60", "60.00%", "$250", "100.00%", "-", "-", "-", "4", "-", "$22.50",
-        "-", "50", "-", "-", "-", "3m 05s", "40", "120", "30"],
-      ["Creator B", "$0", "$0", "$0", "-", "$0", "0.00%", "-", "-", "-", "0", "-", "-",
-        "-", "-", "-", "-", "-", "-", "0", "0", "0"],
+      ["Creator A", "$150", "$30", "$60", "60.00%", "$250", "100.00%", "-", "-", "4", "-", "$22.50",
+        "-", "50", "-", "-", "3m 05s", "40", "120", "30"],
+      ["Creator B", "$0", "$0", "$0", "-", "$0", "0.00%", "-", "-", "0", "-", "-",
+        "-", "-", "-", "-", "-", "0", "0", "0"],
     ]));
-    for (const name of ["OF ranking", "Avg earnings per fan"]) {
-      const marker = within(table).getByRole("button", { name });
-      expect(marker).toBeDisabled();
-      expect(marker).toHaveAttribute("title", "not wired");
-    }
-    for (const name of ["Fans with renew on", "Profile visitors", "Subscriber renewals", "New subscriber conversion",
-      "Number of spenders", "Avg spend per spender", "Reply time", "Fans chatted", "PPVs sent"]) {
-      expect(within(table).queryByRole("button", { name })).toBeNull();
-    }
+    expect(within(table).queryAllByRole("button")).toEqual([]);
   });
 
   it("adds a column from Custom metrics in the capture's order, Refunds from the per-model read", async () => {
@@ -1070,7 +1052,7 @@ describe("StatsReport Creator reports Creator performance", () => {
     fireEvent.click(hide);
     expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["Creator A", "Creator B"]);
     fireEvent.click(within(tools).getByRole("button", { name: "Export CSV" }));
-    expect((await csv.blob!.text()).split("\n")[2]).toBe("Creator B,0,0,0,,0,0,,,,0,,,,,,,,,0,0,0");
+    expect((await csv.blob!.text()).split("\n")[2]).toBe("Creator B,0,0,0,,0,0,,,0,,,,,,,,0,0,0");
 
     fireEvent.change(screen.getByRole("combobox", { name: "Earnings basis" }), { target: { value: "net" } });
     fireEvent.click(within(tools).getByRole("button", { name: "Export CSV" }));
@@ -1159,16 +1141,18 @@ describe("StatsReport Creator reports Show net earnings", () => {
 
     await waitFor(() => expect(tableRows(table())[0].slice(0, 7))
       .toEqual(["Creator A", "$120", "$24", "$48", "60.00%", "$200", "100.00%"]));
-    expect(tableRows(table())[0][12]).toBe("$18");
+    expect(tableRows(table())[0][11]).toBe("$18");
     expect(within(section("Creator statistics")).getByRole("group", { name: "Total earnings" })).toHaveTextContent("$200");
     expect(within(section("Creator statistics")).getByRole("group", { name: "Message earnings" })).toHaveTextContent("$48");
     fireEvent.click(within(section("Creator statistics")).getByRole("button", { name: "Custom metrics" }));
     const metrics = screen.getByRole("group", { name: "Creator report metrics" });
     for (const name of ["Pending revenue", "LTV", "ARPU"]) {
       fireEvent.click(within(metrics).getByRole("checkbox", { name }));
-      const cell = within(table()).getByRole("button", { name: `Creator A ${name}` });
-      expect(cell).toBeDisabled();
-      expect(cell).toHaveAttribute("title", "not wired");
+    }
+    expect(within(table()).getAllByRole("columnheader").slice(-3).map((h) => h.textContent)).toEqual(["Pending revenue", "LTV", "ARPU"]);
+    const creatorA = within(table()).getAllByRole("row").find((r) => within(r).queryAllByRole("cell")[0]?.textContent === "Creator A")!;
+    for (const c of within(creatorA).getAllByRole("cell").slice(-3)) {
+      expect(within(c).getByTitle("Gross earnings only")).toHaveTextContent(/^-$/);
     }
 
     fireEvent.change(earningsBasis(), { target: { value: "gross" } });
@@ -1232,7 +1216,7 @@ describe("StatsReport Creator reports Show net earnings", () => {
 
     await waitFor(() => expect(tableRows(table())[0][5]).toBe("$200"));
     await exportFrom(section("Creator statistics"));
-    expect(await csv.blob!.text()).toBe(`${CSV_HEADER}\nCreator A,120,24,48,60,200,100,,,,4,,18,,50,,,,3m 05s,40,120,30`);
+    expect(await csv.blob!.text()).toBe(`${CSV_HEADER}\nCreator A,120,24,48,60,200,100,,,4,,18,,50,,,3m 05s,40,120,30`);
   });
 
   it("exports all data fields with a net read, and each Creator's net by day from one read per Creator", async () => {

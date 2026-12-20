@@ -11,7 +11,8 @@ import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { markAllControl } from "@/components/notificationBellReducer";
 import { dispatchNotifCleared } from "@/lib/notifSettings";
 import { fanInboxGroup } from "@/lib/splitInbox";
-import { IfBody, IfButton, IfTabs, InflowwPageHeader } from "@/components/ui/infloww";
+import { IfBody, IfButton, IfModal, IfTabs, InflowwPageHeader } from "@/components/ui/infloww";
+import { NotifSettingsPane } from "@/components/NotifSettingsPane";
 import {
   FILTERS,
   FeedStatus,
@@ -23,13 +24,7 @@ import {
   useNotificationFeed,
 } from "@/components/NotificationFeed";
 
-const NOT_WIRED_TABS: ReadonlySet<string> = new Set(["tip"]);
-const NOT_WIRED = "not wired";
-
-const TABS = FILTERS.map((f) => {
-  const notWired = NOT_WIRED_TABS.has(f.id);
-  return { value: f.id, label: f.label, disabled: notWired, title: notWired ? NOT_WIRED : undefined };
-});
+const TABS = FILTERS.map((f) => ({ value: f.id, label: f.label }));
 
 export default function NotificationsPage() {
   const router = useRouter();
@@ -37,9 +32,10 @@ export default function NotificationsPage() {
   const accountsLoading = useAccounts().isLoading;
   const [filter, setFilter] = useState(FILTERS[0]);
   const [pages, setPages] = useState<Record<string, number>>({});
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const pick = (id: string) => {
     const f = FILTERS.find((x) => x.id === id);
-    if (!f || NOT_WIRED_TABS.has(f.id)) return;
+    if (!f) return;
     setFilter(f);
     setPages({});
   };
@@ -94,10 +90,10 @@ export default function NotificationsPage() {
             {markStatus && <span role="status" className="text-xs text-err">{markStatus}</span>}
             <button
               type="button"
-              disabled
-              title={NOT_WIRED}
+              onClick={() => setSettingsOpen(true)}
+              title="Notification settings"
               aria-label="Notification settings"
-              className="grid h-5 w-5 place-items-center text-fg-dim disabled:cursor-not-allowed"
+              className="grid h-5 w-5 place-items-center text-fg-dim hover:text-fg"
             >
               <Settings aria-hidden className="h-5 w-5" />
             </button>
@@ -145,6 +141,11 @@ export default function NotificationsPage() {
           )}
         </section>
       </IfBody>
+      {settingsOpen && (
+        <IfModal title="Notification settings" onClose={() => setSettingsOpen(false)} maskClosable>
+          <NotifSettingsPane />
+        </IfModal>
+      )}
     </div>
   );
 }

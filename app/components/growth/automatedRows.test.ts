@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { type NudgeSlots } from "@/hooks/useNudgeConfig";
 
-import { dayOf, extrasCells, shortDate, slotLines, statusOf } from "./automatedRows";
+import { dayOf, extrasCells, payloadLines, shortDate, slotLines, statusOf, welcomeLines } from "./automatedRows";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -102,5 +102,29 @@ describe("shortDate and dayOf", () => {
     vi.stubEnv("TZ", "Asia/Tokyo");
     expect(shortDate("2026-12-31T20:00:00Z", null)).toBe("Jan 1, 2027");
     expect(dayOf("2026-12-31T20:00:00Z", null)).toBe("2027-01-01");
+  });
+});
+
+describe("welcomeLines", () => {
+  it.each([
+    ["string message", "hi", undefined, ["hi"]],
+    ["variants", ["a", " ", "b"], undefined, ["a", "b"]],
+    ["follow-ups appended", "hi", [{ text: "step 1", delay_minutes: 5 }, "step 2", { text: " " }], ["hi", "step 1", "step 2"]],
+    ["generated opener kept before follow-ups", "", [{ text: "later" }], ["Welcome", "later"]],
+    ["empty falls back", "", [], ["Welcome"]],
+  ])("%s", (_name, message, followUps, want) => {
+    expect(welcomeLines(message, "Welcome", followUps)).toEqual(want);
+  });
+});
+
+describe("payloadLines", () => {
+  it.each<[string, Record<string, unknown> | undefined, string[]]>([
+    ["variants then follow-ups per message", {
+      messages: [{ variants: ["a", " ", "b"], follow_ups: [{ text: "a1" }, "a2", { text: " " }] }, { variants: ["c"] }],
+    }, ["a", "b", "a1", "a2", "c"]],
+    ["blank messages fall back to the saved text", { messages: [{ variants: [" "] }], text: " saved " }, ["saved"]],
+    ["nothing falls back to the rule name", undefined, ["Rule"]],
+  ])("%s", (_name, payload, want) => {
+    expect(payloadLines(payload, "Rule")).toEqual(want);
   });
 });

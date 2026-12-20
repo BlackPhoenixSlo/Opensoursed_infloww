@@ -31,7 +31,7 @@ export function ManageRolesLink({ className }: { className?: string }) {
 }
 
 
-export function Modal({ open, onOpenChange, title, children, wide = false, footerSlot = false }: {
+export function Modal({ open, onOpenChange, title, children, footerSlot = false }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
@@ -41,7 +41,7 @@ export function Modal({ open, onOpenChange, title, children, wide = false, foote
 }) {
   if (!open) return null;
   return (
-    <IfModal title={title} width={wide ? 640 : 440} onClose={() => onOpenChange(false)} footerSlot={footerSlot}>
+    <IfModal title={title} width={520} onClose={() => onOpenChange(false)} footerSlot={footerSlot}>
       {children}
     </IfModal>
   );

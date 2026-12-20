@@ -85,6 +85,6 @@ describe("TagSettings", () => {
     await waitFor(() => expect(relayGet).toHaveBeenCalled());
     const gear = screen.getByRole("button", { name: "Tag settings" });
     expect(gear).toBeDisabled();
-    expect(gear).toHaveAttribute("title", "not wired");
+    expect(gear).toHaveAttribute("title", "Settings unavailable");
   });
 });

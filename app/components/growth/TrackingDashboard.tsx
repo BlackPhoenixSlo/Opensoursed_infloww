@@ -7,6 +7,7 @@ import { SectionTitle, StatCard } from "@/components/home/ReportsCharts";
 import { CreatorFilter, FilterSelect, Switch, Unreachable, unreachableText, useMetaFilter, useReportTz } from "@/components/growth/LinksListFrame";
 import { DASH, PARTIAL, TIPS, count, cvr, linkAverages, money } from "@/components/growth/linkMetrics";
 import { CoverageNote, hasNetCols, useLinks, type TabProps } from "@/components/growth/TrackingLinksList";
+import { summarizeTrackingFunnel } from "@/components/growth/trackingFunnel";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
@@ -47,13 +48,16 @@ export const partialTitle = (platform: string): Record<string, string> => ({
   "Avg ROI": `Partial: some links with a Promo cost have no earnings figure, or net leaves out transactions ${platform} has no net for yet`,
 });
 
+export const FUNNEL_PARTIAL_TITLE =
+  "Partial: some links are missing spend or fan counts, counted fewer fans than subscribers, or ended before our earnings history starts";
+
 export function Dashboard({ accountId, onAccountChange, net, onNet, showDeactivated, onShowDeactivated }: TabProps) {
   const { q, links: all, coverage, pending } = useLinks(accountId, net);
   const platform = copyPlatformName(useAccountPlatform(accountId));
   const mf = useMetaFilter();
   const links = all.filter((l) => (!l.is_deleted || showDeactivated) && mf.keep(l));
   const { reportTz } = useReportTz();
-  const ids = { perf: useId(), cost: useId() };
+  const ids = { perf: useId(), cost: useId(), funnel: useId() };
   const ofAvailable = q.data?.of_available ?? false;
   // No read or OF unreachable: "—", never a zero that reads as a real total.
   const totals: Totals = q.data && ofAvailable
@@ -69,15 +73,16 @@ export function Dashboard({ accountId, onAccountChange, net, onNet, showDeactiva
     : null;
   const averages = linkAverages(links);
   const cost = links.reduce((c, l) => c + (l.promo_cost_cents && l.promo_cost_cents > 0 ? l.promo_cost_cents : 0), 0);
+  const funnel = q.data && ofAvailable ? summarizeTrackingFunnel(links, pending) : null;
 
   const cards = (kpis: Kpi[], label: string) => (
-    <ul aria-label={label} className="flex flex-col md:flex-row gap-4 md:gap-0">
+    <ul aria-label={label} className="mt-4 flex flex-wrap gap-4">
       {kpis.map((k) => {
         const counting = pending > 0 && !!k.partial;
         const v = !totals ? null : counting ? `Counting… ${pending} ${pending === 1 ? "link" : "links"}` : k.value(totals, averages, cost);
         const partial = !!totals && !!k.partial?.(totals, averages);
         return (
-          <StatCard key={k.title} label={k.title} tip={k.tip} value={v ?? DASH}
+          <StatCard key={k.title} label={k.title} tip={k.tip} value={v ?? DASH} variant="link-kpi"
             valueTitle={v != null && !counting && partial ? partialTitle(platform)[k.title] : undefined} />
         );
       })}
@@ -107,6 +112,58 @@ export function Dashboard({ accountId, onAccountChange, net, onNet, showDeactiva
           {!cost && totals && (
             <p className="mt-3 text-sm text-fg-dim">Add a promo cost to links (Edit on Links list) to see these.</p>
           )}
+        </section>
+        <section aria-labelledby={ids.funnel}>
+          <SectionTitle
+            id={ids.funnel}
+            label="Profile funnel"
+            tip={`${EXTRA_LABEL}: clicks to subscribers to fans who spent, over the same filtered links`}
+          />
+          <ol aria-label="Profile funnel steps" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <li className="rounded-xl p-4 flex flex-col gap-2" style={{ background: "var(--color-bg-elev-1)", color: "var(--color-fg)" }}>
+              <span className="text-base leading-5 font-medium text-fg-dim">Clicks</span>
+              <span data-funnel-value="clicks" className="text-[32px] leading-9 font-medium tabular-nums truncate">
+                {funnel ? count(funnel.clicks) : DASH}
+              </span>
+              <span className="text-xs text-fg-dim">100% of funnel</span>
+            </li>
+            <li className="rounded-xl p-4 flex flex-col gap-2" style={{ background: "var(--color-bg-elev-1)", color: "var(--color-fg)" }}>
+              <span className="flex items-center justify-between gap-2 text-base leading-5 font-medium text-fg-dim">
+                <span>Subscribers</span>
+                <span data-funnel-rate="subscribers" className="text-xs font-normal tabular-nums text-fg-dim">
+                  {funnel ? funnel.subCvr : DASH} of clicks
+                </span>
+              </span>
+              <span data-funnel-value="subscribers" className="text-[32px] leading-9 font-medium tabular-nums truncate">
+                {funnel ? count(funnel.subscribers) : DASH}
+              </span>
+              <span className="text-xs text-fg-dim">Clicks → Subscribers</span>
+            </li>
+            <li className="rounded-xl p-4 flex flex-col gap-2" style={{ background: "var(--color-bg-elev-1)", color: "var(--color-fg)" }}>
+              <span className="flex items-center justify-between gap-2 text-base leading-5 font-medium text-fg-dim">
+                <span>Fans who spent</span>
+                <span
+                  data-funnel-rate="spending"
+                  title={funnel?.spendPartial ? FUNNEL_PARTIAL_TITLE : undefined}
+                  className="text-xs font-normal tabular-nums text-fg-dim"
+                >
+                  {funnel && funnel.spendingCvr !== DASH
+                    ? `${funnel.spendingCvr}${funnel.spendPartial ? PARTIAL : ""}`
+                    : DASH} of counted fans
+                </span>
+              </span>
+              <span
+                data-funnel-value="spending"
+                title={funnel?.spendPartial ? FUNNEL_PARTIAL_TITLE : undefined}
+                className="text-[32px] leading-9 font-medium tabular-nums truncate"
+              >
+                {funnel && funnel.fansWhoSpent != null
+                  ? `${count(funnel.fansWhoSpent)}${funnel.spendPartial ? PARTIAL : ""}`
+                  : DASH}
+              </span>
+              <span className="text-xs text-fg-dim">Subscribers → Fans who spent</span>
+            </li>
+          </ol>
         </section>
       </div>
       <p className="mt-4 flex flex-wrap justify-end gap-x-4 text-sm text-fg-dim">

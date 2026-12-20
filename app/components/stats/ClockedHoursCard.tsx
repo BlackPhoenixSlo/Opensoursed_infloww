@@ -17,14 +17,6 @@ import { calcMinutes, RECORDED_EARNINGS_TIP, useClockedIn, useTimesheet, type Ti
 export const PLATFORM_NOTICE = "Clocked hours are not differentiated by platform.";
 export const CLOCKED_HOURS_TIP = "Number of hours worked based on clocked time, rounded up to the nearest minute";
 
-const BUILT_VIEW = "Total by employee";
-const NOT_WIRED_VIEWS = [
-  "Total creators by day (daily) by employee",
-  "Total by creator by employee",
-  "By creator by day by employee",
-];
-
-const BUTTON = "text-xs px-3 py-1.5 border border-border first:rounded-l-lg last:rounded-r-lg";
 const CELL = "px-2 md:px-4 py-2";
 
 function downloadTimesheet(rows: TimesheetRow[]) {
@@ -125,25 +117,14 @@ function OwnerClockedHours({ from, to }: { from: string | null; to: string | nul
           <p className="text-xs text-fg-dim mt-0.5">{PLATFORM_NOTICE}</p>
           <PartialCells cells={sheet.data?.cellSales.failedCells} className="text-xs" />
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex flex-wrap">
-            <button type="button" aria-pressed="true" className={`${BUTTON} bg-bg-elev-2 font-medium`}>
-              {BUILT_VIEW}
-            </button>
-            {NOT_WIRED_VIEWS.map((label) => (
-              <button key={label} type="button" disabled title="not wired"
-                className={`${BUTTON} bg-bg text-fg-dim cursor-not-allowed`}>
-                {label}
-              </button>
-            ))}
-          </div>
-          {exportRows && (
+        {exportRows && (
+          <div className="flex flex-wrap items-center gap-3">
             <button type="button" onClick={() => downloadTimesheet(exportRows)}
               className="text-xs px-3 py-1.5 rounded-lg bg-bg-elev-1 hover:bg-bg-elev-2 border border-border">
               Export
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </header>
       {body}
       {records?.employee_id != null && from && to && (

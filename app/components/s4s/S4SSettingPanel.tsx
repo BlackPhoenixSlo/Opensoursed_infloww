@@ -7,7 +7,7 @@ import { ChevronLeft } from "lucide-react";
 
 import { VaultPicker } from "@/components/chat/VaultPicker";
 import { Field, FieldTextarea } from "@/components/settings/SettingsPanel";
-import { EmptyState, IF_TABLE, IfButton, IfModal, IfSelect, IfSwitch, type IfOption } from "@/components/ui/infloww";
+import { EmptyState, IF_TABLE, IfButton, IfSelect, IfSwitch, type IfOption } from "@/components/ui/infloww";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { MissingCells } from "@/components/ui/MissingCells";
 import { ExtraTag } from "@/components/ui/primitives";
@@ -32,6 +32,8 @@ const BOX = "rounded-lg border border-border";
 const ROW_IN = "flex min-h-14 items-center justify-between gap-4 px-4 py-2 text-[14px] text-fg-dim";
 const OUTLINE = "border-accent text-accent";
 export const PARTNER_PROFILE_LINE = "From this creator's OnlyFans profile, read again each time this page opens.";
+export const S4S_GUIDELINES = "Please write in the third person and @id your account. "
+  + `${BRAND_NAME} adds #advertisement at the end of each post.`;
 const tooMany = (n: number) => `An S4S post carries at most ${S4S_MAX_MEDIA} media; you picked ${n}.`;
 
 function useSaveProfile(accountId: string) {
@@ -84,6 +86,7 @@ function Settings({ profile, onManage }: { profile: S4SProfile; onManage: () => 
   const name = profile.display_name || profile.account_id;
   const primary = profile.posts.find((p) => p.is_primary) ?? null;
 
+  if (creating) return <PostEditor accountId={profile.account_id} onClose={() => setCreating(false)} />;
   return (
     <section aria-label={`S4S settings for ${name}`} className="max-w-[900px] p-6">
       {error && <p role="alert" className="mb-4 text-[14px] text-err">{error}</p>}
@@ -116,10 +119,10 @@ function Settings({ profile, onManage }: { profile: S4SProfile; onManage: () => 
           <div className="relative p-6">
             <span className="absolute left-0 top-0 rounded-tl-lg rounded-br-lg bg-[#2ad4ac] px-2 py-0.5 text-[12px] font-medium text-[#151515]">Primary</span>
             <p className="mt-3 whitespace-pre-wrap break-words text-[14px] text-fg-dim line-clamp-3">{primary.caption}</p>
-            <div className="mt-2"><S4SMediaStrip media={primary.media} accountId={profile.account_id} /></div>
+            <div className="mt-2"><S4SMediaStrip media={primary.media} accountId={profile.account_id} thumbClassName="h-[140px] w-[140px] rounded-[10px]" /></div>
           </div>
         ) : (
-          <div className="flex flex-col items-center pt-20 pb-10">
+          <div className="flex flex-col items-center py-20">
             <IfButton variant="primary" className="h-10 w-[240px] rounded-lg" onClick={() => setCreating(true)}>Create post</IfButton>
             <p className="mt-3 text-[12px] text-[#84818a]">This post will be used for all Share for Share requests</p>
           </div>
@@ -142,7 +145,6 @@ function Settings({ profile, onManage }: { profile: S4SProfile; onManage: () => 
       </div>
 
       <PartnerProfile profile={profile} />
-      {creating && <PostModal accountId={profile.account_id} onClose={() => setCreating(false)} />}
     </section>
   );
 }
@@ -184,6 +186,8 @@ function ManagePosts({ profile, onBack }: {
     }
     void run(() => putS4SPostMedia(acc, post.id, ids));
   }
+
+  if (editing) return <PostEditor accountId={acc} post={editing} onClose={() => setEditing(null)} />;
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -277,7 +281,6 @@ function ManagePosts({ profile, onBack }: {
         {`Up to ${S4S_MAX_MEDIA} vault photos or videos per post (no DRM). They are read from this creator's vault when `
           + "a partner posts, so keep them there; the partner who posts them keeps them in their own vault."}
       </p>
-      {editing && <PostModal accountId={acc} post={editing} onClose={() => setEditing(null)} />}
       <VaultPicker
         open={picking !== null}
         onClose={() => setPicking(null)}
@@ -292,7 +295,7 @@ function ManagePosts({ profile, onBack }: {
 
 type PostDraft = { id: number | null; caption: string; media?: S4SPost["media"] };
 
-function PostModal({ accountId, post, onClose }: {
+function PostEditor({ accountId, post, onClose }: {
   accountId: string;
   post?: PostDraft;
   onClose: () => void;
@@ -341,47 +344,57 @@ function PostModal({ accountId, post, onClose }: {
     }
   }
 
-  if (picking) {
-    return (
-      <VaultPicker open onClose={() => setPicking(false)} accountId={accountId} fanId={null}
-        initialSelectedIds={ids} onConfirm={pick} />
-    );
-  }
-
+  const title = creating ? "Create post" : "Edit post";
   return (
-    <IfModal title={creating ? "Create post" : "Edit Post"} width={520} onClose={onClose} footer={(
-      <>
-        <IfButton onClick={onClose}>Cancel</IfButton>
-        <IfButton variant="primary" disabled={busy || !caption.trim()} onClick={() => void save()}>
-          {busy && picked?.length ? "Saving media…" : "Save"}
-        </IfButton>
-      </>
-    )}>
-      <Field label="Caption" htmlFor={fieldId}>
-        <FieldTextarea id={fieldId} rows={5} maxLength={S4S_MAX_CAPTION} value={caption} onChange={(e) => setCaption(e.target.value)} />
-      </Field>
-      <div className="mt-1 text-[12px] text-fg-dim">{`${caption.length} / ${S4S_MAX_CAPTION}`}</div>
-      <div className="mt-4 space-y-2">
-        {picked ? (
-          picked.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {picked.map((m) => (
-                // eslint-disable-next-line @next/next/no-img-element -- a vault thumbnail through the relay
-                <img key={m.id} src={vaultTileThumb(m, accountId)} alt="Picked vault media" className="h-10 w-10 rounded object-cover" />
-              ))}
-            </div>
-          )
-        ) : (
-          <S4SMediaStrip media={saved} accountId={accountId} />
-        )}
-        <IfButton variant="link" disabled={busy} onClick={() => setPicking(true)}>
-          {`Add from Vault (${ids.length}/${S4S_MAX_MEDIA})`}
-        </IfButton>
-        <p className="text-[12px] text-fg-dim">
-          {`Up to ${S4S_MAX_MEDIA} vault photos or videos (no DRM). Partners post them straight from this creator's vault.`}
-        </p>
+    <section aria-label={title} className="p-6">
+      <h2 className={cn(HEAD, "flex items-center gap-2")}>
+        <button type="button" aria-label="Back" onClick={onClose} className="grid h-6 w-6 place-items-center text-fg-dim hover:text-accent">
+          <ChevronLeft aria-hidden className="h-5 w-5" />
+        </button>
+        {title}
+      </h2>
+      <div className="mt-6 max-w-[900px]">
+        <div role="note" aria-label="Important guidelines" className={cn(BOX, "p-4")}>
+          <h3 className="text-[16px] font-semibold text-fg">Important guidelines</h3>
+          <p className="mt-1 text-[12px] text-fg-dim">{S4S_GUIDELINES}</p>
+        </div>
+        <div className="mt-4">
+          <Field label="Caption" htmlFor={fieldId}>
+            <FieldTextarea id={fieldId} rows={8} maxLength={S4S_MAX_CAPTION} value={caption} onChange={(e) => setCaption(e.target.value)} />
+          </Field>
+          <div className="mt-1 text-right text-[12px] text-fg-dim">{`${caption.length}/${S4S_MAX_CAPTION}`}</div>
+        </div>
+        <h3 className="mt-6 text-[16px] font-semibold text-fg">Select media files</h3>
+        <div className="mt-3 space-y-2">
+          {picked ? (
+            picked.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {picked.map((m) => (
+                  // eslint-disable-next-line @next/next/no-img-element -- a vault thumbnail through the relay
+                  <img key={m.id} src={vaultTileThumb(m, accountId)} alt="Picked vault media" className="h-16 w-16 rounded object-cover" />
+                ))}
+              </div>
+            )
+          ) : (
+            <S4SMediaStrip media={saved} accountId={accountId} />
+          )}
+          <IfButton variant="link" disabled={busy} onClick={() => setPicking(true)}>
+            {`Add from Vault (${ids.length}/${S4S_MAX_MEDIA})`}
+          </IfButton>
+          <p className="text-[12px] text-fg-dim">
+            {`Up to ${S4S_MAX_MEDIA} vault photos or videos (no DRM). Partners post them straight from this creator's vault.`}
+          </p>
+        </div>
+        {error && <p role="alert" className="mt-2 text-[12px] text-err">{error}</p>}
+        <div className="mt-6 flex justify-center gap-3">
+          <IfButton onClick={onClose}>Cancel</IfButton>
+          <IfButton variant="primary" className="w-[240px]" disabled={busy || !caption.trim()} onClick={() => void save()}>
+            {busy && picked?.length ? "Saving media…" : "Save"}
+          </IfButton>
+        </div>
       </div>
-      {error && <p role="alert" className="mt-2 text-[12px] text-err">{error}</p>}
-    </IfModal>
+      <VaultPicker open={picking} onClose={() => setPicking(false)} accountId={accountId} fanId={null}
+        initialSelectedIds={ids} onConfirm={pick} />
+    </section>
   );
 }

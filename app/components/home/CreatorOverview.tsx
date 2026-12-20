@@ -5,7 +5,7 @@ import type { LucideIcon } from "lucide-react";
 
 import { OnlyfansLine } from "@/components/shell/inflowwIcons";
 import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
-import { LineChart, fmtDollars } from "@/components/stats/chart";
+import { type Gran, LineChart, fmtDollars } from "@/components/stats/chart";
 import ExportMenu, { type ExportChoice } from "@/components/stats/ExportMenu";
 import type { ReferralsGap } from "@/hooks/useReferrals";
 import type { PerModelRow } from "@/hooks/useStats";
@@ -16,10 +16,10 @@ import type { Section } from "@/lib/reportExport";
 import styles from "./CreatorReports.module.css";
 
 import { CreatorTable } from "./CreatorTable";
-import { CardTitle, NotWired, ReportCard, SectionTitle, StatCard, SummaryTile, TrendBars } from "./ReportsCharts";
+import { CardTitle, ReportCard, SectionTitle, StatCard, SummaryTile, TrendBars } from "./ReportsCharts";
 import { CHARGEBACKS_UNAVAILABLE, REFERRALS_FAILED, TOTAL_GROWTH_EXCL, TOTAL_PARTIAL } from "./netMissingNote";
 import { TILE_ICON } from "./tileIcons";
-import { ChannelsPill, CustomMetricsPill, UtcChip } from "./ReportsControls";
+import { ChannelsPill, CustomMetricsPill, GranSwitch, UtcChip } from "./ReportsControls";
 import {
   type Bucket, type Chan, type ColCtx, type GrowthSums, type Point, type StatCol, type TotalGrowth, type View, CHANNEL_TEXT, CHANNELS, CHARGEBACKS_COLOR,
   LEDGER_ROWS,
@@ -49,7 +49,7 @@ export default function CreatorOverview({
   ids, view, totalCents, buckets, prior, growthNow, totalGrowth, trendPoints, chanPick, setChanPick,
   channelLines, from, to, net, buildExport, exportDisabled = false, perModel, visibleCreators, colKeys,
   setColKeys, retryCols, aeCols, orderedCols, colCtx, grossCents, netLedger, chargebacksCents, chargebacksView, referralsGap,
-  referralsShown, cur, others,
+  referralsShown, cur, others, gran, days, onGran,
 }: {
   ids: { summary: string; trends: string; channel: string; breakdown: string; stats: string; ledger: string };
   view: View; totalCents: number; buckets: Record<Bucket, number>;
@@ -69,6 +69,7 @@ export default function CreatorOverview({
   referralsShown: boolean;
   cur: string;
   others: { total: Subtotal[]; chargebacks: Subtotal[] };
+  gran: Gran; days: number; onGran: (g: Gran) => void;
 }) {
   const fmtRev = fmtIn(cur);
   const ready = view === "ready";
@@ -153,11 +154,14 @@ export default function CreatorOverview({
 
     <section aria-labelledby={ids.trends}>
       <ReportCard className={styles.trends}>
-        <CardTitle
-          id={ids.trends}
-          label="Earnings trends"
-          tip="Sales growth and trends of all earnings from your managed creators"
-        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle
+            id={ids.trends}
+            label="Earnings trends"
+            tip="Sales growth and trends of all earnings from your managed creators"
+          />
+          <GranSwitch label="Earnings trends shown by" value={gran} days={days} onPick={onGran} />
+        </div>
         <div className="mt-2">
           <TrendBars points={ready ? trendPoints : null} message={isWait(view) ? TREND_TEXT[view] : ""} fmt={fmtRev} />
         </div>
@@ -176,6 +180,7 @@ export default function CreatorOverview({
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <ChannelsPill picked={chanPick} onChange={setChanPick} />
+              <GranSwitch label="Earnings by channel shown by" value={gran} days={days} onPick={onGran} />
             </div>
             <div className="mt-2">
               <LineChart
@@ -198,7 +203,7 @@ export default function CreatorOverview({
       <section aria-labelledby={ids.breakdown} className={styles.legend}>
         <ReportCard className={styles.channelCard}>
           <div className="min-w-0">
-            <h3 id={ids.breakdown} className="sr-only">Earnings breakdown</h3>
+            <h3 id={ids.breakdown} className="mb-2 text-sm font-medium" style={{ color: "var(--color-fg)" }}>Earnings breakdown</h3>
 
             <ul
               aria-label="Earnings breakdown legend"
@@ -280,12 +285,11 @@ export default function CreatorOverview({
               {name === "Gross earnings" ? (ready ? fmtRev(grossCents) : "-")
                 : name === "Refunds" ? (statsView === "ready"
                   ? <>{fmtOwn(refundedGross)}<OtherCurrencies subs={othersOf(REFUNDS_COL, { ...colCtx, net: false })} /></> : "-")
-                : !(name in netLedger) ? <NotWired label={name} />
                 : net ? (ready ? fmtRev(netLedger[name] ?? 0) : "-")
                 : (
-                  <button type="button" disabled title="Turn on Show net earnings" aria-label={name} className="cursor-not-allowed opacity-50">
+                  <span title="Turn on Show net earnings" className="text-fg-dim">
                     -
-                  </button>
+                  </span>
                 )}
             </span>
             {name === "Net earnings" && (

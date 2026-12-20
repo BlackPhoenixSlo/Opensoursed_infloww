@@ -247,6 +247,7 @@ def _ticks() -> dict:
         "boot:role-enforcement": settings_api.migrate_role_enforcement_once,
         "boot:bookmarks-page": settings_api.migrate_bookmarks_page_once,
         "boot:fanvue-pages": settings_api.migrate_fanvue_pages_once,
+        "boot:fansly-privacy-pages": settings_api.migrate_fansly_privacy_pages_once,
         "boot:ultra-recover": ultra_run.recover,
     }
 

@@ -19,7 +19,7 @@ export { HB_DIM, HB_FILL_1, HB_FILL_2, HB_FILL_3, HB_HAIR, HB_TEXT, IF_FIELD, If
 const optionText = (o: IfOption) => o.text ?? (typeof o.label === "string" ? o.label : o.value);
 
 export function Listbox<T extends string>({
-  value, options, onChange, renderValue, placeholder, searchable, disabled, id, ariaLabel, ariaDescribedby,
+  value, options, onChange, renderValue, placeholder, searchable, searchPlaceholder, disabled, id, ariaLabel, ariaDescribedby,
   className, triggerClassName, menuClassName, chevronClassName, openUp,
 }: {
   value: T | null | undefined;
@@ -28,6 +28,7 @@ export function Listbox<T extends string>({
   renderValue?: (option: IfOption<T> | undefined) => ReactNode;
   placeholder?: string;
   searchable?: boolean;
+  searchPlaceholder?: string;
   disabled?: boolean;
   id?: string;
   ariaLabel?: string;
@@ -120,7 +121,7 @@ export function Listbox<T extends string>({
                 onChange={(e) => { setQuery(e.target.value); setActive(0); }}
                 onKeyDown={onKey}
                 className="h-7 w-full rounded border border-border bg-transparent px-2 text-[14px] text-fg outline-none placeholder:text-muted focus:border-accent"
-                placeholder="Search"
+                placeholder={searchPlaceholder ?? "Search"}
               />
             </div>
           )}
@@ -164,6 +165,7 @@ type SelectProps<T extends string> = {
   onChange: (value: T) => void;
   placeholder?: string;
   searchable?: boolean;
+  searchPlaceholder?: string;
   disabled?: boolean;
   id?: string;
   "aria-label"?: string;

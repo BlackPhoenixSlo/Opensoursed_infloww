@@ -75,7 +75,7 @@ function EmployeeReportBody({ routeTab }: { routeTab: EmployeeTab }) {
 
   return (
     <div className={styles.report}>
-      <InflowwPageHeader title="Employee Reports" utc={reportTz} />
+      <InflowwPageHeader title="Employee reports" utc={reportTz} />
       <IfBody className={styles.body}>
         <SalesSettingsNotice fallback={stats.data?.attribution_fallback ?? null} />
         <IfTabs<EmployeeTab> aria-label="Employee reports" className={cn(styles.toolbar, "sticky top-[var(--chrome-top,0px)] z-20 bg-bg px-0", BRIGHT_BAR)} value={tab}
@@ -127,8 +127,8 @@ function Charts({ tab, from, to, bucket, chatterOnly }: {
 function SalesSettingsNotice({ fallback }: { fallback: string | null }) {
   return (
     <div role="note" className={styles.notice} title={fallback ?? undefined}>
-      The sales data is based on the sales settings. View your settings at {" "}
-      <Link href="/settings/sales" aria-label="View sales settings">Settings &gt; Sales Settings.</Link>
+      The sales data is based on your organization&apos;s sales settings.{" "}
+      <Link href="/settings/sales">View sales settings</Link>
       {fallback && <InfoTip text={fallback} iconClassName="h-3 w-3" />}
     </div>
   );

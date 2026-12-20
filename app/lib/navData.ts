@@ -165,22 +165,26 @@ export const BUILT_PAGES_DATA: NavLinkData[] = [
   { label: "Vault Pro", href: "/growth/vault-pro", chatterHidden: true },
 ];
 
-export const FANSLY_MANAGER_LINKS: NavLinkData[] = [
-  { label: "Homepage", href: "/fansly-manager/home", flag: "fansly_manager", permission: "/of-manager/home" },
-  { label: "Profile", href: "/fansly-manager/profile", flag: "fansly_manager", permission: "/of-manager/profile" },
-  { label: "Subscriptions", href: "/fansly-manager/subscriptions", flag: "fansly_manager", permission: "/of-manager/collections" },
-  { label: "Media Vault", href: "/fansly-manager/vault", flag: "fansly_manager", permission: "/of-manager/vault" },
-  { label: "Scheduled Posts", href: "/fansly-manager/scheduled", flag: "fansly_manager", permission: "/of-manager/queue" },
-  { label: "Lists", href: "/fansly-manager/lists", flag: "fansly_manager", permission: "/of-manager/collections" },
-  { label: "Bookmarks", href: "/fansly-manager/bookmarks", flag: "fansly_manager", permission: "/of-manager/collections/bookmarks/all" },
-  { label: "Messages", href: "/fansly-manager/messages", flag: "fansly_manager", permission: "/of-manager/messages" },
-  { label: "Notifications", href: "/fansly-manager/notifications", flag: "fansly_manager", permission: "/of-manager/notifications" },
-  { label: "Creator Dashboard", href: "/fansly-manager/creator", flag: "fansly_manager", permission: "/of-manager/statistics" },
-  { label: "Earning Statistics", href: "/fansly-manager/earning-statistics", flag: "fansly_manager", permission: "/analytics/creator-reports" },
-  { label: "Profile Statistics", href: "/fansly-manager/statistics", flag: "fansly_manager", permission: "/of-manager/statistics" },
-  { label: "Tracking Links", href: "/fansly-manager/tracking-links", flag: "fansly_manager", permission: "/of-manager/statistics" },
-  { label: "Settings", href: "/fansly-manager/settings", flag: "fansly_manager", permission: "/of-manager/settings" },
-];
+export const FANSLY_PAGES = [
+  { label: "Homepage", href: "/fansly-manager/home", of: "/of-manager/home" },
+  { label: "Profile", href: "/fansly-manager/profile", of: "/of-manager/profile" },
+  { label: "Subscriptions", href: "/fansly-manager/subscriptions", of: "/of-manager/collections" },
+  { label: "Media Vault", href: "/fansly-manager/vault", of: "/of-manager/vault" },
+  { label: "Scheduled Posts", href: "/fansly-manager/scheduled", of: "/of-manager/queue" },
+  { label: "Lists", href: "/fansly-manager/lists", of: "/of-manager/collections" },
+  { label: "Bookmarks", href: "/fansly-manager/bookmarks", of: "/of-manager/collections/bookmarks/all" },
+  { label: "Messages", href: "/fansly-manager/messages", of: "/of-manager/messages" },
+  { label: "Notifications", href: "/fansly-manager/notifications", of: "/of-manager/notifications" },
+  { label: "Creator Dashboard", href: "/fansly-manager/creator", of: "/of-manager/statistics" },
+  { label: "Earning Statistics", href: "/fansly-manager/earning-statistics", of: "/analytics/creator-reports" },
+  { label: "Profile Statistics", href: "/fansly-manager/statistics", of: "/of-manager/statistics" },
+  { label: "Tracking Links", href: "/fansly-manager/tracking-links", of: "/of-manager/statistics" },
+  { label: "Settings", href: "/fansly-manager/settings", of: "/of-manager/settings" },
+] as const;
+
+export const FANSLY_MANAGER_LINKS: NavLinkData[] = FANSLY_PAGES.map(({ label, href }) => ({
+  label, href, flag: "fansly_manager",
+}));
 
 export const AUTOMATION_PAGES = [
   "/full-ai-chatter", "/growth/auto-mass", "/growth/auto-post", "/growth/auto-story", "/growth/auto-funnel", "/growth/gen-info",
@@ -216,19 +220,23 @@ export const FANVUE_ENTRIES_DATA: NavLinkData[] = [
   { label: "My Automations", href: `${FANVUE_BASE}/automations`, flag: "fanvue_manager", anyOf: AUTOMATION_PAGES, control: "nav#/automations" },
 ];
 
-export const PRIVACY_MANAGER_LINKS: NavLinkData[] = [
-  { label: "Homepage", href: "/privacy-manager/home", flag: "privacy_manager", permission: "/of-manager/home" },
-  { label: "Profile", href: "/privacy-manager/profile", flag: "privacy_manager", permission: "/of-manager/profile" },
-  { label: "Messages", href: "/privacy-manager/chat", flag: "privacy_manager", permission: "/of-manager/messages" },
-  { label: "Statements", href: "/privacy-manager/myprivacy", flag: "privacy_manager", permission: "/of-manager/statements" },
-  { label: "Bank", href: "/privacy-manager/banco", flag: "privacy_manager", permission: "/of-manager/bank" },
-  { label: "Media Vault", href: "/privacy-manager/vault", flag: "privacy_manager", permission: "/of-manager/vault" },
-  { label: "Collections", href: "/privacy-manager/colecoes", flag: "privacy_manager", permission: "/of-manager/collections" },
-  { label: "Scheduled Posts", href: "/privacy-manager/agendado", flag: "privacy_manager", permission: "/of-manager/queue" },
-  { label: "Notifications", href: "/privacy-manager/creator-hub", flag: "privacy_manager", permission: "/of-manager/notifications" },
-  { label: "Followers", href: "/privacy-manager/follow", flag: "privacy_manager", permission: "/of-manager/collections" },
-  { label: "Settings", href: "/privacy-manager/settings", flag: "privacy_manager", permission: "/of-manager/settings" },
-];
+export const PRIVACY_PAGES = [
+  { label: "Homepage", href: "/privacy-manager/home", of: "/of-manager/home" },
+  { label: "Profile", href: "/privacy-manager/profile", of: "/of-manager/profile" },
+  { label: "Messages", href: "/privacy-manager/chat", of: "/of-manager/messages" },
+  { label: "Statements", href: "/privacy-manager/myprivacy", of: "/of-manager/statements" },
+  { label: "Bank", href: "/privacy-manager/banco", of: "/of-manager/bank" },
+  { label: "Media Vault", href: "/privacy-manager/vault", of: "/of-manager/vault" },
+  { label: "Collections", href: "/privacy-manager/colecoes", of: "/of-manager/collections" },
+  { label: "Scheduled Posts", href: "/privacy-manager/agendado", of: "/of-manager/queue" },
+  { label: "Notifications", href: "/privacy-manager/creator-hub", of: "/of-manager/notifications" },
+  { label: "Followers", href: "/privacy-manager/follow", of: "/of-manager/collections" },
+  { label: "Settings", href: "/privacy-manager/settings", of: "/of-manager/settings" },
+] as const;
+
+export const PRIVACY_MANAGER_LINKS: NavLinkData[] = PRIVACY_PAGES.map(({ label, href }) => ({
+  label, href, flag: "privacy_manager",
+}));
 
 export const SIDEBAR_DATA: NavNodeData[] = [...ONLYFANS_NAV_DATA, { divider: true }, ...COMMON_NAV_DATA];
 
@@ -286,12 +294,14 @@ export const PERMISSION_PAGES: ReadonlySet<string> = new Set([
   ...SIDEBAR_DATA.flatMap((n) =>
     isDivider(n) ? [] : (isGroup(n) ? n.children : [n]).filter(isPermissionPage).map((l) => l.href),
   ),
+  ...FANSLY_PAGES.map((p) => p.href),
   ...FANVUE_PAGES.map((p) => p.href),
+  ...PRIVACY_PAGES.map((p) => p.href),
 ]);
 
 const PERMISSION_OF: ReadonlyMap<string, string> = new Map([
   ...ALL_DATA_LINKS.flatMap((l) => (l.permission ? [[l.href, l.permission] as const] : [])),
-  ["/privacy-manager/settings/refer", "/of-manager/statements"],
+  ["/privacy-manager/settings/refer", "/privacy-manager/myprivacy"],
 ]);
 
 const decodedPath = (pathname: string): string => {
@@ -353,12 +363,12 @@ export function deniedPage(rawPathname: string, grantedPages: Set<string> | null
   const alias = PERMISSION_OF.get(pathname)
     ?? [...PERMISSION_OF].filter(([href]) => pathname.startsWith(`${href}/`)).sort(([a], [b]) => b.length - a.length)[0]?.[1];
   if (alias) return grantedPages.has(alias) ? null : alias;
-  if (pathname.startsWith("/privacy-manager/")) return "/privacy-manager";
   let page: string | null = null;
   for (const href of PERMISSION_PAGES) {
     const hit = href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
     if (hit && (!page || href.length > page.length)) page = href;
   }
+  if (!page && pathname.startsWith("/privacy-manager/")) return "/privacy-manager";
   return page && !grantedPages.has(page) && !FLAG_PAGES.has(page) ? page : null;
 }
 

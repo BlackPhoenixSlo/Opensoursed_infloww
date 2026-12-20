@@ -107,7 +107,25 @@ export default function CreateMessage({
 }
 
 type CardPick = { key: string; mode: NewMessageType };
-const PickContext = createContext<{ picked: string | null; pick: (p: CardPick) => void } | null>(null);
+const PickContext = createContext<{
+  picked: string | null;
+  pick: (p: CardPick) => void;
+  go: (mode: AutomatedMessageType) => void;
+} | null>(null);
+
+export function ScratchLink({ mode, children }: { mode: AutomatedMessageType; children: ReactNode }) {
+  const ctx = useContext(PickContext);
+  return (
+    <button
+      type="button"
+      disabled={!ctx}
+      onClick={() => ctx?.go(mode)}
+      className="text-accent hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
+    >
+      {children}
+    </button>
+  );
+}
 
 export function AutomatedCard({
   title, desc, tag, trigger, refusal,
@@ -153,7 +171,7 @@ function PopUpCard({
       type="button"
       aria-pressed={picked}
       disabled={disabled}
-      title={refusal ?? (disabled ? "not wired" : extra ? EXTRA_LABEL : undefined)}
+      title={refusal ?? (extra ? EXTRA_LABEL : undefined)}
       onClick={onPick}
       className={cn(
         "flex flex-col items-start gap-1 rounded-lg border p-3 text-left text-sm transition-colors",
@@ -221,9 +239,6 @@ function CreateMessagePopUp({
             {smartMessagesAllowed && (
               <PopUpCard title="Priority all creators" picked={false} onPick={() => onNext("priority", { allModels: true })} extra />
             )}
-            {smartMessagesAllowed && (
-              <PopUpCard title="Priority creator mass" picked={false} onPick={() => onNext("priority")} extra />
-            )}
             <PopUpCard title="Online fans" picked={false} onPick={() => onNext("standard", { onlineOnly: true })} extra />
           </PopUpSection>
         )}
@@ -239,7 +254,7 @@ function CreateMessagePopUp({
           </PopUpSection>
         )}
         {smartOfAllowed && automatedMessageCards && (
-          <PickContext.Provider value={{ picked, pick: setPick }}>
+          <PickContext.Provider value={{ picked, pick: setPick, go: (mode) => onNext(mode) }}>
             <PopUpSection id="sm-create-automated" title={SM.popUpAutomated.label}>
               {automatedMessageCards}
             </PopUpSection>

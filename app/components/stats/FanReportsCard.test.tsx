@@ -63,8 +63,10 @@ describe("FanReportsCard", () => {
     expect(get.mock.calls[0][0]).toBe(`/admin/stats/fan-report?${WINDOW}&account_id=7&sort=total`);
     const cards = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(cards.map((c) => c?.replace(/UTC.*$/, "").trim())).toEqual(
-      ["New fans (growth & trends)", "Total fans (growth & trends)", "Traffic earnings", "Top fans"]);
+      ["New fans (growth & trends)", "Traffic earnings", "Top fans"]);
     expect(screen.queryByRole("columnheader", { name: "Creator" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Earnings" })).toHaveTextContent("Net earnings");
+    pick("Earnings", "Gross earnings");
     // The $6,500 total holds a $5 pending tip: the relay counts uncleared sales.
     expect(screen.getByText("$6,500")).toBeTruthy();
     expect(screen.getByText("Reddit trial")).toBeTruthy();
@@ -73,12 +75,14 @@ describe("FanReportsCard", () => {
 
   it("one non-USD Creator's spend reads in its currency; other currencies sit under Top fans, never added in", async () => {
     renderCard("7", { ...BODY, currency: "EUR", top_fans: BODY.top_fans.map((f) => ({ ...f, currency: "EUR" })) });
-    expect(await screen.findByText("€6,500.00")).toBeTruthy();
+    expect(await screen.findByText("€5,200.00")).toBeTruthy();
+    pick("Earnings", "Gross earnings");
+    expect(screen.getByText("€6,500.00")).toBeTruthy();
     expect(screen.getByText("€15.00")).toBeTruthy();
     cleanup();
     renderCard("7", { ...BODY, subtotals: [{ currency: "USD", cents: 652400 }, { currency: "EUR", cents: 261 }] });
     const top = await screen.findByRole("region", { name: "Top fans" });
-    await within(top).findByText("$6,500");
+    await within(top).findByText("$5,200");
     expect(within(top).getByTitle(/Other currencies/)).toHaveTextContent("€2.61");
   });
 
@@ -97,10 +101,40 @@ describe("FanReportsCard", () => {
     click.mockRestore();
   });
 
+  it("ranks the loaded fans by subscription length, oldest first and unknown last, keeping the last server sort", async () => {
+    const fan = BODY.top_fans[0];
+    const get = renderCard("7", { ...BODY, top_fans: [
+      { ...fan, fan_id: 1, fan_name: "Unknown", subscribed_at: null },
+      { ...fan, fan_id: 2, fan_name: "Recent", subscribed_at: "2026-03-01T00:00:00Z" },
+      { ...fan, fan_id: 3, fan_name: "Oldest", subscribed_at: "2025-01-01T00:00:00Z" },
+    ] });
+    await screen.findByText("Unknown");
+    const names = () => within(screen.getByRole("region", { name: "Top fans" })).getAllByRole("row").slice(1)
+      .map((r) => r.querySelector("td div")?.textContent);
+    expect(names()).toEqual(["Unknown", "Recent", "Oldest"]);
+    pick("Rank by", "Rank by subscription length");
+    expect(names()).toEqual(["Oldest", "Recent", "Unknown"]);
+    expect(get.mock.calls.every(([u]) => String(u).endsWith("&sort=total"))).toBe(true);
+    pick("Rank by", "Rank by tips");
+    await waitFor(() => expect(get.mock.calls.at(-1)?.[0]).toMatch(/&sort=tips$/));
+    const reads = get.mock.calls.length;
+    pick("Rank by", "Rank by subscription length");
+    expect(names()).toEqual(["Oldest", "Recent", "Unknown"]);
+    expect(get.mock.calls.slice(reads).every(([u]) => String(u).endsWith("&sort=tips"))).toBe(true);
+    const hrefs: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      hrefs.push(this.getAttribute("href") ?? "");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Download report" }));
+    expect(hrefs).toEqual([`/admin/stats/fan-report?${WINDOW}&account_id=7&sort=tips&format=csv`]);
+    click.mockRestore();
+  });
+
   it("switches Total spend to net under Net earnings, labels the per-kind columns gross, and Traffic shows no net", async () => {
     renderCard("7");
     await screen.findByText("Whale");
     const heads = () => screen.getAllByRole("columnheader").map((h) => h.textContent);
+    pick("Earnings", "Gross earnings");
     expect(screen.getByTestId("total-spend").textContent).toBe("$6,500");
     expect(heads()).not.toContain("Net");
     expect(heads()).toEqual(expect.arrayContaining(["Tips", "PPV sales", "Subscriptions"]));
@@ -126,12 +160,10 @@ describe("FanReportsCard", () => {
     ]);
   });
 
-  it("marks Total fans Not wired", async () => {
+  it("omits the unwired Total fans card", async () => {
     renderCard("7");
     await screen.findByText("Whale");
-    const card = within(screen.getByRole("region", { name: "Total fans (growth & trends)" }));
-    expect(card.getByTestId("total-fans-not-wired").getAttribute("title")).toBe("not wired");
-    expect(card.getByText("No data")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Total fans (growth & trends)" })).toBeNull();
   });
 
   it("shows the error art with Retry when the read fails", async () => {

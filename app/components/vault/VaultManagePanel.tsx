@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2, Square } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 import { EmptyState, IfModal } from "@/components/ui/infloww";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
@@ -25,13 +25,14 @@ import {
   onCollect,
   onCollectAnswer,
   onDescribeAll,
+  removeSelectedFromVault,
   setOrder,
   type ManageDeps,
   type Tile,
 } from "@/components/vault/vaultManageActions";
 import VaultFolderRail, { FolderCounts } from "@/components/vault/VaultFolderRail";
+import VaultMediaTable from "@/components/vault/VaultMediaTable";
 import VaultMediaToolbar, { type MediaSort, type TypeCounts, type VaultViewMode } from "@/components/vault/VaultMediaToolbar";
-import VaultTableView from "@/components/vault/VaultTableView";
 import VaultTagChips from "@/components/vault/VaultTagChips";
 import VaultStandardFolders from "@/components/vault/VaultStandardFolders";
 import { VaultSyncToast } from "@/components/vault/VaultSyncToast";
@@ -67,6 +68,8 @@ import { useVaultSettings } from "@/hooks/useVaultSettings";
 import VaultTile from "@/components/vault/VaultTile";
 import { useCaptionOverlay } from "@/components/chat/vaultAiCaption";
 import { useChatterFolderAccess, useVaultLists, useVaultMedia } from "@/hooks/useVaultMedia";
+import { useVaultMediaStats } from "@/hooks/useVaultMediaStats";
+import { folderSentTotal } from "@/components/vault/folderSent";
 import {
   useOfFoldersMirror,
   useOfSearch,
@@ -178,6 +181,8 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   }, [playMedia, preview, selectMode]);
 
   const summary = useVaultCacheSummary(accountId);
+  const mediaStats = useVaultMediaStats(accountId);
+  const statsByMedia = mediaStats.data?.by_media;
   const plan = useDescribePlan(accountId, promptVersion);
   const describeSweep = useVaultSweep({
     kind: "describe-all",
@@ -284,6 +289,12 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   const handleTileOrder = useCallback((media: VaultMedia, value: number | null) => {
     void setOrder(media, value, { accountId, qc, ofFolderId });
   }, [accountId, qc, ofFolderId]);
+  const folderSent = folderSentTotal(
+    items,
+    statsByMedia,
+    usingFolder && type === "all" && !query && tags.length === 0 && !src.hasMore && !showLoading && !gridStale
+      && (!useLocal || summary.data?.complete === true),
+  );
   const previewIdx = preview ? items.findIndex((m) => m.id === preview.id) : -1;
   // Gate on isFetchingNextPage, not isFetching: background refetches flip isFetching and wedge the trigger.
   const pageFetching = src.isFetchingNextPage;
@@ -303,7 +314,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
     );
     obs.observe(el);
     return () => obs.disconnect();
-  }, [accountId, ofFolderId, standardFolderId, type, query, tags, sort, items.length, pageFetching]);
+  }, [accountId, ofFolderId, standardFolderId, type, query, tags, sort, view, items.length, pageFetching]);
 
   function onGridScroll() {
     const el = scrollRef.current;
@@ -427,6 +438,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           onChanged={refreshAll}
           onDownloadFolder={(f) => void dl.start(scopeArgs(f))}
           downloadFolderGate={dlGate("folder")}
+          selectedSent={folderSent}
         />
 
         <section className="relative flex-1 min-w-0 min-h-0 flex flex-col">
@@ -502,18 +514,17 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                   </div>
                 )}
                 {view === "table" ? (
-                  <div onPointerEnter={() => preloadQuietly(vaultItemModalMod)}>
-                    <VaultTableView
-                      items={items}
-                      selectedIds={selectedIds}
-                      previewId={preview?.id ?? null}
-                      selectMode={selectMode}
-                      thumbs={thumbs}
-                      onSelect={setPreview}
-                      onCheck={handleTileCheck}
-                      onPlay={setPlayMedia}
-                    />
-                  </div>
+                  <VaultMediaTable
+                    items={items}
+                    statsByMedia={statsByMedia}
+                    thumbs={thumbs}
+                    previewId={preview?.id ?? null}
+                    selectMode={selectMode}
+                    selected={selected}
+                    onClick={setPreview}
+                    onCheck={handleTileCheck}
+                    onPointerEnter={() => preloadQuietly(vaultItemModalMod)}
+                  />
                 ) : (
                   <div
                     className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"
@@ -533,6 +544,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                         showOrder={usingFolder}
                         onOrder={handleTileOrder}
                         aiCaption={managerCaptionOn}
+                        stats={statsByMedia?.[String(m.id)]}
                         thumbs={thumbs}
                       />
                     ))}
@@ -568,6 +580,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
               capped={capped}
               capReason={capReason}
               onMove={() => setMoving(true)}
+              onDelete={canRemove ? () => void removeSelectedFromVault(deps) : undefined}
               onNewFolder={() => newFolderWithSelection(deps)}
               onDescribe={() => describeSelected(deps)}
               onClear={() => dispatchBrowse({ type: "clearSelection" })}
@@ -599,7 +612,6 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                   }}
                   className="w-full flex items-center gap-3 px-2 py-3 border-b border-border text-left hover:bg-bg-elev-2"
                 >
-                  <span title="not wired" className="text-fg-dim"><Square size={16} aria-hidden /></span>
                   <span className="flex flex-col gap-1 min-w-0">
                     <span className="text-sm font-medium truncate">{f.name}</span>
                     <FolderCounts f={f} />

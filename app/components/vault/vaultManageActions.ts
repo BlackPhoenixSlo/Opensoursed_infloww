@@ -15,8 +15,9 @@ import {
   startCollect,
 } from "@/hooks/useVaultCache";
 import { type VaultSweep } from "@/hooks/useVaultSweep";
+import { errText } from "@/lib/errText";
 import { type FanId } from "@/lib/fanId";
-import { ApiKeyError, type VaultMedia } from "@/lib/relay";
+import { ApiKeyError, relay, type VaultMedia } from "@/lib/relay";
 
 export type Tile = VaultMedia & { _ai?: Record<string, unknown> };
 
@@ -138,8 +139,47 @@ export async function addSelectedToFolder(listId: FanId, d: ManageDeps) {
     await addToOfFolder(accountId, listId, [...selected]);
     d.clearSelection();
     d.refreshAll();
+  } catch (e) {
+    void ifAlert(errText(e, "Couldn't add to folder."));
   } finally {
     busy.set("");
+  }
+}
+
+export async function hideVaultItem(accountId: string, mediaId: number): Promise<void> {
+  await relay.post(
+    `/admin/vault-ai/items/${mediaId}/hide`,
+    { account_id: accountId },
+    { accountId },
+  );
+}
+
+export async function removeSelectedFromVault(d: ManageDeps) {
+  const { accountId, busy, selected } = d;
+  if (selected.size === 0 || busy.get()) return;
+  const ids = [...selected];
+  const n = ids.length;
+  if (!(await ifConfirm(
+    `Remove ${n} ${n === 1 ? "item" : "items"} from the OnlyFans vault? Items are hidden, not destroyed — already-sent PPVs and live posts keep working. OnlyFans offers no undo.`,
+    { confirmLabel: "Yes, remove" },
+  ))) return;
+  let failed = 0;
+  try {
+    for (let i = 0; i < ids.length; i++) {
+      busy.set(`removing ${i + 1}/${ids.length}…`);
+      try {
+        await hideVaultItem(accountId, ids[i]);
+      } catch {
+        failed++;
+      }
+    }
+  } finally {
+    busy.set("");
+  }
+  d.clearSelection();
+  d.refreshAll();
+  if (failed > 0) {
+    void ifAlert(`Couldn't remove ${failed} of ${n} ${n === 1 ? "item" : "items"}.`);
   }
 }
 

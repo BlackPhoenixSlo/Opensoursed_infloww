@@ -161,7 +161,8 @@ describe("the purchase Message card: one fixed collection", () => {
 
   it("one collection, no + or Delete, no Add message; Media & price outside the pane", async () => {
     const pane = await mount();
-    expect(within(sidebar()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Collection1"]);
+    expect(within(sidebar()).queryAllByRole("button")).toHaveLength(0);
+    expect(within(sidebar()).getAllByRole("listitem").map((b) => b.textContent)).toEqual(["Collection1"]);
     expect(screen.queryByRole("button", { name: "Add collection" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete Collection" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add message" })).toBeNull();

@@ -4,7 +4,7 @@
 import { useId } from "react";
 
 import { BlankChart, ChartAxes, ChartMessage, fmtUsd, niceMax, plotFrame, useChartWidth } from "@/components/stats/chart";
-import { ChartTooltip, useChartHover } from "@/components/stats/ChartTooltip";
+import { ChartTooltip, GuideLine, HoverSlot, useChartHover } from "@/components/stats/ChartTooltip";
 import { useWeekStart } from "@/lib/appliedSettings";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 
@@ -37,7 +37,7 @@ function heatColor(t: number): string {
 
 export function EarningsHeatmap({ cells, message, fmt = fmtUsd }: { cells: HeatCell[] | null; message: string; fmt?: (cents: number) => string }) {
   const [ref, W] = useChartWidth();
-  const hover = useChartHover<string>();
+  const hover = useChartHover(cells ? 7 * 24 : 0);
   const weekStart = useWeekStart();
   const scaleId = `heat-${useId().replace(/[^\w-]/g, "")}`;
   const H = 500;
@@ -47,16 +47,11 @@ export function EarningsHeatmap({ cells, message, fmt = fmtUsd }: { cells: HeatC
   const max = Math.max(0, ...at.values());
   const [cw, ch] = [(R - L) / 24, (B - T) / 7];
   const stride = Math.max(1, Math.ceil(24 / Math.max(1, Math.floor((R - L) / 44))));
-  const activeKey = cells ? hover.active : null;
-  let activeInfo: { row: number; col: number; name: string; value: number } | null = null;
-  if (activeKey) {
-    const [rStr, cStr] = activeKey.split(":");
-    const row = Number(rStr), col = Number(cStr);
-    const d = days[row];
-    if (d !== undefined && col >= 0 && col < 24) {
-      activeInfo = { row, col, name: `${DAY_NAMES[d - 1]} ${HOURS[col]}`, value: at.get(`${d} ${col}`) ?? 0 };
-    }
-  }
+  const activeKey = hover.active;
+  const activeInfo = activeKey === null ? null : (() => {
+    const row = Math.floor(activeKey / 24), col = activeKey % 24, d = days[row];
+    return { row, col, name: `${DAY_NAMES[d - 1]} ${HOURS[col]}`, value: at.get(`${d} ${col}`) ?? 0 };
+  })();
   return (
     <div ref={ref} className="relative" {...hover.containerProps}>
       <ChartMessage message={cells ? "" : message} title={EXTRA_LABEL} />
@@ -72,7 +67,7 @@ export function EarningsHeatmap({ cells, message, fmt = fmtUsd }: { cells: HeatC
         {days.map((d, row) => HOURS.map((h, i) => {
           const v = at.get(`${d} ${i}`) ?? 0;
           const name = `${DAY_NAMES[d - 1]} ${h}`;
-          const key = `${row}:${i}`;
+          const key = row * 24 + i;
           const box = { x: L + i * cw + 1, y: T + row * ch + 1, width: Math.max(0, cw - 2), height: Math.max(0, ch - 2) };
           if (!cells) return <rect key={name} {...box} fill={PALE} />;
           const isActive = activeKey === key;
@@ -125,17 +120,17 @@ export function EarningsHeatmap({ cells, message, fmt = fmtUsd }: { cells: HeatC
 
 export function ChargebacksChart({ points, message, fmt = fmtUsd }: { points: ChartPoint[] | null; message: string; fmt?: (cents: number) => string }) {
   const [ref, W] = useChartWidth();
-  const hover = useChartHover<number>();
   const H = 350;
   const f = plotFrame(W, H);
   const n = points?.length ?? 0;
+  const hover = useChartHover(n);
   const max = niceMax(Math.max(1, ...(points ?? []).map((p) => p.value)), 4);
   const xAt = (i: number) => (n <= 1 ? (f.L + f.R) / 2 : f.L + (i / (n - 1)) * (f.R - f.L));
   const yAt = (v: number) => f.B - (v / max) * (f.B - f.T);
   const slot = (f.R - f.L) / Math.max(1, n - 1);
   const xy: [number, number][] = (points ?? []).map((p, i) => [xAt(i), yAt(p.value)]);
   const line = smoothPath(xy);
-  const active = hover.active !== null && points && hover.active < n ? hover.active : null;
+  const active = hover.active;
   return (
     <div ref={ref} className="relative" {...hover.containerProps}>
       <ChartMessage message={points ? "" : message} title={EXTRA_LABEL} />
@@ -145,35 +140,13 @@ export function ChargebacksChart({ points, message, fmt = fmtUsd }: { points: Ch
             <ChartAxes W={W} H={H} max={max} labels={points.map((p) => p.label)} xAt={xAt} fmt={fmt} />
             {n > 0 && <path d={`${line} L${xy[n - 1][0].toFixed(2)},${f.B} L${xy[0][0].toFixed(2)},${f.B} Z`} fill={PALE} />}
             {n > 0 && <path d={line} fill="none" stroke={BLUE} strokeWidth={5} strokeLinejoin="round" strokeLinecap="round" />}
-            {active !== null && (
-              <line
-                data-testid="chart-guide"
-                x1={xAt(active)}
-                x2={xAt(active)}
-                y1={f.T}
-                y2={f.B}
-                stroke={BLUE}
-                strokeWidth={1}
-                strokeDasharray="3 3"
-                strokeOpacity={0.6}
-                pointerEvents="none"
-              />
-            )}
+            {active !== null && <GuideLine x={xAt(active)} top={f.T} bottom={f.B} />}
             {points.map((p, i) => {
               const isActive = active === i;
               return (
                 <g key={i}>
-                  <rect
-                    data-testid="chart-hover"
-                    x={xAt(i) - slot / 2}
-                    y={f.T}
-                    width={Math.max(slot, 1)}
-                    height={f.B - f.T}
-                    fill="transparent"
-                    aria-label={`${p.label}: ${fmt(p.value)}`}
-                    className="outline-none"
-                    {...hover.bind(i)}
-                  />
+                  <HoverSlot cx={xAt(i)} slot={slot} top={f.T} bottom={f.B} label={`${p.label}: ${fmt(p.value)}`}
+                    bind={hover.bind(i)} />
                   <circle
                     cx={xAt(i)}
                     cy={yAt(p.value)}

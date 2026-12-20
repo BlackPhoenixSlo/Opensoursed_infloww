@@ -68,7 +68,7 @@ import { AiRepliesList } from "./AiRepliesList";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { preloadChatSurface } from "./LazyChatSurface";
 import { useIdleChunkPreload } from "./idleChunkPreload";
-import { fanListChips } from "./fanListChips";
+import { fanListChips } from "./fanListChipSet";
 import { inboxListState } from "./inboxListState";
 import { FanListFilters, type ActiveChip } from "./FanListFilters";
 import { FanListHeader } from "./FanListHeader";
@@ -860,7 +860,6 @@ export function FanList({
           query={query}
           debounceMs={SEARCH_DEBOUNCE_MS}
           onQueryChange={setQuery}
-          galleryFan={selected}
         />
         {actions?.(rowAccountIds)}
         <div className="px-3 py-1">

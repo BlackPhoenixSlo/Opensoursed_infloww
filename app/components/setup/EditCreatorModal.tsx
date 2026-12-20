@@ -18,7 +18,6 @@ import { PLATFORM_NAME, accountPlatform, hasSession, platformRow } from "@/lib/p
 import { type AccountMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
-const NOT_WIRED = "not wired";
 const BOX = "flex items-center justify-between gap-2 rounded-lg bg-[#161616] p-3 [html[data-theme=light]_&]:bg-black/5";
 
 export function EditAccountModal({ account, conn, onClose, onLink }: {
@@ -45,6 +44,7 @@ export function EditAccountModal({ account, conn, onClose, onLink }: {
     nickname: account.nickname ?? "", tag: profile.tag ?? "", employeeIds: assignedIds(roster, account.id), notes: profile.notes ?? "",
   };
   const [changing, setChanging] = useState(false);
+  const [removingProxy, setRemovingProxy] = useState(false);
   const me = useAccountAvatar(account.id).data;
   const proxiesQ = useProxyList();
   const bound = currentProxy(proxiesQ.data, account.id);
@@ -88,9 +88,7 @@ export function EditAccountModal({ account, conn, onClose, onLink }: {
               accountId={account.id} name={me?.name ?? account.name ?? account.nickname} username={me?.username} avatar={pickAvatarUrl(me)}
               sub={profileLine(row, me?.username)}
             />
-            {connected ? (
-              <FlowButton disabled title={NOT_WIRED}>{T.unlink}</FlowButton>
-            ) : relink && (
+            {!connected && relink && (
               <FlowButton onClick={relink}>{T.linkAccount}</FlowButton>
             )}
           </div>
@@ -110,7 +108,9 @@ export function EditAccountModal({ account, conn, onClose, onLink }: {
               <span className="flex shrink-0 gap-2">
                 {!connected && relink && <FlowButton onClick={relink}>{T.linkAccount}</FlowButton>}
                 <FlowButton disabled={!proxiesQ.isSuccess} onClick={() => setChanging(true)}>{T.change}</FlowButton>
-                <FlowButton disabled title={NOT_WIRED}>{T.del}</FlowButton>
+                {proxiesQ.isSuccess && bound.type !== "none" && (
+                  <FlowButton onClick={() => setRemovingProxy(true)}>{T.del}</FlowButton>
+                )}
               </span>
             </div>
           </div>
@@ -118,6 +118,7 @@ export function EditAccountModal({ account, conn, onClose, onLink }: {
         <EditCreatorForm value={value} onChange={setDetails} tags={profiles.tags} roster={roster} />
       </div>
       {changing && <ChangeProxyModal accountId={account.id} current={bound} onClose={() => setChanging(false)} />}
+      {removingProxy && <RemoveProxyModal accountId={account.id} current={bound} onClose={() => setRemovingProxy(false)} />}
     </FlowModal>
   );
 }
@@ -151,6 +152,38 @@ function ChangeProxyModal({ accountId, current, onClose }: { accountId: string; 
       }
     >
       <SelectProxyUI value={choice} onChange={setChoice} />
+    </FlowModal>
+  );
+}
+
+function RemoveProxyModal({ accountId, current, onClose }: { accountId: string; current: ProxyChoice; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await applyProxy(accountId, current, { type: "none" });
+      void qc.invalidateQueries({ queryKey: ["proxies"] });
+      toast(T.switchProxySuccess);
+      onClose();
+    } catch (e) {
+      toast((e as Error).message, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <FlowModal
+      title="Remove proxy"
+      onClose={onClose}
+      footer={
+        <>
+          <FlowButton onClick={onClose}>{T.cancel}</FlowButton>
+          <FlowButton stop disabled={busy} onClick={() => void submit()}>{T.del}</FlowButton>
+        </>
+      }
+    >
+      <p className="text-sm">Remove this proxy from the creator? The creator will connect directly from the server IP.</p>
     </FlowModal>
   );
 }

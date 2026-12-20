@@ -91,12 +91,20 @@ export async function pagedAcrossCells<R>(
   ctx?: RelayContext,
 ): Promise<{ rows: R[]; next: CellCursor | null; failedCells?: string[] }> {
   const limit = Number(qs.get("limit") ?? CELL_PAGE_LIMIT);
-  return withCellRead(async (cells, token) => {
+  return withCellRead(async (cells, token, m) => {
     if (cursor && cursor.token !== token) throw new Error("Cell map changed between pages");
-    const positions = cursor?.positions ?? {};
+    const wanted = qs.getAll("account_id");
+    const placed = m.accounts;
+    const ownedBy = (cell: string) => wanted.filter((id) => placed.some((a) => a.account_id === id && a.cell === cell));
+    const positions: CellPositions = { ...cursor?.positions };
+    if (wanted.length) for (const cell of cells) if (!ownedBy(cell).length) positions[cell] = null;
     const active = cells.filter((cell) => positions[cell] !== null);
     const settled = await Promise.allSettled(active.map(async (cell) => {
       const page = new URLSearchParams(qs);
+      if (wanted.length) {
+        page.delete("account_id");
+        for (const id of ownedBy(cell)) page.append("account_id", id);
+      }
       page.set("limit", String(limit));
       for (const [k, v] of Object.entries(positions[cell] ?? {})) page.set(k, v);
       const t = cellTimeoutSignal(signal, CELL_FANOUT_TIMEOUT_MS);

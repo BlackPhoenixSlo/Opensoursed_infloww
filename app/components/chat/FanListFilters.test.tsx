@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders } from "@/test-utils";
-import { fanListChips } from "./fanListChips";
+import { fanListChips } from "./fanListChipSet";
 import { FanListFilters, type ActiveChip } from "./FanListFilters";
 
 const ALL = { kind: "builtin", key: "all" } as const;
@@ -345,15 +345,15 @@ describe("FanListFilters", () => {
     expect(cb.onActiveChange).toHaveBeenLastCalledWith({ kind: "builtin", key: "pinned" });
   });
 
-  it("renders the chips All, Owe reply tagged as an extra, then Infloww's Pinned, Unread, With Tips, then the folders in the same scroller, then Priority tagged as an extra, with no \"+\" Extras overflow and no emoji", () => {
+  it("renders Infloww's All, Priority, Unread, With Tips, then Owe reply tagged as an extra, Pinned and the folders in the same scroller, with no \"+\" Extras overflow and no emoji", () => {
     renderFilters({ pinnedFolders: [{ id: 700000001, name: "Fixture Folder" }], hasLists: true });
 
     const chipRow = screen.getByRole("group", { name: "Fan List filters" });
     const chips = within(chipRow).getAllByRole("button").map((b) => b.textContent);
-    expect(chips).toEqual(["All", "Owe reply", "Pinned", "Unread", "With Tips", "Folder Fixture Folder", "Priority"]);
+    expect(chips).toEqual(["All", "Priority", "Unread", "With Tips", "Owe reply", "Pinned", "Folder Fixture Folder"]);
     expect(screen.queryByRole("button", { name: "Inflowwww extras" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /✎ Lists/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Priority" })).toHaveAttribute("title", "Inflowwww extra — Priority chip");
+    expect(screen.getByRole("button", { name: "Priority" })).not.toHaveAttribute("title");
     expect(screen.getByRole("button", { name: "With Tips" })).not.toHaveAttribute("title");
     expect(screen.queryByRole("group", { name: "Chat folders" })).not.toBeInTheDocument();
   });
@@ -369,14 +369,14 @@ describe("FanListFilters", () => {
     expect(screen.getByRole("button", { name: "With Tips 2" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("Unread with tips shows after With Tips only while the Creator has tips on, and reports OF's unread_tips filter", async () => {
+  it("Unread with tips shows after Pinned only while the Creator has tips on, and reports OF's unread_tips filter", async () => {
     renderFilters();
     expect(screen.queryByRole("button", { name: "Unread with tips" })).not.toBeInTheDocument();
 
     cleanup();
     const cb = renderFilters({ chips: chipsFor("onlyfans", true) });
     const chips = within(screen.getByRole("group", { name: "Fan List filters" })).getAllByRole("button").map((b) => b.textContent);
-    expect(chips.slice(4, 6)).toEqual(["With Tips", "Unread with tips"]);
+    expect(chips.slice(3, 7)).toEqual(["With Tips", "Owe reply", "Pinned", "Unread with tips"]);
     await userEvent.click(screen.getByRole("button", { name: "Unread with tips" }));
     expect(cb.onActiveChange).toHaveBeenLastCalledWith({ kind: "builtin", key: "unread_tips" });
 
@@ -385,10 +385,10 @@ describe("FanListFilters", () => {
     expect(screen.getByRole("button", { name: "Unread with tips 3" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it.each(["fansly", "fanvue"] as const)("a %s scope keeps All, Owe reply and Unread, with no Pinned, With Tips, Unread with tips or Priority", (p) => {
+  it.each(["fansly", "fanvue"] as const)("a %s scope keeps All, Unread and Owe reply, with no Pinned, With Tips, Unread with tips or Priority", (p) => {
     renderFilters({ chips: chipsFor(p, true) });
     const chips = within(screen.getByRole("group", { name: "Fan List filters" })).getAllByRole("button").map((b) => b.textContent);
-    expect(chips).toEqual(["All", "Owe reply", "Unread"]);
+    expect(chips).toEqual(["All", "Unread", "Owe reply"]);
   });
 
   it("shows the Unread count in a corner badge, no badge on All, and Pinned and Priority counts only while active", () => {
@@ -432,11 +432,11 @@ describe("FanListFilters", () => {
     expect(plain.textContent).not.toContain("as of");
   });
 
-  it("the Owe reply chip follows All with its count always in the amber badge and the Inflowwww extra tooltip, and reports Owe reply", async () => {
+  it("the Owe reply chip follows With Tips with its count always in the amber badge and the Inflowwww extra tooltip, and reports Owe reply", async () => {
     const cb = renderFilters({ oweReplyCount: 3 });
     const chipRow = screen.getByRole("group", { name: "Fan List filters" });
     const oweReply = within(chipRow).getByRole("button", { name: "Owe reply 3" });
-    expect(within(chipRow).getAllByRole("button").indexOf(oweReply)).toBe(1);
+    expect(within(chipRow).getAllByRole("button").indexOf(oweReply)).toBe(4);
     expect(oweReply).toHaveAttribute("title",
       "Inflowwww extra — Owe reply\nChats where the fan sent the last message and we haven't replied");
     expect(oweReply).toHaveAttribute("aria-pressed", "false");
@@ -474,10 +474,10 @@ describe("FanListFilters", () => {
     });
     const chipRow = screen.getByRole("group", { name: "Fan List filters" });
 
-    expect(within(chipRow).getAllByRole("button").slice(5, 8)).toEqual([
+    expect(within(chipRow).getAllByRole("button").slice(5)).toEqual([
+      screen.getByRole("button", { name: "Pinned" }),
       screen.getByRole("button", { name: "Folder Fixture Folder" }),
       screen.getByRole("button", { name: "Folder Second Fixture Folder" }),
-      screen.getByRole("button", { name: "Priority" }),
     ]);
     for (const name of ["Fixture Folder", "Second Fixture Folder"]) {
       const chip = within(chipRow).getByRole("button", { name: `Folder ${name}` });
@@ -501,7 +501,7 @@ describe("FanListFilters", () => {
     expect(within(filterRow()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
       "All inboxes", "Inbox settings", "Sort: Newest first", "Pin lists as chips", "Refresh inbox",
     ]);
-    expect(chipTexts()).toEqual(["All", "Owe reply", "Pinned", "Unread", "With Tips", "Priority"]);
+    expect(chipTexts()).toEqual(["All", "Priority", "Unread", "With Tips", "Owe reply", "Pinned"]);
 
     cleanup();
     renderFilters({ hasLists: false });
@@ -509,7 +509,7 @@ describe("FanListFilters", () => {
 
     cleanup();
     renderFilters({ hasLists: false, pinnedFolders: [{ id: 700000001, name: "Fixture Folder" }] });
-    expect(chipTexts()).toEqual(["All", "Owe reply", "Pinned", "Unread", "With Tips", "Folder Fixture Folder", "Priority"]);
+    expect(chipTexts()).toEqual(["All", "Priority", "Unread", "With Tips", "Owe reply", "Pinned", "Folder Fixture Folder"]);
   });
 
   it("re-clicking the active folder chip clears it back to All", async () => {
@@ -679,5 +679,18 @@ describe("FanListFilters", () => {
     expect(screen.getByTestId("list")).toHaveTextContent("unread");
     expect(unread).toHaveAttribute("aria-pressed", "true");
     expect(unread).not.toHaveAttribute("data-pending");
+  });
+});
+
+describe("FanListFilters chip order", () => {
+  it("leads with Infloww's All, Priority, Unread, With Tips, then our extra chips and pinned folders", () => {
+    renderFilters({
+      chips: { priority: true, pinned: true, who_tipped: true, unread_tips: true },
+      pinnedFolders: [{ id: 7, name: "Whales" }] as Parameters<typeof FanListFilters>[0]["pinnedFolders"],
+    });
+    const row = screen.getByRole("group", { name: "Fan List filters" });
+    expect(within(row).getAllByRole("button").map((b) => b.textContent?.replace(/\d+$/, "").trim())).toEqual([
+      "All", "Priority", "Unread", "With Tips", "Owe reply", "Pinned", "Unread with tips", "Folder Whales",
+    ]);
   });
 });

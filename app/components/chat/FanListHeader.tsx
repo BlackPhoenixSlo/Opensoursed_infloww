@@ -2,17 +2,13 @@
 
 
 import { startTransition, useEffect, useId, useRef, useState } from "react";
-import { Image as ImageIcon, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { CreateMessageButton } from "@/components/shell/HeaderCreate";
-import type { FanId } from "@/lib/fanId";
-import { useCanOrFallback } from "@/hooks/useCan";
-import { scopeCan, type AccountPlatform } from "@/lib/platform";
+import type { AccountPlatform } from "@/lib/platform";
 import type { AccountMeta } from "@/lib/relay";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
-import { useLazyModule } from "@/lib/lazyModule";
 import { useTrailingDebounce } from "@/hooks/useTrailingDebounce";
-import { chatGalleryMod } from "./chatChunks";
 
 const G = MP.fanList;
 
@@ -60,7 +56,7 @@ function FanSearchBox({
 }
 
 export function FanListHeader({
-  title, creatorId, scopePlatforms, accounts, query, debounceMs, onQueryChange, galleryFan,
+  title, creatorId, scopePlatforms, accounts, query, debounceMs, onQueryChange,
 }: {
   title: string;
   creatorId: string | null;
@@ -69,13 +65,7 @@ export function FanListHeader({
   query: string;
   debounceMs: number;
   onQueryChange: (next: string) => void;
-  galleryFan: { accountId: string; fanId: FanId } | null;
 }) {
-  const [galleryFor, setGalleryFor] = useState<typeof galleryFan>(null);
-  const scoped = galleryFan?.accountId ?? creatorId;
-  const scopedGallery = useCanOrFallback(scoped, "chat_media");
-  const showGallery = scoped ? scopedGallery : scopeCan(accounts, scopePlatforms, "chat_media");
-  const chatGallery = useLazyModule(chatGalleryMod, Boolean(galleryFor && showGallery));
   const [searchOpen, setSearchOpen] = useState(false);
   const searchButtonRef = useRef<HTMLButtonElement | null>(null);
   const searchRowId = useId();
@@ -88,19 +78,6 @@ export function FanListHeader({
     <>
       <div role="group" aria-label="Fan List header" className={cn(G.head, "flex items-center border-[var(--inf-rule,var(--color-border))]")}>
         <h2 className={cn(G.title, "flex-1 min-w-0 truncate")}>{title}</h2>
-        {showGallery && (
-          <button
-            type="button"
-            onClick={() => setGalleryFor(galleryFan)}
-            disabled={galleryFan === null}
-            aria-haspopup="dialog"
-            title={galleryFan ? "Chat gallery" : "Open a conversation to browse its media"}
-            className={cn(G.gallery, ICON_BUTTON, "disabled:opacity-50 disabled:cursor-not-allowed")}
-            aria-label="Gallery"
-          >
-            <ImageIcon aria-hidden className={G.iconButtonIcon} />
-          </button>
-        )}
         <button
           ref={searchButtonRef}
           type="button"
@@ -130,9 +107,6 @@ export function FanListHeader({
           onCommit={onQueryChange}
           onClose={closeSearch}
         />
-      )}
-      {galleryFor && showGallery && chatGallery && (
-        <chatGallery.ChatGallery accountId={galleryFor.accountId} fanId={galleryFor.fanId} onClose={() => setGalleryFor(null)} />
       )}
     </>
   );

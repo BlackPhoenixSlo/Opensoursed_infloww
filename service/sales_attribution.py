@@ -13,7 +13,7 @@ from db.engine import get_session
 from db.models import ClockEvent, Transaction, User, UserAccount
 from shift_time import creator_spans
 
-FALLBACK_LINE = "Shift schedule needs Time tracking on; credited by Converters."
+FALLBACK_LINE = "Shift schedule needs Time tracking on; credited by Last message sender."
 
 # Employee ids start at 1, so 0 (NO_ONE) is never one; triggers store it as the credit and rollups read 0 as nobody.
 NO_ONE = 0
@@ -21,6 +21,8 @@ NO_ONE = 0
 SUBSCRIPTION_KINDS = ("subscription", "rebill", "ppv_stream", "tip_stream", "referral")
 WELCOME_KINDS = ("send_welcome", "welcome", "welcome_chatter_for_info")
 _NEVER_REPORTED = ("subscription", "rebill", "referral")
+# Owner decision: agencies with no stored Messages rule keep shift credit on sales before this; sender from it on.
+SENDER_DEFAULT_FROM = datetime(2026, 12, 20)
 
 
 class CreditedSale(NamedTuple):
@@ -62,8 +64,9 @@ def _timeline(sales: list[tuple[datetime, dict[str, Any]]], tracking: list[tuple
     from settings_api import blob_at
 
     out: Timeline = []
-    for at in sorted({datetime.min} | {at for at, _ in sales + tracking}):
-        rules = rules_for(blob_at(sales, at), time_tracking_of(blob_at(tracking, at)).enabled)
+    for at in sorted({datetime.min, SENDER_DEFAULT_FROM} | {at for at, _ in sales + tracking}):
+        rules = rules_for(blob_at(sales, at), time_tracking_of(blob_at(tracking, at)).enabled,
+                          "shift" if at < SENDER_DEFAULT_FROM else "sender")
         if not out or out[-1][1] != rules:
             out.append((at, rules))
     return [(at, r) for i, (at, r) in enumerate(out)
@@ -85,9 +88,9 @@ def net_of_fee(sales: dict[str, Any]) -> bool:
     return sales.get("exclude_of_fee") is not False
 
 
-def rules_for(sales: dict[str, Any], time_tracking_on: bool) -> Rules:
+def rules_for(sales: dict[str, Any], time_tracking_on: bool, messages_default: str = "sender") -> Rules:
     attribution = sales.get("attribution") or {}
-    messages = attribution.get("messages", "shift")
+    messages = attribution.get("messages", messages_default)
     posts_tips = attribution.get("posts_tips", "shift")
     subscriptions = "shift" if attribution.get("subscriptions_chatter_opt_in") is True else None
     asked = (messages, posts_tips, subscriptions)

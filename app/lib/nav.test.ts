@@ -387,7 +387,7 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     expect(sidebarFor("onlyfans")).toBe(SIDEBAR);
   });
 
-  it("Fansly mode with fansly_manager off: no Fansly Manager group; Scripts, Message pro, Vault pro, Full AI, the divider, Creators and Employees", () => {
+  it("Fansly mode with fansly_manager off: no Fansly Manager group; Scripts, Messages Pro, Vault Pro, Full AI, the divider, Creators and Employees", () => {
     expect(outline(visibleSidebar(sidebarFor("fansly"), OWNER))).toEqual([
       "Scripts",
       "Messages Pro",
@@ -432,50 +432,51 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     expect(managerLabels({ chatterOnly: false, grantedPages: null, master: true, flags: on })).toHaveLength(14);
   });
 
-  it("each Fansly Manager entry answers to its OnlyFans counterpart's Permission page, in the rail and by URL, on its route and below it", () => {
-    for (const [label, href, permission] of FANSLY_MANAGER) {
-      expect(findNavLink(href)).toMatchObject({ label, flag: "fansly_manager", permission });
-      expect(PERMISSION_PAGES.has(permission)).toBe(true);
-      const granted = new Set([...PERMISSION_PAGES].filter((p) => p !== permission));
+  it("each Fansly Manager entry has its own Permission page key, in the rail and by URL, on its route and below it", () => {
+    for (const [label, href] of FANSLY_MANAGER) {
+      expect(findNavLink(href)).toMatchObject({ label, flag: "fansly_manager" });
+      expect(findNavLink(href)?.permission).toBeUndefined();
+      expect(PERMISSION_PAGES.has(href)).toBe(true);
+      const granted = new Set([...PERMISSION_PAGES].filter((p) => p !== href));
       expect(managerLabels({ chatterOnly: true, grantedPages: granted, flags: on })).not.toContain(label);
       for (const path of [href, `${href}/x`]) {
-        expect(deniedPage(path, granted)).toBe(permission);
-        expect(deniedPage(path, new Set([permission]))).toBeNull();
+        expect(deniedPage(path, granted)).toBe(href);
+        expect(deniedPage(path, new Set([href]))).toBeNull();
         expect(deniedPage(path, null)).toBeNull();
       }
     }
-    const noCollections = new Set([...PERMISSION_PAGES].filter((p) => p !== "/of-manager/collections"));
-    expect(deniedPage("/fansly-manager/lists/list", noCollections)).toBe("/of-manager/collections");
+    const noLists = new Set([...PERMISSION_PAGES].filter((p) => p !== "/fansly-manager/lists"));
+    expect(deniedPage("/fansly-manager/lists/list", noLists)).toBe("/fansly-manager/lists");
     const noTracking = new Set([...PERMISSION_PAGES].filter((p) => p !== "/growth/tracking-links"));
     for (const href of ["/growth/redirect-links", "/growth/bio-pages", "/growth/bio-pages/p00000000000001"]) {
       expect(deniedPage(href, noTracking)).toBe("/growth/tracking-links");
       expect(deniedPage(href, new Set(["/growth/tracking-links"]))).toBeNull();
     }
     expect(deniedPage("/growth/bio-pagesx", noTracking)).toBeNull();
-    expect(managerLabels({ chatterOnly: true, grantedPages: new Set(["/messages-pro"]), flags: on })).toEqual([]);
+    expect(managerLabels({ chatterOnly: true, grantedPages: new Set(["/messages-pro", "/of-manager/home"]), flags: on })).toEqual([]);
   });
 
-  it("Statistics without Creator reports opens Creator Dashboard, Profile and Tracking Links but not Earning Statistics; the reverse opens only Earning Statistics", () => {
-    const stats = new Set(["/of-manager/statistics"]);
+  it("Fansly Earning Statistics and Profile Statistics are independent keys; OnlyFans grants open neither", () => {
+    const stats = new Set(["/fansly-manager/statistics", "/fansly-manager/creator", "/fansly-manager/tracking-links"]);
     expect(managerLabels({ chatterOnly: true, grantedPages: stats, flags: on })).toEqual(["Creator Dashboard", "Profile Statistics", "Tracking Links"]);
-    expect(deniedPage("/fansly-manager/earning-statistics", stats)).toBe("/analytics/creator-reports");
+    expect(deniedPage("/fansly-manager/earning-statistics", stats)).toBe("/fansly-manager/earning-statistics");
     for (const path of ["/fansly-manager/creator", "/fansly-manager/statistics", "/fansly-manager/statistics/x", "/fansly-manager/tracking-links"])
       expect(deniedPage(path, stats)).toBeNull();
-    const reports = new Set(["/analytics/creator-reports"]);
+    const reports = new Set(["/fansly-manager/earning-statistics"]);
     expect(managerLabels({ chatterOnly: true, grantedPages: reports, flags: on })).toEqual(["Earning Statistics"]);
     expect(deniedPage("/fansly-manager/earning-statistics", reports)).toBeNull();
-    expect(deniedPage("/fansly-manager/statistics", reports)).toBe("/of-manager/statistics");
-    expect(deniedPage("/fansly-manager/statistics/x", reports)).toBe("/of-manager/statistics");
+    expect(deniedPage("/fansly-manager/statistics", reports)).toBe("/fansly-manager/statistics");
+    expect(deniedPage("/fansly-manager/statistics/x", reports)).toBe("/fansly-manager/statistics");
   });
 
-  it("Bookmarks answers to OnlyFans' Bookmarks grant, not Collections", () => {
-    const collections = new Set(["/of-manager/collections"]);
-    expect(managerLabels({ chatterOnly: true, grantedPages: collections, flags: on })).toEqual(["Subscriptions", "Lists"]);
-    expect(deniedPage("/fansly-manager/bookmarks", collections)).toBe("/of-manager/collections/bookmarks/all");
-    expect(deniedPage("/fansly-manager/bookmarks", new Set(["/of-manager/collections/bookmarks/all"]))).toBeNull();
+  it("Fansly Bookmarks has its own grant, separate from Lists and OnlyFans Bookmarks", () => {
+    const lists = new Set(["/fansly-manager/lists", "/fansly-manager/subscriptions", "/of-manager/collections/bookmarks/all"]);
+    expect(managerLabels({ chatterOnly: true, grantedPages: lists, flags: on })).toEqual(["Subscriptions", "Lists"]);
+    expect(deniedPage("/fansly-manager/bookmarks", lists)).toBe("/fansly-manager/bookmarks");
+    expect(deniedPage("/fansly-manager/bookmarks", new Set(["/fansly-manager/bookmarks"]))).toBeNull();
   });
 
-  it("Fansly's links are the 14 flagged Fansly Manager entries plus OnlyFans' Scripts, Message pro, Vault pro and Full AI pages", () => {
+  it("Fansly's links are the 14 flagged Fansly Manager entries plus OnlyFans' Scripts, Messages Pro, Vault Pro and Full AI pages", () => {
     const links = FANSLY_NAV.flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]));
     expect(links.map((l) => [l.href, l.flag])).toEqual([
       ...FANSLY_MANAGER.map(([, href]) => [href, "fansly_manager"]),
@@ -489,7 +490,7 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     for (const l of links.filter((x) => !x.flag)) expect(onlyfans.has(l.href)).toBe(true);
   });
 
-  it("a chatter's Fansly rail hides Vault pro, as its OnlyFans one does", () => {
+  it("a chatter's Fansly rail hides Vault Pro, as its OnlyFans one does", () => {
     const chatter = { chatterOnly: true, grantedPages: null };
     expect(outline(visibleSidebar(sidebarFor("fansly"), chatter))).not.toContain("Vault Pro");
   });
@@ -591,18 +592,20 @@ describe("Privacy Manager nav (PRIVACY_NAV)", () => {
     expect([...sections].sort()).toEqual(Object.keys(PRIVACY_MIRROR_SECTIONS).sort());
   });
 
-  it("each entry is flagged privacy_manager and answers to its OnlyFans counterpart's Permission page, on its route and below it", () => {
-    for (const [label, href, permission] of PRIVACY_MANAGER) {
-      expect(findNavLink(href)).toMatchObject({ label, flag: "privacy_manager", permission });
-      expect(PERMISSION_PAGES.has(permission)).toBe(true);
-      const granted = new Set([...PERMISSION_PAGES].filter((p) => p !== permission));
+  it("each entry is flagged privacy_manager and has its own Permission page key, on its route and below it", () => {
+    for (const [label, href] of PRIVACY_MANAGER) {
+      expect(findNavLink(href)).toMatchObject({ label, flag: "privacy_manager" });
+      expect(findNavLink(href)?.permission).toBeUndefined();
+      expect(PERMISSION_PAGES.has(href)).toBe(true);
+      const granted = new Set([...PERMISSION_PAGES].filter((p) => p !== href));
       expect(entries({ chatterOnly: true, grantedPages: granted, flags: on })).not.toContain(label);
       for (const path of [href, `${href}/x`]) {
-        expect(deniedPage(path, granted)).toBe(permission);
-        expect(deniedPage(path, new Set([permission]))).toBeNull();
+        expect(deniedPage(path, granted)).toBe(href);
+        expect(deniedPage(path, new Set([href]))).toBeNull();
         expect(deniedPage(path, null)).toBeNull();
       }
     }
+    expect(entries({ chatterOnly: true, grantedPages: new Set(["/of-manager/home"]), flags: on })).toEqual([]);
   });
 
   it("flag off hides every entry; flag on with Role enforcement off shows all 11", () => {
@@ -611,29 +614,30 @@ describe("Privacy Manager nav (PRIVACY_NAV)", () => {
     expect(entries({ ...OWNER, flags: on })).toEqual(PRIVACY_MANAGER.map(([label]) => label));
   });
 
-  it("Collections and Followers both open on OnlyFans' Collections grant", () => {
-    expect(entries({ chatterOnly: true, grantedPages: new Set(["/of-manager/collections"]), flags: on })).toEqual(["Collections", "Followers"]);
+  it("Collections and Followers have separate grants, independent of OnlyFans Collections", () => {
+    expect(entries({ chatterOnly: true, grantedPages: new Set(["/privacy-manager/colecoes"]), flags: on })).toEqual(["Collections"]);
+    expect(entries({ chatterOnly: true, grantedPages: new Set(["/privacy-manager/colecoes", "/privacy-manager/follow"]), flags: on })).toEqual(["Collections", "Followers"]);
   });
 
-  it("Settings > Refer answers to Statements (referral earnings), not Settings, and is no nav entry", () => {
-    const settingsOnly = new Set(["/of-manager/settings"]);
-    expect(deniedPage("/privacy-manager/settings/refer", settingsOnly)).toBe("/of-manager/statements");
-    expect(deniedPage("/privacy-manager/settings/refer/", settingsOnly)).toBe("/of-manager/statements");
-    expect(deniedPage("/privacy-manager/settings/refer", new Set(["/of-manager/statements"]))).toBeNull();
+  it("Settings > Refer answers to Privacy Statements (referral earnings), not Settings, and is no nav entry", () => {
+    const settingsOnly = new Set(["/privacy-manager/settings"]);
+    expect(deniedPage("/privacy-manager/settings/refer", settingsOnly)).toBe("/privacy-manager/myprivacy");
+    expect(deniedPage("/privacy-manager/settings/refer/", settingsOnly)).toBe("/privacy-manager/myprivacy");
+    expect(deniedPage("/privacy-manager/settings/refer", new Set(["/privacy-manager/myprivacy"]))).toBeNull();
     expect(deniedPage("/privacy-manager/settings/language", settingsOnly)).toBeNull();
     expect(findNavLink("/privacy-manager/settings/refer")).toBeUndefined();
   });
 
   it("an encoded path is decoded before the grant lookup; a section with no entry is denied to an enforced role", () => {
-    const noBank = new Set([...PERMISSION_PAGES].filter((p) => p !== "/of-manager/bank"));
+    const noBank = new Set([...PERMISSION_PAGES].filter((p) => p !== "/privacy-manager/banco"));
     for (const path of ["/privacy-manager/%62anco", "/privacy-manager/banco%2Fmywallet", "/privacy-manager/%62anco/mywallet"])
-      expect(deniedPage(path, noBank)).toBe("/of-manager/bank");
-    expect(deniedPage("/privacy-manager/settings%2Frefer", new Set(["/of-manager/settings"]))).toBe("/of-manager/statements");
+      expect(deniedPage(path, noBank)).toBe("/privacy-manager/banco");
+    expect(deniedPage("/privacy-manager/settings%2Frefer", new Set(["/privacy-manager/settings"]))).toBe("/privacy-manager/myprivacy");
     for (const path of ["/privacy-manager/nope", "/privacy-manager/%2562anco", "/privacy-manager/%E0%A4%A", "/privacy-manager/__proto__"])
       expect(deniedPage(path, new Set(PERMISSION_PAGES))).not.toBeNull();
     expect(deniedPage("/privacy-manager/nope", null)).toBeNull();
     expect(deniedPage("/privacy-manager", new Set())).toBeNull();
-    expect(deniedPage("/privacy-manager/banco", new Set(["/of-manager/bank"]))).toBeNull();
+    expect(deniedPage("/privacy-manager/banco", new Set(["/privacy-manager/banco"]))).toBeNull();
   });
 
   it("is privacy.com.br's PLATFORM_NAV, so that Platform owns its pages and draws the group", () => {
@@ -940,7 +944,7 @@ describe("Fanvue Manager nav (fanvue-manager-ui phase-02)", () => {
     expect(deniedPage("/fanvue-manager/messages/123", f.grantedPages)).toBeNull();
   });
 
-  it("Fanvue's rail ends with OnlyFans' Scripts, Message pro and Vault pro, unflagged, as Fansly's does", () => {
+  it("Fanvue's rail ends with OnlyFans' Scripts, Messages Pro and Vault Pro, unflagged, as Fansly's does", () => {
     const tail = (nodes: NavNode[]) => nodes.filter((n): n is NavLink => !isDivider(n) && !isGroup(n));
     expect(tail(FANVUE_NAV)).toEqual(tail(FANSLY_NAV));
     expect(tail(FANVUE_NAV).map((l) => [l.label, l.href, l.flag])).toEqual([

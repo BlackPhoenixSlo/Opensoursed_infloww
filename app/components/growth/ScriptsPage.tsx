@@ -3,7 +3,7 @@
 
 import { PartialCells } from "@/components/ui/PartialCells";
 import { useEffect, useMemo, useReducer, useRef, useState, type ComponentProps } from "react";
-import { ArrowLeft, BookOpen, ImagePlus, List, MinusCircle, Plus, Search, Share2, Trash2, Workflow, X } from "lucide-react";
+import { ArrowLeft, ImagePlus, List, MinusCircle, Plus, Search, Share2, Trash2, Workflow, X } from "lucide-react";
 
 import { SCRIPT_NAME_MAX, SCRIPT_TAG_MAX, TemplateDraftEditor, extractError } from "@/components/settings/TemplateDraftEditor";
 import { useSavedReplyEditor } from "@/components/settings/TemplatesTab";
@@ -17,7 +17,7 @@ import {
 } from "@/components/growth/scriptFillState";
 import { dlAccess } from "@/components/vault/vaultDownloadReducer";
 import {
-  MoreMenu, NOT_WIRED, RowMenu, SELECT_CIRCLE, entryItems, type EntryMenu, ScriptRow, SequenceEmpty, ShowMore, Sidebar,
+  MoreMenu, RowMenu, SELECT_CIRCLE, entryItems, type EntryMenu, ScriptRow, SequenceEmpty, ShowMore, Sidebar,
   SortPopover,
 } from "@/components/growth/ScriptsParts";
 import { CreatorColumn } from "@/components/of-manager/CreatorColumn";
@@ -41,8 +41,8 @@ import { useScriptsSequencesOnly } from "@/lib/appliedSettings";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { cardStats, entriesWithStats } from "@/components/growth/scriptStats";
 
-const ENTRY_SORTS: Record<EntryKind, Array<{ by: SeqSortBy; label: string; disabled?: boolean }>> = {
-  tag: [{ by: "recent", label: "Recent" }, { by: "name", label: "Name" }, { by: "custom", label: "Custom", disabled: true }],
+const ENTRY_SORTS: Record<EntryKind, Array<{ by: SeqSortBy; label: string }>> = {
+  tag: [{ by: "recent", label: "Recent" }, { by: "name", label: "Name" }],
   sequence: [{ by: "recent", label: "Recent" }, { by: "name", label: "Name" }, { by: "custom", label: "Custom" }],
 };
 const MANAGE_SORTS: Array<{ by: SortBy; label: string }> = [{ by: "recent", label: "Recent" }, { by: "name", label: "Name" }];
@@ -507,10 +507,6 @@ export default function ScriptsPage() {
         className="px-3 sm:px-6"
         actions={
           !allModels && <div className="flex items-center gap-4 h-8">
-            <button type="button" disabled title={NOT_WIRED} className={HEADER_BOX}>
-              <BookOpen size={18} className="mr-1" aria-hidden />
-              Learn
-            </button>
             <button
               type="button"
               disabled={replies.length === 0}

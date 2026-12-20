@@ -324,20 +324,18 @@ function extrasOf({ host, overflow }: Visit): Array<[HTMLElement, string]> {
 
 
 describe("the extras audit", { timeout: 20_000 }, () => {
-  it("1: no host open: no \"Inflowwww extras\" trigger shows, and only the Window header's All Models (TODO.md B2) and the Fan List's Priority chip (page-parity 07) and Owe reply chip (ADR-0003 amended 2026-10-26) have a tooltip starting with \"Inflowwww extra\"", async () => {
+  it("1: no host open: no \"Inflowwww extras\" trigger shows, and only the Window header's All Models (TODO.md B2) and the Fan List's Owe reply chip (ADR-0003 amended 2026-10-26) have a tooltip starting with \"Inflowwww extra\"", async () => {
     await renderMessagesPro();
     expect(triggers()).toEqual([]);
     const allModels = screen.getByRole("button", { name: "All Models" });
     expect(allModels).toHaveAttribute("title", `${EXTRA_LABEL} — All Models\nAll models`);
     expect(regionOf(allModels)).toBe("Window header");
     const fanList = within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!);
-    const priority = await fanList.findByRole("button", { name: "Priority" });
-    expect(priority).toHaveAttribute("title", `${EXTRA_LABEL} — Priority chip`);
-    expect(regionOf(priority)).toBe("Fan List");
+    expect(await fanList.findByRole("button", { name: "Priority" })).not.toHaveAttribute("title");
     const oweReply = fanList.getByRole("button", { name: /^Owe reply\b/ });
     expect(oweReply).toHaveAttribute("title", `${EXTRA_LABEL} — Owe reply\nChats where the fan sent the last message and we haven't replied`);
     expect(regionOf(oweReply)).toBe("Fan List");
-    expect(labelled().filter((el) => ![allModels, priority, oweReply].includes(el)).map(where)).toEqual([]);
+    expect(labelled().filter((el) => ![allModels, oweReply].includes(el)).map(where)).toEqual([]);
   });
 
   it("4: no pre-parity identity shows outside an opened Extras overflow, through the whole reach routine, but for Fan insights' extras in Fan insights (its Insights blocks, ADR-0003 amended 2026-10-21) and the extra sort orders in the Fan List's sort menu (ADR-0003 amended 2026-10-26)", async () => {
@@ -390,7 +388,7 @@ describe("the extras audit", { timeout: 20_000 }, () => {
     const expected = EXTRAS.flatMap((e) => e.hosts.map((h) => `${e.name} @ ${h}`));
     expect(found.sort()).toEqual(expected.sort());
     expect([...names].sort()).toEqual([...NAMES].sort());
-    expect(NAMES.size).toBe(12);
+    expect(NAMES.size).toBe(11);
   });
 
   it("5: every labelled element but a trigger reads \"Inflowwww extra — <a catalogued name>\" on its first line, and each extra its old tooltip, where the old-identity table gives one, on its second", async () => {

@@ -50,6 +50,13 @@ describe("vault refreshAll", () => {
     expect(isInvalidated(qc, ["vault-cache-summary", AID])).toBe(true);
   });
 
+  it("refreshes media stats so tile and folder Sent counts follow a Refresh", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(["vault-media-stats", AID], { by_media: {} });
+    refreshAll(qc, AID);
+    expect(isInvalidated(qc, ["vault-media-stats", AID])).toBe(true);
+  });
+
   it("names every root the vault surface reads, and each is account-scoped", () => {
     const keys = vaultGridKeys(AID);
     expect(keys.map((k) => k[0])).toEqual([
@@ -58,6 +65,7 @@ describe("vault refreshAll", () => {
       "vault-mirror-items",
       "vault-cache-summary",
       "vault-of-folders-mirror",
+      "vault-media-stats",
     ]);
     for (const k of keys) expect(k[1]).toBe(AID);
   });

@@ -341,16 +341,17 @@ async def drop_exclude_list_members(client, ids: Iterable, excluded_lists, *, ac
     return [i for i in ids if i not in drop]
 
 
-async def resolve_builtin_exclude_lists(
-    client, excluded_lists, *, account_id: str,
-) -> tuple[list[str], set[int]]:
-    excl = [str(n).strip() for n in (excluded_lists or []) if str(n).strip()]
-    builtins = [n for n in excl if n.lower() in BROADCAST_LISTS]
-    if not builtins:
-        return excl, set()
-    custom = [n for n in excl if n.lower() not in BROADCAST_LISTS]
-    ids = await _read_list_members(client, builtins, "the excluded list", account_id=account_id)
-    return custom, ids
+def split_builtin_excludes(user_lists, excluded_lists) -> tuple[list, list, list[str]]:
+    # OF silently drops built-in names inside excludedLists, so callers resolve them to member ids.
+    builtins = list(dict.fromkeys(
+        n for n in (str(x).strip().lower() for x in excluded_lists or ()) if n in BROADCAST_LISTS))
+    custom = [x for x in excluded_lists or () if str(x).strip().lower() not in BROADCAST_LISTS]
+    kept = [u for u in user_lists or () if str(u).strip().lower() not in builtins]
+    return kept, custom, builtins
+
+
+async def builtin_exclude_ids(client, builtins: list[str], *, account_id: str) -> set[int]:
+    return await _read_list_members(client, builtins, "the excluded list", account_id=account_id)
 
 
 async def _threshold_base(
@@ -369,7 +370,7 @@ async def _threshold_base(
             raise AudienceUnknown(
                 "Expired fans aren't known yet: no complete subscriber crawl has run "
                 "for this creator (the Smart Lists sync and the lifecycle Triggers run it).")
-    built_in = [n for n in names if n.lower() in ("fans", "following")]
+    built_in = [n for n in names if n.lower() in BROADCAST_LISTS]
     if online is not None and any(n.lower() == "fans" for n in names):
         base = set(online)
     elif gone is not None and built_in:
@@ -649,10 +650,10 @@ def roster_audience_blocking(
 ) -> list[int] | None:
     list_page = platforms.for_account(account_id).list_page
     try:
-        def roster(page):
+        def roster(page, *, collect_rows: bool):
             return lambda: of_paging.ids_from_pages(
                 lambda off: page(type="active", limit=of_paging.ROSTER_PAGE, offset=off),
-                rows_out=rows_out,
+                rows_out=rows_out if collect_rows else None,
             )
 
         def custom(lid, *, collect_rows: bool = False):
@@ -661,24 +662,25 @@ def roster_audience_blocking(
                 rows_out=rows_out if collect_rows else None,
             )
 
+        inc = list(user_lists or [])
+        n_inc = len(inc)
         crawls = []
-        for is_excl, items in ((False, user_lists or []), (True, excluded_user_lists or [])):
-            if is_excl:
-                n_inc = len(crawls)
-            for raw in items:
-                name = str(raw).strip().lower()
-                label = f"exclude list {raw!r}" if is_excl else repr(raw)
-                if name == "fans":
-                    crawls.append((label, roster(client.subscribers),
-                                   f"{PLATFORM_LACKS_PREFIX}subscribers:incomplete"))
-                elif name == "following":
-                    crawls.append((label, roster(client.following), f"{PLATFORM_LACKS_PREFIX}following"))
-                elif name.isdigit():
-                    crawls.append((label, custom(int(name), collect_rows=not is_excl), LIST_INCOMPLETE))
-                else:
-                    log.warning("roster_audience: unknown %s %r",
-                                "excluded_user_list" if is_excl else "user_list", raw)
-                    return None
+        for i, raw in enumerate([*inc, *(excluded_user_lists or [])]):
+            is_excl = i >= n_inc
+            name = str(raw).strip().lower()
+            label = f"exclude list {raw!r}" if is_excl else repr(raw)
+            if name == "fans":
+                crawls.append((label, roster(client.subscribers, collect_rows=not is_excl),
+                               f"{PLATFORM_LACKS_PREFIX}subscribers:incomplete"))
+            elif name == "following":
+                crawls.append((label, roster(client.following, collect_rows=not is_excl),
+                               f"{PLATFORM_LACKS_PREFIX}following"))
+            elif name.isdigit():
+                crawls.append((label, custom(int(name), collect_rows=not is_excl), LIST_INCOMPLETE))
+            else:
+                log.warning("roster_audience: unknown %s %r",
+                            "excluded_user_list" if is_excl else "user_list", raw)
+                return None
         sets, cut = _crawl_until_cut(crawls, list_page is not None)
 
         ids = set().union(*sets[:n_inc])

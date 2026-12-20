@@ -83,6 +83,16 @@ describe("massMessageReducer — the composer's Platform", () => {
     expect(massMessageReducer(form(over), action)).toMatchObject(want);
   });
 
+  it.each<[string, Partial<MassForm>, MassAction, string[]]>([
+    ["a non-OF launch drops the hidden All fans/Following excludes",
+      { platform: "onlyfans", excludes: new Set(["fans", "following", "9"]) },
+      { type: "launchPlatform", platform: "fansly" }, ["9"]],
+    ["an OF launch keeps them", { platform: "fanvue", excludes: new Set(["fans", "9"]) },
+      { type: "launchPlatform", platform: "onlyfans" }, ["9", "fans"]],
+  ])("%s", (_n, over, action, want) => {
+    expect(sorted(massMessageReducer(form(over), action).excludes)).toEqual(want);
+  });
+
   it("a cross-Platform switch is also the account reset, in the same step", () => {
     const s = run(form({ text: RICH, attached: [media(1)], previewCount: 1, taggedCreators: [tag(1)] }),
       { type: "toggleInclude", id: "L" }, { type: "toggleSmartInclude", id: 1 });

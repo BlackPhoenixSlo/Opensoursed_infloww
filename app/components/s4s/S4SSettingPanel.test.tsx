@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { jsonRes, renderWithProviders } from "@/test-utils";
-import S4SSettingPanel, { PARTNER_PROFILE_LINE } from "@/components/s4s/S4SSettingPanel";
+import S4SSettingPanel, { PARTNER_PROFILE_LINE, S4S_GUIDELINES } from "@/components/s4s/S4SSettingPanel";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap } from "@/lib/cellMap";
 import { useS4SProfiles, type S4SProfile, type S4SProfiles } from "@/lib/s4s";
@@ -165,31 +165,44 @@ describe("S4SSettingPanel", () => {
     expect(within(page).queryAllByRole("button", { name: "Save" })).toHaveLength(0);
   });
 
-  it("Create post opens the pop-up", async () => {
+  it("Create post opens inline under a < Create post back header, with the guidelines, and saves back to Settings", async () => {
     const page = await mount("7000001", "fixture_one");
     fireEvent.click(within(page).getByRole("button", { name: "Create post" }));
-    const dialog = screen.getByRole("dialog", { name: "Create post" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const dialog = screen.getByRole("region", { name: "Create post" });
+    expect(within(dialog).getByRole("heading", { level: 2 })).toHaveTextContent(/^Create post$/);
+    expect(within(dialog).getByRole("button", { name: "Back" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("note", { name: "Important guidelines" })).toHaveTextContent(S4S_GUIDELINES);
+    expect(S4S_GUIDELINES).toContain("#advertisement");
     const caption = within(dialog).getByLabelText("Caption");
     expect(caption).toHaveAttribute("maxLength", "5000");
     fireEvent.change(caption, { target: { value: "A brand new promo" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]).toEqual({ method: "POST", url: "/admin/s4s/profiles/7000001/posts", body: { caption: "A brand new promo" } });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Create post" })).toBeNull());
+    expect(screen.getByRole("region", { name: /^S4S settings for / })).toBeInTheDocument();
+  });
+
+  it("Back leaves Create post without writing", async () => {
+    const page = await mount("7000001", "fixture_one");
+    fireEvent.click(within(page).getByRole("button", { name: "Create post" }));
+    fireEvent.click(within(screen.getByRole("region", { name: "Create post" })).getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("region", { name: /^S4S settings for / })).toBeInTheDocument();
+    expect(writes()).toEqual([]);
   });
 
   it("Create post attaches up to 5 vault items, saved to the new post after it is made", async () => {
     const page = await mount("7000001", "fixture_one");
     fireEvent.click(within(page).getByRole("button", { name: "Create post" }));
-    fireEvent.change(within(screen.getByRole("dialog", { name: "Create post" })).getByLabelText("Caption"),
+    fireEvent.change(within(screen.getByRole("region", { name: "Create post" })).getByLabelText("Caption"),
       { target: { value: "Promo with media" } });
 
     pick.ids = [601, 602, 603, 604, 605, 606];
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Create post" })).getByRole("button", { name: "Add from Vault (0/5)" }));
-    expect(screen.queryByRole("dialog", { name: "Create post" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("region", { name: "Create post" })).getByRole("button", { name: "Add from Vault (0/5)" }));
     expect(screen.getByText("picked:")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Confirm pick" }));
-    let dialog = screen.getByRole("dialog", { name: "Create post" });
+    let dialog = screen.getByRole("region", { name: "Create post" });
     expect(within(dialog).getByRole("alert")).toHaveTextContent("at most 5 media; you picked 6");
     expect(within(dialog).getByRole("button", { name: "Add from Vault (0/5)" })).toBeInTheDocument();
     expect(within(dialog).getByLabelText("Caption")).toHaveValue("Promo with media");
@@ -197,7 +210,7 @@ describe("S4SSettingPanel", () => {
     pick.ids = [601, 602];
     fireEvent.click(within(dialog).getByRole("button", { name: "Add from Vault (0/5)" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm pick" }));
-    dialog = screen.getByRole("dialog", { name: "Create post" });
+    dialog = screen.getByRole("region", { name: "Create post" });
     expect(within(dialog).queryByRole("alert")).toBeNull();
     expect(within(dialog).getAllByRole("img", { name: "Picked vault media" })).toHaveLength(2);
     expect(within(dialog).getByRole("button", { name: "Add from Vault (2/5)" })).toBeInTheDocument();
@@ -209,7 +222,7 @@ describe("S4SSettingPanel", () => {
       { method: "POST", url: "/admin/s4s/profiles/7000001/posts", body: { caption: "Promo with media" } },
       { method: "PUT", url: "/admin/s4s/profiles/7000001/posts/30/media", body: { vault_media_ids: [601, 602] } },
     ]);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Create post" })).toBeNull());
   });
 
   it("Manage posts moves the Primary mark, edits and deletes a post", async () => {
@@ -224,19 +237,24 @@ describe("S4SSettingPanel", () => {
 
     await waitFor(() => expect(within(row).getByRole("button", { name: "Edit" })).toBeEnabled());
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
-    const dialog = screen.getByRole("dialog", { name: "Edit Post" });
+    expect(screen.queryByRole("region", { name: "Manage posts" })).toBeNull();
+    const dialog = screen.getByRole("region", { name: "Edit post" });
+    expect(within(dialog).getByRole("heading", { level: 2 })).toHaveTextContent(/^Edit post$/);
+    expect(screen.queryByText("Edit Post")).toBeNull();
+    expect(within(dialog).getByRole("note", { name: "Important guidelines" })).toBeInTheDocument();
     expect(within(dialog).getByLabelText("Caption")).toHaveValue("Promo twelve");
     fireEvent.change(within(dialog).getByLabelText("Caption"), { target: { value: "Promo twelve, edited" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(writes()).toHaveLength(2));
     expect(writes()[1]).toEqual({ method: "PATCH", url: "/admin/s4s/profiles/7000002/posts/12", body: { caption: "Promo twelve, edited" } });
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(within(within(manage).getByText("Promo twelve").closest("tr")!).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Edit post" })).toBeNull());
+    const manageAgain = screen.getByRole("region", { name: "Manage posts" });
+    fireEvent.click(within(within(manageAgain).getByText("Promo twelve").closest("tr")!).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(writes()).toHaveLength(3));
     expect(writes()[2]).toMatchObject({ method: "DELETE", url: "/admin/s4s/profiles/7000002/posts/12" });
 
-    fireEvent.click(within(manage).getByRole("button", { name: "Back" }));
+    fireEvent.click(within(manageAgain).getByRole("button", { name: "Back" }));
     expect(screen.getByRole("region", { name: "S4S settings for Fixture Two" })).toBeInTheDocument();
   });
 

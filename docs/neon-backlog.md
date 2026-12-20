@@ -32,8 +32,10 @@ Rules for every ticket: ≤50 changed non-test lines where it says 1 PR; new tes
 | 27 | NDP | run, measure first | Chatter-visible grey time per Cell in deploy + carve; fix serial steps inside the pause only | pause s per Cell | done #2928, #2932 |
 | 28 | C91 | re-run NTS | App vitest lane: re-measure long pole first | wall s A/B same box | done #2939, #2940, #2948, #2950, #2951 |
 | 29 | C36 | re-run NOC | of-manager mirror: vault refresh=1, streaks probe gate, blocked-list 10× loop | calls on repeat open | done #2958, #2959, #2961 |
-| 30 | C28 | NH4 scope | Pop-out windows: one EventSource per window, MoneyRail on in pop-outs | per-window cost | done #2966, #2967 |
-| 31 | C40 | NMP scope | 25 of 27 mirror proxyImage sites skip `?w=` | decoded px vs rendered | done #2978, #2979, #2980 |
+| 30 | C28 | NH4 scope | Pop-out windows: one EventSource per window, MoneyRail on in pop-outs | per-window cost | open |
+| 35 | C91b | run NTS+NDT | App vitest diet: (1) path-trigger mirror tests, (2) merge tiny `.test.tsx` files, (3) `app/` NDT dead/duplicate prune (mutation-checked), (4) eval `jsdom` → `happy-dom` | wall s A/B on founder + mutation-proof table | open |
+| 31 | C40 | NMP scope | 25 of 27 mirror proxyImage sites skip `?w=` | decoded px vs rendered | open |
 | 32 | NPH | run, gated | Phone touchstart forced layouts + `--vvh/--vvt` writes; only after NRU shows phone long frames | forced layouts per swipe | open |
 | 33 | C92 | re-run NDT | `service/tests` automations dead tests, mutation-proof table | low priority | done #2991 |
 | 34 | C38 | re-run NOC | fanvue-manager mirror (Fanvue not on AE) | low priority | done #2993, #2995 |
+| 36 | C91c | run, audit | Final test-bloat audit across app/service/other lanes: check if any dead, duplicate, or slow test waste remains; open follow-up tickets or close clean | per-lane waste report + wall s | open |

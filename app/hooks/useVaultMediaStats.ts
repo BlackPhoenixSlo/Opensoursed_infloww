@@ -17,9 +17,13 @@ export interface VaultMediaStatsResp {
   by_media: Record<string, VaultMediaStat>;
 }
 
+export function vaultMediaStatsKey(accountId: string | null) {
+  return ["vault-media-stats", accountId] as const;
+}
+
 export function useVaultMediaStats(accountId: string | null, enabled = true) {
   return useQuery<VaultMediaStatsResp>({
-    queryKey: ["vault-media-stats", accountId],
+    queryKey: vaultMediaStatsKey(accountId),
     enabled: enabled && !!accountId,
     queryFn: async () => {
       const resp = await relay.get<Partial<VaultMediaStatsResp> | null>(

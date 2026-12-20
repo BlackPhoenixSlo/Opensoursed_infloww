@@ -10,7 +10,7 @@ import {
 import { cn } from "@/lib/utils";
 
 export {
-  ACT, DraftRow, MENU_BOX, MENU_OFF, MENU_ON, MENU_ROW, MENU_RULE, NOT_WIRED, STICKY,
+  ACT, DraftRow, MENU_BOX, MENU_OFF, MENU_ON, MENU_ROW, MENU_RULE, STICKY,
 } from "@/components/setup/AccountsTableRowShared";
 
 export function DeleteCreatorModal({ creator, nickname, watcher = false, pending, error, onClose, onDelete }: {

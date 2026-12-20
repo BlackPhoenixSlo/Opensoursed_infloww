@@ -100,6 +100,19 @@ describe("SensitiveWordsPage", () => {
     expect(within(dialog).getByRole("button", { name: "Import" })).toBeEnabled();
   });
 
+  it.each([
+    ["a non-.xlsx file", new File(["a,b"], "words.csv", { type: "text/csv" }), "Choose an .xlsx file"],
+    ["an .xlsx over 2 MB", new File([new Uint8Array(2 * 1024 * 1024 + 1)], "big.xlsx"), "The file is larger than 2 MB"],
+  ])("ImportDialog refuses %s dropped on it", async (_l, file, msg) => {
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Import from Excel" }));
+    const dialog = screen.getByRole("dialog", { name: "Import from Excel" });
+    fireEvent.drop(within(dialog).getByRole("button", { name: /Upload/i }), { dataTransfer: { files: [file] } });
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(msg);
+    expect(within(dialog).queryByText(file.name)).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Import" })).toBeDisabled();
+  });
+
   it("deletes the focused card's word", async () => {
     await renderPage();
     const card = screen.getByRole("listitem", { name: "avocado" });
@@ -147,8 +160,11 @@ describe("SensitiveWordsPage", () => {
   it("offers Add Sensitive Word on an empty list, opening the Add dialog", async () => {
     get.mockResolvedValue({ words: [] });
     renderWithProviders(<SensitiveWordsPage />);
-    expect(await screen.findByText("No sensitive words yet")).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("button", { name: "Add Sensitive Word" })[1]);
+    await screen.findByText("No sensitive words yet");
+    const ctas = screen.getAllByRole("button", { name: "Add Sensitive Word" });
+    expect(ctas).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Add word" })).toBeNull();
+    fireEvent.click(ctas[1]);
     expect(screen.getByRole("dialog", { name: "Add Sensitive Word" })).toBeInTheDocument();
   });
 

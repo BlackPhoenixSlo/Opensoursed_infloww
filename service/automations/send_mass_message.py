@@ -369,9 +369,15 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
     except Exception:
         log.debug("automation employee lookup failed; mass run attribution NULL", exc_info=True)
 
-    from audiences import AudienceRefusal, broadcast_lock, lacks_reason
+    from audiences import AudienceRefusal, broadcast_lock, lacks_reason, split_builtin_excludes
     from auto_exclude import ensure_exclude_list
     client = await asyncio.to_thread(ax._make_client, account_id)
+    custom_excl, builtins = p.excluded_user_lists, []
+    if not fansly:
+        kept_lists, custom_excl, builtins = split_builtin_excludes(p.user_lists, p.excluded_user_lists)
+        p = replace(p, user_lists=kept_lists)
+        if not (p.is_list_audience or p.recipients):
+            return {"status": "skipped", "reason": "audience_empty"}
     is_list_audience = p.is_list_audience
 
     def _reread(excluded) -> str | None:
@@ -411,30 +417,19 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
             log.warning("send_mass_message: exclude list(s) %s unreadable — skipping "
                         "explicit send account=%s", p.excluded_user_lists, account_id)
             return {"status": "error", "reason": "excluded_lists_unreadable"}
-        p = replace(p, recipients=kept)
+        p = replace(p, recipients=kept, excluded_user_lists=custom_excl)
         if not p.recipients:
             return {"status": "skipped", "reason": "audience_empty"}
-    elif is_list_audience and not fansly and p.excluded_user_lists:
-        from audiences import BROADCAST_LISTS, AudienceUnknown, resolve_builtin_exclude_lists
-        _builtin_excl = {str(n).strip().lower() for n in p.excluded_user_lists} & set(BROADCAST_LISTS)
-        if _builtin_excl:
-            kept_lists = [u for u in p.user_lists if str(u).strip().lower() not in _builtin_excl]
-            if not (kept_lists or p.online_only or p.filters or p.recipients):
-                return {"status": "skipped", "reason": "audience_empty"}
-            try:
-                custom_excl, builtin_ids = await resolve_builtin_exclude_lists(
-                    client, p.excluded_user_lists, account_id=account_id)
-            except AudienceUnknown:
-                log.warning("send_mass_message: built-in exclude list(s) %s unreadable — skipping "
-                            "broadcast account=%s", p.excluded_user_lists, account_id)
-                return {"status": "error", "reason": "excluded_lists_unreadable"}
-            p = replace(
-                p,
-                user_lists=kept_lists,
-                excluded_user_lists=custom_excl,
-                excl_set=p.excl_set | builtin_ids,
-                recipients=[i for i in p.recipients if i not in builtin_ids],
-            )
+    elif is_list_audience and builtins:
+        from audiences import AudienceUnknown, builtin_exclude_ids
+        try:
+            builtin_ids = await builtin_exclude_ids(client, builtins, account_id=account_id)
+        except AudienceUnknown:
+            log.warning("send_mass_message: built-in exclude list(s) %s unreadable — skipping "
+                        "broadcast account=%s", builtins, account_id)
+            return {"status": "error", "reason": "excluded_lists_unreadable"}
+        p = replace(p, excluded_user_lists=custom_excl, excl_set=p.excl_set | builtin_ids,
+                    recipients=[i for i in p.recipients if i not in builtin_ids])
 
     fence_attached = False
     auto_lid = None

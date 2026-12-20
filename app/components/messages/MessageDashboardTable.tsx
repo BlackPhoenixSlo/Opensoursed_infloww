@@ -92,9 +92,9 @@ export default function MessageDashboardTable({
         <tr key={`${r.account_id}:${r.fan_id}:${r.message_id}`} className={IF_TABLE.row}>
           <td className={IF_TABLE.td}><span className="line-clamp-1 break-all">{senderOf(r)}</span></td>
           <td className={IF_TABLE.td}>
-            <span className="flex min-w-0 items-center gap-2">
+            <span className="flex min-w-0 items-center gap-3">
               {acct && (
-                <span className="h-6 w-6 shrink-0 overflow-hidden rounded-full">
+                <span className="h-8 w-8 shrink-0 overflow-hidden rounded-full">
                   <AccountAvatarPicture account={acct} letters={1} initialClassName="text-[11px]" />
                 </span>
               )}

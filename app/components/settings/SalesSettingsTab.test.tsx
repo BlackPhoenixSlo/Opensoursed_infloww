@@ -22,7 +22,7 @@ const DEFAULTS = {
   exclude_welcome: false,
   exclude_of_fee: true,
   multi_employee_shift: false,
-  attribution: { messages: "shift", posts_tips: "shift", subscriptions_chatter_opt_in: false, converters_window_seconds: 3600 },
+  attribution: { messages: "sender", posts_tips: "shift", subscriptions_chatter_opt_in: false, converters_window_seconds: 3600 },
 };
 
 beforeEach(() => {
@@ -64,14 +64,27 @@ describe("SalesSettingsTab", () => {
       "Exclude welcome messages", "Exclude the 20% OnlyFans fee", "Multiple employees per shift",
     ]);
     expect(screen.getByText("Earnings types and attribution rules")).toBeInTheDocument();
-    expect(radioNames("Messages")).toEqual(["Shift schedule", "Message sender", "Converters"]);
-    expect(radioNames("Posts and Tips")).toEqual(["Shift schedule", "Converters"]);
+    expect(radioNames("Messages")).toEqual(["Message sender", "Shift schedule", "Last message sender"]);
+    expect(radioNames("Posts and Tips")).toEqual(["Shift schedule", "Last message sender"]);
     expect(screen.getAllByRole("radio")).toHaveLength(5);
     expect(screen.getByText("Subscriptions, Streams & Referrals")).toBeInTheDocument();
     expect(screen.getAllByRole("checkbox").map((c) => c.closest("label")?.textContent)).toEqual(["Opt in to chatters"]);
     expect(screen.queryByText(/not applied yet|is applied yet/i)).toBeNull();
     expect(screen.queryByText(/saved for your organization/i)).toBeNull();
     expect(screen.queryByText(/learn more/i)).toBeNull();
+  });
+
+  it("every toggle, rule group and option has a ? tip explaining it", async () => {
+    await mountLoaded();
+    const tips = screen.getAllByRole("img").map((el) => el.getAttribute("aria-label")).filter((l) => l?.startsWith("About "));
+    expect(tips).toEqual([
+      "About Exclude welcome messages", "About Exclude the 20% OnlyFans fee", "About Multiple employees per shift",
+      "About Messages", "About Message sender", "About Shift schedule", "About Last message sender",
+      "About Posts and Tips", "About Shift schedule", "About Last message sender",
+      "About Subscriptions, Streams & Referrals", "About Last message sender",
+    ]);
+    fireEvent.focus(screen.getByRole("img", { name: "About Message sender" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/sent the paid message \(PPV\).*Default/);
   });
 
   it("says under the radios that Shift schedule credits sales only while Time tracking is on", () => {
@@ -82,10 +95,10 @@ describe("SalesSettingsTab", () => {
     expect(save().closest('[data-settings="panel-header"]')).not.toBeNull();
   });
 
-  it("with an empty stored blob, only the OnlyFans fee toggle is on, both radios are Shift schedule, and Save sends the defaults", async () => {
+  it("with an empty stored blob, only the OnlyFans fee toggle is on, Messages is Message sender, Posts and Tips is Shift schedule, and Save sends the defaults", async () => {
     await mountLoaded();
     expect(switches().map(([, on]) => on)).toEqual(["false", "true", "false"]);
-    expect(checkedIn("Messages")).toEqual(["Shift schedule"]);
+    expect(checkedIn("Messages")).toEqual(["Message sender"]);
     expect(checkedIn("Posts and Tips")).toEqual(["Shift schedule"]);
     expect(screen.getByRole("checkbox", { name: "Opt in to chatters" })).not.toBeChecked();
     fireEvent.click(save());
@@ -109,23 +122,23 @@ describe("SalesSettingsTab", () => {
     expect(puts()[0].body).toEqual({ ...DEFAULTS, [key]: flipped });
   });
 
-  it("clicking Message sender then Save sends one PUT carrying every key with attribution.messages sender", async () => {
+  it("clicking Messages Shift schedule then Save sends one PUT carrying every key with attribution.messages shift", async () => {
     await mountLoaded();
-    fireEvent.click(screen.getByRole("radio", { name: "Message sender" }));
-    expect(checkedIn("Messages")).toEqual(["Message sender"]);
+    fireEvent.click(within(group("Messages")).getByRole("radio", { name: "Shift schedule" }));
+    expect(checkedIn("Messages")).toEqual(["Shift schedule"]);
     fireEvent.click(save());
 
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(puts()[0]).toEqual({
       method: "PUT",
       url: "/admin/settings/sales",
-      body: { ...DEFAULTS, attribution: { ...DEFAULTS.attribution, messages: "sender" } },
+      body: { ...DEFAULTS, attribution: { ...DEFAULTS.attribution, messages: "shift" } },
     });
   });
 
-  it("Posts and Tips Converters and the chatter opt-in are carried by Save", async () => {
+  it("Posts and Tips Last message sender and the chatter opt-in are carried by Save", async () => {
     await mountLoaded();
-    fireEvent.click(within(group("Posts and Tips")).getByRole("radio", { name: "Converters" }));
+    fireEvent.click(within(group("Posts and Tips")).getByRole("radio", { name: "Last message sender" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Opt in to chatters" }));
     fireEvent.click(save());
 
@@ -150,8 +163,8 @@ describe("SalesSettingsTab", () => {
     getReply = () => jsonRes({ tab: "sales", config: stored });
     await mountLoaded();
     expect(switches().map(([, on]) => on)).toEqual(["false", "true", "false"]);
-    expect(checkedIn("Messages")).toEqual(["Converters"]);
-    expect(checkedIn("Posts and Tips")).toEqual(["Converters"]);
+    expect(checkedIn("Messages")).toEqual(["Last message sender"]);
+    expect(checkedIn("Posts and Tips")).toEqual(["Last message sender"]);
     fireEvent.click(screen.getByRole("checkbox", { name: "Opt in to chatters" }));
     fireEvent.click(save());
 
@@ -179,10 +192,10 @@ describe("SalesSettingsTab", () => {
     });
   });
 
-  it("shows Converters' window as 1 hour 0 minutes by default with Infloww's wording", async () => {
+  it("shows Last message sender' window as 1 hour 0 minutes by default with Infloww's wording", async () => {
     await mountLoaded();
-    expect(screen.getByRole("spinbutton", { name: "Converters window hours" })).toHaveValue(1);
-    expect(screen.getByRole("spinbutton", { name: "Converters window minutes" })).toHaveValue(0);
+    expect(screen.getByRole("spinbutton", { name: "Last message sender window hours" })).toHaveValue(1);
+    expect(screen.getByRole("spinbutton", { name: "Last message sender window minutes" })).toHaveValue(0);
     expect(screen.getByText(/Sale is attributed to the last Chatter who messaged the fan within/)).toBeInTheDocument();
     expect(screen.getByText("No Chatter within 1 hour and 0 minutes: the sale stays unassigned.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Time tracking" })).toHaveAttribute("href", "/settings/time-tracking");
@@ -197,8 +210,8 @@ describe("SalesSettingsTab", () => {
 
   it("3 hours 30 minutes saves converters_window_seconds 12600; a stored window pre-fills both inputs", async () => {
     await mountLoaded();
-    fireEvent.change(screen.getByRole("spinbutton", { name: "Converters window hours" }), { target: { value: "3" } });
-    fireEvent.change(screen.getByRole("spinbutton", { name: "Converters window minutes" }), { target: { value: "30" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Last message sender window hours" }), { target: { value: "3" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Last message sender window minutes" }), { target: { value: "30" } });
     fireEvent.click(save());
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(puts()[0].body).toEqual({ ...DEFAULTS, attribution: { ...DEFAULTS.attribution, converters_window_seconds: 12600 } });
@@ -206,8 +219,8 @@ describe("SalesSettingsTab", () => {
     cleanup();
     getReply = () => jsonRes({ tab: "sales", config: { attribution: { converters_window_seconds: 999 * 3600 + 59 * 60 } } });
     await mountLoaded();
-    expect(screen.getByRole("spinbutton", { name: "Converters window hours" })).toHaveValue(999);
-    expect(screen.getByRole("spinbutton", { name: "Converters window minutes" })).toHaveValue(59);
+    expect(screen.getByRole("spinbutton", { name: "Last message sender window hours" })).toHaveValue(999);
+    expect(screen.getByRole("spinbutton", { name: "Last message sender window minutes" })).toHaveValue(59);
   });
 
   it("never saves a zero window: clearing the hours snaps to 1 hour, clearing the minutes to 1 minute; bounds clamp", () => {

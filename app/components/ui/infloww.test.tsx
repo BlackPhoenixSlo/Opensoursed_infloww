@@ -199,15 +199,6 @@ describe("buttons", () => {
     expect(a).toHaveAttribute("target", "_blank");
   });
 
-  it("IfLearn with no href is a disabled, not wired button that keeps the book and the M1 colour", () => {
-    render(<IfLearn />);
-    const b = screen.getByRole("button", { name: "Learn" });
-    expect(b).toBeDisabled();
-    expect(b).toHaveAttribute("title", "not wired");
-    expect(b).toHaveClass("text-accent", "disabled:opacity-50");
-    expect(b.querySelector("svg.lucide-book-open")).toBeInTheDocument();
-  });
-
   it("IfLearn with a tip opens it in a popover; Escape and an outside click close it", async () => {
     render(<><IfLearn tip="Posts on a schedule." /><p>outside</p></>);
     const b = screen.getByRole("button", { name: "Learn" });

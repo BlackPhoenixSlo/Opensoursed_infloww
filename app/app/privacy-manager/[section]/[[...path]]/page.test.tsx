@@ -69,25 +69,25 @@ describe("/privacy-manager/[section]/[[...path]]", () => {
     expect(container.querySelector("iframe")).toBeNull();
   });
 
-  it("a role denied OnlyFans Messages sees the denied panel on a Messages deep link, no frame", async () => {
-    granted = new Set(["/of-manager/home"]);
+  it("a role denied Privacy Messages sees the denied panel on a Messages deep link, no frame", async () => {
+    granted = new Set(["/privacy-manager/home", "/of-manager/messages"]);
     const el = (await Page(props("chat", ["state-thread"]))) as ReactElement;
     const { container } = renderWithProviders(<DeniedPageGate>{el}</DeniedPageGate>);
     expect(screen.getByText("Your role does not allow this page")).toBeInTheDocument();
     expect(container.querySelector("iframe")).toBeNull();
   });
 
-  it("a role granted OnlyFans Messages gets the frame on the same deep link", async () => {
-    granted = new Set(["/of-manager/messages"]);
+  it("a role granted Privacy Messages gets the frame on the same deep link", async () => {
+    granted = new Set(["/privacy-manager/chat"]);
     const el = (await Page(props("chat", ["state-thread"]))) as ReactElement;
     renderWithProviders(<DeniedPageGate>{el}</DeniedPageGate>);
     expect(screen.getByTitle("Messages: Chat: Thread")).toBeInTheDocument();
   });
 
   it.each([
-    [["/of-manager/settings"], false],
-    [["/of-manager/settings", "/of-manager/statements"], true],
-  ])("Settings > Refer shows referral earnings, so it needs Statements too: %j", async (pages, framed) => {
+    [["/privacy-manager/settings"], false],
+    [["/privacy-manager/settings", "/privacy-manager/myprivacy"], true],
+  ])("Settings > Refer shows referral earnings, so it needs Privacy Statements too: %j", async (pages, framed) => {
     granted = new Set(pages);
     pathname = "/privacy-manager/settings/refer";
     const el = (await Page(props("settings", ["refer"]))) as ReactElement;

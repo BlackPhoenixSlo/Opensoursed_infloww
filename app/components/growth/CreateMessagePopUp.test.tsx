@@ -68,7 +68,7 @@ function Host({ accountId, onClose }: { accountId: string; onClose: () => void }
   return <CreateMessage open={open} accountId={accountId} onClose={() => { setOpen(false); onClose(); }} />;
 }
 
-const QUICK = ["Mass all creators", "Priority all creators", "Priority creator mass", "Online fans"];
+const QUICK = ["Mass all creators", "Priority all creators", "Online fans"];
 const quickEntries = () => {
   const section = screen.queryByRole("region", { name: "Quick entries" });
   return section ? within(section).getAllByRole("button").map((b) => b.querySelector("span > span")?.textContent) : [];
@@ -436,12 +436,6 @@ describe("CreateMessage quick entries", () => {
     expect(queued()).toHaveLength(1);
     expect(queued()[0][1]).toMatchObject({ online_only: true });
     expect(queued()[0][2]).toMatchObject({ accountId: OF.id });
-  });
-
-  it("Priority creator mass opens the priority view for the Creator", async () => {
-    quick("Priority creator mass");
-    expect(typeBox()).toHaveTextContent("Priority mass message");
-    await waitFor(() => expect(postAs()).toHaveValue(OF.id));
   });
 
   it("Priority all creators opens the priority view with all models on and fans out one run per OF Creator", async () => {

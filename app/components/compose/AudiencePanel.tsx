@@ -5,6 +5,7 @@ import type { Dispatch } from "react";
 
 import type { FanList } from "@/components/audience/fanLists";
 import type { SmartList } from "@/hooks/useSmartLists";
+import { can } from "@/lib/platformTable";
 
 import { reachHint } from "./audienceReach";
 import type { MassAction, MassForm } from "./massMessageReducer";
@@ -44,6 +45,7 @@ export function AudiencePanel({
         onToggleInclude={(id) => dispatch({ type: "toggleInclude", id })}
         onToggleExclude={(id) => dispatch({ type: "toggleExclude", id })}
         showLists={!form.allModels}
+        systemExcludes={can(form.platform, "mass_message")}
         smart={form.allModels ? undefined : {
           lists: smartLists,
           include: form.smartInclude,

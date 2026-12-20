@@ -117,18 +117,16 @@ describe("ClockedHoursCard", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("shows Total by employee as the working view and the other three views Not wired", async () => {
+  it("omits the unwired view switcher buttons", async () => {
     render();
     await screen.findByRole("table");
-    expect(screen.getByRole("button", { name: "Total by employee" })).toHaveAttribute("aria-pressed", "true");
     for (const name of [
+      "Total by employee",
       "Total creators by day (daily) by employee",
       "Total by creator by employee",
       "By creator by day by employee",
     ]) {
-      const b = screen.getByRole("button", { name });
-      expect(b).toBeDisabled();
-      expect(b).toHaveAttribute("title", "not wired");
+      expect(screen.queryByRole("button", { name })).toBeNull();
     }
   });
 

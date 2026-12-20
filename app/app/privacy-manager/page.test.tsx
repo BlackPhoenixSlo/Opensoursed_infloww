@@ -38,11 +38,11 @@ describe("/privacy-manager", () => {
   });
 
   it.each([
-    ["a chatter granted only OnlyFans Messages", true, ["/of-manager/messages", "/messages-pro"], "/privacy-manager/chat"],
-    ["an employee granted Statements and Bank", false, ["/of-manager/bank", "/of-manager/statements"], "/privacy-manager/myprivacy"],
-    ["a role granted only Collections", true, ["/of-manager/collections"], "/privacy-manager/colecoes"],
-    ["a role granted only Notifications", true, ["/of-manager/notifications"], "/privacy-manager/creator-hub"],
-    ["a role granted Settings and Queue", false, ["/of-manager/settings", "/of-manager/queue"], "/privacy-manager/agendado"],
+    ["a chatter granted only Privacy Messages", true, ["/privacy-manager/chat", "/messages-pro"], "/privacy-manager/chat"],
+    ["an employee granted Statements and Bank", false, ["/privacy-manager/banco", "/privacy-manager/myprivacy"], "/privacy-manager/myprivacy"],
+    ["a role granted only Collections", true, ["/privacy-manager/colecoes"], "/privacy-manager/colecoes"],
+    ["a role granted only Notifications", true, ["/privacy-manager/creator-hub"], "/privacy-manager/creator-hub"],
+    ["a role granted Settings and Queue", false, ["/privacy-manager/settings", "/privacy-manager/agendado"], "/privacy-manager/agendado"],
   ])("%s lands on the first entry it allows", (_, chatter, pages, to) => {
     chatterOnly = chatter;
     granted = new Set(pages);

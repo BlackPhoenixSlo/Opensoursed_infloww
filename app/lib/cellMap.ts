@@ -793,14 +793,14 @@ async function settleReads<T>(cells: (string | null)[], controlCell: string | nu
   });
 }
 
-export async function withCellRead<T>(read: (cells: string[], token: string) => Promise<T>): Promise<T> {
+export async function withCellRead<T>(read: (cells: string[], token: string, m: CellMap) => Promise<T>): Promise<T> {
   const m = map && Date.now() < mapFreshUntil ? map : await refreshCellMap().catch((e: unknown) => {
     if (map && cellIsDown(e)) return map;
     throw e;
   });
   const token = cellToken(m);
   const cells = [...new Set(m.accounts.map((a) => a.cell))].sort((a, b) => a.localeCompare(b));
-  const result = await read(cells, token);
+  const result = await read(cells, token, m);
   if (cellScopeToken() !== token) throw new Error("Cell map changed during read");
   return result;
 }

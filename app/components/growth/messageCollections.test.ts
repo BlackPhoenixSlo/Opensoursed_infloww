@@ -19,7 +19,7 @@ import { ppvLabel } from "@/components/compose/MessageCard";
 import { WithEditorSave } from "@/test-utils";
 
 import LifecycleMessageEditor from "./LifecycleMessageEditor";
-import { FirstMessageField } from "./MessageCollectionsCard";
+import { FirstMessageField, MessageCollections } from "./MessageCollectionsCard";
 import { buildPayload, initLifecycle, lifecycleIssues, lifecycleReducer, type LifecycleAction } from "./lifecycleForm";
 import {
   MAX_COLLECTIONS, collectionName, collectionsReducer, type CollectionAction, type Collections,
@@ -254,5 +254,20 @@ describe("the lifecycle Message card: collections + one trigger-level Media & pr
     await mount();
     expect(sidebar().className).toContain("max-md:flex-row");
     expect(sidebar().closest("[data-collections]")?.className).toContain("max-md:flex-col");
+  });
+});
+
+describe("MessageCollections single fixed collection", () => {
+  afterEach(cleanup);
+  it("shows a lone collection with no add handler as a label, not a dead button", () => {
+    render(createElement(MessageCollections, { count: 1, selected: 0, onSelect: () => {}, children: null }));
+    expect(screen.queryByRole("button", { name: "Collection1" })).toBeNull();
+    expect(within(screen.getByRole("list", { name: "Collection" })).getByText("Collection1")).toHaveAttribute("aria-current", "true");
+  });
+  it("keeps collections clickable when more can be added", () => {
+    const onSelect = vi.fn();
+    render(createElement(MessageCollections, { count: 2, selected: 0, onSelect, onAdd: () => {}, children: null }));
+    fireEvent.click(screen.getByRole("button", { name: "Collection2" }));
+    expect(onSelect).toHaveBeenCalledWith(1);
   });
 });

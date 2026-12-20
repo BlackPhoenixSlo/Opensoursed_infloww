@@ -3,8 +3,8 @@ import { ChevronLeft } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { GateNoteText, RetryLoad, type GateNote } from "@/components/settings/StickySaveBar";
-import { IF_BTN } from "@/components/settings/ifButton";
 import { IfSelect } from "@/components/ui/infloww";
+import { InfoTip } from "@/components/ui/InfoTip";
 
 export { IF_BTN, IF_BTN_PRIMARY } from "@/components/settings/ifButton";
 
@@ -58,12 +58,15 @@ export function Section({ title, children }: { title?: string; children: ReactNo
   );
 }
 
-export function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
+export function Field({ label, htmlFor, tip, children }: {
+  label: string; htmlFor?: string; tip?: string; children: ReactNode;
+}) {
   return (
     <div className="mb-[var(--if-field-gap)]">
-      <label htmlFor={htmlFor} className="block mb-[var(--if-label-gap)] text-[length:var(--if-fs)] text-[var(--if-fg-3)] [html[data-theme=light]_&]:text-[var(--if-fg-2)]">
-        {label}
-      </label>
+      <div className="flex items-center gap-1.5 mb-[var(--if-label-gap)] text-[length:var(--if-fs)] text-[var(--if-fg-3)] [html[data-theme=light]_&]:text-[var(--if-fg-2)]">
+        <label htmlFor={htmlFor}>{label}</label>
+        {tip && <InfoTip text={tip} label={`About ${label}`} />}
+      </div>
       {children}
     </div>
   );
@@ -94,7 +97,7 @@ export function FieldSelect<T extends string>({
   ...props
 }: {
   value: T;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; tip?: string }[];
   onChange: (value: T) => void;
   id?: string;
   disabled?: boolean;
@@ -117,7 +120,7 @@ export function RadioGroup<T extends string>({
 }: {
   name: string;
   value: T;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; tip?: string }[];
   onChange: (value: T) => void;
   rowClassName: string;
   className?: string;
@@ -125,41 +128,49 @@ export function RadioGroup<T extends string>({
 }) {
   return (
     <div role="radiogroup" aria-label={ariaLabel} className={className}>
-      {options.map((o) => (
-        <label key={o.value} className={rowClassName}>
-          <input
-            type="radio"
-            name={name}
-            value={o.value}
-            checked={value === o.value}
-            onChange={() => onChange(o.value)}
-            className={RADIO}
-          />
-          {o.label}
-        </label>
-      ))}
+      {options.map((o) => {
+        const row = (
+          <label key={o.value} className={rowClassName}>
+            <input
+              type="radio"
+              name={name}
+              value={o.value}
+              checked={value === o.value}
+              onChange={() => onChange(o.value)}
+              className={RADIO}
+            />
+            {o.label}
+          </label>
+        );
+        return o.tip ? (
+          <span key={o.value} className="inline-flex items-center gap-1.5">
+            {row}
+            <InfoTip text={o.tip} label={`About ${o.label}`} />
+          </span>
+        ) : row;
+      })}
     </div>
   );
 }
 
-export function ToggleRow(
-  props: { title: string; description?: string } & (
-    | { checked: boolean; onChange: (next: boolean) => void; notWired?: never }
-    | { notWired: true; checked?: never; onChange?: never }
-  ),
-) {
-  const { title, description } = props;
+export function ToggleRow({
+  title,
+  description,
+  checked,
+  onChange,
+}: {
+  title: string;
+  description?: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
   return (
     <div className="h-[var(--if-toggle-h)] px-[var(--if-row-px)] mb-3 flex items-center gap-4 rounded-[var(--if-toggle-radius)] border border-[var(--if-line)]">
       <div className="min-w-0 flex-1">
         <div className="text-[length:var(--if-fs)] text-[var(--if-fg)]">{title}</div>
         {description && <div className="text-[length:var(--if-fs-sm)] text-[var(--if-fg-3)]">{description}</div>}
       </div>
-      {props.notWired ? (
-        <Switch checked={false} label={title} title="not wired" />
-      ) : (
-        <Switch checked={props.checked} label={title} onChange={props.onChange} />
-      )}
+      <Switch checked={checked} label={title} onChange={onChange} />
     </div>
   );
 }
@@ -198,14 +209,6 @@ export function Card({
       )}
       {children}
     </div>
-  );
-}
-
-export function NotWired({ label }: { label: string }) {
-  return (
-    <button type="button" disabled title="not wired" className={IF_BTN}>
-      {label}
-    </button>
   );
 }
 

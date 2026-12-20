@@ -786,7 +786,7 @@ describe("FanList", () => {
     expect(screen.queryByText("Pin folders to chat sidebar")).not.toBeInTheDocument();
   });
 
-  it("Owe reply is the chip after All, its count shown before and while it is on, and there is no \"+\"", async () => {
+  it("Owe reply follows the Infloww chips, its count shown before and while it is on, and there is no \"+\"", async () => {
     const excluded = {
       withUser: { ...FAN_FOUR, avatar: null, badgeExcluded: true },
       lastMessage: { id: 800000004, text: "Hello from Fixture Fan Four", fromUser: FAN_FOUR, createdAt: ago(63) },
@@ -798,7 +798,8 @@ describe("FanList", () => {
     renderFanList();
     await rowOf("Fixture Fan Three");
     const chips = within(screen.getByRole("group", { name: "Fan List filters" })).getAllByRole("button");
-    expect(chips.slice(0, 2).map((b) => b.textContent)).toEqual(["All", "Owe reply 2"]);
+    expect(chips[0].textContent).toBe("All");
+    expect(chips.map((b) => b.textContent)).toContain("Owe reply 2");
     expect(screen.queryByRole("button", { name: "Inflowwww extras" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Owe reply 2" }));
@@ -1003,7 +1004,7 @@ describe("FanList", () => {
     await rowOf("Fixture Fan Three");
 
     const chips = within(screen.getByRole("group", { name: "Fan List filters" })).getAllByRole("button");
-    expect(chips.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["All", "Owe reply", "Unread 2"]);
+    expect(chips.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["All", "Unread 2", "Owe reply"]);
     expect(within(filterRow()).queryByRole("button", { name: "Pin lists as chips" })).toBeNull();
     expect(relayGet.mock.calls.filter(([path]) => path.startsWith("/api/of/v2/chats/folders"))).toEqual([]);
   });
@@ -1048,7 +1049,7 @@ describe("FanList", () => {
     serveChats([]);
     renderFanList();
     const chips = within(await screen.findByRole("group", { name: "Fan List filters" })).getAllByRole("button");
-    expect(chips.map((b) => (b.textContent ?? "").replace(/\s*\d+$/, ""))).toEqual(["All", "Owe reply", "Unread"]);
+    expect(chips.map((b) => (b.textContent ?? "").replace(/\s*\d+$/, ""))).toEqual(["All", "Unread", "Owe reply"]);
   });
 
   it("a failed inbox read keeps its line through a no-data retry instead of flickering back to the skeleton", async () => {
@@ -1095,7 +1096,7 @@ describe("FanList", () => {
     renderFanList({}, { allPlatforms: true });
     const chipRow = await screen.findByRole("group", { name: "Fan List filters" });
     await vi.waitFor(() => expect(within(chipRow).getAllByRole("button").map((b) => (b.textContent ?? "").replace(/\s*\d+$/, "")))
-      .toEqual(["All", "Owe reply", "Unread"]));
+      .toEqual(["All", "Unread", "Owe reply"]));
 
     cleanup();
     resetComposerHarness();
@@ -1108,7 +1109,6 @@ describe("FanList", () => {
     await vi.waitFor(() => expect(queryClient.getQueryState(["accounts", "anon"])?.status).toBe("success"));
     await settled();
     for (const name of ["Pinned", "With Tips", "Priority"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
-    expect(within(header()).getByRole("button", { name: "Gallery" })).toBeInTheDocument();
   });
 
   it("in Combined Messages Pro All Models, With Tips and Pinned send no Fansly read and show no Fansly row; OnlyFans rows still load", async () => {
@@ -1277,7 +1277,7 @@ describe("FanList", () => {
     await rowOf("Fixture Fan Three");
     expect(within(header()).getByRole("heading")).toHaveTextContent(/^Test Creator$/);
     expect(header()).toHaveTextContent(/^Test Creator$/);
-    expect(within(header()).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Gallery", "Search", "Create message"]);
+    expect(within(header()).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Search", "Create message"]);
 
     cleanup();
     scopeKind = "all";
@@ -1288,39 +1288,7 @@ describe("FanList", () => {
     expect(header()).toHaveTextContent(/^All Models$/);
   });
 
-  it("the header's gallery is disabled with no Fan open, and with one open opens that Fan's Chat gallery, asking the relay for nothing until clicked (ticket 138)", async () => {
-    const user = userEvent.setup();
-    serveChats(CHATS);
-    renderFanList();
-    await rowOf("Fixture Fan Three");
-    const gallery = within(header()).getByRole("button", { name: "Gallery" });
-    expect(gallery).toBeDisabled();
-    expect(tooltipOf(gallery)).toBe("Open a conversation to browse its media");
-    await user.click(gallery);
-    expect(screen.queryByRole("dialog", { name: "Chat gallery" })).not.toBeInTheDocument();
-
-    cleanup();
-    resetComposerHarness();
-    vi.stubGlobal("IntersectionObserver", observerStub);
-    serveChats(CHATS);
-    routeRelay(`/api/of/v2/chats/${FANS[1].id}/media?`, () => ({ list: [], hasMore: false }));
-    const selected: FanListSelection = { accountId: ACCOUNT_ID, fanId: FANS[1].id, chat: CHATS[1] };
-    renderFanList({ selected });
-    await rowOf("Fixture Fan Three");
-    const requested = () => [...new Set([...relayGet.mock.calls, ...relayPost.mock.calls].map(([path]) => path))].sort();
-    await vi.waitFor(() => expect(requested()).toEqual(LOAD_URLS));
-    const open = within(header()).getByRole("button", { name: "Gallery" });
-    expect(open).toBeEnabled();
-    expect(tooltipOf(open)).toBe("Chat gallery");
-    await user.click(open);
-    expect(await screen.findByRole("dialog", { name: "Chat gallery" })).toBeInTheDocument();
-    await vi.waitFor(() => expect(relayGet.mock.calls
-      .filter(([path]) => path.startsWith(`/api/of/v2/chats/${FANS[1].id}/media?`))
-      .map((call) => ((call as unknown[])[1] as { accountId?: string } | undefined)?.accountId)).toEqual([ACCOUNT_ID]));
-  });
-
-  it("on a Fansly Creator the header has no Gallery, with or without a Fan open", async () => {
-    ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fansly" }];
+  it("the header has no Gallery, with or without a Fan open; Chat gallery lives in the Chat header", async () => {
     serveChats(CHATS);
     renderFanList();
     await rowOf("Fixture Fan Three");
@@ -1334,31 +1302,6 @@ describe("FanList", () => {
     await rowOf("Fixture Fan Three");
     expect(within(header()).queryByRole("button", { name: "Gallery" })).toBeNull();
     expect(within(header()).getByRole("button", { name: "Search" })).toBeInTheDocument();
-  });
-
-  it("the header's Chat gallery stays on the Fan it was opened for when the open Fan changes or closes (ticket 138)", async () => {
-    const user = userEvent.setup();
-    serveChats(CHATS);
-    for (const fan of [FANS[1], FANS[2]]) routeRelay(`/api/of/v2/chats/${fan.id}/media?`, () => ({ list: [], hasMore: false }));
-    const fanA: FanListSelection = { accountId: ACCOUNT_ID, fanId: FANS[1].id, chat: CHATS[1] };
-    const fanB: FanListSelection = { accountId: ACCOUNT_ID, fanId: FANS[2].id, chat: CHATS[2] };
-    const { rerender } = renderFanList({ selected: fanA });
-    await rowOf("Fixture Fan Three");
-    await user.click(within(header()).getByRole("button", { name: "Gallery" }));
-    expect(screen.getByRole("dialog", { name: "Chat gallery" })).toBeInTheDocument();
-    const mediaOf = (fan: (typeof FANS)[number]) =>
-      relayGet.mock.calls.filter(([path]) => path.startsWith(`/api/of/v2/chats/${fan.id}/media?`));
-    await vi.waitFor(() => expect(mediaOf(FANS[1])).toHaveLength(1));
-
-    rerender(<FanList selected={fanB} onSelect={vi.fn()} />);
-    rerender(<FanList selected={null} onSelect={vi.fn()} />);
-    expect(screen.getByRole("dialog", { name: "Chat gallery" })).toBeInTheDocument();
-    expect(mediaOf(FANS[1])).toHaveLength(1);
-    rerender(<FanList selected={fanB} onSelect={vi.fn()} />);
-    await rowOf("Fixture Fan Three");
-    expect(screen.getByRole("dialog", { name: "Chat gallery" })).toBeInTheDocument();
-    expect(mediaOf(FANS[1])).toHaveLength(1);
-    expect(mediaOf(FANS[2])).toEqual([]);
   });
 
   it("the search icon opens the input row with focus in it, typing narrows the rows by name, and Escape closes the row", async () => {

@@ -33,6 +33,7 @@ IN, OUT = "2026-12-12 08:00:00", "2026-12-12 16:00:00"
 WINDOW = "from=2026-12-10&to=2026-12-15"
 TT = json.dumps({"enabled": True, "clock_in_reminder": False, "auto_clock_out_minutes": 10,
                  "role_ids": ["owner", "chatter"]})
+SHIFT_SALES = json.dumps({"attribution": {"messages": "shift"}})
 _TMP = Path(tempfile.mkdtemp(prefix="cell-shift-"))
 atexit.register(shutil.rmtree, _TMP, True)
 
@@ -83,6 +84,8 @@ def _seed_control(path: str) -> None:
                    " (7, 'Ana', 1, '2026-01-01', 'u1')")
         db.execute("INSERT INTO settings_versions (user_id, tab, effective_from, config_json, created_at) VALUES"
                    " ('u1', 'time-tracking', '1970-01-01 00:00:00', ?, '2026-01-01')", (TT,))
+        db.execute("INSERT INTO settings_versions (user_id, tab, effective_from, config_json, created_at) VALUES"
+                   " ('u1', 'sales', '1970-01-01 00:00:00', ?, '2026-01-01')", (SHIFT_SALES,))
 
 
 def _clock(path: str, n: int) -> None:
@@ -399,7 +402,7 @@ def case_shift_sale_on_data_cell_credits_clocked_in_chatter() -> None:
                             " VALUES ('Ana', 1, ?, '2026-01-01')", (owner,)).lastrowid
             c.execute("INSERT INTO user_settings (user_id, tab, config_json, updated_at)"
                       " VALUES (?, 'time-tracking', ?, '2026-01-01')", (owner, TT))
-            for tab, cfg in (("time-tracking", TT), ("sales", json.dumps({"exclude_of_fee": False}))):
+            for tab, cfg in (("time-tracking", TT), ("sales", json.dumps({"exclude_of_fee": False, "attribution": {"messages": "shift"}}))):
                 c.execute("INSERT INTO settings_versions (user_id, tab, effective_from, config_json, created_at)"
                           " VALUES (?, ?, '1970-01-01 00:00:00', ?, '2026-01-01')", (owner, tab, cfg))
             ev = c.execute("INSERT INTO clock_events (agency_user_id, employee_id, account_id, in_utc, out_utc,"

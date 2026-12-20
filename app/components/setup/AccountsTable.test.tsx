@@ -77,7 +77,7 @@ describe("AccountsTable delete — full per-account cache eviction", () => {
     client.setQueryData(["of-user", "acct-del", "fan1"], "del-ofuser");
     client.setQueryData(["fan", "acct-del", 12345], "del-fan");
 
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
 
     await waitFor(() =>
       expect(screen.getAllByRole("button", { name: /^More actions for / })).toHaveLength(2),
@@ -138,7 +138,7 @@ describe("AccountsTable — a paused account says it is paused", () => {
       return Promise.resolve({});
     });
 
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
 
     await waitFor(() =>
       expect(screen.getByText("automations paused")).toBeInTheDocument(),
@@ -161,7 +161,7 @@ describe("AccountsTable — a paused account says it is paused", () => {
       return Promise.resolve({});
     });
 
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
 
     const badge = await screen.findByText("automations paused");
     expect(badge.closest("[title]")).toHaveAttribute("title", expect.stringMatching(/2FA code.*Browserbase login/));
@@ -185,7 +185,7 @@ describe("AccountsTable — a paused account says it is paused", () => {
       return Promise.resolve({});
     });
 
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
 
     await waitFor(() =>
       expect(screen.getAllByRole("button", { name: /^More actions for / })).toHaveLength(1),
@@ -216,7 +216,7 @@ describe("AccountsTable Creator avatar — no Display image picked", () => {
 
   it("does not ask OF for a Fansly row's avatar", async () => {
     serve([{ id: "acct-fy", nickname: "Fiona", platform: "fansly" }]);
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await screen.findAllByText("Fiona");
     expect(relayGet.mock.calls.map(([p]) => p)).not.toContain("/api/of/v2/users/me");
   });
@@ -263,6 +263,9 @@ describe("AccountsTable reads the Platform row", () => {
     expect(oscarCell.querySelector("svg")).not.toBeNull();
     expect(oscarCell.querySelector('[data-testid^="platform-logo-"]')).toBeNull();
 
+    for (const who of ["Fiona", "Oscar"]) {
+      expect(within(row(who)).getByRole("button", { name: "Link creator account" }).querySelector("svg.lucide-plus")).not.toBeNull();
+    }
     fireEvent.click(within(row("Fiona")).getByRole("button", { name: "Link creator account" }));
     expect(onLink).toHaveBeenLastCalledWith("fansly", "fy-1");
     fireEvent.click(within(row("Oscar")).getByRole("button", { name: "Link creator account" }));
@@ -287,7 +290,7 @@ describe("AccountsTable — watcher accounts", () => {
       [{ id: "acct-a", nickname: "Ana", has_session: true, is_active: true }, { id: "acct-b", nickname: "Bea", has_session: true, is_active: true }],
       [W],
     );
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     const row = await screen.findByTestId("accounts-watcher-row");
     expect(row).not.toHaveClass("opacity-50");
     expect(within(row).getByText("watcher")).toBeInTheDocument();
@@ -310,7 +313,7 @@ describe("AccountsTable — watcher accounts", () => {
   it("Rename patches the watcher's nickname", async () => {
     serve([], [W]);
     relayPatch.mockResolvedValue({ ok: true });
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await screen.findByTestId("accounts-watcher-row");
     pick("Company Account", "Rename");
     const input = screen.getByRole("textbox", { name: "Rename Company Account" });
@@ -321,7 +324,7 @@ describe("AccountsTable — watcher accounts", () => {
 
   it("Delete says the watcher stops reading", async () => {
     serve([], [W]);
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await screen.findByTestId("accounts-watcher-row");
     pick("Company Account", "Delete");
     expect(await screen.findByText("This watcher account stops reading your Creators.")).toBeInTheDocument();
@@ -329,7 +332,7 @@ describe("AccountsTable — watcher accounts", () => {
 
   it("a lone watcher is a row, not the empty table; no session reads —", async () => {
     serve([], [{ id: "acct-w", nickname: null, name: "Company Account", has_session: false, role: "watcher" }]);
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     const row = await screen.findByTestId("accounts-watcher-row");
     expect(row).toHaveTextContent("acct-w");
     expect(within(row).getByText("—")).toBeInTheDocument();
@@ -343,7 +346,7 @@ describe("AccountsTable — watcher accounts", () => {
 
   it("an older relay without `watchers` lists none", async () => {
     serve([{ id: "acct-a", nickname: "Ana", has_session: true, is_active: true }]);
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await screen.findAllByText("Ana");
     expect(screen.queryByTestId("accounts-watcher-row")).not.toBeInTheDocument();
   });
@@ -381,7 +384,7 @@ describe("AccountsTable — deactivate / activate a creator", () => {
 
   it("confirms, then posts active:false for an active creator", async () => {
     serve();
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await screen.findAllByText("Onna");
     pick("Onna", "Deactivate");
     expect(screen.getByText(/Fees still apply/)).toBeInTheDocument();
@@ -392,7 +395,7 @@ describe("AccountsTable — deactivate / activate a creator", () => {
 
   it("keeps the deactivated row, chips it, and offers Activate", async () => {
     serve();
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await screen.findAllByText("Offie");
     expect(screen.getAllByText("Deactivated", { selector: "span" }).length).toBeGreaterThan(0);
     pick("Offie", "Activate");
@@ -416,7 +419,7 @@ describe("AccountsTable — deactivate / activate a creator", () => {
       if (path.startsWith("/health")) return Promise.resolve({ ok: true, accounts: [] });
       return Promise.resolve({});
     });
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await screen.findAllByText("Onna");
     expect(screen.getAllByText("proxy unreachable")).toHaveLength(1);
     expect(screen.getAllByText("proxy refusing")).toHaveLength(1);
@@ -424,7 +427,7 @@ describe("AccountsTable — deactivate / activate a creator", () => {
 
   it("filters on Account status", async () => {
     serve();
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await screen.findAllByText("Offie");
     const status = screen.getByRole("combobox", { name: "Account status" });
     fireEvent.change(status, { target: { value: "Deactivated" } });
@@ -453,7 +456,7 @@ describe("AccountsTable — paging", () => {
       if (path.startsWith("/health")) return Promise.resolve({ ok: true, accounts: [] });
       return Promise.resolve({});
     });
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await screen.findAllByText("Model 01");
 
     toPage2();
@@ -517,7 +520,7 @@ describe("AccountsTable — Finish setup", () => {
       return Promise.resolve({});
     });
     relayPut.mockImplementation((_p: string, body: unknown) => Promise.resolve({ tab: "account", config: body }));
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     const finish = await screen.findAllByRole("button", { name: "Finish setup" });
     expect(finish).toHaveLength(1);
     fireEvent.click(finish[0]);
@@ -545,7 +548,7 @@ describe("AccountsTable modals — Escape", () => {
 
   it("Change proxy over Edit account details: Escape closes Change proxy only", async () => {
     serve();
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     await screen.findByRole("dialog", { name: "Edit account details" });
     const change = screen.getByRole("button", { name: "Change" });
@@ -561,7 +564,7 @@ describe("AccountsTable modals — Escape", () => {
 
   it("Escape on the Delete modal's step 2 closes it and deletes nothing", async () => {
     serve();
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await screen.findAllByText("Onna");
     pick("Onna", "Delete");
     fireEvent.click(screen.getByRole("button", { name: "Delete creator" }));
@@ -995,7 +998,7 @@ describe("AccountsTable — the Translation switch", () => {
       [{ id: "acct-off", nickname: "Off" }, { id: "acct-on", nickname: "On", translate: true }],
       [{ id: "acct-w", nickname: "Watcher", role: "watcher", has_session: true }],
     );
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await waitFor(() => expect(sw("Off")).toBeInTheDocument());
     expect(sw("Off")).toHaveAttribute("aria-checked", "false");
     expect(sw("On")).toHaveAttribute("aria-checked", "true");
@@ -1011,7 +1014,7 @@ describe("AccountsTable — the Translation switch", () => {
       return Promise.resolve({ ok: true });
     });
     client.setQueryData([...APPLIED_SETTINGS_KEY, "p1", "acct-a"], { messaging: { ai_translation: false } });
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await waitFor(() => expect(sw("Alpha")).toBeEnabled());
     fireEvent.click(sw("Alpha"));
     await waitFor(() => expect(relayPatch).toHaveBeenCalledWith("/admin/accounts/acct-a", { translate: true }));
@@ -1022,7 +1025,7 @@ describe("AccountsTable — the Translation switch", () => {
   it("is read-only for a chatter session", async () => {
     chatterSession = true;
     serve([{ id: "acct-a", nickname: "Alpha", translate: true }]);
-    render(<AccountsTable />, { wrapper });
+    render(<AccountsTable onLink={vi.fn()} />, { wrapper });
     await waitFor(() => expect(sw("Alpha")).toBeDisabled());
     expect(sw("Alpha")).toHaveAttribute("aria-checked", "true");
     fireEvent.click(sw("Alpha"));

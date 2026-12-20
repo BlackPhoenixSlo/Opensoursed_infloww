@@ -1,41 +1,24 @@
 "use client";
 
 
+import { useId } from "react";
 import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 
 import { DASH, PRE_LEDGER_HINT, coverageText, money, share } from "@/components/growth/linkMetrics";
+import {
+  summarizeShareReport,
+  type ShareReportData,
+  type ShareReportRow,
+} from "@/components/growth/shareReportMetrics";
 import { EmptyState } from "@/components/ui/infloww";
 import { cn } from "@/lib/utils";
-
-type Row = {
-  name: string;
-  created_at: string | null;
-  claims?: number | null;
-  clicks?: number | null;
-  subscribers?: number | null;
-  earnings_cents?: number | null;
-  fans_who_spent?: number | null;
-  fans_counted?: number | null;
-  pre_ledger?: boolean;
-  coverage?: { since: string | null; incomplete: boolean };
-};
-
-type Report = {
-  name: string;
-  kind: "trial" | "campaign";
-  include_earnings: boolean;
-  updated_at: string | null;
-  expires_at: string;
-  ready: boolean;
-  links: Row[];
-};
 
 class Gone extends Error {
   constructor(readonly status: number) { super(String(status)); }
 }
 
-async function load(key: string): Promise<Report> {
+async function load(key: string): Promise<ShareReportData> {
   const r = await fetch(`/share/${encodeURIComponent(key)}/data`, { credentials: "omit", cache: "no-store" });
   if (!r.ok) throw new Gone(r.status);
   return r.json();
@@ -45,10 +28,11 @@ const TH = "px-3 py-2 text-left font-medium text-fg-dim whitespace-nowrap";
 const TD = "px-3 py-2 border-t border-border whitespace-nowrap tabular-nums";
 const count = (n: number | null | undefined) => (n == null ? DASH : n.toLocaleString());
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : DASH);
-const coverageNote = (links: Row[]) => coverageText(links.find((l) => l.coverage)?.coverage, day);
+const coverageNote = (links: ShareReportRow[]) => coverageText(links.find((l) => l.coverage)?.coverage, day);
 
 export default function ShareReport() {
   const key = (usePathname() ?? "").split("/")[2] ?? "";
+  const overviewId = useId();
   const q = useQuery({ queryKey: ["share-report", key], queryFn: () => load(key), enabled: !!key, retry: false });
 
   if (q.isLoading) return <Shell><p className="text-fg-dim">Loading…</p></Shell>;
@@ -76,13 +60,41 @@ export default function ShareReport() {
       </Shell>
     );
   }
+  const kpis = summarizeShareReport(d);
   return (
     <Shell>
       <h1 className="text-lg font-semibold">{d.name}</h1>
       <p className="mt-1 text-sm text-fg-dim">
         {trial ? "Free trial links" : "Tracking links"} · Updated {day(d.updated_at)} · Expires {day(d.expires_at)}
       </p>
-      <div className="mt-4 overflow-x-auto">
+      <section aria-labelledby={overviewId} className="mt-6">
+        <h2 id={overviewId} className="text-base font-semibold">Overview</h2>
+        <ul
+          aria-label="Overview metrics"
+          className={cn(
+            "mt-3 grid gap-3",
+            kpis.length > 2 ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5" : "grid-cols-2 sm:max-w-md",
+          )}
+        >
+          {kpis.map((kpi) => (
+            <li
+              key={kpi.key}
+              className="rounded-xl border border-border bg-bg-elev-1 p-4"
+            >
+              <div role="group" aria-label={kpi.label} className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-fg-dim">{kpi.label}</span>
+                <span
+                  title={kpi.valueTitle}
+                  className="text-2xl font-semibold tabular-nums tracking-tight text-fg"
+                >
+                  {kpi.value}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <div className="mt-6 overflow-x-auto">
         <table className="w-full border-collapse text-sm" aria-label="Links">
           <thead>
             <tr>

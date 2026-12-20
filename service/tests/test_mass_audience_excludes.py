@@ -52,12 +52,17 @@ class FakeOF:
         self.members: dict[int, set[int]] = {}
         self.subs: list[int] = []
         self.follows: list[int] = []
+        self.follows_read: str | None = None
         self._next_lid = 8000
 
     def subscribers(self, type: str = "active", limit: int = 100, offset: int = 0):
         return [{"id": i} for i in self.subs[offset:offset + limit]]
 
     def following(self, type: str = "active", limit: int = 100, offset: int = 0):
+        if self.follows_read == "raise":
+            raise RuntimeError("following read failed")
+        if self.follows_read == "cut":
+            return {"list": [], "hasMore": True}
         return [{"id": i} for i in self.follows[offset:offset + limit]]
 
     def get_lists(self, limit: int = 100, offset: int = 0):
@@ -90,6 +95,10 @@ class FakeOF:
     def send_mass_message(self, text, **kw):
         self.sent.append({"text": text, **kw})
         return {"id": 9191}
+
+    def schedule_mass_message(self, text, **kw):
+        self.sent.append({"text": text, "scheduled": True, **kw})
+        return {"id": 9292}
 
 
 class _Patch:
@@ -1493,6 +1502,103 @@ async def case_send_mass_message_excludes_builtin_fans_and_following():
         )
     assert res_empty["status"] == "skipped" and res_empty["reason"] == "audience_empty", res_empty
     assert fake_same.sent == [], fake_same.sent
+
+
+def _payload(**kw) -> dict:
+    return {"exclude_replied_hours": 0, "exclude_inbound_hours": 0, **kw}
+
+
+async def _queue_status(fake: FakeOF, aid: str, **kw) -> int | None:
+    with _Patch(aid, fake):
+        try:
+            await mass_queue_api.of_send_or_schedule_mass(None, mass_queue_api._MassScheduleBody(text="t", **kw))
+        except HTTPException as e:
+            return e.status_code
+    return None
+
+
+async def case_unreadable_builtin_exclude_never_sends():
+    aid = "acc_builtin_excl_unreadable"
+    await _seed_account(aid)
+    for mode in ("raise", "cut"):
+        for lists in (["fans"], ["501"]):
+            fake = FakeOF()
+            fake.subs, fake.follows, fake.follows_read = [10, 20], [20], mode
+            fake.members[501] = {10, 20}
+            assert await _queue_status(fake, aid, user_lists=lists, excluded_user_lists=["following"]) == 422
+            assert fake.sent == [], (mode, lists, fake.sent)
+
+            fake = FakeOF()
+            fake.subs, fake.follows, fake.follows_read = [10, 20], [20], mode
+            fake.members[501] = {10, 20}
+            with _Patch(aid, fake):
+                res = await send_mass_message.run(
+                    aid, _payload(text="t", user_lists=lists, excluded_user_lists=["following"]), run_id=0)
+            assert res == {"status": "error", "reason": "excluded_lists_unreadable"}, (mode, lists, res)
+            assert fake.sent == [], (mode, lists, fake.sent)
+
+
+async def case_explicit_ids_left_after_builtin_split_still_drop_custom_excludes():
+    aid = "acc_builtin_excl_f2"
+    await _seed_account(aid)
+    fake = FakeOF()
+    fake.subs = [30]
+    fake.members[501] = {20}
+    assert await _queue_status(fake, aid, user_ids=[10, 20, 30], user_lists=["fans"],
+                               excluded_user_lists=["fans", "501"]) is None
+    (sent,) = fake.sent
+    assert sent["included_users"] == [10] and sent["user_lists"] == [], sent
+    assert sent["excluded_user_lists"] == ["501"], sent
+
+    fake = FakeOF()
+    fake.subs = [30]
+    fake.members[501] = {20}
+    with _Patch(aid, fake):
+        res = await send_mass_message.run(aid, _payload(
+            text="t", included_users=[10, 20, 30], user_lists=["fans"], excluded_user_lists=["fans", 501]), run_id=0)
+    assert res.get("mass_run_id"), res
+    (sent,) = fake.sent
+    assert sent["included_users"] == [10] and sent["user_lists"] == [], sent
+    assert sent["excluded_user_lists"] == [501], sent
+
+
+async def case_later_send_with_builtin_exclude_on_a_list_is_refused():
+    aid = "acc_builtin_excl_later"
+    await _seed_account(aid)
+    for later in ({"scheduled_date": (NOW + timedelta(days=1)).isoformat() + "+00:00"}, {"save_for_later": True}):
+        fake = FakeOF()
+        fake.subs, fake.members[501] = [10], {10, 20}
+        assert await _queue_status(fake, aid, user_lists=["501"], excluded_user_lists=["fans"], **later) == 422
+        assert fake.sent == [] and fake.lists == {}, (later, fake.sent, fake.lists)
+
+
+async def case_dry_run_fans_minus_fans_is_audience_empty():
+    aid = "acc_builtin_excl_dry"
+    await _seed_account(aid)
+    fake = FakeOF()
+    fake.subs = [10]
+    with _Patch(aid, fake):
+        res = await send_mass_message.run(
+            aid, _payload(text="t", user_lists=["fans"], excluded_user_lists=["fans"], dry_run=True), run_id=0)
+    assert (res["status"], res["reason"]) == ("skipped", "audience_empty"), res
+    assert fake.sent == [], fake.sent
+
+
+async def case_dry_run_explicit_ids_minus_builtin_is_not_a_definite_list():
+    aid = "acc_builtin_excl_dry_ids"
+    await _seed_account(aid)
+    payload = _payload(text="t", included_users=[10, 30], excluded_user_lists=["fans"])
+    fake = FakeOF()
+    fake.subs = [30]
+    with _Patch(aid, fake):
+        dry = await send_mass_message.run(aid, {**payload, "dry_run": True}, run_id=0)
+    assert dry["would_send"] is None and dry["reason"] == "excluded_lists_unresolved", dry
+    assert fake.sent == [], fake.sent
+    with _Patch(aid, fake):
+        live = await send_mass_message.run(aid, payload, run_id=0)
+    assert live.get("mass_run_id"), live
+    (sent,) = fake.sent
+    assert sent["included_users"] == [10], sent
 
 
 _harness.run()

@@ -254,6 +254,10 @@ describe("Tracking links, in the capture's order", () => {
       { id: "growth-tracking-links#34", label: "Table", el: table() },
     ];
     for (const it of items) expectInCapture(it.id, it.label);
+    const createBtn = screen.getByRole("button", { name: "Create tracking link" });
+    expect(createBtn.querySelector("svg")).toBeNull();
+    expect(screen.getByRole("button", { name: "Batch edit" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Export" })).toBeTruthy();
     for (let i = 1; i < items.length; i++) expectBefore(items[i - 1].el, items[i].el);
   });
 
@@ -297,13 +301,13 @@ describe("Tracking links, in the capture's order", () => {
     expect(screen.queryByRole("switch", { name: "Show net earnings" })).toBeNull();
   });
 
-  it("disables every filter the read cannot drive, titled not wired", async () => {
+  it("wires the Attribution Learn more button to a real tip instead of a disabled button", async () => {
     await mount();
-    const notWired = [screen.getByRole("button", { name: "Learn more" })];
-    for (const el of notWired) {
-      expect((el as HTMLButtonElement).disabled, el.outerHTML).toBe(true);
-      expect(el.getAttribute("title")).toBe("not wired");
-    }
+    const btn = screen.getByRole("button", { name: "Learn more" });
+    expect(btn).toBeEnabled();
+    expect(btn.getAttribute("title")).not.toBe("not wired");
+    fireEvent.click(btn);
+    expect(screen.getByText(/most recent free trial link/i)).toBeTruthy();
   });
 });
 
@@ -494,6 +498,10 @@ describe("the row Actions", () => {
     expect(btns.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
       "Details", "Edit Link one", "More actions for Link one",
     ]);
+    const openLink = within(actions("Link one")).getByRole("link", { name: "Open Link one" });
+    expect(openLink.getAttribute("href")).toBe("https://example.test/c11");
+    expect(openLink.getAttribute("target")).toBe("_blank");
+    expect(openLink.getAttribute("rel")).toBe("noreferrer");
     expect((btns[0] as HTMLButtonElement).disabled).toBe(false);
     expect((btns[1] as HTMLButtonElement).disabled).toBe(false);
     expect((btns[2] as HTMLButtonElement).disabled).toBe(false);
@@ -565,6 +573,7 @@ describe("deactivated links", () => {
     expectInCapture("growth-tracking-links#58", "the \"Deactivated\" chip");
     expect(within(name).getByText("Deactivated")).toBeTruthy();
     expect(within(name).queryByRole("button", { name: "Copy link" })).toBeNull();
+    expect(within(actions("Old link")).queryByRole("link", { name: "Open Old link" })).toBeNull();
     expect(cell("Old link", "Clicks").textContent).toBe("9");
     expect(within(cell("Link one", "Tracking link")).queryByText("Deactivated")).toBeNull();
     fireEvent.click(sw);
@@ -891,6 +900,42 @@ describe("the Dashboard tab", () => {
     await waitFor(() => expect(value(after, "Total clicks")).toBe("50"));
     expect(value(after, "Total subs")).toBe("5");
     expect(value(after, "Subscription CVR")).toBe("10.00%");
+  });
+
+  it("displays the Profile funnel summary and marks spending conversion partial when counts are incomplete", async () => {
+    ofResult.links = [
+      LINK({ id: 1, name: "Link one", clicks: 200, subscribers: 40 }),
+      LINK({ id: 2, name: "Link two", clicks: 200, subscribers: 40 }),
+    ];
+    earnings = {
+      available: true,
+      pending: 0,
+      links: [
+        { id: 1, earnings_cents: 5000, earnings_net_cents: 4000, fans_who_spent: 10, fans_counted: 40, net_missing_count: 0 },
+        { id: 2, earnings_cents: 5000, earnings_net_cents: 4000, fans_who_spent: 10, fans_counted: 40, net_missing_count: 0 },
+      ],
+    };
+    const panel = await dashboard();
+    const funnel = within(panel).getByRole("list", { name: "Profile funnel steps" });
+    await waitFor(() => expect(funnel.querySelector('[data-funnel-value="clicks"]')?.textContent).toBe("400"));
+    expect(funnel.querySelector('[data-funnel-value="subscribers"]')?.textContent).toBe("80");
+    expect(funnel.querySelector('[data-funnel-rate="subscribers"]')?.textContent).toBe("20.00% of clicks");
+    expect(funnel.querySelector('[data-funnel-value="spending"]')?.textContent).toBe("20");
+    expect(funnel.querySelector('[data-funnel-rate="spending"]')?.textContent).toBe("25.00% of counted fans");
+
+    cleanup();
+    earnings = {
+      available: true,
+      pending: 0,
+      links: [
+        { id: 1, earnings_cents: 5000, earnings_net_cents: 4000, fans_who_spent: 10, fans_counted: 40, net_missing_count: 0 },
+        { id: 2, earnings_cents: null, earnings_net_cents: null, fans_who_spent: null, fans_counted: null, net_missing_count: 0 },
+      ],
+    };
+    const partialPanel = await dashboard();
+    const partialFunnel = within(partialPanel).getByRole("list", { name: "Profile funnel steps" });
+    await waitFor(() => expect(partialFunnel.querySelector('[data-funnel-value="spending"]')?.textContent).toBe("10 *"));
+    expect(partialFunnel.querySelector('[data-funnel-rate="spending"]')?.textContent).toBe("25.00% * of counted fans");
   });
 });
 

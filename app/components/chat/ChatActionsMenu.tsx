@@ -17,7 +17,7 @@ import { relay, type OFChatItem } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";
 import { ofUserFullKey, useOFUser, type OFUser } from "@/hooks/useOFUser";
 import { ChatHeaderExtras } from "./ChatHeaderExtras";
-import { GreyMenuRow, MENU_BOX, MENU_ITEM, MenuStatusLine, NotWiredMenuRow, useMenuStatus } from "./MenuParts";
+import { GreyMenuRow, MENU_BOX, MENU_ITEM, MenuStatusLine, useMenuStatus } from "./MenuParts";
 import { MessageStatsRows } from "./MessageStatsLink";
 import { useMenuDismiss } from "./useMenuDismiss";
 import { ifConfirm } from "@/components/ui/ifConfirm";
@@ -185,11 +185,6 @@ export function ChatActionsMenu({
             icon={blocked ? "✅" : "🚫"}
           />
         )}
-        {/* Not wired: the relay has no report route. */}
-        <NotWiredMenuRow why="report">
-          <span className={cn(MP.ours.ChatActionsMenu.rowIcon, "text-center")}>🚩</span>
-          <span>Report</span>
-        </NotWiredMenuRow>
         {deleteP.mode !== "hide" && (
           <Item
             label="Hide chats"

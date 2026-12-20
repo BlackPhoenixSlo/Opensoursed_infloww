@@ -34,7 +34,7 @@ import { fromLocal, type PickedTemplate } from "./pickedTemplate";
 import { scriptsPopoverMod } from "./scriptsPopoverChunk";
 import { entriesWithStats } from "@/components/growth/scriptStats";
 import {
-  fanSentView, INITIAL, markSentSequences, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, sequencesOnly, slashSheet,
+  fanSentView, INITIAL, markSentSequences, OVERLAY_Z, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, sequencesOnly, slashSheet,
   sourceVisible, type PopoverItem,
 } from "./scriptsPopoverState";
 
@@ -424,7 +424,7 @@ export function TemplatePicker({
             maxHeight: coords.maxHeight,
             ...(wide && { width: "min(1100px, calc(100vw - 16px))", height: coords.maxHeight }),
           }}
-          className={cn(!wide && "w-80", "flex flex-col overflow-hidden bg-panel border border-border rounded-lg shadow-xl z-[100]",
+          className={cn(!wide && "w-80", "flex flex-col overflow-hidden bg-panel border border-border rounded-lg shadow-xl", OVERLAY_Z.panel,
             sheet && "border-x-0 border-b-0 rounded-b-none")}
         >
           {wide ? (scriptsUi && (

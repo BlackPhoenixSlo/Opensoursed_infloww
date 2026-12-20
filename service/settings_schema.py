@@ -18,6 +18,22 @@ Check = Callable[[Any], "str | None"]
 
 VERSION = 1
 MAX_ROLES = 100
+FANSLY_PAGE_OF: dict[str, str] = {
+    "/fansly-manager/home": "/of-manager/home",
+    "/fansly-manager/profile": "/of-manager/profile",
+    "/fansly-manager/subscriptions": "/of-manager/collections",
+    "/fansly-manager/vault": "/of-manager/vault",
+    "/fansly-manager/scheduled": "/of-manager/queue",
+    "/fansly-manager/lists": "/of-manager/collections",
+    "/fansly-manager/bookmarks": "/of-manager/collections/bookmarks/all",
+    "/fansly-manager/messages": "/of-manager/messages",
+    "/fansly-manager/notifications": "/of-manager/notifications",
+    "/fansly-manager/creator": "/of-manager/statistics",
+    "/fansly-manager/earning-statistics": "/analytics/creator-reports",
+    "/fansly-manager/statistics": "/of-manager/statistics",
+    "/fansly-manager/tracking-links": "/of-manager/statistics",
+    "/fansly-manager/settings": "/of-manager/settings",
+}
 FANVUE_PAGE_OF: dict[str, str] = {
     "/fanvue-manager/messages": "/of-manager/messages",
     "/fanvue-manager/vault": "/of-manager/vault",
@@ -27,10 +43,24 @@ FANVUE_PAGE_OF: dict[str, str] = {
     "/fanvue-manager/notifications": "/of-manager/notifications",
     "/fanvue-manager/tracking-links": "/growth/tracking-links",
 }
+PRIVACY_PAGE_OF: dict[str, str] = {
+    "/privacy-manager/home": "/of-manager/home",
+    "/privacy-manager/profile": "/of-manager/profile",
+    "/privacy-manager/chat": "/of-manager/messages",
+    "/privacy-manager/myprivacy": "/of-manager/statements",
+    "/privacy-manager/banco": "/of-manager/bank",
+    "/privacy-manager/vault": "/of-manager/vault",
+    "/privacy-manager/colecoes": "/of-manager/collections",
+    "/privacy-manager/agendado": "/of-manager/queue",
+    "/privacy-manager/creator-hub": "/of-manager/notifications",
+    "/privacy-manager/follow": "/of-manager/collections",
+    "/privacy-manager/settings": "/of-manager/settings",
+}
+PLATFORM_PAGE_OF: dict[str, str] = {**FANSLY_PAGE_OF, **FANVUE_PAGE_OF, **PRIVACY_PAGE_OF}
 
 
 def with_fanvue(pages: tuple[str, ...]) -> tuple[str, ...]:
-    return (*pages, *(fv for fv, of in FANVUE_PAGE_OF.items() if of in pages))
+    return (*pages, *(p for p, of in PLATFORM_PAGE_OF.items() if of in pages))
 
 
 ROLE_SCOPES = ("all", "subordinates", "team", "self")
@@ -205,9 +235,16 @@ def _permissions(v: Any) -> str | None:
     return None if all(isinstance(x, bool) for x in v.values()) else "every page must be true or false"
 
 
+def _scopes(v: Any) -> str | None:
+    if not isinstance(v, dict):
+        return "must be an object"
+    return (None if all(isinstance(k, str) and isinstance(x, str) and x in ROLE_SCOPES for k, x in v.items())
+            else f"every scope must be one of {', '.join(ROLE_SCOPES)}")
+
+
 _ROLE_FIELDS: dict[str, Any] = {
     "name": _text(64), "description": _text(256), "permissions": _permissions,
-    "scope": _enum(*ROLE_SCOPES),
+    "scope": _enum(*ROLE_SCOPES), "scopes": _scopes,
     "disabled": _bool,
 }
 

@@ -115,25 +115,10 @@ describe("rulesReducer", () => {
       .toMatchObject({ field: "last_tip_at", op: "within_last", value: "30", value2: "" });
   });
 
-  it("applyPreset populates name and rules, clears nameErr/preview/err, bumps rev", () => {
-    const s0 = rulesReducer(
-      { ...previewed(), err: "boom" },
-      { type: "saveRefused", reason: "name" },
-    );
-    const preset = EDITOR_PRESETS[0];
-    const s = rulesReducer(s0, { type: "applyPreset", preset });
-    expect(s.name).toBe(preset.name);
-    expect(s.nameErr).toBe(false);
-    expect(s.preview).toBeNull();
-    expect(s.err).toBeNull();
-    expect(s.rev).toBe(1);
-    expect(buildRules(s)).toEqual(preset.rules);
-  });
-
   it("every EDITOR_PRESET round-trips cleanly and validates", () => {
     expect(EDITOR_PRESETS.length).toBeGreaterThanOrEqual(5);
     for (const preset of EDITOR_PRESETS) {
-      const s = rulesReducer(initEditor("", null), { type: "applyPreset", preset });
+      const s = initEditor(preset.name, preset.rules);
       expect(saveRefusal(s)).toBeNull();
       expect(buildRules(s)).toEqual(preset.rules);
     }

@@ -1,18 +1,43 @@
 "use client";
 
 
-import { useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useMemo, useRef, useState } from "react";
 
 import { EmptyState } from "@/components/ui/infloww";
 import type { PerModelRow } from "@/hooks/useStats";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 
-import { NotWired } from "./ReportsCharts";
 import { UtcChip } from "./ReportsControls";
-import { type ColCtx, type StatCol, type View, cellText, creatorName, readOf } from "./reportsMath";
+import {
+  type ColCtx, type CreatorSort, type StatCol, type View, CREATOR_SORT, cellText, creatorName, readOf, sortCreators, sortKeyOf,
+} from "./reportsMath";
 
-const CREATOR_SORT = "__creator__";
+function SortHeader({ sort, onSort, className, style, title, children }: {
+  sort: "ascending" | "descending" | "none"; onSort?: () => void;
+  className?: string; style?: CSSProperties; title?: string; children: ReactNode;
+}) {
+  return (
+    <th
+      role="columnheader"
+      scope="col"
+      tabIndex={onSort ? 0 : undefined}
+      aria-sort={onSort ? sort : undefined}
+      onClick={onSort}
+      onKeyDown={onSort && ((e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSort();
+        }
+      })}
+      title={title}
+      className={cn(className, "font-medium", onSort && "cursor-pointer select-none hover:opacity-80")}
+      style={style}
+    >
+      {children}
+    </th>
+  );
+}
 
 export function CreatorTable({ creators, cols, ctx, view }: {
   creators: PerModelRow[]; cols: readonly StatCol[]; ctx: ColCtx; view: View;
@@ -20,45 +45,14 @@ export function CreatorTable({ creators, cols, ctx, view }: {
   const cell = "px-[18px] h-12 whitespace-nowrap text-start";
   const line = { borderBottom: "1px solid var(--color-border)" };
   const headRef = useRef<HTMLDivElement | null>(null);
-  const [sort, setSort] = useState<{ key: string; desc: boolean } | null>(null);
-  const toggleSort = (key: string, defaultDesc: boolean) => {
+  const [sort, setSort] = useState<CreatorSort | null>(null);
+  const toggleSort = (key: string, defaultDesc: boolean) => () => {
     setSort((prev) => (prev?.key === key ? { key, desc: !prev.desc } : { key, desc: defaultDesc }));
   };
-  const sortedCreators = useMemo(() => {
-    if (!sort) return creators;
-    const out = [...creators];
-    if (sort.key === CREATOR_SORT) {
-      out.sort((a, b) => {
-        const cmp = creatorName(a).localeCompare(creatorName(b));
-        return sort.desc ? -cmp : cmp;
-      });
-      return out;
-    }
-    const col = cols.find((c) => c.key === sort.key);
-    if (!col) return creators;
-    const read = readOf(col, ctx);
-    if (read) {
-      out.sort((a, b) => {
-        const va = read(a, ctx);
-        const vb = read(b, ctx);
-        if (va == null && vb == null) return 0;
-        if (va == null) return 1;
-        if (vb == null) return -1;
-        return sort.desc ? vb - va : va - vb;
-      });
-      return out;
-    }
-    if (col.text) {
-      const text = col.text;
-      out.sort((a, b) => {
-        const cmp = text(a, ctx).localeCompare(text(b, ctx));
-        return sort.desc ? -cmp : cmp;
-      });
-      return out;
-    }
-    return creators;
-  }, [creators, cols, ctx, sort]);
-  const tableStyle: React.CSSProperties = {
+  const sortedCreators = useMemo(() => sortCreators(creators, cols, ctx, sort), [creators, cols, ctx, sort]);
+  const ariaSort = (key: string) => (sort?.key === key ? (sort.desc ? "descending" : "ascending") : "none");
+  const arrow = (key: string) => sort?.key === key && <span aria-hidden="true" className="ml-1">{sort.desc ? "↓" : "↑"}</span>;
+  const tableStyle: CSSProperties = {
     color: "var(--color-fg)", width: "100%", tableLayout: "fixed",
     minWidth: `calc(var(--creator-col) + ${cols.reduce((a, c) => a + c.width, 0)}px)`,
   };
@@ -68,13 +62,6 @@ export function CreatorTable({ creators, cols, ctx, view }: {
       {cols.map((c) => <col key={c.key} style={{ width: c.width }} />)}
     </colgroup>
   );
-  const creatorActive = sort?.key === CREATOR_SORT;
-  const onSortKey = (key: string, defaultDesc: boolean) => (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      toggleSort(key, defaultDesc);
-    }
-  };
   return (
     <>
       <div role="table" aria-label="Creator statistics" className="rounded-xl [--creator-col:180px] max-sm:[--creator-col:120px]" style={{ background: "var(--color-bg-elev-1)" }}>
@@ -88,46 +75,28 @@ export function CreatorTable({ creators, cols, ctx, view }: {
           {colgroup}
           <thead role="presentation">
             <tr role="row" style={line}>
-              <th
-                role="columnheader"
-                scope="col"
-                tabIndex={0}
-                aria-sort={creatorActive ? (sort.desc ? "descending" : "ascending") : "none"}
-                onClick={() => toggleSort(CREATOR_SORT, false)}
-                onKeyDown={onSortKey(CREATOR_SORT, false)}
-                className={cn(cell, "sticky left-0 z-[1] font-medium cursor-pointer select-none hover:opacity-80")}
+              <SortHeader
+                sort={ariaSort(CREATOR_SORT)}
+                onSort={toggleSort(CREATOR_SORT, false)}
+                className={cn(cell, "sticky left-0 z-[1]")}
                 style={{ background: "var(--color-bg-elev-1)" }}
               >
                 Creator
-                {creatorActive && <span aria-hidden="true" className="ml-1">{sort.desc ? "↓" : "↑"}</span>}
-              </th>
-              {cols.map((c) => {
-                const read = readOf(c, ctx);
-                const sortable = Boolean(read || c.text);
-                const wired = Boolean(c.v || c.text);
-                const active = sort?.key === c.key;
-                return (
-                  <th
-                    key={c.key}
-                    role="columnheader"
-                    scope="col"
-                    tabIndex={sortable ? 0 : undefined}
-                    aria-sort={sortable ? (active ? (sort.desc ? "descending" : "ascending") : "none") : undefined}
-                    onClick={sortable ? () => toggleSort(c.key, Boolean(read)) : undefined}
-                    onKeyDown={sortable ? onSortKey(c.key, Boolean(read)) : undefined}
-                    title={c.extra ? EXTRA_LABEL : undefined}
-                    className={cn(cell, "font-medium", sortable && "cursor-pointer select-none hover:opacity-80")}
-                  >
-                    {wired ? c.title : (
-                      <button type="button" disabled title="not wired" className="font-medium cursor-not-allowed opacity-60">
-                        {c.title}
-                      </button>
-                    )}
-                    {active && <span aria-hidden="true" className="ml-1">{sort.desc ? "↓" : "↑"}</span>}
-                    {c.utc && <UtcChip />}
-                  </th>
-                );
-              })}
+                {arrow(CREATOR_SORT)}
+              </SortHeader>
+              {cols.map((c) => (
+                <SortHeader
+                  key={c.key}
+                  sort={ariaSort(c.key)}
+                  onSort={sortKeyOf(c, ctx) ? toggleSort(c.key, true) : undefined}
+                  title={c.extra ? EXTRA_LABEL : undefined}
+                  className={cell}
+                >
+                  {c.title}
+                  {arrow(c.key)}
+                  {c.utc && <UtcChip />}
+                </SortHeader>
+              ))}
             </tr>
           </thead>
         </table>
@@ -164,7 +133,7 @@ export function CreatorTable({ creators, cols, ctx, view }: {
                 {cols.map((c) => (
                   <td key={c.key} role="cell" className={cell} title={c.tip?.(m, ctx) || undefined}>
                     {c.v && !readOf(c, ctx)
-                      ? <NotWired label={`${creatorName(m)} ${c.title}`} />
+                      ? <span title="Gross earnings only" className="text-fg-dim">-</span>
                       : cellText(c, m, ctx)}
                   </td>
                 ))}

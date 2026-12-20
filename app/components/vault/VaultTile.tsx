@@ -10,6 +10,7 @@ import { aiCaptionFor, useCaptionOverlay, VaultAiCaptionOverlay } from "@/compon
 import { tilePreview } from "@/components/chat/vaultTilePreview";
 import { HOVER_DELAY_MS, SCRUB_FRAMES, useHoverPreview } from "@/hooks/useHoverPreview";
 import { type ThumbRetry } from "@/hooks/useThumbAutoRefresh";
+import { type VaultMediaStat } from "@/hooks/useVaultMediaStats";
 import { type VaultMedia } from "@/lib/relay";
 import { VAULT_TILE_CSS_PX, proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
 import { fmtDuration } from "@/lib/format";
@@ -35,6 +36,7 @@ export interface VaultTileProps {
   showOrder?: boolean;
   onOrder?: (m: VaultMedia, value: number | null) => void;
   aiCaption?: boolean;
+  stats?: VaultMediaStat;
   thumbs: ThumbRetry;
 }
 
@@ -51,6 +53,7 @@ function VaultTileFrame({
   showOrder,
   onOrder,
   captionOn,
+  stats,
   thumb,
   dur,
   isVideo,
@@ -71,6 +74,8 @@ function VaultTileFrame({
 }) {
   const caption = captionOn ? aiCaptionFor(m) : null;
   const described = m._ai?.describe_status === "described";
+  const hasStats = !!stats && stats.sent > 0;
+  const badgeBottom = hasStats ? "bottom-6" : "bottom-1";
 
   function handleClick() {
     if (selectMode) onCheck?.(m);
@@ -109,7 +114,7 @@ function VaultTileFrame({
         className="pointer-events-none absolute inset-0 bg-black/35 opacity-0 transition-opacity group-hover/tile:opacity-100"
       />
 
-      {caption && <VaultAiCaptionOverlay caption={caption} />}
+      {caption && <VaultAiCaptionOverlay caption={caption} lifted={hasStats} />}
 
       {slot}
 
@@ -135,7 +140,7 @@ function VaultTileFrame({
               ? "bg-accent border-accent text-white opacity-100"
               : selectMode
                 ? "bg-black/40 border-white/70 text-transparent opacity-100"
-                : "bg-black/40 border-white/70 text-transparent opacity-0 md:group-hover/tile:opacity-100 focus-visible:opacity-100"
+                : "bg-black/40 border-white/70 text-transparent opacity-0 pointer-events-none md:group-hover/tile:opacity-100 md:group-hover/tile:pointer-events-auto focus-visible:opacity-100"
           }`}
         >
           ✓
@@ -184,24 +189,34 @@ function VaultTileFrame({
             }
           }}
           title="Preview video"
-          className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/60 hover:bg-black/85 text-white text-[10px] leading-none cursor-pointer select-none"
+          className={`absolute ${badgeBottom} right-1 px-1.5 py-0.5 rounded bg-black/60 hover:bg-black/85 text-white text-[10px] leading-none cursor-pointer select-none`}
         >
           ▶ {dur}
         </span>
       )}
       {isVideo && !onPlay && (
-        <div className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] leading-none pointer-events-none">
+        <div className={`absolute ${badgeBottom} right-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] leading-none pointer-events-none`}>
           {dur || "▶"}
         </div>
       )}
       {m.type === "gif" && (
-        <div className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] leading-none pointer-events-none">
+        <div className={`absolute ${badgeBottom} right-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] leading-none pointer-events-none`}>
           GIF
         </div>
       )}
       {drmOnly && (
-        <div className="absolute bottom-1 left-1 px-1 py-0.5 rounded bg-warn/80 text-white text-[9px] leading-none pointer-events-none">
+        <div className={`absolute ${badgeBottom} left-1 px-1 py-0.5 rounded bg-warn/80 text-white text-[9px] leading-none pointer-events-none`}>
           DRM
+        </div>
+      )}
+      {hasStats && (
+        <div
+          data-testid="vault-tile-stats"
+          title="1:1 chat sends (mass sends not counted)"
+          className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-black/65 px-1.5 py-0.5 text-[10px] leading-tight text-white tabular-nums pointer-events-none"
+        >
+          <span>Sent {stats.sent}</span>
+          {stats.unlock_rate != null && <span>{Math.round(stats.unlock_rate * 100)}%</span>}
         </div>
       )}
     </div>

@@ -5,9 +5,10 @@ import { useState } from "react";
 
 import { Download, FolderInput, Trash2 } from "lucide-react";
 
-import { relay, type VaultMedia } from "@/lib/relay";
+import type { VaultMedia } from "@/lib/relay";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { selectionText } from "@/components/vault/vaultBrowseReducer";
+import { hideVaultItem } from "@/components/vault/vaultManageActions";
 
 export default function VaultSelectionBar({
   count,
@@ -18,6 +19,7 @@ export default function VaultSelectionBar({
   capped,
   capReason,
   onMove,
+  onDelete,
   onNewFolder,
   onDescribe,
   onClear,
@@ -33,6 +35,7 @@ export default function VaultSelectionBar({
   capped: boolean;
   capReason: string;
   onMove: () => void;
+  onDelete?: () => void;
   onNewFolder: () => void;
   onDescribe: () => void;
   onClear: () => void;
@@ -77,13 +80,14 @@ export default function VaultSelectionBar({
       {onDownload && downloadOff && (
         <span data-testid="download-off" className="text-xs text-fg-dim">{downloadOff}</span>
       )}
-      {canRemove && (
+      {canRemove && onDelete && (
         <button
           type="button"
           aria-label="Delete"
-          disabled
-          title="not wired"
-          className="text-fg-dim disabled:opacity-50 disabled:cursor-not-allowed"
+          title="Remove selected from vault"
+          onClick={onDelete}
+          disabled={!!busy}
+          className="text-fg-dim hover:text-err disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Trash2 size={18} aria-hidden />
         </button>
@@ -116,15 +120,6 @@ export default function VaultSelectionBar({
         Clear
       </button>
     </div>
-  );
-}
-
-// OF hides the media, it is not destroyed (sent PPVs keep working) and OF has no unhide: the UI confirms first
-async function hideVaultItem(accountId: string, mediaId: number): Promise<void> {
-  await relay.post(
-    `/admin/vault-ai/items/${mediaId}/hide`,
-    { account_id: accountId },
-    { accountId },
   );
 }
 

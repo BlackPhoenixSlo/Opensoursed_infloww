@@ -103,7 +103,10 @@ describe("IfEditorHeader", () => {
         save={{ label: "Save draft", onClick: save }} publish={{ label: "Publish", onClick: publish }} error="Save failed" />,
     );
     expect(screen.getByRole("heading", { name: "New message" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    const back = screen.getByRole("button", { name: "Back" });
+    expect(back).toHaveTextContent("Back");
+    expect(back.querySelector("svg")).toBeTruthy();
+    fireEvent.click(back);
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     expect(onBack).toHaveBeenCalledOnce();

@@ -2,7 +2,7 @@
 
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
-import { ChartTooltip, useChartHover } from "@/components/stats/ChartTooltip";
+import { ChartTooltip, GuideLine, HoverSlot, useChartHover } from "@/components/stats/ChartTooltip";
 import { fmtCents } from "@/lib/format";
 
 export type Gran = "hour" | "day" | "week" | "month";
@@ -134,16 +134,16 @@ export function LineChart({
   legend?: boolean;
 }) {
   const [ref, W] = useChartWidth();
-  const hover = useChartHover<number>();
   const H = height;
   const f = plotFrame(W, H);
   const n = labels.length;
+  const hover = useChartHover(lines?.length ? n : 0);
   // $1 floor per grid step keeps default ticks distinct (an empty range read "$0" five times)
   const max = niceMax(Math.max(fmt ? 1 : 4 * 100, ...(lines ?? []).flatMap((l) => l.values)), 4);
   const xAt = (i: number) => (n <= 1 ? (f.L + f.R) / 2 : f.L + (i / (n - 1)) * (f.R - f.L));
   const yAt = (v: number) => f.B - (v / max) * (f.B - f.T);
   const slot = (f.R - f.L) / Math.max(1, n - 1);
-  const active = hover.active !== null && lines && lines.length > 0 && hover.active < n ? hover.active : null;
+  const active = hover.active;
   return (
     <div ref={ref} className="relative" {...hover.containerProps}>
       {lines && lines.length === 0 && empty}
@@ -152,19 +152,7 @@ export function LineChart({
         {!lines ? <BlankChart W={W} H={H} /> : (
           <>
             <ChartAxes W={W} H={H} max={max} labels={labels} xAt={xAt} fmt={fmt} />
-            {active !== null && (
-              <line
-                data-testid="chart-guide"
-                x1={xAt(active)}
-                x2={xAt(active)}
-                y1={f.T}
-                y2={f.B}
-                strokeWidth={1}
-                strokeDasharray="3 3"
-                style={{ stroke: "var(--color-border-strong, var(--color-border))" }}
-                pointerEvents="none"
-              />
-            )}
+            {active !== null && <GuideLine x={xAt(active)} top={f.T} bottom={f.B} />}
             {lines.map((l, k) => {
               const d = linePaths(l.values, (i) => `${xAt(i).toFixed(2)},${yAt(l.values[i]).toFixed(2)}`, partial);
               return (
@@ -192,22 +180,7 @@ export function LineChart({
             {labels.map((label, i) => {
               const header = partial?.[i] ? `${label} (${partial[i]})` : label;
               const tip = [header, ...lines.map((l) => `${l.name}: ${valueFmt(l.values[i] ?? 0)}`)].join("\n");
-              return (
-                <rect
-                  key={i}
-                  data-testid="chart-hover"
-                  x={xAt(i) - slot / 2}
-                  y={f.T}
-                  width={Math.max(slot, 1)}
-                  height={f.B - f.T}
-                  fill="transparent"
-                  aria-label={tip}
-                  className="outline-none"
-                  {...hover.bind(i)}
-                >
-                  <title>{tip}</title>
-                </rect>
-              );
+              return <HoverSlot key={i} cx={xAt(i)} slot={slot} top={f.T} bottom={f.B} label={tip} bind={hover.bind(i)} />;
             })}
           </>
         )}

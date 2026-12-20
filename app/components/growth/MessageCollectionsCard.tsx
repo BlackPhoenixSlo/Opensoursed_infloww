@@ -42,11 +42,17 @@ export function MessageCollections({ count, selected, onSelect, onAdd, onDelete,
           <ul aria-label="Collection" className="flex flex-col gap-0.5 max-md:flex-row max-md:overflow-x-auto">
             {Array.from({ length: count }, (_, i) => (
               <li key={i} className="shrink-0">
-                <button type="button" aria-current={i === selected ? "true" : undefined} onClick={() => onSelect(i)}
-                  className={cn("w-full rounded-md px-2 py-1.5 text-left text-[14px] hover:text-accent",
-                    i === selected ? "bg-accent/10 text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg")}>
-                  {collectionName(i)}
-                </button>
+                {count === 1 && !onAdd ? (
+                  <span aria-current="true" className="block w-full rounded-md px-2 py-1.5 text-[14px] bg-accent/10 text-[var(--inf-accent-text,var(--color-accent))]">
+                    {collectionName(i)}
+                  </span>
+                ) : (
+                  <button type="button" aria-current={i === selected ? "true" : undefined} onClick={() => onSelect(i)}
+                    className={cn("w-full rounded-md px-2 py-1.5 text-left text-[14px] hover:text-accent",
+                      i === selected ? "bg-accent/10 text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg")}>
+                    {collectionName(i)}
+                  </button>
+                )}
               </li>
             ))}
           </ul>

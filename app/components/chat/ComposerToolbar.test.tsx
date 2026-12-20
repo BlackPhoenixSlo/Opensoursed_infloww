@@ -15,7 +15,6 @@ import {
   expectDomOrder, pickSendAt, relayPost, renderComposer, resetComposerHarness, routeRelay,
 } from "./composerTestHarness";
 import { MP } from "@/lib/messagesPro";
-import { NOT_WIRED } from "./NotWired";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
 import { Composer } from "./Composer";
 import { QueryClient } from "@tanstack/react-query";
@@ -305,19 +304,14 @@ describe("Composer toolbar: GIF and tags", () => {
     expect(onSend).toHaveBeenCalledWith({ text: "hi", clickedAt: expect.any(Number) });
   });
 
-  it('"More" › "Add a tag" › "Release form" is disabled, titled "not wired: <excuse>"', async () => {
+  it('omits the dead "More" / "Release form" controls from Tag other Creators', async () => {
     const user = userEvent.setup();
     await renderComposer({}, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "Tag other Creators" }));
     const popover = within(await screen.findByRole("region", { name: "Tag other Creators" }));
-    expect(popover.queryByRole("button", { name: "Release form" })).not.toBeInTheDocument();
-    await user.click(popover.getByRole("button", { name: "More" }));
-
-    const addTag = within(popover.getByRole("group", { name: "Add a tag" }));
-    const releaseForm = addTag.getByRole("button", { name: "Release form" });
-    expect(releaseForm).toBeDisabled();
-    expect(releaseForm).toHaveAttribute("title", `not wired: ${NOT_WIRED.releaseForm}`);
+    expect(popover.queryByRole("button", { name: "More" })).toBeNull();
+    expect(popover.queryByRole("button", { name: "Release form" })).toBeNull();
   });
 });
 

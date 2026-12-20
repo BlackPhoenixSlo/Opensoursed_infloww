@@ -40,18 +40,15 @@ function sentAt(iso: string, tz: string | null): string {
 
 const SALES_TIP = "Purchases recorded on this broadcast's copies in our records (no OnlyFans read)";
 
-function NotWiredCell() {
-  return <td title="not wired" className={cn(IF_TABLE.td, "text-muted")}>—</td>;
-}
-
 export function MassMessageRowItem({
-  m, accountLabel, reportTz, busy, onCancel,
+  m, accountLabel, reportTz, busy, onCancel, onDuplicate,
 }: {
   m: MassMessageRow;
   accountLabel: string;
   reportTz: string | null;
   busy: boolean;
   onCancel: () => void;
+  onDuplicate?: () => void;
 }) {
   const canUnsend = !!m.canUnsend && !m.isCanceled;
   const firstMedia = m.media?.[0];
@@ -76,7 +73,7 @@ export function MassMessageRowItem({
           {MASS_AUTOMATION_LABELS[m.automationKind] ?? m.automationKind}
           {m.funnelName ? ` · ${m.funnelName}` : ""}
         </td>
-      ) : <NotWiredCell />}
+      ) : <td className={IF_TABLE.td}>{dash}</td>}
       <td className={IF_TABLE.td}>
         {(m.mediaCount ?? 0) > 0 || m.giphyId ? (
           <span className="inline-flex items-center gap-2 text-fg-dim">
@@ -108,7 +105,7 @@ export function MassMessageRowItem({
       {m.isFree ? (
         <td className={IF_TABLE.td}>{dash}</td>
       ) : (
-        <td title="not wired" className={IF_TABLE.td}>
+        <td className={IF_TABLE.td}>
           <span className="inline-flex items-center gap-1 text-warn"><Lock size={12} aria-hidden />PPV</span>
         </td>
       )}
@@ -116,8 +113,8 @@ export function MassMessageRowItem({
       <td className={IF_TABLE.td}>{m.viewedCount ?? 0}</td>
       <td className={IF_TABLE.td} title={SALES_TIP}>{m.isFree ? dash : (m.purchasedCount ?? 0)}</td>
       <td className={IF_TABLE.td} title={SALES_TIP}>{m.isFree ? dash : fmtCents(m.earningsCents ?? 0)}</td>
-      <NotWiredCell />
-      <NotWiredCell />
+      <td className={IF_TABLE.td}>{dash}</td>
+      <td className={IF_TABLE.td}>{dash}</td>
       <td className={cn(IF_TABLE.td, "truncate")}>{accountLabel}</td>
       <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight, "z-[1] bg-panel px-1 text-center")}>
         <RowActionsMenu
@@ -132,7 +129,12 @@ export function MassMessageRowItem({
                 ? SM_MASS_ACTIONS.unsendTip.label
                 : "OF marked this as no-longer-unsendable",
             },
-            { label: SM_MASS_ACTIONS.duplicate.label, disabled: true, title: "not wired" },
+            ...(onDuplicate ? [{
+              label: SM_MASS_ACTIONS.duplicate.label,
+              onClick: onDuplicate,
+              disabled: busy,
+              title: "Open a new mass message with this content",
+            }] : []),
           ]}
         />
       </td>

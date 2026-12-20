@@ -19,7 +19,7 @@ const matches = (name: string, q: string) => name.toLowerCase().includes(q.trim(
 
 export function SendToCard({
   customLists, listsLoading, includes, excludes, onToggleInclude, onToggleExclude,
-  showLists = true, smart, includeExtra, excludeExtra, disabled,
+  showLists = true, systemExcludes = true, smart, includeExtra, excludeExtra, disabled,
 }: {
   customLists: FanList[];
   listsLoading: boolean;
@@ -28,6 +28,7 @@ export function SendToCard({
   onToggleInclude: (id: string) => void;
   onToggleExclude: (id: string) => void;
   showLists?: boolean;
+  systemExcludes?: boolean;
   smart?: SmartAudience;
   includeExtra?: ReactNode;
   excludeExtra?: ReactNode;
@@ -52,7 +53,7 @@ export function SendToCard({
         <Column title="Exclude" top={excludeExtra}>
           {(q) => (
             <>
-              {SYSTEM_AUDIENCES.filter((a) => matches(a.label, q)).map((a) => (
+              {systemExcludes && SYSTEM_AUDIENCES.filter((a) => matches(a.label, q)).map((a) => (
                 <CheckRow key={a.id} checked={excludes.has(a.id)} onChange={() => onToggleExclude(a.id)} label={a.label} />
               ))}
               {showLists && (

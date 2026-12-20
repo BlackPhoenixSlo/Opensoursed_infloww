@@ -1692,6 +1692,12 @@ async def _boot_always() -> _Boot:
     except Exception:
         log.critical("FANVUE PAGES MIGRATION FAILED: stored roles hide the Fanvue Manager links their "
                      "OnlyFans pages showed; it retries on the next start", exc_info=True)
+    try:
+        n = await settings_api.migrate_fansly_privacy_pages_once()
+        log.info("fansly/privacy pages: %d stored role(s) given the Fansly and Privacy pages of their OnlyFans pages", n)
+    except Exception:
+        log.critical("FANSLY/PRIVACY PAGES MIGRATION FAILED: stored roles hide the Fansly and Privacy Manager links "
+                     "their OnlyFans pages showed; it retries on the next start", exc_info=True)
 
     if _CELLS:
         import cell_stats

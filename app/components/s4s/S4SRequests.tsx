@@ -79,7 +79,7 @@ export default function S4SRequests({ profile, profileId, unavailable, accountId
         <RequestTable key={box} box={box} profileId={pid} unavailable={unavailable} accountId={accountId} onReview={setReview} />
       </section>
       {review && (
-        <IfModal title="Review request" width={560} onClose={() => setReview(null)}>
+        <IfModal title="Review request" width={850} onClose={() => setReview(null)}>
           <RequestDetail request={review} accountId={accountId}
             onDone={(r, accepted) => { setReview(null); if (accepted) setScheduled(r); }} />
         </IfModal>
@@ -107,7 +107,7 @@ function LatestRequest({ profileId, accountId, onAccepted }: {
         Latest request
         {pending.length > 0 && <span className="text-fg-dim">({i + 1}/{pending.length})</span>}
       </h2>
-      <div className={cn("mt-4 w-full max-w-[500px] rounded-lg border border-border p-6", !current && "text-center")}>
+      <div className={cn("mt-4 w-full min-h-[500px] rounded-lg border border-border p-6", !current && "text-center")}>
         {current ? (
           <RequestDetail key={current.id} request={current} accountId={accountId}
             onDone={(r, accepted) => { if (accepted) onAccepted(r); }}

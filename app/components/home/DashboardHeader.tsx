@@ -351,11 +351,14 @@ export default function DashboardHeader() {
           </span>
           <span className="ml-1"><Info k="timeZoneTip" /></span>
         </div>
-        <span data-control="basis" className="flex items-center gap-2">
-          <IfSelect size="lg" aria-label="Earnings" value={basis} options={BASIS_OPTIONS} onChange={setBasis}
-            className="w-[160px]" />
-          <InfoTip text={BASIS_TIP} className="text-fg-dim" />
-        </span>
+        <div data-testid="dashboard-filters" className="flex flex-wrap items-center gap-3 max-md:w-full">
+          <span data-control="basis" className="flex items-center gap-2">
+            <IfSelect size="lg" aria-label="Earnings" value={basis} options={BASIS_OPTIONS} onChange={setBasis}
+              className="w-[160px]" />
+            <InfoTip text={BASIS_TIP} className="text-fg-dim" />
+          </span>
+          <DashboardPeriodTabs />
+        </div>
       </div>
 
       {revenue.isError ? (

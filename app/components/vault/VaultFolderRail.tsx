@@ -239,14 +239,11 @@ function PriceChip({ cents }: { cents: number }) {
   );
 }
 
-// Removes the folder only; the bundle's also-delete-media option is deliberately not wired (a permanent media wipe is left to the owner).
-function FolderDeleteModal({ folder, onDelete, onCancel }: {
-  folder: VaultList;
+function FolderDeleteModal({ onDelete, onCancel }: {
   onDelete: () => Promise<void>;
   onCancel: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const total = (folder.photosCount ?? 0) + (folder.videosCount ?? 0) + (folder.gifsCount ?? 0) + (folder.audiosCount ?? 0);
   return (
     <RailModal
       title="Delete category"
@@ -266,14 +263,8 @@ function FolderDeleteModal({ folder, onDelete, onCancel }: {
       }
     >
       <p className="text-sm">
-        This will permanently remove the category from the vault. This action cannot be undone.
+        This will permanently remove the category from the vault. Media inside stays in the vault. This action cannot be undone.
       </p>
-      {total > 0 && (
-        <label className="flex items-center gap-2 text-sm text-fg-dim">
-          <input type="checkbox" disabled title="not wired" />
-          Permanently remove all media from the vault
-        </label>
-      )}
     </RailModal>
   );
 }
@@ -282,6 +273,7 @@ export default function VaultFolderRail({
   folders, allCounts = null, loading, error, onRetry, selectedId, onSelect, onChanged, onDownloadFolder,
   downloadFolderGate,
   standardRows, standardMobile, standardSelected = false,
+  selectedSent = null,
 }: {
   folders: VaultList[];
   allCounts?: VaultTypeCounts | null;
@@ -296,6 +288,7 @@ export default function VaultFolderRail({
   standardRows?: ReactNode;
   standardMobile?: ReactNode;
   standardSelected?: boolean;
+  selectedSent?: number | null;
 }) {
   const accountId = useVaultAccountId();
   const platform = copyPlatformName(useAccountPlatform(accountId));
@@ -602,7 +595,12 @@ export default function VaultFolderRail({
                       </span>
                     )}
                   </div>
-                  <FolderCounts f={f} />
+                  <div className="flex items-center gap-1.5">
+                    <FolderCounts f={f} />
+                    {selectedSent != null && selectedId === f.id && (
+                      <span className="text-xs text-muted tabular-nums" data-testid="folder-sent">· Sent {selectedSent}</span>
+                    )}
+                  </div>
                 </div>
               </div>
             ))
@@ -634,7 +632,6 @@ export default function VaultFolderRail({
       )}
       {deleteModal && (
         <FolderDeleteModal
-          folder={deleteModal}
           onDelete={() => onDeleteFolder(deleteModal)}
           onCancel={() => setDeleteModal(null)}
         />

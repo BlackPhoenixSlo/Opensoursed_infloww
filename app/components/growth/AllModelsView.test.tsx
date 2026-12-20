@@ -45,6 +45,13 @@ describe("AllModelsView", () => {
     expect(head).toEqual(["Sequence", "Creator A", "Creator B", "only here", ""]);
   });
 
+  it("the table pane scrolls inside a fixed-height parent", async () => {
+    const { container } = renderWithProviders(<AllModelsView accounts={ACCOUNTS} />);
+    const table = await screen.findByRole("table");
+    expect(container.firstElementChild).toHaveClass("flex-1", "min-h-0");
+    expect(table.parentElement).toHaveClass("flex-1", "overflow-auto");
+  });
+
   it("shares a row's scripts from its first holder to all creators and shows what the copy did", async () => {
     post.mockResolvedValue({ copied: 4, skipped: 2, media_dropped: 0 });
     renderWithProviders(<AllModelsView accounts={ACCOUNTS} />);

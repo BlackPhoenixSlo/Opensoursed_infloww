@@ -32,11 +32,7 @@ export default function SmartMessagesPage({
   const accountId = accounts.some((a) => a.id === picked) ? picked : accounts[0]?.id ?? null;
 
   const bodies: Record<TabKey, ReactNode> = {
-    automated: (
-      <CreatorRail creators={{ accounts, value: accountId, onChange: setPicked }} top="96px">
-        <AutomatedMessagesTab accountId={accountId} />
-      </CreatorRail>
-    ),
+    automated: <AutomatedMessagesTab accountId={accountId} />,
     mass: <MassMessagesSection />,
     unsend: <MassAutoUnsendSection accountId={accountId} onPick={setPicked} />,
     scheduled: <ScheduledSection />,
@@ -50,6 +46,13 @@ export default function SmartMessagesPage({
     <div className="flex min-h-full min-w-0 flex-col">
       <InflowwPageHeader
         title={SM.title.label}
+        extra={tab === "automated" ? (
+          <CreatorRail
+            mode="header-select"
+            creators={{ accounts, value: accountId, onChange: setPicked }}
+          />
+        ) : undefined}
+        extraRow={tab === "automated"}
         actions={(
           <>
             <IfLearn tip={LEARN_TIP}><span className="max-sm:sr-only">{SM.learn.label}</span></IfLearn>

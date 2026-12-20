@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { AllModelsPill, CreatorColumn, type AllPick } from "@/components/of-manager/CreatorColumn";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { IfCreatorSelect } from "@/components/ui/infloww";
+import { usePageCreator } from "@/contexts/PageCreatorContext";
 import type { AccountMeta, WatcherAccount } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
@@ -52,13 +53,32 @@ function CreatorChips({ accounts, value, onChange, all, badges, chips }: Pick<Cr
   );
 }
 
-export function CreatorRail({ creators, top = "48px", className, children }: {
+function HeaderSelect({ creators, className }: { creators: CreatorPick; className?: string }) {
+  const { accounts, value, onChange, all, watchers, chips } = creators;
+  usePageCreator(value ?? (all ? null : undefined));
+  if (accounts.length === 0) return null;
+  return (
+    <IfCreatorSelect
+      accounts={accounts}
+      value={value}
+      onChange={onChange}
+      onAll={all?.pick}
+      watchers={watchers}
+      chips={chips}
+      className={cn("w-[200px]", className)}
+    />
+  );
+}
+
+export function CreatorRail({ creators, top = "48px", mode = "rail", className, children }: {
   creators: CreatorPick;
   top?: string;
+  mode?: "rail" | "header-select";
   className?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const { accounts, value, onChange, all, phoneChips, watchers, notes, chips, badges } = creators;
+  if (mode === "header-select") return <HeaderSelect creators={creators} className={className} />;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 md:flex-initial md:h-[calc(var(--vvh)-var(--shell-top))]" style={{ ["--shell-top" as string]: `calc(var(--chrome-top) + ${top})` }}>
       <CreatorColumn
@@ -66,10 +86,11 @@ export function CreatorRail({ creators, top = "48px", className, children }: {
         value={value}
         onChange={onChange}
         all={all && { ...all, on: value === null }}
+        headerMenu
         watchers={watchers}
         notes={notes}
         chips={chips}
-        className="md:flex w-[260px] border-r border-border"
+        className="md:flex w-[200px] border-r border-border"
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {accounts.length > 0 && phoneChips && (

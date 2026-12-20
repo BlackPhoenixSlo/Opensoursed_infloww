@@ -159,8 +159,13 @@ function openOptions(combobox: HTMLElement): HTMLElement[] {
   return within(list).getAllByRole("option");
 }
 
-const column = () => screen.getByTestId("of-creator-column");
-const creatorRow = (name: string) => within(column()).getByRole("button", { name: new RegExp(name) });
+const creatorSelect = () => screen.getByRole("combobox", { name: "Creator" });
+function pickCreator(name: string) {
+  const options = openOptions(creatorSelect());
+  const match = options.find((o) => new RegExp(name).test(o.textContent ?? ""));
+  if (!match) throw new Error(`Creator option not found: ${name}`);
+  fireEvent.click(match);
+}
 
 function rail(): HTMLElement {
   const els = screen.getAllByText("All media");
@@ -171,19 +176,18 @@ function rail(): HTMLElement {
 describe("Vault Pro header and rail, in the capture's order", () => {
   it("shows the header items in the capture's order, each label in the capture next to its ID", async () => {
     await mount();
+    const bar = screen.getByRole("heading", { level: 1, name: "Vault Pro" }).closest("header") as HTMLElement;
+    const creator = within(bar).getByRole("combobox", { name: "Creator" });
     const header = [
       { id: "growth-vault-pro#3", label: "Vault Pro", el: screen.getByRole("heading", { level: 1, name: "Vault Pro" }) },
+      { id: "growth-vault-pro#6", label: "creator selector", el: creator },
       { id: "growth-vault-pro#7", label: "Learn", el: screen.getByRole("link", { name: "Learn" }) },
       { id: "growth-vault-pro#10", label: "Add media", el: screen.getByRole("button", { name: "Add media" }) },
     ];
     for (const h of header) expectInCapture(h.id, h.label);
     for (let i = 1; i < header.length; i++) expectBefore(header[i - 1].el, header[i].el);
-    expectInCapture("growth-vault-pro#6", "creator selector");
-    const bar = screen.getByRole("heading", { level: 1, name: "Vault Pro" }).closest("header") as HTMLElement;
-    expect(within(bar).queryByRole("combobox", { name: "Creator" })).toBeNull();
-    expect(within(bar).queryByTestId("of-creator-column")).toBeNull();
-    expectBefore(bar, column());
-    expect(column().nextElementSibling!.contains(rail())).toBe(true);
+    expect(screen.queryByTestId("of-creator-column")).toBeNull();
+    expectBefore(bar, rail());
   });
 
   it("lays the header out as a bar with a bottom rule, with the rail and grid flush beneath it (#15, #16)", async () => {
@@ -471,15 +475,11 @@ describe("the Extras overflow", () => {
 });
 
 describe("the Creator selector", () => {
-  it("is the creator column showing the picked Creator, with the house chips gone (#6)", async () => {
+  it("is the header dropdown showing the picked Creator, with no left creator column (#6)", async () => {
     await mount();
-    const rows = within(column()).getAllByTestId("of-creator-row");
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toBe(creatorRow("Creator A"));
-    expect(rows[0]).toHaveAttribute("aria-current", "true");
-    expect(rows[1]).toBe(creatorRow("Creator B"));
-    expect(rows[1]).not.toHaveAttribute("aria-current");
-    const select = screen.getByRole("combobox", { name: "Creator" });
+    expect(screen.queryByTestId("of-creator-column")).toBeNull();
+    const bar = screen.getByRole("heading", { level: 1, name: "Vault Pro" }).closest("header") as HTMLElement;
+    const select = within(bar).getByRole("combobox", { name: "Creator" });
     expect(select).toHaveTextContent(/Creator A$/);
     const options = openOptions(select);
     expect(options).toHaveLength(2);
@@ -500,9 +500,9 @@ describe("the Creator selector", () => {
     const gridBefore = rail();
     relayGet.mockClear();
 
-    fireEvent.click(creatorRow("Creator B"));
+    pickCreator("Creator B");
     await waitFor(() => expect(within(rail()).getByText("Folder one")).toBeTruthy());
-    expect(creatorRow("Creator B")).toHaveAttribute("aria-current", "true");
+    expect(creatorSelect()).toHaveTextContent(/Creator B$/);
 
     expect(rail()).not.toBe(gridBefore);
     expect(within(rail()).queryByPlaceholderText("Search")).toBeNull();
@@ -527,8 +527,8 @@ describe("the Creator selector", () => {
     expect(dlRun.calls[0].a.accountId).toBe(A.id);
     expect(screen.getByRole("region", { name: "Vault download" })).toHaveTextContent("Creator A: whole vault");
 
-    fireEvent.click(creatorRow("Creator B"));
-    await waitFor(() => expect(creatorRow("Creator B")).toHaveAttribute("aria-current", "true"));
+    pickCreator("Creator B");
+    await waitFor(() => expect(creatorSelect()).toHaveTextContent(/Creator B$/));
     await waitFor(() => expect(within(rail()).getByText("Folder one")).toBeTruthy());
 
     expect(dlRun.calls[0].signal.aborted).toBe(false);
@@ -552,8 +552,7 @@ describe("the Creator selector", () => {
     roster = [{ ...A, has_session: false }, B];
     await act(async () => { await queryClient.invalidateQueries({ queryKey: ["accounts"] }); });
     expect(await screen.findByText(/session has dropped/)).toBeTruthy();
-    expect(creatorRow("Creator A")).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("combobox", { name: "Creator" })).toHaveTextContent(/Creator A$/);
+    expect(creatorSelect()).toHaveTextContent(/Creator A$/);
     expect(within(rail()).getByText("Folder one")).toBeTruthy();
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     for (const m of [relayPost, relayPut, relayPatch, relayDelete]) expect(m).not.toHaveBeenCalled();
@@ -577,7 +576,7 @@ describe("the Creator selector", () => {
     for (const l of ["Recent", "All", "Photo", "Refresh", "Grid view", "Table view", "Select"]) {
       expect(screen.getByRole("button", { name: l })).toBeDisabled();
     }
-    expect(within(column()).queryAllByTestId("of-creator-row")).toEqual([]);
+    expect(screen.queryByTestId("of-creator-column")).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Creator" })).toBeNull();
     expect(extrasButton()).toBeDisabled();
     expect(screen.getByRole("button", { name: "Add media" })).toBeDisabled();
@@ -656,10 +655,7 @@ describe("folder writes reach the same Vault routes as before", () => {
     const dlg = screen.getByRole("dialog", { name: "Delete category" });
     expectInCapture("growth-vault-pro#37", "This will permanently remove the category from the vault.");
     expect(within(dlg).getByText(/This will permanently remove the category from the vault/)).toBeTruthy();
-    expectInCapture("growth-vault-pro#37", "Permanently remove all media from the vault");
-    const purge = within(dlg).getByRole("checkbox", { name: "Permanently remove all media from the vault" });
-    expect(purge).toBeDisabled();
-    expect(purge).toHaveAttribute("title", "not wired");
+    expect(within(dlg).queryByRole("checkbox")).toBeNull();
     fireEvent.click(within(dlg).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(relayDelete).toHaveBeenCalledWith(
       `/admin/vault-ai/of-folders/11?account_id=${A.id}`,
@@ -791,8 +787,6 @@ async function mountWithMedia() {
   await waitFor(() => expect(within(grid()).getAllByTitle(/^#50[12] /)).toHaveLength(2));
 }
 
-const SWITCH = "Hide content viewed or unlocked by fan, or posted on Creator's feed";
-
 describe("the toolbar, in the capture's order", () => {
   it("shows the search, the sort box, the media tabs and the tools in order, each label in the capture next to its ID", async () => {
     await mount();
@@ -800,8 +794,8 @@ describe("the toolbar, in the capture's order", () => {
     const searchType = within(g).getByRole("combobox", { name: "Search type" });
     expect(searchType).toHaveTextContent("Caption");
     const options = openOptions(searchType).map((o) => o.textContent);
-    expect(options).toEqual(["Caption", "Note", "Hashtag"]);
-    for (const o of options) expectInCapture("growth-vault-pro#41", `"${o}"`);
+    expect(options).toEqual(["Caption"]);
+    expectInCapture("growth-vault-pro#41", "\"Caption\"");
     fireEvent.click(searchType);
 
     const input = within(g).getByPlaceholderText("Search media by PPV caption");
@@ -835,16 +829,14 @@ describe("the toolbar, in the capture's order", () => {
     expectBefore(rail(), searchType);
   });
 
-  it("opens the sort popover with the capture's dates, fields, directions and switch, in its order", async () => {
+  it("opens the sort popover with the backed options in order", async () => {
     await mount();
     fireEvent.click(within(grid()).getByRole("button", { name: "Recent" }));
     const menu = within(grid()).getByRole("menu");
     const labels = [
-      ["growth-vault-pro#50", "All time"], ["growth-vault-pro#50", "Go to date"],
-      ["growth-vault-pro#51", "Recent"], ["growth-vault-pro#51", "Most liked"], ["growth-vault-pro#51", "Highest tips"],
-      ["growth-vault-pro#51", "Send count"], ["growth-vault-pro#51", "Unlock count"], ["growth-vault-pro#51", "Revenue"],
+      ["growth-vault-pro#50", "All time"],
+      ["growth-vault-pro#51", "Recent"],
       ["growth-vault-pro#52", "Ascending"], ["growth-vault-pro#52", "Descending"],
-      ["growth-vault-pro#53", SWITCH],
     ];
     for (const [id, l] of labels) expectInCapture(id, l);
     const items = Array.from(menu.querySelectorAll("[role^=menuitem]")).map((el) => el.textContent);
@@ -951,58 +943,35 @@ describe("the wired toolbar controls call the reads they used before", () => {
 });
 
 describe("Not wired toolbar controls", () => {
-  it("are disabled, titled not wired, and call nothing", async () => {
+  it("keeps Delete disabled in the selection bar and switches cleanly to Table view", async () => {
     await mountWithMedia();
     const g = grid();
-    const notWired: HTMLElement[] = [];
-    const offOptions: HTMLElement[] = [];
-    const searchType = within(g).getByRole("combobox", { name: "Search type" });
-    offOptions.push(...openOptions(searchType).slice(1));
-    fireEvent.click(within(g).getByRole("button", { name: "Recent" }));
-    for (const l of ["Go to date", "Most liked", "Highest tips", "Send count", "Unlock count", "Revenue"]) {
-      notWired.push(within(g).getByRole("menuitemradio", { name: l }));
-    }
-    notWired.push(within(g).getByRole("menuitemcheckbox", { name: SWITCH }));
-    fireEvent.click(within(g).getByRole("button", { name: "Video" }));
-    expectInCapture("growth-vault-pro#62", "\"Video length:\"");
-    expect(within(g).getByText("Video length:")).toBeTruthy();
-    offOptions.push(...openOptions(within(g).getByRole("combobox", { name: "Video length" })).slice(1));
-    fireEvent.click(within(g).getByRole("button", { name: "All" }));
-    await waitFor(() => expect(within(grid()).getAllByTitle(/^#50[12] /)).toHaveLength(2));
+    fireEvent.click(within(g).getByRole("button", { name: "Table view" }));
+    expect(within(g).getByRole("table", { name: "Vault media" })).toBeTruthy();
+    fireEvent.click(within(g).getByRole("button", { name: "Grid view" }));
+    expect(within(g).queryByRole("table", { name: "Vault media" })).toBeNull();
     fireEvent.click(within(g).getByRole("button", { name: "Select all" }));
-    notWired.push(within(g).getByRole("button", { name: "Delete" }));
-
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-    const gets = relayGet.mock.calls.length;
-    for (const el of notWired) {
-      expect(el, el.textContent ?? "").toBeDisabled();
-      expect(el).toHaveAttribute("title", "not wired");
-      fireEvent.click(el);
-    }
-    expect(offOptions).toHaveLength(6);
-    for (const el of offOptions) {
-      expect(el, el.textContent ?? "").toHaveAttribute("aria-disabled", "true");
-      expect(el.querySelector("[title='not wired']"), el.textContent ?? "").toBeTruthy();
-      fireEvent.click(el);
-    }
-    expect(searchType).toHaveTextContent("Caption");
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-    expect(relayGet.mock.calls.length).toBe(gets);
-    for (const m of [relayPost, relayPut, relayPatch, relayDelete]) expect(m).not.toHaveBeenCalled();
+    const del = within(g).getByRole("button", { name: "Delete" });
+    expect(del).toBeEnabled();
+    expect(del).not.toHaveAttribute("title", "not wired");
+    const confirmMock = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirmMock);
+    relayPost.mockResolvedValue({});
+    fireEvent.click(del);
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith(
+      `/admin/vault-ai/items/${MEDIA[0].id}/hide`,
+      { account_id: A.id },
+      { accountId: A.id },
+    ));
   });
 
-  it("shows the video length picker on the Video tab only", async () => {
+  it("omits the unbacked video length picker on the Video tab", async () => {
     await mount();
     expect(within(grid()).queryByText("Video length:")).toBeNull();
     fireEvent.click(within(grid()).getByRole("button", { name: "Video" }));
-    const picker = within(grid()).getByRole("combobox", { name: "Video length" });
-    expect(picker).toHaveTextContent("All");
-    const options = openOptions(picker).map((o) => o.textContent);
-
-    expect(options).toEqual(["All", "< 1 min", "1 - 5 mins", "5 - 10 mins", "> 10 mins"]);
-    for (const o of options) expectInCapture("growth-vault-pro#62", `"${o}"`);
-    fireEvent.click(within(grid()).getByRole("button", { name: "Photo" }));
     expect(within(grid()).queryByText("Video length:")).toBeNull();
+    expect(within(grid()).queryByRole("combobox", { name: "Video length" })).toBeNull();
   });
 });
 
@@ -1048,7 +1017,7 @@ describe("Vault pro lists the picked Platform's Creators", () => {
   const vaultReads = () => relayGet.mock.calls
     .filter(([p]) => String(p).startsWith("/api/of/v2/vault/lists"))
     .map(([, ctx]) => (ctx as { accountId?: string } | undefined)?.accountId);
-  const names = () => within(column()).getAllByRole("button").map((b) => b.textContent ?? "");
+  const names = () => openOptions(creatorSelect()).map((o) => o.textContent ?? "");
   afterEach(() => {
     window.localStorage.removeItem(PLATFORM_KEY);
     resetPlatformForTests();
@@ -1060,7 +1029,7 @@ describe("Vault pro lists the picked Platform's Creators", () => {
     window.localStorage.setItem(PLATFORM_KEY, "fanvue");
     resetPlatformForTests();
     await mount();
-    expect(creatorRow("Fanvue Fiona")).toHaveAttribute("aria-current", "true");
+    expect(creatorSelect()).toHaveTextContent(/Fanvue Fiona$/);
     expect(names().some((n) => /Creator A|Creator B/.test(n))).toBe(false);
     expect(new Set(vaultReads())).toEqual(new Set([FV.id]));
     expect(screen.queryByText(/session has dropped/)).toBeNull();
@@ -1069,11 +1038,11 @@ describe("Vault pro lists the picked Platform's Creators", () => {
   it("in OnlyFans mode the Fanvue Creator is not listed; switching to Fanvue re-picks it instead of calling the OnlyFans pick lost", async () => {
     roster = [A, B, FV];
     await mount();
-    expect(creatorRow("Creator A")).toHaveAttribute("aria-current", "true");
+    expect(creatorSelect()).toHaveTextContent(/Creator A$/);
     expect(names().some((n) => n.includes("Fanvue Fiona"))).toBe(false);
     relayGet.mockClear();
     act(() => setPlatform("fanvue"));
-    await waitFor(() => expect(creatorRow("Fanvue Fiona")).toHaveAttribute("aria-current", "true"));
+    await waitFor(() => expect(creatorSelect()).toHaveTextContent(/Fanvue Fiona$/));
     await waitFor(() => expect(vaultReads()).toContain(FV.id));
     expect(vaultReads()).not.toContain(A.id);
     expect(screen.queryByText(/session has dropped/)).toBeNull();
@@ -1091,10 +1060,36 @@ describe("Vault pro lists the picked Platform's Creators", () => {
   });
 });
 
+describe("Vault Pro media stats strip", () => {
+  it("fetches media-stats for the active creator and renders Sent / Unlock % on tiles that have sends", async () => {
+    vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const base = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation((path: string, ctx?: unknown) => {
+      const p = String(path);
+      if (p.startsWith("/api/of/v2/vault/media")) return Promise.resolve({ list: MEDIA, hasMore: false });
+      if (p.startsWith("/admin/vault/media-stats")) {
+        return Promise.resolve({
+          by_media: {
+            "501": { sent: 9, priced: 8, unlocks: 4, unlock_rate: 0.5, last_sent_at: "2026-12-01T00:00:00Z" },
+            "502": { sent: 0, priced: 0, unlocks: 0, unlock_rate: null, last_sent_at: null },
+          },
+        });
+      }
+      return base(path, ctx);
+    });
+    await mount();
+    await waitFor(() => expect(within(grid()).getAllByTitle(/^#50[12] /)).toHaveLength(2));
+    const strip = await within(grid()).findByTestId("vault-tile-stats");
+    expect(strip).toHaveTextContent("Sent 9");
+    expect(strip).toHaveTextContent("50%");
+    expect(within(grid()).getAllByTestId("vault-tile-stats")).toHaveLength(1);
+  });
+});
+
 describe("Vault Pro copy names the Creator's platform", () => {
   it.each<[string, (p: string) => string, Platform, string]>([
-    ["session dropped", (p) => sessionDroppedText("Ava", p), "onlyfans", "Ava's OnlyFans session has dropped — nothing on this page can load until it is re-captured. Pick another model on the left to keep working."],
-    ["session dropped", (p) => sessionDroppedText("Ava", p), "privacy", "Ava's privacy.com.br session has dropped — nothing on this page can load until it is re-captured. Pick another model on the left to keep working."],
+    ["session dropped", (p) => sessionDroppedText("Ava", p), "onlyfans", "Ava's OnlyFans session has dropped — nothing on this page can load until it is re-captured. Pick another model at the top to keep working."],
+    ["session dropped", (p) => sessionDroppedText("Ava", p), "privacy", "Ava's privacy.com.br session has dropped — nothing on this page can load until it is re-captured. Pick another model at the top to keep working."],
   ])("%s on %s", (_name, text, p, want) => {
     expect(text(copyPlatformName(p))).toBe(want);
   });

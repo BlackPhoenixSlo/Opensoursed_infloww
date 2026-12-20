@@ -75,7 +75,7 @@ beforeEach(() => {
         shares: [{
           id: 1, name: "Agency share", path: "/s/abc", of_ids: [10],
           include_earnings: true, created_at: "2026-03-01T00:00:00Z",
-          expires_at: "2026-03-08T00:00:00Z", status: "ready",
+          expires_at: "2026-03-08T00:00:00Z", status: "active",
         }],
       });
     }
@@ -127,8 +127,8 @@ describe("LinksListFrame sticky scroll and bounded height", () => {
     const actionsTh = within(table).getByRole("columnheader", { name: "Actions" });
     const row = within(table).getByText("Alpha").closest("tr") as HTMLElement;
     const cells = within(row).getAllByRole("cell");
-    const nameTd = cells[1];
-    const actionsTd = cells[3];
+    const nameTd = cells[0];
+    const actionsTd = cells[2];
 
     expect(nameTh.className).not.toContain("after:border-r");
     expect(nameTd.className).not.toContain("after:border-r");
@@ -171,7 +171,7 @@ describe("ShareLinksPanel sticky columns", () => {
     const row = within(table).getByText("Agency share").closest("tr") as HTMLElement;
     const cells = within(row).getAllByRole("cell");
     const nameTd = cells[0];
-    const actionsTd = cells[5];
+    const actionsTd = cells[6];
 
     expect(nameTh.className).toContain("md:sticky");
     expect(nameTh.className).toContain("md:left-0");

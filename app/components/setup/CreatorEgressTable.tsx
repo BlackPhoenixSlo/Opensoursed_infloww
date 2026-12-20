@@ -94,7 +94,7 @@ export default function CreatorEgressTable({
                     ) : (
                       <span
                         className="text-fg-dim"
-                        title="not wired: the bundle gives each Creator an automatic proxy; the Relay has none, so this Creator talks from the Relay's own IP"
+                        title="This Creator talks from the Relay's own IP (no custom or pool proxy assigned)"
                       >
                         No custom proxy
                       </span>

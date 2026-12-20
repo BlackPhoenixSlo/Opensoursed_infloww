@@ -93,7 +93,24 @@ export function Menu({
   const panelRef = useRef<HTMLDivElement>(null);
   useExitGhost(open, panelRef);
   const [up, setUp] = useState(false);
-  const [at, setAt] = useState<{ top: number; right: number } | null>(null);
+  const [at, setAt] = useState<{ top: number; right: number; above: number; flipped: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!open || position !== "fixed") return;
+    const shut = () => setOpen(false);
+    window.addEventListener("scroll", shut, true);
+    window.addEventListener("resize", shut);
+    return () => {
+      window.removeEventListener("scroll", shut, true);
+      window.removeEventListener("resize", shut);
+    };
+  }, [open, position, setOpen]);
+
+  useLayoutEffect(() => {
+    if (!open || position !== "fixed" || !at || !panelRef.current) return;
+    const h = panelRef.current.getBoundingClientRect().height;
+    if (!at.flipped && at.top + h > window.innerHeight && at.above - h >= 8) setAt({ ...at, top: at.above - h, flipped: true });
+  }, [open, position, at]);
 
   useLayoutEffect(() => {
     if (!open || position !== "flip" || !panelRef.current) return;
@@ -105,7 +122,7 @@ export function Menu({
     if (!open) {
       setUp(false);
       const r = e.currentTarget.getBoundingClientRect();
-      if (position === "fixed") setAt({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
+      if (position === "fixed") setAt({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right), above: r.top - 4, flipped: false });
     }
     setOpen((o) => !o);
   };

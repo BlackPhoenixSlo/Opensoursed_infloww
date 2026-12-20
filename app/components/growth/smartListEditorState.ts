@@ -252,7 +252,6 @@ export const EDITOR_PRESETS: EditorPreset[] = [
 export type Action =
   | { type: "name"; name: string }
   | { type: "saveRefused"; reason: SaveRefusal }
-  | { type: "applyPreset"; preset: EditorPreset }
   | { type: "match"; match: "all" | "any" }
   | { type: "field"; i: number; field: SmartField }
   | { type: "row"; i: number; patch: Partial<Omit<RuleUI, "field">> }
@@ -281,11 +280,6 @@ export function rulesReducer(s: EditorState, a: Action): EditorState {
       return { ...s, name: a.name, nameErr: false };
     case "saveRefused":
       return a.reason === "name" && !s.nameErr ? { ...s, nameErr: true } : s;
-    case "applyPreset":
-      return edited(
-        { ...s, name: a.preset.name, nameErr: false },
-        { match: a.preset.rules.match, rows: a.preset.rules.rules.map(toUI) },
-      );
     case "match":
       return a.match === s.match ? s : edited(s, { match: a.match });
     case "field":

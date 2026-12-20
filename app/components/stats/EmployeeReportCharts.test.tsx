@@ -81,7 +81,7 @@ describe("EmployeeReportCharts", () => {
     await waitFor(() => expect(names()[0]).toContain("Gamma Three"));
     const sales = screen.getByRole("region", { name: "Employee sales" });
     await waitFor(() => expect(within(sales).getAllByTestId("chart-hover")).toHaveLength(2));
-    expect(within(sales).getAllByTestId("chart-hover")[0].textContent).toBe("Sep 15\nEmployee sales: $12");
+    expect(within(sales).getAllByTestId("chart-hover")[0]).toHaveAttribute("aria-label", "Sep 15: $12");
     const bars = within(sales).getAllByTestId("sales-bar");
     expect(bars).toHaveLength(2);
     expect(Number(bars[0].getAttribute("height"))).toBeGreaterThan(0);
@@ -114,10 +114,9 @@ describe("EmployeeReportCharts", () => {
   it("charts the top seller on Employee performance from the same read", async () => {
     renderWithProviders(<Tab tab="performance" />);
     const sales = await screen.findByRole("region", { name: "Sales" });
-    await waitFor(() => expect(within(sales).getAllByTestId("chart-hover")[0].textContent)
-      .toBe("Sep 15\nEmployee sales: $10"));
+    await waitFor(() => expect(within(sales).getAllByTestId("chart-hover")[0]).toHaveAttribute("aria-label", "Sep 15\nEmployee sales: $10"));
     const stats = screen.getByRole("region", { name: "Message statistics" });
-    expect(within(stats).getAllByTestId("chart-hover")[0].textContent)
+    expect(within(stats).getAllByTestId("chart-hover")[0].getAttribute("aria-label"))
       .toBe("Sep 15\nDirect messages sent: 3\nDirect PPVs sent: 1\nPPVs unlocked: 1\nFans chatted: 2");
     expect(seriesCalls()).toHaveLength(1);
   });
@@ -145,7 +144,7 @@ describe("EmployeeReportCharts", () => {
     renderWithProviders(<EmployeePerformance data={data} error={false} bucket="day" rows={ROWS} rowsPending={false} />);
     expect(screen.getAllByText("Beta Two").length).toBeGreaterThan(0);
     const sales = screen.getByRole("region", { name: "Sales" });
-    expect(within(sales).getAllByTestId("chart-hover")[0].textContent).toBe("Sep 15\nEmployee sales: $0");
+    expect(within(sales).getAllByTestId("chart-hover")[0]).toHaveAttribute("aria-label", "Sep 15\nEmployee sales: $0");
     cleanup();
     const onRetry = vi.fn();
     renderWithProviders(<EmployeeOverviewCharts data={null} error bucket="day" rows={[]} rowsPending={false} onRetry={onRetry} />);

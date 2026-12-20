@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
-import { NOT_WIRED, notWiredTitle, useGreyTap, useNotWiredNote, type NotWiredKey } from "./NotWired";
+import { useGreyTap } from "./NotWired";
 
 export const MENU_PANEL = cn(MP.menu.panel, "pop-menu origin-top overflow-auto overscroll-contain shadow-2xl bg-panel border-border");
 
@@ -20,26 +20,6 @@ export const MENU_ITEM = cn(MENU_ROW, "text-fg hover:bg-bg-elev-1");
 export const ICON_BUTTON = cn(MP.chatHeader.iconButton, "grid place-items-center");
 
 const MENU_NOTE = "px-3 pb-2 text-xs leading-snug text-fg-dim";
-
-export function NotWiredMenuRow({ why, children }: { why: NotWiredKey; children: ReactNode }) {
-  const note = useNotWiredNote();
-  return (
-    <>
-      <button
-        type="button"
-        aria-disabled="true"
-        title={notWiredTitle(why)}
-        onClick={note.onClick}
-        className={cn(MENU_ROW, "text-fg-dim cursor-help")}
-      >
-        {children}
-      </button>
-      {note.open && (
-        <div role="status" className={MENU_NOTE}>{NOT_WIRED[why]}</div>
-      )}
-    </>
-  );
-}
 
 export function GreyMenuRow({ reason, code, className, role, children }: {
   reason: string;

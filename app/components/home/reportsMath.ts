@@ -89,7 +89,8 @@ export const agencyCentsOf = (rows: readonly PerModelRow[], net: boolean): numbe
 export interface ColCtx { hours: number; agencyCents: number; net: boolean; endsNow: boolean }
 export const rangeEndsNow = (toIso: string | null, now = Date.now()): boolean => !toIso || Date.parse(toIso) >= now;
 const NSS_PAST_TIP = "Rolling windows ending now; pick a range ending today";
-export interface StatCol {
+type ColRead = (m: PerModelRow, c: ColCtx) => number | null;
+interface StatColBase {
   key: string;
   title: string;
   width: number;
@@ -99,11 +100,12 @@ export interface StatCol {
   extra?: boolean;
   fmt?: "usd" | "int" | "pct" | "dur";
   aeOnly?: boolean;
-  text?: (m: PerModelRow, c: ColCtx) => string;
   tip?: (m: PerModelRow, c: ColCtx) => string;
-  v?: (m: PerModelRow, c: ColCtx) => number | null;
-  netV?: (m: PerModelRow, c: ColCtx) => number | null;
 }
+export type StatCol = StatColBase & (
+  | { v: ColRead; netV?: ColRead; text?: undefined; sortKey?: undefined }
+  | { text: (m: PerModelRow, c: ColCtx) => string; sortKey: ColRead; v?: undefined; netV?: undefined }
+);
 type Kind = keyof PerModelRow["revenue_by_kind"];
 const kindOf = (k: Kind) => (m: PerModelRow) => m.revenue_by_kind?.[k] ?? 0;
 const netKindOf = (k: Kind) => (m: PerModelRow) => (m.net_revenue_by_kind ? m.net_revenue_by_kind[k] ?? 0 : null);
@@ -143,31 +145,27 @@ export const STAT_COLS: readonly StatCol[] = [
     netV: (m) => m.refunded_net_cents ?? 0 },
   { key: "contributionPercent", title: "Contribution %", width: 190, show: true, fmt: "pct", v: (m, c) => (isUsd(m) && c.agencyCents > 0 ? (100 * m.total_revenue_cents) / c.agencyCents : null),
     netV: (m, c) => (isUsd(m) && c.agencyCents > 0 ? (100 * m.total_net_revenue_cents) / c.agencyCents : null) },
-  { key: "ofRanking", title: "OF ranking", width: 230, show: true, utc: true },
-  { key: "following", title: "Following", width: 210, show: false, utc: true },
   { key: "fansWithRenewOn", title: "Fans with renew on", width: 285, show: true, utc: true, fmt: "int", v: (m) => m.of_renew_on },
   { key: "renewPercent", title: "Renew on %", width: 240, show: false, utc: true, fmt: "pct", v: (m) => m.of_renew_on_pct },
   { key: "profileVisitors", title: "Profile visitors", width: 250, show: true, utc: true, fmt: "int", v: (m) => m.of_visitors },
-  { key: "guestProfileVisitors", title: "Guest profile visitors", width: 295, show: false, utc: true },
-  { key: "userProfileVisitors", title: "User profile visitors", width: 285, show: false, utc: true },
   { key: "newSubscribers", title: "New subscribers", width: 270, show: true, utc: true, fmt: "int", v: (m) => m.new_subs_count },
   { key: "subscriberRenewals", title: "Subscriber renewals", width: 300, show: true, utc: true, fmt: "int", v: (m) => m.of_renewals },
   { key: "newSubscribersLtv", title: "New subscriber LTV", width: 300, show: true, fmt: "usd", avg: true, v: (m) => (m.new_subs_count > 0 ? engagedOf(m) / m.new_subs_count : null),
     netV: (m) => { const n = netEngagedOf(m); return n !== null && m.new_subs_count > 0 ? n / m.new_subs_count : null; } },
   { key: "newSubscriberConversion", title: "New subscriber conversion", width: 340, show: true, utc: true, fmt: "pct", v: (m) => m.of_new_sub_conversion_pct },
   { key: "activeFans", title: "Active fans", width: 230, show: true, utc: true, fmt: "int", v: (m) => m.active_subs_count },
-  { key: "changeInExpiredFanCount", title: "Change in expired fan count", width: 345, show: false, utc: true },
   { key: "numberOfSpender", title: "Number of spenders", width: 260, show: true, fmt: "int", v: (m) => m.spenders_count },
   { key: "spendersPercent", title: "Spenders %", width: 200, show: true, fmt: "pct", aeOnly: true,
     v: (m) => (m.of_active_fans ? (100 * m.spenders_count) / m.of_active_fans : null) },
   { key: "newSubsSpent", title: "New subs → spent", width: 220, show: true, aeOnly: true,
     text: (m, c) => (!c.endsNow ? "-" : nssText(m.new_subs_spent, nssKeyFor(c.hours))),
-    tip: (m, c) => (!c.endsNow ? NSS_PAST_TIP : nssTip(m.new_subs_spent, nssKeyFor(c.hours))) },
+    tip: (m, c) => (!c.endsNow ? NSS_PAST_TIP : nssTip(m.new_subs_spent, nssKeyFor(c.hours))),
+    sortKey: (m, c) => {
+      const w = c.endsNow ? m.new_subs_spent?.[nssKeyFor(c.hours)] : undefined;
+      return w?.of_subs ? w.spent / w.of_subs : null;
+    } },
   { key: "avgSpendPerSpender", title: "Avg spend per spender", width: 263, show: true, fmt: "usd", avg: true, v: (m) => m.avg_spend_per_spender_cents },
   { key: "avgSpendPerTransaction", title: "Avg spend per transaction", width: 280, show: false, fmt: "usd", avg: true, v: (m) => m.avg_spend_per_transaction_cents },
-  { key: "totalNumberOfFans", title: "Total number of fans", width: 300, show: false, utc: true },
-  { key: "avgEarningsPerFan", title: "Avg earnings per fan", width: 225, show: true },
-  { key: "avgSubscriptionLength", title: "Avg subscription length", width: 315, show: false, utc: true },
   { key: "replyTime", title: "Reply time", width: 190, show: true, fmt: "dur", v: (m) => m.avg_reply_seconds ?? null },
   { key: "fansChatted", title: "Fans chatted", width: 185, show: true, fmt: "int", v: (m) => m.fans_chatted ?? 0 },
   { key: "messagesSent", title: "Messages sent", width: 190, show: true, fmt: "int", v: (m) => m.messages_sent },
@@ -177,9 +175,31 @@ export const STAT_COLS: readonly StatCol[] = [
   { key: "ltv", title: "LTV", width: 140, show: false, extra: true, fmt: "usd", avg: true, v: (m) => m.ltv_cents },
   { key: "arpu", title: "ARPU", width: 140, show: false, extra: true, fmt: "usd", avg: true, v: (m) => m.arpu_cents },
 ];
-export function readOf(col: StatCol, ctx: ColCtx): StatCol["v"] {
+export function readOf(col: StatCol, ctx: ColCtx): ColRead | undefined {
   if (!ctx.net) return col.v;
   return col.netV ?? (col.fmt === "usd" ? undefined : col.v);
+}
+
+export const CREATOR_SORT = "__creator__";
+export interface CreatorSort { key: string; desc: boolean }
+
+export const sortKeyOf = (col: StatCol, ctx: ColCtx): ColRead | undefined => readOf(col, ctx) ?? col.sortKey;
+
+export function sortCreators(
+  creators: PerModelRow[], cols: readonly StatCol[], ctx: ColCtx, sort: CreatorSort | null,
+): PerModelRow[] {
+  if (!sort) return creators;
+  const dir = sort.desc ? -1 : 1;
+  if (sort.key === CREATOR_SORT) return [...creators].sort((a, b) => dir * creatorName(a).localeCompare(creatorName(b)));
+  const col = cols.find((c) => c.key === sort.key);
+  const read = col && sortKeyOf(col, ctx);
+  if (!read) return creators;
+  return [...creators].sort((a, b) => {
+    const va = read(a, ctx), vb = read(b, ctx);
+    if (va == null) return vb == null ? 0 : 1;
+    if (vb == null) return -1;
+    return dir * (va - vb);
+  });
 }
 export function statCol(key: string): StatCol {
   const c = STAT_COLS.find((x) => x.key === key);
@@ -328,7 +348,7 @@ export const CHANNELS: readonly { key: Chan; label: string; color: string }[] = 
   { key: "referrals",     label: "Referrals",    color: "#d5638d" },
 ];
 export const CHARGEBACKS_COLOR = "#ff7c71";
-export const LEDGER_ROWS = ["Gross earnings", "Platform fee", "VAT collected", "Chargeback ratio", "Refunds", "Net earnings"] as const;
+export const LEDGER_ROWS = ["Gross earnings", "Platform fee", "VAT collected", "Refunds", "Net earnings"] as const;
 
 export function bucketOf(kind: string | null): Bucket {
   if (!kind) return "other";

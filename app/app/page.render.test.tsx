@@ -175,14 +175,16 @@ describe("the KPI header's control catalogue matches the Layout capture on disk"
 });
 
 describe("the Dashboard opens on the KPI header (ticket 24)", () => {
-  it("renders every catalogue control in catalogue order with its verbatim labels, the period tabs over the grid", async () => {
+  it("renders every catalogue control in catalogue order with its verbatim labels, the period tabs in the earnings card header after Gross/Net", async () => {
     await mountHome();
     const rendered = Array.from(document.querySelectorAll<HTMLElement>("[data-control]"));
-    const toolbar = screen.getByTestId("dashboard-toolbar");
+    expect(screen.queryByTestId("dashboard-toolbar")).toBeNull();
+    const filters = screen.getByTestId("dashboard-filters");
+    const card = screen.getByRole("region", { name: "Creator earnings overview" });
+    expect(card).toContainElement(filters);
     const tabKeys: string[] = DASHBOARD_HEADER.filter((c) => c.kind === "tab").map((c) => c.key);
-    expect(rendered.filter((el) => toolbar.contains(el)).map((el) => el.dataset.control)).toEqual(tabKeys);
-    expect(rendered.filter((el) => !toolbar.contains(el)).map((el) => el.dataset.control))
-      .toEqual(DASHBOARD_HEADER.map((c) => c.key).filter((k) => !tabKeys.includes(k)));
+    expect(rendered.filter((el) => filters.contains(el)).map((el) => el.dataset.control)).toEqual(["basis", ...tabKeys]);
+    expect(rendered.map((el) => el.dataset.control)).toEqual(DASHBOARD_HEADER.map((c) => c.key));
     for (const c of DASHBOARD_HEADER) {
       const el = rendered.find((r) => r.dataset.control === c.key)!;
       if (c.kind === "switch") {
@@ -197,6 +199,14 @@ describe("the Dashboard opens on the KPI header (ticket 24)", () => {
     }
     const title = rendered.find((el) => el.dataset.control === "title")!;
     expect(follows(title, cell("my-shifts"))).toBe(true);
+  });
+
+  it("the header's period tabs switch the period", async () => {
+    await mountHome();
+    const filters = screen.getByTestId("dashboard-filters");
+    expect(within(filters).getByRole("radio", { name: "This week" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(filters).getByRole("radio", { name: "This month" }));
+    await waitFor(() => expect(within(filters).getByRole("radio", { name: "This month" })).toHaveAttribute("aria-checked", "true"));
   });
 
   it("every control is wired; Referrals reads OnlyFans' figure over the window's days, and Total adds it", async () => {

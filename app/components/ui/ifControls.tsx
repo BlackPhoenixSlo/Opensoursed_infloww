@@ -55,28 +55,29 @@ IfButton.displayName = "IfButton";
 
 export const IfInput = forwardRef<
   HTMLInputElement,
-  Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & { size?: "md" | "lg"; search?: boolean; onClear?: () => void }
+  Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & { size?: "md" | "lg" | "xl"; search?: boolean; onClear?: () => void }
 >(({ size = "md", search, onClear, className, ...rest }, ref) => {
-  const showClear = Boolean(onClear && rest.value);
+  const showClear = Boolean(search && onClear && !rest.disabled && !rest.readOnly && rest.value !== undefined && String(rest.value).length > 0);
+  const height = size === "xl" ? "h-10" : size === "lg" ? "h-9" : "h-8";
   return (
-    <span className={cn(IF_FIELD, "relative inline-flex items-center focus-within:border-accent", size === "lg" ? "h-9" : "h-8", className)}>
+    <span className={cn(IF_FIELD, "relative inline-flex items-center focus-within:border-accent", height, className)}>
       <input
         ref={ref}
-        className={cn("h-full w-full min-w-0 bg-transparent px-[11px] outline-none placeholder:text-muted", (search || showClear) && "pr-8")}
+        className={cn("h-full w-full min-w-0 bg-transparent px-[11px] outline-none placeholder:text-muted", search && "pr-8")}
         {...rest}
       />
       {showClear ? (
         <button
           type="button"
-          aria-label="Clear search"
           onClick={onClear}
-          className="absolute right-[11px] text-muted hover:text-fg"
+          aria-label="Clear search"
+          className="absolute right-[9px] grid h-5 w-5 place-items-center rounded text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
         >
           <X aria-hidden className="h-3.5 w-3.5" />
         </button>
-      ) : search ? (
+      ) : search && (
         <Search aria-hidden className="pointer-events-none absolute right-[11px] h-3.5 w-3.5 text-muted" />
-      ) : null}
+      )}
     </span>
   );
 });

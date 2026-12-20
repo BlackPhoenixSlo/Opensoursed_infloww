@@ -134,12 +134,14 @@ function SyncBadge({ l }: { l: SmartList }) {
 
 const HEADS = ["List name", "Criteria", "Incl. expired", "Fans", "Actions"];
 
-interface Draft { key: number; editing: SmartList | null; name: string; rules: SmartRules | null; picking?: boolean }
+type Draft =
+  | { step: "pick"; key: number }
+  | { step: "edit"; key: number; editing: SmartList | null; name: string; rules: SmartRules | null };
 
-export default function SmartListsTab({ accountId, accountsLoading = false, creatorName }: {
+export default function SmartListsTab({ accountId, creatorName, accountsLoading = false }: {
   accountId: string | null;
+  creatorName?: string | null;
   accountsLoading?: boolean;
-  creatorName?: string;
 }) {
   const pageQ = useSmartListsPage(accountId);
   const createM = useCreateSmartList(accountId);
@@ -169,8 +171,9 @@ export default function SmartListsTab({ accountId, accountsLoading = false, crea
   const needle = search.trim().toLowerCase();
   const shown = needle ? lists.filter((l) => l.name.toLowerCase().includes(needle)) : lists;
 
-  const open = (editing: SmartList | null, name = "", rules: SmartRules | null = null, picking = false) =>
-    setDraft((d) => ({ key: (d?.key ?? 0) + 1, editing, name: editing?.name ?? name, rules: editing?.rules ?? rules, picking }));
+  const openPicker = () => setDraft((d) => ({ step: "pick", key: (d?.key ?? 0) + 1 }));
+  const openEditor = (editing: SmartList | null, name = "", rules: SmartRules | null = null) =>
+    setDraft((d) => ({ step: "edit", key: (d?.key ?? 0) + 1, editing, name: editing?.name ?? name, rules: editing?.rules ?? rules }));
 
   async function act(fn: () => Promise<unknown>) {
     setActionErr(null);
@@ -199,7 +202,7 @@ export default function SmartListsTab({ accountId, accountsLoading = false, crea
   }
 
   const createButton = (
-    <IfButton variant="primary" icon={Plus} onClick={() => open(null, "", null, true)} disabled={!accountId}>Create list</IfButton>
+    <IfButton variant="primary" icon={Plus} onClick={openPicker} disabled={!accountId} className="h-10">Create list</IfButton>
   );
 
   let body: ReactNode;
@@ -217,9 +220,9 @@ export default function SmartListsTab({ accountId, accountsLoading = false, crea
             {syncingText(activeCount, maxActive, listHost)} <ExtraTag />
           </span>
         )}
-        <IfInput search aria-label="Search list name" placeholder="Search list name" value={search}
-          onChange={(e) => setSearch(e.target.value)} onClear={() => setSearch("")} className="w-full sm:w-[260px]" />
-        <IfButton onClick={() => setShowPresets((v) => !v)} disabled={!accountId}>Presets</IfButton>
+        <IfInput search size="xl" aria-label="Search list name" placeholder="Search list name" value={search}
+          onChange={(e) => setSearch(e.target.value)} onClear={() => setSearch("")} className="w-full sm:w-[200px]" />
+        <IfButton onClick={() => setShowPresets((v) => !v)} disabled={!accountId} className="h-10">Presets</IfButton>
         {createButton}
       </div>
 
@@ -232,7 +235,7 @@ export default function SmartListsTab({ accountId, accountsLoading = false, crea
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {PRESETS.filter((p) => p.group === g).map((p) => (
                   <PresetCard key={p.name} preset={p} hold={rulesHold(p.rules.rules, holds)}
-                    onPick={() => { open(null, p.name, p.rules); setShowPresets(false); }} />
+                    onPick={() => { openEditor(null, p.name, p.rules); setShowPresets(false); }} />
                 ))}
               </div>
             </div>
@@ -274,36 +277,34 @@ export default function SmartListsTab({ accountId, accountsLoading = false, crea
                   </td>
                   <td className={cn(IF_TABLE.td, "text-fg-dim")}>{summarize(l.rules, platformName)}</td>
                   <td className={IF_TABLE.td} title={held?.reason} data-oi-reason={held?.code}>
-                    {held ? "-" : includesExpired(l.rules)
-                      ? <Badge color="ok">Includes</Badge>
-                      : <Badge color="muted">Excludes</Badge>}
+                    {held ? "-" : includesExpired(l.rules) ? <Badge color="ok">Includes</Badge> : <Badge color="err">Excludes</Badge>}
                   </td>
                   <td className={IF_TABLE.td}>{l.is_active && l.member_count != null ? l.member_count : "-"}</td>
                   <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight)}>
-                    <span className="flex items-center gap-3">
+                    <span className="flex items-center gap-2">
                       <SyncButton l={l} hold={l.is_active ? null : held}
                         title={full ? `A maximum of ${maxActive} smart lists can sync` : undefined}
                         disabled={activeM.isPending || locked || full}
                         onClick={() => void act(() => activeM.mutateAsync({ id: l.id, active: !l.is_active }))} />
                       <button
                         type="button"
-                        aria-label="Edit"
-                        title={`Edit ${l.name}`}
+                        aria-label={`Edit ${l.name}`}
+                        title="Edit"
                         disabled={locked}
-                        onClick={() => open(l)}
-                        className="grid h-7 w-7 place-items-center rounded text-fg-dim transition-colors hover:bg-bg-elev-2 hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
+                        onClick={() => openEditor(l)}
+                        className="grid h-7 w-7 place-items-center rounded text-fg-dim transition-colors hover:bg-bg-elev-2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        <Pencil className="h-3.5 w-3.5" aria-hidden />
+                        <Pencil className="h-4 w-4" aria-hidden />
                       </button>
                       <button
                         type="button"
-                        aria-label="Delete"
-                        title={`Delete ${l.name}`}
+                        aria-label={`Delete ${l.name}`}
+                        title="Delete"
                         disabled={locked || deleteM.isPending}
                         onClick={() => void remove(l)}
-                        className="grid h-7 w-7 place-items-center rounded text-fg-dim transition-colors hover:bg-bg-elev-2 hover:text-err disabled:cursor-not-allowed disabled:opacity-50"
+                        className="grid h-7 w-7 place-items-center rounded text-fg-dim transition-colors hover:bg-bg-elev-2 hover:text-err focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                        <Trash2 className="h-4 w-4" aria-hidden />
                       </button>
                     </span>
                   </td>
@@ -316,25 +317,25 @@ export default function SmartListsTab({ accountId, accountsLoading = false, crea
       {body && <div className="py-10">{body}</div>}
       </div>
 
-      {draft && accountId && draft.picking && (
+      {draft?.step === "pick" && accountId && (
         <SmartListTypePicker
           creatorName={creatorName}
           holds={holds}
           onClose={() => setDraft(null)}
-          onPick={(name, rules) => open(null, name, rules, false)}
+          onPick={(name, rules) => openEditor(null, name, rules)}
         />
       )}
-      {draft && accountId && !draft.picking && (
+      {draft?.step === "edit" && accountId && (
         <SmartListEditor
           key={draft.key}
           accountId={accountId}
-          creatorName={creatorName}
+          creatorName={creatorName?.trim() || null}
           platform={platform}
           holds={holds}
           editing={draft.editing}
           initialName={draft.name}
           initialRules={draft.rules}
-          onBack={draft.editing ? undefined : () => open(null, "", null, true)}
+          onBack={draft.editing ? undefined : openPicker}
           onClose={() => setDraft(null)}
           onSave={async (name, rules) => {
             if (draft.editing) await updateM.mutateAsync({ id: draft.editing.id, name, rules });
@@ -382,9 +383,9 @@ function PresetCard({ preset, hold, onPick }: { preset: Preset; hold: FieldHold 
   );
 }
 
-function createModalTitle(creatorName?: string): ReactNode {
+function createModalTitle(creatorName?: string | null): ReactNode {
   return creatorName
-    ? <>Create smart list for <span className="text-accent">{creatorName}</span></>
+    ? <>Create smart list for <span className="text-cta">{creatorName}</span></>
     : "Create smart list";
 }
 
@@ -421,7 +422,7 @@ const STARTER_CARDS: Array<{
 function SmartListTypePicker({
   creatorName, holds, onClose, onPick,
 }: {
-  creatorName?: string;
+  creatorName?: string | null;
   holds: FieldHolds;
   onClose: () => void;
   onPick: (name: string, rules: SmartRules | null) => void;
@@ -485,7 +486,7 @@ function SmartListEditor({
   accountId, creatorName, platform, holds, editing, initialName, initialRules, onBack, onClose, onSave,
 }: {
   accountId: string;
-  creatorName?: string;
+  creatorName?: string | null;
   platform: AccountPlatform | null;
   holds: FieldHolds;
   editing: SmartList | null;
@@ -679,12 +680,12 @@ function SmartListEditor({
 
 export function SmartListsPage() {
   const creator = useGrowthCreator();
-  const platform = copyPlatformName(useAccountPlatform(creator.accountId));
   const active = creator.accounts.find((a) => a.id === creator.accountId);
-  const creatorName = active?.nickname || active?.name || undefined;
+  const creatorName = active ? (active.nickname || active.name || active.id) : null;
+  const platform = copyPlatformName(useAccountPlatform(creator.accountId));
   return (
     <GrowthRailFrame title={<span title={smartListsAbout(platform)}>Smart lists</span>} creator={creator}>
-      <SmartListsTab accountId={creator.accountId} accountsLoading={creator.loading} creatorName={creatorName} />
+      <SmartListsTab accountId={creator.accountId} creatorName={creatorName} accountsLoading={creator.loading} />
     </GrowthRailFrame>
   );
 }

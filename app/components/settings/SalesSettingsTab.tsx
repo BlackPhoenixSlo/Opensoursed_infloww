@@ -9,6 +9,7 @@ import {
 } from "@/components/settings/SettingsPanel";
 import { SaveRow } from "@/components/settings/StickySaveBar";
 import SettingsVersions from "@/components/settings/SettingsVersions";
+import { InfoTip } from "@/components/ui/InfoTip";
 
 type Attribution = {
   messages: "shift" | "sender" | "converters";
@@ -27,7 +28,7 @@ const DEFAULTS: SalesBlob = {
   exclude_welcome: false,
   exclude_of_fee: true,
   multi_employee_shift: false,
-  attribution: { messages: "shift", posts_tips: "shift", subscriptions_chatter_opt_in: false, converters_window_seconds: 3600 },
+  attribution: { messages: "sender", posts_tips: "shift", subscriptions_chatter_opt_in: false, converters_window_seconds: 3600 },
 };
 
 const MAX_HOURS = 999;
@@ -47,19 +48,28 @@ const NUMBER = "w-14 px-2 mx-2 [appearance:textfield] [&::-webkit-inner-spin-but
   + "[&::-webkit-outer-spin-button]:appearance-none";
 
 const TOGGLES = [
-  { key: "exclude_welcome", title: "Exclude welcome messages" },
-  { key: "exclude_of_fee", title: "Exclude the 20% OnlyFans fee" },
-  { key: "multi_employee_shift", title: "Multiple employees per shift" },
+  { key: "exclude_welcome", title: "Exclude welcome messages",
+    tip: "Sales from automatic welcome messages are not credited to any employee." },
+  { key: "exclude_of_fee", title: "Exclude the 20% OnlyFans fee",
+    tip: "Employees are credited with what the creator keeps (80%), not the full price the fan paid." },
+  { key: "multi_employee_shift", title: "Multiple employees per shift",
+    tip: "Lets two or more employees be scheduled on the same creator at the same time. Off: overlapping shifts are refused." },
 ] as const;
 
+const SHIFT_TIP = "The employee(s) clocked in on that creator when the sale happened get it; two on shift split it evenly. "
+  + "Needs Time tracking on; without it Last message sender is used.";
+const CONVERTERS_TIP = "The last chatter who messaged that fan within the Last message sender window (below) gets the sale. "
+  + "Nobody in that window: the sale stays unassigned.";
+
 const MESSAGES = [
-  { value: "shift", label: "Shift schedule" },
-  { value: "sender", label: "Message sender" },
-  { value: "converters", label: "Converters" },
+  { value: "sender", label: "Message sender",
+    tip: "Whoever sent the paid message (PPV) gets the sale, even if they were not on shift. Default." },
+  { value: "shift", label: "Shift schedule", tip: SHIFT_TIP },
+  { value: "converters", label: "Last message sender", tip: CONVERTERS_TIP },
 ] as const;
 const POSTS_TIPS = [
-  { value: "shift", label: "Shift schedule" },
-  { value: "converters", label: "Converters" },
+  { value: "shift", label: "Shift schedule", tip: SHIFT_TIP },
+  { value: "converters", label: "Last message sender", tip: CONVERTERS_TIP },
 ] as const;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -91,7 +101,10 @@ export default function SalesSettingsTab() {
         <div className="rounded-[var(--if-toggle-radius)] border border-[var(--if-line)] divide-y divide-[var(--if-line)]">
           {TOGGLES.map((t) => (
             <div key={t.key} className="h-12 px-[var(--if-row-px)] flex items-center gap-4">
-              <span className="flex-1 min-w-0 text-[length:var(--if-fs)] text-[var(--if-fg)]">{t.title}</span>
+              <span className="flex-1 min-w-0 flex items-center gap-1.5 text-[length:var(--if-fs)] text-[var(--if-fg)]">
+                {t.title}
+                <InfoTip text={t.tip} label={`About ${t.title}`} />
+              </span>
               <Switch checked={v[t.key]} label={t.title} onChange={(on) => blob.set({ [t.key]: on })} />
             </div>
           ))}
@@ -99,7 +112,7 @@ export default function SalesSettingsTab() {
       </Section>
       <Section title="Earnings types and attribution rules">
         <div className="text-[length:var(--if-fs)] text-[var(--if-fg)]">
-          <Field label="Messages">
+          <Field label="Messages" tip="Paid messages (PPV) and tips sent inside a chat.">
             <RadioGroup
               aria-label="Messages"
               name="sales-messages"
@@ -110,7 +123,7 @@ export default function SalesSettingsTab() {
               className={GROUP}
             />
           </Field>
-          <Field label="Posts and Tips">
+          <Field label="Posts and Tips" tip="Paid posts and tips on posts or the profile.">
             <RadioGroup
               aria-label="Posts and Tips"
               name="sales-posts-tips"
@@ -121,7 +134,9 @@ export default function SalesSettingsTab() {
               className={GROUP}
             />
           </Field>
-          <Field label="Subscriptions, Streams & Referrals">
+          <Field label="Subscriptions, Streams & Referrals"
+            tip={"New subs, renewals, stream sales and referrals. Nobody sells these in chat, so by default no chatter "
+              + "gets them. Tick Opt in to chatters to credit whoever was on shift."}>
             <div className={GROUP}>
               <span>Shift schedule</span>
               <label className={OPTION}>
@@ -135,13 +150,13 @@ export default function SalesSettingsTab() {
               </label>
             </div>
           </Field>
-          <Field label="Converters">
+          <Field label="Last message sender" tip="The time window both Last message sender options use.">
             <p className="flex flex-wrap items-center">
               Sale is attributed to the last Chatter who messaged the fan within
-              <FieldInput type="number" min={0} max={MAX_HOURS} step={1} aria-label="Converters window hours"
+              <FieldInput type="number" min={0} max={MAX_HOURS} step={1} aria-label="Last message sender window hours"
                 value={hours} onChange={(e) => setWindow("hours", e.target.value)} className={NUMBER} />
               hours and
-              <FieldInput type="number" min={0} max={MAX_MINUTES} step={1} aria-label="Converters window minutes"
+              <FieldInput type="number" min={0} max={MAX_MINUTES} step={1} aria-label="Last message sender window minutes"
                 value={minutes} onChange={(e) => setWindow("minutes", e.target.value)} className={NUMBER} />
               minutes of the sale.
             </p>

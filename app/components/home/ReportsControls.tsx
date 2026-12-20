@@ -2,7 +2,7 @@
 
 
 import { useEffect, useId, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Filter as FilterFunnel, SlidersHorizontal, Tag, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Filter as FilterFunnel, SlidersHorizontal, X } from "lucide-react";
 
 import { type Gran, granAllowed } from "@/components/stats/chart";
 import { dateBounds } from "@/lib/dateRange";
@@ -184,6 +184,29 @@ export function ShownBySelect({ value, days, onPick }: { value: Gran; days: numb
   );
 }
 
+export function GranSwitch({ label, value, days, onPick }: { label: string; value: Gran; days: number; onPick: (g: Gran) => void }) {
+  return (
+    <div role="group" aria-label={label} className="inline-flex rounded-md overflow-hidden"
+      style={{ border: "1px solid var(--color-border)" }}>
+      {GRANS.map(({ key, label }) => {
+        const ok = granAllowed(key, days);
+        const on = value === key;
+        return (
+          <button key={key} type="button" aria-pressed={on} disabled={!ok} title={ok ? undefined : GRAN_LIMIT[key]}
+            onClick={() => onPick(key)}
+            className="px-3 py-1 text-[12px] disabled:opacity-40 disabled:cursor-not-allowed"
+            style={{
+              color: on ? "var(--color-accent)" : "var(--color-fg)",
+              background: on ? "color-mix(in srgb, var(--color-accent) 10%, transparent)" : "transparent",
+            }}>
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ChannelsPill({ picked, onChange }: { picked: Set<Chan>; onChange: (next: Set<Chan>) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
@@ -338,9 +361,9 @@ export function CustomMetricsPill({ keys, onChange, onRetry, aeOn = false }: {
   const arrow = "p-1.5 sm:p-1 rounded disabled:opacity-25 disabled:cursor-default hover:bg-[var(--color-bg-elev-2)]";
   const label = (c: StatCol) => (
     <label
-      title={c.extra ? EXTRA_LABEL : c.v ? undefined : "not wired"}
+      title={c.extra ? EXTRA_LABEL : undefined}
       className="flex flex-1 min-w-0 items-center gap-2 cursor-pointer"
-      style={{ color: c.v ? "var(--color-fg)" : "var(--color-fg-dim)" }}
+      style={{ color: "var(--color-fg)" }}
     >
       <input
         type="checkbox"
@@ -490,10 +513,6 @@ export function ReportFilters({ models, selected, onChange, onReset }: {
         <PopoverBox anchor="right">
           <div id={id} role="group" aria-label="Additional filters" className="flex flex-col gap-3 p-2 w-[264px]">
             <span className="font-medium text-sm">Filters</span>
-            <button type="button" disabled title="Creator tags are not available"
-              className="flex items-center gap-2 rounded border border-border p-2 text-fg-dim opacity-50">
-              <Tag size={14} aria-hidden /> Creator tag
-            </button>
             <FiltersPill models={models} selected={selected} onChange={onChange} />
             <button type="button" className="text-accent text-left text-xs" onClick={onReset}>Reset</button>
           </div>

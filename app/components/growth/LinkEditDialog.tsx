@@ -45,7 +45,7 @@ export default function LinkEditDialog({ accountId, link, sources, tags: tagOpti
   return (
     <HbModal
       title={`Edit ${noun}`}
-      width={480}
+      width={600}
       onClose={onClose}
       className="text-left whitespace-normal"
       footer={(
@@ -101,7 +101,7 @@ export function LinkBatchEditDialog({ accountId, kind, ofIds, sources, tags: tag
   return (
     <HbModal
       title="Batch edit"
-      width={480}
+      width={600}
       onClose={() => onClose()}
       className="text-left whitespace-normal"
       footer={(

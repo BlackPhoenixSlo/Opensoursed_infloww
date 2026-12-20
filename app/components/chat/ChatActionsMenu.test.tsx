@@ -34,7 +34,7 @@ describe("ChatActionsMenu message statistics follow mass_history on the real ros
         client,
       );
       expect(screen.queryByRole("link", { name: "Mass message statistics" }) !== null).toBe(shown);
-      expect(screen.queryByRole("button", { name: "Online fans message statistics" }) !== null).toBe(shown);
+      expect(screen.queryByRole("button", { name: "Online fans message statistics" })).toBeNull();
       expect(screen.getAllByRole("separator")).toHaveLength(shown ? 3 : 2);
     },
   );

@@ -64,14 +64,19 @@ describe("YourAccountTab", () => {
     expect(screen.getByText("Agency info")).toBeInTheDocument();
   });
 
-  it("has no Username Edit; the Personal picture's camera veil is disabled \"not wired\"; the Agency one is live", async () => {
+  it("has no Username Edit; both Personal and Agency picture uploads are live", async () => {
     mount();
+    await waitFor(() => expect(save()).toBeEnabled());
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
-    const personal = screen.getByRole("button", { name: "Upload picture (not wired)" });
-    expect(personal).toBeDisabled();
-    expect(personal).toHaveAttribute("title", "not wired");
+    expect(screen.getByRole("button", { name: "Upload Personal picture" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Upload Agency picture" })).toBeEnabled();
+    const file = new File(["x"], "me.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("Personal picture file"), { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByRole("img", { name: "Personal picture" }).querySelector("img")).toHaveAttribute("src", PIC));
+    fireEvent.click(save());
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0].body).toEqual({ agency_name: "", personal_picture: PIC });
   });
 
   it("saves an uploaded Agency picture as a data URL and shows it", async () => {

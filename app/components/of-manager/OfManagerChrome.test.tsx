@@ -148,7 +148,10 @@ describe("OfManagerChrome", () => {
     fireEvent.click(screen.getByLabelText("Collapse creators"));
     expect(screen.getAllByTestId("of-creator-row")).toHaveLength(2);
     const column = screen.getByTestId("of-creator-column");
-    expect(column).toHaveClass("w-[70px]");
+    expect(column).toHaveClass("w-[70px]", "transition-[width]", "duration-200", "ease-linear");
+    const [firstRow, secondRow] = screen.getAllByTestId("of-creator-row");
+    expect(within(firstRow).getByTestId("of-creator-avatar")).toHaveClass("ring-[3px]", "ring-[#3467ff]", "rounded-lg", "p-[2px]");
+    expect(within(secondRow).getByTestId("of-creator-avatar")).not.toHaveClass("ring-[#3467ff]");
     expect(localStorage.getItem("chatterly:ofm:column-collapsed")).toBe("1");
     expect(screen.getAllByTestId("of-creator-row")[0]).not.toHaveTextContent("asdf");
     expect(within(column).queryByText("All creators")).toBeNull();
@@ -157,6 +160,7 @@ describe("OfManagerChrome", () => {
     expect(screen.getByTestId("of-creator-column")).toHaveAttribute("data-collapsed", "true");
     fireEvent.click(screen.getByRole("button", { name: "Search creators" }));
     expect(screen.getByTestId("of-creator-column")).not.toHaveAttribute("data-collapsed");
+    expect(within(screen.getAllByTestId("of-creator-row")[0]).getByTestId("of-creator-avatar")).not.toHaveClass("ring-[#3467ff]");
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Search creators" })).toHaveFocus());
     expect(localStorage.getItem("chatterly:ofm:column-collapsed")).toBeNull();
   });

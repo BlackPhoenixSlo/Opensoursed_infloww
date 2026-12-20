@@ -63,7 +63,7 @@ export function vaultBrowseReducer(state: BrowseState, action: BrowseAction): Br
     case "clearTags":
       return state.tags.length === 0 ? state : view(state, { tags: [] });
     case "toggleSelectMode":
-      return { ...state, selectMode: !state.selectMode, selected: NONE };
+      return state.selectMode ? { ...state, selectMode: false, selected: NONE } : { ...state, selectMode: true };
     case "selectAll":
       return { ...state, selectMode: true, selected: new Map(action.media.map((m) => [m.id, m])) };
     case "toggle": {

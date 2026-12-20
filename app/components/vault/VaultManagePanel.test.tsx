@@ -684,7 +684,7 @@ describe("Vault search copy names the Creator's platform", () => {
   });
 });
 
-describe("direct hover checkbox selection and table view toggle", () => {
+describe("table view toggle and toolbar cleanup", () => {
   beforeEach(() => {
     window.localStorage.removeItem("vaultView");
   });
@@ -699,37 +699,81 @@ describe("direct hover checkbox selection and table view toggle", () => {
     expect(screen.getByRole("dialog", { name: "Media #2" })).toBeInTheDocument();
   });
 
-  it("toggles between Grid and Table view, persists localStorage('vaultView'), and supports row actions", () => {
+  it("switches between Grid view and Table view, rendering stats, duration, caption/ID, preview, and selection", async () => {
+    const prevAll = h.ALL;
+    h.ALL = [
+      { ...prevAll[0] },
+      { id: 3, type: "video", duration: 95 },
+      { id: 4, type: "photo", _ai: { description: "internal note", suggested_caption: "miss me?" } },
+    ];
+    h.get.mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/vault/media-stats")) {
+        return {
+          by_media: {
+            "1": { sent: 14, priced: 10, unlocks: 4, unlock_rate: 0.4, last_sent_at: null },
+            "3": { sent: 5, priced: 5, unlocks: 1, unlock_rate: 0.2, last_sent_at: null },
+          },
+        };
+      }
+      return null;
+    });
+    try {
+      renderPanel();
+      expect(screen.getByRole("button", { name: "tile 1" })).toBeInTheDocument();
+      expect(screen.queryByRole("table", { name: "Vault media" })).toBeNull();
+
+      const gridBtn = screen.getByRole("button", { name: "Grid view" });
+      const tableBtn = screen.getByRole("button", { name: "Table view" });
+      expect(gridBtn).toHaveAttribute("aria-pressed", "true");
+      expect(tableBtn).toHaveAttribute("aria-pressed", "false");
+      expect(tableBtn).toBeEnabled();
+
+      fireEvent.click(tableBtn);
+      expect(tableBtn).toHaveAttribute("aria-pressed", "true");
+      expect(gridBtn).toHaveAttribute("aria-pressed", "false");
+      expect(screen.queryByRole("button", { name: "tile 1" })).toBeNull();
+
+      const table = screen.getByRole("table", { name: "Vault media" });
+      await waitFor(() => expect(within(table).getByText("14")).toBeInTheDocument());
+      expect(within(table).getByText("40%")).toBeInTheDocument();
+      expect(within(table).getByText("old desc")).toBeInTheDocument();
+      expect(within(table).getByText("#1")).toBeInTheDocument();
+      expect(within(table).getByText("1:35")).toBeInTheDocument();
+      expect(within(table).getByText("5")).toBeInTheDocument();
+      expect(within(table).getByText("20%")).toBeInTheDocument();
+      expect(within(table).getByText("#3")).toBeInTheDocument();
+      expect(within(table).getByText("miss me?")).toBeInTheDocument();
+      expect(within(table).queryByText("internal note")).toBeNull();
+
+      fireEvent.click(within(table).getByText("old desc").closest("tr")!);
+      expect(await screen.findByPlaceholderText("Full description…")).toBeInTheDocument();
+      click("Close details");
+
+      click("Select");
+      fireEvent.click(within(table).getByText("#3").closest("tr")!);
+      expect(selectionBar()).toBeInTheDocument();
+
+      fireEvent.click(gridBtn);
+      expect(screen.queryByRole("table", { name: "Vault media" })).toBeNull();
+      expect(screen.getByRole("button", { name: "tile 1" })).toBeInTheDocument();
+    } finally {
+      h.ALL = prevAll;
+    }
+  });
+
+  it("omits unbacked disabled placeholders from search type, sort popover, and Video tab", () => {
     renderPanel();
-    const gridBtn = screen.getByRole("button", { name: "Grid view" });
-    const tableBtn = screen.getByRole("button", { name: "Table view" });
-    expect(gridBtn).toHaveAttribute("aria-pressed", "true");
-    expect(tableBtn).toHaveAttribute("aria-pressed", "false");
-    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(screen.getByRole("combobox", { name: "Search type" }));
+    expect(screen.queryByText("Note")).toBeNull();
+    expect(screen.queryByText("Hashtag")).toBeNull();
 
-    fireEvent.click(tableBtn);
-    expect(tableBtn).toHaveAttribute("aria-pressed", "true");
-    expect(gridBtn).toHaveAttribute("aria-pressed", "false");
-    expect(window.localStorage.getItem("vaultView")).toBe("table");
+    fireEvent.click(screen.getByRole("button", { name: "Recent" }));
+    const menu = screen.getByRole("menu");
+    const labels = Array.from(menu.querySelectorAll("[role^=menuitem]")).map((el) => el.textContent);
+    expect(labels).toEqual(["All time", "Recent", "Ascending", "Descending"]);
 
-    const table = screen.getByRole("table");
-    expect(within(table).getByText("old desc")).toBeInTheDocument();
-    expect(within(table).getByText("$12.50 · $50")).toBeInTheDocument();
-    expect(within(table).getByText("a")).toBeInTheDocument();
-
-    fireEvent.click(within(table).getByRole("checkbox", { name: "Select media #1" }));
-    expect(screen.getByTestId("selection-count")).toHaveTextContent(/^Selected\s*1$/);
-
-    fireEvent.click(within(table).getByRole("button", { name: "Details for media #1" }));
-    expect(screen.getByRole("dialog", { name: "Media #1" })).toBeInTheDocument();
-
-    cleanup();
-    renderPanel();
-    expect(screen.getByRole("button", { name: "Table view" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("table")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Grid view" }));
-    expect(window.localStorage.getItem("vaultView")).toBe("grid");
-    expect(screen.queryByRole("table")).toBeNull();
+    click("Video");
+    expect(screen.queryByText("Video length:")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Video length" })).toBeNull();
   });
 });

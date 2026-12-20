@@ -4,11 +4,14 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
+import { Plus } from "lucide-react";
 
 import { useSettingsBlob } from "@/lib/settingsBlob";
 import { useRoster } from "@/hooks/useRoster";
+import { useUser } from "@/contexts/UserContext";
+import { useOptionalChatter } from "@/contexts/ChatterContext";
 import {
-  BlobNotes, Card, Field, FieldInput, IF_BTN, IF_BTN_PRIMARY, LoadError, NotAppliedYet, SettingsPanel, SettingsTable,
+  BlobNotes, Card, Field, FieldInput, FieldTextarea, IF_BTN, IF_BTN_PRIMARY, LoadError, NotAppliedYet, SettingsPanel, SettingsTable,
   Switch, TABLE_CELL, TABLE_ROW, type TableColumn,
 } from "@/components/settings/SettingsPanel";
 import PermissionEditor, { type PermissionRole } from "@/components/settings/PermissionEditor";
@@ -23,16 +26,15 @@ import { ifAlert, ifConfirm } from "@/components/ui/ifConfirm";
 const ENFORCE = "Enforce role permissions";
 
 const COLUMNS: TableColumn[] = [
-  "Role", { label: "Description", className: "hidden sm:table-cell" }, "Status",
+  "Role",
+  { label: "Description", className: "hidden sm:table-cell" },
+  { label: "Users", className: "hidden md:table-cell" },
+  "Status",
   "Operations",
 ];
 
-type StatusFilter = "" | "active" | "inactive";
-const STATUS_OPTIONS: IfOption<StatusFilter>[] = [
-  { value: "", label: "All statuses" },
-  { value: "active", label: "Active" },
-  { value: "inactive", label: "Inactive" },
-];
+const LOCKED_BUILT_INS = new Set(["owner", "admin"]);
+const isLockedBuiltIn = (id: string) => LOCKED_BUILT_INS.has(id);
 
 const BUILT_IN_DESCRIPTIONS: Record<string, string> = {
   owner: "Full access; owns the Agency",
@@ -45,8 +47,26 @@ const roleDescription = (r: PermissionRole) => r.description || BUILT_IN_DESCRIP
 
 const isOff = (r: PermissionRole) => r.disabled === true && !isBuiltIn(r.id);
 
-const OPERATION = "text-[var(--if-accent)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
-const DELETE = cn(OPERATION, "text-[#ff7c71]");
+type RoleStatus = "all" | "active" | "disabled";
+const STATUS_OPTIONS: IfOption<RoleStatus>[] = [
+  { value: "all", label: "All" },
+  { value: "active", label: "Active" },
+  { value: "disabled", label: "Disabled" },
+];
+type RoleFilters = { name: string; status: RoleStatus };
+const NO_FILTERS: RoleFilters = { name: "", status: "all" };
+const FILTER_LABEL = "flex items-center gap-2 text-[14px] text-fg-dim whitespace-nowrap";
+
+export function filterRoles(roles: PermissionRole[], f: RoleFilters): PermissionRole[] {
+  const q = f.name.trim().toLowerCase();
+  return roles.filter((r) =>
+    (!q || r.name.toLowerCase().includes(q))
+    && (f.status === "all" || (f.status === "disabled") === isOff(r)));
+}
+
+const OPERATION = "text-[var(--if-accent)] cursor-pointer disabled:text-[var(--if-fg-3)] disabled:opacity-50 disabled:cursor-not-allowed";
+const DELETE = "text-[#ff7c71] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
+const OP_SEP = "hidden sm:inline-block h-3.5 w-px bg-[var(--if-line)]";
 
 function TableBlock({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -81,15 +101,33 @@ function RoleForm({ role, roles, saving, error, onSubmit, onCancel }: {
   return (
     <>
       <Field label="Role Name" htmlFor="role-name">
-        <FieldInput
-          id="role-name"
-          value={name}
-          disabled={role !== undefined && isBuiltIn(role.id)}
-          onChange={(e) => setName(e.target.value)}
-        />
+        <div className="relative w-[var(--if-input-w)] max-w-full">
+          <FieldInput
+            id="role-name"
+            value={name}
+            maxLength={64}
+            disabled={role !== undefined && isBuiltIn(role.id)}
+            onChange={(e) => setName(e.target.value)}
+            className="pr-14"
+          />
+          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[12px] text-[var(--if-fg-3)] tabular-nums">
+            {name.length} / 64
+          </span>
+        </div>
       </Field>
       <Field label="Description" htmlFor="role-description">
-        <FieldInput id="role-description" value={description} onChange={(e) => setDescription(e.target.value)} />
+        <div className="w-[var(--if-input-w)] max-w-full">
+          <FieldTextarea
+            id="role-description"
+            rows={3}
+            maxLength={256}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+          <div className="mt-1 text-right text-[12px] text-[var(--if-fg-3)] tabular-nums">
+            {description.length} / 256
+          </div>
+        </div>
       </Field>
       <div className="mb-5 flex items-center justify-end gap-3">
         <SaveError error={error} />
@@ -113,18 +151,21 @@ export default function RoleSettingsTab() {
   const [modal, setModal] = useState<{ role?: PermissionRole } | null>(null);
   const close = () => setModal(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [roleSearch, setRoleSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("");
+  const [filters, setFilters] = useState<RoleFilters>(NO_FILTERS);
+  const refilter = (patch: Partial<RoleFilters>) => setFilters((f) => ({ ...f, ...patch }));
+  const shown = filterRoles(roles, filters);
   const editRole = roles.find((r) => r.id === editing);
   const { query: rosterQuery, rows: employees } = useRoster({ includeDisabled: false });
+  const { user } = useUser();
+  const owners = useOptionalChatter()?.chatter?.owners;
+  const ownerName = user ? user.username : owners?.length === 1 ? owners[0].username : undefined;
   const assignments = blob.value.assignments ?? {};
-  const needle = roleSearch.trim().toLowerCase();
-  const visibleRoles = roles.filter((r) => {
-    if (needle && !r.name.toLowerCase().includes(needle)) return false;
-    if (statusFilter === "active" && isOff(r)) return false;
-    if (statusFilter === "inactive" && !isOff(r)) return false;
-    return true;
-  });
+
+  const usersFor = (r: PermissionRole): string => {
+    const names = employees.filter((e) => (assignments[String(e.id)] ?? DEFAULT_ROLE) === r.id).map((e) => e.display_name);
+    if (r.id === "owner" && ownerName && !names.includes(ownerName)) names.unshift(ownerName);
+    return names.join(", ");
+  };
 
   const pageless = employees.filter((e) => {
     const role = assignedRole(roles, { [String(e.id)]: DEFAULT_ROLE, ...assignments }, e.id);
@@ -172,26 +213,49 @@ export default function RoleSettingsTab() {
     blob.commit({ roles: roles.filter((r) => r.id !== role.id) });
   };
 
-  const operations = (r: PermissionRole) => (
-    <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-4">
-      <button type="button" className={OPERATION} disabled={!blob.loaded} onClick={() => setEditing(r.id)}>
-        Set permissions
-      </button>
-      <button type="button" className={OPERATION} disabled={!blob.loaded} onClick={() => setModal({ role: r })}>
-        Edit
-      </button>
-      {!isBuiltIn(r.id) && (
-        <button type="button" className={DELETE} disabled={!blob.loaded} onClick={() => removeRole(r)}>
+  const operations = (r: PermissionRole) => {
+    const locked = isLockedBuiltIn(r.id);
+    const builtIn = isBuiltIn(r.id);
+    return (
+      <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-3">
+        <button
+          type="button"
+          className={OPERATION}
+          disabled={!blob.loaded || locked}
+          title={locked ? "Owner and Admin always have full access" : undefined}
+          onClick={() => setEditing(r.id)}
+        >
+          Set permissions
+        </button>
+        <span aria-hidden className={OP_SEP} />
+        <button
+          type="button"
+          className={OPERATION}
+          disabled={!blob.loaded || locked}
+          title={locked ? "Owner and Admin cannot be edited" : undefined}
+          onClick={() => setModal({ role: r })}
+        >
+          Edit
+        </button>
+        <span aria-hidden className={OP_SEP} />
+        <button
+          type="button"
+          className={DELETE}
+          disabled={!blob.loaded || builtIn}
+          title={builtIn ? "Built-in roles cannot be deleted" : undefined}
+          onClick={() => removeRole(r)}
+        >
           Delete
         </button>
-      )}
-    </div>
-  );
+      </div>
+    );
+  };
 
   const roleModal = (
     <Dialog.Root open={modal !== null} onOpenChange={(open) => setModal(open ? {} : null)}>
       <Dialog.Trigger asChild>
-        <button type="button" className={IF_BTN_PRIMARY} disabled={!blob.loaded}>
+        <button type="button" className={cn(IF_BTN_PRIMARY, "inline-flex items-center gap-1")} disabled={!blob.loaded}>
+          <Plus aria-hidden className="size-4" />
           Add role
         </button>
       </Dialog.Trigger>
@@ -202,7 +266,7 @@ export default function RoleSettingsTab() {
           className={cn("fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(var(--if-input-w)+48px)] max-w-[calc(100vw-32px)] px-6 pt-[22px] pb-px", IF_MODAL_BOX)}
         >
           <Dialog.Title className="mb-6 text-[16px] font-semibold text-fg">
-            {modal?.role ? "Edit Role" : "Add Role"}
+            {modal?.role ? "Edit role" : "Add role"}
           </Dialog.Title>
           <RoleForm
             role={modal?.role}
@@ -270,50 +334,48 @@ export default function RoleSettingsTab() {
         )}
       </div>
       <TableBlock title="Roles">
-        <div className="mb-4 flex flex-wrap items-center gap-4">
-          <label className="flex items-center gap-2 text-[14px] text-fg-dim">
+        <form role="search" aria-label="Role filters" className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2"
+          onSubmit={(ev) => { ev.preventDefault(); refilter({ name: filters.name.trim() }); }}>
+          <label className={FILTER_LABEL}>
             By role:
-            <IfInput
-              search
-              aria-label="By role"
-              placeholder="Role name"
-              value={roleSearch}
-              onChange={(e) => setRoleSearch(e.target.value)}
-              onClear={() => setRoleSearch("")}
-              className="w-[180px]"
-            />
+            <IfInput aria-label="By role" placeholder="Role name" value={filters.name}
+              onChange={(ev) => refilter({ name: ev.target.value })} className="w-[200px]" />
           </label>
-          <label className="flex items-center gap-2 text-[14px] text-fg-dim">
+          <label className={FILTER_LABEL}>
             By status:
-            <IfSelect
-              aria-label="By status"
-              placeholder="All statuses"
-              value={statusFilter || null}
-              options={STATUS_OPTIONS}
-              onChange={(v) => setStatusFilter(v)}
-              className="w-[150px]"
-            />
+            <IfSelect aria-label="By status" value={filters.status} options={STATUS_OPTIONS}
+              onChange={(v) => refilter({ status: v })} className="w-[200px]" />
           </label>
-          {(roleSearch || statusFilter) && (
-            <IfButton onClick={() => { setRoleSearch(""); setStatusFilter(""); }}>Reset</IfButton>
-          )}
-        </div>
+          <span className="ml-auto flex items-center gap-2">
+            <IfButton type="button" onClick={() => setFilters(NO_FILTERS)}>Reset</IfButton>
+            <IfButton type="submit" variant="primary">Search</IfButton>
+          </span>
+        </form>
         <SettingsTable aria-label="Roles" columns={COLUMNS}>
-          {visibleRoles.map((r) => (
-            <tr key={r.id} className={TABLE_ROW}>
-              <td className={TABLE_CELL}>{r.name}</td>
-              <td className={cn(TABLE_CELL, "hidden sm:table-cell text-[var(--if-fg-2)]")}>{roleDescription(r)}</td>
-              <td className={TABLE_CELL}>
-                <Switch
-                  checked={!isOff(r)}
-                  label={`${r.name} status`}
-                  title={isBuiltIn(r.id) ? "Built-in roles are always on" : undefined}
-                  onChange={!isBuiltIn(r.id) && blob.loaded && !blob.save.saving ? (on) => setStatus(r, on) : undefined}
-                />
-              </td>
-              <td className={cn(TABLE_CELL, "max-sm:h-auto max-sm:py-2")}>{operations(r)}</td>
-            </tr>
-          ))}
+          {shown.map((r) => {
+            const desc = roleDescription(r);
+            const users = usersFor(r);
+            return (
+              <tr key={r.id} className={TABLE_ROW}>
+                <td className={TABLE_CELL}>{r.name}</td>
+                <td className={cn(TABLE_CELL, "hidden sm:table-cell max-w-[260px] truncate text-[var(--if-fg-2)]")} title={desc || undefined}>
+                  {desc || "-"}
+                </td>
+                <td className={cn(TABLE_CELL, "hidden md:table-cell max-w-[220px] truncate text-[var(--if-fg-2)]")} title={users || undefined}>
+                  {users}
+                </td>
+                <td className={TABLE_CELL}>
+                  <Switch
+                    checked={!isOff(r)}
+                    label={`${r.name} status`}
+                    title={isBuiltIn(r.id) ? "Built-in roles are always on" : undefined}
+                    onChange={!isBuiltIn(r.id) && blob.loaded && !blob.save.saving ? (on) => setStatus(r, on) : undefined}
+                  />
+                </td>
+                <td className={cn(TABLE_CELL, "max-sm:h-auto max-sm:py-2")}>{operations(r)}</td>
+              </tr>
+            );
+          })}
         </SettingsTable>
       </TableBlock>
       <LoadError error={rosterQuery.error} />

@@ -10,7 +10,6 @@ import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import { useInflowwPalette } from "./InflowwPalette";
 import { POP_HEAD, POP_PRIMARY, POP_ROW } from "./ComposerToolbar";
-import { notWiredTitle } from "./NotWired";
 
 const PAGE = 20;
 const DEBOUNCE_MS = 250;
@@ -28,7 +27,6 @@ export function TagCreatorsPopover({
 }) {
   const palette = useInflowwPalette();
   const [staged, setStaged] = useState<TaggedCreatorChoice[]>(() => selected);
-  const [moreOpen, setMoreOpen] = useState(false);
   const picks = messagesPro ? staged : selected;
   const setPicks = messagesPro ? setStaged : onChange;
   const [rawSearch, setRawSearch] = useState("");
@@ -197,28 +195,7 @@ export function TagCreatorsPopover({
       )}
       {messagesPro && (
         <div className="border-t border-border">
-          {moreOpen && (
-            <div role="group" aria-label="Add a tag">
-              <div className={POP_HEAD}>Add a tag</div>
-              <button
-                type="button"
-                disabled
-                title={notWiredTitle("releaseForm")}
-                className={cn(POP_ROW, "w-full text-[13px] disabled:opacity-40 disabled:cursor-not-allowed")}
-              >
-                Release form
-              </button>
-            </div>
-          )}
-          <div className="px-3 py-2 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setMoreOpen((v) => !v)}
-              aria-expanded={moreOpen}
-              className="text-[12.5px] text-fg-dim hover:text-fg"
-            >
-              More
-            </button>
+          <div className="px-3 py-2 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={() => {

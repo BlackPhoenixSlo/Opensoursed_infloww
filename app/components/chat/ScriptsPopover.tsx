@@ -11,15 +11,17 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { IfButton, IfNativeSelect } from "@/components/ui/ifControls";
 import { IfModal } from "@/components/ui/ifModal";
 import { useRenderCap } from "@/hooks/useRenderCap";
+import { useStableHandler } from "@/hooks/useStableHandler";
 import { useAppliedSettings, useScriptsSequencesOnly } from "@/lib/appliedSettings";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import { isImeComposing } from "@/lib/ime";
-import type { SavedReplySequenceMeta } from "@/lib/relay";
+import type { FanSentScript, SavedReplySequenceMeta, VaultMedia } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import {
-  cardName, INITIAL, NO_FAN_SENT, paneView, scriptsPopoverReducer, sentBadge, sequencesOnly, sourceVisible,
+  cardName, INITIAL, NO_FAN_SENT, OVERLAY_INIT, overlayReducer, paneView, scriptsPopoverReducer, sentBadge, sequencesOnly, sourceVisible,
   type Action, type FanSentView, type SentBadge, type PaneRow, type PopoverEntries, type PopoverItem, type PopoverState, type PopoverTab, type SlashTab,
 } from "./scriptsPopoverState";
+import { ScriptHoverPreview, ScriptMediaLightbox } from "./ScriptsPopoverPreview";
 import type { PickedTemplate } from "./TemplatePicker";
 
 export const SCRIPT_CARD_STEP = 24;
@@ -28,6 +30,7 @@ const SEQ_TABS = TABS.filter(([key]) => key === "sequence");
 const SLASH_TABS: ReadonlyArray<readonly [SlashTab, string]> = [["all", "All"], ["script", "Script"], ["sequence", "Sequence"]];
 const SEARCH = "Search script names and text";
 const SCRIPTS_PAGE = "/growth/scripts";
+const HOVER_CLOSE_MS = 120;
 const keepFocus = (e: MouseEvent) => e.preventDefault();
 
 function TabStrip<K extends string>({ label, tabs, selected, onSelect, keepFocus: hold = false }: {
@@ -95,17 +98,20 @@ function CardChips({ t, sent }: { t: PickedTemplate; sent: SentBadge | null }) {
 }
 
 const ScriptCardRow = memo(function ScriptCardRow({
-  row, prevSequence, nextSequence, accountId, expanded, fanSent, now, onItemClick, onItemDoubleClick,
+  row, prevSequence, nextSequence, accountId, expanded, fanSent, now, onItemClick, onItemDoubleClick, onHoverStart, onHoverEnd, onOpenMedia,
 }: {
   row: PaneRow;
   prevSequence: string | null | undefined;
   nextSequence: string | null | undefined;
   accountId: string | null;
   expanded: boolean;
-  fanSent: FanSentView["byId"] extends ReadonlyMap<number, infer V> ? V | undefined : never;
+  fanSent: FanSentScript | undefined;
   now: number;
   onItemClick?: (t: PickedTemplate) => void;
   onItemDoubleClick?: (t: PickedTemplate, timeStamp?: number) => void;
+  onHoverStart?: (row: PaneRow, el: HTMLElement) => void;
+  onHoverEnd?: (relatedTarget: EventTarget | null) => void;
+  onOpenMedia?: (media: readonly VaultMedia[], index: number) => void;
 }) {
   const { pick: t, reply: r, label, sequence } = row;
   const name = label == null ? undefined : cardName(t);
@@ -117,7 +123,26 @@ const ScriptCardRow = memo(function ScriptCardRow({
       connector={label != null && nextSequence === sequence && <StepConnector />}
       raw={t.displayText}
       media={t.media.length > 0 && (
-        <MediaStrip media={t.media} accountId={accountId} mirror="stored" />
+        onOpenMedia ? (
+          <div
+            onClick={(e) => {
+              const tile = (e.target as Element | null)?.closest("[data-media-id]");
+              if (!tile) return;
+              e.stopPropagation();
+              const id = Number(tile.getAttribute("data-media-id"));
+              const idx = t.media.findIndex((m) => m.id === id);
+              if (idx >= 0) onOpenMedia(t.media, idx);
+            }}
+            onDoubleClick={(e) => {
+              if ((e.target as Element | null)?.closest("[data-media-id]")) e.stopPropagation();
+            }}
+            className="[&_[data-media-id]]:cursor-zoom-in"
+          >
+            <MediaStrip media={t.media} accountId={accountId} mirror="stored" />
+          </div>
+        ) : (
+          <MediaStrip media={t.media} accountId={accountId} mirror="stored" />
+        )
       )}
       price={t.price}
       notes={r?.notes}
@@ -143,6 +168,10 @@ const ScriptCardRow = memo(function ScriptCardRow({
             aria-label={name}
             onClick={() => onItemClick(t)}
             onDoubleClick={(e) => onItemDoubleClick?.(t, e.timeStamp)}
+            onMouseEnter={onHoverStart ? (e) => onHoverStart(row, e.currentTarget) : undefined}
+            onMouseLeave={onHoverEnd ? (e) => onHoverEnd(e.relatedTarget) : undefined}
+            onFocus={onHoverStart ? (e) => onHoverStart(row, e.currentTarget) : undefined}
+            onBlur={onHoverEnd ? (e) => onHoverEnd(e.relatedTarget) : undefined}
             data-track="script-card"
             className={cn("w-full flex text-left hover:bg-bg-elev-1 transition-colors", label != null && "rounded-lg")}
           >
@@ -156,7 +185,9 @@ const ScriptCardRow = memo(function ScriptCardRow({
   );
 });
 
-const Cards = memo(function Cards({ rows, accountId, expanded, sent = NO_FAN_SENT, now = 0, onItemClick, onItemDoubleClick }: {
+const Cards = memo(function Cards({
+  rows, accountId, expanded, sent = NO_FAN_SENT, now = 0, onItemClick, onItemDoubleClick, onHoverStart, onHoverEnd, onOpenMedia,
+}: {
   rows: readonly PaneRow[];
   accountId: string | null;
   expanded: boolean;
@@ -164,6 +195,9 @@ const Cards = memo(function Cards({ rows, accountId, expanded, sent = NO_FAN_SEN
   now?: number;
   onItemClick?: (t: PickedTemplate) => void;
   onItemDoubleClick?: (t: PickedTemplate, timeStamp?: number) => void;
+  onHoverStart?: (row: PaneRow, el: HTMLElement) => void;
+  onHoverEnd?: (relatedTarget: EventTarget | null) => void;
+  onOpenMedia?: (media: readonly VaultMedia[], index: number) => void;
 }) {
   return (
     <ul aria-label="Script cards">
@@ -179,6 +213,9 @@ const Cards = memo(function Cards({ rows, accountId, expanded, sent = NO_FAN_SEN
           now={now}
           onItemClick={onItemClick}
           onItemDoubleClick={onItemDoubleClick}
+          onHoverStart={onHoverStart}
+          onHoverEnd={onHoverEnd}
+          onOpenMedia={onOpenMedia}
         />
       ))}
     </ul>
@@ -275,6 +312,40 @@ export function ScriptsPopover({
   useEffect(() => paneChanged(), [rows]);
   const [searching, setSearching] = useState(false);
   const [now] = useState(() => Date.now());
+  const [overlay, overlayDispatch] = useReducer(overlayReducer, OVERLAY_INIT);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const clearHideTimer = () => clearTimeout(hideTimerRef.current);
+  const scheduleHide = useStableHandler((relatedTarget: EventTarget | null) => {
+    if (relatedTarget instanceof Node && previewRef.current?.contains(relatedTarget)) return;
+    clearHideTimer();
+    hideTimerRef.current = setTimeout(() => overlayDispatch({ type: "hideHover" }), HOVER_CLOSE_MS);
+  });
+  const onHoverStart = useStableHandler((row: PaneRow, el: HTMLElement) => {
+    if (phone) return;
+    clearHideTimer();
+    const r = el.getBoundingClientRect();
+    overlayDispatch({ type: "hover", row, anchor: { top: r.top, left: r.left, right: r.right, bottom: r.bottom } });
+  });
+  const onOpenMedia = useStableHandler((media: readonly VaultMedia[], index: number) => {
+    clearHideTimer();
+    overlayDispatch({ type: "openLightbox", media, index });
+  });
+  const handleItemClick = useStableHandler((t: PickedTemplate) => {
+    clearHideTimer();
+    overlayDispatch({ type: "hideHover" });
+    onItemClick(t);
+  });
+  const handleItemDoubleClick = useStableHandler((t: PickedTemplate, timeStamp?: number) => {
+    clearHideTimer();
+    overlayDispatch({ type: "hideHover" });
+    onItemDoubleClick(t, timeStamp);
+  });
+  useEffect(() => {
+    clearHideTimer();
+    overlayDispatch({ type: "hideHover" });
+  }, [rows, phone]);
+  useEffect(() => () => clearHideTimer(), []);
   const showSearch = slashMode || phone || state.tab === "tag" || searching || state.q !== "";
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -373,7 +444,9 @@ export function ScriptsPopover({
           <Pane rows={rows} cap={cap} hasMore={hasMore} more={more} sentinel={sentinel} loading={loading} error={error}>
             {(shown) => (
               <Cards rows={shown} accountId={accountId} expanded={state.expanded} sent={sent} now={now}
-                onItemClick={onItemClick} onItemDoubleClick={onItemDoubleClick} />
+                onItemClick={handleItemClick} onItemDoubleClick={handleItemDoubleClick}
+                onHoverStart={phone ? undefined : onHoverStart} onHoverEnd={phone ? undefined : scheduleHide}
+                onOpenMedia={onOpenMedia} />
             )}
           </Pane>
           <div className="shrink-0 px-4 py-1.5 border-t border-border text-[10px] text-fg-dim">
@@ -381,6 +454,27 @@ export function ScriptsPopover({
           </div>
         </div>
       </div>
+      {!phone && overlay.hover && (
+        <ScriptHoverPreview
+          preview={overlay.hover}
+          accountId={accountId}
+          fanSent={overlay.hover.row.reply ? sent.byId.get(overlay.hover.row.reply.id) : undefined}
+          now={now}
+          previewRef={previewRef}
+          onKeepOpen={clearHideTimer}
+          onLeave={scheduleHide}
+          onOpenMedia={onOpenMedia}
+        />
+      )}
+      {overlay.lightbox && (
+        <ScriptMediaLightbox
+          media={overlay.lightbox.media}
+          index={overlay.lightbox.index}
+          accountId={accountId}
+          onIndex={(index) => overlayDispatch({ type: "setLightboxIndex", index })}
+          onClose={() => overlayDispatch({ type: "closeLightbox" })}
+        />
+      )}
     </div>
   );
 }

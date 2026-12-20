@@ -215,6 +215,23 @@ describe("CompetitorReports labels", () => {
     expect(channel.compareDocumentPosition(breakdown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(channel.closest('[title="Inflowwww extra"]')).toBeNull();
   });
+  it("shows the Earnings breakdown heading and an Hour | Day | Week | Month switch on the shared granularity", async () => {
+    relayWith([CREATOR]);
+    renderCard();
+    const breakdown = await screen.findByRole("heading", { name: "Earnings breakdown" });
+    expect(breakdown).not.toHaveClass("sr-only");
+    const trends = screen.getByRole("group", { name: "Earnings trends shown by" });
+    const channel = screen.getByRole("group", { name: "Earnings by channel shown by" });
+    const btn = (g: HTMLElement, name: string) => within(g).getByRole("button", { name });
+    expect(within(trends).getAllByRole("button").map((b) => b.textContent)).toEqual(["Hour", "Day", "Week", "Month"]);
+    expect(btn(trends, "Day")).toHaveAttribute("aria-pressed", "true");
+    expect(btn(trends, "Hour")).toBeDisabled();
+    expect(btn(trends, "Month")).toBeDisabled();
+    fireEvent.click(btn(trends, "Week"));
+    expect(btn(trends, "Week")).toHaveAttribute("aria-pressed", "true");
+    expect(btn(channel, "Week")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("combobox", { name: "Shown by" })).toHaveValue("week");
+  });
 });
 
 describe("CompetitorReports Left creators tab", () => {
@@ -297,7 +314,7 @@ describe("CompetitorReports defaults (#21 to #24, #33)", () => {
     await waitFor(() => expect(revenueReads().some((q) => !q.has("include_net"))).toBe(true));
     expect(screen.queryByRole("button", { name: "Reset" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    expect(screen.getByRole("button", { name: "Creator tag" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Creator tag" })).toBeNull();
     expect(screen.getByRole("button", { name: "Reset" })).toBeVisible();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("group", { name: "Additional filters" })).not.toBeInTheDocument();
@@ -438,7 +455,7 @@ describe("CompetitorReports Creator performance (#161, #164, #166, #167)", () =>
     const section = screen.getByRole("heading", { name: "Earnings breakdown", level: 3 }).closest("section")!;
     const donut = await within(section).findByRole("img", { name: "Earnings breakdown chart" });
     expect(donut.getAttribute("class")).toContain("h-[180px]");
-    expect(donut.getAttribute("class")).toContain("mt-[35px]");
+    expect(donut.parentElement!.getAttribute("class")).toContain("mt-[35px]");
     const rings = donut.querySelectorAll("circle");
     expect(Number(rings[0].getAttribute("r"))).toBeCloseTo(67.05, 5);
     expect(Number(rings[0].getAttribute("stroke-width"))).toBeCloseTo(9.9, 5);

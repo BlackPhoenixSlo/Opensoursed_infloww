@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { Menu } from "./Menu";
@@ -76,5 +76,25 @@ describe("Menu: the row menus' options (custom trigger, keys, danger, position)"
     } finally {
       HTMLElement.prototype.getBoundingClientRect = orig;
     }
+  });
+
+  it("a fixed menu closes when anything scrolls so a pick never lands on a row that moved under it", () => {
+    render(<Menu label="⋯" ariaLabel="Row actions" position="fixed" items={[{ label: "Cancel" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Row actions" }));
+    expect(screen.getByRole("menuitem", { name: "Cancel" })).toBeTruthy();
+    fireEvent.scroll(window);
+    expect(screen.queryByRole("menuitem", { name: "Cancel" })).toBeNull();
+  });
+
+  it("a fixed menu near the viewport bottom opens above its trigger", () => {
+    const rect = (top: number, h: number) => ({ top, bottom: top + h, left: 0, right: 40, width: 40, height: h, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "menu" ? rect(0, 120) : rect(window.innerHeight - 30, 24);
+    });
+    render(<Menu label="⋯" ariaLabel="Row actions" position="fixed" items={[{ label: "Cancel" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Row actions" }));
+    const panel = screen.getByRole("menu");
+    expect(parseFloat(panel.style.top)).toBe(window.innerHeight - 30 - 4 - 120);
+    spy.mockRestore();
   });
 });

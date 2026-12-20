@@ -61,7 +61,23 @@ describe("Chart floating tooltips and hover highlights", () => {
     fireEvent.click(targets[0]);
     expect(screen.getByRole("tooltip").textContent).toContain("Nov 4");
     fireEvent.click(targets[0]);
+    expect(screen.getByRole("tooltip").textContent).toContain("Nov 4");
+    fireEvent.pointerDown(targets[1]);
+    expect(screen.getByRole("tooltip").textContent).toContain("Nov 4");
+    fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(container.querySelector("title")).toBeNull();
+    expect(targets[2].getAttribute("aria-label")).toBe("Nov 18 (1 of 7 days)\nTips: 100");
+  });
+
+  it("a tap (mouseenter then click) and a click on a hovered point keep the tooltip open", () => {
+    const { container } = render(
+      <LineChart labels={["Nov 4", "Nov 11"]} message="" lines={[{ name: "Tips", color: "#3467ff", values: [500, 600] }]} />,
+    );
+    const targets = container.querySelectorAll("[data-testid='chart-hover']");
+    fireEvent.mouseEnter(targets[1]);
+    fireEvent.click(targets[1]);
+    expect(screen.getByRole("tooltip").textContent).toContain("Nov 11");
   });
 
   it("TrendBars shows floating tooltip and hover highlight without native SVG title", () => {
@@ -120,6 +136,8 @@ describe("Chart floating tooltips and hover highlights", () => {
     expect(cell.getAttribute("stroke")).toBe("var(--color-fg)");
 
     fireEvent.click(cell);
+    expect(screen.getByRole("tooltip").textContent).toContain("Mon 9 PM");
+    fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
@@ -166,5 +184,7 @@ describe("Chart floating tooltips and hover highlights", () => {
     expect(tip.textContent).toContain("Oct 2");
     expect(tip.textContent).toContain("Employee sales: $250");
     expect(container.querySelector("[data-testid='chart-guide']")).not.toBeNull();
+    expect(container.querySelector("title")).toBeNull();
+    expect(targets[1].getAttribute("aria-label")).toBe("Oct 2: $250");
   });
 });

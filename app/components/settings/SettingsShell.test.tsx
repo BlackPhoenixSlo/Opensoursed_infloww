@@ -9,7 +9,6 @@ import {
   FieldSelect,
   FieldTextarea,
   NotAppliedYet,
-  NotWired,
   RadioGroup,
   Section,
   SettingsPanel,
@@ -281,29 +280,11 @@ describe("Panel parts", () => {
     expect(onChange).toHaveBeenCalledWith("gamma");
   });
 
-  it("NotWired is disabled with title \"not wired\" and a click calls nothing", () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    renderWithProviders(<NotWired label="Change password" />);
-    const button = screen.getByRole("button", { name: "Change password" });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAttribute("title", "not wired");
-    fireEvent.click(button);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(screen.queryByText(/saved/i)).toBeNull();
-  });
-
-  it("ToggleRow with notWired is a disabled switch; without it a click flips the value", () => {
+  it("ToggleRow flips the value on click", () => {
     const on = vi.fn();
     renderWithProviders(
-      <>
-        <ToggleRow title="Two-factor authentication" notWired />
-        <ToggleRow title="Dark mode" description="Use the dark theme" checked={false} onChange={on} />
-      </>,
+      <ToggleRow title="Dark mode" description="Use the dark theme" checked={false} onChange={on} />,
     );
-    const twoFa = screen.getByRole("switch", { name: "Two-factor authentication" });
-    expect(twoFa).toBeDisabled();
-    expect(twoFa).toHaveAttribute("title", "not wired");
-    expect(twoFa).toHaveAttribute("aria-checked", "false");
     const dark = screen.getByRole("switch", { name: "Dark mode" });
     expect(dark).toHaveAttribute("aria-checked", "false");
     fireEvent.click(dark);

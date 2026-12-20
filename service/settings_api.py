@@ -29,8 +29,9 @@ from permissions import (
     is_retired_fenced_chatter, is_retired_role_assignment, narrowest_scope, opt_in_granted,
 )
 from settings_schema import (
-    CHATTING_PAGES, DEFAULT_ON_FLAGS, FANVUE_PAGE_OF, FLAGS, RETIRED_ROLE_IDS, TABS, all_tabs_cached,
-    version_rows, versions, applied_blob, blob_at, parse_blob, read_blob, with_fanvue,
+    CHATTING_PAGES, DEFAULT_ON_FLAGS, FANSLY_PAGE_OF, FANVUE_PAGE_OF, FLAGS, PRIVACY_PAGE_OF,
+    RETIRED_ROLE_IDS, TABS, all_tabs_cached, version_rows, versions, applied_blob,
+    blob_at, parse_blob, read_blob, with_fanvue,
 )
 from vault import fresh_filter_enabled
 
@@ -120,6 +121,7 @@ async def ensure_role_presets(agency_user_id: str) -> None:
 _ENFORCE_DEFAULT_MIGRATION = "20261019_roles_enforce_default"
 _BOOKMARKS_PAGE_MIGRATION = "20261020_bookmarks_page"
 _FANVUE_PAGES_MIGRATION = "20261205_fanvue_pages"
+_FANSLY_PRIVACY_PAGES_MIGRATION = "20261219_fansly_privacy_pages"
 _COLLECTIONS, _BOOKMARKS = "/of-manager/collections", "/of-manager/collections/bookmarks/all"
 
 
@@ -183,6 +185,10 @@ async def migrate_bookmarks_page_once() -> int:
 
 async def migrate_fanvue_pages_once() -> int:
     return await _widen_roles_once(_FANVUE_PAGES_MIGRATION, FANVUE_PAGE_OF)
+
+
+async def migrate_fansly_privacy_pages_once() -> int:
+    return await _widen_roles_once(_FANSLY_PRIVACY_PAGES_MIGRATION, {**FANSLY_PAGE_OF, **PRIVACY_PAGE_OF})
 
 
 async def _widen_roles_once(name: str, implied_by: dict[str, str]) -> int:

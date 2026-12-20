@@ -285,6 +285,27 @@ describe("mergeNewestFirst / pagedAcrossCells", () => {
     expect(row2.tx_id).toBe(1);
   });
 
+  it.each([
+    ["a tag spanning Cells asks each Cell only for the Creators it holds", ["10", "20"], { s02: ["10"], s03: ["20"] }],
+    ["a Cell holding none of the asked Creators is skipped", ["10", "11"], { s02: ["10", "11"] }],
+  ])("pagedAcrossCells: %s", async (_name, ids, asked) => {
+    cellsOn(true);
+    const seen: Record<string, string[]> = {};
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      const want = new URL(path, "http://test").searchParams.getAll("account_id");
+      seen[ctx!.cellId!] = want;
+      if (want.some((id) => cellOf(id) !== ctx!.cellId)) return Promise.reject(new RelayError(404, "not here"));
+      return Promise.resolve({ rows: want.map((id, i) => r(i + 1, `2026-11-0${i + 1}T10:00:00`, id)), next_before_id: null });
+    }) as typeof relay.get);
+    const qs = new URLSearchParams({ limit: "10" });
+    for (const id of ids) qs.append("account_id", id);
+    const page = await pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, qs, null);
+    expect(seen).toEqual(asked);
+    expect(page.rows.map((x) => x.account_id).sort()).toEqual([...ids].sort());
+    expect(page.next).toBeNull();
+  });
+
   it("pagedAcrossCells: throws when all Cells fail", async () => {
     cellsOn(true);
     vi.spyOn(relay, "get").mockImplementation(((path: string) => {

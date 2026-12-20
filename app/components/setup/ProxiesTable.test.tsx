@@ -357,3 +357,29 @@ describe("ProxiesTable speed, quality, failover, shared, pool", () => {
     expect(screen.getByRole("navigation", { name: "Pagination" })).toHaveClass("justify-end");
   });
 });
+
+describe("ProxiesTable Edit button", () => {
+  it("opens the edit modal pre-filled and upserts via POST /admin/proxies", async () => {
+    relayGet.mockResolvedValue({
+      proxies: [{ label: "hu-1", host: "p.invalid", port: 8080, scheme: "http", username: "u", notes: "old", assigned_accounts: [] }],
+      pool: { size: 0, account_ids: [] },
+      accounts: [],
+    });
+    relayPost.mockResolvedValue({ ok: true, proxy: { label: "hu-1", host: "q.invalid", port: 9090, scheme: "socks5" } });
+    render(<ProxiesTable />, { wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit proxy" }));
+    expect(dialog.getByLabelText("Proxy label")).toHaveValue("hu-1");
+    expect(dialog.getByLabelText("Proxy label")).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText("IP address"), { target: { value: "q.invalid" } });
+    fireEvent.change(dialog.getByLabelText("Port"), { target: { value: "9090" } });
+    fireEvent.click(dialog.getByRole("radio", { name: "socks" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith(
+      "/admin/proxies",
+      { label: "hu-1", scheme: "socks5", host: "q.invalid", port: 9090, username: "u", password: null, notes: "old" },
+      { cellId: null },
+    ));
+    expect(await screen.findByRole("status")).toHaveTextContent("Proxy updated");
+  });
+});

@@ -1,6 +1,6 @@
 import { PAGE_HREFS, type PermissionRole } from "@/components/settings/PermissionEditor";
 import { REVENUE_CARD_KEYS } from "@/lib/dashboardCards";
-import { CHATTER_OPT_IN_PAGES, FANVUE_PAGES } from "@/lib/navData";
+import { CHATTER_OPT_IN_PAGES, FANSLY_PAGES, FANVUE_PAGES, PRIVACY_PAGES } from "@/lib/navData";
 
 export type RolesBlob = { roles: PermissionRole[]; assignments?: Record<string, string>; enforce?: boolean };
 
@@ -8,11 +8,12 @@ export const allPages = (allowed: boolean) => Object.fromEntries(PAGE_HREFS.map(
 
 const builtInPages = () => ({ ...allPages(true), ...Object.fromEntries([...CHATTER_OPT_IN_PAGES].map((h) => [h, false])) });
 
-const withFanvue = (pages: readonly string[]) => [
-  ...pages, ...FANVUE_PAGES.filter((p) => pages.includes(p.of)).map((p) => p.href),
+const PLATFORM_PAGES = [...FANSLY_PAGES, ...FANVUE_PAGES, ...PRIVACY_PAGES];
+const withPlatforms = (pages: readonly string[]) => [
+  ...pages, ...PLATFORM_PAGES.filter((p) => pages.includes(p.of)).map((p) => p.href),
 ];
 const only = (pages: readonly string[]) => ({
-  ...allPages(false), ...Object.fromEntries(withFanvue(pages).map((h) => [h, true])),
+  ...allPages(false), ...Object.fromEntries(withPlatforms(pages).map((h) => [h, true])),
 });
 const CHATTING = [
   "/messages-pro", "/of-manager/messages", "/of-manager/notifications", "/growth/scripts", "/growth/get-to-know-fans",

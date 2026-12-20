@@ -178,18 +178,32 @@ def denied_cards(ctx: AgencyContext, roles: dict[str, Any]) -> set[str]:
 
 
 def _stored_scope(
-    ctx: AgencyContext, roles: dict[str, Any]
+    ctx: AgencyContext, roles: dict[str, Any], page: str | None = None,
 ) -> Literal["all", "subordinates", "team", "self"]:
     if ctx.is_owner or not enforced(roles):
         return "all"
     role = _granting_role(roles, ctx.employee_id)
+    if role is None:
+        return "self"
+    if role is _EVERY_PAGE:
+        return "all"
+    scopes = role.get("scopes")
+    if page is not None and isinstance(scopes, dict) and page in scopes:
+        page_scope = scopes[page]
+        return page_scope if page_scope in ROLE_SCOPES else "self"
     # a stored role with no scope reads as "self": never wider than stored
-    scope = role.get("scope") if role is not None else None
+    scope = role.get("scope")
     return scope if scope in ROLE_SCOPES else "self"
 
 
-def data_scope(ctx: AgencyContext, roles: dict[str, Any]) -> Scope:
-    return "all" if _stored_scope(ctx, roles) == "all" else "self"
+def data_scope(ctx: AgencyContext, roles: dict[str, Any], page: str | None = None) -> Scope:
+    if page is not None:
+        return "all" if _stored_scope(ctx, roles, page) == "all" else "self"
+    role = (None if ctx.is_owner or not enforced(roles) else _granting_role(roles, ctx.employee_id)) or {}
+    scopes, perms = role.get("scopes"), role.get("permissions") or {}
+    pages = [p for p in scopes if perms.get(p) is True] if isinstance(scopes, dict) else []
+    stored = [_stored_scope(ctx, roles), *(_stored_scope(ctx, roles, p) for p in pages)]
+    return "all" if narrowest_scope(stored) == "all" else "self"
 
 
 
@@ -374,6 +388,22 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "/employees/shifts": ("Shift schedule", ("/admin/shifts", "/admin/stats/shift-sales", _BATCH_REASSIGN)),
 }
 
+FANSLY_PAGES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "/fansly-manager/home": ("Homepage", (_ME,)),
+    "/fansly-manager/profile": ("Profile", (_ME,)),
+    "/fansly-manager/subscriptions": ("Subscriptions", (_ME,)),
+    "/fansly-manager/vault": ("Media Vault", (_ME,)),
+    "/fansly-manager/scheduled": ("Scheduled Posts", (_ME, "/api/of/v2/schedules", "/api/of/v2/messages/queue")),
+    "/fansly-manager/lists": ("Lists", (_ME, "/api/of/v2/lists")),
+    "/fansly-manager/bookmarks": ("Bookmarks", (_ME,)),
+    "/fansly-manager/messages": ("Messages", (_ME,)),
+    "/fansly-manager/notifications": ("Notifications", (_ME,)),
+    "/fansly-manager/creator": ("Creator Dashboard", (_ME,)),
+    "/fansly-manager/earning-statistics": ("Earning Statistics", (_ME, "/admin/stats/revenue")),
+    "/fansly-manager/statistics": ("Profile Statistics", (_ME,)),
+    "/fansly-manager/tracking-links": ("Tracking Links", (_ME,)),
+    "/fansly-manager/settings": ("Settings", (_ME,)),
+}
 FANVUE_PAGES: dict[str, tuple[str, tuple[str, ...]]] = {
     "/fanvue-manager/messages": ("Fanvue messages", (_ME, "/api/of/v2/chats")),
     "/fanvue-manager/vault": ("Fanvue vault", (_ME, "/api/of/v2/vault/media", "/api/of/v2/vault/lists")),
@@ -386,7 +416,22 @@ FANVUE_PAGES: dict[str, tuple[str, tuple[str, ...]]] = {
     "/fanvue-manager/notifications": ("Fanvue notifications", (_ME,)),
     "/fanvue-manager/tracking-links": ("Fanvue tracking links", ("/admin/of-tracking-links",)),
 }
+PRIVACY_PAGES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "/privacy-manager/home": ("Homepage", (_ME,)),
+    "/privacy-manager/profile": ("Profile", (_ME,)),
+    "/privacy-manager/chat": ("Messages", (_ME,)),
+    "/privacy-manager/myprivacy": ("Statements", (_ME,)),
+    "/privacy-manager/banco": ("Bank", (_ME,)),
+    "/privacy-manager/vault": ("Media Vault", (_ME,)),
+    "/privacy-manager/colecoes": ("Collections", (_ME,)),
+    "/privacy-manager/agendado": ("Scheduled Posts", (_ME,)),
+    "/privacy-manager/creator-hub": ("Notifications", (_ME,)),
+    "/privacy-manager/follow": ("Followers", (_ME,)),
+    "/privacy-manager/settings": ("Settings", (_ME,)),
+}
+PAGE_MAP.update(FANSLY_PAGES)
 PAGE_MAP.update(FANVUE_PAGES)
+PAGE_MAP.update(PRIVACY_PAGES)
 
 UNMAPPED: dict[str, str] = {
     "/webhooks/fanvue": "Fanvue webhook deliveries, HMAC-signed, no session",
@@ -480,7 +525,9 @@ READ_ONLY_GRANTS: dict[str, frozenset[str]] = {
                               "/admin/saved-replies/fan-sent"}),
     "/of-manager/home": frozenset({"/api/of/v2/lists"}),
     "/growth/tracking-links": frozenset({"/api/of/v2/lists"}),
+    **{href: frozenset(prefixes) for href, (_, prefixes) in FANSLY_PAGES.items()},
     **{href: frozenset(prefixes) for href, (_, prefixes) in FANVUE_PAGES.items()},
+    **{href: frozenset(prefixes) for href, (_, prefixes) in PRIVACY_PAGES.items()},
 }
 
 
@@ -754,31 +801,34 @@ async def scoped_employee_ids(path: str) -> set[int] | None:
         return None
     pages = route_pages(path, "GET") or ()
     contexts = await agency_contexts()
-    scoped = []
-    dashboard = []
+    scoped: list[tuple[AgencyContext, tuple[str, ...]]] = []
+    dashboard: list[tuple[AgencyContext, tuple[str, ...]]] = []
     for ctx in contexts:
         blob = roles[ctx.agency_user_id]
         open_pages = _open_pages(ctx, blob, pages, path)
-        if open_pages is None or open_pages - {"/"}:
-            scoped.append((ctx, _stored_scope(ctx, blob)))
+        if open_pages is None:
+            scoped.append((ctx, (_stored_scope(ctx, blob),)))
+        elif open_pages - {"/"}:
+            scoped.append((ctx, tuple(_stored_scope(ctx, blob, p) for p in sorted(open_pages - {"/"}))))
         elif "/" in open_pages:
-            dashboard.append((ctx, _stored_scope(ctx, blob)))
+            dashboard.append((ctx, (_stored_scope(ctx, blob, "/"),)))
     scoped = scoped or dashboard
     if not scoped:
         return set()
-    if narrowest_scope(scope for _, scope in scoped) == "all":
+    if narrowest_scope(s for _, ctx_scopes in scoped for s in ctx_scopes) == "all":
         if len(scoped) == len(contexts):
             return None
         return await agency_employee_ids([ctx.agency_user_id for ctx, _ in scoped])
     own: set[int] = set()
-    for ctx, scope in scoped:
+    for ctx, ctx_scopes in scoped:
         if ctx.employee_id is None:
             continue
-        resolve = _EMPLOYEE_SCOPE_RESOLVERS.get(scope)
-        if resolve is None:
-            own.add(ctx.employee_id)
-        else:
-            own |= await resolve(ctx.agency_user_id, ctx.employee_id)
+        narrow: set[int] | None = None
+        for scope in set(ctx_scopes) - {"all"}:
+            resolve = _EMPLOYEE_SCOPE_RESOLVERS.get(scope)
+            part = {ctx.employee_id} if resolve is None else await resolve(ctx.agency_user_id, ctx.employee_id)
+            narrow = part if narrow is None else (narrow & part)
+        own |= {ctx.employee_id} if narrow is None else narrow
     return own
 
 

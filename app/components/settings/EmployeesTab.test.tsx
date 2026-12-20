@@ -57,3 +57,23 @@ describe("EmployeesTab paging", () => {
     expect(names()).toEqual(Array.from({ length: 10 }, (_, k) => `Staff ${String(k).padStart(2, "0")}`));
   });
 });
+
+describe("EmployeesTab filter bar", () => {
+  it("has a primary Search beside Reset that applies the form, and shows Group from desktop widths", async () => {
+    renderWithProviders(<UserProvider><ChatterProvider><EmployeesTab /></ChatterProvider></UserProvider>);
+    await waitFor(() => expect(names()).toHaveLength(10));
+    const form = screen.getByRole("search", { name: "Employee filters" });
+    const buttons = within(form).getAllByRole("button").filter((b) => ["Search", "Reset"].includes(b.textContent ?? ""));
+    expect(buttons.map((b) => [b.textContent, b.getAttribute("type")])).toEqual([["Search", "submit"], ["Reset", "button"]]);
+    const name = within(form).getByRole("textbox", { name: "By employee" });
+    fireEvent.change(name, { target: { value: "  Temp 03  " } });
+    fireEvent.click(within(form).getByRole("button", { name: "Search" }));
+    expect(name).toHaveValue("Temp 03");
+    expect(names()).toEqual(["Temp 03"]);
+    fireEvent.click(within(form).getByRole("button", { name: "Reset" }));
+    expect(name).toHaveValue("");
+    expect(names()).toHaveLength(10);
+    expect(screen.getByRole("columnheader", { name: "Group" })).toHaveClass("lg:table-cell");
+    expect(screen.getByRole("columnheader", { name: "Group" })).not.toHaveClass("2xl:table-cell");
+  });
+});

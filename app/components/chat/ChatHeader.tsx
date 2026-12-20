@@ -2,15 +2,14 @@
 
 
 import {
-  ArrowLeft, BadgeCheck, Bell, BellOff, EllipsisVertical, FileText, Image as ImageIcon, Info, Pencil, Pin, RotateCw, Search, Star,
-  type LucideIcon,
+  ArrowLeft, BadgeCheck, Bell, BellOff, EllipsisVertical, FileText, Image as ImageIcon, Info, Pencil, RotateCw, Search,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { useAccountLabel } from "@/hooks/useAccounts";
-import { useAccountPlatform, useCan, useCapability } from "@/hooks/useCan";
+import { useCan, useCapability } from "@/hooks/useCan";
 import { useCachedOFUser } from "@/hooks/useOFUser";
 import { useOnlineFanMembership } from "@/hooks/useOnlineSubscribers";
 import { useSplitInboxConfig } from "@/hooks/useSplitInbox";
@@ -21,7 +20,6 @@ import { useFanTyping } from "@/lib/fanTyping";
 import { preloadFanList } from "./LazyFanList";
 import { fmtAgo } from "@/lib/format";
 import { MP } from "@/lib/messagesPro";
-import { type AccountPlatform, useFallbackPlatform } from "@/lib/platform";
 import { fanInboxGroup } from "@/lib/splitInbox";
 
 import { HeaderTranslate } from "./HeaderTranslate";
@@ -32,7 +30,7 @@ import { patchCachedChat } from "./useMarkChatRead";
 import { ICON_BUTTON } from "./MenuParts";
 import { OpenInNewTabButton } from "./FanTabs";
 import { isFanOnline, newestSeen, type Seen } from "./isFanOnline";
-import { NotWiredButton, NotWiredNote, useGreyTap, type NotWiredKey } from "./NotWired";
+import { NotWiredNote, useGreyTap } from "./NotWired";
 import { useMenuDismiss } from "./useMenuDismiss";
 
 const RIGHT_ICON_COLOUR = "text-fg-dim hover:text-fg hover:bg-bg-elev-1";
@@ -81,9 +79,6 @@ export const ChatHeader = memo(function ChatHeader({
   const findP = useCapability(accountId, "chat_search");
   const findOff = findP.mode === "grey" ? findP.reason : undefined;
   const findTap = useGreyTap(findOff);
-  const platform = useAccountPlatform(accountId);
-  const fallbackPlatform = useFallbackPlatform();
-  const headerPlatform = platform ?? fallbackPlatform;
   // The Fan's OF user from the cache only, as the Thread reads it: no request
   // of the header's own. It gives the presence line and the verified badge
   // (OF's `isVerified`, on the cached user or the chat row, as the Clone reads
@@ -214,8 +209,6 @@ export const ChatHeader = memo(function ChatHeader({
           )}
         >
           <Divider />
-          <NotWiredIcon label="Priority" icon={Star} why="priority" platform={headerPlatform} notePlace="top-full left-0 mt-1" />
-          <Divider />
           <button
             type="button"
             onClick={() => { void mute.toggle().catch(() => {}); }}
@@ -244,8 +237,6 @@ export const ChatHeader = memo(function ChatHeader({
           >
             <FileText aria-hidden className={MP.chatHeader.lineIcon} />
           </button>
-          <Divider />
-          <NotWiredIcon label="Pinned chat" icon={Pin} why="pin" platform={headerPlatform} />
           {canGallery && (
             <>
               <Divider />
@@ -355,15 +346,4 @@ function useChatMute(accountId: string, fanId: FanId, chat: OFChatItem) {
   });
   const toggle = async () => { await call.mutateAsync(!muted); };
   return { muted, pending: call.isPending, toggle };
-}
-
-// No relay route sets Priority or pins a chat.
-function NotWiredIcon({ label, icon: Icon, why, platform, notePlace = "top-full left-1/2 -translate-x-1/2 mt-1" }: {
-  label: string; icon: LucideIcon; why: NotWiredKey; platform?: AccountPlatform; notePlace?: string;
-}) {
-  return (
-    <NotWiredButton why={why} platform={platform} label={label} className={cn(LINE_ICON, "text-fg-dim")} notePlace={notePlace}>
-      <Icon aria-hidden className={MP.chatHeader.lineIcon} />
-    </NotWiredButton>
-  );
 }

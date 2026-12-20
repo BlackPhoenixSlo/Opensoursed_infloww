@@ -222,6 +222,7 @@ BRANCH_ROWS = [
     ("exclude users", ({**ONE, "excluded_users": [9]}, None), SEND + "exclude_lists"),
     ("exclude lists", ({**ONE, "excluded_user_lists": ["8"]}, None), SEND + "exclude_lists"),
     ("local exclude list id", ({**ONE, "exclude_list_ids": [4]}, None), SEND + "exclude_lists"),
+    ("built-in exclude name", ({**ONE, "excluded_user_lists": ["fans"]}, None), SEND + "audience_lists"),
     ("online only", ({**ONE, "online_only": True}, None), SEND + "filters"),
     ("filters dict", ({**ONE, "filters": {"online": 1}}, None), SEND + "filters"),
     ("filters non-dict", ({**ONE, "filters": "online"}, None), SEND + "filters"),
@@ -266,6 +267,17 @@ def case_broadcast_branch_table():
 
 def case_broadcast_schedule_method_table():
     _table(SCHED_ROWS, schedule_branch)
+
+
+def case_built_in_exclude_refused_even_where_exclude_lists_are_allowed():
+    allowed = frozenset({"exclude_lists"})
+    for excl, want in ((["8"], None), ([8], None), (["fans"], SEND + "audience_lists"),
+                       (["8", "Following"], SEND + "audience_lists")):
+        for fan_ids in (False, True):
+            args = {"text": "hi", "fan_ids": [5]} if fan_ids else {**ONE}
+            got = broadcast_branch_refusal({**args, "excluded_user_lists": excl}, None,
+                                           method="send_mass_message", allowed=allowed, fan_ids=fan_ids)
+            assert got == want, (excl, fan_ids, got)
 
 
 def case_scheduled_for_ms_table():

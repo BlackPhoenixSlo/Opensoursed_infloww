@@ -32,8 +32,6 @@ const EMPTY: Draft = {
   q: "", sender: "", creator: "", sentTo: "", minPrice: "", maxPrice: "", purchased: "all", status: "all", source: "crm", showAll: false,
 };
 
-const NOT_WIRED = "not wired";
-
 const field = (idle: boolean) => cn("w-[212px]", idle && "[&>button]:text-muted");
 
 const PURCHASED: IfOption<PaidStatus>[] = [
@@ -41,21 +39,14 @@ const PURCHASED: IfOption<PaidStatus>[] = [
   { value: "paid", label: "Paid" },
   { value: "unpaid", label: "Unpaid" },
 ];
-const STATUS: IfOption<"all" | "sent" | "unsent">[] = [
+const STATUS: IfOption<"all" | "unsent">[] = [
   { value: "all", label: "All" },
-  { value: "sent", label: <span title={NOT_WIRED}>Sent</span>, text: "Sent", disabled: true },
   { value: "unsent", label: "Unsent" },
 ];
-const SOURCE: IfOption<SenderType | "copilot">[] = [
+const SOURCE: IfOption<SenderType>[] = [
   { value: "crm", label: "AI & Employee" },
-  { value: "copilot", label: <span title={NOT_WIRED}>AI Copilot</span>, text: "AI Copilot", disabled: true },
   { value: "automation", label: "AI chatbot" },
   { value: "employee", label: "Employee" },
-];
-const SCRIPT: IfOption<"all" | "with" | "without">[] = [
-  { value: "all", label: "All" },
-  { value: "with", label: "With Script" },
-  { value: "without", label: "No Script" },
 ];
 
 function patchDraft(d: Draft, patch: Partial<Draft>): Draft {
@@ -162,32 +153,21 @@ export default function MessageDashboardForm({ kind, fanId, onSearch, range }: {
             <PriceInput label="Maximum price" value={draft.maxPrice} onChange={(v) => set({ maxPrice: v })} />
           </span>
         </Field>
-        <Field label="Purchased">
-          {kind === "mass" ? (
-            <span title={NOT_WIRED} className="inline-block">
-              <IfSelect value="all" options={PURCHASED} onChange={() => {}} disabled aria-label="Purchased"
-                className={field(true)} />
-            </span>
-          ) : (
+        {kind !== "mass" && (
+          <Field label="Purchased">
             <IfSelect value={draft.purchased} options={PURCHASED} onChange={(v) => set({ purchased: v })}
               aria-label="Purchased" className={field(draft.purchased === "all")} />
-          )}
-        </Field>
+          </Field>
+        )}
         <Field label="Status">
           <IfSelect value={draft.status} options={STATUS}
-            onChange={(v) => { if (v !== "sent") set({ status: v }); }}
+            onChange={(v) => set({ status: v })}
             aria-label="Status" className={field(draft.status === "all")} />
         </Field>
         <Field label="Source">
           <IfSelect value={draft.source} options={SOURCE}
-            onChange={(v) => { if (v !== "copilot") set({ source: v }); }}
+            onChange={(v) => set({ source: v })}
             aria-label="Source" className={field(draft.source === "crm")} />
-        </Field>
-        <Field label="Type">
-          <span title={NOT_WIRED} className="inline-block">
-            <IfSelect value="all" options={SCRIPT} onChange={() => {}} disabled aria-label="Type"
-              className={field(true)} />
-          </span>
         </Field>
         <div className="mb-4 flex items-center gap-2">
           <label className="mr-2 flex items-center gap-1.5 text-[14px] text-fg"

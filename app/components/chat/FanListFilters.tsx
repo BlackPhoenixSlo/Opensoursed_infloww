@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import type { InboxModel } from "@/lib/splitInbox";
 import { ExtraMenuRow } from "./ExtraMenuRow";
 import { InboxSegments } from "./InboxSegments";
-import type { FanListChipSet } from "./fanListChips";
+import type { FanListChipSet } from "./fanListChipSet";
 import { MENU, MENU_ITEM } from "./MenuParts";
 import { useFanListMenu } from "./useFanListMenu";
 
@@ -165,12 +165,8 @@ export function FanListFilters({
       <div role="group" aria-label="Fan List filters" className={cn(G.chips, O.rowPull, "flex items-center")}>
         <div className={CHIP_SCROLLER}>
           <BuiltinChip filter="all" active={active} pending={pending} onActiveChange={pickChip}>All</BuiltinChip>
-          <BuiltinChip
-            filter="owe-reply" active={active} pending={pending} onActiveChange={pickChip} count={oweReplyCount} amber
-            title={extraTitle("Owe reply", "Chats where the fan sent the last message and we haven't replied")}
-          >Owe reply</BuiltinChip>
-          {chips.pinned && (
-            <BuiltinChip filter="pinned" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Pinned</BuiltinChip>
+          {chips.priority && (
+            <BuiltinChip filter="priority" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Priority</BuiltinChip>
           )}
           {unreadAgeSources && deadCreators ? (
             <UnreadChipWithAge
@@ -186,6 +182,13 @@ export function FanListFilters({
           )}
           {chips.who_tipped && (
             <BuiltinChip filter="who_tipped" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>With Tips</BuiltinChip>
+          )}
+          <BuiltinChip
+            filter="owe-reply" active={active} pending={pending} onActiveChange={pickChip} count={oweReplyCount} amber
+            title={extraTitle("Owe reply", "Chats where the fan sent the last message and we haven't replied")}
+          >Owe reply</BuiltinChip>
+          {chips.pinned && (
+            <BuiltinChip filter="pinned" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Pinned</BuiltinChip>
           )}
           {chips.unread_tips && (
             <BuiltinChip filter="unread_tips" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Unread with tips</BuiltinChip>
@@ -206,12 +209,6 @@ export function FanListFilters({
               </FilterChip>
             );
           })}
-          {chips.priority && (
-            <BuiltinChip
-              filter="priority" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}
-              title={extraTitle("Priority chip")}
-            >Priority</BuiltinChip>
-          )}
         </div>
       </div>
       {elsewhereUnread > 0 && (

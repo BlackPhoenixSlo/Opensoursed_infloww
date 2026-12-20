@@ -272,11 +272,11 @@ describe("ManageEmployees", () => {
     expect(screen.getByText("3 active · 4 total")).toBeInTheDocument();
   });
 
-  it("fits beside the tree at 1280px: Group only from 2xl, a 720px floor before it scrolls", async () => {
+  it("shows Group from desktop widths (lg), with an 880px floor before it scrolls", async () => {
     await loaded();
     const table = screen.getByRole("table");
-    expect(table).toHaveClass("min-w-[720px]");
-    expect(within(table).getByRole("columnheader", { name: "Group" })).toHaveClass("hidden", "2xl:table-cell");
+    expect(table).toHaveClass("min-w-[880px]");
+    expect(within(table).getByRole("columnheader", { name: "Group" })).toHaveClass("hidden", "lg:table-cell");
   });
 
   it("shows the owner's row with nothing to edit, each login's username, and never the retired names", async () => {
@@ -898,7 +898,7 @@ describe("ManageEmployees", () => {
     for (const label of ["By employee:", "By Creator:", "By status:", "By role:"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
-    expect(screen.getByRole("button", { name: "Search" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Search" })).toHaveAttribute("type", "submit");
     expect(within(rowOf(OWNER)).getByRole("checkbox")).toBeDisabled();
     expect(within(rowOf(OWNER)).getAllByRole("cell")[3].textContent).toBe("Owner");
   });

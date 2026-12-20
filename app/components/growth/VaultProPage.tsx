@@ -52,19 +52,27 @@ const UPLOAD_TOUR: VaultTourStep[] = [
 
 export const sessionDroppedText = (name: string, platform: string) =>
   `${name}'s ${platform} session has dropped — nothing on this page can load until it is re-captured. ` +
-  "Pick another model on the left to keep working.";
+  "Pick another model at the top to keep working.";
 
 function VaultHeader({ onAddMedia, onExtras }: {
   onAddMedia: () => void;
   onExtras?: () => void;
 }) {
-  const { accountId, account, sessionLost, ready } = useVaultAccount();
+  const { accountId, account, accounts, sessionLost, ready, setAccountId } = useVaultAccount();
+  const options = account && !accounts.some((a) => a.id === account.id) ? [account, ...accounts] : accounts;
   const platform = copyPlatformName(account ? accountPlatform(account) : null);
   const noCreator = ready ? NO_CREATOR : LOADING_CREATORS;
   return (
     <div className="shrink-0">
       <InflowwPageHeader
         title="Vault Pro"
+        extra={
+          <CreatorRail
+            mode="header-select"
+            creators={{ accounts: options, value: accountId, onChange: setAccountId }}
+          />
+        }
+        extraRow
         className="max-md:h-auto max-md:min-h-12 max-md:flex-wrap max-md:gap-y-2 max-md:px-3 max-md:py-1.5"
         actions={
           <div className="flex items-center gap-6">
@@ -164,8 +172,7 @@ function VaultEmptyFrame() {
 }
 
 function VaultProBody() {
-  const { accountId, account, accounts, ready, setAccountId } = useVaultAccount();
-  const options = account && !accounts.some((a) => a.id === account.id) ? [account, ...accounts] : accounts;
+  const { accountId, ready } = useVaultAccount();
   const [adding, setAdding] = useState(false);
   const [everAdding, setEverAdding] = useState(false);
   const [extrasOpen, setExtrasOpen] = useState(false);
@@ -185,42 +192,40 @@ function VaultProBody() {
       {addTour && !adding && <VaultTour steps={ADD_MEDIA_TOUR} variant="coach" placement="left" spotlightClicks onClose={closeAddTour} />}
       {uploadTour && adding && <VaultTour steps={UPLOAD_TOUR} variant="guide" placement="right" onClose={closeUploadTour} />}
       {/* Keyed on the model so a switch REMOUNTS: stale selected media ids from the old model once got written into the new model's folder. Nothing mounts until the model is known (accountId is a plain string below). */}
-      <CreatorRail creators={{ accounts: options, value: accountId, onChange: setAccountId }} className="flex min-h-0 flex-col">
-        {accountId === null ? (
-          ready ? (
-            <VaultEmptyFrame />
-          ) : (
-            <div role="status" aria-label="Loading" className="grid grid-cols-3 md:grid-cols-6 gap-2 px-3 md:px-6 py-4">
-              {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="aspect-square w-full rounded-md" />)}
-            </div>
-          )
+      {accountId === null ? (
+        ready ? (
+          <VaultEmptyFrame />
         ) : (
-          <div key={accountId} className="flex-1 min-h-0 flex flex-col">
-            <VaultManagePanel extrasOpen={extrasOpen} onCloseExtras={() => setExtrasOpen(false)} />
+          <div role="status" aria-label="Loading" className="grid grid-cols-3 md:grid-cols-6 gap-2 px-3 md:px-6 py-4">
+            {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="aspect-square w-full rounded-md" />)}
+          </div>
+        )
+      ) : (
+        <div key={accountId} className="flex-1 min-h-0 flex flex-col">
+          <VaultManagePanel extrasOpen={extrasOpen} onCloseExtras={() => setExtrasOpen(false)} />
 
-            {/* Stays mounted while hidden so staged files survive closing it. */}
-            <div
-              hidden={!adding}
-              className="absolute inset-0 z-[1000] flex flex-col bg-bg"
-            >
-              <div className="shrink-0 px-6 pt-6">
-                <button
-                  type="button"
-                  aria-label="Back"
-                  title={`${EXTRA_LABEL}\nThe picked files are kept, so Back does not ask first.`}
-                  onClick={() => setAdding(false)}
-                  className="flex items-center text-fg-dim hover:text-fg"
-                >
-                  <ArrowLeft size={20} aria-hidden />
-                </button>
-              </div>
-              <div className="flex-1 min-h-0 overflow-y-auto p-6">
-                {everAdding && importUi && <importUi.default />}
-              </div>
+          {/* Stays mounted while hidden so staged files survive closing it. */}
+          <div
+            hidden={!adding}
+            className="absolute inset-0 z-[1000] flex flex-col bg-bg"
+          >
+            <div className="shrink-0 px-6 pt-6">
+              <button
+                type="button"
+                aria-label="Back"
+                title={`${EXTRA_LABEL}\nThe picked files are kept, so Back does not ask first.`}
+                onClick={() => setAdding(false)}
+                className="flex items-center text-fg-dim hover:text-fg"
+              >
+                <ArrowLeft size={20} aria-hidden />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto p-6">
+              {everAdding && importUi && <importUi.default />}
             </div>
           </div>
-        )}
-      </CreatorRail>
+        </div>
+      )}
     </div>
   );
 }

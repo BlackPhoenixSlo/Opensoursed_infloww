@@ -24,7 +24,7 @@ import {
   CreatorToaster, INFLOWWWW_PROXY, deletedCreatorText, leftCreatorText, toast, useProxyList,
 } from "@/components/setup/creatorToast";
 import {
-  ACT, DraftRow, MENU_OFF, MENU_ON, MENU_ROW, MENU_RULE, NOT_WIRED, ROW_HOVER, RowActionMenu, STICKY, STICKY_ROW,
+  ACT, DraftRow, MENU_OFF, MENU_ON, MENU_ROW, MENU_RULE, ROW_HOVER, RowActionMenu, STICKY, STICKY_ROW,
 } from "@/components/setup/AccountsTableRowShared";
 import { useCreatorProfiles, type CreatorDetails, type CreatorProfile, type DraftCreator } from "@/lib/creatorProfiles";
 import CreatorFilterBar, { NO_FILTERS, type CreatorFilters } from "@/components/setup/CreatorFilterBar";
@@ -260,7 +260,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
     for (const id of p.assigned_account_ids || []) proxyByAid.set(id, p.label);
   }
   const proxyError = proxiesQ.error
-    ? proxiesQ.error instanceof RelayError && proxiesQ.error.status === 403 ? NOT_WIRED : proxiesQ.error.message
+    ? proxiesQ.error instanceof RelayError && proxiesQ.error.status === 403 ? "permission required" : proxiesQ.error.message
     : null;
   const proxyOf = (id: string): string | null => {
     if (proxyError) return `Custom proxy: ${proxyError}`;
@@ -271,7 +271,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
 
   const roster = employeesQ.error ? null : (employeesQ.data?.employees ?? []).filter((e) => !!e.chatter_id);
   const employeesOf = (id: string): ReactNode => {
-    if (!roster) return <span aria-disabled="true" title={NOT_WIRED} className="opacity-50">—</span>;
+    if (!roster) return <span className="text-fg-dim">—</span>;
     const names = roster.filter((e) => e.account_ids == null || e.account_ids.includes(id)).map((e) => e.display_name);
     return <span title={names.join(", ")} className="line-clamp-2">{names.join(", ")}</span>;
   };
@@ -637,7 +637,7 @@ function RowMenu({
     const Icon = opts.icon;
     return (
       <button
-        type="button" role="menuitem" disabled={off} title={opts.title ?? (off ? NOT_WIRED : undefined)}
+        type="button" role="menuitem" disabled={off} title={opts.title}
         onClick={() => { close(); run?.(); }}
         className={cn(
           MENU_ROW, Icon && "flex items-center gap-2",
@@ -651,19 +651,18 @@ function RowMenu({
   };
 
   return (
-    <RowActionMenu label={`More actions for ${label}`} menuLabel={`Actions for ${label}`}>
+    <RowActionMenu label={`More actions for ${label}`} menuLabel={`Actions for ${label}`} estHeight={300}>
       {(close) => (
         <>
           {caps.edit && item(close, "Edit", onEdit, { icon: Pencil })}
-          {caps.linkAnother && item(close, "Link another account", onLinkAnother, { icon: Plus })}
+          {caps.linkAnother && onLinkAnother && item(close, "Link another account", onLinkAnother, { icon: Plus })}
           {caps.toggleActive && (active
             ? item(close, "Deactivate", onToggleActive, { icon: UserX })
             : item(close, "Activate", onToggleActive, { icon: UserCheck }))}
           {item(close, "Delete", onDelete, { danger: true, icon: Trash2 })}
-          {caps.recovery && (
+          {caps.recovery && onLink && (
             <div role="group" aria-label="Recovery" className={MENU_RULE}>
               {item(close, `Log in to account via ${site}`, onLink)}
-              {item(close, "Log in to account via Login+")}
             </div>
           )}
           <div role="group" aria-label={EXTRA_LABEL} className={MENU_RULE}>

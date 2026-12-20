@@ -83,7 +83,7 @@ const TH = cn(IF_TABLE.th, IF_TABLE.thDivider, "px-3");
 const TD = cn(IF_TABLE.td, "px-3");
 const LINK = "text-[#2d74ff] hover:opacity-80";
 const GREY = "text-muted";
-const XL_CELL = "hidden 2xl:table-cell";
+const XL_CELL = "hidden lg:table-cell";
 
 function assignedCreators(ids: string[] | null | undefined, creators: AccountMeta[]): string {
   if (ids == null) return "All Creators";
@@ -431,7 +431,8 @@ export default function EmployeesTab() {
             onChange={(v) => pickGroup(v === ROOT ? null : Number(v))} className="min-w-0 flex-1" />
         </label>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-[5px] pt-5">
+        <form role="search" aria-label="Employee filters" className="flex flex-wrap items-center gap-x-4 gap-y-2 px-[5px] pt-5"
+          onSubmit={(ev) => { ev.preventDefault(); refilter({ name: filters.name.trim() }); }}>
           <label className={FILTER_LABEL}>
             By employee:
             <IfInput aria-label="By employee" placeholder="Employee" value={filters.name}
@@ -452,11 +453,11 @@ export default function EmployeesTab() {
             <IfSelect aria-label="By role" placeholder="Role" value={filters.role || null} options={roleOptions}
               onChange={(v) => refilter({ role: v })} className="w-[150px]" />
           </label>
-          <div className="ml-auto flex items-center gap-2">
-            <IfButton onClick={() => refilter(NO_FILTERS)}>Reset</IfButton>
-            <IfButton variant="primary" onClick={() => refilter()}>Search</IfButton>
-          </div>
-        </div>
+          <span className="ml-auto flex items-center gap-2">
+            <IfButton type="submit" variant="primary">Search</IfButton>
+            <IfButton type="button" onClick={() => refilter(NO_FILTERS)}>Reset</IfButton>
+          </span>
+        </form>
 
         {(q.error || saveError) && (
           <p role="alert" className="px-[5px] pt-3 text-err text-xs">
@@ -466,16 +467,16 @@ export default function EmployeesTab() {
         <EmployeeLimitModal error={activateM.error} onClose={() => activateM.reset()} />
 
         <div className="mt-4 overflow-x-auto">
-          <table className={cn(IF_TABLE.table, "table-fixed min-w-[720px]")}>
+          <table className={cn(IF_TABLE.table, "table-fixed min-w-[880px]")}>
             <colgroup>
               <col className="w-12" />
+              <col className="w-[160px]" />
               <col />
-              <col className="w-[20%]" />
               <col className="w-[88px]" />
               <col className="w-[100px]" />
-              <col className="hidden w-[10%] 2xl:table-column" />
+              <col className="hidden w-[10%] lg:table-column" />
               <col className="w-[100px]" />
-              <col className="w-[100px]" />
+              <col className="w-[120px]" />
             </colgroup>
             <thead>
               <tr>
@@ -590,7 +591,7 @@ function BatchDialog({ open, title, children, canSave, note = null, saving, erro
   return (
     <IfModal
       title={title}
-      width={440}
+      width={520}
       onClose={onCancel}
       footer={(
         <>

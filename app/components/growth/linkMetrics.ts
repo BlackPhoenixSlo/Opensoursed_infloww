@@ -2,6 +2,13 @@ import { fmtCents, fmtPrice } from "@/lib/format";
 
 export const DASH = "—";
 
+export type MetaRow = { link_source?: string | null; tags?: string[] | null };
+
+export function metaKeep(l: MetaRow, source: string, tag: string): boolean {
+  const lc = (v: string) => v.toLowerCase();
+  return (!source || lc(l.link_source ?? "") === lc(source)) && (!tag || (l.tags ?? []).some((t) => lc(t) === lc(tag)));
+}
+
 export const TIPS = {
   cvr: "Subscription conversion rate: Percentage of clicks that become subscribers. Includes those who signed up for free trial subscription through the tracking link",
   promoCost: "Amount spent on promotions or marketing campaigns for tracking link. Please set this for more accurate data calculations",

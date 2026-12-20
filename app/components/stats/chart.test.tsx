@@ -68,7 +68,7 @@ describe("partial buckets", () => {
         lines={[{ name: "Tips", color: "#000", values: [5, 6, 1] }]} />,
     );
     expect(container.querySelectorAll("path[data-partial]")).toHaveLength(1);
-    const tips = Array.from(container.querySelectorAll("[data-testid='chart-hover'] title")).map((t) => t.textContent);
+    const tips = Array.from(container.querySelectorAll("[data-testid='chart-hover']")).map((t) => t.getAttribute("aria-label"));
     expect(tips[2]).toBe("Nov 18 (1 of 7 days)\nTips: 1");
     expect(tips[1]).toBe("Nov 11\nTips: 6");
   });

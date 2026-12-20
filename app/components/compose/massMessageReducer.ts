@@ -5,7 +5,7 @@ import { isOfHtml, OF_TEXT_MAX, ofPlainText, TEXT_TOO_LONG } from "@/lib/ofRichT
 import { plainLength } from "@/lib/ofRichTextEditor";
 import { PLAIN_MODE, type RichMode } from "@/lib/ofRichMode";
 import { localDatetimeToIso } from "@/lib/scheduleHistory";
-import { DEFAULT_PLATFORM, type AccountPlatform, type Platform } from "@/lib/platformTable";
+import { can, DEFAULT_PLATFORM, type AccountPlatform, type Platform } from "@/lib/platformTable";
 import { priceNote } from "@/lib/sendGuards";
 import type { PickedGif } from "@/components/chat/GifPicker";
 import type { TaggedCreatorChoice, VaultMedia } from "@/lib/relay";
@@ -13,7 +13,7 @@ import {
   applySavedAudience, audienceReducer, initAudience, isAccountSwitch, resetAudience, toggled, without,
   type AudienceAction, type AudienceState,
 } from "@/components/audience/audienceReducer";
-import { LISTS_FAILED, LISTS_LOADING } from "@/components/audience/fanLists";
+import { LISTS_FAILED, LISTS_LOADING, SYSTEM_AUDIENCES } from "@/components/audience/fanLists";
 
 import { fanOutLocked, fanOutReducer, initFanOut, noTargetsReason, type FanOutAction, type FanOutState } from "./fanOut";
 import { addsFans, disabledReason, filterNum, massFiltersApply, recentSentHours } from "./massSendGate";
@@ -111,7 +111,13 @@ export function fieldAction<K extends MassField>(
   return { type: "field", k, v } as Extract<MassAction, { type: "field"; k: K }>;
 }
 
-export type MassPreset = { allModels?: boolean; onlineOnly?: boolean };
+export type MassPreset = {
+  allModels?: boolean;
+  onlineOnly?: boolean;
+  text?: string;
+  attached?: VaultMedia[];
+  previewCount?: number;
+};
 
 export function initMassForm(
   accountId: string | null = null, platform: Platform = DEFAULT_PLATFORM, launch: MassLaunch = null,
@@ -124,11 +130,11 @@ export function initMassForm(
     platform,
     launch,
     allModels: false,
-    text: "",
+    text: preset.text ?? "",
     mode: PLAIN_MODE,
-    attached: [],
+    attached: preset.attached ?? [],
     price: "",
-    previewCount: 0,
+    previewCount: preset.previewCount ?? 0,
     lockedText: false,
     smartInclude: new Set(),
     smartExclude: new Set(),
@@ -187,9 +193,10 @@ function dropAccountScoped(s: MassForm): MassForm {
 }
 
 function onPlatform(s: MassForm, platform?: Platform): MassForm {
-  return platform && platform !== s.platform
-    ? { ...s, platform, text: isOfHtml(s.text) ? ofPlainText(s.text) : s.text, mode: PLAIN_MODE }
-    : s;
+  if (!platform || platform === s.platform) return s;
+  const excludes = can(platform, "mass_message")
+    ? s.excludes : SYSTEM_AUDIENCES.reduce((set, a) => without(set, a.id), s.excludes);
+  return { ...s, platform, excludes, text: isOfHtml(s.text) ? ofPlainText(s.text) : s.text, mode: PLAIN_MODE };
 }
 
 export function massMessageReducer(s: MassForm, a: MassAction): MassForm {

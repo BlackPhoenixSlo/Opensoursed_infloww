@@ -4,7 +4,7 @@ import { platformHonours, type ChatListFilter } from "@/lib/chatFilters";
 import type { Platform } from "@/lib/platform";
 
 import type { ActiveChip } from "./FanListFilters";
-import { fanListChips, type FanListChipSet } from "./fanListChips";
+import { fanListChips, type FanListChipSet } from "./fanListChipSet";
 
 const OF: Platform[] = ["onlyfans"];
 const FS: Platform[] = ["fansly"];

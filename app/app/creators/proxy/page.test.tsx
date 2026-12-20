@@ -201,8 +201,7 @@ describe("/creators/proxy", () => {
     await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxies/px-free/test", undefined, { cellId: null }));
 
     const edit = within(cellOf(rowOf("px-free"), "Actions")).getByRole("button", { name: "Edit" });
-    expect(edit).toBeDisabled();
-    expect(edit).toHaveAttribute("title", "not wired");
+    expect(edit).toBeEnabled();
 
     expect(within(rowOf("px-shared")).queryByRole("button", { name: "Delete" })).toBeNull();
     const del = within(cellOf(rowOf("px-free"), "Actions")).getByRole("button", { name: "Delete" });
@@ -280,11 +279,11 @@ describe("/creators/proxy", () => {
     expect(within(pager).queryByRole("combobox")).toBeNull();
   });
 
-  it("a chatter refused the proxies read sees its controls not wired and no error banner", async () => {
+  it("a chatter refused the proxies read sees its controls off and no error banner", async () => {
     relayGet.mockRejectedValue(new RelayError(403, { detail: "owner only" }, "owner only"));
     renderWithProviders(<Page />);
     const add = screen.getByRole("button", { name: "Add new proxy" });
-    await waitFor(() => expect(add).toHaveAttribute("title", "not wired"));
+    await waitFor(() => expect(add).toHaveAttribute("title", "Admin permission required"));
     expect(add).toBeDisabled();
     fireEvent.click(add);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -445,7 +444,7 @@ describe("/creators/proxy — Add new proxy", () => {
     expect(m).toBeInTheDocument();
   });
 
-  it("keeps port 0 not wired, as the Relay takes 1–65535", async () => {
+  it("keeps port 0 off, as the Relay takes 1–65535", async () => {
     serve([]);
     renderWithProviders(<Page />);
     await screen.findByText("No data");
@@ -455,7 +454,7 @@ describe("/creators/proxy — Add new proxy", () => {
     type(within(m).getByLabelText("Port"), "0");
     const save = within(m).getByRole("button", { name: "Add proxy" });
     expect(save).toBeDisabled();
-    expect(save.getAttribute("title")).toMatch(/^not wired: port 0/);
+    expect(save.getAttribute("title")).toBe("Port must be 1–65535");
   });
 
   it("refuses a duplicate label before sending", async () => {
@@ -482,7 +481,7 @@ describe("/creators/proxy — Add new proxy", () => {
     type(within(m).getByLabelText("Port"), "8000");
     const save = within(m).getByRole("button", { name: "Add proxy" });
     expect(save).toBeDisabled();
-    expect(save.getAttribute("title")).toMatch(/^not wired/);
+    expect(save.getAttribute("title")).toBe("Proxy list has not loaded yet");
   });
 
   it("holds the bulk paste as an Inflowwww extra, posting the bulk add with Added N and the line errors", async () => {
@@ -552,12 +551,12 @@ describe("/creators/proxy — Creator egress", () => {
     expect(relayGet.mock.calls.map((call) => call[0])).toEqual(["/admin/proxies"]);
   });
 
-  it("marks the automatic per-Creator proxy not wired where an unbound Creator shows No custom proxy", async () => {
+  it("explains the Relay IP where an unbound Creator shows No custom proxy", async () => {
     serve([proxy("px-1", { assigned_accounts: [{ id: "acc-a", nickname: "Creator A" }] })]);
     renderWithProviders(<Page />);
     await screen.findAllByText("px-1");
     const none = within(screen.getAllByRole("table")[1]).getAllByText("No custom proxy")[0];
-    expect(none.getAttribute("title")).toMatch(/^not wired: /);
+    expect(none.getAttribute("title")).toMatch(/^This Creator talks from the Relay's own IP/);
   });
 
   it("its Test posts the proxy test for the bound label and shows the egress IP", async () => {

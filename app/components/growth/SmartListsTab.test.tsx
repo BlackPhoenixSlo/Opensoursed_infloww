@@ -51,8 +51,8 @@ const onFanvue = () => {
   expiryRefusal = RENEWAL;
 };
 
-const mount = (accountId: string | null = "a1") =>
-  render(<QueryClientProvider client={client}><SmartListsTab accountId={accountId} /></QueryClientProvider>);
+const mount = (accountId: string | null = "a1", creatorName?: string | null) =>
+  render(<QueryClientProvider client={client}><SmartListsTab accountId={accountId} creatorName={creatorName} /></QueryClientProvider>);
 
 const openCreateEditor = () => {
   fireEvent.click(screen.getByRole("button", { name: "Create list" }));
@@ -78,6 +78,57 @@ describe("SmartListsTab", () => {
     const row = (name: string) => within(screen.getByText(name).closest("tr")!).getAllByRole("cell").map((c) => c.textContent);
     expect(row("Whales")).toEqual(["Whales", "Lifetime spend (OnlyFans total) >= $100", "Includes", "-", "Sync"]);
     expect(row("Active only")[2]).toBe("Excludes");
+
+    const includesPill = within(screen.getByText("Whales").closest("tr")!).getByText("Includes");
+    expect(includesPill.className).toContain("text-ok");
+    expect(includesPill.className).toContain("bg-ok/15");
+    const excludesPill = within(screen.getByText("Active only").closest("tr")!).getByText("Excludes");
+    expect(excludesPill.className).toContain("text-err");
+    expect(excludesPill.className).toContain("bg-err/15");
+
+    const editBtn = screen.getByRole("button", { name: "Edit Whales" });
+    const deleteBtn = screen.getByRole("button", { name: "Delete Whales" });
+    expect(editBtn.textContent).toBe("");
+    expect(editBtn.querySelector("svg.lucide-pencil")).toBeTruthy();
+    expect(deleteBtn.textContent).toBe("");
+    expect(deleteBtn.querySelector("svg.lucide-trash-2")).toBeTruthy();
+  });
+
+  it("uses plain Plus on Create list, h-10 toolbar alignment, and a clearable search input", async () => {
+    mount();
+    await screen.findByText("Whales");
+    const createBtn = screen.getByRole("button", { name: "Create list" });
+    expect(createBtn.className).toContain("h-10");
+    expect(createBtn.querySelector("svg.lucide-plus")).toBeTruthy();
+    expect(createBtn.querySelector("circle")).toBeNull();
+
+    expect(screen.getByRole("button", { name: "Presets" }).className).toContain("h-10");
+
+    const searchInput = screen.getByPlaceholderText("Search list name") as HTMLInputElement;
+    expect(searchInput.parentElement?.className).toContain("h-10");
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+
+    fireEvent.change(searchInput, { target: { value: "wha" } });
+    expect(screen.queryByText("Active only")).toBeNull();
+    const clearBtn = screen.getByRole("button", { name: "Clear search" });
+    fireEvent.click(clearBtn);
+    expect(searchInput.value).toBe("");
+    expect(screen.getByText("Active only")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+  });
+
+  it("titles the create modal with the highlighted active creator name", async () => {
+    mount("a1", "Mary Chesterfield");
+    await screen.findByText("Whales");
+    fireEvent.click(screen.getByRole("button", { name: "Create list" }));
+    const dlg = screen.getByRole("dialog", { name: "Create smart list for Mary Chesterfield" });
+    const highlighted = within(dlg).getByText("Mary Chesterfield");
+    expect(highlighted.tagName).toBe("SPAN");
+    expect(highlighted.className).toContain("text-cta");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Whales" }));
+    expect(screen.getByRole("dialog", { name: "Edit smart list" })).toBeTruthy();
   });
 
   it("filters by the list name search", async () => {
@@ -124,7 +175,7 @@ describe("SmartListsTab", () => {
   it("Edit opens Edit smart list with the list's name", async () => {
     mount();
     await screen.findByText("Whales");
-    fireEvent.click(within(screen.getByText("Whales").closest("tr")!).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(screen.getByText("Whales").closest("tr")!).getByRole("button", { name: "Edit Whales" }));
     const dlg = screen.getByRole("dialog", { name: "Edit smart list" });
     expect((within(dlg).getByLabelText("Smart list name") as HTMLInputElement).value).toBe("Whales");
   });
@@ -132,7 +183,7 @@ describe("SmartListsTab", () => {
   it("Delete asks Delete smart list? first", async () => {
     mount();
     await screen.findByText("Whales");
-    fireEvent.click(within(screen.getByText("Whales").closest("tr")!).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(screen.getByText("Whales").closest("tr")!).getByRole("button", { name: "Delete Whales" }));
     const dlg = screen.getByRole("dialog", { name: "Delete smart list?" });
     expect(del).not.toHaveBeenCalled();
     fireEvent.click(within(dlg).getByRole("button", { name: "Delete" }));
@@ -152,7 +203,7 @@ describe("SmartListsTab", () => {
     const synced = within(screen.getByText("Active only").closest("tr")!).getAllByRole("cell");
     expect(synced[3].textContent).toBe("42");
     expect(within(synced[0]).getByText("synced")).toBeTruthy();
-    fireEvent.click(within(screen.getByText("Active only").closest("tr")!).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(screen.getByText("Active only").closest("tr")!).getByRole("button", { name: "Delete Active only" }));
     const dlg = screen.getByRole("dialog", { name: "Delete smart list?" });
     fireEvent.click(within(dlg).getByLabelText("Also delete the OnlyFans list"));
     fireEvent.click(within(dlg).getByRole("button", { name: "Delete" }));
@@ -339,7 +390,7 @@ describe("SmartListsTab", () => {
       mount();
       await screen.findByText("Renewers");
       expect(get).not.toHaveBeenCalledWith(expect.stringContaining("kind=expiry_message"), expect.anything());
-      fireEvent.click(within(screen.getByText("Renewers").closest("tr")!).getByRole("button", { name: "Edit" }));
+      fireEvent.click(within(screen.getByText("Renewers").closest("tr")!).getByRole("button", { name: "Edit Renewers" }));
       const dlg = screen.getByRole("dialog", { name: "Edit smart list" });
       const preview = within(dlg).getByRole("button", { name: "Preview count" });
       await waitFor(() => expect(preview).toHaveAttribute("aria-disabled", "true"));

@@ -12,7 +12,7 @@ import { relay, type ProxyHealth, type ProxyMeta, type ProxyPool } from "@/lib/r
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { EmptyState, IfButton, IfModal, InflowwPageHeader } from "@/components/ui/infloww";
 import AddProxyModal, {
-  draftLabel, type ProxyDraft,
+  draftBody, draftLabel, type ProxyBody, type ProxyDraft,
 } from "@/components/setup/AddProxyModal";
 import CreatorEgressTable, {
   EMPTY_TEXT, PROXY_TABLE, proxyTh, type TestResult,
@@ -48,6 +48,7 @@ const isRefused = (err: unknown) => {
 export default function ProxiesTable() {
   const qc = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
+  const [editing, setEditing] = useState<CellProxy | null>(null);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [deleting, setDeleting] = useState<CellProxy | null>(null);
 
@@ -90,7 +91,7 @@ export default function ProxiesTable() {
   });
 
   const createM = useMutation({
-    mutationFn: async (body: { label: string } & Record<string, unknown>) => {
+    mutationFn: async (body: ProxyBody) => {
       // The Relay probes only a registered label: register, test, and unregister again when the check fails.
       const target = proxyTarget();
       await relay.post<{ ok: boolean; proxy: ProxyMeta }>("/admin/proxies", body, target);
@@ -108,6 +109,19 @@ export default function ProxiesTable() {
     },
     onError: (err: Error) => {
       qc.invalidateQueries({ queryKey: ["proxies"] });
+      setToast({ ok: false, text: err.message });
+    },
+  });
+
+  const updateM = useMutation({
+    mutationFn: ({ proxy, body }: { proxy: CellProxy; body: ProxyBody }) =>
+      relay.post<{ ok: boolean; proxy: ProxyMeta }>("/admin/proxies", body, proxyTarget(undefined, proxy.cell)),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["proxies"] });
+      setEditing(null);
+      setToast({ ok: true, text: "Proxy updated" });
+    },
+    onError: (err: Error) => {
       setToast({ ok: false, text: err.message });
     },
   });
@@ -136,15 +150,12 @@ export default function ProxiesTable() {
 
   function submitDraft(draft: ProxyDraft) {
     setToast(null);
-    createM.mutate({
-      label: draftLabel(draft).trim(),
-      scheme: draft.scheme,
-      host: draft.host.trim(),
-      port: Number(draft.port),
-      username: draft.username.trim() || null,
-      password: draft.password || null,
-      notes: draft.notes.trim(),
-    });
+    createM.mutate(draftBody(draft, draftLabel(draft).trim()));
+  }
+
+  function submitEdit(proxy: CellProxy, draft: ProxyDraft) {
+    setToast(null);
+    updateM.mutate({ proxy, body: draftBody(draft, proxy.label) });
   }
 
   const proxies = proxiesQ.data?.proxies ?? [];
@@ -162,7 +173,7 @@ export default function ProxiesTable() {
           icon={Plus}
           className="whitespace-nowrap"
           disabled={refused || cellMode()}
-          title={cellMode() ? PROXY_TARGET_REQUIRED : refused ? "not wired" : undefined}
+          title={cellMode() ? PROXY_TARGET_REQUIRED : refused ? "Admin permission required" : undefined}
           onClick={() => {
             setToast(null);
             setAddOpen(true);
@@ -210,6 +221,7 @@ export default function ProxiesTable() {
                   onBind={(account_id) => assignM.mutate({ label: p.label, account_id })}
                   onUnbind={(account_id) => unbindM.mutate({ label: p.label, account_id })}
                   onTest={() => testM.mutate(p)}
+                  onEdit={() => { setToast(null); setEditing(p); }}
                   onRemove={() => setDeleting(p)}
                   testResult={tested ? testM.data : undefined}
                   testing={testM.isPending && !!tested}
@@ -262,6 +274,16 @@ export default function ProxiesTable() {
           onSave={submitDraft}
           saving={createM.isPending}
           onClose={() => setAddOpen(false)}
+        />
+      )}
+
+      {editing !== null && (
+        <AddProxyModal
+          initial={editing}
+          takenLabels={proxiesQ.data ? proxies.map((p) => p.label) : null}
+          onSave={(draft) => submitEdit(editing, draft)}
+          saving={updateM.isPending}
+          onClose={() => setEditing(null)}
         />
       )}
 
@@ -434,7 +456,7 @@ function TypeCell({ scheme }: { scheme: string }) {
 const LINK_BTN = "h-8 px-[15px] text-sm whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed";
 
 function ProxyRow({
-  proxy, accounts, onBind, onUnbind, onTest, onRemove,
+  proxy, accounts, onBind, onUnbind, onTest, onEdit, onRemove,
   testResult, testing, removing, busyBind, busyUnbind,
 }: {
   proxy: ProxiesResp["proxies"][number];
@@ -442,6 +464,7 @@ function ProxyRow({
   onBind: (account_id: string) => void;
   onUnbind: (account_id: string) => void;
   onTest: () => void;
+  onEdit: () => void;
   onRemove: () => void;
   testResult?: TestResult;
   testing: boolean;
@@ -538,7 +561,7 @@ function ProxyRow({
       </td>
       <td className="p-4">
         <div className="flex items-center whitespace-nowrap">
-          <button type="button" className={`${LINK_BTN} text-accent`} disabled title="not wired">
+          <button type="button" className={`${LINK_BTN} text-accent`} onClick={onEdit}>
             Edit
           </button>
           {bound.length === 0 && (

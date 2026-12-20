@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useModalFocus } from "@/components/ui/ifModal";
 
 import { type VaultMedia } from "@/lib/relay";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
@@ -26,11 +27,7 @@ function VaultVideoPreviewPlayer({ media, accountId, onClose, control }: VaultVi
   const drm = drmOnly && drmFrames.length > 0;
   const boxRef = useRef<HTMLDivElement | null>(null);
   useModalFocus(boxRef, onClose);
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = prev; };
-  }, []);
+  useBodyScrollLock();
   const [frameIdx, setFrameIdx] = useState(0);
   useEffect(() => {
     if (!drm || drmFrames.length < 2) return;

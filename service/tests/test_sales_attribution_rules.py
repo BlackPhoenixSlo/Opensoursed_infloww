@@ -19,7 +19,7 @@ from _clock_fixtures import (  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, MassRun, Message, Transaction, UserAccount  # noqa: E402
 
-FALLBACK = "Shift schedule needs Time tracking on; credited by Converters."
+FALLBACK = "Shift schedule needs Time tracking on; credited by Last message sender."
 DAY = "2026-05-04"
 REPORT = f"/admin/stats/per-employee?from={DAY}&to={DAY}&by_account=true"
 OWNER_A = fx.login_owner("agency_a_owner")
@@ -188,6 +188,27 @@ def case_never_saved_rules_with_time_tracking_off_credit_by_converters_and_say_s
     body = _report(OWNER_A)
     assert body["attribution_fallback"] == FALLBACK
     assert _credited(OWNER_A, C1) == {E1: 1120, E2: 280, E3: 280, None: 1720}
+
+
+def case_never_saved_rules_credit_messages_to_the_ppv_sender_and_posts_by_shift_schedule():
+    from sales_attribution import rules_for
+    on, off = rules_for({}, True), rules_for({}, False)
+    assert (on.messages, on.posts_tips, on.subscriptions) == ("sender", "shift", None)
+    assert (off.messages, off.posts_tips) == ("sender", "converters")
+
+
+def case_never_saved_messages_rule_credits_by_shift_before_the_sender_default_and_by_sender_from_it():
+    from sales_attribution import SENDER_DEFAULT_FROM as CUT, Context, _timeline, credit
+    before, after = CUT - timedelta(hours=1), CUT + timedelta(hours=1)
+    clock = {C1: [(E2, before - timedelta(hours=1), after + timedelta(hours=1))]}
+
+    def by(sales: list) -> list:
+        ctx = Context({C1: _timeline(sales, [(datetime.min, {"enabled": True})], None, None)}, clock, [C1], [C1])
+        return [credit(ctx, C1, "ppv_message", True, None, None, None, 1000, 800, at, sender_id=E1)[0][::2]
+                for at in (before, after)]
+    assert by([]) == [(E2, "shift"), (E1, "message")]
+    assert by([(datetime.min, {"attribution": {"messages": "sender"}})]) == [(E1, "message")] * 2
+    assert by([(datetime.min, {"attribution": {"messages": "shift"}})]) == [(E2, "shift")] * 2
 
 
 def case_time_tracking_off_falls_back_from_shift_to_converters_with_the_line():

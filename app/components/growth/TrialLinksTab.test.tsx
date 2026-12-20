@@ -5,9 +5,10 @@ vi.mock("@/lib/relay", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/relay")>();
   return { ...mod, relay: { ...mod.relay, get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } };
 });
+const auth = vi.hoisted(() => ({ owner: true }));
 vi.mock("@/contexts/UserContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/contexts/UserContext")>()),
-  useUser: () => ({ user: { user_id: "owner-1" } }),
+  useUser: () => ({ user: auth.owner ? { user_id: "owner-1" } : null }),
 }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: null }) }));
 vi.mock("@/contexts/ChatterContext", async (importOriginal) => ({
@@ -40,6 +41,7 @@ const trial = (over: Record<string, unknown>) => ({
 let links: unknown[] = [];
 let extra: Record<string, unknown> = {};
 beforeEach(() => {
+  auth.owner = true;
   [get, post, put, del].forEach((m) => m.mockReset());
   links = [];
   extra = {};
@@ -76,19 +78,64 @@ const rowOf = (name: string) => screen.getByText(name).closest("tr")!;
 const metric = (row: string, title: string) => rowOf(row).querySelector(`[data-metric="${title}"]`)?.textContent;
 
 describe("TrialLinksTab on the Tracking links frame", () => {
-  it("draws the frame: Create free trial link, the search, the switches and Infloww's columns; includes Dashboard tab", async () => {
+  it("draws the frame: Create free trial link, the search, the switches and Infloww's columns; Dashboard tab first for owner", async () => {
     links = [trial({ of_trial_id: 9002, name: "Fresh link", claim_counts: 1 })];
     mount();
     await screen.findByText("Fresh link");
-    expect(screen.getByRole("button", { name: "Create free trial link" })).toBeTruthy();
+    const createBtn = screen.getByRole("button", { name: "Create free trial link" });
+    expect(createBtn).toBeTruthy();
+    expect(createBtn.querySelector("svg")).toBeNull();
+    expect(screen.getByRole("button", { name: "Export" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Batch edit" })).toBeTruthy();
+    const openLink = within(rowOf("Fresh link")).getByRole("link", { name: "Open Fresh link" });
+    expect(openLink.getAttribute("href")).toBe("https://of.test/t");
+    expect(openLink.getAttribute("target")).toBe("_blank");
+    expect(openLink.getAttribute("rel")).toBe("noreferrer");
     expect(screen.getByPlaceholderText("Search free trial link name")).toBeTruthy();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Links list", "Dashboard", "Share links"]);
-    expect(screen.getByRole("switch", { name: "Show deactivated links" })).toHaveProperty("disabled", false);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Dashboard", "Links list", "Share links"]);
+    const deact = screen.getByRole("switch", { name: "Show deactivated links" });
+    expect(deact).toHaveProperty("disabled", false);
+    expect(deact.getAttribute("aria-checked")).toBe("false");
     expect(screen.getByRole("switch", { name: "Show net earnings" }).getAttribute("aria-checked")).toBe("true");
     const heads = within(screen.getByRole("table", { name: "Links list" })).getAllByRole("columnheader").map((h) => h.textContent);
     expect(heads).toEqual(["", "Free trial links", "Date created", "Claim", "Spend/Claim", "Promo cost", "Earnings",
       "Fans who spent", "Profit", "AEPS", "ROI", "Actions"]);
     expect(metric("Fresh link", "Claim")).toBe("1 / ∞");
+  });
+
+  it("Show deactivated links toggles status === finished rows in Links list", async () => {
+    links = [
+      trial({ of_trial_id: 9001, name: "Active link", status: "active" }),
+      trial({ of_trial_id: 9002, name: "Spent link", status: "finished" }),
+    ];
+    mount();
+    await screen.findByText("Active link");
+    expect(screen.queryByText("Spent link")).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Show deactivated links" }));
+    expect(screen.getByText("Spent link")).toBeTruthy();
+    expect(within(rowOf("Spent link")).queryByRole("link", { name: "Open Spent link" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Show deactivated links" }));
+    expect(screen.queryByText("Spent link")).toBeNull();
+  });
+
+  it("non-owner sees only Links list tab and never the Dashboard KPIs", async () => {
+    auth.owner = false;
+    links = [
+      trial({
+        of_trial_id: 9001, name: "Active link", claim_counts: 4, promo_cost_cents: 5000,
+        metrics: figures({ earnings_cents: 15000, earnings_net_cents: 12000, fans_who_spent: 2, fans_counted: 4, claimers: 4 }),
+      }),
+    ];
+    mount();
+    await screen.findByText("Active link");
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Links list"]);
+    expect(screen.queryByRole("tab", { name: "Dashboard" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Share links" })).toBeNull();
+    expect(screen.queryByText(/Avg ROI|Total claims|Total earnings/)).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Show net earnings" })).toBeNull();
+    const heads = within(screen.getByRole("table", { name: "Links list" })).getAllByRole("columnheader").map((h) => h.textContent);
+    expect(heads).toEqual(["", "Free trial links", "Date created", "Claim", "Actions"]);
+    expect(screen.queryByText(/\$50|\$120|\$150|50\.00%|ROI|Spend\/Claim|Earnings|Profit|AEPS/)).toBeNull();
   });
 
   it("the search filters by name, and an empty table says No data", async () => {
@@ -186,6 +233,26 @@ describe("TrialLinksTab Create", () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
+  it("places Free trial link name (required) and Source before Offer limit, Offer expiration, and Free trial duration", async () => {
+    const dlg = await open();
+    const order = [
+      within(dlg).getByLabelText(/^Free trial link name/),
+      within(dlg).getByLabelText(/^Source/),
+      within(dlg).getByRole("combobox", { name: "Offer limit" }),
+      within(dlg).getByRole("combobox", { name: "Offer expiration" }),
+      within(dlg).getByRole("combobox", { name: "Free trial duration" }),
+      within(dlg).getByLabelText(/^Promo cost/),
+      within(dlg).getByLabelText(/^Tag/),
+      within(dlg).getByLabelText(/^List/),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    const nameLabel = within(dlg).getByText("Free trial link name").closest("label")!;
+    expect(nameLabel.textContent).toBe("Free trial link name");
+    expect(nameLabel.textContent).not.toContain("Optional");
+  });
+
   it("asks for the name, and sends no field keys when none is filled", async () => {
     const dlg = await open();
     fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
@@ -246,7 +313,7 @@ describe("TrialLinksTab figures, filters, Edit, Details and Delete", () => {
     await screen.findByText("Fresh link");
     fireEvent.click(screen.getByRole("button", { name: "Edit Fresh link" }));
     const dlg = screen.getByRole("dialog", { name: "Edit free trial link" });
-    expect((within(dlg).getByLabelText("Free trial link name") as HTMLInputElement).disabled).toBe(true);
+    expect((within(dlg).getByLabelText(/^Free trial link name/) as HTMLInputElement).disabled).toBe(true);
     fireEvent.change(within(dlg).getByLabelText(/^Source/), { target: { value: " Twitter " } });
     fireEvent.change(within(dlg).getByLabelText(/^Promo cost/), { target: { value: "19.9" } });
     fireEvent.change(within(dlg).getByLabelText(/^Tag/), { target: { value: "fall" } });
@@ -342,5 +409,76 @@ describe("TrialLinksTab copy names the Creator's platform", () => {
       "The link is deleted on privacy.com.br and can no longer be claimed. This action cannot be undone."],
   ])("%s on %s", (_name, text, p, want) => {
     expect(text(copyPlatformName(p))).toBe(want);
+  });
+});
+
+describe("TrialLinksTab Dashboard", () => {
+  const cardValue = (label: string) => {
+    const li = screen.getByText(label).closest("li");
+    expect(li, `stat card ${label}`).toBeTruthy();
+    return li!.querySelector("p")?.textContent ?? li!.textContent;
+  };
+
+  const MIXED = [
+    trial({
+      of_trial_id: 9001, name: "Active Reddit", status: "active", claim_counts: 4, promo_cost_cents: 5000,
+      link_source: "Reddit", tags: ["spring"],
+      metrics: figures({ earnings_cents: 15000, earnings_net_cents: 12000, fans_who_spent: 2, fans_counted: 4, claimers: 4 }),
+    }),
+    trial({
+      of_trial_id: 9002, name: "Spent Twitter", status: "finished", claim_counts: 6, promo_cost_cents: 5000,
+      link_source: "Twitter", tags: ["fall"],
+      metrics: figures({ earnings_cents: 25000, earnings_net_cents: 20000, fans_who_spent: 3, fans_counted: 6, claimers: 6 }),
+    }),
+  ];
+
+  beforeEach(() => {
+    links = MIXED;
+    extra = { sources: ["Reddit", "Twitter"], tags: ["spring", "fall"] };
+  });
+
+  it("renders KPI cards and updates with Show deactivated links, Show net earnings, Source, and Tag filters", async () => {
+    mount();
+    await screen.findByText("Active Reddit");
+    fireEvent.click(screen.getByRole("tab", { name: "Dashboard" }));
+
+    expect(cardValue("Total claims")).toContain("4");
+    expect(cardValue("Spend/Claim")).toContain("50.00%");
+    expect(cardValue("Total earnings")).toContain("$120");
+    expect(cardValue("Total promo cost")).toContain("$50");
+    expect(cardValue("Avg ROI")).toContain("140.00%");
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show deactivated links" }));
+    expect(cardValue("Total claims")).toContain("10");
+    expect(cardValue("Spend/Claim")).toContain("50.00%");
+    expect(cardValue("Total earnings")).toContain("$320");
+    expect(cardValue("Total promo cost")).toContain("$100");
+    expect(cardValue("Avg ROI")).toContain("220.00%");
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show net earnings" }));
+    expect(cardValue("Total earnings")).toContain("$400");
+    expect(cardValue("Avg ROI")).toContain("300.00%");
+
+    choose(screen.getByRole("combobox", { name: "Source" }), "Twitter");
+    expect(cardValue("Total claims")).toContain("6");
+    expect(cardValue("Total earnings")).toContain("$250");
+    expect(cardValue("Avg ROI")).toContain("400.00%");
+
+    choose(screen.getByRole("combobox", { name: "Source" }), "All sources");
+    choose(screen.getByRole("combobox", { name: "Tag" }), "spring");
+    expect(cardValue("Total claims")).toContain("4");
+    expect(cardValue("Total earnings")).toContain("$150");
+  });
+
+  it("shows dashes and unreachable notice when OnlyFans is unavailable", async () => {
+    extra = { of_available: false, sources: ["Reddit"], tags: ["spring"] };
+    mount();
+    await screen.findByText("Active Reddit");
+    fireEvent.click(screen.getByRole("tab", { name: "Dashboard" }));
+    expect(screen.getByText(/OnlyFans not reachable/)).toBeTruthy();
+    expect(cardValue("Total claims")).toContain("—");
+    expect(cardValue("Spend/Claim")).toContain("—");
+    expect(cardValue("Total earnings")).toContain("—");
+    expect(cardValue("Avg ROI")).toContain("—");
   });
 });

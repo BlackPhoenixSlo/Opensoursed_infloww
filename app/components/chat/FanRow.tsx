@@ -23,7 +23,6 @@ import { IDLE_PRESS, pressStep, type Press, type PressAction } from "./fanRowPre
 import type { Seen } from "./isFanOnline";
 import { FanOnlineDot } from "./OnlineDot";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
-import { NOT_WIRED, NotWiredNote, notWiredTitle, useNotWiredNote } from "./NotWired";
 
 const G = MP.fanList;
 const O = MP.ours.FanRow;
@@ -253,7 +252,6 @@ export const FanRow = memo(function FanRow({
                 {account.name}
               </span>
             )}
-            <RowCloseNotWired className={account ? "lg:ml-auto" : "ml-auto"} />
           </div>
           <div className={cn(G.bottom, "flex items-center")}>
             <span
@@ -398,22 +396,3 @@ function fmtTime(iso: string | undefined | null, nowMs: number): string {
 }
 const WEEKDAY = new Intl.DateTimeFormat([], { weekday: "short" });
 const MONTH_DAY = new Intl.DateTimeFormat([], { month: "short", day: "numeric" });
-
-function RowCloseNotWired({ className }: { className: string }) {
-  const note = useNotWiredNote();
-  return (
-    <span className={cn("relative shrink-0", className)}>
-      <span
-        role="img"
-        aria-label="Not wired"
-        title={notWiredTitle("rowClose")}
-        onClick={note.onClick}
-        onPointerDown={(e) => e.stopPropagation()}
-        className={cn(G.notWired, "cursor-help text-fg-dim hover:text-fg")}
-      >
-        ×
-      </span>
-      <NotWiredNote open={note.open} className="right-full top-0 mr-1">{NOT_WIRED.rowClose}</NotWiredNote>
-    </span>
-  );
-}

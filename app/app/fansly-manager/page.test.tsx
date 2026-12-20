@@ -42,9 +42,9 @@ describe("/fansly-manager", () => {
     expect(nav.replace).toHaveBeenCalledWith("/fansly-manager/home");
   });
 
-  it("a role without OnlyFans Home lands on the first entry it allows", () => {
+  it("a role without Fansly Homepage lands on the first entry it allows", () => {
     chatterOnly = true;
-    granted = new Set(["/of-manager/queue"]);
+    granted = new Set(["/fansly-manager/scheduled"]);
     nav.search = "creator=B";
     render(<Page />);
     expect(nav.replace).toHaveBeenCalledWith("/fansly-manager/scheduled?creator=B");

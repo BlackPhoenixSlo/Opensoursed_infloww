@@ -299,9 +299,7 @@ export function InsightsBlock({
           >
             {grip}
           </button>
-        ) : (
-          <span title="not wired" className="shrink-0 text-fg-dim">{grip}</span>
-        )}
+        ) : null}
         <h3 id={`${id}-title`} className={cn(MP.insights.blockTitle, "min-w-0 truncate", "flex-1")}>{title}</h3>
         {onSettings && (
           <button type="button" onClick={onSettings} aria-label={`${title} settings`} title={`${title} settings`} className="shrink-0 text-fg-dim hover:text-fg">

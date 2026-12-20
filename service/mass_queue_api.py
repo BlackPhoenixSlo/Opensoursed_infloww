@@ -445,7 +445,13 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
         body.expired_over_days)
     if _refusal is not None:
         raise HTTPException(422, _refusal)
-    from audiences import THRESHOLD_IDS_MAX, AudienceUnknown
+    from audiences import THRESHOLD_IDS_MAX, AudienceUnknown, split_builtin_excludes
+    _kept_lists, _custom_excl, _split_builtins = split_builtin_excludes(body.user_lists, body.excluded_user_lists)
+    _refusal = mass_queue_decide.builtin_exclude_later_refusal(
+        body.scheduled_date, body.save_for_later, _split_builtins, _kept_lists,
+        body.online_only, body.filters, _thresholds)
+    if _refusal is not None:
+        raise HTTPException(422, _refusal)
     _aid = _resolve_account_id(request)
     # Even plain blasts need MASSDMEXCLUDE and dedup against explicit recipients in pending local send jobs.
     list_broadcast = list_audience is not None
@@ -471,6 +477,9 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
     body.user_ids = mass_queue_decide.strip_excluded(body.user_ids, body.excluded_users)
     if ledger:
         body.user_ids = list(dict.fromkeys(body.user_ids))
+    _split = not _thresholds and not list_broadcast
+    if _split:
+        body.user_lists = _kept_lists
     _listed_out = 0
     if (not _thresholds and body.user_ids and body.excluded_user_lists
             and not (body.user_lists or body.online_only or body.filters)):
@@ -482,24 +491,17 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
         except AudienceUnknown as e:
             raise HTTPException(422, str(e))
         _listed_out = _kept - len(set(body.user_ids))
-    elif (not _thresholds and not list_broadcast and body.excluded_user_lists
-            and (body.user_lists or body.online_only or body.filters)):
-        from audiences import BROADCAST_LISTS, resolve_builtin_exclude_lists
-        _builtin_excl = {str(n).strip().lower() for n in body.excluded_user_lists} & set(BROADCAST_LISTS)
-        if _builtin_excl:
-            body.user_lists = [u for u in body.user_lists if str(u).strip().lower() not in _builtin_excl]
-            if body.user_ids or body.user_lists or body.online_only or body.filters:
-                try:
-                    body.excluded_user_lists, _builtin_ids = await resolve_builtin_exclude_lists(
-                        _get_client(), body.excluded_user_lists, account_id=_aid)
-                except AudienceUnknown as e:
-                    raise HTTPException(422, str(e))
-                if _builtin_ids:
-                    body.excluded_users = sorted(set(body.excluded_users) | _builtin_ids)
-                    body.user_ids = mass_queue_decide.strip_excluded(body.user_ids, body.excluded_users)
-            else:
-                body.excluded_user_lists = [
-                    n for n in body.excluded_user_lists if str(n).strip().lower() not in _builtin_excl]
+        if _split:
+            body.excluded_user_lists = _custom_excl
+    elif _split and _split_builtins and (body.user_lists or body.online_only or body.filters):
+        from audiences import builtin_exclude_ids
+        try:
+            _builtin_ids = await builtin_exclude_ids(_get_client(), _split_builtins, account_id=_aid)
+        except AudienceUnknown as e:
+            raise HTTPException(422, str(e))
+        body.excluded_users = sorted(set(body.excluded_users) | _builtin_ids)
+        body.excluded_user_lists = _custom_excl
+        body.user_ids = mass_queue_decide.strip_excluded(body.user_ids, body.excluded_users)
     # What OF does with an empty audience is unknown: fail closed with 422.
     if (not (body.user_ids or body.user_lists or body.online_only or body.filters)
             or (body.require_recipients and not body.user_lists and not body.user_ids)):

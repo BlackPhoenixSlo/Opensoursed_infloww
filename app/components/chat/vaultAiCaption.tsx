@@ -21,13 +21,15 @@ export function aiCaptionFor(
 
 export function VaultAiCaptionOverlay({
   caption,
+  lifted = false,
 }: {
   caption: { text: string; tags: string[] };
+  lifted?: boolean;
 }) {
   return (
     <div
       aria-hidden
-      className="absolute inset-x-0 bottom-0 h-1/2 pointer-events-none select-none"
+      className={`absolute inset-x-0 ${lifted ? "bottom-5" : "bottom-0"} h-1/2 pointer-events-none select-none`}
     >
       {/* Plain gradient: backdrop-blur + mask per tile ran Chrome out of GPU memory (black boxes). */}
       <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/55 to-transparent" />

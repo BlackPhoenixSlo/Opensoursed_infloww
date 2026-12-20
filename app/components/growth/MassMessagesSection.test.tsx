@@ -449,9 +449,9 @@ const cellsOf = (table: HTMLElement, row: HTMLElement) => {
   return Object.fromEntries(heads.map((h, i) => [h, cells[i]]));
 };
 const bodyRows = (table: HTMLElement) => within(table).getAllByRole("row").slice(1);
-const notWired = (cell: HTMLElement) => {
-  expect(cell.textContent).toBe("—");
-  expect(cell).toHaveAttribute("title", "not wired");
+const emptyCell = (cell: HTMLElement) => {
+  expect(cell.textContent).toBe("--");
+  expect(cell).not.toHaveAttribute("title", "not wired");
 };
 
 describe("the OF child's sent list is the capture's table (ticket 55)", () => {
@@ -490,12 +490,12 @@ describe("the OF child's sent list is the capture's table (ticket 55)", () => {
     expect(c["Attachment"].textContent).toContain("3");
     expect(within(c["Status"]).getByText("Sent")).toBeTruthy();
     expect(c["Price"].textContent).toBe("PPV");
-    expect(c["Price"]).toHaveAttribute("title", "not wired");
+    expect(c["Price"]).not.toHaveAttribute("title", "not wired");
     expect(c["Sent"].textContent).toBe("1240");
     expect(c["Viewed"].textContent).toBe("512");
     expect(c["Purchased"].textContent).toBe("3");
     expect(c["Earnings"].textContent).toBe("$45");
-    for (const h of ["Withdrawn by", "Withdrawn date & time"]) notWired(c[h]);
+    for (const h of ["Withdrawn by", "Withdrawn date & time"]) emptyCell(c[h]);
     expect(c["Creator" + EXTRA_LABEL].textContent).toBe("Model A");
     expect(within(c["Actions"]).getByRole("button", { name: "Actions" })).toBeEnabled();
   });
@@ -512,7 +512,7 @@ describe("the OF child's sent list is the capture's table (ticket 55)", () => {
     expect(c["Message"].textContent).toBe("--");
     expect(c["Attachment"].textContent).toBe("--");
     expect(c["Price"].textContent).toBe("--");
-    notWired(c["Sender"]);
+    emptyCell(c["Sender"]);
     fireEvent.click(within(c["Actions"]).getByRole("button", { name: "Actions" }));
     expect(screen.getByRole("menuitem", { name: SM_MASS_ACTIONS.unsend.label })).toBeDisabled();
   });
@@ -561,7 +561,7 @@ describe("the sent list's head, empty row and Actions menu follow the bundle", (
     await act(async () => { fireEvent.click(within(ask).getByRole("button", { name: "Unsend" })); });
   };
 
-  it("opens Actions as a menu: Unsent unsends after a confirm, Duplicate is Not wired", async () => {
+  it("opens Actions as a menu: Unsent unsends after a confirm, Duplicate opens the composer prefilled", async () => {
     expectWrites("DELETE /api/of/v2/messages/queue/7");
     relayDelete.mockResolvedValue({});
     const table = await mountSentList([{ id: 7, date: "2026-01-01T15:05:00Z", text: "hi", isFree: true, canUnsend: true, sentCount: 3 }]);
@@ -572,8 +572,8 @@ describe("the sent list's head, empty row and Actions menu follow the bundle", (
     const menu = screen.getByRole("menu");
     expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Unsent", "Duplicate"]);
     const dup = within(menu).getByRole("menuitem", { name: SM_MASS_ACTIONS.duplicate.label });
-    expect(dup).toBeDisabled();
-    expect(dup).toHaveAttribute("title", "not wired");
+    expect(dup).toBeEnabled();
+    expect(dup).not.toHaveAttribute("title", "not wired");
     const unsend = within(menu).getByRole("menuitem", { name: SM_MASS_ACTIONS.unsend.label });
     expect(unsend).toHaveAttribute("title", SM_MASS_ACTIONS.unsendTip.label);
     await act(async () => { fireEvent.click(unsend); });
@@ -582,6 +582,10 @@ describe("the sent list's head, empty row and Actions menu follow the bundle", (
     await waitFor(() => expect(relayDelete).toHaveBeenCalledTimes(1));
     expect(relayDelete.mock.calls[0][0]).toBe("/api/of/v2/messages/queue/7");
     expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: SM_MASS_ACTIONS.duplicate.label }));
+    expect(screen.getByTestId("composer").textContent).toContain('"text":"hi"');
   });
 
   it("keeps bulk unsend working beside the menu", async () => {

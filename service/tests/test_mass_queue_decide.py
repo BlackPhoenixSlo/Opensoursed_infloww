@@ -37,6 +37,23 @@ def case_threshold_refusal_table():
     ], mqd.threshold_refusal)
 
 
+def case_builtin_exclude_later_refusal_table():
+    later = ("Excluding All fans or Following resolves the audience at send time: "
+             "send now, or drop that exclude to schedule.")
+    fans, lst = ["fans"], ["501"]
+    _table([
+        ("send now", (None, False, fans, lst, False, None, False), None),
+        ("scheduled, list", (AT, False, fans, lst, False, None, False), later),
+        ("save for later, list", (None, True, fans, lst, False, None, False), later),
+        ("scheduled, online only", (AT, False, fans, [], True, None, False), later),
+        ("scheduled, filters", (AT, False, fans, [], False, {"online": True}, False), later),
+        ("scheduled, no built-in exclude", (AT, True, [], lst, False, None, False), None),
+        ("scheduled, ids only", (AT, False, fans, [], False, None, False), None),
+        ("scheduled, thresholds", (AT, False, fans, lst, False, None, True), None),
+        ("empty date string is not a schedule", ("", False, fans, lst, False, None, False), None),
+    ], mqd.builtin_exclude_later_refusal)
+
+
 def case_threshold_count_refusal_table():
     _table([
         ("nobody clears", (0, 500), "No fan clears these thresholds right now "

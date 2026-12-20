@@ -55,7 +55,7 @@ export function AllModelsView({ accounts, sequencesOnly = false }: { accounts: A
   const { cap, hasMore, more, sentinel } = useRenderCap(rows.length, `all-models|${activeKind}`);
 
   return (
-    <div className="flex flex-1 flex-col min-w-0">
+    <div className="flex flex-1 flex-col min-h-0 min-w-0">
       <div className="min-h-14 px-3 sm:px-6 flex items-center gap-4 sm:gap-6 border-b border-border">
         {([["sequences", "Sequence"], ["tags", "Tag"]] as const)
           .filter(([key]) => !sequencesOnly || key === "sequences")

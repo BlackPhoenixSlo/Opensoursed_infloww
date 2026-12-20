@@ -633,7 +633,41 @@ describe("PromotionTab Revenue", () => {
     const [a, b] = [...document.querySelectorAll<HTMLElement>("[data-revenue]")];
     expect(a.textContent).toBe("$72from 1 fanSpend/Claim 50.00%AEPS $36");
     expect(b.textContent).toBe("—Spend/Claim —AEPS —");
-    expect(document.querySelector("[data-metrics-updated]")?.textContent).toMatch(/Data updated on /);
+    expect(document.querySelector("[data-metrics-updated]")?.textContent).toMatch(/Revenue updated 5 min ago/);
+  });
+
+  it("shows Sync beside Data updated on <timestamp>, Total: N record(s) when <= PAGE_SIZE or empty, and no dead Learn more button", async () => {
+    mount(<PromotionTab accountId="a1" />);
+    await screen.findByText("Live week");
+    const insights = screen.getByRole("region", { name: "Campaign insights" });
+    expect(screen.queryByRole("button", { name: "Learn more" })).toBeNull();
+    expect(within(insights).getByText(/Data updated on [A-Z][a-z]{2} \d{2}, \d{4}/)).toBeTruthy();
+    expect(within(insights).getByText("Total: 1 record")).toBeTruthy();
+    const reads = () => get.mock.calls.filter(([p]) => String(p).startsWith("/admin/promotions")).length;
+    const before = reads();
+    fireEvent.click(within(insights).getByRole("button", { name: "Sync" }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    fireEvent.click(within(insights).getByRole("switch", { name: "Show expired" }));
+    expect(await within(insights).findByText("Total: 2 records")).toBeTruthy();
+  });
+
+  it("shows Total: 0 records when no campaigns match", async () => {
+    get.mockImplementation((path: string) => path.startsWith("/admin/promotions")
+      ? Promise.resolve({ campaigns: [], of_available: true }) : Promise.resolve({}));
+    mount(<PromotionTab accountId="a1" />);
+    const insights = await screen.findByRole("region", { name: "Campaign insights" });
+    await waitFor(() => expect(within(insights).getByText("Total: 0 records")).toBeTruthy());
+  });
+
+  it("CreatePromotionModal puts User type before Name and labels the textarea Message (optional):", async () => {
+    mount(<PromotionTab accountId="a1" />);
+    await screen.findByText("Live week");
+    fireEvent.click(screen.getByRole("button", { name: "Create promotion" }));
+    const dlg = screen.getByRole("dialog", { name: "Create promotion" });
+    const userType = within(dlg).getByRole("combobox", { name: "User type" });
+    const nameInput = within(dlg).getByLabelText("Name");
+    expect(userType.compareDocumentPosition(nameInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(dlg).getByLabelText("Message (optional):").tagName).toBe("TEXTAREA");
   });
 });
 

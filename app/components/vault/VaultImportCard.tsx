@@ -317,7 +317,11 @@ export default function VaultImportCard() {
               aria-disabled={locked || undefined}
               onDragOver={onDragOver}
               onDrop={onDrop}
-              className={cn("flex h-[344px] w-full flex-col items-center justify-center bg-bg-elev-1", locked && "opacity-50")}
+              className={cn(
+                "flex w-full flex-col items-center justify-center bg-bg-elev-1",
+                picked.length > 0 ? "min-h-[106px] py-4" : "h-[344px]",
+                locked && "opacity-50",
+              )}
             >
               <label
                 className={cn(

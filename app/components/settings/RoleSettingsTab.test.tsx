@@ -3,10 +3,15 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 
 import { jsonRes, renderWithProviders } from "@/test-utils";
 import { UserProvider } from "@/contexts/UserContext";
-import RoleSettingsTab from "@/components/settings/RoleSettingsTab";
-import { FANVUE_PAGES, SIDEBAR } from "@/lib/nav";
+import RoleSettingsTab, { filterRoles } from "@/components/settings/RoleSettingsTab";
+import type { PermissionRole } from "@/components/settings/PermissionEditor";
+import { FANSLY_PAGES, FANVUE_PAGES, PRIVACY_PAGES, SIDEBAR } from "@/lib/nav";
 import { CARD_PERMISSIONS, REVENUE_CARD_KEYS } from "@/lib/dashboardCards";
 import { PAGE_ACTIONS } from "@/lib/permissionActions";
+import { permissionTabs, tabPageHrefs } from "@/components/settings/permissionEditorState";
+
+let mockChatter: { owners: { username: string }[] } | null = null;
+vi.mock("@/contexts/ChatterContext", () => ({ useOptionalChatter: () => ({ chatter: mockChatter }) }));
 
 type Call = { method: string; url: string; body: unknown };
 
@@ -27,7 +32,7 @@ for (const n of SIDEBAR) {
   if ("divider" in n) continue;
   for (const l of "children" in n ? n.children : [n]) if (!l.permission) HREFS.push(l.href);
 }
-HREFS.push(...FANVUE_PAGES.map((p) => p.href));
+HREFS.push(...FANSLY_PAGES.map((p) => p.href), ...FANVUE_PAGES.map((p) => p.href), ...PRIVACY_PAGES.map((p) => p.href));
 const pages = (allowed: boolean) => Object.fromEntries(HREFS.map((h) => [h, allowed]));
 const actions = (allowed: boolean) => Object.fromEntries(Object.keys(PAGE_ACTIONS).map((k) => [k, allowed]));
 const cards = (allowed: boolean) => Object.fromEntries(Object.keys(CARD_PERMISSIONS).map((k) => [k, allowed]));
@@ -36,9 +41,10 @@ const MY_AUTOMATIONS = ["/growth/auto-post", "/growth/auto-story", "/growth/auto
 const builtIn = () => ({ ...pages(true), ...Object.fromEntries(MY_AUTOMATIONS.map((h) => [h, false])) });
 const OWNER = { id: "owner", name: "Owner", description: "", permissions: builtIn(), scope: "all" };
 const ADMIN = { id: "admin", name: "Admin", description: "", permissions: builtIn(), scope: "all" };
+const PLATFORM_PAGES = [...FANSLY_PAGES, ...FANVUE_PAGES, ...PRIVACY_PAGES];
 const only = (hrefs: string[]) => ({
   ...pages(false),
-  ...Object.fromEntries([...hrefs, ...FANVUE_PAGES.filter((p) => hrefs.includes(p.of)).map((p) => p.href)].map((h) => [h, true])),
+  ...Object.fromEntries([...hrefs, ...PLATFORM_PAGES.filter((p) => hrefs.includes(p.of)).map((p) => p.href)].map((h) => [h, true])),
 });
 const CHATTING = [
   "/messages-pro", "/of-manager/messages", "/of-manager/notifications", "/growth/scripts", "/growth/get-to-know-fans",
@@ -105,6 +111,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {
+  mockChatter = null;
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -126,7 +133,7 @@ const rows = () =>
 async function fillAddRole(name: string, description = "") {
   await waitFor(() => expect(addRole()).toBeEnabled());
   fireEvent.click(addRole());
-  const dialog = screen.getByRole("dialog", { name: "Add Role" });
+  const dialog = screen.getByRole("dialog", { name: "Add role" });
   fireEvent.change(within(dialog).getByLabelText("Role Name"), { target: { value: name } });
   fireEvent.change(within(dialog).getByLabelText("Description"), { target: { value: description } });
   return within(dialog).getByRole("button", { name: "Submit" });
@@ -141,14 +148,14 @@ async function openEdit(name: string) {
   await waitFor(() => expect(addRole()).toBeEnabled());
   const row = within(screen.getByRole("table", { name: "Roles" })).getByRole("cell", { name }).closest("tr")!;
   fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
-  return within(screen.getByRole("dialog", { name: "Edit Role" }));
+  return within(screen.getByRole("dialog", { name: "Edit role" }));
 }
 
 async function openPermissions(name: string) {
   await waitFor(() => expect(addRole()).toBeEnabled());
   const row = within(screen.getByRole("table", { name: "Roles" })).getByRole("cell", { name }).closest("tr")!;
   fireEvent.click(within(row).getByRole("button", { name: "Set permissions" }));
-  expect(screen.getByRole("heading", { name })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: `Set permissions for ${name}` })).toBeInTheDocument();
 }
 
 const NOT_ENFORCED = "Saved for your organization; not enforced until Enforce role permissions is on.";
@@ -159,20 +166,60 @@ async function enforceSwitch() {
 }
 
 describe("RoleSettingsTab", () => {
-  it("with an empty blob lists the five built-ins (Owner, Admin, Team Leader, Chatter, Creator), shows no not-enforced note, and offers no Learn more or Delete", async () => {
+  it("with an empty blob lists the five built-ins with Users column, greys Owner/Admin actions and built-in Delete, and shows no not-enforced note", async () => {
     mount();
     expect(screen.getByRole("heading", { name: "Role Settings" })).toBeInTheDocument();
     expect(within(screen.getByRole("table", { name: "Roles" })).getAllByRole("columnheader").map((h) => h.textContent))
-      .toEqual(["Role", "Description", "Status", "Operations"]);
+      .toEqual(["Role", "Description", "Users", "Status", "Operations"]);
     await waitFor(() => expect(addRole()).toBeEnabled());
-    expect(rows()).toEqual(BUILT_IN_NAMES.map((n, i) => [n, BUILT_IN_DESCRIPTIONS[i], "", "Set permissionsEdit"]));
-    for (const row of within(screen.getByRole("table", { name: "Roles" })).getAllByRole("row").slice(1)) {
-      const ops = within(row).getAllByRole("cell")[3];
-      expect(within(ops).getAllByRole("button").map((b) => b.textContent)).toEqual(["Set permissions", "Edit"]);
+    await waitFor(() => expect(rows()[0][2]).toBe("alphaone"));
+    await rosterLoaded();
+    const users = ["alphaone", "", "", "Alpha One, Beta Two", ""];
+    expect(rows()).toEqual(BUILT_IN_NAMES.map((n, i) => [n, BUILT_IN_DESCRIPTIONS[i], users[i], "", "Set permissionsEditDelete"]));
+    const tableRows = within(screen.getByRole("table", { name: "Roles" })).getAllByRole("row").slice(1);
+    for (const [idx, row] of tableRows.entries()) {
+      const ops = within(row).getAllByRole("cell")[4];
+      const btns = within(ops).getAllByRole("button");
+      expect(btns.map((b) => b.textContent)).toEqual(["Set permissions", "Edit", "Delete"]);
+      if (idx < 2) {
+        btns.forEach((b) => expect(b).toBeDisabled());
+      } else {
+        expect(btns[0]).toBeEnabled();
+        expect(btns[1]).toBeEnabled();
+        expect(btns[2]).toBeDisabled();
+      }
     }
     expect(screen.queryByText(NOT_ENFORCED)).toBeNull();
     expect(screen.queryByText(/learn more/i)).toBeNull();
-    expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
+  });
+
+  it("shows assigned active employees in the Users column and a dash for blank custom descriptions", async () => {
+    getReply = () => jsonRes({
+      tab: "roles",
+      config: { roles: [ALPHA, BETA], assignments: { "1": "role-alpha", "2": "role-alpha", "3": "role-beta" } },
+    });
+    mount();
+    await rosterLoaded();
+    await waitFor(() => expect(rows().find((r) => r[0] === "Alpha Role")?.[2]).toBe("Alpha One, Beta Two"));
+    expect(rows().find((r) => r[0] === "Beta Role")?.slice(0, 3)).toEqual(["Beta Role", "-", ""]);
+  });
+
+  it("lists an unassigned employee under the default Chatter role", async () => {
+    getReply = () => jsonRes({ tab: "roles", config: { roles: [ALPHA], assignments: { "1": "role-alpha" } } });
+    mount();
+    await rosterLoaded();
+    await waitFor(() => expect(rows().find((r) => r[0] === "Chatter")?.[2]).toBe("Beta Two"));
+    expect(rows().find((r) => r[0] === "Alpha Role")?.[2]).toBe("Alpha One");
+  });
+
+  it("an employee viewer sees the agency owner's name under Owner, not their own", async () => {
+    mockChatter = { owners: [{ username: "bossowner" }] };
+    const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      url === "/auth/me" ? jsonRes({ detail: "not logged in" }, 401) : base(url, init));
+    mount();
+    await rosterLoaded();
+    await waitFor(() => expect(rows()[0][2]).toBe("bossowner"));
   });
 
   it("adding \"Alpha Role\" sends one PUT of every role, the new one deny-all with scope self, and closes the modal", async () => {
@@ -221,7 +268,8 @@ describe("RoleSettingsTab", () => {
     getReply = () => jsonRes({ tab: "roles", config: stored });
     mount();
     await waitFor(() => expect(rows().map((r) => r[0])).toEqual([...BUILT_IN_NAMES, "Alpha Role"]));
-    expect(rows()[0]).toEqual(["Owner", "Stored owner", "", "Set permissionsEdit"]);
+    await waitFor(() => expect(rows()[0][2]).toBe("alphaone"));
+    expect(rows()[0]).toEqual(["Owner", "Stored owner", "alphaone", "", "Set permissionsEditDelete"]);
     const submit = await fillAddRole("Beta Role");
     vi.spyOn(Date, "now").mockReturnValue(1760000000000);
     fireEvent.click(submit);
@@ -256,16 +304,18 @@ describe("RoleSettingsTab", () => {
     await waitFor(() => expect(rows().map((r) => r[0])).toEqual([...BUILT_IN_NAMES, "Gamma Three", "Beta Role"]));
   });
 
-  it("Edit on Owner shows Role Name disabled and still saves a new description under the name Owner", async () => {
+  it("Edit on Team Leader shows Role Name disabled and still saves a new description under the name Team Leader", async () => {
     mount();
-    const dialog = await openEdit("Owner");
-    expect(dialog.getByLabelText("Role Name")).toHaveValue("Owner");
+    const dialog = await openEdit("Team Leader");
+    expect(dialog.getByLabelText("Role Name")).toHaveValue("Team Leader");
     expect(dialog.getByLabelText("Role Name")).toBeDisabled();
-    fireEvent.change(dialog.getByLabelText("Description"), { target: { value: "Agency owner" } });
+    fireEvent.change(dialog.getByLabelText("Description"), { target: { value: "Leads the floor" } });
     fireEvent.click(dialog.getByRole("button", { name: "Submit" }));
 
     await waitFor(() => expect(puts()).toHaveLength(1));
-    expect(puts()[0].body).toEqual({ roles: [{ ...OWNER, description: "Agency owner" }, ADMIN, ...DEFAULT_ROLES] });
+    expect(puts()[0].body).toEqual({
+      roles: [OWNER, ADMIN, { ...DEFAULT_ROLES[0], description: "Leads the floor" }, DEFAULT_ROLES[1], DEFAULT_ROLES[2]],
+    });
   });
 
   it("renaming a custom role to another role's name in another case keeps Submit disabled; its own name enables it", async () => {
@@ -283,10 +333,12 @@ describe("RoleSettingsTab", () => {
     expect(submit).toBeEnabled();
   });
 
-  it("Set Permissions on the built-in Admin shows My Automations unticked and every other page ticked", async () => {
+  it("Set Permissions on the built-in Team Leader shows My Automations unticked and Dashboard ticked", async () => {
     getReply = () => jsonRes({ tab: "roles", config: { roles: [] } });
     mount();
-    await openPermissions("Admin");
+    await openPermissions("Team Leader");
+    fireEvent.click(screen.getByRole("button", { name: "Expand My Automations" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand My AI Chatter" }));
     for (const label of ["Auto Post", "Auto Story", "Auto Mass", "Auto-reply", "Auto Funnel"]) {
       expect(screen.getByRole("checkbox", { name: label })).not.toBeChecked();
     }
@@ -295,11 +347,12 @@ describe("RoleSettingsTab", () => {
   });
 
   it("Set Permissions on a stored custom role, Dashboard off and Self and subordinates, Save sends one PUT with every page explicit", async () => {
+    const GENERAL = new Set(tabPageHrefs(permissionTabs().find((t) => t.tab === "General")!));
     getReply = () => jsonRes({ tab: "roles", config: { roles: [ALPHA, BETA] } });
     mount();
     await openPermissions("Beta Role");
     fireEvent.click(screen.getByRole("checkbox", { name: "Dashboard" }));
-    fireEvent.click(screen.getByRole("radio", { name: "Self and subordinates" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "All data permissions" })).getByRole("radio", { name: "Self and subordinates" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(screen.getByRole("table", { name: "Roles" })).toBeInTheDocument());
@@ -311,6 +364,7 @@ describe("RoleSettingsTab", () => {
           ...BETA,
           permissions: { ...pages(false), ...actions(true), ...cards(true), "/growth/scripts": true, "/stale-page": true },
           scope: "subordinates",
+          scopes: Object.fromEntries(HREFS.map((h) => [h, GENERAL.has(h) ? "subordinates" : "self"])),
         }],
       },
     }]);
@@ -321,14 +375,14 @@ describe("RoleSettingsTab", () => {
     mount();
     await openPermissions("Beta Role");
     fireEvent.click(screen.getByRole("checkbox", { name: "Dashboard" }));
-    fireEvent.click(screen.getByRole("radio", { name: "All data" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "All data permissions" })).getByRole("radio", { name: "All data" }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("table", { name: "Roles" })).toBeInTheDocument();
 
     await openPermissions("Beta Role");
     expect(screen.getByRole("checkbox", { name: "Dashboard" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Messages Pro" })).not.toBeChecked();
-    expect(screen.getByRole("radio", { name: "Data about self" })).toBeChecked();
+    expect(within(screen.getByRole("radiogroup", { name: "All data permissions" })).getByRole("radio", { name: "Data about self" })).toBeChecked();
     await new Promise((r) => setTimeout(r, 20));
     expect(puts()).toEqual([]);
   });
@@ -352,7 +406,7 @@ describe("RoleSettingsTab", () => {
     answer();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("roles save boom");
-    expect(screen.getByRole("heading", { name: "Beta Role" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Set permissions for Beta Role" })).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Roles" })).toBeNull();
     expect(puts()).toHaveLength(1);
   });
@@ -379,8 +433,10 @@ describe("RoleSettingsTab", () => {
     getReply = () => jsonRes({ tab: "roles", config: {} });
     fireEvent.click(retry);
     await waitFor(() => expect(addRole()).toBeEnabled());
-    edits().forEach((b) => expect(b).toBeEnabled());
-    setPerms().forEach((b) => expect(b).toBeEnabled());
+    edits().slice(0, 2).forEach((b) => expect(b).toBeDisabled());
+    edits().slice(2).forEach((b) => expect(b).toBeEnabled());
+    setPerms().slice(0, 2).forEach((b) => expect(b).toBeDisabled());
+    setPerms().slice(2).forEach((b) => expect(b).toBeEnabled());
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(puts()).toEqual([]);
   });
@@ -390,7 +446,7 @@ describe("RoleSettingsTab", () => {
     await waitFor(() => expect(addRole()).toBeEnabled());
     expect(screen.queryByRole("heading", { name: "Employee roles" })).toBeNull();
     expect(screen.queryByRole("table", { name: "Employee roles" })).toBeNull();
-    expect(screen.queryAllByRole("combobox").map((el) => el.getAttribute("aria-label"))).toEqual(["By status"]);
+    expect(screen.queryAllByRole("combobox").map((c) => c.getAttribute("aria-label"))).toEqual(["By status"]);
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(screen.getByRole("link", { name: "Employees" })).toHaveAttribute("href", "/employees");
   });
@@ -398,7 +454,7 @@ describe("RoleSettingsTab", () => {
   it("Cancel closes the role modal and saves nothing", async () => {
     mount();
     await fillAddRole("Never Saved");
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Add Role" })).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Add role" })).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(puts()).toEqual([]);
   });
@@ -552,5 +608,38 @@ describe("RoleSettingsTab", () => {
       expect(puts()[0].body).toEqual({ ...stored, enforce: false });
       expect(await screen.findByText(NOT_ENFORCED)).toBeInTheDocument();
     });
+  });
+});
+
+describe("Role filters", () => {
+  const OFF = { ...BETA, disabled: true };
+  it("filterRoles matches name case-insensitively and splits Active/Disabled by the status switch", () => {
+    const all = [ALPHA, OFF] as PermissionRole[];
+    expect(filterRoles(all, { name: " alpha ", status: "all" })).toEqual([ALPHA]);
+    expect(filterRoles(all, { name: "", status: "disabled" })).toEqual([OFF]);
+    expect(filterRoles(all, { name: "", status: "active" })).toEqual([ALPHA]);
+    expect(filterRoles(all, { name: "", status: "all" })).toEqual(all);
+  });
+
+  it("By role narrows the table, Reset brings every role back, and the Add role button carries a plus icon", async () => {
+    getReply = () => jsonRes({ tab: "roles", config: { roles: [ALPHA, OFF] } });
+    mount();
+    await waitFor(() => expect(rows().map((r) => r[0])).toContain("Beta Role"));
+    expect(addRole().querySelector("svg.lucide-plus")).not.toBeNull();
+    const search = screen.getByRole("search", { name: "Role filters" });
+    fireEvent.change(within(search).getByLabelText("By role"), { target: { value: "beta" } });
+    expect(rows().map((r) => r[0])).toEqual(["Beta Role"]);
+    const pick = (name: string) => {
+      const status = within(search).getByRole("combobox", { name: "By status" });
+      fireEvent.click(status);
+      fireEvent.click(within(document.getElementById(status.getAttribute("aria-controls")!)!).getByRole("option", { name }));
+    };
+    pick("Active");
+    expect(rows()).toEqual([]);
+    pick("All");
+    expect(rows().map((r) => r[0])).toEqual(["Beta Role"]);
+    expect(within(search).getByLabelText("By role")).toHaveValue("beta");
+    fireEvent.click(within(search).getByRole("button", { name: "Reset" }));
+    expect(rows().map((r) => r[0])).toEqual([...BUILT_IN_NAMES, "Alpha Role", "Beta Role"]);
   });
 });

@@ -16,6 +16,17 @@ def threshold_refusal(scheduled: str | None, save_for_later: bool,
     return None
 
 
+def builtin_exclude_later_refusal(scheduled: str | None, save_for_later: bool, builtins: list,
+                                  open_lists: list, online_only: bool, filters: dict | None,
+                                  thresholds: bool) -> str | None:
+    # The excluded fans ride in Auto_Exclude, which the next broadcast rewrites before a later send fires.
+    if (builtins and not thresholds and (open_lists or online_only or filters)
+            and (scheduled or save_for_later)):
+        return ("Excluding All fans or Following resolves the audience at send time: "
+                "send now, or drop that exclude to schedule.")
+    return None
+
+
 def threshold_count_refusal(n: int, cap: int) -> str | None:
     if not n:
         return ("No fan clears these thresholds right now "

@@ -73,10 +73,10 @@ describe("FanReport", () => {
     expect(screen.queryByRole("option", { name: /All creators/ })).toBeNull();
   });
 
-  it("marks Total fans Not wired and keeps the column's Creator's per-fan data under the extras heading", async () => {
+  it("omits the unwired Total fans card and keeps the column's Creator's per-fan data under the extras heading", async () => {
     renderPage();
-    const card = await screen.findByRole("region", { name: "Total fans (growth & trends)" });
-    expect(within(card).getByTestId("total-fans-not-wired")).toHaveAttribute("title", "not wired");
+    await screen.findByText("User data for 7");
+    expect(screen.queryByRole("region", { name: "Total fans (growth & trends)" })).toBeNull();
     const extras = screen.getByRole("region", { name: "Inflowwww extras" });
     expect(within(extras).getByText("User data for 7")).toBeInTheDocument();
     expect(within(extras).queryByRole("combobox")).toBeNull();

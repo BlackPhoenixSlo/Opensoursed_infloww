@@ -56,7 +56,6 @@ import { onlineSubscribersKey } from "@/hooks/useOnlineSubscribers";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { MP } from "@/lib/messagesPro";
 import { CHAT_MUTE, ChatHeader } from "./ChatHeader";
-import { NOT_WIRED } from "./NotWired";
 import { setPlatform } from "@/lib/platform";
 
 const ACCOUNT_ID = "100000001";
@@ -316,7 +315,7 @@ describe("ChatHeader", () => {
   });
 
   describe("Kebab menu: message statistics and \"Inflowwww extras ▸\" (tickets 91, 140)", () => {
-    it('the Kebab menu holds 📈\'s rows: "Mass message statistics" opens /growth/smart-messages?tab=mass in a new tab, and "Online fans message statistics" is Not wired and calls nothing', async () => {
+    it('the Kebab menu holds "Mass message statistics" opening /growth/smart-messages?tab=mass in a new tab and omits the dead online-stats row', async () => {
       const user = userEvent.setup();
       renderHeader();
       const menu = within(await openKebab(user));
@@ -324,15 +323,7 @@ describe("ChatHeader", () => {
       expect(mass).toHaveAttribute("href", "/growth/smart-messages?tab=mass");
       expect(mass).toHaveAttribute("target", "_blank");
       expect(mass).toHaveAttribute("rel", "noopener noreferrer");
-      const online = menu.getByRole("button", { name: "Online fans message statistics" });
-      expect(online).toHaveAttribute("aria-disabled", "true");
-      expect(online).toHaveAttribute("title", `not wired: ${NOT_WIRED.onlineStats}`);
-      const gets = relayGet.mock.calls.length;
-      await user.click(online);
-      expect(menu.getByRole("status")).toHaveTextContent(NOT_WIRED.onlineStats);
-      expect(relayGet).toHaveBeenCalledTimes(gets);
-      expect(relayPost).not.toHaveBeenCalled();
-      expect(relayDelete).not.toHaveBeenCalled();
+      expect(menu.queryByRole("button", { name: "Online fans message statistics" })).toBeNull();
     });
 
     it('"Inflowwww extras ▸" toggles the overflow beside the Kebab box; one Escape closes one layer, the submenu then the Kebab menu, and Find never hears it; a pointer-down in the submenu keeps both; one outside closes both', async () => {
@@ -574,13 +565,13 @@ describe("ChatHeader", () => {
       expect(panel.parentElement).not.toHaveClass("relative");
     });
 
-    it('line 1 holds back, "Avatar menu", "Edit name", "Open in new tab", the phone-only translate pair, "Refresh", "Fan insights" and "More actions", line 2 Priority, mute, Notes, Pinned chat, "Gallery" and "Find", in DOM order, and no Persona, "Inflowwww extras", "Message statistics" or "pop out" button shows (tickets 140, 141, 142)', () => {
+    it('line 1 holds back, "Avatar menu", "Edit name", "Open in new tab", the phone-only translate pair, "Refresh", "Fan insights" and "More actions", line 2 mute, Notes, "Gallery" and "Find", in DOM order, and no dead Priority, Pinned chat, Persona, "Inflowwww extras", "Message statistics" or "pop out" button shows (tickets 140, 141, 142)', () => {
       const button = (name: string) => (name === "Avatar menu" ? screen.getByTitle(name) : screen.getByRole("button", { name }));
       renderHeader({ onBack: vi.fn() });
       const lines = [1, 2].map((n) => document.querySelector<HTMLElement>(`[data-chat-header-line="${n}"]`)!);
       const want = [["Back", "Avatar menu", "Edit name", "Open in new tab", "Translate messages", "Translation settings",
         "Refresh", "Fan insights", "More actions"],
-        ["Priority", "Mute notifications", "Notes", "Pinned chat", "Gallery", "Find"]];
+        ["Mute notifications", "Notes", "Gallery", "Find"]];
       expect(screen.getByRole("button", { name: "Translate messages" }).closest(".lg\\:hidden")).not.toBeNull();
       lines.forEach((line, i) => {
         const got = within(line).getAllByRole("button");
@@ -771,69 +762,10 @@ describe("ChatHeader", () => {
       expect(within(sheet).queryByText(/upstream 502/)).not.toBeInTheDocument();
     });
 
-    it("star and pin are Not wired: aria-disabled, titled with the excuse, code in data-oi-reason, a click shows the excuse and calls no relay route", async () => {
-      const user = userEvent.setup();
+    it("omits dead Priority and Pinned chat buttons", () => {
       renderHeader();
-      for (const [name, why, code] of [["Priority", NOT_WIRED.priority, "not_built:priority"], ["Pinned chat", NOT_WIRED.pin, "not_built:pin"]] as const) {
-        const button = screen.getByRole("button", { name });
-        expect(button).toHaveAttribute("aria-disabled", "true");
-        expect(button).toHaveAttribute("title", why);
-        expect(button).toHaveAttribute("data-oi-reason", code);
-        const gets = relayGet.mock.calls.length;
-        await user.click(button);
-        expect(screen.getByText(why)).toHaveAttribute("role", "status");
-        expect(relayGet).toHaveBeenCalledTimes(gets);
-      }
-      expect(relayPost).not.toHaveBeenCalled();
-      expect(relayDelete).not.toHaveBeenCalled();
-    });
-
-    it("the Priority note opens from the star's left edge so it stays on a 390 px phone", async () => {
-      const user = userEvent.setup();
-      renderHeader();
-      await user.click(screen.getByRole("button", { name: "Priority" }));
-      expect(screen.getByRole("status")).toHaveClass("left-0");
-      expect(screen.getByRole("status")).not.toHaveClass("-translate-x-1/2");
-    });
-
-    it("on a Fanvue Creator the Pinned chat excuse names Fanvue, not OnlyFans", async () => {
-      platform.current = "fanvue";
-      const user = userEvent.setup();
-      renderHeader();
-      const button = screen.getByRole("button", { name: "Pinned chat" });
-      expect(button.getAttribute("title")).toMatch(/route to Fanvue/);
-      await user.click(button);
-      expect(screen.getByRole("status")).toHaveTextContent("Pinning a chat needs a route to Fanvue we don't have");
-      expect(screen.getByRole("status")).not.toHaveTextContent("OnlyFans");
-    });
-
-    it.each([["fanvue", "fanvue"], ["unresolved row, Fanvue sidebar", null]] as const)(
-      "%s: Priority and Pinned chat name Fanvue, never OnlyFans", async (_n, p) => {
-        platform.current = p;
-        setPlatform("fanvue");
-        try {
-          const user = userEvent.setup();
-          renderHeader();
-          for (const [name, text] of [["Priority", "Starring a fan needs a route to Fanvue"], ["Pinned chat", "Pinning a chat needs a route to Fanvue"]] as const) {
-            const button = screen.getByRole("button", { name });
-            expect(button.getAttribute("title")).toContain(text);
-            expect(button.getAttribute("title")).not.toContain("OnlyFans");
-            await user.click(button);
-            expect(screen.getByRole("status")).toHaveTextContent(text);
-            expect(screen.getByRole("status")).not.toHaveTextContent("OnlyFans");
-          }
-        } finally {
-          setPlatform("onlyfans");
-        }
-      });
-
-    it("an unresolved row on the OnlyFans sidebar keeps the OnlyFans copy", () => {
-      platform.current = null;
-      renderHeader();
-      expect(screen.getByRole("button", { name: "Priority" })).toHaveAttribute("title", NOT_WIRED.priority);
-      expect(screen.getByRole("button", { name: "Priority" })).toHaveAttribute("data-oi-reason", "not_built:priority");
-      expect(screen.getByRole("button", { name: "Pinned chat" })).toHaveAttribute("title", NOT_WIRED.pin);
-      expect(screen.getByRole("button", { name: "Pinned chat" })).toHaveAttribute("data-oi-reason", "not_built:pin");
+      expect(screen.queryByRole("button", { name: "Priority" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Pinned chat" })).toBeNull();
     });
 
     it("a mute that succeeds is a mutation keyed [CHAT_MUTE, account, fan] in the query client's cache", async () => {
@@ -1024,26 +956,16 @@ describe("ChatHeader", () => {
 
     const layout = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>('button, a, [role="separator"]')]
       .map((el) => el.getAttribute("role") === "separator" ? "|" : (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/^\W+/u, ""));
-    const STATS = ["|", "Mass message statistics", "Online fans message statistics"];
+    const STATS = ["|", "Mass message statistics"];
 
-    it('the rows read Restrict, Block, Report, Hide chats, Delete conversation, Mute notifications, then "Copy chat link", then the two statistics rows, then "Inflowwww extras", each group after a divider; Report is Not wired and calls nothing', async () => {
+    it('the rows read Restrict, Block, Hide chats, Delete conversation, Mute notifications, then "Copy chat link", then "Mass message statistics", then "Inflowwww extras", each group after a divider, with no dead Report row', async () => {
       const user = userEvent.setup();
-      const head = ["Restrict", "Block", "Report", "Hide chats", "Delete conversation", "Mute notifications", "|",
+      const head = ["Restrict", "Block", "Hide chats", "Delete conversation", "Mute notifications", "|",
                     "Copy chat link", "Copy profile link", "Copy username"];
       renderHeader();
       const menu = await openKebab(user);
       expect(layout(menu)).toEqual([...head, ...STATS, "|", "Inflowwww extras"]);
-
-      const report = within(menu).getAllByRole("button")[2];
-      expect(report).toHaveAttribute("aria-disabled", "true");
-      expect(report).toHaveAttribute("title", `not wired: ${NOT_WIRED.report}`);
-      const gets = relayGet.mock.calls.length;
-      await user.click(report);
-      expect(within(menu).getByRole("status")).toHaveTextContent(NOT_WIRED.report);
-      expect(relayGet).toHaveBeenCalledTimes(gets);
-      expect(relayPost).not.toHaveBeenCalled();
-      expect(relayDelete).not.toHaveBeenCalled();
-      expect(confirm).not.toHaveBeenCalled();
+      expect(within(menu).queryByRole("button", { name: /Report/ })).toBeNull();
     });
 
     it("Hide chats POSTs the chat's hide route with no confirm and keeps the Thread open; a resolved call shows its success text, a rejected one the relay's error", async () => {

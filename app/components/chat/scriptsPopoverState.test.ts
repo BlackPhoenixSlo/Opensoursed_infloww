@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { ALL, UNCATEGORIZED } from "@/components/growth/scriptsPageState";
 import type { FanSentScript, SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 import {
-  cardName, fanSentView, INITIAL, markSentSequences, NO_FAN_SENT, paneEntry, paneRows, paneView, runningSequence,
-  scriptsPopoverReducer, sentBadge, sequencesOnly, slashRows, slashSheet, sourceVisible,
-  type Action, type PopoverEntries, type PopoverItem, type PopoverState, type SlashTab,
+  cardName, clampPreviewCoords, fanSentView, INITIAL, markSentSequences, NO_FAN_SENT, OVERLAY_INIT, OVERLAY_Z, overlayReducer,
+  paneEntry, paneRows, paneView, runningSequence, scriptsPopoverReducer, sentBadge, sequencesOnly, slashRows, slashSheet, sourceVisible,
+  type Action, type OverlayAction, type OverlayState, type PopoverEntries, type PopoverItem, type PopoverState, type SlashTab,
 } from "./scriptsPopoverState";
 import { fromLocal, type PickedTemplate } from "./pickedTemplate";
 
@@ -398,4 +398,47 @@ describe("sequencesOnly", () => {
     ["flag on: Sequence stays", { ...INITIAL, tab: "sequence" }, true, "sequence"],
   ])("%s", (_, s, on, want) => expect(sequencesOnly(s, on).tab).toBe(want));
   it("keeps the same object when nothing changes", () => expect(sequencesOnly(INITIAL, false)).toBe(INITIAL));
+});
+
+describe("clampPreviewCoords", () => {
+  const size = { width: 480, height: 220 };
+  it.each<[string, { top: number; left: number; right: number; bottom: number }, { width: number; height: number }, { top: number; left: number }]>([
+    ["right of the card when it fits", { top: 100, left: 100, right: 400, bottom: 160 }, { width: 1200, height: 800 }, { top: 100, left: 408 }],
+    ["left of the card when right overflows", { top: 100, left: 600, right: 1000, bottom: 160 }, { width: 1200, height: 800 }, { top: 100, left: 112 }],
+    ["clamped inside the viewport when neither side fits", { top: 750, left: 200, right: 700, bottom: 790 }, { width: 800, height: 800 }, { top: 572, left: 200 }],
+  ])("%s", (_, anchor, viewport, want) => expect(clampPreviewCoords(anchor, size, viewport)).toEqual(want));
+});
+
+describe("overlayReducer", () => {
+  const row = { pick: fromLocal({
+    id: 1, account_id: "acc", title: null, text: "hi", price: 0, locked_text: false, media: [], script_id: null, script_step: null,
+  }), reply: null, sequence: null };
+  const anchor = { top: 0, left: 0, right: 10, bottom: 10 };
+  const media = [{ id: 7, type: "photo" }, { id: 8, type: "video" }];
+  const runO = (actions: OverlayAction[]) => actions.reduce(overlayReducer, OVERLAY_INIT);
+  it.each<[string, OverlayAction[], OverlayState]>([
+    ["hover shows the preview", [{ type: "hover", row, anchor }], { hover: { row, anchor }, lightbox: null }],
+    ["hideHover clears it", [{ type: "hover", row, anchor }, { type: "hideHover" }], OVERLAY_INIT],
+    ["opening the lightbox drops the hover", [{ type: "hover", row, anchor }, { type: "openLightbox", media, index: 1 }],
+      { hover: null, lightbox: { media, index: 1 } }],
+    ["hover is ignored while the lightbox is open", [{ type: "openLightbox", media, index: 0 }, { type: "hover", row, anchor }],
+      { hover: null, lightbox: { media, index: 0 } }],
+    ["setLightboxIndex moves within the lightbox", [{ type: "openLightbox", media, index: 0 }, { type: "setLightboxIndex", index: 1 }],
+      { hover: null, lightbox: { media, index: 1 } }],
+    ["setLightboxIndex without a lightbox is a no-op", [{ type: "setLightboxIndex", index: 1 }], OVERLAY_INIT],
+    ["closeLightbox clears it", [{ type: "openLightbox", media, index: 0 }, { type: "closeLightbox" }], OVERLAY_INIT],
+  ])("%s", (_, actions, want) => expect(runO(actions)).toEqual(want));
+  it.each<[string, OverlayAction]>([
+    ["hideHover", { type: "hideHover" }],
+    ["closeLightbox", { type: "closeLightbox" }],
+    ["setLightboxIndex", { type: "setLightboxIndex", index: 2 }],
+  ])("%s on an empty overlay keeps the same object", (_, a) => expect(overlayReducer(OVERLAY_INIT, a)).toBe(OVERLAY_INIT));
+});
+
+describe("OVERLAY_Z", () => {
+  const z = (cls: string) => Number(/^z-\[(\d+)\]$/.exec(cls)?.[1]);
+  it.each([["preview", OVERLAY_Z.preview], ["lightbox", OVERLAY_Z.lightbox]] as const)(
+    "%s stacks above the picker panel that hosts the popover", (_, cls) => expect(z(cls)).toBeGreaterThan(z(OVERLAY_Z.panel)),
+  );
+  it("lightbox stacks above the hover preview", () => expect(z(OVERLAY_Z.lightbox)).toBeGreaterThan(z(OVERLAY_Z.preview)));
 });

@@ -196,8 +196,9 @@ def case_a_denied_put_writes_nothing_and_calls_no_onlyfans_fake():
 
 def case_a_route_shared_by_two_pages_is_allowed_when_either_is_granted():
     shared_routes = ("/api/of/v2/subscriptions/count/all", REVENUE)
-    for shared in shared_routes:
-        assert permissions.route_pages(shared.split("?")[0], "GET") == ("/", "/analytics/creator-reports"), shared
+    assert permissions.route_pages("/api/of/v2/subscriptions/count/all", "GET") == ("/", "/analytics/creator-reports")
+    assert permissions.route_pages(REVENUE.split("?")[0], "GET") == (
+        "/", "/analytics/creator-reports", "/fansly-manager/earning-statistics")
 
     def _check(fake):
         for shared in shared_routes:
@@ -542,7 +543,7 @@ def case_a_creator_reports_only_chatter_reads_revenue_and_a_role_granting_neithe
             r = CHATTER_A.get(path)
             assert r.status_code == 200, f"{path}: {r.status_code} {r.text}"
         _roles(OWNER_A, True, {EMP_A: "role-none"},
-               _role("role-none", _all_but("/", "/analytics/creator-reports")))
+               _role("role-none", _all_but("/", "/analytics/creator-reports", "/fansly-manager/earning-statistics")))
         for path in (REVENUE, REFERRALS):
             r = CHATTER_A.get(path)
             assert r.status_code == 403 and r.json() == DENIED_DASHBOARD, f"{path}: {r.text}"
@@ -730,7 +731,9 @@ SHARED_ONLY = {
     "/share-for-share/settings": "its S4S profiles and the rail's requests are the other S4S pages' too",
     "/of-manager/collections": "its lists, labels, fans and user lookups are other pages' too; bookmarks are Bookmarks'",
     "/of-manager/queue": "Fanvue queue reads its every prefix; its writes stay Queue's",
+    **{h: "a Fansly page only reads prefixes an OnlyFans page also grants" for h in permissions.FANSLY_PAGES},
     **{h: "a Fanvue page only reads prefixes an OnlyFans page also grants" for h in permissions.FANVUE_PAGES},
+    **{h: "a Privacy page only reads prefixes an OnlyFans page also grants" for h in permissions.PRIVACY_PAGES},
 }
 
 
@@ -1417,7 +1420,8 @@ _LINK = re.compile(r'\{\s*label:\s*"([^"]+)",\s*href:\s*"([^"]+)"([^}]*)\}')
 
 def _nav_pages(nav_ts: str) -> dict[str, str]:
     sidebar = _onlyfans_nav(nav_ts)
-    sidebar += nav_ts.split("export const FANVUE_PAGES = [", 1)[1].split("] as const;", 1)[0]
+    for const in ("FANSLY_PAGES", "FANVUE_PAGES", "PRIVACY_PAGES"):
+        sidebar += nav_ts.split(f"export const {const} = [", 1)[1].split("] as const;", 1)[0]
     return {href: label for label, href, rest in _LINK.findall(sidebar)
             if not re.search(r"\blegacy:\s*true\b|\bpermission:", rest)}
 
@@ -1433,7 +1437,7 @@ def _drift(nav_ts: str) -> list[str]:
 
 def case_the_page_map_follows_the_nav():
     nav_ts = _nav_text()
-    assert len(_nav_pages(nav_ts)) == 58
+    assert len(_nav_pages(nav_ts)) == 83
     assert _drift(nav_ts) == []
 
 

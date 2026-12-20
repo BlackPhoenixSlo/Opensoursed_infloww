@@ -96,16 +96,16 @@ it("identifies partial Creator counts in the per-Creator view", async () => {
 });
 
 describe("Scripts follows the capture's order", () => {
-  it("shows the header: title, Learn, Share, More; Creators on a left rail with All creators on top, phone picker in the body", async () => {
+  it("shows the header: title, Share, More (no dead Learn); Creators on a left rail with All creators on top, phone picker in the body", async () => {
     await mount();
     const header = [
       { id: "growth-scripts#3", label: "Scripts", el: screen.getByRole("heading", { level: 1, name: "Scripts" }) },
-      { id: "growth-scripts#8", label: "Learn", el: screen.getByRole("button", { name: "Learn" }) },
       { id: "growth-scripts#11", label: "Share", el: screen.getByRole("button", { name: "Share" }) },
       { id: "growth-scripts#12", label: "More menu", el: screen.getByRole("button", { name: "More" }) },
     ];
     for (const h of header) expectInCapture(h.id, h.label);
     expectInOrder(header.map((h) => h.el));
+    expect(screen.queryByRole("button", { name: "Learn" })).toBeNull();
     const banner = screen.getByRole("banner");
     expect(within(banner).queryByRole("combobox", { name: "Creator" })).toBeNull();
     const rail = screen.getByTestId("of-creator-column");
@@ -128,10 +128,6 @@ describe("Scripts follows the capture's order", () => {
     const listEl = screen.getByRole("list", { name: "Scripts list" });
     expect(listEl).toHaveClass("md:overflow-y-auto");
     expect(screen.getByRole("checkbox", { name: "Select all" }).parentElement).toHaveClass("shrink-0");
-    const learn = screen.getByRole("button", { name: "Learn" });
-    expect(learn.querySelector("svg")).toHaveClass("lucide-book-open");
-    expect(learn).toHaveClass("text-fg");
-    expect(learn).not.toHaveClass("text-fg-dim");
   });
 
   it("draws the inactive tab in T1, not dimmed, and the Sequence tab with the flow icon", async () => {
@@ -174,7 +170,7 @@ describe("Scripts follows the capture's order", () => {
     expect(screen.getByRole("list", { name: "Scripts list" }).closest(".rounded-lg")).toBeNull();
   });
 
-  it("opens the More menu on its items and dividers, in the capture's order", async () => {
+  it("opens the More menu on its working items and dividers, in the capture's order", async () => {
     await mount();
     openMore();
     const menu = screen.getByRole("menu");
@@ -182,8 +178,6 @@ describe("Scripts follows the capture's order", () => {
       ["growth-scripts#13", "Add script"],
       ["growth-scripts#14", "Add sequence"],
       ["growth-scripts#14", "Create new"],
-      ["growth-scripts#14", "Use template"],
-      ["growth-scripts#14", "Import from tag"],
       ["growth-scripts#15", "Add tag"],
       ["growth-scripts#16", "Import"],
       ["growth-scripts#16", "From Excel"],
@@ -195,7 +189,9 @@ describe("Scripts follows the capture's order", () => {
     const seps = within(menu).getAllByRole("separator");
     expect(seps).toHaveLength(2);
     expectInOrder([els[0], seps[0], els[1]]);
-    expectInOrder([els[5], seps[1], els[6]]);
+    expectInOrder([els[3], seps[1], els[4]]);
+    expect(within(menu).queryByRole("menuitem", { name: "Use template" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Import from tag" })).toBeNull();
   });
 
   it("shows the toolbar: Tag, Sequence, the search icon, Manage scripts; then the list control and the rows", async () => {
@@ -263,12 +259,11 @@ describe("Scripts follows the capture's order", () => {
     pickCreator("Creator B");
     expect(await screen.findByText("Try out our new sequence feature")).toBeInTheDocument();
     expect(screen.queryByText("Hey there")).toBeNull();
-    const cards = ["Create new sequence", "Use a template", "Import from tag"]
-      .map((name) => screen.getByRole("button", { name }));
-    for (const card of cards) {
-      expect(card.querySelector("[data-arrow]")).not.toBeNull();
-      expect(card).not.toHaveClass("border");
-    }
+    const createCard = screen.getByRole("button", { name: "Create new sequence" });
+    expect(createCard.querySelector("[data-arrow]")).not.toBeNull();
+    expect(createCard).not.toHaveClass("border");
+    expect(screen.queryByRole("button", { name: "Use a template" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Import from tag" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Manage scripts" }));
     expect(screen.getByText("No data")).toBeInTheDocument();
   });
@@ -634,26 +629,21 @@ describe("Import from Excel, Import from other creators and Share copy scripts",
 });
 
 
-describe("controls with nothing behind them are Not wired", () => {
-  it("disables and titles every Not wired control, and none of them calls the relay", async () => {
+describe("dead disabled placeholders are removed", () => {
+  it("omits disabled Learn, Use template, and Import from tag controls while keeping working menu actions enabled", async () => {
     await mount();
+    expect(screen.queryByRole("button", { name: "Learn" })).toBeNull();
     openMore();
     const menu = screen.getByRole("menu");
-    const controls = [
-      screen.getByRole("button", { name: "Learn" }),
-      ...["Use template", "Import from tag"].map((n) => within(menu).getByRole("menuitem", { name: n })),
-    ];
-    const reads = get.mock.calls.length;
-    for (const c of controls) {
-      expect(c, c.textContent ?? "").toBeDisabled();
-      expect(c).toHaveAttribute("title", "not wired");
-      fireEvent.click(c);
+    expect(within(menu).queryByRole("menuitem", { name: "Use template" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Import from tag" })).toBeNull();
+    for (const label of ["Add script", "Create new", "Add tag", "From Excel", "From other creators"]) {
+      expect(within(menu).getByRole("menuitem", { name: label })).toBeEnabled();
     }
-    expect(get.mock.calls.length).toBe(reads);
     expect(writes()).toBe(0);
   });
 
-  it("shows every row's Stats box with the send icon and its sends, never — or not wired; an untagged row's tags cell as —", async () => {
+  it("shows every row's Stats box with a stacked send icon over its sends, never — or not wired; an untagged row's tags cell as —", async () => {
     await mount();
     expectInCapture("growth-scripts#45", "sent count (`SMessageSendStatus` icon");
     for (const row of rows()) {
@@ -661,7 +651,9 @@ describe("controls with nothing behind them are Not wired", () => {
       const stats = within(row).getByRole("group", { name: "Stats" });
       expect(stats).not.toHaveAttribute("title", "not wired");
       expect(stats.querySelector(".lucide-send")).not.toBeNull();
-      expect(within(stats).getByLabelText(/^Script sends/)).toHaveTextContent(/^0$/);
+      const sends = within(stats).getByLabelText(/^Script sends/);
+      expect(sends).toHaveTextContent(/^0$/);
+      expect(sends).toHaveClass("flex-col");
       expect(row).not.toHaveTextContent(/\$0\b|0%|—.*—|Sent \d/);
     }
   });
@@ -922,12 +914,16 @@ describe("the creator control scopes every read and write", () => {
 describe("tags and sequences are stored on the scripts", () => {
   const titles = () => rows().map((r) => r.querySelector(".line-clamp-3, [aria-label^='Step ']")?.textContent);
 
-  it("lists All scripts, each tag with its count, then Uncategorized; a tag shows only its scripts", async () => {
+  it("lists All scripts, each tag with its count and FileText icon, then Uncategorized; a tag shows only its scripts", async () => {
     await mountTagged();
     const side = sidebar("Tags");
-    expect([...side.querySelectorAll("li > [role='button']")].map((b) => b.textContent)).toEqual([
+    const tagRows = [...side.querySelectorAll("li > [role='button']")];
+    expect(tagRows.map((b) => b.textContent)).toEqual([
       "All scripts5 scripts·—·—", "Opener2 scripts·—·—", "VIP1 script·—·—", "Uncategorized3 scripts·—·—",
     ]);
+    for (const row of tagRows) {
+      expect(row.querySelector("svg.lucide-file-text")).not.toBeNull();
+    }
     for (const fixed of ["All scripts", "Uncategorized"]) {
       expect(within(side).queryByRole("button", { name: `${fixed} menu` })).toBeNull();
     }
@@ -1232,8 +1228,12 @@ describe("an imported library", () => {
     await screen.findByText("Seq 10 text 1");
     fireEvent.click(screen.getByRole("tab", { name: "Sequence" }));
     await waitFor(() => expect(seqOrder()).toEqual(["Seq 10", "Seq 2", "Seq 1"]));
+    for (const row of screen.getByRole("complementary", { name: "Sequences" }).querySelectorAll("li > [role='button']")) {
+      expect(row.querySelector("svg.lucide-file-text")).not.toBeNull();
+    }
     expect(screen.getByText(/Created by: Ana/)).toBeInTheDocument();
     expect(screen.getByText("Created on: Jan 2, 2025")).toBeInTheDocument();
+    expect(screen.queryByText(/：/)).toBeNull();
     const sortBy = (item: string) => {
       fireEvent.click(screen.getByRole("button", { name: /^Sort: / }));
       fireEvent.click(within(screen.getByRole("menu", { name: "Sort" })).getByRole("menuitemradio", { name: item }));
@@ -1805,6 +1805,9 @@ describe("Script stats", () => {
   it("a card with a Paid send shows sends, Buys and revenue; one without shows sends only", async () => {
     await mountStats();
     await waitFor(() => expect(figures(card("Hey there"))).toEqual(["5", "3", "770.54"]));
+    for (const label of [/^Script sends/, /^Buys/, /^Script revenue/]) {
+      expect(within(card("Hey there")).getByLabelText(label)).toHaveClass("flex-col");
+    }
     expect(figures(card("Unlock this one"))).toEqual(["3", null, null]);
     expect(figures(card("brand new"))).toEqual(["4", null, null]);
     expect(within(card("Hey there")).getByLabelText(/^Script sends/)).toHaveAttribute("title", "Chat sends of this script");
@@ -1824,6 +1827,9 @@ describe("Script stats", () => {
   it("Manage scripts and Search show the bought Script's three figures", async () => {
     await mountStats();
     await waitFor(() => expect(figures(card("Hey there"))).toEqual(["5", "3", "770.54"]));
+    for (const label of [/^Script sends/, /^Buys/, /^Script revenue/]) {
+      expect(within(card("Hey there")).getByLabelText(label)).toHaveClass("flex-col");
+    }
     fireEvent.click(screen.getByRole("button", { name: "Manage scripts" }));
     expect(figures(card("Hey there"))).toEqual(["5", "3", "770.54"]);
     fireEvent.click(screen.getByRole("button", { name: "Search" }));

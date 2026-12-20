@@ -61,10 +61,10 @@ describe("the page a /fansly-manager URL shows", () => {
     expect(route("statistics", ["earnings", "x"])).toBeNull();
   });
 
-  it("the redirect's target grant decides: Statistics alone is denied it, Creator reports alone opens it", () => {
+  it("the redirect's target grant decides: Profile Statistics alone is denied it, Earning Statistics alone opens it", () => {
     const to = (route("statistics", ["earnings"], "B") as { to: string }).to.split("?")[0];
-    expect(deniedPage(to, new Set(["/of-manager/statistics"]))).toBe("/analytics/creator-reports");
-    expect(deniedPage(to, new Set(["/analytics/creator-reports"]))).toBeNull();
+    expect(deniedPage(to, new Set(["/fansly-manager/statistics", "/analytics/creator-reports"]))).toBe("/fansly-manager/earning-statistics");
+    expect(deniedPage(to, new Set(["/fansly-manager/earning-statistics"]))).toBeNull();
   });
 
   it("the committed table serves the mirror home and keeps the Built pages", () => {
@@ -84,11 +84,11 @@ describe("firstFanslyPage", () => {
     expect(firstFanslyPage({ chatterOnly: false, grantedPages: null, flags: on })).toBe("/fansly-manager/home");
   });
 
-  it("a role without OnlyFans Home lands on the next entry it allows", () => {
-    const noHome = new Set([...PERMISSION_PAGES].filter((p) => p !== "/of-manager/home"));
+  it("a role without Fansly Homepage lands on the next entry it allows", () => {
+    const noHome = new Set([...PERMISSION_PAGES].filter((p) => p !== "/fansly-manager/home"));
     expect(firstFanslyPage({ chatterOnly: true, grantedPages: noHome, flags: on })).toBe("/fansly-manager/profile");
-    expect(firstFanslyPage({ chatterOnly: true, grantedPages: new Set(["/of-manager/notifications"]), flags: on })).toBe("/fansly-manager/notifications");
-    expect(firstFanslyPage({ chatterOnly: true, grantedPages: new Set(["/messages-pro"]), flags: on })).toBeNull();
+    expect(firstFanslyPage({ chatterOnly: true, grantedPages: new Set(["/fansly-manager/notifications"]), flags: on })).toBe("/fansly-manager/notifications");
+    expect(firstFanslyPage({ chatterOnly: true, grantedPages: new Set(["/messages-pro", "/of-manager/home"]), flags: on })).toBeNull();
   });
 });
 

@@ -212,13 +212,13 @@ describe("/creators — the filter bar narrows the table", () => {
     for (const c of controls) expect(c).toHaveClass("bg-[#161616]", "border-0");
   });
 
-  it("disables Tag as Not wired when the profile read is refused; Account status stays live", async () => {
+  it("disables Tag as Unavailable when the profile read is refused; Account status stays live", async () => {
     roster();
     settings = null;
     renderWithProviders(<Page />);
     await screen.findAllByText("Alpha");
     expect(filter("Tag")).toBeDisabled();
-    expect(filter("Tag")).toHaveAttribute("title", "not wired");
+    expect(filter("Tag")).toHaveAttribute("title", "Unavailable");
     expect(filter("Account status")).toBeEnabled();
   });
 
@@ -316,13 +316,13 @@ describe("/creators — the filter bar narrows the table", () => {
     expect(screen.getByText("Total: 4 creators")).toBeInTheDocument();
   });
 
-  it("leaves the connectivity filter Not wired when the health read failed", async () => {
+  it("leaves the connectivity filter Unavailable when the health read failed", async () => {
     roster();
     health = () => Promise.reject(new RelayError(500, null, "relay 500"));
     renderWithProviders(<Page />);
     await waitFor(() => expect(connCell("Alpha")).toHaveTextContent("—"));
     expect(filter("Connectivity status")).toBeDisabled();
-    expect(filter("Connectivity status")).toHaveAttribute("title", "not wired");
+    expect(filter("Connectivity status")).toHaveAttribute("title", "Unavailable");
     expect(names()).toEqual(ALL);
   });
 });
@@ -828,14 +828,14 @@ describe("/creators — the Employees column", () => {
     expect(within(table()).getAllByRole("columnheader")[col()]).not.toHaveAttribute("title");
   });
 
-  it("is Not wired when the employee read is refused", async () => {
+  it("shows a plain dash when the employee read is refused", async () => {
     accounts = [{ id: "acct-1", nickname: "Alpha", has_session: true }];
     employees = () => Promise.reject(new RelayError(403, { detail: "owner only" }, "relay 403"));
     renderWithProviders(<Page />);
     await screen.findAllByText("Alpha");
     const col = within(table()).getAllByRole("columnheader").findIndex((h) => h.textContent === "Employees");
     await waitFor(() =>
-      expect(within(within(rowOf("Alpha")).getAllByRole("cell")[col]).getByText("—")).toHaveAttribute("title", "not wired"),
+      expect(within(within(rowOf("Alpha")).getAllByRole("cell")[col]).getByText("—")).not.toHaveAttribute("title"),
     );
   });
 });
@@ -924,7 +924,7 @@ describe("/creators — the row's ⋮ menu", () => {
     fireEvent.click(within(rowOf("Bravo")).getByRole("button", { name: "Edit" }));
     const d = await screen.findByRole("dialog", { name: "Edit account details" });
     expect(within(d).getByText("Linked account")).toBeInTheDocument();
-    expect(within(d).getByRole("button", { name: "Unlink" })).toHaveAttribute("title", "not wired");
+    expect(within(d).queryByRole("button", { name: "Unlink" })).toBeNull();
     expect(within(d).getByText("px-1 http 10.0.0.1:8000")).toBeInTheDocument();
     await waitFor(() => expect(within(d).getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.change(within(d).getByLabelText("Creator name"), { target: { value: "Bravo Creator" } });
@@ -1071,7 +1071,7 @@ describe("/creators — the row's ⋮ menu", () => {
     expect(items(screen.getByRole("menu")).map((i) => i.textContent)).not.toContain("Refresh session");
   });
 
-  it("each recovery action opens the Add creator modal at the section that performs it, or is Not wired", async () => {
+  it("each recovery action opens the Add creator modal at the section that performs it", async () => {
     fleet();
     renderWithProviders(<Page />);
     await waitFor(() => expect(connCell("Charlie")).toHaveTextContent("Disconnected"));
@@ -1090,13 +1090,10 @@ describe("/creators — the row's ⋮ menu", () => {
     const menu = openMenu("Charlie");
     expect(items(menu).map((i) => i.textContent)).toEqual([
       "Edit", "Link another account", "Deactivate", "Delete",
-      "Log in to account via OnlyFans", "Log in to account via Login+",
+      "Log in to account via OnlyFans",
       "Rename", "Make default",
     ]);
     expect(within(menu).getByRole("menuitem", { name: "Edit" })).toBeEnabled();
-    const loginPlus = within(menu).getByRole("menuitem", { name: "Log in to account via Login+" });
-    expect(loginPlus).toBeDisabled();
-    expect(loginPlus).toHaveAttribute("title", "not wired");
     fireEvent.mouseDown(document.body);
 
     fireEvent.click(within(openMenu("Charlie")).getByRole("menuitem", { name: "Log in to account via OnlyFans" }));
@@ -1313,16 +1310,16 @@ describe("/creators — the row's ⋮ menu", () => {
 });
 
 describe("/creators — a chatter session", () => {
-  it("renders the table with the proxy cells Not wired and no error banner when the proxies read answers 403", async () => {
+  it("renders the table with the proxy cells marked permission required and no error banner when the proxies read answers 403", async () => {
     me = null;
     accounts = [{ id: "acct-a", nickname: "Alpha", has_session: true }];
     proxies = () => Promise.reject(new RelayError(403, { detail: "owner only" }, "relay 403"));
     renderWithProviders(<Page />);
     await screen.findAllByText("Alpha");
-    await waitFor(() => expect(extrasOf("Alpha")).toContain("Custom proxy: not wired"));
+    await waitFor(() => expect(extrasOf("Alpha")).toContain("Custom proxy: permission required"));
     expect(screen.queryByText(/relay 403|owner only/)).toBeNull();
   });
-  it("renders the table with the employee filter Not wired and no error banner when the employees and proxies reads answer 403", async () => {
+  it("renders the table with the employee filter Unavailable and no error banner when the employees and proxies reads answer 403", async () => {
     me = null;
     accounts = [{ id: "acct-a", nickname: "Alpha", has_session: true }];
     proxies = () => Promise.reject(new RelayError(403, { detail: "owner only" }, "relay 403"));
@@ -1331,19 +1328,19 @@ describe("/creators — a chatter session", () => {
     await screen.findAllByText("Alpha");
     const emp = screen.getByRole("combobox", { name: "Employee" });
     await waitFor(() => expect(emp).toBeDisabled());
-    expect(emp).toHaveAttribute("title", "not wired");
+    expect(emp).toHaveAttribute("title", "Unavailable");
     expect(screen.queryByText(/relay 403|owner only/)).toBeNull();
     expect(rows()).toHaveLength(1);
   });
 
-  it("leaves the employee filter Not wired for an owner whose employees read is refused", async () => {
+  it("leaves the employee filter Unavailable for an owner whose employees read is refused", async () => {
     accounts = [{ id: "acct-a", nickname: "Alpha", has_session: true }];
     employees = () => Promise.reject(new RelayError(403, { detail: "owner only" }, "relay 403"));
     renderWithProviders(<Page />);
     await screen.findAllByText("Alpha");
     const emp = screen.getByRole("combobox", { name: "Employee" });
     await waitFor(() => expect(emp).toBeDisabled());
-    expect(emp).toHaveAttribute("title", "not wired");
+    expect(emp).toHaveAttribute("title", "Unavailable");
     expect(screen.queryByText(/relay 403|owner only/)).toBeNull();
   });
 });

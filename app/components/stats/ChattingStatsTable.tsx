@@ -103,7 +103,7 @@ const pctOf = (num: number, den: number) => (den > 0 ? `${((num / den) * 100).to
 export function chattingKpis(
   rows: ChattingStatsRow[], sheet: TimesheetRow[] | null = null, chatterOnly = false, sheetNote: string | null = null,
   roster: number[] | null = null,
-): { label: string; tip: string; value: string; wired: boolean; note?: string }[] {
+): { label: string; tip: string; value: string; note?: string }[] {
   const sum = (f: (r: ChattingStatsRow) => number) => rows.reduce((s, r) => s + f(r), 0);
   const timed = rows.filter((r) => r.avg_reply_seconds != null && r.replies > 0);
   const replies = timed.reduce((s, r) => s + r.replies, 0);
@@ -114,26 +114,22 @@ export function chattingKpis(
   const others = otherSubtotals(rows.flatMap((r) => r.subtotals ?? []));
   return [
     { label: "Total sales", tip: "Total sales generated, according to your sales settings",
-      value: [fmtCents(sum((r) => r.sales_cents)), others].filter(Boolean).join(" · "), wired: true },
+      value: [fmtCents(sum((r) => r.sales_cents)), others].filter(Boolean).join(" · ") },
     { label: "Unlock rate", tip: "Percentage of direct PPVs sent that were unlocked by fans",
-      value: pctOf(sum((r) => r.ppvs_unlocked), sum((r) => r.direct_ppvs_sent)), wired: true },
-    { label: "Average response time (based on scheduled hours)",
-      tip: "Average time taken to reply to a fan during scheduled shift hours", value: "-", wired: false },
+      value: pctOf(sum((r) => r.ppvs_unlocked), sum((r) => r.direct_ppvs_sent)) },
     { label: "Average response time (all replies)",
       tip: "Average time taken by employees to reply to a fan, from the fan's first unanswered message, over every reply, clocked in or not",
-      value: replies > 0 ? fmtReplyTime(timed.reduce((s, r) => s + r.avg_reply_seconds! * r.replies, 0) / replies) : "-",
-      wired: true },
+      value: replies > 0 ? fmtReplyTime(timed.reduce((s, r) => s + r.avg_reply_seconds! * r.replies, 0) / replies) : "-" },
     { label: "Total number of scheduled hours", tip: "Hours of the shifts scheduled in the time frame",
       value: waiting ? "…" : scheduled == null ? "-" : `${(scheduled / 60).toLocaleString("en-US", { maximumFractionDigits: 1 })}h`,
-      wired: waiting || scheduled != null, ...(scheduled == null && sheetNote ? { note: `Not shown: ${sheetNote}.` } : {}) },
+      ...(scheduled == null && sheetNote ? { note: `Not shown: ${sheetNote}.` } : {}) },
   ];
 }
 
-function KpiCard({ label, tip, value, wired, note }: ReturnType<typeof chattingKpis>[number]) {
+function KpiCard({ label, tip, value, note }: ReturnType<typeof chattingKpis>[number]) {
   return (
-    <div role="group" aria-label={label} title={wired || note ? undefined : "not wired"}
-      className={cn("flex min-h-[128px] flex-col rounded-[4px] border border-border bg-bg px-6 pt-7 pb-4",
-        !wired && !note && "opacity-60")}>
+    <div role="group" aria-label={label}
+      className="flex min-h-[128px] flex-col rounded-[4px] border border-border bg-bg px-6 pt-7 pb-4">
       <span className="text-[28px] font-semibold leading-9 text-fg tabular-nums">{value}</span>
       <span className="mt-1 flex items-start justify-between gap-3 text-[12px] text-muted">
         {label}
@@ -222,7 +218,7 @@ export default function ChattingStatsTable({
         <p className="py-4 text-sm text-fg-dim">Loading…</p>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-2 xl:grid-cols-4">
             {chattingKpis(rows, sheet.data?.rows ?? null, chatterOnly, sheetNote,
               q.isPlaceholderData ? null : q.data?.chatter_ids ?? null).map((k) => <KpiCard key={k.label} {...k} />)}
           </div>

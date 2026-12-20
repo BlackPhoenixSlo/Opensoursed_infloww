@@ -224,7 +224,7 @@ export function LinksList({
         actions={(l) => (
           <RowActions
             name={l.name}
-            url={!l.is_deleted ? l.url : null}
+            url={l.is_deleted ? null : l.url}
             onDetails={l.id != null ? () => setDetails(l) : undefined}
             onEdit={l.id != null ? () => setEditing(l) : undefined}
             action={{

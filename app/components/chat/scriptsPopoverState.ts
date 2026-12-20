@@ -5,7 +5,7 @@ import { NO_STEP, sequenceSteps } from "@/lib/sequenceSteps";
 import type { ScriptSourceSlot } from "@/lib/chatSlots";
 import { filterByQuery as filterBy, lowerFieldsCache, needleOf, rankByQuery as rankBy, scriptName } from "@/lib/scriptSearch";
 import { fmtAgo, fmtDateTime, fmtPrice } from "@/lib/format";
-import type { FanSentScript, SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
+import type { FanSentScript, SavedReply, SavedReplySequenceMeta, VaultMedia } from "@/lib/relay";
 import type { PickedTemplate } from "./TemplatePicker";
 
 export type PopoverTab = EntryKind;
@@ -251,4 +251,64 @@ export function slashSheet(composerTop: number, view: { top: number; height: num
   return edge > view.top
     ? { top: edge, maxHeight: Math.min(view.height * 0.8, edge - view.top) }
     : { top: bottom, maxHeight: view.height * 0.8 };
+}
+
+export const OVERLAY_Z = { panel: "z-[100]", preview: "z-[110]", lightbox: "z-[120]" } as const;
+
+export type AnchorBox = Pick<DOMRect, "top" | "left" | "right" | "bottom">;
+
+export function clampPreviewCoords(
+  anchor: AnchorBox,
+  size: { width: number; height: number },
+  viewport: { width: number; height: number },
+  gap = 8,
+  pad = 8,
+): { top: number; left: number } {
+  const w = Math.min(size.width, Math.max(0, viewport.width - pad * 2));
+  const h = Math.min(size.height, Math.max(0, viewport.height - pad * 2));
+  let left: number;
+  if (anchor.right + gap + w <= viewport.width - pad) left = anchor.right + gap;
+  else if (anchor.left - gap - w >= pad) left = anchor.left - gap - w;
+  else left = Math.max(pad, Math.min(anchor.left, viewport.width - w - pad));
+  const top = Math.max(pad, Math.min(anchor.top, viewport.height - h - pad));
+  return { top, left };
+}
+
+export interface HoverPreview {
+  row: PaneRow;
+  anchor: AnchorBox;
+}
+
+export interface LightboxState {
+  media: readonly VaultMedia[];
+  index: number;
+}
+
+export interface OverlayState {
+  hover: HoverPreview | null;
+  lightbox: LightboxState | null;
+}
+
+export type OverlayAction =
+  | { type: "hover"; row: PaneRow; anchor: AnchorBox }
+  | { type: "hideHover" }
+  | { type: "openLightbox"; media: readonly VaultMedia[]; index: number }
+  | { type: "setLightboxIndex"; index: number }
+  | { type: "closeLightbox" };
+
+export const OVERLAY_INIT: OverlayState = { hover: null, lightbox: null };
+
+export function overlayReducer(s: OverlayState, a: OverlayAction): OverlayState {
+  switch (a.type) {
+    case "hover":
+      return s.lightbox ? s : { ...s, hover: { row: a.row, anchor: a.anchor } };
+    case "hideHover":
+      return s.hover ? { ...s, hover: null } : s;
+    case "openLightbox":
+      return { hover: null, lightbox: { media: a.media, index: a.index } };
+    case "setLightboxIndex":
+      return s.lightbox ? { ...s, lightbox: { ...s.lightbox, index: a.index } } : s;
+    case "closeLightbox":
+      return s.lightbox ? { ...s, lightbox: null } : s;
+  }
 }

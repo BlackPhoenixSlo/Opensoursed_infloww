@@ -12,7 +12,7 @@ import {
 } from "@/components/settings/SettingsPanel";
 import { SaveRow } from "@/components/settings/StickySaveBar";
 
-type AccountSettings = { agency_name: string; agency_picture?: string; telegram_username?: string };
+type AccountSettings = { agency_name: string; agency_picture?: string; personal_picture?: string; telegram_username?: string };
 const DEFAULTS: AccountSettings = { agency_name: "" };
 
 function initials(text: string): string {
@@ -25,7 +25,7 @@ function Picture({ label, text, src, upload }: {
   label: string;
   text: string;
   src?: string;
-  upload?: { onPick: (dataUrl: string) => void; onError: (message: string) => void };
+  upload: { onPick: (dataUrl: string) => void; onError: (message: string) => void };
 }) {
   const file = useRef<HTMLInputElement>(null);
   return (
@@ -37,36 +37,22 @@ function Picture({ label, text, src, upload }: {
       >
         {src ? <img src={src} alt="" className="w-full h-full object-cover" /> : initials(text)}
       </div>
-      {upload ? (
-        <>
-          <button
-            type="button"
-            aria-label={`Upload ${label} picture`}
-            onClick={() => file.current?.click()}
-            className="absolute inset-0 grid place-items-center bg-black/40 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-          >
-            <Camera aria-hidden size={24} />
-          </button>
-          <input
-            ref={file} type="file" accept="image/*" hidden aria-label={`${label} picture file`}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void avatarDataUrl(f, 96).then(upload.onPick).catch(() => upload.onError("not an image"));
-              e.target.value = "";
-            }}
-          />
-        </>
-      ) : (
-        <button
-          type="button"
-          disabled
-          title="not wired"
-          aria-label="Upload picture (not wired)"
-          className="absolute inset-0 grid place-items-center bg-black/40 text-white opacity-0 group-hover:opacity-100 cursor-not-allowed"
-        >
-          <Camera aria-hidden size={24} />
-        </button>
-      )}
+      <button
+        type="button"
+        aria-label={`Upload ${label} picture`}
+        onClick={() => file.current?.click()}
+        className="absolute inset-0 grid place-items-center bg-black/40 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+      >
+        <Camera aria-hidden size={24} />
+      </button>
+      <input
+        ref={file} type="file" accept="image/*" hidden aria-label={`${label} picture file`}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void avatarDataUrl(f, 96).then(upload.onPick).catch(() => upload.onError("not an image"));
+          e.target.value = "";
+        }}
+      />
     </div>
   );
 }
@@ -81,7 +67,15 @@ export default function YourAccountTab() {
     <SettingsPanel title="Your Account" actions={<SaveRow {...blob.save} gateNote={null} look="settings" />}>
       <Section title="Personal">
         <Field label="Picture">
-          <Picture label="Personal" text={username} />
+          <Picture
+            label="Personal"
+            text={username}
+            src={blob.value.personal_picture}
+            upload={{
+              onPick: (personal_picture) => { setPictureError(null); blob.set({ personal_picture }); },
+              onError: setPictureError,
+            }}
+          />
         </Field>
         <Field label="Username" htmlFor="account-username">
           <FieldInput id="account-username" readOnly value={username} />

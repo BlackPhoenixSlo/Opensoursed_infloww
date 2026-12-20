@@ -43,7 +43,7 @@ function UtcLabel({ zone }: { zone: string | null }) {
 }
 
 export function InflowwPageHeader({
-  title, utc, extra, extraRow, actions, children, weight = "semibold", onBack, backControl, className,
+  title, utc, extra, extraRow, actions, children, weight = "semibold", onBack, backControl, backLabel, className,
 }: {
   title: ReactNode;
   utc?: string | null;
@@ -54,6 +54,7 @@ export function InflowwPageHeader({
   weight?: "semibold" | "medium";
   onBack?: () => void;
   backControl?: string;
+  backLabel?: string;
   className?: string;
 }) {
   const right = actions || children;
@@ -63,9 +64,13 @@ export function InflowwPageHeader({
       <div className={cn("flex min-w-0 items-center gap-6", extraRow && "max-sm:contents")}>
         <div className="flex min-w-0 items-center gap-3">
           {onBack && (
-            <button type="button" aria-label="Back" onClick={onBack} data-oi-control={backControl}
-              className="-ml-1 grid h-6 w-6 shrink-0 place-items-center text-fg-dim hover:text-accent">
-              <ChevronLeft className="h-5 w-5" aria-hidden />
+            <button type="button" aria-label={backLabel ? undefined : "Back"} onClick={onBack} data-oi-control={backControl}
+              className={cn(
+                "-ml-1 shrink-0 text-fg-dim hover:text-accent",
+                backLabel ? "inline-flex items-center gap-1 text-[14px] font-medium" : "grid h-6 w-6 place-items-center",
+              )}>
+              <ChevronLeft className={backLabel ? "h-4 w-4" : "h-5 w-5"} aria-hidden />
+              {backLabel && <span>{backLabel}</span>}
             </button>
           )}
           <h1 className={cn("truncate text-[16px] text-fg", weight === "medium" ? "font-medium" : "font-semibold")}>
@@ -146,12 +151,13 @@ export type EditorAction = {
   disabledReason?: string;
   pending?: boolean;
   pendingLabel?: string;
+  icon?: IconProp["icon"];
 };
 
 function EditorButton({ action, variant }: { action: EditorAction; variant: "primary" | "default" }) {
   const off = !!action.disabled || !!action.pending;
   return (
-    <IfButton variant={variant} onClick={action.onClick} disabled={off}
+    <IfButton variant={variant} icon={action.icon} onClick={action.onClick} disabled={off}
       title={action.disabled ? action.disabledReason : undefined}>
       {action.pending ? action.pendingLabel ?? action.label : action.label}
     </IfButton>
@@ -168,7 +174,7 @@ export function IfEditorHeader({ title, onBack, save, publish, status, extra, er
   error?: string | null;
 }) {
   return (
-    <InflowwPageHeader title={title} onBack={onBack} extra={status} extraRow
+    <InflowwPageHeader title={title} onBack={onBack} backLabel="Back" extra={status} extraRow
       actions={(error || extra || save || publish) && (
         <div className="flex flex-wrap items-center gap-3">
           {error && <span role="alert" className="text-[12px] text-err">{error}</span>}
@@ -237,9 +243,10 @@ export function SaveRow({ save, onSave, disabled, warn, label = "Save", form, ch
 
 export const LEARN = "inline-flex items-center gap-1 text-[14px] text-accent hover:text-accent-hover";
 
-export function IfLearn({ href, tip, children = "Learn", className }: {
-  href?: string;
-  tip?: ReactNode;
+export function IfLearn({ href, tip, children = "Learn", className }: (
+  | { href: string; tip?: never }
+  | { tip: ReactNode; href?: never }
+) & {
   children?: ReactNode;
   className?: string;
 }) {
@@ -248,14 +255,6 @@ export function IfLearn({ href, tip, children = "Learn", className }: {
   const body = <><BookOpen className="h-4 w-4" aria-hidden />{children}</>;
   if (href) {
     return <a href={href} target="_blank" rel="noreferrer" className={cn(LEARN, className)}>{body}</a>;
-  }
-  if (!tip) {
-    return (
-      <button type="button" disabled title="not wired"
-        className={cn(LEARN, "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-accent", className)}>
-        {body}
-      </button>
-    );
   }
   return (
     <span ref={ref} className="relative inline-flex">
@@ -543,7 +542,7 @@ export function IfCreatorSelect({
       disabled={disabled}
       ariaLabel="Creator"
       placeholder={placeholder}
-      className={cn("w-[160px]", className)}
+      className={cn("w-[176px]", className)}
       triggerClassName="h-8 rounded-md bg-[#1e1e1e] px-2 text-[14px] text-fg [html[data-theme=light]_&]:bg-bg-elev-1"
       menuClassName="border border-border bg-panel"
       renderValue={(o) => {

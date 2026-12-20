@@ -18,7 +18,7 @@ export default function TagSettings() {
   return (
     <>
       <button
-        type="button" aria-label="Tag settings" title={profiles.wired ? "Tag settings" : "not wired"}
+        type="button" aria-label="Tag settings" title={profiles.wired ? "Tag settings" : "Settings unavailable"}
         disabled={!profiles.wired} onClick={() => setOpen(true)}
         className="text-fg-dim hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
       >

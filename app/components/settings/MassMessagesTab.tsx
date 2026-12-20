@@ -3,6 +3,8 @@
 
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 
+import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
+import type { MassPreset } from "@/components/compose/massMessageReducer";
 import {
   EmptyState, IF_TABLE, IfButton, IfCard, IfHelp, IfInput, IfNativeSelect, IfRangePicker, IfSwitch,
 } from "@/components/ui/infloww";
@@ -14,10 +16,13 @@ import {
   useMassMessages,
   useMassQueueProgress,
   useRefreshMassMessages,
+  type MassMessageRow,
 } from "@/hooks/useMassMessages";
 import { SM, SM_MASS_COLUMNS } from "@/components/growth/smartMessagesControls";
 import { useAppliedSettings } from "@/lib/appliedSettings";
+import { ofPlainText } from "@/lib/ofRichText";
 import { accountPlatform, can } from "@/lib/platform";
+import type { VaultMedia } from "@/lib/relay";
 import { downloadCsv } from "@/lib/csv";
 import { cn } from "@/lib/utils";
 
@@ -34,6 +39,16 @@ const RANGE_OPTIONS = RANGE_DAYS.map((days) => ({ label: `Last ${days} days`, da
 
 const REFRESH_FAILED = "Couldn't refresh from OnlyFans. Check the creator's connection.";
 const LOAD_FAILED = "Couldn't load sent mass messages.";
+
+function duplicatePreset(m: MassMessageRow): MassPreset {
+  const text = ofPlainText(m.text || m.rawText || "");
+  const attached: VaultMedia[] = (m.media ?? []).map((item) => ({
+    id: item.id,
+    type: item.type ?? "photo",
+    files: item.files ?? undefined,
+  }));
+  return { text, attached, previewCount: m.previews?.length ?? 0 };
+}
 
 // OF keeps canUnsend: true (unsendSeconds 1000000) on mass rows long after the 24h chat window; no edit window here.
 export default function MassMessagesTab() {
@@ -52,6 +67,7 @@ export default function MassMessagesTab() {
     return () => window.clearInterval(id);
   }, []);
   const { ask, modal: confirmModal } = useIfConfirm();
+  const [duplicating, setDuplicating] = useState<{ accountId: string; preset: MassPreset } | null>(null);
 
   const { rows: loaded, perCreator, isLoading, isFetching, error, queries, limit } = useMassMessages(accountIds, { daysBack });
   const cancelM = useCancelMassMessage();
@@ -286,32 +302,44 @@ export default function MassMessagesTab() {
                     )}
                   </td>
                 </tr>
-              ) : visibleRows.map((m) => (
-                <MassMessageRowItem
-                  key={`${m.__accountId}:${m.id}`}
-                  m={m}
-                  accountLabel={accountName(m.__accountId)}
-                  reportTz={reportTz}
-                  busy={
-                    !!bulkRunning ||
-                    (cancelM.isPending && cancelM.variables?.id === m.id)
-                  }
-                  onCancel={async () => {
-                    const accountId = m.__accountId;
-                    if (!accountId) return;
-                    const recip = m.sentCount ?? 0;
-                    const msg = recip
-                      ? `Unsend this message from ALL ${recip} recipient${recip === 1 ? "" : "s"}? This can't be undone.`
-                      : "Unsend this mass message from every recipient? This can't be undone.";
-                    if (!(await ask("Unsend mass message", msg, "Unsend"))) return;
-                    cancelM.mutate({ id: m.id, accountId });
-                  }}
-                />
-              ))}
+              ) : visibleRows.map((m) => {
+                const accountId = m.__accountId;
+                return (
+                  <MassMessageRowItem
+                    key={`${accountId}:${m.id}`}
+                    m={m}
+                    accountLabel={accountName(accountId)}
+                    reportTz={reportTz}
+                    busy={
+                      !!bulkRunning ||
+                      (cancelM.isPending && cancelM.variables?.id === m.id)
+                    }
+                    onCancel={async () => {
+                      if (!accountId) return;
+                      const recip = m.sentCount ?? 0;
+                      const msg = recip
+                        ? `Unsend this message from ALL ${recip} recipient${recip === 1 ? "" : "s"}? This can't be undone.`
+                        : "Unsend this mass message from every recipient? This can't be undone.";
+                      if (!(await ask("Unsend mass message", msg, "Unsend"))) return;
+                      cancelM.mutate({ id: m.id, accountId });
+                    }}
+                    onDuplicate={accountId
+                      ? () => setDuplicating({ accountId, preset: duplicatePreset(m) })
+                      : undefined}
+                  />
+                );
+              })}
             </tbody>
           </table>
         </div>
       </IfCard>
+      {duplicating && (
+        <LazyMassMessageComposer
+          forcedAccountId={duplicating.accountId}
+          preset={duplicating.preset}
+          onClose={() => setDuplicating(null)}
+        />
+      )}
       {confirmModal}
     </div>
   );

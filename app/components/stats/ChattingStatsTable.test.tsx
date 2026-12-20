@@ -201,7 +201,7 @@ describe("ChattingStatsTable", () => {
     expect([per.searchParams.get("by_account"), per.searchParams.get("chatter_only")]).toEqual(["true", "true"]);
   });
 
-  it("shows Infloww's five cards over the table, computed from the rows, pending sales in Total sales", async () => {
+  it("shows the four wired KPI cards over the table, computed from the rows, pending sales in Total sales", async () => {
     employees = [ROW, { ...IDLE, sales_cents: 2500, ppvs_unlocked: 2, direct_ppvs_sent: 10, replies: 10,
       avg_reply_seconds: 65 }];
     renderWithProviders(<ChattingStatsTable from={FROM} to={TO} />);
@@ -210,10 +210,9 @@ describe("ChattingStatsTable", () => {
     expect(within(card("Total sales")).getByText("$1,525")).toBeInTheDocument();
     expect(within(card("Unlock rate")).getByText("24.00%")).toBeInTheDocument();
     expect(within(card("Average response time (all replies)")).getByText("2m 35s")).toBeInTheDocument();
-    for (const name of ["Average response time (based on scheduled hours)", "Total number of scheduled hours"]) {
-      expect(card(name)).toHaveAttribute("title", "not wired");
-      expect(within(card(name)).getByText("-")).toBeInTheDocument();
-    }
+    expect(within(card("Total number of scheduled hours")).getByText("-")).toBeInTheDocument();
+    expect(card("Total number of scheduled hours")).not.toHaveAttribute("title");
+    expect(screen.queryByRole("group", { name: "Average response time (based on scheduled hours)" })).toBeNull();
     expect(screen.getByText(/^Percentage changes are calculated/)).toBeInTheDocument();
     expect(within(screen.getByRole("table")).getByText("PPV sales")).toHaveClass("bg-bg-elev-2");
   });
@@ -239,8 +238,7 @@ describe("ChattingStatsTable", () => {
     const sheet = fetchMock.mock.calls.map(([u]) => new URL(String(u), "http://relay.test"))
       .find((u) => u.pathname === "/admin/shifts/timesheet")!;
     expect(sheet.searchParams.get("group")).toBe("employee");
-    expect(screen.getByRole("group", { name: "Average response time (based on scheduled hours)" }))
-      .toHaveAttribute("title", "not wired");
+    expect(screen.queryByRole("group", { name: "Average response time (based on scheduled hours)" })).toBeNull();
   });
 
   it("chatter role only: scheduled hours of every Chatter-role Employee, one with no chatting too (not only the rows')", async () => {
@@ -271,14 +269,14 @@ describe("ChattingStatsTable", () => {
   });
 
   it.each([
-    [null, false, "-", false],
-    [[] as TimesheetRow[], false, "0h", true],
-    [[SHEET(1, 90), SHEET(9, 60)], false, "2.5h", true],
-    [[SHEET(1, 90), SHEET(9, 60)], true, "1.5h", true],
-    [[SHEET(1, 205_551)], false, "3,425.9h", true],
-  ])("scheduled hours from %j (chatterOnly %s) -> %s", (sheet, chatterOnly, value, wired) => {
+    [null, false, "-"],
+    [[] as TimesheetRow[], false, "0h"],
+    [[SHEET(1, 90), SHEET(9, 60)], false, "2.5h"],
+    [[SHEET(1, 90), SHEET(9, 60)], true, "1.5h"],
+    [[SHEET(1, 205_551)], false, "3,425.9h"],
+  ])("scheduled hours from %j (chatterOnly %s) -> %s", (sheet, chatterOnly, value) => {
     const k = chattingKpis([ROW], sheet, chatterOnly, null, [1]).find((c) => c.label === "Total number of scheduled hours")!;
-    expect([k.value, k.wired]).toEqual([value, wired]);
+    expect(k.value).toBe(value);
   });
 
   it("says why scheduled hours read \"-\" when the Timesheet refuses the range (422), under the card's label", async () => {

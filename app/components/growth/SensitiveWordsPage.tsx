@@ -86,7 +86,7 @@ export default function SensitiveWordsPage() {
           <span className="mr-[15px] hidden whitespace-nowrap text-[14px] text-fg lg:inline">
             Composers warn when a message holds a listed word.
           </span>
-          <div className="relative w-[300px] max-w-full">
+          <div className="relative w-[300px] shrink-0 max-w-full">
             <IfInput
               aria-label="Search sensitive words"
               placeholder="Search"
@@ -322,8 +322,16 @@ function WordDialog({ editing, onClose, onDone }: {
   );
 }
 
+const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+
+function importRefusal(f: File): string | null {
+  if (!f.name.toLowerCase().endsWith(".xlsx")) return "Choose an .xlsx file";
+  return f.size > MAX_IMPORT_BYTES ? "The file is larger than 2 MB" : null;
+}
+
 function ImportDialog({ onClose, onImported }: { onClose: () => void; onImported: () => void }) {
-  const [file, setFile] = useState<File | null>(null);
+  const [pick, setPick] = useState<{ file: File | null; error: string | null }>({ file: null, error: null });
+  const { file } = pick;
   const [dragging, setDragging] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -332,7 +340,8 @@ function ImportDialog({ onClose, onImported }: { onClose: () => void; onImported
     onSuccess: (r) => { setResult(r); onImported(); },
   });
   const pickFile = (f: File | null) => {
-    setFile(f);
+    const error = f && importRefusal(f);
+    setPick(error ? { file: null, error } : { file: f, error: null });
     upload.reset();
   };
 
@@ -412,6 +421,7 @@ function ImportDialog({ onClose, onImported }: { onClose: () => void; onImported
             onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
           />
         </div>
+        {pick.error && <p role="alert" className="text-xs text-err">{pick.error}</p>}
         {upload.isError && (
           <p role="alert" className="text-xs text-err">Import failed: {(upload.error as Error).message}</p>
         )}

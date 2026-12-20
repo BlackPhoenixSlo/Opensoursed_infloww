@@ -5,6 +5,7 @@ import {
 } from "@tanstack/react-query";
 
 import { vaultListsKey, vaultMediaKey } from "@/hooks/useVaultMedia";
+import { vaultMediaStatsKey } from "@/hooks/useVaultMediaStats";
 import { type FanId } from "@/lib/fanId";
 import { relay, type RelayContext, type VaultMedia } from "@/lib/relay";
 import { readWithRid, type RidSink } from "@/lib/sendPerf";
@@ -204,6 +205,7 @@ export function vaultGridKeys(accountId: string | null): readonly (readonly unkn
     mirrorItemsKey(accountId),
     cacheSummaryKey(accountId),
     ofFoldersMirrorKey(accountId),
+    vaultMediaStatsKey(accountId),
   ];
 }
 

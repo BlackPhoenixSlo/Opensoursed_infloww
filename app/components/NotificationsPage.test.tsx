@@ -62,7 +62,7 @@ const rows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({
   user: { id: 9000 + from + i, name: `Fan ${from + i + 1}` },
 }));
 
-const WIRED = ["All", "Subscriptions", "Purchases", "Comments", "Mentions", "Likes", "Messages"];
+const WIRED = ["All", "Subscriptions", "Purchases", "Tips", "Comments", "Mentions", "Likes", "Messages"];
 
 async function bellReads(): Promise<string[][]> {
   const release = holdLease("test", accounts.map((a) => a.id));
@@ -119,22 +119,24 @@ describe("NotificationsPage", () => {
     expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("Tips and the gear are Not wired: disabled, titled \"not wired\", and Tips reads nothing", async () => {
+  it("Tips tab selects Tips and reads type=tip; gear opens the Notification settings modal", async () => {
     relayGet.mockResolvedValue({ list: [] });
     renderNotifications(<NotificationsPage />);
     await screen.findByText("No notifications");
 
-    for (const el of [
-      screen.getByRole("tab", { name: "Tips" }),
-      screen.getByRole("button", { name: "Notification settings" }),
-    ]) {
-      expect(el).toBeDisabled();
-      expect(el).toHaveAttribute("title", "not wired");
-    }
-    expect(screen.getByRole("tab", { name: "Tips" })).toHaveAttribute("aria-disabled", "true");
-    await userEvent.click(screen.getByRole("tab", { name: "Tips" }));
-    expect(feedReads().some(([path]) => String(path).includes("type=tip"))).toBe(false);
-    expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
+    const tips = screen.getByRole("tab", { name: "Tips" });
+    expect(tips).toBeEnabled();
+    await userEvent.click(tips);
+    expect(tips).toHaveAttribute("aria-selected", "true");
+    expect(feedReads().some(([path]) => String(path).includes("type=tip"))).toBe(true);
+
+    const gear = screen.getByRole("button", { name: "Notification settings" });
+    expect(gear).toBeEnabled();
+    await userEvent.click(gear);
+    const dialog = await screen.findByRole("dialog", { name: "Notification settings" });
+    expect(within(dialog).getByRole("checkbox", { name: "Enabled" })).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Notification settings" })).toBeNull();
   });
 
   it.each<[string, string | null, string[]]>([

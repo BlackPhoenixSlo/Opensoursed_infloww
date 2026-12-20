@@ -61,12 +61,10 @@ describe("MessageDashboardForm", () => {
     });
   });
 
-  it("marks Purchased not wired on the mass tab, whose read ignores status, and sends the mass kind", async () => {
+  it("hides Purchased on the mass tab, whose read ignores status, and sends the mass kind", async () => {
     const onSearch = vi.fn();
     renderWithProviders(<MessageDashboardForm kind="mass" onSearch={onSearch} />);
-    const purchased = screen.getByRole("combobox", { name: "Purchased" });
-    expect(purchased).toBeDisabled();
-    expect(purchased.closest("[title]")).toHaveAttribute("title", "not wired");
+    expect(screen.queryByRole("combobox", { name: "Purchased" })).toBeNull();
     await pick("Status", "Unsent");
     await userEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(onSearch.mock.calls[0][0]).toMatchObject({ status: "all", type: "all", unsent_only: true, kind: "mass" });
@@ -112,20 +110,16 @@ describe("MessageDashboardForm", () => {
     expect(screen.getByRole("combobox", { name: "Purchased" })).toHaveTextContent("All");
   });
 
-  it("shows the unwired choices disabled, titled not wired", async () => {
+  it("omits unwired Type, AI Copilot, and Sent choices", async () => {
     renderWithProviders(<MessageDashboardForm kind="direct" onSearch={vi.fn()} />);
-    const type = screen.getByRole("combobox", { name: "Type" });
-    expect(type).toBeDisabled();
-    expect(type.closest("[title]")).toHaveAttribute("title", "not wired");
+    expect(screen.queryByRole("combobox", { name: "Type" })).toBeNull();
 
     await userEvent.click(screen.getByRole("combobox", { name: "Source" }));
-    const copilot = screen.getByRole("option", { name: "AI Copilot" });
-    expect(copilot).toHaveAttribute("aria-disabled", "true");
-    expect(within(copilot).getByTitle("not wired")).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "AI Copilot" })).toBeNull();
     await userEvent.keyboard("{Escape}");
 
     await userEvent.click(screen.getByRole("combobox", { name: "Status" }));
-    expect(screen.getByRole("option", { name: "Sent" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("option", { name: "Sent" })).toBeNull();
   });
 
   it("Show all messages is off by default and drops the CRM-only filter at once when ticked", async () => {

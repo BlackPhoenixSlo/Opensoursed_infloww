@@ -18,7 +18,6 @@ export type Extra = {
 export const EXTRAS = [
   { name: "Scheduled chip", hosts: ["Chat header overflow"] },
   { name: "Owe reply", hosts: ["Fan List"] },
-  { name: "Priority chip", hosts: ["Fan List"] },
   { name: "Group chat", hosts: ["Chat header overflow"] },
   { name: "All Models", hosts: ["Window header"] },
   { name: "Generated profile note", hosts: ["Fan insights"] },

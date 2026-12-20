@@ -37,7 +37,7 @@ export function CreateLinkModal({ accountId, taken, sources, tags, onClose }: {
   return (
     <HbModal
       title="Create tracking link"
-      width={480}
+      width={600}
       onClose={onClose}
       footer={lost ? (
         <HbButton onClick={onClose}>Close</HbButton>

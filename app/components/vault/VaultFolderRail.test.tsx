@@ -134,3 +134,20 @@ describe("Folder rail copy names the Creator's platform", () => {
     expect(text(copyPlatformName(p))).toBe(want);
   });
 });
+
+describe("VaultFolderRail selected folder sent total", () => {
+  it("shows Sent only on the selected folder", () => {
+    renderWithProviders(
+      <VaultFolderRail folders={FOLDERS} loading={false} error={false} onRetry={() => {}} selectedId={2}
+        onSelect={() => {}} onChanged={() => {}} onDownloadFolder={() => {}} selectedSent={9}
+        downloadFolderGate={{ reason: "", desktopOnly: false, queues: false }} />,
+      newClient(),
+    );
+    const sent = screen.getAllByTestId("folder-sent");
+    expect(sent.length).toBeGreaterThan(0);
+    for (const el of sent) {
+      expect(el).toHaveTextContent("Sent 9");
+      expect(el.closest("[role=button]")).toHaveTextContent("Beta");
+    }
+  });
+});

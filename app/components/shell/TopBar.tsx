@@ -27,14 +27,13 @@
  */
 
 import Link from "next/link";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
 import { useTheme } from "@/hooks/useTheme";
 import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
-import { useSfw } from "@/hooks/useBlurMode";
+import { readBlurMode, readLastOnBlurMode, setBlurMode, useSfw } from "@/hooks/useBlurMode";
 import { NotificationBell } from "@/components/NotificationBell";
 import { useAgencyUnread } from "@/components/agencyNotificationsQuery";
 import { ErrorBadge } from "@/components/ErrorBadge";
@@ -51,7 +50,7 @@ import { zoneOffsetNow } from "@/lib/creatorClock";
 import { utcOffsetFromMinutes } from "@/lib/utcOffset";
 import { cn } from "@/lib/utils";
 import { BRAND_NAME, DESKTOP_TITLE, DESKTOP_URL } from "@/lib/brand";
-import { InfoTip, placeTip } from "@/components/ui/InfoTip";
+import { InfoTip, useAnchoredTip } from "@/components/ui/InfoTip";
 
 const noSubscribe = () => () => {};
 
@@ -65,6 +64,7 @@ export default function TopBar({
   sidebarId: string;
 }) {
   const [sfw, toggleSfw] = useSfw();
+  useSfwShortcut();
 
   return (
     <div className="sticky top-0 z-30 bg-chrome flow-root pt-[env(safe-area-inset-top)]">
@@ -113,39 +113,26 @@ function StatusPill() {
   );
 }
 
+export function useSfwShortcut() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== "s") return;
+      e.preventDefault();
+      setBlurMode(readBlurMode() === "off" ? readLastOnBlurMode() : "off");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+const SFW_TIP = "Turn off and on Safe For Work mode (⌘⇧S / Ctrl+Shift+S)";
+
 /** Infloww's SFW (`SfwSwitchInner`): no box, the "SFW" caption
  *  (500 12px/14px, 38% white while off, white while on) stacked over its
  *  small switch (`.hb-switch-size-small`: a 24×16 pill on the 9% fill, an
  *  8px white knob 4px in, moving 8px when on). */
 function SfwSwitch({ on, onToggle }: { on: boolean; onToggle: () => void }) {
-  const [tipOpen, setTipOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const tipRef = useRef<HTMLDivElement>(null);
-  const tipId = useId();
-
-  useLayoutEffect(() => {
-    if (!tipOpen) return;
-    const el = tipRef.current;
-    const t = triggerRef.current?.getBoundingClientRect();
-    if (!el || !t) return;
-    const { left, top } = placeTip(t, el.getBoundingClientRect(), window.innerWidth);
-    Object.assign(el.style, { left: `${left}px`, top: `${top}px`, visibility: "visible" });
-  }, [tipOpen]);
-
-  useEffect(() => {
-    if (!tipOpen) return;
-    const close = () => setTipOpen(false);
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
-    document.addEventListener("keydown", esc);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    return () => {
-      document.removeEventListener("keydown", esc);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-    };
-  }, [tipOpen]);
-
+  const { triggerRef, triggerProps, tip } = useAnchoredTip<HTMLButtonElement>(SFW_TIP);
   return (
     <>
       <button
@@ -153,14 +140,10 @@ function SfwSwitch({ on, onToggle }: { on: boolean; onToggle: () => void }) {
         type="button"
         data-track="sfw-toggle"
         onClick={onToggle}
-        onPointerEnter={(e) => { if (e.pointerType !== "touch") setTipOpen(true); }}
-        onPointerLeave={(e) => { if (e.pointerType !== "touch") setTipOpen(false); }}
-        onFocus={() => setTipOpen(true)}
-        onBlur={() => setTipOpen(false)}
+        {...triggerProps}
         className="flex flex-col items-start shrink-0"
         aria-label="SFW"
         aria-pressed={on}
-        aria-describedby={tipOpen ? tipId : undefined}
       >
         <span aria-hidden className={cn("text-[12px] leading-[14px] font-medium", on ? "text-nav-fg-active" : "text-nav-fg-active/38")}>
           SFW
@@ -169,18 +152,7 @@ function SfwSwitch({ on, onToggle }: { on: boolean; onToggle: () => void }) {
           <span className={cn("absolute top-1 size-2 rounded-full bg-white transition-[left]", on ? "left-3" : "left-1")} />
         </span>
       </button>
-      {tipOpen && createPortal(
-        <div
-          ref={tipRef}
-          id={tipId}
-          role="tooltip"
-          style={{ left: 0, top: 0, visibility: "hidden" }}
-          className="pointer-events-none fixed z-[2000] max-w-[min(280px,calc(100vw-16px))] whitespace-normal break-words rounded-md bg-[#424242] px-2.5 py-1.5 text-left text-[12px] font-normal leading-[18px] text-white shadow-lg"
-        >
-          Turn off and on Safe For Work mode
-        </div>,
-        document.body,
-      )}
+      {tip}
     </>
   );
 }

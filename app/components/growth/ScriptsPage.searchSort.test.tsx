@@ -26,7 +26,6 @@ vi.mock("@/hooks/useAccounts", () => ({
   ownerAccountsQuery: (u?: string) => ({ queryKey: ["accounts", u ?? "anon"], queryFn: async () => ({ accounts: [] }) }),
 }));
 
-import { NOT_WIRED } from "@/components/growth/ScriptsParts";
 import {
   ROSTER, TAGGED, box, expectInOrder, mountList, mountLive, mountTagged, rows, scriptsPageHooks, sidebar,
 } from "@/components/growth/scriptsPageTestHarness";
@@ -59,15 +58,15 @@ const back = () => fireEvent.click(screen.getByRole("button", { name: "Back" }))
 const bar = () => screen.queryByRole("toolbar", { name: "Selection" });
 
 describe("the Sort popover", () => {
-  it("on the Tag tab: Recent / Name / Custom (not wired), Ascending / Descending, Customize order not wired; Name ascending", async () => {
+  it("on the Tag tab: Recent / Name and Ascending / Descending, with no dead Custom or Customize order", async () => {
     await mountLive([{ ...TAGGED[1], id: 6, title: "late", tags: ["VIP"], updated_at: "2026-11-01T00:00:00" }]);
     const side = sidebar("Tags");
     expectInOrder([within(side).getByRole("button", { name: "Sort: Name" }), within(side).getByRole("button", { name: "Search tags" })]);
     expect(menuShape()).toEqual([
-      "Recent", "Name:checked", "Custom:disabled", "—", "Ascending:checked", "Descending", "—", "Customize order:disabled",
+      "Recent", "Name:checked", "—", "Ascending:checked", "Descending",
     ]);
-    expect(within(sortMenu()).getByRole("menuitemradio", { name: "Custom" })).toHaveAttribute("title", NOT_WIRED);
-    expect(within(sortMenu()).getByRole("menuitem", { name: "Customize order" })).toHaveAttribute("title", NOT_WIRED);
+    expect(within(sortMenu()).queryByRole("menuitemradio", { name: "Custom" })).toBeNull();
+    expect(within(sortMenu()).queryByRole("menuitem", { name: "Customize order" })).toBeNull();
     const tags = (...names: string[]) => ["All scripts6 scripts", ...names.map((n) => `${n}2 scripts`), "Uncategorized3 scripts"].map((t) => `${t}·—·—`);
     expect(entries("Tags", "Tag list")).toEqual(tags("Opener", "VIP"));
     sortBy("Descending");
@@ -81,12 +80,12 @@ describe("the Sort popover", () => {
     expect(entries("Tags", "Tag list")).toEqual(tags("VIP", "Opener"));
   });
 
-  it("on the Sequence tab: Custom picked by default and pickable; Customize order not wired", async () => {
+  it("on the Sequence tab: Custom picked by default and pickable; no dead Customize order", async () => {
     await mountTagged();
     fireEvent.click(screen.getByRole("tab", { name: "Sequence" }));
     expect(within(sidebar("Sequences")).getByRole("button", { name: "Sort: Custom" })).toBeInTheDocument();
     expect(menuShape()).toEqual([
-      "Recent", "Name", "Custom:checked", "—", "Ascending:checked", "Descending", "—", "Customize order:disabled",
+      "Recent", "Name", "Custom:checked", "—", "Ascending:checked", "Descending",
     ]);
   });
 
@@ -173,11 +172,11 @@ describe("the Sort popover", () => {
     expect(entries("Tags", "Tag list")).toHaveLength(4);
   });
 
-  it("in Manage scripts: Recent / Name, Descending, Customize order not wired; no selects", async () => {
+  it("in Manage scripts: Recent / Name, Descending, no dead Customize order; no selects", async () => {
     await mountTagged();
     fireEvent.click(screen.getByRole("button", { name: "Manage scripts" }));
     expect(trigger()).toHaveAccessibleName("Sort: Recent");
-    expect(menuShape()).toEqual(["Recent:checked", "Name", "—", "Ascending", "Descending:checked", "—", "Customize order:disabled"]);
+    expect(menuShape()).toEqual(["Recent:checked", "Name", "—", "Ascending", "Descending:checked"]);
     expect(screen.queryByRole("combobox", { name: "Sort by" })).toBeNull();
   });
 });

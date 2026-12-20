@@ -162,8 +162,9 @@ export default function MessagingSettingsTab() {
 
   return (
     <SettingsPanel title="Messaging settings">
-      <BlobNotes className="mb-4" note={blob.save.gateNote} q={blob.query} />
-      <div className="flex flex-col gap-6">
+      <div className="mx-auto w-full sm:w-3/4 lg:w-[62.5%] xl:w-[56.25%]">
+        <BlobNotes className="mb-4" note={blob.save.gateNote} q={blob.query} />
+        <div className="flex flex-col gap-6">
         <Card
           title="AI translation"
           icon={<Languages size={20} aria-hidden />}
@@ -256,6 +257,7 @@ export default function MessagingSettingsTab() {
           )}
           {alert("mute")}
         </Card>}
+        </div>
       </div>
     </SettingsPanel>
   );

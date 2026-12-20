@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PerModelRow } from "@/hooks/useStats";
 
 import {
-  type ColCtx, type RevResp, DEFAULT_RANGE, STAT_COLS, agencyCentsOf, cellCsv, cellText, chargebacksCents, colSubtotals, colTotal,
+  type ColCtx, type CreatorSort, type RevResp, CREATOR_SORT, DEFAULT_RANGE, STAT_COLS, sortCreators, agencyCentsOf, cellCsv, cellText, chargebacksCents, colSubtotals, colTotal,
   creatorDayRows, creatorRows, datePresets,
   dailyOf, daysFrom, forGrowth, grossOf, netOf, oneCurrency, rollUp, sumKinds, totalGrowthOf, totalOf, viewOf,
 } from "./reportsMath";
@@ -129,7 +129,6 @@ describe("cellCsv", () => {
     ["pct rounded to two decimals", "engagementEarningsRatio", gross, 249.9],
     ["dur as text", "replyTime", gross, "3m 05s"],
     ["int as a number", "messagesSent", gross, 1234],
-    ["no relay field → empty", "ofRanking", gross, ""],
   ] as const)("%s", (_name, key, ctx, want) => {
     expect(cellCsv(col(key), m, ctx)).toEqual(want);
   });
@@ -363,5 +362,47 @@ describe("referrals gaps and the growth they allow (#6, #19)", () => {
     ["pending, no Total (Creator performance): no Referrals", perf, "pending", noRefs],
   ] as const)("forGrowth, %s", (_n, input, mode, want) => {
     expect(forGrowth(input, mode)).toEqual(want);
+  });
+});
+
+describe("sortCreators", () => {
+  const win = (spent: number, of_subs: number) => ({ of_subs, spent, source: "ws", seen: of_subs, deleted: 0, new_fans: 0,
+    returning: 0, usd: null, partial: false });
+  const nss = (w: ReturnType<typeof win> | null) => ({ covered_since: null, "24h": w, "48h": w, "7d": w, "30d": w });
+  const row = (id: string, name: string, tips: number | null, spent: ReturnType<typeof nss> | undefined) => ({
+    account_id: id, display_name: name, currency: "USD", revenue_by_kind: tips == null ? undefined : { tip: tips },
+    total_revenue_cents: 0, total_net_revenue_cents: 0, new_subs_count: tips == null ? 0 : 1, new_subs_spent: spent,
+  }) as unknown as PerModelRow;
+  const rows = [
+    row("a", "Cara", 300, nss(win(12, 40))),
+    row("b", "Abe", 900, nss(win(3, 10))),
+    row("c", "Bea", null, nss(null)),
+    row("d", "Dan", 100, nss(win(0, 0))),
+    row("e", "Eve", 500, undefined),
+  ];
+  const ids = (sort: CreatorSort | null, ctx: ColCtx = gross) => sortCreators(rows, STAT_COLS, ctx, sort).map((m) => m.account_id);
+
+  it.each<[string, CreatorSort | null, string[]]>([
+    ["no sort keeps the given order", null, ["a", "b", "c", "d", "e"]],
+    ["creator name A→Z", { key: CREATOR_SORT, desc: false }, ["b", "c", "a", "d", "e"]],
+    ["creator name Z→A", { key: CREATOR_SORT, desc: true }, ["e", "d", "a", "c", "b"]],
+    ["numeric column, high first", { key: "tips", desc: true }, ["b", "e", "a", "d", "c"]],
+    ["numeric column, low first", { key: "tips", desc: false }, ["c", "d", "a", "e", "b"]],
+    ["New subs → spent: equal shares keep order, placeholders last",
+      { key: "newSubsSpent", desc: true }, ["a", "b", "c", "d", "e"]],
+    ["unknown column keeps the given order", { key: "nope", desc: true }, ["a", "b", "c", "d", "e"]],
+  ])("%s", (_name, sort, want) => {
+    expect(ids(sort)).toEqual(want);
+  });
+
+  it("New subs → spent sorts numerically, not by its text (\"12/40\" vs \"3/10\")", () => {
+    const r = [row("a", "A", 1, nss(win(12, 40))), row("b", "B", 1, nss(win(4, 10))), row("c", "C", 1, nss(null))];
+    const by = (desc: boolean) => sortCreators(r, STAT_COLS, gross, { key: "newSubsSpent", desc }).map((m) => m.account_id);
+    expect(by(true)).toEqual(["b", "a", "c"]);
+    expect(by(false)).toEqual(["a", "b", "c"]);
+  });
+
+  it("New subs → spent on a past range is all placeholders: order kept", () => {
+    expect(ids({ key: "newSubsSpent", desc: true }, { ...gross, endsNow: false })).toEqual(["a", "b", "c", "d", "e"]);
   });
 });

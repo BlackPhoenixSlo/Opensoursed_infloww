@@ -577,6 +577,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           grossCents={grossCents} netLedger={netLedger} chargebacksCents={cbCents}
           chargebacksView={chargebacksView} referralsGap={refGap}
           referralsShown={refsShown} cur={one.cur} others={others}
+          gran={period} days={dayDates.length} onGran={(g) => dispatch({ type: "gran", gran: g })}
         />
       )}
     </div>

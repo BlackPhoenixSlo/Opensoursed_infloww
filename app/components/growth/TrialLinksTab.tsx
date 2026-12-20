@@ -1,12 +1,11 @@
 "use client";
 
 
-import { useId, useState } from "react";
-import { GitMerge, RotateCw, Tag } from "lucide-react";
+import { useState } from "react";
+import { RotateCw } from "lucide-react";
 
 import { Badge, ExtraTag, Input } from "@/components/ui/primitives";
 import { HbButton, HbModal, HB_TABLE } from "@/components/ui/infloww";
-import { SectionTitle, StatCard } from "@/components/home/ReportsCharts";
 import { SelectInput, errMsg } from "@/components/growth/_bits";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { useTrialLinks, useCreateTrialLink, useDeleteTrialLink, type TrialLink } from "@/hooks/useGrowth";
@@ -17,13 +16,15 @@ import LinkEditDialog, { LinkBatchEditDialog } from "@/components/growth/LinkEdi
 import ShareLinksPanel from "@/components/growth/ShareLinksPanel";
 import LinkMetaFields, { FieldLabel, LinkSourceField, META_LOST, useLinkMetaFields } from "@/components/growth/LinkMetaFields";
 import LinksListFrame, {
-  CreatorFilter, FilterSelect, FrameTabs, GrowthHbFrame, RowActions, Switch, Unreachable, dateOnly, downloadCsv,
-  unreachableText, useFrameFilters, useMetaFilter, useSessionGone,
+  FrameTabs, GrowthHbFrame, RowActions, Switch, Unreachable, dateOnly, downloadCsv,
+  unreachableText, useFrameFilters, useSessionGone,
   type FrameCol,
 } from "@/components/growth/LinksListFrame";
 import { createdDay } from "@/components/growth/frameDates";
 import OfferClaimers from "@/components/growth/OfferClaimers";
-import { DASH, TRIAL_TIPS, aeps, count, money, profit, roi, share, updatedAgo } from "@/components/growth/linkMetrics";
+import { TrialDashboard } from "@/components/growth/TrialDashboard";
+import { filterTrialLinks } from "@/components/growth/trialDashboardMetrics";
+import { DASH, TRIAL_TIPS, aeps, money, profit, roi, share, updatedAgo } from "@/components/growth/linkMetrics";
 import { claimsText } from "@/components/growth/offerFormat";
 import { fmtPrice } from "@/lib/format";
 import { EXPIRATIONS, TRIAL_DEFAULTS, TRIAL_DURATIONS, TRIAL_LIMITS, trialBody, type TrialForm } from "@/lib/ofMirrorOffers";
@@ -77,10 +78,10 @@ function trialMeta(l: TrialLink): string {
   return parts.join(" · ");
 }
 
-type TabKey = "list" | "dashboard" | "share";
+type TabKey = "dashboard" | "list" | "share";
 const TABS: Array<{ key: TabKey; label: string }> = [
-  { key: "list", label: "Links list" },
   { key: "dashboard", label: "Dashboard" },
+  { key: "list", label: "Links list" },
   { key: "share", label: "Share links" },
 ];
 
@@ -107,21 +108,21 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
   const [showDeactivated, setShowDeactivated] = useState(false);
 
   const all = linksQ.data?.links ?? [];
-  const links = all.filter((l) => (showDeactivated || l.status !== "finished") && filters.keep(l));
+  const links = filterTrialLinks(all, { showDeactivated }).filter(filters.keep);
   const ofAvailable = linksQ.data?.of_available ?? false;
   const unreachable = !!linksQ.data && !ofAvailable && !sessionGone;
   const sources = linksQ.data?.sources ?? [];
   const tagOptions = linksQ.data?.tags ?? [];
   const pickedRows = links.filter((l) => l.of_trial_id != null && picked.includes(keyOf(l)));
-  const tabs = owner ? TABS : TABS.filter((t) => t.key !== "share");
-  const shown = tabs.some((t) => t.key === tab) ? tab : "list";
+  const tabs = owner ? TABS : TABS.filter((t) => t.key === "list");
+  const shown = owner ? tab : "list";
 
   const columns: Array<FrameCol<TrialLink>> = [
     { title: "Date created", width: 121, cell: (l) => dateOnly(l.created_at, reportTz) },
     { title: "Claim", width: 100, cell: (l) => claimsText(l.claim_counts, l.subscribe_counts) },
-    ...trialFigures(null, net).map((h, i) => ({
+    ...(owner ? trialFigures(null, net).map((h, i) => ({
       title: h.title, tip: h.tip, width: FIGURE_WIDTH[h.title] ?? 112, cell: (l: TrialLink) => trialFigures(l, net)[i].value,
-    })),
+    })) : []),
     ...META_COLS.filter((c) => all.some(c.has)),
   ];
 
@@ -129,7 +130,7 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
     const head = ["Free trial links", "Link", ...columns.map((c) => c.title)];
     downloadCsv("free-trial-links", [head, ...links.map((l) => [
       l.name, l.url ?? "", createdDay(l, reportTz) ?? "", claimsText(l.claim_counts, l.subscribe_counts),
-      ...trialFigures(l, net).map((f) => (f.value === DASH ? "" : f.value)),
+      ...(owner ? trialFigures(l, net).map((f) => (f.value === DASH ? "" : f.value)) : []),
       ...META_COLS.filter((c) => all.some(c.has)).map((c) => String(c.cell(l)).replace(DASH, "")),
     ])], reportTz);
   }
@@ -138,25 +139,28 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
     <div>
       <FrameTabs tabs={tabs} value={shown} onChange={setTab} label="Free trial links" idPrefix="ftl" />
       <div role="tabpanel" id={`ftl-panel-${shown}`} aria-labelledby={`ftl-tab-${shown}`}>
-        {shown === "share" ? (
-          <ShareLinksPanel accountId={accountId} onAccountChange={onAccountChange} kind="trial"
-            links={all.filter((l) => l.of_trial_id != null).map((l) => ({ ofId: l.of_trial_id!, name: l.name }))} />
-        ) : shown === "dashboard" ? (
+        {shown === "dashboard" ? (
           <TrialDashboard
+            key={accountId ?? ""}
             accountId={accountId}
             onAccountChange={onAccountChange}
-            all={all}
+            links={all}
             sources={sources}
             tags={tagOptions}
+            ofAvailable={ofAvailable}
+            loading={linksQ.isLoading || (!accountId && accountsLoading)}
+            sessionGone={sessionGone}
+            metricsUpdatedAt={linksQ.data?.metrics_updated_at ?? null}
+            metricsRefreshing={linksQ.data?.metrics_refreshing ?? false}
+            hasData={!!linksQ.data}
             net={net}
             onNet={setNet}
             showDeactivated={showDeactivated}
             onShowDeactivated={setShowDeactivated}
-            loaded={!!linksQ.data}
-            unreachable={unreachable}
-            platform={platform}
-            updatedAt={linksQ.data?.metrics_updated_at ?? null}
           />
+        ) : shown === "share" ? (
+          <ShareLinksPanel accountId={accountId} onAccountChange={onAccountChange} kind="trial"
+            links={all.filter((l) => l.of_trial_id != null).map((l) => ({ ofId: l.of_trial_id!, name: l.name }))} />
         ) : <LinksListFrame<TrialLink>
           variant="FREETRIAL"
           accountId={accountId}
@@ -171,7 +175,7 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
                 on={showDeactivated}
                 onChange={(on) => { setShowDeactivated(on); filters.setPage(1); }}
               />
-              <Switch label="Show net earnings" on={net} onChange={setNet} />
+              {owner && <Switch label="Show net earnings" on={net} onChange={setNet} />}
             </>
           )}
           onCreate={() => setCreating(true)}
@@ -205,7 +209,7 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
           ) : null}
           loading={linksQ.isLoading || (!accountId && accountsLoading)}
           columns={columns}
-          phoneMetrics={["Claim", "Earnings", "Spend/Claim"]}
+          phoneMetrics={owner ? ["Claim", "Earnings", "Spend/Claim"] : ["Claim"]}
           rows={links}
           rowKey={(l) => keyOf(l)}
           rowName={(l) => l.name}
@@ -223,7 +227,7 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
           actions={(l) => (
             <RowActions
               name={l.name}
-              url={l.status !== "finished" ? l.url : null}
+              url={l.status === "finished" ? null : l.url}
               onDetails={() => setDetails(details === keyOf(l) ? null : keyOf(l))}
               detailsOpen={details === keyOf(l)}
               onEdit={l.of_trial_id != null ? () => setEditing(l) : undefined}
@@ -272,85 +276,6 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
   );
 }
 
-function TrialDashboard({
-  accountId, onAccountChange, all, sources, tags, net, onNet, showDeactivated, onShowDeactivated, loaded, unreachable,
-  platform, updatedAt,
-}: {
-  accountId: string | null;
-  onAccountChange: (id: string) => void;
-  all: TrialLink[];
-  sources: string[];
-  tags: string[];
-  net: boolean;
-  onNet: (on: boolean) => void;
-  showDeactivated: boolean;
-  onShowDeactivated: (on: boolean) => void;
-  loaded: boolean;
-  unreachable: boolean;
-  platform: string;
-  updatedAt: string | null;
-}) {
-  const mf = useMetaFilter();
-  const perfId = useId();
-  const links = all.filter((l) => (showDeactivated || l.status !== "finished") && mf.keep(l));
-
-  let totalClaims = 0;
-  let fansSpent = 0;
-  let fansCounted = 0;
-  let hasSpendStats = false;
-  let totalEarnings: number | null = null;
-  let costTotal = 0;
-  let costEarnings = 0;
-  let hasCostEarnings = false;
-
-  for (const l of links) {
-    totalClaims += l.claim_counts ?? 0;
-    const m = l.metrics;
-    const earn = m ? (net ? m.earnings_net_cents : m.earnings_cents) : null;
-    if (m?.fans_who_spent != null && m.fans_counted != null) {
-      fansSpent += m.fans_who_spent;
-      fansCounted += m.fans_counted;
-      hasSpendStats = true;
-    }
-    if (earn != null) totalEarnings = (totalEarnings ?? 0) + earn;
-    if (l.promo_cost_cents && l.promo_cost_cents > 0 && earn != null) {
-      costTotal += l.promo_cost_cents;
-      costEarnings += earn;
-      hasCostEarnings = true;
-    }
-  }
-
-  const cards = [
-    { title: "Total claims", value: loaded ? count(totalClaims) : DASH },
-    { title: "Spend/Claim", tip: TRIAL_TIPS.spendClaim, value: loaded && hasSpendStats ? share(fansSpent, fansCounted) : DASH },
-    { title: "Total earnings", tip: TRIAL_TIPS.earnings, value: loaded && totalEarnings != null ? money(totalEarnings) : DASH },
-    { title: "Average ROI", tip: TRIAL_TIPS.roi, value: loaded && hasCostEarnings ? roi(costEarnings, costTotal) : DASH },
-  ];
-
-  return (
-    <div className="mb-4 px-4 pt-4">
-      <div className="flex flex-wrap items-center gap-x-4">
-        <CreatorFilter accountId={accountId} onAccountChange={onAccountChange} />
-        <FilterSelect label="Source" icon={GitMerge} options={sources} value={mf.source} onChange={mf.setSource} />
-        <FilterSelect label="Tag" icon={Tag} options={tags} value={mf.tag} onChange={mf.setTag} />
-        <Switch label="Show deactivated links" on={showDeactivated} onChange={onShowDeactivated} />
-        <Switch label="Show net earnings" on={net} onChange={onNet} />
-      </div>
-      {unreachable && <Unreachable className="mb-4" text={unreachableText(platform, "showing saved links only.")} />}
-      <section aria-labelledby={perfId}>
-        <SectionTitle id={perfId} label="Performance"
-          tip="Claims, spend/claim, earnings and ROI of the filtered free trial links" />
-        <ul aria-label="Free trial performance cards" className="flex flex-col gap-4 md:flex-row md:gap-0">
-          {cards.map((c) => <StatCard key={c.title} label={c.title} tip={c.tip} value={c.value} />)}
-        </ul>
-      </section>
-      {updatedAt && (
-        <p className="mt-4 text-right text-sm text-fg-dim">{updatedAgo(updatedAt)}</p>
-      )}
-    </div>
-  );
-}
-
 function CreateTrialModal({ accountId, sources, tags, onClose }: {
   accountId: string | null;
   sources: string[];
@@ -379,7 +304,7 @@ function CreateTrialModal({ accountId, sources, tags, onClose }: {
   return (
     <HbModal
       title="Create free trial link"
-      width={480}
+      width={600}
       onClose={onClose}
       footer={lost ? (
         <HbButton onClick={onClose}>Close</HbButton>
@@ -395,7 +320,7 @@ function CreateTrialModal({ accountId, sources, tags, onClose }: {
       ) : (
         <form className="flex flex-col gap-6 text-fg" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <div className="flex flex-col gap-2">
-            <FieldLabel htmlFor="trial-new-name" text="Free trial link name" optional />
+            <FieldLabel htmlFor="trial-new-name" text="Free trial link name" />
             <Input id="trial-new-name" className="h-9" maxLength={100} autoFocus value={form.name}
               onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Twitter 7-day" />
             {err && <div className="text-err text-xs" role="alert">{err}</div>}

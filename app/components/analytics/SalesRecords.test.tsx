@@ -65,6 +65,12 @@ beforeEach(() => {
   });
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(String(url), "http://relay.test");
+    if (u.pathname === "/admin/settings/account") {
+      return jsonRes({
+        tab: "account",
+        config: { creators: { profiles: { "3000001": { tag: "VIP" }, "3000009": { tag: "Off reports" } } } },
+      });
+    }
     if (u.pathname === "/admin/employees") {
       return jsonRes({ employees: [
         { id: 7, display_name: "Alpha One", is_active: true },
@@ -303,12 +309,25 @@ describe("SalesRecords", () => {
     expect(last().has("group_id")).toBe(false);
   });
 
-  it("shows the Creator tag filter Not wired", async () => {
+  it("filters by Creator tag using the matching creators' account_ids", async () => {
     renderWithProviders(<SalesRecords />);
     await screen.findByRole("table");
     const tag = screen.getByRole("combobox", { name: "Creator tag" });
-    expect(tag).toBeDisabled();
-    expect(tag.closest("[title]")).toHaveAttribute("title", "not wired");
+    expect(tag).toBeEnabled();
+    await pick("Creator tag", "VIP");
+    await waitFor(() => expect(last().getAll("account_id")).toEqual(["3000001"]));
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(last().getAll("account_id")).toEqual([]));
+  });
+
+  it("a tag holding no reported creator shows nothing and cannot export every creator", async () => {
+    renderWithProviders(<SalesRecords />);
+    await screen.findByRole("table");
+    const before = reads().length;
+    await pick("Creator tag", "Off reports");
+    await waitFor(() => expect(screen.queryByRole("table")).toBeNull());
+    expect(reads().length).toBe(before);
+    expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
   });
 
   it("draws no native select, even with Reassign and the batch bar open", async () => {
@@ -526,5 +545,19 @@ describe("SalesRecords", () => {
     expect(rowCells[1].className).toContain("md:sticky");
     expect(rowCells[2].className).toContain("md:sticky");
   });
-});
 
+  it("Show unassigned sales is a view of the Assigned filter: off asks for assigned sales only, on clears it", async () => {
+    renderWithProviders(<SalesRecords />);
+    await screen.findByRole("table");
+    const sw = screen.getByRole("switch", { name: "Show unassigned sales" });
+    expect(sw).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(sw);
+    await waitFor(() => expect(last().get("assigned")).toBe("assigned"));
+    expect(screen.getByRole("combobox", { name: "Assigned" })).toHaveTextContent("Assigned sales only");
+    fireEvent.click(sw);
+    await waitFor(() => expect(last().get("assigned")).toBeNull());
+    expect(screen.getByRole("combobox", { name: "Assigned" })).toHaveTextContent("Assigned and unassigned sales");
+    await pick("Assigned", "Unassigned sales only");
+    expect(screen.getByRole("switch", { name: "Show unassigned sales" })).toHaveAttribute("aria-checked", "true");
+  });
+});

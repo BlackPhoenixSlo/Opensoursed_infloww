@@ -9,7 +9,7 @@ import {
 
 import { ExtraTag } from "@/components/ui/primitives";
 import {
-  EmptyState, HB_TABLE, HbButton, HbFilterLg, HbModal, HbPager, HbSelect, IfFilterFold, countActiveFilters, type IfOption,
+  EmptyState, HB_TABLE, HbButton, HbFilterLg, HbModal, HbPager, HbSelect, IfFilterFold, IfLearn, countActiveFilters, type IfOption,
 } from "@/components/ui/infloww";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { Menu } from "@/components/ui/Menu";
@@ -28,10 +28,9 @@ import { Skeleton, SkeletonRows } from "@/components/ui/Skeleton";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { usePagedFilters } from "@/hooks/pagedFilters";
 import { addDays, createdDay, dayKey, monthStartBefore } from "@/components/growth/frameDates";
+import { metaKeep, type MetaRow } from "@/components/growth/linkMetrics";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { IfDateInput } from "@/components/ui/ifDateInput";
-
-export const NOT_WIRED = "not wired";
 
 export type LinksVariant = "TRACKING" | "FREETRIAL";
 const VARIANT_TEXT: Record<LinksVariant, { create: string; search: string; name: string }> = {
@@ -150,9 +149,9 @@ const NAME_EDGE_BASE = "after:pointer-events-none after:absolute after:inset-0 a
   + "before:pointer-events-none before:absolute before:inset-y-0 before:left-full before:w-6 before:bg-linear-to-r before:to-transparent before:content-['']";
 const NAME_EDGE_HEAD = cn(NAME_EDGE_BASE, "before:from-panel");
 const NAME_EDGE = cn(NAME_EDGE_BASE, "before:from-hb-bg");
-export const FIT_PAD = "px-3";
-const FIT_NAME = 200;
-const FIT_ACTIONS = 160;
+export const FIT_PAD = "px-[18px]";
+const FIT_NAME = 271;
+const FIT_ACTIONS = 196;
 export const OFF = "disabled:opacity-50 disabled:cursor-not-allowed";
 
 export const LEAD = "pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg";
@@ -176,16 +175,10 @@ export function FilterSelect({ label, icon, options, value, onChange }: {
   );
 }
 
-type MetaRow = { link_source?: string | null; tags?: string[] | null };
-
 export function useMetaFilter() {
   const [source, setSource] = useState("");
   const [tag, setTag] = useState("");
   return { source, setSource, tag, setTag, keep: (l: MetaRow) => metaKeep(l, source, tag) };
-}
-
-function metaKeep(l: MetaRow, source: string, tag: string): boolean {
-  return (!source || l.link_source === source) && (!tag || (l.tags ?? []).includes(tag));
 }
 
 export function CreatorFilter({
@@ -227,7 +220,7 @@ function CreatorDot({ account }: { account: AccountMeta }) {
   );
 }
 
-export function Switch({ label, on, onChange }: { label: string; on: boolean; onChange?: (on: boolean) => void }) {
+export function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
     <span className="mb-4 flex items-center gap-1.5 text-base">
       <span aria-hidden>{label}</span>
@@ -236,13 +229,10 @@ export function Switch({ label, on, onChange }: { label: string; on: boolean; on
         role="switch"
         aria-checked={on}
         aria-label={label}
-        disabled={!onChange}
-        title={onChange ? undefined : NOT_WIRED}
-        onClick={() => onChange?.(!on)}
+        onClick={() => onChange(!on)}
         className={cn(
           "relative h-[22px] w-10 shrink-0 rounded-full transition-colors",
           on ? "bg-cta" : "bg-[#3a3a3a] [html[data-theme=light]_&]:bg-[#e6e6e6]",
-          OFF,
         )}
       >
         <span className={cn("absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white transition-[left]", on ? "left-5" : "left-[2px]")} />
@@ -279,13 +269,14 @@ function DateCreated({ from, to, onRange, tz }: {
     <div
       role="group"
       aria-label="Date created"
-      className={cn(HbFilterLg, "mb-4 flex w-[424px] max-w-full items-center gap-2")}
+      className={cn(HbFilterLg, "mb-4 inline-flex w-[424px] max-w-full items-center gap-1.5 focus-within:border-accent")}
     >
-      <Calendar size={20} aria-hidden className="shrink-0 text-fg" />
-      <span className="text-fg whitespace-nowrap">Date created</span>
+      <Calendar size={16} aria-hidden className="shrink-0 text-fg-dim" />
+      <span className="text-sm text-fg-dim whitespace-nowrap">Date created</span>
       <IfDateInput
         type="date"
         aria-label="Start date"
+        placeholder="Start date"
         value={from}
         max={to || undefined}
         onChange={(e) => onRange(e.target.value, to)}
@@ -296,6 +287,7 @@ function DateCreated({ from, to, onRange, tz }: {
       <IfDateInput
         type="date"
         aria-label="End date"
+        placeholder="End date"
         value={to}
         min={from || undefined}
         onChange={(e) => onRange(from, e.target.value)}
@@ -330,9 +322,12 @@ export function AttributionTip() {
       <MessageSquareWarning size={16} aria-hidden className="shrink-0 fill-fg text-panel" />
       <span>
         <span>Each fan&apos;s spending is always attributed to the last free trial link, tracking link or promotion campaign that has been clicked by the fan.</span>
-        <button type="button" disabled title={NOT_WIRED} className={cn("ml-2 text-sm text-cta", OFF)}>
+        <IfLearn
+          className="ml-2 text-sm text-cta"
+          tip="Each fan's spending is credited to the most recent free trial link, tracking link, or promotion campaign they clicked. Earlier links the same fan clicked do not get credit once a newer link is clicked."
+        >
           Learn more
-        </button>
+        </IfLearn>
       </span>
     </div>
   );
@@ -581,8 +576,8 @@ export default function LinksListFrame<T>({
   const pages = Math.max(1, Math.ceil(rows.length / f.pageSize));
   const current = Math.min(f.page, pages);
   const shown = rows.slice((current - 1) * f.pageSize, current * f.pageSize);
-  const span = columns.length + 3;
   const sel = selection;
+  const span = columns.length + (sel ? 3 : 2);
   const pageKeys = sel ? shown.filter(sel.canSelect).map(rowKey) : [];
   const pagePicked = pageKeys.length > 0 && pageKeys.every((k) => sel!.selected.includes(k));
   const pickPage = (on: boolean) => sel?.onChange(on
@@ -614,12 +609,14 @@ export default function LinksListFrame<T>({
   }, [phone, columns.length, shown.length]);
   const pingLeft = scrollEdge.left;
   const pingRight = scrollEdge.right;
-  const rowBox = (r: T) => (sel && sel.canSelect(r) ? (
-    <input type="checkbox" aria-label={`Select ${rowName(r)}`} checked={sel.selected.includes(rowKey(r))}
-      onChange={(e) => pick(rowKey(r), e.target.checked)} />
-  ) : (
-    <input type="checkbox" disabled title={sel ? notOnPlatformTitle(platform) : NOT_WIRED} aria-label={`Select ${rowName(r)}`} />
-  ));
+  const rowBox = sel
+    ? (r: T) => (sel.canSelect(r) ? (
+      <input type="checkbox" aria-label={`Select ${rowName(r)}`} checked={sel.selected.includes(rowKey(r))}
+        onChange={(e) => pick(rowKey(r), e.target.checked)} />
+    ) : (
+      <input type="checkbox" disabled title={notOnPlatformTitle(platform)} aria-label={`Select ${rowName(r)}`} />
+    ))
+    : undefined;
 
   return (
     <div>
@@ -683,13 +680,13 @@ export default function LinksListFrame<T>({
           <table aria-label="Links list" className={cn(HB_TABLE.table, "min-w-[1000px] table-fixed")}>
             <thead className="sticky top-0 z-10">
               <tr>
-                <th className={cn(TH, "w-12 md:sticky left-0 md:z-20")}>
-                  {sel ? (
+                {sel && (
+                  <th className={cn(TH, "w-12 md:sticky left-0 md:z-20")}>
                     <input type="checkbox" aria-label="Select all" checked={pagePicked} disabled={pageKeys.length === 0}
                       onChange={(e) => pickPage(e.target.checked)} />
-                  ) : <input type="checkbox" disabled title={NOT_WIRED} aria-label="Select all" />}
-                </th>
-                <th className={cn(TH, pingLeft && NAME_EDGE_HEAD, "md:sticky left-12 md:z-20")} style={{ width: FIT_NAME }}>{text.name}</th>
+                  </th>
+                )}
+                <th className={cn(TH, pingLeft && NAME_EDGE_HEAD, sel ? "md:sticky left-12" : "md:sticky left-0", "md:z-20")} style={{ width: FIT_NAME }}>{text.name}</th>
                 {columns.map((c) => (
                   <th key={c.title} className={cn(TH, FIT_PAD)} style={{ width: c.width }}>
                     {c.tip ? <TipHead title={c.title} tip={c.tip} /> : c.title}
@@ -707,8 +704,8 @@ export default function LinksListFrame<T>({
                 <tr><td colSpan={span} className="h-[250px]"><EmptyState kind="search" text="No data" /></td></tr>
               ) : shown.map((r) => (
                 <FrameRows key={rowKey(r)} span={span} more={expanded?.(r)}>
-                  <td className={cn(TD, STICKY_TD, "md:sticky left-0 md:z-[1] overflow-visible")}>{rowBox(r)}</td>
-                  <td className={cn(TD, STICKY_TD, pingLeft && NAME_EDGE, "md:sticky left-12 md:z-[1] overflow-visible")}>{nameCell(r)}</td>
+                  {rowBox && <td className={cn(TD, STICKY_TD, "md:sticky left-0 md:z-[1] overflow-visible")}>{rowBox(r)}</td>}
+                  <td className={cn(TD, STICKY_TD, pingLeft && NAME_EDGE, sel ? "md:sticky left-12" : "md:sticky left-0", "md:z-[1] overflow-visible")}>{nameCell(r)}</td>
                   {columns.map((c) => (
                     <td key={c.title} className={cn(TD, FIT_PAD, "tabular-nums")} title={c.hint?.(r)} data-metric={c.title}>
                       {c.cell(r)}
@@ -742,7 +739,7 @@ function PhoneCards<T>({ rows, loading, sessionGone, platform, rowKey, nameCell,
   nameCell: (row: T) => ReactNode;
   actions: (row: T) => ReactNode;
   expanded?: (row: T) => ReactNode;
-  rowBox: (row: T) => ReactNode;
+  rowBox?: (row: T) => ReactNode;
   metrics: Array<FrameCol<T>>;
 }) {
   if (loading) {
@@ -758,7 +755,7 @@ function PhoneCards<T>({ rows, loading, sessionGone, platform, rowKey, nameCell,
         return (
           <li key={rowKey(r)} className="flex flex-col gap-3 rounded-lg bg-panel p-3">
             <div className="flex items-start gap-3">
-              <span className="pt-0.5">{rowBox(r)}</span>
+              {rowBox && <span className="pt-0.5">{rowBox(r)}</span>}
               <div className="min-w-0 flex-1">{nameCell(r)}</div>
             </div>
             {metrics.length > 0 && (

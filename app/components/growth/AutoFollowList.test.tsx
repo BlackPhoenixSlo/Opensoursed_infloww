@@ -4,6 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+vi.mock("@/hooks/useAccounts", () => ({
+  useActiveAccounts: () => ACCOUNTS,
+  useAccounts: () => ({ data: ACCOUNTS, isLoading: false }),
+}));
+
 vi.mock("@/lib/relay", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/relay")>();
   return {
@@ -16,8 +21,15 @@ vi.mock("@/lib/relay", async (importOriginal) => {
   };
 });
 
-import AutoFollowList, { formatFollowedAt } from "@/components/growth/AutoFollowList";
+vi.mock("@/lib/appliedSettings", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/appliedSettings")>(),
+  useReportTimeZone: () => "Pacific/Kiritimati",
+}));
+
+import AutoFollowList, { AutoFollowDetails, AutoFollowPage, formatFollowedAt } from "@/components/growth/AutoFollowList";
 import { relay, type AccountMeta } from "@/lib/relay";
+import { toLocalIso } from "@/lib/dateRange";
+import { browserTimeZone } from "@/lib/shiftsClock";
 
 const relayGet = relay.get as unknown as Mock;
 const relayPost = relay.post as unknown as Mock;
@@ -127,15 +139,20 @@ describe("AutoFollowList", () => {
     await screen.findByTestId("af-row-a2");
     expect(screen.getByText("Creator:")).toBeTruthy();
     expect(screen.getByText("Auto-follow:")).toBeTruthy();
+    const creatorBox = screen.getByRole("combobox", { name: "Creator" });
+    expect(creatorBox.textContent).toContain("Search Creator name");
+    fireEvent.click(creatorBox);
+    expect(screen.getByPlaceholderText("Search Creator name")).toBeTruthy();
+    fireEvent.click(creatorBox);
     choose(screen.getByRole("combobox", { name: "Auto-follow" }), "On");
     expect(screen.queryByTestId("af-row-a2")).toBeNull();
     expect(screen.getByTestId("af-row-a1")).toBeTruthy();
-    choose(screen.getByRole("combobox", { name: "Creator" }), "Bella");
+    choose(creatorBox, "Bella");
     expect(screen.getByText("No data")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(screen.getByTestId("af-row-a1")).toBeTruthy();
     expect(screen.getByTestId("af-row-a2")).toBeTruthy();
-    expect(screen.getByRole("combobox", { name: "Creator" }).textContent).toContain("Search Creator name");
+    expect(creatorBox.textContent).toContain("Search Creator name");
     expect(screen.getByRole("combobox", { name: "Auto-follow" }).textContent).toContain("All");
   });
 
@@ -206,20 +223,49 @@ describe("AutoFollowList", () => {
       "/admin/automation-rules/switch", { account_id: "fs", kind: "auto_follow", enable: true }, { cellAccountId: "fs" }));
   });
 
-  it("a row click opens the details view of the fans followed, sortable", async () => {
+  it("a row click opens the details view with creator card, period tabs, icon chat link, and footer count", async () => {
     mount();
     fireEvent.click(await screen.findByTestId("af-row-a1"));
     await waitFor(() => expect(screen.getByText("Rob")).toBeTruthy());
     expect(screen.getByText("Details")).toBeTruthy();
+    expect(screen.getByText("Alice")).toBeTruthy();
+    expect(screen.getByText("Last auto-follow:")).toBeTruthy();
+    expect(screen.getByText(formatFollowedAt("2026-10-18T09:05:00"))).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Follow history" })).toBeTruthy();
+    const tabs = screen.getByRole("radiogroup", { name: "Follow history period" });
+    for (const label of ["Total", "Today", "Yesterday", "7 days", "30 days"]) {
+      expect(within(tabs).getByRole("radio", { name: label })).toBeTruthy();
+    }
+    expect(within(tabs).getByRole("radio", { name: "Total" }).getAttribute("aria-checked")).toBe("true");
     for (const h of ["Fans name", "Total spend", "Expiry date", "Follow date", "Actions"]) {
       expect(screen.getByRole("columnheader", { name: new RegExp(h) })).toBeTruthy();
     }
     expect(screen.getByText("$123")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Chat" }).getAttribute("href"))
-      .toBe("/messages-pro/a1/777");
+    const chatLink = screen.getByRole("link", { name: "Chat with Rob" });
+    expect(chatLink.getAttribute("href")).toBe("/messages-pro/a1/777");
+    expect(chatLink.textContent).toBe("");
+    expect(chatLink.querySelector("svg")).toBeTruthy();
+    expect(screen.getByText("Followed: 1 fans")).toBeTruthy();
+
     const first = String(relayGet.mock.calls.find((c) => String(c[0]).startsWith("/admin/auto-follow/records"))![0]);
     expect(first).toContain("account_id=a1");
     expect(first).toContain("sort=followed_at");
+
+    fireEvent.click(within(tabs).getByRole("radio", { name: "7 days" }));
+    await waitFor(() => expect(relayGet.mock.calls.some((c) =>
+      String(c[0]).startsWith("/admin/auto-follow/records") &&
+      String(c[0]).includes("start=") && String(c[0]).includes("end="))).toBe(true));
+    const startInput = screen.getByLabelText("Start date") as HTMLInputElement;
+    const endInput = screen.getByLabelText("End date") as HTMLInputElement;
+    expect(startInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(endInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    fireEvent.click(within(tabs).getByRole("radio", { name: "Total" }));
+    expect(startInput.value).toBe("");
+    expect(endInput.value).toBe("");
+
+    fireEvent.change(startInput, { target: { value: "2026-10-01" } });
+    expect(within(tabs).getByRole("radio", { name: "Total" }).getAttribute("aria-checked")).toBe("false");
 
     fireEvent.click(screen.getByRole("button", { name: /Total spend/ }));
     await waitFor(() => expect(relayGet.mock.calls.some((c) =>
@@ -227,6 +273,40 @@ describe("AutoFollowList", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Auto-Follow" }));
     expect(await screen.findByTestId("af-row-a1")).toBeTruthy();
+  });
+
+  it("shows a dash for Last auto-follow when the creator has no follow history", async () => {
+    relayGet.mockImplementation((path: string) => {
+      const p = String(path);
+      if (p.startsWith("/admin/auto-follow/stats")) return Promise.resolve(STATS);
+      if (p.startsWith("/admin/auto-follow/records")) return Promise.resolve({ total: 0, rows: [] });
+      return Promise.resolve({});
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <AutoFollowDetails account={ACCOUNTS[1]} stats={STATS.rows[1]} onBack={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("Bella")).toBeTruthy();
+    expect(screen.getByText("Last auto-follow:")).toBeTruthy();
+    expect(screen.getByText("-")).toBeTruthy();
+    expect(await screen.findByText("Followed: 0 fans")).toBeTruthy();
+  });
+
+  it("Details reads its period in the browser's zone, like the list's Today/Yesterday, not the report zone", async () => {
+    render(
+      <QueryClientProvider client={client}>
+        <AutoFollowDetails account={ACCOUNTS[0]} stats={STATS.rows[0]} onBack={() => {}} />
+      </QueryClientProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-10-01" } });
+    const want = new URLSearchParams({ start: toLocalIso("2026-10-01", false, browserTimeZone())! }).toString();
+    await waitFor(() => expect(relayGet.mock.calls.some((c) => String(c[0]).includes(want))).toBe(true));
+  });
+
+  it("AutoFollowPage renders Auto-Follow as its page header title", () => {
+    render(<QueryClientProvider client={client}><AutoFollowPage /></QueryClientProvider>);
+    expect(screen.getByRole("heading", { name: "Auto-Follow" })).toBeTruthy();
   });
 
   it("renders PartialCells and shows em-dash + disabled switch for rows missing from partial stats", async () => {

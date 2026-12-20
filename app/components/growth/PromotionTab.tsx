@@ -14,8 +14,9 @@ import {
   usePromotions, useCreatePromotion, useDeletePromotion, useFinishPromotion, useOfMe, useSetPromoAutoReactivate,
   type PromoCampaign, type PromoCreated,
 } from "@/hooks/useGrowth";
-import { NOT_WIRED, Unreachable, unreachableText } from "@/components/growth/LinksListFrame";
+import { Unreachable, unreachableText } from "@/components/growth/LinksListFrame";
 import { usePagedFilters } from "@/hooks/pagedFilters";
+import { useReportTimeZone } from "@/lib/appliedSettings";
 import PromoListRow from "@/components/growth/PromoListRow";
 import PromoReactivateCard from "@/components/growth/PromoReactivateCard";
 import SubscriptionBundles from "@/components/growth/SubscriptionBundles";
@@ -52,14 +53,16 @@ const RECREATE_LIMITS = [{ value: NO_LIMIT, label: "No limit" }, ...Array.from({
 })];
 const isTrial = (c: PromoCampaign) => c.discount_percent === 100;
 const PAGE_SIZE = 10;
-function formatUpdatedOn(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
-}
 
 const TITLE = "text-[16px] font-semibold text-fg";
+
+function formatUpdatedOn(iso: string | null | undefined, fallbackMs: number, timeZone: string | null): string {
+  const d = iso ? new Date(iso) : fallbackMs ? new Date(fallbackMs) : null;
+  if (!d || Number.isNaN(d.getTime())) return DASH;
+  return d.toLocaleString("en-US", {
+    month: "short", day: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: timeZone ?? undefined,
+  });
+}
 
 function Revenue({ m }: { m: PromoCampaign["metrics"] }) {
   const rev = m?.earnings_net_cents ?? null;
@@ -87,8 +90,7 @@ function Tips() {
         <li>Campaign insights are available for up to 10,000 of the most recent promotion campaigns created within the past 365 days</li>
         <li>
           Each fan&apos;s spending is always attributed to the last free trial link, tracking link or promotion campaign
-          that has been clicked by the fan.{" "}
-          <button type="button" disabled title={NOT_WIRED} className="text-cta disabled:cursor-not-allowed">Learn more</button>
+          that has been clicked by the fan.
         </li>
       </ul>
     </div>
@@ -103,6 +105,7 @@ export const realPromoLead = (platform: string) => `Creates a real ${platform} p
 export default function PromotionTab({ accountId, creatorsLoading = false }: { accountId: string | null; creatorsLoading?: boolean }) {
   const platform = copyPlatformName(useAccountPlatform(accountId));
   const promosQ = usePromotions(accountId);
+  const reportTz = useReportTimeZone(accountId);
   const deleteM = useDeletePromotion(accountId);
   const finishM = useFinishPromotion(accountId);
   const reactM = useSetPromoAutoReactivate(accountId);
@@ -172,11 +175,11 @@ export default function PromotionTab({ accountId, creatorsLoading = false }: { a
           <h2 className={TITLE}>Campaign insights</h2>
           <div className="flex flex-wrap items-center gap-4">
             {promosQ.data && (
-              <span data-metrics-updated className="text-[12px] text-fg-dim">
-                {formatUpdatedOn(promosQ.data.metrics_updated_at)
-                  ? `Data updated on ${formatUpdatedOn(promosQ.data.metrics_updated_at)}`
-                  : `Revenue ${updatedAgo(promosQ.data.metrics_updated_at).replace(/^U/, "u")}`}
-                {promosQ.data.metrics_refreshing && " · refreshing…"}
+              <span className="inline-flex items-center gap-2 text-[12px] text-fg-dim">
+                <span data-data-updated>Data updated on {formatUpdatedOn(promosQ.data.metrics_updated_at, promosQ.dataUpdatedAt, reportTz)}</span>
+                <IfButton variant="link" className="h-auto text-[12px]" onClick={() => void promosQ.refetch()} disabled={promosQ.isFetching}>
+                  Sync
+                </IfButton>
               </span>
             )}
             <IfSwitch aria-label="Show expired" label="Show expired" checked={showExpired}
@@ -196,7 +199,7 @@ export default function PromotionTab({ accountId, creatorsLoading = false }: { a
                 <th className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>Promo</th>
                 <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, "w-[140px]")}>Claims</th>
                 <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, "w-[180px]")}>Revenue</th>
-                <th className={cn(IF_TABLE.th, IF_TABLE.fixedRightHead, "w-[180px] bg-bg-elev-2")}>Actions</th>
+                <th className={cn(IF_TABLE.th, IF_TABLE.fixedRightHead, "w-[250px] bg-bg-elev-2")}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -253,7 +256,7 @@ export default function PromotionTab({ accountId, creatorsLoading = false }: { a
                       </td>
                       <td className={cn(IF_TABLE.td, "tabular-nums")}>{claimsText(c.subscriber_count, c.subscribe_counts)}</td>
                       <td className={IF_TABLE.td}><Revenue m={c.metrics} /></td>
-                      <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight, "w-[180px]")}>
+                      <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight, "w-[250px]")}>
                         <div className="flex items-center gap-4">
                           <IfButton variant="link" onClick={() => setDetails(details === key ? null : key)}>
                             {details === key ? "Hide" : "Details"}
@@ -284,20 +287,15 @@ export default function PromotionTab({ accountId, creatorsLoading = false }: { a
           </table>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-[13px] text-fg-dim">
-            Total: {shown.length} {shown.length === 1 ? "record" : "records"}
+          <IfPager total={shown.length} noun={shown.length === 1 ? "record" : "records"} page={current} size={PAGE_SIZE} onPage={setPage} />
+          <span className="text-[12px] text-fg-dim">
+            {promosQ.data && (
+              <span data-metrics-updated>Revenue {updatedAgo(promosQ.data.metrics_updated_at).replace(/^U/, "u")}
+                {promosQ.data.metrics_refreshing && " · refreshing…"}</span>
+            )}
+            {finishM.error && <span className="ml-2 text-err">{ofErrorMessage(finishM.error) ?? finishM.error.message}</span>}
+            {deleteM.error && <span className="ml-2 text-err" role="alert">{ofErrorMessage(deleteM.error) ?? deleteM.error.message}</span>}
           </span>
-          <div className="flex flex-wrap items-center gap-3">
-            {shown.length > PAGE_SIZE && (
-              <IfPager total={shown.length} noun={shown.length === 1 ? "record" : "records"} page={current} size={PAGE_SIZE} onPage={setPage} />
-            )}
-            {(finishM.error || deleteM.error) && (
-              <span className="text-[12px] text-err" role="alert">
-                {finishM.error && (ofErrorMessage(finishM.error) ?? finishM.error.message)}
-                {deleteM.error && ` ${ofErrorMessage(deleteM.error) ?? deleteM.error.message}`}
-              </span>
-            )}
-          </div>
         </div>
       </section>
 
@@ -442,7 +440,7 @@ function CreatePromotionModal({ accountId, kept, onClose, onCreated }: {
   return (
     <IfModal
       title="Create promotion"
-      width={520}
+      width={480}
       onClose={onClose}
       footer={(
         <>
@@ -454,14 +452,14 @@ function CreatePromotionModal({ accountId, kept, onClose, onCreated }: {
       )}
     >
       <div className="flex flex-col gap-5">
+        <Row label="User type">
+          <IfSelect aria-label="User type" value={form.audience} options={AUDIENCES} onChange={(audience) => set({ audience })} className="w-full" />
+        </Row>
         <Row label="Name" htmlFor="promo-new-name">
           <span className="flex items-center gap-2">
             <IfInput id="promo-new-name" className="flex-1" value={name} onChange={(e) => dispatch({ type: "name", value: e.target.value })} placeholder="e.g. Summer free week" />
             <ExtraTag />
           </span>
-        </Row>
-        <Row label="User type">
-          <IfSelect aria-label="User type" value={form.audience} options={AUDIENCES} onChange={(audience) => set({ audience })} className="w-full" />
         </Row>
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-2 text-[14px] text-fg">Promotion type</legend>

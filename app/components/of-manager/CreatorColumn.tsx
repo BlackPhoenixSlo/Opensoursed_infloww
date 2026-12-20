@@ -44,12 +44,16 @@ export type AllPick = { on: boolean; pick: () => void; variant?: "menu" | "row" 
 
 export type S4SMark = { optedIn: boolean; pending: number };
 
+export type CreatorGroups = { tags: string[]; value: string; pick: (tag: string) => void };
+
 export function CreatorColumn(props: {
   accounts: AccountMeta[];
   onPicked?: () => void;
   value?: string | null;
   onChange?: (accountId: string) => void;
   all?: AllPick;
+  groups?: CreatorGroups;
+  headerMenu?: boolean;
   watchers?: WatcherAccount[];
   className?: string;
   variant?: "s4s";
@@ -80,13 +84,14 @@ function ScopedColumn({ accounts, onPicked, className }: {
   );
 }
 
-function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManager = false, className, variant, marks, notes, chips }: {
+function ColumnBody({ accounts, value, onChange, all, watchers, groups, headerMenu = false, ofManager = false, className, variant, marks, notes, chips }: {
   accounts: AccountMeta[];
   value?: string | null;
   onChange: (accountId: string) => void;
   all?: AllPick;
   watchers?: WatcherAccount[];
-  groups?: { tags: string[]; value: string; pick: (tag: string) => void };
+  groups?: CreatorGroups;
+  headerMenu?: boolean;
   ofManager?: boolean;
   className?: string;
   variant?: "s4s";
@@ -138,6 +143,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     if (e.target === searchRef.current && e.key === "ArrowUp") return;
+    if (menuRef.current?.contains(e.target as Node)) return;
     const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>('[data-testid="of-creator-row"]') ?? []);
     const i = rows.indexOf(document.activeElement as HTMLElement);
     const next = e.key === "ArrowDown" ? Math.min(i + 1, rows.length - 1) : i - 1;
@@ -145,15 +151,25 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
     if (next >= 0) rows[next]?.focus();
     else if (i === 0) searchRef.current?.focus();
   };
+  const clearSearch = () => {
+    setQuery("");
+    setFilter("");
+  };
   const allLabel = "All creators";
-  const reset = all ? { on: all.on, pick: all.pick, label: allLabel }
-    : groups?.tags.length ? { on: !groups.value, pick: () => groups.pick(""), label: "All tags" } : null;
-  const menu = s4s || collapsed ? null : reset;
+  const headerMenuLabel = "All Creators";
+  const reset = all
+    ? { on: all.on, pick: all.pick, label: allLabel }
+    : groups?.tags.length
+      ? { on: !groups.value, pick: () => { clearSearch(); groups.pick(""); }, label: ofManager ? "All tags" : headerMenuLabel }
+      : (headerMenu || s4s)
+        ? { on: !groups?.value && !query, pick: () => { groups?.pick(""); clearSearch(); }, label: headerMenuLabel }
+        : null;
+  const menu = collapsed ? null : reset;
   const q = filter.trim().toLowerCase();
   const shown = q ? accounts.filter((a) => (a.nickname || a.id).toLowerCase().includes(q)) : accounts;
   const shownWatchers = (watchers ?? []).filter((w) => !q || (w.nickname || w.name || w.id).toLowerCase().includes(q));
   const toggleCollapsed = () => {
-    if (!collapsed) { setQuery(""); setFilter(""); }
+    if (!collapsed) clearSearch();
     setCollapsed(!collapsed);
   };
   const refresh = () => {
@@ -165,7 +181,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
     <aside
       ref={asideRef}
       className={cn(
-        "ofm hidden lg:flex w-48 shrink-0 h-chat flex-col bg-[var(--ofm-col)] text-[var(--ofm-fg)]",
+        "ofm hidden lg:flex w-48 shrink-0 h-chat flex-col bg-[var(--ofm-col)] text-[var(--ofm-fg)] transition-[width] duration-200 ease-linear",
         s4s && "w-[300px]",
         className,
         collapsed && "w-[70px]",
@@ -232,18 +248,18 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
           </span>
         </button>
       )}
-      {(all?.variant ?? "menu") === "menu" && menu && <div className="relative" ref={menuRef}>
+      {(all?.variant ?? "menu") === "menu" && menu && <div className="relative mb-2" ref={menuRef}>
         <button
           type="button"
           onClick={() => setMenuOpen((v) => !v)}
           aria-expanded={menuOpen}
-          className="w-full h-16 flex items-center justify-between px-4 text-sm text-[var(--ofm-blue)]"
+          className="w-full h-8 flex items-center justify-between px-4 text-sm text-[var(--ofm-blue)]"
         >
           <span className="truncate">{groups?.value || menu.label}</span>
           <ChevronDown aria-hidden className="w-3 h-3 shrink-0 text-[#8c8c8c]" />
         </button>
         {menuOpen && (
-          <div className="absolute left-4 right-4 top-14 z-10 max-h-72 overflow-y-auto rounded border border-[var(--ofm-line)] bg-[var(--ofm-col)] shadow-lg py-1">
+          <div className="absolute left-4 right-4 top-9 z-10 max-h-72 overflow-y-auto rounded border border-[var(--ofm-line)] bg-[var(--ofm-col)] shadow-lg py-1">
             <button
               type="button"
               className={cn("w-full text-left px-3 h-9 text-sm hover:bg-[var(--ofm-hover)]", menu.on && "text-[var(--ofm-blue)]")}
@@ -251,16 +267,27 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
             >
               {menu.label}
             </button>
-            {groups?.tags.map((t) => (
-              <button
-                key={t}
-                type="button"
-                className={cn("w-full text-left px-3 h-9 text-sm truncate hover:bg-[var(--ofm-hover)]", groups.value === t && "text-[var(--ofm-blue)]")}
-                onClick={() => { setMenuOpen(false); groups.pick(t); }}
-              >
-                {t}
-              </button>
-            ))}
+            {groups?.tags.length
+              ? groups.tags.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={cn("w-full text-left px-3 h-9 text-sm truncate hover:bg-[var(--ofm-hover)]", groups.value === t && "text-[var(--ofm-blue)]")}
+                    onClick={() => { setMenuOpen(false); clearSearch(); groups.pick(t); }}
+                  >
+                    {t}
+                  </button>
+                ))
+              : (headerMenu || s4s) && accounts.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    className={cn("w-full text-left px-3 h-9 text-sm truncate hover:bg-[var(--ofm-hover)]", value === a.id && "text-[var(--ofm-blue)]")}
+                    onClick={() => { setMenuOpen(false); clearSearch(); onChange(a.id); }}
+                  >
+                    {a.nickname || a.id}
+                  </button>
+                ))}
           </div>
         )}
       </div>}
@@ -383,7 +410,13 @@ function CreatorRow({ account, active, unread, note, chip, onPick, collapsed = f
         active ? "bg-[var(--ofm-active)]" : "hover:bg-[var(--ofm-hover)]",
       )}
     >
-      <span className="relative w-9 h-9 shrink-0">
+      <span
+        data-testid="of-creator-avatar"
+        className={cn(
+          "relative shrink-0",
+          collapsed && active ? "ring-[3px] ring-[#3467ff] rounded-lg p-[2px]" : "w-9 h-9",
+        )}
+      >
         <span className="block w-9 h-9 rounded overflow-hidden">
           <AccountAvatarPicture account={account} letters={1} initialClassName="text-sm font-semibold" sizePx={36} />
         </span>

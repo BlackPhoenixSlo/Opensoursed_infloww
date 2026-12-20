@@ -8,7 +8,6 @@ import type { FanVaultHistoryResp } from "@/hooks/useFanVaultHistory";
 import { makeTestQueryClient, renderWithProviders, settled } from "@/test-utils";
 import { observerStub, relayGet, relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { VaultPicker } from "./VaultPicker";
-import { NOT_WIRED } from "./NotWired";
 import { SUMMARY_WAIT_MS } from "@/hooks/vaultRefresh";
 
 vi.mock("@/lib/relay", async (orig) =>
@@ -383,23 +382,10 @@ describe("VaultPicker cards with a Fan in scope", () => {
     expect(requestedPaths()).toHaveLength(requests);
   });
 
-  it("puts a disabled \"not wired\" unsend on the cards already sent to this Fan only", async () => {
-    const user = userEvent.setup();
+  it("omits the dead unsend button on cards already sent to this Fan", async () => {
     renderPicker(42);
     await waitFor(() => expect(greyedTitles()).toHaveLength(2));
-
-    const unsends = screen.getAllByRole("button", { name: "Unsend" });
-    expect(unsends.map((u) => u.closest("button")!.title)).toEqual([
-      expect.stringMatching(/^photo · 7001 · /),
-      expect.stringMatching(/^video · 7002 · /),
-      expect.stringMatching(/^video · 7003 · /),
-    ]);
-    for (const u of unsends) {
-      expect(u).toHaveAttribute("aria-disabled", "true");
-      expect(u).toHaveAttribute("title", `not wired: ${NOT_WIRED.vaultUnsend}`);
-    }
-    await user.click(unsends[0]);
-    expect(screen.getByText("No items selected")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Unsend" })).toEqual([]);
   });
 });
 

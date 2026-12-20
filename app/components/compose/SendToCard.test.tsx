@@ -38,6 +38,13 @@ describe("SendToCard", () => {
     expect(col("Exclude").getByRole("checkbox", { name: /^Following/ })).not.toBeChecked();
   });
 
+  it("lays Include and Exclude side by side from sm up", () => {
+    mount();
+    const grid = screen.getByRole("group", { name: "Include" }).parentElement!;
+    expect(grid).toHaveClass("grid-cols-1", "sm:grid-cols-2");
+    expect(grid).toContainElement(screen.getByRole("group", { name: "Exclude" }));
+  });
+
   it.each([
     ["Include", "ren", ["Renew On"], ["VIP", "All fans", "Following"]],
     ["Include", "FOLL", ["Following"], ["VIP", "Renew On", "All fans"]],
@@ -100,5 +107,13 @@ describe("SendToCard", () => {
     expect(col("Exclude").getByRole("checkbox", { name: /^Following/ })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: /^VIP/ })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /^Whales/ })).toBeNull();
+  });
+
+  it("systemExcludes false hides All fans and Following under Exclude only", () => {
+    mount({ systemExcludes: false });
+    expect(col("Include").getByRole("checkbox", { name: /^All fans/ })).toBeInTheDocument();
+    expect(col("Exclude").queryByRole("checkbox", { name: /^All fans/ })).toBeNull();
+    expect(col("Exclude").queryByRole("checkbox", { name: /^Following/ })).toBeNull();
+    expect(col("Exclude").getByRole("checkbox", { name: /^VIP/ })).toBeInTheDocument();
   });
 });

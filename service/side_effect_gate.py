@@ -392,6 +392,9 @@ def _broadcast_branch(args: Mapping[str, Any], audience_policy: AudiencePolicy |
                 if k not in ("included_users", "fan_ids", "user_ids", "excluded_users")}
     elif not (isinstance(lists, (list, tuple)) and len(lists) == 1 and numeric_list_id(lists[0])):
         return _AUDIENCE_LISTS
+    excluded = args.get("excluded_user_lists")
+    if isinstance(excluded, (list, tuple)) and not all(map(numeric_list_id, excluded)):
+        return _AUDIENCE_LISTS
     for branch, keys in _BROADCAST_KEYED:
         if branch not in allowed and any(args.get(k) for k in keys):
             return branch

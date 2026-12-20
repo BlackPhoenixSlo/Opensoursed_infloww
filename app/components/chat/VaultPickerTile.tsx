@@ -12,13 +12,12 @@ import { fmtDuration } from "@/lib/format";
 import { VAULT_TILE_CSS_PX, mirrorPosterSrc, proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
 import { cn } from "@/lib/utils";
-import { notWiredTitle } from "./NotWired";
 import { useTileScrubSlot } from "./TileScrubVideo";
 import { aiCaptionFor, VaultAiCaptionOverlay } from "./vaultAiCaption";
 import { VaultGifLoop } from "./VaultGifLoop";
 import {
   VAULT_CARD_CHECK, VAULT_CARD_CHECK_UNDER_INFO, VAULT_CARD_FOOT, VAULT_CARD_GIF, VAULT_CARD_GREYED, VAULT_CARD_INFO,
-  VAULT_CARD_TAG, VAULT_CARD_TAGS, VAULT_CARD_UNSEND, VAULT_SHEET,
+  VAULT_CARD_TAG, VAULT_CARD_TAGS, VAULT_SHEET,
 } from "./vaultPickerSheet";
 import { type usePhotoHover } from "./vaultPickerSelection";
 import { statsLabel } from "./vaultPickerStats";
@@ -297,17 +296,6 @@ export const VaultPickerTile = memo(function VaultPickerTile({
             </>
           )}
           {m.type === "gif" && <span className={VAULT_CARD_GIF}>GIF</span>}
-          {fanEntry && (
-            <span
-              {...cardAction(() => {})}
-              aria-label="Unsend"
-              aria-disabled="true"
-              title={notWiredTitle("vaultUnsend")}
-              className={VAULT_CARD_UNSEND}
-            >
-              ↶
-            </span>
-          )}
         </div>
       )}
       {status && (

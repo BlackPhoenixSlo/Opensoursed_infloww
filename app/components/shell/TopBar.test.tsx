@@ -6,7 +6,9 @@ vi.mock("@/components/settings/ChatTogglesSection", () => ({ default: () => null
 
 import { jsonRes, renderWithProviders } from "@/test-utils";
 import { ScopeProvider } from "@/contexts/ScopeContext";
-import { TimeZoneLabel } from "@/components/shell/TopBar";
+import { TimeZoneLabel, useSfwShortcut } from "@/components/shell/TopBar";
+import { readBlurMode } from "@/hooks/useBlurMode";
+import { render } from "@testing-library/react";
 import PreferencesTab from "@/components/settings/PreferencesTab";
 
 const APPLIED = "/admin/settings/applied";
@@ -93,5 +95,35 @@ describe("TimeZoneLabel", () => {
 
     await waitFor(() => expect(label()).toHaveTextContent("UTC+08:00"));
     expect(appliedCalls()).toHaveLength(2);
+  });
+});
+
+function ShortcutHost() {
+  useSfwShortcut();
+  return <textarea aria-label="composer" />;
+}
+
+describe("SFW shortcut", () => {
+  it.each([
+    ["Cmd", { metaKey: true }],
+    ["Ctrl", { ctrlKey: true }],
+  ])("%s+Shift+S toggles SFW from inside the composer and blocks the default", (_n, mod) => {
+    render(<ShortcutHost />);
+    const box = screen.getByLabelText("composer");
+    box.focus();
+    expect(readBlurMode()).toBe("off");
+    const ev = new KeyboardEvent("keydown", { key: "S", shiftKey: true, bubbles: true, cancelable: true, ...mod });
+    box.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(readBlurMode()).toBe("hover");
+    fireEvent.keyDown(box, { key: "s", shiftKey: true, ...mod });
+    expect(readBlurMode()).toBe("off");
+  });
+
+  it("ignores S without the full chord", () => {
+    render(<ShortcutHost />);
+    fireEvent.keyDown(window, { key: "s", metaKey: true });
+    fireEvent.keyDown(window, { key: "S", shiftKey: true });
+    expect(readBlurMode()).toBe("off");
   });
 });

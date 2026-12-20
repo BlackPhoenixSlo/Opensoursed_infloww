@@ -59,9 +59,11 @@ function DashboardGrid() {
   const shown = DASHBOARD_CARDS.map((c) => c.id).filter(allowed);
   return (
     <>
-      <div data-testid="dashboard-toolbar" className="sticky top-[var(--chrome-top,0px)] z-20 bg-bg py-2 mb-4 flex flex-wrap items-center justify-end gap-3">
-        <DashboardPeriodTabs />
-      </div>
+      {!shown.includes("earnings") && (
+        <div data-testid="dashboard-toolbar" className="sticky top-[var(--chrome-top,0px)] z-20 bg-bg py-2 mb-4 flex flex-wrap items-center justify-end gap-3">
+          <DashboardPeriodTabs />
+        </div>
+      )}
       <CellDownNote className="mb-4" />
       <div data-testid="dashboard-grid" className="grid grid-cols-1 gap-4 md:grid-cols-[240px_minmax(0,1fr)] md:grid-flow-row-dense">
         {shown.map((id) => (

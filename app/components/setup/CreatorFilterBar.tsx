@@ -8,8 +8,6 @@ import { HbFilter } from "@/components/ui/infloww";
 import { PLATFORMS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
-const NOT_WIRED = "not wired";
-
 export interface CreatorFilters {
   q: string;
   platform: string;
@@ -44,7 +42,7 @@ function Filter({ label, width, value, onChange, disabled, children }: {
         value={disabled ? "" : value ?? ""}
         onChange={(e) => onChange?.(e.target.value)}
         disabled={disabled}
-        title={disabled ? NOT_WIRED : undefined}
+        title={disabled ? "Unavailable" : undefined}
         style={{ width }}
         className={cn(BOX, "appearance-none pr-[25px]", valueTone(disabled ? "" : value))}
       >
@@ -121,7 +119,7 @@ function EmployeeFilter({ value, onChange, employees }: {
         }}
         onBlur={() => setTyped(null)}
         disabled={!employees}
-        title={employees ? undefined : NOT_WIRED}
+        title={employees ? undefined : "Unavailable"}
         style={{ width: 104 }}
         className={cn(BOX, "pr-[25px] [&::-webkit-calendar-picker-indicator]:hidden!")}
       />

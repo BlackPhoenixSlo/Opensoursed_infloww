@@ -7,8 +7,8 @@ import {
 import { useDeferredClick } from "@/hooks/useDeferredClick";
 import { filterByQuery, needleOf } from "@/lib/scriptSearch";
 import {
-  ArrowRight, AtSign, ChevronDown, ChevronRight, Coins, FileText, LayoutTemplate, List, ListFilter, MoreHorizontal, Percent, Plus,
-  PlusSquare, Search, Send, Share2, ShoppingBag, StickyNote, Tags, Workflow, type LucideIcon,
+  ArrowRight, AtSign, ChevronDown, ChevronRight, Coins, FileText, List, ListFilter, MoreHorizontal, Percent, Plus,
+  PlusSquare, Search, Send, Share2, ShoppingBag, StickyNote, Workflow, type LucideIcon,
 } from "lucide-react";
 
 import { MediaStrip } from "@/components/settings/MediaStrip";
@@ -25,8 +25,6 @@ import { fmtPrice } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import type { AccountMeta, SavedReply } from "@/lib/relay";
 import { cn } from "@/lib/utils";
-
-export const NOT_WIRED = "not wired";
 
 export const SELECT_CIRCLE =
   "appearance-none shrink-0 h-4 w-4 rounded-full border border-border cursor-pointer checked:border-accent checked:bg-[radial-gradient(white_0_3px,var(--color-accent)_3.5px)] disabled:cursor-not-allowed disabled:opacity-60";
@@ -49,7 +47,7 @@ function MenuButton({
 }: {
   role?: "menuitem" | "menuitemradio";
   label: string;
-  onClick?: () => void;
+  onClick: () => void;
   checked?: boolean;
   close: () => void;
   className?: string;
@@ -60,17 +58,15 @@ function MenuButton({
       type="button"
       role={role}
       aria-checked={radio ? !!checked : undefined}
-      disabled={!onClick}
-      title={onClick ? undefined : NOT_WIRED}
       onClick={() => {
         close();
-        onClick?.();
+        onClick();
       }}
       className={cn(
         MENU_ITEM,
         radio && "gap-2",
         className,
-        onClick ? MENU_HOVER : "text-fg-dim opacity-60 cursor-not-allowed",
+        MENU_HOVER,
         checked && "text-accent",
       )}
     >
@@ -98,10 +94,10 @@ export function MoreMenu({
     setOpen(false);
     triggerRef.current?.focus();
   };
-  const item = (label: string, onClick?: () => void, inset = false) => (
+  const item = (label: string, onClick: () => void, inset = false) => (
     <MenuButton key={label} label={label} onClick={onClick} close={close} className={inset ? "pl-6" : undefined} />
   );
-  const group = (label: string, children: Array<[string, (() => void) | undefined]>) => (
+  const group = (label: string, children: Array<[string, () => void]>) => (
     <div role="group" aria-label={label}>
       <div className="flex h-8 items-center px-3 text-sm text-fg-dim">{label}</div>
       {children.map(([c, fn]) => item(c, fn, true))}
@@ -117,15 +113,15 @@ export function MoreMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="grid h-8 w-8 place-items-center rounded-full bg-accent text-white hover:bg-accent-hover"
+        className="grid h-6 w-6 place-items-center rounded-full bg-accent text-white hover:bg-accent-hover"
       >
-        <Plus size={18} strokeWidth={2.5} aria-hidden />
+        <Plus size={14} strokeWidth={2.5} aria-hidden />
       </button>
       {open && (
         <div role="menu" aria-label="More" className={cn(MENU_PANEL, "right-0 w-52")}>
           {item("Add script", onAddScript)}
           {divider}
-          {group("Add sequence", [["Create new", onAddSequence], ["Use template", undefined], ["Import from tag", undefined]])}
+          {group("Add sequence", [["Create new", onAddSequence]])}
           {item("Add tag", onAddTag)}
           {divider}
           {group("Import", [["From Excel", onImportExcel], ["From other creators", onImportCreators]])}
@@ -203,7 +199,7 @@ export function EntryList({
             {statsRow && (
               <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-dim">
                 <span className="inline-flex items-center gap-1">
-                  {kind === "tag" && <FileText size={11} aria-hidden className="shrink-0" />}
+                  <FileText size={11} aria-hidden className="shrink-0" />
                   {i.count} {i.count === 1 ? "script" : "scripts"}
                 </span>
                 {i.stats && (
@@ -234,12 +230,11 @@ const focusChoice = (panel: HTMLDivElement | null) =>
     ?? panel?.querySelector<HTMLElement>("[role^='menuitem']:not([disabled])"))?.focus();
 
 export function SortPopover<B extends string>({
-  value, options, onChange, onCustomize, align,
+  value, options, onChange, align,
 }: {
   value: { by: B; order: SortOrder };
-  options: ReadonlyArray<{ by: B; label: string; disabled?: boolean }>;
+  options: ReadonlyArray<{ by: B; label: string }>;
   onChange: (value: { by: B; order: SortOrder }) => void;
-  onCustomize?: () => void;
   align: "left" | "right";
 }) {
   const { open, setOpen, ref } = useOutsideClose();
@@ -249,7 +244,7 @@ export function SortPopover<B extends string>({
     triggerRef.current?.focus();
   };
   const label = options.find((o) => o.by === value.by)?.label ?? "";
-  const radio = (text: string, checked: boolean, onClick?: () => void) => (
+  const radio = (text: string, checked: boolean, onClick: () => void) => (
     <MenuButton key={text} role="menuitemradio" label={text} checked={checked} onClick={onClick} close={close} />
   );
   const onBlur = (e: FocusEvent<HTMLDivElement>) => {
@@ -274,11 +269,9 @@ export function SortPopover<B extends string>({
         <div ref={focusChoice} role="menu" aria-label="Sort"
           className={cn(MENU_PANEL, "right-0 w-44", align === "left" && "md:left-0 md:right-auto")}>
           {options.map((o) => radio(o.label, o.by === value.by,
-            o.disabled ? undefined : () => onChange({ by: o.by, order: value.order })))}
+            () => onChange({ by: o.by, order: value.order })))}
           {divider}
           {ORDERS.map(([order, text]) => radio(text, value.order === order, () => onChange({ by: value.by, order })))}
-          {divider}
-          <MenuButton label="Customize order" onClick={onCustomize} close={close} />
         </div>
       )}
     </div>
@@ -375,13 +368,11 @@ export function ShowMore({ left, onClick }: { left: number; onClick: () => void 
 }
 
 export function SequenceEmpty({ onCreate }: { onCreate: () => void }) {
-  const card = (label: string, Icon: LucideIcon, onClick?: () => void) => (
+  const card = (label: string, Icon: LucideIcon, onClick: () => void) => (
     <button
       type="button"
-      disabled={!onClick}
-      title={onClick ? undefined : NOT_WIRED}
       onClick={onClick}
-      className="w-full sm:w-[276px] h-40 sm:h-[234px] flex flex-col items-center justify-center gap-3 rounded-lg bg-bg text-sm text-fg hover:bg-bg-elev-2 disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:bg-bg"
+      className="w-full sm:w-[276px] h-40 sm:h-[234px] flex flex-col items-center justify-center gap-3 rounded-lg bg-bg text-sm text-fg hover:bg-bg-elev-2"
     >
       <Icon size={48} strokeWidth={1.5} aria-hidden className="text-fg-dim" />
       {label}
@@ -396,8 +387,6 @@ export function SequenceEmpty({ onCreate }: { onCreate: () => void }) {
       </p>
       <div className="mt-12 flex flex-wrap justify-center gap-6 sm:gap-[60px]">
         {card("Create new sequence", PlusSquare, onCreate)}
-        {card("Use a template", LayoutTemplate)}
-        {card("Import from tag", Tags)}
       </div>
     </div>
   );
@@ -449,20 +438,20 @@ function ScriptChips({
 export function StatsBox({ stats }: { stats: ScriptStat }) {
   return (
     <div role="group" aria-label="Stats"
-      className="inline-flex items-center gap-2 rounded border border-border px-2 py-0.5 text-xs text-fg-dim">
-      <span aria-label={`Script sends ${stats.sends}`} title="Chat sends of this script" className="inline-flex items-center gap-1">
-        <Send size={12} aria-hidden className="text-warn" />
-        {stats.sends}
+      className="inline-flex items-center gap-3 rounded border border-border px-2.5 py-1 text-xs text-fg-dim">
+      <span aria-label={`Script sends ${stats.sends}`} title="Chat sends of this script" className="inline-flex flex-col items-center gap-0.5 leading-tight">
+        <Send size={13} aria-hidden className="text-warn" />
+        <span>{stats.sends}</span>
       </span>
       {showsSales(stats) && (
         <>
-          <span aria-label={`Buys ${stats.buys}`} className="inline-flex items-center gap-1">
-            <ShoppingBag size={12} aria-hidden />
-            {stats.buys}
+          <span aria-label={`Buys ${stats.buys}`} className="inline-flex flex-col items-center gap-0.5 leading-tight">
+            <ShoppingBag size={13} aria-hidden className="text-warn" />
+            <span>{stats.buys}</span>
           </span>
-          <span aria-label={`Script revenue ${fmtRevenue(stats.revenueCents, { dollar: false })}`} className="inline-flex items-center gap-1">
-            <Coins size={12} aria-hidden />
-            {fmtRevenue(stats.revenueCents, { dollar: false })}
+          <span aria-label={`Script revenue ${fmtRevenue(stats.revenueCents, { dollar: false })}`} className="inline-flex flex-col items-center gap-0.5 leading-tight">
+            <Coins size={13} aria-hidden className="text-warn" />
+            <span>{fmtRevenue(stats.revenueCents, { dollar: false })}</span>
           </span>
         </>
       )}
@@ -486,9 +475,10 @@ export function StepConnector() {
 }
 
 export function ScriptCard({
-  lead, raw, media, price, notes, connector, clampText, showMedia, mediaSummary, chips, stats, onToggleClamp,
+  lead, leadWidth = "w-[118px]", raw, media, price, notes, connector, clampText, showMedia, mediaSummary, chips, stats, onToggleClamp,
 }: {
   lead: ReactNode;
+  leadWidth?: string;
   raw: string;
   media: ReactNode;
   price: number;
@@ -505,7 +495,7 @@ export function ScriptCard({
   const overflows = useOverflowsLines(textRef, 2, raw, Boolean(onToggleClamp));
   return (
     <div className="flex-1 min-w-0 flex flex-wrap sm:flex-nowrap items-start">
-      <div className="shrink-0 w-[120px] self-stretch px-4 py-2 sm:border-r border-border">
+      <div className={cn("shrink-0 self-stretch px-4 py-2 sm:border-r border-border", leadWidth)}>
         {connector}
         {lead}
       </div>
@@ -604,6 +594,7 @@ export function ScriptRow({
       </div>
       <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-start py-2">
         <ScriptCard
+          leadWidth={inSequence ? "w-[72px]" : "w-[118px]"}
           lead={
             <div className="space-y-1.5">
               {inSequence && <StepBadge label={stepLabel} />}
@@ -635,12 +626,12 @@ export function ScriptRow({
           )}
         />
         {onOpenChip && (
-          <div aria-label="Tags" className="sm:w-[140px] shrink-0 px-4 py-2 text-sm">
+          <div aria-label="Tags" className="sm:w-[172px] shrink-0 px-4 py-2 text-sm">
             <ScriptChips r={r} onOpen={onOpenChip} />
           </div>
         )}
       </div>
-      <div className="w-10 shrink-0 flex flex-col items-center gap-3 py-4 border-l border-border text-fg-dim">
+      <div className="max-w-[108px] shrink-0 flex items-center gap-6 pl-4 pr-2 py-2 border-l border-border text-fg-dim">
         <button type="button" aria-label="Share script" onClick={onShare} className="text-accent hover:opacity-80">
           <Share2 size={16} aria-hidden />
         </button>

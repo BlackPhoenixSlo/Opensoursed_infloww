@@ -105,10 +105,10 @@ afterEach(() => {
 });
 
 const WELCOME_RULE_ID: Record<string, number> = { [A.id]: 21, [B.id]: 22 };
-const welcomeRule = (accountId: string, isEnabled: boolean, everySeconds = 300, message?: string | string[]) => ({
+const welcomeRule = (accountId: string, isEnabled: boolean, everySeconds = 300, message?: string | string[], followUps?: unknown[]) => ({
   id: WELCOME_RULE_ID[accountId], account_id: accountId, name: "Welcome new subscribers", kind: "send_welcome",
   is_enabled: isEnabled, every_seconds: everySeconds, trigger: { type: "interval" },
-  payload: { question: "what's yours?", follow_back: true, follow_back_gate: true, ...(message ? { message } : {}) },
+  payload: { question: "what's yours?", follow_back: true, follow_back_gate: true, ...(message ? { message } : {}), ...(followUps ? { follow_ups: followUps } : {}) },
   quiet_hours: null, created_at: "2026-02-03T12:00:00Z", last_run: null, next_due_at: null,
   has_pending_job: false,
 });
@@ -155,12 +155,13 @@ type Fixture = {
   lines?: Record<string, string>;
   welcome?: Record<string, string>;
   ofOn?: Record<string, boolean>;
-  welcomeRules?: Record<string, { on: boolean; everySeconds?: number; message?: string | string[] }>;
+  welcomeRules?: Record<string, { on: boolean; everySeconds?: number; message?: string | string[]; followUps?: unknown[] }>;
   reportTz?: string;
   subscribePrice?: Record<string, number>;
   failRules?: boolean;
   noCreators?: boolean;
   fanslyB?: boolean;
+  imageOnly?: boolean;
 };
 
 const EXTRAS_DEFAULTS = { media_ids: [], price_cents: 0, starts_at: null, ends_at: null, unsend_minutes: 0 };
@@ -170,7 +171,7 @@ const SETTINGS = "/api/of/v2/users/me/settings";
 const TOGGLE = "/api/of/v2/users/me/reply-on-subscribe";
 
 function stubReads({
-  lifecycle = {}, nudge = {}, purchase = {}, lines = {}, welcome = {}, ofOn = {}, welcomeRules = {}, subscribePrice = {}, reportTz, failRules, noCreators, fanslyB,
+  lifecycle = {}, nudge = {}, purchase = {}, lines = {}, welcome = {}, ofOn = {}, welcomeRules = {}, subscribePrice = {}, reportTz, failRules, noCreators, fanslyB, imageOnly,
 }: Fixture) {
   const acc = (p: string) => new URLSearchParams(p.split("?")[1] ?? "").get("account_id") ?? "";
   relayGet.mockImplementation((path: string, ctx?: { accountId?: string }) => {
@@ -200,7 +201,7 @@ function stubReads({
       const w = welcomeRules[id];
       return Promise.resolve({ rules: [
         ...(id in nudge ? [nudgeRule(id, nudge[id])] : []),
-        ...(w ? [welcomeRule(id, w.on, w.everySeconds, w.message)] : []),
+        ...(w ? [welcomeRule(id, w.on, w.everySeconds, w.message, w.followUps)] : []),
         ...(id in purchase ? [purchaseRule(id, purchase[id])] : []),
         ...Object.entries(lifecycle[id] ?? {}).map(([kind, l]) => lifecycleRule(id, kind, l)),
       ] });
@@ -233,7 +234,7 @@ function stubReads({
       const id = acc(p);
       const text = lines[id] ? [lines[id]] : [];
       return Promise.resolve({
-        account_id: id, config: { enabled: true, slots: { default: { morning_1: { text } } } }, defaults: {},
+        account_id: id, config: { enabled: true, ...(imageOnly ? { nudge_line_text: false } : {}), slots: { default: { morning_1: { text } } } }, defaults: {},
       });
     }
     return Promise.resolve({});
@@ -259,7 +260,8 @@ async function mount(url = "/growth/smart-messages", fixture: Fixture = {}) {
 }
 
 const parentTabs = () => screen.getByRole("tablist", { name: "Smart Messages" });
-const messageOf = (row: HTMLElement) => within(row).getAllByRole("cell")[0].querySelector("button")?.textContent;
+const messageOf = (row: HTMLElement) => within(row).getAllByRole("cell")[0].querySelector("[data-sm-message]")?.textContent;
+const countOf = (row: HTMLElement) => within(row).getAllByRole("cell")[0].querySelector("[data-sm-count]")?.textContent;
 const tabNames = () => within(parentTabs()).getAllByRole("tab").map((t) => t.textContent);
 const selected = () => within(parentTabs()).getAllByRole("tab")
   .filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.textContent);
@@ -272,10 +274,10 @@ const editorOf = (trigger: string) => {
 const rows = () => within(panel()).getAllByRole("row").slice(1);
 const before = (a: Element, b: Element) =>
   !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-const column = () => screen.getByTestId("of-creator-column");
-const creatorRow = (nickname: string) =>
-  within(column()).getByRole("button", { name: new RegExp(nickname) });
-const pickCreator = (nickname: string) => act(async () => { fireEvent.click(creatorRow(nickname)); });
+const headerCreator = () => within(screen.getByRole("banner")).getByRole("combobox", { name: "Creator" });
+const pickCreator = async (nickname: string) => {
+  await choose(headerCreator(), new RegExp(nickname));
+};
 
 function filterBar() {
   const p = within(panel());
@@ -283,10 +285,7 @@ function filterBar() {
     search: p.getByRole("textbox", { name: labelOf(24) }),
     status: p.getByRole("combobox", { name: labelOf(27) }),
     trigger: p.getByRole("combobox", { name: labelOf(29) }),
-    sentTo: p.getByRole("combobox", { name: labelOf(30) }),
-    startDate: p.getByLabelText(labelOf(31)),
     dateCreated: p.getByLabelText(labelOf(32)),
-    createdBy: p.getByRole("combobox", { name: labelOf(33) }),
     reset: p.getByRole("button", { name: labelOf(36) }),
     apply: p.getByRole("button", { name: labelOf(37) }),
   };
@@ -371,7 +370,8 @@ describe("Automated Messages tab (ticket 41)", () => {
     expect(rows()).toHaveLength(1);
     const cells = within(rows()[0]).getAllByRole("cell").map((c) => c.textContent);
     expect(messageOf(rows()[0])).toBe("Hey you, fixture line");
-    expect(cells[0]).toBe(`Hey you, fixture line${triggerLabels[0]} · ${statusValues[1]}`);
+    expect(countOf(rows()[0])).toBe("1");
+    expect(cells[0]).toBe(`Hey you, fixture line1${triggerLabels[0]} · ${statusValues[1]}`);
     expect(cells[1]).toBe(statusValues[1]);
     expect(cells[2]).toBe(triggerLabels[0]);
     expect(within(panel()).queryByText(NO_DATA)).toBeNull();
@@ -383,6 +383,12 @@ describe("Automated Messages tab (ticket 41)", () => {
     expect(off[2]).toBe(triggerLabels[0]);
   });
 
+  it("an image-only Nudge previews the rule name, never the suppressed text line", async () => {
+    await mount(undefined, { nudge: { [A.id]: true }, lines: { [A.id]: "Hey you, fixture line" }, imageOnly: true });
+    expect(messageOf(rows()[0])).not.toBe("Hey you, fixture line");
+    expect(within(panel()).queryByText("Hey you, fixture line")).toBeNull();
+  });
+
   it("opening the Nudge row opens the existing nudge editor, labelled Inflowwww extra", async () => {
     await mount(undefined, { nudge: { [A.id]: true }, lines: { [A.id]: "Hey you, fixture line" } });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -391,7 +397,7 @@ describe("Automated Messages tab (ticket 41)", () => {
     expect(within(dialog).getByRole("heading", { name: "Nudge online" })).toBeTruthy();
     const tag = within(dialog).getByText(EXTRA_LABEL);
     expect(tag.getAttribute("title")).toBe(EXTRA_LABEL);
-    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: /^Save (draft|changes)$/ }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: "Save" }).length).toBeGreaterThan(0));
     await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Back" })); });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -435,7 +441,7 @@ describe("Automated Messages tab (ticket 41)", () => {
     expect(relayCalls()).toEqual(calls);
   });
 
-  it("the Status and Trigger options are the capture's, in its order; those with nothing behind them are Not wired", async () => {
+  it("the Status and Trigger options only include wired values, with no disabled not-wired options", async () => {
     await mount();
     const options = (el: HTMLElement) => optionsOf(el).slice(1);
     const { status, trigger } = filterBar();
@@ -449,35 +455,30 @@ describe("Automated Messages tab (ticket 41)", () => {
     }
 
     const triggerOptions = options(trigger);
-    expect(triggerOptions.map((o) => o.textContent)).toEqual(triggerLabels);
+    expect(triggerOptions.map((o) => o.textContent)).toEqual(triggerLabels.slice(0, 7));
     for (const o of triggerOptions) {
-      const wired = triggerLabels.slice(0, 7).includes(o.textContent!);
-      expect(o.getAttribute("aria-disabled") === "true", o.textContent!).toBe(!wired);
-      expect(notWired(o)).toBe(!wired);
+      expect(o, o.textContent!).not.toHaveAttribute("aria-disabled");
+      expect(notWired(o)).toBe(false);
     }
   });
 
-  it("every other filter is disabled, titled not wired and calls nothing; Sent and Purchased are Not wired cells", async () => {
+  it("dead Sent to, Start date, and Created by filter placeholders are removed; empty metric cells render — cleanly", async () => {
     await mount(undefined, { nudge: { [A.id]: true } });
-    const { sentTo, startDate, createdBy } = filterBar();
-    const calls = relayCalls();
-    for (const c of [sentTo, startDate, createdBy]) {
-      expect(c).toBeDisabled();
-      expect(c.closest("[title]")).toHaveAttribute("title", "not wired");
-      await act(async () => { fireEvent.click(c); });
-    }
-    expect(relayCalls()).toEqual(calls);
+    const p = within(panel());
+    expect(p.queryByRole("combobox", { name: labelOf(30) })).toBeNull();
+    expect(p.queryByLabelText(labelOf(31))).toBeNull();
+    expect(p.queryByRole("combobox", { name: labelOf(33) })).toBeNull();
 
     const headers = within(panel()).getAllByRole("columnheader").map((h) => h.textContent);
     const cells = within(rows()[0]).getAllByRole("cell");
     for (const name of [labelOf(42), labelOf(43)]) {
       const cell = cells[headers.indexOf(name)];
       expect(cell.textContent, name).toBe("—");
-      expect(cell).toHaveAttribute("title", "not wired");
+      expect(cell).not.toHaveAttribute("title", "not wired");
     }
   });
 
-  it("Sent shows the rules list's count on a smart message's row; Nudge's stays Not wired", async () => {
+  it("Sent shows the rules list's count on a smart message's row; Nudge's stays —", async () => {
     await mount(undefined, {
       nudge: { [A.id]: true },
       lifecycle: { [A.id]: { resubscribe_message: { on: true, text: "Welcome back, fixture", sent: 1234 } } },
@@ -487,22 +488,20 @@ describe("Automated Messages tab (ticket 41)", () => {
     expect(sentOf(triggerLabels[5]).textContent).toBe("1,234");
     expect(sentOf(triggerLabels[5])).not.toHaveAttribute("title", "not wired");
     expect(sentOf(triggerLabels[0]).textContent).toBe("—");
-    expect(sentOf(triggerLabels[0])).toHaveAttribute("title", "not wired");
+    expect(sentOf(triggerLabels[0])).not.toHaveAttribute("title", "not wired");
   });
 
-  it("the creator chip picks the Creator: the next nudge-config read and write carry the second Creator's account_id", async () => {
+  it("the header creator dropdown picks the Creator: the next nudge-config read and write carry the second Creator's account_id", async () => {
     await mount(undefined, {
       nudge: { [A.id]: true, [B.id]: false },
       lines: { [A.id]: "Line of Model A", [B.id]: "Line of Model B" },
     });
-    expect(creatorRow(A.nickname)).toHaveAttribute("aria-current", "true");
-    expect(creatorRow(B.nickname)).not.toHaveAttribute("aria-current");
+    expect(headerCreator().textContent).toContain(A.nickname);
     expect(messageOf(rows()[0])).toBe("Line of Model A");
 
     const reads = relayGet.mock.calls.length;
     await pickCreator(B.nickname);
-    expect(creatorRow(B.nickname)).toHaveAttribute("aria-current", "true");
-    expect(creatorRow(A.nickname)).not.toHaveAttribute("aria-current");
+    expect(headerCreator().textContent).toContain(B.nickname);
     await waitFor(() => expect(messageOf(rows()[0])).toBe("Line of Model B"));
     const nudgeReads = relayGet.mock.calls.slice(reads).map(([p]) => String(p))
       .filter((p) => p.startsWith("/admin/nudge-config"));
@@ -513,7 +512,7 @@ describe("Automated Messages tab (ticket 41)", () => {
     await act(async () => { fireEvent.click(within(rows()[0]).getByRole("button", { name: "Line of Model B" })); });
     const dialog = editorOf(triggerLabels[0]);
     const save = await waitFor(() => {
-      const b = within(dialog).getAllByRole("button", { name: /^Save (draft|changes)$/ })[0];
+      const b = within(dialog).getAllByRole("button", { name: "Save" })[0];
       expect(b).not.toBeDisabled();
       return b;
     });
@@ -588,7 +587,7 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
     await mount();
     const { trigger } = filterBar();
     const options = optionsOf(trigger).slice(1);
-    expect(options.map((o) => o.textContent)).toEqual(triggerLabels);
+    expect(options.map((o) => o.textContent)).toEqual(triggerLabels.slice(0, 7));
     await openPopUp();
     const withCard = triggerRows.filter((n) => cardOf(n) !== null);
     expect(automatedCards().map(titleOf)).toEqual(withCard.map((n) => cardOf(n)!.title));
@@ -616,7 +615,7 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
     const dialog = editorOf(triggerLabels[0]);
     expect(within(dialog).getByRole("heading", { name: "Nudge online" })).toBeTruthy();
     expect(within(dialog).getByText(EXTRA_LABEL).getAttribute("title")).toBe(EXTRA_LABEL);
-    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: /^Save (draft|changes)$/ }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(dialog).getAllByRole("button", { name: "Save" }).length).toBeGreaterThan(0));
     await waitFor(() => expect(client.isFetching()).toBe(0));
     const nudgeReads = relayGet.mock.calls.slice(reads).map(([p]) => String(p))
       .filter((p) => p.startsWith("/admin/nudge-config"));
@@ -678,21 +677,17 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
     expect(nextButton()).toBeDisabled();
   });
 
-  it("Start from scratch is disabled, titled not wired, picks nothing and calls nothing; every card is wired", async () => {
+  it("Start from scratch closes the pop-up and opens the automated editor on its first trigger; every card is wired", async () => {
     await mount();
     await openPopUp();
     const scratch = within(automatedSection()).getByRole("button", { name: SCRATCH });
     expect(automatedCards()).toHaveLength(captureCards.length);
     for (const c of automatedCards()) expect(c, c.textContent!).not.toBeDisabled();
-    const calls = relayCalls();
-    for (const c of [scratch]) {
-      expect(c, c.textContent!).toBeDisabled();
-      expect(c).toHaveAttribute("title", "not wired");
-      await act(async () => { fireEvent.click(c); });
-    }
-    expect(relayCalls()).toEqual(calls);
-    for (const c of automatedCards()) expect(c).toHaveAttribute("aria-pressed", "false");
-    expect(nextButton()).toBeDisabled();
+    expect(scratch).not.toBeDisabled();
+    expect(scratch).not.toHaveAttribute("title", "not wired");
+    await act(async () => { fireEvent.click(scratch); });
+    expect(screen.queryByRole("dialog", { name: POP_UP })).toBeNull();
+    expect(editorOf(triggerLabels[0])).toBeTruthy();
   });
 
   it("a Mass card and an Automated card share the one pick: picking one unpicks the other", async () => {
@@ -727,7 +722,7 @@ const welcomeEditor = () => {
     on: within(d).queryByText("Active") !== null,
     delay: within(d).getByRole("spinbutton", { name: "Check every (minutes)" }) as HTMLInputElement,
     message: within(d).getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement,
-    save: within(d).getByRole("button", { name: /^Save (draft|changes)$/ }),
+    save: within(d).getByRole("button", { name: "Save" }),
   };
 };
 
@@ -818,12 +813,12 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     fireEvent.change(welcomeEditor().delay, { target: { value: "15" } });
     await act(async () => { fireEvent.click(welcomeEditor().save); });
     const d = welcomeEditor().dialog;
-    expect(await within(d).findByText(/^Saved at:/)).toBeTruthy();
+    expect(await within(d).findByText(/^Saved at: /)).toBeTruthy();
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(welcomeEditor().delay.value).toBe("17");
     expect(welcomeEditor().message.value).toBe("As saved");
     fireEvent.change(welcomeEditor().delay, { target: { value: "18" } });
-    await waitFor(() => expect(within(d).queryByText(/^Saved at:/)).toBeNull());
+    await waitFor(() => expect(within(d).queryByText(/^Saved at: /)).toBeNull());
   });
 
   it("a rule appearing mid-typing (a refetch) keeps the typed draft, and Save then PATCHes that rule", async () => {
@@ -882,7 +877,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     await waitFor(() => expect(within(d).queryByText(/has none yet/)).toBeNull());
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(welcomeEditor().message.value).toBe("Typed while saving");
-    expect(within(d).queryByText(/^Saved at:/)).toBeNull();
+    expect(within(d).queryByText(/^Saved at: /)).toBeNull();
     expect(rawCalls(relayPost, RULES)).toHaveLength(1);
 
     expectedWrites.push(`PATCH ${ruleAt(A.id)}`);
@@ -896,7 +891,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     const { d, land, saving } = await createHeldOpen();
     expect(saving()).toBeDisabled();
     await land();
-    expect(await within(d).findByText(/^Saved at:/)).toBeTruthy();
+    expect(await within(d).findByText(/^Saved at: /)).toBeTruthy();
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(welcomeEditor().delay.value).toBe("7");
     expect(welcomeEditor().message.value).toBe("As created");
@@ -923,14 +918,14 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     expect(await within(d).findByText("relay down")).toBeTruthy();
     expect(welcomeEditor().message.value).toBe("Typed while saving");
     expect(welcomeEditor().delay.value).toBe("15");
-    expect(within(d).queryByText(/^Saved at:/)).toBeNull();
+    expect(within(d).queryByText(/^Saved at: /)).toBeNull();
 
     await act(async () => { fireEvent.click(welcomeEditor().save); });
     await waitFor(() => expect(rawCalls(relayPatch, ruleAt(A.id))).toHaveLength(2));
     expect(rawCalls(relayPatch, ruleAt(A.id))[1][1]).toMatchObject({
       every_seconds: 900, payload: { message: "Typed while saving" },
     });
-    expect(await within(d).findByText(/^Saved at:/)).toBeTruthy();
+    expect(await within(d).findByText(/^Saved at: /)).toBeTruthy();
     expect(rawCalls(relayPatch, ruleAt(A.id))).toHaveLength(2);
     expect(rawCalls(relayPost, RULES)).toEqual([]);
   });
@@ -1075,7 +1070,7 @@ describe("the Delayed welcome row (ticket 43, bound to send_welcome by the 2026-
     stubReads({ failRules: true });
     expectedWrites.push(`POST ${RULES}`);
     await act(async () => { fireEvent.click(welcomeEditor().save); });
-    expect(await within(d).findByText(/^Saved at:/)).toBeTruthy();
+    expect(await within(d).findByText(/^Saved at: /)).toBeTruthy();
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(within(d).queryByText(/has none yet/)).toBeNull();
     expect(welcomeEditor().message.value).toBe("As created");
@@ -1197,7 +1192,7 @@ describe("the Purchased row and editor (ticket 44)", () => {
     expect(within(dialog).getByRole("button", { name: "Publish" })).not.toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText("Message"), { target: { value: "  " } });
     expect(within(dialog).getByRole("button", { name: "Publish" })).toBeDisabled();
-    expect(within(dialog).getByRole("button", { name: "Save draft" })).not.toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Save" })).not.toBeDisabled();
     expect(within(dialog).getByText("Write a message to turn this on.")).toBeTruthy();
 
     expectedWrites.push(`PUT ${PF_CONFIG}`);
@@ -1219,7 +1214,7 @@ describe("the Purchased row and editor (ticket 44)", () => {
         delay_range: [15, 16],
       } },
     ]));
-    expect(await within(dialog).findByText(/^Saved at:/)).toBeTruthy();
+    expect(await within(dialog).findByText(/^Saved at: /)).toBeTruthy();
   });
 
   it("opening the row opens the same editor with the rule's saved config", async () => {
@@ -1236,10 +1231,17 @@ describe("the Purchased row and editor (ticket 44)", () => {
 const LM_CONFIG = "/admin/lifecycle-message-config";
 const SWITCH = "/admin/automation-rules/switch";
 
-async function cancelRow(trigger: string) {
+async function openKebabCancel(trigger: string) {
   await act(async () => {
-    fireEvent.click(within(actionsCell(rowOfTrigger(trigger)!)).getByRole("button", { name: `Cancel ${trigger}` }));
+    fireEvent.click(within(actionsCell(rowOfTrigger(trigger)!)).getByRole("button", { name: `Actions for ${trigger}` }));
   });
+  await act(async () => {
+    fireEvent.click(within(screen.getByRole("menu", { name: `Actions for ${trigger}` })).getByRole("menuitem", { name: "Cancel" }));
+  });
+}
+
+async function cancelRow(trigger: string) {
+  await openKebabCancel(trigger);
   await act(async () => {
     fireEvent.click(within(screen.getByRole("dialog", { name: "Cancel message" })).getByRole("button", { name: "Proceed with cancellation" }));
   });
@@ -1291,20 +1293,20 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     const hours = within(dialog).getByLabelText("Fan’s subscription expired") as HTMLInputElement;
     expect(hours.value).toBe("48");
     fireEvent.change(hours, { target: { value: "6" } });
-    expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
     expect(within(dialog).getByText("Hours must be a whole number from 12 to 120.")).toBeTruthy();
 
     expectedWrites.push(`PUT ${LM_CONFIG}`);
     fireEvent.change(hours, { target: { value: "72" } });
     fireEvent.change(within(dialog).getByLabelText("First message"), { target: { value: "  Miss you, {name}  " } });
-    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" })); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save" })); });
     await waitFor(() => expect(relayPut.mock.calls.filter(([p]) => p === LM_CONFIG).map(([, body]) => body)).toEqual([
       { account_id: A.id, kind: "expired_message", config: {
         enabled: true, hours: 72, messages: [{ variants: ["Miss you, {name}"], follow_ups: [], discount: null }],
         ...EXTRAS_DEFAULTS, frequency: "every",
       } },
     ]));
-    expect(await within(dialog).findByText(/^Saved at:/)).toBeTruthy();
+    expect(await within(dialog).findByText(/^Saved at: /)).toBeTruthy();
   });
 
   it("a lifecycle message's variant pool: typed, added and imported variants save in order", async () => {
@@ -1320,7 +1322,7 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Import captions" }));
     fireEvent.change(within(dialog).getByLabelText("Paste captions"), { target: { value: "c\nb" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add pasted" }));
-    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" })); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save" })); });
     await waitFor(() => expect(relayPut.mock.calls.filter(([p]) => p === LM_CONFIG).map(([, body]) => body)).toEqual([
       { account_id: A.id, kind: "expired_message", config: {
         enabled: true, hours: 48, messages: [{ variants: ["Come back, fixture", "b", "c"], follow_ups: [], discount: null }],
@@ -1343,20 +1345,16 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     expect(text.value).toBe("It's your special day, {name}! Have a fantastic birthday!");
     fireEvent.change(text, { target: { value: "" } });
     expect(within(dialog).getByRole("button", { name: "Publish" })).toBeDisabled();
-    expect(within(dialog).getByRole("button", { name: "Save draft" })).not.toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Save" })).not.toBeDisabled();
   });
 
-  it("an Active row's Cancel switches its kind off without opening the row; a Canceled row has none; Duplicate is Not wired", async () => {
+  it("an Active row's kebab menu Cancel switches its kind off without opening the row; a Canceled row has no kebab; no disabled Duplicate placeholder exists", async () => {
     await mount(undefined, {
       nudge: { [A.id]: false },
       lifecycle: { [A.id]: { resubscribe_message: { on: true, text: "Welcome back, fixture" } } },
     });
-    expect(within(actionsCell(rowOfTrigger(triggerLabels[0])!)).queryByRole("button", { name: /^Cancel/ })).toBeNull();
-    for (const r of rows()) {
-      const dup = within(actionsCell(r)).getByRole("button", { name: "Duplicate" });
-      expect(dup).toBeDisabled();
-      expect(dup).toHaveAttribute("title", "not wired");
-    }
+    expect(within(actionsCell(rowOfTrigger(triggerLabels[0])!)).queryByRole("button")).toBeNull();
+    expect(within(panel()).queryByRole("button", { name: "Duplicate" })).toBeNull();
     expectedWrites.push(`POST ${SWITCH}`);
     relayPost.mockResolvedValue({ action: "parked" });
     await cancelRow(triggerLabels[5]);
@@ -1365,14 +1363,67 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("after switching creators in the header dropdown, kebab Cancel targets the selected Creator", async () => {
+    await mount(undefined, {
+      lifecycle: {
+        [A.id]: { resubscribe_message: { on: true, text: "Model A resub" } },
+        [B.id]: { resubscribe_message: { on: true, text: "Model B resub" } },
+      },
+    });
+    await pickCreator(B.nickname);
+    await waitFor(() => expect(messageOf(rowOfTrigger(triggerLabels[5])!)).toBe("Model B resub"));
+    expectedWrites.push(`POST ${SWITCH}`);
+    relayPost.mockResolvedValue({ action: "parked" });
+    await cancelRow(triggerLabels[5]);
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith(
+      SWITCH, { account_id: B.id, kind: "resubscribe_message", enable: false }, { cellAccountId: "acc-2" }));
+  });
+
+  it("expanding a row chevron reveals full message and variant text inline without opening the editor, and shows message count", async () => {
+    await mount(undefined, {
+      welcomeRules: { [A.id]: { on: true, message: ["Hey {name}, first variant", "Hey {name}, second variant"] } },
+    });
+    const row = welcomeRow()!;
+    expect(countOf(row)).toBe("2");
+    const toggle = within(row).getByRole("button", { name: `Expand ${WELCOME}` });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(panel()).queryByText("Hey {name}, second variant")).toBeNull();
+
+    await act(async () => { fireEvent.click(toggle); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(row).getByRole("button", { name: `Collapse ${WELCOME}` })).toHaveAttribute("aria-expanded", "true");
+    expect(within(panel()).getByText("Hey {name}, second variant")).toBeTruthy();
+
+    await act(async () => { fireEvent.click(within(row).getByRole("button", { name: `Collapse ${WELCOME}` })); });
+    expect(within(panel()).queryByText("Hey {name}, second variant")).toBeNull();
+  });
+
+  it("the count badge matches the numbered lines the row expands to, follow-ups included", async () => {
+    await mount(undefined, {
+      welcomeRules: { [A.id]: { on: true, message: ["first", "second"], followUps: [{ text: "later", delay_minutes: 5 }] } },
+    });
+    const row = welcomeRow()!;
+    await act(async () => { fireEvent.click(within(row).getByRole("button", { name: `Expand ${WELCOME}` })); });
+    const items = within(panel().querySelector(`[data-sm-expanded="${WELCOME}"]`) as HTMLElement).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual(["1.first", "2.second", "3.later"]);
+    expect(countOf(row)).toBe(String(items.length));
+  });
+
+  it("a generated welcome expands to its configured question and counts one collection", async () => {
+    await mount(undefined, { welcomeRules: { [A.id]: { on: true } } });
+    const row = welcomeRow()!;
+    expect(countOf(row)).toBe("1");
+    await act(async () => { fireEvent.click(within(row).getByRole("button", { name: `Expand ${WELCOME}` })); });
+    expect(within(panel()).getAllByText("what's yours?").length).toBeGreaterThan(0);
+  });
+
   it("Cancel asks first in Infloww's dialog; Not now closes it and writes nothing", async () => {
     await mount(undefined, { lifecycle: { [A.id]: { resubscribe_message: { on: true, text: "Welcome back, fixture" } } } });
     const calls = relayCalls();
-    await act(async () => {
-      fireEvent.click(within(actionsCell(rowOfTrigger(triggerLabels[5])!)).getByRole("button", { name: `Cancel ${triggerLabels[5]}` }));
-    });
+    await openKebabCancel(triggerLabels[5]);
     const dialog = screen.getByRole("dialog", { name: "Cancel message" });
     expect(within(dialog).getByText("The selected smart message will no longer be sent.")).toBeTruthy();
+    expect(within(dialog).getByText("Welcome back, fixture")).toBeTruthy();
     expect(within(dialog).getAllByRole("button").filter((b) => b.getAttribute("aria-label") !== "Close").map((b) => b.textContent))
       .toEqual(["Not now", "Proceed with cancellation"]);
     await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Not now" })); });
@@ -1460,24 +1511,20 @@ describe("the lifecycle Triggers, the Actions cell and Date created", () => {
 
 
 describe("the header row and the Automated filter bar and table read like the bundle (ticket 54)", () => {
-  it("the header row holds the title, then Learn and New Message, all above the tab strip; the creator column sits under it, left of the Automated tab", async () => {
+  it("the header row holds the title, header creator dropdown, then Learn and New Message, all above the tab strip; no left creator rail renders", async () => {
     await mount();
     const title = screen.getByRole("heading", { level: 1 });
+    const creator = headerCreator();
     const learn = screen.getByRole("button", { name: labelOf(11) });
     const create = screen.getByRole("button", { name: labelOf(15) });
     const header = screen.getByRole("banner");
     expect(header.contains(title)).toBe(true);
     expect(title.textContent).toBe(SM.title.label);
-    for (const el of [learn, create]) expect(header.contains(el)).toBe(true);
-    expect(before(title, learn) && before(learn, create)).toBe(true);
-    expect(within(header).queryByRole("combobox", { name: "Creator" })).toBeNull();
-    expect(within(header).queryByTestId("of-creator-column")).toBeNull();
+    for (const el of [creator, learn, create]) expect(header.contains(el)).toBe(true);
+    expect(before(title, creator) && before(creator, learn) && before(learn, create)).toBe(true);
+    expect(screen.queryByTestId("of-creator-column")).toBeNull();
     expect(before(create, parentTabs())).toBe(true);
     expect(header.contains(parentTabs())).toBe(false);
-    expect(parentTabs().contains(column())).toBe(false);
-    expect(before(parentTabs(), column())).toBe(true);
-    expect(panel().contains(column())).toBe(true);
-    expect(column().nextElementSibling!.contains(rows()[0])).toBe(true);
   });
 
   it("Learn carries the book icon and opens its tip; New Message carries the plus; the picked tab is M1", async () => {
@@ -1500,36 +1547,29 @@ describe("the header row and the Automated filter bar and table read like the bu
     expect(screen.getByRole("tabpanel", { name: TAB_MASS }).id).toBe(mass.getAttribute("aria-controls"));
   });
 
-  it("Start date and Date created are ranges, Start date to End date; Start date's ends are Not wired, Date created's are day pickers", async () => {
+  it("Date created is a working day-picker range; disabled Start date placeholder is removed", async () => {
     await mount();
     const calls = relayCalls();
-    for (const n of [31, 32]) {
-      const field = filterBar()[n === 31 ? "startDate" : "dateCreated"].closest("[role=group]") as HTMLElement | null;
-      expect(field, labelOf(n)).toBeTruthy();
-      const ends = Array.from(field!.querySelectorAll("input"));
-      expect(ends.map((e) => e.getAttribute("placeholder"))).toEqual(["Start date", "End date"]);
-      for (const e of ends) {
-        if (n === 31) {
-          expect(e).toBeDisabled();
-          expect(e).toHaveAttribute("title", "not wired");
-        } else {
-          expect(e).not.toBeDisabled();
-          await act(async () => { fireEvent.focus(e); });
-          expect(e.type).toBe("date");
-          await act(async () => { fireEvent.blur(e); });
-        }
-        await act(async () => { fireEvent.click(e); });
-      }
+    expect(within(panel()).queryByLabelText(labelOf(31))).toBeNull();
+    const field = filterBar().dateCreated.closest("[role=group]") as HTMLElement | null;
+    expect(field, labelOf(32)).toBeTruthy();
+    const ends = Array.from(field!.querySelectorAll("input"));
+    expect(ends.map((e) => e.getAttribute("placeholder"))).toEqual(["Start date", "End date"]);
+    for (const e of ends) {
+      expect(e).not.toBeDisabled();
+      await act(async () => { fireEvent.focus(e); });
+      expect(e.type).toBe("date");
+      await act(async () => { fireEvent.blur(e); });
+      await act(async () => { fireEvent.click(e); });
     }
     expect(relayCalls()).toEqual(calls);
   });
 
-  it('every filter select shows the bundle\'s placeholder "All" (#27, #29, #30, #33)', async () => {
+  it('every filter select shows the bundle\'s placeholder "All" (#27, #29)', async () => {
     await mount();
-    const { status, trigger, sentTo, createdBy } = filterBar();
-    for (const s of [status, trigger, sentTo, createdBy]) {
+    const { status, trigger } = filterBar();
+    for (const s of [status, trigger]) {
       expect(s.textContent).toBe("All");
-      if ((s as HTMLButtonElement).disabled) continue;
       expect(optionsOf(s)[0].textContent).toBe("All");
     }
   });
@@ -1567,7 +1607,7 @@ describe("the header row and the Automated filter bar and table read like the bu
     expect(within(panel()).getByText(NO_DATA)).not.toHaveAttribute("title");
   });
 
-  it("with no Creator the creator column lists none and no creator select shows", async () => {
+  it("with no Creator no creator column and no creator select shows", async () => {
     window.history.replaceState(null, "", "/growth/smart-messages");
     stubReads({ noCreators: true });
     client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -1576,7 +1616,7 @@ describe("the header row and the Automated filter bar and table read like the bu
       expect(relayGet.mock.calls.some(([p]) => String(p).startsWith("/admin/accounts"))).toBe(true);
       expect(client.isFetching()).toBe(0);
     });
-    expect(within(column()).queryAllByTestId("of-creator-row")).toEqual([]);
+    expect(screen.queryByTestId("of-creator-column")).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Creator" })).toBeNull();
   });
 });
@@ -1593,7 +1633,7 @@ describe("the Smart Message settings on the Trigger editors and the list", () =>
     await act(async () => { fireEvent.click(within(purchasedRow()!).getByRole("button", { name: FIXTURE_PURCHASE.text })); });
     const dialog = editorOf(PURCHASED);
     expect(await within(dialog).findByRole("heading", { name: "Message on purchase" })).toBeTruthy();
-    const save = within(dialog).getByRole("button", { name: "Save changes" });
+    const save = within(dialog).getByRole("button", { name: "Save" });
     const price = within(dialog).getByLabelText("Message price");
     fireEvent.change(price, { target: { value: "2" } });
     expect(save).toBeDisabled();
@@ -1638,7 +1678,7 @@ describe("the Smart Message settings on the Trigger editors and the list", () =>
     const dialog = editorOf(triggerLabels[6]);
     expect((await within(dialog).findAllByRole("heading", { name: "Birthday" })).length).toBeGreaterThan(0);
     await waitFor(() => expect(within(dialog).getByText("Active")).toBeTruthy());
-    const save = within(dialog).getByRole("button", { name: "Save changes" });
+    const save = within(dialog).getByRole("button", { name: "Save" });
     expect(within(dialog).queryByLabelText("Send message to fans")).toBeNull();
     fireEvent.change(within(dialog).getByLabelText("Message price"), { target: { value: "5" } });
     expect(within(dialog).getByText("Add media to set a price")).toBeTruthy();
@@ -1735,5 +1775,24 @@ describe("a Trigger editor's dialog: Escape closes only a clean draft", () => {
     await act(async () => { fireEvent.change(welcomeEditor().delay, { target: { value: "15" } }); });
     await escape();
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+  it("editor header renders visible Back chevron and formatted Saved at timestamp in report time zone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.UTC(2026, 5, 25, 14, 21));
+    try {
+      await mount(undefined, { purchase: { [A.id]: FIXTURE_PURCHASE }, reportTz: "Europe/Berlin" });
+      await act(async () => { fireEvent.click(within(purchasedRow()!).getByRole("button", { name: FIXTURE_PURCHASE.text })); });
+      const dialog = editorOf(PURCHASED);
+      await within(dialog).findByRole("heading", { name: "Message on purchase" });
+      const back = within(dialog).getByRole("button", { name: "Back" });
+      expect(back).toHaveTextContent("Back");
+      expect(back.querySelector("svg")).toBeTruthy();
+      expectedWrites.push(`PUT ${PF_CONFIG}`);
+      await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save" })); });
+      const stamp = await within(dialog).findByText(/^Saved at: /);
+      expect(stamp.textContent?.replace(/\s+/g, " ")).toBe("Saved at: Jun 25, 4:21 PM");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

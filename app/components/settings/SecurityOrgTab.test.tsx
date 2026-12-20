@@ -98,6 +98,8 @@ describe("SecurityOrgTab", () => {
       { method: "PUT", url: "/admin/settings/security", body: JSON.stringify({ require_2fa: true, version: 1 }) },
     ]);
     expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(sw);
+    expect(await screen.findByRole("dialog", { name: "Disable two-factor authentication for organization?" })).toBeInTheDocument();
   });
 
   it("Cancel on the confirm sends nothing", async () => {

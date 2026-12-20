@@ -96,7 +96,7 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
   onClose: () => void;
   initialAccountId?: string | null;
   nav?: NewMessageNav;
-  preset?: MassPreset;
+  preset?: Pick<MassPreset, "allModels">;
 }) {
   const qc = useQueryClient();
   const [form, rawDispatch] = useReducer(priorityMassReducer, null, () => initPriorityMass(initialAccountId, preset));

@@ -17,7 +17,6 @@ import { onlineSubscribersKey } from "@/hooks/useOnlineSubscribers";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { expectDomOrder } from "./composerTestHarness";
 import { FanRow } from "./FanRow";
-import { NOT_WIRED } from "./NotWired";
 
 const ACCOUNT_ID = "100000001";
 const FAN = { id: 200000001, name: "Fixture Fan One", username: "fixturefanone" };
@@ -479,18 +478,9 @@ describe("FanRow", () => {
     expect(verified()).not.toBeInTheDocument();
   });
 
-  it("ends line one in a muted ✕ named \"Not wired\" whose click shows its excuse and neither selects the row nor warms the Fan", async () => {
-    const cb = renderRow({ subscriptionStatus: "Set to Expire", expiredAt: before(-5 * 24 * HOUR) });
-    const x = within(row()).getByRole("img", { name: "Not wired" });
-    expect(x).toHaveAttribute("title", `not wired: ${NOT_WIRED.rowClose}`);
-    expect(x).toHaveClass("text-fg-dim");
-    expectDomOrder([within(row()).getByText("@fixturefanone"), within(row()).getByText("Off", { exact: true }), x]);
-
-    fireEvent.pointerDown(x);
-    await userEvent.click(x);
-    expect(within(row()).getByRole("status")).toHaveTextContent(NOT_WIRED.rowClose);
-    expect(cb.onSelect).not.toHaveBeenCalled();
-    expect(cb.prefetchNow).not.toHaveBeenCalled();
+  it("shows no dead × control on line one", () => {
+    renderRow({ subscriptionStatus: "Set to Expire", expiredAt: before(-5 * 24 * HOUR) });
+    expect(within(row()).queryByRole("img", { name: "Not wired" })).toBeNull();
   });
 
   it("shows the muted bell after the time on a muted row, unread or not", () => {

@@ -94,9 +94,11 @@ const message = (d: HTMLElement) => within(d).getByLabelText("Message") as HTMLT
 describe("AutomatedEditor: the New message popup", () => {
   it("has Back / Save, Send to on the current Creator, Rules with every wired trigger and the random-pick hint", async () => {
     const d = await open(PURCHASED);
-    expect(within(d).getByRole("button", { name: "Back" })).toBeTruthy();
+    const back = within(d).getByRole("button", { name: "Back" });
+    expect(back).toHaveTextContent("Back");
+    expect(back.querySelector("svg")).toBeTruthy();
     expect(within(d).queryByRole("button", { name: "Close" })).toBeNull();
-    expect(within(d).getAllByRole("button", { name: "Save draft" })).toHaveLength(1);
+    expect(within(d).getAllByRole("button", { name: "Save" })).toHaveLength(1);
     expect(within(d).getByRole("combobox", { name: "Creator" }).textContent).toContain(A.nickname);
     expect(triggerBox(d).textContent).toBe(TRIGGER_TEXT[PURCHASED]);
     fireEvent.click(triggerBox(d));
@@ -145,7 +147,7 @@ describe("AutomatedEditor: the New message popup", () => {
     fireEvent.change(message(d), { target: { value: "Thanks, {name}" } });
     await escape();
     expect(onClose).not.toHaveBeenCalled();
-    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Save draft" })); });
+    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Save" })); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     const [path, body, ctx] = put.mock.calls[0];
     expect(path).toBe("/admin/purchase-followup-config");
@@ -161,8 +163,8 @@ describe("AutomatedEditor: the New message popup", () => {
     expect(within(d).queryByText("Account")).toBeNull();
     await choose(within(d).getByRole("combobox", { name: "Creator" }), new RegExp(B.nickname));
     await waitFor(() => expect(get.mock.calls.map(([p]) => String(p))).toContain(`/admin/nudge-config?account_id=${B.id}`));
-    await waitFor(() => expect(within(d).getByRole("button", { name: "Save draft" })).not.toBeDisabled());
-    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Save draft" })); });
+    await waitFor(() => expect(within(d).getByRole("button", { name: "Save" })).not.toBeDisabled());
+    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Save" })); });
     await waitFor(() => expect(put).toHaveBeenCalledWith("/admin/nudge-config", expect.objectContaining({ account_id: B.id }), expect.anything()));
   });
 
@@ -171,13 +173,13 @@ describe("AutomatedEditor: the New message popup", () => {
     put.mockImplementation((_p: string, body: unknown) => new Promise((r) => { land = () => r(body); }));
     const d = await open(PURCHASED);
     fireEvent.change(message(d), { target: { value: "once" } });
-    const saveBtn = within(d).getByRole("button", { name: "Save draft" });
+    const saveBtn = within(d).getByRole("button", { name: "Save" });
     await act(async () => { fireEvent.click(saveBtn); fireEvent.click(saveBtn); });
     await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Saving…" })); });
     expect(within(d).getByRole("button", { name: "Saving…" })).toBeDisabled();
     expect(put).toHaveBeenCalledTimes(1);
     await act(async () => { land(undefined); });
-    await waitFor(() => expect(within(d).getByText(/^Saved at:/)).toBeTruthy());
+    await waitFor(() => expect(within(d).getByText(/^Saved at: /)).toBeTruthy());
     expect(put).toHaveBeenCalledTimes(1);
   });
 
@@ -189,7 +191,7 @@ describe("AutomatedEditor: the New message popup", () => {
 
   it("opened before accounts load, re-picking the shown Creator is not a switch: no prompt, edits and draft kept", async () => {
     const d = await open(NUDGE, null);
-    await waitFor(() => expect(within(d).getByRole("button", { name: "Save draft" })).not.toBeDisabled());
+    await waitFor(() => expect(within(d).getByRole("button", { name: "Save" })).not.toBeDisabled());
     await act(async () => { fireEvent.click(within(d).getByRole("switch", { name: "Attach image" })); });
     await waitFor(() => expect(readDraft(nudgeDraftKey(A.id))).not.toBeNull());
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -205,11 +207,11 @@ describe("AutomatedEditor: the New message popup", () => {
 
   it("editing Nudge after a save hides Saved and makes Escape ask again", async () => {
     const d = await open(NUDGE);
-    await waitFor(() => expect(within(d).getByRole("button", { name: "Save draft" })).not.toBeDisabled());
-    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Save draft" })); });
-    await waitFor(() => expect(within(d).getByText(/^Saved at:/)).toBeTruthy());
+    await waitFor(() => expect(within(d).getByRole("button", { name: "Save" })).not.toBeDisabled());
+    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Save" })); });
+    await waitFor(() => expect(within(d).getByText(/^Saved at: /)).toBeTruthy());
     await act(async () => { fireEvent.click(within(d).getByRole("switch", { name: "Attach image" })); });
-    expect(within(d).queryByText(/^Saved at:/)).toBeNull();
+    expect(within(d).queryByText(/^Saved at: /)).toBeNull();
     await escape();
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -239,7 +241,7 @@ describe("AutomatedEditor: the New message popup", () => {
     put.mockImplementation((_p: string, body: unknown) => new Promise((r) => { land = () => r(body); }));
     const d = await open(PURCHASED);
     fireEvent.change(message(d), { target: { value: "once" } });
-    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Save draft" })); });
+    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Save" })); });
     expect(triggerBox(d)).toBeDisabled();
     expect(within(d).getByRole("combobox", { name: "Creator" })).toBeDisabled();
     await act(async () => { land(undefined); });
@@ -250,7 +252,7 @@ describe("AutomatedEditor: the New message popup", () => {
 
   it("typed but unapplied Nudge JSON makes Escape hold", async () => {
     const d = await open(NUDGE);
-    await waitFor(() => expect(within(d).getByRole("button", { name: "Save draft" })).not.toBeDisabled());
+    await waitFor(() => expect(within(d).getByRole("button", { name: "Save" })).not.toBeDisabled());
     await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Advanced: edit pools as JSON" })); });
     const json = d.querySelector("textarea.font-mono") as HTMLTextAreaElement;
     await act(async () => { fireEvent.change(json, { target: { value: '{"default": {}}' } }); });
@@ -260,7 +262,7 @@ describe("AutomatedEditor: the New message popup", () => {
 
   it("a discarded Nudge draft stays gone: switching back loads the saved config", async () => {
     const d = await open(NUDGE);
-    await waitFor(() => expect(within(d).getByRole("button", { name: "Save draft" })).not.toBeDisabled());
+    await waitFor(() => expect(within(d).getByRole("button", { name: "Save" })).not.toBeDisabled());
     await act(async () => { fireEvent.click(within(d).getByRole("switch", { name: "Attach image" })); });
     await waitFor(() => expect(readDraft(nudgeDraftKey(A.id))).not.toBeNull());
     vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -274,7 +276,7 @@ describe("AutomatedEditor: the New message popup", () => {
 
   it("Back discarding a dirty Nudge draft clears it", async () => {
     const d = await open(NUDGE);
-    await waitFor(() => expect(within(d).getByRole("button", { name: "Save draft" })).not.toBeDisabled());
+    await waitFor(() => expect(within(d).getByRole("button", { name: "Save" })).not.toBeDisabled());
     await act(async () => { fireEvent.click(within(d).getByRole("switch", { name: "Attach image" })); });
     await waitFor(() => expect(readDraft(nudgeDraftKey(A.id))).not.toBeNull());
     vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -298,7 +300,7 @@ describe("AutomatedEditor: Publish turns it on, Save keeps its state, one Turn o
     expect(within(d).queryByText("Active")).toBeNull();
     expect(within(d).queryByRole("button", { name: "Turn off" })).toBeNull();
     expect(within(d).queryByRole("switch", { name: "On" })).toBeNull();
-    await act(async () => { fireEvent.click(btn(d, "Save draft")); });
+    await act(async () => { fireEvent.click(btn(d, "Save")); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(lastPut()[1]).toMatchObject({ config: { enabled: false } });
     await act(async () => { fireEvent.click(btn(d, "Publish")); });
@@ -306,7 +308,7 @@ describe("AutomatedEditor: Publish turns it on, Save keeps its state, one Turn o
     expect(lastPut()[1]).toMatchObject({ config: { enabled: true, text: `Thanks from ${A.id}` } });
     await waitFor(() => expect(within(d).getByText("Active")).toBeTruthy());
     expect(within(d).queryByRole("button", { name: "Publish" })).toBeNull();
-    await act(async () => { fireEvent.click(btn(d, "Save changes")); });
+    await act(async () => { fireEvent.click(btn(d, "Save")); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(3));
     expect(lastPut()[1]).toMatchObject({ config: { enabled: true } });
     await act(async () => { fireEvent.click(btn(d, "Turn off")); });
@@ -314,13 +316,13 @@ describe("AutomatedEditor: Publish turns it on, Save keeps its state, one Turn o
     expect(lastPut()[1]).toMatchObject({ config: { enabled: false } });
     await waitFor(() => expect(btn(d, "Publish")).toBeTruthy());
     expect(within(d).queryByText("Active")).toBeNull();
-    expect(btn(d, "Save draft")).toBeTruthy();
+    expect(btn(d, "Save")).toBeTruthy();
   });
 
   it("a text-less draft can be saved but not published", async () => {
     const d = await open(PURCHASED);
     fireEvent.change(message(d), { target: { value: "  " } });
-    expect(btn(d, "Save draft")).not.toBeDisabled();
+    expect(btn(d, "Save")).not.toBeDisabled();
     expect(btn(d, "Publish")).toBeDisabled();
     expect(within(d).getByText("Write a message to turn this on.")).toBeTruthy();
   });
@@ -331,7 +333,7 @@ describe("AutomatedEditor: Publish turns it on, Save keeps its state, one Turn o
     const d = await open(PURCHASED);
     await act(async () => { fireEvent.click(btn(d, "Publish")); });
     expect(btn(d, "Publishing…")).toBeDisabled();
-    expect(btn(d, "Save draft")).toBeDisabled();
+    expect(btn(d, "Save")).toBeDisabled();
     await act(async () => { land(undefined); });
     await waitFor(() => expect(btn(d, "Turn off")).not.toBeDisabled());
   });
@@ -343,7 +345,7 @@ describe("AutomatedEditor: Publish turns it on, Save keeps its state, one Turn o
     expect(btn(d, "Publish")).toBeDisabled();
     expect(btn(d, "Publish").getAttribute("title")).toBe("Only the owner can turn it on.");
     expect(within(d).getByText("Only the owner can turn it on.")).toBeTruthy();
-    expect(btn(d, "Save draft")).not.toBeDisabled();
+    expect(btn(d, "Save")).not.toBeDisabled();
   });
 
   it("an owner who also has a chatter session can publish (the user session wins, as on the server)", async () => {
@@ -371,7 +373,7 @@ describe("AutomatedEditor: Publish turns it on, Save keeps its state, one Turn o
     on = true;
     d = await open(EXPIRED);
     expect(within(d).getByText("Active")).toBeTruthy();
-    expect(btn(d, "Save changes")).toBeDisabled();
+    expect(btn(d, "Save")).toBeDisabled();
     await act(async () => { fireEvent.click(btn(d, "Turn off")); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(lastPut()[1]).toMatchObject({ kind: "expired_message", config: { enabled: false } });
@@ -381,8 +383,8 @@ describe("AutomatedEditor: Publish turns it on, Save keeps its state, one Turn o
   it("Nudge: no Enabled switch; Save draft writes it off, Publish stays pending until the rules refetch lands, then shows Active", async () => {
     const d = await open(NUDGE);
     expect(within(d).queryByRole("switch", { name: "Enabled" })).toBeNull();
-    await waitFor(() => expect(btn(d, "Save draft")).not.toBeDisabled());
-    await act(async () => { fireEvent.click(btn(d, "Save draft")); });
+    await waitFor(() => expect(btn(d, "Save")).not.toBeDisabled());
+    await act(async () => { fireEvent.click(btn(d, "Save")); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(lastPut()[1]).toMatchObject({ account_id: A.id, config: { enabled: false } });
     const base = get.getMockImplementation()!;
@@ -395,11 +397,11 @@ describe("AutomatedEditor: Publish turns it on, Save keeps its state, one Turn o
     expect(lastPut()[1]).toMatchObject({ config: { enabled: true } });
     await act(async () => { await Promise.resolve(); });
     expect(btn(d, "Publishing…")).toBeDisabled();
-    expect(within(d).queryByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(within(d).queryByRole("button", { name: "Save" })).toBeDisabled();
     await act(async () => { releaseRules(); });
     await waitFor(() => expect(within(d).getByText("Active")).toBeTruthy());
     expect(within(d).queryByRole("button", { name: "Publish" })).toBeNull();
-    await act(async () => { fireEvent.click(btn(d, "Save changes")); });
+    await act(async () => { fireEvent.click(btn(d, "Save")); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(3));
     expect(lastPut()[1]).toMatchObject({ config: { enabled: true } });
   });
@@ -442,8 +444,8 @@ describe("AutomatedEditor: Publish turns it on, Save keeps its state, one Turn o
     serveRules([{ id: 5, account_id: A.id, kind: "nudge_online", name: "Nudge online", is_enabled: true, every_seconds: 60, payload: {} }]);
     const d = await open(NUDGE);
     await waitFor(() => expect(within(d).getByText("Active")).toBeTruthy());
-    await waitFor(() => expect(btn(d, "Save changes")).not.toBeDisabled());
-    await act(async () => { fireEvent.click(btn(d, "Save changes")); });
+    await waitFor(() => expect(btn(d, "Save")).not.toBeDisabled());
+    await act(async () => { fireEvent.click(btn(d, "Save")); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(lastPut()[1]).toMatchObject({ config: { enabled: true } });
     await act(async () => { fireEvent.click(btn(d, "Turn off")); });
@@ -506,7 +508,7 @@ describe("AutomatedEditor: on/off comes from the write, not a stale draft", () =
     await act(async () => { fireEvent.change(every, { target: { value: "20" } }); });
     await act(async () => { land(); });
     await waitFor(() => expect(within(d).getByText("Active")).toBeTruthy());
-    await act(async () => { fireEvent.click(btn(d, "Save changes")); });
+    await act(async () => { fireEvent.click(btn(d, "Save")); });
     await act(async () => { land(); });
     expect(patch.mock.calls[patch.mock.calls.length - 1][1]).toMatchObject({ is_enabled: true, every_seconds: 1200 });
   });
@@ -518,12 +520,12 @@ describe("AutomatedEditor: on/off comes from the write, not a stale draft", () =
       let release = () => {};
       get.mockImplementation((path: string) => (String(path).startsWith(prefix)
         ? new Promise((r) => { release = () => r(base(path)); }) : base(path)));
-      await act(async () => { fireEvent.click(btn(d, "Save draft")); });
+      await act(async () => { fireEvent.click(btn(d, "Save")); });
       await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
       await act(async () => { await Promise.resolve(); });
       expect(btn(d, "Saving…")).toBeDisabled();
       await act(async () => { release(); });
-      await waitFor(() => expect(btn(d, "Save draft")).not.toBeDisabled());
+      await waitFor(() => expect(btn(d, "Save")).not.toBeDisabled());
     });
 
   it("a chatter on an active rule: Save changes is disabled with the owner refusal; Turn off still works", async () => {
@@ -532,8 +534,8 @@ describe("AutomatedEditor: on/off comes from the write, not a stale draft", () =
     purchaseOn();
     const d = await open(PURCHASED);
     expect(within(d).getByText("Active")).toBeTruthy();
-    expect(btn(d, "Save changes")).toBeDisabled();
-    expect(btn(d, "Save changes").getAttribute("title")).toBe("Only the owner can turn it on.");
+    expect(btn(d, "Save")).toBeDisabled();
+    expect(btn(d, "Save").getAttribute("title")).toBe("Only the owner can turn it on.");
     expect(btn(d, "Turn off")).not.toBeDisabled();
   });
 
@@ -541,7 +543,7 @@ describe("AutomatedEditor: on/off comes from the write, not a stale draft", () =
     purchaseOn();
     const d = await open(PURCHASED);
     fireEvent.change(message(d), { target: { value: "  " } });
-    expect(btn(d, "Save changes")).toBeDisabled();
+    expect(btn(d, "Save")).toBeDisabled();
     await act(async () => { fireEvent.click(btn(d, "Turn off")); });
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(lastPut()[1]).toEqual({ account_id: A.id, config: { enabled: false } });
@@ -553,7 +555,7 @@ describe("AutomatedEditor: on/off comes from the write, not a stale draft", () =
     const land = welcomeOn({ message: "hi", follow_ups: [{ text: "later", delay_minutes: null }] });
     const d = await open(WELCOME);
     await waitFor(() => expect(within(d).getByText("Active")).toBeTruthy());
-    expect(btn(d, "Save changes")).toBeDisabled();
+    expect(btn(d, "Save")).toBeDisabled();
     await act(async () => { fireEvent.click(btn(d, "Turn off")); });
     await act(async () => { land(); });
     expect(patch.mock.calls[0][1]).toEqual({ is_enabled: false });
@@ -588,7 +590,7 @@ describe("AutomatedEditor: Auto-unsend in the Message card header", () => {
     fireEvent.click(stopBox(m)!);
     await act(async () => { fireEvent.click(within(m).getByRole("button", { name: "Save" })); });
     expect(screen.queryByRole("dialog", { name: "Auto unsend settings" })).toBeNull();
-    await act(async () => { fireEvent.click(btn(d, "Save draft")); });
+    await act(async () => { fireEvent.click(btn(d, "Save")); });
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post.mock.calls[0][1]).toMatchObject({ kind: "send_welcome", payload: { unsend_minutes: 30, stop_on_reply: false } });
   });

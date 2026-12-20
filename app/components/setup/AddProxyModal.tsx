@@ -36,7 +36,7 @@ export function draftLabel(d: ProxyDraft): string {
 }
 
 export interface DraftProblem {
-  kind: "notWired" | "invalid" | "duplicate";
+  kind: "loading" | "invalid" | "duplicate";
   text: string;
 }
 
@@ -44,11 +44,10 @@ export function draftProblem(d: ProxyDraft, takenLabels: readonly string[] | nul
   const label = draftLabel(d).trim();
   const port = Number(d.port);
   const invalid = (text: string): DraftProblem => ({ kind: "invalid", text });
-  if (!takenLabels) return { kind: "notWired", text: "not wired: the proxy list has not loaded" };
+  if (!takenLabels) return { kind: "loading", text: "Proxy list has not loaded yet" };
   if (!label) return invalid("Fill in Proxy label");
   if (!d.scheme) return invalid("Choose a Type");
   if (!d.host.trim()) return invalid("Fill in IP address");
-  if (d.port !== "" && port === 0) return { kind: "notWired", text: "not wired: port 0, as the Relay takes 1–65535" };
   if (!d.port || !Number.isInteger(port) || port < 1 || port > 65535) return invalid("Port must be 1–65535");
   if (takenLabels.includes(label)) return { kind: "duplicate", text: `A proxy named "${label}" already exists` };
   return null;
@@ -71,22 +70,72 @@ function Field({ id, label, extra, children }: { id?: string; label: string; ext
   );
 }
 
+export interface ProxyEditSource {
+  label: string;
+  scheme: string;
+  host: string;
+  port: number;
+  username?: string | null;
+  password?: string | null;
+  notes?: string;
+}
+
+const isScheme = (s: string): s is ProxyScheme => s === "http" || s === "https" || s === "socks5";
+
+export function editDraft(initial: ProxyEditSource): ProxyDraft {
+  return {
+    label: initial.label,
+    labelEdited: true,
+    scheme: isScheme(initial.scheme) ? initial.scheme : "",
+    host: initial.host,
+    port: String(initial.port),
+    username: initial.username ?? "",
+    password: initial.password ?? "",
+    notes: initial.notes ?? "",
+  };
+}
+
+export interface ProxyBody {
+  label: string;
+  scheme: ProxyScheme | "";
+  host: string;
+  port: number;
+  username: string | null;
+  password: string | null;
+  notes: string;
+}
+
+export function draftBody(d: ProxyDraft, label: string): ProxyBody {
+  return {
+    label,
+    scheme: d.scheme,
+    host: d.host.trim(),
+    port: Number(d.port),
+    username: d.username.trim() || null,
+    password: d.password || null,
+    notes: d.notes.trim(),
+  };
+}
+
 export default function AddProxyModal({
-  takenLabels, onSave, saving, onClose,
+  takenLabels, onSave, saving, onClose, initial,
 }: {
   takenLabels: readonly string[] | null;
   onSave: (draft: ProxyDraft) => void;
   saving: boolean;
   onClose: () => void;
+  initial?: ProxyEditSource;
 }) {
-  const [draft, setDraft] = useState<ProxyDraft>(EMPTY_DRAFT);
-  const problem = draftProblem(draft, takenLabels);
+  const [draft, setDraft] = useState<ProxyDraft>(() => (initial ? editDraft(initial) : EMPTY_DRAFT));
+  const editing = !!initial;
+  const effectiveTaken = editing && takenLabels ? takenLabels.filter((l) => l !== initial.label) : takenLabels;
+  const problem = draftProblem(draft, effectiveTaken);
   const duplicate = problem?.kind === "duplicate" ? problem.text : null;
   const set = (patch: Partial<ProxyDraft>) => setDraft({ ...draft, ...patch });
   const [showPassword, setShowPassword] = useState(false);
   return (
     <IfModal
-      title="Add new proxy"
+      title={editing ? "Edit proxy" : "Add new proxy"}
       width={800}
       closable={false}
       keyboard
@@ -96,7 +145,7 @@ export default function AddProxyModal({
           <IfButton onClick={onClose}>Cancel</IfButton>
           <IfButton variant="primary" onClick={() => onSave(draft)} disabled={problem !== null || saving}
             title={saving ? "saving…" : problem?.text}>
-            Add proxy
+            {editing ? "Save" : "Add proxy"}
           </IfButton>
         </>
       }
@@ -107,10 +156,12 @@ export default function AddProxyModal({
           placeholder="Proxy label"
           maxLength={32}
           value={draftLabel(draft)}
+          readOnly={editing}
+          disabled={editing}
           onChange={(e) => set({ label: e.target.value, labelEdited: true })}
           title={`${EXTRA_LABEL}\nDefaults to host:port, as the bulk paste labels its rows; the relay keys a proxy by its label`}
           autoComplete="off"
-          autoFocus
+          autoFocus={!editing}
         />
         {duplicate && <IfHelp className="text-err">{duplicate}</IfHelp>}
       </Field>
@@ -200,7 +251,7 @@ export default function AddProxyModal({
         </IfHelp>
       </Field>
 
-      <BulkPaste />
+      {!editing && <BulkPaste />}
     </IfModal>
   );
 }

@@ -21,40 +21,13 @@ const TYPE_TABS: { key: MediaType; label: string }[] = [
   { key: "audio", label: "Audio" },
 ];
 
-const SORT_FIELDS: { label: string; wired: boolean }[] = [
-  { label: "Recent", wired: true },
-  { label: "Most liked", wired: false },
-  { label: "Highest tips", wired: false },
-  { label: "Send count", wired: false },
-  { label: "Unlock count", wired: false },
-  { label: "Revenue", wired: false },
-];
-
 const DIRECTIONS: { label: string; sort: MediaSort }[] = [
   { label: "Ascending", sort: "oldest" },
   { label: "Descending", sort: "newest" },
 ];
 
-const SWITCH_TEXT = "Hide content viewed or unlocked by fan, or posted on Creator's feed";
-
-const NOT_WIRED = "not wired";
-
-const notWiredOption = (value: string, label: string): IfOption => ({
-  value,
-  text: label,
-  disabled: true,
-  label: <span title={NOT_WIRED}>{label}</span>,
-});
-
 const SEARCH_TYPES: IfOption[] = [
   { value: "caption", label: "Caption" },
-  notWiredOption("note", "Note"),
-  notWiredOption("hashtag", "Hashtag"),
-];
-
-const VIDEO_LENGTHS: IfOption[] = [
-  { value: "All", label: "All" },
-  ...["< 1 min", "1 - 5 mins", "5 - 10 mins", "> 10 mins"].map((l) => notWiredOption(l, l)),
 ];
 
 export const TOOLBAR_BOX = "h-10 rounded-lg border border-border bg-bg";
@@ -62,20 +35,14 @@ export const TOOLBAR_BOX = "h-10 rounded-lg border border-border bg-bg";
 function SortBox({ sort, onSort, disabled }: { sort: MediaSort; onSort: (s: MediaSort) => void; disabled?: boolean }) {
   const { open, setOpen, ref } = useOutsideClose();
   const direction = DIRECTIONS.find((d) => d.sort === sort)!.label;
-  const radio = (label: string, checked: boolean, onClick?: () => void) => (
+  const radio = (label: string, checked: boolean, onClick: () => void) => (
     <button
       key={label}
       type="button"
       role="menuitemradio"
       aria-checked={checked}
-      disabled={!onClick}
-      title={onClick ? undefined : NOT_WIRED}
       onClick={onClick}
-      className={cn(
-        MENU_ITEM,
-        !onClick ? "text-fg-dim cursor-not-allowed" : "hover:bg-bg-elev-1",
-        checked && "text-accent",
-      )}
+      className={cn(MENU_ITEM, "hover:bg-bg-elev-1", checked && "text-accent")}
     >
       {label}
     </button>
@@ -108,23 +75,10 @@ function SortBox({ sort, onSort, disabled }: { sort: MediaSort; onSort: (s: Medi
           )}
         >
           {radio("All time", true, close)}
-          {radio("Go to date", false)}
           <div className="my-1 border-t border-border" />
-          {SORT_FIELDS.map((f) => radio(f.label, f.wired, f.wired ? close : undefined))}
+          {radio("Recent", true, close)}
           <div className="my-1 border-t border-border" />
           {DIRECTIONS.map((d) => radio(d.label, d.sort === sort, () => { onSort(d.sort); close(); }))}
-          <div className="my-1 border-t border-border" />
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={false}
-            disabled
-            title={NOT_WIRED}
-            className={cn(MENU_ITEM, "flex items-center justify-between gap-2 text-fg-dim cursor-not-allowed")}
-          >
-            <span className="w-[188px]">{SWITCH_TEXT}</span>
-            <span aria-hidden className="w-7 h-4 rounded-full bg-bg-elev-1 border border-border shrink-0" />
-          </button>
         </div>
       )}
     </div>
@@ -230,19 +184,6 @@ export default function VaultMediaToolbar({
               </button>
             );
           })}
-          {type === "video" && (
-            <div className="ml-4 shrink-0 flex items-center gap-2 text-sm">
-              <span>Video length:</span>
-              <IfSelect
-                aria-label="Video length"
-                value="All"
-                options={VIDEO_LENGTHS}
-                onChange={() => {}}
-                disabled={disabled}
-                className="w-[120px]"
-              />
-            </div>
-          )}
         </div>
         <div className="h-8 ml-auto shrink-0 flex items-center">
           {refreshNote && <span role="status" className="mr-2 text-[12px] text-warn">{refreshNote}</span>}

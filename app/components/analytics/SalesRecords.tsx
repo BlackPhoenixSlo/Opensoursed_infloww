@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useState } from "react";
+import { useReducer, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Upload } from "lucide-react";
 
@@ -13,6 +13,7 @@ import { useReportAccounts } from "@/hooks/useAccounts";
 import { useLoadMoreSentinel } from "@/hooks/useLoadMoreSentinel";
 import { useReportRange } from "@/hooks/useReportRange";
 import { useRoster } from "@/hooks/useRoster";
+import { useCreatorProfiles } from "@/lib/creatorProfiles";
 import { reassignChoices, attributeTo, type ReassignEmployee } from "@/components/analytics/ReassignOptions";
 import { MAX_BATCH, useAttributeTip, useBatchAttribute, type SaleRef } from "@/hooks/useStats";
 import { groupsInTreeOrder, useEmployeeGroups } from "@/lib/employeeGroups";
@@ -25,6 +26,7 @@ import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { InfoTip } from "@/components/ui/InfoTip";
+import { buildFilters, INITIAL_FILTERS, pickedAccountId, salesFiltersReducer, visibleAccounts } from "@/components/analytics/salesRecordsFilters";
 
 const ROUTE = "/admin/stats/sales-records";
 
@@ -45,7 +47,7 @@ export const SALES_TYPES: { kind: string; label: string }[] = [
 const RULE_LABELS: Record<string, string> = {
   manual: "Manual",
   message: "Message sender",
-  converters: "Converters",
+  converters: "Last message sender",
   shift: "Shift schedule",
   unassigned: "Unassigned",
 };
@@ -104,7 +106,7 @@ const assignedOptions = (employeePicked: boolean): IfOption[] => [
 interface Filters {
   from: string | null;
   to: string | null;
-  accountId: string;
+  accountIds: string[];
   employeeId: string;
   kind: string;
   assigned: string;
@@ -116,7 +118,7 @@ function filterQuery(f: Filters): URLSearchParams {
   const qs = new URLSearchParams();
   if (f.from) qs.set("from", f.from);
   if (f.to) qs.set("to", f.to);
-  if (f.accountId) qs.append("account_id", f.accountId);
+  for (const id of f.accountIds) qs.append("account_id", id);
   if (f.employeeId.startsWith(GROUP)) qs.set("group_id", f.employeeId.slice(GROUP.length));
   else if (f.employeeId) qs.append("employee_id", f.employeeId);
   if (f.kind) qs.append("kind", f.kind);
@@ -194,16 +196,18 @@ export default function SalesRecords() {
   const { user } = useUser();
   const { preset, from: fromDay, to: toDay, fromIso, toIso, reportTz, ready, handleRange } = useReportRange();
   const accounts = useReportAccounts();
+  const profiles = useCreatorProfiles();
   const employees = useRoster({ includeChatterMirrors: true }).rows;
   const pickers = employees.map((e) => ({ id: e.id, label: e.display_name }));
   const groups = groupsInTreeOrder(useEmployeeGroups(!!user).data?.groups ?? []);
 
-  const [accountId, setAccountId] = useState("");
-  const [employeeId, setEmployeeId] = useState("");
-  const [kind, setKind] = useState("");
-  const [assigned, setAssigned] = useState("");
+  const [state, dispatch] = useReducer(salesFiltersReducer, INITIAL_FILTERS);
+  const set = (field: keyof typeof state) => (value: string) => dispatch({ type: "set", field, value });
+  const { tag, employeeId, kind, assigned } = state;
+  const shownAccounts = visibleAccounts(state, accounts, profiles.profiles);
+  const filters = buildFilters(state, accounts, profiles.profiles);
 
-  const qs = filterQuery({ from: fromIso, to: toIso, accountId, employeeId, kind, assigned });
+  const qs = filters ? filterQuery({ from: fromIso, to: toIso, ...filters }) : new URLSearchParams();
   const [picked, setPicked] = useState<{ query: string; ids: SaleRef[] }>({ query: "", ids: [] });
   const selected = picked.query === qs.toString() ? picked.ids : [];
   const select = (ids: SaleRef[]) => setPicked({ query: qs.toString(), ids });
@@ -212,27 +216,24 @@ export default function SalesRecords() {
   csvQuery.set("format", "csv");
 
   const reset = () => {
-    setAccountId("");
-    setEmployeeId("");
-    setKind("");
-    setAssigned("");
+    dispatch({ type: "reset" });
     handleRange(null, null, DEFAULT_PRESET);
     select([]);
   };
 
   const pages = useInfiniteQuery<SalesRecordsPage>({
-    queryKey: ["stats", "sales-records", qs.toString()],
+    queryKey: ["stats", "sales-records", filters ? qs.toString() : null],
     initialPageParam: null,
     getNextPageParam: (last) => last.next ?? last.next_before_id ?? undefined,
     queryFn: ({ pageParam, signal }) => {
-      if (cellMode() && !accountId) return pagedAcrossCells<SalesRecord>(ROUTE, SALES_RECORDS, qs, pageParam as CellCursor | null, signal);
+      if (cellMode() && filters?.accountIds.length !== 1) return pagedAcrossCells<SalesRecord>(ROUTE, SALES_RECORDS, qs, pageParam as CellCursor | null, signal);
       const page = new URLSearchParams(qs);
       if (pageParam != null) page.set("before_id", String(pageParam));
       return relay.get<SalesRecordsPage>(`${ROUTE}?${page.toString()}`, undefined, signal);
     },
-    enabled: ready,
+    enabled: ready && !!filters,
   });
-  const rows = pages.data?.pages.flatMap((p) => p.rows) ?? [];
+  const rows = !filters ? [] : (pages.data?.pages.flatMap((p) => p.rows) ?? []);
   const failedCells = failedCellsOfPages(pages.data?.pages);
   const loadedIds = [...new Map(rows.map((r): [string, SaleRef] => [`${r.account_id}:${r.tx_id}`, saleRef(r)])).values()];
   const pickable = loadedIds.slice(0, MAX_BATCH);
@@ -246,7 +247,9 @@ export default function SalesRecords() {
   const typeLabel = (k: string) => SALES_TYPES.find((t) => t.kind === k)?.label ?? k;
 
   let body;
-  if (pages.isError) {
+  if (!filters) {
+    body = <EmptyState className="py-12" />;
+  } else if (pages.isError) {
     body = <EmptyState kind="error" text={pages.error.message} onRetry={() => pages.refetch()} className="py-12" />;
   } else if (pages.isPending) {
     body = <TableSkeleton rows={8} className="m-4" />;
@@ -335,17 +338,18 @@ export default function SalesRecords() {
       <div className="sticky top-[var(--shell-top,0px)] z-20 bg-bg py-2 space-y-2">
         <div className="flex items-start justify-between gap-4 max-sm:flex-wrap">
           <div className="flex flex-wrap items-center gap-2">
-            <span title="not wired">
-              <IfSelect aria-label="Creator tag" value="" options={[]} onChange={() => {}} disabled
-                placeholder="Creator tag" className="w-[140px]" />
-            </span>
-            <IfSelect aria-label="Creator" value={accountId} onChange={setAccountId} searchable className="w-[160px]"
+            <IfSelect aria-label="Creator tag" value={tag} onChange={set("tag")} searchable className="w-[140px]"
+              options={[
+                { value: "", label: "All tags" },
+                ...profiles.tags.map((t) => ({ value: t, label: t })),
+              ]} />
+            <IfSelect aria-label="Creator" value={pickedAccountId(state, shownAccounts)} onChange={set("accountId")} searchable className="w-[160px]"
               options={[
                 { value: "", label: "All creators" },
-                ...accounts.map((a) => ({ value: a.id, label: a.nickname || a.id })),
+                ...shownAccounts.map((a) => ({ value: a.id, label: a.nickname || a.id })),
               ]} />
             {user && (
-              <IfSelect aria-label="Employees" value={employeeId} onChange={setEmployeeId} searchable
+              <IfSelect aria-label="Employees" value={employeeId} onChange={set("employeeId")} searchable
                 disabled={assigned === "unassigned"} className="w-[210px]"
                 options={[
                   { value: "", label: "All employees" },
@@ -353,16 +357,16 @@ export default function SalesRecords() {
                   ...groups.map(({ group }) => ({ value: `${GROUP}${group.id}`, label: `Group: ${group.name}` })),
                 ]} />
             )}
-            <IfSelect aria-label="Assigned" value={assigned} onChange={setAssigned} className="w-[272px]"
+            <IfSelect aria-label="Assigned" value={assigned} onChange={set("assigned")} className="w-[272px]"
               options={assignedOptions(!!employeeId)} />
             <IfSwitch
               aria-label="Show unassigned sales"
               label="Show unassigned sales"
               checked={assigned !== "assigned"}
-              onChange={(on) => setAssigned(on ? "" : "assigned")}
+              onChange={(on) => dispatch({ type: "showUnassigned", on })}
               className="mx-1"
             />
-            <IfSelect aria-label="Sales types" value={kind} onChange={setKind} className="w-[160px]"
+            <IfSelect aria-label="Sales types" value={kind} onChange={set("kind")} className="w-[160px]"
               options={[
                 { value: "", label: "All sales types" },
                 ...SALES_TYPES.map((t) => ({ value: t.kind, label: t.label })),
@@ -374,7 +378,7 @@ export default function SalesRecords() {
               Reset
             </button>
           </div>
-          <CsvExportButton path={ROUTE} query={csvQuery.toString()} label="Export" icon={Upload}
+          <CsvExportButton path={ROUTE} query={csvQuery.toString()} label="Export" icon={Upload} disabled={!filters}
             title="Download the filtered sales as CSV (up to 50,000 rows)" />
         </div>
         {user && selected.length > 0 && (

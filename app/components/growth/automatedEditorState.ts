@@ -1,10 +1,13 @@
 import type { WiredTrigger } from "./AutomatedMessagesTab";
+import type { NewMessageType } from "./newMessageView";
 
 export type EditorTarget = { trigger?: WiredTrigger; accountId?: string; close?: true };
 
 export type EditorPlace = { trigger: WiredTrigger; accountId: string | null };
 
 export type EditorRun = "save" | "publish" | "turnOff";
+
+export type EditorLeave = { to: NewMessageType; accountId: string | null };
 
 export interface EditorState {
   trigger: WiredTrigger;
@@ -18,6 +21,7 @@ export interface EditorState {
   pendingSwitch: EditorTarget | null;
   discarded: EditorPlace | null;
   closed: boolean;
+  leavingTo: EditorLeave | null;
 }
 
 export type EditorAction =
@@ -27,13 +31,24 @@ export type EditorAction =
   | { type: "saveFailed" }
   | { type: "switch"; to: EditorTarget }
   | { type: "close" }
+  | { type: "navAway"; to: EditorLeave }
   | { type: "confirm" }
   | { type: "cancel" };
 
 export const initAutomatedEditor = (trigger: WiredTrigger, accountId: string | null): EditorState => ({
   trigger, accountId, edits: 0, cleanAt: 0, savingAt: null, running: null, savedAt: null, savedTime: null, pendingSwitch: null,
-  discarded: null, closed: false,
+  discarded: null, closed: false, leavingTo: null,
 });
+
+export function formatSavedAt(ms: number, timeZone: string | null): string {
+  return new Date(ms).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: timeZone ?? undefined,
+  });
+}
 
 export const isDirty = (s: EditorState) => s.edits !== s.cleanAt;
 
@@ -68,6 +83,8 @@ export function automatedEditorReducer(s: EditorState, a: EditorAction): EditorS
       return s.savingAt !== null || !moves(s, a.to) ? s : leave(s, a.to);
     case "close":
       return s.savingAt !== null ? s : leave(s, { close: true });
+    case "navAway":
+      return { ...s, leavingTo: a.to, discarded: isDirty(s) && a.to.accountId ? { trigger: s.trigger, accountId: a.to.accountId } : s.discarded };
     case "confirm":
       return s.pendingSwitch ? apply(s, s.pendingSwitch) : s;
     case "cancel":
