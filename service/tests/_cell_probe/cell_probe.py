@@ -151,6 +151,7 @@ def boot_stubs(server, names: set[str], *, lock: str | None = None, executor: bo
             (loop, "create_task", capture),
             (server, "_sync_proxy_pool", lambda: None),
             (server, "db_init", skip_init),
+            (server._sse_events, "attach_ring", skip_init),
             (server.account_registry, "list_accounts", lambda: []),
             (_common, "test_mode", lambda: False),
             (relay_leader, "lock_path", lambda _url: lock),

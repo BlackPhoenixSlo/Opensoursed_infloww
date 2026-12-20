@@ -6,7 +6,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 
 import { eventBus } from "@/lib/events";
 import { relay } from "@/lib/relay";
-import { keepFullAi, mergeRosterCounts, type FullAiByCell } from "@/lib/rosterMerge";
+import { keepCounts, keepFullAi, mergeRosterCounts, type CountsByCell, type FullAiByCell } from "@/lib/rosterMerge";
 import { cellMode } from "@/lib/cellFlag";
 import { perCreatorCell } from "@/lib/cellMap";
 import { missingCells, type Merged } from "@/lib/cellRelays";
@@ -44,7 +44,9 @@ export interface RosterCountsResp {
 }
 
 // sinceOf: when the read behind each answered count started; a +1 received before it is already in that count.
-type RosterCountsCache = Merged<RosterCountsResp> & { started?: number; sinceOf?: Record<string, number>; fullAiByCell?: FullAiByCell };
+type RosterCountsCache = Merged<RosterCountsResp> & {
+  started?: number; sinceOf?: Record<string, number>; fullAiByCell?: FullAiByCell; countsByCell?: CountsByCell;
+};
 
 let fetchSeq = 0;
 
@@ -141,20 +143,29 @@ function rosterCountsQueryOptions(qc: QueryClient, principalId: string) {
       const since = Date.now();
       let value: RosterCountsResp;
       let missing: string[];
-      let reads: { cell: string; full_ai?: string[] }[];
+      let reads: { cell: string; full_ai?: string[]; counts?: Record<string, RosterCount> }[];
       if (!cellMode()) {
         value = await relay.get<RosterCountsResp>(path);
         missing = EMPTY_MISSING;
-        reads = [{ cell: "", full_ai: value?.full_ai }];
+        reads = [{ cell: "", full_ai: value?.full_ai, counts: value?.counts ?? EMPTY }];
       } else {
         const parts = await perCreatorCell((cellId, s) => relay.get<RosterCountsResp>(path, { cellId }, s));
         value = mergeRosterCounts(parts.flatMap((part) => part.ok ? [part.value] : []));
         missing = missingCells(parts);
-        reads = parts.map((p) => ({ cell: p.cell ?? "", full_ai: p.ok ? p.value?.full_ai : undefined }));
+        reads = parts.map((p) => ({
+          cell: p.cell ?? "", full_ai: p.ok ? p.value?.full_ai : undefined, counts: p.ok ? p.value?.counts ?? EMPTY : undefined,
+        }));
       }
       const prev = qc.getQueryData<RosterCountsCache>(queryKey);
       const { byCell: fullAiByCell, full_ai: fullAi } = keepFullAi(reads, prev?.fullAiByCell);
       if (value && fullAi) value = { ...value, full_ai: fullAi };
+      const { byCell: countsByCell, kept } = keepCounts(reads, prev?.countsByCell, prev?.value.counts);
+      let sinceOf = startedAt(value?.counts, since);
+      if (value && Object.keys(kept).length) {
+        const keptSince = Object.fromEntries(Object.keys(kept).flatMap((id) => prev?.sinceOf?.[id] == null ? [] : [[id, prev.sinceOf[id]]]));
+        sinceOf = { ...keptSince, ...sinceOf };
+        value = { ...value, counts: { ...kept, ...value.counts } };
+      }
       const bumps = qc.getQueryData<RosterBumps>(ROSTER_BUMPS_KEY);
       const hasPendingBumps = !!bumps && Object.keys(bumps.pending).length > 0;
       if (
@@ -170,7 +181,7 @@ function rosterCountsQueryOptions(qc: QueryClient, principalId: string) {
       ) {
         return prev;
       }
-      return { value, missing, started, sinceOf: startedAt(value?.counts, since), fullAiByCell };
+      return { value, missing, started, sinceOf, fullAiByCell, countsByCell };
     },
   };
 }

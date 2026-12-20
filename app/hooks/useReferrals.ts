@@ -6,7 +6,7 @@ import { useMemo } from "react";
 
 import { cellMode } from "@/lib/cellFlag";
 import { groupByCell } from "@/lib/cellInbox";
-import { abortable, CELL_FANOUT_TIMEOUT_MS, cellTimeoutSignal, loadCellMap, withCellRead } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellFault, cellTimeoutSignal, loadCellMap, timedOut, withCellRead } from "@/lib/cellMap";
 import { acrossCellsPartial, type CellPartial, mergeReferrals } from "@/lib/cellStats";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -40,6 +40,7 @@ export function referralsPerCreator(qs: URLSearchParams, ids: string[], signal?:
   return withCellRead(async () => {
     const groups = groupByCell(ids, await loadCellMap());
     const placed = new Set(groups.flatMap(([, accounts]) => accounts));
+    const failed = new Set<string>();
     const parts = await Promise.all(groups.flatMap(([cellId, accounts]) => accounts.map(async (account) => {
       const params = new URLSearchParams(qs);
       params.set("account_id", account);
@@ -51,12 +52,14 @@ export function referralsPerCreator(qs: URLSearchParams, ids: string[], signal?:
         );
       } catch (err) {
         if (signal?.aborted) throw err;
+        if (cellFault(err) || timedOut(err)) failed.add(cellId);
         return { rows: [], unavailable: [account] };
       } finally {
         t.clear();
       }
     })));
-    return mergeReferrals([...parts, { rows: [], unavailable: ids.filter((a) => !placed.has(a)) }]);
+    const merged = mergeReferrals([...parts, { rows: [], unavailable: ids.filter((a) => !placed.has(a)) }]);
+    return failed.size ? { ...merged, failedCells: [...failed].sort((a, b) => a.localeCompare(b)) } : merged;
   });
 }
 

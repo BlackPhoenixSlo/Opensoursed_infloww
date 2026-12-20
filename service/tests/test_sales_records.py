@@ -178,12 +178,13 @@ def case_a_row_carries_every_column_of_the_read_contract():
         "tx_id": T_MSG, "occurred_at": "2026-05-04T10:00:00Z", "employee_id": E1, "employee_name": "sr_emp_1",
         "account_id": C1, "fan_id": 11, "fan_label": "Fixture Fan Eleven", "earnings_cents": 800,
         "gross_cents": 1000, "net_cents": 800, "kind": "ppv_message", "rule": "converters", "assigned_by": "Auto",
-        "status": "cleared",
+        "status": "cleared", "attributed_employee_id": None,
     }, rows[T_MSG]
     assert rows[T_LOOK]["fan_label"] == "@fixture_fan_13", rows[T_LOOK]
     assert rows[T_NOBODY]["fan_label"] is None and rows[T_NOBODY]["fan_id"] == 14, rows[T_NOBODY]
     assert rows[T_NOBODY]["employee_name"] is None, rows[T_NOBODY]
     assert (rows[T_PENDING]["status"], rows[T_PENDING]["net_cents"]) == ("pending", None), rows[T_PENDING]
+    assert rows[T_PENDING]["attributed_employee_id"] == E1, rows[T_PENDING]
 
 
 def case_each_sale_is_credited_as_employee_reports_credit_it_under_any_sales_settings():
@@ -505,7 +506,7 @@ def case_reassign_and_clear_each_write_one_sales_reassign_entry_that_assigned_by
 
     r = _attribute(OWNER_A, t, E2)
     assert r.json() == {"id": t, "account_id": C3, "kind": "ppv_message", "amount_cents": 800,
-                        "attributed_employee_id": E2}, r.text
+                        "attributed_employee_id": E2, "moved": True}, r.text
     assert _c3_row(t) == ("manual", E2, "Owner")
     assert _actions(t) == ([_entry(OWNER_ACTOR, None, E2, E1)], 1), _actions(t)
 

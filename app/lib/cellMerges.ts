@@ -99,7 +99,7 @@ type RawChatRow = ChattingStatsRow & { chat_tip_cents?: number; reply_seconds?: 
 
 const pct = (num: number, den: number) => (den ? pyRound2(num * 100 / den) : null);
 
-export function mergeChattingStats(parts: ChattingStatsResp[]): ChattingStatsResp {
+export function mergeChattingStats(parts: ChattingStatsResp[], clocked: Record<string, number> | null): ChattingStatsResp {
   const byEmployee = new Map<number, RawChatRow & { chat_tip_cents: number; reply_seconds: number; usd_fans_chatted: number }>();
   for (const r of parts.flatMap((p) => p.employees ?? []) as RawChatRow[]) {
     const was = byEmployee.get(r.employee_id);
@@ -115,11 +115,10 @@ export function mergeChattingStats(parts: ChattingStatsResp[]): ChattingStatsRes
     was.reply_seconds += r.reply_seconds ?? 0;
     was.usd_fans_chatted += r.usd_fans_chatted ?? r.fans_chatted;
     was.per_account.push(...r.per_account);
-    if (r.clocked_minutes != null) was.clocked_minutes = Math.max(was.clocked_minutes ?? 0, r.clocked_minutes);
   }
   const employees = [...byEmployee.values()].map(({ chat_tip_cents: tips, reply_seconds: seconds, usd_fans_chatted, ...row }) => {
     const spent = row.direct_message_sales_cents + tips;
-    const minutes = row.clocked_minutes;
+    const minutes = clocked && (clocked[row.employee_id] ?? 0);
     const mixed = otherSubtotalList(row.subtotals).length > 0;
     const hourly = (n: number) => (minutes ? pyRound2(n * 60 / minutes) : null);
     return {
@@ -129,6 +128,7 @@ export function mergeChattingStats(parts: ChattingStatsResp[]): ChattingStatsRes
       fan_cvr: pct(row.fans_who_spent, usd_fans_chatted),
       avg_spend_per_fan_cents: row.fans_who_spent ? floorDiv(spent, row.fans_who_spent) : null,
       avg_reply_seconds: row.replies ? pyRoundInt(seconds / row.replies) : null,
+      clocked_minutes: minutes,
       sales_per_clocked_hour_cents: minutes && !mixed ? floorDiv(spent * 60, minutes) : null,
       messages_per_clocked_hour: hourly(row.direct_messages_sent),
       fans_chatted_per_clocked_hour: hourly(row.fans_chatted),

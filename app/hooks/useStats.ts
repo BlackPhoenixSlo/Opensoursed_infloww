@@ -11,8 +11,9 @@ import { ofProfileQuery } from "@/hooks/useAccountAvatar";
 import { cellMode } from "@/lib/cellFlag";
 import { mergeChattingSeries, mergeChattingStats, mergeCoverage, mergeIngestHealth, mergeRecent, mergeSalesAttr } from "@/lib/cellMerges";
 import { acrossCellsPartial, type CellPartial, mergePerEmployee, mergePerModel, oneOrAcrossCellsPartial } from "@/lib/cellStats";
-import { loadCellMap } from "@/lib/cellMap";
-import { mergeCellAnswers, windowPosts, type CellOutcome, type SalesWindow } from "@/lib/clockReassign";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellFault, cellIsDown, cellTimeoutSignal, controlCell, loadCellMap } from "@/lib/cellMap";
+import { groupByCell } from "@/lib/cellInbox";
+import { boxOutcomes, mergeCellAnswers, reconcileAsked, windowPosts, type CellOutcome, type SalesWindow } from "@/lib/clockReassign";
 import { relay, type RelayContext } from "@/lib/relay";
 import type { Subtotal } from "@/lib/format";
 import { REFRESH_KEYS } from "@/lib/screenBundle";
@@ -192,6 +193,41 @@ export interface ChattingStatsResp extends CellPartial {
   attribution_fallback: string | null;
   chatter_ids: number[] | null;
   subtotals?: Subtotal[];
+  clocked?: "ratesPartial" | "missing";
+}
+
+type ControlClock = { ok: true; clocked: Record<string, number> | null } | { ok: false };
+
+async function controlClocked(path: string, control: string | null): Promise<ControlClock> {
+  if (!control) return { ok: false };
+  const t = cellTimeoutSignal(undefined, CELL_FANOUT_TIMEOUT_MS);
+  try {
+    const r = await abortable(relay.get<{ clocked?: Record<string, number> | null }>(
+      `${path}${path.includes("?") ? "&" : "?"}clocked_only=true`, { ...BG_CTX, cellId: control }, t.signal), t.signal);
+    return { ok: true, clocked: r.clocked ?? null };
+  } catch (e) {
+    if (t.timedOut() || cellIsDown(e) || cellFault(e)) return { ok: false };
+    throw e;
+  } finally {
+    t.clear();
+  }
+}
+
+export async function readChattingStats(path: string): Promise<ChattingStatsResp> {
+  if (!cellMode()) return relay.get<ChattingStatsResp>(path, BG_CTX);
+  const control = await controlCell();
+  const clockP = controlClocked(path, control);
+  const [data, clock] = await Promise.all([acrossCellsPartial<ChattingStatsResp>(path, async (p) => {
+    const c = await clockP;
+    return mergeChattingStats(p, c.ok ? c.clocked : null);
+  }, BG_CTX), clockP]);
+  const dataFailed = data.failedCells ?? [];
+  const failed = clock.ok ? dataFailed : [...dataFailed, control ?? "Control"];
+  return {
+    ...data,
+    ...(failed.length ? { failedCells: failed } : {}),
+    ...(!clock.ok ? { clocked: "missing" as const } : clock.clocked && dataFailed.length ? { clocked: "ratesPartial" as const } : {}),
+  };
 }
 
 export function useChattingStats(from: string | null, to: string | null, chatterOnly: boolean = false,
@@ -201,7 +237,7 @@ export function useChattingStats(from: string | null, to: string | null, chatter
     queryFn: () => {
       const qs = dateParams(from, to);
       const only = chatterOnly ? `${qs ? "&" : "?"}chatter_only=true` : "";
-      return acrossCellsPartial<ChattingStatsResp>(`/admin/stats/chatting-stats${qs}${only}`, mergeChattingStats, BG_CTX);
+      return readChattingStats(`/admin/stats/chatting-stats${qs}${only}`);
     },
     enabled,
     ...CACHE,
@@ -492,11 +528,16 @@ export type AttributeTo = number | "no_one" | null;
 export function useAttributeTip() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ txId, employeeId, accountId }: { txId: number; employeeId: AttributeTo; accountId: string }) => {
+    mutationFn: ({ txId, employeeId, accountId, attributed }: {
+      txId: number; employeeId: AttributeTo; accountId: string; attributed?: number | null;
+    }) => {
       const cells = cellMode();
       return relay.post(
         `/admin/ingest/transactions/${txId}/attribute`,
-        { employee_id: employeeId, ...(cells ? { account_id: accountId } : {}) },
+        {
+          employee_id: employeeId, ...(cells ? { account_id: accountId } : {}),
+          ...(attributed === undefined ? {} : { expect: { [txId]: attributed } }),
+        },
         cells ? { ...BG_CTX, accountId } : BG_CTX,
       );
     },
@@ -512,42 +553,69 @@ export const MAX_BATCH = 500;
 export interface SaleRef {
   txId: number;
   accountId: string;
+  attributed?: number | null;
 }
 
-interface BatchAttributeResp {
+export interface BatchAttributeResp {
   updated: number;
   attributed_employee_id: number | null;
   tx_ids: number[];
   skipped_split: number;
+  moved?: number[];
+  already?: number[];
+  superseded?: number[];
+  tx_accounts?: Record<number, string>;
   cells?: CellOutcome[];
+  window?: SalesWindow;
 }
+
+export interface BatchRetryScope { accountIds: string[]; window: SalesWindow }
 
 const BATCH_ROUTE = "/admin/ingest/transactions/attribute";
 
-async function clockEventAcrossCells(employeeId: AttributeTo, clockEventId: number): Promise<BatchAttributeResp> {
-  const w = await relay.get<SalesWindow>(`/admin/shifts/clock-events/${clockEventId}/sales-window`, BG_CTX);
-  const posts = windowPosts(w, await loadCellMap());
+async function cellWrite(body: object, accountId: string): Promise<BatchAttributeResp> {
+  const t = cellTimeoutSignal(undefined, CELL_FANOUT_TIMEOUT_MS);
+  try {
+    return await relay.post<BatchAttributeResp>(BATCH_ROUTE, body, { ...BG_CTX, accountId }, t.signal);
+  } finally {
+    t.clear();
+  }
+}
+
+async function clockEventAcrossCells(
+  employeeId: AttributeTo, clockEventId: number, retry?: BatchRetryScope,
+): Promise<BatchAttributeResp> {
+  const w = retry?.window ?? await relay.get<SalesWindow>(`/admin/shifts/clock-events/${clockEventId}/sales-window`, BG_CTX);
+  const asked = (id: string) => !retry || retry.accountIds.includes(id);
+  const posts = windowPosts(w, await loadCellMap()).filter((p) => asked(p.accountId));
   const routed = new Set(posts.map((p) => p.accountId));
   const unmapped = w.employee_id == null ? [] : [...new Set(w.spans.map((s) => s.account_id))]
-    .filter((id) => !routed.has(id));
-  const settled = await Promise.allSettled(posts.map((p) => relay.post<BatchAttributeResp>(BATCH_ROUTE, {
+    .filter((id) => asked(id) && !routed.has(id));
+  const settled = await Promise.allSettled(posts.map((p) => cellWrite({
     employee_id: employeeId, account_id: p.accountId,
     clock_window: { employee_id: w.employee_id, spans: p.spans, clock: w.clock.filter((s) => s.account_id === p.accountId) },
-  }, { ...BG_CTX, accountId: p.accountId })));
-  return mergeCellAnswers(posts, settled, unmapped);
+  }, p.accountId)));
+  const merged = mergeCellAnswers(posts, settled, unmapped);
+  return { ...merged, cells: reconcileAsked(merged.cells, retry?.accountIds), window: w };
 }
 
 export async function postBatchAttribute(
-  { employeeId, sales, clockEventId }: { employeeId: AttributeTo; sales?: SaleRef[]; clockEventId?: number },
+  { employeeId, sales, clockEventId, retry }: {
+    employeeId: AttributeTo; sales?: SaleRef[]; clockEventId?: number; retry?: BatchRetryScope;
+  },
 ): Promise<BatchAttributeResp> {
   if (clockEventId != null) {
-    if (cellMode()) return clockEventAcrossCells(employeeId, clockEventId);
-    return relay.post<BatchAttributeResp>(BATCH_ROUTE, { employee_id: employeeId, clock_event_id: clockEventId }, BG_CTX);
+    if (cellMode()) return clockEventAcrossCells(employeeId, clockEventId, retry);
+    const r = await relay.post<BatchAttributeResp>(BATCH_ROUTE, { employee_id: employeeId, clock_event_id: clockEventId }, BG_CTX);
+    return { ...r, cells: boxOutcomes(r, (tx) => r.tx_accounts?.[tx]) };
   }
   const refs = sales ?? [];
+  const expect = (rs: SaleRef[]) => Object.fromEntries(rs.flatMap((r) => (r.attributed === undefined ? [] : [[r.txId, r.attributed]])));
   if (!cellMode()) {
-    return relay.post<BatchAttributeResp>(
-      BATCH_ROUTE, { employee_id: employeeId, tx_ids: [...new Set(refs.map((r) => r.txId))] }, BG_CTX);
+    const r = await relay.post<BatchAttributeResp>(
+      BATCH_ROUTE, { employee_id: employeeId, tx_ids: [...new Set(refs.map((x) => x.txId))], expect: expect(refs) }, BG_CTX);
+    const accountOf = new Map(refs.map((x) => [x.txId, x.accountId]));
+    return { ...r, cells: boxOutcomes(r, (tx) => accountOf.get(tx)) };
   }
   const byAccount = new Map<string, number[]>();
   for (const r of refs) {
@@ -555,14 +623,14 @@ export async function postBatchAttribute(
     if (!ids.includes(r.txId)) ids.push(r.txId);
     byAccount.set(r.accountId, ids);
   }
-  const answers = await Promise.all([...byAccount].map(([accountId, txIds]) => relay.post<BatchAttributeResp>(
-    BATCH_ROUTE, { employee_id: employeeId, tx_ids: txIds, account_id: accountId }, { ...BG_CTX, accountId })));
-  return {
-    updated: answers.reduce((n, a) => n + a.updated, 0),
-    attributed_employee_id: answers[0]?.attributed_employee_id ?? null,
-    tx_ids: answers.flatMap((a) => a.tx_ids),
-    skipped_split: answers.reduce((n, a) => n + a.skipped_split, 0),
-  };
+  const posts = groupByCell([...byAccount.keys()], await loadCellMap())
+    .flatMap(([cell, ids]) => ids.map((accountId) => ({ cell, accountId })));
+  const routed = new Set(posts.map((p) => p.accountId));
+  const settled = await Promise.allSettled(posts.map(({ accountId }) => cellWrite({
+    employee_id: employeeId, tx_ids: byAccount.get(accountId), account_id: accountId,
+    expect: expect(refs.filter((r) => r.accountId === accountId)),
+  }, accountId)));
+  return mergeCellAnswers(posts, settled, [...byAccount.keys()].filter((id) => !routed.has(id)));
 }
 
 export function useBatchAttribute() {

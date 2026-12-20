@@ -700,7 +700,11 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
   if (site.version) document.querySelectorAll('[data-site="v"]').forEach(function (el) { el.textContent = "v" + site.version; });
   if (site.built) document.getElementById("built").textContent = site.built;
 
-  document.getElementById("helperCmd").textContent = "curl -fsSL " + (site.serverUrl || location.origin) + site.macScript + " | bash";
+  var isDemoHost = location.hostname === "demo.inflowwww.com";
+  var serverUrl = isDemoHost ? "https://demo.inflowwww.com" : site.serverUrl;
+  var askToken = isDemoHost ? false : site.askToken;
+
+  document.getElementById("helperCmd").textContent = "curl -fsSL " + (isDemoHost ? location.origin : (site.serverUrl || location.origin)) + site.macScript + " | bash";
   document.querySelectorAll(".hosted-only").forEach(function (el) { el.hidden = !site.files; });
   document.querySelectorAll(".steps > li").forEach(function (li) {
     var n = 1, prev = li;
@@ -711,11 +715,14 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
     "xattr -dr com.apple.quarantine " + shellQuote("/Applications/" + site.brand + ".app");
 
   var mono = '<code style="font-family:\'IBM Plex Mono\',monospace;font-size:.86em">';
-  var signin = "First launch asks for a <strong>Server URL</strong> — leave it at " + mono + esc(site.serverUrl) + "</code>" +
-    (site.askToken
-      ? " — and your <strong>access token</strong>, which is the part after " + mono + "?t=</code> in your " +
-        esc(site.brand) + " link. After that the app asks"
-      : ". Then the app asks") +
+  var signin = "First launch asks for a <strong>Server URL</strong> — " +
+    (isDemoHost ? "enter " : "leave it at ") + mono + esc(serverUrl) + "</code>" +
+    (isDemoHost
+      ? " and leave the access token blank. Then the app asks"
+      : askToken
+        ? " — and your <strong>access token</strong>, which is the part after " + mono + "?t=</code> in your " +
+          esc(site.brand) + " link. After that the app asks"
+        : ". Then the app asks") +
     " for your normal username and password, same as the website.";
   document.querySelectorAll(".signin").forEach(function (p) { p.innerHTML = signin; });
   document.getElementById("androidSignin").innerHTML = "Open " + esc(site.brand) + ". It opens " + mono + esc(site.serverUrl) +

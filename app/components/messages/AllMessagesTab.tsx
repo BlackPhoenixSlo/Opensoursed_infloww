@@ -72,7 +72,7 @@ function DashboardTab({ from, to, fanId, kind, reportTz = null, range }: Props &
           disabled={!from || !to}
         />
       </div>
-      <PartialCells cells={failedCells} className="text-xs" />
+      <PartialCells cells={failedCells} className="text-xs" onRetry={q.restart} />
       <MessageDashboardTable
         rows={rows}
         reportTz={reportTz}
@@ -178,7 +178,7 @@ function AllTab({ from, to, fanId, onClearFanId }: Props) {
         </div>
       )}
 
-      <PartialCells cells={failedCells} className="text-xs" />
+      <PartialCells cells={failedCells} className="text-xs" onRetry={q.restart} />
 
       {q.isError && (
         <div className="p-4 text-sm text-err border border-err/30 bg-err/10 rounded-xl">

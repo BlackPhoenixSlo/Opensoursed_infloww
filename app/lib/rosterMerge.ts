@@ -1,4 +1,4 @@
-import type { RosterCountsResp } from "@/hooks/useRosterCounts";
+import type { RosterCount, RosterCountsResp } from "@/hooks/useRosterCounts";
 
 export function mergeRosterCounts(parts: RosterCountsResp[]): RosterCountsResp {
   const nows = parts.flatMap((p) => p.now ?? []);
@@ -27,4 +27,21 @@ export function keepFullAi(
   }
   const lists = Object.values(byCell);
   return lists.length ? { byCell, full_ai: [...new Set(lists.flat())].sort() } : { byCell };
+}
+
+export type CountsByCell = Record<string, string[]>;
+
+export function keepCounts(
+  reads: readonly { cell: string; counts?: Record<string, RosterCount> }[],
+  last: Readonly<CountsByCell> | undefined,
+  lastCounts: Readonly<Record<string, RosterCount>> | undefined,
+): { byCell: CountsByCell; kept: Record<string, RosterCount> } {
+  const byCell: CountsByCell = {};
+  const kept: Record<string, RosterCount> = {};
+  for (const { cell, counts } of reads) {
+    const ids = counts ? Object.keys(counts) : (last?.[cell] ?? []).filter((id) => lastCounts?.[id]);
+    if (!counts) for (const id of ids) kept[id] = lastCounts![id];
+    if (ids.length) byCell[cell] = ids;
+  }
+  return { byCell, kept };
 }

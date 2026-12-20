@@ -1285,6 +1285,7 @@ describe("Messages Pro model groups", () => {
     expect(pick).toHaveAttribute("aria-pressed", "true");
     expect(pick).toHaveAttribute("title", "Inflowwww extra — All Models\nGroup: Night");
     expect(header().queryByRole("button", { name: "All Models" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Night" })).toBeInTheDocument();
 
     await userEvent.click(header().getByRole("button", { name: "Model groups" }));
     expect(header().getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-expanded", "true");
@@ -1293,6 +1294,7 @@ describe("Messages Pro model groups", () => {
     await userEvent.click(menu.getByRole("button", { name: "All Models" }));
     expect(screen.queryByRole("region", { name: "Model groups" })).toBeNull();
     expect(header().getByRole("button", { name: "All Models" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("heading", { level: 2, name: "All Models" })).toBeInTheDocument();
     expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();
     await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan One"));
     expect(stored()).toEqual({ groups: [{ id: "g1", name: "Night", accountIds: [OTHER_ACCOUNT_ID] }], active: null });

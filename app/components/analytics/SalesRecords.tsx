@@ -15,7 +15,8 @@ import { useReportRange } from "@/hooks/useReportRange";
 import { useRoster } from "@/hooks/useRoster";
 import { useCreatorProfiles } from "@/lib/creatorProfiles";
 import { reassignChoices, attributeTo, type ReassignEmployee } from "@/components/analytics/ReassignOptions";
-import { MAX_BATCH, useAttributeTip, useBatchAttribute, type SaleRef } from "@/hooks/useStats";
+import { MAX_BATCH, useAttributeTip, useBatchAttribute, type AttributeTo, type BatchAttributeResp, type SaleRef } from "@/hooks/useStats";
+import { batchSubmit, canRetry, INITIAL_PICK, pickedNow, pickReducer, retryText, type BatchRetry } from "@/components/analytics/salesBatchPick";
 import { groupsInTreeOrder, useEmployeeGroups } from "@/lib/employeeGroups";
 import { fmtPrice } from "@/lib/format";
 import { cellMode } from "@/lib/cellFlag";
@@ -23,7 +24,9 @@ import { PartialCells } from "@/components/ui/PartialCells";
 import { type CellCursor, pagedAcrossCells, SALES_RECORDS } from "@/lib/cellReads";
 import { type CellPartial, failedCellsOfPages } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
+import { useCellListReset } from "@/hooks/useCellListReset";
 import { cn } from "@/lib/utils";
+import { INITIAL_SALE_EDIT, saleEditReducer, saleError, saleWrite } from "@/lib/clockReassign";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { buildFilters, INITIAL_FILTERS, pickedAccountId, salesFiltersReducer, visibleAccounts } from "@/components/analytics/salesRecordsFilters";
@@ -85,12 +88,14 @@ export interface SalesRecord {
   rule: string;
   assigned_by: string;
   status: string;
+  attributed_employee_id?: number | null;
 }
 
 interface SalesRecordsPage extends CellPartial {
   rows: SalesRecord[];
   next_before_id?: number | null;
   next?: CellCursor | null;
+  reset?: true;
 }
 
 const DATE_PRESETS = ["day", "7d", "30d"] as const;
@@ -140,53 +145,69 @@ const PIN_CHECK = "w-12 min-w-12 md:sticky md:left-0";
 const PIN_DATE = "w-[190px] min-w-[190px] md:sticky";
 const PIN_EMP = "w-[160px] min-w-[160px] md:sticky md:shadow-[6px_0_6px_-4px_rgba(0,0,0,.35)] md:[html[data-theme=light]_&]:shadow-[6px_0_6px_-4px_#f5f6fa]";
 
-const saleRef = (r: SalesRecord): SaleRef => ({ txId: r.tx_id, accountId: r.account_id });
+const saleRef = (r: SalesRecord): SaleRef => ({ txId: r.tx_id, accountId: r.account_id, attributed: r.attributed_employee_id });
 const sameSale = (a: SaleRef) => (b: SaleRef) => a.txId === b.txId && a.accountId === b.accountId;
 
-function BatchReassign({ sales, employees, capped, onDone }: {
-  sales: SaleRef[]; employees: ReassignEmployee[]; capped: boolean; onDone: () => void;
+function BatchReassign({ sales, employees, capped, retry, note, error, onSubmit, onSaved, onFailed, onClear }: {
+  sales: SaleRef[]; employees: ReassignEmployee[]; capped: boolean; retry: BatchRetry | null; note: string | null; error: string | null;
+  onSubmit: () => void; onSaved: (employeeId: AttributeTo, sales: SaleRef[], result: BatchAttributeResp) => void;
+  onFailed: () => void; onClear: () => void;
 }) {
   const [choice, setChoice] = useState("");
   const batch = useBatchAttribute();
-  const save = () => batch.mutate(
-    { employeeId: attributeTo(choice), sales },
-    { onSuccess: () => { setChoice(""); onDone(); } },
-  );
+  const submit = batchSubmit(retry, choice ? attributeTo(choice) : undefined, sales);
+  const save = () => {
+    if (!submit) return;
+    onSubmit();
+    batch.mutateAsync(submit).then(
+      (result) => { setChoice(""); onSaved(submit.employeeId, submit.sales, result); },
+      onFailed,
+    );
+  };
   return (
     <div role="group" aria-label="Batch reassign" className="flex flex-wrap items-center gap-2 py-2 text-[14px]">
       <span className="font-medium text-fg">
         {`${sales.length} sales record${sales.length === 1 ? "" : "s"} selected`}
       </span>
-      <IfSelect aria-label="Reassign selected to" value={choice} onChange={setChoice} searchable
-        options={reassignChoices(employees, true)} placeholder="Choose an employee" className="w-[200px]" />
-      <IfButton variant="primary" onClick={save} disabled={!choice || batch.isPending}>Reassign selected</IfButton>
-      <IfButton onClick={onDone} disabled={batch.isPending}>Clear selection</IfButton>
+      {!retry && (
+        <IfSelect aria-label="Reassign selected to" value={choice} onChange={setChoice} searchable disabled={batch.isPending}
+          options={reassignChoices(employees, true)} placeholder="Choose an employee" className="w-[200px]" />
+      )}
+      <IfButton variant="primary" onClick={save} disabled={!submit || batch.isPending}>
+        {canRetry(retry) ? "Retry failed Creators" : "Reassign selected"}
+      </IfButton>
+      <IfButton onClick={onClear} disabled={batch.isPending}>Clear selection</IfButton>
       {capped && (
         <span className="text-fg-dim">{`At most ${MAX_BATCH} sales per batch: reassign these, then select the rest.`}</span>
       )}
+      {note && !batch.isPending && <span role="status" className="text-fg-dim">{note}</span>}
+      {error && !batch.isPending && <span role="alert" className="text-err">{error}</span>}
       {batch.isError && <span className="text-err">{batch.error.message}</span>}
     </div>
   );
 }
 
-function ReassignCell({ txId, accountId, employees }: { txId: number; accountId: string; employees: ReassignEmployee[] }) {
-  const [open, setOpen] = useState(false);
-  const [choice, setChoice] = useState("");
+function ReassignCell({ sale, employees }: { sale: SaleRef; employees: ReassignEmployee[] }) {
+  const [edit, act] = useReducer(saleEditReducer, INITIAL_SALE_EDIT);
   const attribute = useAttributeTip();
-  if (!open) {
-    return <IfButton onClick={() => { setChoice(""); setOpen(true); }}>Reassign</IfButton>;
+  const error = saleError(edit);
+  if (!edit.open) {
+    return <IfButton onClick={() => act({ type: "open" })}>Reassign</IfButton>;
   }
-  const save = () => attribute.mutate(
-    { txId, accountId, employeeId: attributeTo(choice) },
-    { onSuccess: () => setOpen(false) },
-  );
+  const save = () => {
+    const write = saleWrite(edit, attributeTo(edit.choice), sale.attributed);
+    attribute.mutate(
+      { ...sale, ...write },
+      { onSuccess: () => act({ type: "saved" }), onError: (e) => act({ type: "failed", error: e, accountId: sale.accountId, write }) },
+    );
+  };
   return (
     <div className="flex items-center gap-2">
-      <IfSelect aria-label="Reassign to" value={choice} onChange={setChoice} searchable
+      <IfSelect aria-label="Reassign to" value={edit.choice} onChange={(choice) => act({ type: "choose", choice })} searchable
         options={reassignChoices(employees, true)} placeholder="Choose an employee" className="w-[180px]" />
-      <IfButton variant="primary" onClick={save} disabled={!choice || attribute.isPending}>Save</IfButton>
-      <IfButton onClick={() => setOpen(false)} disabled={attribute.isPending}>Cancel</IfButton>
-      {attribute.isError && <span className="text-[12px] text-err">{attribute.error.message}</span>}
+      <IfButton variant="primary" onClick={save} disabled={!edit.choice || attribute.isPending}>Save</IfButton>
+      <IfButton onClick={() => act({ type: "cancel" })} disabled={attribute.isPending}>Cancel</IfButton>
+      {error && !attribute.isPending && <span role="alert" className="text-[12px] text-err">{error}</span>}
     </div>
   );
 }
@@ -208,9 +229,9 @@ export default function SalesRecords() {
   const filters = buildFilters(state, accounts, profiles.profiles);
 
   const qs = filters ? filterQuery({ from: fromIso, to: toIso, ...filters }) : new URLSearchParams();
-  const [picked, setPicked] = useState<{ query: string; ids: SaleRef[] }>({ query: "", ids: [] });
-  const selected = picked.query === qs.toString() ? picked.ids : [];
-  const select = (ids: SaleRef[]) => setPicked({ query: qs.toString(), ids });
+  const [picked, pick] = useReducer(pickReducer, INITIAL_PICK);
+  const { ids: selected, retry, busy } = pickedNow(picked, qs.toString());
+  const select = (ids: SaleRef[]) => pick({ type: "select", query: qs.toString(), ids });
   const isPicked = (ref: SaleRef) => selected.some(sameSale(ref));
   const csvQuery = new URLSearchParams(qs);
   csvQuery.set("format", "csv");
@@ -221,8 +242,9 @@ export default function SalesRecords() {
     select([]);
   };
 
+  const salesKey = ["stats", "sales-records", filters ? qs.toString() : null];
   const pages = useInfiniteQuery<SalesRecordsPage>({
-    queryKey: ["stats", "sales-records", filters ? qs.toString() : null],
+    queryKey: salesKey,
     initialPageParam: null,
     getNextPageParam: (last) => last.next ?? last.next_before_id ?? undefined,
     queryFn: ({ pageParam, signal }) => {
@@ -235,6 +257,7 @@ export default function SalesRecords() {
   });
   const rows = !filters ? [] : (pages.data?.pages.flatMap((p) => p.rows) ?? []);
   const failedCells = failedCellsOfPages(pages.data?.pages);
+  const restart = useCellListReset(salesKey, pages.data?.pages);
   const loadedIds = [...new Map(rows.map((r): [string, SaleRef] => [`${r.account_id}:${r.tx_id}`, saleRef(r)])).values()];
   const pickable = loadedIds.slice(0, MAX_BATCH);
   const allPicked = pickable.length > 0 && pickable.every(isPicked);
@@ -269,7 +292,7 @@ export default function SalesRecords() {
             <tr>
               {user && (
                 <th className={cn(HEAD, PIN_CHECK, "md:z-20")}>
-                  <input type="checkbox" aria-label="Select all" checked={allPicked} className="accent-accent"
+                  <input type="checkbox" aria-label="Select all" checked={allPicked} className="accent-accent" disabled={busy}
                     onChange={() => select(allPicked ? [] : pickable)} />
                 </th>
               )}
@@ -296,7 +319,7 @@ export default function SalesRecords() {
                     <td className={cn(CELL, PIN_CHECK, "md:z-[1] md:bg-bg")}>
                       <input type="checkbox" aria-label={`Select sale ${r.tx_id}`} className="accent-accent"
                         checked={isPicked(saleRef(r))}
-                        disabled={full && !isPicked(saleRef(r))}
+                        disabled={busy || (full && !isPicked(saleRef(r)))}
                         onChange={() => select(isPicked(saleRef(r))
                           ? selected.filter((p) => !sameSale(p)(saleRef(r))) : [...selected, saleRef(r)])} />
                     </td>
@@ -321,7 +344,7 @@ export default function SalesRecords() {
                   </td>
                   {user && (
                     <td className={cn(CELL, IF_TABLE.fixedRight, IF_TABLE.unpinPhone)}>
-                      <ReassignCell txId={r.tx_id} accountId={r.account_id} employees={pickers} />
+                      <ReassignCell sale={saleRef(r)} employees={pickers} />
                     </td>
                   )}
                 </tr>
@@ -382,13 +405,15 @@ export default function SalesRecords() {
             title="Download the filtered sales as CSV (up to 50,000 rows)" />
         </div>
         {user && selected.length > 0 && (
-          <BatchReassign sales={selected} employees={pickers} onDone={() => select([])}
+          <BatchReassign sales={selected} employees={pickers} retry={retry} {...retryText(retry, creatorName)}
+            onClear={() => select([])} onSubmit={() => pick({ type: "submit" })} onFailed={() => pick({ type: "failed" })}
+            onSaved={(employeeId, sales, result) => pick({ type: "saved", query: qs.toString(), employeeId, sales, result })}
             capped={full && loadedIds.length > selected.length} />
         )}
       </div>
 
       <section aria-label="Sales records">
-        <PartialCells cells={failedCells} className="px-4 py-2 text-xs" />
+        <PartialCells cells={failedCells} className="px-4 py-2 text-xs" onRetry={restart} />
         {body}
         {hasNextPage && (
           <div ref={sentinel} className="py-4 text-center text-[14px] text-fg-dim">

@@ -1,7 +1,7 @@
 import type { ReferralsResp } from "@/hooks/useReferrals";
 import type { EmployeeSalesPoint, PerEmployeeResp, PerEmployeeRow, PerModelResp } from "@/hooks/useStats";
 import { cellMode } from "@/lib/cellFlag";
-import { abortable, CELL_FANOUT_TIMEOUT_MS, cellTimeoutSignal, eachCell, eachCellSettled } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellFault, cellTimeoutSignal, eachCell, eachCellSettled } from "@/lib/cellMap";
 import { mergeSubtotals, subtotalsOf, type Subtotal } from "@/lib/format";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -39,20 +39,20 @@ export interface RevenueResp { rows: RevenueRow[]; history_missing_days?: unknow
 
 export type RevenueSubtotal = Subtotal & { net_cents?: number };
 
-export function acrossCellsPartial<T extends object>(path: string, merge: (parts: T[]) => T,
-  options?: CellOptions): Promise<T & CellPartial> {
-  const { exclude, timeoutMs, signal, ...ctx } = options ?? {};
+export function acrossCellsPartial<T extends object>(path: string, merge: (parts: T[]) => T | Promise<T>,
+  options?: CellOptions & { faultThrows?: boolean }): Promise<T & CellPartial> {
+  const { exclude, timeoutMs, signal, faultThrows, ...ctx } = options ?? {};
   if (!cellMode()) return signal ? relay.get<T>(path, ctx, signal) : relay.get<T>(path, options && ctx);
   return eachCellSettled(
     (cellId, cellSignal) => relay.get<T>(path, { ...ctx, cellId }, cellSignal),
     { exclude, timeoutMs: timeoutMs ?? (exclude ? undefined : CELL_FANOUT_TIMEOUT_MS), signal },
-  ).then((results) => {
+  ).then(async (results) => {
     const values = results.flatMap((r) => r.ok ? [r.value] : []);
     const failed = results.filter((r) => !r.ok);
-    const hard = failed.find((r) => !r.down && !r.late);
+    const hard = failed.find((r) => !r.down && !r.late && (faultThrows || !cellFault(r.error)));
     if (hard) throw hard.error;
     if (!values.length && failed.length) throw failed[0].error;
-    const merged = merge(values);
+    const merged = await merge(values);
     return failed.length ? { ...merged, failedCells: failed.map((r) => r.cell) } : merged;
   });
 }

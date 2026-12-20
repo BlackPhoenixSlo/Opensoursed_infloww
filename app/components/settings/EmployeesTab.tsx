@@ -223,7 +223,9 @@ export default function EmployeesTab() {
   const applied = useAppliedSettings();
   const loginDevices = useLoginDevices();
   const [monthStart, monthEnd] = monthRange(applied.data?.preferences?.tz ?? null);
-  const sheet = useTimesheet(monthStart, monthEnd, "employee", !applied.isPending).data;
+  const sheetQ = useTimesheet(monthStart, monthEnd, "employee", !applied.isPending);
+  const sheet = sheetQ.data;
+  const retrySheet = () => void sheetQ.refetch();
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["employees"] });
   const assignM = useMutation({
@@ -424,7 +426,7 @@ export default function EmployeesTab() {
           </div>
         </div>
 
-        <PartialCells cells={sheet?.cellSales.failedCells} className="mt-2 text-xs" />
+        <PartialCells cells={sheet?.cellSales.failedCells} className="mt-2 text-xs" onRetry={retrySheet} />
         <label className={cn(FILTER_LABEL, "pt-5 md:hidden")}>
           Group:
           <IfSelect aria-label="Employee group" value={groupId === null ? ROOT : String(groupId)} options={groupOptions}

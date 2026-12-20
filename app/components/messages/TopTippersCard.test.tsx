@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const { tippers } = vi.hoisted(() => ({ tippers: { data: {} as unknown } }));
+const { tippers } = vi.hoisted(() => ({ tippers: { data: {} as unknown, refetch: vi.fn() } }));
 vi.mock("@/hooks/useTopTippers", () => ({
   buildTopTippersQuery: () => "",
-  useTopTippers: () => ({ data: tippers.data }),
+  useTopTippers: () => ({ data: tippers.data, refetch: tippers.refetch }),
 }));
 vi.mock("@/components/messages/CsvExportButton", () => ({ default: () => null }));
 
@@ -28,5 +28,12 @@ describe("TopTippersCard", () => {
     render(<TopTippersCard from="2026-11-01" to="2026-11-30" />);
     expect(screen.getByText("€20.11")).toBeTruthy();
     expect(screen.queryByTitle(/Other currencies/)).toBeNull();
+  });
+
+  it("a partial leaderboard offers Retry, which refetches it", () => {
+    tippers.data = { rows: [], failedCells: ["s03"] };
+    render(<TopTippersCard from="2026-11-01" to="2026-11-30" />);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(tippers.refetch).toHaveBeenCalledOnce();
   });
 });

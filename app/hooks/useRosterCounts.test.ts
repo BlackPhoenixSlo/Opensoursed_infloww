@@ -17,7 +17,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => ({
 import * as cellFlag from "@/lib/cellFlag";
 import * as cellMap from "@/lib/cellMap";
 import { eventBus } from "@/lib/events";
-import { relay } from "@/lib/relay";
+import { relay, RelayError } from "@/lib/relay";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { dispatchRosterBumps, ROSTER_BUMPS_KEY } from "@/hooks/useRosterBumps";
@@ -374,6 +374,92 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     await act(async () => { await qc.invalidateQueries({ queryKey: KEY }); });
     await waitFor(() => expect(read.result.current.known("a")).toBe(false));
     expect(read.result.current.counts).toEqual(counts);
+  });
+
+  it("a failed (5xx) Cell keeps its Creators' last known counts, listed missing; recovery brings fresh counts", async () => {
+    vi.spyOn(cellFlag, "cellMode").mockReturnValue(true);
+    const s03 = { up: true, counts: { b: { unread: 2, owe_reply: 1 } } };
+    vi.spyOn(cellMap, "perCreatorCell").mockImplementation(async (read) => [
+      { cell: "s02", control: false, ok: true, value: await read("s02") },
+      s03.up
+        ? { cell: "s03", control: false, ok: true, value: { counts: s03.counts } as never }
+        : { cell: "s03", control: false, ok: false, error: new RelayError(503, { detail: "cell down" }) },
+    ]);
+    const qc = qcOf();
+    const read = renderHook(() => useRosterCountsRead(), { wrapper: wrap(qc) });
+    await answer(FULL, { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await waitFor(() => expect(read.result.current.counts.b).toEqual({ unread: 2, owe_reply: 1 }));
+    act(() => dispatchRosterBumps(qc, parseBump({ fan_id: "7", message_id: "1" }, "b", Date.now())!));
+    await new Promise((r) => setTimeout(r, 2));
+
+    s03.up = false;
+    act(() => { void qc.refetchQueries({ queryKey: KEY }); });
+    await answer(FULL, { counts: { a: { unread: 4, owe_reply: 0 } } });
+    await waitFor(() => expect(read.result.current.missing).toEqual(["s03"]));
+    expect(read.result.current.counts).toEqual({ a: { unread: 4, owe_reply: 0 }, b: { unread: 2, owe_reply: 1 } });
+    expect(read.result.current.known("b")).toBe(true);
+    expect(read.result.current.settled).toBe(false);
+    expect(pendingCount(qc.getQueryData(ROSTER_BUMPS_KEY), "b"), "a kept count does not settle a later +1").toBe(1);
+
+    s03.up = true;
+    s03.counts = { b: { unread: 5, owe_reply: 0 } };
+    act(() => { void qc.refetchQueries({ queryKey: KEY }); });
+    await answer(FULL, { counts: { a: { unread: 4, owe_reply: 0 } } });
+    await waitFor(() => expect(read.result.current.missing).toEqual([]));
+    expect(read.result.current.counts.b).toEqual({ unread: 5, owe_reply: 0 });
+    expect(read.result.current.settled).toBe(true);
+  });
+
+  it("a failed Cell keeps a refreshed count, not the older full read's, and a later +1 stays on top", async () => {
+    vi.spyOn(cellFlag, "cellMode").mockReturnValue(true);
+    vi.spyOn(eventBus, "isConnected").mockReturnValue(true);
+    const s03 = { up: true };
+    vi.spyOn(cellMap, "perCreatorCell").mockImplementation(async (read) => [
+      { cell: "s02", control: false, ok: true, value: await read("s02") },
+      s03.up
+        ? { cell: "s03", control: false, ok: true, value: { counts: { b: { unread: 2, owe_reply: 0 } } } as never }
+        : { cell: "s03", control: false, ok: false, error: new RelayError(503, null) },
+    ]);
+    const qc = qcOf();
+    const shown = renderHook(() => useRosterCounts(), { wrapper: wrap(qc) });
+    await answer(FULL, { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await waitFor(() => expect(shown.result.current.b?.unread).toBe(2));
+    await new Promise((r) => setTimeout(r, 2));
+    act(() => dispatchRosterBumps(qc, parseBump({ fan_id: "7", message_id: "1" }, "b", Date.now())!));
+    await new Promise((r) => setTimeout(r, 2));
+    const r = actions(qc);
+    let p!: Promise<void>;
+    act(() => { p = r.current.refreshOne("b"); });
+    await answer(BUST("b"), { counts: { b: { unread: 3, owe_reply: 0 } } });
+    await act(async () => { await p; });
+    await waitFor(() => expect(pendingCount(qc.getQueryData(ROSTER_BUMPS_KEY), "b")).toBe(0));
+    expect(shown.result.current.b.unread).toBe(3);
+    await new Promise((r) => setTimeout(r, 2));
+    act(() => dispatchRosterBumps(qc, parseBump({ fan_id: "8", message_id: "2" }, "b", Date.now())!));
+    await new Promise((r) => setTimeout(r, 2));
+
+    s03.up = false;
+    act(() => { void qc.refetchQueries({ queryKey: KEY }); });
+    await answer(FULL, { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await waitFor(() => expect(qc.getQueryData<Merged<RosterCountsResp>>(KEY)?.missing).toEqual(["s03"]));
+    expect(qc.getQueryData<Merged<RosterCountsResp>>(KEY)?.value.counts.b).toEqual({ unread: 3, owe_reply: 0 });
+    expect(pendingCount(qc.getQueryData(ROSTER_BUMPS_KEY), "b")).toBe(1);
+    expect(shown.result.current.b.unread).toBe(4);
+  });
+
+  it("a Cell failed since the first load leaves its Creators unknown, never 0", async () => {
+    vi.spyOn(cellFlag, "cellMode").mockReturnValue(true);
+    vi.spyOn(cellMap, "perCreatorCell").mockImplementation(async (read) => [
+      { cell: "s02", control: false, ok: true, value: await read("s02") },
+      { cell: "s03", control: false, ok: false, error: new RelayError(502, null) },
+    ]);
+    const qc = qcOf();
+    const read = renderHook(() => useRosterCountsRead(), { wrapper: wrap(qc) });
+    await answer(FULL, { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await waitFor(() => expect(read.result.current.missing).toEqual(["s03"]));
+    expect(read.result.current.counts.b).toBeUndefined();
+    expect(read.result.current.known("b")).toBe(false);
+    expect(read.result.current.known("a")).toBe(true);
   });
 
   it("a full read started before a bust and answering after it does not overwrite the bust's entry", async () => {

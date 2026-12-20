@@ -29,7 +29,7 @@ export default function MirrorFreshnessBanner() {
 
   const liveRev = useQuery<LiveRev>({
     queryKey: ["live-rev"],
-    queryFn: () => acrossCellsPartial<LiveRev>("/admin/rev/live", newestLiveRev),
+    queryFn: () => acrossCellsPartial<LiveRev>("/admin/rev/live", newestLiveRev, { faultThrows: true }),
     // eslint-disable-next-line local/no-fixed-polling -- detects a deploy; relay restart kills SSE anyway
     refetchInterval: 15 * 60_000,
     staleTime: 60_000,

@@ -47,6 +47,7 @@ import { useHeldFor } from "@/hooks/useHeldFor";
 import { useFanActivity } from "@/hooks/useLastPurchases";
 import { pinnable, useAllChatFolders, useChatFolders } from "@/hooks/useChatFolders";
 import { useAccountPlatform } from "@/hooks/useCan";
+import { useModelGroups } from "@/contexts/ModelGroupContext";
 import { useScope } from "@/contexts/ScopeContext";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
 import { MP } from "@/lib/messagesPro";
@@ -160,6 +161,7 @@ export function FanList({
   warmWindowMs?: number;
 }) {
   const { scope } = useScope();
+  const activeGroupName = useModelGroups()?.active?.name ?? null;
   const accounts = usePlatformAccounts(undefined, cellMode());
   const agencyAccounts = useUngroupedPlatformAccounts();
   const creatorName = useAccountLabel(scope.kind === "model" ? scope.accountId : null);
@@ -853,7 +855,7 @@ export function FanList({
     <div className="flex flex-col h-full min-h-0 bg-[var(--inf-pane,var(--color-panel))]">
       <div>
         <FanListHeader
-          title={scope.kind === "all" ? "All Models" : creatorName}
+          title={scope.kind === "all" ? (activeGroupName ?? "All Models") : creatorName}
           creatorId={singleAcctId}
           scopePlatforms={scopePlatforms}
           accounts={accounts}

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
-import { jsonRes, renderWithProviders } from "@/test-utils";
+import { jsonRes, makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
 vi.mock("@/contexts/UserContext", () => ({
   useUser: () => ({ user: { user_id: "owner-1", username: "owner" }, loading: false }),
@@ -25,7 +25,7 @@ const ROUTE = "/admin/stats/sales-records";
 const MSG_ROW = {
   tx_id: 42, occurred_at: "2026-05-04T10:00:00Z", employee_id: 7, employee_name: "Alpha One", account_id: "3000001",
   fan_id: 11, fan_label: "Fixture Fan Eleven", earnings_cents: 1000, gross_cents: 1000, net_cents: 800,
-  kind: "ppv_message", rule: "message", assigned_by: "Auto", status: "cleared",
+  kind: "ppv_message", rule: "message", assigned_by: "Auto", status: "cleared", attributed_employee_id: null,
 };
 const LOOSE_ROW = {
   tx_id: 41, occurred_at: "2026-05-03T23:05:00Z", employee_id: null, employee_name: null, account_id: "3000002",
@@ -85,7 +85,8 @@ beforeEach(() => {
       ] });
     }
     if (u.pathname === "/admin/ingest/transactions/42/attribute" && init?.method === "POST") {
-      const { employee_id } = JSON.parse(String(init.body));
+      const { employee_id, expect: seen } = JSON.parse(String(init.body));
+      if (seen && seen["42"] !== (saleFortyTwo.attributed_employee_id ?? null)) return jsonRes({ detail: "Sale changed since — refresh" }, 409);
       saleFortyTwo = answerFor(employee_id);
       return jsonRes({ id: 42, account_id: "3000001", kind: "ppv_message", amount_cents: 1000,
         attributed_employee_id: employee_id });
@@ -441,8 +442,98 @@ describe("SalesRecords", () => {
     const posts = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
     expect(posts).toHaveLength(1);
     expect(new URL(String(posts[0][0]), "http://relay.test").pathname).toBe("/admin/ingest/transactions/42/attribute");
-    expect(JSON.parse(String((posts[0][1] as RequestInit).body))).toEqual({ employee_id: 9 });
+    expect(JSON.parse(String((posts[0][1] as RequestInit).body))).toEqual({ employee_id: 9, expect: { 42: null } });
     expect(screen.queryByRole("combobox", { name: "Reassign to" })).toBeNull();
+  });
+
+  it("Save against a row someone else changed since is a conflict, stays open, and Save again never overwrites", async () => {
+    renderWithProviders(<SalesRecords />);
+    const table = await screen.findByRole("table");
+    fireEvent.click(within(within(table).getAllByRole("row")[1]).getByRole("button", { name: "Reassign" }));
+    saleFortyTwo = { ...MSG_ROW, attributed_employee_id: 8, employee_id: 8, employee_name: "Beta Two", rule: "manual", assigned_by: "Owner" };
+    await pick("Reassign to", "Gamma Chatter");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Not moved: Sale changed since — refresh.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(await screen.findByText("Not moved: Sale changed since — refresh.")).toBeInTheDocument();
+    expect(posts().map(([, init]) => JSON.parse(String((init as RequestInit).body))))
+      .toEqual([{ employee_id: 9, expect: { 42: null } }, { employee_id: 9, expect: { 42: null } }]);
+    expect(saleFortyTwo.employee_id).toBe(8);
+    expect(screen.getByRole("combobox", { name: "Reassign to" })).toBeInTheDocument();
+  });
+
+  it("a lost single Save stays unconfirmed when the next Save is refused, and no relay detail with ids reaches the screen", async () => {
+    const answer = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    const replies = [jsonRes({ detail: "gateway timeout" }, 504), jsonRes({ detail: { tx: 42, account_id: "3000001" } }, 403)];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      new URL(String(url), "http://relay.test").pathname === "/admin/ingest/transactions/42/attribute" ? replies.shift()! : answer(url, init));
+    renderWithProviders(<SalesRecords />);
+    const table = await screen.findByRole("table");
+    fireEvent.click(within(within(table).getAllByRole("row")[1]).getByRole("button", { name: "Reassign" }));
+    await pick("Reassign to", "Gamma Chatter");
+    const UNCONFIRMED = "Unconfirmed: Cell error, the move may have applied. Retry is safe.";
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNCONFIRMED);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(replies).toHaveLength(0));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    expect(screen.getByRole("alert").textContent).toBe(UNCONFIRMED);
+  });
+
+  it("a Save retried after an unconfirmed write and a refresh still expects what the first Save saw", async () => {
+    const answer = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    let lost = true;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (lost && new URL(String(url), "http://relay.test").pathname === "/admin/ingest/transactions/42/attribute") {
+        lost = false;
+        return jsonRes({ detail: "gateway timeout" }, 504);
+      }
+      return answer(url, init);
+    });
+    const client = makeTestQueryClient();
+    renderWithProviders(<SalesRecords />, client);
+    const table = await screen.findByRole("table");
+    fireEvent.click(within(within(table).getAllByRole("row")[1]).getByRole("button", { name: "Reassign" }));
+    await pick("Reassign to", "Gamma Chatter");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Retry is safe.");
+
+    saleFortyTwo = { ...MSG_ROW, attributed_employee_id: 8 };
+    const readsBefore = reads().length;
+    await act(() => client.invalidateQueries({ queryKey: ["stats"] }));
+    await waitFor(() => expect(reads().length).toBeGreaterThan(readsBefore));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts().map(([, init]) => JSON.parse(String((init as RequestInit).body))))
+      .toEqual([{ employee_id: 9, expect: { 42: null } }, { employee_id: 9, expect: { 42: null } }]);
+    expect(saleFortyTwo.attributed_employee_id).toBe(8);
+  });
+
+  it("a batch that moved some, found some already there and some changed since shows every count and keeps only the changed", async () => {
+    onePage = [MSG_ROW, MANUAL_ROW, LOOSE_ROW, { ...LOOSE_ROW, tx_id: 39 }];
+    const answer = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      new URL(String(url), "http://relay.test").pathname === "/admin/ingest/transactions/attribute"
+        ? jsonRes({ updated: 2, attributed_employee_id: 9, tx_ids: [42, 40, 41, 39], moved: [42, 41], already: [39], superseded: [40],
+          skipped_split: 0 })
+        : answer(url, init));
+    renderWithProviders(<SalesRecords />);
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    const bar = screen.getByRole("group", { name: "Batch reassign" });
+    await pick("Reassign selected to", "Gamma Chatter", bar);
+    fireEvent.click(within(bar).getByRole("button", { name: "Reassign selected" }));
+
+    expect(await within(bar).findByRole("status")).toHaveTextContent(
+      "Sales moved by Creator — fixture_creator_one 1, fixture_creator_two 1 (1 already assigned).");
+    expect(within(bar).getByRole("alert")).toHaveTextContent("fixture_creator_one — not moved: 1 sale changed since — refresh.");
+    expect(bar).toHaveTextContent("1 sales record selected");
+    expect(screen.getByRole("checkbox", { name: "Select sale 40" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select sale 42" })).not.toBeChecked();
   });
 
   it("Clear assignment sends a null Employee and the row falls back to its Rule", async () => {
@@ -454,7 +545,7 @@ describe("SalesRecords", () => {
 
     await waitFor(() => expect(cells(within(table).getAllByRole("row")[1]).slice(9, 11)).toEqual(["Unassigned", "Auto"]));
     const posts = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
-    expect(posts.map(([, init]) => JSON.parse(String((init as RequestInit).body)))).toEqual([{ employee_id: null }]);
+    expect(posts.map(([, init]) => JSON.parse(String((init as RequestInit).body)))).toEqual([{ employee_id: null, expect: { 42: null } }]);
   });
 
   it("No one sends \"no_one\" and the row reads No one, Manual, Owner", async () => {
@@ -467,7 +558,7 @@ describe("SalesRecords", () => {
     await waitFor(() => expect(cells(within(table).getAllByRole("row")[1]).slice(9, 11)).toEqual(["Manual", "Owner"]));
     expect(cells(within(table).getAllByRole("row")[1])[2]).toBe("No one");
     const posts = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
-    expect(posts.map(([, init]) => JSON.parse(String((init as RequestInit).body)))).toEqual([{ employee_id: "no_one" }]);
+    expect(posts.map(([, init]) => JSON.parse(String((init as RequestInit).body)))).toEqual([{ employee_id: "no_one", expect: { 42: null } }]);
   });
 
   it("selected rows are reassigned in one batch call, and the selection then clears", async () => {
@@ -489,7 +580,7 @@ describe("SalesRecords", () => {
     const posts = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
     expect(posts).toHaveLength(1);
     expect(new URL(String(posts[0][0]), "http://relay.test").pathname).toBe("/admin/ingest/transactions/attribute");
-    expect(JSON.parse(String((posts[0][1] as RequestInit).body))).toEqual({ employee_id: 9, tx_ids: [42, 41] });
+    expect(JSON.parse(String((posts[0][1] as RequestInit).body))).toEqual({ employee_id: 9, tx_ids: [42, 41], expect: { 42: null } });
     await waitFor(() => expect(screen.queryByRole("group", { name: "Batch reassign" })).toBeNull());
     expect(screen.getByRole("checkbox", { name: "Select sale 42" })).not.toBeChecked();
   });

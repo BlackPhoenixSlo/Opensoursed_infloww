@@ -101,7 +101,7 @@ from events import (  # noqa: E402
     js_safe_id,
     owner_audience,
     publish_chat_responded,
-    ring_seq as _sse_ring_seq,
+    ring_mark as _sse_ring_mark,
     sessions_audience,
     sse_stats as _sse_stats,
     sse_stream,
@@ -1708,6 +1708,7 @@ async def _boot_always() -> _Boot:
 
     # Before pumps spawn, else the first event burst takes the unbounded create_task fallback in events.handle_event.
     _start_persist_worker()
+    await _sse_events.attach_ring()
 
     if b.error_groups_on:
         _spawn_bg(boot_defer.after_ready(error_groups.flush_forever), "error-groups-flush")
@@ -1834,7 +1835,7 @@ async def _boot_leader(b: _Boot) -> None:
         return
 
     _supervisor_task = asyncio.create_task(_pump_supervisor(), name="pump-supervisor")
-    _sse_events.mark_all_resync()
+    _sse_events.new_epoch_unless_ring_resumed()
 
     async def _recover_departed_siblings() -> None:
         if not b.ledger:
@@ -2102,6 +2103,11 @@ async def _restore_chat_list_windows() -> None:
 async def _save_chat_list_windows() -> None:
     if _CELL_BOOT:
         await asyncio.to_thread(chat_window.save_windows, _LIST_CHATS_SWR)
+
+
+@app.on_event("shutdown")
+async def _close_sse_ring_last() -> None:
+    await _sse_events.close_ring()
 
 
 _proxy_clients: ContextVar[list[OFClient] | None] = ContextVar("proxy_clients", default=None)
@@ -7302,7 +7308,7 @@ async def sse_events(
     `?lease=1`: the app renews its own View lease; an unmarked browser stream is a tab loaded
     before that and leases the session's Creators while open (view_lease "Legacy tabs").
     """
-    granted_at = _sse_ring_seq()
+    granted_at = _sse_ring_mark()
     claims = None
     if _CELL_BOOT:
         claims = getattr(request.state, "oi_actor", None)

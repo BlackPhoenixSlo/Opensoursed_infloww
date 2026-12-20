@@ -29,18 +29,19 @@ describe("Python rounding", () => {
 const sortAccounts = (r: ChattingStatsResp) => ({
   ...r, employees: r.employees.map((e) => ({ ...e, per_account: [...e.per_account].sort((a, b) => a.account_id.localeCompare(b.account_id)) })),
 });
+const minutesOf = (r: ChattingStatsResp) => Object.fromEntries(r.employees.map((e) => [String(e.employee_id), e.clocked_minutes!]));
 
 describe("mergeChattingStats equals the single-relay answer (vectors from service/stats_employees.py)", () => {
   it.each(["owner", "chatter"] as const)("%s session", (who) => {
     const { parts, single } = VECTORS.chatting[who] as unknown as { parts: ChattingStatsResp[]; single: ChattingStatsResp };
-    expect(sortAccounts(mergeChattingStats(parts))).toEqual(sortAccounts(single));
+    expect(sortAccounts(mergeChattingStats(parts, who === "owner" ? minutesOf(single) : null))).toEqual(sortAccounts(single));
   });
 
   it("one Cell is the Cell's answer without the raw fields", () => {
     const part = VECTORS.chatting.owner.parts[0] as unknown as ChattingStatsResp;
     const shown = Object.fromEntries(Object.entries(part.employees[0]).filter(([k]) => k !== "chat_tip_cents" && k !== "reply_seconds"));
     expect(Object.keys(part.employees[0])).toContain("chat_tip_cents");
-    expect(mergeChattingStats([part]).employees[0]).toEqual(shown);
+    expect(mergeChattingStats([part], minutesOf(part)).employees[0]).toEqual(shown);
   });
 
   it("row and report subtotals sum per currency; absent stays absent", () => {
@@ -50,10 +51,10 @@ describe("mergeChattingStats equals the single-relay answer (vectors from servic
     const out = mergeChattingStats([
       { ...part, employees: [{ ...row, subtotals: [usd(1), { currency: "BRL", cents: 1050 }] }], subtotals: [usd(1)] },
       { ...part, employees: [{ ...row, subtotals: [usd(2)] }], subtotals: [usd(2), { currency: "CLP", cents: 1234 }] },
-    ]);
+    ], null);
     expect(out.employees[0].subtotals).toEqual([usd(3), { currency: "BRL", cents: 1050 }]);
     expect(out.subtotals).toEqual([usd(3), { currency: "CLP", cents: 1234 }]);
-    expect(mergeChattingStats([part])).not.toHaveProperty("subtotals");
+    expect(mergeChattingStats([part], null)).not.toHaveProperty("subtotals");
   });
 
   it.each([
@@ -66,13 +67,53 @@ describe("mergeChattingStats equals the single-relay answer (vectors from servic
       clocked_minutes: 60, usd_fans_chatted: 4, subtotals: [{ currency: "USD", cents: 1000 }] };
     const other = { ...row, fans_chatted: 6, fans_who_spent: 0, direct_message_sales_cents: 0, usd_fans_chatted: eurSubs.length ? 0 : eurUsdFans,
       subtotals: [{ currency: "USD", cents: 0 }, ...eurSubs] };
-    const [out] = mergeChattingStats([{ ...part, employees: [row] }, { ...part, employees: [other] }]).employees;
+    const [out] = mergeChattingStats([{ ...part, employees: [row] }, { ...part, employees: [other] }],
+      { [String(row.employee_id)]: 60 }).employees;
     expect([out.fan_cvr, out.sales_per_clocked_hour_cents, "usd_fans_chatted" in out]).toEqual([cvr, perHour, false]);
+  });
+
+  const CLOCKED_KEYS = ["clocked_minutes", "sales_per_clocked_hour_cents", "messages_per_clocked_hour", "fans_chatted_per_clocked_hour"] as const;
+  const dataCellParts = (who: "owner" | "chatter") => (VECTORS.chatting[who].parts as unknown as ChattingStatsResp[]).map((p) => ({
+    ...p, employees: p.employees.map((e) => ({ ...e, ...Object.fromEntries(CLOCKED_KEYS.map((k) => [k, null])) })),
+  }));
+
+  it("Data Cell sales + Control clocked minutes equal the single-box answer", () => {
+    const single = VECTORS.chatting.owner.single as unknown as ChattingStatsResp;
+    const clocked = minutesOf(single);
+    expect(sortAccounts(mergeChattingStats(dataCellParts("owner"), clocked))).toEqual(sortAccounts(single));
+    const row9 = mergeChattingStats(dataCellParts("owner"), clocked).employees.find((e) => e.employee_id === 9)!;
+    expect(row9.sales_per_clocked_hour_cents).toBe(floorDiv((12000 + 345) * 60, 480));
+  });
+
+  it("a chatter's Control answer (null) keeps every clocked field null, as the single box", () => {
+    const { single } = VECTORS.chatting.chatter as unknown as { single: ChattingStatsResp };
+    expect(sortAccounts(mergeChattingStats(dataCellParts("chatter"), null))).toEqual(sortAccounts(single));
+  });
+
+  it("an Employee Control has no clock time for: 0 minutes, no rates, never a full-looking rate", () => {
+    const [row] = mergeChattingStats(dataCellParts("owner"), {}).employees;
+    expect(CLOCKED_KEYS.map((k) => row[k])).toEqual([0, null, null, null]);
+  });
+
+  it("Control down: rows kept, every clocked field null", () => {
+    const out = mergeChattingStats(dataCellParts("owner"), null);
+    expect(out.employees.map((e) => e.employee_id).sort()).toEqual([5, 7, 9]);
+    expect(out.employees.every((e) => CLOCKED_KEYS.every((k) => e[k] === null))).toBe(true);
+  });
+
+  it("two clean Cells mixed together: no $/clocked-hour against Control minutes", () => {
+    const part = dataCellParts("owner")[0];
+    const row = { ...part.employees[0], direct_message_sales_cents: 1000, chat_tip_cents: 0, subtotals: [{ currency: "USD", cents: 1000 }] };
+    const eur = { ...row, direct_message_sales_cents: 0, subtotals: [{ currency: "EUR", cents: 5000 }] };
+    const clocked = { [String(row.employee_id)]: 60 };
+    expect(mergeChattingStats([{ ...part, employees: [row] }, { ...part, employees: [eur] }], clocked).employees[0])
+      .toMatchObject({ clocked_minutes: 60, sales_per_clocked_hour_cents: null });
+    expect(mergeChattingStats([{ ...part, employees: [row] }], clocked).employees[0].sales_per_clocked_hour_cents).toBe(1000);
   });
 
   it("chatter_ids and attribution_fallback come from any Cell", () => {
     const empty = { employees: [], attribution_fallback: null, chatter_ids: null };
-    expect(mergeChattingStats([empty, { ...empty, attribution_fallback: "fb", chatter_ids: [3, 4] }]))
+    expect(mergeChattingStats([empty, { ...empty, attribution_fallback: "fb", chatter_ids: [3, 4] }], null))
       .toEqual({ employees: [], attribution_fallback: "fb", chatter_ids: [3, 4] });
   });
 });

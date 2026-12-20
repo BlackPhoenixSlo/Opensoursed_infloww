@@ -10,7 +10,6 @@ vi.mock("@/contexts/UserContext", () => ({
 }));
 
 import ChattingStatsTable, { chattingKpis } from "@/components/stats/ChattingStatsTable";
-import { employeeExport } from "@/components/stats/employeeExport";
 import type { TimesheetRow } from "@/lib/shifts";
 import { type ChattingStatsRow } from "@/hooks/useStats";
 import { fmtReplyTime } from "@/lib/format";
@@ -307,34 +306,84 @@ describe("ChattingStatsTable", () => {
       .toEqual(["—", "45s", "3m 05s", "2h 07m"]);
   });
 
-  it("shows PartialCells and disables Export when prior-period or current chatting stats have failedCells", async () => {
+  it("partial current or prior stats: labelled, Export stays open, Retry refetches only the partial reads and clears the label", async () => {
+    let healed = false;
     const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
     fetchMock.mockImplementation(async (url: string) => {
       if (String(url).split("?")[0] === "/admin/stats/chatting-stats") {
         const prior = new URL(String(url), "http://relay.test").searchParams.get("from") === PRIOR_FROM;
-        return jsonRes({
-          employees: prior ? [ROW] : [ROW],
-          attribution_fallback: null,
-          ...(prior ? { failedCells: ["s03"] } : {}),
-        });
+        return jsonRes({ employees: [ROW], attribution_fallback: null, ...(prior && !healed ? { failedCells: ["s03"] } : {}) });
       }
       return base(url);
     });
     renderWithProviders(<ChattingStatsTable from={FROM} to={TO} priorFrom={PRIOR_FROM} priorTo={PRIOR_TO} />);
-    await screen.findByText(/Partial data · s03 unavailable/);
-    expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
+    const label = await screen.findByText(/Partial data · s03 unavailable/);
+    expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
+    const reads = () => fetchMock.mock.calls.filter(([u]) => String(u).startsWith("/admin/stats/chatting-stats"))
+      .map(([u]) => new URL(String(u), "http://relay.test").searchParams.get("from"));
+    expect(reads().sort()).toEqual([FROM, PRIOR_FROM].sort());
+    healed = true;
+    fireEvent.click(within(label).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText(/Partial data/)).toBeNull());
+    expect(reads().slice(2)).toEqual([PRIOR_FROM]);
   });
 
-  it("employeeExport throws naming failedCells instead of silently exporting partial data", async () => {
+  it("a partial window before shows no change against it, never a misleading rise", async () => {
+    employees = [ROW];
+    priorEmployees = [{ ...ROW, sales_cents: 100000 }];
     fetchMock.mockImplementation(async (url: string) => {
-      if (String(url).startsWith("/admin/stats/chatting-stats")) {
-        return jsonRes({ series: [], by_employee: {}, failedCells: ["s03"] });
-      }
-      return jsonRes({ employees: [], failedCells: ["s04"] });
+      if (String(url).split("?")[0] !== "/admin/stats/chatting-stats") return jsonRes({ rows: [] });
+      const prior = new URL(String(url), "http://relay.test").searchParams.get("from") === PRIOR_FROM;
+      return jsonRes(prior ? { employees: priorEmployees, attribution_fallback: null, failedCells: ["s03"] }
+        : { employees, attribution_fallback: null });
     });
-    const run = employeeExport({ rows: [ROW], columns: [{ key: "sales_cents", label: "Sales" }], from: FROM, to: TO, chatterOnly: false });
-    await expect(run({ displays: ["day"], allFields: false, net: false, format: "csv" })).rejects.toThrow("s03");
-    await expect(run({ displays: ["creator"], allFields: false, net: false, format: "csv" })).rejects.toThrow("s04");
+    renderWithProviders(<ChattingStatsTable from={FROM} to={TO} priorFrom={PRIOR_FROM} priorTo={PRIOR_TO} />);
+    await screen.findByText(/Partial data · s03 unavailable/);
+    const table = screen.getByRole("table");
+    expect(within(within(table).getAllByRole("row")[1]).getAllByRole("cell")[2].textContent).toBe("$1,500-");
+    expect(within(table).queryAllByRole("img", { name: /rising|falling/ })).toHaveLength(0);
+  });
+
+  it("a Data Cell missing marks each per-clocked-hour rate partial, not only the page", async () => {
+    employees = [ROW];
+    const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string) => String(url).split("?")[0] === "/admin/stats/chatting-stats"
+      ? jsonRes({ employees, attribution_fallback: null, failedCells: ["s03"], clocked: "ratesPartial" }) : base(url));
+    renderWithProviders(<ChattingStatsTable from={FROM} to={TO} />);
+    await screen.findByText(/Partial data · s03 unavailable/);
+    const marks = screen.getAllByText("partial");
+    expect(marks).toHaveLength(3);
+    expect(marks[0].getAttribute("title")).toMatch(/reads low/);
+  });
+
+  it("Export waits while the last window's rows stand in for new dates", async () => {
+    const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
+    let answer: (r: Response) => void = () => {};
+    fetchMock.mockImplementation(async (url: string) =>
+      new URL(String(url), "http://relay.test").searchParams.get("from") === PRIOR_FROM
+        ? new Promise<Response>((resolve) => { answer = resolve; }) : base(url));
+    const { rerender } = renderWithProviders(<ChattingStatsTable from={FROM} to={TO} />);
+    await screen.findByRole("table");
+    expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
+    rerender(<ChattingStatsTable from={PRIOR_FROM} to={PRIOR_TO} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export" })).toBeDisabled());
+    answer(jsonRes({ employees: [ROW], attribution_fallback: null }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export" })).toBeEnabled());
+  });
+
+  it("Control missing keeps the clocked columns, blank, under the partial label (not dropped like a chatter's)", async () => {
+    employees = [{ ...ROW, clocked_minutes: null, sales_per_clocked_hour_cents: null, messages_per_clocked_hour: null,
+      fans_chatted_per_clocked_hour: null }];
+    const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string) => String(url).split("?")[0] === "/admin/stats/chatting-stats"
+      ? jsonRes({ employees, attribution_fallback: null, failedCells: ["s01"], clocked: "missing" }) : base(url));
+    renderWithProviders(<ChattingStatsTable from={FROM} to={TO} />);
+    await screen.findByText(/Partial data · s01 unavailable/);
+    const table = screen.getByRole("table");
+    const heads = within(table).getAllByRole("columnheader").map((h) => h.textContent);
+    const at = heads.findIndex((h) => h?.startsWith("Clocked hours"));
+    expect(at).toBeGreaterThan(0);
+    expect(within(within(table).getAllByRole("row")[1]).getAllByRole("cell")[at].textContent).toBe("—");
   });
 
   it("renders a sticky thead inside a bounded vertical scroll container", async () => {

@@ -4,9 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import type { CellMap } from "./cellInbox";
-import { forgetCellMap } from "./cellMap";
+import { CELL_FANOUT_TIMEOUT_MS, CellMapChanged, forgetCellMap, refreshCellMap } from "./cellMap";
 import {
-  CELL_PAGE_LIMIT, type CellCursor, type CellPart, chargebackLabel, chargebackPct, type CustomsResp, type FanInsightsPart,
+  CELL_PAGE_LIMIT, CELL_SKIP_PAGES, type CellCursor, type CellPart, chargebackLabel, chargebackPct, type CustomsResp, type FanInsightsPart,
   mergeByAccount, mergeCustoms, mergeFanInsights, mergeNewestFirst, mergeReportRevenue, mergeScriptsOverview,
   MIN_POPULATION, mergeTopFans, mergeTopTippers, PAID_MESSAGES, type PagedRoute, pagedAcrossCells, readFanInsightsCells, type ReportRevResp,
   SALES_RECORDS, SPEND_TIERS, spendingPowerLabel, sumFanInsightParts, TIPS_LIST,
@@ -34,7 +34,7 @@ function cellsOn(on: boolean) {
   resetCellFlagForTests();
 }
 
-afterEach(() => { cellsOn(false); forgetCellMap(); vi.restoreAllMocks(); });
+afterEach(() => { cellsOn(false); forgetCellMap(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 const custom = (account_id: string, fan_id: number, tipped_at: string | null) => ({ account_id, fan_id, tipped_at });
 
@@ -209,31 +209,301 @@ describe("mergeNewestFirst / pagedAcrossCells", () => {
     expect([...got].sort((a, b) => a.tx_id - b.tx_id)).toEqual([...want].sort((a, b) => a.tx_id - b.tx_id));
   });
 
-  it("rejects a saved cursor after a Creator moves to a new Cell", async () => {
+  const moved = (m: CellMap, gen: number): CellMap => ({ ...m, placement_gen: gen, cells: [...m.cells, "s04"],
+    accounts: m.accounts.map((a) => a.account_id === "10" ? { ...a, cell: "s04" } : a) });
+
+  it("a saved cursor re-anchors after a Creator moves to a new Cell: next pages continue, nothing repeated or skipped", async () => {
     cellsOn(true);
     const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
     const route = "/admin/stats/sales-records";
     const qs = new URLSearchParams({ limit: "1" });
-    const newest = r(2, "b", "10");
-    const older = r(1, "a", "10");
+    const rows = [r(3, "c", "10"), r(2, "b", "10"), r(1, "a", "10")];
     const initialPlacement = { ...MAP, accounts: MAP.accounts.filter((a) => a.account_id !== "11") };
     let placement = initialPlacement;
-    const get = vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
       if (path === "/auth/cells") return Promise.resolve(placement);
       const owner = placement.accounts.find((a) => a.account_id === "10")?.cell;
-      return Promise.resolve(fakeSales(ctx?.cellId === owner ? [newest, older] : [], 1)(new URL(path, "http://test").searchParams));
+      return Promise.resolve(fakeSales(ctx?.cellId === owner ? rows : [], 1)(new URL(path, "http://test").searchParams));
     }) as typeof relay.get);
     const first = await pagedAcrossCells(route, SALES_RECORDS, qs, null);
-    expect(first.rows).toEqual([newest]);
-    expect(first.next).not.toBeNull();
-    placement = { ...initialPlacement, placement_gen: 2, cells: ["s03", "s04"],
-      accounts: initialPlacement.accounts.map((a) => a.account_id === "10" ? { ...a, cell: "s04" } : a) };
+    expect(first.rows).toEqual([rows[0]]);
+    placement = moved(initialPlacement, 2);
     now.mockReturnValue(11_000);
+    const second = await pagedAcrossCells(route, SALES_RECORDS, qs, JSON.parse(JSON.stringify(first.next)));
+    expect(second.rows).toEqual([rows[1]]);
+    expect(second.failedCells).toBeUndefined();
+    const third = await pagedAcrossCells(route, SALES_RECORDS, qs, second.next);
+    expect(third.rows).toEqual([rows[2]]);
+    expect(third.next).toBeNull();
+  });
+
+  it.each([1, 2, 3, 4])("a Creator answered by both old and new Cell mid-move: every row exactly once (move after page %i)", async (at) => {
+    cellsOn(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const all = sales(90, at);
+    const qs = new URLSearchParams({ limit: "7" });
+    const want: Sale[] = [];
+    for (const q = new URLSearchParams(qs); ;) {
+      const page = fakeSales(all, 7)(q);
+      want.push(...page.rows);
+      if (page.next_before_id == null) break;
+      q.set("before_id", String(page.next_before_id));
+    }
+    let placement = MAP;
+    const holds: Record<string, string[]> = { s02: ["10", "11"], s03: ["20"], s04: ["10"] };
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(placement);
+      const q = new URL(path, "http://test").searchParams;
+      return Promise.resolve(fakeSales(all.filter((s) => holds[ctx!.cellId!].includes(s.account_id)), Number(q.get("limit")))(q));
+    }) as typeof relay.get);
+    const got: Sale[] = [];
+    let cursor: CellCursor | null = null;
+    for (let page = 1; page < 100; page++) {
+      const res: { rows: Sale[]; next: CellCursor | null; failedCells?: string[] } = await pagedAcrossCells<Sale>(
+        "/admin/stats/sales-records", SALES_RECORDS, qs, cursor && JSON.parse(JSON.stringify(cursor)));
+      expect(res.failedCells).toBeUndefined();
+      got.push(...res.rows);
+      cursor = res.next;
+      if (!cursor) break;
+      if (page === at) {
+        placement = moved(MAP, 2);
+        now.mockReturnValue(20_000);
+      }
+    }
+    const byId = (a: Sale, b: Sale) => a.tx_id - b.tx_id || a.share - b.share;
+    expect([...got].sort(byId)).toEqual([...want].sort(byId));
+    expect(got.map((s) => s.occurred_at)).toEqual(want.map((s) => s.occurred_at));
+  });
+
+  it("a newly joined Cell deep in a scroll pages from the top at most CELL_SKIP_PAGES times, then reads as degraded", async () => {
+    cellsOn(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const tens = Array.from({ length: 12 }, (_, i) => r(100 - i, `2026-11-02T10:${String(59 - i)}:00`, "10"));
+    const twenty = r(1, "2026-11-01T10:00:00", "20");
+    let placement: CellMap = { ...MAP, accounts: MAP.accounts.filter((a) => a.account_id !== "11") };
+    const get = vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(placement);
+      const q = new URL(path, "http://test").searchParams;
+      return Promise.resolve(fakeSales(ctx!.cellId === "s03" ? [twenty] : tens, 1)(q));
+    }) as typeof relay.get);
+    const qs = new URLSearchParams({ limit: "1" });
+    let cursor: CellCursor | null = null;
+    for (let i = 0; i < CELL_SKIP_PAGES + 2; i++) cursor = (await pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, qs, cursor)).next;
+    placement = moved(placement, 2);
+    now.mockReturnValue(20_000);
     get.mockClear();
-    await expect(pagedAcrossCells(route, SALES_RECORDS, qs, JSON.parse(JSON.stringify(first.next))))
-      .rejects.toThrow("Cell map changed between pages");
-    expect(get.mock.calls.map(([path]) => path)).toEqual(["/auth/cells"]);
-    expect((await pagedAcrossCells(route, SALES_RECORDS, qs, null)).rows).toEqual([newest]);
+    const page = await pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, qs, cursor);
+    expect(page.failedCells).toEqual(["s04"]);
+    expect(page.rows).toEqual([twenty]);
+    expect(get.mock.calls.filter(([, ctx]) => (ctx as { cellId?: string } | undefined)?.cellId === "s04")).toHaveLength(CELL_SKIP_PAGES);
+    expect(page.next).toBeNull();
+  });
+
+  it("the Cell map changing during a page read is retried once and the page returned", async () => {
+    cellsOn(true);
+    vi.spyOn(Date, "now").mockReturnValue(10_000);
+    let changed = false;
+    const row = r(2, "2026-11-02T10:00:00", "10");
+    const get = vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return changed ? moved(MAP, 2) : MAP;
+      if (ctx?.cellId === "s03" && !changed) {
+        changed = true;
+        await refreshCellMap(true);
+      }
+      return { rows: ctx?.cellId === "s03" ? [] : [row], next_before_id: null };
+    }) as typeof relay.get);
+    const page = await pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, new URLSearchParams({ limit: "10" }), null);
+    expect(page.rows).toEqual([row]);
+    expect(get.mock.calls.filter(([path]) => path === "/auth/cells")).toHaveLength(2);
+  });
+
+  it("one timed-out Cell: the page is returned with that Cell degraded and its cursor closed", async () => {
+    cellsOn(true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const row = r(2, "2026-11-02T10:00:00", "10");
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      if (ctx?.cellId === "s03") return new Promise(() => {});
+      return Promise.resolve({ rows: [row], next_before_id: 2 });
+    }) as typeof relay.get);
+    const p = pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, new URLSearchParams({ limit: "1" }), null);
+    await vi.advanceTimersByTimeAsync(CELL_FANOUT_TIMEOUT_MS);
+    const page = await p;
+    vi.useRealTimers();
+    expect(page.rows).toEqual([row]);
+    expect(page.failedCells).toEqual(["s03"]);
+    expect(page.next?.positions).toMatchObject({ s02: { before_id: "2" }, s03: null });
+  });
+
+  it("the last active Cell timing out deep in a scroll degrades the page instead of failing the loaded list", async () => {
+    cellsOn(true);
+    const ten = r(9, "2026-11-02T12:00:00", "10");
+    const twenties = [r(3, "2026-11-02T11:00:00", "20"), r(2, "2026-11-02T10:00:00", "20"), r(1, "2026-11-02T09:00:00", "20")];
+    let hang = false;
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      if (ctx?.cellId === "s02") return Promise.resolve({ rows: [ten], next_before_id: null });
+      if (hang) return new Promise(() => {});
+      return Promise.resolve(fakeSales(twenties, 1)(new URL(path, "http://test").searchParams));
+    }) as typeof relay.get);
+    const qs = new URLSearchParams({ limit: "1" });
+    const first = await pagedAcrossCells<Sale>("/admin/stats/sales-records", SALES_RECORDS, qs, null);
+    const second = await pagedAcrossCells<Sale>("/admin/stats/sales-records", SALES_RECORDS, qs, first.next);
+    expect([...first.rows, ...second.rows]).toEqual([ten, twenties[0]]);
+    hang = true;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const p = pagedAcrossCells<Sale>("/admin/stats/sales-records", SALES_RECORDS, qs, second.next);
+    await vi.advanceTimersByTimeAsync(CELL_FANOUT_TIMEOUT_MS);
+    expect(await p).toEqual({ rows: [], next: null, failedCells: ["s03"] });
+  });
+
+  it("a Cell answering 500 with a JSON body reads as degraded, not a failed scroll", async () => {
+    cellsOn(true);
+    const row = r(2, "2026-11-02T10:00:00", "10");
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      if (ctx?.cellId === "s03") return Promise.reject(new RelayError(500, { error: "boom" }));
+      return Promise.resolve({ rows: [row], next_before_id: null });
+    }) as typeof relay.get);
+    const page = await pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, new URLSearchParams({ limit: "10" }), null);
+    expect(page.rows).toEqual([row]);
+    expect(page.failedCells).toEqual(["s03"]);
+  });
+
+  async function scroll<R>(route: string, spec: PagedRoute<R>, qs: URLSearchParams, change: (page: number) => void) {
+    const got: R[] = [];
+    const failed = new Set<string>();
+    let cursor: CellCursor | null = null;
+    for (let page = 1; page < 200; page++) {
+      const res: Awaited<ReturnType<typeof pagedAcrossCells<R>>> = await pagedAcrossCells<R>(route, spec, qs, cursor);
+      got.push(...res.rows);
+      for (const c of res.failedCells ?? []) failed.add(c);
+      cursor = res.next;
+      if (!cursor) break;
+      change(page);
+    }
+    return { got, failed: [...failed] };
+  }
+
+  it("an unchanged Cell deep in a scroll keeps its place across a move: nothing lost, nothing degraded", async () => {
+    cellsOn(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const twenty = Array.from({ length: 40 }, (_, i) => r(1000 - i, `2026-11-03T10:${String(59 - i).padStart(2, "0")}:00`, "20"));
+    const older = [r(5, "2026-11-01T10:05:00", "10"), r(4, "2026-11-01T10:04:00", "11"), r(3, "2026-11-01T10:03:00", "10")];
+    const all = [...twenty, ...older];
+    let placement = MAP;
+    const holds: Record<string, string[]> = { s02: ["10", "11"], s03: ["20"], s04: ["10"] };
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(placement);
+      const q = new URL(path, "http://test").searchParams;
+      return Promise.resolve(fakeSales(all.filter((s) => holds[ctx!.cellId!].includes(s.account_id)), 1)(q));
+    }) as typeof relay.get);
+    const { got, failed } = await scroll("/admin/stats/sales-records", SALES_RECORDS, new URLSearchParams({ limit: "1" }), (page) => {
+      if (page === 3 * CELL_SKIP_PAGES) { placement = moved(MAP, 2); now.mockReturnValue(20_000); }
+    });
+    expect(failed).toEqual([]);
+    expect(got.map((s) => s.tx_id)).toEqual(all.map((s) => s.tx_id));
+  });
+
+  it("tips page by id, not time: a placement change resets the list instead of filtering", async () => {
+    cellsOn(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const tip = (transaction_id: number, minute: number) => ({ transaction_id, account_id: "10", occurred_at: `2026-11-01T10:${minute}:00Z` });
+    const tips = [tip(3, 10), tip(2, 20), tip(1, 5)];
+    let placement: CellMap = { ...MAP, accounts: MAP.accounts.filter((a) => a.account_id === "10") };
+    vi.spyOn(relay, "get").mockImplementation(((path: string) => {
+      if (path === "/auth/cells") return Promise.resolve(placement);
+      const before = new URL(path, "http://test").searchParams.get("before_id");
+      const page = tips.filter((t) => before === null || t.transaction_id < Number(before)).slice(0, 1);
+      return Promise.resolve({ rows: page, next_before_id: page.length && page[0].transaction_id > 1 ? page[0].transaction_id : null });
+    }) as typeof relay.get);
+    const qs = new URLSearchParams({ limit: "1" });
+    const first = await pagedAcrossCells("/admin/tips-list", TIPS_LIST, qs, null);
+    expect(first.rows).toEqual([tips[0]]);
+    placement = moved(placement, 2);
+    now.mockReturnValue(20_000);
+    expect(await pagedAcrossCells("/admin/tips-list", TIPS_LIST, qs, first.next)).toEqual({ rows: [], next: null, reset: true });
+  });
+
+  it("a grant change (not a placement change) resets the list", async () => {
+    cellsOn(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    let placement = MAP;
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(placement);
+      const rows = [r(3, "c", "10"), r(2, "b", "10"), r(1, "a", "20")].filter((s) => cellOf(s.account_id) === ctx!.cellId);
+      return Promise.resolve(fakeSales(rows, 1)(new URL(path, "http://test").searchParams));
+    }) as typeof relay.get);
+    const qs = new URLSearchParams({ limit: "1" });
+    const first = await pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, qs, null);
+    placement = { ...MAP, grant_gen: 2, accounts: MAP.accounts.filter((a) => a.account_id !== "20") };
+    now.mockReturnValue(20_000);
+    expect(await pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, qs, first.next)).toEqual({ rows: [], next: null, reset: true });
+  });
+
+  it("a failed Cell stays failed and labelled on every later page, across a move, and is not re-read", async () => {
+    cellsOn(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    let placement = MAP;
+    const tens = Array.from({ length: 6 }, (_, i) => r(100 - i, `2026-11-02T10:0${9 - i}:00`, "10"));
+    const get = vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(placement);
+      if (ctx?.cellId === "s03") return Promise.reject(new RelayError(502, "bad gateway"));
+      return Promise.resolve(fakeSales(tens, 1)(new URL(path, "http://test").searchParams));
+    }) as typeof relay.get);
+    const qs = new URLSearchParams({ limit: "1" });
+    const pages: string[][] = [];
+    const { got } = await scroll("/admin/stats/sales-records", SALES_RECORDS, qs, (page) => {
+      if (page === 3) { placement = moved(MAP, 2); now.mockReturnValue(20_000); }
+    });
+    expect(got).toEqual(tens);
+    let cursor: CellCursor | null = null;
+    placement = MAP;
+    now.mockReturnValue(30_000);
+    get.mockClear();
+    do {
+      const res: Awaited<ReturnType<typeof pagedAcrossCells<Sale>>> = await pagedAcrossCells<Sale>("/admin/stats/sales-records", SALES_RECORDS, qs, cursor);
+      pages.push(res.failedCells ?? []);
+      cursor = res.next;
+      if (pages.length === 2) {
+        const m = moved(MAP, 3);
+        placement = { ...m, accounts: m.accounts.map((a) => a.account_id === "11" ? { ...a, cell: "s03" } : a) };
+        now.mockReturnValue(40_000);
+      }
+    } while (cursor);
+    expect(pages.every((f) => f.includes("s03"))).toBe(true);
+    expect(get.mock.calls.filter(([, ctx]) => (ctx as { cellId?: string } | undefined)?.cellId === "s03")).toHaveLength(1);
+  });
+
+  it("re-anchoring compares microseconds: an older sale in the same millisecond is not dropped", async () => {
+    cellsOn(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const rows = [r(1, "2026-11-01T10:00:00.000900", "10"), r(2, "2026-11-01T10:00:00.000100", "10")];
+    let placement: CellMap = { ...MAP, accounts: MAP.accounts.filter((a) => a.account_id === "10") };
+    vi.spyOn(relay, "get").mockImplementation(((path: string) => {
+      if (path === "/auth/cells") return Promise.resolve(placement);
+      return Promise.resolve(fakeSales(rows, 1)(new URL(path, "http://test").searchParams));
+    }) as typeof relay.get);
+    const qs = new URLSearchParams({ limit: "1" });
+    const first = await pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, qs, null);
+    expect(first.rows).toEqual([rows[0]]);
+    placement = moved(placement, 2);
+    now.mockReturnValue(20_000);
+    expect((await pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, qs, first.next)).rows).toEqual([rows[1]]);
+  });
+
+  it("a Cell map that keeps changing is retried once, then the typed CellMapChanged reaches the caller", async () => {
+    cellsOn(true);
+    vi.spyOn(Date, "now").mockReturnValue(10_000);
+    let gen = 1;
+    const get = vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return { ...MAP, placement_gen: gen };
+      if (ctx?.cellId === "s03") { gen++; await refreshCellMap(true); }
+      return { rows: [], next_before_id: null };
+    }) as typeof relay.get);
+    await expect(pagedAcrossCells("/admin/stats/sales-records", SALES_RECORDS, new URLSearchParams({ limit: "1" }), null))
+      .rejects.toBeInstanceOf(CellMapChanged);
+    expect(get.mock.calls.filter(([path]) => path === "/auth/cells")).toHaveLength(3);
   });
 
   it.each([1, 2, 3])("paid messages: (sent_at, id) keyset across Cells equals the single relay (seed %i)", async (seed) => {

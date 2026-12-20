@@ -323,11 +323,13 @@ const PULL_NOTICE: Record<PullNotice, string> = {
 export default function CustomsTab() {
   const [state, dispatch] = useReducer(customsTabReducer, INITIAL_CUSTOMS_TAB);
   const { rows, untracked, failedCells, err, busy } = state;
+  const loadSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       const res = await acrossCellsPartial<CustomsResp<CustomRow, UntrackedRow>>("/admin/customs", mergeCustoms);
-      dispatch({ type: "loadOk", rows: res.customs || [], untracked: res.untracked || [], failedCells: res.failedCells });
+      dispatch({ type: "loadOk", seq, rows: res.customs || [], untracked: res.untracked || [], failedCells: res.failedCells });
     } catch (e) {
       dispatch({ type: "loadErr", err: e instanceof Error ? e.message : "failed to load" });
     }
@@ -342,7 +344,7 @@ export default function CustomsTab() {
       dispatch({ type: "clearStart", busy: { key: rowKey(r), fan: fanKey(r) } });
       try {
         await relay.post("/admin/customs/clear", buildClearPayload(r), { cellAccountId: r.account_id });
-        dispatch({ type: "clearOk", accountId: r.account_id, fanId: r.fan_id });
+        dispatch({ type: "clearOk", accountId: r.account_id, fanId: r.fan_id, loadSeq: loadSeq.current });
         return true;
       } catch (e) {
         dispatch({ type: "clearErr", err: e instanceof Error ? e.message : "failed to clear" });
@@ -375,7 +377,7 @@ export default function CustomsTab() {
         </button>
       </header>
 
-      <PartialCells cells={failedCells} className="mb-3 text-xs" />
+      <PartialCells cells={failedCells} className="mb-3 text-xs" onRetry={load} />
 
       {err && (
         <div className="mb-4 rounded border border-err/40 bg-err/10 px-3 py-2 text-sm">

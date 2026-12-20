@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
@@ -255,7 +257,46 @@ describe("acrossCellsPartial", () => {
     await expect(acrossCellsPartial<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue)).rejects.toThrow(RelayError);
   });
 
-  it.each([401, 403, 409])("Cell mode: re-throws %i refusal instead of degrading to failedCells", async (status) => {
+  const oneCellFails = (error: unknown) => vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+    if (path === "/auth/cells") return Promise.resolve(MAP);
+    if (ctx?.cellId === "s03") return Promise.reject(error);
+    return Promise.resolve({ rows: [kind("tip", 300, 240)] });
+  }) as typeof relay.get);
+
+  it.each([
+    ["500 with a JSON body", new RelayError(500, { detail: "boom" })],
+    ["502 relaying an upstream status", new RelayError(502, { detail: { upstream_status: 500 } })],
+    ["503 with a JSON body", new RelayError(503, { detail: "draining" })],
+  ])("Cell mode: one Cell answering %s degrades to failedCells", async (_name, error) => {
+    cellsOn(true);
+    oneCellFails(error);
+    const got = await acrossCellsPartial<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue);
+    expect(got.rows).toEqual([kind("tip", 300, 240)]);
+    expect(got.failedCells).toEqual(["s03"]);
+  });
+
+  it("Cell mode: faultThrows re-throws a 500 Cell but still degrades a down one", async () => {
+    cellsOn(true);
+    oneCellFails(new RelayError(500, { detail: "boom" }));
+    await expect(acrossCellsPartial<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue, { faultThrows: true }))
+      .rejects.toMatchObject({ status: 500 });
+    vi.restoreAllMocks();
+    forgetCellMap();
+    oneCellFails(new RelayError(503, "unavailable"));
+    const got = await acrossCellsPartial<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue, { faultThrows: true });
+    expect(got.failedCells).toEqual(["s03"]);
+  });
+
+  it("Cell mode: every Cell answering 500 still throws", async () => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      return Promise.reject(new RelayError(500, { detail: "boom" }));
+    }) as typeof relay.get);
+    await expect(acrossCellsPartial<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue)).rejects.toMatchObject({ status: 500 });
+  });
+
+  it.each([401, 403, 404, 409])("Cell mode: re-throws %i refusal instead of degrading to failedCells", async (status) => {
     cellsOn(true);
     vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
       if (path === "/auth/cells") return Promise.resolve(MAP);
@@ -288,5 +329,151 @@ describe("controlCell", () => {
     cellsOn(true);
     vi.spyOn(relay, "get").mockResolvedValue(MAP);
     expect(await controlCell()).toBe("s01");
+  });
+});
+
+type Label = [labelFile: string, reads: string | string[]];
+type Consumer = { via?: string[]; shown: Record<string, Label>; rendered?: string; faultThrows?: true };
+const self = (file: string, reads: string | string[], rendered?: string): Consumer =>
+  ({ shown: { [file]: [file, reads] }, ...(rendered ? { rendered } : {}) });
+const via = (hooks: string[], shown: Record<string, Label>): Consumer => ({ via: hooks, shown });
+const MARKER = "components/assistant/MarkerCards.tsx";
+const CHARTS = "components/stats/EmployeeReportCharts.tsx";
+const COMPETITOR = "components/home/CompetitorReports.tsx";
+const DASHBOARD = "components/home/DashboardHeader.tsx";
+const KPI = "components/stats/PerModelKpiGrid.tsx";
+const INGEST = "components/stats/IngestHealthBanner.tsx";
+const BANNER = "components/setup/MirrorFreshnessBanner.tsx";
+const EXPORT = "components/stats/employeeExport.ts";
+const DASHBOARD_TEST = "components/home/DashboardHeader.cells.test.tsx";
+
+const CONSUMERS: Record<string, Consumer[]> = {
+  [MARKER]: [0, 1, 2, 3].map(() => self(MARKER, "q.data?.failedCells")),
+  "components/settings/MessagingSettingsTab.tsx": [self("components/settings/MessagingSettingsTab.tsx", "muteStatus.failedCells")],
+  [DASHBOARD]: [
+    self(DASHBOARD, "sales.data?.failedCells", DASHBOARD_TEST),
+    self(DASHBOARD, ["revenue.data?.failedCells", "reversed.data?.failedCells"], DASHBOARD_TEST),
+  ],
+  [COMPETITOR]: [self(COMPETITOR, "q.data?.failedCells", "components/home/CompetitorReports.test.tsx")],
+  "components/messages/CustomsTab.tsx": [self("components/messages/CustomsTab.tsx", "failedCells")],
+  [BANNER]: [{ shown: {}, faultThrows: true, rendered: "components/setup/MirrorFreshnessBanner.test.tsx" }],
+  [EXPORT]: [0, 1].map(() => self(EXPORT, "data.failedCells")),
+  "hooks/useStats.ts": [
+    via(["useAttributionCoverage"], { "components/stats/CoverageHeader.tsx": ["components/stats/CoverageHeader.tsx", "q.data?.failedCells"] }),
+    via(["usePerEmployee"], { "components/stats/PerEmployeeTable.tsx": ["components/stats/PerEmployeeTable.tsx", "q.data?.failedCells"] }),
+    via(["useChattingStats"], {
+      "components/stats/ChattingStatsTable.tsx": ["components/stats/ChattingStatsTable.tsx", "q.data?.failedCells"],
+      [CHARTS]: [CHARTS, "stats.data?.failedCells"],
+      "components/stats/EmployeeReport.tsx": [CHARTS, "stats.data?.failedCells"],
+    }),
+    via(["useChattingSeries"], { [CHARTS]: [CHARTS, "series.data?.failedCells"] }),
+    via(["fetchPerModelCardsRefresh"], { [KPI]: [KPI, "data?.failedCells"] }),
+    via(["usePerModel"], { [COMPETITOR]: [COMPETITOR, "perModel.data?.failedCells"], [KPI]: [KPI, "data?.failedCells"] }),
+    via(["useUnattributedRecent"], {
+      "components/stats/UnattributedDrawer.tsx": ["components/stats/UnattributedDrawer.tsx", "q.data?.failedCells"],
+    }),
+    via(["useIngestHealth"], { [INGEST]: [INGEST, "q.data?.failedCells"], "components/stats/EmployeeReport.tsx": [INGEST, "q.data?.failedCells"] }),
+    via(["useSalesNeedingAttribution"], {
+      "components/stats/SalesNeedingAttributionCard.tsx": ["components/stats/SalesNeedingAttributionCard.tsx", "q.data?.failedCells"],
+    }),
+  ],
+  "hooks/useAutoFollowList.ts": [via(["useAutoFollowStats"], {
+    "components/growth/AutoFollowList.tsx": ["components/growth/AutoFollowList.tsx", "stats.data?.failedCells"],
+  })],
+  "hooks/useTopTippers.ts": [via(["useTopTippers"], {
+    "components/messages/TopTippersCard.tsx": ["components/messages/TopTippersCard.tsx", "q.data?.failedCells"],
+  })],
+  "hooks/useReferrals.ts": [via(["useReferrals", "useReferralRevenue"], {
+    [DASHBOARD]: [DASHBOARD, "referrals.data?.failedCells"],
+    [COMPETITOR]: [COMPETITOR, ["refs.data?.failedCells", "refsPrior.data?.failedCells"]],
+  })],
+  "hooks/useSavedReplies.ts": [via(["useScriptsOverview"], {
+    "components/growth/ScriptsPage.tsx": ["components/growth/ScriptsPage.tsx", "overviewQ.data?.failedCells"],
+    "components/growth/AllModelsView.tsx": ["components/growth/AllModelsView.tsx", "data?.failedCells"],
+  })],
+};
+
+describe("acrossCellsPartial consumers: each read's own failedCells reaches a partial label or a throw", () => {
+  const ROOT = resolve(__dirname, "..");
+  const sources = (dir: string): string[] => readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = dir ? `${dir}/${e.name}` : e.name;
+    if (e.isDirectory()) return ["node_modules", ".next", "test-support"].includes(e.name) ? [] : sources(rel);
+    return /\.tsx?$/.test(e.name) && !/\.test\.tsx?$|^test-utils\.tsx$/.test(e.name) ? [rel] : [];
+  });
+  const files = sources("").filter((f) => f !== "lib/cellStats.ts");
+  const text = new Map(files.map((f) => [f, readFileSync(join(ROOT, f), "utf8")]));
+  const callArgs = (src: string, at: number) => {
+    const open = src.indexOf("(", at);
+    let depth = 0;
+    for (let i = open; i < src.length; i++) {
+      depth += src[i] === "(" ? 1 : src[i] === ")" ? -1 : 0;
+      if (!depth) return src.slice(open, i + 1);
+    }
+    return src.slice(open);
+  };
+  const calls = new Map(files.flatMap((f) => {
+    const found = [...text.get(f)!.matchAll(/\b(?:acrossCellsPartial|oneOrAcrossCellsPartial)\s*[<(]/g)];
+    return found.length ? [[f, found.map((m) => callArgs(text.get(f)!, m.index!))] as const] : [];
+  }));
+  const callers = (hook: string, home: string) =>
+    files.filter((f) => f !== home && new RegExp(`(?<!function )\\b${hook}\\(`).test(text.get(f)!));
+  const topLevel = (src: string) => {
+    const heads = [...src.matchAll(/^(?:export )?(?:default )?(?:async )?(?:function\s+|const\s+)(\w+)/gm)];
+    return heads.map((m, i) => [m[1], src.slice(m.index!, heads[i + 1]?.index ?? src.length)] as const);
+  };
+
+  it("a same-file wrapper of a listed hook is listed in via", () => {
+    const missing = Object.entries(CONSUMERS).flatMap(([file, cs]) => {
+      const hooks = new Set(cs.flatMap((c) => c.via ?? []));
+      return topLevel(text.get(file)!).filter(([name, body]) =>
+        !hooks.has(name) && [...hooks].some((h) => new RegExp(`\\b${h}\\(`).test(body))).map(([name]) => `${file}:${name}`);
+    });
+    expect(missing).toEqual([]);
+  });
+
+  it("the table lists every call site", () => {
+    expect(Object.fromEntries([...calls].map(([f, cs]) => [f, cs.length])))
+      .toEqual(Object.fromEntries(Object.entries(CONSUMERS).map(([f, cs]) => [f, cs.length])));
+  });
+
+  const labels = (src: string) => [
+    ...[...src.matchAll(/<PartialCells\b/g)].map((m) => src.slice(m.index!, src.indexOf("/>", m.index!))),
+    ...[...src.matchAll(/\bpartialCellsLabel\(/g)].map((m) => callArgs(src, m.index!)),
+    ...[...src.matchAll(/\{ title: "[^"]*", failedCells: (.*?), rows: /g)].map((m) => m[1]),
+  ];
+  const declOf = (src: string, name: string) => {
+    const at = src.search(new RegExp(`\\bconst ${name}\\s*=`));
+    return at < 0 ? "" : src.slice(at, src.indexOf(";\n", at));
+  };
+  const reaches = (src: string, read: string) => labels(src).some((expr) =>
+    expr.includes(read) || [...new Set(expr.match(/\b[A-Za-z_]\w*\b/g) ?? [])].some((id) => declOf(src, id).includes(read)));
+
+  it("the binding check fails once one label is removed", () => {
+    const src = text.get(DASHBOARD)!;
+    const cut = src.replace(/<PartialCells cells=\{sales\.data\?\.failedCells\}[^>]*\/>/, "");
+    expect(cut).not.toBe(src);
+    expect(reaches(src, "sales.data?.failedCells")).toBe(true);
+    expect(reaches(cut, "sales.data?.failedCells")).toBe(false);
+    expect(reaches(cut, "revenue.data?.failedCells")).toBe(true);
+    const exp = text.get(EXPORT)!;
+    const bare = exp.replace(/failedCells: missing\(data\.failedCells\), /g, "");
+    expect(bare).not.toBe(exp);
+    expect(reaches(exp, "data.failedCells")).toBe(true);
+    expect(reaches(bare, "data.failedCells")).toBe(false);
+  });
+
+  it("reportExport writes a Section's failedCells as a partial label", () => {
+    expect(reaches(text.get("lib/reportExport.ts")!, "s.failedCells")).toBe(true);
+  });
+
+  const rows = Object.entries(CONSUMERS).flatMap(([file, cs]) => cs.map((c, i) => [`${file}#${i}`, file, i, c] as const));
+  it.each(rows)("%s", (_key, file, i, c) => {
+    expect(calls.get(file)?.[i] ?? "").not.toBe("");
+    if (c.faultThrows) expect(calls.get(file)![i]).toMatch(/faultThrows: true/);
+    if (c.via) expect([...new Set(c.via.flatMap((h) => callers(h, file)))].sort()).toEqual(Object.keys(c.shown).sort());
+    for (const [labelFile, read] of Object.values(c.shown)) {
+      for (const r of [read].flat()) expect(reaches(text.get(labelFile)!, r), `${labelFile}: ${r}`).toBe(true);
+    }
+    if (c.rendered) expect(readFileSync(join(ROOT, c.rendered), "utf8")).toMatch(/RelayError\(500/);
   });
 });

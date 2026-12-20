@@ -20,6 +20,7 @@ class Rings:
     rings: Mapping[str, tuple[tuple[int, Any], ...]] = field(default_factory=dict)
     evicted: Mapping[str, int] = field(default_factory=dict)
     evicted_any: Mapping[str, int] = field(default_factory=dict)
+    floor: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +39,7 @@ class Knobs:
 @dataclass(frozen=True, slots=True)
 class Published:
     frame: Any
+    seq: Optional[int] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,7 +360,7 @@ def _missed(st: Rings, last_id: Optional[str], sees: Callable[[str], bool],
         since = int(n)
     except ValueError:
         return [], True
-    if epoch != st.epoch or since > st.seq:
+    if epoch != st.epoch or since > st.seq or since < st.floor:
         return [], True
     gap = False
     missed: list[tuple[int, Any]] = []
@@ -380,7 +382,7 @@ def _missed(st: Rings, last_id: Optional[str], sees: Callable[[str], bool],
 def decide_ring(st: Rings, ev: Published) -> Rings:
     if first_key(ev.frame) in UNRINGED_TYPES:
         return st
-    seq = st.seq + 1
+    seq = st.seq + 1 if ev.seq is None else ev.seq
     key = ring_key(ev.frame)
     ring = st.rings.get(key, ())
     evicted, evicted_any = st.evicted, st.evicted_any
@@ -390,12 +392,12 @@ def decide_ring(st: Rings, ev: Published) -> Rings:
         if isinstance(frame, Mapping) and (any_scope(frame) or is_idle_money(frame)):
             evicted_any = {**evicted_any, key: dropped}
         ring = ring[1:]
-    return Rings(st.epoch, seq, {**st.rings, key: ring + ((seq, ev.frame),)}, evicted, evicted_any)
+    return Rings(st.epoch, seq, {**st.rings, key: ring + ((seq, ev.frame),)}, evicted, evicted_any, st.floor)
 
 
 def ended_since(st: Rings, since: int, wants: Callable[[Any], bool]) -> bool:
     # Fails closed: every ENDS_STREAM frame lands in this ring, so an eviction past `since` may hide one.
-    if st.evicted.get("", 0) > since:
+    if st.evicted.get("", 0) > since or since < st.floor:
         return True
     for ring in st.rings.values():
         for seq, f in reversed(ring):

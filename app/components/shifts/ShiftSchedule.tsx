@@ -257,7 +257,9 @@ function WeekCalendar({ tz }: { tz: string }) {
         <div className="px-6 py-[15px]">
           <div className="flex flex-wrap items-center">{weekField}</div>
           <section aria-label="Shift history" className="space-y-4">
-            {failedCells?.length ? <PartialCells cells={failedCells} /> : <PayFreshness />}
+            {failedCells?.length
+              ? <PartialCells cells={failedCells} onRetry={() => void (byShift ? records : sheet).refetch()} />
+              : <PayFreshness />}
             <IfSegmented
               aria-label="Group by"
               value={byShift ? "shift" : group}

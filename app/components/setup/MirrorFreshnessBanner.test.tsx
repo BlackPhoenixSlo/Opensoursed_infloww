@@ -9,7 +9,9 @@ vi.mock("@/lib/relay", async (importOriginal) => ({
 }));
 
 import MirrorFreshnessBanner from "./MirrorFreshnessBanner";
-import { relay } from "@/lib/relay";
+import { relay, RelayError } from "@/lib/relay";
+import { resetCellFlagForTests } from "@/lib/cellFlag";
+import { forgetCellMap } from "@/lib/cellMap";
 import { OF_MIRROR_BUILD } from "@/lib/of-mirror-build";
 const relayGet = relay.get as unknown as Mock;
 
@@ -30,7 +32,7 @@ describe("MirrorFreshnessBanner", () => {
     live = report("202612010900-abcdef0123");
     renderWithProviders(<MirrorFreshnessBanner />);
     await screen.findByText(MIRROR);
-    expect(relayGet).toHaveBeenCalledWith("/admin/rev/live", undefined);
+    expect(relayGet).toHaveBeenCalledWith("/admin/rev/live", {});
     expect(screen.getByText(OF_MIRROR_BUILD)).toBeTruthy();
     expect(screen.getByText("202612010900-abcdef0123")).toBeTruthy();
   });
@@ -56,5 +58,35 @@ describe("MirrorFreshnessBanner", () => {
     live = report("202612020900-fedcba9876");
     renderWithProviders(<MirrorFreshnessBanner />);
     await screen.findByText(MIRROR);
+  });
+
+  it.each<[string, RelayError, boolean]>([
+    ["a Cell answering 500 fails the read: no banner judged on the other Cells", new RelayError(500, { detail: "boom" }), false],
+    ["a down Cell (bare 503): the banner still shows from the healthy Cells", new RelayError(503, "unavailable"), true],
+  ])("cell mode: %s", async (_, error, shows) => {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.append(meta);
+    resetCellFlagForTests();
+    relayGet.mockImplementation((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") {
+        return Promise.resolve({
+          actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
+          accounts: [{ platform: "onlyfans", account_id: "10", cell: "s02" }, { platform: "onlyfans", account_id: "20", cell: "s03" }],
+        });
+      }
+      if (ctx?.cellId === "s03") return Promise.reject(error);
+      return Promise.resolve(report("202612010900-abcdef0123"));
+    });
+    try {
+      const { queryClient } = renderWithProviders(<MirrorFreshnessBanner />);
+      await vi.waitFor(() => expect(queryClient.getQueryState(["live-rev"])?.status).toBe(shows ? "success" : "error"));
+      if (shows) await screen.findByText(MIRROR);
+      else expect(screen.queryByText(MIRROR)).toBeNull();
+    } finally {
+      meta.remove();
+      resetCellFlagForTests();
+      forgetCellMap();
+    }
   });
 });

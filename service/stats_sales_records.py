@@ -54,6 +54,7 @@ def _sales_record(r: Any, employee_id: int | None, cents: int, rule: str) -> dic
         "rule": rule,
         "assigned_by": _assigned_by(rule, r.reassign_payload, r.override_id),
         "status": r.status,
+        "attributed_employee_id": r.override_id,
     }
 
 

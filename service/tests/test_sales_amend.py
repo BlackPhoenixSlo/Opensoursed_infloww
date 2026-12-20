@@ -11,6 +11,8 @@ from unittest.mock import patch  # noqa: E402
 from datetime import datetime  # noqa: E402
 
 from sqlalchemy import select  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
+from sqlalchemy.sql.dml import Update  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
 import accounts as account_registry  # noqa: E402
@@ -164,7 +166,9 @@ T_B = _sale(IDS["creator_b"], "tip", 700, _at("11:00"), fan=41)
 
 def case_a_batch_moves_every_sale_with_one_action_each():
     body = _post(OWNER_A, BATCH, {"employee_id": E1, "tx_ids": BATCH_TXS + BATCH_TXS[:1]})
-    assert body == {"updated": 3, "attributed_employee_id": E1, "tx_ids": BATCH_TXS, "skipped_split": 0}, body
+    assert body == {"updated": 3, "attributed_employee_id": E1, "tx_ids": BATCH_TXS, "moved": BATCH_TXS,
+                    "already": [], "superseded": [], "tx_accounts": {str(tx): C2 for tx in BATCH_TXS},
+                    "skipped_split": 0}, body
     assert {tx: _records(C2_DAY)[tx] for tx in BATCH_TXS} == {tx: ("manual", E1, "Owner") for tx in BATCH_TXS}
     for tx in BATCH_TXS:
         assert _reassigns(tx) == [{"actor": OWNER_ACTOR, "before": {"employee_id": None},
@@ -174,6 +178,101 @@ def case_a_batch_moves_every_sale_with_one_action_each():
     _post(OWNER_A, BATCH, {"employee_id": None, "tx_ids": BATCH_TXS})
     assert [_override(tx) for tx in BATCH_TXS] == [None, None, None]
     assert all(len(_reassigns(tx)) == 3 for tx in BATCH_TXS)
+
+
+C5 = _creator("3100005")
+REPEAT_TXS = [_sale(C5, "tip", 400 + i, _at(f"11:1{i}"), fan=60 + i) for i in range(2)]
+
+
+def _generic(path: str) -> int:
+    async def _read():
+        async with get_session() as s:
+            return len((await s.execute(select(Action.id).where(Action.action == f"POST {path}"))).all())
+    return asyncio.run(_read())
+
+
+def case_a_repeat_moves_nothing_and_writes_no_audit_row():
+    generic = _generic(BATCH)
+    first = _post(OWNER_A, BATCH, {"employee_id": E1, "tx_ids": REPEAT_TXS[:1], "account_id": C5})
+    assert first["moved"] == REPEAT_TXS[:1] and first["updated"] == 1, first
+    again = _post(OWNER_A, BATCH, {"employee_id": E1, "tx_ids": REPEAT_TXS, "account_id": C5})
+    assert (again["updated"], again["moved"], again["already"], again["superseded"]) == (
+        1, REPEAT_TXS[1:], REPEAT_TXS[:1], []), again
+    assert _generic(BATCH) == generic + 2
+    assert _post(MASTER, BATCH, {"employee_id": E1, "tx_ids": REPEAT_TXS})["updated"] == 0
+    one = ONE.format(REPEAT_TXS[0])
+    generic_one = _generic(one)
+    assert _post(OWNER_A, one, {"employee_id": E1})["moved"] is False
+    assert _generic(BATCH) == generic + 2 and _generic(one) == generic_one
+    assert [len(_reassigns(tx)) for tx in REPEAT_TXS] == [1, 1]
+    for bad in ({"x": 1}, {str(REPEAT_TXS[0]): "E1"}, {str(REPEAT_TXS[0]): True}, [1]):
+        _post(OWNER_A, BATCH, {"employee_id": E2, "tx_ids": REPEAT_TXS, "expect": bad}, status=400)
+    assert [_override(tx) for tx in REPEAT_TXS] == [E1, E1]
+
+
+RACE_TXS = [_sale(C5, "tip", 500 + i, _at(f"11:2{i}"), fan=70 + i) for i in range(3)]
+
+
+async def case_two_identical_batches_at_once_leave_one_action_per_sale():
+    import httpx
+    import server
+
+    body = {"employee_id": E1, "tx_ids": RACE_TXS, "expect": {str(tx): None for tx in RACE_TXS}}
+    execute, at_write, both = AsyncSession.execute, [], asyncio.Event()
+
+    async def both_read_then_write(self, stmt, *a, **kw):
+        if isinstance(stmt, Update) and stmt.table.name == Transaction.__tablename__:
+            at_write.append(1)
+            if len(at_write) == 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), 5)
+        return await execute(self, stmt, *a, **kw)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://testserver") as c:
+        r = await c.post("/auth/login", json={"username": "agency_a_owner", "password": fx.PASSWORD})
+        assert r.status_code == 200, r.text
+        with patch.object(AsyncSession, "execute", both_read_then_write):
+            answers = await asyncio.gather(*(c.post(BATCH, json=body) for _ in range(2)))
+    assert len(at_write) == 2, "both requests reached the write together"
+    assert [r.status_code for r in answers] == [200, 200], [r.text for r in answers]
+    async with get_session() as s:
+        actions = (await s.execute(select(Action.target_id).where(
+            Action.action == "sales.reassign", Action.target_id.in_([str(tx) for tx in RACE_TXS])))).scalars().all()
+    assert sorted(actions) == sorted(str(tx) for tx in RACE_TXS), actions
+    moved = sorted(tx for r in answers for tx in r.json()["moved"])
+    assert moved == sorted(RACE_TXS), [r.json() for r in answers]
+
+
+STALE_TXS = [_sale(C5, "tip", 600 + i, _at(f"11:3{i}"), fan=80 + i) for i in range(2)]
+
+
+def case_a_late_replay_never_overwrites_a_newer_reassign():
+    first = {"employee_id": E1, "tx_ids": STALE_TXS, "expect": {str(tx): None for tx in STALE_TXS}}
+    _post(OWNER_A, BATCH, first)
+    assert [_override(tx) for tx in STALE_TXS] == [E1, E1]
+    _post(MASTER, BATCH, {"employee_id": E2, "tx_ids": STALE_TXS[:1], "expect": {str(STALE_TXS[0]): E1}})
+    replay = _post(OWNER_A, BATCH, first)
+    assert [_override(tx) for tx in STALE_TXS] == [E2, E1]
+    assert [len(_reassigns(tx)) for tx in STALE_TXS] == [2, 1]
+    assert (replay["updated"], replay["moved"], replay["already"], replay["superseded"]) == (
+        0, [], STALE_TXS[1:], STALE_TXS[:1]), replay
+    assert _reassigns(STALE_TXS[0])[-1]["before"] == {"employee_id": E1}
+
+
+T_LOST = _sale(C5, "tip", 700, _at("11:40"), fan=90)
+
+
+def case_a_single_reassign_against_a_stale_view_is_a_conflict_and_never_overwrites():
+    _post(MASTER, ONE.format(T_LOST), {"employee_id": E2})
+    for _ in range(2):
+        r = OWNER_A.post(ONE.format(T_LOST), json={"employee_id": E1, "expect": {str(T_LOST): None}})
+        assert r.status_code == 409, f"{r.status_code} {r.text}"
+        assert "changed since" in r.json()["detail"], r.text
+    assert _override(T_LOST) == E2
+    assert [p["after"] for p in _reassigns(T_LOST)] == [{"employee_id": E2}]
+    body = _post(OWNER_A, ONE.format(T_LOST), {"employee_id": E1, "expect": {str(T_LOST): E2}})
+    assert body["moved"] and _override(T_LOST) == E1, body
+    _post(OWNER_A, ONE.format(T_LOST), {"employee_id": E1, "expect": "x"}, status=400)
 
 
 def case_a_batch_with_one_refused_sale_writes_nothing():
@@ -248,14 +347,31 @@ def case_a_clock_events_sales_window_names_its_creator_time_and_picks_the_same_s
 
 def case_a_clock_events_sales_move_together_and_a_repeat_finds_none():
     body = _post(OWNER_A, BATCH, {"employee_id": E2, "clock_event_id": EV})
-    assert body == {"updated": 3, "attributed_employee_id": E2, "tx_ids": [T_IN, T_IN_MANUAL, T_IN_PENDING],
-                    "skipped_split": 0}, body
+    moved = [T_IN, T_IN_MANUAL, T_IN_PENDING]
+    assert body == {"updated": 3, "attributed_employee_id": E2, "tx_ids": moved, "moved": moved, "already": [],
+                    "superseded": [], "tx_accounts": {str(tx): C3 for tx in moved}, "skipped_split": 0}, body
     rows = _records(C3_DAY)
     assert {tx: rows[tx] for tx in (T_IN, T_IN_MANUAL, T_IN_PENDING, T_OTHER, T_AFTER)} == {
         T_IN: ("manual", E2, "Owner"), T_IN_MANUAL: ("manual", E2, "Owner"), T_IN_PENDING: ("manual", E2, "Owner"),
         T_OTHER: ("converters", E2, "Auto"), T_AFTER: ("converters", E1, "Auto")}, rows
     assert _post(OWNER_A, BATCH, {"employee_id": E2, "clock_event_id": EV}) == {
-        "updated": 0, "attributed_employee_id": E2, "tx_ids": [], "skipped_split": 0}
+        "updated": 0, "attributed_employee_id": E2, "tx_ids": [], "moved": [], "already": [], "superseded": [],
+        "tx_accounts": {}, "skipped_split": 0}
+
+
+C6 = _creator("3100006")
+EV_PIN = _event(E1, _at("18:00"), _at("19:00"), account_id=C6)
+T_PIN = _sale(C6, "ppv_message", 300, _at("18:30"), fan=91, message_id=_message(C6, 91, E1, _at("18:10")))
+
+
+def case_the_same_clock_body_twice_moves_nothing_the_second_time():
+    body = {"employee_id": E1, "clock_event_id": EV_PIN}
+    assert _post(OWNER_A, BATCH, body)["updated"] == 1
+    generic = _generic(BATCH)
+    again = _post(OWNER_A, BATCH, body)
+    assert len(_reassigns(T_PIN)) == 1 and _generic(BATCH) == generic and _override(T_PIN) == E1
+    assert again["updated"] == 0, again
+    assert (again["moved"], again["already"]) == ([], [T_PIN]), again
 
 
 C4 = _creator("3100004")
@@ -280,7 +396,9 @@ def case_a_clock_events_reassign_leaves_a_split_sale_to_its_sharers():
             f"/admin/stats/sales-records?{day}").json()["rows"] if r["tx_id"] == T_SPLIT]
         assert sorted(split) == [(E1, 400), (E2, 400)], split
         body = _post(OWNER_A, BATCH, {"employee_id": "no_one", "clock_event_id": EV_SOLO})
-        assert body == {"updated": 1, "attributed_employee_id": 0, "tx_ids": [T_SOLO], "skipped_split": 1}, body
+        assert body == {"updated": 1, "attributed_employee_id": 0, "tx_ids": [T_SOLO], "moved": [T_SOLO],
+                        "already": [], "superseded": [], "tx_accounts": {str(T_SOLO): C4},
+                        "skipped_split": 1}, body
         assert _override(T_SOLO) == 0 and _override(T_SPLIT) is None and not _reassigns(T_SPLIT)
     finally:
         _put("sales", {})

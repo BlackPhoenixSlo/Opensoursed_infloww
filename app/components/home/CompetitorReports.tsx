@@ -22,7 +22,7 @@ import { useAppliedSettings, useLeftCreatorSalesEnabled } from "@/lib/appliedSet
 import { cellMode } from "@/lib/cellFlag";
 import { groupByCell } from "@/lib/cellInbox";
 import { PartialCells } from "@/components/ui/PartialCells";
-import { abortable, CELL_FANOUT_TIMEOUT_MS, cellIsDown, cellTimeoutSignal, loadCellMap, timedOut, withCellRead } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellFault, cellIsDown, cellTimeoutSignal, loadCellMap, timedOut, withCellRead } from "@/lib/cellMap";
 import { mergeReportRevenue } from "@/lib/cellReads";
 import { acrossCellsPartial, partialCellsLabel } from "@/lib/cellStats";
 import { priorRange, toLocalIso } from "@/lib/dateRange";
@@ -101,7 +101,7 @@ function revenueQuery(
           for (const [i, s] of settled.entries()) {
             if (s.status === "fulfilled") parts.push(s.value);
             else {
-              if (!cellIsDown(s.reason) && !timedOut(s.reason)) throw s.reason;
+              if (!cellIsDown(s.reason) && !timedOut(s.reason) && !cellFault(s.reason)) throw s.reason;
               failed.add(tasks[i].cellId);
               if (firstErr === undefined) firstErr = s.reason;
             }
@@ -544,6 +544,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
         <ReportFilters
           models={filterModels}
           selected={selectedIds} onChange={(ids) => dispatch({ type: "select", ids })} onReset={reset}
+          lockedReason={perModel.data?.failedCells?.length ? partialCellsLabel(perModel.data.failedCells) : undefined}
         />
       </div>}
       </div>

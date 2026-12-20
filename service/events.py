@@ -7,6 +7,8 @@ import logging
 import os
 import sys
 import time
+from collections import deque
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable
 
@@ -16,12 +18,14 @@ import chatter_identity_cache
 import event_transcode_decide as td
 import events_decide as ed
 import events_persist
+import events_ring_store
 import events_wire as ew
 import event_transcoder
 import relay_hooks
 import push_send
 import split_inbox
 from db import write_telemetry
+from db.engine import sidecar_path
 
 if TYPE_CHECKING:
     from actor_token import Claims
@@ -94,9 +98,157 @@ _subs: dict[asyncio.Queue, _Sub] = {}
 _loop: asyncio.AbstractEventLoop | None = None
 
 
-# RAM only: a deploy loses the rings and a new epoch makes every old id resync
 _EPOCH = format(int(time.time() * 1000), "x")
 _ring = ed.Rings(_EPOCH)
+
+# With a store attached every relay on this DB gets its ids from it: a frame is delivered only once its row is committed.
+_store: events_ring_store.Store | None = None
+_in_publish_order: deque[tuple[ew.Frame, bool | None]] = deque()
+_stall: asyncio.TimerHandle | None = None
+STALL_S = 2.0
+CATCH_UP_S = 1.0
+FINISH_S = 3.0
+
+
+def ring_persist_on() -> bool:
+    return os.environ.get("SSE_RING_PERSIST", "1") != "0"
+
+
+async def attach_ring() -> None:
+    global _store, _ring, _loop
+    path = sidecar_path(events_ring_store.SUFFIX)
+    if path is None or _store is not None:
+        return
+    store = events_ring_store.Store(path, _sequenced, _store_failed)
+    ring = None
+    if ring_persist_on():
+        try:
+            ring = await asyncio.to_thread(store.load)
+        except Exception:
+            log.error("sse ring store %s unusable: event ids stay in RAM", path, exc_info=True)
+    if ring is None:
+        await asyncio.to_thread(store.stand_aside)
+        return
+    _loop = asyncio.get_running_loop()
+    _ring, _store = ring, store
+    _cut_streams_to_reread_grants_and_resync()
+    store.start(_loop)
+    log.info("sse ring attached epoch=%s seq=%d resumed=%s", ring.epoch, ring.seq, store.resumed)
+
+
+def ring_resumed() -> bool:
+    return _store is not None and _store.resumed
+
+
+async def close_ring() -> None:
+    if _store is None:
+        return
+    if _publishing:
+        await asyncio.wait(set(_publishing), timeout=FINISH_S)
+    if _publishing:
+        _detach("a publish was still running at shutdown")
+    else:
+        await asyncio.to_thread(_store.finish, FINISH_S)
+
+
+def new_epoch_unless_ring_resumed() -> int:
+    global _ring
+    if ring_resumed():
+        return 0
+    if _store is not None:
+        _store.lead_a_new_epoch()
+    else:
+        _ring = ed.Rings(events_ring_store.new_epoch())
+    return _cut_streams_to_reread_grants_and_resync()
+
+
+def _cut_streams_to_reread_grants_and_resync() -> int:
+    chatter_identity_cache.invalidate()
+    return cut_streams()
+
+
+def _reach(frame: ew.Frame, ringed: bool | None) -> int:
+    return sum(1 for sub in _subs.values() if not sub.ended and (
+        ringed is None or (_wants(sub, frame) and split_inbox.narrow(sub.chatter, frame) is not None)))
+
+
+def _sequence(frame: ew.Frame, ringed: bool | None) -> int:
+    global _stall
+    assert _store is not None
+    if ringed and not _store.put(frame):
+        _detach("published after close")
+        return _send(frame, ringed)
+    _in_publish_order.append((frame, ringed))
+    if ringed and _stall is None and _loop is not None and not _loop.is_closed():
+        _stall = _loop.call_later(STALL_S, _check_stall)
+    return _reach(frame, ringed)
+
+
+def _sequenced(store: events_ring_store.Store, read: events_ring_store.Read) -> None:
+    global _ring
+    if store is not _store:
+        return
+    if read.epoch != _ring.epoch:
+        _ring = ed.Rings(read.epoch, _ring.seq)
+        store.resumed = False
+    if read.floor > _ring.floor:
+        _ring = replace(_ring, floor=read.floor)
+    if read.gap:
+        _cut_streams_to_reread_grants_and_resync()
+    for seq, frame in read.rows:
+        if _in_publish_order and _in_publish_order[0][0] is frame:
+            _in_publish_order.popleft()
+            _emit(frame, True, seq)
+            while _in_publish_order and not _in_publish_order[0][1]:
+                _send(*_in_publish_order.popleft())
+        elif seq > _ring.seq:
+            if ed.first_key(frame) in ed.ENDS_STREAM:
+                chatter_identity_cache.invalidate()
+            _emit(frame, True, seq)
+
+
+def _check_stall() -> None:
+    global _stall
+    _stall = None
+    if not _in_publish_order or _loop is None:
+        return
+    left = STALL_S - (time.monotonic() - _in_publish_order[0][0].t)
+    if left > 0:
+        _stall = _loop.call_later(left, _check_stall)
+    else:
+        _detach(f"no commit for {STALL_S:.0f} s")
+
+
+def _store_failed(store: events_ring_store.Store) -> None:
+    if store is _store:
+        _detach("write failed")
+
+
+def _detach(why: str) -> None:
+    global _store, _ring
+    store, _store = _store, None
+    if store is None:
+        return
+    log.error("sse ring store detached (%s): event ids back in RAM, every stream resyncs", why)
+    store.abandon()
+    _ring = ed.Rings(events_ring_store.new_epoch())
+    _cut_streams_to_reread_grants_and_resync()
+    waiting = list(_in_publish_order)
+    _in_publish_order.clear()
+    for frame, ringed in waiting:
+        _send(frame, ringed)
+
+
+async def _catch_up(last_event_id: str | None) -> None:
+    epoch, _, n = (last_event_id or "").partition(".")
+    try:
+        seq = int(n)
+    except ValueError:
+        return
+    until = time.monotonic() + CATCH_UP_S
+    while _store is not None and epoch == _ring.epoch and seq > _ring.seq and time.monotonic() < until:
+        _store.wake()
+        await asyncio.sleep(0.02)
 
 
 
@@ -228,6 +380,10 @@ async def unsubscribe(scope: str, q: asyncio.Queue) -> None:
 
 def ring_seq() -> int:
     return _ring.seq
+
+
+def ring_mark() -> tuple[str, int]:
+    return _ring.epoch, _ring.seq
 
 
 def subscriber_count(scope: str | None = None) -> int:
@@ -493,7 +649,6 @@ def _resync(sub: _Sub) -> bytes:
 
 
 def _fanout(event: dict, *, ring: bool = True) -> int:
-    global _ring
     kind = ed.first_key(event)
     if kind not in ed.SSE_TYPES:
         return 0
@@ -502,19 +657,33 @@ def _fanout(event: dict, *, ring: bool = True) -> int:
         frame.update(cell)
     frame.t = time.monotonic()
     frame["__st"] = _now_ms()
+    ringed: bool | None = ring and kind not in ed.UNRINGED_TYPES
     if kind in ed.BROADCAST_TYPES:
         if not ed.is_relay_broadcast(frame):
             return 0
         frame.pop("__relay_notice")
-        subs = [sub for sub in _subs.values() if not sub.ended]
-        for sub in subs:
-            _put(sub, frame)
-        return len(subs)
-    nxt = ed.decide_ring(_ring, ed.Published(frame)) if ring else _ring
+        ringed = None
+    elif kind not in ed.UNRINGED_TYPES:
+        push_send.offer(frame)
+    if _store is not None and (ringed or _in_publish_order):
+        return _sequence(frame, ringed)
+    return _send(frame, ringed)
+
+
+def _send(frame: ew.Frame, ringed: bool | None, seq: int | None = None) -> int:
+    if ringed is not None:
+        return _emit(frame, ringed, seq)
+    subs = [sub for sub in _subs.values() if not sub.ended]
+    for sub in subs:
+        _put(sub, frame)
+    return len(subs)
+
+
+def _emit(frame: ew.Frame, ringed: bool, seq: int | None = None) -> int:
+    global _ring
+    nxt = ed.decide_ring(_ring, ed.Published(frame, seq)) if ringed else _ring
     frame.eid = None if nxt is _ring else ed.head_id(nxt)
     _ring = nxt
-    if kind not in ed.UNRINGED_TYPES:
-        push_send.offer(frame)
 
     knobs = _knobs()
     ends = ed.first_key(frame) in ed.ENDS_STREAM
@@ -726,7 +895,7 @@ def sse_stats() -> dict:
 async def sse_stream(
     request: Request, scope: str, *, accounts: frozenset[str] | None = None,
     agencies: frozenset[str] = frozenset(), last_event_id: str | None = None, tab: bool = False,
-    readable: frozenset[str] | None = None, granted_at: int | None = None, chatter: str | None = None,
+    readable: frozenset[str] | None = None, granted_at: tuple[str, int] | None = None, chatter: str | None = None,
     actor: Claims | None = None, since_gen: int | None = None,
 ) -> AsyncIterator[bytes]:
     import actor_token
@@ -734,6 +903,7 @@ async def sse_stream(
     import shared_refresher
     fresh_on = shared_refresher.ENABLED
     opened_ms = _now_ms()
+    await _catch_up(last_event_id)
     sub = _register(scope, accounts, agencies, tab, readable, chatter)
     sub.batching = True
     replay = ed.replay(_ring, last_event_id, lambda key: ed.sees(sub.scope, sub.accounts, key),
@@ -750,7 +920,7 @@ async def sse_stream(
 
     def beat() -> bytes:
         nonlocal last_ping_maps, beat_num
-        eid = ed.ping_eid(_ring, q.empty(), sub.open is not None, sub.lost)
+        eid = ed.ping_eid(_ring, q.empty(), sub.open is not None, sub.lost or sub.cut)
         if not fresh_on:
             return ew.ping(time.time(), eid=eid)
         prev = None if beat_num % 3 == 0 else last_ping_maps
@@ -761,12 +931,13 @@ async def sse_stream(
     try:
         if expired():
             return
-        if granted_at is not None and ed.ended_since(_ring, granted_at, lambda f: _wants(sub, f)):
+        if granted_at is not None and (granted_at[0] != _ring.epoch
+                                       or ed.ended_since(_ring, granted_at[1], lambda f: _wants(sub, f))):
             return
         notice = deploy_notice.frame()
         yield ew.CONNECTED if notice is None else ew.CONNECTED + ew.sse_frame({**notice, "__st": _now_ms()})
         for e in replay:
-            if expired():
+            if expired() or sub.cut:
                 return
             if isinstance(e, ed.Resync):
                 yield _resync(sub)
@@ -804,7 +975,10 @@ async def sse_stream(
                 sub.batches += 1
             else:
                 frames = [event]
-            if expired():
+            if sub.lost and not sub.cut:
+                sub.lost = False
+                yield _resync(sub)
+            if expired() or sub.cut:
                 return
             yield ew.sse_out(frames)
             sent = time.monotonic()

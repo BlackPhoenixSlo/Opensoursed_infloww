@@ -8,6 +8,7 @@ import { cellMode } from "@/lib/cellFlag";
 import { type CellCursor, PAID_MESSAGES, pagedAcrossCells } from "@/lib/cellReads";
 import type { CellPartial } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
+import { useCellListReset } from "@/hooks/useCellListReset";
 import { type FanId } from "@/lib/fanId";
 
 export interface PaidMessageFan {
@@ -53,6 +54,7 @@ export interface PaidMessagesPage extends CellPartial {
   next_before_id: number | null;
   next_before_sent_at: string | null;
   next?: CellCursor | null;
+  reset?: true;
 }
 
 export interface PaidMessagesCursor {
@@ -111,32 +113,33 @@ export function buildPaidMessagesQuery(
 export function usePaidMessages(params: UsePaidMessagesParams) {
   const enabled = !!params.from && !!params.to;
 
-  return useInfiniteQuery<PaidMessagesPage>({
-    queryKey: [
-      "paid-messages",
-      params.from,
-      params.to,
-      params.account_id ?? null,
-      params.employee_id ?? null,
-      params.status ?? "all",
-      params.type ?? "paid",
-      params.direction ?? "out",
-      params.fan_id ?? null,
-      params.fan_query && params.fan_query.length >= 2 ? params.fan_query : null,
-      params.q && params.q.length >= 2 ? params.q : null,
-      params.min_price_cents ?? null,
-      params.max_price_cents ?? null,
-      params.unsent_only ?? false,
-      params.sender_type ?? "any",
-      params.kind ?? "all",
-      params.limit ?? 50,
-    ],
+  const queryKey = [
+    "paid-messages",
+    params.from,
+    params.to,
+    params.account_id ?? null,
+    params.employee_id ?? null,
+    params.status ?? "all",
+    params.type ?? "paid",
+    params.direction ?? "out",
+    params.fan_id ?? null,
+    params.fan_query && params.fan_query.length >= 2 ? params.fan_query : null,
+    params.q && params.q.length >= 2 ? params.q : null,
+    params.min_price_cents ?? null,
+    params.max_price_cents ?? null,
+    params.unsent_only ?? false,
+    params.sender_type ?? "any",
+    params.kind ?? "all",
+    params.limit ?? 50,
+  ];
+  const q = useInfiniteQuery<PaidMessagesPage>({
+    queryKey,
     enabled,
     initialPageParam: null as PaidMessagesCursor | null,
     queryFn: ({ pageParam }) => cellMode() && !params.account_id
       ? pagedAcrossCells<PaidMessageRow>("/admin/paid-messages", PAID_MESSAGES,
         new URLSearchParams(buildPaidMessagesQuery(params, null)), pageParam as CellCursor | null)
-        .then(({ rows, next, failedCells }) => ({ rows, next, next_before_id: null, next_before_sent_at: null, ...(failedCells ? { failedCells } : {}) }))
+        .then(({ rows, next, failedCells, reset }) => ({ rows, next, next_before_id: null, next_before_sent_at: null, ...(failedCells ? { failedCells } : {}), ...(reset ? { reset } : {}) }))
       : relay.get<PaidMessagesPage>(
         `/admin/paid-messages?${buildPaidMessagesQuery(params, pageParam as PaidMessagesCursor | null)}`,
       ),
@@ -152,4 +155,5 @@ export function usePaidMessages(params: UsePaidMessagesParams) {
     maxPages: 20,
     placeholderData: keepPreviousData,
   });
+  return Object.assign(q, { restart: useCellListReset(queryKey, q.data?.pages) });
 }

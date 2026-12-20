@@ -1,5 +1,6 @@
 import type { FanInsights } from "@/hooks/useFanInsights";
-import { abortable, CELL_FANOUT_TIMEOUT_MS, cellIsDown, cellTimeoutSignal, eachCellSettled, timedOut, withCellRead } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellFault, cellIsDown, CellMapChanged, cellTimeoutSignal, eachCellSettled, timedOut, withCellRead } from "@/lib/cellMap";
+import { cellGrant } from "@/lib/cellInbox";
 import { type CellPartial, revenueSubtotals, type RevenueSubtotal } from "@/lib/cellStats";
 import { type FanId } from "@/lib/fanId";
 import { codeOf, currencyOf, sameCurrencyParts, subtotalsOf, type Subtotal } from "@/lib/format";
@@ -30,43 +31,72 @@ export interface PagedRoute<R> {
   id: (r: R) => number;
   account: (r: R) => string;
   resume: (r: R) => Record<string, string>;
+  reanchor: boolean;
 }
 
 export const SALES_RECORDS: PagedRoute<{ tx_id: number; occurred_at: string; account_id: string }> = {
   at: (r) => r.occurred_at, id: (r) => r.tx_id, account: (r) => r.account_id, resume: (r) => ({ before_id: String(r.tx_id) }),
+  reanchor: true,
 };
 export const PAID_MESSAGES: PagedRoute<{ message_id: number; sent_at: string | null; account_id: string }> = {
   at: (r) => r.sent_at ?? "", id: (r) => r.message_id, account: (r) => r.account_id,
   resume: (r): Record<string, string> => (r.sent_at ? { before_id: String(r.message_id), before_sent_at: r.sent_at } : { before_id: String(r.message_id) }),
+  reanchor: true,
 };
 export const TIPS_LIST: PagedRoute<{ transaction_id: number; account_id: string; occurred_at: string | null }> = {
   at: (r) => r.occurred_at ?? "", id: (r) => r.transaction_id, account: (r) => r.account_id, resume: (r) => ({ before_id: String(r.transaction_id) }),
+  reanchor: false,
 };
 
 type CellPositions = Record<string, Record<string, string> | null>;
-export interface CellCursor { token: string; positions: CellPositions }
+export interface RowKey { at: string; account: string; id: number }
+export interface CellCursor {
+  token: string; positions: CellPositions; last: RowKey | null; failed: string[]; held: Record<string, string>;
+}
 export interface CellPart<R> { cell: string; rows: R[]; more: boolean }
+export interface CellPage<R> { rows: R[]; next: CellCursor | null; failedCells?: string[]; reset?: true }
+
+function instant(at: string): [number, number] {
+  const m = /^(.*T\d\d:\d\d:\d\d)(?:\.(\d+))?(.*)$/.exec(at);
+  const frac = m?.[2] ?? "";
+  const ms = Date.parse(m ? `${m[1]}${frac && `.${frac.slice(0, 3)}`}${m[3] || "Z"}` : at);
+  return Number.isNaN(ms) ? [-Infinity, 0] : [ms, Number(frac.slice(3, 9).padEnd(6, "0"))];
+}
+
+function rowOrder<R>(spec: PagedRoute<R>) {
+  const key = (r: R): RowKey => ({ at: spec.at(r), account: spec.account(r), id: spec.id(r) });
+  const order = (a: RowKey, b: RowKey) => {
+    const [x, y] = [instant(a.at), instant(b.at)];
+    return y[0] - x[0] || y[1] - x[1] || (x[0] === -Infinity && y[0] === -Infinity ? byCodePoint(b.at, a.at) : 0)
+      || b.id - a.id || byCodePoint(b.account, a.account);
+  };
+  const shown = (last: RowKey | null, reanchor: boolean) => (r: R) =>
+    !last || (reanchor ? order(key(r), last) > 0 : order(key(r), last) !== 0);
+  return { key, order, shown };
+}
 
 export function mergeNewestFirst<R>(
-  spec: PagedRoute<R>, parts: CellPart<R>[], cursor: CellPositions, limit: number,
+  spec: PagedRoute<R>, parts: CellPart<R>[], cursor: CellPositions, limit: number, last: RowKey | null = null, reanchor = false,
 ): { rows: R[]; next: CellPositions | null } {
-  const time = (r: R) => {
-    const at = spec.at(r);
-    const parsed = Date.parse(/T\d\d:\d\d:\d\d(?:\.\d+)?$/.test(at) ? `${at}Z` : at);
-    return Number.isNaN(parsed) ? -Infinity : parsed;
-  };
-  const order = (a: R, b: R) => time(b) - time(a)
-    || (time(a) === -Infinity && time(b) === -Infinity ? byCodePoint(spec.at(b), spec.at(a)) : 0)
-    || byCodePoint(spec.account(b), spec.account(a)) || spec.id(b) - spec.id(a);
+  const { key, order, shown } = rowOrder(spec);
+  const afterFloor = shown(last, reanchor);
+  let notTaken = shown(last, false);
   const positions = parts.map(() => 0);
+  const head = (i: number) => {
+    const rows = parts[i].rows;
+    while (positions[i] < rows.length && !(afterFloor(rows[positions[i]]) && notTaken(rows[positions[i]]))) positions[i]++;
+    return rows[positions[i]];
+  };
   const taken: R[] = [];
   while (taken.length < limit) {
     let best = -1;
-    for (const [i, part] of parts.entries()) {
-      if (positions[i] < part.rows.length && (best === -1 ||
-          order(part.rows[positions[i]], parts[best].rows[positions[best]]) < 0)) best = i;
+    let blocked = false;
+    for (const i of parts.keys()) {
+      const row = head(i);
+      if (row === undefined) blocked ||= parts[i].more;
+      else if (best === -1 || order(key(row), key(parts[best].rows[positions[best]])) < 0) best = i;
     }
-    if (best === -1) break;
+    if (best === -1 || blocked) break;
     const rows = parts[best].rows;
     const first = rows[positions[best]];
     do {
@@ -74,6 +104,7 @@ export function mergeNewestFirst<R>(
       const next = rows[positions[best]];
       if (!next || spec.account(next) !== spec.account(first) || spec.id(next) !== spec.id(first)) break;
     } while (true);
+    notTaken = shown(key(first), false);
   }
   const next = { ...cursor };
   for (const [i, part] of parts.entries()) {
@@ -85,61 +116,89 @@ export function mergeNewestFirst<R>(
 }
 
 export const CELL_PAGE_LIMIT = 50;
+export const CELL_SKIP_PAGES = 5;
+
+class SkipCapped extends Error {}
 
 export async function pagedAcrossCells<R>(
   route: string, spec: PagedRoute<R>, qs: URLSearchParams, cursor: CellCursor | null, signal?: AbortSignal,
   ctx?: RelayContext,
-): Promise<{ rows: R[]; next: CellCursor | null; failedCells?: string[] }> {
+): Promise<CellPage<R>> {
   const limit = Number(qs.get("limit") ?? CELL_PAGE_LIMIT);
-  return withCellRead(async (cells, token, m) => {
-    if (cursor && cursor.token !== token) throw new Error("Cell map changed between pages");
+  const { key, shown } = rowOrder(spec);
+  const read = () => withCellRead(async (cells, token, m): Promise<CellPage<R>> => {
+    const moved = !!cursor && cursor.token !== token;
+    if (moved && (!spec.reanchor || cellGrant(cursor.token) !== cellGrant(token))) return { rows: [], next: null, reset: true };
+    const last = cursor?.last ?? null;
+    const fresh = shown(last, moved);
     const wanted = qs.getAll("account_id");
-    const placed = m.accounts;
-    const ownedBy = (cell: string) => wanted.filter((id) => placed.some((a) => a.account_id === id && a.cell === cell));
-    const positions: CellPositions = { ...cursor?.positions };
-    if (wanted.length) for (const cell of cells) if (!ownedBy(cell).length) positions[cell] = null;
+    const asked = (cell: string) => m.accounts.filter((a) => a.cell === cell && (!wanted.length || wanted.includes(a.account_id)))
+      .map((a) => a.account_id);
+    const held = Object.fromEntries(cells.map((cell) => [cell, asked(cell).sort().join(",")]));
+    const positions: CellPositions = {};
+    for (const cell of cells) {
+      const kept = cursor && (!moved || cursor.held[cell] === held[cell]) && cell in cursor.positions;
+      positions[cell] = !held[cell] || cursor?.failed.includes(cell) ? null : kept ? cursor.positions[cell] : {};
+    }
     const active = cells.filter((cell) => positions[cell] !== null);
     const settled = await Promise.allSettled(active.map(async (cell) => {
       const page = new URLSearchParams(qs);
       if (wanted.length) {
         page.delete("account_id");
-        for (const id of ownedBy(cell)) page.append("account_id", id);
+        for (const id of asked(cell)) page.append("account_id", id);
       }
       page.set("limit", String(limit));
-      for (const [k, v] of Object.entries(positions[cell] ?? {})) page.set(k, v);
       const t = cellTimeoutSignal(signal, CELL_FANOUT_TIMEOUT_MS);
       try {
-        const res = await abortable(
-          relay.get<{ rows: R[]; next_before_id: number | null }>(`${route}?${page}`, { ...ctx, cellId: cell }, t.signal),
-          t.signal,
-        );
-        return { cell, rows: res.rows ?? [], more: res.next_before_id != null };
+        let from = positions[cell] ?? {};
+        for (let n = 1; ; n++) {
+          const q = new URLSearchParams(page);
+          for (const [k, v] of Object.entries(from)) q.set(k, v);
+          const res = await abortable(
+            relay.get<{ rows: R[]; next_before_id: number | null }>(`${route}?${q}`, { ...ctx, cellId: cell }, t.signal),
+            t.signal,
+          );
+          const rows = res.rows ?? [];
+          const more = res.next_before_id != null;
+          if (!more || !rows.length || rows.some(fresh)) return { part: { cell, rows, more }, from };
+          if (n >= CELL_SKIP_PAGES) throw new SkipCapped(cell);
+          from = spec.resume(rows[rows.length - 1]);
+        }
       } finally {
         t.clear();
       }
     }));
     if (signal?.aborted) throw signal.reason;
     const parts: CellPart<R>[] = [];
-    const failedCells: string[] = [];
-    let firstError: unknown;
+    const basePositions = { ...positions };
+    const failedCells = [...cursor?.failed ?? []];
+    let fault: unknown;
     for (const [i, s] of settled.entries()) {
-      if (s.status === "fulfilled") parts.push(s.value);
-      else {
-        if (!cellIsDown(s.reason) && !timedOut(s.reason)) throw s.reason;
+      if (s.status === "fulfilled") {
+        parts.push(s.value.part);
+        basePositions[active[i]] = s.value.from;
+      } else {
+        const capped = s.reason instanceof SkipCapped;
+        if (!capped && !cellIsDown(s.reason) && !timedOut(s.reason) && !cellFault(s.reason)) throw s.reason;
         failedCells.push(active[i]);
-        if (firstError === undefined) firstError = s.reason;
+        basePositions[active[i]] = null;
+        if (!capped) fault ??= s.reason;
       }
     }
-    if (!parts.length && failedCells.length) throw firstError;
-    const basePositions = { ...positions };
-    for (const cell of failedCells) basePositions[cell] = null;
-    const { rows, next } = mergeNewestFirst(spec, parts, basePositions, limit);
+    if (!cursor && !parts.length && fault !== undefined) throw fault;
+    const { rows, next } = mergeNewestFirst(spec, parts, basePositions, limit, last, moved);
     return {
       rows,
-      next: next && { token, positions: next },
+      next: next && { token, positions: next, last: rows.length ? key(rows[rows.length - 1]) : last, failed: failedCells, held },
       ...(failedCells.length ? { failedCells } : {}),
     };
   });
+  try {
+    return await read();
+  } catch (e) {
+    if (!(e instanceof CellMapChanged)) throw e;
+    return read();
+  }
 }
 
 export function mergeTopTippers<R extends { rank: number; total_cents: number }>(limit: number) {

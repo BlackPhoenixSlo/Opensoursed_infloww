@@ -32,13 +32,14 @@ describe("customsTabReducer", () => {
     failedCells: ["s03"],
     err: null,
     busy: null,
+    staleThrough: 0,
   };
 
   it.each<[string, CustomsTabState, CustomsTabAction, Partial<CustomsTabState>]>([
     [
       "loadOk sets rows, untracked, failedCells and clears err",
       { ...INITIAL_CUSTOMS_TAB, err: "old" },
-      { type: "loadOk", rows: [row("a1", 10)], untracked: [untracked], failedCells: ["s03"] },
+      { type: "loadOk", seq: 1, rows: [row("a1", 10)], untracked: [untracked], failedCells: ["s03"] },
       { rows: [row("a1", 10)], untracked: [untracked], failedCells: ["s03"], err: null },
     ],
     [
@@ -56,8 +57,26 @@ describe("customsTabReducer", () => {
     [
       "clearOk removes the cleared fan and clears busy",
       { ...loaded, busy: { key: "a1:10", fan: "a1:10" } },
-      { type: "clearOk", accountId: "a1", fanId: 10 },
-      { rows: [row("a2", 20)], busy: null, err: null },
+      { type: "clearOk", accountId: "a1", fanId: 10, loadSeq: 3 },
+      { rows: [row("a2", 20)], busy: null, err: null, staleThrough: 3 },
+    ],
+    [
+      "loadOk issued before a clearOk is dropped",
+      { ...loaded, rows: [row("a2", 20)], staleThrough: 3 },
+      { type: "loadOk", seq: 3, rows: [row("a1", 10), row("a2", 20)], untracked: [] },
+      { rows: [row("a2", 20)], untracked: [untracked] },
+    ],
+    [
+      "loadOk issued after a clearOk lands",
+      { ...loaded, rows: [row("a2", 20)], staleThrough: 3 },
+      { type: "loadOk", seq: 4, rows: [row("a2", 20), row("a3", 30)], untracked: [] },
+      { rows: [row("a2", 20), row("a3", 30)], untracked: [] },
+    ],
+    [
+      "an older clearOk never lowers the stale mark",
+      { ...loaded, staleThrough: 5 },
+      { type: "clearOk", accountId: "a1", fanId: 10, loadSeq: 2 },
+      { staleThrough: 5 },
     ],
     [
       "clearErr clears busy and records err",

@@ -251,6 +251,27 @@ def case_role_enforcement_refuses_without_employee_reports_and_a_self_scope_sees
         OWNER_A.put("/admin/settings/roles", json={"enforce": False})
 
 
+def case_clocked_only_answers_the_callers_agency_as_the_report_does_and_a_chatter_nothing():
+    url = "/admin/stats/chatting-stats?from=2026-04-10&to=2026-04-10&clocked_only=true"
+    e_b = _employee("cs_emp_b", "agency_b_owner")
+    _clock_event(e_b, DAY.replace(hour=9), DAY.replace(hour=10), owner="agency_b_owner")
+    single = {str(e["employee_id"]): e["clocked_minutes"] for e in _report()["employees"] if e["clocked_minutes"]}
+    assert single == {str(E1): 120}, single
+    assert OWNER_A.get(url).json() == {"clocked": single}
+    assert fx.login_owner("agency_b_owner").get(url).json() == {"clocked": {str(e_b): 60}}
+    emp_a = asyncio.run(employees.get_or_create_mirror_employee(
+        IDS["chatter_a"], IDS["agency_a_owner"], display_name="chatter_a", color="#bbbbbb"))
+    try:
+        _roles(True, {"/messages-pro": True}, "all", emp_a)
+        r = CHATTER_A.get(url)
+        assert (r.status_code, r.json()) == (403, {"detail": "Your role does not allow Employee reports"}), r.text
+        _roles(True, {"/analytics/employee-reports": True}, "all", emp_a)
+        assert CHATTER_A.get(url).json() == {"clocked": None}
+        assert all(e["clocked_minutes"] is None for e in _report(CHATTER_A)["employees"])
+    finally:
+        OWNER_A.put("/admin/settings/roles", json={"enforce": False})
+
+
 def case_creator_reports_engagement_columns_count_own_sends_and_each_fan_once_per_creator():
     r = OWNER_A.get("/admin/stats/per-model?from=2026-04-10&to=2026-04-10&engagement=true")
     assert r.status_code == 200, r.text

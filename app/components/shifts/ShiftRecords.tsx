@@ -7,10 +7,9 @@ import { useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import ReassignOptions, { attributeTo } from "@/components/analytics/ReassignOptions";
 import { RecordEditor, clockStamp } from "@/components/stats/ClockRecordsModal";
 import { EmptyState, IF_TABLE } from "@/components/ui/infloww";
-import { useBatchAttribute } from "@/hooks/useStats";
+import { useBatchAttribute, type AttributeTo, type BatchRetryScope } from "@/hooks/useStats";
 import { cellMode } from "@/lib/cellFlag";
-import type { CellOutcome } from "@/lib/clockReassign";
-import { canReassignSales, INITIAL_RECORD, recordReducer } from "./shiftRecordRow";
+import { canReassignSales, INITIAL_RECORD, recordReducer, recordRetry, recordsView, recordText, shiftKey } from "./shiftRecordRow";
 import { fmtCents, otherSubtotals } from "@/lib/format";
 import { deleteClockEvent, fmtHours, RECORDED_EARNINGS_TIP, type ShiftRecord } from "@/lib/shifts";
 import { cn } from "@/lib/utils";
@@ -43,15 +42,22 @@ export default function ShiftRecords({ records, tz, names, employees }: {
 }) {
   const rows = records.data?.records ?? [];
   const heads = [...recordHeads(tz), "Action"];
-  if (records.isError) {
+  const view = recordsView(records);
+  if (view.show === "error") {
     return (
       <EmptyState kind="error" className="min-h-[200px]" onRetry={() => void records.refetch()}
-        text={`Couldn't load the Shift records: ${records.error?.message ?? "unknown error"}`} />
+        text={`Couldn't load the Shift records: ${view.error}`} />
     );
   }
-  if (records.isLoading) return <p className="text-fg-dim">Loading…</p>;
+  if (view.show === "loading") return <p className="text-fg-dim">Loading…</p>;
   return (
     <div className="mb-[60px] overflow-x-auto">
+      {view.stale && (
+        <p className="mb-2 rounded border border-err/40 bg-err/10 px-3 py-2 text-xs" role="alert">
+          Couldn&apos;t refresh the Shift records, showing the last ones loaded: {view.stale}{" "}
+          <button type="button" className={LINK} onClick={() => void records.refetch()}>Retry</button>
+        </p>
+      )}
       <table className={cn(IF_TABLE.table, "min-w-[960px]")} aria-label="Shift records">
         <thead>
           <tr>
@@ -74,7 +80,17 @@ function RecordRow({ record: r, tz, names, employees }: {
   record: ShiftRecord; tz: string; names: RecordNames; employees: { id: number; label: string }[];
 }) {
   const queryClient = useQueryClient();
-  const [{ mode, note, error, busy }, dispatch] = useReducer(recordReducer, INITIAL_RECORD);
+  const [state, dispatch] = useReducer(recordReducer, INITIAL_RECORD);
+  const { mode, busy } = state;
+  const { note, error } = recordText(state, names.creator);
+  const shift = shiftKey(r);
+  const retry = recordRetry(state, shift);
+  const batch = useBatchAttribute();
+  const save = (employeeId: AttributeTo, scope?: BatchRetryScope) => batch.mutate(
+    { employeeId, clockEventId: r.clock_event_id, retry: scope },
+    { onSuccess: (result) => dispatch({ type: "reassigned", employeeId, result, retry: !!scope, shift }) },
+  );
+  const writing = busy || batch.isPending;
 
   const remove = async () => {
     if (!(await ifConfirm(DELETE_CONFIRM, { danger: true }))) return;
@@ -99,42 +115,45 @@ function RecordRow({ record: r, tz, names, employees }: {
         {mode === "edit" ? (
           <RecordEditor record={r} tz={tz} closing={false} onDone={() => dispatch({ type: "mode", mode: null })} />
         ) : mode === "reassign" ? (
-          <ReassignSales clockEventId={r.clock_event_id} employees={employees} onDone={(skipped, cells) => dispatch({
-            type: "reassigned", skipped, cells,
-          })} />
+          <ReassignSales employees={employees} pending={batch.isPending}
+            onSave={(employeeId) => save(employeeId)} onCancel={() => dispatch({ type: "mode", mode: null })} />
         ) : (
           <div className="flex flex-wrap gap-3">
-            <button type="button" className={LINK} onClick={() => dispatch({ type: "mode", mode: "edit" })} disabled={busy}>Edit</button>
-            <button type="button" className={LINK} onClick={() => void remove()} disabled={busy}>Delete</button>
-            <button type="button" className={LINK} onClick={() => dispatch({ type: "mode", mode: "reassign" })} disabled={busy || !canReassignSales(r.sales, cellMode())}>
+            <button type="button" className={LINK} onClick={() => dispatch({ type: "mode", mode: "edit" })} disabled={writing}>Edit</button>
+            <button type="button" className={LINK} onClick={() => void remove()} disabled={writing}>Delete</button>
+            <button type="button" className={LINK} onClick={() => dispatch({ type: "mode", mode: "reassign" })} disabled={writing || !canReassignSales(r.sales, cellMode())}>
               Reassign sales
             </button>
           </div>
         )}
         {error && <p className="text-xs text-err" role="alert">{error}</p>}
+        {retry && mode === null && (
+          <button type="button" className={LINK} onClick={() => save(retry.employeeId, retry.scope)} disabled={writing}>
+            Retry failed Creators
+          </button>
+        )}
+        {batch.isError && <p className="text-xs text-err" role="alert">{batch.error.message}</p>}
         {note && <p className="text-xs text-fg-dim" role="status">{note}</p>}
       </td>
     </tr>
   );
 }
 
-function ReassignSales({ clockEventId, employees, onDone }: {
-  clockEventId: number; employees: { id: number; label: string }[];
-  onDone: (skippedSplit: number, cells?: CellOutcome[]) => void;
+function ReassignSales({ employees, pending, onSave, onCancel }: {
+  employees: { id: number; label: string }[]; pending: boolean;
+  onSave: (employeeId: AttributeTo) => void; onCancel: () => void;
 }) {
   const [choice, setChoice] = useState("");
-  const batch = useBatchAttribute();
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <select aria-label="Reassign sales to" value={choice} onChange={(e) => setChoice(e.target.value)} className={SELECT}>
+      <select aria-label="Reassign sales to" value={choice} onChange={(e) => setChoice(e.target.value)} className={SELECT}
+        disabled={pending}>
         <ReassignOptions employees={employees} />
       </select>
-      <button type="button" className={LINK} disabled={!choice || batch.isPending}
-        onClick={() => batch.mutate({ employeeId: attributeTo(choice), clockEventId }, { onSuccess: (r) => onDone(r.skipped_split, r.cells) })}>
+      <button type="button" className={LINK} disabled={!choice || pending} onClick={() => onSave(attributeTo(choice))}>
         Save
       </button>
-      <button type="button" className={LINK} onClick={() => onDone(0)} disabled={batch.isPending}>Cancel</button>
-      {batch.isError && <span className="text-xs text-err">{batch.error.message}</span>}
+      <button type="button" className={LINK} onClick={onCancel} disabled={pending}>Cancel</button>
     </div>
   );
 }

@@ -22,7 +22,7 @@ Pasting many logins at once is off: the list names new Creators, who have no Cel
 Bio sites load from the Control cell at the app's /p address, and edits land there. Vault photos come from the Creator's Cell. A bio site's own web address (custom domain) does not load yet.
 
 **Reads across every Creator**
-Reads every Cell at once. A failed Cell leaves roster counts unknown and fails totals. Chatting stats leave clocked hours and rates per clocked hour blank in Cell mode. Clock-ins live on Control. The Fan Drawer's Spending Power and Chargeback Risk add up every Cell; a failed Cell keeps this Cell's numbers, flagged partial.
+Reads every Cell at once. A Cell that is down or errors leaves its part out, flagged partial. Roster counts keep a failed Cell's last known counts. Exports still download, marked partial in the file name and the first row. Long lists page across Cells and offer Retry. When a Creator moves between Cells, the sales and paid-message lists go on from the last row shown; the tips list starts again at page 1. A Cell that gains or loses a Creator reads back from the start for up to 5 pages, then is marked failed. A change in which Creators you may see starts the list again at page 1. In a long list a failed Cell stays marked until Retry. Chatting stats take clocked hours and rates per clocked hour from Control. If Control fails they show "—"; if a Cell fails, the rates are marked partial. The Fan Drawer's Spending Power and Chargeback Risk add up every Cell; a failed Cell keeps this Cell's numbers, flagged partial.
 
 **S4S requests between Creators**
 Requests, blocks and the schedule live on the Control cell; each Creator's Cell posts its own side once. Swaps between Creators on different Cells are text only: a request where either side's primary post has media is refused. Discovery and request previews come from each Creator's own Cell, and a finished slot shows Completed once its removal time passes.
@@ -40,7 +40,7 @@ A copy reads the source replies from their Creator's Cell and writes them on eac
 Group edits save on each Creator's Cell; if a Cell is down, its Creators are listed as not saved. A new default is saved on Control and reaches every Cell with the next agency copy.
 
 **Payroll and shift records**
-Records, timesheets, and Recorded earnings include available Cell sales and flag earnings when a Cell is delayed. Shift history shows Cells with unavailable or delayed sales health.
+Records, timesheets, and Recorded earnings include available Cell sales and flag earnings when a Cell is delayed. Shift history shows Cells with unavailable or delayed sales health. Moving sales to another Employee first checks each sale is unchanged. The result names each Creator: moved, already there, changed since (refresh), or unconfirmed (Retry is safe).
 
 **Proxies**
 The list reads every Cell; a down Cell's Creators show as "Cell down". Add proxies through a Creator to choose its Cell. Existing proxy rows test and delete on the Cell where they are stored.
@@ -54,7 +54,7 @@ OnlyFans, Fansly and Privacy require a bound proxy. Fanvue may use one. Fansly a
 In Cells, `broadcast_cell_refusal` blocks mass sends for Fansly, Fanvue and Privacy. The same guard blocks scheduled broadcast cancellation for OnlyFans. Native OnlyFans broadcasts still work. Privacy allows five mass sends per Creator per UTC day outside Cells. The quota row stays behind on carve or move.
 
 **Clock-event sales reassignment**
-Control finds the Clock event's time on each Creator; each Creator's Cell moves its own sales and the result shows per Cell. A Cell that does not answer keeps its sales until you try again.
+Control finds the Clock event's time on each Creator; each Creator's Cell moves its own sales and the result shows per Creator. A Cell that does not answer leaves its move unconfirmed; it may have applied, and Retry is safe.
 
 ## Works as today (46)
 
@@ -109,7 +109,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `b7b7371ae4e1b13b`).
+(short form: `37157714411b06a2`).
 Any change to the table needs a new yes.
 
 ## What is in each part

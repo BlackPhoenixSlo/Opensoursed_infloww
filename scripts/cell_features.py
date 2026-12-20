@@ -48,8 +48,15 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "Creator's Cell. A bio site's own web address (custom domain) does not load yet.",
      ["/admin/bio-pages", "/fleet/vault-stills"], [], []),
     (CROSS_READS, None,
-     "Reads every Cell at once. A failed Cell leaves roster counts unknown and fails totals. "
-     "Chatting stats leave clocked hours and rates per clocked hour blank in Cell mode. Clock-ins live on Control. "
+     "Reads every Cell at once. A Cell that is down or errors leaves its part out, flagged partial. "
+     "Roster counts keep a failed Cell's last known counts. Exports still download, marked partial in the file name "
+     "and the first row. "
+     "Long lists page across Cells and offer Retry. When a Creator moves between Cells, the sales and paid-message "
+     "lists go on from the last row shown; the tips list starts again at page 1. "
+     "A Cell that gains or loses a Creator reads back from the start for up to 5 pages, then is marked failed. "
+     "A change in which Creators you may see starts the list again at page 1. In a long list a failed Cell stays marked until Retry. "
+     "Chatting stats take clocked hours and rates per clocked hour from Control. If Control fails they show \"—\"; "
+     "if a Cell fails, the rates are marked partial. "
      "The Fan Drawer's Spending Power and Chargeback Risk add up every Cell; a failed Cell keeps this Cell's numbers, "
      "flagged partial.",
      ["GET /admin/rev/live", "GET /admin/accounts/roster-counts", "POST /admin/stats/xlsx"], [], []),
@@ -115,7 +122,9 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/split-inbox"], [], []),
     ("Payroll and shift records", "partial",
      "Records, timesheets, and Recorded earnings include available Cell sales and flag earnings when a Cell is delayed. "
-     "Shift history shows Cells with unavailable or delayed sales health.",
+     "Shift history shows Cells with unavailable or delayed sales health. "
+     "Moving sales to another Employee first checks each sale is unchanged. The result names each Creator: moved, "
+     "already there, changed since (refresh), or unconfirmed (Retry is safe).",
      ["/admin/shifts/records", "/admin/shifts/timesheet", "POST /admin/stats/shift-sales", "/admin/ingest/transactions/attribute",
       "/admin/ingest/transactions/{tx_id}/attribute"], [], []),
     ("Feed posts and stories", None,

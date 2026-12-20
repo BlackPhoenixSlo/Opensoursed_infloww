@@ -13,6 +13,7 @@ import cell_mode
 import msg_stats
 import stats_window
 import tx_rollup
+from agency_context import agency_context
 from attribution_backfill import PPV_KINDS, TIP_KINDS
 from auth import get_request_user
 from db.engine import get_session
@@ -310,6 +311,7 @@ async def chatting_stats(
     to: str | None = Query(None),
     chatter_only: bool = Query(False),
     bucket: str | None = Query(None, pattern="^(hour|day|week|month)$"),
+    clocked_only: bool = Query(False),
 ) -> dict[str, Any]:
     """Employee reports' Chatting statistics (roadmap W5 5.2): one row per
     Employee, with the Creators it worked on (`per_account[]`), of Infloww's
@@ -340,14 +342,33 @@ async def chatting_stats(
 
     `bucket` (hour, day, week or month) answers the charts instead: the
     window's time series (`_chatting_series`), of every Employee in scope
-    and of each."""
+    and of each.
+
+    ``clocked_only=true`` answers only ``{"clocked": {employee_id: minutes}}``
+    of every clocked Employee of the caller's Agency (every Agency's for a
+    master), for the app to join with the Data Cells' rows; ``clocked`` is
+    null where clocked time is unavailable (a chatter, a Data Cell)."""
     import stats
     from chatters import get_request_chatter
     own = await _only_chatters(await scoped_employee_ids(request.url.path), chatter_only)
     is_chatter = get_request_user() is None and get_request_chatter() is not None
+    clock_unavailable = is_chatter or (cell_mode.cells_on() and not cell_mode.is_control())
     zone, week_start = await stats._report_prefs(None)
     end = _parse_date(to, field="to", zone=zone) or datetime.utcnow()
     start = _parse_date(from_, field="from", zone=zone) or end - timedelta(days=30)
+    if clocked_only:
+        if clock_unavailable:
+            return {"clocked": None}
+        auto = await msg_stats.automation_id()
+        ctx = await agency_context()
+        q = select(ClockEvent.employee_id).distinct().where(
+            ClockEvent.employee_id.is_not(None), ClockEvent.in_utc <= end,
+            or_(ClockEvent.out_utc.is_(None), ClockEvent.out_utc > start))
+        if not ctx.is_master:
+            q = q.where(ClockEvent.agency_user_id == ctx.agency_user_id)
+        async with get_session() as s:
+            ids = (await s.execute(q)).scalars().all()
+        return {"clocked": await _clocked_minutes(sorted(e for e in ids if _shown(e, auto, own)), start, end)}
     account_ids, _ = await stats_window.report_scope_ids(None)
     if bucket is not None:
         return await _chatting_series(bucket, start=start, end=end, zone=zone, week_start=week_start, own=own,
@@ -404,7 +425,6 @@ async def chatting_stats(
                                       .where(Employee.id.in_(emp_ids)))).all()) if emp_ids else {}
         nicks = dict((await s.execute(select(Account.id, Account.nickname)
                                       .where(Account.id.in_({aid for _, aid in cells})))).all()) if cells else {}
-    clock_unavailable = is_chatter or (cell_mode.cells_on() and not cell_mode.is_control())
     clocked = {} if clock_unavailable else await _clocked_minutes(emp_ids, start, end)
 
     by_emp: dict[int, dict[str, Any]] = {}

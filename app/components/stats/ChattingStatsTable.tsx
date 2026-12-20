@@ -14,7 +14,7 @@ import { useOptionalUser } from "@/contexts/UserContext";
 import { RelayError } from "@/lib/relay";
 import { calcMinutes, useTimesheet, type TimesheetRow } from "@/lib/shifts";
 import { cn } from "@/lib/utils";
-import { PartialCells } from "@/components/ui/PartialCells";
+import { PartialCells, retryFailed } from "@/components/ui/PartialCells";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 
@@ -90,6 +90,7 @@ const COLUMNS: {
 
 const CLOCKED: NumKey[] = ["clocked_minutes", "sales_per_clocked_hour_cents", "messages_per_clocked_hour",
   "fans_chatted_per_clocked_hour"];
+const RATES: NumKey[] = CLOCKED.filter((k) => k !== "clocked_minutes");
 
 const CELL = "whitespace-nowrap";
 const PIN_EMP = "w-40 min-w-40 max-w-40 md:sticky md:left-0 md:z-[1]";
@@ -185,12 +186,13 @@ export default function ChattingStatsTable({
     else { setSortKey(k); setDesc(k !== "display_name"); }
   };
   const arrow = (k: Key) => (k === sortKey ? (desc ? " ↓" : " ↑") : "");
-  const columns = rows.some((r) => r.clocked_minutes != null) ? COLUMNS
+  const columns = q.data?.clocked === "missing" || rows.some((r) => r.clocked_minutes != null) ? COLUMNS
     : COLUMNS.filter((c) => !CLOCKED.includes(c.key));
   const failedCells = useMemo(
     () => [...new Set([...(q.data?.failedCells ?? []), ...(pq.data?.failedCells ?? [])])],
     [q.data?.failedCells, pq.data?.failedCells],
   );
+  const retry = retryFailed(q, pq);
 
   return (
     <section aria-label="Chatting statistics" className="space-y-4">
@@ -201,8 +203,8 @@ export default function ChattingStatsTable({
           <div className="ml-auto">
             <ExportMenu className={EXPORT_OUTLINE} fileName={`employee-reports_${(from ?? "").slice(0, 10)}_${(to ?? "").slice(0, 10)}`}
               sheet="Employee reports" displays={["total", "day", "creator"]}
-              disabled={failedCells.length > 0}
-              build={employeeExport({ rows, columns, from, to, chatterOnly })} />
+              disabled={q.isPlaceholderData}
+              build={employeeExport({ rows, columns, from, to, chatterOnly, partial: q.data })} />
           </div>
         )}
       </header>
@@ -210,7 +212,7 @@ export default function ChattingStatsTable({
         Percentage changes are calculated based on the change in value in the selected time frame against the same
         time frame preceding it.
       </p>
-      <PartialCells cells={failedCells} className="text-xs" />
+      <PartialCells cells={failedCells} className="text-xs" onRetry={retry} />
       {q.isError ? (
         <EmptyState kind="error" text={(q.error as Error)?.message || "Failed to load chatting statistics"}
           onRetry={() => { void q.refetch(); }} className="py-8" />
@@ -258,8 +260,13 @@ export default function ChattingStatsTable({
                   {columns.map((c) => (
                     <td key={c.key} className={cn(IF_TABLE.td, CELL, "text-right tabular-nums")}>
                       {c.fmt(r)}
+                      {q.data?.clocked === "ratesPartial" && RATES.includes(c.key) && r[c.key] != null && (
+                        <span className="ml-1 text-[11px] text-fg-dim"
+                          title="Partial: a Cell's sales are missing, so this rate reads low">partial</span>
+                      )}
                       {c.key === "sales_cents" && <OtherCurrencies subs={r.subtotals} />}
-                      <Change cur={r[c.key]} prev={before.get(r.employee_id)?.[c.key]} lowerIsBetter={c.lowerIsBetter} />
+                      <Change cur={r[c.key]} prev={failedCells.length ? null : before.get(r.employee_id)?.[c.key]}
+                        lowerIsBetter={c.lowerIsBetter} />
                     </td>
                   ))}
                 </tr>

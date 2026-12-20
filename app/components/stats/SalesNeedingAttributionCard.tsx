@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useMemo, useState } from "react";
+import { useMemo, useReducer, useState } from "react";
 
 import { PartialCells } from "@/components/ui/PartialCells";
 import { Button, Card } from "@/components/ui/primitives";
@@ -9,6 +9,7 @@ import { useEmployee } from "@/contexts/EmployeeContext";
 import { useUser } from "@/contexts/UserContext";
 import { useAccounts } from "@/hooks/useAccounts";
 import { cn } from "@/lib/utils";
+import { INITIAL_SALE_EDIT, saleEditReducer, saleError, saleWrite } from "@/lib/clockReassign";
 import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 import { fmtCents, fmtDateTime, money } from "@/lib/format";
 import {
@@ -144,7 +145,9 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
 function SaleRow({ row }: { row: SaleNeedingAttribution }) {
   const { roster } = useEmployee();
   const mut = useAttributeTip();
-  const [selected, setSelected] = useState<string>("");
+  const [edit, act] = useReducer(saleEditReducer, INITIAL_SALE_EDIT);
+  const selected = edit.choice;
+  const error = saleError(edit);
 
   const isAssigned = row.attributed_employee_id != null;
   const choices = roster.filter((e) => e.is_active);
@@ -154,13 +157,18 @@ function SaleRow({ row }: { row: SaleNeedingAttribution }) {
       ?? `Employee ${row.attributed_employee_id}`
     : null;
 
-  const assignTo = (eid: number) =>
-    mut.mutate({ txId: row.id, accountId: row.account_id, employeeId: eid }, { onSuccess: () => setSelected("") });
+  const send = (employeeId: number | null) => {
+    const write = saleWrite(edit, employeeId, row.attributed_employee_id);
+    mut.mutate(
+      { txId: row.id, accountId: row.account_id, ...write },
+      { onSuccess: () => act({ type: "saved" }), onError: (e) => act({ type: "failed", error: e, accountId: row.account_id, write }) },
+    );
+  };
   const assignFromSelect = () => {
     if (selected === "") return;
-    assignTo(Number(selected));
+    send(Number(selected));
   };
-  const clear = () => mut.mutate({ txId: row.id, accountId: row.account_id, employeeId: null });
+  const clear = () => send(null);
 
   const candidates = row.candidate_chatters ?? [];
 
@@ -204,7 +212,7 @@ function SaleRow({ row }: { row: SaleNeedingAttribution }) {
             <button
               key={c.employee_id}
               type="button"
-              onClick={() => assignTo(c.employee_id)}
+              onClick={() => send(c.employee_id)}
               disabled={mut.isPending}
               title={c.last_at ? `last chatted ${fmtDateTime(c.last_at)}` : undefined}
               className="text-xs min-h-[40px] px-3 py-2 md:min-h-0 md:px-2 md:py-1 rounded-full border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
@@ -215,7 +223,7 @@ function SaleRow({ row }: { row: SaleNeedingAttribution }) {
           <select
             className="text-xs min-h-[40px] px-3 py-2 md:min-h-0 md:px-2 md:py-1 bg-bg-elev-1 border border-border rounded text-fg"
             value={selected}
-            onChange={(e) => setSelected(e.target.value)}
+            onChange={(e) => act({ type: "choose", choice: e.target.value })}
             disabled={mut.isPending}
           >
             <option value="">{candidates.length ? "Other…" : "Assign to…"}</option>
@@ -233,6 +241,7 @@ function SaleRow({ row }: { row: SaleNeedingAttribution }) {
           )}
         </div>
       )}
+      {error && !mut.isPending && <span role="alert" className="text-xs text-err">{error}</span>}
     </li>
   );
 }

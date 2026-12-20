@@ -487,9 +487,9 @@ function CalIcon() {
   );
 }
 
-export function ReportFilters({ models, selected, onChange, onReset }: {
+export function ReportFilters({ models, selected, onChange, onReset, lockedReason }: {
   models: { id: string; name: string }[]; selected: Set<string> | null;
-  onChange: (next: Set<string> | null) => void; onReset: () => void;
+  onChange: (next: Set<string> | null) => void; onReset: () => void; lockedReason?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
@@ -505,7 +505,9 @@ export function ReportFilters({ models, selected, onChange, onReset }: {
         <PopoverBox anchor="right">
           <div id={id} role="group" aria-label="Additional filters" className="flex flex-col gap-3 p-2 w-[264px]">
             <span className="font-medium text-sm">Filters</span>
-            <FiltersPill models={models} selected={selected} onChange={onChange} />
+            {lockedReason
+              ? <p role="status" className="text-xs text-fg-dim">{lockedReason}</p>
+              : <FiltersPill models={models} selected={selected} onChange={onChange} />}
             <button type="button" className="text-accent text-left text-xs" onClick={onReset}>Reset</button>
           </div>
         </PopoverBox>

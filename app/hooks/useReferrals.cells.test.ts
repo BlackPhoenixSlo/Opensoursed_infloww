@@ -49,6 +49,26 @@ it("2+ Creators in cell mode: one referrals read per Creator on its Cell, failed
   expect(r.unavailable.sort()).toEqual(["112", "999"]);
 });
 
+it("2+ Creators in cell mode: a Creator's Cell answering 5xx names that Cell in failedCells; a 409 does not", async () => {
+  const meta = document.createElement("meta");
+  meta.name = "oi-cells";
+  document.head.append(meta);
+  resetCellFlagForTests();
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    if (url.includes("/auth/cells")) return json(200, MAP);
+    if (!url.includes("/admin/stats/referrals")) return json(200, {});
+    const account = new URL(url, "http://x").searchParams.get("account_id")!;
+    if (account === "112") return json(409, { detail: { error: "not_owner" } });
+    if (account === "221") return json(500, { detail: "boom" });
+    return json(200, { rows: [{ account_id: account, total_cents: 500, by_day: [] }], unavailable: [] });
+  }));
+  const r = await referralsPerCreator(new URLSearchParams({ from: "2026-11-01", to: "2026-11-03" }), ["111", "112", "221"]);
+  expect(r.rows.map((x) => x.account_id)).toEqual(["111"]);
+  expect(r.unavailable.sort()).toEqual(["112", "221"]);
+  expect(r.failedCells).toEqual(["s03"]);
+});
+
 it("useReferrals with a comma id never sends the comma list to the front door in cell mode", async () => {
   const meta = document.createElement("meta");
   meta.name = "oi-cells";

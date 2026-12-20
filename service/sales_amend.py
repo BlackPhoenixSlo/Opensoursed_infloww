@@ -9,6 +9,7 @@ from typing import Any, NamedTuple
 from fastapi import APIRouter, Body, HTTPException, Request
 from sqlalchemy import select, update
 
+import audit_log
 from attribution_backfill import REVENUE_KINDS, TRACKED_STATUSES
 from auth import _actor_account_ids
 from clock_api import _sweep_callers_agencies
@@ -53,6 +54,28 @@ def parse_account(payload: dict[str, Any]) -> str | None:
     return raw
 
 
+def parse_expect(payload: dict[str, Any]) -> dict[int, int | None]:
+    raw = payload.get("expect")
+    if raw is None:
+        return {}
+    bad = HTTPException(status_code=400, detail="expect must map sale ids to an Employee id, 0 or null")
+    if not isinstance(raw, dict) or len(raw) > MAX_BATCH:
+        raise bad
+    out: dict[int, int | None] = {}
+    for key, value in raw.items():
+        if not str(key).isdigit() or not (value is None or (type(value) is int and value >= 0)):
+            raise bad
+        out[int(key)] = value
+    return out
+
+
+class Moves(NamedTuple):
+    rows: list[Any]
+    moved: list[int]
+    already: list[int]
+    superseded: list[int]
+
+
 async def _attribution_scope(request: Request, payload: dict, cells: bool) -> str | None:
     account_id = parse_account(payload)
     if not cells:
@@ -66,7 +89,7 @@ async def _attribution_scope(request: Request, payload: dict, cells: bool) -> st
 
 
 async def reassign(s, ctx, tx_ids: list[int], employee_id: int | None,
-                   account_id: str | None = None) -> list[Any]:
+                   account_id: str | None = None, expect: dict[int, int | None] | None = None) -> Moves:
 
     t = Transaction
     found = {r.id: r for r in (await s.execute(
@@ -89,10 +112,23 @@ async def reassign(s, ctx, tx_ids: list[int], employee_id: int | None,
         if home is None or any(home not in agencies for agencies in agency_of.values()):
             raise HTTPException(status_code=400, detail="employee not in this sale's agency")
 
-    await s.execute(update(t).where(t.id.in_(tx_ids)).values(attributed_employee_id=employee_id))
+    expect = expect or {}
+    before = {tid: expect.get(tid, found[tid].attributed_employee_id) for tid in tx_ids}
+    moved: set[int] = set()
+    for frm in set(before.values()):
+        group = [tid for tid in tx_ids if before[tid] == frm]
+        moved.update((await s.execute(
+            update(t).where(t.id.in_(group), t.attributed_employee_id.is_not_distinct_from(frm),
+                            t.attributed_employee_id.is_distinct_from(employee_id))
+            .values(attributed_employee_id=employee_id).returning(t.id)
+            .execution_options(synchronize_session=False))).scalars().all())
+    rest = [tid for tid in tx_ids if tid not in moved]
+    now_at = dict((await s.execute(select(t.id, t.attributed_employee_id).where(t.id.in_(rest)))).all()) if rest else {}
     actor = f"{'master' if ctx.is_master else 'owner'}:{ctx.agency_user_id}"
     now = datetime.utcnow()
     for tid in tx_ids:
+        if tid not in moved:
+            continue
         tx = found[tid]
         shown_before = (tx.credit_employee_id or None) if tx.in_view else None
         s.add(Action(
@@ -102,12 +138,14 @@ async def reassign(s, ctx, tx_ids: list[int], employee_id: int | None,
             target_type="transaction",
             target_id=str(tid),
             payload_json=json.dumps({"actor": actor,
-                                     "before": {"employee_id": tx.attributed_employee_id},
+                                     "before": {"employee_id": before[tid]},
                                      "after": {"employee_id": employee_id},
                                      "shown_before": {"employee_id": shown_before}}),
             at=now,
         ))
-    return [found[tid] for tid in tx_ids]
+    return Moves([found[tid] for tid in tx_ids], [tid for tid in tx_ids if tid in moved],
+                 [tid for tid in rest if now_at[tid] == employee_id],
+                 [tid for tid in rest if now_at[tid] != employee_id])
 
 
 class ClockWindow(NamedTuple):
@@ -197,11 +235,22 @@ async def reassign_batch(request: Request, payload: dict[str, Any] = Body(...)) 
     clock-out sweep runs before a Clock event is read, so an overdue open
     event's sales stop at its auto clock-out, as Shift records show them.
 
-    ASSUMPTION: a Clock event's sales are read when the request runs, so a
-    sale whose credit the write moves away from the event's Employee is no
-    longer that event's; repeating the request then finds fewer (or none)
-    and answers `updated: 0`, never an error. Rung 5. Overturned if Shift
-    records should remember which sales a shift once had.
+    Each sale moves only if its override still holds the value expected
+    (Sales records' `expect: {tx_id: attributed_employee_id}`, else the value
+    read in this request) and differs from the target, checked inside the
+    UPDATE, so a repeat or a concurrent twin moves nothing twice. The answer
+    lists `moved`, `already` (holds the target) and `superseded` (changed by
+    someone else since), `tx_accounts` names each sale's Creator; `updated`
+    counts `moved`. Nothing moved writes no
+    audit row at all.
+
+    ASSUMPTION: a Clock event's sales are read when the request runs (a
+    `clock_window` stays the one the app first sent), so a sale whose credit
+    the write moves away from the event's Employee is no longer that event's;
+    repeating the request finds fewer (or none) and answers `updated: 0`,
+    never an error. A sale ingested into the window since does move on a
+    repeat. Rung 5. Overturned if Shift records should remember which sales
+    a shift once had.
 
     ASSUMPTION: a split sale (Shift schedule credits its shares to several
     Employees on the clock) is skipped by a Clock event's reassign, since an
@@ -212,6 +261,7 @@ async def reassign_batch(request: Request, payload: dict[str, Any] = Body(...)) 
 
     ctx = await owner_context(None, "only the agency owner reassigns a sale")
     employee_id = parse_employee(payload)
+    expect = parse_expect(payload)
     cells = bool(os.environ.get("OI_CELL_MAP"))
     account_id = await _attribution_scope(request, payload, cells)
     modes = [key for key in ("tx_ids", "clock_event_id") if key in payload]
@@ -240,11 +290,15 @@ async def reassign_batch(request: Request, payload: dict[str, Any] = Body(...)) 
                     or not all(isinstance(v, int) and not isinstance(v, bool) for v in raw)):
                 raise HTTPException(status_code=400, detail=f"tx_ids: 1 to {MAX_BATCH} sale ids")
             tx_ids = list(dict.fromkeys(raw))
+        moves = Moves([], [], [], [])
         if tx_ids:
             scope = None if mode == "clock_event_id" and not cells else account_id
-            await reassign(s, ctx, tx_ids, employee_id, scope)
-    return {"updated": len(tx_ids), "attributed_employee_id": employee_id, "tx_ids": tx_ids,
-            "skipped_split": len(split)}
+            moves = await reassign(s, ctx, tx_ids, employee_id, scope, expect if mode == "tx_ids" else None)
+    if not moves.moved:
+        audit_log.skip(request)
+    return {"updated": len(moves.moved), "attributed_employee_id": employee_id, "tx_ids": tx_ids,
+            "moved": moves.moved, "already": moves.already, "superseded": moves.superseded,
+            "tx_accounts": {r.id: r.account_id for r in moves.rows}, "skipped_split": len(split)}
 
 
 @router.post("/admin/ingest/transactions/{tx_id}/attribute")
@@ -263,16 +317,25 @@ async def reassign_one(tx_id: int, request: Request, payload: dict[str, Any] = B
     (both routes, not with `clock_event_id`) scopes the ids to that Creator, as
     tx ids are per-Cell and two Cells can share one: another Creator's sale is
     404. The write adds one
-    `sales.reassign` action in the same commit (`reassign`); the audit
-    middleware's generic row is still written, and Sales records' "Assigned
-    by" reads only `sales.reassign` rows."""
+    `sales.reassign` action in the same commit (`reassign`) plus the audit
+    middleware's generic row; Sales records' "Assigned by" reads only
+    `sales.reassign` rows. A sale already on that Employee writes neither and
+    answers `moved: false`; one changed by someone else between the read and
+    the write is 409, as is an `expect: {tx_id: attributed_employee_id}`
+    (Sales records sends the value it showed) that no longer holds."""
 
     ctx = await owner_context(None, "only the agency owner reassigns a sale")
     employee_id = parse_employee(payload)
+    expect = parse_expect(payload)
     cells = bool(os.environ.get("OI_CELL_MAP"))
     account_id = await _attribution_scope(request, payload, cells)
     async with get_session() as s:
-        [tx] = await reassign(s, ctx, [tx_id], employee_id, account_id)
+        moves = await reassign(s, ctx, [tx_id], employee_id, account_id, expect)
+    [tx] = moves.rows
+    if moves.superseded:
+        raise HTTPException(status_code=409, detail="Sale changed since — refresh")
+    if not moves.moved:
+        audit_log.skip(request)
     log.info("admin_ingest_tx_attribute tx=%d employee=%s kind=%s account=%s amount=%d",
              tx_id, employee_id, tx.kind, tx.account_id, tx.amount_cents)
     return {
@@ -281,4 +344,5 @@ async def reassign_one(tx_id: int, request: Request, payload: dict[str, Any] = B
         "kind": tx.kind,
         "amount_cents": int(tx.amount_cents or 0),
         "attributed_employee_id": employee_id,
+        "moved": bool(moves.moved),
     }

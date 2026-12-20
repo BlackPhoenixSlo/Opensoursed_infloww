@@ -16,7 +16,7 @@ import { EmployeeSalesChart } from "./EmployeeSalesChart";
 import { PartialMark } from "./PartialMark";
 import { oneCurrency, type OneCurrency } from "./oneCurrency";
 import { type Channel, TILE_ICON } from "./tileIcons";
-import { PartialCells } from "@/components/ui/PartialCells";
+import { PartialCells, retryFailed } from "@/components/ui/PartialCells";
 import { acrossCellsPartial, type CellPartial, mergePerEmployee } from "@/lib/cellStats";
 import { mergeReportRevenue, type ReportRevResp, type ReportRevRow } from "@/lib/cellReads";
 import { utcOffsetLabel } from "@/lib/utcOffset";
@@ -286,6 +286,7 @@ export function EmployeeSalesCard() {
     enabled: ready,
     staleTime: 30_000,
   });
+  const retrySales = () => void sales.refetch();
   return (
     <IfCard data-control="employeeSales" aria-labelledby="dash-employee-sales-title" className="min-w-0 md:h-[426px]">
       <div className="flex items-center mb-4">
@@ -294,7 +295,7 @@ export function EmployeeSalesCard() {
         </h2>
         <Info k="employeeSalesTip" />
       </div>
-      <PartialCells cells={sales.data?.failedCells} className="mb-2 text-xs" />
+      <PartialCells cells={sales.data?.failedCells} className="mb-2 text-xs" onRetry={retrySales} />
       <EmployeeSales sales={sales} ready={ready} tz={tz} />
     </IfCard>
   );
@@ -333,6 +334,7 @@ export default function DashboardHeader() {
       .reduce((n, r) => n + (r.net_missing_count ?? 0), 0)
     : 0;
   const tiles: Tiles = { revenue, referrals, reversed, ready, basis, one };
+  const retryTotals = retryFailed(revenue, reversed, referrals);
   const others = one.others([{ data: revenue.data }, refRead], basis === "Net");
 
   return (
@@ -400,7 +402,7 @@ export default function DashboardHeader() {
       )}
       <PartialCells
         cells={[...new Set([...(revenue.data?.failedCells ?? []), ...(reversed.data?.failedCells ?? []), ...(referrals.data?.failedCells ?? [])])]}
-        className="mt-2 pl-6 text-xs"
+        className="mt-2 pl-6 text-xs" onRetry={retryTotals}
       />
     </IfCard>
   );

@@ -8,6 +8,7 @@ import { cellMode } from "@/lib/cellFlag";
 import { type CellCursor, pagedAcrossCells, TIPS_LIST } from "@/lib/cellReads";
 import type { CellPartial } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
+import { useCellListReset } from "@/hooks/useCellListReset";
 import { type FanId } from "@/lib/fanId";
 
 export interface TipsListFan {
@@ -35,6 +36,7 @@ export interface TipsListPage extends CellPartial {
   limit: number;
   next_before_id: number | null;
   next?: CellCursor | null;
+  reset?: true;
 }
 
 export interface UseTipsListParams extends ReportQueryParams {
@@ -59,21 +61,22 @@ export function buildTipsListQuery(params: UseTipsListParams, beforeId: number |
 export function useTipsList(params: UseTipsListParams) {
   const enabled = !!params.from && !!params.to;
 
-  return useInfiniteQuery<TipsListPage>({
-    queryKey: [
-      "tips-list",
-      params.from,
-      params.to,
-      params.account_id ?? null,
-      params.employee_id ?? null,
-      params.fan_query && params.fan_query.length >= 2 ? params.fan_query : null,
-      params.limit ?? 50,
-    ],
+  const queryKey = [
+    "tips-list",
+    params.from,
+    params.to,
+    params.account_id ?? null,
+    params.employee_id ?? null,
+    params.fan_query && params.fan_query.length >= 2 ? params.fan_query : null,
+    params.limit ?? 50,
+  ];
+  const q = useInfiniteQuery<TipsListPage>({
+    queryKey,
     enabled,
     initialPageParam: null as number | null,
     queryFn: ({ pageParam }) => cellMode() && !params.account_id
       ? pagedAcrossCells<TipsListRow>("/admin/tips-list", TIPS_LIST, new URLSearchParams(buildTipsListQuery(params, null)),
-        pageParam as CellCursor | null).then(({ rows, next, failedCells }) => ({ rows, next, limit: params.limit ?? 50, next_before_id: null, ...(failedCells ? { failedCells } : {}) }))
+        pageParam as CellCursor | null).then(({ rows, next, failedCells, reset }) => ({ rows, next, limit: params.limit ?? 50, next_before_id: null, ...(failedCells ? { failedCells } : {}), ...(reset ? { reset } : {}) }))
       : relay.get<TipsListPage>(
         `/admin/tips-list?${buildTipsListQuery(params, pageParam as number | null)}`,
       ),
@@ -84,4 +87,5 @@ export function useTipsList(params: UseTipsListParams) {
     maxPages: 20,
     placeholderData: keepPreviousData,
   });
+  return Object.assign(q, { restart: useCellListReset(queryKey, q.data?.pages) });
 }

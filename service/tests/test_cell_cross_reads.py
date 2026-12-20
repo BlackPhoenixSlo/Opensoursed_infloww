@@ -3,7 +3,7 @@ from __future__ import annotations
 import _harness
 
 from _cell_cross_reads import *  # noqa: E402,F403
-from _cell_cross_reads import _env, _cell, _get, _llm_key_status, _own_and_other  # noqa: E402
+from _cell_cross_reads import _CELL_ENV, _EMP, _env, _cell, _get, _llm_key_status, _own_and_other  # noqa: E402
 
 
 def case_roster_counts_own_creators_only() -> None:
@@ -75,6 +75,45 @@ def case_chatting_stats_keeps_raw_fields_only_in_cell_mode() -> None:
     assert rows and all(set(r) == MAIN_CHATTING_KEYS | RAW_CHATTING_KEYS for r in rows), [sorted(r) for r in rows]
     assert all(r["clocked_minutes"] is None and r["sales_per_clocked_hour_cents"] is None for r in rows), rows
     assert all(r["chat_tip_cents"] >= 0 and r["reply_seconds"] > 0 for r in rows), rows
+
+
+def case_control_answers_clocked_minutes_equal_to_single_box() -> None:
+    from unittest import mock
+
+    import chatters
+    import stats_employees
+    from db.models import ClockEvent
+
+    async def seed_clock():
+        async with get_session() as s:
+            other = Employee(display_name="Bo", is_active=True, user_id=MASTER)
+            s.add(other)
+            await s.flush()
+            for agency, emp in ((OWNER, _EMP["ana"]), (MASTER, other.id)):
+                s.add(ClockEvent(agency_user_id=agency, employee_id=emp, in_utc=datetime(2026, 11, 2, 9),
+                                 out_utc=datetime(2026, 11, 2, 13), close_reason="manual"))
+            return other.id
+
+    other = asyncio.run(seed_clock())
+    clocked = f"/admin/stats/chatting-stats?{WINDOW}&clocked_only=true"
+    with _env():
+        (single,) = _get(f"/admin/stats/chatting-stats?{WINDOW}", OWNER)["employees"]
+        client.cookies.clear()
+        assert client.get(clocked).status_code == 401
+    assert single["clocked_minutes"] == 240 and single["sales_per_clocked_hour_cents"] is not None, single
+    with _env(**{**_CELL_ENV, "OI_CELL_ROLE": "control", "OI_CELL_ID": "ctl", "OI_ACCOUNTS": ""}):
+        assert _get(clocked, OWNER) == {"clocked": {str(_EMP["ana"]): 240}}
+        assert _get(clocked) == {"clocked": {str(_EMP["ana"]): 240, str(other): 240}}
+        assert _get(f"{clocked}&chatter_only=true", OWNER) == {"clocked": {}}
+        with mock.patch.object(stats_employees, "get_request_user", return_value=None), \
+                mock.patch.object(chatters, "get_request_chatter", return_value=object()):
+            assert _get(clocked) == {"clocked": None}
+    with _cell("s02"):
+        assert _get(clocked) == {"clocked": None}
+    with _env(), mock.patch.object(stats_employees, "get_request_user", return_value=None), \
+            mock.patch.object(chatters, "get_request_chatter", return_value=object()):
+        (chatter_row,) = _get(f"/admin/stats/chatting-stats?{WINDOW}")["employees"]
+    assert chatter_row["clocked_minutes"] is None and chatter_row["sales_per_clocked_hour_cents"] is None, chatter_row
 
 
 def case_customs_include_unmarked_tips_with_no_marked_orders() -> None:

@@ -24,6 +24,7 @@ export interface CustomsTabState {
   failedCells: string[] | undefined;
   err: string | null;
   busy: Busy | null;
+  staleThrough: number;
 }
 
 export const INITIAL_CUSTOMS_TAB: CustomsTabState = {
@@ -32,18 +33,20 @@ export const INITIAL_CUSTOMS_TAB: CustomsTabState = {
   failedCells: undefined,
   err: null,
   busy: null,
+  staleThrough: 0,
 };
 
 export type CustomsTabAction =
-  | { type: "loadOk"; rows: CustomRow[]; untracked: UntrackedRow[]; failedCells?: string[] }
+  | { type: "loadOk"; seq: number; rows: CustomRow[]; untracked: UntrackedRow[]; failedCells?: string[] }
   | { type: "loadErr"; err: string }
   | { type: "clearStart"; busy: Busy }
-  | { type: "clearOk"; accountId: string; fanId: CustomRow["fan_id"] }
+  | { type: "clearOk"; accountId: string; fanId: CustomRow["fan_id"]; loadSeq: number }
   | { type: "clearErr"; err: string };
 
 export function customsTabReducer(s: CustomsTabState, a: CustomsTabAction): CustomsTabState {
   switch (a.type) {
     case "loadOk":
+      if (a.seq <= s.staleThrough) return s;
       return { ...s, rows: a.rows, untracked: a.untracked, failedCells: a.failedCells, err: null };
     case "loadErr":
       return { ...s, rows: [], untracked: [], failedCells: undefined, err: a.err };
@@ -55,6 +58,7 @@ export function customsTabReducer(s: CustomsTabState, a: CustomsTabAction): Cust
         rows: (s.rows ?? []).filter((x) => !(x.account_id === a.accountId && x.fan_id === a.fanId)),
         busy: null,
         err: null,
+        staleThrough: Math.max(s.staleThrough, a.loadSeq),
       };
     case "clearErr":
       return { ...s, busy: null, err: a.err };

@@ -16,6 +16,15 @@ describe("sectionsToRows", () => {
       ["Total"], ["Creator", "Total earnings"], ["Ann", 12.5], [], ["By day"], ["Day", "Creator"], ["2026-10-01", "Ann"],
     ]);
   });
+
+  it("partial sections: the first row names every missing Cell, each section its own", () => {
+    const total = { title: "Total", rows: [["Ann", 12.5]], failedCells: ["s03"] };
+    const day = { title: "By day", rows: [["2026-10-01", "Ann"]], failedCells: ["s04"] };
+    expect(sectionsToRows([total])).toEqual([["Partial data · s03 unavailable"], ["Ann", 12.5]]);
+    expect(sectionsToRows([total, day])).toEqual([["Partial data · s03, s04 unavailable"],
+      ["Total"], ["Partial data · s03 unavailable"], ["Ann", 12.5], [],
+      ["By day"], ["Partial data · s04 unavailable"], ["2026-10-01", "Ann"]]);
+  });
 });
 
 describe("usd", () => {
@@ -59,5 +68,11 @@ describe("exportSections", () => {
     expect(done).toBe(true);
     save.mockRejectedValueOnce(new Error("Couldn't save the file"));
     await expect(exportSections("r", "S", sections, format)).rejects.toThrow("Couldn't save the file");
+  });
+
+  it.each(["csv", "xlsx"] as const)("%s: a partial file's name says so", async (format) => {
+    const save = vi.mocked(saveBlob).mockReset();
+    await exportSections("r", "S", [{ title: "T", rows: [["a"]], failedCells: ["s03", "s04"] }], format);
+    expect(save.mock.calls.at(-1)![0]).toBe(`r_partial-data_s03-s04-unavailable.${format}`);
   });
 });

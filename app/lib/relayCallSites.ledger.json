@@ -131,6 +131,10 @@
     "class": "cross",
     "why": "one PATCH for many Creators (edits.account_ids)"
   },
+  "hooks/useStats.ts get path": {
+    "class": "dynamic",
+    "why": "readChattingStats(): Cells-off branch only; Cell mode fans out per Cell and reads clocked hours from Control"
+  },
   "hooks/useStats.ts post /admin/ingest/transactions/1/attribute": {
     "class": "cross",
     "why": "env-unset branch (or clock event, cross-Cell); cell mode sends (account_id, tx_id) per Creator"

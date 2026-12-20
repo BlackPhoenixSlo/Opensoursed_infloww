@@ -94,7 +94,7 @@ it("merges selected Creator revenue in Cells and degrades partially with failedC
     if (path.startsWith("/admin/stats/revenue")) {
       const id = new URLSearchParams(path.split("?")[1]).get("account_id");
       if (id && !accounts.some((a) => a.account_id === id && a.cell === ctx?.cellId)) throw new Error("not_owner");
-      if (id === "acc-2" && fail) throw new RelayError(502, "bad gateway");
+      if (id === "acc-2" && fail) throw new RelayError(500, { detail: "boom" });
       return { rows: id ? KIND_ROWS : [] };
     }
     return { rows: [] };
@@ -118,6 +118,40 @@ it("merges selected Creator revenue in Cells and degrades partially with failedC
     });
     expect(screen.getByText(/Partial data · s03 unavailable/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
+  } finally {
+    cleanup();
+    forgetCellMap();
+    marker.remove();
+    resetCellFlagForTests();
+  }
+});
+
+it("locks the Creator picker while a Cell's roster is missing, so no deselect can drop that Cell's Creators", async () => {
+  const marker = document.createElement("meta");
+  marker.name = "oi-cells";
+  document.head.append(marker);
+  resetCellFlagForTests();
+  const accounts = ["acc-1", "acc-2", "acc-3"].map((account_id, i) => ({
+    account_id, platform: "onlyfans", cell: `s0${i + 2}`,
+  }));
+  get.mockImplementation(async (path: string, ctx?: { cellId?: string }) => {
+    if (path === "/auth/cells") return { actor: "owner", grant_gen: 1, placement_gen: 1, accounts, cells: accounts.map((a) => a.cell) };
+    if (path.startsWith("/admin/settings/applied")) return APPLIED;
+    if (path.startsWith("/admin/stats/per-model")) {
+      if (ctx?.cellId === "s03") throw new RelayError(500, { detail: "boom" });
+      return { per_model: accounts.filter((a) => a.cell === ctx?.cellId)
+        .map((a) => ({ ...CREATOR, account_id: a.account_id, display_name: a.account_id })) };
+    }
+    if (path.startsWith("/admin/stats/revenue")) return { rows: KIND_ROWS };
+    return { rows: [] };
+  });
+  try {
+    renderCard();
+    await screen.findByRole("cell", { name: "acc-3" });
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const filters = screen.getByRole("group", { name: "Additional filters" });
+    expect(within(filters).getByText(/Partial data · s03 unavailable/)).toBeTruthy();
+    expect(within(filters).queryByRole("button", { name: /^Creator$/ })).toBeNull();
   } finally {
     cleanup();
     forgetCellMap();

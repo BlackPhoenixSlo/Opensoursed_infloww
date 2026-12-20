@@ -624,6 +624,8 @@ export function cellIsDown(e: unknown): boolean {
   return e.status >= 502 && e.status <= 504 && e.upstreamStatus === undefined && bareEdgeAnswer;
 }
 
+export const cellFault = (e: unknown): boolean => e instanceof RelayError && e.status >= 500;
+
 const bundleFlights = new Map<string, Promise<unknown>>();
 type FirstPage = { token: string; flight: Promise<unknown> };
 const firstPages = new Map<string, Set<FirstPage>>();
@@ -793,6 +795,10 @@ async function settleReads<T>(cells: (string | null)[], controlCell: string | nu
   });
 }
 
+export class CellMapChanged extends Error {
+  constructor() { super("Cell map changed during read"); }
+}
+
 export async function withCellRead<T>(read: (cells: string[], token: string, m: CellMap) => Promise<T>): Promise<T> {
   const m = map && Date.now() < mapFreshUntil ? map : await refreshCellMap().catch((e: unknown) => {
     if (map && cellIsDown(e)) return map;
@@ -801,7 +807,7 @@ export async function withCellRead<T>(read: (cells: string[], token: string, m: 
   const token = cellToken(m);
   const cells = [...new Set(m.accounts.map((a) => a.cell))].sort((a, b) => a.localeCompare(b));
   const result = await read(cells, token, m);
-  if (cellScopeToken() !== token) throw new Error("Cell map changed during read");
+  if (cellScopeToken() !== token) throw new CellMapChanged();
   return result;
 }
 

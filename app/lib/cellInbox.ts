@@ -22,6 +22,8 @@ export function cellToken(m: CellMap): string {
   return `@${m.actor}:${m.grant_gen}:${m.placement_gen ?? ""}`;
 }
 
+export const cellGrant = (token: string): string => token.slice(0, token.lastIndexOf(":"));
+
 function splitAccountKey(accountKey: string): { accounts: string; token: string } {
   const at = accountKey.lastIndexOf(",");
   const token = accountKey.slice(at + 1);
