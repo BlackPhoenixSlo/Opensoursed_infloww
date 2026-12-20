@@ -2,8 +2,8 @@
 
 
 import {
-  forwardRef, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore,
-  type ButtonHTMLAttributes, type HTMLAttributes, type LabelHTMLAttributes, type TextareaHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent,
+  forwardRef, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore,
+  type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type LabelHTMLAttributes, type TextareaHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -19,6 +19,8 @@ import {
   type IconProp, type IfOption, type IfSwitchGrey, type SegmentMeta,
 } from "@/components/ui/ifControls";
 import { Listbox } from "@/components/ui/ifSelect";
+import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
+import { anchorPanel } from "@/lib/anchorPanel";
 import type { AccountMeta, WatcherAccount } from "@/lib/relay";
 import { utcOffsetLabel } from "@/lib/utcOffset";
 import { cn } from "@/lib/utils";
@@ -86,7 +88,7 @@ export function InflowwPageHeader({
 }
 
 export function IfBody({ className, ...rest }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("px-6 py-4", className)} {...rest} />;
+  return <div className={cn("px-6 pt-4 pb-6", className)} {...rest} />;
 }
 
 
@@ -250,25 +252,59 @@ export function IfLearn({ href, tip, children = "Learn", className }: (
   children?: ReactNode;
   className?: string;
 }) {
-  const { open, setOpen, ref } = useOutsideClose<HTMLSpanElement>();
+  const panelRef = useRef<HTMLSpanElement>(null);
+  const { open, setOpen, ref } = useOutsideClose<HTMLSpanElement>({ extraRefs: [panelRef] });
+  const hydrated = useHydrated();
+  usePortalOwner(panelRef, ref, open);
+  const [style, setStyle] = useState<CSSProperties | null>(null);
   const tipId = useId();
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const trigger = ref.current;
+      const panel = panelRef.current;
+      if (!trigger || !panel) return;
+      const vp = { width: window.innerWidth, height: window.innerHeight };
+      const maxW = Math.max(0, vp.width - 16);
+      const pr = panel.getBoundingClientRect();
+      const panelW = Math.min(Math.max(pr.width, panel.offsetWidth, 320), maxW);
+      const panelH = Math.min(pr.height || panel.offsetHeight || 160, Math.max(0, vp.height - 16));
+      const coords = anchorPanel(trigger.getBoundingClientRect(), { width: panelW, height: panelH }, vp, "right", 8);
+      setStyle({
+        top: coords.top,
+        bottom: coords.bottom,
+        left: coords.left,
+        right: coords.right,
+        maxWidth: "calc(100vw - 16px)",
+        maxHeight: Math.max(0, Math.min(vp.height - 16, coords.maxHeight)),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, ref]);
   const body = <><BookOpen className="h-4 w-4" aria-hidden />{children}</>;
   if (href) {
     return <a href={href} target="_blank" rel="noreferrer" className={cn(LEARN, className)}>{body}</a>;
   }
+  const panel = open ? (
+    <span ref={panelRef} id={tipId} role="note"
+      style={style ?? { left: 8, top: 8, visibility: "hidden", maxWidth: "calc(100vw - 16px)" }}
+      className={cn("fixed w-[320px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border border-border bg-panel p-3 text-[14px] leading-[22px] text-fg shadow-lg", POPUP_Z)}>
+      {tip}
+    </span>
+  ) : null;
   return (
     <span ref={ref} className="relative inline-flex">
       <button type="button" aria-expanded={open} aria-controls={open ? tipId : undefined} onClick={() => setOpen(!open)}
-        onKeyDown={(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); } }}
         className={cn(LEARN, className)}>
         {body}
       </button>
-      {open && (
-        <span id={tipId} role="note"
-          className="absolute right-0 top-full z-50 mt-2 w-[320px] max-w-[calc(100vw-32px)] rounded-md border border-border bg-panel p-3 text-[14px] leading-[22px] text-fg shadow-lg">
-          {tip}
-        </span>
-      )}
+      {panel && (hydrated ? createPortal(panel, document.body) : panel)}
     </span>
   );
 }
@@ -474,7 +510,7 @@ function CreatorAvatar({ account }: { account: AccountMeta }) {
       <span className="block h-5 w-5 overflow-hidden rounded-full">
         <AccountAvatarPicture account={account} letters={1} initialClassName="text-[10px] font-medium" sizePx={20} />
       </span>
-      {online && <span data-online className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-ok ring-1 ring-[#1e1e1e]" />}
+      {online && <span data-online className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-ok ring-1 ring-[#1e1e1e] [html[data-theme=light]_&]:ring-bg-elev-1" />}
     </span>
   );
 }

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
-  Calendar, ChevronDown, EllipsisVertical, ExternalLink, GitMerge, MessageSquareWarning, Pencil, Search, Tag, Upload, X,
+  ChevronDown, EllipsisVertical, ExternalLink, GitMerge, MessageSquareWarning, Pencil, Search, Tag, Upload, X,
 } from "lucide-react";
 
 import { ExtraTag } from "@/components/ui/primitives";
@@ -271,7 +271,6 @@ function DateCreated({ from, to, onRange, tz }: {
       aria-label="Date created"
       className={cn(HbFilterLg, "mb-4 inline-flex w-[424px] max-w-full items-center gap-1.5 focus-within:border-accent")}
     >
-      <Calendar size={16} aria-hidden className="shrink-0 text-fg-dim" />
       <span className="text-sm text-fg-dim whitespace-nowrap">Date created</span>
       <IfDateInput
         type="date"
@@ -281,7 +280,7 @@ function DateCreated({ from, to, onRange, tz }: {
         max={to || undefined}
         onChange={(e) => onRange(e.target.value, to)}
         bare
-        className={cn(DATE_FIELD, from ? "text-fg" : "text-[#a6a6a6]")}
+        className={cn(DATE_FIELD, from ? "text-fg" : "text-muted")}
       />
       <span className="text-fg-dim" aria-hidden>→</span>
       <IfDateInput
@@ -292,7 +291,7 @@ function DateCreated({ from, to, onRange, tz }: {
         min={from || undefined}
         onChange={(e) => onRange(from, e.target.value)}
         bare
-        className={cn(DATE_FIELD, to ? "text-fg" : "text-[#a6a6a6]")}
+        className={cn(DATE_FIELD, to ? "text-fg" : "text-muted")}
       />
       <span className="relative inline-flex shrink-0 items-center">
         <select
@@ -304,7 +303,7 @@ function DateCreated({ from, to, onRange, tz }: {
           <option value="" disabled>Presets</option>
           {DATE_PRESETS.map((p) => <option key={p.label} value={p.label}>{p.label}</option>)}
         </select>
-        <ChevronDown size={16} aria-hidden className="pointer-events-none absolute right-0.5 text-[#a6a6a6]" />
+        <ChevronDown size={16} aria-hidden className="pointer-events-none absolute right-0.5 text-muted" />
       </span>
       {(from || to) && (
         <button type="button" aria-label="Clear date created" onClick={() => onRange("", "")} className="shrink-0 text-fg-dim hover:text-fg">

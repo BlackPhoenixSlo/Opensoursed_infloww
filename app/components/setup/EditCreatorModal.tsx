@@ -18,7 +18,7 @@ import { PLATFORM_NAME, accountPlatform, hasSession, platformRow } from "@/lib/p
 import { type AccountMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
-const BOX = "flex items-center justify-between gap-2 rounded-lg bg-[#161616] p-3 [html[data-theme=light]_&]:bg-black/5";
+const BOX = "flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#161616] p-3 [html[data-theme=light]_&]:bg-black/5";
 
 export function EditAccountModal({ account, conn, onClose, onLink }: {
   account: AccountMeta;
@@ -105,7 +105,7 @@ export function EditAccountModal({ account, conn, onClose, onLink }: {
                 </span>
                 <span className={cn("block truncate text-xs", HB_DIM)}>{proxyText(bound, proxiesQ.data)}</span>
               </span>
-              <span className="flex shrink-0 gap-2">
+              <span className="flex shrink-0 flex-wrap gap-2">
                 {!connected && relink && <FlowButton onClick={relink}>{T.linkAccount}</FlowButton>}
                 <FlowButton disabled={!proxiesQ.isSuccess} onClick={() => setChanging(true)}>{T.change}</FlowButton>
                 {proxiesQ.isSuccess && bound.type !== "none" && (

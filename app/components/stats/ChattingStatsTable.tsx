@@ -92,8 +92,8 @@ const CLOCKED: NumKey[] = ["clocked_minutes", "sales_per_clocked_hour_cents", "m
   "fans_chatted_per_clocked_hour"];
 
 const CELL = "whitespace-nowrap";
-const PIN_EMP = "sticky left-0 z-[1] w-40 min-w-40 max-w-40";
-const PIN_CREATORS = "sticky left-40 z-[1] max-w-48 shadow-[6px_0_6px_-4px_rgba(0,0,0,.35)] [html[data-theme=light]_&]:shadow-[6px_0_6px_-4px_#f5f6fa]";
+const PIN_EMP = "w-40 min-w-40 max-w-40 md:sticky md:left-0 md:z-[1]";
+const PIN_CREATORS = "max-w-48 md:sticky md:left-40 md:z-[1] md:shadow-[6px_0_6px_-4px_rgba(0,0,0,.35)] md:[html[data-theme=light]_&]:shadow-[6px_0_6px_-4px_#f5f6fa]";
 
 const EXPORT_OUTLINE = "h-6 gap-1.5 rounded-[4px] border border-accent bg-transparent px-2 py-0 text-[14px] font-normal text-accent hover:border-accent hover:bg-accent/10";
 
@@ -229,11 +229,11 @@ export default function ChattingStatsTable({
           <table className={cn(IF_TABLE.table, "transition-opacity", q.isFetching && q.isPlaceholderData && "opacity-60")}>
             <thead className="sticky top-0 z-10">
               <tr>
-                <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, CELL, "cursor-pointer select-none", PIN_EMP, "z-20")}
+                <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, CELL, "cursor-pointer select-none", PIN_EMP, "md:z-20")}
                   onClick={() => sortBy("display_name")}>
                   Employees{arrow("display_name")}
                 </th>
-                <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, CELL, PIN_CREATORS, "z-20")}>Creators</th>
+                <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, CELL, PIN_CREATORS, "md:z-20")}>Creators</th>
                 {columns.map((c) => (
                   <th key={c.key} title={c.tip} onClick={() => sortBy(c.key)}
                     className={cn(IF_TABLE.th, IF_TABLE.thDivider, CELL, "text-right cursor-pointer select-none",

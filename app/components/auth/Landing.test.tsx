@@ -100,6 +100,21 @@ describe("Landing mode from the URL", () => {
     expect(document.querySelector("summary")).toBeNull();
   });
 
+  it("closes Forgot password? details on outside pointerdown and Escape", () => {
+    mockQuery = "";
+    render(<Landing />);
+    const details = document.querySelector("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    fireEvent.pointerDown(document.body);
+    expect(details.open).toBe(false);
+
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(details.open).toBe(false);
+  });
+
   it("opens on Register for ?mode=register", () => {
     mockQuery = "mode=register";
     render(<Landing />);

@@ -53,7 +53,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   if (popout) {
     return (
-      <main className="messages-pro-viewport min-w-0" style={{ ["--shell-top" as string]: `${(liveBlocked ? 56 : 0) + (updating ? 56 : 0)}px` }}>
+      <main className="messages-pro-viewport min-w-0" style={{ ["--shell-top" as string]: `calc(${(liveBlocked ? 56 : 0) + (updating ? 56 : 0)}px + var(--shadow-h, 0px) + var(--impersonate-h, 0px))` }}>
         <LiveH2Banner className="mt-2" />
         <UpdatingBanner className="mt-2" />
         <DeployNotice />

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AtSign, Plus } from "lucide-react";
 
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import type { TaggedCreatorChoice } from "@/lib/relay";
@@ -30,15 +31,15 @@ export function TagCreatorsPicker({
   const disabled = busy || !!offReason;
   const offTap = useGreyTap(offReason);
   const [open, setOpen] = useState(false);
+  if (open && (disabled || !accountId)) setOpen(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const pop = useLazyModule(popoverMod, open);
   const close = useCallback(() => setOpen(false), []);
   const preload = () => { if (!offReason) preloadQuietly(popoverMod); };
+  usePopupDismiss(rootRef, open, close, { extraRefs: [panelRef] });
 
-  useEffect(() => {
-    if (offReason) setOpen(false);
-  }, [offReason]);
   useEffect(() => (offReason ? undefined : enqueueIdleChunks([popoverMod], 3)), [offReason]);
 
   return (
@@ -85,6 +86,7 @@ export function TagCreatorsPicker({
           messagesPro={messagesPro}
           rootRef={rootRef}
           buttonRef={buttonRef}
+          panelRef={panelRef}
           onClose={close}
         />
       )}

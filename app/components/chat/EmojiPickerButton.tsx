@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { Smile } from "lucide-react";
 
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
 import { emojiPopoverMod } from "./chatChunks";
@@ -34,12 +35,15 @@ export function EmojiPickerButton({
   messagesPro?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  if (open && disabled) setOpen(false);
   const lastTabRef = useRef<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const mod = useLazyModule(emojiPopoverMod, open);
   const close = useCallback(() => setOpen(false), []);
   const rememberTab = useCallback((t: string) => { lastTabRef.current = t; }, []);
+  usePopupDismiss(containerRef, open, close, { extraRefs: [panelRef] });
 
   return (
     <div ref={containerRef} className="relative">
@@ -65,6 +69,7 @@ export function EmojiPickerButton({
         <mod.EmojiPickerPopover
           anchorRef={buttonRef}
           containerRef={containerRef}
+          panelRef={panelRef}
           align={align}
           messagesPro={messagesPro}
           savedTab={lastTabRef.current}

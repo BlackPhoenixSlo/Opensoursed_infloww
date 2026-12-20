@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 
 import { useMenuDismiss } from "@/components/chat/useMenuDismiss";
@@ -23,12 +23,16 @@ export function ThreadList({
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useMenuDismiss(ref, true, onClose);
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+  }, []);
   return (
     <div
       ref={ref}
       role="dialog"
       aria-label="Earlier conversations"
-      className="absolute inset-0 z-20 flex flex-col bg-panel text-fg"
+      tabIndex={-1}
+      className="absolute inset-0 z-20 flex flex-col bg-panel text-fg outline-none"
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-5 pb-3 pt-[max(1rem,env(safe-area-inset-top))]">
         <h3 className="flex-1 text-[16px] font-semibold">Earlier conversations</h3>

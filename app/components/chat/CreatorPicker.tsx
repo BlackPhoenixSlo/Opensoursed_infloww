@@ -42,7 +42,7 @@ export function CreatorPicker({ rows, top, menuProps, onPick }: {
                 value={groupId}
                 onChange={(e) => setGroupId(e.target.value)}
                 aria-label="Select groups"
-                className="min-w-0 flex-1 appearance-none bg-transparent text-fg/85 outline-none"
+                className="min-w-0 flex-1 appearance-none bg-bg text-fg/85 outline-none"
               >
                 <option value="">Select groups</option>
                 {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}

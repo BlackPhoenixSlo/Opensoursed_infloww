@@ -84,7 +84,7 @@ export default function AuditTab() {
           onChange={(id) => dispatch({ type: "account", id })}
           onAll={() => dispatch({ type: "account", id: null })}
         />
-        <span className="flex items-center gap-2">
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
           <IfDateInput type="date" aria-label="From" value={f.fromDay} className={IF_DATE_FIELD}
             onChange={(e) => dispatch({ type: "from", day: e.target.value })} />
           <span>to</span>

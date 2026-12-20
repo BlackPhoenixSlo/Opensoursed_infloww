@@ -1,11 +1,12 @@
 "use client";
 
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowLeft, ListFilter, MoreHorizontal, Plus, Search } from "lucide-react";
 
 import { CreatorRail } from "@/components/shell/CreatorRail";
 import { EmptyState, IfButton, IfLearn, InflowwPageHeader } from "@/components/ui/infloww";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { VaultAccountProvider, useVaultAccount } from "@/components/vault/VaultAccount";
 import { RAIL_CLASS, RAIL_HEAD_CLASS, RAIL_ICON_BOX, RAIL_ROW_INNER, railRowClass } from "@/components/vault/VaultFolderRail";
 import { VaultBrowseMemory } from "@/components/vault/VaultBrowseMemory";
@@ -174,6 +175,8 @@ function VaultEmptyFrame() {
 function VaultProBody() {
   const { accountId, ready } = useVaultAccount();
   const [adding, setAdding] = useState(false);
+  const addOverlayRef = useRef<HTMLDivElement>(null);
+  usePopupDismiss(addOverlayRef, adding, () => setAdding(false), { isInside: () => true, exclusive: false });
   const [everAdding, setEverAdding] = useState(false);
   const [extrasOpen, setExtrasOpen] = useState(false);
   const importUi = useLazyModule(vaultImportMod, everAdding);
@@ -206,8 +209,9 @@ function VaultProBody() {
 
           {/* Stays mounted while hidden so staged files survive closing it. */}
           <div
+            ref={addOverlayRef}
             hidden={!adding}
-            className="absolute inset-0 z-[1000] flex flex-col bg-bg"
+            className="absolute inset-0 z-20 flex flex-col bg-bg"
           >
             <div className="shrink-0 px-6 pt-6">
               <button

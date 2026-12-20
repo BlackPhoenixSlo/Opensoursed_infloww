@@ -1,9 +1,10 @@
 "use client";
 
 
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
 import { relay } from "@/lib/relay";
@@ -38,6 +39,9 @@ export function FanAvatarMenu({ id, accountId, fanId }: { id: string; accountId:
   const loaded = !!fan && price !== null;
   const canDiscount = offersShown && loaded && discountShown(fan, price);
   const [submenu, setSubmenu] = useState<"lists" | "discount" | null>(null);
+  const subRef = useRef<HTMLDivElement | null>(null);
+  const closeSub = useCallback(() => setSubmenu(null), []);
+  usePopupDismiss(subRef, submenu !== null, closeSub);
   const { status, flash } = useMenuStatus();
 
   return (
@@ -48,22 +52,26 @@ export function FanAvatarMenu({ id, accountId, fanId }: { id: string; accountId:
       className={cn(MENU, MP.ours.FanAvatarMenu.place)}
     >
       {submenu === "lists" && listsShown ? (
-        <ToggleListsSubmenu
-          accountId={accountId}
-          fanId={fanId}
-          onFlash={flash}
-          onBack={() => setSubmenu(null)}
-        />
+        <div ref={subRef}>
+          <ToggleListsSubmenu
+            accountId={accountId}
+            fanId={fanId}
+            onFlash={flash}
+            onBack={closeSub}
+          />
+        </div>
       ) : submenu === "discount" && canDiscount ? (
-        <DiscountSubmenu
-          accountId={accountId}
-          fanId={fanId}
-          price={price}
-          current={sub?.discountPercent ?? 0}
-          currentPeriod={sub?.discountPeriod ?? 1}
-          onFlash={flash}
-          onBack={() => setSubmenu(null)}
-        />
+        <div ref={subRef}>
+          <DiscountSubmenu
+            accountId={accountId}
+            fanId={fanId}
+            price={price}
+            current={sub?.discountPercent ?? 0}
+            currentPeriod={sub?.discountPeriod ?? 1}
+            onFlash={flash}
+            onBack={closeSub}
+          />
+        </div>
       ) : (
         <>
           <div className={MENU_ROW}>

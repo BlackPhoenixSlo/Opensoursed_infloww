@@ -106,7 +106,7 @@ export function FieldSelect<T extends string>({
   "aria-describedby"?: string;
   className?: string;
 }) {
-  return <IfSelect {...props} options={[...options]} className={cn("w-[var(--if-input-w)] max-w-full", className)} />;
+  return <IfSelect {...props} options={[...options]} className={cn("w-[var(--if-input-w)] max-w-full [&>button]:rounded-[var(--if-input-radius)]", className)} />;
 }
 
 export function RadioGroup<T extends string>({
@@ -165,7 +165,7 @@ export function ToggleRow({
   onChange: (next: boolean) => void;
 }) {
   return (
-    <div className="h-[var(--if-toggle-h)] px-[var(--if-row-px)] mb-3 flex items-center gap-4 rounded-[var(--if-toggle-radius)] border border-[var(--if-line)]">
+    <div className="min-h-[var(--if-toggle-h)] py-3 px-[var(--if-row-px)] mb-3 flex items-center gap-4 rounded-[var(--if-toggle-radius)] border border-[var(--if-line)]">
       <div className="min-w-0 flex-1">
         <div className="text-[length:var(--if-fs)] text-[var(--if-fg)]">{title}</div>
         {description && <div className="text-[length:var(--if-fs-sm)] text-[var(--if-fg-3)]">{description}</div>}

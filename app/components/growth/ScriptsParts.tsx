@@ -135,7 +135,8 @@ export function RowMenu({ name, items }: { name: string; items: MenuItem[] }) {
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
     <div className="contents" onClick={stop} onKeyDown={stop}>
-      <Menu align="right" position="flip" menuLabel={name} panelClassName={cn(MENU_PANEL, "border-0 w-40")}
+      <Menu align="right" position="fixed" menuLabel={name}
+        panelClassName="rounded-lg border-0 bg-[#1f1f1f] p-1 shadow-lg w-40 [html[data-theme=light]_&]:bg-white"
         itemClassName={cn(MENU_ITEM, "py-0", MENU_HOVER)}
         trigger={(p) => (
           <button type="button" aria-label={name} {...p} className="text-fg-dim hover:text-fg">

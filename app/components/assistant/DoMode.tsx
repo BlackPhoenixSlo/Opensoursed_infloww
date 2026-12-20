@@ -345,14 +345,14 @@ export function pillStatus(run: DoRun): string {
 
 export function DoPill({ run, onStop, onOpen }: { run: DoRun; onStop: () => void; onOpen: () => void }) {
   const running = run.phase === "running";
-  const btn = "h-9 rounded-full bg-white px-4 text-[14px] font-medium text-black";
+  const btn = "h-9 rounded-full bg-fg px-4 text-[14px] font-medium text-bg";
   return (
     <div
       data-assistant-ui
       role="status"
       className={cn(
         "fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-[60] mx-auto flex w-max items-center gap-3",
-        "rounded-full bg-[#151515] py-1.5 pl-4 pr-1.5 text-[14px] text-white shadow-[0_4px_16px_rgba(0,0,0,0.35)]",
+        "rounded-full border border-border bg-panel py-1.5 pl-4 pr-1.5 text-[14px] text-fg shadow-[0_4px_16px_rgba(0,0,0,0.35)]",
       )}
     >
       <span className={cn(running && "animate-pulse")}>{pillStatus(run)}</span>

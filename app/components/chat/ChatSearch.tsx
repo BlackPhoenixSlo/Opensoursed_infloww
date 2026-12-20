@@ -56,8 +56,10 @@ function ChatSearchPanel(props: ChatSearchProps) {
   useEffect(() => {
     inputRef.current?.focus();
     function onKey(e: KeyboardEvent) {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
+      e.stopPropagation();
       onClose();
     }
     window.addEventListener("keydown", onKey);

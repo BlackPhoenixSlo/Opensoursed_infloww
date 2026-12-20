@@ -155,7 +155,7 @@ function Editor({ page, onBack, refreshError }: { page: BioPage; onBack: () => v
               </div>
             </IfCard>
           </div>
-          <div className={cn("lg:sticky lg:top-4", view === "edit" && "max-lg:hidden")}>
+          <div className={cn("lg:sticky lg:top-[calc(var(--chrome-top,0px)+1rem)]", view === "edit" && "max-lg:hidden")}>
             <BioPreview model={model} />
           </div>
         </div>

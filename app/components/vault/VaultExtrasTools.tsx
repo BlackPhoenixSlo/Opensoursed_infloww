@@ -1,11 +1,13 @@
 "use client";
 
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { Download, X } from "lucide-react";
 
 import { AiKeyNotice } from "@/components/AiKeyNotice";
+import { useModalFocus } from "@/components/ui/ifModal";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { useExitGhost } from "@/hooks/useExitGhost";
 import { type useDescribePlan } from "@/hooks/useVaultCache";
 import { harvestSweepLabel, type VaultSweep } from "@/hooks/useVaultSweep";
@@ -31,28 +33,30 @@ export type ExtrasModal = "dupes" | "packPicker" | "aiFolders" | "flagsReview" |
 function ExtrasDrawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const sheetRef = useRef<HTMLElement>(null);
   useExitGhost(true, sheetRef);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  useModalFocus(sheetRef, onClose);
+  useBodyScrollLock();
   return (
-    <aside
-      ref={sheetRef}
-      role="dialog"
-      aria-label={EXTRAS_OVERFLOW_LABEL}
-      className="sheet-right fixed inset-y-0 right-0 z-40 w-[420px] max-w-full flex flex-col border-l border-border bg-panel shadow-2xl"
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/40"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <header className="h-12 shrink-0 px-4 flex items-center justify-between border-b border-border">
-        <h2 title={EXTRA_LABEL} className="text-[16px] font-semibold text-fg">{EXTRAS_OVERFLOW_LABEL}</h2>
-        <button type="button" aria-label="Close" onClick={onClose} className="grid h-6 w-6 place-items-center rounded text-muted hover:text-fg">
-          <X size={16} aria-hidden />
-        </button>
-      </header>
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">{children}</div>
-    </aside>
+      <aside
+        ref={sheetRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={EXTRAS_OVERFLOW_LABEL}
+        tabIndex={-1}
+        className="sheet-right h-full w-[420px] max-w-full flex flex-col border-l border-border bg-panel shadow-2xl outline-none"
+      >
+        <header className="h-12 shrink-0 px-4 flex items-center justify-between border-b border-border">
+          <h2 title={EXTRA_LABEL} className="text-[16px] font-semibold text-fg">{EXTRAS_OVERFLOW_LABEL}</h2>
+          <button type="button" aria-label="Close" onClick={onClose} className="grid h-6 w-6 place-items-center rounded text-muted hover:text-fg">
+            <X size={16} aria-hidden />
+          </button>
+        </header>
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">{children}</div>
+      </aside>
+    </div>
   );
 }
 

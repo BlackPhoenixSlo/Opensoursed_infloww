@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, Pencil, Trash2, X } from "lucide-react";
 
 import { AccountAvatarPicture, type AvatarAccount } from "@/components/ui/AccountAvatarPicture";
 import { EmptyState } from "@/components/ui/infloww";
+import { POPUP_Z, useHydrated, usePopupDismiss } from "@/hooks/usePopupDismiss";
 import {
   MONTHS, WEEKDAYS, employeeColours, fmtShiftTime, gmtOffset, type ShiftOccurrence, type ZonedDay,
 } from "@/lib/shifts";
@@ -61,6 +62,7 @@ export default function ShiftGrid({
   const [peek, setPeek] = useState<Peek | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPointer = useRef<string>("");
   const clearTimers = () => {
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
     if (leaveTimer.current) clearTimeout(leaveTimer.current);
@@ -89,7 +91,18 @@ export default function ShiftGrid({
       <button
         key={`${o.shift_id}-${o.occurrence_start}`}
         type="button"
-        onClick={() => { close(); onEdit(o); }}
+        onPointerDown={(e) => { lastPointer.current = e.pointerType; }}
+        onClick={(e) => {
+          const touch = lastPointer.current === "touch" || lastPointer.current === "pen";
+          lastPointer.current = "";
+          if (!inList && touch) {
+            clearTimers();
+            setPeek({ kind: "detail", o, anchor: e.currentTarget.getBoundingClientRect() });
+            return;
+          }
+          close();
+          onEdit(o);
+        }}
         onMouseEnter={inList ? undefined : (e) => {
           clearTimers();
           const anchor = e.currentTarget.getBoundingClientRect();
@@ -165,29 +178,33 @@ export default function ShiftGrid({
   }
 
   return (
-    <div role="grid" aria-label="Shift schedule"
-      className="max-h-[calc(100dvh-var(--chrome-top)-230px)] min-h-[264px] overflow-auto rounded border border-[#1a1a1a] [html[data-theme=light]_&]:border-border">
-      <div className="min-w-[720px]">
-        <div className={cn("sticky top-0 z-[3] h-16 shadow-[0_3px_4px_rgba(0,0,0,.07)]", B_TH)}>
-          <div role="row" className="flex h-full items-center pl-20">
-            {days.map((d) => (
-              <div key={d.date} role="columnheader" aria-label={dayLabel(d)}
-                className={cn("flex flex-1 flex-col items-start gap-1 pl-3.5", d.today ? "text-accent" : "text-fg")}>
-                <span className={cn("text-[10px] leading-[10px]", !d.today && "text-fg-dim")}>{d.ddd}</span>
-                <span className="text-[20px] font-medium leading-5">{d.dd}</span>
-              </div>
-            ))}
+    <div className="overflow-hidden rounded border border-[#1a1a1a] [html[data-theme=light]_&]:border-border">
+      <div className={cn("flex items-center justify-between px-4 py-1.5 border-b border-border", B_TH)}>
+        <button type="button" aria-label="Show previous week" onClick={onPrev}
+          className="grid h-6 w-6 place-items-center text-border-light hover:text-accent">
+          <ChevronLeft className="h-6 w-6" aria-hidden />
+        </button>
+        <button type="button" aria-label="Show next week" onClick={onNext}
+          className="grid h-6 w-6 place-items-center text-border-light hover:text-accent">
+          <ChevronRight className="h-6 w-6" aria-hidden />
+        </button>
+      </div>
+      <div role="grid" aria-label="Shift schedule"
+        className="max-h-[calc(100dvh-var(--chrome-top)-230px)] min-h-[264px] overflow-auto">
+        <div className="min-w-[720px]">
+          <div className={cn("sticky top-0 z-[3] h-16 shadow-[0_3px_4px_rgba(0,0,0,.07)]", B_TH)}>
+            <div role="row" className="flex h-full items-center pl-20">
+              {days.map((d) => (
+                <div key={d.date} role="columnheader" aria-label={dayLabel(d)}
+                  className={cn("flex flex-1 flex-col items-start gap-1 pl-3.5", d.today ? "text-accent" : "text-fg")}>
+                  <span className={cn("text-[10px] leading-[10px]", !d.today && "text-fg-dim")}>{d.ddd}</span>
+                  <span className="text-[20px] font-medium leading-5">{d.dd}</span>
+                </div>
+              ))}
+            </div>
           </div>
-          <button type="button" aria-label="Show previous week" onClick={onPrev}
-            className="absolute left-4 top-5 grid h-6 w-6 place-items-center text-border-light hover:text-accent">
-            <ChevronLeft className="h-6 w-6" aria-hidden />
-          </button>
-          <button type="button" aria-label="Show next week" onClick={onNext}
-            className="absolute right-4 top-5 grid h-6 w-6 place-items-center text-border-light hover:text-accent">
-            <ChevronRight className="h-6 w-6" aria-hidden />
-          </button>
+          {body}
         </div>
-        {body}
       </div>
       {peek && (
         <PeekPopover anchor={peek.anchor} onClose={close}
@@ -232,26 +249,18 @@ function PeekPopover({ anchor, label, onClose, onEnter, onLeave, children }: {
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(onClose);
-  useEffect(() => { closeRef.current = onClose; });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeRef.current(); };
-    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) closeRef.current(); };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("mousedown", onDown);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("mousedown", onDown);
-    };
-  }, []);
+  const hydrated = useHydrated();
+  usePopupDismiss(ref, true, onClose);
+  if (!hydrated) return null;
   const vw = typeof window === "undefined" ? 1440 : window.innerWidth;
   const vh = typeof window === "undefined" ? 900 : window.innerHeight;
-  const left = Math.max(8, Math.min(anchor.left, vw - 308));
+  const width = Math.min(300, Math.max(0, vw - 16));
+  const left = Math.max(8, Math.min(anchor.left, vw - width - 8));
   const below = anchor.bottom + 280 <= vh;
   return createPortal(
     <div ref={ref} role="dialog" aria-label={label} onMouseEnter={onEnter} onMouseLeave={onLeave}
-      style={{ left, ...(below ? { top: anchor.bottom + 4 } : { bottom: vh - anchor.top + 4 }) }}
-      className="fixed z-50 w-[300px] rounded-[10px] bg-[#1f1f1f] p-4 text-[14px] text-fg shadow-2xl [html[data-theme=light]_&]:bg-white">
+      style={{ left, width, ...(below ? { top: anchor.bottom + 4 } : { bottom: vh - anchor.top + 4 }) }}
+      className={cn("fixed rounded-[10px] bg-[#1f1f1f] p-4 text-[14px] text-fg shadow-2xl [html[data-theme=light]_&]:bg-white", POPUP_Z)}>
       {children}
     </div>,
     document.body,

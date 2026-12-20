@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useModalFocus } from "@/components/ui/ifModal";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import VaultPreviewMedia from "@/components/vault/VaultPreviewMedia";
 import { VaultDeleteButton } from "@/components/vault/VaultSelectionBar";
 import { VaultItemEditor } from "@/components/vault/VaultItemEditor";
@@ -67,6 +68,7 @@ export default function VaultItemModal({
   const step = useCallback((t: Tile) => leave(() => onStep(t)), [leave, onStep]);
   // A layer above (the full-screen player) takes this Escape for itself: nothing is discarded.
   useModalFocus(boxRef, keysOff ? onEscape : () => leave(onEscape));
+  useBodyScrollLock();
   const [more, setMore] = useState(false);
 
   useEffect(() => {

@@ -47,7 +47,7 @@ export default function MirrorFreshnessBanner() {
   };
 
   return (
-    <div role="alert" title={EXTRA_LABEL} className="rounded-lg bg-[rgba(255,161,95,.12)] px-4 py-3 text-[#ffa15f]">
+    <div role="alert" title={EXTRA_LABEL} className="rounded-lg bg-warn/15 px-4 py-3 text-warn">
       <div className="flex items-start gap-3">
         <TriangleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
         <div className="flex-1 text-[14px] leading-normal">
@@ -58,7 +58,7 @@ export default function MirrorFreshnessBanner() {
             to pick up OF&apos;s UI changes.
           </p>
         </div>
-        <button type="button" onClick={dismiss} className="shrink-0 text-[14px] text-[#ffa15f] hover:opacity-80">
+        <button type="button" onClick={dismiss} className="shrink-0 text-[14px] text-warn hover:opacity-80">
           Dismiss
         </button>
       </div>

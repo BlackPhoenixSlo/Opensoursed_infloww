@@ -20,7 +20,14 @@ vi.mock("@/contexts/ChatterContext", async (importOriginal) => ({
 }));
 vi.mock("@/lib/relay", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/relay")>();
-  return { ...mod, relay: { ...mod.relay, get: vi.fn(async () => ({})), post: vi.fn(async () => ({})) } };
+  return {
+    ...mod,
+    relay: {
+      ...mod.relay,
+      get: vi.fn(async () => ({ config: { enabled: false, text: "" } })),
+      post: vi.fn(async () => ({})),
+    },
+  };
 });
 
 let mockGranted: Set<string> | null = null;

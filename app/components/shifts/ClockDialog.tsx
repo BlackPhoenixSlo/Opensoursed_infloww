@@ -79,10 +79,10 @@ export default function ClockDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog.Root open onOpenChange={(o) => { if (!o) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className={`fixed inset-0 z-40 ${IF_MODAL_MASK}`} />
+        <Dialog.Overlay className={`fixed inset-0 z-50 ${IF_MODAL_MASK}`} />
         <Dialog.Content
           aria-describedby={undefined}
-          className={`fixed left-1/2 top-1/2 z-50 w-[416px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 ${IF_MODAL_BOX}`}
+          className={`fixed left-1/2 top-1/2 z-[51] w-[416px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 ${IF_MODAL_BOX}`}
         >
           <Dialog.Title className="px-6 pt-[22px] text-[16px] font-semibold">Clock in and out</Dialog.Title>
           <div className="p-6 text-[14px]">{body}</div>

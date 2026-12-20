@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { useRef } from "react";
 
+import { useModalFocus } from "@/components/ui/ifModal";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { pinnable, useAllChatFolders, usePinChatFolder } from "@/hooks/useChatFolders";
 import { MP } from "@/lib/messagesPro";
@@ -16,17 +18,20 @@ export function FolderPicker({
   const platform = useAccountPlatform(accountId);
   const rows = (all.data ?? []).filter(pinnable);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useModalFocus(panelRef, onClose);
+  useBodyScrollLock();
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40" onClick={onClose}>
       <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pin folders to chat sidebar"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={cn(MP.ours.FolderPicker.panel, "absolute flex flex-col bg-panel border-border shadow-xl")}
+        className={cn(MP.ours.FolderPicker.panel, "absolute flex flex-col bg-panel border-border shadow-xl outline-none")}
       >
         <div className="px-3 py-2 border-b border-border text-sm font-semibold">
           Pin folders to chat sidebar

@@ -1,14 +1,12 @@
 "use client";
 
 
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Lock, MoreHorizontal, Paperclip } from "lucide-react";
 
 import { IF_TABLE } from "@/components/ui/infloww";
 import type { MassMessageRow } from "@/hooks/useMassMessages";
 import { SM, SM_MASS_ACTIONS } from "@/components/growth/smartMessagesControls";
-import { MENU_ITEM, MENU_PANEL } from "@/components/ui/Menu";
+import { Menu } from "@/components/ui/Menu";
 import { proxyImage } from "@/lib/mediaUrl";
 import { fmtCents } from "@/lib/messageFormat";
 import { ofPlainText } from "@/lib/ofRichText";
@@ -62,7 +60,7 @@ export function MassMessageRowItem({
 
   return (
     <tr className={cn(IF_TABLE.row, (busy || m.isCanceled) && "opacity-60")}>
-      <td className={cn(IF_TABLE.td, "sticky left-0 bg-panel")}>
+      <td className={cn(IF_TABLE.td, "md:sticky md:left-0 bg-panel")}>
         {text
           ? <div className="truncate" title={text}>{text}</div>
           : <span className="text-fg-dim" title="This message contains only media">--</span>}
@@ -116,8 +114,21 @@ export function MassMessageRowItem({
       <td className={IF_TABLE.td}>{dash}</td>
       <td className={IF_TABLE.td}>{dash}</td>
       <td className={cn(IF_TABLE.td, "truncate")}>{accountLabel}</td>
-      <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight, "z-[1] bg-panel px-1 text-center")}>
-        <RowActionsMenu
+      <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight, IF_TABLE.unpinPhone, "md:z-[1] bg-panel px-1 text-center")}>
+        <Menu
+          align="right"
+          position="fixed"
+          panelClassName="w-36"
+          trigger={(p) => (
+            <button
+              type="button"
+              aria-label="Actions"
+              {...p}
+              className="inline-grid place-items-center w-6 h-6 rounded text-fg-dim hover:text-fg hover:bg-bg-elev-1"
+            >
+              <MoreHorizontal size={16} aria-hidden />
+            </button>
+          )}
           items={[
             {
               label: SM_MASS_ACTIONS.unsend.label,
@@ -139,77 +150,5 @@ export function MassMessageRowItem({
         />
       </td>
     </tr>
-  );
-}
-
-type RowAction = { label: string; onClick?: () => void; disabled: boolean; title: string };
-
-function RowActionsMenu({ items }: { items: RowAction[] }) {
-  const [pos, setPos] = useState<{ right: number; bottom: number } | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!pos) return;
-    const close = () => setPos(null);
-    const outside = (ev: MouseEvent) => {
-      const t = ev.target as Node;
-      if (!trigger.current?.contains(t) && !menu.current?.contains(t)) close();
-    };
-    const esc = (ev: KeyboardEvent) => { if (ev.key === "Escape") close(); };
-    document.addEventListener("mousedown", outside);
-    document.addEventListener("keydown", esc);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    return () => {
-      document.removeEventListener("mousedown", outside);
-      document.removeEventListener("keydown", esc);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-    };
-  }, [pos]);
-  return (
-    <>
-      <button
-        ref={trigger}
-        type="button"
-        aria-label="Actions"
-        aria-haspopup="menu"
-        aria-expanded={!!pos}
-        onClick={() => {
-          if (pos) return setPos(null);
-          const r = trigger.current!.getBoundingClientRect();
-          setPos({ right: window.innerWidth - r.right, bottom: window.innerHeight - r.top + 4 });
-        }}
-        className="inline-grid place-items-center w-6 h-6 rounded text-fg-dim hover:text-fg hover:bg-bg-elev-1"
-      >
-        <MoreHorizontal size={16} aria-hidden />
-      </button>
-      {pos && createPortal(
-        <div
-          ref={menu}
-          role="menu"
-          style={{ position: "fixed", right: pos.right, bottom: pos.bottom }}
-          className={cn(MENU_PANEL, "mt-0 w-36 z-[60]")}
-        >
-          {items.map((it) => (
-            <button
-              key={it.label}
-              type="button"
-              role="menuitem"
-              disabled={it.disabled}
-              title={it.title}
-              onClick={() => {
-                setPos(null);
-                it.onClick?.();
-              }}
-              className={cn(MENU_ITEM, it.disabled ? "text-fg-dim cursor-not-allowed opacity-60" : "hover:bg-bg-elev-1")}
-            >
-              {it.label}
-            </button>
-          ))}
-        </div>,
-        document.body,
-      )}
-    </>
   );
 }

@@ -77,7 +77,7 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
               id={`${id}-lang`}
               value={target}
               onChange={(e) => setTarget(e.target.value)}
-              className={cn(G.select, "w-full bg-transparent border-border")}
+              className={cn(G.select, "w-full bg-bg border-border")}
             >
               {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
             </select>

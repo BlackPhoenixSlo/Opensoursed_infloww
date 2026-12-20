@@ -1003,11 +1003,10 @@ describe("the tabs, filters and tooltips (ticket 59)", () => {
     expect(screen.getByRole("tablist").classList.contains("border-b")).toBe(false);
   });
 
-  it("leads the search, Source, Tag and Date created controls with their icons", async () => {
+  it("leads the search, Source and Tag controls with their icons", async () => {
     await mount();
     const controls = [
       screen.getByPlaceholderText("Search tracking link name"),
-      within(screen.getByRole("group", { name: "Date created" })).getByText("Date created"),
     ];
     for (const name of ["Source", "Tag"]) {
       const cb = screen.getByRole("combobox", { name });

@@ -1,10 +1,11 @@
 "use client";
 
 
-import { Fragment, memo, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient, type QueryCacheNotifyEvent } from "@tanstack/react-query";
 
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { useFan } from "@/hooks/useFan";
 import { useExitGhost } from "@/hooks/useExitGhost";
 import { useSwipe } from "@/hooks/useSwipe";
@@ -35,6 +36,7 @@ import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { useReorder } from "@/hooks/useReorder";
 import { useOutsideClose } from "@/components/ui/Menu";
 import { PartialCells } from "@/components/ui/PartialCells";
+import { useModalFocus } from "@/components/ui/ifModal";
 import { IfButton } from "@/components/ui/ifControls";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
@@ -224,20 +226,13 @@ export const FanDrawer = memo(function FanDrawer({
     });
   }, [fan, effectiveNickname, effectiveNotes, notesKnown, noteTemplate]);
 
-  // While the media lightbox is open it owns Esc: no listener here, so one Esc closes one layer
-  useEffect(() => {
-    if (!open || pinned || lightbox) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (window.matchMedia("(min-width: 1024px)").matches) return;
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose, pinned, lightbox]);
   const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
+  const onSlideOverEscape = useCallback(() => {
+    if (window.matchMedia?.("(min-width: 1024px)").matches) return;
+    onClose();
+  }, [onClose]);
   useSwipe(overlayRef, {
     enabled: open && !pinned && !lightbox, dir: "right", onSwipe: onClose, sheet: { panel: panelRef, backdrop: backdropRef },
   });
@@ -752,11 +747,12 @@ export const FanDrawer = memo(function FanDrawer({
       role={pinned ? undefined : "dialog"}
       aria-modal={pinned ? undefined : true}
       aria-label="Fan insights"
+      tabIndex={pinned ? undefined : -1}
       data-mp-pane={pinned ? "insights" : undefined}
       className={
         pinned
           ? cn(MP.panes.insights, PINNED_INSIGHTS)
-          : cn(MP.ours.FanDrawer.slideOver, MP.ours.FanDrawer.pullFill, "sheet-right bg-[var(--inf-insights,var(--color-panel))] border-[var(--inf-rule,var(--color-border))] shadow-2xl pointer-events-auto flex flex-col after:bg-[var(--inf-insights,var(--color-panel))]")
+          : cn(MP.ours.FanDrawer.slideOver, MP.ours.FanDrawer.pullFill, "sheet-right bg-[var(--inf-insights,var(--color-panel))] border-[var(--inf-rule,var(--color-border))] shadow-2xl pointer-events-auto flex flex-col outline-none after:bg-[var(--inf-insights,var(--color-panel))]")
       }
     >
         <InsightsHead uid={uid} tab={tab} setTab={setTab} blocks={blocks} onClose={onClose}
@@ -909,11 +905,24 @@ export const FanDrawer = memo(function FanDrawer({
   if (pinned) return panel;
   return (
     <div ref={overlayRef} className="absolute inset-0 z-30 flex pointer-events-none lg:hidden">
+      <FanDrawerSlideOverLocks panelRef={panelRef} onEscape={lightbox ? undefined : onSlideOverEscape} />
       <div ref={backdropRef} className="pop-backdrop flex-1 min-w-14 sm:min-w-0 bg-black/40 pointer-events-auto" onClick={onClose} />
       {panel}
     </div>
   );
 });
+
+function FanDrawerSlideOverLocks({
+  panelRef,
+  onEscape,
+}: {
+  panelRef: RefObject<HTMLElement | null>;
+  onEscape?: () => void;
+}) {
+  useModalFocus(panelRef, onEscape);
+  useBodyScrollLock();
+  return null;
+}
 
 // PUT /subscriptions/{id}: empty string clears the field on OF; X-Account-Id routes it to the right OFClient
 function writeOFCustomName(accountId: string, fanId: FanId, name: string) {

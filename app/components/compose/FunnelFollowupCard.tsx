@@ -81,7 +81,6 @@ export function FunnelFollowupCard({
           options={options}
           searchable={funnels.length > 5}
           disabled={disabled}
-          openUp
           onChange={(v) => onChange(v ? Number(v) : null)}
           renderValue={() => selected ? (
             <span className="flex min-w-0 items-center gap-2">

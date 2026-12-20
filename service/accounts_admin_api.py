@@ -670,20 +670,57 @@ def _roster_etag(out: dict[str, Any]) -> str:
             ]
             if nobody:
                 basis["nobody"] = nobody
+    if out.get("full_ai"):
+        basis["full_ai"] = out["full_ai"]
     return etag_wire.weak_etag(json.dumps(basis, sort_keys=True, separators=(",", ":")).encode("utf-8"))
 
 
 def _roster_answer(counts: dict[str, Any], grouped: dict[str, dict[str, Any]] | None = None,
                    watch: dict[str, dict[str, Any]] | None = None,
+                   full_ai: list[str] | None = None,
                    response: Response | None = None) -> dict[str, Any]:
     grouped = grouped or {}
-    out = {"counts": {aid: grouped[aid] if aid in grouped else _red(aid, c) for aid, c in counts.items()},
-           "now": int(_time_mod.time() * 1000)}
+    out: dict[str, Any] = {"counts": {aid: grouped[aid] if aid in grouped else _red(aid, c) for aid, c in counts.items()},
+                           "now": int(_time_mod.time() * 1000)}
     if watch is not None:
         out["watch"] = watch
+    if full_ai:
+        out["full_ai"] = full_ai
     if response is not None:
         response.headers["ETag"] = _roster_etag(out)
     return out
+
+
+async def _full_ai_active_ids(ids: list[str]) -> list[str]:
+    owned = cell_mode.owned_ids() if _CELLS else None
+    scoped = [a for a in ids if owned is None or a in owned]
+    if not scoped:
+        return []
+    try:
+        from datetime import datetime, timedelta
+        from sqlalchemy import select, text
+        from automation_registry import kind_family
+        from db.engine import get_session
+        from db.models import AutomationRule, Message
+        since = datetime.utcnow() - timedelta(hours=24)
+        async with get_session() as s:
+            enabled = (await s.execute(select(AutomationRule.account_id).distinct().where(
+                AutomationRule.account_id.in_(scoped),
+                AutomationRule.kind.in_(kind_family("full_ai_chat")),
+                AutomationRule.is_enabled.is_(True),
+            ))).scalars().all()
+            recent = (await s.execute(select(Message.account_id).distinct().where(
+                text("messages.direction = 'out'"),
+                text("messages.automation_kind = 'full_ai_chat'"),
+                Message.mass_run_id.is_(None),
+                Message.is_unsent.is_(False),
+                Message.created_at >= since,
+                Message.account_id.in_(scoped),
+            ))).scalars().all()
+        return sorted({str(a) for a in enabled} | {str(a) for a in recent})
+    except Exception:  # noqa: BLE001 — extra flag must not fail roster counts
+        log.warning("roster-counts: full_ai check failed", exc_info=True)
+        return []
 
 
 async def _watch(ids: list[str], principal: tuple[str, Any, list[str]] | None,
@@ -874,7 +911,8 @@ async def admin_accounts_roster_counts(
     pairs = await asyncio.gather(*[_served(a) for a in ids])
     counts = {aid: c for aid, c in pairs if c is not None}
     return _roster_answer(counts, await _group_counts(counts),
-                          await _watch(ids, principal, dead), response=response)
+                          await _watch(ids, principal, dead),
+                          await _full_ai_active_ids(ids), response=response)
 
 
 async def rewarm_roster_count(account_id: str) -> dict[str, int]:

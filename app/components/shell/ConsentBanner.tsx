@@ -22,7 +22,7 @@ export function ConsentBanner() {
     <div
       data-consent-banner
       role="alert"
-      className="mx-3 mb-2 h-10 px-3 rounded-lg bg-[rgba(255,161,95,.14)] flex items-center gap-2 text-sm text-warn"
+      className="mx-3 mb-2 h-10 px-3 rounded-lg bg-warn/15 flex items-center gap-2 text-sm text-warn"
     >
       <TriangleAlert aria-hidden className="w-4 h-4 shrink-0" />
       <span className="flex-1 min-w-0 truncate" title={pinned.map((n) => n.text).join("\n")}>

@@ -1,8 +1,11 @@
 "use client";
 
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { CircleDollarSign, Lock } from "lucide-react";
+
+import { useModalFocus } from "@/components/ui/ifModal";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 
 import { blurGroupClass, blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { HOVER_DELAY_MS, scrubCountdownSec, SCRUB_FRAMES, useHoverPreview } from "@/hooks/useHoverPreview";
@@ -355,18 +358,18 @@ export function VideoScrubThumb({
 
 export function MediaLightbox({ media, onClose }: { media: LightboxMedia; onClose: () => void }) {
   const [blurMode] = useBlurMode();
+  const boxRef = useRef<HTMLDivElement>(null);
+  useModalFocus(boxRef, onClose);
+  useBodyScrollLock();
   const mediaClass = cn("max-w-full max-h-full rounded-md", blurImageClass(blurMode === "constant" ? blurMode : "off"));
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
   return (
     <div
+      ref={boxRef}
       role="dialog"
       aria-modal="true"
       aria-label="Media"
-      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+      tabIndex={-1}
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 outline-none"
       onClick={onClose}
     >
       {media.isVideo ? (

@@ -34,7 +34,7 @@ import { onIdle } from "@/lib/idle";
 import { creatorCached, creatorOutcome, modelSwitchState, type OpenStart } from "@/lib/perfSpans";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useUnreadBadgeFreshness } from "@/hooks/useCreatorFreshness";
-import { useHeldRosterCounts } from "@/hooks/useRosterCounts";
+import { useFullAiAccounts, useHeldRosterCounts } from "@/hooks/useRosterCounts";
 import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useFanSpend } from "@/hooks/useFanSpend";
@@ -174,12 +174,17 @@ export function FanList({
   const [blurMode, setBlurMode] = useBlurMode();
   const [compactMedia, setCompactMedia] = useCompactMedia();
   const [storedSortMode, setSortMode] = useChatSortMode();
-  const [aiReplies, setAiReplies] = useState(false);
+  const [aiRepliesRequested, setAiRepliesRequested] = useState(false);
+  const fullAiAccounts = useFullAiAccounts();
   // Folder list + activity deferred so they don't compete with /chats + enrichWithUsers on cold load.
   const foldersReady = useDeferredMount(2500);
   // Pinned chat-folders (per single account). Unified mode hides them
   // because pinning is per-account on OF's side.
   const singleAcctId = scope.kind === "model" ? scope.accountId : null;
+  const aiScopeIds = useMemo(() => singleAcctId ? [singleAcctId] : accounts.map((a) => a.id), [singleAcctId, accounts]);
+  const hasFullAi = useMemo(() => aiScopeIds.some((id) => fullAiAccounts.has(id)), [aiScopeIds, fullAiAccounts]);
+  const aiReplies = aiRepliesRequested && hasFullAi;
+  useEffect(() => { if (!hasFullAi && aiRepliesRequested) setAiRepliesRequested(false); }, [hasFullAi, aiRepliesRequested]);
   const shownCreators = useInboxCreators();
   const inbox = useInboxGroup(shownCreators);
   const splitTargets = useMemo(() => singleAcctId === null ? agencyAccounts.map((a) => a.id) : [singleAcctId],
@@ -328,6 +333,7 @@ export function FanList({
   const qRef = useRef(q);
   qRef.current = q;
   const pickChip = useCallback((next: ActiveChip) => {
+    setAiRepliesRequested(false);
     if (next.kind === "builtin" && next.key === "unread") qRef.current.unreadClicked();
     setPicked(next);
   }, []);
@@ -862,16 +868,6 @@ export function FanList({
           onQueryChange={setQuery}
         />
         {actions?.(rowAccountIds)}
-        <div className="px-3 py-1">
-          <button type="button" aria-pressed={aiReplies}
-            className={cn("rounded-sm border border-border px-3 py-1.5 text-xs font-medium", aiReplies ? "bg-accent text-white border-accent" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
-            title="See threads most recently replied to by the AI bot"
-            onClick={() => {
-              if (!aiReplies) setPicks(null);
-              setAiReplies((prev) => !prev);
-            }}>AI replies</button>
-        </div>
-        <div hidden={aiReplies}>
         <FanListFilters
           showInboxSelector={shownCreators.length > 0 || (!chatterOnly && splitTargets.length > 0)}
           groupCount={inbox.groupCount}
@@ -912,9 +908,15 @@ export function FanList({
           pinnedFolders={pinnedFolders}
           hasLists={hasLists}
           chips={chips}
+          showAiReplies={hasFullAi}
+          aiRepliesActive={aiReplies}
+          onToggleAiReplies={() => {
+            if (!aiReplies) setPicks(null);
+            setAiRepliesRequested((prev) => !prev);
+          }}
           onOpenFolderPicker={() => setPickerOpen(true)}
         />
-        {picks && bulkBarUi && (
+        {!aiReplies && picks && bulkBarUi && (
           <bulkBarUi.FanListBulkBar
             picked={pickedRows}
             shownCount={sortedDisplayRows.length}
@@ -925,7 +927,6 @@ export function FanList({
             markChatsRead={markChatsRead}
           />
         )}
-        </div>
       </div>
       {splitTargets.length > 0 && (
         <SplitInbox
@@ -1061,7 +1062,7 @@ export function FanList({
         </div>
       </div>
       {aiReplies && <AiRepliesList
-        accountIds={singleAcctId ? [singleAcctId] : accounts.map((a) => a.id)}
+        accountIds={aiScopeIds}
         names={new Map(accounts.map((a) => [a.id, a.nickname || a.id]))}
         selected={selected}
         onSelect={selectRow}

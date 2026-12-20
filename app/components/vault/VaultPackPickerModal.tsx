@@ -447,7 +447,7 @@ export default function VaultPackPickerModal({
     <IfModal
       title={`Pack picker — ${category}`}
       width={1280}
-      className="h-[calc(100vh-32px)]"
+      className="h-[calc(var(--vvh,100dvh)-32px)]"
       onClose={onClose}
       keyboard={!dirty}
       footer={

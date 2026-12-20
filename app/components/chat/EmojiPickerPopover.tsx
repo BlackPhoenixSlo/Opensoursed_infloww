@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { loadFavourites } from "@/lib/emojiFavourites";
 import { cn } from "@/lib/utils";
 import { CATEGORIES } from "./emojiData";
@@ -21,6 +22,7 @@ function tabClass(active: boolean) {
 export function EmojiPickerPopover({
   anchorRef,
   containerRef,
+  panelRef,
   align,
   messagesPro,
   savedTab,
@@ -30,6 +32,7 @@ export function EmojiPickerPopover({
 }: {
   anchorRef: React.RefObject<HTMLButtonElement | null>;
   containerRef: React.RefObject<HTMLDivElement | null>;
+  panelRef: React.RefObject<HTMLDivElement | null>;
   align: "left" | "right";
   messagesPro?: boolean;
   savedTab: string | null;
@@ -37,6 +40,7 @@ export function EmojiPickerPopover({
   onInsert: (e: string) => void;
   onClose: () => void;
 }) {
+  const hydrated = useHydrated();
   const palette = useInflowwPalette();
   const [state, dispatch] = useReducer(
     emojiPickerReducer,
@@ -44,9 +48,9 @@ export function EmojiPickerPopover({
     (t) => ({ ...initialPickerState, ...(t ? { tab: t } : {}) }),
   );
   const { tab, search, recents, favourites } = state;
-  const popRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
+  usePortalOwner(panelRef, containerRef, true);
 
   useEffect(() => {
     onTabChange(tab);
@@ -58,17 +62,6 @@ export function EmojiPickerPopover({
     const unsub = subscribeRecents(() => dispatch({ type: "recentsRefreshed", recents: loadRecents() }));
     return () => { clearTimeout(t); unsub(); };
   }, [messagesPro]);
-
-  useEffect(() => {
-    const onClick = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (containerRef.current?.contains(t)) return;
-      if (popRef.current?.contains(t)) return;
-      onClose();
-    };
-    window.addEventListener("pointerdown", onClick);
-    return () => window.removeEventListener("pointerdown", onClick);
-  }, [containerRef, onClose]);
 
   useLayoutEffect(() => {
     const update = () => {
@@ -95,11 +88,11 @@ export function EmojiPickerPopover({
 
   const gridEmojis = tabEmojis(state);
 
-  if (!coords || typeof document === "undefined") return null;
+  if (!coords || !hydrated) return null;
 
   return createPortal(
     <div
-      ref={popRef}
+      ref={panelRef}
       data-emoji-popover
       style={{
         ...palette,
@@ -111,7 +104,8 @@ export function EmojiPickerPopover({
         maxHeight: coords.maxHeight,
       }}
       className={cn(
-        "z-[60] flex flex-col",
+        POPUP_Z,
+        "flex flex-col",
         "bg-panel border border-border rounded-xl shadow-lg",
         "w-96 max-w-[90vw]",
       )}

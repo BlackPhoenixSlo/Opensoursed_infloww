@@ -111,6 +111,9 @@ describe("mergeRosterCounts", () => {
       [{ counts: { "10": { unread: 1, owe_reply: 0 } }, watch: { "10": { state: "none", waiting_since: 3, no_chatter: true } } },
         { counts: {}, watch: { "10": { state: "none" } } }],
       { counts: { "10": { unread: 1, owe_reply: 0 } }, watch: { "10": { state: "none", waiting_since: 3, no_chatter: true } } }],
+    ["full_ai union sorted across Cells; absent stays absent",
+      [{ counts: {}, full_ai: ["20"] }, { counts: {} }, { counts: {}, full_ai: ["10", "20"] }],
+      { counts: {}, full_ai: ["10", "20"] }],
   ])("%s", (_n, parts, want) => expect(mergeRosterCounts(parts)).toEqual(want));
 });
 

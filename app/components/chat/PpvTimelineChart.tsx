@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { Image as ImageIcon, Music, Video } from "lucide-react";
 
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
+import { POPUP_Z, useHydrated } from "@/hooks/usePopupDismiss";
 import { fmtMoney, money } from "@/lib/format";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
@@ -57,12 +58,15 @@ export function PpvTimelineChart({
   onOpenMedia: (m: LightboxMedia) => void;
 }) {
   const [blurMode] = useBlurMode();
+  const hydrated = useHydrated();
   const scroller = useRef<HTMLDivElement>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
   const fromRight = useRef(0);
   const drag = useRef<{ x: number; left: number } | null>(null);
   const moved = useRef(false);
   const [perPage, setPerPage] = useState(() => lastPerPage);
-  const [tip, setTip] = useState<{ i: number; x: number; y: number } | null>(null);
+  const [tip, setTip] = useState<{ i: number; x: number; y: number; top: number } | null>(null);
+  const [tipPos, setTipPos] = useState<{ left: number; top: number } | null>(null);
   const empty = points.length === 0;
   useEffect(() => {
     const el = scroller.current;
@@ -87,6 +91,25 @@ export function PpvTimelineChart({
     const maxLeft = el.scrollWidth - el.clientWidth;
     if (maxLeft > 0) el.scrollLeft = Math.max(0, maxLeft - fromRight.current);
   }, [points.length, perPage]);
+
+  useLayoutEffect(() => {
+    if (!tip) {
+      setTipPos(null);
+      return;
+    }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const rect = tipRef.current?.getBoundingClientRect();
+    const w = rect && rect.width > 0 ? rect.width : 200;
+    const h = rect && rect.height > 0 ? rect.height : 48;
+    const half = w / 2;
+    const left = w >= vw - 16 ? vw / 2 : Math.max(8 + half, Math.min(tip.x, vw - 8 - half));
+    const fitsBelow = tip.y + h + 12 <= vh - 8;
+    const top = fitsBelow
+      ? Math.max(8, Math.min(tip.y, vh - h - 8))
+      : Math.max(8, tip.top - h - 12);
+    setTipPos((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
+  }, [tip]);
 
   const status = chartStatus({ empty, loading, failed, hasOlder });
   const prices = points.map((p) => p.priceCents);
@@ -172,7 +195,7 @@ export function PpvTimelineChart({
                 const price = currency ? fmtMoney(p.priceCents, currency) : "—";
                 const show = (el: HTMLElement) => {
                   const r = el.getBoundingClientRect();
-                  setTip({ i, x: r.left + r.width / 2, y: r.bottom });
+                  setTip({ i, x: r.left + r.width / 2, y: r.bottom, top: r.top });
                 };
                 const hide = () => setTip((t) => (t?.i === i ? null : t));
                 return (
@@ -226,9 +249,13 @@ export function PpvTimelineChart({
         ))}
       </ul>
       </div>}
-      {tip && tipPoint && createPortal(
-        <div role="tooltip" style={{ left: tip.x, top: tip.y }}
-             className={cn(MP.ours.FanDrawer.ppvChartTip, "pointer-events-none fixed z-50 flex flex-col bg-black/90 text-white shadow-lg")}>
+      {tip && tipPoint && hydrated && createPortal(
+        <div
+          ref={tipRef}
+          role="tooltip"
+          style={{ left: tipPos?.left ?? tip.x, top: tipPos?.top ?? tip.y }}
+          className={cn(MP.ours.FanDrawer.ppvChartTip, "pointer-events-none fixed flex flex-col border-border bg-panel text-fg shadow-lg", POPUP_Z)}
+        >
           <Counts counts={tipPoint.counts} />
           {tipPoint.text && <span className="line-clamp-2 break-words">{tipPoint.text}</span>}
         </div>,

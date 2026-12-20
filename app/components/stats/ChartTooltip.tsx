@@ -69,7 +69,7 @@ export function GuideBand({ cx, slot, top, bottom }: { cx: number; slot: number;
 export function GuideLine({ x, top, bottom }: { x: number; top: number; bottom: number }) {
   return (
     <line data-testid="chart-guide" x1={x} x2={x} y1={top} y2={bottom} strokeWidth={1} strokeDasharray="3 3"
-      style={{ stroke: "var(--color-border-strong, var(--color-border))" }} pointerEvents="none" />
+      style={{ stroke: "var(--color-border)" }} pointerEvents="none" />
   );
 }
 
@@ -84,7 +84,7 @@ export function ChartTooltip({
   return (
     <div
       role="tooltip"
-      className="pointer-events-none absolute z-20 whitespace-pre-line rounded-md border border-border-light bg-[#303033]/95 px-3 py-2 text-[12px] leading-5 text-white shadow-lg"
+      className="pointer-events-none absolute z-20 whitespace-pre-line rounded-md border border-border bg-panel px-3 py-2 text-[12px] leading-5 text-fg shadow-lg"
       style={{ left: pos.left, top: pos.top, maxWidth: Math.max(120, width - 16) }}
     >
       {children}

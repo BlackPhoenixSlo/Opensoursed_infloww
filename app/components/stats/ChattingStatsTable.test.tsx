@@ -345,4 +345,14 @@ describe("ChattingStatsTable", () => {
     expect(table.querySelector("thead")!.className).toContain("sticky");
     expect(table.querySelector("thead")!.className).toContain("top-0");
   });
+
+  it("gates Employee and Creators column pins to md: so phones keep horizontal space", async () => {
+    renderWithProviders(<ChattingStatsTable from={FROM} to={TO} />);
+    const table = await screen.findByRole("table");
+    const [empTh, creatorsTh] = Array.from(table.querySelectorAll("thead th"));
+    expect(empTh.className).toContain("md:sticky");
+    expect(empTh.className.split(/\s+/)).not.toContain("sticky");
+    expect(creatorsTh.className).toContain("md:sticky");
+    expect(creatorsTh.className.split(/\s+/)).not.toContain("sticky");
+  });
 });

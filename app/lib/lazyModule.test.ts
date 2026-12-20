@@ -1,4 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { createElement } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { lazyModule, loadReducer, preloadQuietly, useLazyModuleState, type LoadAction, type LoadState } from "./lazyModule";
@@ -73,6 +76,36 @@ describe("useLazyModuleState", () => {
       expect(load).toHaveBeenCalledTimes(2);
     } finally {
       process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("hydrates cleanly when the module is primed on the client before hydrateRoot", async () => {
+    const m = lazyModule(async () => ({ title: "Smart Messages" }));
+    function Page() {
+      const mod = useLazyModuleState(m, true, false).mod;
+      return mod ? createElement("h1", null, mod.title) : createElement("span", null, "loading");
+    }
+    const html = renderToString(createElement(Page));
+    expect(html).toContain("<span>loading</span>");
+
+    m.prime({ title: "Smart Messages" });
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+    const errors: unknown[] = [];
+    let root: ReturnType<typeof hydrateRoot> | undefined;
+    try {
+      await act(async () => {
+        root = hydrateRoot(container, createElement(Page), {
+          onRecoverableError: (err) => errors.push(err),
+        });
+      });
+      expect(errors).toEqual([]);
+      expect(container.querySelector("h1")?.textContent).toBe("Smart Messages");
+    } finally {
+      await act(async () => { root?.unmount(); });
+      container.remove();
     }
   });
 });

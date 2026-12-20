@@ -45,28 +45,30 @@ export function FanslyScheduled({ accountId }: { accountId: string }) {
       ) : rows.length === 0 ? (
         <EmptyState text="No scheduled posts" className="mt-16" />
       ) : (
-        <table className={IF_TABLE.table}>
-          <thead>
-            <tr>
-              <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, "w-[220px]")}>Scheduled for</th>
-              <th className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>Post</th>
-              <th className={cn(IF_TABLE.th, IF_TABLE.fixedRightHead)}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id} className={IF_TABLE.row}>
-                <td className={cn(IF_TABLE.td, "whitespace-nowrap")}>{when(r.publishDateTime)}</td>
-                <td className={cn(IF_TABLE.td, "max-w-0 truncate")} title={r.entity?.text || undefined}>
-                  {r.entity?.text || <span className="text-muted">No text</span>}
-                </td>
-                <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight)}>
-                  <IfButton variant="link" onClick={() => setConfirm(r)}>Cancel</IfButton>
-                </td>
+        <div className="overflow-x-auto">
+          <table className={IF_TABLE.table}>
+            <thead>
+              <tr>
+                <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, "w-[220px]")}>Scheduled for</th>
+                <th className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>Post</th>
+                <th className={cn(IF_TABLE.th, IF_TABLE.fixedRightHead, IF_TABLE.unpinPhone)}>Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className={IF_TABLE.row}>
+                  <td className={cn(IF_TABLE.td, "whitespace-nowrap")}>{when(r.publishDateTime)}</td>
+                  <td className={cn(IF_TABLE.td, "max-w-0 truncate")} title={r.entity?.text || undefined}>
+                    {r.entity?.text || <span className="text-muted">No text</span>}
+                  </td>
+                  <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight, IF_TABLE.unpinPhone)}>
+                    <IfButton variant="link" onClick={() => setConfirm(r)}>Cancel</IfButton>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {confirm && (
         <IfModal

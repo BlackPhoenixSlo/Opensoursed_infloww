@@ -1,10 +1,14 @@
 "use client";
 
 
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CheckSquare, LayoutGrid, List, ListFilter, RotateCw, Search } from "lucide-react";
 
-import { MENU_ITEM, MENU_PANEL, useOutsideClose } from "@/components/ui/Menu";
+import { MENU_ITEM, MENU_PANEL, menuKeys, useOutsideClose } from "@/components/ui/Menu";
 import { IfSelect, type IfOption } from "@/components/ui/infloww";
+import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
+import { anchorPanel } from "@/lib/anchorPanel";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 
@@ -33,8 +37,43 @@ const SEARCH_TYPES: IfOption[] = [
 export const TOOLBAR_BOX = "h-10 rounded-lg border border-border bg-bg";
 
 function SortBox({ sort, onSort, disabled }: { sort: MediaSort; onSort: (s: MediaSort) => void; disabled?: boolean }) {
-  const { open, setOpen, ref } = useOutsideClose();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const { open, setOpen, ref } = useOutsideClose({ extraRefs: [panelRef] });
+  const hydrated = useHydrated();
+  usePortalOwner(panelRef, ref, open);
+  const [style, setStyle] = useState<CSSProperties | null>(null);
   const direction = DIRECTIONS.find((d) => d.sort === sort)!.label;
+  useEffect(() => {
+    if (!open) return;
+    const onScroll = (ev: Event) => {
+      if (ev.target instanceof Node && panelRef.current?.contains(ev.target)) return;
+      setOpen(false);
+    };
+    const onResize = () => setOpen(false);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [open, setOpen]);
+  useLayoutEffect(() => {
+    if (!open || !ref.current || !panelRef.current) return;
+    const r = ref.current.getBoundingClientRect();
+    const vp = { width: window.innerWidth, height: window.innerHeight };
+    const pr = panelRef.current.getBoundingClientRect();
+    const panelW = Math.min(pr.width || 256, Math.max(0, vp.width - 16));
+    const panelH = pr.height || 180;
+    const coords = anchorPanel(r, { width: panelW, height: panelH }, vp, "right", 8);
+    setStyle({
+      top: coords.top,
+      bottom: coords.bottom,
+      left: coords.left,
+      right: coords.right,
+      maxWidth: "calc(100vw - 16px)",
+      maxHeight: Math.max(0, Math.min(vp.height - 16, coords.maxHeight)),
+    });
+  }, [open, ref]);
   const radio = (label: string, checked: boolean, onClick: () => void) => (
     <button
       key={label}
@@ -48,8 +87,27 @@ function SortBox({ sort, onSort, disabled }: { sort: MediaSort; onSort: (s: Medi
     </button>
   );
   const close = () => setOpen(false);
+  const panel = open ? (
+    <div
+      ref={panelRef}
+      role="menu"
+      style={style ?? { left: 8, top: 8, visibility: "hidden", maxWidth: "calc(100vw - 16px)" }}
+      onKeyDown={(e) => menuKeys(e, close, panelRef.current)}
+      className={cn(
+        MENU_PANEL,
+        "fixed mt-0 w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border-0 bg-[#1f1f1f] [html[data-theme=light]_&]:bg-white max-md:max-h-72",
+        POPUP_Z,
+      )}
+    >
+      {radio("All time", true, close)}
+      <div className="my-1 border-t border-border" />
+      {radio("Recent", true, close)}
+      <div className="my-1 border-t border-border" />
+      {DIRECTIONS.map((d) => radio(d.label, d.sort === sort, () => { onSort(d.sort); close(); }))}
+    </div>
+  ) : null;
   return (
-    <div ref={ref} className="relative shrink-0 md:ml-4">
+    <div ref={ref} className="relative shrink-0 md:ml-4" onKeyDown={(e) => open && menuKeys(e, close, panelRef.current)}>
       <button
         type="button"
         aria-haspopup="menu"
@@ -66,21 +124,7 @@ function SortBox({ sort, onSort, disabled }: { sort: MediaSort; onSort: (s: Medi
         <ListFilter size={16} aria-hidden className="text-fg-dim" />
       </button>
 
-      {open && (
-        <div
-          role="menu"
-          className={cn(
-            MENU_PANEL,
-            "right-0 top-full w-64 z-20 rounded-lg border-0 bg-[#1f1f1f] [html[data-theme=light]_&]:bg-white max-md:max-h-72 max-md:overflow-y-auto",
-          )}
-        >
-          {radio("All time", true, close)}
-          <div className="my-1 border-t border-border" />
-          {radio("Recent", true, close)}
-          <div className="my-1 border-t border-border" />
-          {DIRECTIONS.map((d) => radio(d.label, d.sort === sort, () => { onSort(d.sort); close(); }))}
-        </div>
-      )}
+      {panel && (hydrated ? createPortal(panel, document.body) : panel)}
     </div>
   );
 }
@@ -213,7 +257,7 @@ export default function VaultMediaToolbar({
               onClick={() => onView?.("grid")}
               className={cn(
                 "px-1.5 py-0.5 border border-border rounded-l disabled:opacity-50 disabled:cursor-not-allowed",
-                view === "grid" ? "bg-[#666] text-white" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
+                view === "grid" ? "bg-bg-elev-2 text-fg" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
               )}
             >
               <LayoutGrid size={16} aria-hidden />
@@ -227,7 +271,7 @@ export default function VaultMediaToolbar({
               onClick={() => onView?.("table")}
               className={cn(
                 "px-1.5 py-0.5 border border-l-0 border-border rounded-r disabled:opacity-50 disabled:cursor-not-allowed",
-                view === "table" ? "bg-[#666] text-white" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
+                view === "table" ? "bg-bg-elev-2 text-fg" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
               )}
             >
               <List size={16} aria-hidden />

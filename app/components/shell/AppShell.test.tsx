@@ -227,7 +227,7 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
         expect(screen.queryByRole("banner")).toBeNull();
         expect(container.querySelector("#app-sidebar")).toBeNull();
         expect(screen.queryByRole("button", { name: "Toggle sidebar" })).toBeNull();
-        expect(main().style.getPropertyValue("--shell-top")).toBe("0px");
+        expect(main().style.getPropertyValue("--shell-top")).toBe("calc(0px + var(--shadow-h, 0px) + var(--impersonate-h, 0px))");
         expect(main()).toHaveTextContent("page");
         expect(screen.getByTestId("clock-heartbeat")).toBeInTheDocument();
       });
@@ -389,7 +389,7 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
     render(<AppShell>page</AppShell>);
     expect(screen.getByRole("link", { name: "Inflowwww" })).toHaveAttribute("href", "/");
     expect(screen.getByText("Operational")).toBeInTheDocument();
-    expect(main()).toHaveClass("bg-bg", "rounded-tl-xl", "overflow-clip");
+    expect(main()).toHaveClass("bg-bg", "rounded-tl-2xl", "overflow-clip");
   });
 
   it("on / the toggle still collapses the docked sidebar", () => {

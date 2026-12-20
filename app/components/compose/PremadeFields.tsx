@@ -275,7 +275,7 @@ function AudienceChip({ id, active, label, onClick }: { id?: string; active: boo
   return (
     <button id={id} type="button" aria-pressed={active} onClick={onClick}
       className={cn("h-8 rounded-full border px-3 text-[13px] transition-colors",
-        active ? "border-[#3563ff]/30 bg-[#3563ff]/10 text-[#3563ff]" : "border-border text-fg-dim hover:border-accent hover:text-fg")}>
+        active ? "border-accent/30 bg-accent/10 text-accent-fg" : "border-border text-fg-dim hover:border-accent hover:text-fg")}>
       {label}
     </button>
   );

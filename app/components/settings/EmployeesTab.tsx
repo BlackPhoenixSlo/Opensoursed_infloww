@@ -326,7 +326,7 @@ export default function EmployeesTab() {
             title="Set role" />
         </td>
         <td className={TD}>
-          {e.is_active ? <span className="text-[#2ad4ac]">Activated</span> : <span className={GREY}>Deactivated</span>}
+          {e.is_active ? <span className="text-ok">Activated</span> : <span className={GREY}>Deactivated</span>}
         </td>
         <td className={cn(TD, XL_CELL, "truncate")}>{own ? "—" : groupName(e.group_id)}</td>
         <td className={cn(TD, "tabular-nums")}>
@@ -380,7 +380,7 @@ export default function EmployeesTab() {
         <td className={cn(TD, "text-[#2d74ff] truncate")}>{role}</td>
         <td className={TD}>
           <span className="inline-flex flex-wrap items-center gap-x-2">
-            <span className="text-[#F2994A]">Inactive</span>
+            <span className="text-warn">Inactive</span>
             <button type="button" className="text-[#1677ff] hover:opacity-80 disabled:opacity-50"
               disabled={resendM.isPending} onClick={() => resendM.mutate(i.token)}>
               Resend

@@ -910,7 +910,44 @@ async def case_watch_skips_dead_and_other_cells_creators():
             accounts_admin_api._roster_last.pop(a, None)
 
 
+async def case_roster_counts_report_full_ai_active_ids():
+    from datetime import datetime, timedelta
+    from db.engine import get_session
+    from db.models import Account, AutomationRule, Message
+
+    A, B, C = "fa-rule", "fa-msg", "fa-none"
+
+    class _User:
+        id = 77
+        account_ids = (A, B, C)
+
+    orig_user = server._get_request_user
+    server._get_request_user = lambda: _User()
+    now = datetime.utcnow()
+    try:
+        res0 = await accounts_admin_api.admin_accounts_roster_counts(_Resp())
+        assert "full_ai" not in res0, res0
+
+        async with get_session() as s:
+            for aid in (A, B, C):
+                s.add(Account(id=aid))
+            await s.flush()
+            s.add(AutomationRule(account_id=A, name="Full AI", kind="full_ai_chat",
+                                 trigger_json="{}", steps_json="[]", is_enabled=True))
+            s.add(Message(account_id=B, fan_id=101, message_id=99001, direction="out",
+                          automation_kind="full_ai_chat", is_unsent=False, created_at=now - timedelta(hours=1)))
+            s.add(Message(account_id=C, fan_id=102, message_id=99002, direction="out",
+                          automation_kind="full_ai_chat", is_unsent=False, created_at=now - timedelta(hours=30)))
+            await s.commit()
+
+        res1 = await accounts_admin_api.admin_accounts_roster_counts(_Resp())
+        assert res1.get("full_ai") == [B, A], res1
+    finally:
+        server._get_request_user = orig_user
+
+
 _harness.run(
+    case_roster_counts_report_full_ai_active_ids,
     case_watch_skips_dead_and_other_cells_creators,
     case_roster_counts_carry_watch_marks,
     case_invalidated_window_does_not_cache_roster_count,

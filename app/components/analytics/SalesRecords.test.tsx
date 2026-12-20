@@ -242,6 +242,7 @@ describe("SalesRecords", () => {
     expect(screen.getByRole("option", { name: "Unassigned sales only" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("combobox", { name: "Assigned" }));
 
+    fireEvent.click(screen.getByRole("button", { name: /^Date range/ }));
     fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2026-03-01" } });
     fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2026-03-31" } });
     await waitFor(() => expect(last().get("from")).toBe("2026-03-01T00:00:00.000Z"));
@@ -525,7 +526,7 @@ describe("SalesRecords", () => {
     const resetBtn = screen.getByRole("button", { name: "Reset" });
     const stickyBar = resetBtn.closest(".sticky");
     expect(stickyBar).not.toBeNull();
-    expect(stickyBar!.className).toContain("top-[var(--shell-top,0px)]");
+    expect(stickyBar!.className).toContain("top-[calc(var(--shell-top,0px)+var(--employee-tabs-h,0px))]");
     expect(stickyBar!.className).toContain("z-20");
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select sale 41" }));

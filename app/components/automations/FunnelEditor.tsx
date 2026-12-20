@@ -371,7 +371,7 @@ export function MassFunnelsTab({ accountId, frame = inlineFrame }: {
                         </span>
                         <span className="sm:hidden">
                           <Menu label={<MoreHorizontal className="h-4 w-4" aria-hidden />} ariaLabel={`More actions for ${f.name}`}
-                            align="right" items={ROW_ACTIONS.map((a) => ({ label: a, onClick: () => act(f, a),
+                            align="right" position="fixed" items={ROW_ACTIONS.map((a) => ({ label: a, onClick: () => act(f, a),
                               disabled: a === "Delete" && deleteM.isPending }))} />
                         </span>
                       </td>

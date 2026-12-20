@@ -73,7 +73,7 @@ export function ApiKeyToaster() {
 
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[70] flex flex-col gap-2 w-[min(32rem,calc(100vw-1.5rem))]">
+    <div className="fixed top-[calc(var(--chrome-top,0px)+8px)] left-1/2 -translate-x-1/2 z-[70] flex flex-col gap-2 w-[min(32rem,calc(100vw-1.5rem))]">
       {toasts.map((t) => (
         <div
           key={t.id}

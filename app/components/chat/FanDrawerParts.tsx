@@ -14,6 +14,7 @@ import { MENU, MENU_ITEM } from "./MenuParts";
 import { NOTES_TAB_BLOCKS, type InsightsBlockId } from "./insightsLayout";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { IfDateInput } from "@/components/ui/ifDateInput";
+import { menuKeys } from "@/components/ui/Menu";
 
 // Excluded fans still get welcomes / AI replies / manual 1:1s; only mass sends skip them.
 export function MassExcludeToggle({
@@ -112,12 +113,22 @@ export function InsightsHead({ uid, tab, setTab, blocks, onClose, addOpen, setAd
   blocks: { menu: { id: InsightsBlockId; on: boolean }[]; toggle: (id: InsightsBlockId) => void }; onClose: () => void;
   addOpen: boolean; setAddOpen: React.Dispatch<React.SetStateAction<boolean>>; addRef: React.RefObject<HTMLDivElement | null>;
 }) {
+  const addBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeAdd = () => {
+    setAddOpen(false);
+    addBtnRef.current?.focus();
+  };
   return (
     <header className={cn(MP.insights.head, MP.ours.FanDrawer.head, "flex items-center")}>
       <h2 className="flex-1 whitespace-nowrap leading-6">{TAB_TITLE[tab]}</h2>
       {action}
-      <div ref={addRef} className="relative shrink-0">
+      <div
+        ref={addRef}
+        className="relative shrink-0"
+        onKeyDown={(e) => addOpen && menuKeys(e, closeAdd, addRef.current)}
+      >
         <button
+          ref={addBtnRef}
           type="button"
           onClick={() => setAddOpen((o) => !o)}
           aria-expanded={addOpen}

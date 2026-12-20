@@ -10,6 +10,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { GroupPane } from "@/components/group/GroupPane";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { cachedOFUserQuery } from "@/hooks/useOFUser";
 import { cn } from "@/lib/utils";
 import { fanName } from "@/lib/fanName";
@@ -172,6 +173,12 @@ export default function GroupChatPage() {
 
   const full = slots.length >= GROUP_SLOT_CAP;
   const desktop = useIsDesktop();
+  const drawerRef = useRef<HTMLDetailsElement>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  usePopupDismiss(drawerRef, drawerOpen && !desktop, () => {
+    if (drawerRef.current) drawerRef.current.open = false;
+    setDrawerOpen(false);
+  });
   const gridCols =
     slots.length <= 1
       ? "grid-cols-1"
@@ -194,7 +201,7 @@ export default function GroupChatPage() {
 
   return (
     <div className="h-chat flex flex-col lg:grid lg:grid-cols-[300px_minmax(0,1fr)] overflow-hidden">
-      {!desktop && <details className="lg:hidden shrink-0 border-b border-border bg-panel group">
+      {!desktop && <details ref={drawerRef} onToggle={(e) => setDrawerOpen(e.currentTarget.open)} className="lg:hidden shrink-0 border-b border-border bg-panel group">
         <summary className="px-3 py-2 text-xs font-semibold cursor-pointer flex items-center justify-between gap-2 list-none [&::-webkit-details-marker]:hidden">
           <span className="flex items-center gap-1.5">
             <span className="text-fg-dim group-open:rotate-90 transition-transform inline-block">›</span>

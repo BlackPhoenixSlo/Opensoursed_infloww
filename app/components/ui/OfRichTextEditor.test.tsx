@@ -46,4 +46,20 @@ describe("OfRichTextEditor", () => {
     render(<OfRichTextEditor value="" onChange={() => {}} aria-label="t" toolbar={toolbar} />);
     expect(!!screen.queryByRole("toolbar", { name: "Text formatting" })).toBe(shown);
   });
+
+  it("clicking editor B's toolbar closes editor A's open size menu", () => {
+    render(
+      <>
+        <OfRichTextEditor value="" onChange={() => {}} aria-label="Editor A" />
+        <OfRichTextEditor value="" onChange={() => {}} aria-label="Editor B" />
+      </>,
+    );
+    const sizeBtns = screen.getAllByRole("button", { name: /Text size/ });
+    const boldBtns = screen.getAllByRole("button", { name: "Bold" });
+    fireEvent.click(sizeBtns[0]);
+    expect(screen.getByRole("menu", { name: "Text size" })).toBeInTheDocument();
+
+    fireEvent.pointerDown(boldBtns[1]);
+    expect(screen.queryByRole("menu", { name: "Text size" })).toBeNull();
+  });
 });

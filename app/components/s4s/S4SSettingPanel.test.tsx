@@ -92,7 +92,7 @@ describe("S4SSettingPanel", () => {
     expect(within(page).getByRole("heading", { name: "Primary post" })).toBeInTheDocument();
     expect(within(page).getByRole("button", { name: "Create post" })).toBeInTheDocument();
     expect(within(page).getByText("This post will be used for all Share for Share requests")).toBeInTheDocument();
-    expect(within(page).getByText("per day")).toHaveClass("text-[#ff7c71]");
+    expect(within(page).getByText("per day")).toHaveClass("text-err");
     expect(within(page).getByRole("combobox", { name: "Limit daily S4S" })).toHaveTextContent("1 Share for Share");
     expect(within(page).getByRole("switch", { name: "Take part in Share for Share" })).toHaveAttribute("aria-checked", "false");
     expect(within(page).getByRole("switch", { name: "Appear on Discover Creators" })).toHaveAttribute("aria-checked", "true");

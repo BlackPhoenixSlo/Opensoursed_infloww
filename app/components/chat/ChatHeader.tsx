@@ -67,6 +67,7 @@ export const ChatHeader = memo(function ChatHeader({
 }: ChatHeaderProps) {
   const accountLabel = useAccountLabel(accountId);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const avatarRef = useRef<HTMLDivElement | null>(null);
   const avatarMenuId = useId();
@@ -189,10 +190,13 @@ export const ChatHeader = memo(function ChatHeader({
               <Info aria-hidden className={MP.chatHeader.iconButtonIcon} />
             </button>
             <button
+              ref={actionsTriggerRef}
               type="button"
               onPointerEnter={() => preloadQuietly(chatActionsMenuMod)}
               onFocus={() => preloadQuietly(chatActionsMenuMod)}
               onClick={() => setActionsOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={actionsOpen}
               className={cn(MP.ours.ChatHeader.rightIcon, MP.chatHeader.kebab, "grid place-items-center", RIGHT_ICON_COLOUR)}
               title="More actions"
               aria-label="More actions"
@@ -284,6 +288,7 @@ export const ChatHeader = memo(function ChatHeader({
             fanId={fanId}
             chat={chat}
             onClosed={() => setActionsOpen(false)}
+            triggerRef={actionsTriggerRef}
             muted={mute.muted}
             mutePending={mute.pending}
             onToggleMute={mute.toggle}

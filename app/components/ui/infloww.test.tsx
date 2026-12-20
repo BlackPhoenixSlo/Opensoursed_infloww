@@ -554,11 +554,14 @@ describe("HbPager", () => {
     const onSize = vi.fn();
     render(<HbPager total={1} noun="creators" page={1} size={10} onPage={() => {}} onSize={onSize} />);
     const per = screen.getByRole("combobox", { name: "Per page" });
+    per.getBoundingClientRect = () => ({ top: 700, bottom: 728, left: 100, right: 160, width: 60, height: 28, x: 100, y: 700, toJSON: () => ({}) }) as DOMRect;
     expect(per).toHaveTextContent("10");
     await userEvent.click(per);
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["10", "20", "50"]);
-    expect(screen.getByRole("listbox").parentElement).toHaveClass("bottom-full");
-    expect(screen.getByRole("listbox").parentElement).not.toHaveClass("top-full");
+    const panel = screen.getByRole("listbox").parentElement!;
+    expect(panel).toHaveClass("fixed");
+    expect(panel).toHaveAttribute("data-side", "top");
+    expect(panel.style.bottom).not.toBe("");
     await userEvent.click(screen.getByRole("option", { name: "20" }));
     expect(onSize).toHaveBeenCalledWith(20);
   });
@@ -575,9 +578,9 @@ describe("tables and body", () => {
     expect(IF_TABLE.fixedRight).toContain("w-[100px]");
   });
 
-  it("IfBody is padding 16px 24px", () => {
+  it("IfBody is padding 16px 24px 24px", () => {
     render(<IfBody>b</IfBody>);
-    expect(screen.getByText("b")).toHaveClass("px-6", "py-4");
+    expect(screen.getByText("b")).toHaveClass("px-6", "pt-4", "pb-6");
   });
 });
 

@@ -96,6 +96,21 @@ describe("TimeZoneLabel", () => {
     await waitFor(() => expect(label()).toHaveTextContent("UTC+08:00"));
     expect(appliedCalls()).toHaveLength(2);
   });
+
+  it("clicking the InfoTip inside TimeZoneLabel shows the tip without navigating the Link", () => {
+    const onLinkClick = vi.fn();
+    renderWithProviders(
+      <ScopeProvider>
+        <div onClick={onLinkClick}><TimeZoneLabel /></div>
+      </ScopeProvider>,
+    );
+    const info = screen.getByRole("img", { name: "The regular time zone you selected in Settings" });
+    const ev = new MouseEvent("click", { bubbles: true, cancelable: true });
+    fireEvent(info, ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(onLinkClick).not.toHaveBeenCalled();
+    expect(screen.getByRole("tooltip")).toHaveTextContent("The regular time zone you selected in Settings");
+  });
 });
 
 function ShortcutHost() {

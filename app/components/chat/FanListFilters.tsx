@@ -2,7 +2,7 @@
 
 
 import { useCallback, useState, useTransition, type CSSProperties } from "react";
-import { ChevronDown, ListFilter, Lock, Mail, Pencil, RotateCw, Settings } from "lucide-react";
+import { ChevronDown, ListFilter, Lock, Mail, RotateCw, Settings } from "lucide-react";
 import type { BlurMode } from "@/hooks/useBlurMode";
 import type { ChatFolder } from "@/hooks/useChatFolders";
 import type { ChatSortMode } from "@/hooks/useChatSortMode";
@@ -85,7 +85,8 @@ export function FanListFilters({
   pinnedFolders, hasLists, onOpenFolderPicker,
   showInboxSelector, groupCount, group, groupCustom = false, groupLocked = false, onGroupChange,
   inboxModels, onModelGroupChange, onOpenSplitInbox,
-  fetching, onRefresh, sortMode, onSortModeChange, oldestAllowed = false, chips, ...gear
+  fetching, onRefresh, sortMode, onSortModeChange, oldestAllowed = false, chips,
+  showAiReplies = false, aiRepliesActive = false, onToggleAiReplies, ...gear
 }: {
   active: ActiveChip;
   onActiveChange: (next: ActiveChip) => void;
@@ -111,10 +112,14 @@ export function FanListFilters({
   fetching: boolean;
   onRefresh: () => void;
   chips: FanListChipSet;
+  showAiReplies?: boolean;
+  aiRepliesActive?: boolean;
+  onToggleAiReplies?: () => void;
 } & SortChoice & GearSettings) {
   const [chipPending, startChipTransition] = useTransition();
   const [pendingChip, setPendingChip] = useState<ActiveChip | null>(null);
   const pending = chipPending ? pendingChip : null;
+  const shownActive: ActiveChip | null = aiRepliesActive ? null : active;
   const pickChip = useCallback((next: ActiveChip) => {
     setPendingChip(next);
     startChipTransition(() => onActiveChange(next));
@@ -134,19 +139,8 @@ export function FanListFilters({
             onOpenSettings={onOpenSplitInbox}
           />
         )}
-        <GearMenu {...gear} />
+        <GearMenu {...gear} onPinLists={hasLists ? onOpenFolderPicker : undefined} />
         <SortControl sortMode={sortMode} onSortModeChange={onSortModeChange} oldestAllowed={oldestAllowed} />
-        {hasLists && (
-          <button
-            type="button"
-            onClick={onOpenFolderPicker}
-            className={cn(ICON_BUTTON, ICON_IDLE)}
-            title={PIN_LISTS}
-            aria-label={PIN_LISTS}
-          >
-            <Pencil className={G.gearIcon} />
-          </button>
-        )}
         <div className="flex-1" />
         <div className={cn(G.sort, "flex items-center text-fg-dim")}>
           <button
@@ -164,13 +158,17 @@ export function FanListFilters({
       </div>
       <div role="group" aria-label="Fan List filters" className={cn(G.chips, O.rowPull, "flex items-center")}>
         <div className={CHIP_SCROLLER}>
-          <BuiltinChip filter="all" active={active} pending={pending} onActiveChange={pickChip}>All</BuiltinChip>
+          <BuiltinChip filter="all" active={shownActive} pending={pending} onActiveChange={pickChip}>All</BuiltinChip>
+          <BuiltinChip
+            filter="owe-reply" active={shownActive} pending={pending} onActiveChange={pickChip} count={oweReplyCount} amber
+            title={extraTitle("Owe reply", "Chats where the fan sent the last message and we haven't replied")}
+          >Owe reply</BuiltinChip>
           {chips.priority && (
-            <BuiltinChip filter="priority" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Priority</BuiltinChip>
+            <BuiltinChip filter="priority" active={shownActive} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Priority</BuiltinChip>
           )}
           {unreadAgeSources && deadCreators ? (
             <UnreadChipWithAge
-              active={active}
+              active={shownActive}
               pending={pending}
               onActiveChange={pickChip}
               count={unreadCount}
@@ -178,24 +176,20 @@ export function FanListFilters({
               deadCreators={deadCreators}
             />
           ) : (
-            <BuiltinChip filter="unread" active={active} pending={pending} onActiveChange={pickChip} count={unreadCount} age={unreadAge}>Unread</BuiltinChip>
+            <BuiltinChip filter="unread" active={shownActive} pending={pending} onActiveChange={pickChip} count={unreadCount} age={unreadAge}>Unread</BuiltinChip>
           )}
           {chips.who_tipped && (
-            <BuiltinChip filter="who_tipped" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>With Tips</BuiltinChip>
+            <BuiltinChip filter="who_tipped" active={shownActive} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>With Tips</BuiltinChip>
           )}
-          <BuiltinChip
-            filter="owe-reply" active={active} pending={pending} onActiveChange={pickChip} count={oweReplyCount} amber
-            title={extraTitle("Owe reply", "Chats where the fan sent the last message and we haven't replied")}
-          >Owe reply</BuiltinChip>
           {chips.pinned && (
-            <BuiltinChip filter="pinned" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Pinned</BuiltinChip>
+            <BuiltinChip filter="pinned" active={shownActive} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Pinned</BuiltinChip>
           )}
           {chips.unread_tips && (
-            <BuiltinChip filter="unread_tips" active={active} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Unread with tips</BuiltinChip>
+            <BuiltinChip filter="unread_tips" active={shownActive} pending={pending} onActiveChange={pickChip} activeCount={activeCount}>Unread with tips</BuiltinChip>
           )}
           {pinnedFolders.map((f) => {
             const id = String(f.id);
-            const isActive = active.kind === "folder" && active.listId === id;
+            const isActive = shownActive?.kind === "folder" && shownActive.listId === id;
             return (
               <FilterChip
                 key={id}
@@ -209,6 +203,13 @@ export function FanListFilters({
               </FilterChip>
             );
           })}
+          {showAiReplies && (
+            <FilterChip
+              active={aiRepliesActive}
+              onClick={() => onToggleAiReplies?.()}
+              title="See threads most recently replied to by the AI bot"
+            >AI replies</FilterChip>
+          )}
         </div>
       </div>
       {elsewhereUnread > 0 && (
@@ -235,6 +236,7 @@ function InboxSelector({
   onOpenSettings: (() => void) | null;
 }) {
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
+  if (open && locked) setOpen(false);
   const label = custom ? "Custom" : group == null ? "All inboxes" : `Inbox ${group}`;
   return (
     <div ref={ref} className="relative flex-1">
@@ -340,8 +342,8 @@ function InboxMenu({
 function GearMenu({
   markingAll, hasUnread, onMarkAllRead,
   keepDrawerOpen, onKeepDrawerOpenChange, blurMode, onBlurModeChange,
-  compactMedia, onCompactMediaChange, onSelectChats, onPreloadSelectChats,
-}: GearSettings) {
+  compactMedia, onCompactMediaChange, onSelectChats, onPreloadSelectChats, onPinLists,
+}: GearSettings & { onPinLists?: () => void }) {
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
   return (
     <div ref={ref} className="md:relative">
@@ -379,6 +381,12 @@ function GearMenu({
             <span className="w-4 text-center">☑</span>
             <span>Select chats</span>
           </button>
+          {onPinLists && (
+            <button type="button" onClick={() => { setOpen(false); onPinLists(); }} className={MENU_ITEM}>
+              <span className="w-4 text-center">✎</span>
+              <span>{PIN_LISTS}</span>
+            </button>
+          )}
           <MenuDivider />
           <label className={SETTINGS_ROW}>
             <input
@@ -433,7 +441,8 @@ function SortControl({ sortMode, onSortModeChange, oldestAllowed }: SortChoice) 
     <span aria-hidden className="w-4 shrink-0 text-center">{sortMode === key ? "✓" : ""}</span>
   );
   return (
-    <div ref={ref}>
+    <div ref={ref} className={cn(O.sortWrap, "flex min-w-0 items-center")}>
+      <span aria-hidden data-testid="sort-label" className={cn(O.sortLabel, "hidden sm:block min-w-0 truncate text-fg-dim")}>{SORT_ORDERS[sortMode].label}</span>
       <button
         type="button"
         {...triggerProps}
@@ -492,7 +501,7 @@ function SortControl({ sortMode, onSortModeChange, oldestAllowed }: SortChoice) 
 function UnreadChipWithAge({
   active, pending, onActiveChange, count, sources, deadCreators,
 }: {
-  active: ActiveChip;
+  active: ActiveChip | null;
   pending: ActiveChip | null;
   onActiveChange: (next: ActiveChip) => void;
   count: number;
@@ -507,7 +516,7 @@ function BuiltinChip({
   filter, active, pending, onActiveChange, count, activeCount, title, amber, age, children,
 }: {
   filter: BuiltinFilter;
-  active: ActiveChip;
+  active: ActiveChip | null;
   pending: ActiveChip | null;
   onActiveChange: (next: ActiveChip) => void;
   count?: number;
@@ -517,7 +526,7 @@ function BuiltinChip({
   age?: ChipAge | null;
   children: React.ReactNode;
 }) {
-  const isActive = active.kind === "builtin" && active.key === filter;
+  const isActive = active?.kind === "builtin" && active.key === filter;
   return (
     <FilterChip
       active={isActive}

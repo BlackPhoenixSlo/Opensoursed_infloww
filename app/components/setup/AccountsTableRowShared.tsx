@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { HB_TABLE } from "@/components/ui/infloww";
 import { menuKeys, useOutsideClose } from "@/components/ui/Menu";
 import { ROW_LINK_TITLE as ROW_LINK } from "@/components/setup/addCreatorMeta";
+import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import type { DraftCreator } from "@/lib/creatorProfiles";
 import { cn } from "@/lib/utils";
@@ -19,7 +20,8 @@ const FILL = cn(
 );
 export const ACT = cn("inline-flex h-7 w-7 items-center justify-center rounded-md", FILL);
 export const MENU_BOX = cn(
-  "fixed z-50 w-max min-w-48 rounded-lg border border-white/[.09] bg-panel p-1 shadow-lg",
+  "fixed w-max min-w-48 rounded-lg border border-white/[.09] bg-panel p-1 shadow-lg",
+  POPUP_Z,
   "[html[data-theme=light]_&]:border-black/[.09]",
 );
 const MENU_W = 192;
@@ -44,8 +46,14 @@ export function RowActionMenu({ label, menuLabel, estHeight, children }: {
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const { open, setOpen, ref: triggerRef } = useOutsideClose<HTMLButtonElement>(panelRef);
+  const hydrated = useHydrated();
+  usePortalOwner(panelRef, triggerRef, open);
   const [at, setAt] = useState<PopoverCoords | null>(null);
   const close = useCallback(() => setOpen(false), [setOpen]);
+  const closeRefocus = useCallback(() => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  }, [setOpen, triggerRef]);
 
   useEffect(() => {
     if (!open) return;
@@ -74,11 +82,12 @@ export function RowActionMenu({ label, menuLabel, estHeight, children }: {
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={toggle}
+        onKeyDown={(e) => open && menuKeys(e, closeRefocus, panelRef.current)}
         className={ACT}
       >
         <EllipsisVertical className="h-4 w-4" aria-hidden />
       </button>
-      {open && at && createPortal(
+      {open && at && hydrated && createPortal(
         <div
           ref={panelRef}
           role="menu"
@@ -86,7 +95,7 @@ export function RowActionMenu({ label, menuLabel, estHeight, children }: {
           data-side={at.top === undefined ? "top" : "bottom"}
           className={cn(MENU_BOX, "overflow-y-auto")}
           style={at}
-          onKeyDown={(e) => menuKeys(e, () => { close(); triggerRef.current?.focus(); })}
+          onKeyDown={(e) => menuKeys(e, closeRefocus, panelRef.current)}
         >
           {children(close)}
         </div>,

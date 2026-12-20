@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 
 vi.mock("./IfConfirmModal", () => { throw new Error("chunk 404"); });
 
@@ -21,5 +21,13 @@ describe("IfConfirmHost with the modal chunk failing", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+
+  it("focusCancel chunk-fail fallback uses bg-panel border-border instead of undefined bg-surface", async () => {
+    render(<IfConfirmHost />);
+    act(() => { void ifConfirm("Delete?", { focusCancel: true }); });
+    const dialog = await screen.findByRole("dialog", { name: "Confirm" });
+    expect(dialog).toHaveClass("bg-panel", "border", "border-border");
+    expect(dialog).not.toHaveClass("bg-surface");
   });
 });

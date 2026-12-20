@@ -17,7 +17,7 @@ const DEFAULTS: TimeTrackingBlob = { enabled: false, auto_clock_out_minutes: 10,
 
 type Draft = { enabled: boolean; minutes: string; clock_in_reminder: boolean; role_ids: string[] };
 
-const CHECKBOX = "h-4 w-4 accent-[var(--accent)] cursor-pointer disabled:cursor-default";
+const CHECKBOX = "h-4 w-4 accent-accent cursor-pointer disabled:cursor-default";
 
 const minutesText = (stored: unknown) => (typeof stored === "number" ? String(stored) : "");
 

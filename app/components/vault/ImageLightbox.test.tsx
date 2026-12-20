@@ -40,4 +40,11 @@ describe("ImageLightbox over a queue's IfModal", () => {
     await userEvent.keyboard("{Escape}");
     expect(onModalClose).toHaveBeenCalledTimes(1);
   });
+
+  it("locks body scroll while open and restores it on unmount", () => {
+    const { unmount } = render(<ImageLightbox accountId="acct-1" mediaId={7} onClose={vi.fn()} />);
+    expect(document.body.style.overflowY).toBe("hidden");
+    unmount();
+    expect(document.body.style.overflowY).toBe("");
+  });
 });

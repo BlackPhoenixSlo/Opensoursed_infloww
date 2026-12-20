@@ -124,7 +124,14 @@ describe("useManagerControl", () => {
     expect(fireEvent.keyDown(sel, { key: "ArrowDown" })).toBe(false);
     expect(screen.getByRole("status")).toHaveTextContent("Read-only for now");
     sel.blur();
-    expect(fireEvent.mouseDown(sel)).toBe(false);
+    const seen = vi.fn();
+    document.addEventListener("mousedown", seen);
+    try {
+      expect(fireEvent.mouseDown(sel)).toBe(false);
+      expect(seen).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("mousedown", seen);
+    }
     expect(sel).toHaveFocus();
     expect(sel).toHaveValue("a");
   });

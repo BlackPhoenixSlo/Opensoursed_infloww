@@ -83,6 +83,7 @@ export interface TimedMessagePopoverProps {
 export function TimedMessagePopover(props: TimedMessagePopoverProps) {
   const { disabled } = props;
   const { open, setOpen, rootRef } = usePopover();
+  if (open && disabled) setOpen(false);
   const id = useId();
   const mod = useLazyModule(panelMod, open);
   const preload = () => preloadQuietly(panelMod);

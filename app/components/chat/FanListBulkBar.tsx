@@ -152,6 +152,7 @@ function AddToLists({ accountId, disabled, onPick }: {
   onPick: (listId: string, name: string) => void;
 }) {
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
+  if (open && disabled) setOpen(false);
   const foldersQ = useAllChatFolders(accountId);
   const lists = (foldersQ.data ?? []).filter((f) => f.canAddUsers);
   return (

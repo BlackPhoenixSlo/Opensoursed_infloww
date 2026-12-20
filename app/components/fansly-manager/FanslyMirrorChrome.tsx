@@ -28,9 +28,9 @@ function Chrome({ label, children }: { label: string; children: React.ReactNode 
         <h1 className="text-base font-medium text-fg truncate">{label}</h1>
         {live.length > 0 && <IfCreatorSelect accounts={live} value={shown} onChange={pickCreator} searchable />}
       </div>
-      {pick.kind === "standIn" && <StandInHint accountId={pick.accountId} />}
-      <div style={{ ["--shell-top" as string]: "calc(var(--chrome-top) + 48px)" }}>
-        {pick.kind === "loading" ? <div className="p-4"><TableSkeleton rows={6} /></div> : pick.kind === "none" && !failed ? <NoCreators className="h-chat" /> : children}
+      <div style={{ ["--shell-top" as string]: "calc(var(--chrome-top) + 48px)" }} className="flex flex-col h-chat">
+        {pick.kind === "standIn" && <StandInHint accountId={pick.accountId} />}
+        {pick.kind === "loading" ? <div className="p-4"><TableSkeleton rows={6} /></div> : pick.kind === "none" && !failed ? <NoCreators className="flex-1 min-h-0" /> : children}
       </div>
     </div>
   );

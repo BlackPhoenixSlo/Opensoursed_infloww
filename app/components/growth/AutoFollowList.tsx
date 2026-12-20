@@ -112,7 +112,7 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
   return (
     <div className="space-y-4 p-4 md:pb-24">
       <p className="hidden text-[14px] text-fg-dim md:block">Automatically follow fans whose subscriptions have expired</p>
-      <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#b8981a15] px-3 py-2 text-[12px] text-[#b8991a]">
+      <div className="flex flex-wrap items-center gap-1 rounded-lg bg-warn/10 px-3 py-2 text-[12px] text-warn">
         <StickyNote aria-hidden className="h-4 w-4 shrink-0" />
         <span>
           {followBackNote(platform)}

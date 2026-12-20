@@ -40,6 +40,7 @@ export interface RosterCountsResp {
   counts: Record<string, RosterCount>;
   now?: number;
   watch?: Record<string, CreatorWatch>;
+  full_ai?: string[];
 }
 
 // sinceOf: when the read behind each answered count started; a +1 received before it is already in that count.
@@ -53,6 +54,7 @@ const startedAt = (counts: Record<string, RosterCount> | undefined, since: numbe
 const EMPTY: Record<string, RosterCount> = {};
 const NO_WATCH: Record<string, CreatorWatch> = {};
 const EMPTY_MISSING: string[] = [];
+const EMPTY_FULL_AI: ReadonlySet<string> = new Set();
 
 function sameCounts(a: Record<string, RosterCount>, b: Record<string, RosterCount>): boolean {
   const ka = Object.keys(a);
@@ -129,21 +131,11 @@ export function useRosterCounts(): Record<string, RosterCount> {
   }, [counts, slots, bumps, bumpSince, reachable]);
 }
 
-export function useHeldRosterCounts(): Record<string, RosterCount> {
-  const q = useQuery<RosterCountsCache>({ queryKey: rosterCountsKey(usePrincipalId()), enabled: false });
-  return q.data?.value.counts ?? EMPTY;
-}
-
-export function useRosterCountsRead() {
-  const user = useOptionalUser()?.user;
-  const chatter = useOptionalChatter()?.chatter;
-  const principalId = usePrincipalId();
-  const qc = useQueryClient();
-
+function rosterCountsQueryOptions(qc: QueryClient, principalId: string) {
   const queryKey = rosterCountsKey(principalId);
-  const q = useQuery<RosterCountsCache>({
+  return {
     queryKey,
-    queryFn: async () => {
+    queryFn: async (): Promise<RosterCountsCache> => {
       const path = "/admin/accounts/roster-counts";
       const started = ++fetchSeq;
       const since = Date.now();
@@ -168,12 +160,37 @@ export function useRosterCountsRead() {
         && sameKeys(prev.sinceOf, value?.counts ?? EMPTY)
         && sameCounts(prev.value.counts, value?.counts ?? EMPTY)
         && sameWatch(prev.value.watch, prev.value.now, value?.watch, value?.now)
+        && sameMissing(prev.value.full_ai ?? EMPTY_MISSING, value?.full_ai ?? EMPTY_MISSING)
         && sameMissing(prev.missing, missing)
       ) {
         return prev;
       }
       return { value, missing, started, sinceOf: startedAt(value?.counts, since) };
     },
+  };
+}
+
+export function useHeldRosterCounts(): Record<string, RosterCount> {
+  const qc = useQueryClient();
+  const q = useQuery<RosterCountsCache>({ ...rosterCountsQueryOptions(qc, usePrincipalId()), enabled: false });
+  return q.data?.value.counts ?? EMPTY;
+}
+
+export function useFullAiAccounts(): ReadonlySet<string> {
+  const qc = useQueryClient();
+  const q = useQuery<RosterCountsCache>({ ...rosterCountsQueryOptions(qc, usePrincipalId()), enabled: false });
+  const list = q.data?.value.full_ai;
+  return useMemo(() => list?.length ? new Set(list) : EMPTY_FULL_AI, [list]);
+}
+
+export function useRosterCountsRead() {
+  const user = useOptionalUser()?.user;
+  const chatter = useOptionalChatter()?.chatter;
+  const principalId = usePrincipalId();
+  const qc = useQueryClient();
+
+  const q = useQuery<RosterCountsCache>({
+    ...rosterCountsQueryOptions(qc, principalId),
     enabled: !!user || !!chatter,
     // eslint-disable-next-line local/no-fixed-polling -- owner 2026-12-06: fixed 30 s baseline; the Relay serves it from held data, no OF call
     refetchInterval: ROSTER_POLL_MS,

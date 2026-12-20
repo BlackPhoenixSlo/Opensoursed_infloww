@@ -23,12 +23,13 @@
  * :invalid (CSS only, the button is not disabled).
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { useUser } from "@/contexts/UserContext";
 import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
+import { POPUP_Z, usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { useRootAttr } from "@/hooks/useRootAttr";
 import { useInNativeShell } from "@/lib/nativeShell";
 import { SITE_URL } from "@/lib/site";
@@ -65,6 +66,12 @@ export default function Landing({ next }: { next?: string } = {}) {
   const [showPw, setShowPw] = useState(false);
   const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
   const [deactivated, setDeactivated] = useState<string | null>(null);
+  const forgotRef = useRef<HTMLDetailsElement>(null);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  usePopupDismiss(forgotRef, forgotOpen, () => {
+    if (forgotRef.current) forgotRef.current.open = false;
+    setForgotOpen(false);
+  });
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -224,7 +231,7 @@ export default function Landing({ next }: { next?: string } = {}) {
           </p>
         </>
       ) : (
-        <div className="my-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 text-base">
+        <div className="relative my-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 text-base">
           {/* Their "Remember me" box. The app always remembers you (service/auth.py: a session lasts until 30 days
               without use), so this is a picture of a ticked box, not a form control (as web/src/login.njk). */}
           <p className="flex items-center gap-3">
@@ -236,9 +243,9 @@ export default function Landing({ next }: { next?: string } = {}) {
             <span>Remember me <span className="text-sm text-white/[0.62]">(always)</span></span>
           </p>
           {/* Their "Forgot password?" link. The app has no reset flow (service/auth.py keeps no email). */}
-          <details className="relative">
+          <details ref={forgotRef} onToggle={(e) => setForgotOpen(e.currentTarget.open)}>
             <summary className={`${LINK} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>Forgot password?</summary>
-            <p className="absolute right-0 z-10 mt-2 w-64 rounded-xl bg-[#1f1f1f] p-4 text-sm text-white/85 shadow-lg ring-1 ring-white/10">
+            <p className={`absolute right-0 ${POPUP_Z} mt-2 w-64 max-w-[calc(100vw-2.5rem)] rounded-xl bg-[#1f1f1f] p-4 text-sm text-white/85 shadow-lg ring-1 ring-white/10`}>
               There is no reset link. The app keeps no email address to send one to.
             </p>
           </details>

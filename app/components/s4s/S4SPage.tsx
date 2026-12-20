@@ -22,8 +22,8 @@ export default function S4SPage({ title, section }: { title: string; section: S4
   const showUtc = (section === "requests" || section === "schedule") && !chatterOnly;
   return (
     <div className="flex min-h-full flex-col">
-      <InflowwPageHeader title={title} extra={showUtc ? <span className="hidden text-[14px] text-[#999] md:inline">{UTC_NOTE}</span> : undefined} />
-      {showUtc && <p className="border-b border-border px-6 py-2 text-[12px] text-[#999] md:hidden">{UTC_NOTE}</p>}
+      <InflowwPageHeader title={title} extra={showUtc ? <span className="hidden text-[14px] text-muted md:inline">{UTC_NOTE}</span> : undefined} />
+      {showUtc && <p className="border-b border-border px-6 py-2 text-[12px] text-muted md:hidden">{UTC_NOTE}</p>}
       {chatterOnly
         ? <p className="px-6 py-4 text-sm text-fg-dim">Only the agency owner manages Share for Share.</p>
         : <OwnerBody section={section} />}

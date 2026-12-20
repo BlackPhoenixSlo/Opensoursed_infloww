@@ -25,6 +25,7 @@ import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
 import { amberTitle, type AmberCircle } from "./amberCircle";
 import { CreatorList, MarkDot } from "./CreatorList";
 import { circleTitle, type RedCircle } from "./redCircle";
+import { TabCloseIcon } from "./TabCloseIcon";
 import { OweMiniBadge, UnreadMiniBadge } from "./UnreadMiniBadge";
 import { useCreatorTabs, useShownCreatorTabs, type CreatorSort, type CreatorTabsStore } from "./useCreatorTabs";
 import { chatTogglesInSettings } from "@/lib/chatToggles";
@@ -300,11 +301,11 @@ const CreatorTab = memo(function CreatorTab({
           twoRows && O.rowTab,
           layout.tab,
           active
-            ? "bg-accent/15 border-accent/55 text-fg"
+            ? "bg-[var(--inf-tab-on,var(--color-panel))] border-transparent text-fg"
             : "border-transparent text-fg hover:bg-[var(--inf-tab,var(--color-panel))]",
           pending && "bg-accent/5",
-          (active || dropMark) && "inset-shadow-accent",
-          dropMark ? DROP_MARK[dropMark] : active && G.tabActive,
+          dropMark && "inset-shadow-accent",
+          dropMark && DROP_MARK[dropMark],
           dragging && "opacity-40",
         )}
       >
@@ -360,13 +361,12 @@ const CreatorTab = memo(function CreatorTab({
           title="Close this tab (reopen from +)"
           className={cn(
             G.close,
-            "flex-none grid place-items-center bg-[var(--inf-tab-close,var(--color-muted))] text-[var(--inf-tab-close-x,var(--color-bg))] hover:brightness-125",
+            "flex-none grid place-items-center hover:brightness-125",
             layout.close,
           )}
         >
-          <span aria-hidden>✕</span>
+          <TabCloseIcon />
         </button>
-        {!active && <span aria-hidden className={cn(G.sep, "absolute bg-[var(--inf-rule,var(--color-border))]")} />}
       </div>
     </OpenInNewWindowMenu>
   );

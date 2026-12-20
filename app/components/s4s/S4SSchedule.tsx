@@ -20,10 +20,10 @@ const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 export const STATUS: Record<S4SDisplayStatus, { text: string; color: string }> = {
   "Will be posted shortly": { text: "Will be posted shortly", color: "text-accent" },
-  "In progress": { text: "In progress", color: "text-[#ffa15f]" },
-  Completed: { text: "Complete", color: "text-[#2ad4ac]" },
-  Canceled: { text: "Cancelled", color: "text-[#ff7c71]" },
-  Failed: { text: "Failed", color: "text-[#ff7c71]" },
+  "In progress": { text: "In progress", color: "text-warn" },
+  Completed: { text: "Complete", color: "text-ok" },
+  Canceled: { text: "Cancelled", color: "text-err" },
+  Failed: { text: "Failed", color: "text-err" },
 };
 
 const utcMonthStart = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
@@ -69,7 +69,7 @@ export default function S4SSchedule({ profile, profileId, unavailable, livePosti
         <h2 className="text-[16px] font-medium text-fg">Scheduled S4S</h2>
         <p className="mt-1 text-[14px] text-accent">{utcDate(pickedDate)}</p>
         {livePosting === false && (
-          <p role="status" className="mt-1 text-[12px] text-[#999]">{BANNER} <ExtraTag /></p>
+          <p role="status" className="mt-1 text-[12px] text-muted">{BANNER} <ExtraTag /></p>
         )}
         {unavailable && (
           <p role="alert" className="mt-4 text-[14px] text-err">
@@ -107,7 +107,7 @@ function Tile({ figure, caption }: { figure: string; caption: string }) {
   return (
     <div className="rounded-lg bg-[#2f2f2f] p-4 [html[data-theme=light]_&]:bg-bg-elev-2">
       <div className="text-[24px] font-bold text-fg">{figure}</div>
-      <div className="mt-4 text-[12px] text-[#999]">{caption}</div>
+      <div className="mt-4 text-[12px] text-muted">{caption}</div>
     </div>
   );
 }
@@ -191,8 +191,8 @@ function SlotRow({ slot: s }: { slot: S4SSlot }) {
           </span>
         </div>
         <div className="mt-1 flex items-start justify-between gap-3">
-          <span className="truncate text-[12px] font-medium text-[#999]">{`@${s.partner.username} · by ${s.own.display_name}`}</span>
-          <span className="max-w-[240px] text-right text-[12px] text-[#666]">
+          <span className="truncate text-[12px] font-medium text-muted">{`@${s.partner.username} · by ${s.own.display_name}`}</span>
+          <span className="max-w-[240px] text-right text-[12px] text-fg-dim">
             {detailOf(s)}
             {cancellable && (
               <button type="button" title={EXTRA_LABEL} disabled={busy} onClick={() => setConfirm(true)}
@@ -201,7 +201,7 @@ function SlotRow({ slot: s }: { slot: S4SSlot }) {
           </span>
         </div>
         {s.partner_issue && (
-          <p className="mt-1 text-[12px] text-[#ff7c71]">{`Partner's post: ${s.partner_issue.replace(/_/g, " ")}`}</p>
+          <p className="mt-1 text-[12px] text-err">{`Partner's post: ${s.partner_issue.replace(/_/g, " ")}`}</p>
         )}
         {error && <p role="alert" className="mt-1 text-[12px] text-err">{error}</p>}
       </div>

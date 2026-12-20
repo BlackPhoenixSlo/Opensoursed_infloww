@@ -335,7 +335,7 @@ export default function SalesRecords() {
 
   return (
     <div className="space-y-4">
-      <div className="sticky top-[var(--shell-top,0px)] z-20 bg-bg py-2 space-y-2">
+      <div className="sticky top-[calc(var(--shell-top,0px)+var(--employee-tabs-h,0px))] z-20 bg-bg py-2 space-y-2">
         <div className="flex items-start justify-between gap-4 max-sm:flex-wrap">
           <div className="flex flex-wrap items-center gap-2">
             <IfSelect aria-label="Creator tag" value={tag} onChange={set("tag")} searchable className="w-[140px]"

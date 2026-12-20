@@ -177,9 +177,9 @@ function Chrome({ children }: { children: React.ReactNode }) {
   return (
     <div className="ofm flex flex-col" data-testid="of-manager-chrome">
       <style>{PALETTE}</style>
-      <div className="h-12 shrink-0 flex items-center justify-between px-6 bg-[var(--ofm-nav)] border-b border-[var(--ofm-line)] box-border">
+      <div className="h-12 shrink-0 flex items-center justify-between px-6 max-sm:px-3 bg-[var(--ofm-nav)] border-b border-[var(--ofm-line)] box-border">
         <div className="flex items-center min-w-0 select-none">
-          <h1 className="text-base font-medium text-fg truncate">{title}</h1>
+          <h1 className="text-base font-semibold text-fg truncate">{title}</h1>
           {accounts.length > 0 && (
             <ScopeSelect accounts={accounts} onPicked={() => setViewKey((k) => k + 1)} className="ml-3 lg:hidden" />
           )}
@@ -191,7 +191,7 @@ function Chrome({ children }: { children: React.ReactNode }) {
           )}
         </div>
         {viewTools && (
-          <div className="shrink-0 flex items-center gap-6">
+          <div className="shrink-0 flex items-center gap-6 max-sm:gap-2">
             {insights && !desktop && (
               <InflowwPalette className="contents">
                 <TemplatePicker accountId={insights.accountId} onPick={pick} messagesPro />

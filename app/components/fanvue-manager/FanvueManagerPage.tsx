@@ -92,8 +92,10 @@ function CreatorPage({ pageKey, title, hub }: { pageKey: InventoryKey; title: st
   const allowLegacyChat = (fixtures || rosterSettled) && candidates.length === 1;
   const creator = useMemo(() => account && { accountId: account.id, account, allowLegacyChat }, [account, allowLegacyChat]);
 
+  const fill = pageKey === "/messages";
+
   return (
-    <div className={PAGE_SHELL}>
+    <div className={fill ? "flex h-[calc(var(--vvh,100dvh)-var(--shell-top,56px))] flex-col bg-bg" : PAGE_SHELL}>
       <InflowwPageHeader
         title={title}
         className="h-auto min-h-12 flex-wrap gap-y-2 py-2 max-lg:px-4"
@@ -108,7 +110,7 @@ function CreatorPage({ pageKey, title, hub }: { pageKey: InventoryKey; title: st
       {hub && <HubBackLink hub={hub} />}
       {creator ? (
         <FanvueCreatorProvider key={creator.accountId} value={creator}>
-          <RelinkGate accountId={creator.accountId}><Body /></RelinkGate>
+          <RelinkGate accountId={creator.accountId} fill={fill}><Body /></RelinkGate>
         </FanvueCreatorProvider>
       ) : (fixtures || loaded) && (anyDead ? <ReconnectState /> : (
         <EmptyState kind="creator" className="mt-24" text={accountId ? "This Fanvue creator is unavailable." : "No Fanvue creator is connected."} action={<ManageCreators />} />
@@ -165,12 +167,12 @@ function useRelink(accountId: string): boolean {
   return useSyncExternalStore(subscribe, snapshot, () => false);
 }
 
-function RelinkGate({ accountId, children }: { accountId: string; children: ReactNode }) {
+function RelinkGate({ accountId, fill, children }: { accountId: string; fill?: boolean; children: ReactNode }) {
   const relink = useRelink(accountId);
   return (
     <>
       {relink && <ReconnectState />}
-      <div hidden={relink}>{children}</div>
+      <div hidden={relink} className={relink || !fill ? undefined : "flex min-h-0 flex-1 flex-col"}>{children}</div>
     </>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import type { MP } from "@/lib/messagesPro";
 import type { OFMessage } from "@/lib/relay";
@@ -35,35 +36,31 @@ export function PinnedPopoverBody({
     });
   }, [pinned]);
 
-  useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (ref.current?.contains(target)) return;
-      const el = target as HTMLElement;
-      if (el.closest && el.closest("[data-composer-area]")) return;
-      if (el.closest && el.closest("[data-chat-row]")) return;
-      onClose();
-    };
-    const t = setTimeout(() => {
-      document.addEventListener("pointerdown", onDocClick);
-    }, 0);
-    return () => {
-      clearTimeout(t);
-      document.removeEventListener("pointerdown", onDocClick);
-    };
-  }, [onClose]);
+  usePopupDismiss(ref, ordered.length > 0, onClose, {
+    isInside: (target) => {
+      if (!(target instanceof Element)) return false;
+      return !!(
+        target.closest("[data-pinned-trigger]") ||
+        target.closest("[data-composer-area]") ||
+        target.closest("[data-chat-row]")
+      );
+    },
+  });
 
   useEffect(() => {
+    const clampTop = (raw: number) => {
+      const maxTop = Math.max(8, window.innerHeight - 160);
+      return Math.max(8, Math.min(raw, maxTop));
+    };
     const measure = () => {
       const rows = document.querySelectorAll<HTMLElement>("[data-chat-row]");
       const anchor = rows[2] ?? rows[rows.length - 1];
       if (!anchor) {
-        setTopPx(FALLBACK_TOP_PX);
+        setTopPx(clampTop(FALLBACK_TOP_PX));
         return;
       }
       const rect = anchor.getBoundingClientRect();
-      setTopPx(Math.round(rect.bottom));
+      setTopPx(clampTop(Math.round(rect.bottom)));
     };
     measure();
     const t = setTimeout(measure, 80);
@@ -81,7 +78,7 @@ export function PinnedPopoverBody({
       ref={ref}
       style={{ top: topPx }}
       className={cn(
-        paneClass, ours.overlay, "fixed z-30",
+        paneClass, ours.overlay, "fixed z-50",
         "bg-panel border-border shadow-2xl",
         "flex flex-col overflow-hidden",
       )}

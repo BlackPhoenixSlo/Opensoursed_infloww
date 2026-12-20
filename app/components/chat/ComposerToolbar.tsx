@@ -1,11 +1,12 @@
 "use client";
 
 
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useRef, useState, type ReactNode } from "react";
 import { Briefcase, CalendarDays, CircleDollarSign, Image as ImageIcon, Languages, SkipForward } from "lucide-react";
 
 import { MP } from "@/lib/messagesPro";
 import { UPLOAD_ACCEPT } from "@/hooks/useComposerUploads";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { preloadQuietly } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
 import { richTextEditorMod, vaultPickerMod } from "./chatChunks";
@@ -274,16 +275,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
 export function usePopover() {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("pointerdown", onDown);
-    return () => window.removeEventListener("pointerdown", onDown);
-  }, [open]);
-
+  const close = useCallback(() => setOpen(false), []);
+  usePopupDismiss(rootRef, open, close);
   return { open, setOpen, rootRef };
 }
 

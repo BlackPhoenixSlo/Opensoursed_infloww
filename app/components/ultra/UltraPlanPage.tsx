@@ -43,7 +43,7 @@ export default function UltraPlanPage({ planId }: { planId: string }) {
             <PlanSteps state={state} dispatch={dispatch}
               className={cn(actions.length > 1 ? BAR_PAD_TWO : actions.length === 1 && BAR_PAD_ONE)} />
             {actions.length > 0 && (
-              <div className="sticky bottom-0 -mx-3 flex flex-col gap-2 border-t border-border bg-bg px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:mx-0 sm:flex-row sm:justify-end sm:px-0">
+              <div className="sticky bottom-0 z-20 -mx-3 flex flex-col gap-2 border-t border-border bg-bg px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:mx-0 sm:flex-row sm:justify-end sm:px-0">
                 {actions.map((b) => (
                   <IfButton key={b.kind} variant={b.primary ? "primary" : "default"} size="lg" className="w-full sm:w-auto"
                     disabled={!b.enabled} onClick={() => void act(b.kind)}>

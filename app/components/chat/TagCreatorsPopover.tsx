@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 
+import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { cn } from "@/lib/utils";
 import { relay, toChoice, type TaggedCreatorChoice, type TaggedFriendUsersResp } from "@/lib/relay";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
@@ -15,7 +16,7 @@ const PAGE = 20;
 const DEBOUNCE_MS = 250;
 
 export function TagCreatorsPopover({
-  accountId, selected, onChange, messagesPro, rootRef, buttonRef, onClose,
+  accountId, selected, onChange, messagesPro, rootRef, buttonRef, panelRef, onClose,
 }: {
   accountId: string | null;
   selected: TaggedCreatorChoice[];
@@ -23,33 +24,24 @@ export function TagCreatorsPopover({
   messagesPro?: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
   buttonRef: RefObject<HTMLButtonElement | null>;
+  panelRef: RefObject<HTMLDivElement | null>;
   onClose: () => void;
 }) {
+  const hydrated = useHydrated();
   const palette = useInflowwPalette();
   const [staged, setStaged] = useState<TaggedCreatorChoice[]>(() => selected);
   const picks = messagesPro ? staged : selected;
   const setPicks = messagesPro ? setStaged : onChange;
   const [rawSearch, setRawSearch] = useState("");
   const [debounced, setDebounced] = useState("");
-  const popRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
+  usePortalOwner(panelRef, rootRef, true);
 
   useEffect(() => {
     const id = window.setTimeout(() => setDebounced(rawSearch.trim()), DEBOUNCE_MS);
     return () => window.clearTimeout(id);
   }, [rawSearch]);
-
-  useEffect(() => {
-    const onClick = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (rootRef.current?.contains(t)) return;
-      if (popRef.current?.contains(t)) return;
-      onClose();
-    };
-    document.addEventListener("pointerdown", onClick);
-    return () => document.removeEventListener("pointerdown", onClick);
-  }, [rootRef, onClose]);
 
   useLayoutEffect(() => {
     const update = () => {
@@ -96,11 +88,11 @@ export function TagCreatorsPopover({
     else setPicks([...picks, c]);
   }
 
-  if (!coords || typeof document === "undefined") return null;
+  if (!coords || !hydrated) return null;
 
   return createPortal(
     <div
-      ref={popRef}
+      ref={panelRef}
       style={{
         ...palette,
         position: "fixed",
@@ -111,7 +103,7 @@ export function TagCreatorsPopover({
       }}
       role={messagesPro ? "region" : undefined}
       aria-label={messagesPro ? "Tag other Creators" : undefined}
-      className="w-80 overflow-hidden flex flex-col bg-panel border border-border rounded-lg shadow-xl z-[60]"
+      className={cn("w-80 max-w-[calc(100vw-16px)] overflow-hidden flex flex-col bg-panel border border-border rounded-lg shadow-xl", POPUP_Z)}
     >
       {messagesPro && <div className={POP_HEAD}>Tag other Creators</div>}
       <div className="px-3 py-2 border-b border-border">

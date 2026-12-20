@@ -40,12 +40,10 @@ const EXPECTED = {
   creatorTabs: {
     strip: "gap-0",
     tab: "gap-2 h-9 pl-1.5 pr-2.5 basis-55 min-w-24 rounded-t-[9px] border border-b-0",
-    sep: "right-0 top-2.5 bottom-2.5 w-px",
-    tabActive: "inset-shadow-[0_2px_0]",
     avatar: "size-6.5 rounded-md text-[11px] font-extrabold",
     name: "text-[13px] font-bold leading-4",
     badge: "min-w-5.5 h-3.5 px-1 rounded-full text-[10px] leading-none font-bold",
-    close: "size-3.5 ml-0.5 rounded-full text-[8px] font-bold leading-none",
+    close: "size-3 ml-1.25 rounded-full",
     empty: "px-2.5 text-[12px]",
   },
   fanTabs: {
@@ -53,7 +51,8 @@ const EXPECTED = {
     strip: "gap-0.75 ml-1",
     tab: "gap-1.5 h-6 pl-3.5 pr-2.5 w-42 max-w-47.5 text-[13px] font-semibold leading-none [clip-path:polygon(10px_0,calc(100%-10px)_0,100%_100%,0_100%)] rounded-t-lg",
     dot: "size-1.75 rounded-full",
-    close: "size-3.5 rounded-full text-[8px] font-bold leading-none",
+    close: "size-3 rounded-full",
+    closeActive: "size-3.5 rounded-full",
   },
   fanList: {
     head: "h-13 pl-2.75 pr-3 gap-3 border-b",

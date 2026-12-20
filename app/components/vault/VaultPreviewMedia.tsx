@@ -55,7 +55,7 @@ function VaultInlineVideo({ media, accountId, poster, h }: { media: VaultMedia; 
       />
       {canSwitch && ready && <VideoQualityButton label={label} alternateLabel={alternateLabel} onToggle={toggle} />}
       {!ready && (
-        <div role="status" aria-label="Loading video" className="absolute inset-0 grid place-items-center bg-black text-fg-dim">
+        <div role="status" aria-label="Loading video" className="absolute inset-0 grid place-items-center bg-black text-white/70">
           <Loader2 size={24} className="animate-spin" aria-hidden />
         </div>
       )}
@@ -100,7 +100,7 @@ function VaultAudioPreview({
 }) {
   const src = proxyImage(m.files?.full?.url, accountId, m.id);
   return (
-    <div className="w-full rounded-lg bg-black px-3 py-4 grid gap-2 justify-items-center text-fg-dim">
+    <div className="w-full rounded-lg bg-black px-3 py-4 grid gap-2 justify-items-center text-white/70">
       <span className="text-2xl leading-none" aria-hidden>🎤</span>
       <audio src={src || undefined} controls preload="none" className="w-full" />
     </div>

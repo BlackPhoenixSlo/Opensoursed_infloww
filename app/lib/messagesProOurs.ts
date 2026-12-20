@@ -27,8 +27,8 @@ export const OURS = {
     twoRowStrip: "py-1 gap-y-0.5",
   },
   CreatorList: {
-    add: "size-8 ml-1 rounded-md",
-    addIcon: "size-6",
+    add: "h-8 ml-1 px-1.5 gap-1.5 rounded-md text-[13px] font-semibold",
+    addIcon: "size-5",
     tab: "self-stretch mt-1.5 ml-1 pl-5 pr-3 rounded-t-xl text-[16px]",
     tabPick: "gap-2.5",
     tabIcon: "size-5.5",
@@ -63,7 +63,7 @@ export const OURS = {
     creatorAvatarInitial: "text-[8px] font-extrabold",
   },
   OpenInNewWindowMenu: {
-    place: "mt-1 z-30",
+    place: "mt-1 z-30 max-w-[calc(100vw-16px)]",
   },
   FanListButtons: {
     panel: "inset-x-4 top-12.5 max-h-[min(30rem,calc(var(--vvh)-16rem))]",
@@ -76,6 +76,8 @@ export const OURS = {
     sortMenuPlace: "left-2.75 mt-1 z-50",
     gear: "border min-w-9 min-h-9 md:min-w-0 md:min-h-0",
     sortButton: "rounded-md min-w-9 min-h-9 md:min-w-0 md:min-h-0",
+    sortWrap: "gap-2",
+    sortLabel: "text-[14px]",
     rowPull: "-mt-2",
     chipScroller: "gap-2.5 pt-2 pr-2",
     chip: "leading-[1.4]",
@@ -92,17 +94,17 @@ export const OURS = {
   FanListBulkBar: {
     bar: "gap-1 px-2 py-1.5 text-[12px] border-t",
     button: "h-6 px-2 rounded-md border min-h-9 md:min-h-0",
-    menuPlace: "left-0 mt-1 z-50",
+    menuPlace: "right-0 md:right-auto md:left-0 mt-1 z-50 max-w-[calc(100vw-1rem)]",
   },
   FanList: {
     sentinel: "h-10 px-2 text-[11px]",
     keepScanning: "px-4 py-2 md:px-0 md:py-0 min-h-[40px] md:min-h-0",
   },
   SplitInbox: {
-    dialog: "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-90 max-w-[calc(100vw-2rem)] p-5 rounded-lg border",
+    dialog: "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-90 max-w-[calc(100vw-2rem)] max-h-[calc(var(--vvh,100dvh)-2rem)] p-5 rounded-lg border",
   },
   FolderPicker: {
-    panel: "top-24 left-1/2 -translate-x-1/2 w-[min(320px,calc(100vw-1.5rem))] max-h-[70vh] rounded-lg border",
+    panel: "top-24 left-1/2 -translate-x-1/2 w-[min(320px,calc(100vw-1.5rem))] max-h-[calc(var(--vvh,100dvh)*0.7)] rounded-lg border",
   },
   ChatHeader: {
     rightIcon: "size-10 md:size-7.5 rounded-[7px]",
@@ -229,7 +231,7 @@ export const OURS = {
     uploadFailed: "max-w-56 gap-1.5 pl-1.5 pr-5 text-[11px]",
   },
   CopilotPicker: {
-    panel: "right-0 mb-2 w-80 max-h-96 p-2 text-xs",
+    panel: "w-80 max-w-[calc(100vw-16px)] max-h-96 p-2 text-xs",
     regenerateIcon: "size-3",
   },
   EmojiFavourites: {
@@ -342,7 +344,7 @@ export const OURS = {
     ppvChartLabel: "bottom-full left-1/2 -translate-x-1/2 mb-1 gap-0.5",
     ppvChartThumb: "size-12 rounded text-[11px]",
     ppvChartPill: "px-1 rounded-sm text-[11px] leading-4 font-semibold",
-    ppvChartTip: "mt-3 max-w-64 -translate-x-1/2 gap-1 px-2.5 py-1.5 rounded-md text-[12px]",
+    ppvChartTip: "mt-3 max-w-64 -translate-x-1/2 gap-1 px-2.5 py-1.5 rounded-md border text-[12px]",
     ppvChartTipCounts: "gap-x-3",
     ppvChartTipCount: "gap-1",
     ppvChartTipIcon: "size-3.5",

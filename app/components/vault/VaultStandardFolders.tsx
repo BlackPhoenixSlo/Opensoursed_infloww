@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { IfNativeSelect } from "@/components/ui/infloww";
 import { FolderPriceModal } from "@/components/vault/VaultFolderRail";
 import { formatPrice } from "@/components/vault/folderPriceForm";
 import { setFolderPrice, useFolderPrices } from "@/hooks/useFolderPrices";
@@ -27,13 +28,13 @@ export default function VaultStandardFolders({ accountId, folders, selectedId, p
   const selected = folders.find((folder) => folder.id === selectedId);
   return <div className="border-b border-border px-2 py-2" aria-label="Standard categories">
     {mobile ? <div className="flex items-center gap-1">
-      <select aria-label="Standard category" className="min-w-0 flex-1 rounded bg-bg p-2 text-sm"
+      <IfNativeSelect aria-label="Standard category" className="min-w-0 flex-1 text-base"
         value={selectedId ?? ""} onChange={(e) => onSelect(folders.find((f) => f.id === Number(e.target.value)) ?? null)}>
         <option value="">Choose a standard category</option>
         {(["photo", "video"] as const).map((kind) => <optgroup key={kind} label={kind === "photo" ? "Photos" : "Videos"}>
           {folders.filter((f) => f.kind === kind).map((f) => <option key={f.id} value={f.id}>{f.name} ({f.items})</option>)}
         </optgroup>)}
-      </select>
+      </IfNativeSelect>
       {selected && priceButton(selected)}
     </div> : <>
       <p className="px-2 pb-2 text-xs text-fg-dim">Standard categories</p>

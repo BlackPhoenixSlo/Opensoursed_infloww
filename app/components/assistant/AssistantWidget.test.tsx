@@ -1101,5 +1101,27 @@ describe("AssistantWidget on a phone", () => {
     settle({ answer: "an answer", error: null });
     expect(await screen.findByLabelText("New reply")).toBeTruthy();
   });
+
+  it("phone sheet exposes role=dialog aria-modal=true and Escape closes it when thread list is closed", async () => {
+    render();
+    await userEvent.click(await pullOut());
+    const dialog = await screen.findByRole("dialog", { name: "Help assistant" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Help assistant" })).toBeNull();
+  });
+
+  it("Escape closes the thread list first instead of closing the assistant panel", async () => {
+    relayPost.mockResolvedValue({ answer: "ok", error: null });
+    render();
+    await userEvent.click(await pullOut());
+    await ask("first");
+    await screen.findByText("ok");
+    await userEvent.click(screen.getByRole("button", { name: "Earlier conversations" }));
+    expect(screen.getByRole("dialog", { name: "Earlier conversations" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Earlier conversations" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Help assistant" })).toBeInTheDocument();
+  });
 });
 

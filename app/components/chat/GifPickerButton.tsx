@@ -21,6 +21,7 @@ export function GifPickerButton({
       <span className="relative inline-flex">
         <button
           type="button"
+          data-gif-trigger
           disabled={disabled && !offReason}
           aria-label="GIF"
           onPointerEnter={() => !offReason && preloadQuietly(gifPickerStripMod)}
@@ -44,6 +45,7 @@ export function GifPickerButton({
   return (
     <button
       type="button"
+      data-gif-trigger
       disabled={disabled}
       onClick={onToggle}
       className={cn(

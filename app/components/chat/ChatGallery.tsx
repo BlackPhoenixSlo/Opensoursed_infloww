@@ -5,6 +5,7 @@ import { useRef } from "react";
 import { createPortal } from "react-dom";
 
 import { useModalFocus } from "@/components/ui/ifModal";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { cn } from "@/lib/utils";
 import { fmtPrice } from "@/lib/format";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
@@ -75,6 +76,7 @@ export function ChatGallery({ accountId, fanId, onClose }: {
 
   const boxRef = useRef<HTMLDivElement>(null);
   useModalFocus(boxRef, onClose);
+  useBodyScrollLock();
 
   if (typeof document === "undefined") return null;
   // Portalled to body so no Chat header ancestor traps the fixed sheet.

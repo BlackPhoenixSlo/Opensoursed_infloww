@@ -92,14 +92,16 @@ export default function FullAppShell({
 
   return (
     <>
-      <TopBar
-        onToggleSidebar={() => {
-          if (docked) setFolded((f) => (ofRail ? { ...f, rail: !f.rail } : { ...f, page: !f.page }));
-          else dispatchDrawer({ type: "toggle", path: pathname });
-        }}
-        sidebarExpanded={docked ? !collapsed : drawerOpen}
-        sidebarId={docked ? SIDEBAR_ID : DRAWER_ID}
-      />
+      <div className="sticky top-[calc(var(--shadow-h,0px)+var(--impersonate-h,0px))] z-30">
+        <TopBar
+          onToggleSidebar={() => {
+            if (docked) setFolded((f) => (ofRail ? { ...f, rail: !f.rail } : { ...f, page: !f.page }));
+            else dispatchDrawer({ type: "toggle", path: pathname });
+          }}
+          sidebarExpanded={docked ? !collapsed : drawerOpen}
+          sidebarId={docked ? SIDEBAR_ID : DRAWER_ID}
+        />
+      </div>
       <div className="flex bg-chrome">
         {docked && (
           <ErrorBoundary scope="sidebar" compact>
@@ -120,7 +122,7 @@ export default function FullAppShell({
           />
         )}
         {/* overflow-clip, not hidden: the window still scrolls, so sticky headers in the page hold. */}
-        <main inert={(drawerOpen && !!MobileDrawer) || undefined} className="flex-1 min-w-0 bg-bg rounded-tl-xl overflow-clip">
+        <main inert={(drawerOpen && !!MobileDrawer) || undefined} className="flex-1 min-w-0 bg-bg rounded-tl-2xl overflow-clip">
           <AllPlatformsContext value={isPopoutRoute(pathname)}>
             <ErrorBoundary scope="page" resetKey={pathname}>
               <DeniedPageGate>{children}</DeniedPageGate>

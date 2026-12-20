@@ -136,7 +136,9 @@ describe("FanslyMirrorChrome", () => {
   ])("with %s the first live Fansly creator stands in, with the hint", async (_, search) => {
     nav.search = search;
     chrome();
-    expect(await screen.findByText("Showing Ava Test, pick a model to switch")).toBeInTheDocument();
+    const hint = await screen.findByText("Showing Ava Test, pick a model to switch");
+    expect(hint).toBeInTheDocument();
+    expect(hint.parentElement?.className).toContain("h-chat");
     expect(screen.getByRole("combobox", { name: "Creator" })).toHaveTextContent("Ava nick");
   });
 

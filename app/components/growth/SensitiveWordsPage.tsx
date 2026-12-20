@@ -6,6 +6,7 @@ import { CheckCircle2, Download, Plus, Trash2, Upload, X } from "lucide-react";
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { EmptyState, IfButton, IfInput, IfModal, InflowwPageHeader } from "@/components/ui/infloww";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { relay } from "@/lib/relay";
 import {
   LETTER_TABS, SENSITIVE_WORDS_KEY, SENSITIVE_WORD_MAX, SENSITIVE_WORD_ROWS_MAX,
@@ -205,18 +206,23 @@ function WordCard({ word, busy, onEdit, onDelete }: {
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const cardRef = useRef<HTMLLIElement>(null);
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
-  const open = hover || focus;
+  const [tapped, setTapped] = useState(false);
+  usePopupDismiss(cardRef, tapped, () => setTapped(false));
+  const open = hover || focus || tapped;
   const action = "text-fg hover:text-accent focus-visible:text-accent focus-visible:outline-none";
   return (
     <li
+      ref={cardRef}
       tabIndex={0}
       aria-label={word}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       onFocus={() => setFocus(true)}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocus(false); }}
+      onClick={() => setTapped((v) => !v)}
       className={cn(
         "relative m-2.5 inline-flex h-[70px] w-[calc(50%-20px)] cursor-pointer items-center justify-center rounded-[10px] border border-border text-[14px] text-fg outline-none transition-colors focus-visible:border-accent sm:w-[182px]",
         open && "border-accent",
@@ -224,10 +230,10 @@ function WordCard({ word, busy, onEdit, onDelete }: {
     >
       <span className="line-clamp-2 max-w-[140px] break-all px-2 text-center">{word}</span>
       {open && (
-        <span className="absolute left-1/2 top-0 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-bg-elev-2 px-2.5 py-0.5 text-xs shadow-md">
-          <button type="button" className={action} onClick={onEdit}>Edit</button>
+        <span onClick={(e) => e.stopPropagation()} className="absolute left-1/2 top-0 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-bg-elev-2 px-2.5 py-0.5 text-xs shadow-md">
+          <button type="button" className={action} onClick={() => { setTapped(false); onEdit(); }}>Edit</button>
           <span aria-hidden className="text-border">|</span>
-          <button type="button" className={cn(action, "hover:text-err focus-visible:text-err disabled:opacity-50")} disabled={busy} onClick={onDelete}>
+          <button type="button" className={cn(action, "hover:text-err focus-visible:text-err disabled:opacity-50")} disabled={busy} onClick={() => { setTapped(false); onDelete(); }}>
             Delete
           </button>
         </span>
@@ -404,7 +410,7 @@ function ImportDialog({ onClose, onImported }: { onClose: () => void; onImported
             }}
             className={cn(
               "flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed py-8 text-accent hover:border-accent",
-              dragging ? "border-accent bg-accent/10" : "border-[#bfbfbf]",
+              dragging ? "border-accent bg-accent/10" : "border-border-light",
               M_B1,
             )}
           >

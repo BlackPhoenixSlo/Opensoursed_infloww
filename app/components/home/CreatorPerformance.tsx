@@ -74,7 +74,7 @@ export default function CreatorPerformance({
   const figureColor = (cents: number) => (perfReady && isLoss(cents) ? "var(--color-err)" : "var(--color-fg)");
   return (
     <div className="flex flex-col md:flex-row text-[13px]">
-      <aside className="md:w-[240px] shrink-0 px-4 md:pr-0 pt-2 md:pt-6 pb-4 md:sticky md:top-[calc(var(--chrome-top,0px)+52px)] md:self-start md:max-h-[calc(100dvh-var(--chrome-top)-120px)] md:overflow-y-auto">
+      <aside className="md:w-[240px] shrink-0 px-4 md:pr-0 pt-2 md:pt-6 pb-4 md:sticky md:top-[calc(var(--chrome-top,0px)+var(--report-toolbar-h,52px))] md:self-start md:max-h-[calc(100dvh-var(--chrome-top,0px)-var(--report-toolbar-h,52px)-16px)] md:overflow-y-auto">
         <div role="group" aria-label="Creator list tools" title={EXTRA_LABEL} className="flex flex-col items-start gap-2 mb-3">
           <label className="flex items-center gap-2 text-sm cursor-pointer" style={{ color: "var(--color-fg)" }}>
             <input

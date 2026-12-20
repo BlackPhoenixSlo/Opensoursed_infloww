@@ -42,7 +42,7 @@ function cannotSend(from: S4SProfile | null): string | null {
 }
 
 function Tag({ children }: { children: ReactNode }) {
-  return <span className="inline-flex h-5 items-center rounded border border-[#999] px-1.5 text-[12px] text-[#999]">{children}</span>;
+  return <span className="inline-flex h-5 items-center rounded border border-muted px-1.5 text-[12px] text-muted">{children}</span>;
 }
 
 const fromUtcInput = (v: string) => new Date(`${v}:00Z`);
@@ -146,7 +146,7 @@ function RequestModal({ item, from, onClose }: { item: S4SDiscoveryItem; from: S
             <ProjectionAvatar item={item} px={72} />
             <div className="min-w-0">
               <div className="truncate text-[18px] font-semibold text-fg">{item.display_name}</div>
-              <div className="text-[14px] text-[#999]">@{item.username}</div>
+              <div className="text-[14px] text-muted">@{item.username}</div>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 {item.own_agency && <Tag>Your agency</Tag>}
                 <Tag>Daily limit: {item.daily_limit} per day</Tag>
@@ -207,16 +207,16 @@ function CreatorCard({ item, onOpen }: { item: S4SDiscoveryItem; onOpen: () => v
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[16px] font-semibold text-fg">{item.display_name}</span>
               {item.own_agency && (
-                <span className="inline-flex h-4 items-center rounded border border-[#999] px-1 text-[10px] text-[#999]">Your agency</span>
+                <span className="inline-flex h-4 items-center rounded border border-muted px-1 text-[10px] text-muted">Your agency</span>
               )}
             </div>
-            <div className="text-[14px] text-[#999]">@{item.username}</div>
+            <div className="text-[14px] text-muted">@{item.username}</div>
           </div>
         </div>
         <div className="mt-3 flex items-start gap-3">
           <div className="flex h-[50px] w-[68px] shrink-0 flex-col items-center justify-center rounded-lg bg-bg-elev-1">
             <span className="text-[16px] font-medium text-fg">{item.daily_limit}</span>
-            <span className="text-[10px] text-[#999]">Daily limit</span>
+            <span className="text-[10px] text-muted">Daily limit</span>
           </div>
           <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[14px] text-fg-dim line-clamp-3">{item.primary_caption}</p>
           <PostThumb media={item.primary_media} />
@@ -241,7 +241,7 @@ export default function DiscoverCreators({ from }: { from: S4SProfile | null }) 
       <div className="p-6">
         <IfInput search aria-label="Search by name or @username" placeholder="Search by name or @username" value={filter}
           onChange={(e) => setFilter(e.target.value)} className="h-10 w-full rounded-lg" />
-        <p className="mt-2 flex items-center gap-2 text-[12px] text-[#999]">{DEPLOYMENT_LINE} <ExtraTag /></p>
+        <p className="mt-2 flex items-center gap-2 text-[12px] text-muted">{DEPLOYMENT_LINE} <ExtraTag /></p>
       </div>
       {q.isError && (
         <EmptyState kind="error" className="py-16" text={LOAD_ERROR}
@@ -281,7 +281,7 @@ function Blocked() {
       {items.map((b) => (
         <div key={b.profile_id} className="flex items-center gap-2 text-[14px] text-fg">
           <span>{b.display_name}</span>
-          <span className="text-[12px] text-[#999]">@{b.username}</span>
+          <span className="text-[12px] text-muted">@{b.username}</span>
           <IfButton className="ml-auto" disabled={block.busy}
             onClick={() => void block.run(() => unblockS4SCreator(b.profile_id))}>
             Unblock

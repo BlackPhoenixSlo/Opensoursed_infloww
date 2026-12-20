@@ -70,6 +70,7 @@ describe("YourAccountTab", () => {
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
     expect(screen.getByRole("button", { name: "Upload Personal picture" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Upload Personal picture" }).className).toContain("[@media(hover:none)]:opacity-100");
     expect(screen.getByRole("button", { name: "Upload Agency picture" })).toBeEnabled();
     const file = new File(["x"], "me.png", { type: "image/png" });
     fireEvent.change(screen.getByLabelText("Personal picture file"), { target: { files: [file] } });

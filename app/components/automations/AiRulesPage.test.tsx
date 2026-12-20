@@ -70,4 +70,22 @@ describe("AiRulesPage", () => {
     expect(onFlag).toHaveBeenCalledWith("sext_scene");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("Drawer has backdrop outside-click close, aria-modal, body scroll lock, and Escape close", async () => {
+    const load = vi.fn().mockResolvedValue(rules("test"));
+    render(<AiRulesDiagram load={load} loadKey="b" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Router Jev" }));
+    const drawer = await screen.findByRole("dialog", { name: "Router Jev" });
+    expect(drawer).toHaveAttribute("aria-modal", "true");
+    expect(document.body.style.overflowY).toBe("hidden");
+    fireEvent.click(drawer.parentElement!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.style.overflowY).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Router Jev" }));
+    await screen.findByRole("dialog", { name: "Router Jev" });
+    const notPrevented = fireEvent.keyDown(document, { key: "Escape" });
+    expect(notPrevented).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });

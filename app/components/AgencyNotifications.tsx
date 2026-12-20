@@ -88,9 +88,9 @@ export function AgencyFeed() {
               </div>
             );
             return (
-              <li key={n.id} data-testid="agency-pinned" className="border-b border-border/40 bg-[rgba(255,161,95,.12)]">
+              <li key={n.id} data-testid="agency-pinned" className="border-b border-border/40 bg-warn/15">
                 {fix
-                  ? <Link href={fix} className="block px-3 py-2 hover:bg-[rgba(255,161,95,.2)]">{body}</Link>
+                  ? <Link href={fix} className="block px-3 py-2 hover:bg-warn/20">{body}</Link>
                   : <div className="px-3 py-2">{body}</div>}
               </li>
             );

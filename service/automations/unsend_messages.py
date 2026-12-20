@@ -16,6 +16,7 @@ from messages import (
     _queue_body_and_stamp, mark_mass_runs_unsent, mark_queue_copies_unsent,
     mark_unsent,
 )
+from of_client import OFAPIError
 import platforms
 from relay_shim import LiveCheckRefused
 import send_ops
@@ -406,6 +407,20 @@ async def _flip_cache_canceled(account_id: str, queue_id: int) -> int:
     return res.rowcount or 0
 
 
+async def _flip_cache_unsendable(account_id: str, queue_id: int) -> int:
+    async with get_session() as s:
+        res = await s.execute(
+            update(MassBroadcastCache)
+            .where(
+                MassBroadcastCache.account_id == str(account_id),
+                MassBroadcastCache.queue_id == int(queue_id),
+                MassBroadcastCache.can_unsend.is_(True),
+            )
+            .values(can_unsend=False, unsend_seconds=0)
+        )
+    return res.rowcount or 0
+
+
 async def _flip_post_deleted(
     account_id: str, of_post_id: int, local_post_id: int | None
 ) -> int:
@@ -553,6 +568,13 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     skipped.setdefault("target_skips", {})["mass"] = e.reason
                     mass_refused += 1
                     continue
+                except OFAPIError as e:
+                    if getattr(getattr(e, "response", None), "status_code", None) == 404:
+                        await _flip_cache_unsendable(account_id, t["queue_id"])
+                        log.info("unsend_mass_gone account=%s queue=%s (404) — marked can_unsend=False",
+                                 account_id, t["queue_id"])
+                        continue
+                    raise
                 if platforms.for_account(account_id).unsends_mass_by_record:
                     runs = await _queue_run_ids(account_id, t["queue_id"])
                     t = {**t, "mass_run_id": runs[0] if runs else None}

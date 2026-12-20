@@ -21,7 +21,7 @@ export function FanslyMirrorFrame({ src, title }: { src: string; title: string }
   }, [key, shown, router]);
 
   return (
-    <div className="flex flex-col h-chat">
+    <div className="flex flex-col flex-1 min-h-0">
       <iframe key={key} ref={ref} src={src} title={title} className="block w-full flex-1 min-w-0 min-h-0 border-0 bg-bg" />
     </div>
   );

@@ -240,27 +240,29 @@ function RefundsPanel({ view }: { view: InsightsState }) {
         <ReadFrame query={q} isEmpty={(d) => d.pages.every((p) => p.list.length === 0)} skeleton={<TableSkeleton rows={5} className="mt-4" />}
           empty="No refunds or chargebacks in this range." failed="Couldn't load refunds and chargebacks.">
           {(d) => (
-            <table className={cn(IF_TABLE.table, "mt-4")}>
-              <thead>
-                <tr>
-                  {["Date", "Fan", "Type"].map((h) => <th key={h} className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>{h}</th>)}
-                  <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, "text-right")}>Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.pages.flatMap((p) => p.list).map((r, i) => (
-                  <tr key={`${r.date}-${r.user?.id ?? "none"}-${i}`} className={IF_TABLE.row}>
-                    <td className={IF_TABLE.td}>{dayLabel(r.date)}</td>
-                    <td className={IF_TABLE.td}>
-                      <p className="truncate">{r.user?.name ?? r.user?.username ?? "—"}</p>
-                      {r.user?.username && <p className="truncate text-[12px] text-fg-dim">@{r.user.username}</p>}
-                    </td>
-                    <td className={IF_TABLE.td}>{refundKind(r)}</td>
-                    <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{fmtPrice(toCents(r.gross))}</td>
+            <div className="mt-4 overflow-x-auto">
+              <table className={IF_TABLE.table}>
+                <thead>
+                  <tr>
+                    {["Date", "Fan", "Type"].map((h) => <th key={h} className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>{h}</th>)}
+                    <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, "text-right")}>Amount</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {d.pages.flatMap((p) => p.list).map((r, i) => (
+                    <tr key={`${r.date}-${r.user?.id ?? "none"}-${i}`} className={IF_TABLE.row}>
+                      <td className={IF_TABLE.td}>{dayLabel(r.date)}</td>
+                      <td className={IF_TABLE.td}>
+                        <p className="truncate">{r.user?.name ?? r.user?.username ?? "—"}</p>
+                        {r.user?.username && <p className="truncate text-[12px] text-fg-dim">@{r.user.username}</p>}
+                      </td>
+                      <td className={IF_TABLE.td}>{refundKind(r)}</td>
+                      <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{fmtPrice(toCents(r.gross))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </ReadFrame>
       </IfCard>

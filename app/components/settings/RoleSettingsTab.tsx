@@ -260,10 +260,10 @@ export default function RoleSettingsTab() {
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className={cn("fixed inset-0 z-40", IF_MODAL_MASK)} />
+        <Dialog.Overlay className={cn("fixed inset-0 z-50", IF_MODAL_MASK)} />
         <Dialog.Content
           aria-describedby={undefined}
-          className={cn("fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(var(--if-input-w)+48px)] max-w-[calc(100vw-32px)] px-6 pt-[22px] pb-px", IF_MODAL_BOX)}
+          className={cn("fixed left-1/2 top-1/2 z-[51] -translate-x-1/2 -translate-y-1/2 w-[calc(var(--if-input-w)+48px)] max-w-[calc(100vw-32px)] px-6 pt-[22px] pb-px", IF_MODAL_BOX)}
         >
           <Dialog.Title className="mb-6 text-[16px] font-semibold text-fg">
             {modal?.role ? "Edit role" : "Add role"}

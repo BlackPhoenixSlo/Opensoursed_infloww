@@ -69,7 +69,7 @@ export function CreatorTable({ creators, cols, ctx, view }: {
           ref={headRef}
           role="rowgroup"
           className="overflow-hidden rounded-t-xl z-[2]"
-          style={{ position: "sticky", top: "var(--shell-top, 3.5rem)", background: "var(--color-bg-elev-1)" }}
+          style={{ position: "sticky", top: "calc(var(--shell-top, 3.5rem) + var(--report-toolbar-h, 0px))", background: "var(--color-bg-elev-1)" }}
         >
         <table role="presentation" className="text-sm leading-[1.1429] border-collapse" style={tableStyle}>
           {colgroup}

@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { IfCalendar, IfTimeColumn } from "@/components/ui/IfCalendar";
 import {
   clampValue, dayAllowed, dayKey, joinValue, minuteOptions, setTimePart, shiftMonth, splitValue, timeKey,
   type DateMode,
 } from "@/components/ui/ifDateValue";
+import { POPUP_Z, useHydrated, usePopupDismiss, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { cn } from "@/lib/utils";
 
 function emit(el: HTMLInputElement, value: string) {
@@ -28,6 +30,7 @@ export function IfDatePopover({
   onClose: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const hydrated = useHydrated();
   const today = dayKey(new Date());
   const { day, time } = splitValue(type, value);
   const [month, setMonth] = useState(() => (splitValue(type, inputRef.current?.value ?? value).day || today).slice(0, 7));
@@ -39,6 +42,9 @@ export function IfDatePopover({
     if (close) onClose();
   };
 
+  usePortalOwner(panel, inputRef, true);
+  usePopupDismiss(inputRef, true, onClose, { extraRefs: [panel] });
+
   useLayoutEffect(() => {
     const el = inputRef.current, box = panel.current;
     if (!el || !box) return;
@@ -47,10 +53,8 @@ export function IfDatePopover({
     const top = below + box.offsetHeight > window.innerHeight - 8 && r.top - 4 - box.offsetHeight >= 8
       ? r.top - 4 - box.offsetHeight : below;
     const left = Math.max(8, Math.min(r.left, window.innerWidth - box.offsetWidth - 8));
-    // A transformed ancestor (a modal's pop-in) becomes the fixed box's frame: still at 0,0, its rect is that frame's offset, hence `- frame.top/left`.
-    const frame = box.getBoundingClientRect();
-    box.style.top = `${top - frame.top}px`;
-    box.style.left = `${left - frame.left}px`;
+    box.style.top = `${top}px`;
+    box.style.left = `${left}px`;
     box.style.visibility = "visible";
     box.querySelectorAll<HTMLElement>("[data-col]").forEach((col) => {
       const sel = col.querySelector<HTMLElement>("[aria-pressed=true]");
@@ -60,13 +64,10 @@ export function IfDatePopover({
 
   useEffect(() => {
     const inside = (t: EventTarget | null) => t instanceof Node && (!!panel.current?.contains(t) || !!inputRef.current?.contains(t));
-    const outside = (e: PointerEvent) => { if (!inside(e.target)) onClose(); };
     const scroll = (e: Event) => { if (!inside(e.target)) onClose(); };
-    document.addEventListener("pointerdown", outside);
     window.addEventListener("scroll", scroll, true);
     window.addEventListener("resize", onClose);
     return () => {
-      document.removeEventListener("pointerdown", outside);
       window.removeEventListener("scroll", scroll, true);
       window.removeEventListener("resize", onClose);
     };
@@ -104,15 +105,14 @@ export function IfDatePopover({
     </div>
   );
 
-  return (
-    // Not in a portal: a pop-over holding the input (a date-range popover) must still see clicks in it as inside.
+  const content = (
     <div
       ref={panel}
       role="dialog"
       aria-label={type === "time" ? "Choose time" : "Choose date"}
       style={{ left: 0, top: 0, visibility: "hidden" }}
       onMouseDown={(e) => e.preventDefault()}
-      className="pop-menu fixed z-[2000] origin-top-left overflow-hidden rounded-md border border-border bg-panel text-[14px] text-fg shadow-lg"
+      className={cn("pop-menu fixed origin-top-left overflow-hidden rounded-md border border-border bg-panel text-[14px] text-fg shadow-lg", POPUP_Z)}
     >
       <div className="flex">
         {type !== "time" && calendar}
@@ -127,4 +127,5 @@ export function IfDatePopover({
       </div>
     </div>
   );
+  return hydrated ? createPortal(content, document.body) : content;
 }

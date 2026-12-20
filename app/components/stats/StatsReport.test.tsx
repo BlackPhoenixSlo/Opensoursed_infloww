@@ -728,10 +728,10 @@ const CSV_HEADER = "Creator,Total subscription earnings,Tips,Message,Engagement 
 const ROW_A = "Creator A,150,30,60,60,250,100,,,4,,22.5,,50,,,3m 05s,40,120,30";
 async function exportFrom(region: HTMLElement, pick: string[] = []) {
   fireEvent.click(within(region).getByRole("button", { name: "Export" }));
-  const dialog = within(region).getByRole("dialog", { name: "Export" });
+  const dialog = screen.getByRole("dialog", { name: "Export" });
   for (const label of pick) fireEvent.click(within(dialog).getByLabelText(label));
   fireEvent.click(within(dialog).getByRole("button", { name: "Download" }));
-  await waitFor(() => expect(within(region).queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Export" })).toBeNull());
 }
 
 describe("StatsReport Creator reports Creator statistics", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useState, type KeyboardEvent } from "react";
+import { useState } from "react";
 import { ArrowRight, Calendar } from "lucide-react";
 
 import { useOutsideClose } from "@/components/ui/Menu";
@@ -70,12 +70,10 @@ export default function DateRangePicker({
   const toggle = () => {
     if (!open) {
       const box = ref.current?.getBoundingClientRect();
-      setAlignRight(!!box && box.left + POPOVER_W > window.innerWidth && box.right >= POPOVER_W);
+      const w = Math.min(POPOVER_W, window.innerWidth - 16);
+      setAlignRight(!!box && box.left + w > window.innerWidth && box.right > window.innerWidth - box.left);
     }
     setOpen(!open);
-  };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); }
   };
 
   const handleFrom = (v: string) => emit(v ? withHour(v, hourOf(from, 0), 0) : null, to, "custom");
@@ -97,7 +95,7 @@ export default function DateRangePicker({
   );
 
   return (
-    <div ref={ref} className="relative inline-block" onKeyDown={onKey}>
+    <div ref={ref} className="relative inline-block">
       <button
         type="button"
         data-track="date-range"
@@ -121,11 +119,11 @@ export default function DateRangePicker({
           role="dialog"
           aria-label="Date range"
           className={cn(
-            "absolute top-full z-50 mt-1.5 flex max-w-[calc(100vw-24px)] gap-3 rounded-md border border-border bg-panel p-2 shadow-lg",
+            "absolute top-full z-50 mt-1.5 flex max-sm:flex-col max-w-[calc(100vw-16px)] gap-3 rounded-md border border-border bg-panel p-2 shadow-lg",
             alignRight ? "right-0" : "left-0",
           )}
         >
-          <div role="group" aria-label="Date presets" className="flex flex-col border-r border-border pr-3">
+          <div role="group" aria-label="Date presets" className="flex flex-col border-r border-border pr-3 max-sm:border-r-0 max-sm:border-b max-sm:pr-0 max-sm:pb-2">
             {presetButton("custom", "Custom", () => emit(from, to, "custom"))}
             {presets.map((p) => presetButton(p, labels?.[p] ?? DEFAULT_LABELS[p], () => emit(...presetRange(p, timeZone), p)))}
           </div>

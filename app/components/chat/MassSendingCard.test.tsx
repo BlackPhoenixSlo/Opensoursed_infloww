@@ -231,4 +231,17 @@ describe("MassSendingCards", () => {
     expect(screen.getByText("In progress…")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Unsend" })).toBeNull();
   });
+
+  it("Escape does not collapse the expanded list while the Unsend confirm dialog is open", async () => {
+    show([q({ queueId: 1, total: 42 }), q({ queueId: 2, total: 10, accountId: "of-1" })]);
+    fireEvent.click(screen.getByRole("button", { name: /2 messages sending/ }));
+    expect(screen.getByRole("region", { name: "Sending mass messages" })).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Unsend" })[0]);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "Escape" });
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("region", { name: "Sending mass messages" })).toBeInTheDocument();
+  });
 });

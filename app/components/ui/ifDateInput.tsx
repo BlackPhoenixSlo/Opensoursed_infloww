@@ -52,7 +52,7 @@ export const IfDateInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes
       onClick={(e) => { onClick?.(e); openPanel(); }}
       onKeyDown={(e) => {
         onKeyDown?.(e);
-        if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
+        if (e.key === "Escape" && open && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
         else if (e.key === "Enter" && open) setOpen(false);
       }}
       onBlur={(e) => { setFocused(false); onBlur?.(e); setOpen(false); }}

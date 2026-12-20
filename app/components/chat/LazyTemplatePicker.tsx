@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageCircle } from "lucide-react";
 
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
@@ -62,18 +63,11 @@ export function LazyTemplatePicker(props: TemplatePickerProps) {
   const mod = useLazyModule(templatePickerMod, active);
   const slashPending = props.slashQuery != null;
   const onSlashClose = props.onSlashClose;
-  useEffect(() => {
-    if (mod || (pillClicks % 2 === 0 && !slashPending)) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (slashPending) onSlashClose?.();
-      else setPillClicks(0);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [mod, pillClicks, slashPending, onSlashClose]);
+  const closePending = useCallback(() => {
+    if (slashPending) onSlashClose?.();
+    else setPillClicks(0);
+  }, [slashPending, onSlashClose]);
+  usePopupDismiss(rootRef, !mod && (pillClicks % 2 === 1 || slashPending), closePending);
 
   return (
     <div ref={rootRef} className="relative">

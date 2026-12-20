@@ -132,7 +132,7 @@ function Settings({ profile, onManage }: { profile: S4SProfile; onManage: () => 
       <h2 className={cn(HEAD, "mt-8")}>Limit daily S4S</h2>
       <div className={cn(BOX, "mt-4 p-6")}>
         <p className="text-[14px] text-fg-dim">
-          Set the maximum S4S permitted <span className="text-[#ff7c71]">per day</span>. Changes do not affect S4S already scheduled.
+          Set the maximum S4S permitted <span className="text-err">per day</span>. Changes do not affect S4S already scheduled.
         </p>
         <div className="mt-4 flex items-center gap-4">
           <IfSelect aria-label="Limit daily S4S" value={String(profile.daily_limit)} options={LIMIT_OPTIONS}
@@ -140,7 +140,7 @@ function Settings({ profile, onManage }: { profile: S4SProfile; onManage: () => 
             onChange={(v) => { if (Number(v) !== profile.daily_limit) void save("limit", { daily_limit: Number(v) }); }}
             className="w-[240px]" />
           {busy === "limit" ? <span className="text-[12px] text-fg-dim">Saving…</span>
-            : saved === "limit" && <span role="status" className="text-[12px] text-[#2ad4ac]">Saved</span>}
+            : saved === "limit" && <span role="status" className="text-[12px] text-ok">Saved</span>}
         </div>
       </div>
 
@@ -158,7 +158,7 @@ function PartnerProfile({ profile }: { profile: S4SProfile }) {
           <ProjectionAvatar item={profile} px={44} round />
           <div className="min-w-0">
             <div className="text-[16px] font-semibold text-fg">{profile.display_name || profile.account_id}</div>
-            {profile.username && <div className="text-[14px] text-[#999]">@{profile.username}</div>}
+            {profile.username && <div className="text-[14px] text-muted">@{profile.username}</div>}
           </div>
         </div>
         <p className="mt-3 text-[12px] text-fg-dim">{PARTNER_PROFILE_LINE}</p>

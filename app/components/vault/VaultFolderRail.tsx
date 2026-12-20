@@ -10,14 +10,17 @@
  * owns the folder list and the selected folder, and is told to refresh after a write.
  */
 
-import { type DragEvent as ReactDragEvent, type ReactNode, useEffect, useReducer, useState } from "react";
+import { type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useIsRestoring, useQueryClient } from "@tanstack/react-query";
 import {
   AudioLines, Check, Ellipsis, Image as ImageIcon, ImagePlay, ListFilter, Plus, Search, Video, X,
 } from "lucide-react";
 
-import { MENU_ITEM, MENU_PANEL, Menu, useOutsideClose } from "@/components/ui/Menu";
+import { MENU_ITEM, MENU_PANEL, Menu, menuKeys, useOutsideClose } from "@/components/ui/Menu";
 import { EmptyState, IfButton, IfModal, IfNativeSelect } from "@/components/ui/infloww";
+import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
+import { anchorPanel } from "@/lib/anchorPanel";
 import { useVaultAccountId } from "@/components/vault/VaultAccount";
 import { downloadLabel, type DlGate } from "@/components/vault/vaultDownloadReducer";
 import {
@@ -300,7 +303,33 @@ export default function VaultFolderRail({
   useEffect(() => {
     if (!restoring) void invalidateVaultQueries(qc, { queryKey: vaultListsKey(accountId) }, { cancelRefetch: false });
   }, [qc, accountId, restoring]);
-  const { open: sortOpen, setOpen: setSortOpen, ref: sortRef } = useOutsideClose();
+  const sortPanelRef = useRef<HTMLDivElement>(null);
+  const { open: sortOpen, setOpen: setSortOpen, ref: sortRef } = useOutsideClose({ extraRefs: [sortPanelRef] });
+  const hydrated = useHydrated();
+  usePortalOwner(sortPanelRef, sortRef, sortOpen);
+  const [sortStyle, setSortStyle] = useState<CSSProperties | null>(null);
+  useEffect(() => {
+    if (!sortOpen) return;
+    const onScroll = (ev: Event) => {
+      if (ev.target instanceof Node && sortPanelRef.current?.contains(ev.target)) return;
+      setSortOpen(false);
+    };
+    const onResize = () => setSortOpen(false);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [sortOpen, setSortOpen]);
+  useLayoutEffect(() => {
+    if (!sortOpen || !sortRef.current || !sortPanelRef.current) return;
+    const r = sortRef.current.getBoundingClientRect();
+    const vp = { width: window.innerWidth, height: window.innerHeight };
+    const pr = sortPanelRef.current.getBoundingClientRect();
+    const coords = anchorPanel(r, { width: Math.min(pr.width || 160, vp.width - 16), height: pr.height || 240 }, vp, "left", 8);
+    setSortStyle({ top: coords.top, bottom: coords.bottom, left: coords.left, right: coords.right, maxHeight: coords.maxHeight });
+  }, [sortOpen, sortRef]);
   const [railSearching, setRailSearching] = useState(false);
   const [railSearch, setRailSearch] = useState("");
   const [nameModal, setNameModal] = useState<{ folder: VaultList | null } | null>(null);
@@ -369,6 +398,52 @@ export default function VaultFolderRail({
         ? folders.filter((f) => f.name.toLowerCase().includes(railQuery))
         : folders;
 
+  const sortMenu = sortOpen ? (
+    <div
+      ref={sortPanelRef}
+      role="menu"
+      style={sortStyle ?? { left: 8, top: 8, visibility: "hidden" }}
+      onKeyDown={(e) => menuKeys(e, () => setSortOpen(false), sortPanelRef.current)}
+      className={cn(MENU_PANEL, "fixed mt-0 w-40 overflow-y-auto", POPUP_Z)}
+    >
+      {FOLDER_SORTS.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="menuitemradio"
+          aria-checked={folderSort.sort === o.value}
+          onClick={() => onSortFolders({ sort: o.value, order: folderSort.order })}
+          className={cn(MENU_ITEM, "hover:bg-bg-elev-1", folderSort.sort === o.value && "text-accent")}
+        >
+          {o.label}
+        </button>
+      ))}
+      <div className="my-1 border-t border-border" />
+      {FOLDER_ORDERS.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="menuitemradio"
+          aria-checked={folderSort.order === o.value}
+          onClick={() => onSortFolders({ sort: folderSort.sort, order: o.value })}
+          className={cn(MENU_ITEM, "hover:bg-bg-elev-1", folderSort.order === o.value && "text-accent")}
+        >
+          {o.label}
+        </button>
+      ))}
+      <div className="my-1 border-t border-border" />
+      <button
+        type="button"
+        role="menuitem"
+        onClick={startCustomize}
+        disabled={!!railQuery}
+        className={cn(MENU_ITEM, "hidden md:block", railQuery ? "text-fg-dim cursor-not-allowed" : "hover:bg-bg-elev-1")}
+      >
+        Customize order
+      </button>
+    </div>
+  ) : null;
+
   return (
     <>
       {/* LEFT rail — OF folders (Layout capture #15 to #37): 208px with a right rule, a fixed 48px header row,
@@ -390,7 +465,7 @@ export default function VaultFolderRail({
           </IfNativeSelect>
           {pickedFolder && (
             <span className="shrink-0 grid h-[30px] w-[30px] place-items-center">
-              <Menu link ariaLabel="Folder actions" label={<Ellipsis size={20} aria-hidden />} items={rowMenuItems(pickedFolder)} />
+              <Menu link position="fixed" ariaLabel="Folder actions" label={<Ellipsis size={20} aria-hidden />} items={rowMenuItems(pickedFolder)} />
             </span>
           )}
           <button
@@ -455,7 +530,8 @@ export default function VaultFolderRail({
             </>
           ) : (
             <>
-              <div ref={sortRef} className="relative flex-1 flex items-center">
+              <div ref={sortRef} className="relative flex-1 flex items-center"
+                onKeyDown={(e) => sortOpen && menuKeys(e, () => setSortOpen(false), sortPanelRef.current)}>
                 <button
                   type="button"
                   title={sortTitle(platform)}
@@ -471,45 +547,7 @@ export default function VaultFolderRail({
                     <ListFilter size="1em" aria-hidden />
                   </span>
                 </button>
-                {sortOpen && (
-                  <div role="menu" className={cn(MENU_PANEL, "left-0 top-full w-40")}>
-                    {FOLDER_SORTS.map((o) => (
-                      <button
-                        key={o.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={folderSort.sort === o.value}
-                        onClick={() => onSortFolders({ sort: o.value, order: folderSort.order })}
-                        className={cn(MENU_ITEM, "hover:bg-bg-elev-1", folderSort.sort === o.value && "text-accent")}
-                      >
-                        {o.label}
-                      </button>
-                    ))}
-                    <div className="my-1 border-t border-border" />
-                    {FOLDER_ORDERS.map((o) => (
-                      <button
-                        key={o.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={folderSort.order === o.value}
-                        onClick={() => onSortFolders({ sort: folderSort.sort, order: o.value })}
-                        className={cn(MENU_ITEM, "hover:bg-bg-elev-1", folderSort.order === o.value && "text-accent")}
-                      >
-                        {o.label}
-                      </button>
-                    ))}
-                    <div className="my-1 border-t border-border" />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={startCustomize}
-                      disabled={!!railQuery}
-                      className={cn(MENU_ITEM, "hidden md:block", railQuery ? "text-fg-dim cursor-not-allowed" : "hover:bg-bg-elev-1")}
-                    >
-                      Customize order
-                    </button>
-                  </div>
-                )}
+                {sortMenu && (hydrated ? createPortal(sortMenu, document.body) : sortMenu)}
               </div>
               <div className="flex items-center">
                 <button
@@ -591,7 +629,7 @@ export default function VaultFolderRail({
                       <span className="text-fg-dim select-none text-base leading-none">⣿</span>
                     ) : (
                       <span className="shrink-0 flex items-center" onClick={(e) => e.stopPropagation()}>
-                        <Menu link ariaLabel="More" label={<Ellipsis size={20} aria-hidden />} items={rowMenuItems(f)} />
+                        <Menu link position="fixed" ariaLabel="More" label={<Ellipsis size={20} aria-hidden />} items={rowMenuItems(f)} />
                       </span>
                     )}
                   </div>

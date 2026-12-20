@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Sparkles } from "lucide-react";
 
+import { useModalFocus } from "@/components/ui/ifModal";
 import { Button } from "@/components/ui/primitives";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 
@@ -66,6 +67,7 @@ export function VaultTour({
   const [rect, setRect] = useState<DOMRect | null>(null);
   const [tipH, setTipH] = useState(0);
   const tip = useRef<HTMLDivElement>(null);
+  useModalFocus(tip, onClose);
   const step = steps[i];
   const last = i === steps.length - 1;
 
@@ -137,8 +139,10 @@ export function VaultTour({
       <div
         ref={tip}
         role="dialog"
+        aria-modal="true"
         aria-label="Guided tour"
-        className={`fixed z-[1002] rounded-lg bg-bg-elev-1 border border-border shadow-lg ${variant === "guide" ? "p-6" : "p-4"}`}
+        tabIndex={-1}
+        className={`fixed z-[1002] rounded-lg bg-bg-elev-1 border border-border shadow-lg outline-none ${variant === "guide" ? "p-6" : "p-4"}`}
         style={{ width, ...pos }}
       >
         {variant === "guide" ? (

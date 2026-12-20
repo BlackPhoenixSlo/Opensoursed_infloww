@@ -276,8 +276,8 @@ export default function MassMessagesTab() {
                     style={{ width: c.width }}
                     className={cn(
                       IF_TABLE.th, IF_TABLE.thDivider, "border-b border-border",
-                      c.label === "Message" && "sticky left-0 z-10",
-                      c.label === "Actions" && cn(IF_TABLE.fixedRightHead, "z-10 text-center"),
+                      c.label === "Message" && "md:sticky md:left-0 md:z-10",
+                      c.label === "Actions" && cn(IF_TABLE.fixedRightHead, IF_TABLE.unpinPhone, "md:z-10 text-center"),
                     )}
                   >
                     {c.label === "Creator" ? (

@@ -13,6 +13,8 @@ import { renderWithProviders, settled } from "@/test-utils";
 import { UNREAD_REFRESH_PATH, cachedUnreadView } from "@/hooks/useChatList";
 import { useChatMessages } from "@/hooks/useChatMessages";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
+import { rosterCountsKey } from "@/hooks/useRosterCounts";
+import { ANON_PRINCIPAL } from "@/lib/principalKey";
 import { PREFETCH_IDLE_TIMEOUT_MS, PREFETCH_QUIET_MS } from "@/hooks/useUnreadMessagesPrefetch";
 import { emitEvent, observerStub, relayGet, relayPost, resetComposerHarness, routeRelay, tooltipOf } from "./composerTestHarness";
 import { FanList, SEARCH_DEBOUNCE_MS, type FanListSelection } from "./FanList";
@@ -140,12 +142,17 @@ function serveAccounts() {
   routeRelay("/admin/accounts", () => ({ accounts: ACCOUNTS, active_account_id: null }));
 }
 
-function renderFanList(props: Partial<Parameters<typeof FanList>[0]> = {}, { allPlatforms = false } = {}) {
+function renderFanList(
+  props: Partial<Parameters<typeof FanList>[0]> = {},
+  { allPlatforms = false, fullAi }: { allPlatforms?: boolean; fullAi?: string[] } = {},
+) {
   serveAccounts();
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (fullAi) qc.setQueryData(rosterCountsKey(ANON_PRINCIPAL), { value: { counts: {}, full_ai: fullAi }, missing: [] });
   const list = <FanList selected={null} onSelect={vi.fn()} {...props} />;
   return renderWithProviders(
     allPlatforms ? <AllPlatformsContext value>{list}</AllPlatformsContext> : list,
-    new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+    qc,
   );
 }
 
@@ -614,7 +621,14 @@ describe("FanList", () => {
     expect(sortControl()).toHaveAccessibleName("Sort: Newest first");
   });
 
-  it("opens the dedicated AI replies view and returns to the usual inbox", async () => {
+  it("hides the AI replies button when Full AI is unused for the scoped models", async () => {
+    serveChats(CHATS);
+    renderFanList();
+    await rowOf("Fixture Fan One");
+    expect(screen.queryByRole("button", { name: "AI replies" })).not.toBeInTheDocument();
+  });
+
+  it("opens the dedicated AI replies view when Full AI is active and returns to the usual inbox", async () => {
     const user = userEvent.setup();
     serveChats(CHATS);
     const botThread = { ...CHATS[2], __accountId: ACCOUNT_ID, __lastAiReplyAt: ago(10) };
@@ -623,16 +637,18 @@ describe("FanList", () => {
       hasMore: false, source: "local-db",
     }));
     const select = vi.fn();
-    renderFanList({ onSelect: select });
+    renderFanList({ onSelect: select }, { fullAi: [ACCOUNT_ID] });
     await rowOf("Fixture Fan One");
-    const toggle = screen.getByRole("button", { name: "AI replies" });
+    const filters = screen.getByRole("group", { name: "Fan List filters" });
+    const toggle = within(filters).getByRole("button", { name: "AI replies" });
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(within(filters).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "false");
     const aiRow = await screen.findByRole("button", { name: /Fixture Fan Three.*AI replied/ });
     expect(screen.queryByRole("button", { name: /Fixture Fan One/ })).not.toBeInTheDocument();
     await user.click(aiRow);
     expect(select).toHaveBeenCalledWith({ accountId: ACCOUNT_ID, fanId: FANS[2].id, chat: botThread });
-    await user.click(toggle);
+    await user.click(within(filters).getByRole("button", { name: "All" }));
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     await rowOf("Fixture Fan One");
   });
@@ -780,7 +796,8 @@ describe("FanList", () => {
       ["/api/of/v2/chats?limit=25&offset=0&order=recent&filter=unread", { refresh: false }],
     ]));
 
-    await user.click(await within(filterRow()).findByRole("button", { name: "Pin lists as chips" }));
+    await user.click(await within(filterRow()).findByRole("button", { name: "Inbox settings" }));
+    await user.click(await screen.findByRole("button", { name: /Pin lists as chips/ }));
     expect(await screen.findByText("Pin folders to chat sidebar")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByText("Pin folders to chat sidebar")).not.toBeInTheDocument();
@@ -975,7 +992,8 @@ describe("FanList", () => {
     expect(await screen.findByRole("button", { name: "Folder Fixture Folder 2" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "false");
 
-    await user.click(screen.getByRole("button", { name: "Pin lists as chips" }));
+    await user.click(screen.getByRole("button", { name: "Inbox settings" }));
+    await user.click(await screen.findByRole("button", { name: /Pin lists as chips/ }));
     await user.click(screen.getByRole("checkbox", { name: /^Fixture Folder/ }));
     await vi.waitFor(() => expect(screen.queryByRole("button", { name: /^Folder Fixture Folder/ })).not.toBeInTheDocument());
     expect(lists[0].pinned).toBe(false);
@@ -1004,7 +1022,7 @@ describe("FanList", () => {
     await rowOf("Fixture Fan Three");
 
     const chips = within(screen.getByRole("group", { name: "Fan List filters" })).getAllByRole("button");
-    expect(chips.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["All", "Unread 2", "Owe reply"]);
+    expect(chips.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["All", "Owe reply", "Unread 2"]);
     expect(within(filterRow()).queryByRole("button", { name: "Pin lists as chips" })).toBeNull();
     expect(relayGet.mock.calls.filter(([path]) => path.startsWith("/api/of/v2/chats/folders"))).toEqual([]);
   });
@@ -1049,7 +1067,7 @@ describe("FanList", () => {
     serveChats([]);
     renderFanList();
     const chips = within(await screen.findByRole("group", { name: "Fan List filters" })).getAllByRole("button");
-    expect(chips.map((b) => (b.textContent ?? "").replace(/\s*\d+$/, ""))).toEqual(["All", "Unread", "Owe reply"]);
+    expect(chips.map((b) => (b.textContent ?? "").replace(/\s*\d+$/, ""))).toEqual(["All", "Owe reply", "Unread"]);
   });
 
   it("a failed inbox read keeps its line through a no-data retry instead of flickering back to the skeleton", async () => {
@@ -1096,7 +1114,7 @@ describe("FanList", () => {
     renderFanList({}, { allPlatforms: true });
     const chipRow = await screen.findByRole("group", { name: "Fan List filters" });
     await vi.waitFor(() => expect(within(chipRow).getAllByRole("button").map((b) => (b.textContent ?? "").replace(/\s*\d+$/, "")))
-      .toEqual(["All", "Unread", "Owe reply"]));
+      .toEqual(["All", "Owe reply", "Unread"]));
 
     cleanup();
     resetComposerHarness();

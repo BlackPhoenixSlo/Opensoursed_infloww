@@ -133,7 +133,7 @@ describe("row menus, card selection and the Selection bar", () => {
     go();
     fireEvent.click(within(rows()[0]).getByRole("checkbox"));
     expect(bar()).toHaveTextContent(/^Selected1/);
-    expect(bar()).toHaveClass("sticky", "bottom-0");
+    expect(bar()).toHaveClass("sticky", "bottom-[env(safe-area-inset-bottom)]");
     expectInOrder([screen.getByRole("list", { name: "Scripts list" }), bar()]);
     expect(barItems()).toEqual(["Clear selection", "Share", "Add to tag", last]);
   });
@@ -236,10 +236,10 @@ describe("row menus, card selection and the Selection bar", () => {
     expect(head).not.toHaveTextContent(/Created by/);
     const open = () => {
       fireEvent.click(within(head).getByRole("button", { name: "Sequence actions" }));
-      return within(head).getByRole("menu");
+      return screen.getByRole("menu", { name: "Sequence actions" });
     };
     expect(within(open()).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Share", "Rename", "Delete"]);
-    fireEvent.click(within(within(head).getByRole("menu")).getByRole("menuitem", { name: "Share" }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "Sequence actions" })).getByRole("menuitem", { name: "Share" }));
     const share = screen.getByRole("dialog", { name: "Share script with other Creators" });
     fireEvent.click(within(share).getByRole("checkbox", { name: "Creator B" }));
     fireEvent.click(within(share).getByRole("button", { name: "Confirm" }));

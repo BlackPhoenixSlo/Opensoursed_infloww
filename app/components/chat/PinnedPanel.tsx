@@ -23,6 +23,7 @@ export function PinnedBar({ pinned, open, onToggle }: PinnedBarProps) {
   return (
     <button
       type="button"
+      data-pinned-trigger
       onPointerEnter={preload}
       onFocus={preload}
       onClick={onToggle}

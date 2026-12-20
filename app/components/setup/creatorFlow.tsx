@@ -3,7 +3,12 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Check, Info, Loader2, Plus, X } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
+
+import { useOutsideClose } from "@/components/ui/Menu";
+import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
+import { anchorPanel } from "@/lib/anchorPanel";
 
 import { FIELD, HB_DIM, RADIO, RADIO_GROUP, RADIO_ITEM, STEP_TITLE, T } from "@/components/setup/creatorFlowUi";
 import { CreatorToaster, INFLOWWWW_PROXY, NO_PROXY, toast, useProxyList } from "@/components/setup/creatorToast";
@@ -145,45 +150,92 @@ export function EditCreatorForm({ value, onChange, tags, roster }: {
 function SelectEmployee({ value, onChange, roster }: {
   value: number[]; onChange: (v: number[]) => void; roster: Employee[] | null;
 }) {
-  const [open, setOpen] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const { open, setOpen, ref } = useOutsideClose({ extraRefs: [panelRef] });
+  const hydrated = useHydrated();
+  usePortalOwner(panelRef, ref, open);
+  const [style, setStyle] = useState<CSSProperties | null>(null);
   const [q, setQ] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    const onScroll = (ev: Event) => {
+      if (ev.target instanceof Node && panelRef.current?.contains(ev.target)) return;
+      setOpen(false);
+    };
+    window.addEventListener("scroll", onScroll, true);
+    return () => window.removeEventListener("scroll", onScroll, true);
+  }, [open, setOpen]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const trigger = ref.current;
+      const panel = panelRef.current;
+      if (!trigger || !panel) return;
+      const r = trigger.getBoundingClientRect();
+      const vp = { width: window.innerWidth, height: window.innerHeight };
+      const maxW = Math.max(0, vp.width - 16);
+      const panelW = Math.min(Math.max(r.width, panel.offsetWidth, 240), maxW);
+      const panelH = Math.min(panel.scrollHeight || panel.offsetHeight || 256, 256);
+      const coords = anchorPanel(r, { width: panelW, height: panelH }, vp, "left", 8);
+      setStyle({
+        top: coords.top,
+        bottom: coords.bottom,
+        left: coords.left,
+        right: coords.right,
+        width: r.width > 0 ? Math.min(r.width, maxW) : undefined,
+        maxWidth: "calc(100vw - 16px)",
+        maxHeight: Math.max(0, Math.min(256, vp.height - 16, coords.maxHeight)),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open, ref, q, roster?.length]);
   if (!roster) {
     return <div aria-disabled="true" title="Employee list unavailable" className={cn(FIELD, "flex items-center opacity-50")}>{T.selectEmployee}</div>;
   }
   const all = roster.filter((e) => e.account_ids == null);
   const names = [...all, ...roster.filter((e) => value.includes(e.id))].map((e) => e.display_name);
   const shown = roster.filter((e) => e.display_name.toLowerCase().includes(q.trim().toLowerCase()));
+  const panel = open ? (
+    <div
+      ref={panelRef}
+      role="listbox"
+      aria-label={T.assignedEmployees}
+      aria-multiselectable="true"
+      style={style ?? { left: 8, top: 8, visibility: "hidden", maxWidth: "calc(100vw - 16px)" }}
+      className={cn("fixed max-h-64 overflow-y-auto rounded-lg border border-white/[.09] bg-panel p-1 shadow-lg [html[data-theme=light]_&]:border-black/[.09]", POPUP_Z)}
+    >
+      <input
+        aria-label="Search employees" placeholder={T.selectEmployee} value={q} onChange={(e) => setQ(e.target.value)}
+        className="mb-1 h-8 w-full rounded-md border-0 bg-[#161616] px-2 text-sm placeholder:text-[#a6a6a6] focus:outline-none [html[data-theme=light]_&]:bg-black/5"
+      />
+      {shown.length === 0 && <p className="px-3 py-1.5 text-sm text-fg-dim">No data</p>}
+      {shown.map((e) => {
+        const fixed = e.account_ids == null;
+        const on = fixed || value.includes(e.id);
+        return (
+          <label key={e.id} title={fixed ? "Can open every Creator (Employees)" : undefined} className={cn("flex items-center gap-2 rounded px-3 py-1.5 text-sm", fixed ? "opacity-60" : "hover:bg-bg-elev-2")}>
+            <input
+              type="checkbox" role="option" aria-selected={on} checked={on} disabled={fixed} className="accent-cta"
+              onChange={() => onChange(on ? value.filter((x) => x !== e.id) : [...value, e.id])}
+            />
+            {e.display_name}
+            {fixed && <span className="ml-auto text-xs text-fg-dim">All creators</span>}
+          </label>
+        );
+      })}
+    </div>
+  ) : null;
   return (
-    <div className="relative">
+    <div ref={ref} className="relative">
       <button
         type="button" aria-label="Assigned employees" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)}
         className={cn(FIELD, "truncate text-left", !names.length && "text-muted")}
       >
         {names.length ? names.join(", ") : T.selectEmployee}
       </button>
-      {open && (
-        <div role="listbox" aria-label={T.assignedEmployees} aria-multiselectable="true" className="absolute bottom-full z-10 mb-1 max-h-64 w-full overflow-y-auto rounded-lg border border-white/[.09] bg-panel p-1 shadow-lg [html[data-theme=light]_&]:border-black/[.09]">
-          <input
-            aria-label="Search employees" placeholder={T.selectEmployee} value={q} onChange={(e) => setQ(e.target.value)}
-            className="mb-1 h-8 w-full rounded-md border-0 bg-[#161616] px-2 text-sm placeholder:text-[#a6a6a6] focus:outline-none [html[data-theme=light]_&]:bg-black/5"
-          />
-          {shown.length === 0 && <p className="px-3 py-1.5 text-sm text-fg-dim">No data</p>}
-          {shown.map((e) => {
-            const fixed = e.account_ids == null;
-            const on = fixed || value.includes(e.id);
-            return (
-              <label key={e.id} title={fixed ? "Can open every Creator (Employees)" : undefined} className={cn("flex items-center gap-2 rounded px-3 py-1.5 text-sm", fixed ? "opacity-60" : "hover:bg-white/[.055]")}>
-                <input
-                  type="checkbox" role="option" aria-selected={on} checked={on} disabled={fixed} className="accent-cta"
-                  onChange={() => onChange(on ? value.filter((x) => x !== e.id) : [...value, e.id])}
-                />
-                {e.display_name}
-                {fixed && <span className="ml-auto text-xs text-fg-dim">All creators</span>}
-              </label>
-            );
-          })}
-        </div>
-      )}
+      {panel && (hydrated ? createPortal(panel, document.body) : panel)}
     </div>
   );
 }

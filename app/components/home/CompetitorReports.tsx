@@ -2,7 +2,7 @@
 
 
 import Link from "next/link";
-import { useId, useMemo, useReducer, useState } from "react";
+import { useId, useMemo, useReducer, useRef, useState } from "react";
 import { type UseQueryResult, keepPreviousData, useQueries, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 
@@ -11,6 +11,7 @@ import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import { granShown } from "@/components/stats/chart";
 import { type ExportChoice } from "@/components/stats/ExportMenu";
 import { Skeleton, TableSkeleton } from "@/components/ui/Skeleton";
+import { useHeightVar } from "@/hooks/useHeightVar";
 import { referralsGap, referralsShown, useReferralRevenue } from "@/hooks/useReferrals";
 import IngestHealthBanner from "@/components/stats/IngestHealthBanner";
 import { DeferredModelGrid, preloadModelGrid } from "@/components/stats/DeferredModelGrid";
@@ -422,8 +423,13 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
     return sections;
   };
 
+  const reportRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useHeightVar(toolbarRef, "--report-toolbar-h", reportRef);
+
   return (
     <div
+      ref={reportRef}
       // overflow-clip, not overflow-hidden: hidden would trap the statistics header's sticky top.
       className={cn(styles.report, frame === "card" && "rounded-md overflow-clip border")}
       style={{
@@ -492,7 +498,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
         </section>
       )}
 
-      <div className={cn(styles.toolbar, "sticky top-[var(--chrome-top,0px)] z-20 bg-bg")}>
+      <div ref={toolbarRef} className={cn(styles.toolbar, "sticky top-[var(--chrome-top,0px)] z-20 bg-bg")}>
       <div role="tablist" aria-label="Creator reports" className="flex px-4 mb-4">
         {tabs.map((t) => {
           const on = tab === t.key;

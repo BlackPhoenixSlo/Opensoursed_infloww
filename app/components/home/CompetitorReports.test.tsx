@@ -425,7 +425,7 @@ describe("CompetitorReports statistics header (#108)", () => {
     const [head, body] = within(table).getAllByRole("rowgroup");
     expect(within(head).getByRole("columnheader", { name: "Creator" })).toBeInTheDocument();
     expect(head.style.position).toBe("sticky");
-    expect(head.style.top).toBe("var(--shell-top, 3.5rem)");
+    expect(head.style.top).toBe("calc(var(--shell-top, 3.5rem) + var(--report-toolbar-h, 0px))");
     body.scrollLeft = 120;
     fireEvent.scroll(body);
     expect(head.scrollLeft).toBe(120);
@@ -969,7 +969,7 @@ describe("CompetitorReports page-parity 26 (#7, #148, #172)", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Creator performance" }));
     const creatorsList = await screen.findByRole("list", { name: "Creators" });
-    expect(creatorsList.closest("aside")!.className).toContain("md:max-h-[calc(100dvh-var(--chrome-top)-120px)]");
+    expect(creatorsList.closest("aside")!.className).toContain("md:max-h-[calc(100dvh-var(--chrome-top,0px)-var(--report-toolbar-h,52px)-16px)]");
     expect(creatorsList.closest("aside")!.className).toContain("md:overflow-y-auto");
   });
 });

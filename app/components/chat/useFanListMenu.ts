@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+
+import { usePopupDismiss, type PopupDismissOptions } from "@/hooks/usePopupDismiss";
 
 const MENU_GAP_PX = 4;
 const VIEWPORT_MARGIN_PX = 12;
@@ -83,28 +85,21 @@ export function useMenuMaxHeight<T extends HTMLElement>(ref: RefObject<T | null>
   return typeof s?.maxHeight === "string" ? s.maxHeight : undefined;
 }
 
-export function useFanListMenu<T extends HTMLElement>(onEscape?: () => void) {
+export function useFanListMenu<T extends HTMLElement>(
+  onEscape?: () => void,
+  opts?: Pick<PopupDismissOptions, "extraRefs">,
+) {
   const [open, setOpen] = useState(false);
   const ref = useRef<T | null>(null);
   const style = useMenuStyle(ref, open);
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+  const close = useCallback(() => setOpen(false), []);
+  usePopupDismiss(ref, open, close, {
+    ...opts,
+    onEscape: () => {
       setOpen(false);
       onEscape?.();
-    };
-    // pointerdown, not mousedown: iOS only synthesises mousedown for taps on clickable nodes.
-    document.addEventListener("pointerdown", onClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open, onEscape]);
+    },
+  });
   const id = useId();
   const menuProps: { id: string; style?: CSSProperties } = style ? { id, style } : { id };
   return {

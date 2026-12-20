@@ -20,10 +20,10 @@ export default function ClockConfirmDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className={`fixed inset-0 z-40 ${IF_MODAL_MASK}`} />
+        <Dialog.Overlay className={`fixed inset-0 z-50 ${IF_MODAL_MASK}`} />
         <Dialog.Content
           aria-describedby={undefined}
-          className={`fixed left-1/2 top-1/2 z-50 w-[416px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 space-y-6 px-6 pb-5 pt-[22px] ${IF_MODAL_BOX}`}
+          className={`fixed left-1/2 top-1/2 z-[51] w-[416px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 space-y-6 px-6 pb-5 pt-[22px] ${IF_MODAL_BOX}`}
         >
           <Dialog.Title className="text-[14px] font-normal">
             {clockedIn ? CLOCK_TEXT.confirmOut : CLOCK_TEXT.confirmIn}

@@ -145,7 +145,7 @@ export const rows = () => screen.getAllByRole("listitem").filter((li) => li.clos
 export function rowMenuOpen(row: HTMLElement) {
   const trigger = within(row).getByRole("button", { name: "Script actions" });
   if (trigger.getAttribute("aria-expanded") !== "true") fireEvent.click(trigger);
-  return within(row).getByRole("menu");
+  return screen.getByRole("menu", { name: "Script actions" });
 }
 export const rowItem = (row: HTMLElement, name: string) => within(rowMenuOpen(row)).getByRole("menuitem", { name });
 export const nameBox = () => screen.getByPlaceholderText("Enter name");

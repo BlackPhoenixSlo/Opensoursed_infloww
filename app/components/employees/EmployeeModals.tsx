@@ -9,6 +9,8 @@ import { EllipsisVertical } from "lucide-react";
 
 import { IfButton, IfHelp, IfInput, IfLabel, IfModal, IfNativeSelect, IfSegmented } from "@/components/ui/infloww";
 import { EditorFooter } from "@/components/ui/ifModal";
+import { menuKeys, useOutsideClose } from "@/components/ui/Menu";
+import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { AccessEditor } from "@/components/employees/EmployeeAccess";
 import { DeviceList, useDevices } from "@/components/settings/LoginDevicesCard";
 import {
@@ -402,10 +404,11 @@ export function RowMenu({ label = "More", ariaLabel, items, variant = "link", di
   disabled?: boolean;
   guard?: () => boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-  const btn = useRef<HTMLButtonElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
+  const { open, setOpen, ref: btn } = useOutsideClose<HTMLButtonElement>({ extraRefs: [panel] });
+  const hydrated = useHydrated();
+  usePortalOwner(panel, btn, open);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
   if (open && disabled) setOpen(false);
 
@@ -415,44 +418,44 @@ export function RowMenu({ label = "More", ariaLabel, items, variant = "link", di
     const h = panel.current?.offsetHeight ?? 180;
     const w = 184;
     const below = r.bottom + 4 + h <= window.innerHeight;
-    setPos({ top: below ? r.bottom + 4 : r.top - 4 - h, left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) });
-  }, [open]);
+    setPos({ top: below ? r.bottom + 4 : Math.max(8, r.top - 4 - h), left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) });
+  }, [open, btn]);
 
   useEffect(() => {
     if (!open) return;
-    const close = (e: Event) => {
-      const t = e.target as Node;
-      if (!btn.current?.contains(t) && !panel.current?.contains(t)) setOpen(false);
+    const onScroll = (e: Event) => {
+      if (e.target instanceof Node && panel.current?.contains(e.target)) return;
+      setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    const onScroll = () => setOpen(false);
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("click", close);
-    document.addEventListener("keydown", onKey);
-    window.addEventListener("resize", onScroll);
+    const onResize = () => setOpen(false);
+    window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onScroll, true);
     return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("click", close);
-      document.removeEventListener("keydown", onKey);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [open]);
+  }, [open, setOpen]);
+
+  const closeRefocus = () => {
+    setOpen(false);
+    btn.current?.focus();
+  };
 
   return (
     <>
       <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={ariaLabel} disabled={disabled}
         onClick={() => { if (!open && guard && !guard()) return; setOpen((o) => !o); }}
+        onKeyDown={(e) => open && menuKeys(e, closeRefocus, panel.current)}
         className={cn(TRIGGER[variant], "disabled:cursor-not-allowed disabled:opacity-50")}>
         {variant === "kebab" ? <EllipsisVertical aria-hidden className="h-4 w-4" /> : label}
         {variant === "outline" && (
           <svg aria-hidden viewBox="0 0 12 12" className="h-[15px] w-[15px]"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>
         )}
       </button>
-      {open && typeof document !== "undefined" && createPortal(
+      {open && hydrated && createPortal(
         <div ref={panel} role="menu" style={{ position: "fixed", top: pos?.top ?? -9999, left: pos?.left ?? -9999, width: 184 }}
-          className="z-[55] rounded-lg border border-border bg-panel p-1 shadow-xl">
+          onKeyDown={(e) => menuKeys(e, closeRefocus, panel.current)}
+          className={cn("rounded-lg border border-border bg-panel p-1 shadow-xl", POPUP_Z)}>
           {items.map((item) => (
             <button key={item.label} type="button" role="menuitem" disabled={item.disabled} title={item.title}
               onClick={() => { setOpen(false); item.onClick?.(); }}

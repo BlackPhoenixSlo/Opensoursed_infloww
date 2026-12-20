@@ -466,7 +466,7 @@ export default function ScriptsPage() {
         <div
           role="toolbar"
           aria-label="Selection"
-          className="sticky bottom-0 z-10 shrink-0 ml-4 mr-[max(1rem,var(--assistant-clear-right,0px))] my-2 min-h-10 px-3 py-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-accent text-white text-sm whitespace-nowrap shadow-lg"
+          className="sticky bottom-[env(safe-area-inset-bottom)] z-10 shrink-0 ml-4 mr-[max(1rem,var(--assistant-clear-right,0px))] my-2 min-h-10 px-3 py-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-accent text-white text-sm whitespace-nowrap shadow-lg"
         >
           <span>Selected</span>
           <span className="font-semibold">{checkedInList.length}</span>

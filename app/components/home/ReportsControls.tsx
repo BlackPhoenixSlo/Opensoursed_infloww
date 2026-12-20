@@ -1,8 +1,10 @@
 "use client";
 
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Filter as FilterFunnel, SlidersHorizontal, X } from "lucide-react";
+
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 
 import { type Gran, granAllowed } from "@/components/stats/chart";
 import { dateBounds } from "@/lib/dateRange";
@@ -16,23 +18,7 @@ import { IfDateInput } from "@/components/ui/ifDateInput";
 
 function useClickOutside<T extends HTMLElement>(open: boolean, onClose: () => void) {
   const ref = useRef<T | null>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    if (!open) return;
-    function onDown(e: MouseEvent) {
-      if (!ref.current) return;
-      if (!ref.current.contains(e.target as Node)) closeRef.current();
-    }
-    function onKey(e: KeyboardEvent) { if (e.key === "Escape") closeRef.current(); }
-    // pointerdown, not mousedown: iOS only synthesises mousedown for taps on clickable nodes.
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  usePopupDismiss(ref, open, onClose);
   return ref;
 }
 
@@ -65,6 +51,7 @@ function PillTrigger({ open, ariaLabel, className, children, onClick }: {
 function PopoverBox({ children, anchor }: { children: React.ReactNode; anchor: "left" | "right" }) {
   return (
     <div
+      className="max-w-[calc(100vw-16px)]"
       style={{
         position: "absolute",
         top: "calc(100% + 6px)",
@@ -98,7 +85,8 @@ export function DateRangePill({ from, to, preset, reportTz, onChange, onPreset }
     setPopover((prev) => {
       if (prev.open) return { ...prev, open: false };
       const box = ref.current?.getBoundingClientRect();
-      const alignRight = !!box && box.left + DATE_POPOVER_W > window.innerWidth && box.right >= DATE_POPOVER_W;
+      const w = Math.min(DATE_POPOVER_W, window.innerWidth - 16);
+      const alignRight = !!box && box.left + w > window.innerWidth && box.right > window.innerWidth - box.left;
       return { open: true, alignRight };
     });
   };
@@ -112,8 +100,8 @@ export function DateRangePill({ from, to, preset, reportTz, onChange, onPreset }
       </PillTrigger>
       {popover.open && (
         <PopoverBox anchor={popover.alignRight ? "right" : "left"}>
-          <div className="flex gap-3">
-          <div role="group" aria-label="Date presets" className="flex flex-col pr-3 border-r" style={{ borderColor: "var(--color-border)" }}>
+          <div className="flex max-sm:flex-col gap-3">
+          <div role="group" aria-label="Date presets" className="flex flex-col pr-3 border-r max-sm:pr-0 max-sm:pb-2 max-sm:border-r-0 max-sm:border-b" style={{ borderColor: "var(--color-border)" }}>
             {datePresets(reportTz).map((p) => (
               <button
                 key={p.key}
@@ -130,7 +118,7 @@ export function DateRangePill({ from, to, preset, reportTz, onChange, onPreset }
               </button>
             ))}
           </div>
-          <div className="flex flex-col gap-2 p-1" style={{ minWidth: 240 }}>
+          <div className="flex flex-col gap-2 p-1 sm:min-w-[240px]">
             <label className="flex items-center justify-between gap-3 text-[12px]" style={{ color: "var(--color-fg)" }}>
               <span>From</span>
               <IfDateInput
@@ -268,8 +256,16 @@ export function FiltersPill({ models, selected, onChange }: {
   selected: Set<string> | null;
   onChange: (next: Set<string> | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
+  const [popover, setPopover] = useState({ open: false, alignRight: false });
+  const ref = useClickOutside<HTMLDivElement>(popover.open, () => setPopover((p) => ({ ...p, open: false })));
+  const toggleOpen = () => {
+    setPopover((prev) => {
+      if (prev.open) return { ...prev, open: false };
+      const box = ref.current?.getBoundingClientRect();
+      const alignRight = !!box && box.left + 256 > window.innerWidth && box.right > window.innerWidth - box.left;
+      return { open: true, alignRight };
+    });
+  };
   const isAll = selected === null;
   const count = isAll ? models.length : selected!.size;
   const label =
@@ -288,13 +284,13 @@ export function FiltersPill({ models, selected, onChange }: {
 
   return (
     <div ref={ref} style={{ position: "relative" }}>
-      <PillTrigger open={open} className={cn(FILTER_FIELD, "min-w-[140px] justify-between")} onClick={() => setOpen((v) => !v)}>
+      <PillTrigger open={popover.open} className={cn(FILTER_FIELD, "min-w-[140px] justify-between")} onClick={toggleOpen}>
         <span>{label}</span>
         <Chev />
       </PillTrigger>
-      {open && (
-        <PopoverBox anchor="left">
-          <div style={{ minWidth: 240, maxHeight: 320, overflowY: "auto" }} className="flex flex-col">
+      {popover.open && (
+        <PopoverBox anchor={popover.alignRight ? "right" : "left"}>
+          <div style={{ maxHeight: 320, overflowY: "auto" }} className="flex flex-col min-w-[min(240px,calc(100vw-32px))]">
             <div className="flex items-center justify-between px-2 py-1.5">
               <span className="text-[12px]" style={{ color: "var(--color-fg-dim)" }}>
                 {isAll ? `All ${models.length} creators` : `${count}/${models.length} selected`}
@@ -394,7 +390,7 @@ export function CustomMetricsPill({ keys, onChange, onRetry, aeOn = false }: {
         <div
           className={cn(
             "absolute right-0 top-[calc(100%+6px)] z-50 w-[300px] max-h-[420px] flex flex-col rounded-lg border p-2",
-            "max-sm:fixed max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-2 max-sm:w-auto max-sm:max-h-[75dvh]",
+            "max-sm:fixed max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-[calc(0.5rem+env(safe-area-inset-bottom))] max-sm:w-auto max-sm:max-h-[75dvh]",
           )}
           style={{
             background: "var(--color-bg-elev-1)", borderColor: "var(--color-border)",

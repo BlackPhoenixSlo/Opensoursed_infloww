@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { cn } from "@/lib/utils";
 import { ViewportGif } from "./ChatGif";
 import { GifPickerButton } from "./GifPickerButton";
@@ -46,8 +47,13 @@ export function GifPickerStrip({
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [{ items, loading, error, hasMore }, dispatch] = useReducer(gifReducer, INITIAL_GIFS);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  usePopupDismiss(rootRef, true, onClose, {
+    isInside: (t) => t instanceof Element && !!t.closest("[data-gif-trigger]"),
+  });
 
   useEffect(() => {
     const id = setTimeout(() => setDebouncedSearch(search.trim()), 250);
@@ -87,7 +93,7 @@ export function GifPickerStrip({
   const grid = useMemo(() => items.map(toPicked), [items]);
 
   return (
-    <div className="bg-bg/60 border border-border rounded-lg">
+    <div ref={rootRef} className="bg-bg/60 border border-border rounded-lg">
       <div className="p-2 border-b border-border flex items-center gap-2">
         <button
           type="button"

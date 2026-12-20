@@ -466,7 +466,7 @@ describe("the Extras overflow", () => {
     fireEvent.click(within(box).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog", { name: EXTRAS_OVERFLOW_LABEL })).toBeNull();
     overflow();
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: EXTRAS_OVERFLOW_LABEL })).toBeNull();
     fireEvent.click(extrasButton());
     fireEvent.click(extrasButton());
@@ -832,7 +832,7 @@ describe("the toolbar, in the capture's order", () => {
   it("opens the sort popover with the backed options in order", async () => {
     await mount();
     fireEvent.click(within(grid()).getByRole("button", { name: "Recent" }));
-    const menu = within(grid()).getByRole("menu");
+    const menu = screen.getByRole("menu");
     const labels = [
       ["growth-vault-pro#50", "All time"],
       ["growth-vault-pro#51", "Recent"],

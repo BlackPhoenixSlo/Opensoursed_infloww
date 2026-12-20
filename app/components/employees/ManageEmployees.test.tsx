@@ -377,12 +377,12 @@ describe("ManageEmployees", () => {
     expect(within(invite).getByRole("button", { name: "Delete" }).className).toContain("text-[#e05757]");
   });
 
-  it("colours Status as Infloww does: Activated #2ad4ac, an invite's Inactive #F2994A with a #1677ff Resend", async () => {
+  it("colours Status with theme tokens: Activated text-ok, an invite's Inactive text-warn with a #1677ff Resend", async () => {
     invites = [{ ...PENDING }];
     await loaded();
-    expect(within(rowOf("Alpha One")).getByText("Activated").className).toContain("text-[#2ad4ac]");
+    expect(within(rowOf("Alpha One")).getByText("Activated").className).toContain("text-ok");
     const invite = await waitFor(() => document.querySelector<HTMLElement>('tr[data-invite="Pending Pat"]')!);
-    expect(within(invite).getByText("Inactive").className).toContain("text-[#F2994A]");
+    expect(within(invite).getByText("Inactive").className).toContain("text-warn");
     expect(within(invite).getByRole("button", { name: "Resend" }).className).toContain("text-[#1677ff]");
   });
 

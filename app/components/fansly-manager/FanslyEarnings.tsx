@@ -61,24 +61,26 @@ export function FanslyEarnings({ accountId }: { accountId: string }) {
           {rows.length === 0 ? (
             <EmptyState text="No purchases in this range" className="mt-8" />
           ) : (
-            <table className={IF_TABLE.table}>
-              <thead>
-                <tr>
-                  <th className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>Kind</th>
-                  <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, "text-right")}>Purchases</th>
-                  <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, "text-right")}>Gross</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.kind ?? "other"} className={IF_TABLE.row}>
-                    <td className={IF_TABLE.td}>{(r.kind && KIND_LABEL[r.kind]) || r.kind || "Other"}</td>
-                    <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{r.count}</td>
-                    <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{fmtCents(r.total_cents)}</td>
+            <div className="overflow-x-auto">
+              <table className={IF_TABLE.table}>
+                <thead>
+                  <tr>
+                    <th className={cn(IF_TABLE.th, IF_TABLE.thDivider)}>Kind</th>
+                    <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, "text-right")}>Purchases</th>
+                    <th className={cn(IF_TABLE.th, IF_TABLE.thDivider, "text-right")}>Gross</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.kind ?? "other"} className={IF_TABLE.row}>
+                      <td className={IF_TABLE.td}>{(r.kind && KIND_LABEL[r.kind]) || r.kind || "Other"}</td>
+                      <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{r.count}</td>
+                      <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{fmtCents(r.total_cents)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}

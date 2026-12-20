@@ -300,4 +300,37 @@ async def case_only_own_mass_is_targeted():
     assert await _actions(other) == [], "action row on another Creator"
 
 
+async def case_mass_unsend_404_marks_cache_unsendable_and_stops_retrying():
+    from types import SimpleNamespace
+    from of_client import OFAPIError
+
+    aid = "un_404"
+    await _seed_account(aid)
+    fake = _use_fake()
+    await _add_cast(aid, 5001, hours_old=10)
+    await _add_cast(aid, 5002, hours_old=10)
+
+    def _cancel(qid: int):
+        fake.cancel_calls.append(int(qid))
+        if int(qid) == 5001:
+            raise OFAPIError("404 Queue not found", response=SimpleNamespace(status_code=404))
+        raise OFAPIError("500 upstream", response=SimpleNamespace(status_code=500))
+
+    fake.cancel_scheduled = _cancel  # type: ignore[method-assign]
+    pol = {"policy": {"mass_text_hours": 8}}
+    r1 = await run_once(aid, KIND, payload=pol)
+    assert r1["failed"] == 1 and r1["unsent"] == 0, r1
+    assert sorted(fake.cancel_calls) == [5001, 5002], fake.cancel_calls
+    async with get_session() as s:
+        gone = await s.get(MassBroadcastCache, (aid, 5001))
+        err = await s.get(MassBroadcastCache, (aid, 5002))
+    assert gone is not None and not gone.can_unsend and gone.unsend_seconds == 0 and not gone.is_canceled
+    assert err is not None and err.can_unsend and not err.is_canceled
+    assert await _actions(aid) == []
+
+    fake.cancel_calls.clear()
+    r2 = await run_once(aid, KIND, payload=pol)
+    assert fake.cancel_calls == [5002] and r2["failed"] == 1, (fake.cancel_calls, r2)
+
+
 _harness.run()

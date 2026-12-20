@@ -85,7 +85,7 @@ function Query({ label, children }: { label: string; children: React.ReactNode }
 function WeekField({ label, onPrev, onNext }: { label: string; onPrev: () => void; onNext: () => void }) {
   const arrow = "grid h-6 w-6 place-items-center rounded text-muted hover:text-accent";
   return (
-    <span className="inline-flex h-8 w-[250px] min-w-0 items-center justify-between rounded-md border border-border bg-bg px-1 text-[14px] text-fg">
+    <span className="inline-flex h-8 w-[250px] max-w-full min-w-0 items-center justify-between rounded-md border border-border bg-bg px-1 text-[14px] text-fg">
       <button type="button" aria-label="Previous week" className={arrow} onClick={onPrev}>
         <ChevronLeft className="h-4 w-4" aria-hidden />
       </button>
@@ -211,7 +211,7 @@ function WeekCalendar({ tz }: { tz: string }) {
 
       {tab === "scheduling" ? (
         <div className="px-6 pb-6">
-          <div className="mb-[5px] mt-6 flex items-start justify-between">
+          <div className="mb-[5px] mt-6 flex flex-wrap items-start justify-between">
             <div className="flex min-w-0 flex-1 flex-wrap items-center">
               {weekField}
               <Query label="Creator:">

@@ -62,7 +62,7 @@ export function S4SMediaStrip({ media, accountId, thumbClassName = "h-10 w-10 ro
           <img key={m.id} src={src} alt={`S4S ${m.media_type}`} className={cn(thumbClassName, "object-cover")} />
         ) : (
           <span key={m.id} role="img" aria-label={`S4S ${m.media_type}, preview unavailable`}
-            className={cn(thumbClassName, "grid place-items-center bg-bg-elev-1 text-[#999]")}>
+            className={cn(thumbClassName, "grid place-items-center bg-bg-elev-1 text-muted")}>
             <ImageOff className="h-4 w-4" aria-hidden />
           </span>
         );
@@ -82,7 +82,7 @@ export function S4SMediaCarousel({ media, className }: { media: S4SMedia[]; clas
   return (
     <div className={cn("relative overflow-hidden rounded-lg bg-bg-elev-1", className)}>
       {!m || broken.has(m.id) ? (
-        <div className="flex h-full flex-col items-center justify-center gap-2 text-[12px] text-[#999]">
+        <div className="flex h-full flex-col items-center justify-center gap-2 text-[12px] text-muted">
           <ImageOff className="h-8 w-8" aria-hidden />
           {m ? "Preview unavailable" : "No media on this post"}
         </div>

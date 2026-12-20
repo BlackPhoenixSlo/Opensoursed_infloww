@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type Dispatch } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { ChevronLeft, RefreshCw, Settings, Settings2 } from "lucide-react";
 
@@ -8,6 +9,7 @@ import { useScope } from "@/contexts/ScopeContext";
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { useMarkAllOfNotifsRead, useMarkNotifRead, useMarkOfNotifsRead } from "@/hooks/useOfNotifCount";
+import { POPUP_Z, useFixedAnchor, useHydrated } from "@/hooks/usePopupDismiss";
 import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { tabCount, type NotifCounts } from "@/lib/notifCounts";
 import { MoneyRailRestoreButton } from "@/components/MoneyRail";
@@ -58,6 +60,8 @@ export function NotificationBellPanel({
   counts,
   refetchCount,
   closePanel,
+  anchorRef,
+  panelRef,
 }: {
   bell: BellState;
   dispatch: Dispatch<BellAction>;
@@ -67,10 +71,15 @@ export function NotificationBellPanel({
   counts: NotifCounts;
   refetchCount: () => Promise<unknown>;
   closePanel: () => void;
+  anchorRef?: RefObject<HTMLElement | null>;
+  panelRef?: RefObject<HTMLDivElement | null>;
 }) {
   const pro = proProps !== null;
   const filters = pro ? PRO_FILTERS : FILTERS;
   const { open, pane, tabsFull } = bell;
+  const hydrated = useHydrated();
+  const fallbackAnchor = useRef<HTMLElement | null>(null);
+  const topbarPos = useFixedAnchor(anchorRef ?? fallbackAnchor, open && !pro, true);
   const { accountId } = useScope();
   const activeAccounts = useActiveAccounts();
   const filter = filters.find((f) => f.id === bell.filter) ?? filters[0];
@@ -220,6 +229,7 @@ export function NotificationBellPanel({
   if (proProps) {
     return (
       <div
+        ref={panelRef}
         role="dialog"
         aria-label="Notifications"
         className={cn(
@@ -324,11 +334,17 @@ export function NotificationBellPanel({
   const agencyPanel = agency ? (agency.panel !== undefined ? agency.panel : <AgencyFeed />) : undefined;
   const agencySettings = agency ? (agency.settings !== undefined ? agency.settings : <AgencyKindSwitches />) : undefined;
 
-  return (
-    <div className={cn(
-      "fixed inset-x-2 top-[var(--chrome-top)] w-auto max-h-[70vh] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-1 sm:w-[380px] sm:max-h-[480px]",
-      "bg-panel border border-border rounded-lg shadow-xl z-40 flex flex-col",
-    )}>
+  const panel = (
+    <div
+      ref={panelRef}
+      style={topbarPos ?? undefined}
+      className={cn(
+        "fixed max-h-[calc(var(--vvh,100dvh)*0.7)] sm:w-[380px] sm:max-w-[calc(100vw-16px)] sm:max-h-[480px]",
+        !topbarPos && "inset-x-2 top-[var(--chrome-top)] sm:inset-x-auto sm:right-2",
+        "bg-panel border border-border rounded-lg shadow-xl flex flex-col",
+        POPUP_Z,
+      )}
+    >
       <div role="tablist" aria-label="Notification feeds" className="flex gap-1 border-b border-border p-2">
         {paneTabs(agency).map(([id, label, n]) => (
           <button
@@ -403,4 +419,5 @@ export function NotificationBellPanel({
       )}
     </div>
   );
+  return hydrated ? createPortal(panel, document.body) : panel;
 }

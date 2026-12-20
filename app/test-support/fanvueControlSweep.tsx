@@ -19,6 +19,7 @@ import {
 } from "@/lib/fanvueManagerRoute";
 import { FANVUE_NAV, isGroup } from "@/lib/nav";
 import { FanvueReadsProvider, type FanvueReads, type ReadName } from "@/lib/fanvueReads";
+import { directPortalOwner } from "@/hooks/usePopupDismiss";
 import { renderWithProviders } from "@/test-utils";
 
 import { INSIGHTS_TABS } from "@/components/fanvue-manager/insightsView";
@@ -234,14 +235,31 @@ export function isInteractive(el: Element): boolean {
 
 const ID = "data-oi-control";
 
+function logicalParent(el: Element): Element | null {
+  return directPortalOwner(el) ?? el.parentElement;
+}
+
+function closestControl(el: Element | null): Element | null {
+  let cur = el;
+  const seen = new Set<Element>();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    if (cur.hasAttribute(ID)) return cur;
+    cur = logicalParent(cur);
+  }
+  return null;
+}
+
 function inheritedFrom(el: Element): Element | null {
-  const owner = el.parentElement?.closest(`[${ID}]`);
+  const owner = closestControl(logicalParent(el));
   if (!owner) return null;
   if (owner.getAttribute("role") === "dialog") return owner;
   const composite = (u: Element | null) => COMPOSITE.has(u?.getAttribute("role") ?? "");
   if ((el.getAttribute("aria-controls") ?? "").split(/\s+/).some((id) => composite(document.getElementById(id)))) return owner;
-  for (let u: Element | null = el; u; u = u.parentElement) {
-    if (composite(u)) return owner;
+  const seen = new Set<Element>();
+  for (let u: Element | null = el; u && !seen.has(u); u = logicalParent(u)) {
+    seen.add(u);
+    if (composite(u) || (u.getAttribute("role") === "dialog" && directPortalOwner(u))) return owner;
     if (u === owner) break;
   }
   return null;

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { EmployeeSalesPoint } from "@/hooks/useStats";
 import { useChartWidth, xLabelPos } from "@/components/stats/chart";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 
 
 const UTC_DAY_SHORT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
@@ -25,6 +26,7 @@ export function labelled(n: number, plotWidth: number): number[] {
 export function EmployeeSalesChart({ points: days, today }: { points: EmployeeSalesPoint[]; today?: string }) {
   const [ref, width] = useChartWidth();
   const [active, setActive] = useState<number | null>(null);
+  usePopupDismiss(ref, active !== null, () => setActive(null));
   const points = shownPoints(days, today);
   const left = 55, right = Math.max(left + 1, width - 8), top = 24, bottom = 315;
   const peak = Math.max(100, ...points.map((p) => p.revenue_cents));
@@ -50,6 +52,7 @@ export function EmployeeSalesChart({ points: days, today }: { points: EmployeeSa
     const growth = previous ? `${((point.revenue_cents - previous) / previous * 100).toFixed(2)}%` : "—";
     return `${dateLabel(point.start)}\nEarnings: ${money(point.revenue_cents)}\nGrowth: ${growth}\nFrom Messages: ${money(point.messages_cents)}\nFrom Tips: ${money(point.tips_cents)}`;
   };
+  const tipWidth = Math.min(220, Math.max(0, width - 16));
   return (
     <div ref={ref} data-chart className="relative h-[350px]" onMouseLeave={() => setActive(null)}>
       <svg width="100%" height="350" viewBox={`0 0 ${width} 350`} aria-label="Daily employee sales">
@@ -72,14 +75,15 @@ export function EmployeeSalesChart({ points: days, today }: { points: EmployeeSa
             <rect data-testid="sales-point" x={x(i) - slot / 2} y={top - 8}
               width={slot} height={bottom - top + 16} fill="transparent"
               tabIndex={0} role="img" aria-label={tip} onMouseEnter={() => setActive(i)}
+              onClick={() => setActive((cur) => (cur === i ? null : i))}
               onFocus={() => setActive(i)} onBlur={() => setActive(null)}>
               <title>{tip}</title>
             </rect>
           </g>;
         })}
       </svg>
-      {active !== null && <div role="tooltip" className="pointer-events-none absolute z-10 whitespace-pre-line rounded border border-border-light bg-[#303033]/95 p-3 text-[12px] leading-5 text-white shadow-lg"
-        style={{ top: Math.max(12, Math.min(y(points[active].revenue_cents) - 16, bottom - 110)), left: Math.max(0, Math.min(x(active) + 12, width - 285)), maxWidth: "100%" }}>{detail(active)}</div>}
+      {active !== null && <div role="tooltip" className="pointer-events-none absolute z-10 whitespace-pre-line rounded border border-border bg-panel p-3 text-[12px] leading-5 text-fg shadow-lg"
+        style={{ top: Math.max(12, Math.min(y(points[active].revenue_cents) - 16, bottom - 110)), left: Math.max(8, Math.min(x(active) + 12, Math.max(8, width - tipWidth - 8))), maxWidth: "calc(100% - 16px)" }}>{detail(active)}</div>}
     </div>
   );
 }

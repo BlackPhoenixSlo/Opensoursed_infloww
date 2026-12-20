@@ -69,7 +69,7 @@ export function DesktopUpdateBanner() {
   return (
     <div
       role="status"
-      className="fixed bottom-3 right-3 z-[60] w-[min(26rem,calc(100vw-1.5rem))] rounded-lg border border-border bg-bg-elev-1 px-3 py-2 text-sm text-fg shadow-lg"
+      className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] right-3 z-[60] w-[min(26rem,calc(100vw-1.5rem))] rounded-lg border border-border bg-bg-elev-1 px-3 py-2 text-sm text-fg shadow-lg"
     >
       <div className="flex items-center gap-3">
         <span className="flex-1">Desktop update available (v{info.version})</span>

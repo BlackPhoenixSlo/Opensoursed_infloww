@@ -79,9 +79,10 @@ export function CreatorList({ rows, addRef, onPick }: {
           onFocus={preload}
           aria-label="Add a Creator"
           title="Creator list"
-          className={cn(L.add, "self-center grid place-items-center text-fg hover:bg-bg-elev-1")}
+          className={cn(L.add, "self-center flex items-center whitespace-nowrap text-fg hover:bg-bg-elev-1")}
         >
           <Plus aria-hidden strokeWidth={1.5} className={L.addIcon} />
+          <span aria-hidden className="hidden xl:inline">Add a Creator</span>
         </button>
       )}
       {open && picker && (

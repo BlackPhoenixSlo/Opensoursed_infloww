@@ -7,6 +7,7 @@ import { useStableHandler } from "@/hooks/useStableHandler";
 import { createPortal } from "react-dom";
 import { MessageCircle } from "lucide-react";
 
+import { useHydrated, usePopupDismiss, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { useRenderCap } from "@/hooks/useRenderCap";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
@@ -114,16 +115,11 @@ function composerInput(host: HTMLElement | null, target: EventTarget | null): bo
     && !!target.closest("textarea, [contenteditable='true']");
 }
 
-function layerAbove(panel: HTMLElement | null, host: HTMLElement | null, target: EventTarget | null): boolean {
-  const own = (el: Element) => !!panel?.contains(el) || (!!host && el.contains(host));
-  const inDialog = target instanceof Element ? target.closest("[role='dialog'], [aria-modal='true']") : null;
-  return (!!inDialog && !own(inDialog)) || [...document.querySelectorAll("[aria-modal='true']")].some((m) => !own(m));
-}
-
 export function TemplatePicker({
   accountId, onPick, onPickSend, hideImageTemplates, messagesPro, slashQuery = null, onSlashClose,
   activeScriptId = null, pinnedScriptId = null, fanId = null, externalAnchor,
 }: TemplatePickerProps) {
+  const hydrated = useHydrated();
   const palette = useInflowwPalette();
   const initialOpen = !!externalAnchor && externalAnchor.pillClicks % 2 === 1 && slashQuery === null;
   const [raw, dispatch] = useReducer(scriptsPopoverReducer, initialOpen, (openNow) =>
@@ -233,19 +229,16 @@ export function TemplatePicker({
   }, [open, slash, wide]);
 
 
-  const onOutsidePress = useEffectEvent((e: PointerEvent) => {
-    const t = e.target as Node;
-    if (rootRef.current?.contains(t)) return;
-    if (popRef.current?.contains(t)) return;
-    if (slash && composerInput(rootRef.current, t)) return;
-    close();
+  usePortalOwner(popRef, rootRef, open);
+  usePopupDismiss(rootRef, open, close, {
+    extraRefs: [popRef],
+    isInside: (t) => slash && composerInput(rootRef.current, t),
+    onEscape: () => {
+      cancelClick();
+      if (!slash && state.q) dispatch({ type: "q", q: "" });
+      else close();
+    },
   });
-  useEffect(() => {
-    if (!open) return;
-    const onPress = (e: PointerEvent) => onOutsidePress(e);
-    document.addEventListener("pointerdown", onPress);
-    return () => document.removeEventListener("pointerdown", onPress);
-  }, [open]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -325,35 +318,14 @@ export function TemplatePicker({
     return markSentSequences(entriesWithStats(entries, replies, statMap), sent.sequences);
   }, [panel, sheet, pool, entries, statMap, sent.sequences]);
 
-  // Escape stops at document so it never reaches the window Escape of Find or Fan insights.
   const onSlashKey = useEffectEvent((e: KeyboardEvent) => {
     if (isImeComposing(e)) return;
     const fromAnchor = composerInput(rootRef.current, e.target);
-    const inPanel = e.target instanceof Node && !!popRef.current?.contains(e.target);
-    if (e.key === "Escape" && (fromAnchor || inPanel) && !layerAbove(popRef.current, rootRef.current, e.target)) {
-      e.stopPropagation();
-      close();
-      return;
-    }
     const rowsShown = !wide || !!scriptsUi;
     if (!fromAnchor || e.key !== "Enter" || e.shiftKey || !rowsShown) return;
     const first = wide ? rows[0] : items[0];
     if (first) pick(first.pick);
   });
-  const onPopoverKey = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== "Escape" || isImeComposing(e) || layerAbove(popRef.current, rootRef.current, e.target)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    cancelClick();
-    if (state.q) dispatch({ type: "q", q: "" });
-    else close();
-  });
-  useEffect(() => {
-    if (!pillOpen || slash || !wide) return;
-    const onKey = (e: KeyboardEvent) => onPopoverKey(e);
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [pillOpen, slash, wide]);
   useEffect(() => {
     if (!slash) return;
     const onKey = (e: KeyboardEvent) => onSlashKey(e);
@@ -401,7 +373,7 @@ export function TemplatePicker({
   }, [extClicks, externalAnchor?.rectRef]);
 
   const portals = (<>
-      {open && coords && typeof document !== "undefined" && createPortal(
+      {open && coords && hydrated && createPortal(
         <div
           ref={popRef}
           role={wide ? "dialog" : undefined}

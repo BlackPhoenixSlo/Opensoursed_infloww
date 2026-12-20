@@ -171,13 +171,13 @@ html[data-theme="light"] {
   --color-link:         #3364f3;
   --color-cta:          #fe7d50;  /* [action-primary] */
 
-  --color-ok:    #52b03b;  /* [signal-go] */
-  --color-warn:  #ffa15f;  /* [tc-W1] */
-  --color-err:   #ff7c71;  /* [tc-D1] */
-  --color-pink:  #ff5c9e;  /* [signal-stop] */
-  --color-info:  #00a4e1;  /* [signal-guide] */
+  --color-ok:    #52b03b;
+  --color-warn:  #b4500a;
+  --color-err:   #c93b31;
+  --color-err-panel: color-mix(in srgb, var(--color-err) 10%, var(--color-panel));
+  --color-pink:  #ff5c9e;
+  --color-info:  #00a4e1;
 
-  /* Infloww's Settings colours, light (`:root` --tc-*, see the --if-* block above). */
   --if-bg:             #ffffff;
   --if-list-bg:        #f5f5f5;
   --if-fg-0:           #000000;
@@ -186,7 +186,7 @@ html[data-theme="light"] {
   --if-fg-3:           #999999;
   --if-accent-bg:      #eff4ff;
   --if-line:           #e6e6e6;
-  --if-danger:         #ff7c71;
+  --if-danger:         var(--color-err);
   --if-input-disabled: #fafafa;
   --if-input-readonly: #fafafa;
   --if-card-bg:        rgba(0, 0, 0, 0.055);
@@ -233,6 +233,7 @@ html[data-theme="light"] [data-look="messenger"] {
   --color-muted:        #999999;
   --color-border:       #e6e6e6;
   --color-border-light: #d9d9d9;
+  --color-err-panel:    color-mix(in srgb, var(--color-err) 10%, var(--color-panel));
   color-scheme: light;
 }
 
@@ -283,7 +284,7 @@ html, body {
     select option {
       min-block-size: 32px;
       padding-inline: 12px;
-      font-size: 14px;
+      font-size: inherit;
       white-space: nowrap;
       background: transparent;
     }
@@ -390,6 +391,16 @@ html, body {
   );
   animation: scrub-shimmer 1.4s linear infinite;
 }
+html[data-theme="light"] .scrub-shimmer::after {
+  background: linear-gradient(
+    100deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.06) 40%,
+    rgba(0, 0, 0, 0.12) 50%,
+    rgba(0, 0, 0, 0.06) 60%,
+    transparent 100%
+  );
+}
 
 /* Utility: hide scrollbars on a horizontally-scrolling strip (chip rows,
  * the chat-folder filter strip, etc.). Tailwind v4 doesn't ship this by
@@ -412,7 +423,7 @@ html, body {
 @media (max-width: 767px) {
   /* Prevent horizontal overflow caused by long usernames / fan ids
    * in dense rows. Pairs with `min-w-0` on the truncate target.        */
-  body { overflow-x: hidden; }
+  body { overflow-x: clip; }
 }
 
 /* `--vvh` follows `window.visualViewport.height` (px) when the inline
@@ -436,7 +447,7 @@ html, body {
  * full-height pages subtract: the chrome by default, 0 in a Pop-out window
  * (AppShell sets it), where the panes take the full window height, more
  * on OF Manager (OfManagerChrome).                                       */
-:root { --chrome-top: calc(52px + env(safe-area-inset-top, 0px) + var(--trial-h, 0px) + var(--consent-h, 0px) + var(--live-h2-h, 0px) + var(--updating-h, 0px)); --shell-top: var(--chrome-top); }
+:root { --chrome-top: calc(52px + env(safe-area-inset-top, 0px) + var(--shadow-h, 0px) + var(--impersonate-h, 0px) + var(--trial-h, 0px) + var(--consent-h, 0px) + var(--live-h2-h, 0px) + var(--updating-h, 0px)); --shell-top: var(--chrome-top); }
 html[data-root-trial] { --trial-h: 48px; }
 html[data-root-consent] { --consent-h: 48px; }
 html[data-root-live-h2] { --live-h2-h: 48px; }

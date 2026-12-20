@@ -88,9 +88,9 @@ export function IfConfirmHost() {
       <div
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         onClick={(e) => { if (e.target === e.currentTarget) answer(false); }}
-        onKeyDown={(e) => { if (e.key === "Escape") answer(false); }}
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); answer(false); } }}
       >
-        <div role="dialog" aria-modal="true" aria-label="Confirm" className="w-full max-w-[416px] rounded-xl bg-surface p-4 shadow-xl">
+        <div role="dialog" aria-modal="true" aria-label="Confirm" className="w-full max-w-[416px] rounded-xl bg-panel border border-border p-4 shadow-xl">
           {ask.body ? <div>{ask.body}</div> : <p className="whitespace-pre-line break-words">{ask.message}</p>}
           <div className="mt-4 flex justify-end gap-2">
             <button type="button" autoFocus onClick={() => answer(false)}>Cancel</button>

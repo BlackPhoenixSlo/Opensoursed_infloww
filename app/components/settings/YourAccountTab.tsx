@@ -41,7 +41,7 @@ function Picture({ label, text, src, upload }: {
         type="button"
         aria-label={`Upload ${label} picture`}
         onClick={() => file.current?.click()}
-        className="absolute inset-0 grid place-items-center bg-black/40 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        className="absolute inset-0 grid place-items-center bg-black/40 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
       >
         <Camera aria-hidden size={24} />
       </button>

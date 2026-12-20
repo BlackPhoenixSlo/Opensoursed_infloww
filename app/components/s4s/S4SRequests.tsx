@@ -24,10 +24,10 @@ export const CANCEL_CONFIRM =
 function statusOf(r: S4SRequest): { text: string; color?: string } {
   switch (r.status) {
     case "pending": return { text: r.box === "received" ? "New Request" : "Request Sent" };
-    case "accepted": return { text: "Scheduled", color: "text-[#ffa15f]" };
-    case "declined": return { text: "Declined", color: "text-[#ffa15f]" };
-    case "cancelled": return { text: "Cancelled", color: "text-[#ff7c71]" };
-    case "expired": return { text: "Expired", color: "text-[#ff7c71]" };
+    case "accepted": return { text: "Scheduled", color: "text-warn" };
+    case "declined": return { text: "Declined", color: "text-warn" };
+    case "cancelled": return { text: "Cancelled", color: "text-err" };
+    case "expired": return { text: "Expired", color: "text-err" };
   }
 }
 
@@ -141,13 +141,13 @@ function RequestDetail({ request: r, accountId, onDone, onSkip }: {
         <ProjectionAvatar item={partner} px={60} />
         <div className="min-w-0">
           <div className="text-[16px] font-semibold text-fg">{partner.display_name}</div>
-          <div className="text-[14px] text-[#999]">@{partner.username}</div>
+          <div className="text-[14px] text-muted">@{partner.username}</div>
         </div>
       </div>
       <p className="whitespace-pre-wrap break-words text-[14px] text-fg-dim line-clamp-4">{partner.primary_caption}</p>
       <MediaGroup label="Your Creator posts" media={r.from_media} />
       <MediaGroup label="They post" media={r.to_media} />
-      <p className="text-[12px] text-[#999]">{`Proposed for ${utcDate(r.slot_at)} ${utcTime(r.slot_at)} · to ${r.to.display_name}`}</p>
+      <p className="text-[12px] text-muted">{`Proposed for ${utcDate(r.slot_at)} ${utcTime(r.slot_at)} · to ${r.to.display_name}`}</p>
       {pending && (
         <div className="flex flex-col gap-2.5">
           <IfButton variant="primary" className={cn(BIG, "w-full")} disabled={busy} onClick={() => void run("accept")}>Accept</IfButton>
@@ -168,7 +168,7 @@ function ScheduledModal({ request: r, accountId, onClose }: { request: S4SReques
   return (
     <IfModal title="Share for Share Scheduled!" onClose={onClose} width={520}>
       <div className="flex flex-col items-center gap-4 text-center">
-        <CheckCircle2 aria-hidden className="h-20 w-20 text-[#2ad4ac]" />
+        <CheckCircle2 aria-hidden className="h-20 w-20 text-ok" />
         <p className="text-[24px] font-extrabold text-fg">Share for Share Scheduled!</p>
         <p className="text-[14px] text-fg-dim">{`Your posts will be published in UTC time zone on ${utcDate(r.slot_at)} at ${utcTime(r.slot_at)}`}</p>
         <IfButton variant="primary" className={cn(BIG, "w-[380px] max-w-full")} onClick={onClose}>Got It</IfButton>
@@ -214,7 +214,7 @@ function RequestTable({ box, profileId, unavailable, accountId, onReview }: {
             {q.isSuccess && !unavailable && mine.length === 0 && (
               <tr>
                 <td colSpan={4} className="py-10">
-                  <EmptyState size="md" textClassName="text-[12px] text-[#666]"
+                  <EmptyState size="md" textClassName="text-[12px] text-fg-dim"
                     text={box === "received" ? "You haven’t received any requests from other Creators" : "You haven’t sent any requests to other Creators"}
                     action={(
                       <Link href={`/share-for-share/discover-creators?creator=${encodeURIComponent(accountId)}`}
@@ -277,7 +277,7 @@ function RequestTable({ box, profileId, unavailable, accountId, onReview }: {
 function MediaGroup({ label, media }: { label: string; media: S4SMedia[] }) {
   if (media.length === 0) return null;
   return (
-    <div role="group" aria-label={label} className="flex items-center gap-2 text-[12px] text-[#999]">
+    <div role="group" aria-label={label} className="flex items-center gap-2 text-[12px] text-muted">
       <span>{label}:</span>
       <S4SMediaStrip media={media} accountId={null} />
     </div>

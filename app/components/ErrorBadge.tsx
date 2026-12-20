@@ -1,8 +1,11 @@
 "use client";
 
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { POPUP_Z, useFixedAnchor, useHydrated, usePopupDismiss, usePortalOwner } from "@/hooks/usePopupDismiss";
 
 import { ssePoll } from "@/lib/events";
 import { perRelay } from "@/lib/cellMap";
@@ -108,7 +111,10 @@ export function ErrorPanel({ className, onCleared }: { className?: string; onCle
 
 export function ErrorBadge() {
   const [open, setOpen] = useState(false);
+  const hydrated = useHydrated();
   const popRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const close = useCallback(() => setOpen(false), []);
   const ready = useDeferredMount(1000);
   const narrow = useMediaQuery(BELOW_LG);
   const { q, count, missing } = useRecentErrors(ready && !narrow);
@@ -116,19 +122,15 @@ export function ErrorBadge() {
   const title = q.isError && !q.data ? "Recent errors unavailable"
     : `${count} error${count === 1 ? "" : "s"} in last 24h${partial ? ` (missing Cells: ${missing.join(", ")})` : ""}`;
 
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (!popRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", onClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  usePopupDismiss(popRef, open, close, { extraRefs: [panelRef] });
+  usePortalOwner(panelRef, popRef, open);
+  const pos = useFixedAnchor(popRef, open);
+
+  const panel = open && pos ? (
+    <div ref={panelRef} style={pos} className={cn("fixed w-[420px] max-w-[calc(100vw-16px)] max-h-[60vh]", POPUP_Z)}>
+      <ErrorPanel className="max-h-[60vh]" onCleared={close} />
+    </div>
+  ) : null;
 
   return (
     <div className="relative hidden lg:block shrink-0" ref={popRef}>
@@ -147,9 +149,7 @@ export function ErrorBadge() {
         <span aria-hidden>🐞</span>
         {(count > 0 || partial) && <span className="text-[11px] font-semibold tabular-nums">{count}{partial ? "+" : ""}</span>}
       </button>
-      {open && (
-        <ErrorPanel className="absolute right-0 mt-1 w-[420px] max-h-[60vh] z-40" onCleared={() => setOpen(false)} />
-      )}
+      {panel && (hydrated ? createPortal(panel, document.body) : panel)}
     </div>
   );
 }

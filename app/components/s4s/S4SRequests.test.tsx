@@ -119,7 +119,7 @@ describe("S4SRequests", () => {
     await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(4));
     expect(within(table).queryByText("Fixture Sibling")).toBeNull();
     expect(within(table).getAllByText("New Request")).toHaveLength(2);
-    expect(within(table).getByText("Declined")).toHaveClass("text-[#ffa15f]");
+    expect(within(table).getByText("Declined")).toHaveClass("text-warn");
     expect(within(table).getAllByText("May 01, 2030").length).toBe(3);
     fireEvent.click(within(table).getAllByRole("button", { name: "Review" })[0]);
     const dialog = screen.getByRole("dialog", { name: "Review request" });
@@ -131,8 +131,8 @@ describe("S4SRequests", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Sent" }));
     const table = await screen.findByRole("table", { name: "Sent requests" });
     await within(table).findByText("Request Sent");
-    expect(within(table).getByText("Scheduled")).toHaveClass("text-[#ffa15f]");
-    expect(within(table).getByText("Expired")).toHaveClass("text-[#ff7c71]");
+    expect(within(table).getByText("Scheduled")).toHaveClass("text-warn");
+    expect(within(table).getByText("Expired")).toHaveClass("text-err");
     expect(within(table).getByRole("link", { name: "View Schedule" })).toBeInTheDocument();
 
     fireEvent.click(within(table).getByRole("button", { name: "Cancel" }));

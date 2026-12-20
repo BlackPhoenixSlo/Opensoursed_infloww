@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useInflowwPalette } from "@/components/chat/InflowwPalette";
 import { isVideoMedia, ViewerVideo } from "@/components/chat/MediaVideo";
+import { useModalFocus } from "@/components/ui/ifModal";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { proxyImage } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import type { OFMedia } from "@/lib/relay";
@@ -26,8 +28,6 @@ export function MediaLightbox({
   onClose: () => void;
   onIndex: (next: number) => void;
 }) {
-  const palette = useInflowwPalette();
-  const [loaded, setLoaded] = useState(false);
   const count = items.length;
   const m = items[index];
   const isAudio = m?.type === "audio";
@@ -35,19 +35,61 @@ export function MediaLightbox({
   const full = proxyImage(fullRaw, accountId);
   const isVideo = m != null && isVideoMedia(m);
 
+  if (!m || (!locked && !full && !isVideo && !isAudio)) return null;
+
+  return (
+    <MediaLightboxDialog
+      m={m}
+      accountId={accountId}
+      index={index}
+      count={count}
+      locked={locked}
+      isAudio={isAudio}
+      isVideo={isVideo}
+      full={full}
+      onClose={onClose}
+      onIndex={onIndex}
+    />
+  );
+}
+
+function MediaLightboxDialog({
+  m,
+  accountId,
+  index,
+  count,
+  locked,
+  isAudio,
+  isVideo,
+  full,
+  onClose,
+  onIndex,
+}: {
+  m: OFMedia;
+  accountId: string | null;
+  index: number;
+  count: number;
+  locked: boolean;
+  isAudio: boolean;
+  isVideo: boolean;
+  full: string;
+  onClose: () => void;
+  onIndex: (next: number) => void;
+}) {
+  const palette = useInflowwPalette();
+  const [loaded, setLoaded] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useModalFocus(boxRef, onClose);
+  useBodyScrollLock();
+
   useEffect(() => {
     setLoaded(false);
   }, [index]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.target instanceof HTMLMediaElement) {
-        if (e.key !== "Escape") return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      } else if (count > 1 && e.key === "ArrowLeft") {
+      if (e.defaultPrevented || e.target instanceof HTMLMediaElement) return;
+      if (count > 1 && e.key === "ArrowLeft") {
         e.preventDefault();
         onIndex((index - 1 + count) % count);
       } else if (count > 1 && e.key === "ArrowRight") {
@@ -57,17 +99,18 @@ export function MediaLightbox({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [index, count, onClose, onIndex]);
-
-  if (!m || (!locked && !full && !isVideo && !isAudio)) return null;
+  }, [index, count, onIndex]);
 
   return createPortal(
     <div
-      className={cn(MP.ours.MessageList.zoomBackdrop, "fixed bg-black/90 flex items-center justify-center")}
+      ref={boxRef}
+      tabIndex={-1}
+      className={cn(MP.ours.MessageList.zoomBackdrop, "fixed bg-black/90 flex items-center justify-center outline-none")}
       style={palette}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
+      aria-label="Media preview"
     >
       <button
         type="button"

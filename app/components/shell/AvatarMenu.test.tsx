@@ -31,4 +31,15 @@ describe("AvatarMenu desktop app download", () => {
     expect(screen.queryByRole("link", { name: /Download desktop app/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Log out" })).toBeInTheDocument();
   });
+
+  it("portals the panel to document.body at z-[70] out of TopBar's stacking context", () => {
+    const { container } = renderWithProviders(
+      <div className="sticky top-0 z-30"><AvatarMenu /></div>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    const logout = screen.getByRole("button", { name: "Log out" });
+    expect(container).not.toContainElement(logout);
+    expect(logout.parentElement?.parentElement).toBe(document.body);
+    expect(logout.parentElement).toHaveClass("fixed", "z-[70]");
+  });
 });

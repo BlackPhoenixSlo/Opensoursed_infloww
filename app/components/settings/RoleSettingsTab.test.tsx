@@ -642,4 +642,15 @@ describe("Role filters", () => {
     fireEvent.click(within(search).getByRole("button", { name: "Reset" }));
     expect(rows().map((r) => r[0])).toEqual([...BUILT_IN_NAMES, "Alpha Role", "Beta Role"]);
   });
+
+  it("Add role Radix dialog uses z-50 overlay and z-[51] content", async () => {
+    getReply = () => jsonRes({ tab: "roles", config: { roles: [ALPHA] } });
+    mount();
+    await waitFor(() => expect(addRole()).not.toBeDisabled());
+    fireEvent.click(addRole());
+    const dialog = await screen.findByRole("dialog", { name: "Add role" });
+    expect(dialog.className).toContain("z-[51]");
+    const overlay = dialog.previousElementSibling as HTMLElement;
+    expect(overlay.className).toContain("z-50");
+  });
 });

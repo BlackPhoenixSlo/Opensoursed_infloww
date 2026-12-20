@@ -98,6 +98,7 @@ function AssistantPanelContent({
   const [draft, setDraft] = useState("");
   const [listOpen, setListOpen] = useState(false);
   const [supportEntry, supportTo] = useReducer(supportEntryReducer, initialSupportEntry);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const doOn = doRun.phase !== "off";
@@ -112,6 +113,20 @@ function AssistantPanelContent({
   const text = (body: string, muted = false, focus: Focus = null) => answer
     ? <answer.AnswerText text={body} muted={muted} onNavigate={leave} focus={focus} accountIds={accountIds} canChat={canChat} pages={openPages} />
     : <span className="whitespace-pre-wrap">{body}</span>;
+
+  useEffect(() => {
+    if (!onClose || listOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (panelRef.current?.querySelector('[role="menu"]')) return;
+      if (variant !== "sheet" && document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, listOpen, variant]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -195,8 +210,12 @@ function AssistantPanelContent({
 
   return (
     <div
+      ref={panelRef}
       data-look={variant === "page" ? undefined : "messenger"}
       data-assistant-ui
+      role={variant === "sheet" ? "dialog" : undefined}
+      aria-modal={variant === "sheet" ? true : undefined}
+      aria-label={variant === "sheet" ? "Help assistant" : undefined}
       className={cn("flex flex-col bg-panel text-fg overflow-hidden", v.frame, variant === "dock" && doRun.phase === "running" && "z-[60]")}
     >
       <div

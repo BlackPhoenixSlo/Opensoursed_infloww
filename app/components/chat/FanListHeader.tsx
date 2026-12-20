@@ -48,7 +48,13 @@ function FanSearchBox({
         placeholder="Search…"
         value={draft}
         onChange={(e) => handleChange(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.defaultPrevented) {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          }
+        }}
         className="w-full bg-bg border border-border rounded-md px-3 py-2.5 text-base md:px-2 md:py-1.5 md:text-xs placeholder:text-muted focus:outline-none focus:border-accent"
       />
     </div>

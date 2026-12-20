@@ -280,7 +280,7 @@ export const FanRow = memo(function FanRow({
                 {ppvMark.text}
               </span>
             )}
-            <span className={cn(G.time, "shrink-0 whitespace-nowrap text-fg-dim")}>
+            <span className={cn(G.time, "shrink-0 whitespace-nowrap", unread && !c.isMutedNotifications ? "text-err" : "text-fg-dim")}>
               {fmtTime(c.lastMessage?.createdAt, now)}
             </span>
             {c.isMutedNotifications && (
@@ -306,7 +306,7 @@ function EdgeMarker({ unread, muted, unreadCount, oweDot }: {
   if (unread) {
     if (muted) return null;
     const label = `Unread${unreadCount ? ` (${unreadCount})` : ""}`;
-    return <span role="img" aria-label={label} title={label} className={cn(G.edgeMarker, G.unreadDot, "absolute bg-info")} />;
+    return <span role="img" aria-label={label} title={label} className={cn(G.edgeMarker, G.unreadDot, "absolute bg-err")} />;
   }
   if (oweDot) {
     return (

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot } from "lucide-react";
 
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import type { FanId } from "@/lib/fanId";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
@@ -24,24 +25,21 @@ export interface CopilotPickerProps {
 
 export function CopilotPicker({ accountId, fanId, onPick, control }: CopilotPickerProps) {
   const [open, setOpen] = useState(false);
+  if (open && fanId == null) setOpen(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const panelMod = useLazyModule(copilotPanelMod, open);
   const preload = () => preloadQuietly(copilotPanelMod);
   useEffect(() => enqueueIdleChunks([copilotPanelMod], 3), []);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (rootRef.current?.contains(e.target as Node)) return;
-      setOpen(false);
-    };
-    document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [open]);
+  const close = useCallback(() => setOpen(false), []);
+  usePopupDismiss(rootRef, open, close, { extraRefs: [panelRef] });
 
   return (
     <div ref={rootRef} className="relative">
       <button
+        ref={buttonRef}
         type="button"
         data-oi-control={control}
         disabled={fanId == null}
@@ -60,9 +58,12 @@ export function CopilotPicker({ accountId, fanId, onPick, control }: CopilotPick
           accountId={accountId}
           fanId={fanId}
           onPick={onPick}
-          onClose={() => setOpen(false)}
+          onClose={close}
           control={control}
           ours={MP.ours.CopilotPicker}
+          anchorRef={buttonRef}
+          rootRef={rootRef}
+          panelRef={panelRef}
         />
       )}
     </div>

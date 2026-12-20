@@ -31,7 +31,7 @@ export function AgentCursor({ cursor }: { cursor: CursorState }) {
         <path d="M3 2l7.5 19 2.6-7.4L20.5 11z" fill="#111" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
       </svg>
       {cursor.label && (
-        <span className="absolute left-5 top-5 whitespace-nowrap rounded-full bg-[#111] px-2.5 py-1 text-[12px] font-medium text-white shadow-lg">
+        <span className="absolute left-5 top-5 whitespace-nowrap rounded-full border border-border bg-panel px-2.5 py-1 text-[12px] font-medium text-fg shadow-lg">
           {cursor.label}
         </span>
       )}

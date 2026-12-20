@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useOfNotifCount } from "@/hooks/useOfNotifCount";
+import { usePopupDismiss, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { cn } from "@/lib/utils";
 import { Bell01Line } from "@/components/shell/bellIcon";
 import { HEADER_TILE, HEADER_TILE_ICON } from "@/components/shell/headerTile";
@@ -73,6 +74,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   const activeAccounts = useActiveAccounts();
   const qc = useQueryClient();
   const ref = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const [panelMounted, setPanelMounted] = useState(false);
   useEffect(() => {
     if (open) setPanelMounted(true);
@@ -120,20 +122,11 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   }, [countAccountId, refetchCount]);
   const togglePanel = () => (open ? closePanel() : openPanel());
 
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      const t = e.target as Element;
-      if (!ref.current?.contains(t) && !t.closest?.("[data-emoji-popover]")) closePanel();
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closePanel(); };
-    document.addEventListener("pointerdown", onClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open, closePanel]);
+  usePopupDismiss(ref, open, closePanel, {
+    extraRefs: [panelRef],
+    isInside: (t) => t instanceof Element && !!t.closest("[data-emoji-popover]"),
+  });
+  usePortalOwner(panelRef, ref, open && !pro);
 
   const total = bell.arrivals + (agency?.unread ?? 0);
 
@@ -180,6 +173,8 @@ export function NotificationBell(props: NotificationBellProps = {}) {
           counts={counts}
           refetchCount={refetchCount}
           closePanel={closePanel}
+          anchorRef={ref}
+          panelRef={panelRef}
         />
       )}
     </div>

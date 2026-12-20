@@ -604,7 +604,7 @@ describe("/creators — Add creator: Browser login first, Extension second", () 
     fireEvent.change(within(dialog()).getByLabelText("Tag (Optional)"), { target: { value: "VIP" } });
     fireEvent.change(within(dialog()).getByLabelText("Internal notes (Optional)"), { target: { value: "night shift" } });
     fireEvent.click(btn("Assigned employees"));
-    const list = within(dialog()).getByRole("listbox");
+    const list = screen.getByRole("listbox");
     expect(within(list).getByRole("option", { name: /Emp Two/ })).toBeDisabled();
     fireEvent.click(within(list).getByRole("option", { name: "Emp One" }));
     await waitFor(() => expect(btn("Done")).toBeEnabled());
@@ -931,7 +931,7 @@ describe("/creators — the row's ⋮ menu", () => {
     fireEvent.change(within(d).getByLabelText("Nickname"), { target: { value: "Bravo B" } });
     fireEvent.change(within(d).getByLabelText("Tag (Optional)"), { target: { value: "VIP" } });
     fireEvent.click(within(d).getByRole("button", { name: "Assigned employees" }));
-    fireEvent.click(within(d).getByRole("option", { name: "Emp One" }));
+    fireEvent.click(screen.getByRole("option", { name: "Emp One" }));
     fireEvent.click(within(d).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(relayPatch).toHaveBeenCalledWith("/admin/accounts/acct-b", { nickname: "Bravo B" });

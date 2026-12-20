@@ -123,3 +123,30 @@ describe("Extras folders copy names the Creator's platform", () => {
     expect(text(copyPlatformName(p))).toBe(want);
   });
 });
+
+describe("ExtrasDrawer overlay", () => {
+  it("ExtrasDrawer renders a z-50 backdrop that closes on click, locks scroll, and consumes Escape", () => {
+    const onClose = vi.fn();
+    const { unmount } = renderWithProviders(
+      <VaultExtrasTools
+        accountId="1000001" onClose={onClose} isCollecting={false} totalSeen={null} cachedCount={10}
+        onCollect={() => {}} onDescribeAll={() => {}} describeSweep={sweep}
+        describeText={{ label: "", title: "" }} describeStopped={null} harvestSweep={sweep}
+        plan={{ undescribed: 0, restage: 0 } as never} capped={false} capReason="" needsReview={0}
+        setNeedsReview={() => {}} flagsReviewOpen={false} onOpen={() => {}} removeAllowed
+        download={{ label: "Download full vault", reason: "", onStart: () => {} }}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog.parentElement?.className).toContain("z-50");
+    expect(document.body.style.overflowY).toBe("hidden");
+    fireEvent.click(dialog.parentElement!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const notPrevented = fireEvent.keyDown(document, { key: "Escape" });
+    expect(notPrevented).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(document.body.style.overflowY).toBe("");
+  });
+});

@@ -1,5 +1,7 @@
 # Gemini Neon speed prompts
 
+20 prompts. 1–19 keep the numbers of the public list (`~/neon-builds-claude-checks/prompts.md`, GitHub `BlackPhoenixSlo/neon-builds-claude-checks`); 1–10 here are worded for this app, 11–19 are the generic text (fill the `<...>` slots), 20 is ours only. Launch with the `neon-run` skill; briefs of past runs: `.scratch/neon-*/`, `.scratch/neon-queue/`.
+
 Doc: https://claude.ai/artifact/2QSLEWaPURVtcgFS2kiexW
 
 ## Setup
@@ -27,6 +29,8 @@ Neon works best on one long, clean task with a hard number to hit. From Theo's v
 - **Review from outside.** Review in a separate thread, paste findings back in.
 - **Tag its PRs.** A word like `NBR` in titles makes them easy to find and close.
 - **Small PRs.** One fix per PR; split anything huge before merge.
+- **Leave a guard.** Every fix ships with a cheap count test (0 storage calls per key, 1 observer for N rows) so the bug can't quietly return.
+- **Counts beat ms, and save the worst frame.** Counts match on any box; p95 hides one 3-second freeze per 100 actions, so record max too and seed one whale-sized record.
 - **Its code as proof.** Messy but fast → hand the branch to Claude for the same wins, cleaner (prompt 5).
 
 ## Prompts from the video
@@ -71,7 +75,7 @@ Neon's branch X proves this speedup is possible. Reimplement the same wins clean
 
 ## Extra prompts
 
-Not from the video; same measure-then-target pattern. Prompt 9 likely matters most: most AE slowness is OnlyFans calls through proxies, not our code.
+Not from the video; same measure-then-target pattern (6–10, and 20 at the end). Prompt 9 likely matters most: most AE slowness is OnlyFans calls through proxies, not our code.
 
 ### 6. Page code size
 
@@ -103,7 +107,67 @@ Map every OnlyFans call made on chat open; remove, cache or parallelize the ones
 Full suite wall time on founder: target 50% faster without dropping tests that catch real bugs.
 ```
 
-### 11. Automation load
+## Running app & long shifts
+
+Prompts 1–10 measure opening a fresh page once. These catch lag that only shows
+up while typing, sitting idle, running for hours, or using multiple windows.
+
+### 11. Write fewer bytes locally
+The local twin of #1 (`NBR`). Also catches tiny sync calls and 0-byte lock stalls.
+```
+Wrap every local store in a counter first: IndexedDB, localStorage, sessionStorage (reads and writes), Service Worker Cache Storage, BroadcastChannel/postMessage, navigator.locks, plus JSON.stringify/structuredClone over 10 KB. Replay a scripted <main user flow> (cache hits, typing, submit, window blur/focus, reload) on seeded prod-sized data. Build a scoreboard per caller: logical bytes written (re-saving a 2 MB blob 10x = 20 MB), call count, and main-thread blocked ms, split by trigger (idle, keystroke, submit, blur, open). Target: 80% fewer local bytes, 0 bytes while idle, and 0 sync storage calls or >5 ms serialize/lock waits on keystrokes, submit, or blur. For each stored item, name who reads it after reload; if nobody (or reload can refetch it from the server), delete it instead of shrinking it. Never drop <NEVER_LOSE list>. One small PR per fix, tagged "NLW", with before/after bytes, calls, and a count test guard. Don't stop until you hit the target or prove the rest is needed.
+```
+
+### 12. Do nothing when nothing happens
+```
+Open <main screen> on a seeded stack, let it settle, then record three 60-second windows: hands-off idle (visible), tab hidden, and a casual pointer sweep over <lists/grids> without clicking. Count every wake-up by caller: timers, rAF, listeners, observers, renders, DOM scans/reflows, storage writes, and started/aborted fetches. Target: 0 renders, 0 storage writes, 0 polling/DOM scans, and <1% CPU while idle; hidden tab runs only <one heartbeat>; 0 aborted fetch storms or full-list re-renders on hover. Replace polling with events; N rows share 1 listener/observer, not N. Verify a real <live update> still arrives on time. One small PR per fix, tagged "NIZ", with before/after counts and a count test guard. Don't stop until you hit the target or prove a hard floor.
+```
+
+### 13. Typing & clicks never lag
+```
+Build a repeatable benchmark on a heavy seeded <main screen> (<N> rows, <M> items, plus one whale-sized item) at 4x CPU slowdown. Replay 200 rapid keystrokes in <main input> plus <next 4 hot actions>. Record per action: input-to-paint p95 and worst single frame (max), components rendered, forced layouts, elements restyled, and storage/network calls. Target: p95 <16 ms (max <50 ms) on typing, p95 <50 ms on hot clicks, 0 forced layouts, 0 storage/network calls per key, only the input re-renders. Kill unmemoized subtrees, hot regex/layout reads, and full-tree CSS recalcs (root :has(), optimizeLegibility). Never debounce visible typing echo. One small PR per fix, tagged "NKP", with before/after ms and counts. Don't stop until you hit the target or prove a hard floor.
+```
+
+### 14. Hour 4 & multiple windows as fast as minute 1
+```
+Open <2-3> real windows the way users open them (<pop-outs / tabs> sharing one profile and main thread). Script 1 work cycle of <main user flow> (switch <items>, submit, receive live updates, switch focus) and run 20–200 cycles with no reload. Force GC early (warm) and at the end; record JS heap, browser RSS, DOM/detached nodes, live listeners, timers, observers, cache entries, storage keys, unrevoked blob: URLs, and action p95 + max vs a 1-window control. Target: final cycle within 1.2x of warm across every line, 0 leaked blob: URLs, and 3-window typing/idle within 1.2x–1.5x of 1 window. Cap every Map, cache, and storage prefix; stop cross-window blur/storage/lock thrash. One small PR per fix, tagged "NH4", with before/after growth per cycle. Don't stop until every line is flat or proven bounded.
+```
+
+### 15. Count DB queries & write locks, not just slow ones
+Catches what #7 (`NDB`, >5 ms) misses: thousands of tiny 0.3 ms auth lookups and 0-row write locks.
+```
+Log every SQL statement (reads too, however fast), every BEGIN/COMMIT, and every write lock during a seeded concurrent session of <main user flow> + static/media hits + 60 s idle. Scoreboard: statements per request by route, statements per idle minute, write-lock wait ms, and write transactions changing 0 rows. Target: 70% fewer statements, <=1 lookup per request for auth/session/role checks, 0 DB hits on static/media routes, and 0 write locks when 0 rows change. Preserve instant permission and revocation freshness. One small PR per fix, tagged "NSQ", with before/after counts. Don't stop until you hit the target or prove the rest is needed.
+```
+
+### 16. One copy of each fact
+```
+List every piece of client state and every place it lives (memory cache, IndexedDB, localStorage, outbox, server). For each copy answer: who reads it, and what does the user lose if it vanishes in a crash? Target: every fact lives in at most 2 places (server + one client copy); delete the extra mirrors and the sync/lock code between them. OK to lose on crash: <OK_TO_LOSE list>. Never lose: <NEVER_LOSE list>. One PR per deleted copy, tagged "NDC", net lines must go down; PR body names the copy, what it protected, and a test that reload still recovers. Don't stop until you hit the target or prove each extra copy is needed.
+```
+
+### 17. Live-update bursts
+```
+Build a repeatable benchmark pushing a burst of <20-50> WS/SSE/push events per sec across active and background <entities>, plus a disconnect/reconnect storm, into an open <main screen>. Scoreboard per event type: main-thread ms per event, renders per event, subscriber calls, frame drops, and event-to-paint latency. Target: <=1 batched UI commit per animation frame, <2 ms main-thread cost per event, and 0 renders in the active view from off-screen or inactive <entities>. Coalesce bursts, scope subscriptions to the visible entity, and stop reconnects from refetching unchanged data. Must not drop, reorder, or delay visible updates past 1 frame. One small PR per fix, tagged "NRT", with before/after counts. Don't stop until you hit the target or prove a hard floor.
+```
+
+### 18. Decoded images & GPU RAM
+Catches what #1 (`NBR`) and JS heap miss: compressed 100 KB images decoding into 48 MB GPU bitmaps, hidden video decoders, and heavy blur layers.
+```
+Build a browser benchmark opening your heaviest media/list <screens> and measuring renderer + GPU process RSS (MB), decoded image pixel bloat (naturalWidth*naturalHeight vs rendered physical pixels accounting for DPR), active off-screen video/GIF decoders, and compositor layer count. Target: 60% less renderer + GPU process RAM, 0 images decoded >2x their rendered physical pixel size, and 0 off-screen videos or animations decoding while hidden. Serve right-sized thumbnails, pause or unload off-screen media, and cut gratuitous backdrop-filter/will-change layers without degrading retina crispness. One small PR per fix, tagged "NMP", with before/after MB and counts. Don't stop until you hit the target or prove a hard floor.
+```
+
+## Closing the loop
+
+### 19. Fix what real users actually hit
+If your app does not collect field telemetry yet, add a lightweight reporter
+first: long frames >100 ms with script name, session age, open-window count,
+RAM, and basic device/network facts.
+```
+Read an exported, anonymized real-user telemetry dump (long frames with script names, slow inputs, high-RAM or multi-window sessions, slow routes, reconnect bursts — never live prod directly). Build a scoreboard ranked by users hit x worst p95/max delay, split by low-end machines, long sessions, and multi-window users. For each of the top <5-10> culprits, first reproduce it on a seeded local stack with a failing regression guard, then fix it in one small PR tagged "NRU" with measured local before/after and the exact prod metric expected to drop after deploy. Don't stop until the top <N> culprits are fixed or proven to be external/hardware floors.
+```
+
+## Ours only
+
+### 20. Automation load
 
 ```text
 Measure what the automations cost per hour on a seeded local stack (10+ Creators, busy fans, OnlyFans mock, LLM stubbed; never prod, real OnlyFans or paid APIs). Per automation and per timer: CPU seconds, event-loop lag, DB queries and write time, OnlyFans calls, LLM calls and tokens, and wake-ups that end doing nothing. Build a scoreboard sorted by cost. Target: half the CPU and half the OnlyFans calls the automations use per hour, and chat open and send no slower while they run. Cut no-op wake-ups, polling that could react to events, repeated reads of the same data, OnlyFans calls two automations both make, and LLM calls whose output gets thrown away. Must not change what gets sent: same messages to the same fans in the same time windows (diff the send log before/after on the same seed). No double-sends. Background OnlyFans reads stay peek reads (never mark a chat read). Never throttle fan writes. Heavy runs off the laptop. One small PR per fix, tagged "NAL", each with measured before/after and related tests green. Don't stop until you hit the target or prove the rest is needed.

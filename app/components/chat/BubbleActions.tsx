@@ -1,13 +1,18 @@
 "use client";
 
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { EllipsisVertical, Heart, Languages, MessageCircle, Pin } from "lucide-react";
 
+import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
+import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import type { OFMessage } from "@/lib/relay";
 import type { RunLabel } from "./MessageList";
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
+import { useInflowwPalette } from "./InflowwPalette";
 import { GreyMenuRow, MENU, MENU_ITEM, MENU_ROW } from "./MenuParts";
 import { NotWiredNote, useGreyTap } from "./NotWired";
 import type { BubbleTranslationView } from "./bubbleTranslationView";
@@ -62,8 +67,53 @@ export function BubbleActions({
   const [panel, setPanel] = useState<"menu" | "details" | null>(null);
   const menuOpen = panel === "menu";
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const hydrated = useHydrated();
+  const phone = useMediaQuery("(max-width: 767.98px)");
+  const palette = useInflowwPalette();
+  const portaled = phone && panel !== null;
+  const [coords, setCoords] = useState<PopoverCoords | null>(null);
   const closeMenu = useCallback(() => setPanel(null), []);
-  useMenuDismiss(menuRef, panel !== null, closeMenu);
+  useMenuDismiss(menuRef, panel !== null, closeMenu, closeMenu, { extraRefs: [panelRef] });
+  usePortalOwner(panelRef, menuRef, portaled);
+
+  useLayoutEffect(() => {
+    if (!portaled) {
+      setCoords(null);
+      return;
+    }
+    const update = () => {
+      const r = triggerRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const el = panelRef.current;
+      const rect = el?.getBoundingClientRect();
+      const rawW = (el && el.offsetWidth > 0 ? el.offsetWidth : rect?.width) ?? 0;
+      const rawH = (el && el.offsetHeight > 0 ? el.offsetHeight : rect?.height) ?? 0;
+      const w = rawW > 0 ? Math.min(rawW, vw - 16) : Math.min(240, vw - 16);
+      const h = rawH > 0 ? rawH : 240;
+      const composerTop = triggerRef.current?.closest(".h-chat")?.querySelector("[data-composer-area]")?.getBoundingClientRect().top;
+      const placed = anchorPanel(r, { width: w, height: h }, { width: vw, height: vh }, "right");
+      if (placed.top != null && composerTop && composerTop > 120 && placed.top + h > composerTop && r.top - 8 > composerTop - r.bottom) {
+        setCoords({ right: placed.right, bottom: vh - r.top + 8, maxHeight: Math.min(h, Math.max(80, r.top - 8)) });
+      } else {
+        setCoords(placed);
+      }
+    };
+    update();
+    const onScroll = (e: Event) => {
+      if (panelRef.current && e.target instanceof Node && panelRef.current.contains(e.target)) return;
+      setPanel(null);
+    };
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [portaled, panel]);
   const pinTap = useGreyTap(pinOff);
   const likeTap = useGreyTap(likeOff);
 
@@ -157,6 +207,7 @@ export function BubbleActions({
           {hasMenu && (
             <div ref={menuRef} className="md:flex md:min-w-0 md:items-center md:gap-1.5">
               <button
+                ref={triggerRef}
                 type="button"
                 onClick={() => setPanel((v) => (v ? null : "menu"))}
                 className={cn(ACTION, panel ? "text-fg" : GREY)}
@@ -167,8 +218,26 @@ export function BubbleActions({
               >
                 <EllipsisVertical aria-hidden className={ICON} />
               </button>
-              {menuOpen && (
-                <div role="menu" className={cn(MENU, MP.ours.BubbleActions.menu)}>
+              {menuOpen && (() => {
+                const menuEl = (
+                  <div
+                    ref={panelRef}
+                    role="menu"
+                    style={portaled && coords ? {
+                      ...palette,
+                      top: coords.top ?? "auto",
+                      bottom: coords.bottom ?? "auto",
+                      right: coords.right ?? "auto",
+                      left: coords.left ?? "auto",
+                      maxHeight: coords.maxHeight,
+                      marginTop: 0,
+                    } : undefined}
+                    className={cn(
+                      MENU,
+                      MP.ours.BubbleActions.menu,
+                      portaled && cn("fixed right-auto overflow-y-auto", POPUP_Z),
+                    )}
+                  >
                   {canReply && (
                     <button type="button" role="menuitem" className={ITEM} title="Quote-reply"
                             onClick={() => pick(onQuoteReply!)}>
@@ -207,27 +276,46 @@ export function BubbleActions({
                       Unsend
                     </button>
                   )}
-                </div>
-              )}
-              {panel === "details" && details && (
-                <div role="dialog" aria-label="Message details" className={cn(MENU, MP.ours.BubbleActions.details)}>
-                  <dl>
-                    {([
-                      ["Sent", fmtSent(msg.createdAt)],
-                      ["Sent by", details.sentBy ?? "—"],
-                      ["Seen", details.receipt === "seen" ? "Seen" : details.receipt ? "Not yet" : "—"],
-                      ["Price", msg.price && msg.price > 0
-                        ? `${fmtPrice(Math.round(msg.price * 100))} · ${details.unlocked ? "unlocked" : "not unlocked"}`
-                        : "Free"],
-                    ] as const).map(([label, value]) => (
-                      <div key={label} className={cn(MP.ours.BubbleActions.detailsRow, "flex justify-between")}>
-                        <dt className="text-fg-dim">{label}</dt>
-                        <dd className="text-fg text-right">{value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-              )}
+                  </div>
+                );
+                return portaled && hydrated ? createPortal(menuEl, document.body) : menuEl;
+              })()}
+              {panel === "details" && details && (() => {
+                const detailsEl = (
+                  <div
+                    ref={panelRef}
+                    role="dialog"
+                    aria-label="Message details"
+                    style={portaled && coords ? {
+                      ...palette,
+                      top: coords.top ?? "auto",
+                      bottom: coords.bottom ?? "auto",
+                      right: coords.right ?? "auto",
+                      left: coords.left ?? "auto",
+                      maxHeight: coords.maxHeight,
+                      marginTop: 0,
+                    } : undefined}
+                    className={cn(MENU, MP.ours.BubbleActions.details, portaled && cn("fixed right-auto overflow-y-auto", POPUP_Z))}
+                  >
+                    <dl>
+                      {([
+                        ["Sent", fmtSent(msg.createdAt)],
+                        ["Sent by", details.sentBy ?? "—"],
+                        ["Seen", details.receipt === "seen" ? "Seen" : details.receipt ? "Not yet" : "—"],
+                        ["Price", msg.price && msg.price > 0
+                          ? `${fmtPrice(Math.round(msg.price * 100))} · ${details.unlocked ? "unlocked" : "not unlocked"}`
+                          : "Free"],
+                      ] as const).map(([label, value]) => (
+                        <div key={label} className={cn(MP.ours.BubbleActions.detailsRow, "flex justify-between")}>
+                          <dt className="text-fg-dim">{label}</dt>
+                          <dd className="text-fg text-right">{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                );
+                return portaled && hydrated ? createPortal(detailsEl, document.body) : detailsEl;
+              })()}
             </div>
           )}
         </>

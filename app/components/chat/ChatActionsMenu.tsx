@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
@@ -30,13 +30,14 @@ interface Props {
   fanId: FanId;
   chat: OFChatItem;
   onClosed: () => void;
+  triggerRef?: RefObject<HTMLElement | null>;
   muted: boolean;
   mutePending: boolean;
   onToggleMute: () => Promise<void>;
 }
 
 export function ChatActionsMenu({
-  accountId, fanId, chat, onClosed, muted, mutePending, onToggleMute,
+  accountId, fanId, chat, onClosed, triggerRef, muted, mutePending, onToggleMute,
 }: Props) {
   const qc = useQueryClient();
   const canDelete = useActionAllowed("delete-chat");
@@ -55,10 +56,16 @@ export function ChatActionsMenu({
   const [extrasOpen, setExtrasOpen] = useState(false);
   const extrasId = useId();
 
-  useMenuDismiss(ref, true, onClosed, useCallback(() => {
-    if (extrasOpen) setExtrasOpen(false);
-    else onClosed();
-  }, [extrasOpen, onClosed]));
+  useMenuDismiss(
+    ref,
+    true,
+    onClosed,
+    () => {
+      if (extrasOpen) setExtrasOpen(false);
+      else onClosed();
+    },
+    triggerRef ? { extraRefs: [triggerRef] } : undefined,
+  );
 
   // Not durable: the thread re-surfaces on the fan's next inbound, so a dead thread clears without risking a missed real message.
   const hideChat = useMutation({

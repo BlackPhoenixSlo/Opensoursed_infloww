@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { PageFrame } from "@/components/shell/PageFrame";
+import { useModalFocus } from "@/components/ui/ifModal";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { controlCell } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -234,30 +236,36 @@ function preview(b: RuleBlock): string {
 
 function Drawer({ node, onClose, onFlag }: { node: RuleNode; onClose: () => void; onFlag?: (key: string) => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { ref.current?.focus(); }, [node.id]);
+  useModalFocus(ref, onClose);
+  useBodyScrollLock();
+  useEffect(() => { ref.current?.focus({ preventScroll: true }); }, [node.id]);
   return (
-    <div ref={ref} role="dialog" aria-label={node.title} tabIndex={-1}
-      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } }}
-      className="fixed inset-x-0 bottom-0 z-50 flex max-h-[75dvh] select-text flex-col rounded-t-xl border border-border bg-panel shadow-2xl outline-none md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-[600px] md:rounded-none md:rounded-l-xl">
-      <div className="flex items-start gap-2 border-b border-border p-4">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[16px] font-semibold text-fg">{node.title}</h2>
-          <p className="mt-1 text-[13px] text-fg-dim">{node.summary}</p>
-          {node.flags.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1">
-              {node.flags.map((f) => onFlag ? (
-                <button key={f.key} type="button" onClick={() => { onClose(); onFlag(f.key); }}
-                  className="rounded bg-bg-elev-2 px-1.5 py-0.5 text-[11px] text-accent hover:underline">
-                  {f.label} · default {formatDefault(f.default)} · edit
-                </button>
-              ) : <Chip key={f.key}>{f.label} · {f.key} · default {formatDefault(f.default)}</Chip>)}
-            </div>
-          )}
+    <div
+      className="fixed inset-0 z-50 bg-black/40"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={node.title} tabIndex={-1}
+        className="fixed inset-x-0 bottom-0 z-50 flex max-h-[75dvh] select-text flex-col rounded-t-xl border border-border bg-panel shadow-2xl outline-none md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-[600px] md:rounded-none md:rounded-l-xl">
+        <div className="flex items-start gap-2 border-b border-border p-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[16px] font-semibold text-fg">{node.title}</h2>
+            <p className="mt-1 text-[13px] text-fg-dim">{node.summary}</p>
+            {node.flags.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {node.flags.map((f) => onFlag ? (
+                  <button key={f.key} type="button" onClick={() => { onClose(); onFlag(f.key); }}
+                    className="rounded bg-bg-elev-2 px-1.5 py-0.5 text-[11px] text-accent hover:underline">
+                    {f.label} · default {formatDefault(f.default)} · edit
+                  </button>
+                ) : <Chip key={f.key}>{f.label} · {f.key} · default {formatDefault(f.default)}</Chip>)}
+              </div>
+            )}
+          </div>
+          <button type="button" className={BTN} aria-label="Close" onClick={onClose}>✕</button>
         </div>
-        <button type="button" className={BTN} aria-label="Close" onClick={onClose}>✕</button>
-      </div>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-        {node.blocks.map((b, i) => <BlockView key={i} b={b} />)}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          {node.blocks.map((b, i) => <BlockView key={i} b={b} />)}
+        </div>
       </div>
     </div>
   );

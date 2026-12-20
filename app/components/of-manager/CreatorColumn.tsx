@@ -2,7 +2,7 @@
 
 
 import { rosterUnreadText } from "@/lib/format";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Bell, ChevronDown, ChevronsLeft, ChevronsRight, Layers, RotateCw, Search, Users } from "lucide-react";
 
@@ -12,6 +12,7 @@ import { usePageCreator } from "@/contexts/PageCreatorContext";
 import { useScope } from "@/contexts/ScopeContext";
 import { useCreatorProfiles } from "@/lib/creatorProfiles";
 import { useOfNotifCount } from "@/hooks/useOfNotifCount";
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { useRosterCounts } from "@/hooks/useRosterCounts";
 import { useOnScreenLease } from "@/hooks/useViewLease";
 import { ofMeQuery } from "@/lib/ofMe";
@@ -117,12 +118,8 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, headerMe
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const focusSearch = useRef(false);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: PointerEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false); };
-    document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [menuOpen]);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  usePopupDismiss(menuRef, menuOpen, closeMenu);
   useEffect(() => {
     if (collapsed || !focusSearch.current) return;
     focusSearch.current = false;
@@ -256,7 +253,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, headerMe
           className="w-full h-8 flex items-center justify-between px-4 text-sm text-[var(--ofm-blue)]"
         >
           <span className="truncate">{groups?.value || menu.label}</span>
-          <ChevronDown aria-hidden className="w-3 h-3 shrink-0 text-[#8c8c8c]" />
+          <ChevronDown aria-hidden className="w-3 h-3 shrink-0 text-muted" />
         </button>
         {menuOpen && (
           <div className="absolute left-4 right-4 top-9 z-10 max-h-72 overflow-y-auto rounded border border-[var(--ofm-line)] bg-[var(--ofm-col)] shadow-lg py-1">
@@ -293,7 +290,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, headerMe
       </div>}
       <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto">
         {shown.length === 0 && shownWatchers.length === 0 ? (
-          <EmptyState kind="data" className="mt-24" textClassName="text-base text-[#8f8f8f]" />
+          <EmptyState kind="data" className="mt-24" textClassName="text-base text-muted" />
         ) : (
           shown.map((a) => s4s ? (
             <S4SRow key={a.id} account={a} active={value === a.id} mark={marks?.[a.id]} onPick={() => onChange(a.id)} />

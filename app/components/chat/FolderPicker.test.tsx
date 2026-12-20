@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders } from "@/test-utils";
 
@@ -33,5 +34,29 @@ describe("FolderPicker", () => {
     renderWithProviders(<FolderPicker accountId="acct" onClose={() => {}} />);
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.getByText(/No pinnable lists yet/)).toBeInTheDocument();
+  });
+
+  it("exposes dialog semantics, locks body scroll, traps Tab, and consumes Escape", async () => {
+    rows.list = [{ id: 1, name: "Pinnable", isPinnedToChat: false, canPinnedToChat: true }];
+    const onClose = vi.fn();
+    const { unmount } = renderWithProviders(
+      <>
+        <button type="button">Outside</button>
+        <FolderPicker accountId="acct" onClose={onClose} />
+      </>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Pin folders to chat sidebar" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(document.body.style.overflowY).toBe("hidden");
+    expect(dialog).toHaveFocus();
+    for (let i = 0; i < 4; i++) {
+      await userEvent.tab();
+      expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    }
+    const notPrevented = fireEvent.keyDown(document, { key: "Escape" });
+    expect(notPrevented).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(document.body.style.overflowY).toBe("");
   });
 });

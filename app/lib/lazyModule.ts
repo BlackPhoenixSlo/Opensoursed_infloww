@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer, useSyncExternalStore } from "react";
 
 export interface LazyModule<T> {
   preload: () => Promise<T>;
@@ -44,9 +44,12 @@ export interface LazyModuleState<T> {
   retry: () => void;
 }
 
+const noopSubscribe = () => () => {};
+const serverSnapshot = () => undefined;
+
 export function useLazyModuleState<T>(m: LazyModule<T>, want = true, rethrow = true): LazyModuleState<T> {
   const [{ failed }, dispatch] = useReducer(loadReducer, { tick: 0, failed: false });
-  const mod = m.current;
+  const mod = useSyncExternalStore(noopSubscribe, () => m.current, serverSnapshot);
   useEffect(() => {
     if (!want) {
       if (failed) dispatch("retry");

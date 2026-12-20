@@ -23,6 +23,28 @@ describe("ChatSearch", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(notPrevented).toBe(false);
   });
+
+  it("ignores Escape when an aria-modal dialog is open or Escape was defaultPrevented", () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <>
+        <ChatSearch accountId="a" fanId={1 as FanId} messages={[]} ownerUserId="a"
+          hasOlder={false} loadingOlder={false} onLoadOlder={vi.fn()} onPick={vi.fn()} onClose={onClose} />
+        <div role="dialog" aria-modal="true" />
+      </>,
+    );
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+
+    rerender(
+      <ChatSearch accountId="a" fanId={1 as FanId} messages={[]} ownerUserId="a"
+        hasOlder={false} loadingOlder={false} onLoadOlder={vi.fn()} onPick={vi.fn()} onClose={onClose} />,
+    );
+    const ev = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    ev.preventDefault();
+    window.dispatchEvent(ev);
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });
 
 describe("ChatSearch when an older page fails", () => {

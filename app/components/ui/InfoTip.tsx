@@ -1,10 +1,11 @@
 "use client";
 
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Info } from "lucide-react";
 
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { cn } from "@/lib/utils";
 
 const GAP = 6;
@@ -38,22 +39,18 @@ export function useAnchoredTip<T extends HTMLElement>(text: ReactNode) {
     Object.assign(el.style, { left: `${left}px`, top: `${top}px`, visibility: "visible" });
   }, [open, text]);
 
+  const close = useCallback(() => setOpen(false), []);
+  usePopupDismiss(triggerRef, open, close, { extraRefs: [tipRef], exclusive: false });
+
   useEffect(() => {
     if (!open) return;
-    const close = () => setOpen(false);
-    const outside = (e: PointerEvent) => { if (!triggerRef.current?.contains(e.target as Node)) close(); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", esc);
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
     return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", esc);
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
     };
-  }, [open]);
+  }, [open, close]);
 
   const triggerProps = {
     "aria-describedby": open ? id : undefined,
@@ -96,7 +93,7 @@ export function InfoTip({
       {...rest}
       {...triggerProps}
       className={cn("inline-flex shrink-0 cursor-help items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent/40", className)}
-      onClick={show}
+      onClick={(e) => { rest.onClick?.(e); show(); }}
     >
       {icon ?? <Info className={iconClassName} aria-hidden />}
       {tip}

@@ -27,13 +27,15 @@
  */
 
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 
 import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
 import { useTheme } from "@/hooks/useTheme";
 import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
 import { readBlurMode, readLastOnBlurMode, setBlurMode, useSfw } from "@/hooks/useBlurMode";
+import { POPUP_Z, useFixedAnchor, useHydrated, usePopupDismiss, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { NotificationBell } from "@/components/NotificationBell";
 import { useAgencyUnread } from "@/components/agencyNotificationsQuery";
 import { ErrorBadge } from "@/components/ErrorBadge";
@@ -202,8 +204,12 @@ export function TimeZoneLabel() {
     <Link href="/settings/preferences" data-track="nav-link" className={cn(HEADER_TILE, "hidden lg:inline-flex tabular-nums")} title="Your time zone">
       <Globe04Line aria-hidden className={HEADER_TILE_ICON} />
       {tz}
-      <InfoTip text="The regular time zone you selected in Settings" className="-ml-1"
-        icon={<InfoCircleLine aria-hidden className={HEADER_TILE_ICON} />} />
+      <InfoTip
+        text="The regular time zone you selected in Settings"
+        className="-ml-1"
+        icon={<InfoCircleLine aria-hidden className={HEADER_TILE_ICON} />}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+      />
     </Link>
   );
 }
@@ -214,25 +220,44 @@ export function AvatarMenu() {
   const { theme, toggle } = useTheme();
   const hidesDownload = useHidesDesktopDownload();
   const [open, setOpen] = useState(false);
+  const hydrated = useHydrated();
   const ref = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const close = useCallback(() => setOpen(false), []);
+  usePopupDismiss(ref, open, close, { extraRefs: [panelRef] });
+  usePortalOwner(panelRef, ref, open);
+  const pos = useFixedAnchor(ref, open);
 
   const name = user?.username ?? chatter?.username ?? null;
 
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", onClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
   const item = "w-full text-left px-3 h-10 flex items-center gap-2 rounded-lg text-sm hover:bg-bg-elev-1";
+  const panel = open && pos ? (
+    <div
+      ref={panelRef}
+      style={pos}
+      className={cn("fixed w-60 max-w-[calc(100vw-16px)] bg-panel border border-border rounded-xl shadow-xl p-1", POPUP_Z)}
+    >
+      {name && <div className="px-3 py-2 text-xs text-fg-dim truncate">@{name}</div>}
+      <button type="button" className={item} onClick={toggle}>
+        {theme === "dark" ? "Light mode" : "Dark mode"}
+      </button>
+      {!hidesDownload && (
+        <a href={DESKTOP_URL} className={item} title={DESKTOP_TITLE}>
+          <span aria-hidden="true">&#8595;</span>
+          Download desktop app
+        </a>
+      )}
+      {(user || chatter) && (
+        <button
+          type="button"
+          className={cn(item, "text-err")}
+          onClick={() => { setOpen(false); void (user ? logout() : chatterLogout()); }}
+        >
+          Log out
+        </button>
+      )}
+    </div>
+  ) : null;
 
   return (
     <div className="relative shrink-0" ref={ref}>
@@ -247,29 +272,7 @@ export function AvatarMenu() {
       >
         {(name ?? "?").slice(0, 1).toUpperCase()}
       </button>
-      {open && (
-        <div className="absolute right-0 mt-1 w-60 bg-panel border border-border rounded-xl shadow-xl p-1 z-40">
-          {name && <div className="px-3 py-2 text-xs text-fg-dim truncate">@{name}</div>}
-          <button type="button" className={item} onClick={toggle}>
-            {theme === "dark" ? "Light mode" : "Dark mode"}
-          </button>
-          {!hidesDownload && (
-            <a href={DESKTOP_URL} className={item} title={DESKTOP_TITLE}>
-              <span aria-hidden="true">&#8595;</span>
-              Download desktop app
-            </a>
-          )}
-          {(user || chatter) && (
-            <button
-              type="button"
-              className={cn(item, "text-err")}
-              onClick={() => { setOpen(false); void (user ? logout() : chatterLogout()); }}
-            >
-              Log out
-            </button>
-          )}
-        </div>
-      )}
+      {panel && (hydrated ? createPortal(panel, document.body) : panel)}
     </div>
   );
 }

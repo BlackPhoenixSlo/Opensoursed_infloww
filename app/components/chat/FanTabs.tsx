@@ -23,6 +23,7 @@ import { UnreadMiniBadge } from "./UnreadMiniBadge";
 import { ROW_BADGE_LABEL, type RowBadge, rowBadges } from "./fanRowBadges";
 import type { Seen } from "./isFanOnline";
 import { FanOnlineDot } from "./OnlineDot";
+import { TabCloseIcon } from "./TabCloseIcon";
 import { FAN_TABS_FULL_LABEL, fanTabKey, useFanTabs, useFanTabsCloseRule, type FanTab } from "./useFanTabs";
 
 const G = MP.fanTabs;
@@ -340,9 +341,9 @@ export function FanTabs({
                 // Sibling of the tab, not nested: a button cannot nest in a button.
                 aria-label={`Close ${t.name}`}
                 title={closeDisabled && lockedTitle ? lockedTitle : "Close tab"}
-                className={cn(G.close, "flex-none inline-flex items-center justify-center bg-[var(--inf-tab-close,var(--color-muted))] text-[var(--inf-tab-close-x,var(--color-bg))] hover:brightness-125 disabled:opacity-40 disabled:cursor-not-allowed")}
+                className={cn(active ? G.closeActive : G.close, "flex-none inline-flex items-center justify-center hover:brightness-125 disabled:opacity-40 disabled:cursor-not-allowed")}
               >
-                <span aria-hidden>✕</span>
+                <TabCloseIcon />
               </button>
             </div>
           </OpenInNewWindowMenu>
@@ -369,7 +370,7 @@ export function OpenInNewTabButton({ accountId, fanId, name }: {
       title={full
         ? FAN_TABS_FULL_LABEL
         : "Pin this chat as a tab so you can switch between conversations without losing it"}
-      className={cn(MP.chatHeader.openNew, "hidden md:flex items-center whitespace-nowrap text-[var(--inf-accent-text,var(--color-accent))] hover:bg-bg-elev-1 disabled:opacity-50 disabled:cursor-not-allowed")}
+      className={cn(MP.chatHeader.openNew, "hidden lg:flex items-center whitespace-nowrap text-[var(--inf-accent-text,var(--color-accent))] hover:bg-bg-elev-1 disabled:opacity-50 disabled:cursor-not-allowed")}
     >
       <ExternalLink aria-hidden className={MP.chatHeader.openNewIcon} />
       <span className={MP.chatHeader.labelText}>Open in new tab</span>

@@ -8,8 +8,10 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 import { HB_HAIR, HB_TEXT } from "@/components/ui/ifControls";
+import { EXIT_GHOST } from "@/hooks/layerMarks";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { useExitGhost } from "@/hooks/useExitGhost";
+import { registerTopModalGetter, useHydrated } from "@/hooks/usePopupDismiss";
 import { cn } from "@/lib/utils";
 
 
@@ -41,6 +43,8 @@ function topOf(list: Layer[]): Layer | null {
   }
   return top;
 }
+
+registerTopModalGetter(() => topOf(liveLayers())?.el() ?? null);
 
 function useLayer(layer: Layer, onLeave: (wasTop: boolean, survivors: Layer[]) => void) {
   const leaveRef = useRef(onLeave);
@@ -186,15 +190,38 @@ export const IF_MODAL_BOX = "rounded-[10px] bg-[#1f1f1f] text-fg shadow-2xl outl
 
 const widthStyle = (width: number) => ({ width: `min(${width}px, calc(100vw - 32px))` });
 
+const InsideModalContext = createContext(false);
+let modalRoot: HTMLDivElement | null = null;
+
+function getModalRoot(): HTMLDivElement {
+  if (!modalRoot || !modalRoot.isConnected) {
+    modalRoot = document.createElement("div");
+    modalRoot.setAttribute("data-oi-modal-root", "");
+    document.body.appendChild(modalRoot);
+  } else {
+    for (const g of modalRoot.querySelectorAll(`:scope > .${EXIT_GHOST}`)) g.remove();
+    if (modalRoot.childElementCount === 0 && document.body.lastElementChild !== modalRoot) {
+      document.body.appendChild(modalRoot);
+    }
+  }
+  return modalRoot;
+}
+
 function ModalMask({ onMaskClick, children }: { onMaskClick?: () => void; children: ReactNode }) {
   const maskRef = useRef<HTMLDivElement>(null);
+  const nested = useContext(InsideModalContext);
+  const hydrated = useHydrated();
   useBodyScrollLock();
   useExitGhost(true, maskRef);
-  return (
-    <div ref={maskRef} onClick={onMaskClick && ((e) => { if (e.target === e.currentTarget) onMaskClick(); })} className={cn("pop-backdrop fixed inset-x-0 top-[var(--vvt,0px)] z-50 grid h-[var(--vvh,100dvh)] place-items-center overflow-y-auto p-4 max-sm:items-start", IF_MODAL_MASK)}>
-      {children}
-    </div>
+  const mask = (
+    <InsideModalContext.Provider value={true}>
+      <div ref={maskRef} onClick={onMaskClick && ((e) => { if (e.target === e.currentTarget) onMaskClick(); })} className={cn("pop-backdrop fixed inset-x-0 top-[var(--vvt,0px)] z-50 grid h-[var(--vvh,100dvh)] place-items-center overflow-y-auto p-4 max-sm:items-start", IF_MODAL_MASK)}>
+        {children}
+      </div>
+    </InsideModalContext.Provider>
   );
+  if (nested || !hydrated) return mask;
+  return createPortal(mask, getModalRoot());
 }
 
 export function IfModal({

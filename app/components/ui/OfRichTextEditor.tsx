@@ -7,6 +7,7 @@ import {
 } from "react";
 import { ChevronDown, RemoveFormatting } from "lucide-react";
 
+import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import {
   applyFormat, COLORS, commandState, execCommand as exec, setOfHtml, SIZES, type FormatCommand,
 } from "@/lib/ofMirrorFormat";
@@ -62,10 +63,12 @@ export const OfRichTextEditor = forwardRef<OfRichTextEditorHandle, Props>(functi
   ref,
 ) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const savedRange = useRef<Range | null>(null);
   const emitted = useRef<string | null>(null);
   const [marks, setMarks] = useState<Marks>(NO_MARKS);
   const [menu, setMenu] = useState<"size" | "color" | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -91,18 +94,7 @@ export const OfRichTextEditor = forwardRef<OfRichTextEditorHandle, Props>(functi
     return () => doc.removeEventListener("selectionchange", refreshMarks);
   }, [refreshMarks]);
 
-  useEffect(() => {
-    if (!menu) return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as Element)?.closest?.("[data-of-rt-toolbar]")) setMenu(null);
-    };
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [menu]);
+  usePopupDismiss(toolbarRef, menu !== null, closeMenu);
 
   const emit = useCallback(() => {
     const root = rootRef.current;
@@ -186,7 +178,7 @@ export const OfRichTextEditor = forwardRef<OfRichTextEditorHandle, Props>(functi
 
   return (
     <div className={cn("rounded-lg border border-border bg-bg focus-within:border-accent", className)}>
-      {toolbar && <div data-of-rt-toolbar="" role="toolbar" aria-label="Text formatting"
+      {toolbar && <div ref={toolbarRef} data-of-rt-toolbar="" role="toolbar" aria-label="Text formatting"
         className="relative flex flex-wrap items-center gap-0.5 border-b border-border px-1 py-0.5">
         <button type="button" title="Text size" aria-label={`Text size: ${size.label}`} aria-haspopup="menu" aria-expanded={menu === "size"}
           onPointerDown={keep} onMouseDown={keep} onClick={() => setMenu((m) => (m === "size" ? null : "size"))}
@@ -219,7 +211,7 @@ export const OfRichTextEditor = forwardRef<OfRichTextEditorHandle, Props>(functi
         )}
         {menu === "size" && (
           <div role="menu" aria-label="Text size"
-            className="absolute left-1 top-full z-20 mt-1 w-48 max-w-[calc(100%-8px)] rounded-lg border border-border bg-bg-elev-1 p-1 shadow-xl">
+            className="absolute left-1 top-full z-40 mt-1 w-48 max-w-[calc(100%-8px)] rounded-lg border border-border bg-bg-elev-1 p-1 shadow-xl">
             {SIZES.map((s) => (
               <button key={s.cls} type="button" role="menuitemradio" aria-checked={size.cls === s.cls}
                 onPointerDown={keep} onMouseDown={keep} onClick={() => run({ kind: "size", cls: s.cls })}
@@ -232,7 +224,7 @@ export const OfRichTextEditor = forwardRef<OfRichTextEditorHandle, Props>(functi
         )}
         {menu === "color" && (
           <div role="menu" aria-label="Text color"
-            className="absolute left-1 top-full z-20 mt-1 flex items-center gap-2 rounded-lg border border-border bg-bg-elev-1 p-2 shadow-xl">
+            className="absolute left-1 top-full z-40 mt-1 flex items-center gap-2 rounded-lg border border-border bg-bg-elev-1 p-2 shadow-xl">
             {COLORS.map((c) => (
               <span key={c.cls} className="contents">
                 {!c.css && <span aria-hidden className="h-6 w-px bg-border" />}

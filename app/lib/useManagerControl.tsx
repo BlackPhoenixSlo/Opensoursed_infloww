@@ -81,7 +81,7 @@ export function useManagerControl(
         note.show();
       },
       onMouseDown: (e) => {
-        block(e);
+        e.preventDefault();
         e.currentTarget.focus();
       },
       onChange: (e) => {

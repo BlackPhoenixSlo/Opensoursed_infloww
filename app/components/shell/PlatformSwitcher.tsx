@@ -141,7 +141,6 @@ export default function PlatformSwitcher({ collapsed = false }: { collapsed?: bo
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={collapsed ? `Platform: ${name}` : undefined}

@@ -120,7 +120,7 @@ export function FanvueMessages() {
     router.push(s ? `${pathname}?${s}` : pathname, { scroll: false });
   };
   return (
-    <div className="flex h-[calc(100dvh-var(--shell-top,56px)-3rem)] min-h-0">
+    <div className="flex flex-1 min-h-0">
       {(desktop || !chat) && (
         <Inbox open={chat} onOpen={go} className={desktop ? "w-[360px] shrink-0 border-r border-border" : "w-full"} />
       )}

@@ -86,6 +86,20 @@ describe("SensitiveWordsPage", () => {
     expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
+  it("opens Edit and Delete on tap/click and closes on outside pointerdown or Escape", async () => {
+    await renderPage();
+    const card = screen.getByRole("listitem", { name: "apple" });
+    fireEvent.click(card);
+    expect(within(card).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
+    expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
+
+    fireEvent.click(card);
+    expect(within(card).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(within(card).queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
   it("supports drag-and-drop file selection in ImportDialog", async () => {
     await renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Import from Excel" }));

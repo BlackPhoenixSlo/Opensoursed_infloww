@@ -337,7 +337,7 @@ function ClosingBubble({ ppv, accountId, media }: { ppv: ClosingPpv; accountId: 
   const strip = ppv.media_ids.map((id) => media.find((m) => m.id === id) ?? { id });
   return (
     <div className="flex justify-end">
-      <div data-testid="ppv" className={cn("flex flex-col whitespace-pre-wrap break-words text-white", MP.messageList.ppv,
+      <div data-testid="ppv" className={cn("flex flex-col whitespace-pre-wrap break-words text-fg", MP.messageList.ppv,
         PPV_BORDER, PPV_FILL)}>
         <OfRichText raw={ppv.text} className={MP.messageList.ppvTitle} />
         <MediaStrip media={strip} accountId={accountId} placeholder={MEDIA_PLACEHOLDER} />

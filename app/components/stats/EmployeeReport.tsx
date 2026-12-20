@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 
 import styles from "./EmployeeReport.module.css";
 import SalesRecords from "@/components/analytics/SalesRecords";
@@ -24,6 +24,7 @@ import { type Gran, granShown, rangeDays } from "@/components/stats/chart";
 import { IfBody, IfTabs, InflowwPageHeader } from "@/components/ui/infloww";
 import { ExtraTag } from "@/components/ui/primitives";
 import { TableSkeleton } from "@/components/ui/Skeleton";
+import { useHeightVar } from "@/hooks/useHeightVar";
 import { useReportRange } from "@/hooks/useReportRange";
 import { useChattingStats, useIngestHealth } from "@/hooks/useStats";
 import { fmtTimeOnly } from "@/lib/format";
@@ -73,23 +74,29 @@ function EmployeeReportBody({ routeTab }: { routeTab: EmployeeTab }) {
     if (t !== tab) router.push(HREF[t]);
   };
 
+  const reportRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useHeightVar(tabsRef, "--employee-tabs-h", reportRef);
+
   return (
-    <div className={styles.report}>
+    <div ref={reportRef} className={styles.report}>
       <InflowwPageHeader title="Employee reports" utc={reportTz} />
       <IfBody className={styles.body}>
         <SalesSettingsNotice fallback={stats.data?.attribution_fallback ?? null} />
-        <IfTabs<EmployeeTab> aria-label="Employee reports" className={cn(styles.toolbar, "sticky top-[var(--chrome-top,0px)] z-20 bg-bg px-0", BRIGHT_BAR)} value={tab}
-          onChange={go} tabs={tabs}
-          extra={tab === "sales" ? <StatsRefreshButton /> : (
-            <>
-              <DateRangePicker from={from} to={to} preset={preset} onChange={handleRange} timeZone={reportTz} hours />
-              <span className="flex items-center gap-2">
-                <ShownBySelect days={days} value={bucket} onChange={setPicked} />
-                <InfoTip text={GRAN_TIP} className="text-fg-dim" />
-              </span>
-              <StatsRefreshButton />
-            </>
-          )} />
+        <div ref={tabsRef} className="sticky top-[var(--chrome-top,0px)] z-20 bg-bg">
+          <IfTabs<EmployeeTab> aria-label="Employee reports" className={cn(styles.toolbar, "px-0", BRIGHT_BAR)} value={tab}
+            onChange={go} tabs={tabs}
+            extra={tab === "sales" ? <StatsRefreshButton /> : (
+              <>
+                <DateRangePicker from={from} to={to} preset={preset} onChange={handleRange} timeZone={reportTz} hours />
+                <span className="flex items-center gap-2">
+                  <ShownBySelect days={days} value={bucket} onChange={setPicked} />
+                  <InfoTip text={GRAN_TIP} className="text-fg-dim" />
+                </span>
+                <StatsRefreshButton />
+              </>
+            )} />
+        </div>
         {tab === "sales" ? (
           <SalesRecords />
         ) : !ready ? (

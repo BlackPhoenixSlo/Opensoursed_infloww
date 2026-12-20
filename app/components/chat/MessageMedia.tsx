@@ -160,7 +160,7 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
               <div
                 key={m.id ?? i}
                 data-testid="message-audio"
-                className="relative flex-none flex w-72 items-center gap-2 rounded-md bg-black/20 px-2 py-2"
+                className="relative flex-none flex w-72 max-w-full items-center gap-2 rounded-md bg-black/20 px-2 py-2"
               >
                 {overlays}
                 <span aria-hidden>🎤</span>

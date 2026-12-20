@@ -31,7 +31,7 @@ export function DeleteCreatorModal({ creator, nickname, watcher = false, pending
       title={T.deleteTitle(creator, nickname)}
       onClose={onClose}
       footer={
-        <div className="flex w-full items-center justify-between gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
           <FlowButton disabled={step === 0} onClick={() => setStep(0)}>
             <ArrowLeft className="h-4 w-4" aria-hidden />{T.back}
           </FlowButton>

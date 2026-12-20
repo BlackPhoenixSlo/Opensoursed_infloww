@@ -224,7 +224,7 @@ export default function MessagingSettingsTab() {
           {muteStatus && muteSummary && (
             <div className={`${HELP} mt-3 space-y-2`} data-testid="auto-mute-status">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className={muteSummary.active ? "text-[var(--if-ok,var(--color-ok))]" : "text-[var(--if-fg-3)]"}>
+                <span className={muteSummary.active ? "text-ok" : "text-[var(--if-fg-3)]"}>
                   {muteSummary.text}
                 </span>
                 <span>Muted: {muteStatus.muted}</span>
@@ -240,10 +240,10 @@ export default function MessagingSettingsTab() {
                 <p role="alert" className="text-[var(--if-danger)]">Status may be stale — refresh failed.</p>
               )}
               {muteStatus.recent.length > 0 && (
-                <ul className="space-y-1 border-t border-[var(--if-border)] pt-2">
+                <ul className="space-y-1 border-t border-[var(--if-line)] pt-2">
                   {muteStatus.recent.map((r) => (
                     <li key={`${r.account_id}:${String(r.fan_id)}`} className="flex flex-wrap items-center gap-x-2">
-                      <span className="font-medium text-[var(--if-fg-1)]">{r.account_name}</span>
+                      <span className="font-medium text-[var(--if-fg)]">{r.account_name}</span>
                       <Link href={`/messages-pro/${encodeURIComponent(r.account_id)}/${encodeURIComponent(String(r.fan_id))}`} className={LINK}>
                         {r.fan_name}
                       </Link>

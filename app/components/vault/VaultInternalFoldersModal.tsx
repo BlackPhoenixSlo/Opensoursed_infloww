@@ -9,6 +9,7 @@ import { ArrowLeft, Check, Folder, FolderPen, FolderPlus, Images, Pencil, Sparkl
 import { VaultVideoPreview } from "@/components/chat/VaultVideoPreview";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useModalFocus } from "@/components/ui/ifModal";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { IfButton, IfModal } from "@/components/ui/infloww";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { formatPrice } from "@/components/vault/folderPriceForm";
@@ -260,6 +261,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose }: { acco
 
   const boxRef = useRef<HTMLDivElement>(null);
   useModalFocus(boxRef, () => (selectMode ? dispatch({ type: "toggleSelectMode" }) : onClose()));
+  useBodyScrollLock();
 
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {

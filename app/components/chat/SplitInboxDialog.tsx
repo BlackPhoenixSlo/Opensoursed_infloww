@@ -45,7 +45,7 @@ export function SplitInbox({
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
         <Dialog.Content
           aria-describedby={undefined}
-          className={cn(MP.ours.SplitInbox.dialog, "fixed z-50 border-border bg-panel text-fg shadow-xl outline-none")}
+          className={cn(MP.ours.SplitInbox.dialog, "fixed z-50 overflow-y-auto border-border bg-panel text-fg shadow-xl outline-none")}
           style={palette}
         >
           <Dialog.Title className="mb-4 text-base font-semibold">Split Inbox settings</Dialog.Title>

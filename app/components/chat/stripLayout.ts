@@ -5,7 +5,7 @@ export type StripLayout = { density: Density; rows: 1 | 2; columns: number };
 /** auto: two rows only when one row would hide every name; owner turns Rows on → two rows whenever full names do not fit. */
 export type RowsPref = "auto" | "one" | "two";
 
-export const TAB_MAX_PX = 260;
+export const TAB_MAX_PX = 192;
 export const ONE_ROW_MIN_PX = 132;
 export const SHORT_NAME_MIN_PX = 96;
 

@@ -44,7 +44,11 @@ export function MassSendingCards({ accountIds }: { accountIds: readonly string[]
       if (!wrapRef.current?.contains(e.target as Node)) act({ type: "collapsed" });
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") act({ type: "collapsed" });
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      act({ type: "collapsed" });
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);

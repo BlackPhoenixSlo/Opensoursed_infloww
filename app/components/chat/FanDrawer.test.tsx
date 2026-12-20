@@ -304,3 +304,27 @@ describe("FanDrawer split inbox tag", () => {
     expect(screen.queryByText(/^Inbox \d+$/)).toBeNull();
   });
 });
+
+describe("FanDrawer slide-over vs pinned focus and scroll lock", () => {
+  it("slide-over locks body scroll and consumes Escape; pinned desktop pane does neither", () => {
+    const onClose = vi.fn();
+    const slide = render(<FanDrawer open onClose={onClose} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    const dialog = screen.getByRole("dialog", { name: "Fan insights" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(document.body.style.overflowY).toBe("hidden");
+    expect(dialog).toHaveFocus();
+    const notPrevented = fireEvent.keyDown(document, { key: "Escape" });
+    expect(notPrevented).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    slide.unmount();
+    expect(document.body.style.overflowY).toBe("");
+
+    const onClosePinned = vi.fn();
+    const pinned = render(<FanDrawer open pinned onClose={onClosePinned} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    expect(screen.queryByRole("dialog", { name: "Fan insights" })).toBeNull();
+    expect(document.body.style.overflowY).toBe("");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClosePinned).not.toHaveBeenCalled();
+    pinned.unmount();
+  });
+});

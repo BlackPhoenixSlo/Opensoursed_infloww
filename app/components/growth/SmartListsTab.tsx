@@ -6,6 +6,7 @@ import { Banknote, Pencil, Plus, SlidersHorizontal, Trash2, UserPlus, X } from "
 
 import { Badge, ExtraTag } from "@/components/ui/primitives";
 import { EmptyState, IF_TABLE, IfButton, IfInput, IfModal } from "@/components/ui/infloww";
+import { IfNativeSelect } from "@/components/ui/ifControls";
 import { errMsg, useIfConfirm } from "@/components/growth/_bits";
 import { NotWiredNote, useGreyTap } from "@/components/chat/NotWired";
 import {
@@ -32,9 +33,6 @@ export const smartListsAbout = (platform: string) =>
   `mass-message audience, or sync it to ${aOrAn(platform)} list. Preview the exact count before you save.`;
 export const deleteOfListLabel = (platform: string) => `Also delete the ${platform} list`;
 export const syncingText = (active: number, max: number, platform: string) => `${active} / ${max} lists syncing to ${platform}`;
-
-const SELECT_CLS =
-  "h-8 rounded-md border border-border bg-transparent px-2 text-[14px] text-fg focus:outline-none focus:border-accent";
 
 const GROUPS = ["Spend", "Activity", "Subscription", "Tags"];
 
@@ -569,9 +567,8 @@ function SmartListEditor({
             const rowErr = validateRule(r);
             return (
               <div key={i} className="flex flex-wrap items-center gap-2">
-                <select
+                <IfNativeSelect
                   aria-label="Condition"
-                  className={SELECT_CLS}
                   value={r.field}
                   onChange={(e) => dispatch({ type: "field", i, field: e.target.value as SmartField })}
                 >
@@ -587,14 +584,14 @@ function SmartListEditor({
                       })}
                     </optgroup>
                   ))}
-                </select>
-                <select aria-label="Operator" className={SELECT_CLS} value={r.op} onChange={(e) => dispatch({ type: "row", i, patch: { op: e.target.value as SmartOp } })}>
+                </IfNativeSelect>
+                <IfNativeSelect aria-label="Operator" value={r.op} onChange={(e) => dispatch({ type: "row", i, patch: { op: e.target.value as SmartOp } })}>
                   {opsFor(r.field).map((op) => <option key={op} value={op}>{OP_LABEL[op] ?? op}</option>)}
-                </select>
+                </IfNativeSelect>
                 {d.kind === "enum" ? (
-                  <select aria-label="Value" className={SELECT_CLS} value={r.value} onChange={(e) => dispatch({ type: "row", i, patch: { value: e.target.value } })}>
+                  <IfNativeSelect aria-label="Value" value={r.value} onChange={(e) => dispatch({ type: "row", i, patch: { value: e.target.value } })}>
                     {ENUM_VALUES[r.field]!.map((v) => <option key={v} value={v}>{v}</option>)}
-                  </select>
+                  </IfNativeSelect>
                 ) : (
                   <IfInput
                     aria-label="Value"
@@ -624,19 +621,19 @@ function SmartListEditor({
                   </span>
                 )}
                 {d.timeframe && (
-                  <select aria-label="Timeframe" className={SELECT_CLS} value={r.timeframe}
+                  <IfNativeSelect aria-label="Timeframe" value={r.timeframe}
                     onChange={(e) => dispatch({ type: "row", i, patch: { timeframe: e.target.value as SmartTimeframe } })}>
                     {(Object.keys(TIMEFRAME_LABEL) as SmartTimeframe[]).map((t) => (
                       <option key={t} value={t}>{TIMEFRAME_LABEL[t]}</option>
                     ))}
-                  </select>
+                  </IfNativeSelect>
                 )}
                 {d.scoped && (
-                  <select aria-label="Scope" className={SELECT_CLS} value={r.scope}
+                  <IfNativeSelect aria-label="Scope" value={r.scope}
                     onChange={(e) => dispatch({ type: "row", i, patch: { scope: e.target.value as SmartScope } })}>
                     <option value="creator">this creator</option>
                     <option value="org">whole agency</option>
-                  </select>
+                  </IfNativeSelect>
                 )}
                 {rowErr && <span role="alert" className="text-[12px] text-err">{rowErr}</span>}
                 {rows.length > 1 && (

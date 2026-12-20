@@ -179,7 +179,8 @@ describe("EmployeeReport frame", () => {
   it("keeps the tab/filter toolbar sticky under chrome-top", async () => {
     renderWithProviders(<EmployeeReport />);
     const tablist = await screen.findByRole("tablist", { name: "Employee reports" });
-    expect(tablist.parentElement!.className).toContain("sticky");
-    expect(tablist.parentElement!.className).toContain("top-[var(--chrome-top,0px)]");
+    const sticky = tablist.closest(".sticky");
+    expect(sticky).not.toBeNull();
+    expect(sticky!.className).toContain("top-[var(--chrome-top,0px)]");
   });
 });

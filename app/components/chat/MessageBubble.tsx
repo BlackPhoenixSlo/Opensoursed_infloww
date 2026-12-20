@@ -158,7 +158,7 @@ export const Bubble = memo(function Bubble({
       className={cn(
         MP.messageList.avatar, avatarSide, "shrink-0 self-end grid place-items-center",
         side === "right"
-          ? "overflow-hidden bg-[var(--inf-creator-avatar,var(--color-bg-elev-2))] text-white"
+          ? "overflow-hidden bg-[var(--inf-creator-avatar,var(--color-bg-elev-2))] text-white [html[data-theme=light]_&]:text-fg"
           : cn("relative bg-[var(--inf-fan-avatar,var(--color-bg-elev-1))]", timeRoom),
       )}
     >

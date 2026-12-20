@@ -5,6 +5,7 @@ import { useRef } from "react";
 import { X } from "lucide-react";
 
 import { useModalFocus } from "@/components/ui/ifModal";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { useStillLadder } from "@/hooks/useStillLadder";
 import { mirrorFullSrc } from "@/lib/mediaUrl";
 
@@ -23,6 +24,7 @@ export default function ImageLightbox({
   const still = useStillLadder([accountId && mediaId > 0 ? mirrorFullSrc(accountId, mediaId) : null, ...fallbacks]);
   const boxRef = useRef<HTMLDivElement>(null);
   useModalFocus(boxRef, onClose);
+  useBodyScrollLock();
 
   return (
     <div

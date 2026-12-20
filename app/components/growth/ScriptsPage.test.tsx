@@ -1604,7 +1604,7 @@ describe("Fill with content", () => {
     await waitFor(() => expect(applyCalls()).toHaveLength(1));
     const menu = (where: HTMLElement, trigger: string, name = trigger) => {
       fireEvent.click(within(where).getByRole("button", { name: trigger }));
-      return within(within(where).getByRole("menu", { name })).getAllByRole("menuitem")
+      return within(screen.getByRole("menu", { name })).getAllByRole("menuitem")
         .map((m) => [m.textContent, (m as HTMLButtonElement).disabled, m.getAttribute("title")]);
     };
     const locked = [["Share", false, null], ["Rename", true, FILL_LOCKED], ["Delete", true, FILL_LOCKED]];

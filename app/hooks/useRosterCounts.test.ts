@@ -24,6 +24,8 @@ import { dispatchRosterBumps, ROSTER_BUMPS_KEY } from "@/hooks/useRosterBumps";
 import { parseBump, pendingCount } from "@/hooks/rosterBumps";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import {
+  useFullAiAccounts,
+  useHeldRosterCounts,
   useRosterCountActions,
   useRosterCountsRead,
   useRosterCounts,
@@ -451,5 +453,31 @@ describe("NIZ count guard: unchanged polls and routine freshness ticks cause zer
     unread = 5;
     await act(async () => { await qc.refetchQueries({ queryKey: ["roster-counts", "u1"] }); await new Promise((r) => setTimeout(r, 20)); });
     expect(renders).toBeGreaterThan(settled + 1);
+  });
+
+  it("useHeldRosterCounts and useFullAiAccounts register a queryFn so refetch never throws No queryFn was passed", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
+    const get = vi.spyOn(relay, "get").mockResolvedValue({
+      counts: { a: { unread: 4, owe_reply: 1 } },
+      full_ai: ["a"],
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const h = renderHook(() => ({
+      counts: useHeldRosterCounts(),
+      fullAi: useFullAiAccounts(),
+    }), { wrapper: wrap(qc) });
+
+    expect(get).not.toHaveBeenCalled();
+
+    const query = qc.getQueryCache().find({ queryKey: ["roster-counts", "u1"], exact: true });
+    expect(query?.options.queryFn).toBeTypeOf("function");
+
+    await act(async () => { await query?.fetch(); });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(query?.state.error).toBeNull();
+    expect(errSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(h.result.current.counts.a?.unread).toBe(4));
+    expect(h.result.current.fullAi.has("a")).toBe(true);
   });
 });
