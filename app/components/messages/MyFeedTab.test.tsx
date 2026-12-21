@@ -21,7 +21,13 @@ vi.mock("@/hooks/usePosts", async (importOriginal) => {
   return { ...(await importOriginal<typeof import("@/hooks/usePosts")>()), useMyFeed: () => feed };
 });
 vi.mock("@/components/compose/PostComposer", () => ({
-  PostComposer: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="New post" /> : null),
+  PostComposer: ({ open, defaultAccountId }: { open: boolean; defaultAccountId?: string | null }) =>
+    (open ? <div role="dialog" aria-label="New post" data-account={defaultAccountId ?? ""} /> : null),
+}));
+const nav = vi.hoisted(() => ({ search: "" }));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useSearchParams: () => new URLSearchParams(nav.search),
 }));
 vi.mock("@/components/messages/EditPostModal", () => ({
   default: ({ post }: { post: unknown }) => (post ? <div role="dialog" aria-label="Edit post" /> : null),
@@ -33,6 +39,7 @@ import { CAPS_PENDING_REASON } from "@/lib/capabilityPresentation";
 
 afterEach(() => {
   cleanup();
+  nav.search = "";
   rowLoading.on = false;
   roster.list = [{ id: "acc-a", nickname: "Creator A", platform: "onlyfans" }];
 });
@@ -68,5 +75,31 @@ describe("My Feed — New post and Edit on a Creator that can't post", () => {
       fireEvent.click(b);
     }
     expect(screen.queryAllByRole("dialog")).toHaveLength(0);
+  });
+});
+
+describe("My Feed — opened from a Fansly Homepage's New post", () => {
+  const two = [{ id: "acc-a", nickname: "Creator A", platform: "onlyfans" }, { id: "fy-2", nickname: "Fansly B", platform: "fansly" }];
+
+  it("lands on that Creator and opens the composer posting as them", async () => {
+    roster.list = two;
+    nav.search = "tab=myfeed&creator=fy-2&compose=1";
+    renderWithProviders(<MyFeedTab />);
+    const dialog = await screen.findByRole("dialog", { name: "New post" });
+    expect(dialog.getAttribute("data-account")).toBe("fy-2");
+    expect(screen.getByRole("combobox")).toHaveProperty("value", "fy-2");
+  });
+
+  it("without compose=1 it only picks the Creator; an unknown Creator falls back to the first and opens nothing", async () => {
+    roster.list = two;
+    nav.search = "creator=fy-2";
+    renderWithProviders(<MyFeedTab />);
+    await waitFor(() => expect(screen.getByRole("combobox")).toHaveProperty("value", "fy-2"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    cleanup();
+    nav.search = "creator=gone&compose=1";
+    renderWithProviders(<MyFeedTab />);
+    await waitFor(() => expect(screen.getByRole("combobox")).toHaveProperty("value", "acc-a"));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

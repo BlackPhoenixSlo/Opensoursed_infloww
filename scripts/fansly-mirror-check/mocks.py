@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 HERE=os.path.dirname(os.path.abspath(__file__))
 BASE=f"http://localhost:{os.environ.get('PORT','3091')}"
 M="/fansly-manager"
-BUILT={f"{M}/scheduled":(f"{M}/scheduled","Scheduled Posts"),f"{M}/lists":(f"{M}/lists","Lists"),f"{M}/notifications":(f"{M}/notifications","Notifications"),f"{M}/statistics/earnings":(f"{M}/earning-statistics","Earning Statistics")}
+BUILT={f"{M}/scheduled":(f"{M}/scheduled","Scheduled Posts"),f"{M}/lists":(f"{M}/lists","Lists"),f"{M}/notifications":(f"{M}/notifications","Notifications"),f"{M}/statistics/earnings":(f"{M}/earning-statistics","Earning Statistics"),f"{M}/home":(f"{M}/home","Homepage"),f"{M}/profile":(f"{M}/profile","Profile"),f"{M}/vault":(f"{M}/vault","Media Vault"),f"{M}/messages":(f"{M}/messages","Messages"),f"{M}/creator":(f"{M}/creator","Creator Dashboard")}
 OVERLAY=".back-drop, .cdk-overlay-backdrop"
 def href_of(key):
     section, _, sub = key.partition("/")

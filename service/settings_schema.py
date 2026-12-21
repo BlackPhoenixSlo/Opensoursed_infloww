@@ -28,7 +28,7 @@ FANSLY_PAGE_OF: dict[str, str] = {
     "/fansly-manager/bookmarks": "/of-manager/collections/bookmarks/all",
     "/fansly-manager/messages": "/of-manager/messages",
     "/fansly-manager/notifications": "/of-manager/notifications",
-    "/fansly-manager/creator": "/of-manager/statistics",
+    "/fansly-manager/creator": "/analytics/creator-reports",
     "/fansly-manager/earning-statistics": "/analytics/creator-reports",
     "/fansly-manager/statistics": "/of-manager/statistics",
     "/fansly-manager/tracking-links": "/of-manager/statistics",

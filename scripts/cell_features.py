@@ -66,8 +66,11 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      [], [], []),
     ("S4S requests between Creators", "partial",
      "Requests, blocks and the schedule live on the Control cell; each Creator's Cell posts its own side once. "
-     "Swaps between Creators on different Cells are text only: a request where either side's primary post has "
-     "media is refused. Discovery and request previews come from each Creator's own Cell, and a finished slot "
+     "Swaps between Creators on different Cells carry media too: at post time the poster's Cell streams the "
+     "partner's media from the partner's Cell through the Control cell, after the partner's Cell rechecks its "
+     "opt-in. If the Control cell or the partner's Cell is down during that fetch, the slot fails for good. Both "
+     "Creators must be placed on a Cell: a request with media is refused (409) while either is not. Discovery and "
+     "request previews come from each Creator's own Cell, and a finished slot "
      "shows Completed once its removal time passes.",
      ["/admin/s4s/requests", "/admin/s4s/discover", "/admin/s4s/blocks", "/admin/s4s/slots", "/admin/s4s/schedule",
       "/fleet/s4s"],
@@ -165,10 +168,14 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
       "/admin/auto-mute"],
      ["automation:auto_mute_never_buyers", "auto-mute-cadence"], ["composer", "composer_shim", "restrict_ack",
                                                                   "native_schedule"]),
-    ("Mass messages", "partial",
-     "In Cells, `broadcast_cell_refusal` blocks mass sends for Fansly, Fanvue and Privacy. "
-     "The same guard blocks scheduled broadcast cancellation for OnlyFans. Native OnlyFans broadcasts still work. "
-     "Privacy allows five mass sends per Creator per UTC day outside Cells. The quota row stays behind on carve or move.",
+    ("Mass messages", None,
+     "In Cells, Fansly mass messages (send, schedule, premade and the runners) work per Creator through the "
+     "send-ledger claim, like OnlyFans; a send needs an op id there, and a scheduled cancel takes no claim but "
+     "checks the send permit. Fanvue sends only immediate broadcasts, each to a one-fan list whose fan has a "
+     "Live-check grant; scheduling and cancel are a Fanvue platform limit and premade mass is not on its allowlist. "
+     "Privacy sends through the same claim, five mass sends per Creator per UTC day counted in the Cell's own "
+     "database; a send refused by the quota can retry the next UTC day. The legacy front still refuses Fansly, "
+     "Fanvue and Privacy mass. The quota row moves with the Creator on carve or move.",
      ["/api/of/v2/messages", "/admin/mass-messages", "/admin/mass-composer-settings", "/admin/mass-exclude", "/admin/do-not-mass",
       "/admin/messages/detect-mass", "/admin/paid-messages"],
      ["automation:send_mass_message", "automation:mass_premade", "automation:unsend_messages"],

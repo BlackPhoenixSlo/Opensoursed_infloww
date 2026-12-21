@@ -152,6 +152,7 @@ const PLATFORM_BRANCH_ALLOW: BranchAllow = {
   "growth/PromotionTab.tsx": { hits: 1, reason: "promo `source` field (made on OnlyFans vs here), not a Creator's Platform" },
   "setup/privacyLogin.ts": { hits: 1, reason: "the pasted extension blob's own `platform` field, not a Creator's Platform" },
   "shell/idlePreloadPlan.ts": { hits: 2, reason: "single-platform gate: idle preloads skip OnlyFans-only pages elsewhere" },
+  "chat/ChatSurface.tsx": { hits: 1, reason: "single-platform gate: the Seen-pointer poll reads OnlyFans' chat lastReadMessageId only" },
 };
 
 function platformBranches(source: string, keys: readonly string[]): string[] {

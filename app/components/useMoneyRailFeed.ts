@@ -23,6 +23,7 @@ import {
 } from "@/lib/notifSettings";
 import { MONEY_ROWS_CAP, MONEY_TYPES, isMoney, type MoneyTypeKey } from "@/lib/notifText";
 import { readMoneyList } from "@/lib/moneyLists";
+import { chatDetailQuery } from "@/lib/chatDetailQuery";
 import {
   SEEN_KEY,
   readSeenTs,
@@ -572,14 +573,9 @@ export function useMoneyRailFeed({
 
   const chatQueryDefs = useMemo(
     () => detailTargets.map(({ aid, fanId }) => ({
-      queryKey: ["chat-detail", aid, fanId] as const,
-      queryFn: () => relay.get<OFChatItem>(
-        // background: up to 12 OF calls per account re-fired on each SSE money event; 'user' priority would crowd out real clicks in the per-account lane.
-        `/api/of/v2/chats/${fanId}`, { accountId: aid, priority: "background" },
-      ),
+      // background priority inside: up to 12 OF calls per account re-fired on each SSE money event; 'user' priority would crowd out real clicks in the per-account lane.
+      ...chatDetailQuery(aid, fanId),
       enabled: hydrated && !cachedChats.freshKeys.has(`${aid}:${fanId}`),
-      staleTime: 60_000,
-      refetchOnWindowFocus: false,
     })),
     [detailTargets, hydrated, cachedChats.freshKeys],
   );

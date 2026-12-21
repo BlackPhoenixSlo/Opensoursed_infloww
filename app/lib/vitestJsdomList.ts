@@ -4,6 +4,7 @@ export const JSDOM_TS = [
   "components/automations/HumanStyleBlock.test.ts",
   "components/automations/welcomeTestPics.test.ts",
   "components/chat/LazyFanList.test.ts",
+  "components/chat/chatSurfaceLive.test.ts",
   "components/chat/emojiRecents.test.ts",
   "components/chat/msgNotif.test.ts",
   "components/chat/timedReminders.test.ts",

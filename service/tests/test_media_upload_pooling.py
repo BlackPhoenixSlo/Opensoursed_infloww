@@ -223,6 +223,22 @@ def case_closing_a_large_stream_after_one_chunk():
         registry.shutdown()
 
 
+def case_an_unread_stream_buffers_a_bounded_amount_then_reads_whole():
+    import of_session_stream
+
+    registry, session = _session()
+    try:
+        response = session.get(URL + "/big", stream=True)
+        time.sleep(0.5)
+        held = sum(len(c) for c in list(response.queue.queue) if isinstance(c, bytes))
+        assert held <= of_session_stream.STREAM_BUFFER_BYTES + 256 * 1024, held
+        assert b"".join(response.iter_content()) == _BIG * 64
+        response.close()
+    finally:
+        session.drain()
+        registry.shutdown()
+
+
 def case_dropping_an_unread_stream():
     registry, session = _session()
     try:

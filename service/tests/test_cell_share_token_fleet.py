@@ -35,17 +35,20 @@ FLEET_ROUTES = {
     "POST /fleet/public-keys/release": "_asker(body, authorization)",
     "POST /fleet/s4s/sync": "_cell_or_403(authorization)",
     "POST /fleet/s4s/claim": "_cell_or_403(authorization)",
+    "GET /fleet/s4s/slots/{slot_id}/media/{vault_media_id}": "_cell_or_403(authorization)",
     "POST /fleet/creator-names": "caller(authorization)",
     "POST /fleet/push/prune": "caller(authorization)",
     "GET /fleet/public-keys/held": "actor_token.call_ok(authorization, AUD)",
     "GET /fleet/vault-stills/{account_id}/{media_id}": "actor_token.call_ok(authorization, VAULT_AUD)",
     "GET /fleet/s4s/stills/{account_id}/{vault_media_id}": "actor_token.call_ok(authorization, STILL_AUD)",
+    "GET /fleet/s4s/media/{account_id}/{vault_media_id}": "actor_token.call_ok(authorization, MEDIA_AUD)",
     "GET /fleet/leak-creators": "_caller_ok(authorization)",
     "GET /fleet/leak-creators/{account_id}": "_caller_ok(authorization)",
     "GET /fleet/system-diagnostics": "actor_token.call_ok(request.headers.get(\"authorization\"), audience)",
 }
 DATA_CELL_ROUTES = {"GET /fleet/public-keys/held", "GET /fleet/vault-stills/{account_id}/{media_id}",
                     "GET /fleet/s4s/stills/{account_id}/{vault_media_id}",
+                    "GET /fleet/s4s/media/{account_id}/{vault_media_id}",
                     "GET /fleet/leak-creators", "GET /fleet/leak-creators/{account_id}",
                     "GET /fleet/system-diagnostics"}
 _ROUTES = r"""

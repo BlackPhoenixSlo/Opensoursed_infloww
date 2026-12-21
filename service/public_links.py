@@ -81,15 +81,29 @@ def _db_path() -> str:
 
 _DB_LOCAL = threading.local()
 _http: tuple[Any, httpx.AsyncClient] | None = None
+_media_http: tuple[Any, httpx.AsyncClient] | None = None
+MEDIA_CONNECTIONS = 16
+
+
+def _pooled(cached: tuple[Any, httpx.AsyncClient] | None, connections: int) -> tuple[Any, httpx.AsyncClient]:
+    loop = asyncio.get_running_loop()
+    if cached and cached[0] is loop and not cached[1].is_closed:
+        return cached
+    return (loop, httpx.AsyncClient(
+        timeout=CALL_TIMEOUT_S, limits=httpx.Limits(max_connections=connections, max_keepalive_connections=connections // 2),
+        cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))))
+
 
 def _http_client() -> httpx.AsyncClient:
     global _http
-    loop = asyncio.get_running_loop()
-    if not _http or _http[0] is not loop or _http[1].is_closed:
-        _http = (loop, httpx.AsyncClient(
-            timeout=CALL_TIMEOUT_S, limits=httpx.Limits(max_connections=64, max_keepalive_connections=32),
-            cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))))
+    _http = _pooled(_http, 64)
     return _http[1]
+
+
+def _media_client() -> httpx.AsyncClient:
+    global _media_http
+    _media_http = _pooled(_media_http, MEDIA_CONNECTIONS)
+    return _media_http[1]
 
 
 def _ino(path: str) -> int | None:
@@ -404,6 +418,15 @@ async def call_cell(cell: str, aud: str, path: str) -> httpx.Response:
     import actor_token
     c = cell_mode.read_placement()["cells"][cell]
     return await _http_client().get(_relay_base(c) + path, headers={"Authorization": f"Bearer {actor_token.mint_call(aud)}"})
+
+
+async def stream_cell(cell: str, aud: str, path: str, timeout: float) -> httpx.Response:
+    import actor_token
+    c = cell_mode.read_placement()["cells"][cell]
+    client = _media_client()
+    req = client.build_request("GET", _relay_base(c) + path, timeout=timeout, headers={
+        "Authorization": f"Bearer {actor_token.mint_call(aud)}", "Accept-Encoding": "identity"})
+    return await client.send(req, stream=True)
 
 
 def _scan_target(placement: dict, cell: str) -> tuple[str, int | None, frozenset[str]]:

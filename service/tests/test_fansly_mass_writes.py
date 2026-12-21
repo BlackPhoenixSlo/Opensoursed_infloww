@@ -546,24 +546,63 @@ async def case_autofence_enforce_refuses_and_a_paused_fence_halts_before_any_lis
         assert fake.calls == [] and await _rows(aid) == _UNTOUCHED, fake.calls
 
 
-async def case_a_paused_fence_answers_after_the_branch_and_cell_refusals():
+@contextlib.contextmanager
+def _legacy_front():
+    import cell_mode
+    with patch.dict(os.environ, {"OI_LEGACY_CELL": "acme", "PLATFORM_LIVE_CHECK": ""}):
+        token = cell_mode._front.set(True)
+        try:
+            yield
+        finally:
+            cell_mode._front.reset(token)
+
+
+def _cell(aid: str, **extra: str) -> dict:
+    return {"OI_CELL_MAP": "/nonexistent/placement.json", "OI_ACCOUNTS": f"fansly:{aid}", "OI_EPOCH": "1",
+            "PLATFORM_LIVE_CHECK": "", **extra}
+
+
+async def case_a_paused_fence_answers_after_the_branch_and_legacy_front_refusals():
     async def paused(_aid):
         return _policy(paused=True)
-    for extra, env, want in (({"user_lists": ["fans"]}, {}, f"{_SEND}:audience_lists"),
-                             ({}, {"OI_CELL_MAP": "/nonexistent/placement.json"}, f"{_SEND}:cell_mode")):
+    for extra, front, want in (({"user_lists": ["fans"]}, contextlib.nullcontext(), f"{_SEND}:audience_lists"),
+                               ({}, _legacy_front(), f"{_SEND}:cell_mode")):
         aid, fake = await _creator(), _fake(FAN)
-        with patch.object(audience_include, "automation_audience", paused):
-            got = await _run(aid, {**_LISTED, **extra}, fake.client, env)
+        with patch.object(audience_include, "automation_audience", paused), front:
+            got = await _run(aid, {**_LISTED, **extra}, fake.client, {})
         assert got == ("skipped", want, []), (extra, got)
         assert fake.calls == [] and await _rows(aid) == _UNTOUCHED, fake.calls
 
 
-async def case_cell_mode_refuses_before_any_request():
+async def case_legacy_front_refuses_before_any_request():
     aid, fake = await _creator(), _fake(FAN)
-    cells = {"OI_CELL_MAP": "/nonexistent/placement.json"}
-    assert await _post(aid, _ROUTE, fake.client, cells) == (501, f"{_SEND}:cell_mode", [])
-    assert await _run(aid, _LISTED, fake.client, cells) == ("skipped", f"{_SEND}:cell_mode", [])
+    with _legacy_front():
+        assert await _post(aid, _ROUTE, fake.client, {}, {"x-op-id": "front"}) == (501, f"{_SEND}:cell_mode", [])
+        assert await _run(aid, _LISTED, fake.client, {}) == ("skipped", f"{_SEND}:cell_mode", [])
     assert fake.calls == [] and await _rows(aid) == _UNTOUCHED, fake.calls
+
+
+async def case_cell_mode_sends_once_through_the_ledger_claim_and_a_replay_writes_nothing():
+    aid, fake = await _creator(), _fake(FAN)
+    status, out, _ = await _post(aid, _ROUTE, fake.client, _cell(aid), {"x-op-id": "cell-1"})
+    assert status == 200, (status, out)
+    assert _wire(fake) == _SENT_WIRE and len(fake.broadcasts) == 1, fake.calls
+    assert _row(aid, _op(aid, "manual_mass_send", "cell-1")) == ("sent", 1)
+    calls = list(fake.calls)
+    again = await _post(aid, _ROUTE, fake.client, _cell(aid), {"x-op-id": "cell-1"})
+    assert again[:2] == (200, out) and fake.calls == calls and _ledger(aid) == ["sent"], again
+    assert await _run(aid, _LISTED, fake.client, _cell(aid)) == ("ok", None, [aid])
+    assert len(fake.broadcasts) == 2 and _ledger(aid) == ["sent", "sent"], fake.calls
+
+
+async def case_cell_mode_refuses_a_cell_that_does_not_own_the_creator_a_stale_epoch_and_no_permit():
+    for env, want in ((lambda aid: _cell("someone_else"), (409, "not_owner")),
+                      (lambda aid: _cell(aid, OI_EPOCH="0"), (409, "not_owner")),
+                      (lambda aid: _cell(aid, OI_CELL_SEND_PERMIT="/nonexistent/permit.json"), (503, "writes_paused"))):
+        aid, fake = await _creator(), _fake(FAN)
+        status, detail, _ = await _post(aid, _ROUTE, fake.client, env(aid), {"x-op-id": "cell-refused"})
+        assert (status, detail["error"]) == want, (status, detail)
+        assert len(fake.broadcasts) == 0 and _ledger(aid) == [], (want, fake.calls)
 
 
 async def case_granted_eligible_list_with_the_contact_guard_on_sends_past_a_messaged_non_member():

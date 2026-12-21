@@ -458,7 +458,8 @@ async def admin_vault_fan_history(
     Returns:
       by_media: { "<media_id>": { send_count, last_sent_at,
                                   last_price_cents, was_purchased,
-                                  last_purchase_at, total_paid_cents } }
+                                  last_purchase_at, total_paid_cents,
+                                  last_message_id } }
 
     `was_purchased` mirrors the column on vault_sends — true once a
     transaction with the same message_id is observed.
@@ -470,23 +471,31 @@ async def admin_vault_fan_history(
 async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
     import copy
     import read_cache
-    tables = ("vault_sends", "transactions.core", "accounts")
+    tables = ("vault_sends", "messages.unsent", "transactions.core", "accounts")
     key = ("vault_fan_history", account_id, fan_id)
     hit, cached = read_cache.get(tables, key, account_id=account_id, fan_id=fan_id)
     if hit:
         return copy.deepcopy(cached)
     st = read_cache.stamp(tables, account_id=account_id, fan_id=fan_id)
     from db.engine import get_session
-    from db.models import Transaction, VaultSend
+    from db.models import Message, Transaction, VaultSend
     from sqlalchemy import select
+    unsent = select(Message.message_id).where(
+        Message.account_id == VaultSend.account_id,
+        Message.fan_id == VaultSend.fan_id,
+        Message.message_id == VaultSend.message_id,
+        Message.is_unsent.is_(True),
+    ).exists()
     async with get_session() as s:
         currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
         sends_res = await s.execute(
-            select(VaultSend)
+            select(VaultSend, unsent)
             .where(VaultSend.account_id == account_id, VaultSend.fan_id == fan_id)
-            .order_by(VaultSend.sent_at.desc()),
+            .order_by(VaultSend.sent_at.desc(), VaultSend.message_id.desc(), VaultSend.id.desc()),
         )
-        sends = sends_res.scalars().all()
+        rows = sends_res.all()
+        sends = [snd for snd, _gone in rows]
+        gone_ids = {snd.id for snd, gone in rows if gone}
         if not sends:
             out = {"by_media": {}, "currency": currency}
             read_cache.store(tables, key, copy.deepcopy(out), st, account_id=account_id, fan_id=fan_id)
@@ -529,6 +538,7 @@ async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
         by_media: dict[str, dict[str, Any]] = {}
         seen_messages: dict[int, set[int]] = defaultdict(set)
         seen_transactions: dict[int, set[int]] = defaultdict(set)
+        live_media: set[int] = set()
         for snd in sends:
             entry = by_media.setdefault(str(snd.media_id), {
                 "send_count": 0,
@@ -537,16 +547,20 @@ async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
                 "was_purchased": False,
                 "last_purchase_at": None,
                 "total_paid_cents": 0,
+                "last_message_id": None,
             })
-            messages = seen_messages[snd.media_id]
-            if snd.message_id is None:
-                entry["send_count"] += 1
-            elif snd.message_id not in messages:
-                entry["send_count"] += 1
-                messages.add(snd.message_id)
-            if entry["last_sent_at"] is None:
-                entry["last_sent_at"] = snd.sent_at.isoformat() if snd.sent_at else None
-                entry["last_price_cents"] = snd.price_cents or 0
+            if snd.id not in gone_ids:
+                if snd.media_id not in live_media:
+                    live_media.add(snd.media_id)
+                    entry["last_message_id"] = None if snd.message_id is None else str(snd.message_id)
+                    entry["last_sent_at"] = snd.sent_at.isoformat() if snd.sent_at else None
+                    entry["last_price_cents"] = snd.price_cents or 0
+                messages = seen_messages[snd.media_id]
+                if snd.message_id is None:
+                    entry["send_count"] += 1
+                elif snd.message_id not in messages:
+                    entry["send_count"] += 1
+                    messages.add(snd.message_id)
             if snd.was_purchased:
                 entry["was_purchased"] = True
             if snd.message_id is None:
@@ -561,6 +575,7 @@ async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
                 iso = occ.isoformat() if occ else None
                 if iso and (entry["last_purchase_at"] is None or iso > entry["last_purchase_at"]):
                     entry["last_purchase_at"] = iso
+        by_media = {k: e for k, e in by_media.items() if e["send_count"] or e["was_purchased"]}
         out = {"by_media": by_media, "currency": currency}
         read_cache.store(tables, key, copy.deepcopy(out), st, account_id=account_id, fan_id=fan_id)
         return out

@@ -23,9 +23,10 @@ FV, OF = next(iter(FANVUE_PAGE_OF.items()))
 FS = next(k for k, v in FANSLY_PAGE_OF.items() if v == OF)
 PR = next(k for k, v in PRIVACY_PAGE_OF.items() if v == OF)
 BEFORE = {"roles": [{"id": "va", "name": "va", "description": "", "scope": "self",
-                     "permissions": {COLL: True, OF: True}}]}
+                     "permissions": {COLL: True, OF: True, "/fansly-manager/creator": True}}]}
 MIGRATIONS = (settings_api.migrate_role_enforcement_once, settings_api.migrate_bookmarks_page_once,
-              settings_api.migrate_fanvue_pages_once, settings_api.migrate_fansly_privacy_pages_once)
+              settings_api.migrate_fanvue_pages_once, settings_api.migrate_fansly_privacy_pages_once,
+              settings_api.migrate_fansly_creator_page_once)
 
 
 def _blob() -> dict | None:
@@ -64,6 +65,7 @@ def _reset() -> None:
 def _assert_migrated() -> None:
     perms = _blob()["roles"][0]["permissions"]
     assert perms.get(FV) is True and perms.get(FS) is True and perms.get(PR) is True and len(perms) > 5, perms
+    assert perms["/fansly-manager/creator"] is False, perms
     assert _blob()["assignments"], _blob()
 
 
@@ -80,7 +82,7 @@ def case_box_boot_still_migrates_the_roles():
 
 def case_data_cell_boot_leaves_the_copied_roles_alone():
     _cell("data")
-    assert _boot() == [0, 0, 0, 0]
+    assert _boot() == [0, 0, 0, 0, 0]
     assert _blob() == BEFORE, _blob()
 
 

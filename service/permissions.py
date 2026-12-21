@@ -389,16 +389,17 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 
 FANSLY_PAGES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "/fansly-manager/home": ("Homepage", (_ME,)),
-    "/fansly-manager/profile": ("Profile", (_ME,)),
+    "/fansly-manager/home": ("Homepage", (_ME, "/api/of/v2/posts")),
+    "/fansly-manager/profile": ("Profile", (_ME, "/api/of/v2/posts")),
     "/fansly-manager/subscriptions": ("Subscriptions", (_ME,)),
-    "/fansly-manager/vault": ("Media Vault", (_ME,)),
+    "/fansly-manager/vault": ("Media Vault", (_ME, "/api/of/v2/vault/media", "/api/of/v2/vault/lists")),
     "/fansly-manager/scheduled": ("Scheduled Posts", (_ME, "/api/of/v2/schedules", "/api/of/v2/messages/queue")),
     "/fansly-manager/lists": ("Lists", (_ME, "/api/of/v2/lists")),
     "/fansly-manager/bookmarks": ("Bookmarks", (_ME,)),
-    "/fansly-manager/messages": ("Messages", (_ME,)),
+    "/fansly-manager/messages": ("Messages", (_ME, "/api/of/v2/chats")),
     "/fansly-manager/notifications": ("Notifications", (_ME,)),
-    "/fansly-manager/creator": ("Creator Dashboard", (_ME,)),
+    "/fansly-manager/creator": ("Creator Dashboard", (
+        _ME, "/api/of/v2/subscriptions/count", "/admin/stats/revenue")),
     "/fansly-manager/earning-statistics": ("Earning Statistics", (_ME, "/admin/stats/revenue")),
     "/fansly-manager/statistics": ("Profile Statistics", (_ME,)),
     "/fansly-manager/tracking-links": ("Tracking Links", (_ME,)),

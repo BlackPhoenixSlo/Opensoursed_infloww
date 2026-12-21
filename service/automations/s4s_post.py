@@ -34,13 +34,17 @@ DONE = ("posted", "canceled", "failed")
 CHECK_BEFORE_REMOVAL = timedelta(minutes=30)
 
 
-async def _copy(account_id: str, partner_id: str, vault_ids: list[int]) -> list | str:
+async def _copy(account_id: str, partner_id: str, slot_id: int, vault_ids: list[int]) -> list | str:
     client = await asyncio.to_thread(ax._make_client, account_id)
+    remote = s4s_cells.data_cell() and partner_id not in cell_mode.owned_ids()
     out: list = []
     with tempfile.TemporaryDirectory(prefix="s4s_") as tmp:
         for vid in vault_ids:
             try:
-                p = await asyncio.to_thread(fetch_to, partner_id, vid, Path(tmp))
+                if remote:
+                    p = await s4s_cells.media_from_control(slot_id, vid, Path(tmp))
+                else:
+                    p = await asyncio.to_thread(fetch_to, partner_id, vid, Path(tmp))
             except MediaMissing:
                 log.warning("s4s_post: vault item %s of account=%s is gone", vid, partner_id)
                 return "media_missing"
@@ -225,7 +229,7 @@ async def _run(account_id: str, slot_id: int | None, *, run_id: int) -> dict:
     publishing = False
     try:
         if vault_ids:
-            claims = await _copy(str(account_id), slot.partner_account_id, vault_ids)
+            claims = await _copy(str(account_id), slot.partner_account_id, slot.id, vault_ids)
             if isinstance(claims, str):
                 await _fail(slot, claims, agency)
                 return {"status": "error", "reason": claims, "slot_id": slot_id}

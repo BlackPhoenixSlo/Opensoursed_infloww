@@ -207,7 +207,7 @@ function getModalRoot(): HTMLDivElement {
   return modalRoot;
 }
 
-function ModalMask({ onMaskClick, children }: { onMaskClick?: () => void; children: ReactNode }) {
+function ModalMask({ onMaskClick, className, children }: { onMaskClick?: () => void; className?: string; children: ReactNode }) {
   const maskRef = useRef<HTMLDivElement>(null);
   const nested = useContext(InsideModalContext);
   const hydrated = useHydrated();
@@ -215,7 +215,7 @@ function ModalMask({ onMaskClick, children }: { onMaskClick?: () => void; childr
   useExitGhost(true, maskRef);
   const mask = (
     <InsideModalContext.Provider value={true}>
-      <div ref={maskRef} onClick={onMaskClick && ((e) => { if (e.target === e.currentTarget) onMaskClick(); })} className={cn("pop-backdrop fixed inset-x-0 top-[var(--vvt,0px)] z-50 grid h-[var(--vvh,100dvh)] place-items-center overflow-y-auto p-4 max-sm:items-start", IF_MODAL_MASK)}>
+      <div ref={maskRef} onClick={onMaskClick && ((e) => { if (e.target === e.currentTarget) onMaskClick(); })} className={cn("pop-backdrop fixed inset-x-0 top-[var(--vvt,0px)] z-50 grid h-[var(--vvh,100dvh)] place-items-center overflow-y-auto p-4 max-sm:items-start", IF_MODAL_MASK, className)}>
         {children}
       </div>
     </InsideModalContext.Provider>
@@ -226,9 +226,10 @@ function ModalMask({ onMaskClick, children }: { onMaskClick?: () => void; childr
 
 export function IfModal({
   title, label, width = 520, size, header, footer, footerSlot = false, onClose, closable = true, keyboard = closable, children,
-  className, maskClosable = false, describedBy,
+  className, maskClosable = false, describedBy, maskClassName,
 }: ModalProps & {
   describedBy?: string;
+  maskClassName?: string;
   header?: ReactNode;
   size?: "editor";
   footerSlot?: boolean;
@@ -238,7 +239,7 @@ export function IfModal({
   const titleId = useId();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   return (
-    <ModalMask onMaskClick={maskClosable ? onClose : undefined}>
+    <ModalMask onMaskClick={maskClosable ? onClose : undefined} className={maskClassName}>
       <div
         ref={boxRef}
         role="dialog"

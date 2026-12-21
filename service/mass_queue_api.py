@@ -381,7 +381,7 @@ async def of_send_or_schedule_mass(
                 if method == "send_mass_message" else None)
     except side_effect_gate.WireRefused as e:
         raise HTTPException(status_code=501, detail=e.reason) from e
-    if (fan_ids or wire is not None) and not (anchor or "").strip():
+    if (fan_ids or wire is not None or (ledger and send_ops.ledger_on())) and not (anchor or "").strip():
         raise send_ops.SendRefused(409, "no_anchor", kind=kind)
     send_ops.check_admission()
     if anchor or ledger:
@@ -693,6 +693,7 @@ async def _cancel_listed_post(account_id: str, queue_id: int) -> Any:
 async def _cancel_scheduled_broadcast(queue_id: int) -> Any:
     if reason := side_effect_gate.broadcast_cell_refusal(side_effect_gate.CANCEL_SCHEDULED_MASS):
         raise HTTPException(501, reason)
+    send_ops.check_admission()
     client = await asyncio.to_thread(_get_client)
     if await asyncio.to_thread(_proxy, lambda: client.scheduled_broadcast_audience(queue_id)) is None:
         raise HTTPException(501, side_effect_gate.CANCEL_AUDIENCE_UNKNOWN)

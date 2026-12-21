@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { fanSentKey } from "@/hooks/useSavedReplies";
+import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
 import { seedKey } from "@/hooks/useChatMessagesLocal";
 import { NOT_CONFIRMED, useUnsendMessage } from "@/hooks/useUnsendMessage";
 import type { OFMessage } from "@/lib/relay";
@@ -47,9 +48,12 @@ const seedIds = () =>
     .map((r) => r.message_id);
 
 describe("useUnsendMessage", () => {
-  it("invalidates only this fan's sent history after confirmation", async () => {
-    const key = fanSentKey(ACCT, FAN);
-    const other = fanSentKey(ACCT, FAN + 1);
+  it.each([
+    ["sent history", fanSentKey],
+    ["vault picker history", vaultHistoryKey],
+  ] as const)("invalidates only this fan's %s after confirmation", async (_l, keyOf) => {
+    const key = keyOf(ACCT, FAN);
+    const other = keyOf(ACCT, FAN + 1);
     client.setQueryData(key, [{ id: 1 }]);
     client.setQueryData(other, [{ id: 2 }]);
     relayDelete.mockResolvedValueOnce({ success: false }).mockResolvedValueOnce({ success: true });

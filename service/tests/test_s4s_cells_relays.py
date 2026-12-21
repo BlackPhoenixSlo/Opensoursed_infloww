@@ -10,7 +10,7 @@ import time  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from s4s_cells import IDLE_TICK_S, TICK_S, next_sleep  # noqa: E402
+from s4s_cells import IDLE_TICK_S, TICK_S, UNPLACED, next_sleep  # noqa: E402
 
 DRILL_TICK_S = 0.5
 from test_cell_notices_relays import KEYS, NOVA_A, NOVA_B, Fleet, _ask, _cookie, _log, _q, _save, _wait, shared_fleet  # noqa: E402
@@ -26,6 +26,8 @@ class S4SFleet(Fleet):
         self.app = "cells_s4s_app:app"
         doc = json.loads(self.placement.read_text())
         doc["accounts"] = {f"onlyfans:{a}": c for a, c in CELL.items()}
+        for sid, cell in doc["cells"].items():
+            cell["relay"] = f"127.0.0.1:{self.port[sid]}"
         self.placement.write_text(json.dumps(doc))
         self.initial_placement = self.placement.read_text()
         for sid in ("s02", "s03"):
@@ -416,17 +418,30 @@ def case_unexpected_media_copy_failure_propagates() -> None:
         assert _local(f, "s02", slot) == ("posting", None) and not f.posts("s02")
 
 
-def case_cross_cell_media_refused_at_send() -> None:
+def case_cross_cell_media_posts_through_control() -> None:
     with _shared_fleet() as f:
         who = _signed_in(f)
         pids = _opt_in(f, who, NOVA_A, NOVA_B)
         _media_on_cell(f, NOVA_B, 77)
-        at = (datetime.utcnow() + timedelta(days=1)).replace(microsecond=0).isoformat() + "Z"
+        slots = _accepted(f, who, pids, NOVA_A, NOVA_B)
+        _materialized(f, slots)
+        mine = next(s for s in slots if _poster(f, s) == NOVA_A)
+        _due(f, "s02", mine)
+        runs = _run(f, NOVA_A)
+        assert [r["status"] for r in runs] == ["ok"], runs
+        posts = f.posts("s02")
+        assert [(p["account"], p["media"]) for p in posts] == [(NOVA_A, [{"processId": "77.jpg:fixture"}])], posts
+        doc = json.loads(f.placement.read_text())
+        del doc["accounts"][f"onlyfans:{NOVA_B}"]
+        tmp = f.placement.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc))
+        tmp.replace(f.placement)
+        at = (datetime.utcnow() + timedelta(days=2)).replace(microsecond=0).isoformat() + "Z"
         st, _h, raw = _ask(f.port["s01"], "POST", "/admin/s4s/requests", who,
                            {"from_account_id": NOVA_A, "to_profile_id": pids[NOVA_B], "slot_at": at})
-        assert st == 501 and b"different Cells" in raw, (st, raw)
-        assert _q(f.db["s01"], "SELECT COUNT(*) FROM s4s_requests") == [(0,)]
-        print("media: cross-Cell request with partner media refused 501, no request row")
+        assert (st, json.loads(raw)["detail"]) == (409, UNPLACED), (st, raw)
+        print("media: cross-Cell partner media streamed s03 -> Control -> s02, uploaded and posted once;"
+              " unplaced partner refused 409")
 
 
 def case_env_unset_has_no_s4s_channel() -> None:

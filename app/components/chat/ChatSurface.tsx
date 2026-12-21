@@ -17,7 +17,7 @@ import { useSendMessage, type SendStatus } from "@/hooks/useSendMessage";
 import { useLikeMessage } from "@/hooks/useLikeMessage";
 import { useTogglePinMessage } from "@/hooks/useTogglePinMessage";
 import { useChatPinned } from "@/hooks/useChatPinned";
-import { useCan, useCapability } from "@/hooks/useCan";
+import { useAccountPlatform, useCan, useCapability } from "@/hooks/useCan";
 import { ofProfileQuery } from "@/hooks/useAccountAvatar";
 import { BELOW_LG, PHONE, useIsDesktop } from "@/hooks/useIsDesktop";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -56,7 +56,7 @@ import { PinnedBar, PinnedPopover } from "./PinnedPanel";
 import { quoteFromMessage, type QuotedReply } from "./ReplyStrip";
 import { useUnsendChoice } from "./UnsendChoice";
 import { chatDrawerReducer, initialChatDrawer } from "./chatDrawer";
-import { chatsKeyCoversAccount, findLiveChat, sameChatSurfaceRow } from "./chatSurfaceLive";
+import { chatsKeyCoversAccount, findLiveChat, newestOutgoing, sameChatSurfaceRow, useSeenPointerPoll } from "./chatSurfaceLive";
 import type { PickedTemplate } from "./pickedTemplate";
 import { newBackfillKeys } from "./jumpAnchor";
 import { backfillMemo, chatKey, recordBackfilled } from "./chatOpenDedupe";
@@ -392,9 +392,11 @@ export const ChatSurface = memo(function ChatSurface({
 
   const preview = useMemo(() => chatPreview(liveChat?.lastMessage ? liveChat : chat), [liveChat, chat]);
 
-  const lastReadByPeerId = useMemo<number | null>(
-    () => newestReadPointer(chat.lastReadMessageId, liveChat?.lastReadMessageId),
-    [chat.lastReadMessageId, liveChat],
+  const isOnlyFans = useAccountPlatform(accountId) === "onlyfans";
+  const knownReadPointer = newestReadPointer(chat.lastReadMessageId, liveChat?.lastReadMessageId);
+  const outgoing = useMemo(() => newestOutgoing(realMessages, ownerUserId), [realMessages, ownerUserId]);
+  const lastReadByPeerId = useSeenPointerPoll(
+    accountId, fanId, outgoing, knownReadPointer, isOnlyFans,
   );
 
   const onQuoteReply = useCallback((msg: OFMessage) => {

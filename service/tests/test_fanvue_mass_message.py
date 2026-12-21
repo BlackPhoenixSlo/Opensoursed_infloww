@@ -420,6 +420,36 @@ async def case_granted_single_member_list_reaches_the_fake_once_with_exactly_its
     assert replay[0] == 200 and replay[1]["id"] == out["id"] and _writes(start) == [], (replay, out)
 
 
+async def case_cell_mode_sends_once_through_the_ledger_claim_and_refuses_a_cell_that_does_not_own_the_creator():
+    key = _list(FAN)
+    cell = {**_grant(key, FAN), "OI_CELL_MAP": "/nonexistent/placement.json", "OI_ACCOUNTS": f"fanvue:{A}",
+            "OI_EPOCH": "1"}
+    for env, want in (({**cell, "OI_ACCOUNTS": "fanvue:someone_else"}, (403, "not your account")),
+                      ({**cell, "OI_EPOCH": "0"}, (409, "not_owner")),
+                      ({**cell, "OI_CELL_SEND_PERMIT": "/nonexistent/permit.json"}, (503, "writes_paused"))):
+        start, ledger = len(FAKE.requests), _ledger()
+        with patch.dict(os.environ, env):
+            r = _http.post("/api/of/v2/messages/queue", headers={"X-Account-Id": A, "X-Op-Id": "op-cell-refused"},
+                           json=_route(key, text="hey refused cell"))
+        assert r.status_code == want[0] and want[1] in r.text, (r.status_code, r.text)
+        assert _writes(start) == [] and _ledger() == ledger, want
+    for via in ("route", "runner"):
+        start, ledger = len(FAKE.requests), _ledger()
+        if via == "route":
+            status, out = _post(_route(key, text="hey cell"), cell, "op-cell")
+            assert status == 200 and out["success"] is True, out
+        else:
+            assert await _run(_listed(key, text="hey cell runner"), cell) == ("ok", None)
+        posts = _posts(start)
+        assert len(posts) == 1 and len(_writes(start)) == 1, [(r["method"], r["path"]) for r in _writes(start)]
+        op, state = _ledger()[-1]
+        assert len(_ledger()) == len(ledger) + 1 and state == "sent", _ledger()
+        assert posts[0]["headers"]["Idempotency-Key"] == op, op
+    start = len(FAKE.requests)
+    replay = _post(_route(key, text="hey cell"), cell, "op-cell")
+    assert replay[0] == 200 and replay[1]["id"] == out["id"] and _writes(start) == [], (replay, out)
+
+
 def case_membership_or_grant_drift_after_a_429_refuses_the_retry_before_a_second_post():
     pair, granted_pair, revoked = _list(FAN), _list(FAN), _list(FAN)
     for n, (key, drift, fans) in enumerate((

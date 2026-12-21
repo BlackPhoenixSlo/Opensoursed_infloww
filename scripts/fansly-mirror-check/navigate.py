@@ -15,6 +15,7 @@ def fail(where, msg):
 def lenient(where, msg): fail(where, msg) if STRICT else print(f"  {where}: {msg}")
 def at(pg): u=urlsplit(pg.url); return u.path, parse_qs(u.query).get("creator", [None])[0]
 PAGES=mirror_pages(); MIRROR={href_of(k) for k in PAGES}
+START, TOP=("profile/media", "home/state-post-create")
 PLAIN="a[target=_top]:not(.oi-state-link):not(.oi-state-backdrop)"
 FIRST_BUILT="""async ([pages, built]) => { const out = []; for (const p of pages) { const d = new DOMParser().parseFromString(await (await fetch(p)).text(), 'text/html');
   if ([...d.querySelectorAll('a[target=_top]')].some(a => !a.closest('[data-oi-nav]') && built.includes(a.getAttribute('href').split('?')[0]))) out.push(p); } return out; }"""
@@ -42,10 +43,10 @@ def step(pg, label, act, path, key, creator="fa1"):
 def section(name, run):
     try: run()
     except Exception as e: fail(name, f"stopped: {str(e).splitlines()[0][:160]}")
-def home():
-    if at(pg)==(f"{M}/home","fa1") and mirror_frame(pg, "home/index", timeout=5000): return
-    print(f"  back to {M}/home after a failed step (reload; the SPA marker is set again)")
-    pg.goto(f"{BASE}{M}/home?creator=fa1", wait_until="load", timeout=90000); pg.evaluate("window.__marker = 1"); mirror_frame(pg, "home/index")
+def home(key=START):
+    if at(pg)==(href_of(key),"fa1") and mirror_frame(pg, key, timeout=5000): return
+    print(f"  back to {href_of(key)} (reload; the SPA marker is set again)")
+    pg.goto(f"{BASE}{href_of(key)}?creator=fa1", wait_until="load", timeout=90000); pg.evaluate("window.__marker = 1"); mirror_frame(pg, key)
 def gate(b, label, path, panel, setup):
     steps[0]+=1; relay=Relay(fail); relay.current=label; setup(relay)
     ctx=new_context(b, relay)
@@ -64,23 +65,23 @@ def gate(b, label, path, panel, setup):
     ctx.close()
 with sync_playwright() as p:
     b=p.chromium.launch(); relay=Relay(fail); ctx=new_context(b, relay); pg=ctx.new_page(); watch(pg, relay)
-    sign_in(pg, f"{M}/home?creator=fa1")
-    pg.goto(f"{BASE}{M}/home?creator=fa1", wait_until="load", timeout=90000); pg.evaluate("window.__marker = 1")
+    sign_in(pg, f"{href_of(TOP)}?creator=fa1")
+    pg.goto(f"{BASE}{href_of(TOP)}?creator=fa1", wait_until="load", timeout=90000); pg.evaluate("window.__marker = 1")
     relay.current="home"; steps[0]+=1
-    fr=mirror_frame(pg, "home/index")
-    if not fr: fail("home", "no frame"); sys.exit(1)
+    fr=mirror_frame(pg, TOP)
+    if not fr: fail("home", f"no frame on {TOP}"); sys.exit(1)
     try: fr.wait_for_function("() => document.readyState === 'complete' && [...document.querySelectorAll('[data-oi-nav]')].every(e => !e.checkVisibility())", timeout=10000)
     except Exception: pass
     rail=fr.evaluate("[...document.querySelectorAll('[data-oi-nav]')].map(e => e.checkVisibility())")
     shown=fr.evaluate("[...document.querySelectorAll('a.oi-state-link')].map(a => a.checkVisibility())")
-    openers=lambda name: [i for i,l in enumerate(links(mirror_frame(pg, "home/index"), "a.oi-state-link")) if not l["nav"] and l["path"]==f"{M}/home/{name}"]
+    openers=lambda name: [i for i,l in enumerate(links(mirror_frame(pg, TOP), "a.oi-state-link")) if not l["nav"] and l["path"]==f"{M}/home/{name}"]
     top={name: [i for i in openers(name) if shown[i]] for name in ("state-avatar-menu","state-balance-menu")}
     print("rail visible:", rail, "| visible top bar openers outside the rail:", top)
     if not rail or any(rail): fail("home", f"rail not hidden ({rail})")
     if not all(top.values()): fail("home", f"top bar openers not shown ({top})")
     pg.screenshot(path=f"{SHOTS}/home.png")
 
-    opener=lambda name: (lambda: click_first(mirror_frame(pg, "home/index"), "a.oi-state-link", openers(name)))
+    opener=lambda name: (lambda: click_first(mirror_frame(pg, TOP), "a.oi-state-link", openers(name)))
     def close(name):
         fr=mirror_frame(pg, f"home/{name}"); sel="a.oi-state-link"
         back=[i for i,l in enumerate(links(fr, sel)) if l["path"]==f"{M}/home"]
@@ -93,26 +94,26 @@ with sync_playwright() as p:
         click_first(fr, sel, [i for i in back if toggle[i]])
     def menus():
         for name in ("state-avatar-menu","state-balance-menu"):
-            home()
+            home(TOP)
             step(pg, f"open {name.removeprefix('state-')}", opener(name), f"{M}/home/{name}", f"home/{name}")
             pg.screenshot(path=f"{SHOTS}/{name}.png")
-            step(pg, "close it (Close)", lambda: close(name), f"{M}/home", "home/index")
-        home()
-        names=sorted((k.removeprefix("home/") for k in PAGES if k.startswith("home/") and is_state(k)), key=lambda n: (n not in ("state-avatar-menu","state-balance-menu"), n))
-        hosted=[n for n in names if openers(n) and mirror_frame(pg, "home/index").evaluate(HAS_OVERLAY, f"/fansly-mirror/pages/home/{n}.html")]
+            step(pg, "close it (Close)", lambda: close(name), f"{M}/home", None)
+        home(TOP)
+        names=sorted((k.removeprefix("home/") for k in PAGES if k.startswith("home/") and is_state(k) and k!=TOP), key=lambda n: (n not in ("state-avatar-menu","state-balance-menu"), n))
+        hosted=[n for n in names if openers(n) and mirror_frame(pg, TOP).evaluate(HAS_OVERLAY, f"/fansly-mirror/pages/home/{n}.html")]
         if not hosted:
             print(f"close it (backdrop): skipped, no home State opened from home has an overlay ({OVERLAY}) for its backdrop; a dropdown State needs only a way back"); return
         step(pg, f"open {hosted[0].removeprefix('state-')}", opener(hosted[0]), f"{M}/home/{hosted[0]}", f"home/{hosted[0]}")
-        step(pg, "close it (backdrop)", lambda: click_first(mirror_frame(pg, f"home/{hosted[0]}"), "a.oi-state-backdrop", [0]), f"{M}/home", "home/index")
+        step(pg, "close it (backdrop)", lambda: click_first(mirror_frame(pg, f"home/{hosted[0]}"), "a.oi-state-backdrop", [0]), f"{M}/home", None)
     section("menus", menus)
 
     def in_frame():
         relay.current="in-frame clicks"; home()
         other=lambda here: (lambda p: p in MIRROR and p!=here and not is_state(p))
-        fr, cand=to_page("home/index", other(f"{M}/home"))
+        fr, cand=to_page(START, other(href_of(START)))
         ls=links(fr, PLAIN); i=first_reachable(fr, cand); x=ls[i]["path"] if i is not None else None
-        print(f"first in-frame mirror link on home -> {x}")
-        if not x: return fail("in-frame clicks", "no in-frame link from home to another mirror page")
+        print(f"first in-frame mirror link on {START} -> {x}")
+        if not x: return fail("in-frame clicks", f"no in-frame link from {START} to another mirror page")
         steps[0]+=1
         with ctx.expect_page(timeout=15000) as tab: click_first(fr, PLAIN, [i for i in cand if ls[i]["path"]==x], modifiers=["ControlOrMeta"])
         t=tab.value
@@ -121,24 +122,24 @@ with sync_playwright() as p:
         u=urlsplit(t.url)
         print(f"modified click {x} -> new tab {t.url.replace(BASE,'')} | this tab {pg.url.replace(BASE,'')}")
         if u.path!=x or parse_qs(u.query).get("creator")!=["fa1"]: fail("modified click", f"new tab on {t.url}, expected {x}?creator=fa1")
-        if at(pg)!=(f"{M}/home","fa1"): fail("modified click", f"this tab moved to {pg.url}")
+        if at(pg)!=(href_of(START),"fa1"): fail("modified click", f"this tab moved to {pg.url}")
         t.close()
         xs=list(dict.fromkeys(ls[i]["path"] for i in cand if "x" in reach(fr, PLAIN, i)[1]))
         for x in xs:
-            step(pg, f"click {x}", lambda: click_first(mirror_frame(pg, "home/index"), PLAIN, to_page("home/index", lambda p: p==x)[1]), x, key_of(x))
+            step(pg, f"click {x}", lambda: click_first(mirror_frame(pg, START), PLAIN, to_page(START, lambda p: p==x)[1]), x, key_of(x))
             fr, cand=to_page(key_of(x), other(x)); i=first_reachable(fr, cand); y=links(fr, PLAIN)[i]["path"] if i is not None else None
             if y:
                 step(pg, f"click {y}", lambda: click_first(mirror_frame(pg, key_of(x)), PLAIN, to_page(key_of(x), lambda p: p==y)[1]), y, key_of(y))
                 step(pg, "browser back", lambda: pg.go_back(), x, key_of(x))
-                return step(pg, "browser back", lambda: pg.go_back(), f"{M}/home", "home/index")
-            print(f"  {x} has no reachable in-frame link onward; trying the next page linked from home")
-            step(pg, "browser back", lambda: pg.go_back(), f"{M}/home", "home/index")
-        if not xs: return fail("in-frame clicks", "no reachable in-frame link from home to another mirror page")
+                return step(pg, "browser back", lambda: pg.go_back(), href_of(START), START)
+            print(f"  {x} has no reachable in-frame link onward; trying the next page linked from {START}")
+            step(pg, "browser back", lambda: pg.go_back(), href_of(START), START)
+        if not xs: return fail("in-frame clicks", f"no reachable in-frame link from {START} to another mirror page")
         lenient("in-frame clicks", f"two-hop skipped: none of {xs} links onward outside the hidden rail; one hop and back checked for each")
     section("in-frame clicks", in_frame)
 
     def hand_off():
-        relay.current="hand-off"; home(); key="home/index"
+        relay.current="hand-off"; home(); key=START
         fr, cand=to_page(key, lambda p: p in BUILT)
         if not cand:
             files=[f"/fansly-mirror/pages/{k}.html" for k in sorted(PAGES) if not is_state(k)]
@@ -150,7 +151,7 @@ with sync_playwright() as p:
                 fr, cand=to_page(key, lambda p: p in BUILT)
                 cand=[i for i in cand if "x" in reach(fr, PLAIN, i)[1]]
                 if cand: break
-            lenient("hand-off", f"home has no link to a Built page; starting from {href_of(key)}, the first mirror page with a reachable one")
+            lenient("hand-off", f"{START} has no link to a Built page; starting from {href_of(key)}, the first mirror page with a reachable one")
         ls=links(fr, PLAIN); cand=[i for i in cand if "x" in reach(fr, PLAIN, i)[1]]
         cand.sort(key=lambda i: list(BUILT).index(ls[i]["path"]))
         src=ls[cand[0]]["path"] if cand else None
@@ -166,8 +167,8 @@ with sync_playwright() as p:
 
     def switch():
         relay.current="switch"; steps[0]+=1
-        pg.goto(f"{BASE}{M}/home?creator=fa1", wait_until="load", timeout=90000); fr=mirror_frame(pg, "home/index")
-        if not fr: return fail("switch", "no home frame")
+        pg.goto(f"{BASE}{href_of(START)}?creator=fa1", wait_until="load", timeout=90000); fr=mirror_frame(pg, START)
+        if not fr: return fail("switch", f"no {START} frame")
         try: fr.wait_for_function("() => /Nova Alpha|nova_a/.test(document.body?.textContent ?? '')", timeout=10000)
         except Exception: fail("switch", "A's name or handle never shown before the switch")
         relay.delay={"fb2":2000}
@@ -194,9 +195,12 @@ with sync_playwright() as p:
     pg.goto(f"{BASE}{M}?creator=fb2", wait_until="load", timeout=90000)
     try: pg.wait_for_function("p => location.pathname === p", arg=f"{M}/home", timeout=15000)
     except Exception: pass
-    fr=mirror_frame(pg, "home/index", timeout=15000)
-    print(f"{M}?creator=fb2 -> {pg.url.replace(BASE,'')} | frame: {fr.url.replace(BASE,'') if fr else None}")
-    if at(pg)!=(f"{M}/home","fb2") or not fr: fail("bare landing", f"{pg.url}, expected {M}/home?creator=fb2 with the Homepage frame")
+    h1=pg.get_by_role("heading", name="Homepage", exact=True)
+    try: h1.first.wait_for(timeout=15000)
+    except Exception: pass
+    mirrors=pg.locator("iframe[src*='/fansly-mirror/']").count()
+    print(f"{M}?creator=fb2 -> {pg.url.replace(BASE,'')} | Homepage headings: {h1.count()} | mirror iframes: {mirrors}")
+    if at(pg)!=(f"{M}/home","fb2") or not h1.count() or mirrors: fail("bare landing", f"{pg.url}, expected the Built Homepage at {M}/home?creator=fb2 with no mirror iframe")
     ctx.close()
 
     def press_on(vpg, vp, key, sel):
@@ -209,19 +213,20 @@ with sync_playwright() as p:
         steps[0]+=1
         try: act(); vpg.wait_for_url(lambda u: urlsplit(u).path==path, timeout=15000)
         except Exception as e: fail(label, str(e).splitlines()[0][:160])
-        fr=mirror_frame(vpg, key, timeout=15000); got, cr=at(vpg)
+        fr=mirror_frame(vpg, key, timeout=15000) if key else None; got, cr=at(vpg)
         print(f"{label} -> {got} | frame {urlsplit(fr.url).path if fr else None}")
-        if got!=path or cr!="fa1" or not fr: return fail(label, f"landed on {got} (creator {cr}, frame {bool(fr)}), expected {path}?creator=fa1 with its frame")
+        if got!=path or cr!="fa1" or (key and not fr): return fail(label, f"landed on {got} (creator {cr}, frame {bool(fr)}), expected {path}?creator=fa1{' with its frame' if key else ''}")
         return True
     def pencil_x():
-        relay.current="pencil then X"; prof, edit=f"{M}/profile", f"{M}/profile/state-edit"
+        relay.current="pencil then X"; media, prof, edit=f"{M}/profile/media", f"{M}/profile", f"{M}/profile/state-edit"
         for vp in ("desktop","phone"):
             c=new_context(b, relay, **VIEWPORTS[vp]); vpg=c.new_page(); watch(vpg, relay)
-            sign_in(vpg, f"{prof}?creator=fa1"); vpg.goto(f"{BASE}{prof}?creator=fa1", wait_until="load", timeout=90000)
+            sign_in(vpg, f"{media}?creator=fa1")
             closed=0
             for r in range(1, 4):
-                if not land(vpg, f"{vp} pencil {r}", lambda: press_on(vpg, vp, "profile/index", f'a.oi-state-link[href^="{edit}"]'), edit, "profile/state-edit"): break
-                closed+=bool(land(vpg, f"{vp} X {r}", lambda: press_on(vpg, vp, "profile/state-edit", "i.fa-xmark > a.oi-state-link"), prof, "profile/index"))
+                vpg.goto(f"{BASE}{media}?creator=fa1", wait_until="load", timeout=90000)
+                if not land(vpg, f"{vp} pencil {r}", lambda: press_on(vpg, vp, "profile/media", f'a.oi-state-link[href^="{edit}"]'), edit, "profile/state-edit"): break
+                closed+=bool(land(vpg, f"{vp} X {r}", lambda: press_on(vpg, vp, "profile/state-edit", "i.fa-xmark > a.oi-state-link"), prof, None))
             print(f"pencil then X {vp}: closed {closed}/3")
             c.close()
     section("pencil then X", pencil_x)

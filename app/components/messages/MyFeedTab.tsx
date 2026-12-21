@@ -1,7 +1,8 @@
 "use client";
 
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 
@@ -30,9 +31,18 @@ const TYPES: { key: FeedMediaType; label: string }[] = [
 ];
 
 export default function MyFeedTab() {
-  const { accounts, accountId, setAccountId } = usePickedModel();
+  const search = useSearchParams();
+  const creator = search?.get("creator") ?? null;
+  const { accounts, accountId, setAccountId } = usePickedModel(creator);
   const [type, setType] = useState<FeedMediaType>("all");
   const [newPostOpen, setNewPostOpen] = useState(false);
+  const composeFor = useRef(search?.get("compose") === "1" ? creator : null);
+  useEffect(() => {
+    if (composeFor.current && accountId === composeFor.current) {
+      composeFor.current = null;
+      setNewPostOpen(true);
+    }
+  }, [accountId]);
   const [editingPost, setEditingPost] = useState<OFPost | null>(null);
   const postsOff = refusalOf(useCapability(accountId, "posts"));
 
@@ -162,6 +172,7 @@ export default function MyFeedTab() {
           open={newPostOpen}
           onClose={() => setNewPostOpen(false)}
           onSuccess={() => q.refetch()}
+          defaultAccountId={accountId}
         />
       )}
 

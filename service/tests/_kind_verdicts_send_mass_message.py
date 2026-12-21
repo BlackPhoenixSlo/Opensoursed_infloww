@@ -24,7 +24,7 @@ VERDICTS = {
         "ungranted": "same",
         "incomplete": "gated:platform_lacks:send_mass_message:list_incomplete",
         "guarded": "gated:platform_lacks:send_mass_message:contact_guard:1",
-        "cells": "gated:platform_lacks:send_mass_message:cell_mode",
+        "cells": "same",
         "recipients": "gated:platform_lacks:send_mass_message:recipients",
         "exclude_lists": "gated:platform_lacks:send_mass_message:exclude_lists",
         "filters": "gated:platform_lacks:send_mass_message:filters",
@@ -47,7 +47,7 @@ VERDICTS = {
         "ungranted": "gated:platform_lacks:send_mass_message",
         "incomplete": "gated:platform_lacks:send_mass_message",
         "guarded": "gated:platform_lacks:send_mass_message",
-        "cells": "gated:platform_lacks:send_mass_message:cell_mode",
+        "cells": "gated:platform_lacks:send_mass_message",
         "recipients": "gated:platform_lacks:send_mass_message:recipients",
         "exclude_lists": "gated:platform_lacks:send_mass_message",
         "filters": "gated:platform_lacks:send_mass_message:filters",
@@ -61,7 +61,7 @@ VERDICTS = {
                                       "ungranted": "gated:platform_lacks:send_mass_message:audience_lists",
                                       "incomplete": "gated:platform_lacks:send_mass_message:audience_lists",
                                       "guarded": "gated:platform_lacks:send_mass_message:audience_lists",
-                                      "cells": "gated:platform_lacks:send_mass_message:cell_mode",
+                                      "cells": "gated:platform_lacks:send_mass_message:audience_lists",
                                       "recipients": "gated:platform_lacks:send_mass_message:audience_lists",
                                       "exclude_lists": "gated:platform_lacks:send_mass_message:audience_lists",
                                       "filters": "gated:platform_lacks:send_mass_message:audience_lists",
@@ -95,8 +95,8 @@ PAYLOADS["send_mass_message"] |= {f"{b}_granted": PAYLOADS["send_mass_message"][
                                   for b in ("media", "exclude_lists", "unsend")}
 
 _SENT = ("send_mass_message", "table:mass_runs")
-SAME_EFFECTS = {"fansly": {"send_mass_message": {
-    "ungranted": ("POST /group", "POST /message/broadcast", "table:mass_runs", "table:send_ops")}},
+SAME_EFFECTS = {"fansly": {"send_mass_message": dict.fromkeys(
+    ("ungranted", "cells"), ("POST /group", "POST /message/broadcast", "table:mass_runs", "table:send_ops"))},
                 "onlyfans": {"send_mass_message": {
     **dict.fromkeys(("broadcast", "ungranted", "incomplete", "exclude_lists", "filters", "media", "funnel",
                      "extras", "unsend", *_GRANTED), _SENT),

@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/plugins.generated.register", () => ({ PLUGINS: [] }));
 
 import { NO_FLAGS } from "@/lib/featureFlags";
-import { FANSLY_MIRROR_SECTIONS, type FanslyMirrorSection } from "@/lib/fansly-mirror-pages";
+import { FANSLY_MIRROR_BUILT, FANSLY_MIRROR_SECTIONS, type FanslyMirrorSection } from "@/lib/fansly-mirror-pages";
 import { deniedPage, FANSLY_NAV, isDivider, isGroup, PERMISSION_PAGES } from "@/lib/nav";
 import { fanslyRouteOf, firstFanslyPage, routableFanslyPages } from "./fansly-mirror-route";
 
@@ -23,6 +23,8 @@ const route = (section: string, path: string[] = [], creator: string | null = nu
 
 describe("the page a /fansly-manager URL shows", () => {
   it.each([
+    ["home", "Homepage"],
+    ["profile", "Profile"],
     ["scheduled", "Scheduled Posts"],
     ["lists", "Lists"],
     ["notifications", "Notifications"],
@@ -37,7 +39,6 @@ describe("the page a /fansly-manager URL shows", () => {
   });
 
   it("an empty path is the section's index sub, titled '<nav label>: <page title>'", () => {
-    expect(route("home")).toEqual({ kind: "mirror", key: "home/index", label: "Homepage", title: "Homepage: Home", src: "/fansly-mirror/pages/home/index.html" });
     expect(route("settings")).toEqual({ kind: "mirror", key: "settings/profile", label: "Settings", title: "Settings: Profile settings", src: "/fansly-mirror/pages/settings/profile.html" });
     expect(route("settings", ["privacy"])?.kind).toBe("mirror");
   });
@@ -67,9 +68,13 @@ describe("the page a /fansly-manager URL shows", () => {
     expect(deniedPage(to, new Set(["/fansly-manager/earning-statistics"]))).toBeNull();
   });
 
-  it("the committed table serves the mirror home and keeps the Built pages", () => {
-    expect(fanslyRouteOf("home", [], null)).toMatchObject({ kind: "mirror", key: "home/index", src: "/fansly-mirror/pages/home/index.html" });
+  it("the committed table keeps the Built pages and serves their subpages and the uncaptured sections as mirrors", () => {
+    expect(fanslyRouteOf("home", [], null)).toEqual({ kind: "built", href: "/fansly-manager/home", label: "Homepage" });
+    expect(fanslyRouteOf("profile", [], null)).toEqual({ kind: "built", href: "/fansly-manager/profile", label: "Profile" });
     expect(fanslyRouteOf("lists", [], "B")).toEqual({ kind: "built", href: "/fansly-manager/lists", label: "Lists" });
+    expect(fanslyRouteOf("home", ["state-post-create"], null)).toMatchObject({ kind: "mirror", key: "home/state-post-create" });
+    expect(fanslyRouteOf("profile", ["followers"], null)).toMatchObject({ kind: "mirror", key: "profile/followers" });
+    for (const s of ["subscriptions", "bookmarks", "statistics", "tracking-links", "settings"]) expect(fanslyRouteOf(s, [], null)?.kind, s).toBe("mirror");
   });
 });
 
@@ -94,10 +99,10 @@ describe("firstFanslyPage", () => {
 
 describe("routableFanslyPages", () => {
   it("lists the table's mirror pages, never a landing a Built page shadows", () => {
-    expect(routableFanslyPages(TABLE).sort()).toEqual(["home/index", "lists/list", "scheduled/calendar", "settings/privacy", "settings/profile", "statistics/index"]);
+    expect(routableFanslyPages(TABLE).sort()).toEqual(["lists/list", "scheduled/calendar", "settings/privacy", "settings/profile", "statistics/index"]);
     const real = routableFanslyPages();
-    expect(real).toContain("home/index");
-    expect(real.filter((k) => ["scheduled/index", "lists/index", "notifications/index", "statistics/earnings"].includes(k))).toEqual([]);
+    expect(real).toContain("home/state-post-create");
+    expect(real.filter((k) => ["home/index", "profile/index", "scheduled/index", "lists/index", "notifications/index", "statistics/earnings"].includes(k))).toEqual([]);
   });
 });
 
@@ -105,7 +110,8 @@ describe("the Built sections' raw landings", () => {
   const dir = path.join(process.cwd(), "public/fansly-mirror/pages");
   it.skipIf(!existsSync(dir))("exist under their mirror keys and nothing points at them", () => {
     const keys = [
-      ...["scheduled", "lists", "notifications"].map((s) => `${s}/${FANSLY_MIRROR_SECTIONS[s]?.index || "index"}`),
+      ...[...FANSLY_MIRROR_BUILT].map((h) => h.split("/")[2]).filter((s) => Object.hasOwn(FANSLY_MIRROR_SECTIONS, s))
+        .map((s) => `${s}/${FANSLY_MIRROR_SECTIONS[s].index || "index"}`),
       "statistics/earnings",
     ];
     const raw = keys.map((k) => `/fansly-mirror/pages/${k}.html`);

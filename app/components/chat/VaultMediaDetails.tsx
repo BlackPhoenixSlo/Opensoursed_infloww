@@ -1,17 +1,23 @@
 "use client";
 
 
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import VaultPreviewMedia from "@/components/vault/VaultPreviewMedia";
 import { askText, paidText } from "@/components/chat/vaultTileStatus";
-import { type FanVaultEntry } from "@/hooks/useFanVaultHistory";
+import UnsendMessageButton from "@/components/messages/UnsendMessageButton";
+import {
+  type FanVaultEntry, type FanVaultHistoryResp, syncFanVaultHistory, vaultHistoryKey,
+} from "@/hooks/useFanVaultHistory";
+import { isValidFanId, type FanId } from "@/lib/fanId";
 import { fmtDateTime, fmtDuration, fmtPrice } from "@/lib/format";
 import { type VaultMedia } from "@/lib/relay";
 
 export interface VaultMediaDetailsProps {
   media: VaultMedia;
   accountId: string | null;
+  fanId: FanId | null;
   entry: FanVaultEntry | null | undefined;
   onWall: boolean;
   wallCents: number;
@@ -22,7 +28,7 @@ export interface VaultMediaDetailsProps {
 }
 
 export function VaultMediaDetails({
-  media: m, accountId, entry, onWall, wallCents, tags, atHistory, onExpand, onClose,
+  media: m, accountId, fanId, entry, onWall, wallCents, tags, atHistory, onExpand, onClose,
 }: VaultMediaDetailsProps) {
   const historyRef = useRef<HTMLElement | null>(null);
   const historyHeadingId = useId();
@@ -38,7 +44,17 @@ export function VaultMediaDetails({
     // The relay stores no per-media note.
     ["Notes", "—"],
   ];
-  const history: Array<[string, string]> = [
+  const qc = useQueryClient();
+  const unsendId = entry && !entry.was_purchased && isValidFanId(entry.last_message_id) ? entry.last_message_id : null;
+  const recheck = async (): Promise<string | null> => {
+    const { ok } = await syncFanVaultHistory(qc, accountId, fanId);
+    const key = vaultHistoryKey(accountId, fanId);
+    await qc.refetchQueries({ queryKey: key, exact: true });
+    const now = qc.getQueryData<FanVaultHistoryResp>(key)?.by_media[String(m.id)];
+    if (!ok) return "Still checking purchases, try again";
+    return now && !now.was_purchased && now.last_message_id === unsendId ? null : "This send changed, check it again";
+  };
+  const history: Array<[string, ReactNode]> = [
     ["Purchased", entry === undefined
       ? "—"
       : entry?.was_purchased
@@ -48,8 +64,17 @@ export function VaultMediaDetails({
       ? "—"
       : entry === null
       ? "0"
-      : `${entry.send_count}× · ${fmtDateTime(entry.last_sent_at)} · ${entry.last_price_cents > 0 ? askText(entry) : "Free"}`],
-    // fan-history returns no message id, so nothing can be unsent.
+      : (
+        <>
+          {`${entry.send_count}× · ${fmtDateTime(entry.last_sent_at)} · ${entry.last_price_cents > 0 ? askText(entry) : "Free"}`}
+          {unsendId != null && accountId && fanId != null && (
+            <UnsendMessageButton
+              row={{ account_id: accountId, fan_id: fanId, message_id: unsendId, sent_at: entry.last_sent_at }}
+              recheck={recheck}
+            />
+          )}
+        </>
+      )],
     ["Unsent (free or paid)", "—"],
     ["Posted in feed", onWall ? `Yes · ${wallCents > 0 ? fmtPrice(wallCents) : "Free"}` : "No"],
   ];
@@ -86,7 +111,7 @@ export function VaultMediaDetails({
   );
 }
 
-function DetailsList({ rows }: { rows: Array<[string, string]> }) {
+function DetailsList({ rows }: { rows: Array<[string, ReactNode]> }) {
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
       {rows.map(([label, value]) => (

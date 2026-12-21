@@ -7,7 +7,7 @@ HERE=os.path.dirname(os.path.abspath(__file__)); REPO=os.path.dirname(os.path.di
 SHOTS=os.path.join(REPO,".scratch/fansly-mirror-check/dark")
 os.makedirs(SHOTS, exist_ok=True)
 FORCE_LIGHT="--force-light-paint" in sys.argv[1:]
-PAGES={"/fansly-manager/home":"home/index","/fansly-manager/profile":"profile/index","/fansly-manager/messages/thread":"messages/thread","/fansly-manager/home/state-avatar-menu":"home/state-avatar-menu"}
+PAGES={"/fansly-manager/subscriptions":"subscriptions/index","/fansly-manager/profile/media":"profile/media","/fansly-manager/messages/thread":"messages/thread","/fansly-manager/home/state-avatar-menu":"home/state-avatar-menu"}
 MARKER="bright-theme"
 LIGHT=0.4
 FLASH=0.1
@@ -61,7 +61,7 @@ with sync_playwright() as p:
     for theme in ["dark","light"]:
         relay=Relay(fail); relay.extra=boot; ctx=new_context(b, relay, theme); ctx.add_init_script(IFRAME_SEEN)
         pg=ctx.new_page(); watch(pg, relay)
-        sign_in(pg, "/fansly-manager/home?creator=fa1")
+        sign_in(pg, "/fansly-manager/subscriptions?creator=fa1")
         for path, key in PAGES.items():
             relay.current=f"{theme} {key}"
             fr=first_paint(pg, ctx, theme, path, key)
@@ -72,9 +72,9 @@ with sync_playwright() as p:
             pg.screenshot(path=f"{SHOTS}/{theme}-{key.replace('/','__')}.png")
         ctx.close()
     relay=Relay(fail); relay.current="toggle"; relay.extra=boot; ctx=new_context(b, relay, "light"); pg=ctx.new_page(); watch(pg, relay)
-    sign_in(pg, "/fansly-manager/home?creator=fa1")
-    pg.goto(f"{BASE}/fansly-manager/home?creator=fa1", wait_until="load", timeout=90000)
-    fr=mirror_frame(pg, "home/index")
+    sign_in(pg, "/fansly-manager/subscriptions?creator=fa1")
+    pg.goto(f"{BASE}/fansly-manager/subscriptions?creator=fa1", wait_until="load", timeout=90000)
+    fr=mirror_frame(pg, "subscriptions/index")
     if not fr: fail("toggle", "no frame")
     else:
         check("toggle: light at start", [pg.evaluate("document.documentElement.dataset.theme"), marker(fr)], ["light", True])
@@ -82,7 +82,7 @@ with sync_playwright() as p:
             item=pg.get_by_role("button", name=f"{want.title()} mode")
             if not item.is_visible(): pg.get_by_role("button", name="Account menu").click()
             item.click(); pg.wait_for_timeout(800)
-            fr=mirror_frame(pg, "home/index")
+            fr=mirror_frame(pg, "subscriptions/index")
             check(f"toggle: after switching to {want}", [pg.evaluate("document.documentElement.dataset.theme"), marker(fr) if fr else None], [want, want=="light"])
             pg.screenshot(path=f"{SHOTS}/toggle-{want}.png")
     ctx.close(); b.close()

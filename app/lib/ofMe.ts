@@ -26,6 +26,9 @@ export interface OfMe {
   chatMessagesCount?: number | null;
   subscribersCount?: number | null;
   subscribesCount?: number | null;
+  followersCount?: number | null;
+  photosCount?: number | null;
+  videosCount?: number | null;
   rawAbout?: string | null;
   about?: string | null;
   location?: string | null;

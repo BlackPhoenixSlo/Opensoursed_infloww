@@ -159,6 +159,7 @@ describe("useMoneyRailFeed scoped subscriptions (NRT)", () => {
     expect(relayGet).toHaveBeenCalledWith(
       "/api/of/v2/chats/10",
       expect.objectContaining({ accountId: "a0" }),
+      expect.any(AbortSignal),
     );
 
     qc.setQueryData(["chats", "a0"], { pages: [{ rows: [payerRow] }] });
@@ -256,12 +257,13 @@ describe("useMoneyRailFeed scoped subscriptions (NRT)", () => {
       );
 
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      expect(relayGet).not.toHaveBeenCalledWith("/api/of/v2/chats/10", expect.anything());
+      expect(relayGet).not.toHaveBeenCalledWith("/api/of/v2/chats/10", expect.anything(), expect.anything());
 
       await act(async () => { await vi.advanceTimersByTimeAsync(60_500); });
       expect(relayGet).toHaveBeenCalledWith(
         "/api/of/v2/chats/10",
         expect.objectContaining({ accountId: "a0" }),
+        expect.any(AbortSignal),
       );
     } finally {
       vi.useRealTimers();

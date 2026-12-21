@@ -1,14 +1,14 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useReducer, useRef, useState, type ChangeEvent } from "react";
 
 import { ifConfirm } from "@/components/ui/ifConfirm";
-import { IfButton, IfInput, IfModal, IfTabs } from "@/components/ui/infloww";
+import { IfButton, IfModal, IfTabs } from "@/components/ui/infloww";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { uploadToVault } from "@/hooks/useComposerUploads";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
-import { addToOfFolder, createOfFolder, deleteOfFolder, removeFromOfFolder, renameOfFolder } from "@/hooks/useVaultCache";
+import { addToOfFolder } from "@/hooks/useVaultCache";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { fanvueQuery, useFanvueReads, type FanvueVaultList } from "@/lib/fanvueReads";
 import { fmtDuration } from "@/lib/format";
@@ -23,10 +23,11 @@ import { TileAi, useVaultAiReadings, VaultAiDetails, VaultAiFolders, VaultAiRead
 import { writeError } from "./listWritesForm";
 import { ReadFrame } from "./ReadFrame";
 import { INITIAL_VAULT_AI_VIEW, vaultAiViewReducer } from "./vaultAiView";
+import { useVaultFolderWrites } from "./useVaultFolderWrites";
+import { VaultNameModal } from "./VaultNameModal";
 import {
-  addedNote, buildAddPayload, buildNameWrite, buildRemovePayload, canRemove, canSubmitAdd, canSubmitName, folderError, FOLDER_NAME_MAX,
-  uploadedIds, uploading, uploadNote, VAULT_WRITES, vaultWrites, type FolderNameWrite, type MediaWrite, type VaultWrites,
-  type VaultWritesAction,
+  buildAddPayload, buildRemovePayload, canRemove, canSubmitAdd, folderError, uploadedIds, uploading, uploadNote, VAULT_WRITES,
+  vaultWrites, type MediaWrite, type VaultWrites, type VaultWritesAction,
 } from "./vaultWritesForm";
 
 const ALL = "all";
@@ -39,14 +40,6 @@ const day = (iso?: string) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
 
 let uploadSeq = 0;
-
-function useVaultWritten(accountId: string) {
-  const qc = useQueryClient();
-  return () => {
-    void qc.invalidateQueries({ queryKey: ["fanvue-manager", accountId, "vaultLists"] });
-    void qc.invalidateQueries({ queryKey: ["fanvue-manager", accountId, "vaultMedia"] });
-  };
-}
 
 export function FanvueVault() {
   const { accountId } = useFanvueCreator();
@@ -62,42 +55,9 @@ export function FanvueVault() {
   const folders = lists.data?.list ?? [];
   const current = folder === null ? null : folders.find((l) => sameUserId(l.id, folder)) ?? null;
   const nameOf = (id: FanId | null) => folders.find((l) => sameUserId(l.id, id))?.name ?? "the folder";
-  const written = useVaultWritten(accountId);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const nameM = useMutation({
-    mutationFn: (x: FolderNameWrite) => (x.kind === "create" ? createOfFolder(accountId, x.name) : renameOfFolder(accountId, x.id, x.name)),
-    onSuccess: (_d, x) => {
-      wd({ type: "done", note: x.kind === "create" ? `Created "${x.name}"` : `Renamed to "${x.name}"` });
-      written();
-    },
-    onError: (e) => wd({ type: "failed", error: writeError(e) }),
-  });
-  const delM = useMutation({
-    mutationFn: (l: FanvueVaultList) => deleteOfFolder(accountId, l.id),
-    onSuccess: (_d, l) => {
-      wd({ type: "deleted", id: l.id, note: `Deleted "${l.name}". Its media are still in the vault.` });
-      written();
-    },
-    onError: (e) => wd({ type: "done", note: folderError(e) }),
-  });
-  const addM = useMutation({
-    mutationFn: (x: MediaWrite) => addToOfFolder(accountId, x.listId, x.mediaIds) as Promise<{ added?: number } | null>,
-    onSuccess: (out, x) => {
-      wd({ type: "moved", note: addedNote(out?.added, x.mediaIds.length, nameOf(x.listId)) });
-      written();
-    },
-    onError: (e) => wd({ type: "failed", error: folderError(e) }),
-  });
-  const removeM = useMutation({
-    mutationFn: (x: MediaWrite) => removeFromOfFolder(accountId, x.listId, x.mediaIds),
-    onSuccess: (_d, x) => {
-      wd({ type: "moved", note: `Removed ${x.mediaIds.length} from "${nameOf(x.listId)}"` });
-      written();
-    },
-    onError: (e) => wd({ type: "note", note: folderError(e) }),
-  });
-  const busy = nameM.isPending || delM.isPending || addM.isPending || removeM.isPending;
+  const { written, nameM, delM, moveM, removeM, busy } = useVaultFolderWrites(accountId, "fanvue-manager", wd, nameOf);
 
   const onDelete = async () => {
     if (!current || busy) return;
@@ -189,10 +149,10 @@ export function FanvueVault() {
         )}
       </div>
       {(w.dialog?.kind === "create" || w.dialog?.kind === "rename") && (
-        <NameModal w={w} folders={folders} dispatch={wd} busy={nameM.isPending} onSubmit={(x) => nameM.mutate(x)} />
+        <VaultNameModal noun="folder" w={w} folders={folders} dispatch={wd} busy={nameM.isPending} onSubmit={(x) => nameM.mutate(x)} />
       )}
       {w.dialog?.kind === "add" && (
-        <AddModal w={w} folders={folders} dispatch={wd} busy={addM.isPending} onSubmit={(x) => addM.mutate(x)} />
+        <AddModal w={w} folders={folders} dispatch={wd} busy={moveM.isPending} onSubmit={(x) => moveM.mutate({ add: x, remove: null })} />
       )}
     </div>
   );
@@ -237,37 +197,6 @@ function Selection({ w, dispatch, busy, onRemove }: {
         </div>
       )}
     </div>
-  );
-}
-
-function NameModal({ w, folders, dispatch, busy, onSubmit }: {
-  w: VaultWrites;
-  folders: readonly FanvueVaultList[];
-  dispatch: (a: VaultWritesAction) => void;
-  busy: boolean;
-  onSubmit: (x: FolderNameWrite) => void;
-}) {
-  const create = w.dialog?.kind === "create";
-  const submit = () => {
-    const x = buildNameWrite(w, folders);
-    if (x && !busy) onSubmit(x);
-  };
-  const close = () => dispatch({ type: "close" });
-  return (
-    <IfModal title={create ? "New folder" : "Rename folder"} width={420} onClose={close}
-      footer={
-        <>
-          <IfButton onClick={close}>Cancel</IfButton>
-          <IfButton variant="primary" disabled={!canSubmitName(w, folders) || busy} onClick={submit}>
-            {busy ? "Saving…" : create ? "Create" : "Rename"}
-          </IfButton>
-        </>
-      }>
-      <IfInput autoFocus aria-label="Folder name" placeholder="Folder name" value={w.name} maxLength={FOLDER_NAME_MAX} className="w-full"
-        onChange={(e) => dispatch({ type: "edit", name: e.target.value })}
-        onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
-      {w.error && <p role="alert" className="mt-2 text-[13px] text-err">{w.error}</p>}
-    </IfModal>
   );
 }
 

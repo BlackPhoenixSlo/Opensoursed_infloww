@@ -45,15 +45,17 @@ export function PostComposer({
   open,
   onClose,
   onSuccess,
+  defaultAccountId,
 }: {
   open: boolean;
   onClose: () => void;
   onSuccess?: () => void;
+  defaultAccountId?: string | null;
 }) {
   const qc = useQueryClient();
   const activeAccounts = useUngroupedPlatformAccounts();
   const include = useAllModelsInclude();
-  const [form, rawDispatch] = useReducer(postComposerReducer, null, initPostForm);
+  const [form, rawDispatch] = useReducer(postComposerReducer, defaultAccountId ?? null, (id) => ({ ...initPostForm(), accountId: id }));
   const { touched, dispatch } = useTouched(form, rawDispatch, isAudienceSeed);
   const { allModels, text, attached, price, previewCount, schedule, progress, results, taggedCreators } = form;
   const accountId = sendAccount(form);
@@ -75,6 +77,7 @@ export function PostComposer({
 
   function posted() {
     qc.invalidateQueries({ queryKey: ["wall-media"] });
+    qc.invalidateQueries({ queryKey: ["my-posts"] });
     onSuccess?.();
   }
 

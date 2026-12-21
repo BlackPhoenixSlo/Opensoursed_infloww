@@ -34,7 +34,7 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
 12. As an operator, I want `online_only`, `filters` or any spend/tip/tenure/expiry threshold to refuse as `:filters`, `price`/`media_files`/`previews` as `:media`, `funnel_id` as `:funnel`, and locked text, tags or giphy as `:extras`, so that no part of the message is silently dropped.
 13. As an operator, I want the contact guard to keep working: a Complete read of the list intersected with the contact-guard exclusions must be empty, or the send refuses as `:contact_guard:<n>` with the overlap count in the reason, so that a Fan the guard protects is never messaged. The set is every effective exclusion the house resolver builds (contact-guard windows, MASSdmEXCLUDE, pending sends, funnel responders).
 14. As an operator, I want a list read that isn't Complete to refuse as `:list_incomplete`, so that the send never trusts a partial audience.
-15. As an operator in Cell mode, I want every Fansly broadcast write to refuse as `:cell_mode` before any request (ticket 14 item 9), so that no Cell claim ever carries a broadcast until a Cell-mode broadcast is proven.
+15. As an operator in Cell mode, I want every Fansly broadcast write to go through the Cell's send-ledger claim (owner epoch, permit, hold, replay), and only the legacy front to refuse it as `:cell_mode` before any request (infloww-parity-cell-gaps ticket 09 replaced the old Cell-wide refusal of ticket 14 item 9), so that a Cell sends each broadcast at most once.
 16. As the owner, I want every Fansly broadcast caller (route and runner) to check the Live-check grant before any claim, key reservation, run row, client build, lock, list sync, dry run or request, so that with no grant there are zero requests.
 17. As the owner, I want a grant with a list that holds anyone other than my fan to make only membership GETs and zero writes, so that a wrong list can never reach a real Fan.
 18. As the owner, I want the list re-read before the run row is minted and again between POST /group and POST /message/broadcast, so that a Fan added after authorization or during group creation blocks the send.
@@ -69,7 +69,7 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
   - **The audience passed to `live_check(aid, method, audience)`** is `ListAudience(list_id, member_ids, complete)` from `list_users_in`'s Complete read (02b); under the `fan=` grant it passes only when `complete` and `member_ids == {fan}`.
   - **OFClient `cancel_scheduled_mass_message(queue_id)`.** Delegates to `cancel_scheduled`; the wire is unchanged.
   - **Shim `send_mass_message`.** Keyword-only arguments under OFClient's names and no `**_ignored`. It calls `broadcast_branch_refusal`, then raises the typed refusal. It takes a private `_before_broadcast(group_id)` callback, run after POST /group and before POST /message/broadcast. It returns `{"success": True, "groupId": g, "id": None}`.
-  - **Broadcast group is not a delivery.** /group is outside `DELIVERIES` (`fansly_client.py:72`), so POST /group never spends the claim Budget (hold check unchanged) and no flag is needed: the one-write Budget lands on POST /message/broadcast. POST /group type 3 is idempotent per audience and delivers nothing (`fansly/capture/RECIPES.md:1008`). DM `create_group` is outside `DELIVERIES` too; its send spends the Budget on POST /message. This applies outside Cells only; Cell mode refuses before any request (`:cell_mode`).
+  - **Broadcast group is not a delivery.** /group is outside `DELIVERIES` (`fansly_client.py:72`), so POST /group never spends the claim Budget (hold check unchanged) and no flag is needed: the one-write Budget lands on POST /message/broadcast. POST /group type 3 is idempotent per audience and delivers nothing (`fansly/capture/RECIPES.md:1008`). DM `create_group` is outside `DELIVERIES` too; its send spends the Budget on POST /message. In Cells the same Budget runs under the Cell's send-ledger claim; only the legacy front refuses before any request (`:cell_mode`).
   - **`send_ops.pre_wire`** recognises the typed Platform refusal, so a refusal raised before the broadcast POST records `refused`, not `uncertain`.
   - **Shim `schedule_mass_message`.** Same names plus `scheduled_date` and `save_for_later`; it leaves `UNBUILT`. Both mass methods carry `platform_live_check`.
   - **Shim `send_message`.** Gains a private `_scheduled_for_ms`, which only `schedule_mass_message` passes. A broadcast response that isn't a dict yields `id: None`, following the `create_post` precedent.
@@ -104,7 +104,7 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
 - **14C caller auth: runner** (automations send_mass_message, Fansly account only; OnlyFans keeps its order). The runner runs these steps before the `unread_limit` reads, `_make_client`, the dry run, `broadcast_lock`, list sync, ledger claim and POST /group:
   1. **Pure gates:**
      - the Platform refusal;
-     - the Cell mode check (`:cell_mode`);
+     - the legacy front check (`:cell_mode`);
      - `broadcast_branch_refusal` over the raw payload, before `resolve_mass_audience`;
      - `unsend_after_hours` (`platform_lacks:unsend_mass_message`);
      - AUTOFENCE: paused/unhealthy → today's AudienceHalt; enforce → `:autofence`.
@@ -137,7 +137,7 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
   - The run row stays open as OnlyFans' scheduled path leaves it (`mass_queue_api.py:413-414`); a cancel settles it through `mark_queue_unsent`.
 - **E: cancel.**
   - DELETE with `type=chat` runs these steps in order:
-    1. Cell mode refusal, then the grant probe (no grant: `platform_lacks:cancel_scheduled_mass_message`, zero requests);
+    1. legacy front refusal (`:cell_mode`), then the send-permit check (Cells: `writes_paused`, zero requests; cancel takes no ledger claim), then the grant probe (no grant: `platform_lacks:cancel_scheduled_mass_message`, zero requests);
     2. `scheduled_broadcast_audience` to validate the pending row and its account;
     3. the Complete read if the ledger has no sent Relay schedule for this account and queue id;
     4. `live_check(aid, "cancel_scheduled_mass_message", audience)` on that read;
@@ -166,7 +166,7 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
     4. A second member added after authorization: refused at the pre-mint re-read, zero POSTs. A member added in the fake's /group response: refused at `_before_broadcast`, one /group, zero broadcast POSTs, ledger `refused`.
     5. Granted send through the real Budget: exact bodies, run ok, `queue_id` null.
     6. Lost broadcast response: one POST, ledger `uncertain`. After a simulated restart (`send_ops.install` sweep), replays of both a `sent` and an `uncertain` op make zero POSTs and zero `mass_runs` rows; a fresh composer key on the same Creator gets 409.
-    7. Cell mode: `:cell_mode`, zero requests.
+    7. Legacy front: `:cell_mode`, zero requests. Cells: one broadcast through the ledger claim, a replay sends nothing, a send without an op id is `no_anchor` with zero requests, and a cancel without a send permit is `writes_paused` with zero requests.
     9. mass_premade with a folder and two messages: persisted refusal, zero jobs.
     10. Schedule: ms `scheduledFor`; an existing lookalike row is not matched; invalid or past date refuses with zero requests; a failed re-read after acceptance leaves `uncertain`.
     11. Cancel: no grant zero requests; POST, raw status 3; foreign, non-pending, malformed or unknown row fails closed; `type=chat` never hits the post cancel.
@@ -232,7 +232,7 @@ nice -n 10 scripts/run-tests.sh > "$log" 2>&1
 - **14 F.** The app path (grant-scoped Capability in the composer, the `schedules()` merge, string ids in Settings) is 02g's. The Fansly scheduled UI in 02g also needs broadcasts in the schedule list. In 02f, Fansly broadcast cancel is available through the Relay API.
 - **Lifting `edit_queued_message`.** Stays Blocked (I grade: cancel + re-create loses the message on failure).
 - **Media, price and preview broadcasts, exclusion lists (30001), tier audiences and `groupFlags` variants.** No capture proves them (W grade covers text to one include list only).
-- **A two-write claim budget for Cell mode.** It belongs to the agency-scale-out plan; refusing costs nothing now.
+- **A two-write claim budget for Cell mode.** Not needed: /group stays outside `DELIVERIES` in Cells too, so the one-write Budget covers a broadcast.
 - **`mass_message_buyers`.** It needs a Proof purchase (06).
 - **Temp-list emulation and audience snapshots.** The ticket forbids a new wire call. The membership-at-delivery assumption stands until it falls.
 - **PR 2 Lifts.** They follow the owner's Live check, one per method (ADR-0070).
@@ -242,8 +242,8 @@ nice -n 10 scripts/run-tests.sh > "$log" 2>&1
 ## Further Notes
 ASSUMPTION: branch suffix names `:audience_lists`, `:recipients`, `:exclude_lists`, `:autofence`, `:filters`, `:media`, `:funnel`, `:extras`, `:contact_guard:<n>`, `:list_incomplete`, `:cell_mode`, `:save_for_later`, `:scheduled_date`; rung 5. Overturned by an owner rename (the Lift table moves with it).
 ASSUMPTION: enforce-mode AUTOFENCE refuses rather than checking the member difference, and paused/unhealthy keeps AudienceHalt; rung 4. Overturned if the owner wants AUTOFENCE on Fansly; then it gets a Complete-read member check.
-Cell-mode reason `:cell_mode` (coordinator D4; ticket 14 item 9's `:cell_budget` was agent-written, so not rung 2; the refusal itself stands).
-ASSUMPTION: POST /group type 3 runs outside the claim Budget because /group is not in `DELIVERIES` (no flag); rung 1 for idempotence and `DELIVERIES` (`RECIPES.md:1008`) + rung 5. Overturned if a capture shows /group alone notifies a fan; then the Budget gains a broadcast-shaped two-write allowance outside Cells, and Cell mode still refuses.
+Legacy-front reason `:cell_mode` (coordinator D4; ticket 14 item 9's `:cell_budget` was agent-written, so not rung 2). Since infloww-parity-cell-gaps ticket 09 only the legacy front refuses; Cells send through the ledger claim.
+ASSUMPTION: POST /group type 3 runs outside the claim Budget because /group is not in `DELIVERIES` (no flag); rung 1 for idempotence and `DELIVERIES` (`RECIPES.md:1008`) + rung 5. Overturned if a capture shows /group alone notifies a fan; then the Budget gains a broadcast-shaped two-write allowance.
 ASSUMPTION: `send_ops._capable` admits on `live_check_targets` presence and every Fansly caller of the three methods runs the exact `live_check` before `begin` (rung 4: `_capable` sees no audience; no grant still refuses). Overturned by a caller that reaches `begin` without the exact check; then `begin` takes the checked `ListAudience` and re-runs `live_check` itself.
 ASSUMPTION: a scheduled Fansly run stays open like OnlyFans' and settles on cancel via `mark_queue_unsent`; fire-time settlement waits for 02e history; rung 3. Overturned if 02e history can't join a run without a queue id (ticket 14 Fog).
 ASSUMPTION: `broadcast_branch_refusal` takes the runner's argument names, not the plan object, so the Shim can share it; rung 5. Overturned if the Shim can't import the Side-effect gate.
@@ -278,9 +278,9 @@ Plan review (six hats + coordinator D1–D8), 2026-11-27:
 - White [02a,02b,02c,02f,02g], four grant shapes — **accept** (D1). `live_check_grant` deleted; `live_check_targets` + `live_check` + `fan=` grammar cited; audience is `ListAudience`.
 - Red [02a,02b,02c,02f], "if 02a lacks" ASSUMPTIONs — **accept**. Grant-probe and drift-strip ASSUMPTIONs deleted (02a owns both, D7).
 - Red [02f], too big to review — **partial**. Stays one PR (one Shim lift and one file-rule slot under 11's rules); the four commits must each run green and are reviewed commit by commit. Splitting into more PRs rejected: A–C alone would merge a send path with no schedule/cancel parity rows to judge it against.
-- Black [02f], /group outside the Budget vs `:cell_budget` — **accept** (D4). /group `delivery=False` outside Cells stays; Cell mode refuses broadcast writes per ticket 14 item 9 as `:cell_mode`, not a budget argument. Story 15, runner step 1, case 7, suffix list rewritten.
+- Black [02f], /group outside the Budget vs `:cell_budget` — **accept** (D4). /group `delivery=False` outside Cells stays; Cell mode refuses broadcast writes per ticket 14 item 9 as `:cell_mode`, not a budget argument. Story 15, runner step 1, case 7, suffix list rewritten. Superseded by infloww-parity-cell-gaps ticket 09: only the legacy front refuses.
 - Black [02f], `_capable` passes on presence alone — **partial**. Kept: `_capable` has no audience to check. The exact `live_check` runs at the caller, at `before_write` and at `_before_broadcast`; the ASSUMPTION now names the falsifier (a caller reaching `begin` unchecked) and the fallback (`begin` re-runs `live_check`).
-- Green [02f,02g,02h,plan], pick one /group answer — **accept** (D4): outside the Budget, Cell mode refuses on its own reason.
+- Green [02f,02g,02h,plan], pick one /group answer — **accept** (D4): outside the Budget; the legacy front refuses on its own reason (Cells send since infloww-parity-cell-gaps ticket 09).
 - Blue [02b,02c,02d,02f,02g], cite 02a's names — **accept**. Interfaces, Contracts and Depends on cite 02a's grant API.
 - D4 `confirm_live_broadcast` removal in the caller-auth commit — **accept**. Order step 2.
 - D8 linear order — **accept**.

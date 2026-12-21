@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select, text
@@ -122,6 +122,7 @@ _ENFORCE_DEFAULT_MIGRATION = "20261019_roles_enforce_default"
 _BOOKMARKS_PAGE_MIGRATION = "20261020_bookmarks_page"
 _FANVUE_PAGES_MIGRATION = "20261205_fanvue_pages"
 _FANSLY_PRIVACY_PAGES_MIGRATION = "20261219_fansly_privacy_pages"
+_FANSLY_CREATOR_PAGE_MIGRATION = "20261220_fansly_creator_page"
 _COLLECTIONS, _BOOKMARKS = "/of-manager/collections", "/of-manager/collections/bookmarks/all"
 
 
@@ -191,7 +192,27 @@ async def migrate_fansly_privacy_pages_once() -> int:
     return await _widen_roles_once(_FANSLY_PRIVACY_PAGES_MIGRATION, {**FANSLY_PAGE_OF, **PRIVACY_PAGE_OF})
 
 
+async def migrate_fansly_creator_page_once() -> int:
+    page, src = "/fansly-manager/creator", FANSLY_PAGE_OF["/fansly-manager/creator"]
+
+    def follow(perms: dict) -> bool:
+        want = perms.get(src) is True
+        if (perms.get(page) is True) == want:
+            return False
+        perms[page] = want
+        return True
+    return await _rewrite_roles_once(_FANSLY_CREATOR_PAGE_MIGRATION, follow)
+
+
 async def _widen_roles_once(name: str, implied_by: dict[str, str]) -> int:
+    def widen(perms: dict) -> bool:
+        added = [page for page, src in implied_by.items() if perms.get(src) is True and page not in perms]
+        perms.update(dict.fromkeys(added, True))
+        return bool(added)
+    return await _rewrite_roles_once(name, widen)
+
+
+async def _rewrite_roles_once(name: str, rewrite: Callable[[dict], bool]) -> int:
     if cell_mode.role() == "data":
         return 0
     marker = {"n": name}
@@ -210,9 +231,7 @@ async def _widen_roles_once(name: str, implied_by: dict[str, str]) -> int:
                 perms = role.get("permissions") if isinstance(role, dict) else None
                 if not isinstance(perms, dict):
                     continue
-                added = [page for page, src in implied_by.items() if perms.get(src) is True and page not in perms]
-                perms.update(dict.fromkeys(added, True))
-                n += bool(added)
+                n += rewrite(perms)
             if n:
                 await write_blob(s, agency, "roles", blob)
             widened += n

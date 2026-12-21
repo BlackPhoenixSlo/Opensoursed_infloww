@@ -327,3 +327,19 @@ describe("PostComposer — a Creator that can't post holds Post with the reason"
     confirmSpy.mockRestore();
   });
 });
+
+describe("PostComposer — opened for one Creator", () => {
+  it("posts as the given Creator, not the first one, and refreshes that wall's latest posts", async () => {
+    const onClose = vi.fn();
+    const { queryClient } = renderWithProviders(<PostComposer open onClose={onClose} defaultAccountId="acct2" />);
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    expect(screen.getByLabelText("Post as")).toHaveProperty("value", "acct2");
+    fireEvent.change(screen.getByPlaceholderText(TEXT), { target: { value: "hello" } });
+    const btn = screen.getByRole("button", { name: /^Post$/ });
+    await waitFor(() => expect(btn).toHaveProperty("disabled", false));
+    fireEvent.click(btn);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(posted().map((p) => p[0])).toEqual(["acct2"]);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["my-posts"] });
+  });
+});

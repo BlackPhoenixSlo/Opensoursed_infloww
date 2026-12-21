@@ -57,6 +57,7 @@ import admission  # noqa: E402  # bounded-concurrency lanes (see service/admissi
 import lane_config  # noqa: E402  # durable store behind the Concurrency panel
 import account_health  # noqa: E402  # dead-session pause (see service/account_health.py)
 import boot_defer  # noqa: E402
+import cut_short  # noqa: E402
 import pump_reconcile  # noqa: E402  # the pump supervisor's pass, pure (see service/pump_reconcile.py)
 import account_page  # noqa: E402  # free-vs-paid page (see service/account_page.py)
 import runtime_switches  # noqa: E402  # Settings → System switches (OFM_NEW_WRITES_ENABLED gates ofm-not-yet writes)
@@ -931,9 +932,7 @@ class _CutShortStreams:
                 return await self.app(scope, receive, send)
             want, sent = None, 0
             mark: dict = {}
-            vd = sys.modules.get("vault_download_api")
-            if vd is not None:
-                vd.CUT_SHORT.set(mark)
+            cut_short.CUT_SHORT.set(mark)
 
             async def guard(msg):
                 nonlocal want, sent
@@ -1698,6 +1697,12 @@ async def _boot_always() -> _Boot:
     except Exception:
         log.critical("FANSLY/PRIVACY PAGES MIGRATION FAILED: stored roles hide the Fansly and Privacy Manager links "
                      "their OnlyFans pages showed; it retries on the next start", exc_info=True)
+    try:
+        n = await settings_api.migrate_fansly_creator_page_once()
+        log.info("fansly creator page: %d stored role(s) given Creator Dashboard by their Creator reports", n)
+    except Exception:
+        log.critical("FANSLY CREATOR PAGE MIGRATION FAILED: stored roles keep Creator Dashboard by Statistics, "
+                     "not Creator reports; it retries on the next start", exc_info=True)
 
     if _CELLS:
         import cell_stats
@@ -5209,9 +5214,10 @@ async def of_vault_lists(view: str = Query("main"), limit: int = Query(10, ge=1,
     result = await _vault_read(aid, key, refresh=refresh, revalidate=revalidate, fetch=_fetch)
     if allowed_folders is not None and isinstance(result, dict):
         # Filter on read only, never written back: OF's `all` key counts folders the chatter may not see.
+        allowed_ids = {str(i) for i in allowed_folders}
         return of_chat_vault_slim.slim_vault_lists({
             "list": [f for f in (result.get("list") or [])
-                     if isinstance(f, dict) and f.get("id") in allowed_folders],
+                     if isinstance(f, dict) and str(f.get("id")) in allowed_ids],
             "hasMore": result.get("hasMore"),
         })
     return of_chat_vault_slim.slim_vault_lists(result)

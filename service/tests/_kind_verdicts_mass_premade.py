@@ -11,7 +11,7 @@ VERDICTS = {
         "folder": "gated:platform_lacks:send_mass_message:media",
         "ungranted": "same",
         "guarded": "gated:platform_lacks:send_mass_message:contact_guard:1",
-        "cells": "gated:platform_lacks:send_mass_message:cell_mode"}},
+        "cells": "same"}},
     "onlyfans": {"mass_premade": {"drip": "same", "folder": "same", "ungranted": "same", "guarded": "same",
                                   "cells": "same"}},
     "fanvue": {
@@ -40,8 +40,8 @@ PAYLOADS = {"mass_premade": {
 }}
 
 _SENT = ("job:mass_premade", "send_mass_message", "table:mass_runs")
-SAME_EFFECTS = {"fansly": {"mass_premade": {"ungranted": (
-    "POST /group", "POST /message/broadcast", "job:mass_premade", "table:mass_runs", "table:send_ops")}},
+SAME_EFFECTS = {"fansly": {"mass_premade": dict.fromkeys(("ungranted", "cells"), (
+    "POST /group", "POST /message/broadcast", "job:mass_premade", "table:mass_runs", "table:send_ops"))},
                 "onlyfans": {"mass_premade": {
     **dict.fromkeys(("drip", "folder", "ungranted"), _SENT),
     "cells": (*_SENT, "table:send_ops"),

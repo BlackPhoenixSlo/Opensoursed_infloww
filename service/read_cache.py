@@ -24,6 +24,7 @@ _SCOPED_TABLES = frozenset({
     "messages",
     "messages.mass",
     "messages.chatter_send",
+    "messages.unsent",
     "fans",
     "fans.identity",
     "fans.subscription",
@@ -36,7 +37,7 @@ _TRIGGER_DEPS: dict[str, tuple[str, ...]] = {
 }
 _VIRTUAL_ALL: dict[str, tuple[str, ...]] = {
     "fans": ("fans.customs_owed_at", "fans.identity", "fans.subscription"),
-    "messages": ("messages.mass", "messages.chatter_send", "messages.tx_credit"),
+    "messages": ("messages.mass", "messages.chatter_send", "messages.tx_credit", "messages.unsent"),
     "clock_events": ("clock_events.lifecycle",),
 }
 _DELETE_TARGETS: dict[str, tuple[str, ...]] = {
@@ -581,6 +582,8 @@ def _virtual_tags_for_insert_rows(
                 extra.append("messages.chatter_send")
         if has_emp or has_auto:
             extra.append("messages.tx_credit")
+        if "is_unsent" in col_set and (rows is None or any(r.get("is_unsent") not in (None, False, 0) for r in rows)):
+            extra.append("messages.unsent")
     elif table == "clock_events":
         extra.append("clock_events.lifecycle")
     return extra
@@ -604,6 +607,8 @@ def _virtual_tags_for_update_cols(table: str, cols: set[str] | None) -> list[str
             extra.append("messages.chatter_send")
         if cols & _MSG_TX_COLS:
             extra.append("messages.tx_credit")
+        if "is_unsent" in cols:
+            extra.append("messages.unsent")
     elif table == "clock_events":
         if cols != {"last_seen_utc"}:
             extra.append("clock_events.lifecycle")

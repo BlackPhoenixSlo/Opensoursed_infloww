@@ -15,7 +15,10 @@ import uuid  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from functools import partial  # noqa: E402
 from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 from unittest.mock import patch  # noqa: E402
+
+from fastapi import HTTPException  # noqa: E402
 
 import accounts as account_registry  # noqa: E402
 
@@ -337,17 +340,70 @@ def case_privacy_mass_missing_echo_is_fenced_across_retry_and_restart():
         assert not db.execute("SELECT 1 FROM messages WHERE account_id=? AND body=?", (AID, body["text"])).fetchall()
 
 
-def case_privacy_mass_in_cells_returns_503_before_any_socket_or_row():
-    spy = _Spy()
-    with patch.dict(os.environ, {"OI_CELL_MAP": "/fixture/placement.json", "OI_CELL_ID": "model",
-                                 "OI_ACCOUNTS": f"privacy:{AID}", "OI_EPOCH": "1"}):
-        before = _row_counts()
-        result = _call("POST", _MASS_QUEUE, spy, headers={"X-Op-Id": "cell-mass"}, json=_MASS_BODY)
-        assert (result.status_code, result.json()["detail"]) == (503, f"{_LACKS_MASS}:cell_mode"), result.text
-        assert _delta(before) == {} and spy.calls == []
-        job, delta, calls = asyncio.run(_run("send_mass_message", {"text": "hi", "included_users": [FAN]}))
-        assert (job["status"], job["reason"]) == ("skipped", f"{_LACKS_MASS}:cell_mode"), job
-        assert (delta, calls) == ({"automation_runs": 1}, [])
+def case_privacy_mass_in_cells_sends_once_through_the_ledger_claim():
+    asyncio.run(_mirror_employee())
+    client = _mass_socket_client(OTHER_PRIVACY_AID)
+    conn = FakeConnect([HANDSHAKE + [lambda: _mass_echo(conn)]])
+    body = {**_MASS_BODY, "text": "olá da célula"}
+    cell = {"OI_CELL_MAP": "/fixture/placement.json", "OI_CELL_ID": "model",
+            "OI_ACCOUNTS": f"privacy:{OTHER_PRIVACY_AID}", "OI_EPOCH": "1"}
+    headers = {"X-Op-Id": "cell-mass", "X-Account-Id": OTHER_PRIVACY_AID}
+    with _mass_fixture(conn, "2026-12-15"), patch.dict(os.environ, cell):
+        sent = _call("POST", _MASS_QUEUE, client, headers=headers, json=body)
+        assert sent.status_code == 200 and sent.json()["recipients"] == [9464, 9465], sent.text
+        replay = _call("POST", _MASS_QUEUE, client, headers=headers, json=body)
+        assert replay.status_code == 200 and replay.json() == sent.json(), replay.text
+    assert len(_mass_frames(conn)) == 1 and len(conn.urls) == 1
+    op = send_ops.op_id("privacy", OTHER_PRIVACY_AID, "manual_mass_send", "mass", "cell-mass")
+    with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as db:
+        assert db.execute("SELECT state, epoch, attempts FROM send_ops WHERE op_id=?", (op,)).fetchall() == [
+            ("sent", 1, 1)]
+
+
+def case_privacy_mass_quota_holds_in_a_cell_and_a_refused_send_retries_the_next_utc_day():
+    asyncio.run(_mirror_employee())
+    client = _mass_socket_client(OTHER_PRIVACY_AID)
+    conn = FakeConnect([HANDSHAKE + [lambda: _mass_echo(conn)] for _ in range(6)])
+    body = {**_MASS_BODY, "text": "cota da célula"}
+    cell = {"OI_CELL_MAP": "/fixture/placement.json", "OI_CELL_ID": "model",
+            "OI_ACCOUNTS": f"privacy:{OTHER_PRIVACY_AID}", "OI_EPOCH": "1"}
+
+    def send(anchor):
+        return _call("POST", _MASS_QUEUE, client, json=body,
+                     headers={"X-Op-Id": anchor, "X-Account-Id": OTHER_PRIVACY_AID})
+
+    def quota():
+        with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as db:
+            return db.execute("SELECT utc_day, attempts FROM privacy_mass_daily WHERE account=?",
+                              (OTHER_PRIVACY_AID,)).fetchone()
+
+    def op_state(anchor):
+        op = send_ops.op_id("privacy", OTHER_PRIVACY_AID, "manual_mass_send", "mass", anchor)
+        with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as db:
+            return db.execute("SELECT state FROM send_ops WHERE op_id=?", (op,)).fetchall()
+
+    with _mass_fixture(conn, "2026-12-16"), patch.dict(os.environ, cell):
+        start = quota()
+        for anchor, env in (("cell-cap-elsewhere", {"OI_ACCOUNTS": f"fansly:{OTHER_PRIVACY_AID}"}),
+                            ("cell-cap-stale", {"OI_EPOCH": "0"})):
+            with patch.dict(os.environ, env):
+                stranger = send(anchor)
+            assert stranger.status_code == 409 and stranger.json()["detail"]["error"] == "not_owner", stranger.text
+            assert quota() == start and op_state(anchor) == [] and conn.urls == [], anchor
+        for n in range(5):
+            sent = send(f"cell-cap-{n}")
+            assert sent.status_code == 200 and sent.json()["recipients"] == [9464, 9465], sent.text
+        replay = send("cell-cap-4")
+        assert replay.status_code == 200 and replay.json() == sent.json(), replay.text
+        assert quota() == ("2026-12-16", 5) and len(_mass_frames(conn)) == len(conn.urls) == 5
+        blocked = send("cell-cap-5")
+        assert blocked.status_code == 429 and blocked.json()["detail"]["error"] == "privacy_mass_daily_limit", blocked.text
+        assert quota() == ("2026-12-16", 5) and len(_mass_frames(conn)) == len(conn.urls) == 5
+        assert op_state("cell-cap-5") == [("refused",)], op_state("cell-cap-5")
+        with patch.object(send_ops, "_PRIVACY_MASS_DAY", "date('2026-12-17')"):
+            next_day = send("cell-cap-5")
+        assert next_day.status_code == 200 and len(_mass_frames(conn)) == 6, next_day.text
+    assert quota() == ("2026-12-17", 1) and op_state("cell-cap-5") == [("sent",)]
 
 
 async def _pm_run(status: str = pm.RESOLVING, lists: tuple[str, ...] = ("fans",)) -> int:
@@ -717,6 +773,16 @@ def case_legacy_front_refuses_privacy_mass_and_dm_enforces_outbound_word_guard()
         ftok = cell_mode._front.set(True)
         try:
             assert gate.broadcast_cell_refusal("send_mass_message") == "platform_lacks:send_mass_message:cell_mode"
+            spy, before = _Spy(), _row_counts()
+            with _unset(), patch.object(mass_queue_api, "_resolve_account_id", lambda _r: AID), \
+                    patch.object(mass_queue_api, "_get_client", lambda: spy):
+                try:
+                    asyncio.run(mass_queue_api.of_send_or_schedule_mass(
+                        SimpleNamespace(headers={"x-op-id": "front"}), mass_queue_api._MassScheduleBody(**_MASS_BODY)))
+                    raise AssertionError("legacy front sent a Privacy mass")
+                except HTTPException as e:
+                    assert (e.status_code, e.detail) == (503, f"{_LACKS_MASS}:cell_mode"), (e.status_code, e.detail)
+            assert _delta(before) == {} and spy.calls == [], spy.calls
         finally:
             cell_mode._front.reset(ftok)
 

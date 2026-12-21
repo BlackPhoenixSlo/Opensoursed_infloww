@@ -21,6 +21,7 @@ vi.mock("@/lib/fansly-mirror-route", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/fansly-mirror-route")>();
   const table = {
     home: { index: "", pages: { "": "Home" } },
+    subscriptions: { index: "", pages: { "": "Subscriptions" } },
     lists: { index: "", pages: { "": "Lists", list: "List" } },
   };
   return { ...real, fanslyRouteOf: (section: string, path: readonly string[], creator: string | null) => real.fanslyRouteOf(section, path, creator, table) };
@@ -45,6 +46,11 @@ describe("/fansly-manager/[section]/[[...path]]", () => {
     ["lists", "Lists"],
     ["notifications", "Notifications"],
     ["earning-statistics", "Earning Statistics"],
+    ["home", "Homepage"],
+    ["profile", "Profile"],
+    ["vault", "Media Vault"],
+    ["messages", "Messages"],
+    ["creator", "Creator Dashboard"],
   ])("the bare %s renders its Built page", async (section, label) => {
     const el = (await open(section)) as ReactElement<{ link: { href: string; label: string; flag?: string } }>;
     expect(el.type).toBe(FanslyManagerPage);
@@ -57,13 +63,13 @@ describe("/fansly-manager/[section]/[[...path]]", () => {
     expect(el.props.label).toBe("Lists");
     expect(el.props.children.type).toBe(FanslyMirrorFrame);
     expect(el.props.children.props).toEqual({ src: "/fansly-mirror/pages/lists/list.html", title: "Lists: List" });
-    expect((await open("home")) as ReactElement).toMatchObject({ props: { label: "Homepage", children: { props: { src: "/fansly-mirror/pages/home/index.html" } } } });
-    expect(await generateMetadata(props("home"))).toEqual({ title: "Homepage: Home" });
+    expect((await open("subscriptions")) as ReactElement).toMatchObject({ props: { label: "Subscriptions", children: { props: { src: "/fansly-mirror/pages/subscriptions/index.html" } } } });
+    expect(await generateMetadata(props("subscriptions"))).toEqual({ title: "Subscriptions: Subscriptions" });
   });
 
   it("with the flag off it is not available and has no frame", async () => {
-    const { container } = renderWithProviders((await open("home")) as ReactElement);
-    expect(screen.getByText("Homepage is not available.")).toBeInTheDocument();
+    const { container } = renderWithProviders((await open("subscriptions")) as ReactElement);
+    expect(screen.getByText("Subscriptions is not available.")).toBeInTheDocument();
     expect(container.querySelector("iframe")).toBeNull();
   });
 

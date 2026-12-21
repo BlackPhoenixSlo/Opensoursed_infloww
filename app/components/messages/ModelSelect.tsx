@@ -6,13 +6,13 @@ import { useEffect, useState } from "react";
 import { useReportAccounts } from "@/hooks/useAccounts";
 import type { AccountMeta } from "@/lib/relay";
 
-export function usePickedModel() {
+export function usePickedModel(preferred?: string | null) {
   const accounts = useReportAccounts();
   const [accountId, setAccountId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (accountId == null && accounts.length > 0) setAccountId(accounts[0].id);
-  }, [accounts, accountId]);
+    if (accountId == null && accounts.length > 0) setAccountId((accounts.find((a) => a.id === preferred) ?? accounts[0]).id);
+  }, [accounts, accountId, preferred]);
 
   return { accounts, accountId, setAccountId };
 }

@@ -6,6 +6,32 @@ from curl_cffi.requests.session import NOT_SET, set_curl_options, STREAM_END
 from curl_cffi.requests.exceptions import RequestException
 from of_managed_session import StreamState, HeaderView
 
+STREAM_BUFFER_BYTES = 2 * 1024 * 1024
+
+
+class _Backpressure(queue.Queue):
+    def __init__(self):
+        super().__init__()
+        self.held, self.quit = 0, None
+
+    def _put(self, item):
+        if isinstance(item, bytes):
+            self.held += len(item)
+        super()._put(item)
+
+    def _get(self):
+        item = super()._get()
+        if isinstance(item, bytes):
+            self.held -= len(item)
+        return item
+
+    def put_nowait(self, item):
+        if isinstance(item, bytes):
+            with self.not_full:
+                while self.held >= STREAM_BUFFER_BYTES and not (self.quit and self.quit.is_set()):
+                    self.not_full.wait(0.1)
+        super().put_nowait(item)
+
 
 def stream_once(
     self,
@@ -91,11 +117,12 @@ def stream_once(
             multipart=multipart,
             cert=cert or self.cert,
             curl_options=self.curl_options,
-            queue_class=queue.Queue,
+            queue_class=_Backpressure,
             event_class=threading.Event,
         )
 
         state.quit, state.q = quit_now, q
+        q.quit = quit_now
 
         def perform():
             error = None

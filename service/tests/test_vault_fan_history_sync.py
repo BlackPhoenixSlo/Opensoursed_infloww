@@ -15,7 +15,7 @@ from sqlalchemy import insert, select, update  # noqa: E402
 
 import accounts as account_registry  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, FanMediaSync, Transaction, User, UserAccount, VaultSend  # noqa: E402
+from db.models import Account, FanMediaSync, Message, Transaction, User, UserAccount, VaultSend  # noqa: E402
 
 _harness.make_client()
 import server  # noqa: E402
@@ -401,7 +401,116 @@ def case_history_deduplicates_message_sends_and_payments() -> None:
     for media in ("905", "906"):
         entry = history[media]
         assert (entry["total_paid_cents"], entry["send_count"], entry["was_purchased"]) == (800, 1, True)
+        assert entry["last_message_id"] == "81"
     assert history["907"]["send_count"] == 2
+
+
+def _history(c: TestClient, fan: int) -> dict:
+    r = c.get("/admin/vault/fan-history", params={"account_id": ACC, "fan_id": fan})
+    assert r.status_code == 200, r.text
+    return r.json()["by_media"]
+
+
+def case_history_carries_newest_send_message_id() -> None:
+    fan = 530
+    tie = datetime(2026, 3, 1)
+    big = 2 ** 60 + 1
+    _exec(insert(VaultSend).values([
+        {"account_id": ACC, "fan_id": fan, "media_id": media, "message_id": mid, "sent_at": at}
+        for media, mid, at in [
+            (910, 90, datetime(2026, 1, 1)), (910, 91, datetime(2026, 2, 1)),
+            (911, None, datetime(2026, 2, 1)),
+            (912, 93, tie), (912, 92, tie),
+            (913, 94, tie), (913, 95, tie),
+            (914, big, datetime(2026, 2, 1)),
+        ]
+    ]))
+    history = _history(_login(), fan)
+    got = {media: history[media]["last_message_id"] for media in ("910", "911", "912", "913", "914")}
+    assert got == {"910": "91", "911": None, "912": "93", "913": "95", "914": str(big)}, got
+
+
+def case_unsend_drops_the_dead_message_id_from_history() -> None:
+    fan = 531
+    rows = [
+        (fan, 912, 92, datetime(2026, 1, 1), None),
+        (fan, 912, 93, datetime(2026, 2, 1), False),
+        (fan, 913, 94, datetime(2026, 2, 1), None),
+        (fan + 1, 912, 93, datetime(2026, 2, 1), None),
+    ]
+    _exec(insert(VaultSend).values([
+        {"account_id": ACC, "fan_id": f, "media_id": media, "message_id": mid, "sent_at": at, "was_purchased": bought}
+        for f, media, mid, at, bought in rows
+    ]))
+    _exec(insert(Message).values([
+        {"account_id": ACC, "fan_id": f, "message_id": mid, "direction": "out", "media_ids": f"[{media}]", "media_count": 1,
+         "created_at": at}
+        for f, media, mid, at, _bought in rows
+    ]))
+    c = _login()
+    assert _history(c, fan)["912"]["last_message_id"] == "93"
+    replies: list[dict] = []
+
+    class _Fake:
+        def unsend_message(self, *_a, **_k):
+            return replies.pop(0)
+
+    original = server._get_client
+    server._get_client = lambda *_a, **_k: _Fake()
+    try:
+        def unsend(mid: int):
+            r = c.request("DELETE", f"/api/of/v2/messages/{mid}", headers={"X-Account-Id": ACC},
+                          json={"withUserId": fan})
+            assert r.status_code == 200, r.text
+
+        replies.append({"success": False})
+        unsend(93)
+        assert _history(c, fan)["912"]["last_message_id"] == "93", "an unconfirmed unsend dropped the send"
+        replies.append({"success": True})
+        unsend(93)
+    finally:
+        server._get_client = original
+    history = _history(c, fan)
+    assert (history["912"]["last_message_id"], history["912"]["send_count"]) == ("92", 1), history
+    assert history["913"]["last_message_id"] == "94", history
+    assert _history(c, fan + 1)["912"]["last_message_id"] == "93", "another fan's send was dropped"
+    sends = {(f, mid) for f, _m, mid, _a, _b in rows}
+    kept = {(int(r[0]), int(r[1])) for r in _q(select(VaultSend.fan_id, VaultSend.message_id).where(
+        VaultSend.account_id == ACC, VaultSend.fan_id.in_((fan, fan + 1))))}
+    assert kept == sends, "vault_sends rows must survive an unsend"
+
+
+def case_unsent_bought_send_keeps_its_purchase_in_history() -> None:
+    fan = 533
+    rows = [
+        (915, 95, datetime(2026, 1, 1), 300, False),
+        (915, 96, datetime(2026, 2, 1), 800, True),
+        (916, 98, datetime(2026, 2, 1), 500, True),
+        (917, 99, datetime(2026, 2, 1), 400, True),
+    ]
+    _exec(insert(VaultSend).values([
+        {"account_id": ACC, "fan_id": fan, "media_id": media, "message_id": mid, "sent_at": at, "price_cents": price}
+        for media, mid, at, price, _gone in rows
+    ]))
+    _exec(insert(Message).values([
+        {"account_id": ACC, "fan_id": fan, "message_id": mid, "direction": "out", "media_ids": f"[{media}]",
+         "media_count": 1, "created_at": at, "is_unsent": gone}
+        for media, mid, at, _price, gone in rows
+    ]))
+    _exec(insert(Transaction).values([
+        {"account_id": ACC, "fan_id": fan, "message_id": mid, "kind": "ppv", "amount_cents": amt,
+         "occurred_at": datetime(2026, 2, 2)}
+        for mid, amt in ((96, 800), (98, 500))
+    ]))
+    history = _history(_login(), fan)
+    pick = ("was_purchased", "total_paid_cents", "last_purchase_at", "send_count", "last_message_id", "last_sent_at",
+            "last_price_cents")
+    got = {media: tuple(history[media][k] for k in pick) for media in ("915", "916")}
+    assert got == {
+        "915": (True, 800, "2026-02-02T00:00:00", 1, "95", "2026-01-01T00:00:00", 300),
+        "916": (True, 500, "2026-02-02T00:00:00", 0, None, None, 0),
+    }, got
+    assert "917" not in history, history
 
 
 def case_chat_media_cached_passively_ingests_and_skips_sync() -> None:

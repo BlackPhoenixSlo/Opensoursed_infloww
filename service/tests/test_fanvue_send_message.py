@@ -361,13 +361,14 @@ async def case_a_lost_response_never_sends_twice_and_holds_the_anchored_op_uncer
     send_ops.resolve(A, send_ops.op_id("fanvue", A, "composer", str(_fan(FAN_LOST)), op), True, "test")
 
 
-def case_cell_broadcast_refuses_before_upstream():
+def case_cell_broadcast_passes_the_cell_guard_and_still_refuses_a_fan_set_before_upstream():
     start = len(FAKE.calls)
     with patch.dict(os.environ, _CELL):
-        response = _http.post("/api/of/v2/messages/queue", headers={"X-Account-Id": A},
+        assert gate.broadcast_cell_refusal("send_mass_message") is None
+        response = _http.post("/api/of/v2/messages/queue", headers={"X-Account-Id": A, "X-Op-Id": "cell-fan-set"},
                               json={"text": "fixture broadcast", "user_ids": [_fan(FAN1)]})
     assert response.status_code == 501, response.text
-    assert response.json()["detail"] == "platform_lacks:send_mass_message:cell_mode"
+    assert response.json()["detail"] == "platform_lacks:send_mass_message:audience_lists"
     assert FAKE.calls[start:] == []
 
 

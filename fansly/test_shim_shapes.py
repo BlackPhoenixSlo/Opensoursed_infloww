@@ -437,6 +437,22 @@ def main() -> int:
           f"presence: lastSeenAt decides, statusId 1 on all three does not, got {seen}", fails)
     print("presence: dormant/recent/stale -> offline/online/offline")
 
+    me = shim.of_me({
+        "id": "9", "username": "own", "displayName": "Own", "about": "bio", "followCount": 12, "subscriberCount": 3,
+        "timelineStats": {"imageCount": 5, "videoCount": 2},
+        "banner": {"locations": [{"location": "https://cdn.test/banner.jpg"}]},
+    })
+    check({k: me.get(k) for k in ("name", "username", "header", "about", "followersCount",
+                                  "photosCount", "videosCount")}
+          == {"name": "Own", "username": "own", "header": "https://cdn.test/banner.jpg", "about": "bio",
+              "followersCount": 12, "photosCount": 5, "videosCount": 2},
+          f"me: banner, bio and counts in OF's names, got {me}", fails)
+    check("subscribersCount" not in me, f"me: Fansly's subscriberCount reads 0 on live accounts, never mapped, got {me}", fails)
+    bare = shim.of_me({"id": "9", "username": "own"})
+    check((bare["header"], bare["about"], bare["followersCount"], bare["photosCount"]) == (None, "", None, None),
+          f"me: absent fields stay blank, got {bare}", fails)
+    print("me: banner/bio/counts mapped")
+
     payload = fixture_read("/api/v1/subscribers")
     accounts = fixture_read("/api/v1/account")
     sub_fan = str(payload["subscriptions"][0]["subscriberId"])
@@ -476,6 +492,8 @@ def main() -> int:
         del accounts[0]["lastSeenAt"]
     check(sp.subscription_counts() == {"active": 1, "expired": 0, "all": 1},
           "subs: counts come off stats", fails)
+    check(sp.subscription_counts_all() == {"subscribers": {"active": 1, "expired": 0, "all": 1}},
+          f"subs: counts/all wears OF's subscribers envelope, got {sp.subscription_counts_all()}", fails)
     check("renew" not in fans[0]["subscribedOnData"] and fans[0]["fanslySubscription"]["autoRenew"] == 1,
           f"subs: no renew key, raw autoRenew passes through, got {fans[0]['subscribedOnData']}", fails)
     check(sp.subscribers(type="active", limit=10)["hasMore"] is False,
@@ -539,6 +557,27 @@ def main() -> int:
                                                             for i in (0, 2, 4)]
           and [p["hasMore"] for p in pages] == [True, True, False],
           f"subs: a complete roster pages by offset to its end, got {pages}", fails)
+    aged = [{**sub(str(900000000000000200 + i), 3), "createdAt": 1788000000000 + i * 1000} for i in range(51)]
+    stale_dup = {**aged[10], "status": 5, "createdAt": 1787000000000}
+    big = roster({"totalActive": 51}, *aged, stale_dup)
+    first = big.subscribers(type="all", limit=50)
+    ids = [f["id"] for f in first["list"]]
+    check(ids == [r["subscriberId"] for r in reversed(aged)][:50] and first["hasMore"] is True,
+          f"subs: the roster is newest first by createdAt before paging, got {ids[:3]}…", fails)
+    rest = big.subscribers(type="all", limit=50, offset=50)["list"]
+    every = ids + [f["id"] for f in rest]
+    check(len(every) == len(set(every)) == 51 and next(f for f in first["list"] if f["id"] == aged[10]["subscriberId"])["subscribedBy"],
+          f"subs: one row per subscriber, the newest subscription wins, got {len(every)} rows", fails)
+    for label, stats in (("absent", None), ("empty", {}), ("partial", {"totalActive": 1})):
+        bare = _SubProbe()
+        bare._subscribers_payload = lambda stats=stats: {"subscriptions": [sub("900000000000000002", 3)],
+                                                         **({} if stats is None else {"stats": stats})}
+        for name in ("subscription_counts", "subscription_counts_all"):
+            try:
+                got = getattr(bare, name)()
+                fails.append(f"subs: {name} with {label} stats must refuse, not answer {got}")
+            except shim.FanslyAPIError:
+                pass
     print("subscribers: 3 active, 5 expired, any other status, a count mismatch or expired read is incomplete")
 
     GRANT, OTHER = "900640044332167168", "900712726843187200"
@@ -930,6 +969,23 @@ def main() -> int:
             check(str(e) == f"subscribers_chart: {chart_reason}" and cp.calls == [],
                   f"subscribers_chart {kw}: {e} after {cp.calls}", fails)
     print("subscribers_chart: raises with no returns, before any request")
+
+    class _WallProbe(shim.FanslyShimClient):
+        def __init__(self):
+            self.calls = []
+            class _S:
+                account_id = ACCOUNT_ID
+            self.session = _S()
+
+        def _request(self, method, path, *, params=None, json_body=None, **kw):
+            self.calls.append((method, path, dict(params or {})))
+            return {}
+
+    wp = _WallProbe()
+    wp.list_posts(limit=5)
+    check(wp.calls == [("GET", f"/timelinenew/{ACCOUNT_ID}",
+                        {"before": "0", "after": "0", "wallId": "", "contentSearch": ""})],
+          f"timelinenew: sends the web client's wallId/contentSearch params, got {wp.calls}", fails)
 
     missing = set(reads) - used
     check(not missing, f"fixture reads not used: {sorted(missing)}", fails)

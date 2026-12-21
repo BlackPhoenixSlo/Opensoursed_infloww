@@ -1108,6 +1108,7 @@ export function VaultPicker(props: VaultPickerProps) {
           <detailsUi.VaultMediaDetails
             media={details.media}
             accountId={accountId}
+            fanId={fanId}
             entry={historyQ.isSuccess ? (historyMap[String(details.media.id)] ?? null) : undefined}
             onWall={wall.set.has(details.media.id)}
             wallCents={wall.priceById.get(details.media.id) ?? 0}

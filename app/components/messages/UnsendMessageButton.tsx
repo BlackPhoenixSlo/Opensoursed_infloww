@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/primitives";
 import { MASS_PLACEHOLDER_MIN } from "@/hooks/useChatMessages";
 import { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import type { PaidMessageRow } from "@/hooks/usePaidMessages";
+import type { FanId } from "@/lib/fanId";
+import { parseUtc } from "@/lib/format";
 import { RelayError, type OFMessage } from "@/lib/relay";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 
@@ -20,14 +22,19 @@ export function canOfferUnsend(row: PaidMessageRow): boolean {
     && !row.is_unsent && row.message_id > 0 && row.message_id < MASS_PLACEHOLDER_MIN;
 }
 
-export default function UnsendMessageButton({ row }: { row: PaidMessageRow }) {
+export type UnsendTarget = Pick<PaidMessageRow, "account_id" | "fan_id" | "sent_at"> & { message_id: FanId };
+
+export default function UnsendMessageButton({ row, recheck }: {
+  row: UnsendTarget;
+  recheck?: () => Promise<string | null>;
+}) {
   const qc = useQueryClient();
   const { unsendOne } = useUnsendMessage(row.account_id, row.fan_id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [mountedAt] = useState(() => Date.now());
-  const sent = row.sent_at ? new Date(row.sent_at).getTime() : NaN;
+  const sent = parseUtc(row.sent_at)?.getTime() ?? NaN;
   const expired = Number.isFinite(sent) && mountedAt - sent > UNSEND_WINDOW_MS;
   const allowed = useActionAllowed("unsend");
 
@@ -36,6 +43,11 @@ export default function UnsendMessageButton({ row }: { row: PaidMessageRow }) {
     setBusy(true);
     setError(null);
     try {
+      const stale = recheck ? await recheck() : null;
+      if (stale) {
+        setError(stale);
+        return;
+      }
       await unsendOne({ id: String(row.message_id) } as OFMessage);
       await qc.invalidateQueries({ queryKey: ["paid-messages"] });
     } catch (err) {

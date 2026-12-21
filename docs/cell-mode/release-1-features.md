@@ -9,14 +9,14 @@ Measured in the [10b container drill](../../deploy/fleet/tests/platforms-in-cont
 The replay probe boots a sibling Relay using the destination's DB, sessions, proxy registry and placement. The destination's Compose `.env` and `override.yml` are outside the replay check.
 
 Most of the app works as today.
-1 parts are switched off and 12 work with a gap.
+1 parts are switched off and 11 work with a gap.
 
 ## Switched off (1)
 
 **Bulk login queue**
 Pasting many logins at once is off: the list names new Creators, who have no Cell yet (ticket 141).
 
-## Works with a gap (12)
+## Works with a gap (11)
 
 **Bio pages (link-in-bio sites)**
 Bio sites load from the Control cell at the app's /p address, and edits land there. Vault photos come from the Creator's Cell. A bio site's own web address (custom domain) does not load yet.
@@ -25,7 +25,7 @@ Bio sites load from the Control cell at the app's /p address, and edits land the
 Reads every Cell at once. A Cell that is down or errors leaves its part out, flagged partial. Roster counts keep a failed Cell's last known counts. Exports still download, marked partial in the file name and the first row. Long lists page across Cells and offer Retry. When a Creator moves between Cells, the sales and paid-message lists go on from the last row shown; the tips list starts again at page 1. A Cell that gains or loses a Creator reads back from the start for up to 5 pages, then is marked failed. A change in which Creators you may see starts the list again at page 1. In a long list a failed Cell stays marked until Retry. Chatting stats take clocked hours and rates per clocked hour from Control. If Control fails they show "—"; if a Cell fails, the rates are marked partial. The Fan Drawer's Spending Power and Chargeback Risk add up every Cell; a failed Cell keeps this Cell's numbers, flagged partial.
 
 **S4S requests between Creators**
-Requests, blocks and the schedule live on the Control cell; each Creator's Cell posts its own side once. Swaps between Creators on different Cells are text only: a request where either side's primary post has media is refused. Discovery and request previews come from each Creator's own Cell, and a finished slot shows Completed once its removal time passes.
+Requests, blocks and the schedule live on the Control cell; each Creator's Cell posts its own side once. Swaps between Creators on different Cells carry media too: at post time the poster's Cell streams the partner's media from the partner's Cell through the Control cell, after the partner's Cell rechecks its opt-in. If the Control cell or the partner's Cell is down during that fetch, the slot fails for good. Both Creators must be placed on a Cell: a request with media is refused (409) while either is not. Discovery and request previews come from each Creator's own Cell, and a finished slot shows Completed once its removal time passes.
 
 **Online nudge**
 Nudges when a fan comes online work; each keys on its queued job, so a crash never sends one twice. Bulk config edits name several Creators: a down Cell's Creators are marked missing.
@@ -50,13 +50,10 @@ The list reads every Cell; a down Cell's Creators show as "Cell down". Add proxi
 **Connect a Creator (sessions)**
 OnlyFans, Fansly and Privacy require a bound proxy. Fanvue may use one. Fansly and Privacy use their bound proxies for session import and provider traffic in Cells. A Relay crash between binding the proxy and saving the session loses the pending binding held in memory. This can strand the proxy slot.
 
-**Mass messages**
-In Cells, `broadcast_cell_refusal` blocks mass sends for Fansly, Fanvue and Privacy. The same guard blocks scheduled broadcast cancellation for OnlyFans. Native OnlyFans broadcasts still work. Privacy allows five mass sends per Creator per UTC day outside Cells. The quota row stays behind on carve or move.
-
 **Clock-event sales reassignment**
 Control finds the Clock event's time on each Creator; each Creator's Cell moves its own sales and the result shows per Creator. A Cell that does not answer leaves its move unconfirmed; it may have applied, and Retry is safe.
 
-## Works as today (46)
+## Works as today (47)
 
 - Agency calls without a front-door route
 - Public tracking links (/t/...)
@@ -82,6 +79,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 - Shifts and clock-in
 - Agency settings and alerts
 - Chat with a fan
+- Mass messages
 - Scheduled sends
 - Priority mass
 - Funnels
@@ -109,7 +107,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `37157714411b06a2`).
+(short form: `3cc5c8540159a144`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -172,7 +170,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>S4S requests between Creators (partial; 16 routes, 2 jobs)</summary>
+<details><summary>S4S requests between Creators (partial; 18 routes, 2 jobs)</summary>
 
 - `DELETE /admin/s4s/blocks/{profile_id}`
 - `GET /admin/s4s/blocks`
@@ -180,6 +178,8 @@ Generated from `service/cell_features.json` by
 - `GET /admin/s4s/requests`
 - `GET /admin/s4s/requests/proposal`
 - `GET /admin/s4s/schedule`
+- `GET /fleet/s4s/media/{account_id}/{vault_media_id}`
+- `GET /fleet/s4s/slots/{slot_id}/media/{vault_media_id}`
 - `GET /fleet/s4s/stills/{account_id}/{vault_media_id}`
 - `POST /admin/s4s/blocks`
 - `POST /admin/s4s/requests`
@@ -284,37 +284,6 @@ Generated from `service/cell_features.json` by
 - `creator-leave-resend`
 - `pump-supervisor`
 - `reservation-activation-retry`
-
-</details>
-
-<details><summary>Mass messages (partial; 19 routes, 3 jobs, 4 send kinds)</summary>
-
-- `DELETE /admin/do-not-mass`
-- `DELETE /api/of/v2/messages/queue/{queue_id}`
-- `GET /admin/do-not-mass`
-- `GET /admin/mass-composer-settings`
-- `GET /admin/mass-messages`
-- `GET /admin/paid-messages`
-- `GET /api/of/v2/messages/queue`
-- `GET /api/of/v2/messages/queue/buyers`
-- `GET /api/of/v2/messages/queue/chart`
-- `GET /api/of/v2/messages/queue/{queue_id:int}`
-- `GET /api/of/v2/messages/templates`
-- `POST /admin/do-not-mass`
-- `POST /admin/mass-exclude/sync`
-- `POST /admin/mass-messages/refresh`
-- `POST /admin/messages/detect-mass`
-- `POST /api/of/v2/messages/queue`
-- `POST /api/of/v2/messages/queue/later`
-- `PUT /admin/mass-composer-settings`
-- `PUT /api/of/v2/messages/queue/{queue_id:int}`
-- `automation:mass_premade`
-- `automation:send_mass_message`
-- `automation:unsend_messages`
-- `manual_mass_schedule`
-- `manual_mass_send`
-- `mass_job`
-- `mass_premade`
 
 </details>
 
@@ -746,6 +715,37 @@ Generated from `service/cell_features.json` by
 - `composer_shim`
 - `native_schedule`
 - `restrict_ack`
+
+</details>
+
+<details><summary>Mass messages (works; 19 routes, 3 jobs, 4 send kinds)</summary>
+
+- `DELETE /admin/do-not-mass`
+- `DELETE /api/of/v2/messages/queue/{queue_id}`
+- `GET /admin/do-not-mass`
+- `GET /admin/mass-composer-settings`
+- `GET /admin/mass-messages`
+- `GET /admin/paid-messages`
+- `GET /api/of/v2/messages/queue`
+- `GET /api/of/v2/messages/queue/buyers`
+- `GET /api/of/v2/messages/queue/chart`
+- `GET /api/of/v2/messages/queue/{queue_id:int}`
+- `GET /api/of/v2/messages/templates`
+- `POST /admin/do-not-mass`
+- `POST /admin/mass-exclude/sync`
+- `POST /admin/mass-messages/refresh`
+- `POST /admin/messages/detect-mass`
+- `POST /api/of/v2/messages/queue`
+- `POST /api/of/v2/messages/queue/later`
+- `PUT /admin/mass-composer-settings`
+- `PUT /api/of/v2/messages/queue/{queue_id:int}`
+- `automation:mass_premade`
+- `automation:send_mass_message`
+- `automation:unsend_messages`
+- `manual_mass_schedule`
+- `manual_mass_send`
+- `mass_job`
+- `mass_premade`
 
 </details>
 

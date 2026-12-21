@@ -37,6 +37,7 @@ function AskModal({ ask, answer }: { ask: Ask; answer: (ok: boolean, value?: str
       closable={false}
       keyboard
       maskClosable={!ask.input}
+      maskClassName="z-[80]"
       onClose={() => answer(false)}
       footer={
         <>

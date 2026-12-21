@@ -196,9 +196,10 @@ def case_a_denied_put_writes_nothing_and_calls_no_onlyfans_fake():
 
 def case_a_route_shared_by_two_pages_is_allowed_when_either_is_granted():
     shared_routes = ("/api/of/v2/subscriptions/count/all", REVENUE)
-    assert permissions.route_pages("/api/of/v2/subscriptions/count/all", "GET") == ("/", "/analytics/creator-reports")
+    assert permissions.route_pages("/api/of/v2/subscriptions/count/all", "GET") == (
+        "/", "/analytics/creator-reports", "/fansly-manager/creator")
     assert permissions.route_pages(REVENUE.split("?")[0], "GET") == (
-        "/", "/analytics/creator-reports", "/fansly-manager/earning-statistics")
+        "/", "/analytics/creator-reports", "/fansly-manager/creator", "/fansly-manager/earning-statistics")
 
     def _check(fake):
         for shared in shared_routes:
@@ -543,7 +544,7 @@ def case_a_creator_reports_only_chatter_reads_revenue_and_a_role_granting_neithe
             r = CHATTER_A.get(path)
             assert r.status_code == 200, f"{path}: {r.status_code} {r.text}"
         _roles(OWNER_A, True, {EMP_A: "role-none"},
-               _role("role-none", _all_but("/", "/analytics/creator-reports", "/fansly-manager/earning-statistics")))
+               _role("role-none", _all_but("/", "/analytics/creator-reports", "/fansly-manager/creator", "/fansly-manager/earning-statistics")))
         for path in (REVENUE, REFERRALS):
             r = CHATTER_A.get(path)
             assert r.status_code == 403 and r.json() == DENIED_DASHBOARD, f"{path}: {r.text}"

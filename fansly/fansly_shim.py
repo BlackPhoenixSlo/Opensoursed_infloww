@@ -313,12 +313,24 @@ def _iso(epoch_seconds: Any) -> str | None:
         return None
 
 
+def _count(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def _created_ms(row: dict) -> float:
+    v = row.get("createdAt")
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+
 def _subscriber_id(v: Any) -> bool:
     return (isinstance(v, int) and not isinstance(v, bool)) or (isinstance(v, str) and v.isascii() and v.isdigit())
 
 
 def _avatar_url(account: dict) -> str | None:
-    avatar = account.get("avatar")
+    return _image_url(account.get("avatar"))
+
+
+def _image_url(avatar: Any) -> str | None:
     if isinstance(avatar, str):
         return avatar
     if isinstance(avatar, dict):
@@ -423,6 +435,18 @@ def of_user(account: dict) -> dict:
         "isVerified": bool(account.get("flags", 0) & 16) or None,
         "isOnline": is_online(account) or None,
         **_note_overlays(account),
+    }
+
+
+def of_me(account: dict) -> dict:
+    stats = account.get("timelineStats") or {}
+    return {
+        **of_user(account),
+        "header": _image_url(account.get("banner")),
+        "about": account.get("about") or "",
+        "followersCount": account.get("followCount"),
+        "photosCount": stats.get("imageCount"),
+        "videosCount": stats.get("videoCount"),
     }
 
 
@@ -805,7 +829,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
 
     def me(self) -> dict:  # type: ignore[override]
         account = self._request("GET", "/account/me")["account"]
-        return of_user(account)
+        return of_me(account)
 
     def list_chats(self, *, limit: int = 10, offset: int = 0,
                    order: str = "recent", filter: str | None = None,
@@ -1430,7 +1454,8 @@ class FanslyShimClient(VaultMixin, FanslyClient):
 
     def user_posts(self, user_id: str | int, *, limit: int = 10,
                    offset: int = 0, **_ignored: Any) -> dict:
-        tl = self._request("GET", f"/timelinenew/{user_id}") or {}
+        tl = self._request("GET", f"/timelinenew/{user_id}",
+                           params={"before": "0", "after": "0", "wallId": "", "contentSearch": ""}) or {}
         page = of_posts_page(tl, limit=limit)
         rows = page["list"][offset:offset + limit] if limit else page["list"]
         return {"list": rows, "hasMore": offset + len(rows) < len(page["list"])}
@@ -1489,6 +1514,9 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         ids = {str(sid) for r in rows if _subscriber_id(sid := r.get("subscriberId"))}
         complete = (want == "active" and valid_rows and not odd and isinstance(total, int) and not isinstance(total, bool)
                     and len(ids) == len(rows) == total)
+        seen: set[str] = set()
+        rows = [r for r in sorted(rows, key=_created_ms, reverse=True)
+                if (sid := str(r.get("subscriberId"))) not in seen and not seen.add(sid)]
         users: dict = {}
         if ids:
             try:
@@ -1518,15 +1546,14 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         return fans[:max_fans] if max_fans else fans
 
     def subscription_counts(self, **_ignored: Any) -> dict:
-        stats = (self._subscribers_payload().get("stats") or {})
-        return {
-            "active": stats.get("totalActive") or 0,
-            "expired": stats.get("totalExpired") or 0,
-            "all": stats.get("total") or 0,
-        }
+        stats = self._subscribers_payload().get("stats")
+        keys = {"active": "totalActive", "expired": "totalExpired", "all": "total"}
+        if not isinstance(stats, dict) or not all(_count(stats.get(k)) for k in keys.values()):
+            raise FanslyAPIError("GET /subscribers: no stats")
+        return {ours: stats[theirs] for ours, theirs in keys.items()}
 
     def subscription_counts_all(self, **_ignored: Any) -> dict:
-        return self.subscription_counts()
+        return {"subscribers": self.subscription_counts()}
 
 
     # OF's get_pinned_messages returns the ROWS, not an envelope: a {"list": []} would hand callers the string "list"

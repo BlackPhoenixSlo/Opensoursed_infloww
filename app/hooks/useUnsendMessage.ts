@@ -6,6 +6,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { refreshFanSent } from "@/lib/savedRepliesKeys";
 import { msgAttributionKey } from "@/hooks/useChatAttribution";
+import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
 import { dropSeedMessage } from "@/hooks/useChatMessagesLocal";
 import { relay, RelayError, type OFMessage } from "@/lib/relay";
 import { isValidFanId, type FanId } from "@/lib/fanId";
@@ -59,6 +60,7 @@ export function useUnsendMessage(accountId: string | null, fanId: FanId | null) 
           if (resp?.success !== true) throw new Error(NOT_CONFIRMED);
           dropSeedMessage(qc, accountId, fanId, id);
           qc.invalidateQueries({ queryKey: msgAttributionKey(accountId, fanId) });
+          qc.invalidateQueries({ queryKey: vaultHistoryKey(accountId, fanId) });
           void refreshFanSent(qc, accountId, fanId);
           return resp;
         } catch (err) {

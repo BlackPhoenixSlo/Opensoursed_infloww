@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-import { RelayError, type VaultMedia } from "@/lib/relay";
-import type { FanVaultHistoryResp } from "@/hooks/useFanVaultHistory";
+import { relay, RelayError, type VaultMedia } from "@/lib/relay";
+import type { FanVaultEntry, FanVaultHistoryResp } from "@/hooks/useFanVaultHistory";
+import { IfConfirmHost } from "@/components/ui/ifConfirm";
 import { makeTestQueryClient, renderWithProviders, settled } from "@/test-utils";
 import { observerStub, relayGet, relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { VaultPicker } from "./VaultPicker";
@@ -18,6 +19,10 @@ const session = vi.hoisted(() => ({
 }));
 vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: session.user }), useOptionalUser: () => ({ user: session.user }) }));
 vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: session.chatter }), useOptionalChatter: () => ({ chatter: session.chatter }) }));
+vi.mock("@/contexts/ScopeContext", async (orig) => ({
+  ...(await orig<typeof import("@/contexts/ScopeContext")>()),
+  useScope: () => ({ accountId: "acct-1" }),
+}));
 
 
 const MEDIA: VaultMedia[] = [
@@ -386,6 +391,114 @@ describe("VaultPicker cards with a Fan in scope", () => {
     renderPicker(42);
     await waitFor(() => expect(greyedTitles()).toHaveLength(2));
     expect(screen.queryAllByRole("button", { name: "Unsend" })).toEqual([]);
+  });
+});
+
+describe("VaultPicker Media details: Unsend the latest send", () => {
+  const recent = () => new Date(Date.now() - 3_600_000).toISOString();
+  const withIds = (ids: Record<string, string | null>, patch: Partial<FanVaultEntry> = {}): FanVaultHistoryResp => ({
+    by_media: Object.fromEntries(Object.entries(FAN_HISTORY.by_media).map(([k, e]) =>
+      [k, k in ids ? { ...e, last_sent_at: recent(), ...patch, last_message_id: ids[k] } : e])),
+  });
+  const zOf = (el: Element | null): number => {
+    for (let at = el; at; at = at.parentElement) {
+      const z = /(?:^|\s)z-(?:\[(\d+)\]|(\d+))(?:\s|$)/.exec(at.className);
+      if (z && /(?:^|\s)fixed(?:\s|$)/.test(at.className)) return Number(z[1] ?? z[2]);
+    }
+    return 0;
+  };
+
+  async function openDetails(id: number) {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <VaultPicker open onClose={() => {}} accountId="acct-1" fanId={42} initialSelectedIds={[]} onConfirm={() => {}} />
+        <IfConfirmHost />
+      </>,
+    );
+    await waitFor(() => expect(greyedTitles()).toHaveLength(2));
+    await user.click(within(card(id)).getByRole("button", { name: "Media details" }));
+    await screen.findByRole("dialog", { name: "Media details" });
+    return user;
+  }
+
+  async function confirmUnsend(user: ReturnType<typeof userEvent.setup>, answer: "OK" | "Cancel") {
+    await user.click(within(detailsPanel()).getByRole("button", { name: "Unsend" }));
+    const ask = await screen.findByRole("dialog", { name: "Confirm" });
+    expect(zOf(ask)).toBeGreaterThan(zOf(screen.getByRole("dialog", { name: "Vault picker" })));
+    await user.click(within(ask).getByRole("button", { name: answer }));
+  }
+
+  it.each([
+    ["an unbought send with a message id", 7003, { "7003": "555" }, {}, "enabled"],
+    ["a bought send", 7001, { "7001": "556" }, {}, "hidden"],
+    ["a send with no message id", 7003, { "7003": null }, {}, "hidden"],
+    ["an old reply without the field", 7002, {}, {}, "hidden"],
+    ["a send older than OnlyFans' unsend window", 7003, { "7003": "555" }, { last_sent_at: "2026-10-03T10:00:00Z" }, "disabled"],
+  ] as const)("%s: Unsend %s", async (_l, id, ids, patch, state) => {
+    fanHistoryReply = () => withIds(ids, patch);
+    await openDetails(id);
+    const button = within(detailsPanel()).queryByRole("button", { name: "Unsend" });
+    if (state === "hidden") return expect(button).toBeNull();
+    expect(detailsValue("Sent (free or paid)")).toContainElement(button);
+    if (state === "enabled") expect(button).toBeEnabled();
+    else expect(button).toBeDisabled();
+  });
+
+  it("hides Unsend from an Employee denied the unsend action", async () => {
+    routeRelay("/admin/settings/applied", () => ({ permissions: { enforced: true, pages: null, scope: "all", denied_actions: ["messages#unsend"] } }));
+    fanHistoryReply = () => withIds({ "7003": "555" });
+    await openDetails(7003);
+    await waitFor(() => expect(relayGet.mock.calls.some(([p]) => p.startsWith("/admin/settings/applied"))).toBe(true));
+    await settled();
+    expect(within(detailsPanel()).queryByRole("button", { name: "Unsend" })).toBeNull();
+  });
+
+  it("confirms above the picker, unsends the exact latest message id, then refetches the history", async () => {
+    const big = "1234567890123456789";
+    let afterUnsend = false;
+    fanHistoryReply = () => withIds({ "7003": afterUnsend ? null : big });
+    const del = vi.mocked(relay.delete);
+    del.mockReset();
+    del.mockImplementation(async () => { afterUnsend = true; return { success: true }; });
+    const user = await openDetails(7003);
+
+    await confirmUnsend(user, "Cancel");
+    expect(del).not.toHaveBeenCalled();
+
+    await confirmUnsend(user, "OK");
+    await waitFor(() => expect(del).toHaveBeenCalledWith(`/api/of/v2/messages/${big}`, { accountId: "acct-1" }, { withUserId: 42 }));
+    await waitFor(() => expect(within(detailsPanel()).queryByRole("button", { name: "Unsend" })).toBeNull());
+  });
+
+  it.each([
+    ["it was bought meanwhile", { "7003": "555" }, { was_purchased: true }, null],
+    ["a newer send replaced it", { "7003": "777" }, {}, "This send changed, check it again"],
+  ] as const)("re-checks at confirm time: no DELETE once %s", async (_l, ids, patch, says) => {
+    let reads = 0;
+    fanHistoryReply = () => (reads++ === 0 ? withIds({ "7003": "555" }) : withIds(ids, patch));
+    const del = vi.mocked(relay.delete);
+    del.mockReset();
+    const user = await openDetails(7003);
+
+    await confirmUnsend(user, "OK");
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    await settled();
+    if (says) expect(await within(detailsPanel()).findByText(says)).toBeInTheDocument();
+    else expect(within(detailsPanel()).queryByRole("button", { name: "Unsend" })).toBeNull();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it("a refused unsend says why and keeps the button", async () => {
+    fanHistoryReply = () => withIds({ "7003": "555" });
+    const del = vi.mocked(relay.delete);
+    del.mockReset();
+    del.mockResolvedValue({ success: false });
+    const user = await openDetails(7003);
+
+    await confirmUnsend(user, "OK");
+    expect(await within(detailsPanel()).findByText(/OnlyFans did not confirm the unsend/)).toBeInTheDocument();
+    expect(within(detailsPanel()).getByRole("button", { name: "Unsend" })).toBeEnabled();
   });
 });
 

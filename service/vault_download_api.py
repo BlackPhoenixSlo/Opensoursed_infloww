@@ -6,10 +6,10 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
-from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlsplit
 
+import anyio
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
@@ -21,6 +21,7 @@ import of_pacing
 import proxies as proxy_registry
 import vault_stills
 from auth import assert_account_owned
+from cut_short import mark_cut
 from chatters import allowed_folder_ids_for_chatter
 from db.engine import get_session
 from db.models import VaultItem
@@ -33,7 +34,6 @@ log = logging.getLogger("of-relay.vault_download")
 router = APIRouter()
 
 CHUNK = 256 * 1024
-CUT_SHORT: ContextVar[dict | None] = ContextVar("vault_download_cut_short", default=None)
 # Under the 60 s proxy_read_timeout common in front of the app, so the browser gets our clean 503, never the proxy's 504.
 SLOT_WAIT_S = 45.0
 SEND_IDLE_S = 120.0
@@ -231,29 +231,29 @@ async def download(
                 out["status"] = "upstream_cut"
             log.warning("vault_download upstream cut account=%s media=%s after=%s: %s",
                         account_id, media_id, out["sent"], str(e)[:160])
-            if "Content-Length" not in headers:
-                mark = CUT_SHORT.get()
-                if mark is not None:
-                    mark["cut"] = True
+            mark_cut(headers)
         finally:
             await release()
 
-    return _SlotStream(body(), release, media_type=resp_ct, headers=headers)
+    return ClosingStream(body(), release, idle_s=SEND_IDLE_S, media_type=resp_ct, headers=headers)
 
 
-# Release in __call__ too: if the client disconnects before the body starts, its finally never runs and leaks a slot.
-class _SlotStream(StreamingResponse):
+# Close in __call__ too: if the client disconnects before the body starts, its finally never runs and leaks the upstream.
+class ClosingStream(StreamingResponse):
 
-    def __init__(self, content: Any, release: Callable[[], Awaitable[None]], **kw: Any) -> None:
+    def __init__(self, content: Any, close: Callable[[], Awaitable[None]], *, idle_s: float | None = None,
+                 deadline_s: float | None = None, **kw: Any) -> None:
         super().__init__(content, **kw)
-        self._release = release
+        self._closer, self._idle_s, self._deadline_s = close, idle_s, deadline_s
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         async def bounded_send(message: Any) -> None:
-            async with asyncio.timeout(SEND_IDLE_S):
+            async with asyncio.timeout(self._idle_s):
                 await send(message)
         try:
-            await super().__call__(scope, receive, bounded_send)
+            async with asyncio.timeout(self._deadline_s):
+                await super().__call__(scope, receive, bounded_send)
         finally:
-            await self._release()
+            with anyio.CancelScope(shield=True):
+                await self._closer()
             await self.body_iterator.aclose()

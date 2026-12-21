@@ -12,7 +12,7 @@ export type UploadRow = { key: string; name: string; status: "uploading" | "done
 export interface VaultWrites {
   folder: FanId | null;
   selecting: boolean;
-  picked: number[];
+  picked: FanId[];
   dialog: FolderDialog | null;
   name: string;
   target: FanId | null;
@@ -24,7 +24,7 @@ export interface VaultWrites {
 export type VaultWritesAction =
   | { type: "folder"; id: FanId | null }
   | { type: "selecting"; on: boolean }
-  | { type: "toggle"; id: number }
+  | { type: "toggle"; id: FanId }
   | { type: "create" }
   | { type: "rename"; id: FanId; was: string }
   | { type: "addTo" }
@@ -35,6 +35,7 @@ export type VaultWritesAction =
   | { type: "done"; note: string | null }
   | { type: "deleted"; id: FanId; note: string }
   | { type: "moved"; note: string }
+  | { type: "kept"; picked: FanId[]; note: string }
   | { type: "note"; note: string }
   | { type: "uploadStart"; rows: { key: string; name: string }[] }
   | { type: "uploadDone"; key: string }
@@ -84,6 +85,8 @@ export function vaultWrites(state: VaultWrites, action: VaultWritesAction): Vaul
       };
     case "moved":
       return { ...state, ...closed, selecting: false, picked: [], note: action.note };
+    case "kept":
+      return { ...state, ...closed, selecting: true, picked: action.picked, note: action.note };
     case "note":
       return { ...state, note: action.note };
     case "uploadStart": {
@@ -119,7 +122,7 @@ export function buildNameWrite(s: VaultWrites, folders: readonly Named[]): Folde
   return s.dialog.kind === "create" ? { kind: "create", name } : { kind: "rename", id: s.dialog.id, name };
 }
 
-export type MediaWrite = { listId: FanId; mediaIds: number[] };
+export type MediaWrite = { listId: FanId; mediaIds: FanId[] };
 
 export const canSubmitAdd = (s: VaultWrites): boolean =>
   s.dialog?.kind === "add" && s.target !== null && s.picked.length > 0 && !sameUserId(s.target, s.folder);
@@ -132,9 +135,37 @@ export const canRemove = (s: VaultWrites): boolean => s.folder !== null && s.pic
 export const buildRemovePayload = (s: VaultWrites): MediaWrite | null =>
   canRemove(s) && s.folder !== null ? { listId: s.folder, mediaIds: [...s.picked] } : null;
 
-export const uploadedIds = (media: readonly { id: number }[][]): number[] => media.flat().map((m) => m.id);
+export const items = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
 
-const items = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
+export type MediaMove = { add: MediaWrite; remove: MediaWrite | null };
+
+export type MoveDone =
+  | { kind: "added"; added?: number }
+  | { kind: "checkFailed"; error: string }
+  | { kind: "checked"; landed: FanId[]; removeError?: string };
+
+export function moveOutcome(x: MediaMove, done: MoveDone, to: string, from: string): VaultWritesAction {
+  const n = x.add.mediaIds.length;
+  const picked = x.remove?.mediaIds ?? x.add.mediaIds;
+  switch (done.kind) {
+    case "added":
+      return { type: "moved", note: addedNote(done.added, n, to) };
+    case "checkFailed":
+      return { type: "kept", picked, note: `Added to "${to}", but couldn't check it, so nothing left "${from}": ${done.error}` };
+    case "checked": {
+      const { landed, removeError } = done;
+      const missed = picked.filter((id) => !landed.some((l) => sameUserId(l, id)));
+      const lost = missed.length ? ` ${items(missed.length)} didn't reach it.` : "";
+      if (removeError !== undefined) {
+        return { type: "kept", picked: landed, note: `Added ${items(landed.length)} to "${to}", but couldn't take them out of "${from}": ${removeError}.${lost}` };
+      }
+      if (missed.length === 0) return { type: "moved", note: `Moved ${items(n)} to "${to}"` };
+      return { type: "kept", picked: missed, note: `Moved ${landed.length} of ${n} to "${to}".${lost} They stay in "${from}".` };
+    }
+  }
+}
+
+export const uploadedIds = (media: readonly { id: number }[][]): number[] => media.flat().map((m) => m.id);
 
 export const addedNote = (added: number | undefined, sent: number, folder: string): string =>
   `Added ${items(typeof added === "number" ? added : sent)} to "${folder}"`;

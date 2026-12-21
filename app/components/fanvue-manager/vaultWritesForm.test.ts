@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import { RelayError } from "@/lib/relay";
 
 import {
-  addedNote, buildAddPayload, buildNameWrite, buildRemovePayload, canRemove, canSubmitAdd, canSubmitName, folderError, uploadedIds,
-  uploading, uploadNote, VAULT_WRITES, vaultWrites, type FolderNameWrite, type MediaWrite, type VaultWrites, type VaultWritesAction,
+  addedNote, buildAddPayload, buildNameWrite, buildRemovePayload, canRemove, canSubmitAdd, canSubmitName, folderError, moveOutcome, uploadedIds,
+  uploading, uploadNote, VAULT_WRITES, vaultWrites, type FolderNameWrite, type MediaMove, type MediaWrite, type MoveDone, type VaultWrites,
+  type VaultWritesAction,
 } from "./vaultWritesForm";
 
 const run = (actions: VaultWritesAction[]) => actions.reduce(vaultWrites, VAULT_WRITES);
@@ -34,6 +35,9 @@ describe("vaultWrites", () => {
       { dialog: { kind: "add" }, target: null, picked: [5] }],
     ["moved closes, leaves select mode and clears picks", [...pick(5), { type: "addTo" }, { type: "target", id: 2 }, { type: "moved", note: "Added" }],
       { dialog: null, selecting: false, picked: [], note: "Added" }],
+    ["kept closes the picker but keeps select mode with only the ids left to act on",
+      [{ type: "folder", id: 1 }, ...pick(5, 6), { type: "addTo" }, { type: "target", id: 2 }, { type: "kept", picked: [6], note: "Moved 1 of 2" }],
+      { dialog: null, target: null, selecting: true, picked: [6], note: "Moved 1 of 2" }],
     ["note leaves an open dialog alone", [{ type: "create" }, edit("A"), { type: "note", note: "Uploaded" }],
       { dialog: { kind: "create" }, name: "A", note: "Uploaded" }],
     ["upload rows settle one by one", [
@@ -110,6 +114,21 @@ describe("notes and errors", () => {
     ["no count falls back to the sent count", undefined, 2, 'Added 2 items to "Gym"'],
   ])("addedNote: %s", (_n, added, sent, want) => {
     expect(addedNote(added, sent, "Gym")).toBe(want);
+  });
+
+  const add = (...ids: number[]): MediaMove => ({ add: { listId: 2, mediaIds: ids }, remove: null });
+  const move = (...ids: number[]): MediaMove => ({ add: { listId: 2, mediaIds: ids }, remove: { listId: 1, mediaIds: ids } });
+  it.each<[string, MediaMove, MoveDone, VaultWritesAction]>([
+    ["add only uses the added count", add(5, 6), { kind: "added", added: 1 }, { type: "moved", note: 'Added 1 item to "Gym"' }],
+    ["all landed and taken out", move(5, 6), { kind: "checked", landed: [5, 6] }, { type: "moved", note: 'Moved 2 items to "Gym"' }],
+    ["some missed the target: they stay picked", move(5, 6), { kind: "checked", landed: [5] },
+      { type: "kept", picked: [6], note: 'Moved 1 of 2 to "Gym". 1 item didn\'t reach it. They stay in "Beach".' }],
+    ["take-out failed: the landed ones stay picked for Remove", move(5, 6), { kind: "checked", landed: [5, 6], removeError: "nope" },
+      { type: "kept", picked: [5, 6], note: 'Added 2 items to "Gym", but couldn\'t take them out of "Beach": nope.' }],
+    ["the landing check failed: nothing taken out", move(5), { kind: "checkFailed", error: "timed out" },
+      { type: "kept", picked: [5], note: 'Added to "Gym", but couldn\'t check it, so nothing left "Beach": timed out' }],
+  ])("moveOutcome: %s", (_n, x, done, want) => {
+    expect(moveOutcome(x, done, "Gym", "Beach")).toEqual(want);
   });
 
   it.each<[string, Parameters<typeof uploadNote>, string]>([

@@ -12,7 +12,7 @@ async function hits(attr: string): Promise<string[]> {
   return r.messages.filter((m) => m.ruleId === "local/data-track-literal").map((m) => m.message);
 }
 
-describe("local/data-track-literal", () => {
+describe("local/data-track-literal", { timeout: 60_000 }, () => {
   it.each([
     ["string literal", 'data-track="send"'],
     ["literal in braces", 'data-track={"send"}'],

@@ -28,7 +28,9 @@ router = APIRouter(prefix="/admin/s4s", tags=["s4s"])
 MAX_MEDIA = 5
 LIVE = ("pending", "skipped", "accepted")
 TERMINAL_POST_JOBS = ("done", "error", "cancelled")
-_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".mov"}
+_EXTS = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
+         ".webp": "image/webp", ".mp4": "video/mp4", ".mov": "video/quicktime"}
+_EXT_OF = {mime: ext for ext, mime in reversed(_EXTS.items())}
 _DEFAULT_EXT = {"photo": ".jpg", "gif": ".mp4", "video": ".mp4"}
 
 _save_locks: dict[str, asyncio.Lock] = {}
@@ -51,8 +53,8 @@ def partner_media_refusal(r: S4SRequest, poster_account_id: str, *,
     if not slot_media_ids(r, poster_account_id):
         return None
     partner = r.from_account_id if poster_account_id == r.to_account_id else r.to_account_id
-    if across := s4s_cells.media_across_cells(poster_account_id, partner):
-        return across
+    if unplaced := s4s_cells.media_unplaced(poster_account_id, partner):
+        return unplaced
     memo = {} if memo is None else memo
     if poster_account_id not in memo:
         memo[poster_account_id] = branch_refusal(poster_account_id, "create_post", "media")
@@ -184,26 +186,40 @@ def _check(account_id: str, vault_ids: list[int]) -> list[dict[str, Any]]:
     return out
 
 
-def fetch_to(account_id: str, vault_id: int, folder: Path) -> Path:
+def _close(r) -> None:
+    try:
+        r.close()
+    except Exception:  # noqa: BLE001 — closing a finished stream must not mask the result
+        pass
+
+
+def open_media(account_id: str, vault_id: int, **get_kw):
     client = ax._make_client(account_id)
     try:
         url, kind = _source(_vault_item(client, vault_id))
     except HTTPException as e:
         raise MediaMissing(vault_id) from e
+    r = client.http.get(url, timeout=client.timeout_s, stream=True, allow_redirects=False, **get_kw)
+    if r.status_code != 200:
+        _close(r)
+        raise RuntimeError(f"OnlyFans media download answered {r.status_code}")
+    return r, url, kind
+
+
+def file_name(vault_id: int, url: str, kind: str) -> str:
     ext = Path(urlparse(url).path).suffix.lower()
-    dest = folder / f"{vault_id}{ext if ext in _EXTS else _DEFAULT_EXT[kind]}"
-    r = client.http.get(url, timeout=client.timeout_s, stream=True, allow_redirects=False)
+    return f"{vault_id}{ext if ext in _EXTS else _DEFAULT_EXT[kind]}"
+
+
+def fetch_to(account_id: str, vault_id: int, folder: Path) -> Path:
+    r, url, kind = open_media(account_id, vault_id)
+    dest = folder / file_name(vault_id, url, kind)
     try:
-        if r.status_code != 200:
-            raise RuntimeError(f"OnlyFans media download answered {r.status_code}")
         with dest.open("wb") as f:
             for chunk in r.iter_content(chunk_size=256 * 1024):
                 f.write(chunk)
     finally:
-        try:
-            r.close()
-        except Exception:  # noqa: BLE001 — closing a finished stream must not mask the result
-            pass
+        _close(r)
     return dest
 
 

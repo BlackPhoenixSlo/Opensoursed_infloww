@@ -175,7 +175,7 @@ export const FANSLY_PAGES = [
   { label: "Bookmarks", href: "/fansly-manager/bookmarks", of: "/of-manager/collections/bookmarks/all" },
   { label: "Messages", href: "/fansly-manager/messages", of: "/of-manager/messages" },
   { label: "Notifications", href: "/fansly-manager/notifications", of: "/of-manager/notifications" },
-  { label: "Creator Dashboard", href: "/fansly-manager/creator", of: "/of-manager/statistics" },
+  { label: "Creator Dashboard", href: "/fansly-manager/creator", of: "/analytics/creator-reports" },
   { label: "Earning Statistics", href: "/fansly-manager/earning-statistics", of: "/analytics/creator-reports" },
   { label: "Profile Statistics", href: "/fansly-manager/statistics", of: "/of-manager/statistics" },
   { label: "Tracking Links", href: "/fansly-manager/tracking-links", of: "/of-manager/statistics" },

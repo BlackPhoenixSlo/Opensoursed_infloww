@@ -25,8 +25,8 @@ from db.models import MASS_RUN_RUNNING, MassBroadcastCache, MassMessageFunnel, M
 from fansly_shim import FanslyShimClient, FanslyUnsupported  # noqa: E402
 from side_effect_gate import classify  # noqa: E402
 from test_fansly_mass_writes import (  # noqa: E402
-    _BROADCAST, _GROUP, _MEMBERSHIP, _ROUTE, FAN, LIST, OTHER_FAN, _bodies, _creator, _fake, _ledger,
-    _mass_runs, _messaged, _on, _post, _posts, _rows, _then, _wire,
+    _BROADCAST, _GROUP, _MEMBERSHIP, _ROUTE, FAN, LIST, OTHER_FAN, _bodies, _cell, _creator, _fake, _ledger,
+    _legacy_front, _mass_runs, _messaged, _on, _op, _post, _posts, _row, _rows, _then, _wire,
 )
 
 _SCHED = "platform_lacks:schedule_mass_message"
@@ -155,7 +155,6 @@ async def case_an_ungranted_two_member_list_schedules_once():
 async def case_schedule_caller_refusals_answer_under_the_schedule_method_with_no_write_or_row():
     padding = (str(900_000_000_000_001_000 + i) for i in range(49))
     for name, members, extra, env, messaged, wire in (
-            ("cell_mode", (FAN,), {}, {"OI_CELL_MAP": "/nonexistent/placement.json"}, False, []),
             ("list_incomplete", (FAN, *padding), {}, {}, False, _MEMBERSHIP),
             ("contact_guard:1", (FAN,), {"exclude_replied_hours": 6}, {}, True, _MEMBERSHIP)):
         aid, fake = await _creator(), _fake(*members)
@@ -387,12 +386,44 @@ async def case_empty_date_cannot_send_immediately():
     assert not fake.calls and not _ledger(aid)
 
 
-async def case_cancel_refuses_in_cells_before_loading_the_client():
+async def case_legacy_front_refuses_schedule_and_cancel_before_loading_the_client():
     aid, fake = await _creator(), _fake(FAN)
     qid = _pending(fake)
-    got = await _cancel(aid, qid, fake, {**_UNGRANTED, "OI_CELL_MAP": "/nonexistent/placement.json"})
-    assert got == (501, "platform_lacks:cancel_scheduled_mass_message:cell_mode", []), got
-    assert not fake.calls
+    with _legacy_front():
+        got = await _post(aid, _ROUTE_AT, fake.client, {}, {"x-op-id": "front"})
+        assert got == (501, f"{_SCHED}:cell_mode", []), got
+        got = await _cancel(aid, qid, fake, {})
+        assert got == (501, "platform_lacks:cancel_scheduled_mass_message:cell_mode", []), got
+    assert not fake.calls and _ledger(aid) == []
+
+
+async def case_cell_mode_schedules_once_through_the_ledger_claim_and_cancels():
+    aid, fake = await _creator(), _fake(FAN)
+    status, out, _ = await _post(aid, _ROUTE_AT, fake.client, _cell(aid), {"x-op-id": "cell-at"})
+    assert status == 200 and _wire(fake) == _SCHEDULED_WIRE, (status, out, fake.calls)
+    assert _row(aid, _op(aid, "manual_mass_schedule", "cell-at")) == ("sent", 1)
+    calls = list(fake.calls)
+    again = await _post(aid, _ROUTE_AT, fake.client, _cell(aid), {"x-op-id": "cell-at"})
+    assert again[:2] == (200, out) and fake.calls == calls and _ledger(aid) == ["sent"], again
+    assert await _cancel(aid, out["id"], fake, _cell(aid)) == (200, {"success": True}, [aid])
+    assert _queued(fake, out["id"]) == [], fake.scheduled_broadcasts
+
+
+async def case_cell_mode_refuses_a_headerless_send_or_schedule_so_a_retry_never_broadcasts_twice():
+    for body in (_ROUTE, _ROUTE_AT):
+        aid, fake = await _creator(), _fake(FAN)
+        for _ in range(2):
+            status, detail, builds = await _post(aid, body, fake.client, _cell(aid))
+            assert (status, detail["error"], builds) == (409, "no_anchor", []), (body, status, detail)
+        assert fake.calls == [] and fake.broadcasts == [] and _ledger(aid) == [], (body, fake.calls)
+
+
+async def case_cell_mode_cancel_without_a_send_permit_refuses_before_loading_the_client():
+    aid, fake = await _creator(), _fake(FAN)
+    qid = _pending(fake)
+    status, detail, builds = await _cancel(aid, qid, fake, _cell(aid, OI_CELL_SEND_PERMIT="/nonexistent/permit.json"))
+    assert (status, detail["error"], builds) == (503, "writes_paused", []), (status, detail)
+    assert fake.calls == [] and len(_queued(fake, qid)) == 1, fake.calls
 
 
 async def case_cancel_a_relay_schedule_even_after_the_list_grows():

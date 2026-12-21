@@ -268,6 +268,19 @@ async def case_revalidate_folder_gate_runs_first():
     assert fake.media == 0, "a denied folder read reached OF"
 
 
+async def case_folder_gate_matches_string_snowflake_ids():
+    album = "900733873764769793"
+
+    class _Fansly(_FakeOF):
+        def vault_lists(self, **_kw):
+            return {"list": [{"id": album, "type": "custom"}, {"id": "900733873764769801", "type": "custom"}],
+                    "hasMore": False}
+
+    with _routes("accGateStr", _Fansly(), allowed={int(album)}):
+        lists = await _lists(revalidate=False, refresh=True)
+    assert [f["id"] for f in lists["list"]] == [album], lists
+
+
 async def case_revalidate_new_ids_drop_the_views_other_offsets():
     os.environ.pop("VAULT_PICKER_REVALIDATE_S", None)
     aid = "accRvView"

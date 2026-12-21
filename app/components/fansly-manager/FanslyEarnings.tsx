@@ -22,21 +22,28 @@ function dayOffset(days: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export function FanslyEarnings({ accountId }: { accountId: string }) {
-  const [range, setRange] = useState(() => ({ from: dayOffset(29), to: dayOffset(0) }));
-  const ready = !!range.from && !!range.to;
+export const last30Days = () => ({ from: dayOffset(29), to: dayOffset(0) });
+
+export function useFanslyRevenue(accountId: string, range: { from: string; to: string }) {
   const q = useQuery<{ rows: KindRow[] }>({
     queryKey: ["fansly-manager", "earnings", accountId, range.from, range.to],
     queryFn: () => {
       const qs = new URLSearchParams({ account_id: accountId, from: range.from, to: range.to, group_by: "kind" });
       return relay.get(`/admin/stats/revenue?${qs.toString()}`);
     },
-    enabled: ready,
+    enabled: !!range.from && !!range.to,
     staleTime: 30_000,
   });
   const rows = q.data?.rows ?? [];
   const total = rows.reduce((s, r) => s + (r.total_cents ?? 0), 0);
   const count = rows.reduce((s, r) => s + (r.count ?? 0), 0);
+  return { q, rows, total, count };
+}
+
+export function FanslyEarnings({ accountId }: { accountId: string }) {
+  const [range, setRange] = useState(last30Days);
+  const ready = !!range.from && !!range.to;
+  const { q, rows, total, count } = useFanslyRevenue(accountId, range);
 
   return (
     <IfBody>

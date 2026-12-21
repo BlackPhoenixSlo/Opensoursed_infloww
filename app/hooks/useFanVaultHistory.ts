@@ -14,6 +14,7 @@ export interface FanVaultEntry {
   was_purchased: boolean;
   last_purchase_at: string | null;
   total_paid_cents: number;
+  last_message_id?: string | null;
   currency?: string | null;
 }
 

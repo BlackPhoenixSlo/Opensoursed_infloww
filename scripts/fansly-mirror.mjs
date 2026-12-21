@@ -26,7 +26,17 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MANAGER = "/fansly-manager";
 const SECTIONS = ["home", "profile", "vault", "messages", "creator", "statistics", "tracking-links", "subscriptions", "bookmarks", "settings", "scheduled", "lists", "notifications"];
 const SECTION_INDEX = { statistics: "overview", settings: "account" };
-const BUILT_PATHS = new Set(["/fansly-manager/scheduled", "/fansly-manager/lists", "/fansly-manager/notifications", "/fansly-manager/earning-statistics"]);
+const BUILT_PATHS = new Set([
+  "/fansly-manager/scheduled",
+  "/fansly-manager/lists",
+  "/fansly-manager/notifications",
+  "/fansly-manager/earning-statistics",
+  "/fansly-manager/home",
+  "/fansly-manager/profile",
+  "/fansly-manager/vault",
+  "/fansly-manager/messages",
+  "/fansly-manager/creator",
+]);
 class MirrorFail extends Error {}
 const fail = (msg) => {
   console.error(`fansly-mirror: ${msg}`);

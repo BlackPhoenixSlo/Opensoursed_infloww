@@ -49,6 +49,7 @@ def case_stored_roles_gain_fansly_and_privacy_pages_of_their_onlyfans_pages_once
             "/fansly-manager/messages": True,
             "/fansly-manager/subscriptions": True,
             "/fansly-manager/lists": True,
+            "/fansly-manager/creator": True,
             "/fansly-manager/earning-statistics": True,
             "/privacy-manager/chat": True,
             "/privacy-manager/colecoes": True,
@@ -61,6 +62,23 @@ def case_stored_roles_gain_fansly_and_privacy_pages_of_their_onlyfans_pages_once
     fx.store_blob(IDS["agency_b_owner"], "roles", {"roles": [_stored("late", {"/of-manager/vault": True})]})
     assert asyncio.run(settings_api.migrate_fansly_privacy_pages_once()) == 0
     assert _roles_blob("agency_b_owner")["roles"][0]["permissions"] == {"/of-manager/vault": True}
+
+
+def case_stored_roles_hold_creator_dashboard_by_creator_reports_not_statistics_once():
+    fx.store_blob(IDS["agency_a_owner"], "roles", {"roles": [
+        _stored("stats-only", {"/of-manager/statistics": True, "/fansly-manager/creator": True}),
+        _stored("reports-only", {"/analytics/creator-reports": True}),
+        _stored("neither", {"/of-manager/messages": True}),
+    ]})
+    assert asyncio.run(settings_api.migrate_fansly_creator_page_once()) == 2
+    perms = {r["id"]: r["permissions"] for r in _roles_blob("agency_a_owner")["roles"]}
+    assert perms == {
+        "stats-only": {"/of-manager/statistics": True, "/fansly-manager/creator": False},
+        "reports-only": {"/analytics/creator-reports": True, "/fansly-manager/creator": True},
+        "neither": {"/of-manager/messages": True},
+    }, perms
+    fx.store_blob(IDS["agency_a_owner"], "roles", {"roles": [_stored("late", {"/analytics/creator-reports": True})]})
+    assert asyncio.run(settings_api.migrate_fansly_creator_page_once()) == 0
 
 
 def case_built_in_roles_and_presets_hold_fansly_and_privacy_pages_matching_onlyfans():

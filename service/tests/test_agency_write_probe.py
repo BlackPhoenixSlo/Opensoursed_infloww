@@ -248,6 +248,7 @@ def _ticks() -> dict:
         "boot:bookmarks-page": settings_api.migrate_bookmarks_page_once,
         "boot:fanvue-pages": settings_api.migrate_fanvue_pages_once,
         "boot:fansly-privacy-pages": settings_api.migrate_fansly_privacy_pages_once,
+        "boot:fansly-creator-page": settings_api.migrate_fansly_creator_page_once,
         "boot:ultra-recover": ultra_run.recover,
     }
 

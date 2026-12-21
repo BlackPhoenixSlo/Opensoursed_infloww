@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import os
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Header
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import and_, or_, select, text, update
+from starlette.concurrency import iterate_in_threadpool
 
 import cell_mode
 import send_ops
@@ -24,6 +27,10 @@ cell_router = APIRouter()
 SYNC = "/fleet/s4s/sync"
 CLAIM = "/fleet/s4s/claim"
 STILL_AUD = "s4s-still"
+MEDIA_AUD = "s4s-media"
+MEDIA_CHUNK = 256 * 1024
+MEDIA_TIMEOUT_S = 60.0
+MEDIA_MAX_S = 2 * 3600.0
 TICK_S = 3.0
 IDLE_TICK_S = 30.0
 CALL_TIMEOUT_S = 10.0
@@ -36,7 +43,7 @@ PROFILE_FIELDS = ("opted_in", "discovery_visible", "daily_limit", "display_name"
 SLOT_FIELDS = ("status", "reason", "of_post_id", "posted_at", "remove_at")
 # A Cell's report only moves Control's order forward; canceled and failed are both final.
 _RANK = {"scheduled": 0, "posting": 1, "posted": 2, "canceled": 3, "failed": 3}
-ACROSS_CELLS = "S4S media cannot go between Creators on different Cells yet"
+UNPLACED = "S4S media needs both Creators placed on a Cell"
 
 
 def data_cell() -> bool:
@@ -74,11 +81,11 @@ def cell_of(account_id: str) -> str | None:
     return next((c for k, c in keys.items() if k.partition(":")[2] == account_id), None)
 
 
-def media_across_cells(poster: str, partner: str) -> str | None:
+def media_unplaced(poster: str, partner: str) -> str | None:
     if not control():
         return None
     a, b = cell_of(poster), cell_of(partner)
-    return ACROSS_CELLS if a is None or a != b else None
+    return UNPLACED if a is None or b is None else None
 
 
 async def _stub_accounts(s, ids) -> None:
@@ -260,6 +267,46 @@ async def claim(account_id: str, slot_id: int) -> str | None:
     if reason == "not_placed":
         raise ControlDown(reason)
     return reason
+
+
+async def media_from_control(slot_id: int, vault_media_id: int, folder: Path) -> Path:
+    from public_links import _media_client
+    from s4s_media import _EXT_OF, MediaMissing
+    if not os.environ.get("OI_CELL_CONTROL_URL"):
+        raise ControlDown("OI_CELL_CONTROL_URL unset")
+    client = _media_client()
+    req = client.build_request("GET", _url(f"/fleet/s4s/slots/{slot_id}/media/{vault_media_id}"),
+                               timeout=MEDIA_TIMEOUT_S, headers={**_headers(), "Accept-Encoding": "identity"})
+    dest: Path | None = None
+    try:
+        async with asyncio.timeout(MEDIA_MAX_S):
+            r = await client.send(req, stream=True)
+            try:
+                if r.status_code == 404:
+                    raise MediaMissing(vault_media_id)
+                if r.status_code != 200:
+                    raise ControlDown(f"HTTP {r.status_code}")
+                ct = r.headers.get("content-type", "").partition(";")[0].strip().lower()
+                ext = _EXT_OF.get(ct)
+                if ext is None:
+                    raise ControlDown(f"not media: {ct or 'no content type'}")
+                want = _exact_length(r.headers.get("content-length"), r.headers.get("content-encoding"))
+                dest, got = folder / f"{vault_media_id}{ext}", 0
+                with dest.open("wb") as f:
+                    async for chunk in r.aiter_bytes(MEDIA_CHUNK):
+                        await asyncio.to_thread(f.write, chunk)
+                        got += len(chunk)
+                if not got:
+                    raise ControlDown("empty media body")
+                if "Content-Length" in want and got != int(want["Content-Length"]):
+                    raise ControlDown(f"media cut short at {got} of {want['Content-Length']} bytes")
+            finally:
+                await r.aclose()
+    except BaseException:
+        if dest is not None:
+            dest.unlink(missing_ok=True)
+        raise
+    return dest
 
 
 
@@ -493,3 +540,104 @@ async def still_here(account_id: str, vault_media_id: int, authorization: Annota
     if still is None:
         return JSONResponse({"detail": "media not found"}, status_code=404)
     return Response(content=still[0], media_type=still[1])
+
+
+def _of_transient(cause: BaseException | None) -> bool:
+    from of_client import OFAPIError
+    if not isinstance(cause, OFAPIError):
+        return False
+    status = getattr(cause.response, "status_code", None)
+    return status is None or status == 429 or status >= 500
+
+
+def _exact_length(length: str | None, encoding: str | None) -> dict[str, str]:
+    return {"Content-Length": length} if length and (encoding or "identity").lower() == "identity" else {}
+
+
+async def _cut_marked(chunks, headers: dict[str, str], what: str):
+    from cut_short import mark_cut
+    try:
+        async for chunk in chunks:
+            yield chunk
+    except Exception:  # noqa: BLE001
+        log.warning("s4s_cells: media %s cut mid-stream", what, exc_info=True)
+        mark_cut(headers)
+
+
+def _streamed(chunks, close, headers: dict[str, str], content_type: str | None, what: str):
+    from vault_download_api import ClosingStream
+    return ClosingStream(_cut_marked(chunks, headers, what), close, deadline_s=MEDIA_MAX_S, headers=headers,
+                         media_type=content_type or "application/octet-stream")
+
+
+@cell_router.get("/fleet/s4s/media/{account_id}/{vault_media_id}")
+async def media_here(account_id: str, vault_media_id: int, authorization: Annotated[str | None, Header()] = None):
+    import actor_token
+    import s4s_media
+    if not actor_token.call_ok(authorization, MEDIA_AUD):
+        return JSONResponse({"detail": "forbidden"}, status_code=403)
+    from s4s_requests_api import _linked
+    if account_id not in cell_mode.owned_ids():
+        return JSONResponse({"detail": {"error": "not_owner"}}, status_code=409)
+    async with get_session() as s:
+        opted = await s.scalar(select(S4SProfile.opted_in).where(S4SProfile.account_id == account_id))
+        if not opted or account_id not in await _linked(s, {account_id}):
+            return JSONResponse({"detail": {"error": "partner_opted_out"}}, status_code=409)
+    try:
+        r, url, kind = await asyncio.to_thread(s4s_media.open_media, account_id, vault_media_id,
+                                               accept_encoding="identity")
+    except s4s_media.MediaMissing as e:
+        if not _of_transient(e.__cause__):
+            return JSONResponse({"detail": "media not found"}, status_code=404)
+        log.warning("s4s_cells: media %s/%s lookup failed", account_id, vault_media_id, exc_info=True)
+        return JSONResponse({"detail": "media unavailable"}, status_code=502)
+    except Exception:  # noqa: BLE001
+        log.warning("s4s_cells: media %s/%s could not be read", account_id, vault_media_id, exc_info=True)
+        return JSONResponse({"detail": "media unavailable"}, status_code=502)
+    headers = _exact_length(r.headers.get("Content-Length"), r.headers.get("Content-Encoding"))
+    return _streamed(iterate_in_threadpool(r.iter_content(chunk_size=MEDIA_CHUNK)),
+                     functools.partial(asyncio.to_thread, s4s_media._close, r), headers,
+                     s4s_media._EXTS[Path(s4s_media.file_name(vault_media_id, url, kind)).suffix],
+                     f"{account_id}/{vault_media_id}")
+
+
+@router.get("/fleet/s4s/slots/{slot_id}/media/{vault_media_id}")
+async def relay_media(slot_id: int, vault_media_id: int, authorization: Annotated[str | None, Header()] = None):
+    import httpx
+
+    from public_links import stream_cell
+    from s4s_media import MediaMissing, slot_vault_ids
+    cell = _cell_or_403(authorization)
+    if isinstance(cell, JSONResponse):
+        return cell
+    try:
+        placed = _placed(cell)
+    except (KeyError, OSError, ValueError, AttributeError, TypeError):
+        return JSONResponse({"detail": {"error": "placement_unavailable"}}, status_code=503)
+    async with get_session() as s:
+        slot = await s.get(S4SSlot, slot_id)
+        if slot is None or slot.poster_account_id not in placed:
+            return JSONResponse({"detail": {"error": "not_placed"}}, status_code=404)
+        try:
+            ids = await slot_vault_ids(s, slot) if slot.status == "posting" else []
+        except MediaMissing:
+            ids = []
+        partner = slot.partner_account_id
+    if vault_media_id not in ids:
+        return JSONResponse({"detail": "media not found"}, status_code=404)
+    owner = cell_of(partner)
+    try:
+        if owner is None:
+            raise KeyError(partner)
+        r = await stream_cell(owner, MEDIA_AUD, f"/fleet/s4s/media/{partner}/{vault_media_id}", MEDIA_TIMEOUT_S)
+    except (httpx.HTTPError, KeyError, OSError, ValueError, TypeError):
+        log.warning("Cells: S4S media %s/%s: owner Cell %s unreachable", partner, vault_media_id, owner,
+                    exc_info=True)
+        return JSONResponse({"detail": "owner cell unavailable"}, status_code=502)
+    if r.status_code != 200:
+        await r.aclose()
+        return JSONResponse({"detail": "media not found" if r.status_code == 404 else "owner cell unavailable"},
+                            status_code=404 if r.status_code == 404 else 502)
+    headers = _exact_length(r.headers.get("content-length"), r.headers.get("content-encoding"))
+    return _streamed(r.aiter_bytes(MEDIA_CHUNK), r.aclose, headers, r.headers.get("content-type"),
+                     f"{partner}/{vault_media_id}")

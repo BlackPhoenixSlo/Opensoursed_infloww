@@ -133,9 +133,16 @@ unsend_messages, ppv_send, tip_request, and others). `tip_reward.py` was deleted
 **UI routes:**
 
 - "My Automations" (ours): `/growth/auto-post`, `/growth/auto-story`, `/growth/auto-reply` (`nav.ts` "My Automations" group).
-- Growth: `/growth/smart-messages`, which holds the Automated Messages tab (Nudge, Delayed welcome, Purchased
-  triggers) and Mass messages with the auto-unsend card; `/growth/smart-lists`; `/growth/auto-follow`; plus vault-pro,
+- Growth: `/growth/smart-messages`, which holds the Automated Messages tab (Nudge, Delayed welcome, Purchased,
+  Nearing expiry, Expired, Resubscribe and Birthday triggers) and Mass messages with the auto-unsend card; `/growth/smart-lists`; `/growth/auto-follow`; plus vault-pro,
   scripts, profile-promotion, free-trial-links and tracking-links.
+  The Nearing expiry, Expired, Resubscribe and Birthday triggers send through `service/automations/lifecycle_messages.py`
+  (`sweep` and its four `@register` kinds: `expiry_message`, `expired_message`, `resubscribe_message`,
+  `birthday_message`), run by the automation loop every 30 min once a Creator turns one on; config
+  `GET/PUT /admin/lifecycle-message-config` (`service/lifecycle_message_config_api.py`); UI cards `SM_TRIGGERS`
+  (`app/components/growth/smartMessagesControls.ts`) open `LifecycleMessageEditor` (`AutomatedMessagesTab.tsx`).
+  Off per Creator until an operator writes the text and turns it on, like Purchased. Tests:
+  `service/tests/test_lifecycle_messages.py`.
 
 **Tests run today, all passing:**
 
@@ -150,8 +157,8 @@ unsend_messages, ppv_send, tip_request, and others). `tip_reward.py` was deleted
   - Filters #30-33 and the Scheduled/Completed statuses.
   - The Actions and End-date cells on the trigger rows.
   - "Start from scratch".
-  - The triggers **Nearing expiry, Expired, Resubscribe, Birthday and Not Purchased have no sender**. Only Nudge,
-    Delayed welcome and Purchased are wired.
+  - Not Purchased (#123) has no sender by design: Infloww's rules enum (`SmartMessageAutoRulesType`) has no rule for it,
+    so its card is `null` in `SM_TRIGGERS`.
 - Vault Pro §3.5.4, Scripts §3.5.5 and Tracking links §3.5.8 have many unwired controls.
 - Profile promotion §3.5.6 and Free trial links §3.5.7 are **blocked** on an unknown OF request body; they need a
   live capture.

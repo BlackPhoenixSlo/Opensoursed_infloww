@@ -1,8 +1,15 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { focusManager, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect, useSyncExternalStore } from "react";
 
+import { MASS_PLACEHOLDER_MIN } from "@/hooks/useChatMessages";
 import { freshestFirst } from "@/hooks/useFanSpend";
+import { chatDetailQuery } from "@/lib/chatDetailQuery";
 import { sameUserId, type FanId } from "@/lib/fanId";
-import type { OFChatItem } from "@/lib/relay";
+import { parseUtc } from "@/lib/format";
+import type { OFChatItem, OFMessage } from "@/lib/relay";
+
+import { resolveSide } from "./messageListParts";
+import { newestReadPointer } from "./MessageList";
 
 type Page = { rows: OFChatItem[]; hasMore: boolean; askedSeq?: number; askedAt?: number };
 type Infinite = { pages: Page[]; pageParams: unknown[] };
@@ -90,4 +97,77 @@ export function sameChatSurfaceRow(
     if (a.lastMessage?.isFree !== b.lastMessage?.isFree) return false;
   }
   return true;
+}
+
+const SEEN_POLL_STOP_MS = 30 * 60_000;
+const SEEN_POLL_STEPS: readonly (readonly [untilMs: number, everyMs: number])[] = [
+  [6 * 60_000, 30_000],
+  [10 * 60_000, 60_000],
+  [20 * 60_000, 120_000],
+  [SEEN_POLL_STOP_MS, 300_000],
+];
+
+export function seenPollDelay(s: {
+  visible: boolean;
+  outgoingId: number | null;
+  readPointer: number | null;
+  ageMs: number;
+}): number | null {
+  if (!s.visible || s.outgoingId == null) return null;
+  if (s.readPointer != null && s.readPointer >= s.outgoingId) return null;
+  const step = SEEN_POLL_STEPS.find(([untilMs]) => s.ageMs < untilMs);
+  return step && s.ageMs + step[1] <= SEEN_POLL_STOP_MS ? step[1] : null;
+}
+
+export type OutgoingRef = { id: number; at: number };
+
+export function newestOutgoing(messages: readonly OFMessage[], ownerUserId: FanId | null): OutgoingRef | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (resolveSide(m, ownerUserId) !== "right") continue;
+    const id = typeof m.id === "number" ? m.id : Number(m.id);
+    if (!Number.isFinite(id) || id <= 0 || id >= MASS_PLACEHOLDER_MIN) continue;
+    const at = parseUtc(m.createdAt)?.getTime();
+    return at == null ? null : { id, at };
+  }
+  return null;
+}
+
+const subscribeFocus = (cb: () => void) => focusManager.subscribe(cb);
+const isFocused = () => focusManager.isFocused();
+
+function readPointerOf(row: OFChatItem | undefined): number | null {
+  const id = Number(row?.lastReadMessageId);
+  return Number.isFinite(id) && id > 0 ? id : null;
+}
+
+export function useSeenPointerPoll(
+  accountId: string | null,
+  fanId: FanId | null,
+  outgoing: OutgoingRef | null,
+  readPointer: number | null,
+  enabled = true,
+): number | null {
+  const qc = useQueryClient();
+  const visible = useSyncExternalStore(subscribeFocus, isFocused, () => true);
+  const pollable = outgoing != null && !(readPointer != null && readPointer >= outgoing.id)
+    && Date.now() - outgoing.at < SEEN_POLL_STOP_MS;
+  const on = enabled && !!accountId && fanId != null && pollable;
+  const { data } = useQuery({
+    ...chatDetailQuery(accountId ?? "", fanId ?? ""),
+    enabled: on,
+    // eslint-disable-next-line local/no-fixed-polling -- no fan-read event exists; age-timed, stops once Seen or at 30 min
+    refetchInterval: (q) => (on && outgoing ? seenPollDelay({
+      visible,
+      outgoingId: outgoing.id,
+      readPointer: newestReadPointer(readPointer, readPointerOf(q.state.data)),
+      ageMs: Date.now() - outgoing.at,
+    }) : null) ?? false,
+  });
+
+  useEffect(() => {
+    if (on && !visible) void qc.cancelQueries({ queryKey: chatDetailQuery(accountId ?? "", fanId ?? "").queryKey, exact: true });
+  }, [on, visible, qc, accountId, fanId]);
+
+  return newestReadPointer(readPointer, enabled ? readPointerOf(data) : null);
 }

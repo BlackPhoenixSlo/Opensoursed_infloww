@@ -16,7 +16,7 @@ async function hits(body: string): Promise<string[]> {
 
 const R = "// eslint-disable-next-line local/no-fixed-polling";
 
-describe("local/no-fixed-polling", () => {
+describe("local/no-fixed-polling", { timeout: 60_000 }, () => {
   it.each([
     ["ssePoll call", "    refetchInterval: ssePoll(5 * 60_000, 60_000),"],
     ["ssePoll or off", "    refetchInterval: MS > 0 ? ssePoll(5 * 60_000, 60_000) : false,"],

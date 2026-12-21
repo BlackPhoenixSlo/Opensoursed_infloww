@@ -218,8 +218,8 @@ async def send_request(request: Request) -> dict[str, Any]:
             raise HTTPException(status_code=refusal.status, detail=refusal.detail)
         assert from_p is not None and from_caption is not None and to_caption is not None
         from_media, to_media = await snapshot(s, from_id), await snapshot(s, to_p.account_id)
-        if (from_media or to_media) and (across := s4s_cells.media_across_cells(from_id, to_p.account_id)):
-            raise HTTPException(status_code=501, detail=across)
+        if (from_media or to_media) and (unplaced := s4s_cells.media_unplaced(from_id, to_p.account_id)):
+            raise HTTPException(status_code=409, detail=unplaced)
         row = S4SRequest(
             from_account_id=from_id, to_account_id=to_p.account_id, slot_at=slot_at,
             from_caption=from_caption, to_caption=to_caption,
