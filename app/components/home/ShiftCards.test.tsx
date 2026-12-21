@@ -334,6 +334,7 @@ describe("Scheduled shifts, for an owner", () => {
     expect(await screen.findByText("Wednesday, 14.10.2026")).toBeInTheDocument();
     expect(screen.getAllByText("15:00-19:00")).toHaveLength(1);
     expect(screen.getAllByTitle("Jane Lee")).toHaveLength(2);
+    expect(screen.getAllByTitle("Jane Lee")[0]).toHaveClass("text-accent-fg");
     expect(screen.getAllByTitle("John Smith")).toHaveLength(2);
     const url = fetchMock.mock.calls.map(([u]) => String(u)).find((u) => u.startsWith("/admin/shifts?"))!;
     expect(new URL(url, "http://localhost").searchParams.get("to")).toBe("2026-10-21T00:00:00.000Z");

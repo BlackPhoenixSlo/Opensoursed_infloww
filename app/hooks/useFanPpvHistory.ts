@@ -9,7 +9,7 @@ import { type FanId } from "@/lib/fanId";
 
 export interface PpvHistoryItem {
   transaction_id: number;
-  message_id: number | null;
+  message_id: FanId | null;
   price_cents: number;
   net_cents: number | null;
   fee_cents: number | null;

@@ -5,6 +5,7 @@ import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 import { type FanInsights } from "@/hooks/useFanInsights";
 import { type PpvHistoryItem, type PpvHistoryResp, type SpendEvent } from "@/hooks/useFanPpvHistory";
 import { type VaultMedia } from "@/lib/relay";
+import { type FanId } from "@/lib/fanId";
 import { vaultFilesFromChat } from "@/lib/vaultFiles";
 import { type PickedTemplate } from "./pickedTemplate";
 
@@ -33,7 +34,7 @@ export interface PpvSaleThumb {
 
 export interface PpvSaleRowData {
   key: string;
-  ofMessageId: number | null;
+  ofMessageId: FanId | null;
   text: string;
   priceCents: number;
   purchasedAt: string | null;
@@ -187,12 +188,12 @@ export function buildSaleRows(
       +new Date(b.purchased_at ?? b.sent_at ?? 0) -
       +new Date(a.purchased_at ?? a.sent_at ?? 0),
   );
-  const mediaById = new Map(media.map((m) => [m.id, m] as const));
+  const mediaById = new Map(media.map((m) => [String(m.id), m] as const));
   const usedMediaIds = new Set<number>();
 
   const directMatches = new Map<number, FanChatMediaItem>();
   for (const it of sortedLedger) {
-    const direct = it.message_id == null ? undefined : mediaById.get(it.message_id);
+    const direct = it.message_id == null ? undefined : mediaById.get(String(it.message_id));
     if (!direct || usedMediaIds.has(direct.id)) continue;
     directMatches.set(it.transaction_id, direct);
     usedMediaIds.add(direct.id);

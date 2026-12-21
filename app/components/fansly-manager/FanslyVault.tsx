@@ -14,15 +14,14 @@ import { ifConfirm } from "@/components/ui/ifConfirm";
 import { EmptyState, IfBody, IfButton, IfModal } from "@/components/ui/infloww";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
-import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
+import { useRevalidateVaultListsOnce, useRevalidateVaultMediaFirstPageOnce, vaultListsQuery, vaultMediaQuery } from "@/hooks/useVaultMedia";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { vaultTileThumb } from "@/lib/mediaUrl";
 import { deniedPage } from "@/lib/navData";
-import { relay, type VaultList, type VaultMediaResp } from "@/lib/relay";
+import { type VaultList } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
 const GRID = "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6";
-const PAGE = 100;
 const VAULT_PRO = "/growth/vault-pro";
 
 export function FanslyVault({ accountId }: { accountId: string }) {
@@ -31,24 +30,14 @@ export function FanslyVault({ accountId }: { accountId: string }) {
   const canWrite = deniedPage(VAULT_PRO, useGrantedPages()) === null;
   const [blurMode] = useBlurMode();
   const blurCls = blurImageClass(blurMode);
-  const lists = useQuery({
-    queryKey: ["fansly-manager", accountId, "vaultLists"],
-    queryFn: () => fetchAllVaultLists({ accountId }, { revalidate: true }),
-  });
-  const media = useInfiniteQuery({
-    queryKey: ["fansly-manager", accountId, "vaultMedia", folder === null ? null : String(folder)],
-    initialPageParam: 0,
-    getNextPageParam: (last: VaultMediaResp, pages) =>
-      last.hasMore && last.list.length > 0 ? pages.reduce((n, p) => n + p.list.length, 0) : undefined,
-    queryFn: ({ pageParam }) => relay.get<VaultMediaResp>(
-      `/api/of/v2/vault/media?limit=${PAGE}&offset=${pageParam}&revalidate=1${folder === null ? "" : `&list_id=${encodeURIComponent(String(folder))}`}`,
-      { accountId },
-    ),
-  });
+  const lists = useQuery(vaultListsQuery(accountId));
+  const media = useInfiniteQuery(vaultMediaQuery({ accountId, listId: folder }));
+  useRevalidateVaultListsOnce(accountId, lists.isSuccess && lists.fetchStatus === "idle");
+  useRevalidateVaultMediaFirstPageOnce(accountId, folder, media.isSuccess && media.fetchStatus === "idle");
   const albums = lists.data?.list ?? [];
   const current = folder === null ? null : albums.find((l) => sameUserId(l.id, folder)) ?? null;
   const nameOf = (id: FanId | null) => albums.find((l) => sameUserId(l.id, id))?.name ?? "the album";
-  const { nameM, delM, moveM, removeM, busy } = useVaultFolderWrites(accountId, "fansly-manager", wd, nameOf);
+  const { nameM, delM, moveM, removeM, busy } = useVaultFolderWrites(accountId, wd, nameOf);
   const own = writable(current);
   const shown = media.data?.pages.flatMap((p) => p.list) ?? [];
 

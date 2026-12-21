@@ -74,6 +74,11 @@ export function vaultFiltersReducer(state: VaultFilterState, action: VaultFilter
   }
 }
 
+export function filtersActive(f: VaultFilterState): boolean {
+  return f.queryInput !== initialFilters.queryInput || f.listId !== initialFilters.listId
+    || f.sort !== initialFilters.sort || f.lengthRange !== initialFilters.lengthRange;
+}
+
 export function fetchSort(sort: Sort): "newest" | "oldest" {
   return sort === "oldest" ? "oldest" : "newest";
 }

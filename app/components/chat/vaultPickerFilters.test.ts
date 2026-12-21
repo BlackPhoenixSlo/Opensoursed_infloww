@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  fetchSort, initialFilters, vaultFiltersReducer, type VaultFilterAction, type VaultFilterState,
+  fetchSort, filtersActive, initialFilters, vaultFiltersReducer, type VaultFilterAction, type VaultFilterState,
 } from "./vaultPickerFilters";
 
 const S = (p: Partial<VaultFilterState> = {}): VaultFilterState => ({ ...initialFilters, ...p });
@@ -40,6 +40,21 @@ describe("vaultFiltersReducer", () => {
     const s = S();
     vaultFiltersReducer(s, { type: "setSort", value: "oldest" });
     expect(s).toEqual(initialFilters);
+  });
+});
+
+describe("filtersActive", () => {
+  it.each<[string, Partial<VaultFilterState>, boolean]>([
+    ["defaults", {}, false],
+    ["type only (chips stay outside the panel)", { type: "video" }, false],
+    ["hideSeen only", { hideSeen: true }, false],
+    ["typed search", { queryInput: "beach" }, true],
+    ["folder", { listId: 4 }, true],
+    ["stats sort", { sort: "sent" }, true],
+    ["oldest", { sort: "oldest" }, true],
+    ["length", { lengthRange: "over-5" }, true],
+  ])("%s", (_, p, want) => {
+    expect(filtersActive(S(p))).toBe(want);
   });
 });
 

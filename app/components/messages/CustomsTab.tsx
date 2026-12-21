@@ -331,7 +331,7 @@ export default function CustomsTab() {
       const res = await acrossCellsPartial<CustomsResp<CustomRow, UntrackedRow>>("/admin/customs", mergeCustoms);
       dispatch({ type: "loadOk", seq, rows: res.customs || [], untracked: res.untracked || [], failedCells: res.failedCells });
     } catch (e) {
-      dispatch({ type: "loadErr", err: e instanceof Error ? e.message : "failed to load" });
+      dispatch({ type: "loadErr", seq, err: e instanceof Error ? e.message : "failed to load" });
     }
   }, []);
 

@@ -150,9 +150,8 @@ export function useSeenPointerPoll(
 ): number | null {
   const qc = useQueryClient();
   const visible = useSyncExternalStore(subscribeFocus, isFocused, () => true);
-  const pollable = outgoing != null && !(readPointer != null && readPointer >= outgoing.id)
-    && Date.now() - outgoing.at < SEEN_POLL_STOP_MS;
-  const on = enabled && !!accountId && fanId != null && pollable;
+  const on = enabled && !!accountId && fanId != null && outgoing != null
+    && seenPollDelay({ visible: true, outgoingId: outgoing.id, readPointer, ageMs: Date.now() - outgoing.at }) != null;
   const { data } = useQuery({
     ...chatDetailQuery(accountId ?? "", fanId ?? ""),
     enabled: on,

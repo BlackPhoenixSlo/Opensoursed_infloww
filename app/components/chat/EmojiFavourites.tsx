@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useState } from "react";
 import { Settings } from "lucide-react";
 
 import { FAVOURITES_EVENT, LS_FAVOURITES_KEY, hasSavedFavourites, loadFavourites } from "@/lib/emojiFavourites";
@@ -53,6 +53,10 @@ export function EmojiFavouritesButton({ disabled }: { disabled?: boolean }) {
   const { open, setOpen, rootRef } = usePopover();
   const id = useId();
   const [draft, setDraft] = useState<string[]>([]);
+  const [room, setRoom] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (open) setRoom(Math.max(0, (rootRef.current?.getBoundingClientRect().top ?? 0) - 16));
+  }, [open, rootRef]);
   const popoverMod = useLazyModule(favPopoverMod, open);
   const Popover = popoverMod?.default;
 
@@ -80,7 +84,7 @@ export function EmojiFavouritesButton({ disabled }: { disabled?: boolean }) {
         <Settings aria-hidden className={MP.ours.EmojiFavourites.gearIcon} />
       </button>
       {open && Popover && (
-        <Popover id={id} draft={draft} onToggle={toggle} onClose={() => setOpen(false)} />
+        <Popover id={id} draft={draft} maxHeight={room} onToggle={toggle} onClose={() => setOpen(false)} />
       )}
     </div>
   );

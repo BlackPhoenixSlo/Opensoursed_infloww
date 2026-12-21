@@ -72,11 +72,11 @@ export function FolderCounts({ f }: { f: VaultTypeCounts }) {
   );
 }
 
-function countsText(f: VaultTypeCounts): string {
+function countsText(f: VaultTypeCounts, empty = "empty"): string {
   const parts = ([
     [f.photosCount, "photo"], [f.videosCount, "video"], [f.audiosCount, "audio"], [f.gifsCount, "GIF"],
   ] as const).filter(([n]) => (n ?? 0) > 0).map(([n, w]) => `${n} ${w}${n === 1 || w === "audio" ? "" : "s"}`);
-  return parts.length ? parts.join(" · ") : untypedText(f);
+  return parts.length ? parts.join(" · ") : f.mediaCount ? untypedText(f) : empty;
 }
 
 function untypedText(f: VaultTypeCounts): string {
@@ -257,7 +257,7 @@ function FolderDeleteModal({ onDelete, onCancel }: {
 }
 
 export default function VaultFolderRail({
-  folders, allCounts = null, loading, error, onRetry, selectedId, onSelect, onChanged, onDownloadFolder,
+  folders, allCounts = null, loadedCount, loading, error, onRetry, selectedId, onSelect, onChanged, onDownloadFolder,
   downloadFolderGate,
   standardRows, standardSelected = false,
   selectedSent = null,
@@ -265,6 +265,7 @@ export default function VaultFolderRail({
 }: {
   folders: VaultList[];
   allCounts?: VaultTypeCounts | null;
+  loadedCount?: number;
   loading: boolean;
   error: boolean;
   onRetry: () => void;
@@ -279,6 +280,8 @@ export default function VaultFolderRail({
   cachedCount?: number;
 }) {
   const accountId = useVaultAccountId();
+  const amounts = allCounts ? countsText(allCounts, "0 items") : loadedCount != null ? `${loadedCount} loaded` : "";
+  const allLabel = [cachedCount > 0 ? `${cachedCount} cached` : "", amounts].filter(Boolean).join(" · ");
   const platform = copyPlatformName(useAccountPlatform(accountId));
   const qc = useQueryClient();
   const [customize, dispatchCustomize] = useReducer(customizeReducer, null);
@@ -294,6 +297,12 @@ export default function VaultFolderRail({
   usePortalOwner(sortPanelRef, sortRef, sortOpen);
   const sortStyle = useAnchoredPanel(sortOpen, setSortOpen, sortRef, sortPanelRef, "left", { width: 160, height: 240 });
   const [phoneManage, setPhoneManage] = useState(false);
+  const folderError = (
+    <>
+      <p>Couldn&apos;t load the folders.</p>
+      <button type="button" onClick={onRetry} className="underline text-fg-dim hover:text-fg">Refresh</button>
+    </>
+  );
   const [railSearching, setRailSearching] = useState(false);
   const [railSearch, setRailSearch] = useState("");
   const [nameModal, setNameModal] = useState<{ folder: VaultList | null } | null>(null);
@@ -430,6 +439,9 @@ export default function VaultFolderRail({
           Manage folders
         </button>
       </div>
+      {error && !phoneManage && (
+        <div className="md:hidden shrink-0 px-3 py-2 border-b border-border text-xs text-err flex items-center gap-2">{folderError}</div>
+      )}
       <aside aria-label="Folders" className={cn(RAIL_CLASS, !phoneManage && "hidden md:block")}>
         <button
           type="button"
@@ -437,7 +449,7 @@ export default function VaultFolderRail({
           className={cn(railRowClass(selectedId === null && !standardSelected), "py-2.5 border-border")}
         >
           <div className="text-sm font-medium">All media</div>
-          <div className="text-[11px] text-fg-dim mt-0.5">{[cachedCount > 0 ? `${cachedCount} cached` : "", allCounts ? countsText(allCounts) : ""].filter(Boolean).join(" · ") || "everything"}</div>
+          {allLabel && <div className="text-[11px] text-fg-dim mt-0.5">{allLabel}</div>}
         </button>
         {standardRows}
         <div className="shrink-0 px-3 py-1.5 flex items-center justify-between gap-1 border-b border-border">
@@ -524,10 +536,7 @@ export default function VaultFolderRail({
         {loading ? (
           <div className="px-3 py-3 text-xs text-fg-dim" aria-busy="true">Loading…</div>
         ) : error ? (
-          <div className="px-3 py-3 text-xs text-err space-y-1">
-            <p>Couldn&apos;t load the folders.</p>
-            <button type="button" onClick={onRetry} className="underline text-fg-dim hover:text-fg">Refresh</button>
-          </div>
+          <div className="px-3 py-3 text-xs text-err space-y-1">{folderError}</div>
         ) : displayFolders.length === 0 ? (
           <div className="px-3 py-2 text-[11px] text-fg-dim">{railQuery ? "No matching folders" : "Select media → New folder"}</div>
         ) : (

@@ -198,7 +198,7 @@ describe("Earnings and payouts", () => {
     await openRoute(PAGE);
     expect(await within(tiles()).findByText("$319.82")).toBeInTheDocument();
     expect(screen.getByLabelText("Start date").closest("[data-oi-control]")?.parentElement?.className).toMatch(/max-lg:w-full/);
-    expect(screen.getByRole("radiogroup", { name: "Source" })).toHaveClass("flex-wrap");
+    expect(screen.getByRole("radiogroup", { name: "Source" })).toHaveClass("flex-wrap", "[&>button]:max-sm:px-2.5");
   });
 });
 
@@ -325,8 +325,8 @@ describe("Earnings list", () => {
     stubDesktop(false);
     await openRoute(LIST);
     await screen.findByText("5 of 5 shown");
-    expect(screen.getByRole("radiogroup", { name: "Timeframe" })).toHaveClass("flex-wrap");
-    expect(screen.getByRole("radiogroup", { name: "Type" })).toHaveClass("flex-wrap");
+    expect(screen.getByRole("radiogroup", { name: "Timeframe" })).toHaveClass("flex-wrap", "[&>button]:max-sm:px-2.5");
+    expect(screen.getByRole("radiogroup", { name: "Type" })).toHaveClass("flex-wrap", "[&>button]:max-sm:px-2.5");
   });
 });
 

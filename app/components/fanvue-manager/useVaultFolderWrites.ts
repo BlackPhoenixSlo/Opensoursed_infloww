@@ -1,7 +1,8 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
 
+import { invalidateVaultGrid } from "@/hooks/useVaultCacheRead";
 import { addToOfFolder, createOfFolder, deleteOfFolder, removeFromOfFolder, renameOfFolder } from "@/hooks/useVaultCache";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { relay } from "@/lib/relay";
@@ -30,12 +31,13 @@ export async function albumHas(accountId: string, listId: FanId, ids: readonly F
 }
 
 export function useVaultFolderWrites(
-  accountId: string, scope: string, dispatch: (a: VaultWritesAction) => void, nameOf: (id: FanId | null) => string,
+  accountId: string, dispatch: (a: VaultWritesAction) => void, nameOf: (id: FanId | null) => string,
+  extraKeys: readonly QueryKey[] = [],
 ) {
   const qc = useQueryClient();
   const written = () => {
-    void qc.invalidateQueries({ queryKey: [scope, accountId, "vaultLists"] });
-    void qc.invalidateQueries({ queryKey: [scope, accountId, "vaultMedia"] });
+    void invalidateVaultGrid(qc, accountId);
+    for (const queryKey of extraKeys) void qc.invalidateQueries({ queryKey });
   };
   const nameM = useMutation({
     mutationFn: (x: FolderNameWrite) => (x.kind === "create" ? createOfFolder(accountId, x.name) : renameOfFolder(accountId, x.id, x.name)),

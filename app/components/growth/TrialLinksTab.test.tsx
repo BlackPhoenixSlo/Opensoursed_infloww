@@ -87,6 +87,7 @@ describe("TrialLinksTab on the Tracking links frame", () => {
     expect(createBtn.querySelector("svg")).toBeNull();
     expect(screen.getByRole("button", { name: "Export" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Batch edit" })).toBeTruthy();
+    expect(within(rowOf("Fresh link")).getByRole("button", { name: "Copy link" })).toHaveClass("text-accent");
     const openLink = within(rowOf("Fresh link")).getByRole("link", { name: "Open Fresh link" });
     expect(openLink.getAttribute("href")).toBe("https://of.test/t");
     expect(openLink.getAttribute("target")).toBe("_blank");

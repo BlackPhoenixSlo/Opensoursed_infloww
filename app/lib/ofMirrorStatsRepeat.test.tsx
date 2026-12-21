@@ -54,6 +54,16 @@ describe("useOfStats repeat-open reuse", () => {
     r.unmount();
   };
 
+  it("opening a stats page asks TanStack for no duplicate queries while routes are still unknown", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await mount(new QueryClient({ defaultOptions: { queries: { retry: false } } }), "/of-mirror/pages/statistics/overview/earnings.html");
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes("Duplicate Queries"))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("reopening a stats page 10s later reuses cached queries with 0 new requests", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     await mount(qc, "/of-mirror/pages/statistics/overview/earnings.html");

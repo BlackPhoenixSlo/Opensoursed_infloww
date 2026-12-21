@@ -178,6 +178,14 @@ describe("S4SSchedule", () => {
   it("scrolls the scheduled list and stats panel independently on desktop", () => {
     mount(true);
     expect(screen.getByRole("region", { name: "Scheduled S4S" })).toHaveClass("md:h-full", "md:overflow-y-auto");
-    expect(screen.getByRole("region", { name: "S4S statistics" })).toHaveClass("md:h-full", "md:overflow-y-auto");
+    const stats = screen.getByRole("region", { name: "S4S statistics" });
+    expect(stats).toHaveClass("md:h-full", "md:overflow-y-auto");
+    const caption = within(stats).getByText("Completed Share for Shares");
+    expect(caption).toHaveClass("text-fg-dim");
+    expect(caption.parentElement).toHaveClass(
+      "[html[data-theme=light]_&]:bg-bg-elev-1",
+      "[html[data-theme=light]_&]:border",
+      "[html[data-theme=light]_&]:border-border",
+    );
   });
 });

@@ -12,7 +12,7 @@ import { useAccountConfig, useAccountConfigBusy, useSaveAccountConfig, type Acco
 import { relay } from "@/lib/relay";
 
 import {
-  buildPayload, busyLine, canDraft, dirty, initPersonaDraft, MODEL_NOTES_MAX as NOTES_MAX, personaDraftReducer, requestBody, type PersonaDraftResp,
+  buildPayload, busyLine, dirty, initPersonaDraft, MODEL_NOTES_MAX as NOTES_MAX, personaDraftReducer, requestBody, type PersonaDraftResp,
 } from "./personaDraft";
 
 const NEED_DESCRIBE = "No described images yet. Run Prepare content or the vault describe first.";
@@ -84,7 +84,7 @@ function ModelInfoForm({ accountId, resp, draftFromImages, saveNote }: {
       </p>
       {draftFromImages && (
         <div className="flex flex-wrap items-center gap-3">
-          <IfButton onClick={makeDraft} disabled={!canDraft(draft)}>
+          <IfButton onClick={makeDraft} disabled={drafting}>
             {drafting ? "Making persona…" : "Make persona from the Creator's images"}
           </IfButton>
           {busyText && <span role="status" className="text-[12px] text-muted">{busyText}</span>}

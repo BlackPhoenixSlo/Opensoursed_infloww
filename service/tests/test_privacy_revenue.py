@@ -673,11 +673,11 @@ async def case_an_unattributed_reversal_updates_the_ledger_without_an_event():
     with _linked(aid, first):
         await privacy_revenue.run_one_tick(aid)
     assert [(t.fan_id, t.status) for t in await _rows(aid)] == [(None, "pending")]
-    seq = events.ring_seq()
+    seq = events.ring_mark()[1]
     with _linked(aid, Upstream([dict(_TIP, situation="REVERSED")], rooms=[])):
         await privacy_revenue.run_one_tick(aid)
     assert [(t.fan_id, t.status) for t in await _rows(aid)] == [(None, "refunded")]
-    assert events.ring_seq() == seq
+    assert events.ring_mark()[1] == seq
 
 
 async def case_a_release_flips_pending_to_cleared_without_a_second_row_and_announces_it():

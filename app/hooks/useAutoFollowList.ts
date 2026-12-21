@@ -6,6 +6,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { acrossCellsPartial, type CellPartial } from "@/lib/cellStats";
 import { mergeByAccount } from "@/lib/cellReads";
 import { relay, type RelayContext } from "@/lib/relay";
+import type { FanId } from "@/lib/fanId";
 
 const STATS = "auto-follow-stats";
 const RECORDS = "auto-follow-records";
@@ -23,7 +24,7 @@ export interface AutoFollowStatsRow {
 }
 
 export interface AutoFollowRecord {
-  fan_id: number;
+  fan_id: FanId;
   name: string | null;
   username: string | null;
   avatar_url: string | null;

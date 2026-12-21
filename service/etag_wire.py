@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import gzip
 import hashlib
-import json
 from typing import Any
 
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
+from js_safe_json import js_safe_dumps
 
 MAX_ETAG_BYTES = 2 * 1024 * 1024
 
@@ -60,13 +60,13 @@ def weak_etag(body: bytes, encoding: str = "") -> str:
 
 
 def json_etag_sized(value: Any) -> tuple[str, int]:
-    raw = json.dumps(
+    raw = js_safe_dumps(
         jsonable_encoder(value),
         ensure_ascii=False,
         allow_nan=False,
         indent=None,
         separators=(",", ":"),
-    ).encode("utf-8")
+    )
     return weak_etag(raw), len(raw)
 
 

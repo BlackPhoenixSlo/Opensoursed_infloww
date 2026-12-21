@@ -143,6 +143,10 @@ describe("hub pages", () => {
     const password = screen.getByRole("button", { name: /^Password/ });
     expect(password).toHaveTextContent("PasswordFanvue's official API doesn't offer this");
     expect(password).toHaveAttribute("data-oi-reason", "platform_lacks:account_security");
+    expect(password).toHaveClass("max-sm:flex-col", "max-sm:items-start");
+    const reasonSpan = within(password).getByText("Fanvue's official API doesn't offer this");
+    expect(reasonSpan).toHaveClass("sm:truncate");
+    expect(reasonSpan).not.toHaveClass("truncate");
     expect(screen.queryByText("Cookies")).toBeNull();
   });
 

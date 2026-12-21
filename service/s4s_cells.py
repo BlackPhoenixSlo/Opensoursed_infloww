@@ -475,9 +475,8 @@ async def take_sync(body: Annotated[dict, Body()], authorization: Annotated[str 
     return {"orders": orders, "moved": moved, "refused": refused}
 
 
-async def _partner_reason(s, slot: S4SSlot) -> str | None:
+async def _partner_reason(s, p: str) -> str | None:
     from s4s_requests_api import _linked
-    p = slot.partner_account_id
     opted = (await s.execute(select(S4SProfile.opted_in).where(S4SProfile.account_id == p))).scalar_one_or_none()
     return None if opted and p in await _linked(s, {p}) else "partner_opted_out"
 
@@ -505,7 +504,7 @@ async def take_claim(body: Annotated[dict, Body()], authorization: Annotated[str
             return {"claimed": False, "reason": PUBLICATION_UNCERTAIN}
         if not live_posting():
             return {"claimed": False, "reason": "writes_paused"}
-        if slot.status in ("scheduled", "posting") and (reason := await _partner_reason(s, slot)) is not None:
+        if slot.status in ("scheduled", "posting") and (reason := await _partner_reason(s, slot.partner_account_id)) is not None:
             await move_slot(s, slot, slot.status, {"status": "canceled", "reason": reason}, action="s4s.slot_cancel",
                             audit={"actor": "system", "reason": reason}, agency_user_id=None, employee_id=None)
             await s.refresh(slot)
@@ -576,13 +575,11 @@ async def media_here(account_id: str, vault_media_id: int, authorization: Annota
     import s4s_media
     if not actor_token.call_ok(authorization, MEDIA_AUD):
         return JSONResponse({"detail": "forbidden"}, status_code=403)
-    from s4s_requests_api import _linked
     if account_id not in cell_mode.owned_ids():
         return JSONResponse({"detail": {"error": "not_owner"}}, status_code=409)
     async with get_session() as s:
-        opted = await s.scalar(select(S4SProfile.opted_in).where(S4SProfile.account_id == account_id))
-        if not opted or account_id not in await _linked(s, {account_id}):
-            return JSONResponse({"detail": {"error": "partner_opted_out"}}, status_code=409)
+        if (reason := await _partner_reason(s, account_id)) is not None:
+            return JSONResponse({"detail": {"error": reason}}, status_code=409)
     try:
         r, url, kind = await asyncio.to_thread(s4s_media.open_media, account_id, vault_media_id,
                                                accept_encoding="identity")

@@ -45,7 +45,7 @@ export function tabEmojis({ tab, recents, favourites }: PickerState): readonly s
 export function filterEmojis(search: string): string[] {
   const q = search.trim().toLowerCase();
   if (!q) return [];
-  return ALL_ENTRIES
+  return [...new Set(ALL_ENTRIES
     .filter(([e, kws]) => e.includes(q) || kws.some((k) => k.toLowerCase().includes(q)))
-    .map(([e]) => e);
+    .map(([e]) => e))];
 }

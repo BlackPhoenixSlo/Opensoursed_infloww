@@ -167,7 +167,7 @@ import VaultManagePanel, { FOLDER_LOADING, preloadVaultOverlays } from "./VaultM
 
 const renderPanel = () =>
   renderWithProviders(
-    <VaultDownloadHost><VaultBrowseMemory><VaultManagePanel /></VaultBrowseMemory></VaultDownloadHost>,
+    <VaultDownloadHost><VaultBrowseMemory><VaultManagePanel toolsOpen /></VaultBrowseMemory></VaultDownloadHost>,
   );
 
 beforeAll(async () => {
@@ -454,7 +454,7 @@ describe("search while OF's own search runs", () => {
     expect(await screen.findByText("Searching OnlyFans…")).toBeInTheDocument();
     expect(screen.queryByText("No media matching “leggings”.")).toBeNull();
     h.searchingOf = false;
-    rerender(<VaultDownloadHost><VaultBrowseMemory><VaultManagePanel /></VaultBrowseMemory></VaultDownloadHost>);
+    rerender(<VaultDownloadHost><VaultBrowseMemory><VaultManagePanel toolsOpen /></VaultBrowseMemory></VaultDownloadHost>);
     expect(await screen.findByText("No media matching “leggings”.")).toBeInTheDocument();
     expect(screen.queryByText("Searching OnlyFans…")).toBeNull();
   });
@@ -663,7 +663,7 @@ it("an unrestricted chatter's access loading → all keeps the hook order and sh
   const { rerender } = renderPanel();
   expect(screen.queryByRole("button", { name: "standard:Photos Beach" })).toBeNull();
   h.access = { isLoading: false, isError: false };
-  rerender(<VaultDownloadHost><VaultBrowseMemory><VaultManagePanel /></VaultBrowseMemory></VaultDownloadHost>);
+  rerender(<VaultDownloadHost><VaultBrowseMemory><VaultManagePanel toolsOpen /></VaultBrowseMemory></VaultDownloadHost>);
   expect(screen.getByRole("button", { name: "standard:Photos Beach" })).toBeInTheDocument();
 });
 

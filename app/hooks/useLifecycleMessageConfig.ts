@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SmartExtras } from "@/components/growth/SmartMessageFields";
 import type { LifecycleKind } from "@/lib/platform";
 import { relay, type RelayContext } from "@/lib/relay";
+import type { FanId } from "@/lib/fanId";
 
 const KEY = "lifecycle-message-config";
 const BG_CTX: RelayContext = { priority: "background" };
@@ -39,7 +40,7 @@ interface LifecycleMessageResponse {
 }
 
 export interface LifecycleBuyer {
-  fan_id: number;
+  fan_id: FanId;
   username: string | null;
   name: string | null;
   message: number;

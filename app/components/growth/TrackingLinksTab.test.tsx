@@ -319,7 +319,7 @@ describe("Links list rows from the OnlyFans read", () => {
     expect(cell("Link one", "Subscription CVR").textContent).toBe("12.50%");
     expect(cell("Link one", "Date created").textContent).toMatch(/2026/);
     expect(cell("Link one", "Date created").textContent).not.toMatch(/:/);
-    expect(within(cell("Link one", "Tracking link")).getByRole("button", { name: "Copy link" })).toBeTruthy();
+    expect(within(cell("Link one", "Tracking link")).getByRole("button", { name: "Copy link" })).toHaveClass("text-accent");
   });
 
   it("shows — for CVR when a link has no clicks, and for a missing date", async () => {

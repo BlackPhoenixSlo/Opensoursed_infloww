@@ -36,9 +36,9 @@ function HubItem({ row }: { row: InventoryRow }) {
   if (c.greyed) {
     return (
       <li className="relative flex flex-col">
-        <button type="button" className={`${line} cursor-not-allowed text-fg-dim`} {...c.props}>
+        <button type="button" className={`${line} cursor-not-allowed text-fg-dim max-sm:flex-col max-sm:items-start max-sm:gap-0.5`} {...c.props}>
           <span className="text-fg">{row.title}</span>
-          <span className="truncate text-[12px]">{c.text}</span>
+          <span className="text-[12px] sm:truncate">{c.text}</span>
         </button>
         {c.note}
       </li>

@@ -202,6 +202,16 @@ describe("mergeNewestFirst / pagedAcrossCells", () => {
     expect(got.next).toEqual(next);
   });
 
+  it("tie-breaks Fansly message ids above 2^53 exactly as strings in descending order", () => {
+    const rowA = { message_id: "900539700124344401", sent_at: "2026-12-20T12:00:00Z", account_id: "900539700124344320" };
+    const rowB = { message_id: "900539700124344402", sent_at: "2026-12-20T12:00:00Z", account_id: "900539700124344320" };
+    const got = mergeNewestFirst(PAID_MESSAGES, [
+      { cell: "s02", rows: [rowA], more: false },
+      { cell: "s03", rows: [rowB], more: false },
+    ], {}, 2);
+    expect(got.rows.map((x) => x.message_id)).toEqual(["900539700124344402", "900539700124344401"]);
+  });
+
   it.each([1, 2, 3, 4])("sales records: paging every Cell to the end equals the single relay (seed %i)", async (seed) => {
     const { got, want } = await pageToEnd("/admin/stats/sales-records", SALES_RECORDS, sales(180, seed),
       (rows) => fakeSales(rows, CELL_PAGE_LIMIT), new URLSearchParams({ kind: "tip" }));

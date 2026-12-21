@@ -47,6 +47,15 @@ describe("/group", () => {
     expect(screen.getAllByTestId("pane")).toHaveLength(1);
   });
 
+  it("desktop: the Fan List column does not clip, so its gear menu can open over the panes", async () => {
+    renderWithProviders(<GroupChatPage />);
+    await screen.findAllByTestId("pane");
+    for (let el = screen.getByTestId("fan-list").parentElement; el && el !== document.body; el = el.parentElement) {
+      if (el.className.includes("lg:grid")) break;
+      expect(el.className).not.toMatch(/overflow-(hidden|auto|clip)/);
+    }
+  });
+
   it("phone drawer stays open through an outside tap's pointerdown and closes once its click lands; Escape closes at once", async () => {
     renders.desktop = false;
     renderWithProviders(<GroupChatPage />);

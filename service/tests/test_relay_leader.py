@@ -576,7 +576,7 @@ def test_takeover_reloads_switches_write_gate_and_resyncs_sse(tmp_path):
             return b
 
         async def leader(_b):
-            events.mark_all_resync()
+            events.new_epoch_unless_ring_resumed()
 
         try:
             with patch.object(server, "_boot_always", always), patch.object(server, "_boot_leader", leader), \
@@ -588,7 +588,7 @@ def test_takeover_reloads_switches_write_gate_and_resyncs_sse(tmp_path):
                 await asyncio.wait_for(relay_leader._task, 10)
             assert runtime_switches.on("FULL_AI_CHAT_OFF") is True
             assert account_health.refuses_writes(aid) is True
-            assert sub.lost is True
+            assert sub.lost is True and sub.cut is False
         finally:
             await events.unsubscribe("all", sub.q)
             await runtime_switches.set_override("FULL_AI_CHAT_OFF", None, by="test")

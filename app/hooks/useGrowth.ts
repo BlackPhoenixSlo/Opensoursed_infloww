@@ -9,6 +9,7 @@ import type { Bundle } from "@/lib/ofMirrorSubscription";
 import { SUB_ROUTES } from "@/lib/ofSubRoutes";
 
 import { relay, RelayError } from "@/lib/relay";
+import type { FanId } from "@/lib/fanId";
 import type { LinkMetaPayload } from "@/components/growth/LinkMetaFields";
 import { landed } from "@/components/growth/createPromotionForm";
 
@@ -257,7 +258,7 @@ export interface OfTrackingEarnings {
 }
 
 export interface OfTrackingFan {
-  fan_id: number;
+  fan_id: FanId;
   name: string;
   username: string;
   total_cents: number | null; total_net_cents: number | null;
@@ -337,7 +338,7 @@ export function useOfTrackingFans(accountId: string | null, campaignId: number |
   });
 }
 
-export function useOfTrackingLifetime(accountId: string | null, campaignId: number | null, fanIds: number[]) {
+export function useOfTrackingLifetime(accountId: string | null, campaignId: number | null, fanIds: FanId[]) {
   const ids = fanIds.join(",");
   return useQuery<OfTrackingLifetime>({
     queryKey: [OF_TRACK_KEY, accountId, "lifetime", campaignId, ids],
@@ -518,7 +519,7 @@ export interface LifetimeSpend {
 }
 
 export interface LinkFan {
-  fan_id: number;
+  fan_id: FanId;
   name: string;
   username: string;
   subscribe_at: string | null;

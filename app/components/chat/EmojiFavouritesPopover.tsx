@@ -11,11 +11,13 @@ const GRID = [...new Set(EMOJI_LIST)];
 export default function EmojiFavouritesPopover({
   id,
   draft,
+  maxHeight,
   onToggle,
   onClose,
 }: {
   id: string;
   draft: string[];
+  maxHeight?: number;
   onToggle: (emoji: string) => void;
   onClose: () => void;
 }) {
@@ -24,6 +26,7 @@ export default function EmojiFavouritesPopover({
     <section
       id={id}
       aria-label="Emoji favourites"
+      style={{ maxHeight }}
       className={cn(POP_START, "flex flex-col overflow-hidden")}
     >
       <div className={cn(POP_HEAD, "flex justify-between")}>

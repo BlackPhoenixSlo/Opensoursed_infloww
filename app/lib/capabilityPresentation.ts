@@ -15,7 +15,7 @@ export const CAP_MODE = {
   mark_unread: "hide", chat_media: "hide", vault_remove: "hide", mass_history: "hide", native_templates: "hide",
   filter_tips: "hide", filter_priority: "hide", filter_folders: "hide", rich_text: "hide", notifications_read: "hide",
   subscriber_chart: "hide", fan_activity: "hide", online_subscribers: "hide", notifications: "hide", mark_read: "hide",
-  fan_profile: "hide", send: "hide", accept_consent: "hide",
+  fan_profile: "hide", send: "hide", accept_consent: "hide", reply_to_message_id: "hide",
 } as const satisfies Readonly<Record<Capability, CapMode>>;
 
 export const CAP_NOUN = {
@@ -30,6 +30,7 @@ export const CAP_NOUN = {
   follow: "follow", ready_made_mass: "ready-made masses", posts: "wall posts", stories: "stories",
   online_subscribers: "online subscriber count", notifications: "notifications", mark_read: "read marking",
   fan_profile: "fan profiles", send: "message sending", accept_consent: "consent prompts",
+  reply_to_message_id: "message replies",
 } as const satisfies Readonly<Record<Exclude<Capability, "native_welcome">, string>>;
 
 const lacksReason = (label: string, cap: Capability) =>
@@ -114,6 +115,7 @@ export const CAP_RELAY_METHODS = {
   fan_activity: ["transactions"],
   native_welcome: ["my_settings"],
   locked_text: ["locked_text"],
+  reply_to_message_id: ["reply_to_message_id"],
   tagged_users: ["tagged_users"],
   like_message: ["like_message"],
   delete_chat: ["delete_chat", "hide_chat"],

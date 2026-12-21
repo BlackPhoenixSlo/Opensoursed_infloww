@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const roster = vi.hoisted(() => ({ accounts: [] as Array<{ id: string; nickname?: string }> }));
-vi.mock("@/hooks/useAccounts", () => ({ useActiveAccounts: () => roster.accounts }));
+const roster = vi.hoisted(() => ({
+  accounts: [] as Array<{ id: string; nickname?: string }>,
+  all: [] as Array<{ id: string; nickname?: string }>,
+}));
+vi.mock("@/hooks/useAccounts", () => ({
+  useActiveAccounts: () => roster.accounts,
+  useAccounts: () => ({ data: { accounts: roster.all } }),
+}));
 
 import { AccountChips } from "@/components/AccountChips";
 
@@ -13,6 +19,7 @@ const TWO = [
 
 beforeEach(() => {
   roster.accounts = TWO;
+  roster.all = TWO;
 });
 afterEach(cleanup);
 
@@ -94,8 +101,16 @@ describe("AccountChips select variant", () => {
     expect(onChange.mock.calls).toEqual([["8000186"]]);
   });
 
+  it("keeps a stranded Creator (session dropped) listed and picked ahead of the pickable ones", () => {
+    roster.accounts = [{ id: "8000186", nickname: "blake" }];
+    render(<AccountChips variant="select" accountId="8000149" onChange={() => {}} />);
+    expect([...select().options].map((o) => o.textContent)).toEqual(["ava", "blake"]);
+    expect(select().value).toBe("8000149");
+  });
+
   it("renders nothing when the roster has not loaded", () => {
     roster.accounts = [];
+    roster.all = [];
     const { container } = render(<AccountChips variant="select" accountId={null} onChange={() => {}} />);
     expect(container).toBeEmptyDOMElement();
   });

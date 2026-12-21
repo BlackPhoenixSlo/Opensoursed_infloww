@@ -2,10 +2,13 @@
 
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useOptionalChatter } from "@/contexts/ChatterContext";
+import { useOptionalUser } from "@/contexts/UserContext";
 import { pickOf, resolveWatcherPick, watcherPickReducer, type WatcherPick } from "@/contexts/watcherPickState";
 import { eventBus, type Scope as EventScope } from "@/lib/events";
 import { useAccountStateEvents } from "@/hooks/useAccountStateEvents";
 import { rememberScope } from "@/lib/screenEntry";
+import { resolveShareToken } from "@/lib/shareToken";
 
 const LS_KEY = "chatterly:scope";
 
@@ -46,6 +49,10 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
   // A scope set before hydrate (a Deep link's child effect runs first) wins over the saved one.
   const setBeforeHydrateRef = useRef(false);
   const [eventOverride, setEventScopeOverride] = useState<EventScope | null>(null);
+  const userCtx = useOptionalUser();
+  const chatterCtx = useOptionalChatter();
+  const hasAuth = userCtx !== null || chatterCtx !== null;
+  const canStream = !hasAuth || !!userCtx?.user || !!chatterCtx?.chatter || !!resolveShareToken();
   useAccountStateEvents();
 
   useEffect(() => {
@@ -62,9 +69,9 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
   const eventScope = eventOverride ?? (serialize(scope) as EventScope);
   useEffect(() => {
     // Never push the initial "all" placeholder before the saved scope is read.
-    if (!hydrated) return;
+    if (!hydrated || !canStream) return;
     eventBus.setScope(eventScope);
-  }, [eventScope, hydrated]);
+  }, [eventScope, hydrated, canStream]);
 
   const setScope = useCallback((s: Scope, { persist = true }: SetScopeOptions = {}) => {
     setBeforeHydrateRef.current = true;

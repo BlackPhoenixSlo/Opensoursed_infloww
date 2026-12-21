@@ -6,7 +6,7 @@ import { useMemo } from "react";
 
 import { cellMode } from "@/lib/cellFlag";
 import { groupByCell } from "@/lib/cellInbox";
-import { abortable, CELL_FANOUT_TIMEOUT_MS, cellFault, cellTimeoutSignal, loadCellMap, timedOut, withCellRead } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellPartialError, cellTimeoutSignal, loadCellMap, withCellRead } from "@/lib/cellMap";
 import { acrossCellsPartial, type CellPartial, mergeReferrals } from "@/lib/cellStats";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -52,7 +52,7 @@ export function referralsPerCreator(qs: URLSearchParams, ids: string[], signal?:
         );
       } catch (err) {
         if (signal?.aborted) throw err;
-        if (cellFault(err) || timedOut(err)) failed.add(cellId);
+        if (cellPartialError(err)) failed.add(cellId);
         return { rows: [], unavailable: [account] };
       } finally {
         t.clear();

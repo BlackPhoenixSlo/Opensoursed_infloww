@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from auth import get_request_user, split_account_ids
 from chatters import get_request_chatter
 import permission_cache
+import platforms
 from boot_defer import PROBE_PATHS
 from db.engine import get_session
 from employee_groups_api import subtree_employee_ids
@@ -430,9 +431,11 @@ PRIVACY_PAGES: dict[str, tuple[str, tuple[str, ...]]] = {
     "/privacy-manager/follow": ("Followers", (_ME,)),
     "/privacy-manager/settings": ("Settings", (_ME,)),
 }
-PAGE_MAP.update(FANSLY_PAGES)
-PAGE_MAP.update(FANVUE_PAGES)
-PAGE_MAP.update(PRIVACY_PAGES)
+PLATFORM_PAGES = (FANSLY_PAGES, FANVUE_PAGES, PRIVACY_PAGES)
+for _platform_pages in PLATFORM_PAGES:
+    PAGE_MAP.update(_platform_pages)
+_PAGE_PLATFORM = {page: page.split("/")[1].removesuffix("-manager") for pages in PLATFORM_PAGES for page in pages}
+assert set(_PAGE_PLATFORM.values()) <= set(platforms.KEYS), _PAGE_PLATFORM
 
 UNMAPPED: dict[str, str] = {
     "/webhooks/fanvue": "Fanvue webhook deliveries, HMAC-signed, no session",
@@ -844,6 +847,13 @@ async def role_holders(role_id: str) -> set[int]:
     return out
 
 
+def _platform_fitted(pages: tuple[str, ...], account_ids: list[str | None]) -> tuple[str, ...]:
+    if not any(_PAGE_PLATFORM.get(p) for p in pages) or not (named := [a for a in account_ids if a]):
+        return pages
+    keys = {platforms.for_account(a).key for a in named}
+    return tuple(p for p in pages if (key := _PAGE_PLATFORM.get(p)) is None or keys == {key})
+
+
 async def route_refusal(
     pages: tuple[str, ...], method: str, path: str, account_ids: list[str | None],
     query: Mapping[str, str] | None = None,
@@ -870,9 +880,13 @@ async def route_refusal(
         return None, []
     try:
         action = route_action(method, path, query)
+        fitted = _platform_fitted(pages, account_ids)
         for ctx in contexts:
             # a missing blob key raises (500) rather than allow
-            require_permission(ctx, roles[ctx.agency_user_id], pages, path, action)
+            blob = roles[ctx.agency_user_id]
+            if not fitted and granted_pages(ctx, blob) is not None:
+                raise HTTPException(status_code=403, detail=f"Your role does not allow {PAGE_MAP[pages[0]][0]}")
+            require_permission(ctx, blob, fitted, path, action)
     except HTTPException as exc:
         return exc, contexts
     return None, contexts

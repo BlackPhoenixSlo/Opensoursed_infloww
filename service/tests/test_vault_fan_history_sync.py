@@ -430,6 +430,21 @@ def case_history_carries_newest_send_message_id() -> None:
     assert got == {"910": "91", "911": None, "912": "93", "913": "95", "914": str(big)}, got
 
 
+def case_history_offers_no_message_id_for_a_mass_placeholder_or_ledger_row() -> None:
+    fan = 539
+    _exec(insert(VaultSend).values([
+        {"account_id": ACC, "fan_id": fan, "media_id": media, "message_id": mid, "sent_at": at}
+        for media, mid, at in [
+            (915, 96, datetime(2026, 1, 1)), (915, 5_000_000_000_000_007, datetime(2026, 2, 1)),
+            (916, 6_000_000_000_000_001, datetime(2026, 2, 1)),
+            (917, 2 ** 53, datetime(2026, 2, 1)),
+        ]
+    ]))
+    history = _history(_login(), fan)
+    got = {media: history[media]["last_message_id"] for media in ("915", "916", "917")}
+    assert got == {"915": None, "916": None, "917": str(2 ** 53)}, got
+
+
 def case_unsend_drops_the_dead_message_id_from_history() -> None:
     fan = 531
     rows = [

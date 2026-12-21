@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/primitives";
 import { MASS_PLACEHOLDER_MIN } from "@/hooks/useChatMessages";
 import { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import type { PaidMessageRow } from "@/hooks/usePaidMessages";
-import type { FanId } from "@/lib/fanId";
+import { isValidFanId, type FanId } from "@/lib/fanId";
 import { parseUtc } from "@/lib/format";
 import { RelayError, type OFMessage } from "@/lib/relay";
 import { ifConfirm } from "@/components/ui/ifConfirm";
@@ -18,8 +18,10 @@ import { ifConfirm } from "@/components/ui/ifConfirm";
 const UNSEND_WINDOW_MS = 24 * 3600 * 1000;
 
 export function canOfferUnsend(row: PaidMessageRow): boolean {
+  const id = row.message_id;
+  const realId = typeof id === "string" ? isValidFanId(id) : id > 0 && id < MASS_PLACEHOLDER_MIN;
   return (row.direction ?? "out") === "out" && !row.is_mass_summary && !row.mass_run_id
-    && !row.is_unsent && row.message_id > 0 && row.message_id < MASS_PLACEHOLDER_MIN;
+    && !row.is_unsent && realId;
 }
 
 export type UnsendTarget = Pick<PaidMessageRow, "account_id" | "fan_id" | "sent_at"> & { message_id: FanId };

@@ -305,4 +305,11 @@ describe("Notifications: every read state", () => {
     expect(await screen.findByText("This creator's Fanvue connection needs to be linked again.")).toBeInTheDocument();
     expect(screen.queryByText("Retry")).not.toBeInTheDocument();
   });
+
+  it("keeps notification tabs on one scrollable row on phone", async () => {
+    await openRoute(at("all"));
+    await screen.findByRole("tablist", { name: "Notification types" });
+    expect(tablist()).toHaveClass("overflow-x-auto");
+    expect(tablist()).not.toHaveClass("max-sm:flex-wrap");
+  });
 });

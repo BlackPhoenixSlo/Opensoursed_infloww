@@ -94,6 +94,14 @@ describe("OfManagerChrome", () => {
     expect(screen.getByText("OF view")).toBeInTheDocument();
   });
 
+  it("on a phone the header drops the time zone on every page so the section title keeps its room", () => {
+    accounts = [{ id: "1", nickname: "asdf", has_session: true }];
+    nav.path = "/of-manager/statistics";
+    ui();
+    const tz = screen.getByText(/UTC|GMT|[+-]\d\d:\d\d/, { selector: "span" });
+    expect(tz.className).toContain("max-sm:hidden");
+  });
+
   it("a row with unread chats shows Infloww's red unread chip beside the notification count; none at 0", async () => {
     accounts = [{ id: "1", nickname: "asdf", has_session: true }, { id: "2", nickname: "jade", has_session: true }];
     rosterCounts = { "1": { unread: 3, owe_reply: 1 }, "2": { unread: 0, owe_reply: 4 } };

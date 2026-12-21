@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from "react";
 import {
-  infiniteQueryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient, type QueryKey,
+  infiniteQueryOptions, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient, type QueryKey,
 } from "@tanstack/react-query";
 
 import { relay, type RelayContext, type VaultList, type VaultListsResp, type VaultMedia, type VaultTypeCounts, type VaultMediaResp } from "@/lib/relay";
@@ -59,8 +59,10 @@ export async function fetchAllVaultLists(
       ctx,
     );
     if (page === 0 && r.all) {
-      const { photosCount, videosCount, gifsCount, audiosCount } = r.all;
-      all = { photosCount, videosCount, gifsCount, audiosCount };
+      const { photosCount, videosCount, gifsCount, audiosCount, mediaCount } = r.all;
+      if ([photosCount, videosCount, gifsCount, audiosCount, mediaCount].some((n) => n != null)) {
+        all = { photosCount, videosCount, gifsCount, audiosCount, mediaCount };
+      }
     }
     const rows = r.list ?? [];
     merged.push(...rows);
@@ -100,14 +102,21 @@ async function readVaultLists(accountId: string | null, refresh = false): Promis
   }
 }
 
-export function useVaultLists(accountId: string | null, enabled = true, includeEmpty = false) {
-  const qc = useQueryClient();
-  const q = useQuery<VaultListsResp>({
+export function vaultListsQuery(accountId: string | null) {
+  return queryOptions({
     queryKey: vaultListsKey(accountId),
-    enabled: enabled && !!accountId,
+    enabled: !!accountId,
     queryFn: () => readVaultLists(accountId),
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
+  });
+}
+
+export function useVaultLists(accountId: string | null, enabled = true, includeEmpty = false) {
+  const qc = useQueryClient();
+  const q = useQuery({
+    ...vaultListsQuery(accountId),
+    enabled: enabled && !!accountId,
     select: (d) => ({
       list: (d.list ?? []).filter(
         (l: VaultList) => l.type === "custom" && (includeEmpty || l.hasMedia),
@@ -216,16 +225,30 @@ export async function revalidateVaultLists(qc: QueryClient, accountId: string): 
   } finally { read.release(); }
 }
 
-export function useVaultListsRevalidated(accountId: string | null) {
+export function useRevalidateVaultListsOnce(accountId: string | null, settled: boolean) {
   const qc = useQueryClient();
-  const q = useVaultLists(accountId);
   const doneFor = useRef<string | null>(null);
-  const settled = q.isSuccess && q.fetchStatus === "idle";
   useEffect(() => {
     if (!accountId || !settled || doneFor.current === accountId) return;
     doneFor.current = accountId;
     revalidateVaultLists(qc, accountId).catch(() => {});
   }, [qc, accountId, settled]);
+}
+
+export function useRevalidateVaultMediaFirstPageOnce(accountId: string, listId: FanId | null, settled: boolean) {
+  const qc = useQueryClient();
+  const doneFor = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${accountId}:${String(listId)}`;
+    if (!settled || doneFor.current === key) return;
+    doneFor.current = key;
+    revalidateVaultMediaFirstPage(qc, { accountId, listId }).catch(() => {});
+  }, [qc, accountId, listId, settled]);
+}
+
+export function useVaultListsRevalidated(accountId: string | null) {
+  const q = useVaultLists(accountId);
+  useRevalidateVaultListsOnce(accountId, q.isSuccess && q.fetchStatus === "idle");
   return q;
 }
 

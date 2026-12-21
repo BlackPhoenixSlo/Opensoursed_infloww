@@ -984,6 +984,24 @@ UNSEND = "/api/of/v2/messages/5"
 SALES = "/admin/stats/sales-records?from=2026-06-10&to=2026-06-11"
 
 
+def case_a_platform_manager_page_grants_shared_routes_only_for_creators_on_that_platform():
+    _roles(OWNER_A, True, {EMP_A: "role-fansly"}, _role("role-fansly", _only("/fansly-manager/messages")))
+    meta = account_registry.load_meta(IDS["creator_a"])
+    headers = {"X-Account-Id": IDS["creator_a"]}
+
+    def _check(fake):
+        r = CHATTER_A.get("/api/of/v2/chats", headers=headers)
+        assert r.status_code == 403 and r.json() == {"detail": "Your role does not allow Messages Basic"}, r.text
+        account_registry.save_meta(IDS["creator_a"], {**meta, "platform": "fansly"})
+        r = CHATTER_A.get("/api/of/v2/chats", headers=headers)
+        assert r.status_code != 403, r.text
+    try:
+        _with_fake_of(_check)
+    finally:
+        account_registry.save_meta(IDS["creator_a"], meta)
+        _reset()
+
+
 def case_a_denied_action_is_refused_by_name_and_the_pages_other_routes_stay_open():
     role = _role("role-basic", {**_only("/of-manager/messages"), "/of-manager/messages#unsend": False})
     _roles(OWNER_A, True, {EMP_A: "role-basic"}, role)

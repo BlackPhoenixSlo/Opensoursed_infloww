@@ -127,7 +127,6 @@ class Store:
         self._dv = -1
         self._untrimmed = 0
         self._dead = False
-        self.leaving: threading.Thread | None = None
 
     def _file(self, kind: str, who: str | None = None) -> str:
         return f"{self.path}.{kind}{who or self._id}"
@@ -232,8 +231,7 @@ class Store:
     def abandon(self) -> None:
         self._dead = True
         self._q.put(_STOP)
-        self.leaving = threading.Thread(target=self._go_outside, name="sse-ring-out", daemon=True)
-        self.leaving.start()
+        threading.Thread(target=self._go_outside, name="sse-ring-out", daemon=True).start()
 
     def _go_outside(self) -> None:
         with self._gate:

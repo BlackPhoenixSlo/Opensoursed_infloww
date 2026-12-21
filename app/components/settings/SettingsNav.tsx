@@ -1,6 +1,7 @@
 "use client";
 
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -14,8 +15,13 @@ import { IfSelect } from "@/components/ui/infloww";
 export default function SettingsNav() {
   const pathname = usePathname();
   const router = useRouter();
+  const navRef = useRef<HTMLElement>(null);
   const { user } = useUser();
   const salesArchiveEnabled = useLeftCreatorSalesEnabled();
+  useEffect(() => {
+    const active = navRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (typeof active?.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" });
+  }, [pathname]);
   const tabs = visibleLinks(SETTINGS_TABS, {
     chatterOnly: useIsChatterOnly(),
     grantedPages: null,
@@ -57,6 +63,7 @@ export default function SettingsNav() {
         onChange={(href) => router.push(href)}
       />
       <nav
+        ref={navRef}
         data-settings="tab-list"
         className="hidden md:flex md:flex-col md:overflow-x-hidden md:overflow-y-auto no-scrollbar md:h-full md:w-1/4 @min-[1200px]:w-[18.75%] md:shrink-0 md:bg-[var(--if-list-bg)]"
       >

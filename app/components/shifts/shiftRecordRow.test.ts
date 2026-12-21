@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { BatchAttributeResp } from "@/hooks/useStats";
+import type { BatchAttributeResp } from "@/lib/batchAttribute";
 import type { CellOutcome, SalesWindow } from "@/lib/clockReassign";
 import { canReassignSales, INITIAL_RECORD, recordReducer, recordRetry, recordsView, recordText, shiftKey } from "./shiftRecordRow";
 
@@ -14,7 +14,7 @@ const name = (id: string) => NAMES[id] ?? id;
 const WINDOW: SalesWindow = { clock_event_id: 7, employee_id: 9, clock: [], spans: [] };
 const failedA1: CellOutcome = { cell: "s02", accountId: "a1", ok: false, unknown: false, reason: "not allowed for this login" };
 const unknownA2: CellOutcome = { cell: "s03", accountId: "a2", ok: false, unknown: true, reason: "Cell did not answer, the move may have applied" };
-const refusedA2: CellOutcome = { cell: "s03", accountId: "a2", ok: false, unknown: false, reason: "not allowed for this login" };
+const refusedA2: CellOutcome = { cell: "s03", accountId: "a2", ok: false, unknown: false, reason: "not allowed for this login", final: true };
 const movedA1: CellOutcome = { cell: "s02", accountId: "a1", ok: true, updated: 2 };
 const movedA2: CellOutcome = { cell: "s03", accountId: "a2", ok: true, updated: 1 };
 const SHIFT = { employee_id: 7, account_id: "a1", in_utc: "2026-12-01T09:00:00Z", out_utc: "2026-12-01T10:00:00Z" };
@@ -38,8 +38,8 @@ it.each<[string, CellOutcome[], string[] | null, string | null]>([
   ["retry still failing keeps only the failed Creators", [movedA1, unknownA2], ["a2"],
     "Bea (s03) — unconfirmed: Cell did not answer, the move may have applied. Retry is safe."],
   ["retry succeeding clears the error and the retry", [movedA1, movedA2], null, null],
-  ["a refusal after an unanswered write stays unconfirmed", [movedA1, refusedA2], ["a2"],
-    "Bea (s03) — unconfirmed: Cell did not answer, the move may have applied. Retry is safe."],
+  ["a refusal after an unanswered write stays unconfirmed, shows the refusal, no retry", [movedA1, refusedA2], null,
+    "Bea (s03) — unconfirmed: not allowed for this login; the earlier move may have applied."],
 ])("%s", (_n, cells, retryIds, error) => {
   const failed = save([failedA1, unknownA2]);
   expect(recordRetry(failed, KEY)?.scope.accountIds).toEqual(["a1", "a2"]);

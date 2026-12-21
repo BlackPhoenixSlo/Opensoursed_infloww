@@ -280,7 +280,7 @@ export default function GroupChatPage() {
           </Link>
           {full && <span className="text-warn">full — close one to add</span>}
         </div>
-        <div className="flex-1 min-h-0 overflow-hidden border-r border-border">
+        <div className="flex-1 min-h-0 border-r border-border">
           <ErrorBoundary scope="group-fan-list" compact className="h-full">
             <FanList
               selected={null}

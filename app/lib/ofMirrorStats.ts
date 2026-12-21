@@ -285,7 +285,7 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
   const needV2Probe = sources.length > 0 && (!knownV2 || sources.includes("streaksTop"));
   let phase2 = false;
   const query = (source: StatSource | "probe", route: string | null, selection?: string, probeEnabled = sources.length > 0) => ({
-    queryKey: statsKey(accountId, route, false),
+    queryKey: route ? statsKey(accountId, route, false) : [...statsKey(accountId, null, false), source],
     meta: { selection },
     queryFn: () => relay.get<unknown>(route!, { accountId }),
     enabled: !!accountId && !!route && (source === "probe" ? probeEnabled : sources.includes(source) && (phase2 || !V2_ONLY.includes(source))),

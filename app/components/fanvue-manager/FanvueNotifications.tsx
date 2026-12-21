@@ -90,7 +90,7 @@ function NotificationsBody({ tab }: { tab: NotificationType }) {
     <div className="flex flex-col">
       {tabs && (
         <div className="relative" {...tabs.props}>
-          <IfTabs aria-label="Notification types" tabs={options} value={tab} wrap className="max-lg:px-4" extra={unreadGreyed}
+          <IfTabs aria-label="Notification types" tabs={options} value={tab} className="max-lg:px-4" extra={unreadGreyed}
             onChange={(t) => !tabs.greyed && isReadable(t) && t !== tab && router.push(withCreator(`${FANVUE_BASE}/notifications/${t}`, creator))} />
           {tabs.note}
           {lacked?.note}

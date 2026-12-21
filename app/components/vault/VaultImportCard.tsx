@@ -8,6 +8,7 @@ import { Plus, SquarePen, Trash2, X } from "lucide-react";
 import { useVaultAccount, useVaultAccountId } from "@/components/vault/VaultAccount";
 import { invalidateVaultGrid } from "@/hooks/useVaultCache";
 import { fetchAllVaultLists, vaultListsKey } from "@/hooks/useVaultMedia";
+import { accountPlatform, copyPlatformName } from "@/lib/platform";
 import { relay, type VaultList } from "@/lib/relay";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { sendVaultBatch, type ResolvedFan } from "@/lib/vaultImport";
@@ -85,6 +86,7 @@ export default function VaultImportCard({ onBusyChange }: { onBusyChange?: (busy
   // The PAGE's model; the card is remounted on change (an effect clearing staged files binned them on null -> id).
   const accountId = useVaultAccountId();
   const { account, sessionLost } = useVaultAccount();
+  const platform = copyPlatformName(account ? accountPlatform(account) : null);
   const ctx = { accountId };
   const fileRef = useRef<HTMLInputElement>(null);
   const [pickState, dispatch] = useReducer(importPickReducer, initialPickState);
@@ -256,7 +258,7 @@ export default function VaultImportCard({ onBusyChange }: { onBusyChange?: (busy
           &apos;s vault
         </h2>
         <p title={EXTRA_LABEL} className="text-xs text-fg-dim">
-          Large video is re-encoded before upload — OnlyFans refuses very large
+          Large video is re-encoded before upload — {platform} refuses very large
           files.{" "}
           {fanReady
             ? `Each new file is sent to @${fanReady.username} in chat, so it lands in the vault. Nothing is posted.`
@@ -277,7 +279,7 @@ export default function VaultImportCard({ onBusyChange }: { onBusyChange?: (busy
             }
           >
             <label htmlFor="vault-import-fan" className="mb-2 block text-sm font-medium leading-5">
-              OnlyFans account
+              {platform} account
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -288,7 +290,7 @@ export default function VaultImportCard({ onBusyChange }: { onBusyChange?: (busy
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && fanTyped && !fanReady) checkFan.mutate(fanTyped);
                 }}
-                placeholder="Enter OnlyFans username"
+                placeholder={`Enter ${platform} username`}
                 autoComplete="off"
                 spellCheck={false}
                 className="h-10 w-[240px] max-w-full rounded border border-border bg-bg px-3 text-sm disabled:cursor-not-allowed disabled:opacity-60"
@@ -572,8 +574,8 @@ export default function VaultImportCard({ onBusyChange }: { onBusyChange?: (busy
         {running && (
           <p className="text-xs text-fg-dim">
             {fanRun
-              ? "Each new file costs one paced write — the chat message to the fan — and OnlyFans allows about one write every 10 seconds, so new files land at roughly 6 a minute;"
-              : "Each new file costs two paced writes — the scheduled post that carries it, and the deletion of that post — and OnlyFans allows about one write every 10 seconds, so new files land at roughly 3 a minute;"}{" "}
+              ? `Each new file costs one paced write — the chat message to the fan — and ${platform} allows about one write every 10 seconds, so new files land at roughly 6 a minute;`
+              : `Each new file costs two paced writes — the scheduled post that carries it, and the deletion of that post — and ${platform} allows about one write every 10 seconds, so new files land at roughly 3 a minute;`}{" "}
             anything already in the vault is recognised and skipped straight away. You can
             leave this page — the import keeps going and this panel picks it back
             up.
@@ -595,7 +597,7 @@ export default function VaultImportCard({ onBusyChange }: { onBusyChange?: (busy
         {!!s.carriers_undeletable && (
           <p className="text-xs text-err">
             {s.carriers_undeletable} scheduled post{s.carriers_undeletable === 1 ? "" : "s"} could not be
-            removed. Check Scheduled posts on OnlyFans — they publish on their date.
+            removed. Check Scheduled posts on {platform} — they publish on their date.
           </p>
         )}
 
@@ -603,10 +605,10 @@ export default function VaultImportCard({ onBusyChange }: { onBusyChange?: (busy
           <p className="text-xs text-warn">
             {s.carriers_unrecorded} scheduled post
             {s.carriers_unrecorded === 1 ? " may have been" : "s may have been"} created
-            without being recorded — the relay is searching OnlyFans for
+            without being recorded — the relay is searching {platform} for
             {s.carriers_unrecorded === 1 ? " it" : " them"} and will delete
             {s.carriers_unrecorded === 1 ? " it" : " them"}. If this is still here
-            tomorrow, check Scheduled posts on OnlyFans yourself.
+            tomorrow, check Scheduled posts on {platform} yourself.
           </p>
         )}
 

@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({ mutate: vi.fn(), rows: null as SaleNeedingAttribut
 
 vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: { id: 1 } }) }));
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ roster: [] }) }));
-vi.mock("@/hooks/useAccounts", () => ({ useAccounts: () => ({ data: { accounts: [{ id: "a" }] }, isLoading: false }) }));
+vi.mock("@/hooks/useAccounts", () => ({ useAccounts: () => ({ data: { accounts: [{ id: "a" }, { id: "900539700124344320", nickname: "Nova Reyes" }] }, isLoading: false }) }));
 vi.mock("@/hooks/useStats", () => ({
   useAttributeTip: () => ({ mutate: h.mutate, isPending: false }),
   useSalesNeedingAttribution: () => ({
@@ -63,5 +63,17 @@ describe("SalesNeedingAttributionCard", () => {
     expect(screen.getByText("→ Gamma Chatter")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(h.mutate.mock.calls.map(([vars]) => vars.attributed)).toEqual([8, 8]);
+  });
+
+  it("shows creator nickname and exact Fansly fan id when description is missing", () => {
+    h.rows = [{
+      ...row(4, "USD", 1000),
+      account_id: "900539700124344320",
+      fan_id: "900539700124344321",
+      description: null,
+    }];
+    render(<SalesNeedingAttributionCard from={null} to={null} />);
+    expect(screen.getByText("fan 900539700124344321 · Nova Reyes")).toBeInTheDocument();
+    expect(screen.queryByText(/900539700124344320/)).toBeNull();
   });
 });

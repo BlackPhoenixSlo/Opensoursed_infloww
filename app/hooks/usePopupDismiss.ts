@@ -26,12 +26,35 @@ interface PopupEntry {
   onEscape: () => void;
   escape: boolean;
   exclusive: boolean;
+  openers: HTMLElement[];
 }
 
+const FOCUSABLE = "button, a[href], input, select, textarea, summary, [tabindex]";
 const portalOwners = new WeakMap<Node, HTMLElement>();
 const popupStack: PopupEntry[] = [];
 let topModalGetter: (() => HTMLElement | null) | null = null;
 let listening = false;
+let pressed: HTMLElement | null = null;
+
+if (typeof document !== "undefined") {
+  const press = (e: Event) => {
+    const el = e.target instanceof Element ? e.target.closest<HTMLElement>(FOCUSABLE) : null;
+    if (!el) return;
+    pressed = el;
+    setTimeout(() => {
+      if (pressed === el) pressed = null;
+    }, 0);
+  };
+  document.addEventListener("pointerdown", press, true);
+  document.addEventListener("click", press, true);
+}
+
+// Safari never focuses a clicked button, and a panel's autoFocus runs before the push effect: the pressed control is the opener, focus only its fallback.
+function openersNow(): HTMLElement[] {
+  const at = document.activeElement;
+  const focused = at instanceof HTMLElement && at !== document.body ? at : null;
+  return [pressed, focused].filter((el, i, all): el is HTMLElement => !!el && all.indexOf(el) === i);
+}
 
 export function registerTopModalGetter(fn: () => HTMLElement | null) {
   topModalGetter = fn;
@@ -129,6 +152,23 @@ function onDocPointerDown(e: Event) {
   }
 }
 
+const TRIGGER = "[aria-expanded],[aria-haspopup]";
+
+function guessTrigger(primary: HTMLElement | undefined): HTMLElement | null {
+  if (!primary) return null;
+  return primary.matches(TRIGGER) ? primary
+    : primary.querySelector<HTMLElement>(TRIGGER) ?? primary.querySelector<HTMLElement>("button");
+}
+
+function refocusOpener(openers: HTMLElement[]) {
+  if (openers.length === 0) return;
+  setTimeout(() => {
+    const at = document.activeElement;
+    if (at && at !== document.body && at.isConnected) return;
+    openers.find((el) => el.isConnected)?.focus({ preventScroll: true });
+  }, 0);
+}
+
 function onDocKeyDown(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
   for (let i = popupStack.length - 1; i >= 0; i--) {
@@ -138,7 +178,10 @@ function onDocKeyDown(e: KeyboardEvent) {
     if (isBlockedByModal(roots)) continue;
     e.preventDefault();
     e.stopImmediatePropagation();
+    const active = document.activeElement;
+    const hadFocus = !!active && active !== document.body && isInsidePopup(roots, active);
     entry.onEscape();
+    if (hadFocus) refocusOpener([...entry.openers, guessTrigger(roots[0])].filter((el): el is HTMLElement => !!el));
     return;
   }
 }
@@ -203,6 +246,7 @@ export function usePopupDismiss(
         return stateRef.current.opts?.escape ?? true;
       },
       exclusive,
+      openers: openersNow(),
     };
 
     const myRoots = getRoots().filter((r): r is HTMLElement => !!r);

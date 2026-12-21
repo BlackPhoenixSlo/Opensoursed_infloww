@@ -156,3 +156,20 @@ export function actionText(text: string, user: { name?: string; username?: strin
   }
   return out || text.trim();
 }
+
+export function stripLeadingFanName(text: string, name?: string | null): string {
+  const trimmed = name?.trim();
+  if (!trimmed) return text;
+  if (text.startsWith(`${trimmed} `) || text.startsWith(`${trimmed}\u00a0`)) {
+    return text.slice(trimmed.length).trimStart();
+  }
+  return text;
+}
+
+export function stripLeadingFanNameParts(parts: NotifTextPart[], name?: string | null): NotifTextPart[] {
+  const [first, ...rest] = parts;
+  if (!first || first.link) return parts;
+  const text = stripLeadingFanName(first.text, name);
+  if (text === first.text) return parts;
+  return text ? [{ ...first, text }, ...rest] : rest;
+}

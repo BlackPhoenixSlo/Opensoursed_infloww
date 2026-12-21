@@ -176,7 +176,7 @@ it("keeps the picker still and live video blurred while scrubbing in SFW mode", 
     return <VaultPickerTile
       m={video(82)} selected={false} accountId={ACCT} fanId={null} sheetTile={undefined}
       useLocalVault={false} blurCls={blurImageClass("constant")} captionOn={false}
-      fanEntry={undefined} onWall={false}
+      fanEntry={undefined} wall={null}
       hover={hover} photoHover={photoHover} thumbs={THUMBS}
       onTileClick={vi.fn()} onAttach={vi.fn()} onPreview={vi.fn()} onDetails={vi.fn()}
     />;

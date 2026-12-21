@@ -27,7 +27,7 @@ def refusal(reason: str) -> FanvueRefused:
 class DmMixin:
     SEND_REFUSALS = {"tagged_users": "platform_lacks:tagged_users",
                      "locked_text": "platform_lacks:locked_text",
-                     "reply_to_message_id": "platform_lacks:reply_to_message",
+                     "reply_to_message_id": "platform_lacks:reply_to_message_id",
                      "is_forward": "platform_lacks:forward_message",
                      "giphy_id": "platform_lacks:gif_lookup",
                      "accept_consent": "platform_lacks:accept_consent"}

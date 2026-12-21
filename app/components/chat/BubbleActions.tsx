@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { EllipsisVertical, Heart, Languages, MessageCircle, Pin } from "lucide-react";
 
 import { POPUP_Z, useHydrated, usePopupDismiss, usePortalOwner } from "@/hooks/usePopupDismiss";
-import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
+import { anchorPanel, outOfView, type PopoverCoords } from "@/lib/anchorPanel";
 import type { OFMessage } from "@/lib/relay";
 import type { RunLabel } from "./MessageList";
 import { cn } from "@/lib/utils";
@@ -71,7 +71,7 @@ export function BubbleActions({
   const hydrated = useHydrated();
   const [phone, setPhone] = useState(false);
   const palette = useInflowwPalette();
-  const portaled = phone && panel !== null;
+  const portaled = panel === "details" || (phone && panel !== null);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
   const closeMenu = useCallback(() => setPanel(null), []);
   usePopupDismiss(menuRef, panel !== null, closeMenu, { extraRefs: [panelRef] });
@@ -104,7 +104,10 @@ export function BubbleActions({
     update();
     const onScroll = (e: Event) => {
       if (panelRef.current && e.target instanceof Node && panelRef.current.contains(e.target)) return;
-      setPanel(null);
+      const trigger = triggerRef.current;
+      const scroller = e.target instanceof Element && trigger && e.target.contains(trigger) ? e.target : null;
+      if (phone || (trigger && scroller && outOfView(trigger.getBoundingClientRect(), scroller.getBoundingClientRect()))) setPanel(null);
+      else update();
     };
     window.addEventListener("resize", update);
     window.addEventListener("scroll", onScroll, true);
@@ -112,7 +115,7 @@ export function BubbleActions({
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [portaled, panel]);
+  }, [portaled, panel, phone]);
   const pinTap = useGreyTap(pinOff);
   const likeTap = useGreyTap(likeOff);
 

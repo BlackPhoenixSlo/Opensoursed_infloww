@@ -1,4 +1,4 @@
-import type { AttributeTo } from "@/hooks/useStats";
+import type { AttributeTo } from "@/lib/batchAttribute";
 import { cellIsDown } from "@/lib/cellMap";
 import { RelayError } from "@/lib/relay";
 import { groupByCell, type CellMap } from "@/lib/cellInbox";
@@ -30,7 +30,7 @@ export type CellOutcome =
   | { cell: string | null; accountId: string; ok: true; updated: number; already?: number; note?: string }
   | {
     cell: string | null; accountId: string; ok: false; unknown: boolean; reason: string;
-    stale?: true; superseded?: number[]; updated?: number; already?: number; note?: string;
+    stale?: true; final?: true; superseded?: number[]; updated?: number; already?: number; note?: string;
   };
 
 export const staleOutcome = (cell: string | null, accountId: string, superseded: number[], updated = 0): CellOutcome => ({
@@ -93,15 +93,23 @@ const REFUSALS: Record<number, string> = {
 
 export function errorOutcome(error: unknown, accountId: string, cell: string | null = null): CellOutcome {
   if (error instanceof RelayError && error.status >= 400 && error.status < 500 && error.status !== 408) {
-    return { cell, accountId, ok: false, unknown: false, reason: refusal(error) };
+    return { cell, accountId, ok: false, unknown: false, reason: refusal(error), ...(isFinal(error) ? { final: true as const } : {}) };
   }
   const reason = cellIsDown(error) ? "Cell did not answer, the move may have applied" : "Cell error, the move may have applied";
   return { cell, accountId, ok: false, unknown: true, reason };
 }
 
+function isFinal(e: RelayError): boolean {
+  const detail = (e.body as { detail?: { error?: unknown } } | null)?.detail;
+  const routed = !!detail && typeof detail === "object" && "error" in detail;
+  if (e.status === 401) return !(routed && detail.error === "actor_stale");
+  return e.status === 403 || (e.status === 409 && !routed);
+}
+
 function refusal(e: RelayError): string {
   const detail = (e.body as { detail?: unknown } | null)?.detail;
   if (typeof detail === "string" && detail.length <= 160 && !/[{[]|\d{4,}/.test(detail)) return detail;
+  if (e.status === 401 && (detail as { error?: unknown } | null)?.error === "actor_stale") return "access changed on that Cell, retry";
   return REFUSALS[e.status] ?? `refused (HTTP ${e.status}), refresh and retry`;
 }
 
@@ -117,7 +125,10 @@ export function mergeOutcomes(prev: CellOutcome[] | undefined, next: CellOutcome
   for (const c of next ?? []) {
     const was = out.get(c.accountId);
     const wasUnknown = !!was && !was.ok && was.unknown;
-    if (wasUnknown && !c.ok && !c.unknown && !c.stale) continue;
+    if (wasUnknown && !c.ok && !c.unknown && !c.stale) {
+      out.set(c.accountId, { ...c, unknown: true, reason: `${c.reason}; the earlier move may have applied` });
+      continue;
+    }
     if (!(wasUnknown || was?.note) || (!c.ok && c.unknown)) {
       out.set(c.accountId, c);
       continue;
@@ -130,44 +141,23 @@ export function mergeOutcomes(prev: CellOutcome[] | undefined, next: CellOutcome
   return [...out.values()];
 }
 
+export interface ReassignRound { employeeId: AttributeTo; skipped: number; cells: CellOutcome[] }
+
+export const nextReassignRound = (
+  prev: ReassignRound | null | undefined, employeeId: AttributeTo, result: { skipped_split: number; cells?: CellOutcome[] },
+): ReassignRound => ({ employeeId, skipped: (prev?.skipped ?? 0) + result.skipped_split, cells: mergeOutcomes(prev?.cells, result.cells) });
+
+export const reassignText = (round: ReassignRound | null | undefined, creatorName: (id: string) => string | null | undefined) =>
+  round ? reassignResult(round.skipped, round.cells, creatorName) : { note: null, error: null };
+
 export const failedAccounts = (cells: CellOutcome[] | undefined): string[] =>
-  (cells ?? []).filter((c) => !c.ok && !c.stale).map((c) => c.accountId);
+  (cells ?? []).filter((c) => !c.ok && !c.stale && !c.final).map((c) => c.accountId);
 
-const failureText = (c: CellOutcome & { ok: false }): string =>
-  c.unknown ? `unconfirmed: ${c.reason}. Retry is safe` : `not moved: ${c.reason}`;
+export const retryableUnconfirmed = (c: CellOutcome | null | undefined): boolean =>
+  !!c && !c.ok && c.unknown && !c.final;
 
-export interface SaleWrite { employeeId: AttributeTo; attributed?: number | null }
-export interface SaleEdit { open: boolean; choice: string; outcome: CellOutcome | null; held: SaleWrite | null }
-export type SaleEditAction =
-  | { type: "open" } | { type: "choose"; choice: string } | { type: "cancel" } | { type: "saved" }
-  | { type: "failed"; error: unknown; accountId: string; write: SaleWrite };
-
-export const INITIAL_SALE_EDIT: SaleEdit = { open: false, choice: "", outcome: null, held: null };
-
-const unconfirmed = (c: CellOutcome | null) => !!c && !c.ok && c.unknown;
-
-export const saleWrite = (state: SaleEdit, employeeId: AttributeTo, attributed: number | null | undefined): SaleWrite =>
-  state.held && state.held.employeeId === employeeId ? state.held : { employeeId, attributed };
-
-export function saleEditReducer(state: SaleEdit, action: SaleEditAction): SaleEdit {
-  switch (action.type) {
-    case "open": return unconfirmed(state.outcome) ? { ...state, open: true, choice: "" } : { ...INITIAL_SALE_EDIT, open: true };
-    case "choose": return { ...state, choice: action.choice };
-    case "cancel": return { ...state, open: false };
-    case "saved": return INITIAL_SALE_EDIT;
-    case "failed": {
-      const [outcome] = mergeOutcomes(state.outcome ? [state.outcome] : [], [errorOutcome(action.error, action.accountId)]);
-      return { ...state, outcome, held: unconfirmed(outcome) ? action.write : null };
-    }
-  }
-}
-
-export function saleError(state: SaleEdit): string | null {
-  const c = state.outcome;
-  if (!c || c.ok) return null;
-  const text = failureText(c);
-  return `${text[0].toUpperCase()}${text.slice(1)}.`;
-}
+export const failureText = (c: CellOutcome & { ok: false }): string =>
+  c.unknown ? `unconfirmed: ${c.reason}${retryableUnconfirmed(c) ? ". Retry is safe" : ""}` : `not moved: ${c.reason}`;
 
 export function reassignResult(skipped: number, cells: CellOutcome[] | undefined, creatorName: (id: string) => string | null | undefined) {
   const moved = [];

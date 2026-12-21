@@ -1,10 +1,10 @@
 "use client";
 
-import { type ReactNode, useReducer, useState } from "react";
+import { type ReactNode, useCallback, useReducer } from "react";
 import { ChevronDown, Plus, Wrench } from "lucide-react";
 
 import { AccountChips } from "@/components/AccountChips";
-import { addMediaShown, initialPanels, panelsReducer, type VaultProPanel, type VaultProPanels } from "@/components/growth/vaultProPanels";
+import { initialPanels, panelsReducer, type VaultProPanel, type VaultProPanels } from "@/components/growth/vaultProPanels";
 import { VaultAccountProvider, useVaultAccount } from "@/components/vault/VaultAccount";
 import { RAIL_CLASS, railRowClass } from "@/components/vault/VaultFolderRail";
 import { VaultBrowseMemory } from "@/components/vault/VaultBrowseMemory";
@@ -61,22 +61,20 @@ function PanelToggle({ open, onClick, icon, label }: { open: boolean; onClick: (
   );
 }
 
-function VaultHeader({ panels, addOpen, onToggle }: {
+function VaultHeader({ panels, onToggle }: {
   panels: VaultProPanels;
-  addOpen: boolean;
   onToggle: (panel: VaultProPanel) => void;
 }) {
   const { accountId, account, accounts, sessionLost, setAccountId } = useVaultAccount();
-  const options = account && !accounts.some((a) => a.id === account.id) ? [account, ...accounts] : accounts;
   const platform = copyPlatformName(account ? accountPlatform(account) : null);
   return (
     <header>
       <div className="flex items-center gap-2 flex-wrap">
         <h1 className="text-2xl font-semibold mr-1">Vault Pro</h1>
-        <AccountChips variant="select" accountId={accountId} accounts={options} onChange={setAccountId} />
+        <AccountChips variant="select" accountId={accountId} accounts={accounts} onChange={setAccountId} />
         {accountId !== null && (
           <div className="flex items-center gap-2 ml-auto">
-            <PanelToggle open={addOpen} onClick={() => onToggle("addMedia")} icon={<Plus size={14} aria-hidden />} label="Add media" />
+            <PanelToggle open={panels.addMedia} onClick={() => onToggle("addMedia")} icon={<Plus size={14} aria-hidden />} label="Add media" />
             <PanelToggle open={panels.tools} onClick={() => onToggle("tools")} icon={<Wrench size={14} aria-hidden />} label="Tools" />
           </div>
         )}
@@ -132,17 +130,14 @@ function VaultEmptyFrame() {
 function VaultProBody() {
   const { accountId, ready } = useVaultAccount();
   const importUi = useLazyModule(vaultImportMod, accountId !== null);
-  const [uploadTour, closeUploadTour] = useVaultTour("uploadPageStep", accountId !== null && !!importUi);
   const [panels, dispatchPanels] = useReducer(panelsReducer, initialPanels);
-  const [uploadBusy, setUploadBusy] = useState(false);
-  const addOpen = addMediaShown(panels, { tour: uploadTour, uploadBusy });
+  const addOpen = panels.addMedia;
+  const [uploadTour, closeUploadTour] = useVaultTour("uploadPageStep", accountId !== null && !!importUi && addOpen);
+  const onBusyChange = useCallback((busy: boolean) => dispatchPanels({ type: "busy", busy }), []);
   return (
     <div className="max-w-shell mx-auto p-3 sm:p-6 space-y-3 sm:space-y-5">
-      <VaultHeader panels={panels} addOpen={addOpen} onToggle={(panel) => {
-        if (panel === "addMedia" && uploadBusy) return;
-        dispatchPanels({ type: "toggle", panel });
-      }} />
-      {uploadTour && <VaultTour steps={UPLOAD_TOUR} variant="guide" placement="right" onClose={closeUploadTour} />}
+      <VaultHeader panels={panels} onToggle={(panel) => dispatchPanels({ type: "toggle", panel })} />
+      {uploadTour && addOpen && <VaultTour steps={UPLOAD_TOUR} variant="guide" placement="right" onClose={closeUploadTour} />}
       {/* Keyed on the model so a switch REMOUNTS: stale selected media ids from the old model once got written into the new model's folder. Nothing mounts until the model is known (accountId is a plain string below). */}
       {accountId === null ? (
         ready ? (
@@ -153,7 +148,7 @@ function VaultProBody() {
       ) : (
         <div key={accountId} className="space-y-3 sm:space-y-5">
           {/* Hidden, not unmounted: staged files and a running import keep their state while closed. */}
-          {importUi && <div hidden={!addOpen}><importUi.default onBusyChange={setUploadBusy} /></div>}
+          {importUi && <div hidden={!addOpen}><importUi.default onBusyChange={onBusyChange} /></div>}
           <VaultManagePanel toolsOpen={panels.tools} />
         </div>
       )}

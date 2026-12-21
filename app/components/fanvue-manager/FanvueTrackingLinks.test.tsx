@@ -137,6 +137,13 @@ describe("Tracking links", () => {
     expect(reads().trackingLinks).toHaveBeenCalledTimes(1);
   });
 
+  it("on a phone the sort chips tighten horizontal padding", async () => {
+    stubDesktop(false);
+    await openRoute(URL_);
+    await screen.findByText("Instagram bio");
+    expect(screen.getByRole("radiogroup", { name: "Sort" })).toHaveClass("flex-wrap", "[&>button]:max-sm:px-2.5");
+  });
+
   it("a date range narrows by created day; a refused range shows why and sends no read", async () => {
     const { queryClient } = await openRoute(URL_);
     await screen.findByText("Instagram bio");

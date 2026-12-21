@@ -57,7 +57,7 @@ export function FanvueTrackingLinks() {
         )}
         {sort && (
           <div className="relative max-w-full">
-            <IfSegmented aria-label="Sort" options={SORTS} value={view.sort} optionProps={sort.props} className="max-w-full flex-wrap"
+            <IfSegmented aria-label="Sort" options={SORTS} value={view.sort} optionProps={sort.props} className="max-w-full flex-wrap [&>button]:max-sm:px-2.5"
               onChange={(v) => !sort.greyed && dispatch({ type: "setSort", sort: v })} />
             {sort.note}
           </div>

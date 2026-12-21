@@ -112,7 +112,7 @@ export function EmployeeOverviewCharts({ data, error, bucket, rows, rowsPending,
           <div className="flex flex-wrap items-center gap-2 mb-3">
             {slots.map((id, i) => (
               <span key={i} className="flex items-center gap-2">
-                {i > 0 && <span className="text-fg-dim">-</span>}
+                {i > 0 && <span className="hidden sm:inline text-fg-dim">-</span>}
                 <IfSelect<string> aria-label={`Employee ${i + 1}`} className="w-[140px]" placeholder="Select" searchable
                   value={id == null ? null : String(id)}
                   onChange={(v) => setSlots((s) => s.map((x, j) => (j === i ? (v ? Number(v) : null) : x)))}

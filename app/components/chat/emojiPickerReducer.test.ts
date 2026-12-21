@@ -49,7 +49,12 @@ describe("filterEmojis", () => {
     ["blank", "   ", (g) => expect(g).toEqual([])],
     ["keyword, trimmed + case-folded", "  EggPlant ", (g) => expect(g).toContain("🍆")],
     ["second keyword of the same emoji", "cock", (g) => expect(g).toContain("🍆")],
-    ["the emoji itself (listed twice in the set)", "🍆", (g) => expect(g).toEqual(["🍆", "🍆"])],
+    ["the emoji itself, once though two categories list it", "🍆", (g) => expect(g).toEqual(["🍆"])],
     ["no match", "zzzzqq", (g) => expect(g).toEqual([])],
   ])("%s", (_, q, check) => check(filterEmojis(q)));
+
+  it.each(["a", "e", "heart", "dc test 42", "face", "fire"])("no duplicate results for %j (React keys)", (q) => {
+    const got = filterEmojis(q);
+    expect(new Set(got).size).toBe(got.length);
+  });
 });

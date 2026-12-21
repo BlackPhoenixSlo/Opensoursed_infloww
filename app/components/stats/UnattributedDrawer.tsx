@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { PartialCells } from "@/components/ui/PartialCells";
 import { Card } from "@/components/ui/primitives";
+import { useCreatorNames } from "@/hooks/useCreatorNames";
 import { cn } from "@/lib/utils";
 import { fmtDateTime } from "@/lib/format";
 import { useUnattributedRecent } from "@/hooks/useStats";
@@ -12,6 +13,7 @@ import { useUnattributedRecent } from "@/hooks/useStats";
 export default function UnattributedDrawer() {
   const [open, setOpen] = useState(false);
   const q = useUnattributedRecent(20, open);
+  const creatorNames = useCreatorNames();
 
   const rows = q.data?.messages ?? [];
 
@@ -69,7 +71,9 @@ export default function UnattributedDrawer() {
                     <td className="px-4 py-2 text-xs text-fg-dim whitespace-nowrap">
                       {fmtDateTime(r.created_at)}
                     </td>
-                    <td className="px-4 py-2 text-xs font-mono text-fg-dim">{r.account_id}</td>
+                    <td className="px-4 py-2 text-xs text-fg-dim" title={r.account_id}>
+                      {creatorNames.get(r.account_id) ?? r.account_id}
+                    </td>
                     <td className="px-4 py-2 text-xs tabular-nums">
                       {r.fan_id ?? "—"}
                     </td>

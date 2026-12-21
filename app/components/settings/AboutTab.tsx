@@ -24,7 +24,7 @@ export default function AboutTab() {
             <div
               role="img"
               aria-label={BRAND_NAME}
-              className="mb-6 grid w-[88px] h-[88px] place-items-center rounded-[16px] bg-[var(--if-list-bg)] text-[16px] font-semibold leading-tight tracking-tight text-[var(--if-fg)]"
+              className="mb-6 grid w-[88px] h-[88px] place-items-center rounded-[16px] bg-[var(--if-list-bg)] px-2 text-[14px] font-semibold leading-tight tracking-tight text-[var(--if-fg)]"
             >
               <span aria-hidden>{BRAND_NAME}</span>
             </div>

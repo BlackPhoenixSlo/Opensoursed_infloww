@@ -3,14 +3,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+const mockVaultAcct = vi.hoisted(() => ({ current: { id: "1000001", nickname: "Placeholder Creator" } as { id: string; nickname: string; platform?: string } }));
 vi.mock("@/lib/relay", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/relay")>();
   return { ...mod, relay: { ...mod.relay, get: vi.fn(), uploadForm: vi.fn() } };
 });
 vi.mock("@/components/vault/VaultAccount", () => ({
-  useVaultAccountId: () => "1000001",
+  useVaultAccountId: () => mockVaultAcct.current.id,
   useVaultAccount: () => ({
-    account: { id: "1000001", nickname: "Placeholder Creator" },
+    account: mockVaultAcct.current,
     sessionLost: false,
   }),
 }));
@@ -468,11 +469,24 @@ describe("VaultImportCard steps", () => {
     fireEvent.drop(screen.getByRole("group", { name: "Select media" }), { dataTransfer: { files, types: ["Files"] } });
 
   beforeEach(() => {
+    mockVaultAcct.current = { id: "1000001", nickname: "Placeholder Creator" };
     relayGet.mockReset();
     relayUpload.mockReset();
     relayUpload.mockResolvedValue({ run_id: "r1" });
   });
-  afterEach(() => cleanup());
+  afterEach(() => {
+    mockVaultAcct.current = { id: "1000001", nickname: "Placeholder Creator" };
+    cleanup();
+  });
+
+  it("names Fansly in vault import copy when the selected creator is on Fansly", async () => {
+    mockVaultAcct.current = { id: "900539700124344320", nickname: "Nova Reyes", platform: "fansly" };
+    await ready();
+    expect(screen.getByText("Fansly account")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Enter Fansly username")).toBeInTheDocument();
+    expect(screen.getByText(/Fansly refuses very large files/)).toBeInTheDocument();
+    expect(screen.queryByText("OnlyFans account")).toBeNull();
+  });
 
   it("draws the three steps in order, with step 1 an optional, editable username", async () => {
     await ready();

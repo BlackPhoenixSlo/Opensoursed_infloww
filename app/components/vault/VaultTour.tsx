@@ -11,7 +11,7 @@ import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 
 const STORE = "vaultProOnboarding";
 
-export type VaultTourKey = "batchUploadEntry" | "uploadPageStep" | "batchEdit" | "uploadBtn";
+export type VaultTourKey = "uploadPageStep" | "batchEdit" | "uploadBtn";
 
 function readStore(): Record<string, string> {
   try {

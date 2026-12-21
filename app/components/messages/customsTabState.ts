@@ -38,7 +38,7 @@ export const INITIAL_CUSTOMS_TAB: CustomsTabState = {
 
 export type CustomsTabAction =
   | { type: "loadOk"; seq: number; rows: CustomRow[]; untracked: UntrackedRow[]; failedCells?: string[] }
-  | { type: "loadErr"; err: string }
+  | { type: "loadErr"; seq: number; err: string }
   | { type: "clearStart"; busy: Busy }
   | { type: "clearOk"; accountId: string; fanId: CustomRow["fan_id"]; loadSeq: number }
   | { type: "clearErr"; err: string };
@@ -49,6 +49,7 @@ export function customsTabReducer(s: CustomsTabState, a: CustomsTabAction): Cust
       if (a.seq <= s.staleThrough) return s;
       return { ...s, rows: a.rows, untracked: a.untracked, failedCells: a.failedCells, err: null };
     case "loadErr":
+      if (a.seq <= s.staleThrough) return s;
       return { ...s, rows: [], untracked: [], failedCells: undefined, err: a.err };
     case "clearStart":
       return { ...s, busy: a.busy, err: null };

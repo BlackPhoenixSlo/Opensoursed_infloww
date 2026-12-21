@@ -245,7 +245,7 @@ export default function Landing({ next }: { next?: string } = {}) {
           {/* Their "Forgot password?" link. The app has no reset flow (service/auth.py keeps no email). */}
           <details ref={forgotRef} onToggle={(e) => setForgotOpen(e.currentTarget.open)}>
             <summary className={`${LINK} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>Forgot password?</summary>
-            <p className={`absolute right-0 ${POPUP_Z} mt-2 w-64 max-w-[calc(100vw-2.5rem)] rounded-xl bg-[#1f1f1f] p-4 text-sm text-white/85 shadow-lg ring-1 ring-white/10`}>
+            <p className={`pointer-events-none absolute right-0 ${POPUP_Z} mt-2 w-64 max-w-[calc(100vw-2.5rem)] rounded-xl bg-[#1f1f1f] p-4 text-sm text-white/85 shadow-lg ring-1 ring-white/10`}>
               There is no reset link. The app keeps no email address to send one to.
             </p>
           </details>

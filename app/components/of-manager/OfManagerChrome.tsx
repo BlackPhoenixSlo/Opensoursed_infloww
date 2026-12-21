@@ -184,7 +184,7 @@ function Chrome({ children }: { children: React.ReactNode }) {
             <ScopeSelect accounts={accounts} onPicked={() => setViewKey((k) => k + 1)} className="ml-3 lg:hidden" />
           )}
           {tz && (
-            <span className={`mx-4 flex items-center gap-2 text-base text-fg-dim tabular-nums${insights ? " max-sm:hidden" : ""}`}>
+            <span className="mx-4 flex items-center gap-2 text-base text-fg-dim tabular-nums max-sm:hidden">
               {tz}
               <InfoTip text="The time zone of this computer" iconClassName="w-4 h-4" />
             </span>

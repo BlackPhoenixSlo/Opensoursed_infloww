@@ -116,7 +116,7 @@ beforeEach(() => {
   roster = [A, B];
   listsAll = ALL;
   window.localStorage.clear();
-  window.localStorage.setItem("vaultProOnboarding", JSON.stringify({ batchUploadEntry: "1", uploadPageStep: "1" }));
+  window.localStorage.setItem("vaultProOnboarding", JSON.stringify({ uploadPageStep: "1" }));
   for (const m of [relayGet, relayPost, relayPut, relayPatch, relayDelete]) m.mockReset();
   relayGet.mockImplementation((path: string) => {
     const p = String(path);
@@ -230,6 +230,27 @@ describe("Vault Pro header, tools and rail, grid-first", () => {
     expect(screen.getByRole("button", { name: "Add media" })).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("leaves Add media open with its result once an upload it forced open ends", async () => {
+    const base = relayGet.getMockImplementation()!;
+    let running = true;
+    relayGet.mockImplementation((path: string, ctx?: unknown) =>
+      String(path).startsWith("/api/of/v2/vault/upload/status")
+        ? Promise.resolve(running ? { running: true, total: 3, done: 1 } : { running: false, total: 3, done: 3 })
+        : base(path, ctx));
+    await mount();
+    const steps = await screen.findByRole("list", { name: "Upload steps" });
+    const add = screen.getByRole("button", { name: "Add media" });
+    fireEvent.click(add);
+    expect(add).toHaveAttribute("aria-expanded", "true");
+    running = false;
+    await waitFor(() => expect(relayGet.mock.calls.filter(([p]) => String(p).includes("upload/status")).length).toBeGreaterThan(1), { timeout: 4000 });
+    await waitFor(() => expect(screen.queryByText(/Uploading/i)).toBeNull());
+    expect(add).toHaveAttribute("aria-expanded", "true");
+    expect(steps).toBeVisible();
+    fireEvent.click(add);
+    expect(add).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("puts the rail and the grid in one bordered box of fixed height", async () => {
     await mount();
     const box = rail().parentElement as HTMLElement;
@@ -279,7 +300,7 @@ describe("Vault Pro header, tools and rail, grid-first", () => {
     }
   });
 
-  it("shows the whole vault's per-type counts (OF's `all`) on the All media row, \"everything\" when the read has none", async () => {
+  it("shows the whole vault's per-type counts (OF's `all`) on the All media row", async () => {
     listsAll = ALL_NO_VIDEO;
     await mount();
     const all = () => within(rail()).getByText("All media").closest("button") as HTMLElement;
@@ -288,7 +309,35 @@ describe("Vault Pro header, tools and rail, grid-first", () => {
     cleanup();
     listsAll = undefined;
     await mount();
-    expect(all().textContent).toBe("All mediaeverything");
+    await waitFor(() => expect(all()).toHaveTextContent("0 items"));
+  });
+
+  it("counts unique unfiltered media when totals are missing and keeps them after switching folders", async () => {
+    listsAll = undefined;
+    vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const base = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation((path: string, ctx?: unknown) =>
+      path.startsWith("/api/of/v2/vault/media")
+        ? Promise.resolve({ list: path.includes("list_id=") ? [] : [...MEDIA, MEDIA[0], { id: 503, type: "photo" }], hasMore: false })
+        : base(path, ctx));
+    await mount();
+    const counts = () => within(rail()).getByText("1 photo · 2 audio");
+    await waitFor(() => expect(counts()).toBeVisible());
+    fireEvent.click(railRow("Folder one"));
+    await waitFor(() => expect(mediaReads().some((p) => p.has("list_id"))).toBe(true));
+    expect(counts()).toBeVisible();
+  });
+
+  it("labels a partial vault as loaded instead of reporting a total", async () => {
+    listsAll = undefined;
+    vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const base = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation((path: string, ctx?: unknown) =>
+      path.startsWith("/api/of/v2/vault/media")
+        ? Promise.resolve({ list: MEDIA, hasMore: true })
+        : base(path, ctx));
+    await mount();
+    expect(await within(rail()).findByText("2 loaded")).toBeVisible();
   });
 
   it("opens the sort popover with its options, in order", async () => {
@@ -385,6 +434,10 @@ describe("the upload guide (#118, #119)", () => {
   it("walks its three steps to Start upload on a first visit with a Creator, once", async () => {
     window.localStorage.clear();
     await mount();
+    const add = screen.getByRole("button", { name: "Add media" });
+    expect(add).toHaveAttribute("aria-expanded", "false");
+    expect(tour()).toBeNull();
+    fireEvent.click(add);
     const t = await screen.findByRole("dialog", { name: "Guided tour" });
     expect(screen.getByRole("list", { name: "Upload steps" })).toBeTruthy();
     expect(seen()).toEqual({ uploadPageStep: "1" });
@@ -400,6 +453,8 @@ describe("the upload guide (#118, #119)", () => {
     expect(tour()).toBeNull();
     cleanup();
     await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Add media" }));
+    await screen.findByRole("list", { name: "Upload steps" });
     expect(tour()).toBeNull();
   });
 
@@ -413,8 +468,9 @@ describe("the upload guide (#118, #119)", () => {
   });
 
   it("lets the step markers jump, and Skip, ours and labelled, closes it without a write", async () => {
-    window.localStorage.setItem("vaultProOnboarding", JSON.stringify({ batchUploadEntry: "1" }));
+    window.localStorage.removeItem("vaultProOnboarding");
     await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Add media" }));
     const t = await screen.findByRole("dialog", { name: "Guided tour" });
     fireEvent.click(within(t).getByRole("button", { name: "3" }));
     expect(within(t).getByText("Then, add your media details")).toBeTruthy();

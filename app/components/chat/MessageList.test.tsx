@@ -652,7 +652,7 @@ describe("MessageList Bubble action row", () => {
     fireEvent.click(within(row).getByRole("button", { name: "More message actions" }));
     fireEvent.click(within(row).getByRole("menuitem", { name: "Details" }));
     expect(within(row).queryByRole("menu")).toBeNull();
-    const panel = within(row).getByRole("dialog", { name: "Message details" });
+    const panel = within(document.body).getByRole("dialog", { name: "Message details" });
     const facts = Object.fromEntries(Array.from(panel.querySelectorAll("dt"))
       .map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]));
     expect(facts["Sent by"]).toBe("Kingsley");
@@ -660,7 +660,7 @@ describe("MessageList Bubble action row", () => {
     expect(facts.Price).toBe("$12.50 · unlocked");
     expect(facts.Sent).toMatch(/2026/);
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(within(row).queryByRole("dialog")).toBeNull();
+    expect(within(document.body).queryByRole("dialog")).toBeNull();
   });
 
   it("a sending, failed or scheduled message has no Message actions, and its status line is unchanged", () => {

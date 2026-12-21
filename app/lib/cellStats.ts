@@ -1,7 +1,7 @@
 import type { ReferralsResp } from "@/hooks/useReferrals";
 import type { EmployeeSalesPoint, PerEmployeeResp, PerEmployeeRow, PerModelResp } from "@/hooks/useStats";
 import { cellMode } from "@/lib/cellFlag";
-import { abortable, CELL_FANOUT_TIMEOUT_MS, cellFault, cellTimeoutSignal, eachCell, eachCellSettled } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, cellPartialError, cellTimeoutSignal, eachCell, eachCellSettled } from "@/lib/cellMap";
 import { mergeSubtotals, subtotalsOf, type Subtotal } from "@/lib/format";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -49,7 +49,7 @@ export function acrossCellsPartial<T extends object>(path: string, merge: (parts
   ).then(async (results) => {
     const values = results.flatMap((r) => r.ok ? [r.value] : []);
     const failed = results.filter((r) => !r.ok);
-    const hard = failed.find((r) => !r.down && !r.late && (faultThrows || !cellFault(r.error)));
+    const hard = failed.find((r) => !r.late && (faultThrows ? !r.down : !cellPartialError(r.error)));
     if (hard) throw hard.error;
     if (!values.length && failed.length) throw failed[0].error;
     const merged = await merge(values);

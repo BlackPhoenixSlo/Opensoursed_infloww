@@ -3,7 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap } from "@/lib/cellMap";
 import { INITIAL_RECORD, recordReducer, recordText } from "@/components/shifts/shiftRecordRow";
-import { postBatchAttribute, readChattingStats } from "./useStats";
+import { postBatchAttribute } from "@/lib/batchAttribute";
+import { readChattingStats } from "./useStats";
 
 const MAP = {
   actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
@@ -161,17 +162,17 @@ it("Cell mode: Control's clocked minutes join the Data Cells' sales; $/clocked-h
   const r = await readChattingStats(PATH);
   expect(asked.find(([c]) => c === "s01")?.[1]).toContain("clocked_only=true");
   expect(r.failedCells).toBeUndefined();
-  expect(r.clocked).toBeUndefined();
+  expect(r.clockedState).toBeUndefined();
   expect(r.employees[0]).toMatchObject({ clocked_minutes: 60, sales_per_clocked_hour_cents: 1200, messages_per_clocked_hour: 120,
     fans_chatted_per_clocked_hour: 6 });
 });
 
-it("Cell mode, Control down: rows kept, clocked fields null, Control listed as missing", async () => {
-  chattingCells((cell) => cell === "s01" ? fault()
+it.each([500, 401, 403, 400])("Cell mode, Control answers %s: rows kept, clocked fields null, Control listed as missing", async (status) => {
+  chattingCells((cell) => cell === "s01" ? new Response(JSON.stringify({ detail: "no" }), { status, headers: { "content-type": "application/json" } })
     : ok({ employees: cell === "s02" ? [CHAT_ROW] : [], attribution_fallback: null, chatter_ids: null }));
   const r = await readChattingStats(PATH);
   expect(r.failedCells).toEqual(["s01"]);
-  expect(r.clocked).toBe("missing");
+  expect(r.clockedState).toBe("missing");
   expect(r.employees).toHaveLength(1);
   expect(r.employees[0]).toMatchObject({ sales_cents: 1000, clocked_minutes: null, sales_per_clocked_hour_cents: null });
 });
@@ -181,7 +182,7 @@ it("Cell mode, a Data Cell down: the clocked rates are marked partial, not only 
     : ok({ employees: [CHAT_ROW], attribution_fallback: null, chatter_ids: null }));
   const r = await readChattingStats(PATH);
   expect(r.failedCells).toEqual(["s03"]);
-  expect(r.clocked).toBe("ratesPartial");
+  expect(r.clockedState).toBe("ratesPartial");
   expect(r.employees[0].sales_per_clocked_hour_cents).toBe(1200);
 });
 
@@ -191,7 +192,7 @@ it("Cell mode, the map names no Control: clocked fields null and Control listed 
   const r = await readChattingStats(PATH);
   expect(asked.some(([, url]) => url.includes("clocked_only"))).toBe(false);
   expect(r.failedCells).toEqual(["Control"]);
-  expect(r.clocked).toBe("missing");
+  expect(r.clockedState).toBe("missing");
   expect(r.employees[0]).toMatchObject({ clocked_minutes: null, sales_per_clocked_hour_cents: null });
 });
 

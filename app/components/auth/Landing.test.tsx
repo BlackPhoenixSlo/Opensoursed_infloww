@@ -115,6 +115,16 @@ describe("Landing mode from the URL", () => {
     expect(details.open).toBe(false);
   });
 
+  it("a tap on Sign in while the Forgot password? note is open reaches the button, not the note", () => {
+    mockQuery = "";
+    render(<Landing />);
+    const details = document.querySelector("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    const note = screen.getByText(/There is no reset link/);
+    expect(note).toHaveClass("pointer-events-none");
+  });
+
   it("opens on Register for ?mode=register", () => {
     mockQuery = "mode=register";
     render(<Landing />);

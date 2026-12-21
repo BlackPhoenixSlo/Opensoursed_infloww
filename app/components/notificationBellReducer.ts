@@ -17,7 +17,6 @@ export interface BellState {
   filter: FilterId;
   perTab: boolean;
   landing: FilterId;
-  visited: readonly FilterId[];
   readsDue: readonly FilterId[];
 }
 
@@ -38,7 +37,7 @@ export type BellAction =
 
 export const initialBellState: BellState = {
   open: false, pane: "of", arrivals: 0, tabsFull: false, markRead: "none", filter: ALL_FILTER,
-  perTab: false, landing: ALL_FILTER, visited: [], readsDue: [],
+  perTab: false, landing: ALL_FILTER, readsDue: [],
 };
 
 export function initBell(stored: string | null, ids: readonly FilterId[]): BellState {
@@ -52,12 +51,7 @@ export function initPerTabBell(ids: readonly FilterId[]): BellState {
 
 function pickTab(state: BellState, id: FilterId): BellState {
   if (!state.perTab || !ofListOnScreen(state) || id === state.filter) return { ...state, filter: id };
-  const back = state.visited.includes(id);
-  return {
-    ...state, filter: id,
-    visited: back ? state.visited : [...state.visited, id],
-    readsDue: back && !state.readsDue.includes(id) ? [...state.readsDue, id] : state.readsDue,
-  };
+  return { ...state, filter: id, readsDue: [id] };
 }
 
 export function ofListOnScreen(s: BellState): boolean {
@@ -71,7 +65,7 @@ export function notificationBellReducer(state: BellState, action: BellAction): B
       if (state.perTab) {
         return {
           ...state, open: true, pane: "of", arrivals: 0, tabsFull: false, filter: state.landing,
-          visited: [state.landing], readsDue: [],
+          readsDue: [state.landing],
         };
       }
       const pane: BellPane = state.arrivals === 0 && action.agencyUnread > 0 ? "agency" : "of";
@@ -89,6 +83,7 @@ export function notificationBellReducer(state: BellState, action: BellAction): B
       return {
         ...state, pane: action.pane,
         arrivals: ofShown ? 0 : state.arrivals,
+        readsDue: ofShown && state.perTab && state.pane !== "of" ? [state.filter] : state.readsDue,
         markRead: ofShown && !state.perTab && state.markRead === "none" ? "due" : state.markRead,
       };
     }
@@ -97,7 +92,7 @@ export function notificationBellReducer(state: BellState, action: BellAction): B
     case "arrived":
       return ofListOnScreen(state) ? state : { ...state, arrivals: Math.min(BADGE_MAX, state.arrivals + 1) };
     case "scopeChanged":
-      return state.open && state.perTab ? { ...state, visited: [state.filter], readsDue: [] } : state;
+      return state.open && state.perTab ? { ...state, readsDue: [state.filter] } : state;
     case "cleared":
       return state.arrivals === 0 ? state : { ...state, arrivals: 0 };
     case "markReadSent":

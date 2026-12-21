@@ -9,7 +9,7 @@ export const CREATOR_TAB_DENSITY = {
     platform: "absolute bottom-[calc(50%_-_11px)] left-0 flex", unread: "", owe: "", close: HOVER_CLOSE,
   },
   tight: {
-    track: "max-content", tab: "gap-0 px-1.5", pick: "relative gap-1", label: "contents", name: "sr-only",
+    track: "max-content", tab: "w-fit justify-self-start gap-0 px-1.5", pick: "relative gap-1", label: "contents", name: "sr-only",
     platform: "absolute bottom-0.5 left-0 flex", unread: "absolute top-0.5 -right-1", owe: "absolute bottom-0.5 -right-1", close: HOVER_CLOSE,
   },
 } satisfies Record<Density, Record<"track" | "tab" | "pick" | "label" | "name" | "platform" | "unread" | "owe" | "close", string>>;

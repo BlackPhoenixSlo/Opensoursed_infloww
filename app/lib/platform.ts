@@ -9,7 +9,7 @@ import {
 export * from "@/lib/platformTable";
 
 export const copyPlatformName = (p: AccountPlatform | null | undefined): string =>
-  p === "privacy" || p === "fanvue" ? PLATFORM_NAME[p] : PLATFORM_NAME.onlyfans;
+  platformRow(p)?.label ?? PLATFORM_NAME.onlyfans;
 
 export const aOrAn = (name: string): string => (/^[aeiou]/i.test(name) ? `an ${name}` : `a ${name}`);
 

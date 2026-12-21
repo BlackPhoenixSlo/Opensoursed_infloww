@@ -26,6 +26,7 @@ import push_send
 import split_inbox
 from db import write_telemetry
 from db.engine import sidecar_path
+from js_safe_json import JS_MAX_SAFE_INT
 
 if TYPE_CHECKING:
     from actor_token import Claims
@@ -152,13 +153,11 @@ async def close_ring() -> None:
 
 
 def new_epoch_unless_ring_resumed() -> int:
-    global _ring
+    if _store is None:
+        return mark_all_resync()
     if ring_resumed():
         return 0
-    if _store is not None:
-        _store.lead_a_new_epoch()
-    else:
-        _ring = ed.Rings(events_ring_store.new_epoch())
+    _store.lead_a_new_epoch()
     return _cut_streams_to_reread_grants_and_resync()
 
 
@@ -188,23 +187,27 @@ def _sequenced(store: events_ring_store.Store, read: events_ring_store.Read) -> 
     global _ring
     if store is not _store:
         return
-    if read.epoch != _ring.epoch:
-        _ring = ed.Rings(read.epoch, _ring.seq)
-        store.resumed = False
-    if read.floor > _ring.floor:
-        _ring = replace(_ring, floor=read.floor)
-    if read.gap:
-        _cut_streams_to_reread_grants_and_resync()
-    for seq, frame in read.rows:
-        if _in_publish_order and _in_publish_order[0][0] is frame:
-            _in_publish_order.popleft()
-            _emit(frame, True, seq)
-            while _in_publish_order and not _in_publish_order[0][1]:
-                _send(*_in_publish_order.popleft())
-        elif seq > _ring.seq:
-            if ed.first_key(frame) in ed.ENDS_STREAM:
-                chatter_identity_cache.invalidate()
-            _emit(frame, True, seq)
+    try:
+        if read.epoch != _ring.epoch:
+            _ring = ed.Rings(read.epoch, _ring.seq)
+            store.resumed = False
+        if read.floor > _ring.floor:
+            _ring = replace(_ring, floor=read.floor)
+        if read.gap:
+            _cut_streams_to_reread_grants_and_resync()
+        for seq, frame in read.rows:
+            if _in_publish_order and _in_publish_order[0][0] is frame:
+                _in_publish_order.popleft()
+                _emit(frame, True, seq)
+                while _in_publish_order and not _in_publish_order[0][1]:
+                    _send(*_in_publish_order.popleft())
+            elif seq > _ring.seq:
+                if ed.first_key(frame) in ed.ENDS_STREAM:
+                    chatter_identity_cache.invalidate()
+                _emit(frame, True, seq)
+    except Exception:
+        log.error("sse ring rows not delivered", exc_info=True)
+        _detach("deliver failed")
 
 
 def _check_stall() -> None:
@@ -376,10 +379,6 @@ def _ping(sub: _Sub, shared_refresher) -> bytes:
 
 async def unsubscribe(scope: str, q: asyncio.Queue) -> None:
     _subs.pop(q, None)
-
-
-def ring_seq() -> int:
-    return _ring.seq
 
 
 def ring_mark() -> tuple[str, int]:
@@ -603,11 +602,10 @@ async def broadcast(event: dict, *, ring: bool = True) -> int:
 
 # A cold backfill inserts hundreds of ancient sales nobody has open
 _ANNOUNCE_MAX_AGE = timedelta(hours=48)
-_JS_SAFE_INT = 2 ** 53 - 1
 
 
 def js_safe_id(fid: int) -> int | str:
-    return fid if abs(fid) <= _JS_SAFE_INT else str(fid)
+    return fid if abs(fid) <= JS_MAX_SAFE_INT else str(fid)
 
 
 # Call after the writer's commit. Never put an amount in `fields`: every session of the Creator gets it, chatters whose role hides revenue too.
@@ -670,9 +668,9 @@ def _fanout(event: dict, *, ring: bool = True) -> int:
     return _send(frame, ringed)
 
 
-def _send(frame: ew.Frame, ringed: bool | None, seq: int | None = None) -> int:
+def _send(frame: ew.Frame, ringed: bool | None) -> int:
     if ringed is not None:
-        return _emit(frame, ringed, seq)
+        return _emit(frame, ringed)
     subs = [sub for sub in _subs.values() if not sub.ended]
     for sub in subs:
         _put(sub, frame)

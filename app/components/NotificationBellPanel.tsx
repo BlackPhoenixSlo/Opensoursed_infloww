@@ -126,8 +126,8 @@ export function NotificationBellPanel({
     if (!markAccountId || !listShown) return;
     readsFor.current = null;
     dispatch({ type: "readsSent" });
-    for (const tab of bell.readsDue) void markNotifRead(markAccountId, { tab });
-  }, [bell.readsDue, accountId, markAccountId, listShown, markNotifRead, dispatch]);
+    for (const tab of bell.readsDue) if (counts[tab] !== 0) void markNotifRead(markAccountId, { tab });
+  }, [bell.readsDue, accountId, markAccountId, listShown, markNotifRead, dispatch, counts]);
   const openRow = (m: MergedItem) => {
     if (m.n.isRead === false && m.n.id != null) {
       void markNotifRead(m.accountId, { id: m.n.id, key: mapOfTypeToKey(m.n.type) });

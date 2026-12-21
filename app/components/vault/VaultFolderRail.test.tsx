@@ -166,6 +166,26 @@ describe("VaultFolderRail selected folder sent total", () => {
   });
 });
 
+describe("VaultFolderRail load error on phone", () => {
+  it("shows the error and Refresh outside the phone-hidden rail until Manage folders opens it", () => {
+    const onRetry = vi.fn();
+    renderWithProviders(
+      <VaultFolderRail folders={[]} loading={false} error onRetry={onRetry} selectedId={null}
+        onSelect={() => {}} onChanged={() => {}} onDownloadFolder={() => {}}
+        downloadFolderGate={{ reason: "", desktopOnly: false, queues: false }} />,
+      newClient(),
+    );
+    const rail = screen.getByRole("complementary", { name: "Folders" });
+    expect(rail.className).toContain("hidden");
+    const phone = screen.getAllByText(/Couldn.t load the folders/).find((el) => !rail.contains(el))!.parentElement!;
+    expect(phone.className).toContain("md:hidden");
+    fireEvent.click(within(phone).getByRole("button", { name: "Refresh" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Manage folders" }));
+    expect(screen.getAllByText(/Couldn.t load the folders/)).toHaveLength(1);
+  });
+});
+
 describe("VaultFolderRail layout", () => {
   it("one scrolling aside: All media with the cached count, a Folders label row, then 📁 rows that never shrink", () => {
     renderWithProviders(

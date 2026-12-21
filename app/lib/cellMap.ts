@@ -626,6 +626,8 @@ export function cellIsDown(e: unknown): boolean {
 
 export const cellFault = (e: unknown): boolean => e instanceof RelayError && e.status >= 500;
 
+export const cellPartialError = (e: unknown): boolean => cellIsDown(e) || timedOut(e) || cellFault(e);
+
 const bundleFlights = new Map<string, Promise<unknown>>();
 type FirstPage = { token: string; flight: Promise<unknown> };
 const firstPages = new Map<string, Set<FirstPage>>();

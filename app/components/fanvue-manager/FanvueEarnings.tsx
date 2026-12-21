@@ -74,7 +74,7 @@ export function FanvueEarnings() {
       <div className="flex flex-wrap items-center gap-3 px-4 pt-4 lg:px-6">
         {source && (
           <div className="relative max-w-full">
-            <IfSegmented aria-label="Source" options={SOURCES} value={view.filter} optionProps={source.props} className="max-w-full flex-wrap"
+            <IfSegmented aria-label="Source" options={SOURCES} value={view.filter} optionProps={source.props} className="max-w-full flex-wrap [&>button]:max-sm:px-2.5"
               onChange={(f) => !source.greyed && dispatch({ type: "setFilter", filter: f })} />
             {source.note}
           </div>
@@ -178,14 +178,14 @@ export function FanvueEarningsList() {
       <div className="flex flex-wrap items-center gap-3">
         {timeframe && (
           <div className="relative max-w-full">
-            <IfSegmented aria-label="Timeframe" options={TIMEFRAME_OPTIONS} value={view.tab} optionProps={timeframe.props} className="max-w-full flex-wrap"
+            <IfSegmented aria-label="Timeframe" options={TIMEFRAME_OPTIONS} value={view.tab} optionProps={timeframe.props} className="max-w-full flex-wrap [&>button]:max-sm:px-2.5"
               onChange={(t) => !timeframe.greyed && dispatch({ type: "setTab", tab: t })} />
             {timeframe.note}
           </div>
         )}
         {type && (
           <div className="relative max-w-full">
-            <IfSegmented aria-label="Type" options={SOURCES} value={view.filter} optionProps={type.props} className="max-w-full flex-wrap"
+            <IfSegmented aria-label="Type" options={SOURCES} value={view.filter} optionProps={type.props} className="max-w-full flex-wrap [&>button]:max-sm:px-2.5"
               onChange={(f) => !type.greyed && dispatch({ type: "setFilter", filter: f })} />
             {type.note}
           </div>

@@ -87,4 +87,10 @@ describe("ProRow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open chat with Ann" }));
     expect(onOpenFan).toHaveBeenCalledWith({ accountId: "a1", fanId: 7, name: "Ann" });
   });
+
+  it("strips a repeated leading fan name from the notification body", () => {
+    renderRow(<ProRow n={{ ...tip, text: "Ann sent you a $5.00 tip" }} accountId="a1" accountLabel={null} />);
+    expect(screen.getByText("sent you a $5.00 tip")).toBeInTheDocument();
+    expect(screen.getAllByText("Ann")).toHaveLength(1);
+  });
 });

@@ -867,7 +867,7 @@ describe("the Messages Pro page", () => {
     expect(notifications()).toHaveAccessibleName("Notifications");
   });
 
-  it("clicking \"Notifications\" opens the bell's panel and filters for the scoped Creator; closing it reads the count again", async () => {
+  it("clicking \"Notifications\" opens the bell's panel and filters for the scoped Creator; the shown tab is read on open, an emptied tab sends nothing; closing it reads the count again", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     serveCounts({ [ACCOUNT_ID]: 3 });
     answerMarkRead(0);
@@ -880,23 +880,26 @@ describe("the Messages Pro page", () => {
 
     await userEvent.click(notifications());
     expect(await screen.findByText("subscribed to your profile")).toBeInTheDocument();
-    expect(markReads()).toHaveLength(0);
+    await vi.waitFor(() => expect(markReads().map(([path, , ctx]) => [path, ctx?.accountId]))
+      .toEqual([[`${NOTIF_READ}?type=subscribed`, ACCOUNT_ID]]));
+    await vi.waitFor(() => expect(notifications()).toHaveAccessibleName("Notifications"));
     const panel = within(screen.getByRole("dialog", { name: "Notifications" }));
     for (const name of ["Subscriptions", "Tips", "Purchases", "OnlyFans"]) {
       expect(panel.getByRole("button", { name: new RegExp(`^${name}`) })).toBeInTheDocument();
     }
-    expect(panel.getByRole("button", { name: /^Subscriptions/ })).toHaveTextContent("Subscriptions1");
     expect(panel.queryByRole("button", { name: "Comments" })).toBeNull();
     expect(panel.getByRole("button", { name: "Notification settings" })).toBeInTheDocument();
     const listReads = relayGet.mock.calls.filter(([path]) => path.includes("/api/of/v2/users/notifications?"));
     expect(listReads.map(([, ctx]) => ctx?.accountId)).toEqual([ACCOUNT_ID]);
 
     await userEvent.click(panel.getByRole("button", { name: /^OnlyFans/ }));
-    expect(markReads()).toHaveLength(0);
-    await userEvent.click(panel.getByRole("button", { name: /^Subscriptions/ }));
-    await vi.waitFor(() => expect(markReads().map(([path, , ctx]) => [path, ctx?.accountId]))
-      .toEqual([[`${NOTIF_READ}?type=subscribed`, ACCOUNT_ID]]));
-    await vi.waitFor(() => expect(notifications()).toHaveAccessibleName("Notifications"));
+    const onlyFansList = () => relayGet.mock.calls.findIndex(([path, ctx]) =>
+      path.includes("/api/of/v2/users/notifications?") && !path.includes("type=") && ctx?.accountId === ACCOUNT_ID);
+    await vi.waitFor(() => expect(onlyFansList()).toBeGreaterThanOrEqual(0));
+    await act(async () => { await relayGet.mock.results[onlyFansList()].value; });
+    expect(await screen.findByText("subscribed to your profile")).toBeInTheDocument();
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(markReads()).toHaveLength(1);
 
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByText("subscribed to your profile")).toBeNull();

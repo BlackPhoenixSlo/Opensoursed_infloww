@@ -8,8 +8,9 @@ import { Button, Card } from "@/components/ui/primitives";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { useUser } from "@/contexts/UserContext";
 import { useAccounts } from "@/hooks/useAccounts";
+import { useCreatorNames } from "@/hooks/useCreatorNames";
 import { cn } from "@/lib/utils";
-import { INITIAL_SALE_EDIT, saleEditReducer, saleError, saleWrite } from "@/lib/clockReassign";
+import { INITIAL_SALE_EDIT, saleEditReducer, saleError, saleWrite } from "@/components/analytics/saleEdit";
 import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 import { fmtCents, fmtDateTime, money } from "@/lib/format";
 import {
@@ -50,6 +51,7 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
     () => new Set((accountsQ.data?.accounts ?? []).map((a) => a.id)),
     [accountsQ.data],
   );
+  const creatorNames = useCreatorNames();
   const rows = useMemo(
     () => (q.data?.rows ?? []).filter((r) => visibleIds.has(r.account_id)),
     [q.data, visibleIds],
@@ -119,7 +121,7 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
         >
           {openRows.length > 0 ? (
             <ul className="divide-y divide-border">
-              {openRows.map((r) => <SaleRow key={`${r.account_id}:${r.id}`} row={r} />)}
+              {openRows.map((r) => <SaleRow key={`${r.account_id}:${r.id}`} row={r} creatorName={creatorNames.get(r.account_id) ?? r.account_id} />)}
             </ul>
           ) : (
             <div className="text-sm text-fg-dim py-1">
@@ -132,7 +134,7 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
                 Previously assigned
               </div>
               <ul className="divide-y divide-border">
-                {assignedRows.map((r) => <SaleRow key={`${r.account_id}:${r.id}`} row={r} />)}
+                {assignedRows.map((r) => <SaleRow key={`${r.account_id}:${r.id}`} row={r} creatorName={creatorNames.get(r.account_id) ?? r.account_id} />)}
               </ul>
             </div>
           )}
@@ -142,7 +144,7 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
   );
 }
 
-function SaleRow({ row }: { row: SaleNeedingAttribution }) {
+function SaleRow({ row, creatorName }: { row: SaleNeedingAttribution; creatorName: string }) {
   const { roster } = useEmployee();
   const mut = useAttributeTip();
   const [edit, act] = useReducer(saleEditReducer, INITIAL_SALE_EDIT);
@@ -192,7 +194,7 @@ function SaleRow({ row }: { row: SaleNeedingAttribution }) {
         className="text-xs text-fg-dim w-full md:w-auto md:flex-1 md:min-w-[8rem] truncate"
         title={row.description ?? ""}
       >
-        {row.description || `fan ${row.fan_id ?? "?"} · ${row.account_id}`}
+        {row.description || `fan ${row.fan_id ?? "?"} · ${creatorName}`}
       </span>
 
       {isAssigned ? (

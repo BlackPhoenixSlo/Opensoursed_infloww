@@ -220,6 +220,68 @@ describe("chat popups: placement, Escape, mutual exclusion, disabled close", () 
     }
   });
 
+  it("2b. BubbleActions Details portals and flips up above composer on desktop", () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 900, configurable: true });
+    let chatTop = 0;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("aria-label") === "More message actions") {
+        return { top: 620, bottom: 652, left: 1160, right: 1190, width: 30, height: 32, x: 1160, y: 620, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.hasAttribute("data-composer-area")) {
+        return { top: 690, bottom: 900, left: 400, right: 1440, width: 1040, height: 210, x: 400, y: 690, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.classList.contains("h-chat")) {
+        return { top: chatTop, bottom: 900, left: 400, right: 1440, width: 1040, height: 900 - chatTop, x: 400, y: chatTop, toJSON: () => ({}) } as DOMRect;
+      }
+      return { top: 0, bottom: 119, left: 0, right: 240, width: 240, height: 119, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    try {
+      renderWithProviders(
+        <div className="h-chat">
+          <BubbleActions
+            msg={MSG}
+            side="right"
+            canPin={false}
+            canReply
+            canLike={false}
+            canUnsend={false}
+            onQuoteReply={vi.fn()}
+            details={{ sentBy: "Nova", receipt: "seen", unlocked: false }}
+            translation={{ kind: "off" }}
+            translateTo="en"
+          />
+          <div data-composer-area />
+        </div>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "More message actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Details" }));
+      const panel = screen.getByRole("dialog", { name: "Message details" });
+      expect(panel.parentElement).toBe(document.body);
+      expect(panel).toHaveClass("fixed", POPUP_Z);
+      expect(parseFloat(panel.style.bottom)).toBe(900 - 620 + 8);
+      expect(panel.style.top).toBe("auto");
+
+      fireEvent.scroll(document.querySelector(".h-chat")!);
+      expect(screen.getByRole("dialog", { name: "Message details" })).toBe(panel);
+
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("dialog", { name: "Message details" })).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "More message actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Details" }));
+      expect(screen.getByRole("dialog", { name: "Message details" })).toBeInTheDocument();
+      chatTop = 660;
+      fireEvent.scroll(document.querySelector(".h-chat")!);
+      expect(screen.queryByRole("dialog", { name: "Message details" })).toBeNull();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: prevW, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: prevH, configurable: true });
+    }
+  });
+
   it("3. Escape closes Emoji favourites, Timed message popover, and HeaderTranslate", async () => {
     renderWithProviders(
       <>
@@ -278,6 +340,24 @@ describe("chat popups: placement, Escape, mutual exclusion, disabled close", () 
     fireEvent.pointerDown(kebab);
     fireEvent.click(kebab);
     expect(screen.queryByRole("menu", { name: "More actions" })).toBeNull();
+  });
+
+  it("5a. Escape from the emoji search or the Scripts search puts focus back on its button, not <body>", async () => {
+    renderWithProviders(<><EmojiPickerButton onInsert={vi.fn()} /><TemplatePicker accountId="a1" onPick={vi.fn()} /></>);
+    const emoji = screen.getByRole("button", { name: "Emoji picker" });
+    fireEvent.click(emoji);
+    const search = await screen.findByPlaceholderText("Search emoji…");
+    search.focus();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(document.querySelector("[data-emoji-popover]")).toBeNull();
+    await waitFor(() => expect(emoji).toHaveFocus());
+
+    const scripts = screen.getByTitle("Insert saved template");
+    fireEvent.click(scripts);
+    const find = await screen.findByPlaceholderText(/Search/i);
+    find.focus();
+    fireEvent.keyDown(find, { key: "Escape" });
+    await waitFor(() => expect(scripts).toHaveFocus());
   });
 
   it("5. EmojiPickerButton, non-wide TemplatePicker, GifPickerStrip, and TagCreatorsPopover close on Escape and mutually exclude", async () => {

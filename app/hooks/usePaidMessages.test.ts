@@ -46,4 +46,10 @@ describe("which rows offer Unsend", () => {
     expect(canOfferUnsend(row({ mass_run_id: 7 }))).toBe(false);
     expect(canOfferUnsend(row({ message_id: 5_000_000_000_000_042 }))).toBe(false);
   });
+
+  it("a Fansly id past 2^53, served as an exact string", () => {
+    expect(canOfferUnsend(row({ message_id: "900539700124344401" }))).toBe(true);
+    expect(canOfferUnsend(row({ message_id: "900539700124344401", mass_run_id: 7 }))).toBe(false);
+    expect(canOfferUnsend(row({ message_id: "0" }))).toBe(false);
+  });
 });

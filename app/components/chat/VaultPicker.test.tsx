@@ -7,7 +7,7 @@ import { relay, RelayError, type VaultMedia } from "@/lib/relay";
 import type { FanVaultEntry, FanVaultHistoryResp } from "@/hooks/useFanVaultHistory";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
 import { makeTestQueryClient, renderWithProviders, settled } from "@/test-utils";
-import { observerStub, relayGet, relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
+import { observerStub, relayGet, relayPost, resetComposerHarness, routeRelay, routeRelayExact } from "./composerTestHarness";
 import { VaultPicker } from "./VaultPicker";
 import { SUMMARY_WAIT_MS } from "@/hooks/vaultRefresh";
 
@@ -324,13 +324,32 @@ describe("VaultPicker cards with a Fan in scope", () => {
     ]);
   });
 
+  it("greys a never-sent free wall post and names it on the card; a priced wall post stays clear", async () => {
+    const wallPath = "/admin/vault/wall-media?account_id=acct-1";
+    routeRelayExact(wallPath, () => ({ media_ids: [7004], scanned_posts: 1, has_more: false }));
+    const free = renderPicker(42);
+    await waitFor(() => expect(greyedTitles()).toHaveLength(3));
+    expect(card(7004).title).toMatch(/^video · 7004 · on wall \(free\) · /);
+    expect(greyedTitles()).toContain(card(7004).title);
+    free.unmount();
+
+    routeRelayExact(wallPath, () => ({ media_ids: [7004], media_prices: { "7004": 999 }, scanned_posts: 1, has_more: false }));
+    renderPicker(42);
+    await waitFor(() => expect(card(7004).title).toMatch(/^video · 7004 · on wall · /));
+    expect(greyedTitles()).toHaveLength(2);
+  });
+
   it("keeps sent, priced, bought, tagged and stats cards clean: a small Sent marker, no prices, rings, tags or stats", async () => {
     routeRelay("/admin/vault/media-stats", () => ({
       by_media: { "7001": { sent: 9, priced: 8, unlocks: 4, unlock_rate: 0.5, last_sent_at: "2026-12-01T00:00:00Z" } },
     }));
+    const user = userEvent.setup();
     renderPicker(42);
     await waitFor(() => expect(greyedTitles()).toHaveLength(2));
-    await waitFor(() => expect(requestedPaths().some((p) => p.startsWith("/admin/vault/media-stats"))).toBe(true));
+    const stats = () => requestedPaths().some((p) => p.startsWith("/admin/vault/media-stats"));
+    expect(stats()).toBe(false);
+    await user.selectOptions(screen.getByDisplayValue("Newest"), "Send count");
+    await waitFor(() => expect(stats()).toBe(true));
     for (const id of [7001, 7002, 7003]) {
       const c = card(id);
       expect(within(c).getByRole("button", { name: "Sent" })).toHaveAttribute("title", "Price history");

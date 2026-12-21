@@ -1,8 +1,8 @@
 import type { FanInsights } from "@/hooks/useFanInsights";
-import { abortable, CELL_FANOUT_TIMEOUT_MS, cellFault, cellIsDown, CellMapChanged, cellTimeoutSignal, eachCellSettled, timedOut, withCellRead } from "@/lib/cellMap";
+import { abortable, CELL_FANOUT_TIMEOUT_MS, CellMapChanged, cellPartialError, cellTimeoutSignal, eachCellSettled, withCellRead } from "@/lib/cellMap";
 import { cellGrant } from "@/lib/cellInbox";
 import { type CellPartial, revenueSubtotals, type RevenueSubtotal } from "@/lib/cellStats";
-import { type FanId } from "@/lib/fanId";
+import { compareFanIds, type FanId } from "@/lib/fanId";
 import { codeOf, currencyOf, sameCurrencyParts, subtotalsOf, type Subtotal } from "@/lib/format";
 import { relay, type RelayContext } from "@/lib/relay";
 
@@ -28,7 +28,7 @@ export function mergeByAccount<R extends { account_id: string }>(parts: { rows: 
 
 export interface PagedRoute<R> {
   at: (r: R) => string;
-  id: (r: R) => number;
+  id: (r: R) => FanId;
   account: (r: R) => string;
   resume: (r: R) => Record<string, string>;
   reanchor: boolean;
@@ -38,7 +38,7 @@ export const SALES_RECORDS: PagedRoute<{ tx_id: number; occurred_at: string; acc
   at: (r) => r.occurred_at, id: (r) => r.tx_id, account: (r) => r.account_id, resume: (r) => ({ before_id: String(r.tx_id) }),
   reanchor: true,
 };
-export const PAID_MESSAGES: PagedRoute<{ message_id: number; sent_at: string | null; account_id: string }> = {
+export const PAID_MESSAGES: PagedRoute<{ message_id: FanId; sent_at: string | null; account_id: string }> = {
   at: (r) => r.sent_at ?? "", id: (r) => r.message_id, account: (r) => r.account_id,
   resume: (r): Record<string, string> => (r.sent_at ? { before_id: String(r.message_id), before_sent_at: r.sent_at } : { before_id: String(r.message_id) }),
   reanchor: true,
@@ -49,7 +49,7 @@ export const TIPS_LIST: PagedRoute<{ transaction_id: number; account_id: string;
 };
 
 type CellPositions = Record<string, Record<string, string> | null>;
-export interface RowKey { at: string; account: string; id: number }
+export interface RowKey { at: string; account: string; id: FanId }
 export interface CellCursor {
   token: string; positions: CellPositions; last: RowKey | null; failed: string[]; held: Record<string, string>;
 }
@@ -68,7 +68,7 @@ function rowOrder<R>(spec: PagedRoute<R>) {
   const order = (a: RowKey, b: RowKey) => {
     const [x, y] = [instant(a.at), instant(b.at)];
     return y[0] - x[0] || y[1] - x[1] || (x[0] === -Infinity && y[0] === -Infinity ? byCodePoint(b.at, a.at) : 0)
-      || b.id - a.id || byCodePoint(b.account, a.account);
+      || compareFanIds(b.id, a.id) || byCodePoint(b.account, a.account);
   };
   const shown = (last: RowKey | null, reanchor: boolean) => (r: R) =>
     !last || (reanchor ? order(key(r), last) > 0 : order(key(r), last) !== 0);
@@ -179,7 +179,7 @@ export async function pagedAcrossCells<R>(
         basePositions[active[i]] = s.value.from;
       } else {
         const capped = s.reason instanceof SkipCapped;
-        if (!capped && !cellIsDown(s.reason) && !timedOut(s.reason) && !cellFault(s.reason)) throw s.reason;
+        if (!capped && !cellPartialError(s.reason)) throw s.reason;
         failedCells.push(active[i]);
         basePositions[active[i]] = null;
         if (!capped) fault ??= s.reason;

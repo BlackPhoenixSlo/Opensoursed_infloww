@@ -257,7 +257,7 @@ def case_privacy_mass_boot_heals_an_interrupted_run_with_a_receipt():
     with _mass_fixture(conn, "2026-12-10"):
         sent = _call("POST", _MASS_QUEUE, client, json=body, headers={"X-Op-Id": "privacy-boot-heal"})
         assert sent.status_code == 200, sent.text
-        queue_id = sent.json()["id"]
+        queue_id = int(sent.json()["id"])
         with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as db, db:
             run_id, = db.execute("SELECT id FROM mass_runs WHERE account_id=? AND queue_id=?",
                                  (AID, queue_id)).fetchone()

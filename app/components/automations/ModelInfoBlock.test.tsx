@@ -7,6 +7,7 @@ vi.mock("@/lib/relay", async (importOriginal) => {
 });
 
 import { ModelInfoBlock } from "@/components/automations/ModelInfoBlock";
+import { IfConfirmHost } from "@/components/ui/ifConfirm";
 import { relay } from "@/lib/relay";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
@@ -52,6 +53,20 @@ describe("ModelInfoBlock › Make persona from the Creator's images", () => {
     expect(relayPost.mock.calls[0]).toEqual(["/admin/full-ai/persona/draft", { account_id: ACC, current_text: TEMPLATE },
       { accountId: ACC }]);
     expect(relayPut).not.toHaveBeenCalled();
+  });
+
+  it("Escape on the replace question puts focus back on the Make persona button", async () => {
+    relayGet.mockResolvedValue({ account_id: ACC, config: { persona: "Wren.", model_notes: DRAFTED }, model_notes_template: TEMPLATE });
+    renderWithProviders(<><IfConfirmHost /><ModelInfoBlock accountId={ACC} draftFromImages /></>, makeTestQueryClient());
+    await box();
+    const btn = screen.getByRole("button", { name: BUTTON });
+    btn.focus();
+    fireEvent.click(btn);
+    const ask = await screen.findByRole("dialog");
+    fireEvent.keyDown(ask, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(btn));
+    expect(relayPost).not.toHaveBeenCalled();
   });
 
   it("a failed draft keeps the text and shows why", async () => {

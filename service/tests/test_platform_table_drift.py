@@ -49,7 +49,7 @@ CAP_METHODS: dict[str, tuple[str, ...]] = {
     "send": ("send_message",),
 }
 KIND_METHODS: dict[str, tuple[str, ...]] = {"mass_message": ("send_mass_message",)}
-SEND_FIELDS = frozenset({"locked_text", "tagged_users", "accept_consent"})
+SEND_FIELDS = frozenset({"locked_text", "tagged_users", "accept_consent", "reply_to_message_id"})
 REGISTRY_CAPS = {"renewal_state": platforms.Lack.RENEWAL_STATE}
 APP_ONLY = frozenset({ "rich_text", "filter_tips", "filter_priority", "filter_folders", "online_subscribers"})
 KIND_CAPS: dict[str, tuple[str, ...]] = {

@@ -573,7 +573,6 @@ export function useMoneyRailFeed({
 
   const chatQueryDefs = useMemo(
     () => detailTargets.map(({ aid, fanId }) => ({
-      // background priority inside: up to 12 OF calls per account re-fired on each SSE money event; 'user' priority would crowd out real clicks in the per-account lane.
       ...chatDetailQuery(aid, fanId),
       enabled: hydrated && !cachedChats.freshKeys.has(`${aid}:${fanId}`),
     })),
@@ -634,7 +633,7 @@ export function useMoneyRailFeed({
       const last = refreshedAtRef.current.get(key) ?? 0;
       if (now - last < DETAIL_REFRESH_MIN_GAP_MS) continue;
       refreshedAtRef.current.set(key, now);
-      void qc.invalidateQueries({ queryKey: ["chat-detail", aid, fanId] });
+      void qc.invalidateQueries({ queryKey: chatDetailQuery(aid, fanId).queryKey });
       // The attribution row lands a beat after the optimistic patch; refetch or the previous message's automation_kind sticks.
       void qc.invalidateQueries({ queryKey: ["money-rail-attrib", aid, fanId] });
     }

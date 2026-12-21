@@ -348,7 +348,7 @@ describe("ChattingStatsTable", () => {
     employees = [ROW];
     const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
     fetchMock.mockImplementation(async (url: string) => String(url).split("?")[0] === "/admin/stats/chatting-stats"
-      ? jsonRes({ employees, attribution_fallback: null, failedCells: ["s03"], clocked: "ratesPartial" }) : base(url));
+      ? jsonRes({ employees, attribution_fallback: null, failedCells: ["s03"], clockedState: "ratesPartial" }) : base(url));
     renderWithProviders(<ChattingStatsTable from={FROM} to={TO} />);
     await screen.findByText(/Partial data · s03 unavailable/);
     const marks = screen.getAllByText("partial");
@@ -376,7 +376,7 @@ describe("ChattingStatsTable", () => {
       fans_chatted_per_clocked_hour: null }];
     const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
     fetchMock.mockImplementation(async (url: string) => String(url).split("?")[0] === "/admin/stats/chatting-stats"
-      ? jsonRes({ employees, attribution_fallback: null, failedCells: ["s01"], clocked: "missing" }) : base(url));
+      ? jsonRes({ employees, attribution_fallback: null, failedCells: ["s01"], clockedState: "missing" }) : base(url));
     renderWithProviders(<ChattingStatsTable from={FROM} to={TO} />);
     await screen.findByText(/Partial data · s01 unavailable/);
     const table = screen.getByRole("table");

@@ -177,7 +177,7 @@ _REFUSED_BODIES = (
     ("platform_lacks:text_length", "x" * 5001, {"media_files": [PHOTO]}),
     ("platform_lacks:gif_lookup", "hi", {"giphy_id": "never-read"}),
     ("platform_lacks:gif_lookup", "hi", {"giphy_id": "never-read", "media_files": [PHOTO]}),
-    ("platform_lacks:reply_to_message", "hi", {"reply_to_message_id": 77}),
+    ("platform_lacks:reply_to_message_id", "hi", {"reply_to_message_id": 77}),
     ("platform_lacks:forward_message", "hi", {"is_forward": True}),
     ("platform_lacks:tagged_users", "hi", {"tagged_users": [46901]}),
     ("platform_lacks:locked_text", "hi", {"locked_text": True}),

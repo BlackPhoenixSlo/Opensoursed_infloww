@@ -98,7 +98,7 @@ function CreatorPage({ pageKey, title, hub }: { pageKey: InventoryKey; title: st
     <div className={fill ? "flex h-[calc(var(--vvh,100dvh)-var(--shell-top,56px))] flex-col bg-bg" : PAGE_SHELL}>
       <InflowwPageHeader
         title={title}
-        className="h-auto min-h-12 flex-wrap gap-y-2 py-2 max-lg:px-4"
+        className="h-auto min-h-12 flex-wrap gap-y-2 py-2 max-lg:gap-x-0 max-lg:px-4"
         extra={pick && candidates.length > 0 && (
           <div className="relative" {...pick.props}>
             <IfCreatorSelect accounts={candidates} value={accountId} onChange={setAccountId} placeholder="Select creator" searchable />
@@ -137,7 +137,7 @@ function HeaderIdentity({ account }: { account: AccountMeta }) {
   const q = useQuery(fanvueQuery(reads, account.id, "me"));
   if (q.isPending) {
     return (
-      <div data-testid="fanvue-identity" className="flex items-center gap-2">
+      <div data-testid="fanvue-identity" className="hidden items-center gap-2 lg:flex">
         <Skeleton className="size-8 rounded-full" />
         <Skeleton className="hidden h-3 w-24 lg:block" />
       </div>
@@ -146,7 +146,7 @@ function HeaderIdentity({ account }: { account: AccountMeta }) {
   const me = !q.error && (q.data?.name || q.data?.username) ? q.data : null;
   const name = me?.name || account.nickname || "";
   return (
-    <div data-testid="fanvue-identity" className="flex min-w-0 items-center gap-2">
+    <div data-testid="fanvue-identity" className="hidden min-w-0 items-center gap-2 lg:flex">
       <FanvueAvatar src={me ? proxyImage(me.avatar, account.id, null, thumbWidth(32), "cover") : ""} name={name} className="size-8" />
       <div className="hidden min-w-0 lg:block">
         <p className="truncate text-[14px] font-medium text-fg">{name}</p>

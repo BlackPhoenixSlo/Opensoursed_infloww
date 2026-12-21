@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 
 import { IfModal } from "@/components/ui/infloww";
@@ -61,7 +61,7 @@ import { useStandardFolders, standardFoldersKey, type StandardFolder } from "@/h
 import { useVaultSettings } from "@/hooks/useVaultSettings";
 import VaultTile from "@/components/vault/VaultTile";
 import { useCaptionOverlay } from "@/components/chat/vaultAiCaption";
-import { useChatterFolderAccess, useVaultLists, useVaultMedia } from "@/hooks/useVaultMedia";
+import { useChatterFolderAccess, useVaultLists, useVaultMedia, vaultMediaQuery } from "@/hooks/useVaultMedia";
 import { useVaultMediaStats } from "@/hooks/useVaultMediaStats";
 import { folderSentTotal } from "@/components/vault/folderSent";
 import {
@@ -78,7 +78,7 @@ import { useVaultDriftCheck } from "@/hooks/useVaultDriftCheck";
 import { type FanId } from "@/lib/fanId";
 import { useThumbAutoRefresh } from "@/hooks/useThumbAutoRefresh";
 import { describeSweepText, sweepAbortedNote, useVaultSweep } from "@/hooks/useVaultSweep";
-import { type VaultList, type VaultMedia } from "@/lib/relay";
+import { type VaultList, type VaultMedia, type VaultMediaResp } from "@/lib/relay";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { useVaultBrowse } from "@/components/vault/VaultBrowseMemory";
 import { hiddenByFilter } from "@/components/vault/vaultBrowseReducer";
@@ -106,7 +106,23 @@ export const ofSearchCopy = (platform: string) => ({
   more: `Searching ${platform} for more…`,
 });
 
-export default function VaultManagePanel({ toolsOpen = true }: { toolsOpen?: boolean } = {}) {
+function loadedAmounts({ pages }: { pages: VaultMediaResp[] }) {
+  const seen = new Set<number>();
+  const counts = { photosCount: 0, videosCount: 0, gifsCount: 0, audiosCount: 0 };
+  for (const page of pages) {
+    for (const item of page.list ?? []) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      if (item.type === "photo") counts.photosCount++;
+      else if (item.type === "video") counts.videosCount++;
+      else if (item.type === "audio") counts.audiosCount++;
+      else if (item.type === "gif") counts.gifsCount++;
+    }
+  }
+  return pages.at(-1)?.hasMore ? { loaded: seen.size } : { counts: { ...counts, mediaCount: seen.size } };
+}
+
+export default function VaultManagePanel({ toolsOpen }: { toolsOpen: boolean }) {
   const accountId = useVaultAccountId();
   const canRemove = useCan(accountId, "vault_remove");
   const searchCopy = ofSearchCopy(copyPlatformName(useAccountPlatform(accountId)));
@@ -312,6 +328,14 @@ export default function VaultManagePanel({ toolsOpen = true }: { toolsOpen?: boo
   }
 
   const allCounts = lists.data?.all ?? null;
+  const { data: unfiltered } = useInfiniteQuery({
+    ...vaultMediaQuery({ accountId }),
+    enabled: false,
+  });
+  const fallback = useMemo(
+    () => !allCounts && !cachedCount && unfiltered ? loadedAmounts(unfiltered) : null,
+    [allCounts, cachedCount, unfiltered],
+  );
   const shownCounts = standardFolderId != null
     ? { photosCount: standardFolder?.kind === "photo" ? standardFolder.items : 0,
         videosCount: standardFolder?.kind === "video" ? standardFolder.items : 0, gifsCount: 0, audiosCount: 0 }
@@ -360,7 +384,7 @@ export default function VaultManagePanel({ toolsOpen = true }: { toolsOpen?: boo
     qc.invalidateQueries({ queryKey: mirrorItemsKey(accountId) });
   }
 
-  const extrasUi = useLazyModule(vaultExtrasMod, true);
+  const extrasUi = useLazyModule(vaultExtrasMod, toolsOpen);
   const settingsUi = useLazyModule(vaultSettingsMod, access === "all");
   const selectionBarUi = useLazyModule(vaultSelectionBarMod, selected.size > 0);
   const itemModalUi = useLazyModule(vaultItemModalMod, Boolean(preview && !selectMode));
@@ -445,7 +469,8 @@ export default function VaultManagePanel({ toolsOpen = true }: { toolsOpen?: boo
           standardRows={standardRail} standardSelected={standardFolderId != null}
           cachedCount={cachedCount}
           folders={folders}
-          allCounts={allCounts}
+          allCounts={allCounts ?? fallback?.counts}
+          loadedCount={fallback?.loaded}
           loading={lists.isLoading}
           error={lists.isError}
           onRetry={() => lists.refetch()}

@@ -67,7 +67,7 @@ describe("AboutTab", () => {
   it("shows an 88px Inflowwww logo", () => {
     renderWithProviders(<AboutTab />);
     const logo = screen.getByRole("img", { name: "Inflowwww" });
-    expect(logo).toHaveClass("w-[88px]", "h-[88px]");
+    expect(logo).toHaveClass("w-[88px]", "h-[88px]", "px-2", "text-[14px]");
   });
 
   it("offers the desktop app in a box whose Download links to /download, as a plain anchor in the same tab", () => {

@@ -9,7 +9,7 @@ import {
 
 const FANSLY_CAN: Capability[] = [
   "mass_history", "like_message", "gif_search", "follow", "ready_made_mass", "posts", "notifications", "mark_read",
-  "fan_profile", "send",
+  "fan_profile", "send", "reply_to_message_id",
 ];
 const FANVUE_CAN: Capability[] = [
   "chat_media", "subscriber_chart", "mark_unread", "filter_folders", "fan_activity", "notifications", "mark_read", "send",
@@ -28,8 +28,8 @@ describe("can", () => {
   });
 
   it("lists the expected capability and refusal totals", () => {
-    expect(CAPABILITIES).toHaveLength(37);
-    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 27], ["fanvue", 29], ["privacy", 36]]);
+    expect(CAPABILITIES).toHaveLength(38);
+    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 27], ["fanvue", 30], ["privacy", 37]]);
   });
 
   it("every row's Unproven capabilities are a subset of its lacks", () => {
@@ -313,7 +313,7 @@ it.each([
 
 describe("copyPlatformName", () => {
   it.each<[AccountPlatform | null | undefined, string]>([
-    ["onlyfans", "OnlyFans"], ["fansly", "OnlyFans"], ["privacy", "privacy.com.br"], ["unknown", "OnlyFans"],
+    ["onlyfans", "OnlyFans"], ["fansly", "Fansly"], ["fanvue", "Fanvue"], ["privacy", "privacy.com.br"], ["unknown", "OnlyFans"],
     [null, "OnlyFans"], [undefined, "OnlyFans"],
   ])("%s → %s", (p, want) => {
     expect(copyPlatformName(p)).toBe(want);
@@ -321,7 +321,7 @@ describe("copyPlatformName", () => {
 });
 
 describe("aOrAn", () => {
-  it.each([["OnlyFans", "an OnlyFans"], ["privacy.com.br", "a privacy.com.br"]])("%s", (name, want) => {
+  it.each([["OnlyFans", "an OnlyFans"], ["Fansly", "a Fansly"], ["Fanvue", "a Fanvue"], ["privacy.com.br", "a privacy.com.br"]])("%s", (name, want) => {
     expect(aOrAn(name)).toBe(want);
   });
 });

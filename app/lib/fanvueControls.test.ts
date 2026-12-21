@@ -317,6 +317,7 @@ describe("Capability presentation", () => {
     fan_profile: { mode: "hide", kind: "unproven", reason: NOT_CHECKED },
     send: { mode: "show" },
     accept_consent: { mode: "hide", kind: "lacks", reason: "Fanvue has no consent prompts" },
+    reply_to_message_id: { mode: "hide", kind: "lacks", reason: "Fanvue has no message replies" },
   };
   it.each(platform.CAPABILITIES.map((c) => [c, SHARED[c]] as const))("shared %s delegates to the Fanvue platform row", (cap, want) => {
     expect(fanvuePresentation(cap)).toEqual(want);

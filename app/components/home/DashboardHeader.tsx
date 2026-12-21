@@ -266,6 +266,7 @@ export function DashboardPeriodTabs() {
       options={PERIOD_OPTIONS}
       className={cn(
         "w-full md:w-auto max-md:*:flex-1 max-md:*:px-1 md:*:mr-[5px] md:*:last:mr-0",
+        "max-md:*:h-auto max-md:*:min-h-6 max-md:*:whitespace-normal max-md:*:leading-tight max-md:*:py-0.5",
         "[&>button:hover]:text-accent [&>button[aria-checked=false]:hover]:bg-bg-elev-2/60",
       )}
     />
@@ -345,13 +346,15 @@ export default function DashboardHeader() {
             {label("title")}
           </h2>
           <Info k="titleTip" />
-          <span
-            data-control="timeZone"
-            className="ml-2 text-[14px] p-[5px] rounded-[5px] translate-y-px text-fg-dim tabular-nums"
-          >
-            {ready ? utcOffsetLabel(reportTz) : label("timeZone")}
+          <span className="ml-2 inline-flex items-center whitespace-nowrap">
+            <span
+              data-control="timeZone"
+              className="text-[14px] p-[5px] rounded-[5px] translate-y-px text-fg-dim tabular-nums"
+            >
+              {ready ? utcOffsetLabel(reportTz) : label("timeZone")}
+            </span>
+            <span className="ml-1"><Info k="timeZoneTip" /></span>
           </span>
-          <span className="ml-1"><Info k="timeZoneTip" /></span>
         </div>
         <div data-testid="dashboard-filters" className="flex flex-wrap items-center gap-3 max-md:w-full">
           <span data-control="basis" className="flex items-center gap-2">

@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 import events_decide as ed
+from js_safe_json import js_safe_dumps
 
 CONNECTED = b": connected\n\n"
 _COMPACT = (",", ":")
@@ -171,7 +172,7 @@ def frame_json(frame: dict, event_type: str) -> str:
     if data is not None:
         return data
     try:
-        data = json.dumps(frame, separators=_COMPACT, default=str)
+        data = js_safe_dumps(frame, separators=_COMPACT, default=str).decode("utf-8")
     except Exception:
         data = json.dumps({"error": "serialize_failed", "type": event_type}, separators=_COMPACT)
     if isinstance(frame, Frame):

@@ -70,7 +70,12 @@ describe("YourAccountTab", () => {
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
     expect(screen.getByRole("button", { name: "Upload Personal picture" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Upload Personal picture" }).className).toContain("[@media(hover:none)]:opacity-100");
+    const uploadBtn = screen.getByRole("button", { name: "Upload Personal picture" });
+    expect(uploadBtn.className).toContain("[@media(hover:none)]:opacity-100");
+    expect(uploadBtn.className).toContain("[@media(hover:none)]:inset-auto");
+    expect(uploadBtn.className).toContain("[@media(hover:none)]:bottom-2");
+    expect(uploadBtn.className).toContain("[@media(hover:none)]:right-2");
+    expect(screen.getByRole("img", { name: "Personal picture" })).toHaveClass("text-accent-fg");
     expect(screen.getByRole("button", { name: "Upload Agency picture" })).toBeEnabled();
     const file = new File(["x"], "me.png", { type: "image/png" });
     fireEvent.change(screen.getByLabelText("Personal picture file"), { target: { files: [file] } });

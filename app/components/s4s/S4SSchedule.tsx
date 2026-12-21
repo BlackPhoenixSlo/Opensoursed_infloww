@@ -105,9 +105,9 @@ export default function S4SSchedule({ profile, profileId, unavailable, livePosti
 
 function Tile({ figure, caption }: { figure: string; caption: string }) {
   return (
-    <div className="rounded-lg bg-[#2f2f2f] p-4 [html[data-theme=light]_&]:bg-bg-elev-2">
+    <div className="rounded-lg bg-[#2f2f2f] p-4 [html[data-theme=light]_&]:bg-bg-elev-1 [html[data-theme=light]_&]:border [html[data-theme=light]_&]:border-border">
       <div className="text-[24px] font-bold text-fg">{figure}</div>
-      <div className="mt-4 text-[12px] text-muted">{caption}</div>
+      <div className="mt-4 text-[12px] text-fg-dim">{caption}</div>
     </div>
   );
 }

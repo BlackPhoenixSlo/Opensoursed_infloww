@@ -246,26 +246,28 @@ describe("NotificationBell (Messages Pro)", () => {
     String(path).startsWith("/api/of/v2/users/notifications/count") ? by[ctx?.accountId ?? ""] ?? { all: 0 } : { list: [] });
 
   it("each pill shows its own unread count from OF's counters, the button the total; per Creator", async () => {
-    countsFor({ "acc-1": { all: 22, subscribed: 21, purchases: 1, tip: 0 }, "acc-2": { all: 4, tip: 4 } });
+    countsFor({ "acc-1": { all: 22, tip: 21, purchases: 1, subscribed: 0 }, "acc-2": { all: 4, tip: 4, subscribed: 0 } });
     scope.accounts = [...ONE, { id: "acc-2", nickname: "Creator Two" }];
     armRead("acc-2");
     const { rerender } = renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     expect(await screen.findByText("22")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
     await screen.findByText("No notifications.");
-    expect(pill("Subscriptions")).toHaveTextContent("Subscriptions21");
+    expect(pill("Tips")).toHaveTextContent("Tips21");
     expect(pill("Purchases")).toHaveTextContent("Purchases1");
-    expect(pill("Tips")).toHaveTextContent(/^Tips$/);
+    expect(pill("Subscriptions")).toHaveTextContent(/^Subscriptions$/);
     expect(pill("OnlyFans")).toHaveTextContent("OnlyFans22");
 
+    relayPost.mockResolvedValueOnce({ counters: { all: 4, tip: 4, subscribed: 0 } });
     scope.accountId = "acc-2";
     rerender(<NotificationBell variant="messages-pro" classNames={PRO} />);
     await waitFor(() => expect(pill("Tips")).toHaveTextContent("Tips4"));
     expect(pill("Subscriptions")).toHaveTextContent(/^Subscriptions$/);
+    expect(relayPost.mock.calls).toEqual([["/api/of/v2/users/notifications/read?type=subscribed", undefined, { accountId: "acc-2" }]]);
   });
 
-  it("an arrival bumps its pill and the button; showing a pill keeps its count", async () => {
-    countsFor({ "acc-1": { all: 1, subscribed: 1 } });
+  it("an arrival bumps its pill and the button; showing a pill reads it", async () => {
+    countsFor({ "acc-1": { all: 1, purchases: 1, subscribed: 0 } });
     renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     expect(await screen.findByText("1")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
@@ -274,11 +276,12 @@ describe("NotificationBell (Messages Pro)", () => {
     act(() => { dispatchNotifArrived("tip", "acc-1"); dispatchNotifArrived("tip", "acc-1"); dispatchNotifArrived("message", "acc-1"); });
     expect(pill("Tips")).toHaveTextContent("Tips2");
     expect(pill("OnlyFans")).toHaveTextContent("OnlyFans3");
-    expect(pill("Subscriptions")).toHaveTextContent("Subscriptions1");
+    expect(pill("Purchases")).toHaveTextContent("Purchases1");
+    expect(relayPost).not.toHaveBeenCalled();
 
     await userEvent.click(pill("Tips"));
-    expect(pill("Tips")).toHaveTextContent("Tips2");
-    expect(relayPost).not.toHaveBeenCalled();
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith(
+      "/api/of/v2/users/notifications/read?type=tip", undefined, { accountId: "acc-1" }));
   });
 
   it.each(["success", "error"])("Refresh bypasses the relay cache and ignores clicks during a read (%s)", async (outcome) => {
@@ -382,32 +385,30 @@ describe("NotificationBell (OF mark-read)", () => {
     String(path).startsWith("/api/of/v2/users/notifications/count") ? c
       : String(path).includes("type=tip") ? { list } : { list: [] });
 
-  it("Messages Pro: opening reads nothing; a pill is read only when left and shown again (Subs → Tips → Subs)", async () => {
-    countIs({ all: 22, subscribed: 21, purchases: 1 });
-    relayPost.mockResolvedValueOnce({ counters: { all: 1, subscribed: 0, purchases: 1 } });
+  it("Messages Pro: opening reads the shown pill; each pill opened is read once, empty pills send nothing", async () => {
+    countIs({ all: 22, subscribed: 21, purchases: 1, tip: 0 });
+    relayPost.mockResolvedValueOnce({ counters: { all: 1, subscribed: 0, purchases: 1, tip: 0 } });
     renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     expect(await screen.findByText("22")).toBeInTheDocument();
 
     await userEvent.click(button());
-    await screen.findByText("No notifications.");
-    expect(pill("Subscriptions")).toHaveTextContent("Subscriptions21");
-    await userEvent.click(pill("Tips"));
-    await userEvent.click(pill("OnlyFans"));
-    expect(posts()).toHaveLength(0);
-
-    await userEvent.click(pill("Subscriptions"));
     await waitFor(() => expect(posts()).toEqual([[`${READ}?type=subscribed`, undefined, { accountId: "acc-1" }]]));
     expect(pill("Subscriptions")).toHaveTextContent(/^Subscriptions$/);
     expect(pill("Purchases")).toHaveTextContent("Purchases1");
     expect(within(button()).getByText("1")).toBeInTheDocument();
 
     await userEvent.click(pill("Tips"));
-    await userEvent.click(pill("Subscriptions"));
-    expect(posts()).toHaveLength(3);
-    expect(posts()[1][0]).toBe(`${READ}?type=tip`);
+    await screen.findByText("No notifications.");
+    expect(posts()).toHaveLength(1);
+
+    relayPost.mockResolvedValueOnce({ counters: { all: 0, subscribed: 0, purchases: 0 } });
+    await userEvent.click(pill("Purchases"));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1][0]).toBe(`${READ}?type=purchases`);
+    await waitFor(() => expect(within(button()).queryByText("1")).toBeNull());
   });
 
-  it("Messages Pro: a pill shown again before the roster loads is read once it does", async () => {
+  it("Messages Pro: a pill opened before the roster loads is read once it does", async () => {
     countIs({ all: 22, subscribed: 21 });
     scope.accounts = [];
     const client = makeTestQueryClient();
@@ -416,9 +417,6 @@ describe("NotificationBell (OF mark-read)", () => {
     expect(await screen.findByText("22")).toBeInTheDocument();
     await userEvent.click(button());
     await screen.findByText("No notifications.");
-    await userEvent.click(pill("Tips"));
-    await userEvent.click(pill("Subscriptions"));
-    await screen.findByText("No notifications.");
     expect(posts()).toHaveLength(0);
 
     scope.accounts = ONE;
@@ -426,41 +424,87 @@ describe("NotificationBell (OF mark-read)", () => {
     await waitFor(() => expect(posts()).toEqual([[`${READ}?type=subscribed`, undefined, { accountId: "acc-1" }]]));
   });
 
-  it("Messages Pro: the OnlyFans pill shown again reads everything", async () => {
-    countIs({ all: 3, tip: 3 });
+  it("Messages Pro: the OnlyFans pill reads everything", async () => {
+    countIs({ all: 3, tip: 3, subscribed: 0 });
     relayPost.mockResolvedValueOnce({ counters: { all: 0, tip: 0 } });
     renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     expect(await screen.findByText("3")).toBeInTheDocument();
     await userEvent.click(button());
     await userEvent.click(pill("OnlyFans"));
-    await userEvent.click(pill("Tips"));
-    await userEvent.click(pill("OnlyFans"));
     await waitFor(() => expect(posts()).toEqual([[READ, undefined, { accountId: "acc-1" }]]));
     await waitFor(() => expect(within(button()).queryByText("3")).toBeNull());
   });
 
-  it("Messages Pro: opening an unread row's Fan reads that one notification; a read row sends nothing", async () => {
+  it("Messages Pro: Tips opened reads its rows, so opening a Fan from it sends nothing more", async () => {
     const at = new Date().toISOString();
-    countIs({ all: 5, tip: 3, subscribed: 2 }, [
+    countIs({ all: 3, tip: 3, subscribed: 0 }, [
       { id: 42, type: "tip", isRead: false, createdAt: at, text: "tipped", user: { id: 7, name: "Ann" } },
-      { id: 43, type: "tip", isRead: true, createdAt: at, text: "tipped too", user: { id: 8, name: "Bob" } },
     ]);
-    relayPost.mockResolvedValueOnce({ success: true, counters: { all: 4, tip: 2, subscribed: 2 } });
+    relayPost.mockResolvedValueOnce({ success: true, counters: { all: 0, tip: 0 } });
     const onOpenFan = vi.fn(() => "opened" as const);
     renderBell(<NotificationBell variant="messages-pro" classNames={PRO} onOpenFan={onOpenFan} />);
-    expect(await screen.findByText("5")).toBeInTheDocument();
+    expect(await screen.findByText("3")).toBeInTheDocument();
     await userEvent.click(button());
     await userEvent.click(pill("Tips"));
 
+    await waitFor(() => expect(posts()).toEqual([[`${READ}?type=tip`, undefined, { accountId: "acc-1" }]]));
     await userEvent.click(await screen.findByRole("button", { name: "Open chat with Ann" }));
     expect(onOpenFan).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(posts()).toEqual([[`${READ}?id=42`, undefined, { accountId: "acc-1" }]]));
-    expect(pill("Tips")).toHaveTextContent("Tips2");
-    expect(within(button()).getByText("4")).toBeInTheDocument();
+    expect(posts()).toHaveLength(1);
+    expect(pill("Tips")).toHaveTextContent(/^Tips$/);
+  });
 
+  it.each(["loading", "failed"])("Messages Pro: counts still %s when the list shows: the shown pill is read anyway", async (how) => {
+    relayGet.mockImplementation(async (path: string) => {
+      if (!String(path).startsWith("/api/of/v2/users/notifications/count")) return { list: [] };
+      return how === "loading" ? new Promise(() => {}) : Promise.reject(new Error("OF 502"));
+    });
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    await userEvent.click(button());
+    await screen.findByText("No notifications.");
+    await waitFor(() => expect(posts()).toEqual([[`${READ}?type=subscribed`, undefined, { accountId: "acc-1" }]]));
+  });
+
+  it("Messages Pro: a pill OF counts at 0 is not read", async () => {
+    countIs({ all: 2, subscribed: 0, tip: 2, purchases: 0 });
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    expect(await screen.findByText("2")).toBeInTheDocument();
+    await userEvent.click(button());
+    await screen.findByText("No notifications.");
+    await userEvent.click(pill("Purchases"));
+    await screen.findByText("No notifications.");
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("Messages Pro: a row arrived unread after its pill was read reads that one notification; a read row sends nothing", async () => {
+    const at = new Date().toISOString();
+    const ann = { id: 42, type: "tip", isRead: false, createdAt: at, text: "tipped", user: { id: 7, name: "Ann" } };
+    const bob = { id: 43, type: "tip", isRead: true, createdAt: at, text: "tipped too", user: { id: 8, name: "Bob" } };
+    const cat = { id: 44, type: "tip", isRead: false, createdAt: at, text: "tipped again", user: { id: 9, name: "Cat" } };
+    let list: unknown[] = [ann, bob];
+    relayGet.mockImplementation(async (path: string) =>
+      String(path).startsWith("/api/of/v2/users/notifications/count") ? { all: 1, subscribed: 0, tip: 1, purchases: 0 }
+        : String(path).includes("type=tip") ? { list } : { list: [] });
+    relayPost.mockResolvedValueOnce({ success: true, counters: { all: 0, subscribed: 0, tip: 0, purchases: 0 } });
+    const onOpenFan = vi.fn(() => "opened" as const);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} onOpenFan={onOpenFan} />);
+    expect(await screen.findByText("1")).toBeInTheDocument();
+    await userEvent.click(button());
+    await userEvent.click(pill("Tips"));
+    await waitFor(() => expect(posts()).toEqual([[`${READ}?type=tip`, undefined, { accountId: "acc-1" }]]));
+
+    list = [cat, { ...ann, isRead: true }, bob];
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Open chat with Cat" }));
+    expect(onOpenFan).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]).toEqual([`${READ}?id=44`, undefined, { accountId: "acc-1" }]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Open chat with Cat" }));
     await userEvent.click(screen.getByRole("button", { name: "Open chat with Ann" }));
     await userEvent.click(screen.getByRole("button", { name: "Open chat with Bob" }));
-    expect(posts()).toHaveLength(1);
+    expect(posts()).toHaveLength(2);
   });
 
   it("marks a scoped OnlyFans list read with a cached roster after a failed refetch", async () => {
@@ -492,8 +536,6 @@ describe("NotificationBell (OF mark-read)", () => {
     renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     expect(await screen.findByText("7")).toBeInTheDocument();
     await userEvent.click(button());
-    await userEvent.click(pill("Tips"));
-    await userEvent.click(pill("Subscriptions"));
     await waitFor(() => expect(posts()).toHaveLength(1));
     await waitFor(() => expect(pill("Subscriptions")).toHaveTextContent("Subscriptions7"));
     expect(within(button()).getByText("7")).toBeInTheDocument();
@@ -998,7 +1040,7 @@ describe("NotificationBell (each Creator's box is its own)", () => {
 
   it.each(["topbar", "messages-pro"])("%s scoped to A: a sale on B neither counts nor lists; A's own sale does both", async (variant) => {
     const client = makeTestQueryClient();
-    for (const aid of ["acc-1", "acc-2"]) client.setQueryData(["of-notif-count", aid], { all: 0 });
+    for (const aid of ["acc-1", "acc-2"]) client.setQueryData(["of-notif-count", aid], { all: 0, subscribed: 0 });
     renderBell(variant === "messages-pro"
       ? <NotificationBell variant="messages-pro" classNames={{ button: "", icon: "", badge: "", panel: "" }} />
       : <NotificationBell />, client);

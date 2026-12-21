@@ -8,6 +8,7 @@ import { jsonRes, renderWithProviders } from "@/test-utils";
 import { FanslyManagerPage } from "@/components/fansly-manager/FanslyManagerPage";
 import { buildMove } from "@/components/fansly-manager/fanslyVaultForm";
 import { setBlurMode } from "@/hooks/useBlurMode";
+import { vaultListsKey, vaultMediaKey } from "@/hooks/useVaultMedia";
 import { VAULT_WRITES, vaultWrites, type VaultWritesAction } from "@/components/fanvue-manager/vaultWritesForm";
 import { findNavLink } from "@/lib/nav";
 import type { FeatureFlags } from "@/lib/appliedSettings";
@@ -101,7 +102,7 @@ afterEach(() => {
 
 const header = (call: unknown[], name: string) => new Headers((call[1] as RequestInit | undefined)?.headers).get(name);
 const writes = () => fetchMock.mock.calls
-  .filter(([, i]) => ((i as RequestInit | undefined)?.method ?? "GET") !== "GET")
+  .filter(([u, i]) => ((i as RequestInit | undefined)?.method ?? "GET") !== "GET" && u !== "/admin/perflog/ingest")
   .map(([u, i]) => [(i as RequestInit).method, u, (i as RequestInit).body ? JSON.parse(String((i as RequestInit).body)) : null]);
 const button = (name: string) => screen.getByRole("button", { name });
 const album = (name: string) => within(screen.getByRole("group", { name: "Albums" })).getByRole("button", { name });
@@ -235,11 +236,26 @@ describe("Fansly Media Vault", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent('Removed 1 from "Fixture Beach"'));
     expect(writes()).toEqual([["POST", `/admin/vault-ai/of-folders/${BEACH}/remove`, { account_id: "fy-1", media_ids: [M1] }]]);
   });
-  it("asks the relay to revalidate both reads, so changes made on Fansly show up", async () => {
-    await open();
-    const reads = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/of/v2/vault/"));
-    expect(reads.length).toBeGreaterThan(0);
-    expect(reads.filter((u) => !u.includes("revalidate=1"))).toEqual([]);
+  it("reads through Vault Pro's shared vault cache, then revalidates both reads once so changes made on Fansly show up", async () => {
+    const { queryClient } = renderWithProviders(<FanslyManagerPage link={findNavLink("/fansly-manager/vault")!} />);
+    await screen.findAllByRole("img", { name: /^(Photo|Video) \d+$/ });
+    const reads = () => fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/of/v2/vault/"));
+    await waitFor(() => expect(reads().filter((u) => u.includes("revalidate=1"))).toHaveLength(2));
+    expect(reads().filter((u) => !u.includes("revalidate=1"))).toHaveLength(2);
+    expect(queryClient.getQueryData(vaultListsKey("fy-1"))).toBeDefined();
+    expect(queryClient.getQueriesData({ queryKey: vaultMediaKey("fy-1") }).length).toBeGreaterThan(0);
+  });
+
+  it("an album write refreshes the shared vault cache that Vault Pro and the chat picker read", async () => {
+    const { queryClient } = renderWithProviders(<FanslyManagerPage link={findNavLink("/fansly-manager/vault")!} />);
+    await screen.findAllByRole("img", { name: /^(Photo|Video) \d+$/ });
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    fireEvent.click(button("New album"));
+    fireEvent.change(screen.getByLabelText("Album name"), { target: { value: "Fixture New" } });
+    fireEvent.click(button("Create"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent('Created "Fixture New"'));
+    const keys = spy.mock.calls.map(([f]) => JSON.stringify(f?.queryKey));
+    expect(keys).toEqual(expect.arrayContaining([JSON.stringify(vaultListsKey("fy-1")), JSON.stringify(vaultMediaKey("fy-1"))]));
   });
 
   it("hides every album write without the Vault Pro page grant, which the folder routes need", async () => {
@@ -258,13 +274,13 @@ describe("Fansly Media Vault", () => {
     for (const img of screen.getAllByRole("img", { name: /^(Photo|Video) \d+$/ })) expect(img).toHaveClass("blur-md");
   });
 
-  it("Load more reads the next page past the first 100", async () => {
-    all = Array.from({ length: 150 }, (_, i) => String(900611155333562368n + BigInt(i)));
+  it("Load more reads the next page past the first 24", async () => {
+    all = Array.from({ length: 30 }, (_, i) => String(900611155333562368n + BigInt(i)));
     await open();
-    expect(screen.getAllByRole("img", { name: /^(Photo|Video) \d+$/ })).toHaveLength(100);
+    expect(screen.getAllByRole("img", { name: /^(Photo|Video) \d+$/ })).toHaveLength(24);
     fireEvent.click(button("Load more"));
-    await waitFor(() => expect(screen.getAllByRole("img", { name: /^(Photo|Video) \d+$/ })).toHaveLength(150));
-    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("offset=100"))).toBe(true);
+    await waitFor(() => expect(screen.getAllByRole("img", { name: /^(Photo|Video) \d+$/ })).toHaveLength(30));
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("offset=24"))).toBe(true);
     expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   });
 

@@ -20,7 +20,7 @@ import {
 } from "./vaultPickerSheet";
 import { type usePhotoHover } from "./vaultPickerSelection";
 import { tilePreview } from "./vaultTilePreview";
-import { describeTile, resolveStatus } from "./vaultTileStatus";
+import { tileGreyed, tileTitle, type WallState } from "./vaultTileStatus";
 import { gifClipSrc, isDrmOnlyVideo, progressiveVideoSrc, videoPosterFrames } from "@/lib/vaultVideoSrc";
 
 function cardAction(open: () => void, preload?: () => void) {
@@ -75,7 +75,7 @@ export interface VaultPickerTileProps {
   blurCls: string;
   captionOn: boolean;
   fanEntry: FanVaultEntry | undefined;
-  onWall: boolean;
+  wall: WallState;
   hover: HoverPreviewController;
   photoHover: Pick<ReturnType<typeof usePhotoHover>, "start" | "close">;
   firstTileRef?: (el: HTMLButtonElement | null) => void;
@@ -90,7 +90,7 @@ export interface VaultPickerTileProps {
 
 export const VaultPickerTile = memo(function VaultPickerTile({
   m, selected, accountId, fanId, sheetTile, useLocalVault, eager = useLocalVault, blurCls, captionOn,
-  fanEntry, onWall, hover, photoHover, firstTileRef,
+  fanEntry, wall, hover, photoHover, firstTileRef,
   onTileClick, onAttach, onPreview, onDetails, onPreloadDetails, onPreloadPreview, thumbs,
 }: VaultPickerTileProps) {
   const closePhoto = photoHover.close;
@@ -119,9 +119,9 @@ export const VaultPickerTile = memo(function VaultPickerTile({
     useCachedPoster
       ? mirrorPosterSrc(accountId!, m.id, idx, posterW, "cover")
       : proxyImage(u, accountId, m.id, posterW, "cover");
-  const status = resolveStatus(fanEntry, onWall);
   // Advisory: card stays selectable; the relay's 409 guards re-sales.
-  const greyed = status === "unlocked" || status === "free";
+  const greyed = tileGreyed(fanEntry, wall);
+  const desc = tileTitle(m, fanEntry, wall);
   const sentHere = fanId != null && !!fanEntry;
   const cap = aiCaptionFor(m);
   const tileButton = (
@@ -132,7 +132,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
       data-tile-id={m.id}
       onClick={(e) => onTileClick(m, e)}
       onDoubleClick={() => onAttach(m)}
-      title={fanEntry ? `${describeTile(m, fanEntry, onWall)} · ${TILE_HINT}` : TILE_HINT}
+      title={desc ? `${desc} · ${TILE_HINT}` : TILE_HINT}
       className="absolute inset-0 w-full focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent"
     >
       {(pv.showScrub || pv.showPosters) ? (

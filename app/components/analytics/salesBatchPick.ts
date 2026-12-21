@@ -1,8 +1,7 @@
-import type { AttributeTo, BatchAttributeResp, SaleRef } from "@/hooks/useStats";
-import { failedAccounts, mergeOutcomes, reassignResult, type CellOutcome } from "@/lib/clockReassign";
+import type { AttributeTo, BatchAttributeResp, SaleRef } from "@/lib/batchAttribute";
+import { failedAccounts, nextReassignRound, type ReassignRound } from "@/lib/clockReassign";
 
-export interface BatchRetry { employeeId: AttributeTo; skipped: number; cells: CellOutcome[] }
-export interface PickState { query: string; ids: SaleRef[]; retry: BatchRetry | null; busy: boolean }
+export interface PickState { query: string; ids: SaleRef[]; retry: ReassignRound | null; busy: boolean }
 export type PickAction =
   | { type: "select"; query: string; ids: SaleRef[] }
   | { type: "submit" }
@@ -18,31 +17,26 @@ export function pickReducer(state: PickState, action: PickAction): PickState {
     case "failed": return { ...state, busy: false };
     case "saved": {
       const prev = state.query === action.query ? state.retry : null;
-      const cells = mergeOutcomes(prev?.cells, action.result.cells);
-      const open = new Map(cells.map((c) => [c.accountId, c]));
+      const retry = nextReassignRound(prev, action.employeeId, action.result);
+      const open = new Map(retry.cells.map((c) => [c.accountId, c]));
       const ids = (prev ? state.ids : action.sales).filter((s) => {
         const c = open.get(s.accountId);
         return !!c && !c.ok && (c.superseded?.includes(s.txId) ?? true);
       });
       if (!ids.length) return { query: action.query, ids: [], retry: null, busy: false };
-      return {
-        query: action.query,
-        ids,
-        busy: false,
-        retry: { employeeId: action.employeeId, skipped: (prev?.skipped ?? 0) + action.result.skipped_split, cells },
-      };
+      return { query: action.query, ids, busy: false, retry };
     }
   }
 }
 
-export function pickedNow(state: PickState, query: string): { ids: SaleRef[]; retry: BatchRetry | null; busy: boolean } {
+export function pickedNow(state: PickState, query: string): { ids: SaleRef[]; retry: ReassignRound | null; busy: boolean } {
   return state.query === query ? state : { ids: [], retry: null, busy: state.busy };
 }
 
-export const canRetry = (retry: BatchRetry | null): boolean => failedAccounts(retry?.cells).length > 0;
+export const canRetry = (retry: ReassignRound | null): boolean => failedAccounts(retry?.cells).length > 0;
 
 export function batchSubmit(
-  retry: BatchRetry | null, chosen: AttributeTo | undefined, sales: SaleRef[],
+  retry: ReassignRound | null, chosen: AttributeTo | undefined, sales: SaleRef[],
 ): { employeeId: AttributeTo; sales: SaleRef[] } | null {
   if (retry) {
     const failed = new Set(failedAccounts(retry.cells));
@@ -51,8 +45,4 @@ export function batchSubmit(
   }
   if (!sales.length) return null;
   return chosen === undefined ? null : { employeeId: chosen, sales };
-}
-
-export function retryText(retry: BatchRetry | null, creatorName: (id: string) => string | null | undefined) {
-  return retry ? reassignResult(retry.skipped, retry.cells, creatorName) : { note: null, error: null };
 }

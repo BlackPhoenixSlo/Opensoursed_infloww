@@ -1,5 +1,5 @@
 import type { IfOption } from "@/components/ui/infloww";
-import type { AttributeTo } from "@/hooks/useStats";
+import type { AttributeTo } from "@/lib/batchAttribute";
 
 const NO_ONE = "no_one";
 const CLEAR = "clear";

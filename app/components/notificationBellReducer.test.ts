@@ -118,21 +118,24 @@ describe("per-tab reads (Messages Pro)", () => {
   });
 
   it.each<[string, BellAction[], { filter: string; readsDue: string[] }]>([
-    ["opening lands on Subscriptions and reads nothing", [OPEN], { filter: "subscribed", readsDue: [] }],
-    ["a reopen lands on Subscriptions again", [OPEN, to("tip"), { type: "close" }, OPEN],
-      { filter: "subscribed", readsDue: [] }],
-    ["going to Tips reads nothing", [OPEN, to("tip")], { filter: "tip", readsDue: [] }],
-    ["Subs → Tips → back to Subs reads Subscriptions", [OPEN, to("tip"), to("subscribed")],
+    ["opening lands on Subscriptions and reads it", [OPEN], { filter: "subscribed", readsDue: ["subscribed"] }],
+    ["a reopen lands on Subscriptions and reads it again", [OPEN, to("tip"), { type: "readsSent" }, { type: "close" }, OPEN],
       { filter: "subscribed", readsDue: ["subscribed"] }],
-    ["…and back to Tips reads Tips too", [OPEN, to("tip"), to("subscribed"), to("tip")],
-      { filter: "tip", readsDue: ["subscribed", "tip"] }],
-    ["once sent, a later return sends nothing new until another tab comes back",
-      [OPEN, to("tip"), to("subscribed"), { type: "readsSent" }, to("purchases")], { filter: "purchases", readsDue: [] }],
-    ["picking the shown tab again reads nothing", [OPEN, to("subscribed")], { filter: "subscribed", readsDue: [] }],
-    ["a pick while closed reads nothing", [to("tip"), to("subscribed")], { filter: "subscribed", readsDue: [] }],
-    ["Creator change while open starts the visits over", [OPEN, to("tip"), { type: "scopeChanged" }, to("subscribed")],
+    ["going to Tips before Subscriptions' list showed reads only Tips", [OPEN, to("tip")], { filter: "tip", readsDue: ["tip"] }],
+    ["only the last picked tab is read when no list showed in between",
+      [OPEN, to("tip"), to("purchases"), to("subscribed")], { filter: "subscribed", readsDue: ["subscribed"] }],
+    ["going to Tips after Subscriptions was read reads Tips", [OPEN, { type: "readsSent" }, to("tip")],
+      { filter: "tip", readsDue: ["tip"] }],
+    ["once sent, a later tab reads only itself", [OPEN, { type: "readsSent" }, to("purchases")],
+      { filter: "purchases", readsDue: ["purchases"] }],
+    ["picking the shown tab again reads nothing new", [OPEN, { type: "readsSent" }, to("subscribed")],
       { filter: "subscribed", readsDue: [] }],
-    ["the OnlyFans tab comes back too", [OPEN, to("all"), to("tip"), to("all")], { filter: "all", readsDue: ["all"] }],
+    ["a pick while closed reads nothing", [to("tip"), to("subscribed")], { filter: "subscribed", readsDue: [] }],
+    ["Creator change while open reads the shown tab for the new Creator",
+      [OPEN, to("tip"), { type: "readsSent" }, { type: "scopeChanged" }], { filter: "tip", readsDue: ["tip"] }],
+    ["coming back from Settings reads the shown tab",
+      [OPEN, { type: "readsSent" }, { type: "pane", pane: "settings" }, { type: "pane", pane: "of" }],
+      { filter: "subscribed", readsDue: ["subscribed"] }],
   ])("%s", (_n, actions, want) => {
     const s = run(actions, PRO);
     expect({ filter: s.filter, readsDue: s.readsDue }).toEqual(want);

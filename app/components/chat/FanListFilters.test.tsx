@@ -55,6 +55,20 @@ describe("FanListFilters", () => {
       expect(screen.queryByTestId("elsewhere-unread")?.textContent ?? null).toBe(text);
     });
 
+  it("keeps the filter row on one line so a long sort label truncates instead of pushing refresh to a row of its own", () => {
+    renderFilters({ sortMode: "spend" });
+    expect(filterRow()).not.toHaveClass("flex-wrap");
+    expect(screen.getByTestId("sort-label")).toHaveClass("min-w-0", "truncate");
+    const inboxBtn = screen.getByRole("button", { name: "All inboxes" });
+    expect(inboxBtn.parentElement).toHaveClass("min-w-24");
+    expect(inboxBtn).toHaveClass("min-w-0");
+    expect(screen.getByRole("button", { name: "Inbox settings" })).toHaveClass("shrink-0");
+    const sortBtn = screen.getByRole("button", { name: "Sort: Amount spent" });
+    expect(sortBtn).toHaveClass("shrink-0");
+    expect(sortBtn.parentElement).toHaveClass("min-w-0");
+    expect(screen.getByRole("button", { name: "Refresh inbox" }).parentElement).toHaveClass("shrink-0", "ml-auto");
+  });
+
   it("renders the filter row's \"All inboxes\" selector, gear, sort control and refresh icon in that order, ahead of the chips", () => {
     renderFilters();
 

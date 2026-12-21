@@ -6,6 +6,7 @@ export const CAPABILITIES = [
   "notifications_read", "subscriber_chart", "fan_activity", "native_welcome", "locked_text", "tagged_users",
   "like_message", "delete_chat", "gif_search", "follow", "ready_made_mass", "posts", "stories",
   "online_subscribers", "notifications", "mark_read", "fan_profile", "send", "accept_consent", "renewal_state",
+  "reply_to_message_id",
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -46,6 +47,7 @@ export const PLATFORMS = [
     "mass_history", "discount", "native_templates", "filter_tips", "filter_priority", "rich_text",
     "notifications_read", "native_welcome", "locked_text", "tagged_users", "like_message", "delete_chat", "gif_search",
     "follow", "ready_made_mass", "posts", "stories", "online_subscribers", "fan_profile", "accept_consent", "renewal_state",
+    "reply_to_message_id",
   ],
     unproven: ["block", "vault_remove", "mass_message", "mass_history", "discount", "native_templates",
       "ready_made_mass", "posts", "stories", "fan_profile"],
@@ -64,6 +66,7 @@ export const PLATFORMS = [
     "rich_text", "notifications_read", "subscriber_chart", "fan_activity", "native_welcome", "locked_text",
     "tagged_users", "like_message", "delete_chat", "gif_search", "follow", "ready_made_mass", "posts", "stories",
     "online_subscribers", "notifications", "mark_read", "fan_profile", "accept_consent", "renewal_state",
+    "reply_to_message_id",
   ],
     unproven: [
       "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",

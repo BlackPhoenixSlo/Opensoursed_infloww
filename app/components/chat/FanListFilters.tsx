@@ -26,7 +26,7 @@ const MENU_SUB_LINE = cn(O.menuSubLine, "text-fg-dim");
 
 const CHIP_SCROLLER = cn(O.chipScroller, "flex min-w-0 items-center overflow-x-auto no-scrollbar");
 
-const ICON_BUTTON = cn(G.gear, O.gear, "grid place-items-center border-border");
+const ICON_BUTTON = cn(G.gear, O.gear, "grid shrink-0 place-items-center border-border");
 const ICON_IDLE = "text-fg-dim hover:text-fg hover:bg-bg-elev-1";
 const ICON_ACTIVE = "bg-accent text-white border-accent";
 
@@ -126,7 +126,7 @@ export function FanListFilters({
   }, [onActiveChange]);
   return (
     <>
-      <div role="group" aria-label="Inbox, settings and sort" className={cn(G.filters, "relative flex flex-wrap items-center")}>
+      <div role="group" aria-label="Inbox, settings and sort" className={cn(G.filters, "relative flex items-center")}>
         {showInboxSelector && (
           <InboxSelector
             groupCount={groupCount}
@@ -141,8 +141,7 @@ export function FanListFilters({
         )}
         <GearMenu {...gear} onPinLists={hasLists ? onOpenFolderPicker : undefined} />
         <SortControl sortMode={sortMode} onSortModeChange={onSortModeChange} oldestAllowed={oldestAllowed} />
-        <div className="flex-1" />
-        <div className={cn(G.sort, "flex items-center text-fg-dim")}>
+        <div className={cn(G.sort, "ml-auto flex shrink-0 items-center text-fg-dim")}>
           <button
             type="button"
             data-track="chat-refresh"
@@ -239,13 +238,13 @@ function InboxSelector({
   if (open && locked) setOpen(false);
   const label = custom ? "Custom" : group == null ? "All inboxes" : `Inbox ${group}`;
   return (
-    <div ref={ref} className="relative flex-1">
+    <div ref={ref} className="relative min-w-24 flex-1">
       <button
         type="button"
         {...triggerProps}
         disabled={locked}
         title={locked ? "Your inbox, set by the owner (Split Inbox)" : "Choose which inbox to show (Split Inbox)"}
-        className={cn(G.inbox, "w-full flex items-center text-left border-border text-fg hover:border-border-light")}
+        className={cn(G.inbox, "w-full min-w-0 flex items-center text-left border-border text-fg hover:border-border-light")}
       >
         <Mail className={cn(G.inboxIcon, "shrink-0 text-fg-dim")} />
         <span className="truncate">{label}</span>
@@ -346,14 +345,14 @@ function GearMenu({
 }: GearSettings & { onPinLists?: () => void }) {
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
   return (
-    <div ref={ref} className="md:relative">
+    <div ref={ref} className="shrink-0 md:relative">
       <button
         type="button"
         {...triggerProps}
         onPointerEnter={onPreloadSelectChats}
         onFocus={onPreloadSelectChats}
         onPointerDown={onPreloadSelectChats}
-        className={cn(G.gear, O.gear, "grid place-items-center border-border text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
+        className={cn(ICON_BUTTON, ICON_IDLE)}
         title="Inbox settings"
         aria-label="Inbox settings"
       >

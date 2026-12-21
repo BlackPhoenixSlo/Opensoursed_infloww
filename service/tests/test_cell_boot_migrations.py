@@ -23,7 +23,8 @@ FV, OF = next(iter(FANVUE_PAGE_OF.items()))
 FS = next(k for k, v in FANSLY_PAGE_OF.items() if v == OF)
 PR = next(k for k, v in PRIVACY_PAGE_OF.items() if v == OF)
 BEFORE = {"roles": [{"id": "va", "name": "va", "description": "", "scope": "self",
-                     "permissions": {COLL: True, OF: True, "/fansly-manager/creator": True}}]}
+                     "permissions": {COLL: True, OF: True, "/of-manager/statistics": True,
+                                     "/fansly-manager/creator": True}}]}
 MIGRATIONS = (settings_api.migrate_role_enforcement_once, settings_api.migrate_bookmarks_page_once,
               settings_api.migrate_fanvue_pages_once, settings_api.migrate_fansly_privacy_pages_once,
               settings_api.migrate_fansly_creator_page_once)

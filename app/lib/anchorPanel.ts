@@ -15,6 +15,12 @@ export function alignRightFor(
   return !!box && box.left + w > vw && box.right > vw - box.left;
 }
 
+type Box = Pick<DOMRect, "top" | "bottom" | "left" | "right">;
+
+export function outOfView(r: Box, view: Box): boolean {
+  return r.bottom <= view.top || r.top >= view.bottom || r.right <= view.left || r.left >= view.right;
+}
+
 export function anchorPanel(
   r: Pick<DOMRect, "top" | "bottom" | "left" | "right">,
   panel: { width: number; height: number },

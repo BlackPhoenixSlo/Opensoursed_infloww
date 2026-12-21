@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 import of_pacing
 import platforms
 from accounts import UUID_SHAPE
+from attribution import is_synthetic_msg_id
 import tx_rollup
 from auth import assert_account_owned
 from of_coerce import cents_or_zero
@@ -552,7 +553,8 @@ async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
             if snd.id not in gone_ids:
                 if snd.media_id not in live_media:
                     live_media.add(snd.media_id)
-                    entry["last_message_id"] = None if snd.message_id is None else str(snd.message_id)
+                    entry["last_message_id"] = (None if snd.message_id is None or is_synthetic_msg_id(snd.message_id)
+                                                else str(snd.message_id))
                     entry["last_sent_at"] = snd.sent_at.isoformat() if snd.sent_at else None
                     entry["last_price_cents"] = snd.price_cents or 0
                 messages = seen_messages[snd.media_id]

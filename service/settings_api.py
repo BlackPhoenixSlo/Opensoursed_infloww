@@ -196,11 +196,13 @@ async def migrate_fansly_creator_page_once() -> int:
     page, src = "/fansly-manager/creator", FANSLY_PAGE_OF["/fansly-manager/creator"]
 
     def follow(perms: dict) -> bool:
-        want = perms.get(src) is True
-        if (perms.get(page) is True) == want:
-            return False
-        perms[page] = want
-        return True
+        if page not in perms and perms.get(src) is True:
+            perms[page] = True
+            return True
+        if perms.get(page) is True and perms.get(src) is not True and perms.get("/of-manager/statistics") is True:
+            perms[page] = False
+            return True
+        return False
     return await _rewrite_roles_once(_FANSLY_CREATOR_PAGE_MIGRATION, follow)
 
 

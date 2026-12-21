@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CellMap } from "./cellInbox";
 import {
-  failedAccounts, INITIAL_SALE_EDIT, reassignResult, mergeCellAnswers, mergeOutcomes, reconcileAsked, saleEditReducer, saleError, windowPosts,
-  type CellAnswer, type SaleEditAction, type SalesWindow,
+  failedAccounts, reassignResult, mergeCellAnswers, mergeOutcomes, reconcileAsked, windowPosts, type CellAnswer, type SalesWindow,
 } from "./clockReassign";
 import { RelayError } from "./relay";
 
@@ -73,6 +72,39 @@ describe("mergeCellAnswers + reassignResult", () => {
     expect(a2.ok ? null : a2.unknown).toBe(unknown);
   });
 
+  it.each<[string, number, string, string[]]>([
+    ["a 409 after a 504: refresh, no retry", 409, "Bea (s03) — unconfirmed: changed meanwhile, refresh and retry; the earlier move may have applied.", []],
+    ["a 401 after a 504: sign in, no retry", 401, "Bea (s03) — unconfirmed: signed out, sign in and retry; the earlier move may have applied.", []],
+    ["a 404 after a 504 is still retried", 404,
+      "Bea (s03) — unconfirmed: sales not found on this Creator; the earlier move may have applied. Retry is safe.", ["a2"]],
+  ])("mergeOutcomes: %s", (_n, status, error, retry) => {
+    const first = mergeCellAnswers(posts, [ans(2), rejected(new RelayError(504, null))]).cells;
+    const merged = mergeOutcomes(first, mergeCellAnswers([posts[1]], [rejected(new RelayError(status, null))]).cells);
+    expect(reassignResult(0, merged, name).error).toBe(error);
+    expect(failedAccounts(merged)).toEqual(retry);
+  });
+
+  it.each<[string, number, unknown]>([
+    ["409 not_owner", 409, { detail: { error: "not_owner" } }],
+    ["409 stale_cell_gen", 409, { detail: { error: "stale_cell_gen" } }],
+    ["409 cell_held", 409, { detail: { error: "cell_held", why: "carve", op: "move" } }],
+    ["401 actor_stale", 401, { detail: { error: "actor_stale" } }],
+  ])("a Cell-routing %s after a 504 is still retried", (_n, status, body) => {
+    const first = mergeCellAnswers(posts, [ans(2), rejected(new RelayError(504, null))]).cells;
+    const merged = mergeOutcomes(first, mergeCellAnswers([posts[1]], [rejected(new RelayError(status, body))]).cells);
+    expect(failedAccounts(merged)).toEqual(["a2"]);
+  });
+
+  it("a 401 actor_stale does not tell the user to sign in", () => {
+    const r = mergeCellAnswers(posts, [ans(2), rejected(new RelayError(401, { detail: { error: "actor_stale" } }))]);
+    expect(r.cells[1]).toMatchObject({ ok: false, unknown: false, reason: "access changed on that Cell, retry" });
+  });
+
+  it("a first 403 or 409 is not offered a retry", () => {
+    const r = mergeCellAnswers(posts, [rejected(new RelayError(409, null)), rejected(new RelayError(403, null))]);
+    expect(failedAccounts(r.cells)).toEqual([]);
+  });
+
   it("a known refusal after a known refusal shows the newest reason", () => {
     const first = mergeCellAnswers(posts, [ans(2), rejected(new RelayError(403, null))]).cells;
     const merged = mergeOutcomes(first, mergeCellAnswers([posts[1]], [rejected(new RelayError(429, null))]).cells);
@@ -114,27 +146,5 @@ describe("mergeCellAnswers + reassignResult", () => {
 
   it("nothing to send: no note", () => {
     expect(reassignResult(0, mergeCellAnswers([], []).cells, name)).toEqual({ note: null, error: null });
-  });
-});
-
-describe("saleEditReducer + saleError", () => {
-  const failed = (error: unknown): SaleEditAction => ({ type: "failed", error, accountId: "a1", write: { employeeId: 9, attributed: null } });
-  const UNCONFIRMED = "Unconfirmed: Cell error, the move may have applied. Retry is safe.";
-  it.each<[string, SaleEditAction[], string | null, boolean]>([
-    ["a stale view is a safe refresh hint", [failed(new RelayError(409, { detail: "Sale changed since — refresh" }))],
-      "Not moved: Sale changed since — refresh.", true],
-    ["a detail carrying ids never reaches the screen", [failed(new RelayError(403, { detail: { tx: 1234567, account_id: "3000001" } }))],
-      "Not moved: not allowed for this login.", true],
-    ["a lost answer is unconfirmed", [failed(new RelayError(504, { detail: "gateway" }))], UNCONFIRMED, true],
-    ["a refusal after a lost answer stays unconfirmed", [failed(new RelayError(504, { detail: "gateway" })), failed(new RelayError(403, null))],
-      UNCONFIRMED, true],
-    ["reopening keeps an unconfirmed write", [failed(new RelayError(504, null)), { type: "cancel" }, { type: "open" }],
-      "Unconfirmed: Cell did not answer, the move may have applied. Retry is safe.", true],
-    ["reopening drops a plain refusal", [failed(new RelayError(403, null)), { type: "cancel" }, { type: "open" }], null, true],
-    ["a save closes and clears", [failed(new RelayError(504, null)), { type: "saved" }], null, false],
-  ])("%s", (_n, actions, error, open) => {
-    const state = actions.reduce(saleEditReducer, saleEditReducer(INITIAL_SALE_EDIT, { type: "open" }));
-    expect(saleError(state)).toBe(error);
-    expect(state.open).toBe(open);
   });
 });

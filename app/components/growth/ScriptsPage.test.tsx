@@ -205,6 +205,7 @@ describe("Scripts follows the capture's order", () => {
     ];
     for (const t of toolbar) expectInCapture(t.id, t.label);
     expectInOrder([...toolbar.map((t) => t.el), rows()[0]]);
+    expect(screen.getByRole("button", { name: "Manage scripts" })).toHaveClass("text-accent-fg");
     expectInCapture("growth-scripts#23", "ScriptType.Tags");
     expect(screen.getByRole("tab", { name: "Tag" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: /All scripts/ })).toHaveAttribute("aria-current", "true");

@@ -3,7 +3,7 @@
 
 import { IfNativeSelect } from "@/components/ui/ifControls";
 import { cn } from "@/lib/utils";
-import { useActiveAccounts } from "@/hooks/useAccounts";
+import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import type { AccountMeta } from "@/lib/relay";
 
 export function AccountChips({
@@ -23,8 +23,11 @@ export function AccountChips({
   const accounts = given ?? active;
   // Keep the picker when the selected model dropped out of the list (session lost): a lone remaining option must stay pickable.
   const stranded = accountId !== null && !accounts.some((a) => a.id === accountId);
+  const all = useAccounts().data?.accounts;
   if (variant === "select") {
-    if (accounts.length === 0) return null;
+    const strandedMeta = stranded ? all?.find((a) => a.id === accountId) : undefined;
+    const options = strandedMeta ? [strandedMeta, ...accounts] : accounts;
+    if (options.length === 0) return null;
     return (
       <IfNativeSelect
         aria-label="Creator"
@@ -32,7 +35,7 @@ export function AccountChips({
         onChange={(e) => onChange(e.target.value)}
         className={cn("w-auto max-w-[14rem]", className)}
       >
-        {accounts.map((a) => (
+        {options.map((a) => (
           <option key={a.id} value={a.id}>
             {a.nickname || a.id}
           </option>

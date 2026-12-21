@@ -509,4 +509,11 @@ describe("Home", () => {
     expect(reads("fv-a").notificationCount).not.toHaveBeenCalled();
   });
 
+  it("hides the duplicate header avatar below lg and removes header column gap on smaller screens", async () => {
+    await openRoute();
+    expect(await within(identity()).findByText("Serena Holt")).toBeInTheDocument();
+    expect(identity()).toHaveClass("hidden", "lg:flex");
+    expect(screen.getByRole("banner")).toHaveClass("max-lg:gap-x-0");
+  });
+
 });

@@ -33,7 +33,7 @@ function Picture({ label, text, src, upload }: {
       <div
         role="img"
         aria-label={`${label} picture`}
-        className="w-full h-full grid place-items-center bg-[var(--if-accent-bg)] text-[var(--if-accent)] text-[40px] font-[var(--if-fw-title)]"
+        className="w-full h-full grid place-items-center bg-[var(--if-accent-bg)] text-accent-fg text-[40px] font-[var(--if-fw-title)]"
       >
         {src ? <img src={src} alt="" className="w-full h-full object-cover" /> : initials(text)}
       </div>
@@ -41,7 +41,7 @@ function Picture({ label, text, src, upload }: {
         type="button"
         aria-label={`Upload ${label} picture`}
         onClick={() => file.current?.click()}
-        className="absolute inset-0 grid place-items-center bg-black/40 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+        className="absolute inset-0 grid place-items-center bg-black/40 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:inset-auto [@media(hover:none)]:bottom-2 [@media(hover:none)]:right-2 [@media(hover:none)]:size-9 [@media(hover:none)]:rounded-full [@media(hover:none)]:bg-black/65"
       >
         <Camera aria-hidden size={24} />
       </button>

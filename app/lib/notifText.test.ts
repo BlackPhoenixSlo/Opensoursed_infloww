@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { relayNow, setRelayOffset } from "@/lib/ageClock";
 
-import { MONEY_ROWS_CAP, MONEY_TYPES, actionText, fmtMoneyAge, fmtNotifDate, fmtTime, isMoney, moneyArrivalOf, noteMoneyArrival, labelFor, moneyListKey, notifPath, notifTextParts, parseList, renderText, stickerFor } from "@/lib/notifText";
+import { MONEY_ROWS_CAP, MONEY_TYPES, actionText, fmtMoneyAge, fmtNotifDate, fmtTime, isMoney, moneyArrivalOf, noteMoneyArrival, labelFor, moneyListKey, notifPath, notifTextParts, parseList, renderText, stickerFor, stripLeadingFanName, stripLeadingFanNameParts } from "@/lib/notifText";
 
 describe("renderText", () => {
   const html = 'Hi <a href="x">{NAME}</a><b>sent</b>  you   a <i>$5</i> tip';
@@ -184,4 +184,31 @@ describe("actionText", () => {
     ["tipped you $5", null, "tipped you $5"],
     ["A.b (x) liked", { name: "A.b (x)" }, "liked"],
   ])("%s", (text, user, want) => expect(actionText(text, user)).toBe(want));
+});
+
+describe("stripLeadingFanName", () => {
+  it.each([
+    ["Quartz Pilot purchased your content for $20.00", "Quartz Pilot", "purchased your content for $20.00"],
+    ["Orchid Wanderer\u00a0sent you a $3.00 tip", " Orchid Wanderer ", "sent you a $3.00 tip"],
+    ["Alice sent a tip", "Al", "Alice sent a tip"],
+    ["subscribed to your profile", "Sean N.", "subscribed to your profile"],
+    ["Quartz Pilot", "Quartz Pilot", "Quartz Pilot"],
+    ["sent you a tip", "", "sent you a tip"],
+    ["sent you a tip", null, "sent you a tip"],
+  ])("%s / %j → %s", (text, name, want) => expect(stripLeadingFanName(text, name)).toBe(want));
+});
+
+describe("stripLeadingFanNameParts", () => {
+  const t = (text: string, link = false) => ({ text, link });
+  it.each([
+    ["name then text", [t("Anna sent you a tip")], "Anna", [t("sent you a tip")]],
+    ["prefix of a word kept", [t("Anna sent you a tip")], "Ann", [t("Anna sent you a tip")]],
+    ["nbsp after the name", [t("Anna\u00a0bought "), t("a post", true)], "Anna", [t("bought "), t("a post", true)]],
+    ["empty name", [t("Anna sent")], "", [t("Anna sent")]],
+    ["null name", [t("Anna sent")], null, [t("Anna sent")]],
+    ["text equal to the name kept", [t("Anna")], "Anna", [t("Anna")]],
+    ["name-only first part dropped", [t("Anna "), t("bought your post", true)], "Anna", [t("bought your post", true)]],
+    ["link first part untouched", [t("Anna", true), t(" sent")], "Anna", [t("Anna", true), t(" sent")]],
+    ["no parts", [], "Anna", []],
+  ])("%s", (_label, parts, name, want) => expect(stripLeadingFanNameParts(parts, name)).toEqual(want));
 });

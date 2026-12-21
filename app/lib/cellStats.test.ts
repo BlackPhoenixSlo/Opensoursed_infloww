@@ -354,7 +354,7 @@ const CONSUMERS: Record<string, Consumer[]> = {
     self(DASHBOARD, "sales.data?.failedCells", DASHBOARD_TEST),
     self(DASHBOARD, ["revenue.data?.failedCells", "reversed.data?.failedCells"], DASHBOARD_TEST),
   ],
-  [COMPETITOR]: [self(COMPETITOR, "q.data?.failedCells", "components/home/CompetitorReports.test.tsx")],
+  [COMPETITOR]: [self(COMPETITOR, "q.data?.failedCells", "components/home/CompetitorReports.cells.test.tsx")],
   "components/messages/CustomsTab.tsx": [self("components/messages/CustomsTab.tsx", "failedCells")],
   [BANNER]: [{ shown: {}, faultThrows: true, rendered: "components/setup/MirrorFreshnessBanner.test.tsx" }],
   [EXPORT]: [0, 1].map(() => self(EXPORT, "data.failedCells")),

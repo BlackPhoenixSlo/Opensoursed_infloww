@@ -15,6 +15,7 @@ import permissions  # noqa: E402
 import settings_api  # noqa: E402
 import settings_schema  # noqa: E402
 from db.engine import get_session  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
 IDS = fx.seed_two_agencies()
 
@@ -79,6 +80,34 @@ def case_stored_roles_hold_creator_dashboard_by_creator_reports_not_statistics_o
     }, perms
     fx.store_blob(IDS["agency_a_owner"], "roles", {"roles": [_stored("late", {"/analytics/creator-reports": True})]})
     assert asyncio.run(settings_api.migrate_fansly_creator_page_once()) == 0
+
+
+async def _rerun_creator_migration() -> int:
+    async with get_session() as s:
+        await s.execute(text("DELETE FROM data_migrations WHERE name = :n"),
+                        {"n": settings_api._FANSLY_CREATOR_PAGE_MIGRATION})
+    return await settings_api.migrate_fansly_creator_page_once()
+
+
+def case_creator_page_migration_keeps_explicit_admin_choices_and_revokes_only_statistics_grants():
+    page, src, old = "/fansly-manager/creator", "/analytics/creator-reports", "/of-manager/statistics"
+    A = "absent"
+    table = [
+        (A, False, False, A), (A, False, True, A), (A, True, False, True), (A, True, True, True),
+        (False, False, False, False), (False, False, True, False), (False, True, False, False), (False, True, True, False),
+        (True, False, False, True), (True, False, True, False), (True, True, False, True), (True, True, True, True),
+    ]
+    roles = []
+    for i, (have, src_on, old_on, _) in enumerate(table):
+        perms = {src: src_on, old: old_on}
+        if have != "absent":
+            perms[page] = have
+        roles.append(_stored(f"r{i}", perms))
+    fx.store_blob(IDS["agency_a_owner"], "roles", {"roles": roles})
+    asyncio.run(_rerun_creator_migration())
+    got = {r["id"]: r["permissions"].get(page, "absent") for r in _roles_blob("agency_a_owner")["roles"]}
+    want = {f"r{i}": row[3] for i, row in enumerate(table)}
+    assert got == want, [(table[int(k[1:])], got[k]) for k in got if got[k] != want[k]]
 
 
 def case_built_in_roles_and_presets_hold_fansly_and_privacy_pages_matching_onlyfans():

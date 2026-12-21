@@ -45,8 +45,20 @@ describe("customsTabReducer", () => {
     [
       "loadErr clears rows, untracked, and failedCells",
       loaded,
-      { type: "loadErr", err: "503 unavailable" },
+      { type: "loadErr", seq: 1, err: "503 unavailable" },
       { rows: [], untracked: [], failedCells: undefined, err: "503 unavailable" },
+    ],
+    [
+      "loadErr issued before a clearOk is dropped",
+      { ...loaded, rows: [row("a2", 20)], staleThrough: 3 },
+      { type: "loadErr", seq: 3, err: "504 timeout" },
+      { rows: [row("a2", 20)], untracked: [untracked], failedCells: ["s03"], err: null },
+    ],
+    [
+      "loadErr issued after a clearOk lands",
+      { ...loaded, rows: [row("a2", 20)], staleThrough: 3 },
+      { type: "loadErr", seq: 4, err: "504 timeout" },
+      { rows: [], untracked: [], err: "504 timeout" },
     ],
     [
       "clearStart sets busy and clears err",

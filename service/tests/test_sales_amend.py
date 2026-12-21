@@ -345,6 +345,11 @@ def case_a_clock_events_sales_window_names_its_creator_time_and_picks_the_same_s
     assert _override(T_IN) is None
 
 
+def case_a_clock_event_with_expect_is_400_and_moves_nothing():
+    _post(OWNER_A, BATCH, {"employee_id": E2, "clock_event_id": EV, "expect": {str(T_IN): None}}, status=400)
+    assert _override(T_IN) is None
+
+
 def case_a_clock_events_sales_move_together_and_a_repeat_finds_none():
     body = _post(OWNER_A, BATCH, {"employee_id": E2, "clock_event_id": EV})
     moved = [T_IN, T_IN_MANUAL, T_IN_PENDING]

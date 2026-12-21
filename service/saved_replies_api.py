@@ -8,6 +8,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 import relay_coalesce
+from js_safe_json import js_safe_dumps
 from auth import assert_account_owned
 from script_links import IN_CHUNK, delete_replies, fan_sent, script_stats
 from of_rich_text import MARKUP_MAX, PLAIN_MAX, drops_all_text, of_text, plain_length
@@ -170,7 +171,7 @@ async def _list_body(account_id: str) -> bytes:
             )).scalars().all())
     for r, ids in zip(out, ids_by_row):
         r["removed_media_ids"] = [i for i in ids if i in removed]
-    body = json.dumps({"list": out}, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    body = js_safe_dumps({"list": out}, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     read_cache.store(tables, key, body, st)
     return body
 

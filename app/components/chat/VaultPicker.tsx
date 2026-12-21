@@ -39,10 +39,10 @@ import { KEYBOARD_HINT, PhotoHoverPanel, useGridSelection, usePhotoHover } from 
 import { STATS_SORTS, attachable, hiddenBySeenFilter, isStatsSort, seenFilterState, sortByStats } from "./vaultPickerStats";
 import { aiCaptionFor, useCaptionOverlay } from "./vaultAiCaption";
 import { TILE_HINT, VaultPickerTile } from "./VaultPickerTile";
-import { resolveStatus } from "./vaultTileStatus";
+import { resolveStatus, wallStateOf } from "./vaultTileStatus";
 import { firstUsableFolderId, folderChips, folderSelectItems } from "./vaultPickerFolders";
 import { bumpAccountCount, initialCapForScroll, loadAccountCounts, loadFanMru, loadFanState, MRU_CAP, nextMru, saveFanMru, saveFanState } from "./vaultPickerPersist";
-import { fetchSort, initialFilters, vaultFiltersReducer, type MediaType, type Sort } from "./vaultPickerFilters";
+import { fetchSort, filtersActive, initialFilters, vaultFiltersReducer, type MediaType, type Sort } from "./vaultPickerFilters";
 import { mediaReady, revalidateDue, revalidateInit, revalidateReducer } from "./vaultPickerRevalidate";
 import {
   capForIndex, capScopeKey, defaultRenderCap, hydratedViewFilters, isScrollPersistableView,
@@ -218,7 +218,7 @@ export function VaultPicker(props: VaultPickerProps) {
   const historyQ = useFanVaultHistory(accountId, fanId ?? null, cosmeticReady);
   const { blocking: historySyncing, checking: historyChecking } = useFanHistorySyncBlocking(accountId, fanId ?? null, open);
   const historyMap = historyQ.data?.by_media ?? EMPTY_HISTORY;
-  const statsQ = useVaultMediaStats(accountId, open && (cosmeticReady || isStatsSort(sort)));
+  const statsQ = useVaultMediaStats(accountId, open && isStatsSort(sort));
   const statsMap = statsQ.data?.by_media;
   const wall = useWallMedia(accountId, cosmeticReady);
   const freshFlag = useVaultFreshFilter(accountId);
@@ -811,7 +811,7 @@ export function VaultPicker(props: VaultPickerProps) {
             onClick={() => setFiltersOpen(!filtersOpen)}
             className={cn(
               "grid size-9 place-items-center rounded-md border border-border md:hidden",
-              (filtersOpen || queryInput || listId != null || sort !== "newest" || lengthRange !== "any") && "bg-accent/15 text-accent",
+              (filtersOpen || filtersActive(filters)) && "bg-accent/15 text-accent",
             )}
           >
             <SlidersHorizontal size={17} aria-hidden />
@@ -1064,7 +1064,7 @@ export function VaultPicker(props: VaultPickerProps) {
                 blurCls={blurCls}
                 captionOn={captionOn}
                 fanEntry={fanId != null ? historyMap[String(m.id)] : undefined}
-                onWall={wall.set.has(m.id)}
+                wall={wallStateOf(wall, m.id)}
                 hover={hover}
                 photoHover={photoActions}
                 firstTileRef={tileIdx === 0 ? firstTileRef : undefined}

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 let mockPathname = "/growth/messages";
@@ -279,6 +279,93 @@ describe("popup core: Escape LIFO stack and modal integration", () => {
 
     await userEvent.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape from a field inside a popup that unmounts puts focus back on its trigger, not <body>", async () => {
+    function SearchPopup() {
+      const ref = useRef<HTMLDivElement>(null);
+      const [open, setOpen] = useState(false);
+      usePopupDismiss(ref, open, () => setOpen(false));
+      return (
+        <div ref={ref}>
+          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>Emoji picker</button>
+          {open && <input aria-label="Search emoji" autoFocus />}
+        </div>
+      );
+    }
+    render(<SearchPopup />);
+    await userEvent.click(screen.getByRole("button", { name: "Emoji picker" }));
+    expect(screen.getByRole("textbox", { name: "Search emoji" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Search emoji" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Emoji picker" })).toHaveFocus());
+  });
+
+  it("Escape puts focus back on the toolbar button that opened the menu, not the first popup button", async () => {
+    function Toolbar() {
+      const ref = useRef<HTMLDivElement>(null);
+      const [menu, setMenu] = useState<"size" | "color" | null>(null);
+      usePopupDismiss(ref, menu !== null, () => setMenu(null));
+      return (
+        <div ref={ref} role="toolbar">
+          <button type="button" aria-haspopup="menu" aria-expanded={menu === "size"} onClick={() => setMenu("size")}>Text size</button>
+          <button type="button" aria-haspopup="menu" aria-expanded={menu === "color"} onClick={() => setMenu("color")}>Text color</button>
+          {menu && <button type="button">Red</button>}
+        </div>
+      );
+    }
+    render(<Toolbar />);
+    screen.getByRole("button", { name: "Text color" }).focus();
+    await userEvent.keyboard("{Enter}");
+    screen.getByRole("button", { name: "Red" }).focus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("button", { name: "Red" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Text color" })).toHaveFocus());
+  });
+
+  it("Escape from a panel-only root returns focus to the opener outside it", async () => {
+    function PanelOnly() {
+      const ref = useRef<HTMLDivElement>(null);
+      const [open, setOpen] = useState(false);
+      usePopupDismiss(ref, open, () => setOpen(false));
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Add shift</button>
+          {open && <div ref={ref}><input aria-label="Shift start" autoFocus /></div>}
+        </>
+      );
+    }
+    render(<PanelOnly />);
+    await userEvent.click(screen.getByRole("button", { name: "Add shift" }));
+    expect(screen.getByRole("textbox", { name: "Shift start" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Shift start" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add shift" })).toHaveFocus());
+  });
+
+  it("Escape does not steal focus that the close moved elsewhere", async () => {
+    function Elsewhere() {
+      const ref = useRef<HTMLDivElement>(null);
+      const otherRef = useRef<HTMLInputElement>(null);
+      const [open, setOpen] = useState(false);
+      usePopupDismiss(ref, open, () => {
+        setOpen(false);
+        otherRef.current?.focus();
+      });
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Open</button>
+          <input ref={otherRef} aria-label="Other" />
+          {open && <div ref={ref}><button type="button">Inside</button></div>}
+        </>
+      );
+    }
+    render(<Elsewhere />);
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    screen.getByRole("button", { name: "Inside" }).focus();
+    await userEvent.keyboard("{Escape}");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(screen.getByRole("textbox", { name: "Other" })).toHaveFocus();
   });
 
   it("Escape closes IfDatePopover inside IfModal without closing the modal", async () => {

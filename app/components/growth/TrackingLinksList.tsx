@@ -212,7 +212,16 @@ export function LinksList({
                 <Badge color="err">Deactivated</Badge>
               ) : (
                 <>
-                  {l.url && <CopyButton text={l.url} label="Copy link" doneLabel="Link copied" holdMs={5000} />}
+                  {l.url && (
+                    <CopyButton
+                      bare
+                      text={l.url}
+                      label="Copy link"
+                      doneLabel="Link copied"
+                      holdMs={5000}
+                      className="cursor-pointer shrink-0 text-[12px] font-medium text-accent hover:underline disabled:opacity-50"
+                    />
+                  )}
                   <span className="truncate text-[11px] text-fg-dim" title={EXTRA_LABEL}>
                     {l.url ? l.url.replace(/^https:\/\/onlyfans\.com/, "") : "(url unavailable)"}
                   </span>

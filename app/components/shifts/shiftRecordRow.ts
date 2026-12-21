@@ -1,9 +1,9 @@
-import type { AttributeTo, BatchAttributeResp, BatchRetryScope } from "@/hooks/useStats";
-import { failedAccounts, mergeOutcomes, reassignResult, type CellOutcome, type SalesWindow } from "@/lib/clockReassign";
+import type { AttributeTo, BatchAttributeResp, BatchRetryScope } from "@/lib/batchAttribute";
+import { failedAccounts, nextReassignRound, reassignText, type ReassignRound, type SalesWindow } from "@/lib/clockReassign";
 import type { ClockEvent } from "@/lib/shiftsClock";
 
 type RecordMode = "edit" | "reassign" | null;
-interface Reassigned { skipped: number; employeeId: AttributeTo; cells?: CellOutcome[]; window?: SalesWindow; shift: string }
+interface Reassigned extends ReassignRound { window?: SalesWindow; shift: string }
 interface RecordState { mode: RecordMode; busy: boolean; error: string | null; reassigned: Reassigned | null }
 type RecordAction =
   | { type: "mode"; mode: RecordMode }
@@ -21,11 +21,7 @@ export function recordReducer(state: RecordState, action: RecordAction): RecordS
       const { result } = action;
       return {
         ...state, mode: null, error: null,
-        reassigned: {
-          employeeId: action.employeeId, window: result.window ?? prev?.window, shift: action.shift,
-          skipped: (prev?.skipped ?? 0) + result.skipped_split,
-          cells: prev ? mergeOutcomes(prev.cells, result.cells) : result.cells,
-        },
+        reassigned: { ...nextReassignRound(prev, action.employeeId, result), window: result.window ?? prev?.window, shift: action.shift },
       };
     }
     case "deleting": return { ...state, busy: true, error: null, reassigned: null };
@@ -34,8 +30,7 @@ export function recordReducer(state: RecordState, action: RecordAction): RecordS
 }
 
 export function recordText(state: RecordState, creatorName: (id: string) => string | null | undefined) {
-  const r = state.reassigned;
-  const text = r ? reassignResult(r.skipped, r.cells, creatorName) : { note: null, error: null };
+  const text = reassignText(state.reassigned, creatorName);
   return { note: text.note, error: state.error ?? text.error };
 }
 

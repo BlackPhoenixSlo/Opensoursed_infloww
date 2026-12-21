@@ -52,7 +52,7 @@ async function exported(rows: ChattingStatsRow[], partial: Parameters<typeof emp
 
 describe("employeeExport on partial data", () => {
   it("exports instead of refusing; the filename, the first row and every section name the missing Cells", async () => {
-    const { name, lines } = await exported([ROW], { failedCells: ["s03"], clocked: "ratesPartial" }, ["total", "day", "creator"]);
+    const { name, lines } = await exported([ROW], { failedCells: ["s03"], clockedState: "ratesPartial" }, ["total", "day", "creator"]);
     expect(name).toBe("employee-reports_partial-data_s03-s04-unavailable.csv");
     expect(lines[0]).toBe('"Partial data · s03, s04 unavailable"');
     const after = (title: string) => lines[lines.indexOf(title) + 1];
@@ -62,7 +62,7 @@ describe("employeeExport on partial data", () => {
   });
 
   it("a rate from partial sales carries the label on its column; clocked hours from a whole Control do not", async () => {
-    const { lines } = await exported([ROW], { failedCells: ["s03"], clocked: "ratesPartial" }, ["total"]);
+    const { lines } = await exported([ROW], { failedCells: ["s03"], clockedState: "ratesPartial" }, ["total"]);
     expect(lines[0]).toBe("Partial data · s03 unavailable");
     expect(lines[1]).toBe("Employee,Creators,Sales,Clocked hours,Sales per clocked hour (Partial data · s03 unavailable),"
       + "Messages sent per clocked hour (Partial data · s03 unavailable)");
@@ -71,7 +71,7 @@ describe("employeeExport on partial data", () => {
 
   it("Control missing: the clocked columns stay, blank and labelled, never 0", async () => {
     const blank = { ...ROW, clocked_minutes: null, sales_per_clocked_hour_cents: null, messages_per_clocked_hour: null };
-    const { lines } = await exported([blank], { failedCells: ["s01"], clocked: "missing" }, ["total"]);
+    const { lines } = await exported([blank], { failedCells: ["s01"], clockedState: "missing" }, ["total"]);
     expect(lines[1]).toBe("Employee,Creators,Sales,Clocked hours (Partial data · s01 unavailable),"
       + "Sales per clocked hour (Partial data · s01 unavailable),Messages sent per clocked hour (Partial data · s01 unavailable)");
     expect(lines[2]).toBe("Alpha One,Creator Eleven,1500,,,");

@@ -41,6 +41,7 @@ const MANUAL_ROW = {
 let fetchMock: ReturnType<typeof vi.fn>;
 let failWith: number | null;
 let observers: IntersectionObserverCallback[];
+let observed: Element[];
 let saleFortyTwo: SalesRecord;
 let onePage: SalesRecord[] | null;
 const REASSIGNED_42 = { ...MSG_ROW, employee_id: 9, employee_name: "Gamma Chatter", rule: "manual", assigned_by: "Owner" };
@@ -56,9 +57,10 @@ beforeEach(() => {
   onePage = null;
   failWith = null;
   observers = [];
+  observed = [];
   vi.stubGlobal("IntersectionObserver", class {
     constructor(cb: IntersectionObserverCallback) { observers.push(cb); }
-    observe() {}
+    observe(el: Element) { observed.push(el); }
     unobserve() {}
     disconnect() {}
     takeRecords() { return []; }
@@ -355,6 +357,15 @@ describe("SalesRecords", () => {
     expect(screen.getByText("You have reached the end of the page")).toBeInTheDocument();
   });
 
+  it("the load-more marker sits inside the table's own scroll box, so it is not always on screen", async () => {
+    renderWithProviders(<SalesRecords />);
+    const table = await screen.findByRole("table");
+    const box = table.parentElement!;
+    expect(box.className).toContain("overflow-auto");
+    expect(observed.at(-1)).toBeDefined();
+    expect(box).toContainElement(observed.at(-1) as HTMLElement);
+  });
+
   it("an empty read shows No data, and no end line", async () => {
     onePage = [];
     renderWithProviders(<SalesRecords />);
@@ -480,7 +491,7 @@ describe("SalesRecords", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(replies).toHaveLength(0));
     await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
-    expect(screen.getByRole("alert").textContent).toBe(UNCONFIRMED);
+    expect(screen.getByRole("alert").textContent).toBe("Unconfirmed: not allowed for this login; the earlier move may have applied.");
   });
 
   it("a Save retried after an unconfirmed write and a refresh still expects what the first Save saw", async () => {

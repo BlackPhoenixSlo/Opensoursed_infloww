@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { alignRightFor, anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
+import { alignRightFor, anchorPanel, outOfView, type PopoverCoords } from "@/lib/anchorPanel";
 
 type Rect = { top: number; bottom: number; left: number; right: number };
 const rect = (top: number, left: number, h = 32, w = 32): Rect => ({ top, bottom: top + h, left, right: left + w });
@@ -60,4 +60,18 @@ describe("alignRightFor", () => {
     ["overflows right, but more room right of the trigger than left", { left: 200, right: 250 }, 400, 500, false],
     ["phone: a panel wider than the viewport is clamped to vw-16 and stays left", { left: 10, right: 255 }, 256, 260, false],
   ] as const)("%s", (_name, box, panelW, vw, want) => expect(alignRightFor(box, panelW, vw)).toBe(want));
+});
+
+describe("outOfView", () => {
+  const view = { top: 100, bottom: 700, left: 200, right: 1000 };
+  it.each([
+    ["inside", rect(300, 400), false],
+    ["straddles the top edge", rect(90, 400), false],
+    ["straddles the bottom edge", rect(690, 400), false],
+    ["scrolled above", rect(60, 400), true],
+    ["touching the top edge from above", rect(68, 400), true],
+    ["scrolled below", rect(700, 400), true],
+    ["left of the scroller", rect(300, 100), true],
+    ["right of the scroller", rect(300, 1000), true],
+  ])("%s", (_label, r, want) => expect(outOfView(r, view)).toBe(want));
 });

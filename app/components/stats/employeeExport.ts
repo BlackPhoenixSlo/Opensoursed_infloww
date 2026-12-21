@@ -25,14 +25,17 @@ function query(from: string | null, to: string | null, chatterOnly: boolean, ext
   return qs.toString();
 }
 
-type StatsPartial = Pick<ChattingStatsResp, "failedCells" | "clocked">;
+type StatsPartial = Pick<ChattingStatsResp, "failedCells" | "clockedState">;
 
-const MARKED = { missing: "clocked", ratesPartial: "per_clocked_hour" } as const;
+export const CLOCKED: (keyof ChattingStatsRow)[] = ["clocked_minutes", "sales_per_clocked_hour_cents", "messages_per_clocked_hour",
+  "fans_chatted_per_clocked_hour"];
+export const RATES: (keyof ChattingStatsRow)[] = CLOCKED.filter((k) => k !== "clocked_minutes");
+const MARKED = { missing: CLOCKED, ratesPartial: RATES };
 
 function head(col: StatColumn, partial: StatsPartial | undefined): string {
   if (col.key === "avg_reply_seconds") return `${col.label} (seconds)`;
   const cells = partial?.failedCells ?? [];
-  const marked = partial?.clocked && cells.length && col.key.includes(MARKED[partial.clocked]);
+  const marked = partial?.clockedState && cells.length && MARKED[partial.clockedState].includes(col.key);
   return marked ? `${col.label} (${partialCellsLabel(cells)})` : col.label;
 }
 

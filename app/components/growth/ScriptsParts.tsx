@@ -476,7 +476,7 @@ export function StepConnector() {
 }
 
 export function ScriptCard({
-  lead, leadWidth = "w-[118px]", raw, media, price, notes, connector, clampText, showMedia, mediaSummary, chips, stats, onToggleClamp,
+  lead, leadWidth = "sm:w-[118px]", raw, media, price, notes, connector, clampText, showMedia, mediaSummary, chips, stats, onToggleClamp,
 }: {
   lead: ReactNode;
   leadWidth?: string;
@@ -595,7 +595,7 @@ export function ScriptRow({
       </div>
       <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-start py-2">
         <ScriptCard
-          leadWidth={inSequence ? "w-[72px]" : "w-[118px]"}
+          leadWidth={inSequence ? "sm:w-[72px]" : "sm:w-[118px]"}
           lead={
             <div className="space-y-1.5">
               {inSequence && <StepBadge label={stepLabel} />}

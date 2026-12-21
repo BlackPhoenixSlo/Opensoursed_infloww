@@ -160,7 +160,7 @@ describe("automations, settings, lifecycle, bell, cache, and slotGate bug proper
     );
   });
 
-  it("65c8c3bb1d notificationBellReducer: arrivals while the list shows never badge; per-tab reads only on a revisit", () => {
+  it("65c8c3bb1d notificationBellReducer: arrivals while the list shows never badge; per-tab reads only the tab last picked", () => {
     const filters: FilterId[] = ["all", "subscribed", "tip", "purchases"];
     fc.assert(
       fc.property(
@@ -168,17 +168,14 @@ describe("automations, settings, lifecycle, bell, cache, and slotGate bug proper
         fc.integer({ min: 1, max: 5 }),
         (picks, hits) => {
           let s = notificationBellReducer(initPerTabBell(filters), { type: "open", agencyUnread: 0 });
-          const seen = new Set<FilterId>([s.filter]);
-          const want = new Set<FilterId>();
-          for (const id of picks) {
-            if (id !== s.filter && seen.has(id)) want.add(id);
-            seen.add(id);
-            s = notificationBellReducer(s, { type: "filter", id });
-          }
-          expect(new Set(s.readsDue)).toEqual(want);
+          for (const id of picks) s = notificationBellReducer(s, { type: "filter", id });
+          expect(s.readsDue).toEqual([s.filter]);
           for (let i = 0; i < hits; i++) s = notificationBellReducer(s, { type: "arrived" });
           expect(s.arrivals).toBe(0);
-          expect(notificationBellReducer(s, { type: "scopeChanged" }).readsDue).toEqual([]);
+          expect(notificationBellReducer(s, { type: "scopeChanged" }).readsDue).toEqual([s.filter]);
+          const sent = notificationBellReducer(s, { type: "readsSent" });
+          expect(sent.readsDue).toEqual([]);
+          expect(notificationBellReducer(sent, { type: "filter", id: s.filter }).readsDue).toEqual([]);
         },
       ),
       FC_OPTS,

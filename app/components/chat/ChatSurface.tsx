@@ -423,6 +423,7 @@ export const ChatSurface = memo(function ChatSurface({
 
   const canPin = useCan(accountId, "pin_message");
   const pinP = useCapability(accountId, "pin_message");
+  const replyP = useCapability(accountId, "reply_to_message_id");
   const loadedPinned = useMemo(
     () => (handle.data ?? []).filter((m) => m.isPinned),
     [handle.data],
@@ -563,7 +564,7 @@ export const ChatSurface = memo(function ChatSurface({
   );
 
   return (
-    <div className="relative flex flex-1 h-full min-h-0 min-w-0 bg-bg overflow-hidden">
+    <div className="relative flex flex-1 h-full min-h-0 min-w-0 bg-bg overflow-clip">
       <div ref={threadRef} data-mp-pane="thread" className="@container relative flex flex-col flex-1 min-w-0 min-h-0">
       <ChatHeader
         accountId={accountId} fanId={fanId} chat={chat} onBack={onBack}
@@ -625,7 +626,7 @@ export const ChatSurface = memo(function ChatSurface({
           onCancelScheduled={onCancelScheduledMsg}
           onToggleLike={likeP.mode === "show" ? onToggleLikeMsg : undefined}
           likeOff={likeP.mode === "grey" ? likeP.reason : undefined}
-          onQuoteReply={onQuoteReply}
+          onQuoteReply={replyP.mode === "show" ? onQuoteReply : undefined}
           onTogglePin={canPin ? onTogglePinMsg : undefined}
           pinOff={pinP.mode === "grey" ? pinP.reason : undefined}
           onUnsend={unsend.onUnsend ? onUnsendMsg : undefined}

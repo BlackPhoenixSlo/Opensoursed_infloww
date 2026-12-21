@@ -219,7 +219,16 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
               <span className="flex items-center gap-2 w-full min-w-0">
                 {/* A spent link keeps showing in OF's list: say so, or a dead link reads exactly like a live one. */}
                 {l.status === "finished" ? <Badge color="muted">spent</Badge>
-                  : l.url && <CopyButton text={l.url} label="Copy link" doneLabel="Link copied" holdMs={5000} />}
+                  : l.url && (
+                    <CopyButton
+                      bare
+                      text={l.url}
+                      label="Copy link"
+                      doneLabel="Link copied"
+                      holdMs={5000}
+                      className="cursor-pointer shrink-0 text-[12px] font-medium text-accent hover:underline disabled:opacity-50"
+                    />
+                  )}
                 <span className="truncate text-[11px] text-fg-dim" title={EXTRA_LABEL}>{trialMeta(l)}</span>
               </span>
             </div>

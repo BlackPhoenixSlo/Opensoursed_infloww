@@ -180,4 +180,11 @@ describe("DashboardPeriodProvider responsiveness", () => {
     await waitFor(() => expect(snapshots.at(-1)?.from).not.toBe(prevFrom));
     expect(domCheckedWhenWindowRendered).toBe("true");
   });
+
+  it("keeps the time zone label and its info tip together on one line", () => {
+    renderWithProviders(<HomePage />);
+    const tz = document.querySelector<HTMLElement>('[data-control="timeZone"]')!;
+    expect(tz.parentElement).toHaveClass("inline-flex", "items-center", "whitespace-nowrap");
+    expect(tz.parentElement?.querySelector('[data-control="timeZoneTip"]')).toBeTruthy();
+  });
 });

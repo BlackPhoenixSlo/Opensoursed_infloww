@@ -775,6 +775,17 @@ describe("Composer toolbar: popover placement", () => {
     expect(panel).not.toContain("right-0");
   });
 
+  it("⚙'s panel is never taller than the room above ⚙, so a tall composer on a phone keeps its head on screen", async () => {
+    const user = userEvent.setup();
+    await renderComposer({}, ownerCache());
+    const gear = screen.getByRole("button", { name: "Emoji favourites" });
+    vi.spyOn(gear.parentElement!, "getBoundingClientRect").mockReturnValue({ top: 300 } as DOMRect);
+
+    await user.click(gear);
+    const panel = await screen.findByRole("region", { name: "Emoji favourites" });
+    expect(panel.style.maxHeight).toBe("284px");
+  });
+
   it("⏱ keeps the shared pop: their right edge on the trigger's, 8px above", async () => {
     const user = userEvent.setup();
     await renderComposer({}, ownerCache());

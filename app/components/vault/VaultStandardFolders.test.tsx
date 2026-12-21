@@ -36,10 +36,4 @@ describe("standard category controls", () => {
     await waitFor(() => expect(h.save).toHaveBeenCalledWith(expect.anything(),
       { account_id: "creator-a", ref: "vf:11", price_cents: 3500 }));
   });
-  it("mobile selection uses an internal ID, including when names match", () => {
-    const select = vi.fn();
-    renderWithProviders(<VaultStandardFolders {...props} mobile onSelect={select} />);
-    fireEvent.change(screen.getByRole("combobox", { name: "Standard category" }), { target: { value: "21" } });
-    expect(select).toHaveBeenCalledWith(folders[2]);
-  });
 });

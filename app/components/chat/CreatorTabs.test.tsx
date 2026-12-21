@@ -1260,6 +1260,7 @@ describe("CreatorTabs: density and rows", () => {
     renderStrip();
     const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread 2 awaiting reply" });
     expect(tablist().dataset).toMatchObject({ density: "tight", rows: "2" });
+    expect(zed.parentElement).toHaveClass("min-w-0", "w-fit", "justify-self-start");
     expect(within(zed).getByText("3").closest(".sr-only")).toBeNull();
     expect(within(zed).getByText("3")).toHaveClass("top-0.5");
     expect(within(zed).getByText("2").closest(".sr-only")).toBeNull();

@@ -24,7 +24,7 @@ import {
   type FilterId,
 } from "@/lib/notifSettings";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { NOTIF_PAGE_SIZE, fmtTime, notifPath, parseList, renderText } from "@/lib/notifText";
+import { NOTIF_PAGE_SIZE, fmtTime, notifPath, parseList, renderText, stripLeadingFanName } from "@/lib/notifText";
 
 export type Filter = {
   id: FilterId;
@@ -257,7 +257,8 @@ export function Row({
 }) {
   const user = n.user || n.fromUser || {};
   const avatar = proxyImage(user.avatar ?? null, accountId, null, 120);
-  const text = renderText(n.text || n.description || "", n.replacePairs, "");
+  const rawText = renderText(n.text || n.description || "", n.replacePairs, "");
+  const text = stripLeadingFanName(rawText, user.name);
   const href = notificationHref(accountId, user);
   const page = size === "page";
   const body = (

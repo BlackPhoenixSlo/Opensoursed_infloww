@@ -369,4 +369,17 @@ describe("NotificationsPage", () => {
     await screen.findByText("Fan 1");
     expect(screen.queryByText(/^Inbox \d+$/)).toBeNull();
   });
+
+  it("does not repeat the fan name when text already starts with it", async () => {
+    relayGet.mockResolvedValue({
+      list: [{
+        id: 11, type: "tip", createdAt: new Date(Date.UTC(2026, 9, 1)).toISOString(),
+        text: "Quartz Pilot sent you a $5.00 tip",
+        user: { id: 9011, name: "Quartz Pilot" },
+      }],
+    });
+    renderNotifications(<NotificationsPage />);
+    expect(await screen.findByText("sent you a $5.00 tip")).toBeInTheDocument();
+    expect(screen.getByText("Quartz Pilot")).toBeInTheDocument();
+  });
 });

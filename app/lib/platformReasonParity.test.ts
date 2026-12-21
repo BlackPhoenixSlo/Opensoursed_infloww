@@ -45,6 +45,7 @@ const FANVUE_LACKS: Partial<Record<Capability, string>> = {
   scheduled_mass: "Fanvue picks a scheduled mass's recipients again at send time, after our audience check",
   online_subscribers: "Fanvue has no online subscriber count",
   accept_consent: "Fanvue has no consent prompts",
+  reply_to_message_id: "Fanvue has no message replies",
   renewal_state: "Fanvue has no renewal state",
 };
 

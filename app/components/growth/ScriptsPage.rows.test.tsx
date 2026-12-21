@@ -229,7 +229,9 @@ describe("row menus, card selection and the Selection bar", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Sequence" }));
     const head = screen.getByRole("heading", { name: "New Sub" }).closest("section")!;
     expect(within(head).getByRole("button", { name: "Fill with content" }).parentElement).toHaveAttribute("title", EXTRA_LABEL);
+    expect(within(head).getByRole("button", { name: "Fill with content" })).toHaveClass("text-accent-fg");
     expect(within(head).getByRole("button", { name: "Add step" })).toHaveAttribute("title", EXTRA_LABEL);
+    expect(within(head).getByRole("button", { name: "Add step" })).toHaveClass("text-accent-fg");
     expect(head).toHaveTextContent(/Created on: /);
     expect(head).toHaveTextContent(/Last modified on: /);
     expect(head).not.toHaveTextContent(/：/);
@@ -251,5 +253,12 @@ describe("row menus, card selection and the Selection bar", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith(RELABEL, { kind: "sequence", from: "New Sub" }));
     expect(asked).toEqual(["Delete the Sequence?\n\nAre you sure you want to delete this sequence? Its scripts stay in the library."]);
     expect(del).not.toHaveBeenCalled();
+  });
+
+  it("lets script titles use full width on phones instead of clamping to 118px", async () => {
+    await mountLive();
+    const title = rows()[0].querySelector(".line-clamp-3")!.closest("div.shrink-0")!;
+    expect(title).toHaveClass("sm:w-[118px]");
+    expect(title).not.toHaveClass("w-[118px]");
   });
 });

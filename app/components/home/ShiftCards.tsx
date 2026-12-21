@@ -158,7 +158,7 @@ function OwnerScheduledShifts({ from, to, ready }: { from?: string; to?: string;
               </span>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {o.employees.map((e) => <span key={e.id} data-avatar title={e.display_name} aria-label={e.display_name}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[10px] font-medium text-accent">
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[10px] font-medium text-accent-fg">
                   {e.display_name.split(/\s+/).map((p) => p[0]).slice(0, 2).join("")}
                 </span>)}
               </div>

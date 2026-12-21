@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 
 import { CLOCKED_HOURS_TIP } from "@/components/stats/ClockedHoursCard";
 import ExportMenu from "@/components/stats/ExportMenu";
-import { employeeExport } from "@/components/stats/employeeExport";
+import { CLOCKED, employeeExport, RATES } from "@/components/stats/employeeExport";
 import { EmptyState, IF_TABLE } from "@/components/ui/infloww";
 import { type ChattingStatsRow, useChattingStats } from "@/hooks/useStats";
 import { fmtCents, fmtInt, fmtPrice, fmtReplyTime, growthOf, otherSubtotals } from "@/lib/format";
@@ -87,10 +87,6 @@ const COLUMNS: {
     tip: "Number of fans that employee chats with every hour, based on clocked time",
     fmt: (r) => rate(r.fans_chatted_per_clocked_hour) },
 ];
-
-const CLOCKED: NumKey[] = ["clocked_minutes", "sales_per_clocked_hour_cents", "messages_per_clocked_hour",
-  "fans_chatted_per_clocked_hour"];
-const RATES: NumKey[] = CLOCKED.filter((k) => k !== "clocked_minutes");
 
 const CELL = "whitespace-nowrap";
 const PIN_EMP = "w-40 min-w-40 max-w-40 md:sticky md:left-0 md:z-[1]";
@@ -186,7 +182,7 @@ export default function ChattingStatsTable({
     else { setSortKey(k); setDesc(k !== "display_name"); }
   };
   const arrow = (k: Key) => (k === sortKey ? (desc ? " ↓" : " ↑") : "");
-  const columns = q.data?.clocked === "missing" || rows.some((r) => r.clocked_minutes != null) ? COLUMNS
+  const columns = q.data?.clockedState === "missing" || rows.some((r) => r.clocked_minutes != null) ? COLUMNS
     : COLUMNS.filter((c) => !CLOCKED.includes(c.key));
   const failedCells = useMemo(
     () => [...new Set([...(q.data?.failedCells ?? []), ...(pq.data?.failedCells ?? [])])],
@@ -260,7 +256,7 @@ export default function ChattingStatsTable({
                   {columns.map((c) => (
                     <td key={c.key} className={cn(IF_TABLE.td, CELL, "text-right tabular-nums")}>
                       {c.fmt(r)}
-                      {q.data?.clocked === "ratesPartial" && RATES.includes(c.key) && r[c.key] != null && (
+                      {q.data?.clockedState === "ratesPartial" && RATES.includes(c.key) && r[c.key] != null && (
                         <span className="ml-1 text-[11px] text-fg-dim"
                           title="Partial: a Cell's sales are missing, so this rate reads low">partial</span>
                       )}

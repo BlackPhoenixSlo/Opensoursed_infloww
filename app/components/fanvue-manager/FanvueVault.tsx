@@ -57,7 +57,9 @@ export function FanvueVault() {
   const nameOf = (id: FanId | null) => folders.find((l) => sameUserId(l.id, id))?.name ?? "the folder";
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const { written, nameM, delM, moveM, removeM, busy } = useVaultFolderWrites(accountId, "fanvue-manager", wd, nameOf);
+  const { written, nameM, delM, moveM, removeM, busy } = useVaultFolderWrites(accountId, wd, nameOf, [
+    fanvueQuery(reads, accountId, "vaultLists").queryKey, fanvueQuery(reads, accountId, "vaultMedia").queryKey,
+  ]);
 
   const onDelete = async () => {
     if (!current || busy) return;

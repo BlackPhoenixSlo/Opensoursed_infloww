@@ -139,6 +139,9 @@
     "ready_made_mass": [
       "mass_premade"
     ],
+    "reply_to_message_id": [
+      "reply_to_message_id"
+    ],
     "restrict": [
       "restrict_user",
       "unrestrict_user"
@@ -308,6 +311,10 @@
       },
       "renewal_state": {
         "kind": "lacks",
+        "relay": []
+      },
+      "reply_to_message_id": {
+        "kind": "can",
         "relay": []
       },
       "restrict": {
@@ -516,6 +523,12 @@
       "renewal_state": {
         "kind": "lacks",
         "relay": []
+      },
+      "reply_to_message_id": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:reply_to_message_id"
+        ]
       },
       "restrict": {
         "kind": "lacks",
@@ -731,6 +744,12 @@
         "kind": "lacks",
         "relay": []
       },
+      "reply_to_message_id": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:reply_to_message_id"
+        ]
+      },
       "restrict": {
         "kind": "unproven",
         "relay": [
@@ -810,6 +829,7 @@
     "pin_message": "pin_message",
     "post_story": "stories",
     "post_story_from_url": "stories",
+    "reply_to_message_id": "reply_to_message_id",
     "restrict_user": "restrict",
     "schedule_mass_message": "scheduled_mass",
     "search_chat": "chat_search",

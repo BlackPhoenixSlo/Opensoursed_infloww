@@ -15,18 +15,21 @@ import { useReportRange } from "@/hooks/useReportRange";
 import { useRoster } from "@/hooks/useRoster";
 import { useCreatorProfiles } from "@/lib/creatorProfiles";
 import { reassignChoices, attributeTo, type ReassignEmployee } from "@/components/analytics/ReassignOptions";
-import { MAX_BATCH, useAttributeTip, useBatchAttribute, type AttributeTo, type BatchAttributeResp, type SaleRef } from "@/hooks/useStats";
-import { batchSubmit, canRetry, INITIAL_PICK, pickedNow, pickReducer, retryText, type BatchRetry } from "@/components/analytics/salesBatchPick";
+import { useAttributeTip, useBatchAttribute } from "@/hooks/useStats";
+import { MAX_BATCH, type AttributeTo, type BatchAttributeResp, type SaleRef } from "@/lib/batchAttribute";
+import { batchSubmit, canRetry, INITIAL_PICK, pickedNow, pickReducer } from "@/components/analytics/salesBatchPick";
 import { groupsInTreeOrder, useEmployeeGroups } from "@/lib/employeeGroups";
 import { fmtPrice } from "@/lib/format";
 import { cellMode } from "@/lib/cellFlag";
 import { PartialCells } from "@/components/ui/PartialCells";
-import { type CellCursor, pagedAcrossCells, SALES_RECORDS } from "@/lib/cellReads";
+import { type CellCursor, type CellPage, pagedAcrossCells, SALES_RECORDS } from "@/lib/cellReads";
 import { type CellPartial, failedCellsOfPages } from "@/lib/cellStats";
+import type { FanId } from "@/lib/fanId";
 import { relay } from "@/lib/relay";
 import { useCellListReset } from "@/hooks/useCellListReset";
 import { cn } from "@/lib/utils";
-import { INITIAL_SALE_EDIT, saleEditReducer, saleError, saleWrite } from "@/lib/clockReassign";
+import { INITIAL_SALE_EDIT, saleEditReducer, saleError, saleWrite } from "@/components/analytics/saleEdit";
+import { reassignText, type ReassignRound } from "@/lib/clockReassign";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { buildFilters, INITIAL_FILTERS, pickedAccountId, salesFiltersReducer, visibleAccounts } from "@/components/analytics/salesRecordsFilters";
@@ -79,7 +82,7 @@ export interface SalesRecord {
   employee_id: number | null;
   employee_name: string | null;
   account_id: string;
-  fan_id: number | null;
+  fan_id: FanId | null;
   fan_label: string | null;
   earnings_cents: number;
   gross_cents: number;
@@ -91,11 +94,9 @@ export interface SalesRecord {
   attributed_employee_id?: number | null;
 }
 
-interface SalesRecordsPage extends CellPartial {
+interface SalesRecordsPage extends CellPartial, Partial<Pick<CellPage<unknown>, "next" | "reset">> {
   rows: SalesRecord[];
   next_before_id?: number | null;
-  next?: CellCursor | null;
-  reset?: true;
 }
 
 const DATE_PRESETS = ["day", "7d", "30d"] as const;
@@ -149,7 +150,7 @@ const saleRef = (r: SalesRecord): SaleRef => ({ txId: r.tx_id, accountId: r.acco
 const sameSale = (a: SaleRef) => (b: SaleRef) => a.txId === b.txId && a.accountId === b.accountId;
 
 function BatchReassign({ sales, employees, capped, retry, note, error, onSubmit, onSaved, onFailed, onClear }: {
-  sales: SaleRef[]; employees: ReassignEmployee[]; capped: boolean; retry: BatchRetry | null; note: string | null; error: string | null;
+  sales: SaleRef[]; employees: ReassignEmployee[]; capped: boolean; retry: ReassignRound | null; note: string | null; error: string | null;
   onSubmit: () => void; onSaved: (employeeId: AttributeTo, sales: SaleRef[], result: BatchAttributeResp) => void;
   onFailed: () => void; onClear: () => void;
 }) {
@@ -268,6 +269,11 @@ export default function SalesRecords() {
 
   const creatorName = (id: string) => accounts.find((a) => a.id === id)?.nickname || id;
   const typeLabel = (k: string) => SALES_TYPES.find((t) => t.kind === k)?.label ?? k;
+  const more = hasNextPage && (
+    <div ref={sentinel} className="py-4 text-center text-[14px] text-fg-dim">
+      {isFetchingNextPage ? "Loading…" : null}
+    </div>
+  );
 
   let body;
   if (!filters) {
@@ -352,6 +358,7 @@ export default function SalesRecords() {
             })}
           </tbody>
         </table>
+        {more}
       </div>
     );
   }
@@ -405,7 +412,7 @@ export default function SalesRecords() {
             title="Download the filtered sales as CSV (up to 50,000 rows)" />
         </div>
         {user && selected.length > 0 && (
-          <BatchReassign sales={selected} employees={pickers} retry={retry} {...retryText(retry, creatorName)}
+          <BatchReassign sales={selected} employees={pickers} retry={retry} {...reassignText(retry, creatorName)}
             onClear={() => select([])} onSubmit={() => pick({ type: "submit" })} onFailed={() => pick({ type: "failed" })}
             onSaved={(employeeId, sales, result) => pick({ type: "saved", query: qs.toString(), employeeId, sales, result })}
             capped={full && loadedIds.length > selected.length} />
@@ -415,11 +422,7 @@ export default function SalesRecords() {
       <section aria-label="Sales records">
         <PartialCells cells={failedCells} className="px-4 py-2 text-xs" onRetry={restart} />
         {body}
-        {hasNextPage && (
-          <div ref={sentinel} className="py-4 text-center text-[14px] text-fg-dim">
-            {isFetchingNextPage ? "Loading…" : null}
-          </div>
-        )}
+        {rows.length === 0 && more}
         {!hasNextPage && rows.length > 0 && !pages.isError && (
           <p className="py-8 text-center text-[16px] text-white/[.38] [html[data-theme=light]_&]:text-black/[.38]">
             You have reached the end of the page

@@ -317,6 +317,7 @@ class _Registry:
 @contextlib.contextmanager
 def _loops(tmp_path, env, calls, real_defer, recover=None):
     import automation_executor
+    import chat_window
     import error_groups
     import of_call_counter
     import push_send
@@ -362,7 +363,7 @@ def _loops(tmp_path, env, calls, real_defer, recover=None):
             (request_failures, "_last_flush", float("inf")),
             (request_failures, "get_session", lambda: calls.append("rf-session")),
             (request_failures, "prune", arec("rf-prune")),
-            (server, "_save_chat_list_windows", arec("chat-windows")),
+            (chat_window, "save_windows", lambda *_a, **_k: calls.append("chat-windows")),
             (server, "_stop_persist_worker", arec()),
             (server, "_bg_tasks", set()),
             (server, "_stats_files_on", not relay_leader.idle_follower()),
@@ -416,8 +417,9 @@ def _loops_run(tmp_path, env, *, hold=False, lead=True, real_defer=True, mid_tak
             throughput.inbound("/readyz", 503, 1.0)
             seen["buckets"] = len(request_failures._buckets)
             seen["mark"] = len(calls)
-            for name in stops:
-                await getattr(server, name)()
+            with patch.object(server, "_CELL_BOOT", True):
+                for name in stops:
+                    await getattr(server, name)()
             seen["buckets_after"] = len(request_failures._buckets)
         finally:
             if held is not None:
@@ -467,6 +469,20 @@ def test_boot_loops_unchanged_when_flag_unset(tmp_path, fresh_leader, env):
     assert [c for c in calls[:seen["mark"]] if c != "throughput-in"] == head
     assert "throughput-in" in calls[:seen["mark"]]
     assert calls[seen["mark"]:] == WRITERS
+
+
+@pytest.mark.parametrize("env,leader,saved", [({"RELAY_IDLE_FOLLOWER": "1"}, False, False),
+                                               ({"RELAY_IDLE_FOLLOWER": "1"}, True, True),
+                                               ({}, False, True), ({"RELAY_IDLE_FOLLOWER": "0"}, False, True)])
+def test_chat_window_shutdown_hook_never_overwrites_the_snapshot_on_idle_follower(env, leader, saved):
+    import chat_window
+    calls = []
+    clean = {k: v for k, v in os.environ.items() if k != "RELAY_IDLE_FOLLOWER"}
+    with patch.dict(os.environ, {**clean, **env}, clear=True), patch.object(relay_leader, "_leader", leader), \
+            patch.object(server, "_CELL_BOOT", True), patch.object(chat_window, "save_windows", lambda *a: calls.append(a)):
+        assert server._save_chat_list_windows in server.app.router.on_shutdown
+        asyncio.run(server._save_chat_list_windows())
+    assert bool(calls) is saved
 
 
 SERVICE = Path(__file__).resolve().parents[1]

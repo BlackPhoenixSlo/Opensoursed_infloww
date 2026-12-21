@@ -12,7 +12,7 @@ import type { FanId } from "@/lib/fanId";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { proxyImage } from "@/lib/mediaUrl";
 import { dispatchNotifCleared, mapOfTypeToKey, type NotifTypeKey } from "@/lib/notifSettings";
-import { fmtNotifDate, notifTextParts } from "@/lib/notifText";
+import { fmtNotifDate, notifTextParts, stripLeadingFanNameParts } from "@/lib/notifText";
 import type { NotificationItem } from "./NotificationFeed";
 import { ReplyBar } from "./NotificationReplyBar";
 
@@ -42,7 +42,7 @@ export function ProRow({ n, accountId, accountLabel, inboxGroup, onOpenFan, isLa
   const fanId: FanId | undefined = user.id;
   const name = fanName([fanId != null ? names.get(`${accountId}:${fanId}`) : undefined, user], fanId);
   const lists = listNames(user);
-  const parts = notifTextParts(n.text || n.description || "", n.replacePairs);
+  const parts = stripLeadingFanNameParts(notifTextParts(n.text || n.description || "", n.replacePairs), name);
   const responded = typeof n.respondedBy === "string" ? n.respondedBy : null;
   const Badge = BADGE[mapOfTypeToKey(n.type) ?? "message"] ?? Bell;
   const openChat = onOpenFan && fanId != null && (

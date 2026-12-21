@@ -219,7 +219,10 @@ def _sync_proxy_pool() -> None:
     log.info("Inflowwww proxy pool: %d proxies, %d account(s) re-picked, %d left without one",
              r["size"], r["rebound"], r["dropped"])
 
+from js_safe_json import JsSafeJSONResponse  # noqa: E402
+
 app = LazyFastAPI(title="OF Relay", version="0.1.0",
+                  default_response_class=JsSafeJSONResponse,
                   dependencies=[Depends(cell_mode.route_guard)] if _CELL_BOOT else None,
                   **({"docs_url": None, "redoc_url": None, "openapi_url": None} if _CELLS and not cell_mode.is_control() else {}))
 if _CELL_BOOT:
@@ -2036,8 +2039,7 @@ async def _stop_event_pumps() -> None:
     led = not relay_leader.idle()
     import shared_refresher
     await shared_refresher.stop()
-    if led:
-        await _save_chat_list_windows()
+    await _save_chat_list_windows()
     # Finish every run that claimed a send (a mass on its way to OF) first and start none: a restart never leaves a send half done.
     from automation_executor import drain as _drain_automations
     with contextlib.suppress(Exception):
@@ -2118,7 +2120,7 @@ async def _restore_chat_list_windows() -> None:
 
 @app.on_event("shutdown")
 async def _save_chat_list_windows() -> None:
-    if _CELL_BOOT:
+    if _CELL_BOOT and not _relay_leader.idle():
         await asyncio.to_thread(chat_window.save_windows, _LIST_CHATS_SWR)
 
 

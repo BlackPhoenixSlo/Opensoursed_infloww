@@ -109,6 +109,10 @@ describe("EmployeeReportCharts", () => {
     renderWithProviders(<Tab tab="overview" />);
     const label = (await screen.findByText("Select up to three employees to compare")).parentElement!;
     expect([label.style.left, label.style.top]).toEqual(["72px", "8px"]);
+    const comp = screen.getByRole("region", { name: "Employee comparison" });
+    const dashes = within(comp).getAllByText("-");
+    expect(dashes.length).toBeGreaterThan(0);
+    for (const d of dashes) expect(d).toHaveClass("hidden", "sm:inline");
   });
 
   it("charts the top seller on Employee performance from the same read", async () => {

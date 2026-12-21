@@ -321,7 +321,7 @@ export default function ScriptsPage() {
                   aria-busy={fillBusy || undefined}
                   title={fillBlocked ?? undefined}
                   onClick={() => void fillPress(activeSeq)}
-                  className="h-7 px-2 rounded text-sm text-accent bg-accent/15 inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="h-7 px-2 rounded text-sm text-accent-fg bg-accent/15 inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <ImagePlus size={14} aria-hidden /> Fill with content
                 </button>
@@ -330,7 +330,7 @@ export default function ScriptsPage() {
                 type="button"
                 title={EXTRA_LABEL}
                 onClick={() => startNewReply({ scriptId: activeSeq, scriptStep: String(nextStep(activeSeqRows)) })}
-                className="h-7 px-2 rounded text-sm text-accent bg-accent/15 inline-flex items-center gap-1"
+                className="h-7 px-2 rounded text-sm text-accent-fg bg-accent/15 inline-flex items-center gap-1"
               >
                 <Plus size={14} aria-hidden /> Add step
               </button>
@@ -642,7 +642,7 @@ export default function ScriptsPage() {
               <button
                 type="button"
                 onClick={() => dispatch({ type: "view", view: "manage" })}
-                className="h-7 px-2 whitespace-nowrap rounded text-sm font-normal text-accent bg-bg-elev-2 [html[data-theme=light]_&]:bg-[#eff4ff]"
+                className="h-7 px-2 whitespace-nowrap rounded text-sm font-normal text-accent-fg bg-bg-elev-2 [html[data-theme=light]_&]:bg-[#eff4ff]"
               >
                 Manage scripts
               </button>

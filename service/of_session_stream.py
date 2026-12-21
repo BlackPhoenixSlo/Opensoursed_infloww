@@ -26,6 +26,7 @@ class _Backpressure(queue.Queue):
         return item
 
     def put_nowait(self, item):
+        # curl_cffi's write callback calls put_nowait; blocking here is what throttles curl to the reader.
         if isinstance(item, bytes):
             with self.not_full:
                 while self.held >= STREAM_BUFFER_BYTES and not (self.quit and self.quit.is_set()):

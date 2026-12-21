@@ -1,9 +1,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+let pathname = "/settings/account";
 const push = vi.fn();
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/settings/account",
+  usePathname: () => pathname,
   useRouter: () => ({ push }),
 }));
 
@@ -16,6 +17,7 @@ vi.mock("@/lib/appliedSettings", () => ({ useLeftCreatorSalesEnabled: () => sale
 import SettingsNav from "@/components/settings/SettingsNav";
 
 beforeEach(() => {
+  pathname = "/settings/account";
   session = { user: { username: "owner" }, chatter: null };
   salesArchiveEnabled = true;
   push.mockClear();
@@ -40,5 +42,25 @@ describe("SettingsNav", () => {
     salesArchiveEnabled = false;
     render(<SettingsNav />);
     expect(screen.queryByRole("link", { name: "Backup" })).toBeNull();
+  });
+
+  it("scrolls the active tab into view on mount and pathname change", () => {
+    const spy = vi.fn();
+    const prev = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = spy;
+    try {
+      pathname = "/settings/ofm-writes";
+      const { rerender } = render(<SettingsNav />);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenLastCalledWith({ block: "nearest" });
+      expect(spy.mock.contexts[0]).toBe(screen.getByRole("link", { name: "OF Manager writes" }));
+
+      pathname = "/settings/about";
+      rerender(<SettingsNav />);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(spy.mock.contexts[1]).toBe(screen.getByRole("link", { name: /^About / }));
+    } finally {
+      Element.prototype.scrollIntoView = prev;
+    }
   });
 });

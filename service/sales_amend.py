@@ -272,6 +272,8 @@ async def reassign_batch(request: Request, payload: dict[str, Any] = Body(...)) 
     if len(modes) != 1:
         raise HTTPException(status_code=400, detail="send tx_ids or clock_event_id")
     mode = modes[0]
+    if mode != "tx_ids" and payload.get("expect") is not None:
+        raise HTTPException(status_code=400, detail="expect goes with tx_ids only")
     split: set[int] = set()
     if mode == "clock_event_id":
         await _sweep_callers_agencies()

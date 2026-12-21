@@ -5,7 +5,7 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 
 import { reportQuery, type ReportQueryParams } from "@/hooks/reportQuery";
 import { cellMode } from "@/lib/cellFlag";
-import { type CellCursor, PAID_MESSAGES, pagedAcrossCells } from "@/lib/cellReads";
+import { type CellCursor, type CellPage, PAID_MESSAGES, pagedAcrossCells } from "@/lib/cellReads";
 import type { CellPartial } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
 import { useCellListReset } from "@/hooks/useCellListReset";
@@ -20,7 +20,7 @@ export interface PaidMessageFan {
 export interface PaidMessageRow {
   account_id: string;
   fan_id: FanId;
-  message_id: number;
+  message_id: FanId;
   fan: PaidMessageFan;
   body: string;
   body_truncated?: boolean;
@@ -49,18 +49,16 @@ export interface PaidMessageRow {
   unsent_reason?: string | null;
 }
 
-export interface PaidMessagesPage extends CellPartial {
+export interface PaidMessagesPage extends CellPartial, Partial<Pick<CellPage<unknown>, "next" | "reset">> {
   rows: PaidMessageRow[];
-  next_before_id: number | null;
+  next_before_id: FanId | null;
   next_before_sent_at: string | null;
-  next?: CellCursor | null;
-  reset?: true;
 }
 
 export interface PaidMessagesCursor {
   // Keyset (sent_at, message_id) DESC so collapsed mass summaries (synthetic 5e15 ids) interleave by send time.
   sent_at: string | null;
-  id: number;
+  id: FanId;
 }
 
 export type PaidStatus = "paid" | "unpaid" | "all";
@@ -136,12 +134,12 @@ export function usePaidMessages(params: UsePaidMessagesParams) {
     queryKey,
     enabled,
     initialPageParam: null as PaidMessagesCursor | null,
-    queryFn: ({ pageParam }) => cellMode() && !params.account_id
+    queryFn: (ctx) => cellMode() && !params.account_id
       ? pagedAcrossCells<PaidMessageRow>("/admin/paid-messages", PAID_MESSAGES,
-        new URLSearchParams(buildPaidMessagesQuery(params, null)), pageParam as CellCursor | null)
-        .then(({ rows, next, failedCells, reset }) => ({ rows, next, next_before_id: null, next_before_sent_at: null, ...(failedCells ? { failedCells } : {}), ...(reset ? { reset } : {}) }))
+        new URLSearchParams(buildPaidMessagesQuery(params, null)), ctx.pageParam as CellCursor | null, ctx.signal)
+        .then((page) => ({ ...page, next_before_id: null, next_before_sent_at: null }))
       : relay.get<PaidMessagesPage>(
-        `/admin/paid-messages?${buildPaidMessagesQuery(params, pageParam as PaidMessagesCursor | null)}`,
+        `/admin/paid-messages?${buildPaidMessagesQuery(params, ctx.pageParam as PaidMessagesCursor | null)}`,
       ),
     getNextPageParam: (lastPage): PaidMessagesCursor | CellCursor | undefined =>
       lastPage.next ?? (lastPage.next_before_id != null

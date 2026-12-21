@@ -1,4 +1,5 @@
 import { fmtCents } from "@/lib/format";
+import type { FanId } from "@/lib/fanId";
 
 export interface Brief {
   ok: boolean;
@@ -12,7 +13,7 @@ export interface Brief {
 }
 
 export interface OrderMsg {
-  message_id: number;
+  message_id: FanId;
   from_fan: boolean;
   is_tip: boolean;
   text: string;
@@ -28,7 +29,7 @@ export interface OrderLines {
 }
 
 export interface ContextMsg {
-  message_id: number;
+  message_id: FanId;
   from_fan: boolean;
   text: string;
   at: string | null;
@@ -52,7 +53,7 @@ export interface PaneRow {
   marked: boolean;
   account_id: string;
   account_name: string;
-  fan_id: number;
+  fan_id: FanId;
   display_name: string;
   of_username?: string | null;
   tip_cents: number | null;

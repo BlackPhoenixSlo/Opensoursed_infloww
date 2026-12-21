@@ -161,15 +161,15 @@ export default function ChatExport() {
               onChange={pickCreator} options={phoneOptions} />
           )}
           <div className="space-y-1">
-            <div className="flex flex-wrap items-end gap-2">
+            <div className="flex flex-wrap items-end gap-3">
               <label className="flex flex-col gap-1 text-[12px] text-muted">
-                Chat spend from {unit}
+                {unit ? `Min spend (${unit})` : "Min spend"}
                 <IfInput inputMode="decimal" aria-label="Min spend" className="w-24" value={s.minText}
                   onChange={(e) => dispatch({ type: "edit", field: "minText", value: e.target.value })}
                   onBlur={apply} onKeyDown={onKey} />
               </label>
               <label className="flex flex-col gap-1 text-[12px] text-muted">
-                to {unit}
+                {unit ? `Max spend (${unit})` : "Max spend"}
                 <IfInput inputMode="decimal" aria-label="Max spend" className="w-24" value={s.maxText}
                   onChange={(e) => dispatch({ type: "edit", field: "maxText", value: e.target.value })}
                   onBlur={apply} onKeyDown={onKey} />
