@@ -193,7 +193,8 @@ describe("VaultPicker source: mirror only once it is complete", () => {
     expect(paths()).not.toContain("/api/of/v2/vault/media");
     expect(paths()).not.toContain("/admin/vault-ai/items");
     answer();
-    await waitFor(() => expect(within(card(7001)).getByRole("list", { name: "Tags" })).toBeInTheDocument());
+    await waitFor(() => expect(card(7001)).toBeInTheDocument());
+    expect(paths()).toContain("/admin/vault-ai/items");
     expect(paths()).not.toContain("/api/of/v2/vault/media");
   });
 
@@ -221,8 +222,52 @@ describe("VaultPicker source: mirror only once it is complete", () => {
     }));
     mirrorCount = 5;
     renderPicker(42);
-    await waitFor(() => expect(within(card(7001)).getByRole("list", { name: "Tags" })).toBeInTheDocument());
+    await waitFor(() => expect(card(7001)).toBeInTheDocument());
     expect(paths()).toContain("/admin/vault-ai/items");
+    expect(card(7001)).not.toHaveTextContent("beach");
+    expect(screen.queryAllByRole("list", { name: "Tags" })).toEqual([]);
+  });
+});
+
+describe("VaultPicker folder shortcuts", () => {
+  const shortcuts = () => within(screen.getByRole("group", { name: "Folder shortcuts and actions" }));
+  it("a restricted chatter only sees allowed folders, even with a stale MRU, and no All chip", async () => {
+    session.user = null;
+    session.chatter = { id: 3 };
+    listsReply = [
+      { id: 5, name: "Revoked", type: "custom", hasMedia: true },
+      { id: 9, name: "Allowed", type: "custom", hasMedia: true },
+    ];
+    routeRelay("/chatter/me/folder-access", () => ({
+      account_id: "acct-1", restricted: true,
+      folders: [{ folder_id: 9, folder_name: "Allowed" }, { folder_id: 11, folder_name: "A very long granted folder name that must truncate" }],
+    }));
+    window.localStorage.setItem("chatterly:vault-mru:acct-1:42", JSON.stringify([5]));
+    onTestFinished(() => window.localStorage.removeItem("chatterly:vault-mru:acct-1:42"));
+    renderPicker(42);
+    await waitFor(() => expect(shortcuts().getByRole("button", { name: /^Allowed$/ })).toBeInTheDocument());
+    const long = shortcuts().getByRole("button", { name: /A very long granted folder/ });
+    expect(long.className).toMatch(/truncate/);
+    expect(long.className).toMatch(/min-w-0/);
+    expect(shortcuts().queryByRole("button", { name: /Revoked/ })).toBeNull();
+    expect(shortcuts().queryByRole("button", { name: "All" })).toBeNull();
+    expect(shortcuts().getByRole("button", { name: /^Allowed$/ }).className).toMatch(/text-info/);
+  });
+  const revokedOrAllShown = () =>
+    screen.queryByText("Revoked") ?? screen.queryByRole("button", { name: "All" }) ?? screen.queryByText("All media");
+  it.each<[string, () => Promise<unknown>]>([
+    ["while folder access is still loading", () => new Promise(() => {})],
+    ["when folder access fails", () => Promise.reject(new RelayError(500, "boom"))],
+  ])("a chatter with cached folder lists sees no folder names or All %s", async (_n, access) => {
+    session.user = null;
+    session.chatter = { id: 3 };
+    listsReply = [{ id: 5, name: "Revoked", type: "custom", hasMedia: true }];
+    routeRelay("/chatter/me/folder-access", access);
+    renderPicker(42);
+    await waitFor(() => expect(relayGet.mock.calls.some(([p]) => p.startsWith("/api/of/v2/vault/lists"))).toBe(true));
+    await settled();
+    await settled();
+    expect(revokedOrAllShown()).toBeNull();
   });
 });
 
@@ -279,15 +324,23 @@ describe("VaultPicker cards with a Fan in scope", () => {
     ]);
   });
 
-  it("says BOUGHT with the total paid on the purchased card's pill, never the last ask price", async () => {
+  it("keeps sent, priced, bought, tagged and stats cards clean: a small Sent marker, no prices, rings, tags or stats", async () => {
+    routeRelay("/admin/vault/media-stats", () => ({
+      by_media: { "7001": { sent: 9, priced: 8, unlocks: 4, unlock_rate: 0.5, last_sent_at: "2026-12-01T00:00:00Z" } },
+    }));
     renderPicker(42);
-    await waitFor(() => expect(card(7001)).toBeInTheDocument());
-    const purchased = card(7001);
-    expect(within(purchased).getByRole("button", { name: "BOUGHT $25" })).toBeInTheDocument();
-    expect(purchased).not.toHaveTextContent("$15");
-    expect(purchased.title).toContain("$25");
-    expect(within(card(7002)).getByRole("button", { name: "SENT FREE" })).toBeInTheDocument();
-    expect(within(card(7003)).getByRole("button", { name: "SENT $20" })).toBeInTheDocument();
+    await waitFor(() => expect(greyedTitles()).toHaveLength(2));
+    await waitFor(() => expect(requestedPaths().some((p) => p.startsWith("/admin/vault/media-stats"))).toBe(true));
+    for (const id of [7001, 7002, 7003]) {
+      const c = card(id);
+      expect(within(c).getByRole("button", { name: "Sent" })).toHaveAttribute("title", "Price history");
+      expect(c).not.toHaveTextContent(/\$|BOUGHT|SENT|Unlock/);
+      expect(c.parentElement!.className).not.toMatch(/border-(err|ok|warn|info)\b/);
+    }
+    expect(within(document.querySelector<HTMLElement>('[data-tile-id="7004"]')!).queryByRole("button", { name: "Sent" })).toBeNull();
+    expect(card(7001).title).toContain("$25");
+    expect(screen.queryAllByRole("list", { name: "Tags" })).toEqual([]);
+    expect(screen.queryAllByTestId("vault-card-stats")).toEqual([]);
   });
 
   it("keeps a greyed card selectable: confirming passes both picks in pick order", async () => {
@@ -332,7 +385,7 @@ describe("VaultPicker cards with a Fan in scope", () => {
     expect(detailsValue("Purchased")).toHaveTextContent(/ · \$25$/);
   });
 
-  it("opens \"Media details\" at the price history from the price pill", async () => {
+  it("opens \"Media details\" at the price history from the Sent marker", async () => {
     const scrollIntoView = vi.fn();
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: scrollIntoView, configurable: true });
     onTestFinished(() => { delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView; });
@@ -344,27 +397,11 @@ describe("VaultPicker cards with a Fan in scope", () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Close media details" }));
 
-    await user.click(within(card(7001)).getByRole("button", { name: "BOUGHT $25" }));
+    await user.click(within(card(7001)).getByRole("button", { name: "Sent" }));
     const history = within(detailsPanel()).getByRole("region", { name: "Price history" });
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView.mock.contexts[0]).toBe(history);
     expect(screen.getByText("No items selected")).toBeInTheDocument();
-  });
-
-  it("shows up to three of a mirror item's AI tags and an empty notes slot; live media shows no tags", async () => {
-    const live = renderPicker(42);
-    await waitFor(() => expect(greyedTitles()).toHaveLength(2));
-    expect(screen.queryAllByRole("list", { name: "Tags" })).toEqual([]);
-    live.unmount();
-
-    mirrorCount = 1;
-    renderPicker(42);
-    await waitFor(() => expect(card(7001)).toBeInTheDocument());
-    const photo = card(7001);
-    const tags = within(photo).getByRole("list", { name: "Tags" });
-    expect(within(tags).getAllByRole("listitem").map((t) => t.textContent)).toEqual(["beach", "sunset", "bikini"]);
-    expect(within(photo).getByTestId("vault-card-notes")).toBeEmptyDOMElement();
-    expect(photo).not.toHaveTextContent("Sunset walk on the beach");
   });
 
   it("narrows the loaded cards by length on the client, hiding non-videos", async () => {
@@ -513,7 +550,6 @@ describe("VaultPicker with no Fan", () => {
     expect(screen.queryByRole("combobox", { name: "Filter by length" })).toBeNull();
     expect(screen.queryAllByRole("button", { name: "Unsend" })).toEqual([]);
     expect(screen.queryAllByRole("list", { name: "Tags" })).toEqual([]);
-    expect(screen.queryAllByTestId("vault-card-notes")).toEqual([]);
   });
 });
 
@@ -1086,7 +1122,8 @@ describe("VaultPicker fan-history sync", () => {
     await act(async () => settleSync({ history: { by_media: { "7004": { was_purchased: true, total_paid_cents: 1200 } } } }));
     await waitFor(() => expect(screen.queryByText("Checking purchases…")).toBeNull());
     expect(attach).toBeEnabled();
-    expect(within(card(7004)).getByRole("button", { name: "BOUGHT $12" })).toBeInTheDocument();
+    expect(within(card(7004)).getByRole("button", { name: "Sent" })).toBeInTheDocument();
+    expect(card(7004).title).toContain("$12");
   });
 });
 
@@ -1197,7 +1234,7 @@ describe("VaultPicker selection UX & desktop folder sidebar", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("renders a 208px desktop folder sidebar alongside the grid and keeps the mobile folder select hidden on md+", async () => {
+  it("renders a w-52 desktop folder sidebar alongside the grid and keeps the mobile folder select hidden on md+", async () => {
     const user = userEvent.setup();
     listsReply = [
       { id: 101, name: "Beach", type: "custom", hasMedia: true, photosCount: 4, videosCount: 0 },
@@ -1208,17 +1245,57 @@ describe("VaultPicker selection UX & desktop folder sidebar", () => {
 
     const sidebar = await screen.findByRole("complementary", { name: "Folders" });
     expect(sidebar.className).toContain("hidden");
-    expect(sidebar.className).toContain("md:flex");
-    expect(sidebar.className).toContain("w-[208px]");
+    expect(sidebar.className).toContain("md:block");
+    expect(sidebar.className).toContain("w-52");
+    expect(sidebar.className).toContain("overflow-y-auto");
 
+    const filters = screen.getByRole("button", { name: "Search and filters" });
+    expect(filters).toHaveAttribute("aria-expanded", "false");
+    await user.click(filters);
+    expect(filters).toHaveAttribute("aria-expanded", "true");
     const mobileSelect = screen.getByTitle("Filter by folder");
     expect(mobileSelect.className).toContain("md:hidden");
+
+    const shortcuts = within(screen.getByRole("group", { name: "Folder shortcuts and actions" }));
+    expect(shortcuts.getByRole("button", { name: "refresh" })).toBeVisible();
+    expect(shortcuts.getByRole("button", { name: "captions" })).toBeVisible();
+    await user.click(shortcuts.getByRole("button", { name: /Studio/ }));
+    expect(within(sidebar).getByRole("button", { name: /Studio/ })).toHaveAttribute("aria-current", "true");
 
     const beachBtn = within(sidebar).getByRole("button", { name: /Beach/ });
     await user.click(beachBtn);
     expect(beachBtn).toHaveAttribute("aria-current", "true");
     await waitFor(() =>
       expect(requestedPaths().some((p) => p.startsWith("/api/of/v2/vault/media?") && p.includes("list_id=101"))).toBe(true),
+    );
+  });
+
+  it("desktop sidebar renders one shrink-0 row per folder plus All media, and a click picks that folder", async () => {
+    const user = userEvent.setup();
+    listsReply = [
+      { id: 101, name: "Beach", type: "custom", hasMedia: true, photosCount: 4, videosCount: 0 },
+      { id: 102, name: "Studio", type: "custom", hasMedia: true, photosCount: 2, videosCount: 1 },
+      { id: 103, name: "Gym", type: "custom", hasMedia: true, photosCount: 1, videosCount: 0 },
+    ];
+    renderPicker(null);
+    await waitFor(() => expect(tiles()).toHaveLength(MEDIA.length));
+
+    const sidebar = await screen.findByRole("complementary", { name: "Folders" });
+    const rows = within(sidebar).getAllByRole("button");
+    expect(rows.map((b) => b.querySelector(".text-sm")?.textContent?.replace("📁", "").trim())).toEqual([
+      "All media",
+      "Beach",
+      "Studio",
+      "Gym",
+    ]);
+    for (const row of rows) expect(row.className).toContain("shrink-0");
+    expect(rows[0]).toHaveAttribute("aria-current", "true");
+
+    await user.click(rows[2]);
+    expect(rows[2]).toHaveAttribute("aria-current", "true");
+    expect(rows[0]).not.toHaveAttribute("aria-current");
+    await waitFor(() =>
+      expect(requestedPaths().some((p) => p.startsWith("/api/of/v2/vault/media?") && p.includes("list_id=102"))).toBe(true),
     );
   });
 });

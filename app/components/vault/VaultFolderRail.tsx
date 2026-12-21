@@ -1,24 +1,14 @@
 "use client";
 
-/**
- * VaultFolderRail — the Vault manager's OnlyFans folder rail, laid out from Vault Pro's Layout capture
- * (`docs/infloww-layouts/growth-vault-pro.md`, #15 to #37; ticket 36).
- *
- * A 208px column: a 48px header row (the folder sort and its popover, search, add category), then "All media" and one
- * row per folder with its counts, its price chip and its Rename / Set price / Delete menu. The header turns into the search box or the Customize
- * order bar while either is on. Every write goes to the same Vault routes as before (`useVaultCache`); the parent
- * owns the folder list and the selected folder, and is told to refresh after a write.
- */
-
 import { type DragEvent as ReactDragEvent, type ReactNode, useEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useIsRestoring, useQueryClient } from "@tanstack/react-query";
 import {
-  AudioLines, Check, Ellipsis, Image as ImageIcon, ImagePlay, ListFilter, Plus, Search, Video, X,
+  AudioLines, Ellipsis, Image as ImageIcon, ImagePlay, ListFilter, Search, Video, X,
 } from "lucide-react";
 
 import { MENU_ITEM, MENU_PANEL, Menu, menuKeys, useOutsideClose } from "@/components/ui/Menu";
-import { EmptyState, IfButton, IfModal, IfNativeSelect } from "@/components/ui/infloww";
+import { IfButton, IfModal, IfNativeSelect } from "@/components/ui/infloww";
 import { useAnchoredPanel } from "@/hooks/useAnchoredPanel";
 import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { useVaultAccountId } from "@/components/vault/VaultAccount";
@@ -38,27 +28,21 @@ import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { type FanId } from "@/lib/fanId";
 import { type VaultList, type VaultListsResp, type VaultTypeCounts } from "@/lib/relay";
 import { cn } from "@/lib/utils";
-import { Skeleton } from "@/components/ui/Skeleton";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
 
-/** The rail column (#16): 208px with a 1px L1 right rule on the page colour (B-nav); on a phone a bar over the grid
- *  (the folder select, `VaultFolderRail`). Exported so the page's no-Creator frame draws the same column. */
 export const RAIL_CLASS =
-  "w-full md:w-52 shrink-0 border-b md:border-b-0 md:border-r border-border bg-bg flex flex-col md:overflow-hidden";
-/** The rail's sort row (#19): 48px tall, 0 16px, the sort left and the icons right. */
-export const RAIL_HEAD_CLASS = "h-12 shrink-0 px-4 flex items-center justify-between";
+  "w-full md:w-56 shrink-0 max-h-44 md:max-h-none border-b md:border-b-0 md:border-r border-border bg-bg-elev-1/40 overflow-y-auto";
+const STANDARD_PICKED = "__standard";
+
 export function railRowClass(selected: boolean): string {
   return cn(
-    "w-full px-[10px] text-fg transition-colors",
-    selected
-      ? "bg-bg-elev-2 [html[data-theme=light]_&]:bg-[#eff4ff]"
-      : "hover:bg-[#2f2f2f] [html[data-theme=light]_&]:hover:bg-bg-elev-1",
+    "shrink-0 block w-full text-left px-3 py-2 border-b border-border/60 transition-colors",
+    selected ? "bg-accent/10 text-fg" : "text-fg-dim hover:bg-bg-elev-1",
   );
 }
-export const RAIL_ROW_INNER = "py-[14px] pl-[10px] pr-1 border-b border-border flex flex-col gap-1.5";
-export const RAIL_ICON_BOX =
-  "w-[30px] min-w-[30px] h-[30px] grid place-items-center rounded-[20px] text-fg-dim hover:text-accent hover:bg-accent/10 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fg-dim";
+const HEAD_ICON =
+  "w-6 h-6 grid place-items-center rounded-md text-fg-dim hover:text-fg hover:bg-bg-elev-1 text-base leading-none";
 
 export const sortTitle = (platform: string) =>
   `Sort — the name shown is saved in this browser, per Creator (${platform}${platform.endsWith("s") ? "'" : "'s"} own sort is not read back)`;
@@ -275,8 +259,9 @@ function FolderDeleteModal({ onDelete, onCancel }: {
 export default function VaultFolderRail({
   folders, allCounts = null, loading, error, onRetry, selectedId, onSelect, onChanged, onDownloadFolder,
   downloadFolderGate,
-  standardRows, standardMobile, standardSelected = false,
+  standardRows, standardSelected = false,
   selectedSent = null,
+  cachedCount = 0,
 }: {
   folders: VaultList[];
   allCounts?: VaultTypeCounts | null;
@@ -289,9 +274,9 @@ export default function VaultFolderRail({
   onDownloadFolder: (f: VaultList) => void;
   downloadFolderGate: DlGate;
   standardRows?: ReactNode;
-  standardMobile?: ReactNode;
   standardSelected?: boolean;
   selectedSent?: number | null;
+  cachedCount?: number;
 }) {
   const accountId = useVaultAccountId();
   const platform = copyPlatformName(useAccountPlatform(accountId));
@@ -308,6 +293,7 @@ export default function VaultFolderRail({
   const hydrated = useHydrated();
   usePortalOwner(sortPanelRef, sortRef, sortOpen);
   const sortStyle = useAnchoredPanel(sortOpen, setSortOpen, sortRef, sortPanelRef, "left", { width: 160, height: 240 });
+  const [phoneManage, setPhoneManage] = useState(false);
   const [railSearching, setRailSearching] = useState(false);
   const [railSearch, setRailSearch] = useState("");
   const [nameModal, setNameModal] = useState<{ folder: VaultList | null } | null>(null);
@@ -366,7 +352,6 @@ export default function VaultFolderRail({
       onClick: () => onDownloadFolder(f), disabled: !!downloadFolderGate.reason,
       title: downloadFolderGate.reason || undefined },
   ];
-  const pickedFolder = selectedId == null ? null : folders.find((f) => f.id === selectedId) ?? null;
 
   const railQuery = railSearch.trim().toLowerCase();
   const displayFolders =
@@ -423,48 +408,50 @@ export default function VaultFolderRail({
 
   return (
     <>
-      {/* LEFT rail — OF folders (Layout capture #15 to #37): 208px with a right rule, a fixed 48px header row,
-          then "All media" and the folders, which scroll on their own. */}
-      <aside className={RAIL_CLASS}>
-        <div className="md:hidden flex items-center gap-1 px-3 py-2">
-          <IfNativeSelect
-            aria-label="Folder"
-            value={selectedId == null ? "" : String(selectedId)}
-            onChange={(e) => onSelect(e.target.value === "" ? null : folders.find((f) => String(f.id) === e.target.value)?.id ?? null)}
-            className="flex-1 min-w-0 text-base"
-          >
-            <option value="">{standardSelected ? "Original vault folders" : "All media"}{!standardSelected && allCounts ? ` · ${countsText(allCounts)}` : ""}</option>
-            {folders.map((f) => (
-              <option key={f.id} value={String(f.id)}>
-                {f.name}{priceOf(f) != null ? ` · ${formatPrice(priceOf(f)!)}` : ""} · {countsText(f)}
-              </option>
-            ))}
-          </IfNativeSelect>
-          {pickedFolder && (
-            <span className="shrink-0 grid h-[30px] w-[30px] place-items-center">
-              <Menu link position="fixed" ariaLabel="Folder actions" label={<Ellipsis size={20} aria-hidden />} items={rowMenuItems(pickedFolder)} />
-            </span>
-          )}
-          <button
-            type="button"
-            aria-label="New category"
-            onClick={() => setNameModal({ folder: null })}
-            className={RAIL_ICON_BOX}
-          >
-            <Plus size={16} aria-hidden />
-          </button>
-        </div>
-        <div className="md:hidden">{standardMobile}</div>
-        {error && (
-          <p className="md:hidden flex items-center gap-2 px-3 pb-2 text-xs text-err">
-            Couldn&apos;t load the folders.
-            <IfButton variant="link" onClick={onRetry} className="h-auto text-xs">Refresh</IfButton>
-          </p>
-        )}
-        <div data-rail-desk className="max-md:hidden flex flex-1 min-h-0 flex-col">
-        <div className={RAIL_HEAD_CLASS}>
+      <div className="md:hidden shrink-0 flex items-center gap-2 p-2 border-b border-border">
+        <IfNativeSelect
+          aria-label="Folder"
+          value={standardSelected ? STANDARD_PICKED : selectedId == null ? "" : String(selectedId)}
+          onChange={(e) => onSelect(folders.find((f) => String(f.id) === e.target.value)?.id ?? null)}
+          className="min-w-0 flex-1 text-base"
+        >
+          <option value="">All media</option>
+          {standardSelected && <option value={STANDARD_PICKED} disabled>Standard folder</option>}
+          {folders.map((f) => (
+            <option key={f.id} value={String(f.id)}>{f.name}</option>
+          ))}
+        </IfNativeSelect>
+        <button
+          type="button"
+          aria-expanded={phoneManage}
+          onClick={() => setPhoneManage((o) => !o)}
+          className={cn("h-8 shrink-0 px-2.5 rounded-md border text-xs", phoneManage ? "border-accent text-accent" : "border-border text-fg-dim")}
+        >
+          Manage folders
+        </button>
+      </div>
+      <aside aria-label="Folders" className={cn(RAIL_CLASS, !phoneManage && "hidden md:block")}>
+        <button
+          type="button"
+          onClick={() => onSelect(null)}
+          className={cn(railRowClass(selectedId === null && !standardSelected), "py-2.5 border-border")}
+        >
+          <div className="text-sm font-medium">All media</div>
+          <div className="text-[11px] text-fg-dim mt-0.5">{[cachedCount > 0 ? `${cachedCount} cached` : "", allCounts ? countsText(allCounts) : ""].filter(Boolean).join(" · ") || "everything"}</div>
+        </button>
+        {standardRows}
+        <div className="shrink-0 px-3 py-1.5 flex items-center justify-between gap-1 border-b border-border">
           {railSearching ? (
             <>
+              <input
+                value={railSearch}
+                onChange={(e) => setRailSearch(e.target.value)}
+                placeholder="Search"
+                aria-label="Search folders"
+                maxLength={100}
+                autoFocus
+                className="min-w-0 flex-1 px-2 py-0.5 rounded-md text-base md:text-xs bg-bg border border-border focus:border-accent outline-none"
+              />
               <button
                 type="button"
                 aria-label="Close search"
@@ -472,156 +459,126 @@ export default function VaultFolderRail({
                   setRailSearch("");
                   setRailSearching(false);
                 }}
-                className={RAIL_ICON_BOX}
+                className={HEAD_ICON}
               >
-                <X size={20} aria-hidden />
-              </button>
-              <input
-                value={railSearch}
-                onChange={(e) => setRailSearch(e.target.value)}
-                placeholder="Search"
-                maxLength={100}
-                autoFocus
-                className="mx-1 w-full px-2 py-1 rounded-lg text-base md:text-sm bg-bg border border-border focus:border-accent outline-none"
-              />
-            </>
-          ) : customizeOrder ? (
-            <>
-              <button
-                type="button"
-                aria-label="Cancel"
-                onClick={() => dispatchCustomize({ type: "cancel" })}
-                className={RAIL_ICON_BOX}
-              >
-                <X size={20} aria-hidden />
-              </button>
-              <span className="flex-1 text-[13px] font-medium text-fg">Customize order</span>
-              <button
-                type="button"
-                aria-label="Done"
-                onClick={doneCustomize}
-                className="w-[30px] h-[30px] grid place-items-center text-accent"
-              >
-                <Check size={18} aria-hidden />
+                <X size={14} aria-hidden />
               </button>
             </>
           ) : (
             <>
-              <div ref={sortRef} className="relative flex-1 flex items-center"
-                onKeyDown={(e) => sortOpen && menuKeys(e, () => setSortOpen(false), sortPanelRef.current)}>
-                <button
-                  type="button"
-                  title={sortTitle(platform)}
-                  aria-haspopup="menu"
-                  aria-expanded={sortOpen}
-                  onClick={() => setSortOpen((o) => !o)}
-                  className="group flex items-center"
-                >
-                  <span className="text-[13px] font-medium text-fg group-hover:text-accent">
-                    {FOLDER_SORTS.find((o) => o.value === folderSort.sort)?.label}
-                  </span>
-                  <span className="ml-2 w-6 h-6 grid place-items-center rounded-[20px] text-fg-dim group-hover:text-accent group-hover:bg-accent/10">
-                    <ListFilter size="1em" aria-hidden />
-                  </span>
+              <span className="text-[10px] uppercase tracking-wide text-fg-dim">Folders</span>
+              <div className="flex items-center gap-1">
+                <div ref={sortRef} className="relative flex items-center"
+                  onKeyDown={(e) => sortOpen && menuKeys(e, () => setSortOpen(false), sortPanelRef.current)}>
+                  <button
+                    type="button"
+                    title={sortTitle(platform)}
+                    aria-haspopup="menu"
+                    aria-expanded={sortOpen}
+                    onClick={() => setSortOpen((o) => !o)}
+                    className="h-6 px-1.5 flex items-center gap-1 rounded-md text-[11px] text-fg-dim hover:text-fg hover:bg-bg-elev-1"
+                  >
+                    <span>{FOLDER_SORTS.find((o) => o.value === folderSort.sort)?.label}</span>
+                    <ListFilter size={12} aria-hidden />
+                  </button>
+                  {sortMenu && (hydrated ? createPortal(sortMenu, document.body) : sortMenu)}
+                </div>
+                <button type="button" aria-label="Search" title="Search folders" onClick={() => setRailSearching(true)} className={HEAD_ICON}>
+                  <Search size={13} aria-hidden />
                 </button>
-                {sortMenu && (hydrated ? createPortal(sortMenu, document.body) : sortMenu)}
-              </div>
-              <div className="flex items-center">
                 <button
                   type="button"
-                  aria-label="Search"
-                  onClick={() => setRailSearching(true)}
-                  className={RAIL_ICON_BOX}
+                  onClick={startCustomize}
+                  disabled={!!railQuery}
+                  title="Customize folder order (drag)"
+                  className={cn("hidden md:grid", HEAD_ICON, customizeOrder && "text-accent")}
                 >
-                  <Search size={20} aria-hidden />
+                  ⇅
                 </button>
                 <button
                   type="button"
                   aria-label="New category"
+                  title="New folder"
                   onClick={() => setNameModal({ folder: null })}
-                  className={RAIL_ICON_BOX}
+                  className={HEAD_ICON}
                 >
-                  <Plus size={16} aria-hidden />
+                  +
                 </button>
               </div>
             </>
           )}
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto">
-          <button
-            type="button"
-            onClick={() => onSelect(null)}
-            className={cn(railRowClass(selectedId === null && !standardSelected), "text-left")}
-          >
-            <div className={RAIL_ROW_INNER}>
-              <div className="text-sm font-medium">All media</div>
-              {allCounts && <FolderCounts f={allCounts} />}
+        {customizeOrder && (
+          <div className="shrink-0 px-3 py-1.5 flex items-center justify-between gap-2 bg-accent/10 border-b border-border text-xs">
+            <span className="text-accent">Drag folders to reorder</span>
+            <div className="flex items-center gap-1">
+              <button type="button" onClick={() => dispatchCustomize({ type: "cancel" })} className="px-2 py-0.5 rounded text-fg-dim hover:text-fg">
+                Cancel
+              </button>
+              <button type="button" onClick={doneCustomize} className="px-2 py-0.5 rounded bg-accent text-white">
+                Done
+              </button>
             </div>
-          </button>
-          {standardRows}
-          {loading ? (
-            <div className="space-y-2 px-3 py-3" aria-busy="true">
-              {Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-8 w-full" />)}
-            </div>
-          ) : error ? (
-            <EmptyState
-              kind="error"
-              size="sm"
-              className="px-4"
-              text="An error occurred when retrieving media. Please try refreshing."
-              action={<IfButton variant="primary" onClick={onRetry}>Refresh</IfButton>}
-            />
-          ) : displayFolders.length === 0 ? (
-            <EmptyState size="sm" />
-          ) : (
-            displayFolders.map((f) => (
-              <div
-                key={f.id}
-                role="button"
-                tabIndex={0}
-                draggable={customizeOrder}
-                onDragStart={customizeOrder ? () => dispatchCustomize({ type: "drag", id: f.id }) : undefined}
-                onDragOver={customizeOrder ? (e) => onDragOverFolder(e, f.id) : undefined}
-                onDrop={customizeOrder ? () => dispatchCustomize({ type: "drop" }) : undefined}
-                onClick={() => {
-                  if (!customizeOrder) onSelect(f.id);
-                }}
-                className={cn(
-                  railRowClass(selectedId === f.id && !customizeOrder),
-                  customizeOrder ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
-                  customize?.dragged === f.id ? "opacity-50" : "",
-                )}
-              >
-                <div className={RAIL_ROW_INNER}>
-
-                  <div className="flex items-center justify-between">
-                    {/* #29: 14px, weight 500, at most 145px with an ellipsis; the full name on hover. */}
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <div className="text-sm font-medium truncate max-w-[145px]" title={f.name}>
-                        {f.name}
-                      </div>
-                      {priceOf(f) != null && <PriceChip cents={priceOf(f)!} />}
+          </div>
+        )}
+        {loading ? (
+          <div className="px-3 py-3 text-xs text-fg-dim" aria-busy="true">Loading…</div>
+        ) : error ? (
+          <div className="px-3 py-3 text-xs text-err space-y-1">
+            <p>Couldn&apos;t load the folders.</p>
+            <button type="button" onClick={onRetry} className="underline text-fg-dim hover:text-fg">Refresh</button>
+          </div>
+        ) : displayFolders.length === 0 ? (
+          <div className="px-3 py-2 text-[11px] text-fg-dim">{railQuery ? "No matching folders" : "Select media → New folder"}</div>
+        ) : (
+          displayFolders.map((f) => (
+            <div
+              key={f.id}
+              role="button"
+              tabIndex={0}
+              draggable={customizeOrder}
+              onDragStart={customizeOrder ? () => dispatchCustomize({ type: "drag", id: f.id }) : undefined}
+              onDragOver={customizeOrder ? (e) => onDragOverFolder(e, f.id) : undefined}
+              onDrop={customizeOrder ? () => dispatchCustomize({ type: "drop" }) : undefined}
+              onClick={() => {
+                if (!customizeOrder) onSelect(f.id);
+              }}
+              className={cn(
+                railRowClass(selectedId === f.id && !customizeOrder),
+                "group flex items-center justify-between gap-2",
+                customizeOrder ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
+                customize?.dragged === f.id ? "opacity-50" : "",
+              )}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                {customizeOrder && <span className="text-fg-dim select-none text-base leading-none">⣿</span>}
+                <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <div className="text-sm font-medium truncate" title={f.name}>
+                      <span aria-hidden>📁 </span>
+                      <span>{f.name}</span>
                     </div>
-                    {customizeOrder ? (
-                      <span className="text-fg-dim select-none text-base leading-none">⣿</span>
-                    ) : (
-                      <span className="shrink-0 flex items-center" onClick={(e) => e.stopPropagation()}>
-                        <Menu link position="fixed" ariaLabel="More" label={<Ellipsis size={20} aria-hidden />} items={rowMenuItems(f)} />
-                      </span>
-                    )}
+                    {priceOf(f) != null && <PriceChip cents={priceOf(f)!} />}
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <FolderCounts f={f} />
+                  <div className="text-[11px] text-fg-dim mt-0.5">
+                    {countsText(f)}
                     {selectedSent != null && selectedId === f.id && (
-                      <span className="text-xs text-muted tabular-nums" data-testid="folder-sent">· Sent {selectedSent}</span>
+                      <span className="tabular-nums" data-testid="folder-sent"> · Sent {selectedSent}</span>
                     )}
                   </div>
                 </div>
               </div>
-            ))
-          )}
-        </div>
-        </div>
+              {!customizeOrder && (
+                <span
+                  className="shrink-0 flex items-center opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Menu link position="fixed" ariaLabel="More" label={<Ellipsis size={16} aria-hidden />} items={rowMenuItems(f)} />
+                </span>
+              )}
+            </div>
+          ))
+        )}
       </aside>
 
       {nameModal && (

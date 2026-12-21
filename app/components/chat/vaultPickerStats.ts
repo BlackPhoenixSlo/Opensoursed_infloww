@@ -32,11 +32,6 @@ export function sortByStats<T extends { id: number }>(
   return ranked.map((r) => r.m);
 }
 
-export function statsLabel(st: VaultMediaStat): string {
-  const rate = st.unlock_rate == null ? "" : ` · ${Math.round(st.unlock_rate * 100)}%`;
-  return `Sent ${st.sent} · Unlock ${st.unlocks}${rate}`;
-}
-
 // What "Hide content viewed or unlocked" removes (bought, free, or on the feed); a PPV left locked stays.
 export function seenByFan(status: string | null): boolean {
   return status === "unlocked" || status === "free" || status === "on-wall";

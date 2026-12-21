@@ -3,8 +3,6 @@
 
 import { useState } from "react";
 
-import { Download, FolderInput, Trash2 } from "lucide-react";
-
 import type { VaultMedia } from "@/lib/relay";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { selectionText } from "@/components/vault/vaultBrowseReducer";
@@ -43,38 +41,26 @@ export default function VaultSelectionBar({
   downloadOff?: string;
   downloadLabel?: string;
 }) {
+  const chip = "px-2.5 py-1 rounded-md text-xs border border-border bg-bg-elev-1 hover:text-fg disabled:opacity-50 disabled:cursor-not-allowed";
   return (
-    <div className="absolute bottom-[calc(1rem+env(safe-area-inset-bottom))] left-3 right-3 md:left-5 md:right-6 z-10 min-h-[38px] px-3 md:px-6 py-1 rounded-lg border border-accent/40 bg-panel flex flex-wrap items-center gap-x-6 gap-y-1">
-      {hidden > 0 ? (
-        <div data-testid="selection-count" className="text-sm font-medium">{selectionText(count, hidden)}</div>
-      ) : (
-        <div data-testid="selection-count" className="flex items-center gap-1.5 text-sm font-medium">
-          <span>Selected</span>
-          <span>{count}</span>
-        </div>
-      )}
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-accent/40 bg-accent/5 px-3 py-2">
+      <span data-testid="selection-count" className="text-sm font-medium">
+        {hidden > 0 ? selectionText(count, hidden) : `${count} selected`}
+      </span>
       {hasFolders && (
-        <button
-          type="button"
-          aria-label="Add to category"
-          title="Add to category"
-          onClick={onMove}
-          disabled={!!busy}
-          className="text-fg-dim hover:text-fg disabled:opacity-50"
-        >
-          <FolderInput size={18} aria-hidden />
+        <button type="button" title="Add to category" onClick={onMove} disabled={!!busy} className={chip}>
+          Add to category
         </button>
       )}
       {onDownload && (
         <button
           type="button"
-          aria-label={dlLabel}
           title={downloadOff || `${EXTRA_LABEL}\n${dlLabel} (full quality)`}
           onClick={onDownload}
           disabled={!!downloadOff}
-          className="text-fg-dim hover:text-fg disabled:opacity-50 disabled:cursor-not-allowed"
+          className={chip}
         >
-          <Download size={18} aria-hidden />
+          {dlLabel}
         </button>
       )}
       {onDownload && downloadOff && (
@@ -83,23 +69,16 @@ export default function VaultSelectionBar({
       {canRemove && onDelete && (
         <button
           type="button"
-          aria-label="Delete"
           title="Remove selected from vault"
           onClick={onDelete}
           disabled={!!busy}
-          className="text-fg-dim hover:text-err disabled:opacity-50 disabled:cursor-not-allowed"
+          className="px-2.5 py-1 rounded-md text-xs border border-err/50 bg-err/10 text-err hover:bg-err/20 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          <Trash2 size={18} aria-hidden />
+          Delete
         </button>
       )}
-      <button
-        type="button"
-        onClick={onNewFolder}
-        disabled={!!busy}
-        title={EXTRA_LABEL}
-        className="px-2.5 py-1 rounded-md text-xs border border-border bg-bg-elev-1 hover:text-fg"
-      >
-        New OF folder with these
+      <button type="button" onClick={onNewFolder} disabled={!!busy} title={EXTRA_LABEL} className={chip}>
+        + New OF folder with these
       </button>
       <button
         type="button"
@@ -111,12 +90,7 @@ export default function VaultSelectionBar({
         {capped ? "Daily AI cap reached" : "Describe selected"}
       </button>
       {busy && <span className="text-xs text-fg-dim">{busy}</span>}
-      <button
-        type="button"
-        onClick={onClear}
-        title={EXTRA_LABEL}
-        className="px-2 py-1 rounded-md text-xs text-fg-dim hover:text-fg"
-      >
+      <button type="button" onClick={onClear} title={EXTRA_LABEL} className="px-2 py-1 rounded-md text-xs text-fg-dim hover:text-fg">
         Clear
       </button>
     </div>

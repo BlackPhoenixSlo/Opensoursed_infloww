@@ -16,7 +16,6 @@ import { RowActionMenu } from "@/components/setup/AccountsTableRowShared";
 import { RowMenu as ScriptsRowMenu } from "@/components/growth/ScriptsParts";
 import { MassMessageRowItem } from "@/components/settings/MassMessageRow";
 import ExportMenu from "@/components/stats/ExportMenu";
-import VaultMediaToolbar from "@/components/vault/VaultMediaToolbar";
 import { FunnelFollowupCard } from "@/components/compose/FunnelFollowupCard";
 import { EmployeeSalesChart } from "@/components/home/EmployeeSalesChart";
 import ShiftGrid from "@/components/shifts/ShiftGrid";
@@ -178,32 +177,6 @@ describe("row menus and popups outside chat", () => {
     expect(dlg).toHaveClass("fixed", POPUP_Z);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Export" })).toBeNull();
-  });
-
-  it("VaultMediaToolbar SortBox portals to document.body at POPUP_Z and closes on Escape", () => {
-    const { container } = render(
-      <VaultMediaToolbar
-        search=""
-        onSearch={vi.fn()}
-        sort="newest"
-        onSort={vi.fn()}
-        type="all"
-        onType={vi.fn()}
-        typeCounts={null}
-        loadedCount={0}
-        onRefresh={vi.fn()}
-        onSelectAll={vi.fn()}
-        selectMode={false}
-        onToggleSelect={vi.fn()}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Recent" }));
-    const menu = screen.getByRole("menu");
-    expect(container).not.toContainElement(menu);
-    expect(menu.parentElement).toBe(document.body);
-    expect(menu).toHaveClass("fixed", POPUP_Z);
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("FunnelFollowupCard does not force openUp when room exists below", () => {

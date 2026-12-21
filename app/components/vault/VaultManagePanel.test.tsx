@@ -3,7 +3,6 @@ import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
-import { EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import type { VaultList, VaultMedia } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 
@@ -166,9 +165,9 @@ import { VaultBrowseMemory } from "./VaultBrowseMemory";
 import { VaultDownloadHost } from "./VaultDownloadHost";
 import VaultManagePanel, { FOLDER_LOADING, preloadVaultOverlays } from "./VaultManagePanel";
 
-const renderPanel = (extrasOpen = false, onCloseExtras = () => {}) =>
+const renderPanel = () =>
   renderWithProviders(
-    <VaultDownloadHost><VaultBrowseMemory><VaultManagePanel extrasOpen={extrasOpen} onCloseExtras={onCloseExtras} /></VaultBrowseMemory></VaultDownloadHost>,
+    <VaultDownloadHost><VaultBrowseMemory><VaultManagePanel /></VaultBrowseMemory></VaultDownloadHost>,
   );
 
 beforeAll(async () => {
@@ -205,7 +204,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
-const selectionBar = () => screen.queryByText("Selected");
+const selectionBar = () => screen.queryByTestId("selection-count");
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 describe("selection across a change of view", () => {
@@ -260,7 +259,7 @@ describe("selection across a change of view", () => {
       const count = () => screen.queryByTestId("selection-count");
       expect(count()).toHaveTextContent(/^2 selected · 1 hidden by filter$/);
       click("All");
-      expect(count()).toHaveTextContent(/^Selected\s*2$/);
+      expect(count()).toHaveTextContent(/^2 selected$/);
       click("Video");
       click("Download selected");
       await waitFor(() => expect(count()).toBeNull());
@@ -323,12 +322,10 @@ describe("the item editor's price", () => {
   });
 });
 
-describe("the Extras drawer's full download", () => {
+describe("the tools row's full download", () => {
   const button = () => screen.getByTestId("vault-extras-download");
-  const closeExtras = vi.fn();
-  const render = () => renderPanel(true, closeExtras);
+  const render = () => renderPanel();
   beforeEach(() => {
-    closeExtras.mockReset();
     (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = () => Promise.resolve(null);
   });
   afterEach(() => {
@@ -345,7 +342,8 @@ describe("the Extras drawer's full download", () => {
     h.summary.data = { count: 12, complete: false };
     h.access = access;
     render();
-    expect(screen.getByRole("dialog", { name: EXTRAS_OVERFLOW_LABEL })).toContainElement(button());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("vault-tools")).toContainElement(button());
     expect(button()).toHaveTextContent("Download full vault");
     if (off) {
       expect(button()).toBeDisabled();
@@ -375,7 +373,6 @@ describe("the Extras drawer's full download", () => {
     expect(button()).toHaveAttribute("title", FOLDER_LOADING);
     fireEvent.click(button());
     expect(screen.queryByLabelText("Vault download")).toBeNull();
-    expect(closeExtras).not.toHaveBeenCalled();
   });
 
   it.each<[string, string, string | null]>([
@@ -396,7 +393,7 @@ describe("the Extras drawer's full download", () => {
     }
   });
 
-  it("a run busy, the scope off: the drawer item and the selection bar say Download, the title why", async () => {
+  it("a run busy, the scope off: the tools item and the selection bar say Download, the title why", async () => {
     (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = () => Promise.resolve({});
     h.access = { isLoading: false, isError: false };
     h.get.mockImplementation((p: string) => (String(p).startsWith("/admin/vault-ai/download/info")
@@ -427,7 +424,6 @@ describe("the Extras drawer's full download", () => {
     render();
     if (railClick) fireEvent.click(screen.getByRole("button", { name: railClick }));
     fireEvent.click(button());
-    expect(closeExtras).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(h.get.mock.calls.some(([p]) => String(p).startsWith("/api/of/v2/vault/media?"))).toBe(true));
     const listing = h.get.mock.calls.map(([p]) => String(p)).filter((p) => p.startsWith("/api/of/v2/vault/media?"));
     expect(listing.map((p) => new URLSearchParams(p.split("?")[1]).get("list_id"))).toEqual([listId]);
@@ -450,26 +446,26 @@ describe("the Extras drawer's full download", () => {
 });
 
 describe("search while OF's own search runs", () => {
-  it("an empty grid spins 'Searching OnlyFans…', not 'No data', until OF answered", async () => {
+  it("an empty grid spins 'Searching OnlyFans…', not the no-match line, until OF answered", async () => {
     h.summary.data = { count: 12, complete: true };
     h.searchingOf = true;
     const { rerender } = renderPanel();
-    fireEvent.change(screen.getByPlaceholderText("Search media by PPV caption"), { target: { value: "leggings" } });
+    fireEvent.change(screen.getByPlaceholderText("Search media…"), { target: { value: "leggings" } });
     expect(await screen.findByText("Searching OnlyFans…")).toBeInTheDocument();
-    expect(screen.queryByText("No data")).toBeNull();
+    expect(screen.queryByText("No media matching “leggings”.")).toBeNull();
     h.searchingOf = false;
     rerender(<VaultDownloadHost><VaultBrowseMemory><VaultManagePanel /></VaultBrowseMemory></VaultDownloadHost>);
-    expect(await screen.findByText("No data")).toBeInTheDocument();
+    expect(await screen.findByText("No media matching “leggings”.")).toBeInTheDocument();
     expect(screen.queryByText("Searching OnlyFans…")).toBeNull();
   });
 
-  it("OF's search failed or ran out of time: an empty grid says so with a Retry, not 'No data'", async () => {
+  it("OF's search failed or ran out of time: an empty grid says so with a Retry, not the no-match line", async () => {
     h.summary.data = { count: 12, complete: true };
     h.ofFailed = true;
     renderPanel();
-    fireEvent.change(screen.getByPlaceholderText("Search media by PPV caption"), { target: { value: "leggings" } });
+    fireEvent.change(screen.getByPlaceholderText("Search media…"), { target: { value: "leggings" } });
     expect(await screen.findByText("OnlyFans search failed")).toBeInTheDocument();
-    expect(screen.queryByText("No data")).toBeNull();
+    expect(screen.queryByText(/No media matching/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(h.ofRetry).toHaveBeenCalledTimes(1);
   });
@@ -479,7 +475,7 @@ describe("search while OF's own search runs", () => {
     h.mirrorItems = h.ALL;
     h.searchingOf = true;
     renderPanel();
-    fireEvent.change(screen.getByPlaceholderText("Search media by PPV caption"), { target: { value: "leggings" } });
+    fireEvent.change(screen.getByPlaceholderText("Search media…"), { target: { value: "leggings" } });
     expect(await screen.findByText("Searching OnlyFans for more…")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "tile 1" })).toBeInTheDocument();
   });
@@ -487,7 +483,7 @@ describe("search while OF's own search runs", () => {
   it("the live path (no mirror) never says it is searching OnlyFans: its listing is OF's search", async () => {
     h.searchingOf = true;
     renderPanel();
-    fireEvent.change(screen.getByPlaceholderText("Search media by PPV caption"), { target: { value: "leggings" } });
+    fireEvent.change(screen.getByPlaceholderText("Search media…"), { target: { value: "leggings" } });
     await flush();
     await new Promise((r) => setTimeout(r, 300));
     await flush();
@@ -692,7 +688,7 @@ describe("table view toggle and toolbar cleanup", () => {
   it("direct checkbox selection shows the selection bar while tile body click still opens preview", () => {
     renderPanel();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select media #1" }));
-    expect(screen.getByTestId("selection-count")).toHaveTextContent(/^Selected\s*1$/);
+    expect(screen.getByTestId("selection-count")).toHaveTextContent(/^1 selected$/);
     expect(screen.queryByRole("dialog", { name: /^Media #/ })).toBeNull();
 
     click("tile 2");
@@ -761,16 +757,12 @@ describe("table view toggle and toolbar cleanup", () => {
     }
   });
 
-  it("omits unbacked disabled placeholders from search type, sort popover, and Video tab", () => {
+  it("has no dead placeholders: no search-type select, a plain Newest/Oldest sort, no Video length", () => {
     renderPanel();
-    fireEvent.click(screen.getByRole("combobox", { name: "Search type" }));
-    expect(screen.queryByText("Note")).toBeNull();
-    expect(screen.queryByText("Hashtag")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Recent" }));
-    const menu = screen.getByRole("menu");
-    const labels = Array.from(menu.querySelectorAll("[role^=menuitem]")).map((el) => el.textContent);
-    expect(labels).toEqual(["All time", "Recent", "Ascending", "Descending"]);
+    expect(screen.queryByRole("combobox", { name: "Search type" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Recent" })).toBeNull();
+    const sort = screen.getByRole("combobox", { name: "Sort" }) as HTMLSelectElement;
+    expect([...sort.options].map((o) => o.textContent)).toEqual(["Newest", "Oldest"]);
 
     click("Video");
     expect(screen.queryByText("Video length:")).toBeNull();

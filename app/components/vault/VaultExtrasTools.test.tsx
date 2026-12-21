@@ -20,7 +20,7 @@ function renderTools(
   const onDescribeAll = vi.fn();
   renderWithProviders(
     <VaultExtrasTools
-      accountId="1000001" onClose={() => {}} isCollecting={collect.isCollecting ?? false}
+      accountId="1000001" isCollecting={collect.isCollecting ?? false}
       collectPaused={collect.collectPaused} totalSeen={collect.totalSeen ?? null} cachedCount={10}
       onCollect={() => {}} onCollectAnswer={collect.onCollectAnswer} onDescribeAll={onDescribeAll} describeSweep={sweep}
       describeText={{ label: "", title: "" }} describeStopped={null} harvestSweep={sweep}
@@ -100,7 +100,7 @@ describe("Inflowwww folders", () => {
   it("opens the folders editor; off for a restricted chatter", () => {
     const onOpen = vi.fn();
     const props = {
-      accountId: "1000001", onClose: () => {}, isCollecting: false, totalSeen: null, cachedCount: 0, onCollect: () => {},
+      accountId: "1000001", isCollecting: false, totalSeen: null, cachedCount: 0, onCollect: () => {},
       onDescribeAll: () => {}, describeSweep: sweep, describeText: { label: "", title: "" }, describeStopped: null,
       harvestSweep: sweep, plan: undefined, capped: false, capReason: "", needsReview: 0, setNeedsReview: () => {},
       flagsReviewOpen: false, onOpen, removeAllowed: true, download: { label: "Download full vault", reason: "", onStart: () => {} },
@@ -124,29 +124,32 @@ describe("Extras folders copy names the Creator's platform", () => {
   });
 });
 
-describe("ExtrasDrawer overlay", () => {
-  it("ExtrasDrawer renders a z-50 backdrop that closes on click, locks scroll, and consumes Escape", () => {
-    const onClose = vi.fn();
-    const { unmount } = renderWithProviders(
-      <VaultExtrasTools
-        accountId="1000001" onClose={onClose} isCollecting={false} totalSeen={null} cachedCount={10}
-        onCollect={() => {}} onDescribeAll={() => {}} describeSweep={sweep}
-        describeText={{ label: "", title: "" }} describeStopped={null} harvestSweep={sweep}
-        plan={{ undescribed: 0, restage: 0 } as never} capped={false} capReason="" needsReview={0}
-        setNeedsReview={() => {}} flagsReviewOpen={false} onOpen={() => {}} removeAllowed
-        download={{ label: "Download full vault", reason: "", onStart: () => {} }}
-      />,
+describe("Vault tools panel", () => {
+  const baseProps = {
+    accountId: "1000001", isCollecting: false, totalSeen: null, cachedCount: 10, onCollect: () => {},
+    onDescribeAll: () => {}, describeSweep: sweep, describeText: { label: "", title: "" }, describeStopped: null,
+    harvestSweep: sweep, plan: undefined, capped: false, capReason: "", needsReview: 0, setNeedsReview: () => {},
+    flagsReviewOpen: false, onOpen: () => {}, removeAllowed: true,
+    download: { label: "Download full vault", reason: "", onStart: () => {} },
+  };
+
+  it("renders inline (no dialog, no scroll lock) and keeps the settings behind one More toggle", () => {
+    renderWithProviders(
+      <VaultExtrasTools {...baseProps} settings={<p data-testid="settings-probe">switches</p>} />,
     );
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveAttribute("aria-modal", "true");
-    expect(dialog.parentElement?.className).toContain("z-50");
-    expect(document.body.style.overflowY).toBe("hidden");
-    fireEvent.click(dialog.parentElement!);
-    expect(onClose).toHaveBeenCalledTimes(1);
-    const notPrevented = fireEvent.keyDown(document, { key: "Escape" });
-    expect(notPrevented).toBe(false);
-    expect(onClose).toHaveBeenCalledTimes(2);
-    unmount();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.body.style.overflowY).toBe("");
+    expect(screen.getByTestId("vault-tools")).toContainElement(screen.getByRole("button", { name: "Harvest OF" }));
+    const more = screen.getByRole("button", { name: "More settings" });
+    expect(more).toHaveTextContent("More");
+    expect(screen.queryByTestId("settings-probe")).toBeNull();
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("settings-probe")).toBeInTheDocument();
+  });
+
+  it("no settings → no More button", () => {
+    renderWithProviders(<VaultExtrasTools {...baseProps} />);
+    expect(screen.queryByRole("button", { name: "More settings" })).toBeNull();
   });
 });

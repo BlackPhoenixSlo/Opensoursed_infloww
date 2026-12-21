@@ -13,6 +13,5 @@ export const VAULT_CARD_CHECK = "top-1 right-1";
 export const VAULT_CARD_CHECK_UNDER_INFO = "top-7 right-1.5";
 
 export const VAULT_CARD_FOOT = "absolute bottom-1 left-1 max-w-[60%] flex flex-col items-start gap-0.5";
-export const VAULT_CARD_TAGS = "flex flex-wrap gap-0.5 max-w-full";
-export const VAULT_CARD_TAG = "max-w-full truncate rounded bg-black/60 px-1 text-[9px] leading-4 text-white";
+export const VAULT_CARD_SENT = "rounded bg-black/55 hover:bg-black/80 px-1 text-[9px] leading-4 text-white/90 cursor-pointer select-none";
 export const VAULT_CARD_GIF = "bg-black/60 text-white text-[10px] px-1.5 py-0.5 rounded";

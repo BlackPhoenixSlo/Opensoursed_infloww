@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Captions, Library, Loader2, RefreshCw, Star, X, Zap } from "lucide-react";
+import { Captions, Library, Loader2, RefreshCw, SlidersHorizontal, Star, X, Zap } from "lucide-react";
 
 import { IF_FIELD, IfButton, IfNativeSelect, IfSegmented, IfSwitch } from "@/components/ui/ifControls";
 import { useModalFocus } from "@/components/ui/ifModal";
@@ -121,6 +121,7 @@ export function VaultPicker(props: VaultPickerProps) {
     (saved) => (saved ? vaultFiltersReducer(initialFilters, { type: "hydrate", saved }) : initialFilters),
   );
   const { type, listId, sort, hideSeen, lengthRange, queryInput, query } = filters;
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const ofSort = fetchSort(sort);
   useEffect(() => {
     if (queryInput.trim() === query) return;
@@ -203,8 +204,8 @@ export function VaultPicker(props: VaultPickerProps) {
   const searchingOf = ofSearch.searching;
 
   const folderItems = useMemo(
-    () => folderSelectItems(restricted, allowedFolders, listsQ.data?.list ?? []),
-    [restricted, allowedFolders, listsQ.data],
+    () => (mediaGateReady ? folderSelectItems(restricted, allowedFolders, listsQ.data?.list ?? []) : []),
+    [mediaGateReady, restricted, allowedFolders, listsQ.data],
   );
 
   const cosmeticScope = pickerScopeKey(accountId, fanId);
@@ -715,8 +716,8 @@ export function VaultPicker(props: VaultPickerProps) {
   const tileThumbs = useMemo(() => ({ tile: thumbTile, refreshed: thumbRefreshed }), [thumbTile, thumbRefreshed]);
 
   const quickChips = useMemo(
-    () => folderChips(listsQ.data?.list ?? [], folderMru, accountCounts, MRU_CAP),
-    [listsQ.data, folderMru, accountCounts],
+    () => folderChips(folderItems, folderMru, accountCounts, MRU_CAP),
+    [folderItems, folderMru, accountCounts],
   );
 
   const detailsUi = useLazyModule(vaultDetailsMod, Boolean(details));
@@ -794,81 +795,138 @@ export function VaultPicker(props: VaultPickerProps) {
           </button>
         </header>
 
-        <div className="flex items-center gap-1 px-6 py-2 border-b border-border bg-bg/40 flex-nowrap overflow-x-auto md:flex-wrap md:overflow-visible">
+        <div className="flex flex-wrap items-center gap-1 px-3 md:px-6 py-2 border-b border-border bg-bg/40">
           <IfSegmented
             aria-label="Media type"
-            className="shrink-0"
+            className="max-md:min-w-0 max-md:flex-1 max-md:[&>button]:flex-1 max-md:[&>button]:px-0 md:shrink-0"
             value={type}
             onChange={(value) => dispatch({ type: "setType", value })}
             options={TYPE_CHIPS}
           />
 
-          {folderItems.length > 0 && (
-            <IfNativeSelect
-              value={listId ?? ""}
-              onChange={(e) => {
-                const pickedFolder = folderItems.find((f) => String(f.id) === e.target.value);
-                dispatch({ type: "setListId", value: pickedFolder ? pickedFolder.id : null });
-              }}
-              className="shrink-0 ml-2 max-w-[9rem] md:hidden"
-              title="Filter by folder"
-            >
-              {!restricted && <option value="">All folders</option>}
-              {folderItems.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.label}
-                </option>
-              ))}
-            </IfNativeSelect>
-          )}
-
-          <IfNativeSelect
-            value={sort}
-            onChange={(e) => dispatch({ type: "setSort", value: e.target.value as Sort })}
-            className="shrink-0 ml-2"
-            title="Sort order. Newest / Oldest are OF's; the stats sorts rank the loaded media by our send records."
-          >
-            <option value="newest">Newest</option>
-            <option value="oldest">Oldest</option>
-            {STATS_SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-          </IfNativeSelect>
-
-          {fanId != null && (
-            <IfNativeSelect
-              value={lengthRange}
-              onChange={(e) => dispatch({ type: "setLengthRange", value: e.target.value as DurationRange })}
-              className="shrink-0 ml-2"
-              title="Filter by length"
-            >
-              {DURATION_RANGES.map((r) => (
-                <option key={r.value} value={r.value}>{r.label}</option>
-              ))}
-            </IfNativeSelect>
-          )}
-
-          <div className="relative shrink-0 ml-2">
-            <input
-              type="search"
-              value={queryInput}
-              onChange={(e) => dispatch({ type: "setQueryInput", value: e.target.value })}
-              placeholder={fanId != null ? "Search hashtag, note or caption" : "Search vault…"}
-              title="Search your vault (OnlineFans-native full-text search)"
-              className={cn(IF_FIELD, "h-8 w-40 md:w-60 pl-[11px] pr-7 text-base md:text-[14px] outline-none focus:border-accent placeholder:text-muted")}
-            />
-            {queryInput && (
-              <button
-                type="button"
-                onClick={() => dispatch({ type: "clearQuery" })}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-fg"
-                aria-label="Clear search"
-                title="Clear search"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
+          <button
+            type="button"
+            aria-label="Search and filters"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen(!filtersOpen)}
+            className={cn(
+              "grid size-9 place-items-center rounded-md border border-border md:hidden",
+              (filtersOpen || queryInput || listId != null || sort !== "newest" || lengthRange !== "any") && "bg-accent/15 text-accent",
             )}
-          </div>
+          >
+            <SlidersHorizontal size={17} aria-hidden />
+          </button>
+          <div className={cn("w-full flex-wrap gap-1 md:contents", filtersOpen ? "flex" : "hidden")}>
+            {folderItems.length > 0 && (
+              <IfNativeSelect
+                value={listId ?? ""}
+                onChange={(e) => {
+                  const pickedFolder = folderItems.find((f) => String(f.id) === e.target.value);
+                  dispatch({ type: "setListId", value: pickedFolder ? pickedFolder.id : null });
+                }}
+                className="min-w-0 flex-1 md:hidden"
+                title="Filter by folder"
+              >
+                {!restricted && <option value="">All folders</option>}
+                {folderItems.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </IfNativeSelect>
+            )}
 
-          <div className="shrink-0 ml-auto flex items-center gap-3">
+            <IfNativeSelect
+              value={sort}
+              onChange={(e) => dispatch({ type: "setSort", value: e.target.value as Sort })}
+              className="min-w-0 flex-1 md:flex-none md:ml-2"
+              title="Sort order. Newest / Oldest are OF's; the stats sorts rank the loaded media by our send records."
+            >
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+              {STATS_SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            </IfNativeSelect>
+
+            {fanId != null && (
+              <IfNativeSelect
+                value={lengthRange}
+                onChange={(e) => dispatch({ type: "setLengthRange", value: e.target.value as DurationRange })}
+                className="min-w-0 flex-1 md:flex-none md:ml-2"
+                title="Filter by length"
+              >
+                {DURATION_RANGES.map((r) => (
+                  <option key={r.value} value={r.value}>{r.label}</option>
+                ))}
+              </IfNativeSelect>
+            )}
+
+            <div className="relative w-full md:w-auto md:flex-none md:ml-2">
+              <input
+                type="search"
+                value={queryInput}
+                onChange={(e) => dispatch({ type: "setQueryInput", value: e.target.value })}
+                placeholder={fanId != null ? "Search hashtag, note or caption" : "Search vault…"}
+                title="Search your vault (OnlineFans-native full-text search)"
+                className={cn(IF_FIELD, "h-8 w-full md:w-60 pl-[11px] pr-7 text-base md:text-[14px] outline-none focus:border-accent placeholder:text-muted")}
+              />
+              {queryInput && (
+                <button
+                  type="button"
+                  onClick={() => dispatch({ type: "clearQuery" })}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-fg"
+                  aria-label="Clear search"
+                  title="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+        <div role="group" aria-label="Folder shortcuts and actions" className="flex shrink-0 items-center gap-2 border-b border-border bg-bg/30 px-3 py-1.5 md:px-6">
+          {quickChips.length > 0 && (
+            <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-[12px] max-md:[&>button]:px-1.5">
+              <span className="hidden md:inline text-muted mr-1">Folders</span>
+              {!restricted && <button
+                type="button"
+                onClick={() => dispatch({ type: "setListId", value: null })}
+                className={cn(
+                  "shrink-0 px-2 py-0.5 rounded-full border transition-colors",
+                  listId == null
+                    ? "bg-info/15 border-info/40 text-info"
+                    : "bg-transparent border-border text-fg-dim hover:text-fg",
+                )}
+                title="All vault items, regardless of folder"
+              >
+                All
+              </button>}
+              {quickChips.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => dispatch({ type: "setListId", value: f.id })}
+                  title={
+                    f.source === "mru"
+                      ? `Switch to '${f.name}' · last-used for this fan`
+                      : f.source === "global"
+                      ? `Switch to '${f.name}' · most-used across all your fans`
+                      : `Switch to '${f.name}'`
+                  }
+                  className={cn(
+                    "min-w-0 px-2 py-0.5 rounded-full border transition-colors max-w-[10rem] truncate",
+                    effectiveListId === f.id
+                      ? "bg-info/15 border-info/40 text-info"
+                      : "bg-transparent border-border text-fg-dim hover:text-fg",
+                  )}
+                >
+                  {f.source === "mru" && <Star className="mr-0.5 inline h-3 w-3 align-[-2px] opacity-60" aria-hidden />}
+                  {f.source === "global" && <span className="opacity-50 mr-0.5">•</span>}
+                  {f.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="shrink-0 ml-auto flex items-center gap-1 md:gap-3">
             <IfButton
               icon={Captions}
               onClick={() => setCaptionOn(!captionOn)}
@@ -879,7 +937,7 @@ export function VaultPicker(props: VaultPickerProps) {
                 captionOn && "border-accent/60 bg-accent/15 text-[var(--inf-accent-text,var(--color-accent))]",
               )}
             >
-              captions
+              <span className="sr-only md:not-sr-only">captions</span>
             </IfButton>
             {wall.hasMore && (
               <span
@@ -889,69 +947,26 @@ export function VaultPicker(props: VaultPickerProps) {
                 {wall.isFetching ? "scanning wall…" : "wall scan incomplete"}
               </span>
             )}
-            {ofRefresh.note && <span role="status" className="text-[12px] text-warn">{ofRefresh.note}</span>}
             <IfButton
               variant="link"
               disabled={!accountId || ofRefresh.isPending}
               aria-busy={ofRefresh.isPending}
               // Reads what OF holds now: mirror urls carry the old Collect's signature and proxy IP.
               onClick={() => { ofRefresh.mutate(listId); wall.refresh(); }}
-              className="gap-1.5"
+              className="gap-1.5 min-w-9"
             >
               <RefreshCw className={cn("h-3.5 w-3.5", (ofRefresh.isPending || vault.isFetching || wall.isFetching) && "animate-spin")} aria-hidden />
-              refresh
+              <span className="sr-only md:not-sr-only">refresh</span>
             </IfButton>
           </div>
         </div>
-
-        {quickChips.length > 0 && (
-          <div className="flex items-center gap-1 px-6 py-1.5 border-b border-border bg-bg/30 flex-wrap text-[12px]">
-            <span className="text-muted mr-1">Folders</span>
-            {!restricted && <button
-              type="button"
-              onClick={() => dispatch({ type: "setListId", value: null })}
-              className={cn(
-                "px-2 py-0.5 rounded-full border transition-colors",
-                listId == null
-                  ? "bg-info/15 border-info/40 text-info"
-                  : "bg-transparent border-border text-fg-dim hover:text-fg",
-              )}
-              title="All vault items, regardless of folder"
-            >
-              All
-            </button>}
-            {quickChips.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => dispatch({ type: "setListId", value: f.id })}
-                title={
-                  f.source === "mru"
-                    ? `Switch to '${f.name}' · last-used for this fan`
-                    : f.source === "global"
-                    ? `Switch to '${f.name}' · most-used across all your fans`
-                    : `Switch to '${f.name}'`
-                }
-                className={cn(
-                  "px-2 py-0.5 rounded-full border transition-colors max-w-[10rem] truncate",
-                  listId === f.id
-                    ? "bg-info/15 border-info/40 text-info"
-                    : "bg-transparent border-border text-fg-dim hover:text-fg",
-                )}
-              >
-                {f.source === "mru" && <Star className="mr-0.5 inline h-3 w-3 align-[-2px] opacity-60" aria-hidden />}
-                {f.source === "global" && <span className="opacity-50 mr-0.5">•</span>}
-                {f.name}
-              </button>
-            ))}
-          </div>
-        )}
+        {ofRefresh.note && <span role="status" className="px-6 text-[12px] text-warn">{ofRefresh.note}</span>}
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {folderItems.length > 0 && (
             <aside
               aria-label="Folders"
-              className="hidden md:flex flex-col w-[208px] shrink-0 border-r border-border bg-bg/30 overflow-y-auto py-2 px-2 gap-0.5"
+              className="hidden md:block w-52 shrink-0 border-r border-border bg-bg-elev-1/40 overflow-y-auto"
             >
               {!restricted && (
                 <button
@@ -959,13 +974,11 @@ export function VaultPicker(props: VaultPickerProps) {
                   aria-current={listId == null ? "true" : undefined}
                   onClick={() => dispatch({ type: "setListId", value: null })}
                   className={cn(
-                    "w-full text-left px-2.5 py-1.5 rounded-md text-[13px] transition-colors truncate",
-                    listId == null
-                      ? "bg-accent/15 text-accent font-medium"
-                      : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
+                    "shrink-0 block w-full text-left px-3 py-2 border-b border-border",
+                    listId == null ? "bg-accent/10 text-fg" : "text-fg-dim hover:bg-bg-elev-1",
                   )}
                 >
-                  All folders
+                  <div className="text-sm font-medium truncate">All media</div>
                 </button>
               )}
               {folderItems.map((f) => {
@@ -978,13 +991,15 @@ export function VaultPicker(props: VaultPickerProps) {
                     title={f.label}
                     onClick={() => dispatch({ type: "setListId", value: f.id })}
                     className={cn(
-                      "w-full text-left px-2.5 py-1.5 rounded-md text-[13px] transition-colors truncate",
-                      active
-                        ? "bg-accent/15 text-accent font-medium"
-                        : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
+                      "shrink-0 block w-full text-left px-3 py-2 border-b border-border/60",
+                      active ? "bg-accent/10 text-fg" : "text-fg-dim hover:bg-bg-elev-1",
                     )}
                   >
-                    {f.label}
+                    <div className="text-sm font-medium truncate">
+                      <span aria-hidden>📁 </span>
+                      {f.name}
+                    </div>
+                    {f.counts && <div className="text-[11px] text-fg-dim mt-0.5 truncate">{f.counts}</div>}
                   </button>
                 );
               })}
@@ -1049,9 +1064,7 @@ export function VaultPicker(props: VaultPickerProps) {
                 blurCls={blurCls}
                 captionOn={captionOn}
                 fanEntry={fanId != null ? historyMap[String(m.id)] : undefined}
-                stat={statsMap?.[String(m.id)]}
                 onWall={wall.set.has(m.id)}
-                wallCents={wall.priceById.get(m.id) ?? 0}
                 hover={hover}
                 photoHover={photoActions}
                 firstTileRef={tileIdx === 0 ? firstTileRef : undefined}

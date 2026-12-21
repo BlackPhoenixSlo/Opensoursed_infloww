@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { VaultMediaStat } from "@/hooks/useVaultMediaStats";
 
-import { attachable, hiddenBySeenFilter, seenFilterState, seenFilterSwitch, isStatsSort, seenByFan, sortByStats, statsLabel, usedOnAccount } from "./vaultPickerStats";
+import { attachable, hiddenBySeenFilter, seenFilterState, seenFilterSwitch, isStatsSort, seenByFan, sortByStats, usedOnAccount } from "./vaultPickerStats";
 
 const st = (sent: number, unlocks: number, rate: number | null, last: string | null): VaultMediaStat =>
   ({ sent, priced: sent, unlocks, unlock_rate: rate, last_sent_at: last });
@@ -25,13 +25,6 @@ describe("sortByStats", () => {
 
   it("keeps the served order when nothing has stats", () => {
     expect(ids(sortByStats(items, {}, "sent"))).toEqual([1, 2, 3, 4]);
-  });
-});
-
-describe("statsLabel", () => {
-  it("shows the rate only when the media was ever sent priced", () => {
-    expect(statsLabel(st(12, 3, 0.25, null))).toBe("Sent 12 · Unlock 3 · 25%");
-    expect(statsLabel(st(2, 0, null, null))).toBe("Sent 2 · Unlock 0");
   });
 });
 

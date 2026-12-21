@@ -60,8 +60,9 @@ describe("firstUsableFolderId", () => {
 
 describe("folderChips", () => {
   it.each<[string, unknown[], Record<string, number>, Array<[unknown, string]>]>([
-    ["known bug: numeric ids skip the global tier (MRU, then OF order); capped, deduped", [2], { "3": 5, "2": 9, "1": 1 },
-      [[2, "mru"], [1, "default"], [3, "default"]]],
+    ["numeric ids: MRU, then most used; capped, deduped", [2], { "3": 5, "2": 9, "1": 1 },
+      [[2, "mru"], [3, "global"], [1, "global"]]],
+    ["numeric: top-ranked folder past OF's first three", [], { "4": 9 }, [[4, "global"], [1, "default"], [2, "default"]]],
     ["no history: OF's first folders", [], {}, [[1, "default"], [2, "default"], [3, "default"]]],
     ["deleted folders + zero counts skipped", [99], { "4": 0, "98": 3 }, [[1, "default"], [2, "default"], [3, "default"]]],
   ])("%s", (_n, mru, counts, want) => {
@@ -75,4 +76,23 @@ describe("folderChips", () => {
       .toEqual([["s2", "global"], ["s0", "default"]]);
   });
   it("no folders → no chips", () => expect(folderChips([], [1], { "1": 1 }, 3)).toEqual([]));
+  it("restricted: only allowed folders, by grant name, capped", () => {
+    const lists = ["a", "b", "c", "d", "e"].map((n, i) => ({ ...list(0, n), id: `s${i}` }));
+    const allowed = [
+      { folder_id: "s1", folder_name: null },
+      { folder_id: "s3", folder_name: null },
+      { folder_id: "g9", folder_name: "Grant only" },
+      { folder_id: "s4", folder_name: null },
+    ] as unknown as ChatterFolderGrant[];
+    const items = folderSelectItems(true, allowed, lists);
+    expect(folderChips(items, ["s0", "s3"], { s2: 9, g9: 5 }, 3).map((c) => [c.id, c.name, c.source]))
+      .toEqual([["s3", "d", "mru"], ["g9", "Grant only", "global"], ["s1", "b", "default"]]);
+    expect(folderChips(folderSelectItems(true, [], lists), ["s0"], { s0: 1 }, 3)).toEqual([]);
+  });
+  it("restricted numeric: a top-ranked allowed folder past the first three keeps its typed id", () => {
+    const lists = [1, 2, 3, 4, 5].map((i) => list(i, `f${i}`));
+    const items = folderSelectItems(true, [1, 2, 3, 5].map(grant), lists);
+    expect(folderChips(items, [], { "5": 9, "4": 99 }, 3).map((c) => [c.id, c.source]))
+      .toEqual([[5, "global"], [1, "default"], [2, "default"]]);
+  });
 });

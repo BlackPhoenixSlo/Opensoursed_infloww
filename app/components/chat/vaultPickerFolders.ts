@@ -2,7 +2,7 @@ import type { ChatterFolderGrant } from "@/hooks/useVaultMedia";
 import type { FanId } from "@/lib/fanId";
 import type { VaultList } from "@/lib/relay";
 
-export type FolderSelectItem = { id: FanId; name: string; label: string };
+export type FolderSelectItem = { id: FanId; name: string; label: string; counts: string };
 
 function countsOf(l?: VaultList): string {
   const parts: string[] = [];
@@ -26,12 +26,12 @@ export function folderSelectItems(
     return allowed.map((f) => {
       const name = f.folder_name || byId.get(f.folder_id)?.name || `Folder ${f.folder_id}`;
       const counts = countsOf(byId.get(f.folder_id));
-      return { id: f.folder_id, name, label: counts ? `${name} — ${counts}` : name };
+      return { id: f.folder_id, name, label: counts ? `${name} — ${counts}` : name, counts };
     });
   }
   return lists.map((l) => {
     const counts = countsOf(l);
-    return { id: l.id, name: l.name, label: counts ? `${l.name} — ${counts}` : l.name };
+    return { id: l.id, name: l.name, label: counts ? `${l.name} — ${counts}` : l.name, counts };
   });
 }
 
@@ -46,26 +46,27 @@ export function firstUsableFolderId(allowed: ChatterFolderGrant[], lists: VaultL
 export type FolderChip = { id: FanId; name: string; source: "mru" | "global" | "default" };
 
 export function folderChips(
-  allFolders: VaultList[],
+  allFolders: ReadonlyArray<{ id: FanId; name: string }>,
   folderMru: FanId[],
   accountCounts: Record<string, number>,
   cap: number,
 ): FolderChip[] {
   if (allFolders.length === 0) return [];
-  const byId = new Map(allFolders.map((l) => [l.id, l]));
+  // Count keys are strings; String() matches numeric OF ids without Number()-ing Fansly snowflakes.
+  const byId = new Map(allFolders.map((l) => [String(l.id), l]));
   const out: FolderChip[] = [];
-  const seen = new Set<FanId>();
+  const seen = new Set<string>();
   const push = (id: FanId, source: FolderChip["source"]) => {
-    if (out.length >= cap || seen.has(id)) return;
-    const l = byId.get(id);
+    const key = String(id);
+    if (out.length >= cap || seen.has(key)) return;
+    const l = byId.get(key);
     if (!l) return;
-    seen.add(id);
+    seen.add(key);
     out.push({ id: l.id, name: l.name, source });
   };
   for (const id of folderMru) push(id, "mru");
   if (out.length < cap) {
     const ranked = Object.entries(accountCounts)
-      // Keep the id a string: Number() on a Fansly snowflake (>2^53) lands on a different folder.
       .map(([id, count]) => ({ id: id as FanId, count: Number(count) || 0 }))
       .filter((e) => e.id !== "" && e.count > 0)
       .sort((a, b) => b.count - a.count);

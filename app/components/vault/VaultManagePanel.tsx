@@ -1,12 +1,11 @@
 "use client";
 
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 
-import { EmptyState, IfModal } from "@/components/ui/infloww";
+import { IfModal } from "@/components/ui/infloww";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { useVaultAccount, useVaultAccountId } from "@/components/vault/VaultAccount";
 import { useVaultDownloadContext } from "@/components/vault/vaultDownloadContext";
@@ -50,11 +49,6 @@ import {
   vaultVideoPreviewMod,
 } from "@/components/vault/vaultChunks";
 
-export function preloadVaultExtras(): void {
-  preloadQuietly(vaultExtrasMod);
-  preloadQuietly(vaultSettingsMod);
-}
-
 export function preloadVaultOverlays(): Promise<unknown> {
   return Promise.all([
     vaultExtrasMod.preload(),
@@ -86,15 +80,13 @@ import { useThumbAutoRefresh } from "@/hooks/useThumbAutoRefresh";
 import { describeSweepText, sweepAbortedNote, useVaultSweep } from "@/hooks/useVaultSweep";
 import { type VaultList, type VaultMedia } from "@/lib/relay";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
-import { cn } from "@/lib/utils";
-import { Skeleton } from "@/components/ui/Skeleton";
 import { useVaultBrowse } from "@/components/vault/VaultBrowseMemory";
 import { hiddenByFilter } from "@/components/vault/vaultBrowseReducer";
 import { copyPlatformName } from "@/lib/platform";
 
 export const VAULT_PANES_CLASS =
-  "flex flex-col md:flex-row items-stretch overflow-hidden h-[70vh] md:h-auto md:flex-1 md:min-h-0";
-export const VAULT_GRID_CLASS = "px-3 md:px-6 flex-1 min-h-0 overflow-y-auto";
+  "flex flex-col md:flex-row items-stretch rounded-xl border border-border overflow-hidden h-[70vh] md:h-[74vh]";
+export const VAULT_GRID_CLASS = "p-3 flex-1 min-h-0 overflow-y-auto";
 export const FOLDER_LOADING = "The folder list is still loading";
 const VAULT_VIEW_KEY = "vaultView";
 const scopeOff = (reason: string): DlGate => ({ reason, desktopOnly: false, queues: false });
@@ -114,10 +106,7 @@ export const ofSearchCopy = (platform: string) => ({
   more: `Searching ${platform} for more…`,
 });
 
-export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = () => {} }: {
-  extrasOpen?: boolean;
-  onCloseExtras?: () => void;
-}) {
+export default function VaultManagePanel({ toolsOpen = true }: { toolsOpen?: boolean } = {}) {
   const accountId = useVaultAccountId();
   const canRemove = useCan(accountId, "vault_remove");
   const searchCopy = ofSearchCopy(copyPlatformName(useAccountPlatform(accountId)));
@@ -137,10 +126,10 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   const standardFolder = standard.data?.list.find((f) => f.id === standardFolderId);
   const selectStandard = (folder: StandardFolder | null) => dispatchBrowse(folder
     ? { type: "standardFolder", id: folder.id, kind: folder.kind } : { type: "folder", id: null });
-  const standardRail = (mobile = false) => standardOn && <VaultStandardFolders
+  const standardRail = standardOn && <VaultStandardFolders
     accountId={accountId} folders={standard.data?.list ?? []} selectedId={standardFolderId}
     pending={standard.data?.pending ?? 0} syncing={standard.syncing}
-    error={standard.isError || standard.syncError} onSelect={selectStandard} onRefresh={standard.refresh} mobile={mobile} />;
+    error={standard.isError || standard.syncError} onSelect={selectStandard} onRefresh={standard.refresh} />;
   const selectedIds = useMemo(() => new Set(selected.keys()), [selected]);
   const [view, setViewState] = useState<VaultViewMode>(readVaultView);
   const setView = useCallback((next: VaultViewMode) => {
@@ -371,8 +360,8 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
     qc.invalidateQueries({ queryKey: mirrorItemsKey(accountId) });
   }
 
-  const extrasUi = useLazyModule(vaultExtrasMod, extrasOpen);
-  const settingsUi = useLazyModule(vaultSettingsMod, extrasOpen && access === "all");
+  const extrasUi = useLazyModule(vaultExtrasMod, true);
+  const settingsUi = useLazyModule(vaultSettingsMod, access === "all");
   const selectionBarUi = useLazyModule(vaultSelectionBarMod, selected.size > 0);
   const itemModalUi = useLazyModule(vaultItemModalMod, Boolean(preview && !selectMode));
   const videoPreviewUi = useLazyModule(vaultVideoPreviewMod, Boolean(playMedia));
@@ -387,47 +376,74 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
   }, [selectMode]);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col">
-      {extrasOpen && extrasUi && (
-        <extrasUi.default
-          accountId={accountId}
-          onClose={onCloseExtras}
-          isCollecting={isCollecting}
-          collectPaused={run?.status === "paused"}
-          totalSeen={run?.total_seen ?? null}
-          cachedCount={cachedCount}
-          onCollect={() => onCollect({ accountId, qc, refreshAll, isCollecting })}
-          onCollectAnswer={(answer) => void onCollectAnswer(answer, { accountId, qc })}
-          onDescribeAll={(mode, limit) => onDescribeAll(mode, { ...deps, describeSweep, capped, plan: plan.data, promptVersion, limit })}
-          describeSweep={describeSweep}
-          describeText={describeText}
-          describeStopped={describeStopped}
-          harvestSweep={harvestSweep}
-          plan={plan.data}
+    <div className="space-y-3">
+      {extrasUi && (
+        <div hidden={!toolsOpen}>
+          <extrasUi.default
+            accountId={accountId}
+            isCollecting={isCollecting}
+            collectPaused={run?.status === "paused"}
+            totalSeen={run?.total_seen ?? null}
+            cachedCount={cachedCount}
+            onCollect={() => onCollect({ accountId, qc, refreshAll, isCollecting })}
+            onCollectAnswer={(answer) => void onCollectAnswer(answer, { accountId, qc })}
+            onDescribeAll={(mode, limit) => onDescribeAll(mode, { ...deps, describeSweep, capped, plan: plan.data, promptVersion, limit })}
+            describeSweep={describeSweep}
+            describeText={describeText}
+            describeStopped={describeStopped}
+            harvestSweep={harvestSweep}
+            plan={plan.data}
+            capped={capped}
+            capReason={capReason}
+            needsReview={needsReview}
+            setNeedsReview={setNeedsReview}
+            flagsReviewOpen={open === "flagsReview"}
+            onOpen={setOpen}
+            foldersAllowed={access === "all"}
+            removeAllowed={canRemove}
+            settings={access === "all" && settingsUi ? <settingsUi.default accountId={accountId} /> : false}
+            download={{
+              label: downloadLabel(fullGate, `full ${fullScope?.mode === "vault" ? "vault" : "folder"}`),
+              reason: fullGate.reason,
+              onStart: () => {
+                if (!fullScope) return;
+                void dl.start(fullScope);
+              },
+            }}
+          />
+        </div>
+      )}
+
+      {selected.size > 0 && selectionBarUi && (
+        <selectionBarUi.default
+          count={selected.size}
+          hidden={hiddenByFilter(browse)}
+          hasFolders={folders.length > 0}
+          canRemove={canRemove}
+          busy={busy}
           capped={capped}
           capReason={capReason}
-          needsReview={needsReview}
-          setNeedsReview={setNeedsReview}
-          flagsReviewOpen={open === "flagsReview"}
-          onOpen={setOpen}
-          foldersAllowed={access === "all"}
-          removeAllowed={canRemove}
-          settings={access === "all" && settingsUi ? <settingsUi.default accountId={accountId} /> : false}
-          download={{
-            label: downloadLabel(fullGate, `full ${fullScope?.mode === "vault" ? "vault" : "folder"}`),
-            reason: fullGate.reason,
-            onStart: () => {
-              if (!fullScope) return;
-              void dl.start(fullScope);
-              onCloseExtras();
-            },
+          onMove={() => setMoving(true)}
+          onDelete={canRemove ? () => void removeSelectedFromVault(deps) : undefined}
+          onNewFolder={() => newFolderWithSelection(deps)}
+          onDescribe={() => describeSelected(deps)}
+          onClear={() => dispatchBrowse({ type: "clearSelection" })}
+          onDownload={() => {
+            void dl.start({
+              ...who, mode: "selection", label: `${selected.size} selected`,
+              media: [...selected.values()], source,
+              folder: selectedFolder ? { id: selectedFolder.id, name: selectedFolder.name } : null,
+            }).then((ok) => { if (ok) dispatchBrowse({ type: "clearSelection" }); });
           }}
+          downloadOff={selGate.reason}
+          downloadLabel={downloadLabel(selGate, "selected")}
         />
       )}
 
       <div className={VAULT_PANES_CLASS}>
         <VaultFolderRail
-          standardRows={standardRail()} standardMobile={standardRail(true)} standardSelected={standardFolderId != null}
+          standardRows={standardRail} standardSelected={standardFolderId != null}
+          cachedCount={cachedCount}
           folders={folders}
           allCounts={allCounts}
           loading={lists.isLoading}
@@ -441,8 +457,9 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           selectedSent={folderSent}
         />
 
-        <section className="relative flex-1 min-w-0 min-h-0 flex flex-col">
+        <section className="flex-1 min-w-0 min-h-0 flex flex-col">
           <VaultMediaToolbar
+            title={standardFolder?.name ?? selectedFolder?.name ?? "All media"}
             search={searchRaw}
             onSearch={setSearchRaw}
             sort={sort}
@@ -475,41 +492,34 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           <div
             ref={scrollRef}
             onScroll={onGridScroll}
-            className={cn(VAULT_GRID_CLASS, selected.size > 0 && "pb-20")}
+            className={VAULT_GRID_CLASS}
           >
             {showLoading ? (
-              <div role="status" aria-label="Loading" className="grid grid-cols-3 md:grid-cols-6 gap-2 py-4">
-                {Array.from({ length: 12 }, (_, i) => <Skeleton key={i} className="aspect-square w-full rounded-md" />)}
-              </div>
+              <div role="status" aria-label="Loading" className="text-sm text-fg-dim py-10 text-center">Loading…</div>
             ) : items.length === 0 && searchingOf ? (
-              <div role="status" className="flex flex-col items-center justify-center gap-2 py-16 text-[14px] text-muted">
-                <Loader2 className="h-6 w-6 animate-spin text-[#2d74ff]" />
+              <div role="status" className="flex flex-col items-center justify-center gap-2 py-10 text-sm text-fg-dim">
+                <Loader2 className="h-5 w-5 animate-spin text-accent" />
                 {searchCopy.searching}
               </div>
             ) : items.length === 0 && ofSearch.failed ? (
-              <div role="alert" className="flex flex-col items-center justify-center gap-2 py-16 text-[14px] text-muted">
+              <div role="alert" className="flex flex-col items-center justify-center gap-2 py-10 text-sm text-fg-dim">
                 {searchCopy.failed}
-                <button type="button" onClick={ofSearch.retry} className="text-[#2d74ff] hover:underline">Retry</button>
+                <button type="button" onClick={ofSearch.retry} className="text-accent hover:underline">Retry</button>
               </div>
             ) : items.length === 0 && pageError ? (
-              <EmptyState
-                kind="error"
-                className="py-10"
-                text={
-                  <>
-                    <span className="block font-medium text-fg">Connectivity</span>
-                    <span className="block">Please try refreshing.</span>
-                  </>
-                }
-              />
+              <div role="alert" className="text-sm text-fg-dim py-10 text-center">
+                Couldn&apos;t load media. Please try refreshing.
+              </div>
             ) : items.length === 0 ? (
-              <EmptyState className="py-10" />
+              <div className="text-sm text-fg-dim py-10 text-center">
+                {query ? `No media matching “${query}”.` : "No media here."}
+              </div>
             ) : (
               <>
                 {searchingOf && (
                   <div role="status" title={EXTRA_LABEL}
                     className="flex items-center justify-center gap-1.5 pb-2 text-xs text-fg-dim">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2d74ff]" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                     {searchCopy.more}
                   </div>
                 )}
@@ -527,7 +537,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                   />
                 ) : (
                   <div
-                    className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"
+                    className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2"
                     onPointerEnter={() => preloadQuietly(vaultItemModalMod)}
                   >
                     {items.map((m) => (
@@ -544,7 +554,6 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                         showOrder={usingFolder}
                         onOrder={handleTileOrder}
                         aiCaption={managerCaptionOn}
-                        stats={statsByMedia?.[String(m.id)]}
                         thumbs={thumbs}
                       />
                     ))}
@@ -553,7 +562,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                 <div ref={sentinelRef} className="h-8" />
                 <div title={EXTRA_LABEL} className="text-center text-xs text-fg-dim pt-1 pb-2">
                   {pageFetching ? (
-                    <Skeleton className="mx-auto h-3 w-16" />
+                    "Loading…"
                   ) : src.hasMore ? (
                     <button
                       type="button"
@@ -570,31 +579,6 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
             )}
           </div>
 
-          {selected.size > 0 && selectionBarUi && (
-            <selectionBarUi.default
-              count={selected.size}
-              hidden={hiddenByFilter(browse)}
-              hasFolders={folders.length > 0}
-              canRemove={canRemove}
-              busy={busy}
-              capped={capped}
-              capReason={capReason}
-              onMove={() => setMoving(true)}
-              onDelete={canRemove ? () => void removeSelectedFromVault(deps) : undefined}
-              onNewFolder={() => newFolderWithSelection(deps)}
-              onDescribe={() => describeSelected(deps)}
-              onClear={() => dispatchBrowse({ type: "clearSelection" })}
-              onDownload={() => {
-                void dl.start({
-                  ...who, mode: "selection", label: `${selected.size} selected`,
-                  media: [...selected.values()], source,
-                  folder: selectedFolder ? { id: selectedFolder.id, name: selectedFolder.name } : null,
-                }).then((ok) => { if (ok) dispatchBrowse({ type: "clearSelection" }); });
-              }}
-              downloadOff={selGate.reason}
-              downloadLabel={downloadLabel(selGate, "selected")}
-            />
-          )}
         </section>
       </div>
 

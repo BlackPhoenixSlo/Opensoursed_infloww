@@ -1,14 +1,7 @@
 "use client";
 
+import { CheckSquare, LayoutGrid, List, RotateCw } from "lucide-react";
 
-import { useRef } from "react";
-import { createPortal } from "react-dom";
-import { CheckSquare, LayoutGrid, List, ListFilter, RotateCw, Search } from "lucide-react";
-
-import { MENU_ITEM, MENU_PANEL, menuKeys, useOutsideClose } from "@/components/ui/Menu";
-import { IfSelect, type IfOption } from "@/components/ui/infloww";
-import { useAnchoredPanel } from "@/hooks/useAnchoredPanel";
-import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 
@@ -25,79 +18,8 @@ const TYPE_TABS: { key: MediaType; label: string }[] = [
   { key: "audio", label: "Audio" },
 ];
 
-const DIRECTIONS: { label: string; sort: MediaSort }[] = [
-  { label: "Ascending", sort: "oldest" },
-  { label: "Descending", sort: "newest" },
-];
-
-const SEARCH_TYPES: IfOption[] = [
-  { value: "caption", label: "Caption" },
-];
-
-export const TOOLBAR_BOX = "h-10 rounded-lg border border-border bg-bg";
-
-function SortBox({ sort, onSort, disabled }: { sort: MediaSort; onSort: (s: MediaSort) => void; disabled?: boolean }) {
-  const panelRef = useRef<HTMLDivElement>(null);
-  const { open, setOpen, ref } = useOutsideClose({ extraRefs: [panelRef] });
-  const hydrated = useHydrated();
-  usePortalOwner(panelRef, ref, open);
-  const style = useAnchoredPanel(open, setOpen, ref, panelRef, "right", { width: 256, height: 180 });
-  const direction = DIRECTIONS.find((d) => d.sort === sort)!.label;
-  const radio = (label: string, checked: boolean, onClick: () => void) => (
-    <button
-      key={label}
-      type="button"
-      role="menuitemradio"
-      aria-checked={checked}
-      onClick={onClick}
-      className={cn(MENU_ITEM, "hover:bg-bg-elev-1", checked && "text-accent")}
-    >
-      {label}
-    </button>
-  );
-  const close = () => setOpen(false);
-  const panel = open ? (
-    <div
-      ref={panelRef}
-      role="menu"
-      style={style}
-      className={cn(
-        MENU_PANEL,
-        "fixed mt-0 w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border-0 bg-[#1f1f1f] [html[data-theme=light]_&]:bg-white max-md:max-h-72",
-        POPUP_Z,
-      )}
-    >
-      {radio("All time", true, close)}
-      <div className="my-1 border-t border-border" />
-      {radio("Recent", true, close)}
-      <div className="my-1 border-t border-border" />
-      {DIRECTIONS.map((d) => radio(d.label, d.sort === sort, () => { onSort(d.sort); close(); }))}
-    </div>
-  ) : null;
-  return (
-    <div ref={ref} className="relative shrink-0 md:ml-4" onKeyDown={(e) => open && menuKeys(e, close, panelRef.current)}>
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={direction}
-        disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
-        className={cn(
-          TOOLBAR_BOX,
-          "inline-flex items-center gap-2 px-4 py-2 text-[13px] font-medium hover:border-fg-dim disabled:opacity-50 disabled:cursor-not-allowed",
-        )}
-      >
-        Recent
-        <ListFilter size={16} aria-hidden className="text-fg-dim" />
-      </button>
-
-      {panel && (hydrated ? createPortal(panel, document.body) : panel)}
-    </div>
-  );
-}
-
 export default function VaultMediaToolbar({
+  title = "All media",
   search,
   onSearch,
   sort,
@@ -117,6 +39,7 @@ export default function VaultMediaToolbar({
   onView,
   disabled = false,
 }: {
+  title?: string;
   search: string;
   onSearch: (s: string) => void;
   sort: MediaSort;
@@ -137,42 +60,38 @@ export default function VaultMediaToolbar({
   disabled?: boolean;
 }) {
   const iconBox =
-    "w-7 h-7 mx-1.5 grid place-items-center rounded-[20px] text-fg-dim hover:text-fg hover:bg-bg-elev-1 disabled:opacity-50 disabled:cursor-not-allowed";
+    "w-7 h-7 grid place-items-center rounded-md text-fg-dim hover:text-fg hover:bg-bg-elev-1 disabled:opacity-50 disabled:cursor-not-allowed";
   return (
     <>
-      <div className="px-3 md:px-6 py-4 flex flex-wrap md:flex-nowrap items-center gap-2 md:gap-0">
-        <div className={cn(TOOLBAR_BOX, "flex-1 min-w-0 flex items-center")}>
-          <IfSelect
-            aria-label="Search type"
-            value="caption"
-            options={SEARCH_TYPES}
-            onChange={() => {}}
-            disabled={disabled}
-            className={cn(
-              "w-[111px] shrink-0 h-full border-r border-border",
-              "[&>button]:h-full [&>button]:rounded-none [&>button]:border-0 [&>button]:bg-transparent",
-              "[&>button]:text-[16px] [&>button]:text-accent",
-            )}
-          />
+      <div className="px-3 py-2 border-b border-border flex flex-wrap items-center gap-2 justify-between">
+        <div className="min-w-0 truncate text-sm font-semibold uppercase tracking-wide">{title}</div>
+        <div className="flex items-center gap-2 w-full md:w-auto">
           <input
+            type="search"
             value={search}
             onChange={(e) => onSearch(e.target.value)}
             maxLength={100}
             disabled={disabled}
-            placeholder="Search media by PPV caption"
+            placeholder="Search media…"
+            aria-label="Search media"
             title={`${EXTRA_LABEL}\nAlso matches the AI descriptions and tags of the local mirror`}
-            className="flex-1 min-w-0 h-full px-[11px] bg-transparent text-base outline-none placeholder:text-muted disabled:cursor-not-allowed"
+            className="px-3 py-1.5 rounded-lg text-base md:text-sm bg-bg-elev-1 border border-border focus:border-accent outline-none w-48 max-md:w-auto max-md:flex-1 max-md:min-w-0 disabled:cursor-not-allowed"
           />
-          <span aria-hidden className="w-6 h-6 mr-2 shrink-0 grid place-items-center text-accent">
-            <Search size={20} />
-          </span>
+          <select
+            aria-label="Sort"
+            value={sort}
+            disabled={disabled}
+            onChange={(e) => onSort(e.target.value as MediaSort)}
+            className="px-2 py-1.5 rounded-lg text-sm bg-bg-elev-1 border border-border outline-none disabled:opacity-50"
+          >
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+          </select>
         </div>
-        <SortBox sort={sort} onSort={onSort} disabled={disabled} />
       </div>
 
-      <div className="px-3 md:px-6 pb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-y-2 min-w-0">
-          <span className="text-sm mr-2 shrink-0">Media:</span>
+      <div className="px-3 py-2 border-b border-border flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           {TYPE_TABS.map((t) => {
             const off = disabled || (t.key !== "all" && typeCounts?.[t.key] === 0);
             const on = type === t.key;
@@ -184,12 +103,10 @@ export default function VaultMediaToolbar({
                 disabled={off}
                 onClick={() => onType(t.key)}
                 className={cn(
-                  "shrink-0 mr-3 last:mr-0 px-4 py-[3px] rounded-[20px] text-sm leading-5 border transition-colors",
-                  off
-                    ? "bg-bg-elev-1 text-muted border-transparent cursor-no-drop"
-                    : on
-                      ? "border-accent text-accent"
-                      : "border-border text-fg hover:border-fg-dim",
+                  "px-3 py-1 rounded-full text-xs border transition-colors disabled:opacity-40 disabled:cursor-not-allowed",
+                  on
+                    ? "bg-accent text-white border-accent"
+                    : "bg-bg-elev-1 text-fg-dim border-border hover:text-fg hover:border-fg-dim",
                 )}
               >
                 {t.label}
@@ -197,11 +114,11 @@ export default function VaultMediaToolbar({
             );
           })}
         </div>
-        <div className="h-8 ml-auto shrink-0 flex items-center">
-          {refreshNote && <span role="status" className="mr-2 text-[12px] text-warn">{refreshNote}</span>}
+        <div className="ml-auto shrink-0 flex items-center gap-1">
+          {refreshNote && <span role="status" className="mr-1 text-[11px] text-warn">{refreshNote}</span>}
           <button type="button" aria-label="Refresh" title="Refresh" onClick={onRefresh} disabled={disabled || refreshing}
             aria-busy={refreshing} className={iconBox}>
-            <RotateCw size={18} aria-hidden className={cn(refreshing && "animate-spin")} />
+            <RotateCw size={15} aria-hidden className={cn(refreshing && "animate-spin")} />
           </button>
           {loadedCount <= 40 && (
             <button
@@ -212,10 +129,10 @@ export default function VaultMediaToolbar({
               disabled={disabled || selectAllOff || loadedCount === 0}
               className={iconBox}
             >
-              <CheckSquare size={18} aria-hidden />
+              <CheckSquare size={15} aria-hidden />
             </button>
           )}
-          <div className="ml-1.5 flex">
+          <div className="flex">
             <button
               type="button"
               aria-label="Grid view"
@@ -228,7 +145,7 @@ export default function VaultMediaToolbar({
                 view === "grid" ? "bg-bg-elev-2 text-fg" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
               )}
             >
-              <LayoutGrid size={16} aria-hidden />
+              <LayoutGrid size={15} aria-hidden />
             </button>
             <button
               type="button"
@@ -242,7 +159,7 @@ export default function VaultMediaToolbar({
                 view === "table" ? "bg-bg-elev-2 text-fg" : "text-fg-dim hover:text-fg hover:bg-bg-elev-1",
               )}
             >
-              <List size={16} aria-hidden />
+              <List size={15} aria-hidden />
             </button>
           </div>
           <button
@@ -251,8 +168,7 @@ export default function VaultMediaToolbar({
             disabled={disabled}
             title={EXTRA_LABEL}
             className={cn(
-              "ml-3 px-3 py-1 rounded-lg text-sm border transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
-
+              "ml-1 px-3 py-1 rounded-lg text-xs border transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
               selectMode ? "bg-accent text-white border-accent" : "bg-bg-elev-1 text-fg-dim border-border hover:text-fg",
             )}
           >

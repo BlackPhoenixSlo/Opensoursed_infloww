@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 
 import VaultTile from "@/components/vault/VaultTile";
 import type { ThumbRetry } from "@/hooks/useThumbAutoRefresh";
-import type { VaultMediaStat } from "@/hooks/useVaultMediaStats";
 import { thumbWidth, vaultTileThumb, withThumbParams } from "@/lib/mediaUrl";
 import type { VaultMedia } from "@/lib/relay";
 
@@ -209,51 +208,8 @@ describe("VaultTile hover preview", () => {
   });
 });
 
-describe("VaultTile media stats strip", () => {
-  const STAT: VaultMediaStat = {
-    sent: 12,
-    priced: 11,
-    unlocks: 5,
-    unlock_rate: 0.454,
-    last_sent_at: "2026-12-01T00:00:00Z",
-  };
-
-  it("renders Sent and rounded unlock % when stats.sent > 0", () => {
-    render(<VaultTile media={tile("photo", PICTURE_FILES, CACHED)} accountId={ACCT} thumbs={THUMBS} stats={STAT} />);
-    const strip = screen.getByTestId("vault-tile-stats");
-    expect(strip).toHaveTextContent("Sent 12");
-    expect(strip).toHaveTextContent("45%");
-  });
-
-  it("renders only Sent when unlock_rate is null", () => {
-    render(
-      <VaultTile
-        media={tile("photo", PICTURE_FILES, CACHED)}
-        accountId={ACCT}
-        thumbs={THUMBS}
-        stats={{ ...STAT, sent: 4, priced: 0, unlocks: 0, unlock_rate: null }}
-      />,
-    );
-    const strip = screen.getByTestId("vault-tile-stats");
-    expect(strip).toHaveTextContent("Sent 4");
-    expect(strip.textContent).not.toContain("%");
-  });
-
-  it("omits the strip when stats is absent or sent is 0", () => {
-    const { rerender } = render(<VaultTile media={tile("photo", PICTURE_FILES, CACHED)} accountId={ACCT} thumbs={THUMBS} />);
-    expect(screen.queryByTestId("vault-tile-stats")).toBeNull();
-    rerender(
-      <VaultTile
-        media={tile("photo", PICTURE_FILES, CACHED)}
-        accountId={ACCT}
-        thumbs={THUMBS}
-        stats={{ sent: 0, priced: 0, unlocks: 0, unlock_rate: null, last_sent_at: null }}
-      />,
-    );
-    expect(screen.queryByTestId("vault-tile-stats")).toBeNull();
-  });
-
-  it("preserves video duration, DRM, GIF, and select overlays alongside the stats strip", () => {
+describe("VaultTile overlays stay clean", () => {
+  it("draws no stats strip and keeps duration, DRM, GIF and select overlays unlifted", () => {
     const drmVideo: VaultMedia = {
       id: 99,
       type: "video",
@@ -265,38 +221,23 @@ describe("VaultTile media stats strip", () => {
       _thumb: CACHED,
     };
     const { rerender } = render(
-      <VaultTile
-        media={drmVideo}
-        accountId={ACCT}
-        thumbs={THUMBS}
-        stats={STAT}
-        selectMode
-        checked
-        onPlay={() => {}}
-      />,
+      <VaultTile media={drmVideo} accountId={ACCT} thumbs={THUMBS} selectMode checked onPlay={() => {}} />,
     );
-    expect(screen.getByTestId("vault-tile-stats")).toHaveTextContent("Sent 12");
+    expect(screen.queryByTestId("vault-tile-stats")).toBeNull();
+    expect(screen.queryByText(/Sent 12|45%/)).toBeNull();
     expect(screen.getByTitle("Preview video")).toHaveTextContent("▶ 0:34");
-    expect(screen.getByText("DRM")).toBeInTheDocument();
+    expect(screen.getByTitle("Preview video")).toHaveClass("bottom-1");
+    expect(screen.getByText("DRM")).toHaveClass("bottom-1");
     expect(screen.getByText("✓")).toBeInTheDocument();
 
-    rerender(
-      <VaultTile
-        media={tile("gif", PICTURE_FILES, CACHED)}
-        accountId={ACCT}
-        thumbs={THUMBS}
-        stats={STAT}
-      />,
-    );
-    expect(screen.getByTestId("vault-tile-stats")).toHaveTextContent("Sent 12");
-    expect(screen.getByText("GIF")).toBeInTheDocument();
+    rerender(<VaultTile media={tile("gif", PICTURE_FILES, CACHED)} accountId={ACCT} thumbs={THUMBS} />);
+    expect(screen.queryByTestId("vault-tile-stats")).toBeNull();
+    expect(screen.getByText("GIF")).toHaveClass("bottom-1");
   });
-  it("lifts the AI caption above the stats strip so neither covers the other", () => {
+
+  it("keeps the opt-in AI caption at the bottom edge", () => {
     const described = { ...tile("photo", PICTURE_FILES, CACHED), _ai: { description: "red dress", tags: ["dress"] } } as VaultMedia;
-    const { rerender } = render(<VaultTile media={described} accountId={ACCT} thumbs={THUMBS} aiCaption stats={STAT} />);
-    const overlay = () => screen.getByText("red dress").parentElement!.parentElement!;
-    expect(overlay()).toHaveClass("bottom-5");
-    rerender(<VaultTile media={described} accountId={ACCT} thumbs={THUMBS} aiCaption />);
-    expect(overlay()).toHaveClass("bottom-0");
+    render(<VaultTile media={described} accountId={ACCT} thumbs={THUMBS} aiCaption />);
+    expect(screen.getByText("red dress").parentElement!.parentElement!).toHaveClass("bottom-0");
   });
 });

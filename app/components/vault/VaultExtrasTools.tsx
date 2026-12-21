@@ -1,18 +1,13 @@
 "use client";
 
+import { type ReactNode, useState } from "react";
 
-import { type ReactNode, useRef, useState } from "react";
-
-import { Download, X } from "lucide-react";
+import { Download } from "lucide-react";
 
 import { AiKeyNotice } from "@/components/AiKeyNotice";
-import { useModalFocus } from "@/components/ui/ifModal";
-import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
-import { useExitGhost } from "@/hooks/useExitGhost";
 import { type useDescribePlan } from "@/hooks/useVaultCache";
 import { harvestSweepLabel, type VaultSweep } from "@/hooks/useVaultSweep";
 import { BRAND_NAME } from "@/lib/brand";
-import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
@@ -27,38 +22,7 @@ function readLimitText(): string {
   }
 }
 
-/** The modals the drawer's tools open. */
 export type ExtrasModal = "dupes" | "packPicker" | "aiFolders" | "flagsReview" | "folders";
-
-function ExtrasDrawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
-  const sheetRef = useRef<HTMLElement>(null);
-  useExitGhost(true, sheetRef);
-  useModalFocus(sheetRef, onClose);
-  useBodyScrollLock();
-  return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/40"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <aside
-        ref={sheetRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={EXTRAS_OVERFLOW_LABEL}
-        tabIndex={-1}
-        className="sheet-right h-full w-[420px] max-w-full flex flex-col border-l border-border bg-panel shadow-2xl outline-none"
-      >
-        <header className="h-12 shrink-0 px-4 flex items-center justify-between border-b border-border">
-          <h2 title={EXTRA_LABEL} className="text-[16px] font-semibold text-fg">{EXTRAS_OVERFLOW_LABEL}</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="grid h-6 w-6 place-items-center rounded text-muted hover:text-fg">
-            <X size={16} aria-hidden />
-          </button>
-        </header>
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">{children}</div>
-      </aside>
-    </div>
-  );
-}
 
 export const foldersButtonTitle = (allowed: boolean, platform: string) => allowed
   ? `Open and edit ${BRAND_NAME}'s own folders (AI, Feet pack, yours), on ${platform} or not. Edits stay in ${BRAND_NAME}.`
@@ -66,7 +30,6 @@ export const foldersButtonTitle = (allowed: boolean, platform: string) => allowe
 
 export default function VaultExtrasTools({
   accountId,
-  onClose,
   isCollecting,
   collectPaused = false,
   totalSeen,
@@ -91,7 +54,6 @@ export default function VaultExtrasTools({
   download,
 }: {
   accountId: string;
-  onClose: () => void;
   isCollecting: boolean;
   collectPaused?: boolean;
   totalSeen: number | null;
@@ -113,13 +75,13 @@ export default function VaultExtrasTools({
   /** false for a restricted chatter: our own folders are not theirs to see (`allowed_folder_ids_for_chatter`). */
   foldersAllowed?: boolean;
   removeAllowed: boolean;
-  /** The Creator's vault switches (`VaultSettingsSwitches`), last in the drawer. */
   settings?: ReactNode;
   /** "Download full vault" (All media) / "Download full folder" (a rail folder open); `reason` non-empty: off, said
    *  as its title (`downloadGate`, the folder still loading). `onStart` starts the page's one download. */
   download: { label: string; reason: string; onStart: () => void };
 }) {
   const platform = copyPlatformName(useAccountPlatform(accountId));
+  const [moreOpen, setMoreOpen] = useState(false);
   // The describe sweep's cap: one value per browser; empty / 0 = all.
   const [limitText, setLimitText] = useState(readLimitText);
   const limit = parseDescribeLimit(limitText);
@@ -133,8 +95,8 @@ export default function VaultExtrasTools({
   const capNote = (n: number) =>
     limit > 0 && n > limit ? ` — describes the ${limit} highest-priority items (Max), not all ${n}` : "";
   return (
-    <ExtrasDrawer onClose={onClose}>
-      <div className="flex flex-wrap items-center gap-2">
+    <div data-testid="vault-tools" className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2 md:justify-end">
         <span className="text-xs text-fg-dim">
           {isCollecting && collectPaused ? (
             <>
@@ -163,88 +125,88 @@ export default function VaultExtrasTools({
           <Download size={14} aria-hidden />
           {download.label}
         </button>
-          <button
-            type="button"
-            onClick={onCollect}
-            disabled={isCollecting}
-            className="px-3 py-1.5 rounded-lg text-sm border border-accent bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
-          >
-            {isCollecting ? (collectPaused ? "Paused" : "Collecting…") : cachedCount > 0 ? "Re-collect" : "Collect all"}
-          </button>
-          <label
-            className="inline-flex items-center gap-1 text-xs text-fg-dim"
-            title="Max items one Describe all / Re-scan describes, most-sent first (top folders, newest, oldest). Empty or 0 = all."
-          >
-            Max
-            <input
-              type="number"
-              min={0}
-              step={100}
-              inputMode="numeric"
-              aria-label="Max items to describe"
-              placeholder="all"
-              value={limitText}
-              onChange={(e) => onLimit(e.target.value)}
-              className="w-16 px-1.5 py-1 rounded border border-border bg-transparent text-sm text-fg"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => onDescribeAll("new", limit)}
-            disabled={describeSweep.busy || cachedCount === 0 || capped}
-            className={cn(
-              "px-3 py-1.5 rounded-lg text-sm border disabled:opacity-50",
-              capped && !describeSweep.busy
-                ? "border-warn/50 bg-warn/10 text-warn"
-                : "border-ok/50 bg-ok/10 text-ok hover:bg-ok/20",
-            )}
-            title={
-              describeSweep.busy
-                ? describeText.title
-                : capped
-                  ? capReason
-                  : `Describe every un-described item (background)${capNote(plan?.undescribed ?? 0)}`
-            }
-          >
-            {describeSweep.busy
-              ? `Describing ${describeText.label}`
+        <button
+          type="button"
+          onClick={onCollect}
+          disabled={isCollecting}
+          className="px-3 py-1.5 rounded-lg text-sm border border-accent bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
+        >
+          {isCollecting ? (collectPaused ? "Paused" : "Collecting…") : cachedCount > 0 ? "Re-collect" : "Collect all"}
+        </button>
+        <label
+          className="inline-flex items-center gap-1 text-xs text-fg-dim"
+          title="Max items one Describe all / Re-scan describes, most-sent first (top folders, newest, oldest). Empty or 0 = all."
+        >
+          Max
+          <input
+            type="number"
+            min={0}
+            step={100}
+            inputMode="numeric"
+            aria-label="Max items to describe"
+            placeholder="all"
+            value={limitText}
+            onChange={(e) => onLimit(e.target.value)}
+            className="w-16 px-1.5 py-1 rounded border border-border bg-transparent text-sm text-fg"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() => onDescribeAll("new", limit)}
+          disabled={describeSweep.busy || cachedCount === 0 || capped}
+          className={cn(
+            "px-3 py-1.5 rounded-lg text-sm border disabled:opacity-50",
+            capped && !describeSweep.busy
+              ? "border-warn/50 bg-warn/10 text-warn"
+              : "border-ok/50 bg-ok/10 text-ok hover:bg-ok/20",
+          )}
+          title={
+            describeSweep.busy
+              ? describeText.title
               : capped
-                ? "Daily AI cap reached"
-                : `Describe all${plan?.undescribed ? ` (${cappedCount(plan.undescribed, limit)})` : ""}`}
-          </button>
-          {!!plan?.restage && !describeSweep.busy && !capped && (
-            <button
-              type="button"
-              onClick={() => onDescribeAll("restage", limit)}
-              disabled={cachedCount === 0}
-              className="px-3 py-1.5 rounded-lg text-sm border border-warn/50 bg-warn/10 text-warn hover:bg-warn/20 disabled:opacity-50"
-              title={`Re-describe items that were described with the OTHER prompt version. Resumable — already-current rows are skipped.${capNote(plan.restage)}`}
-            >
-              Re-scan old ({cappedCount(plan.restage, limit)})
-            </button>
-          )}
+                ? capReason
+                : `Describe every un-described item (background)${capNote(plan?.undescribed ?? 0)}`
+          }
+        >
+          {describeSweep.busy
+            ? `Describing ${describeText.label}`
+            : capped
+              ? "Daily AI cap reached"
+              : `Describe all${plan?.undescribed ? ` (${cappedCount(plan.undescribed, limit)})` : ""}`}
+        </button>
+        {!!plan?.restage && !describeSweep.busy && !capped && (
           <button
             type="button"
-            onClick={() => harvestSweep.start()}
-            disabled={harvestSweep.busy || cachedCount === 0}
-            className="px-3 py-1.5 rounded-lg text-sm border border-info/50 bg-info/10 text-info hover:bg-info/20 disabled:opacity-50"
-            title="Run OF's own search across the selling taxonomy + this vault's own Jev/describe words, and fold the hits into local search"
+            onClick={() => onDescribeAll("restage", limit)}
+            disabled={cachedCount === 0}
+            className="px-3 py-1.5 rounded-lg text-sm border border-warn/50 bg-warn/10 text-warn hover:bg-warn/20 disabled:opacity-50"
+            title={`Re-describe items that were described with the OTHER prompt version. Resumable — already-current rows are skipped.${capNote(plan.restage)}`}
           >
-            {harvestSweep.busy
-              ? `Harvesting ${harvestSweepLabel(harvestSweep.progress)}`
-              : "Harvest OF"}
+            Re-scan old ({cappedCount(plan.restage, limit)})
           </button>
-          {removeAllowed && (
-            <button
-              type="button"
-              onClick={() => onOpen("dupes")}
-              disabled={cachedCount === 0}
-              className="px-3 py-1.5 rounded-lg text-sm border border-err/50 bg-err/10 text-err hover:bg-err/20 disabled:opacity-50"
-              title="Find re-uploaded copies and remove them from the OF vault (review + confirm first)"
-            >
-              Duplicates
-            </button>
-          )}
+        )}
+        <button
+          type="button"
+          onClick={() => harvestSweep.start()}
+          disabled={harvestSweep.busy || cachedCount === 0}
+          className="px-3 py-1.5 rounded-lg text-sm border border-info/50 bg-info/10 text-info hover:bg-info/20 disabled:opacity-50"
+          title="Run OF's own search across the selling taxonomy + this vault's own Jev/describe words, and fold the hits into local search"
+        >
+          {harvestSweep.busy
+            ? `Harvesting ${harvestSweepLabel(harvestSweep.progress)}`
+            : "Harvest OF"}
+        </button>
+        {removeAllowed && (
+          <button
+            type="button"
+            onClick={() => onOpen("dupes")}
+            disabled={cachedCount === 0}
+            className="px-3 py-1.5 rounded-lg text-sm border border-err/50 bg-err/10 text-err hover:bg-err/20 disabled:opacity-50"
+            title="Find re-uploaded copies and remove them from the OF vault (review + confirm first)"
+          >
+            Duplicates
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onOpen("packPicker")}
@@ -254,15 +216,15 @@ export default function VaultExtrasTools({
         >
           Feet pack
         </button>
-          <button
-            type="button"
-            onClick={() => onOpen("aiFolders")}
-            disabled={cachedCount === 0}
-            className="px-3 py-1.5 rounded-lg text-sm border border-accent/50 bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
-            title="Group the vault into shoots and send lanes — preview first, nothing is created until you confirm"
-          >
-            Build AI folders
-          </button>
+        <button
+          type="button"
+          onClick={() => onOpen("aiFolders")}
+          disabled={cachedCount === 0}
+          className="px-3 py-1.5 rounded-lg text-sm border border-accent/50 bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
+          title="Group the vault into shoots and send lanes — preview first, nothing is created until you confirm"
+        >
+          Build AI folders
+        </button>
         {/* Our own folders (AI, Feet pack, hand-made), opened and edited like the vault. Needs no cache to open:
             a new folder can be made first. Off for a restricted chatter, who sees none of them. */}
         <button
@@ -275,6 +237,18 @@ export default function VaultExtrasTools({
         >
           {BRAND_NAME} folders
         </button>
+        {settings && (
+          <button
+            type="button"
+            aria-label="More settings"
+            aria-expanded={moreOpen}
+            title="Vault settings"
+            onClick={() => setMoreOpen((o) => !o)}
+            className="px-3 py-1.5 rounded-lg text-sm border border-border bg-bg-elev-1 text-fg-dim hover:text-fg"
+          >
+            More
+          </button>
+        )}
       </div>
 
       {/* The Collect asks about every 2000 items; unanswered for 30 min it stops on its own (vault_ai_api). */}
@@ -349,7 +323,7 @@ export default function VaultExtrasTools({
           </div>
         </div>
       )}
-      {settings}
-    </ExtrasDrawer>
+      {moreOpen && settings}
+    </div>
   );
 }

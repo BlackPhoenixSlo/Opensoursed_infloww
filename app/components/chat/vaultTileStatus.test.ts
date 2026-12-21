@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import type { VaultMedia } from "@/lib/relay";
 import {
-  describeTile, pillText, resolveStatus, type TileStatus,
+  describeTile, resolveStatus,
 } from "./vaultTileStatus";
 
 const entry = (p: Partial<FanVaultEntry> = {}): FanVaultEntry => ({
@@ -35,25 +35,11 @@ describe("describeTile", () => {
   ])("%s", (_n, e, onWall, want) => expect(describeTile(m, e, onWall)).toBe(want));
 });
 
-describe("pillText", () => {
-  it.each<[string, TileStatus, FanVaultEntry | undefined, number, string]>([
-    ["locked cents", "locked", LOCKED, 0, "SENT $12.50"],
-    ["locked whole dollars", "locked", entry({ last_price_cents: 500 }), 0, "SENT $5"],
-    ["locked, no price recorded", "locked", entry(), 0, "SENT PPV"],
-    ["unlocked: total paid, never the last ask price", "unlocked", UNLOCKED, 0, "BOUGHT $15"],
-    ["unlocked, nothing paid recorded (ask price ignored)", "unlocked", entry({ was_purchased: true, last_price_cents: 699 }), 0, "BOUGHT"],
-    ["free (wall price ignored)", "free", FREE, 699, "SENT FREE"],
-    ["paid wall post", "on-wall", undefined, 699, "WALL $6.99"],
-    ["free wall post", "on-wall", undefined, 0, "WALL"],
-  ])("%s", (_n, status, e, wallCents, want) => expect(pillText(status, e, wallCents)).toBe(want));
-});
-
 describe("a EUR Creator's vault history reads in EUR", () => {
-  it("pill, tile and ask use the entry's currency; a mixed ledger reads —", () => {
+  it("tile title uses the entry's currency; a mixed ledger reads —", () => {
     const eur = entry({ was_purchased: true, last_price_cents: 1250, total_paid_cents: 20011, currency: "EUR" });
-    expect(pillText("unlocked", eur, 0)).toBe("BOUGHT €200.11");
-    expect(pillText("locked", { ...eur, was_purchased: false }, 0)).toBe("SENT €12.50");
     expect(describeTile(m, eur, false)).toBe("video · 42 · UNLOCKED (fan paid) (€200.11)");
-    expect(pillText("unlocked", { ...eur, currency: null }, 0)).toBe("BOUGHT —");
+    expect(describeTile(m, { ...eur, was_purchased: false, send_count: 1 }, false)).toBe("video · 42 · locked · sent at €12.50 (1×)");
+    expect(describeTile(m, { ...eur, currency: null }, false)).toBe("video · 42 · UNLOCKED (fan paid) (—)");
   });
 });

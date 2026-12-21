@@ -1,7 +1,7 @@
 import { sortTitle } from "@/components/vault/VaultFolderRail";
 import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 
 import { vaultListsKey } from "@/hooks/useVaultMedia";
@@ -49,7 +49,7 @@ function setup(qc?: QueryClient) {
 async function customizeGammaFirst() {
   fireEvent.click(sortButton());
   fireEvent.click(screen.getByRole("menuitem", { name: "Customize order" }));
-  const row = (name: string) => screen.getByText(name).closest("[role=button]")!;
+  const row = (name: string) => within(screen.getByRole("complementary", { name: "Folders" })).getByText(name).closest("[role=button]")!;
   fireEvent.dragStart(row("Gamma"));
   fireEvent.dragOver(row("Alpha"));
   fireEvent.drop(row("Alpha"));
@@ -163,5 +163,30 @@ describe("VaultFolderRail selected folder sent total", () => {
       expect(el).toHaveTextContent("Sent 9");
       expect(el.closest("[role=button]")).toHaveTextContent("Beta");
     }
+  });
+});
+
+describe("VaultFolderRail layout", () => {
+  it("one scrolling aside: All media with the cached count, a Folders label row, then 📁 rows that never shrink", () => {
+    renderWithProviders(
+      <VaultFolderRail folders={FOLDERS} loading={false} error={false} onRetry={() => {}} selectedId={1}
+        onSelect={() => {}} onChanged={() => {}} onDownloadFolder={() => {}} cachedCount={42}
+        downloadFolderGate={{ reason: "", desktopOnly: false, queues: false }} />,
+      newClient(),
+    );
+    const rail = screen.getByRole("complementary", { name: "Folders" });
+    expect(rail.className).toContain("md:w-56");
+    expect(rail.className).toContain("max-h-44");
+    expect(rail.className).toContain("overflow-y-auto");
+    expect(within(rail).getByRole("button", { name: /All media/ })).toHaveTextContent("42 cached");
+    expect(screen.getByText("Folders")).toHaveClass("uppercase");
+    expect(screen.getByRole("button", { name: "New category" })).toHaveTextContent("+");
+    const rows = FOLDERS.map((f) => within(rail).getByText(f.name).closest("[role=button]")!);
+    for (const r of rows) {
+      expect(r.className).toContain("shrink-0");
+      expect(r.textContent).toContain("📁");
+    }
+    expect(rows[0].className).toContain("bg-accent/10");
+    expect(rows[1].className).not.toContain("bg-accent/10");
   });
 });

@@ -80,7 +80,7 @@ function Step({
 
 const MIRROR_ONLY: ReadonlySet<string> = new Set(["tag", "hashtags", "notes", "price"]);
 
-export default function VaultImportCard() {
+export default function VaultImportCard({ onBusyChange }: { onBusyChange?: (busy: boolean) => void } = {}) {
   const qc = useQueryClient();
   // The PAGE's model; the card is remounted on change (an effect clearing staged files binned them on null -> id).
   const accountId = useVaultAccountId();
@@ -149,7 +149,6 @@ export default function VaultImportCard() {
     if (fileRef.current) fileRef.current.value = "";
   };
   const chosen = chosenOf(pickState);
-
   const barShown = chosen.length > 0;
   const [barTour, setBarTour] = useState<number | null>(null);
   useEffect(() => {
@@ -209,6 +208,12 @@ export default function VaultImportCard() {
       : null;
 
   const locked = running || start.isPending;
+
+  const busy = locked || sending !== null || chosen.length > 0;
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   // Always claim a file drag so a locked drop is refused here, not opened in the tab.
   const onDragOver = (e: DragEvent) => {

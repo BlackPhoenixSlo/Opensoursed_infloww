@@ -6,7 +6,6 @@ import { memo, type KeyboardEvent, type MouseEvent } from "react";
 import { type FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import { SCRUB_FRAMES, type HoverPreviewController, useTileHoverState } from "@/hooks/useHoverPreview";
 import { type ThumbRetry } from "@/hooks/useThumbAutoRefresh";
-import { type VaultMediaStat } from "@/hooks/useVaultMediaStats";
 import { type FanId } from "@/lib/fanId";
 import { fmtDuration } from "@/lib/format";
 import { VAULT_TILE_CSS_PX, mirrorPosterSrc, proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
@@ -17,12 +16,11 @@ import { aiCaptionFor, VaultAiCaptionOverlay } from "./vaultAiCaption";
 import { VaultGifLoop } from "./VaultGifLoop";
 import {
   VAULT_CARD_CHECK, VAULT_CARD_CHECK_UNDER_INFO, VAULT_CARD_FOOT, VAULT_CARD_GIF, VAULT_CARD_GREYED, VAULT_CARD_INFO,
-  VAULT_CARD_TAG, VAULT_CARD_TAGS, VAULT_SHEET,
+  VAULT_CARD_SENT, VAULT_SHEET,
 } from "./vaultPickerSheet";
 import { type usePhotoHover } from "./vaultPickerSelection";
-import { statsLabel } from "./vaultPickerStats";
 import { tilePreview } from "./vaultTilePreview";
-import { describeTile, pillText, resolveStatus, STATUS_DOT_CLASS, STATUS_RING_CLASS } from "./vaultTileStatus";
+import { describeTile, resolveStatus } from "./vaultTileStatus";
 import { gifClipSrc, isDrmOnlyVideo, progressiveVideoSrc, videoPosterFrames } from "@/lib/vaultVideoSrc";
 
 function cardAction(open: () => void, preload?: () => void) {
@@ -77,9 +75,7 @@ export interface VaultPickerTileProps {
   blurCls: string;
   captionOn: boolean;
   fanEntry: FanVaultEntry | undefined;
-  stat: VaultMediaStat | undefined;
   onWall: boolean;
-  wallCents: number;
   hover: HoverPreviewController;
   photoHover: Pick<ReturnType<typeof usePhotoHover>, "start" | "close">;
   firstTileRef?: (el: HTMLButtonElement | null) => void;
@@ -94,7 +90,7 @@ export interface VaultPickerTileProps {
 
 export const VaultPickerTile = memo(function VaultPickerTile({
   m, selected, accountId, fanId, sheetTile, useLocalVault, eager = useLocalVault, blurCls, captionOn,
-  fanEntry, stat, onWall, wallCents, hover, photoHover, firstTileRef,
+  fanEntry, onWall, hover, photoHover, firstTileRef,
   onTileClick, onAttach, onPreview, onDetails, onPreloadDetails, onPreloadPreview, thumbs,
 }: VaultPickerTileProps) {
   const closePhoto = photoHover.close;
@@ -126,6 +122,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
   const status = resolveStatus(fanEntry, onWall);
   // Advisory: card stays selectable; the relay's 409 guards re-sales.
   const greyed = status === "unlocked" || status === "free";
+  const sentHere = fanId != null && !!fanEntry;
   const cap = aiCaptionFor(m);
   const tileButton = (
     <button
@@ -276,42 +273,19 @@ export const VaultPickerTile = memo(function VaultPickerTile({
           🔒
         </span>
       )}
-      {(fanId != null || m.type === "gif" || stat) && (
+      {(sentHere || m.type === "gif") && (
         <div className={VAULT_CARD_FOOT}>
-          {stat && (
-            <span data-testid="vault-card-stats" className={VAULT_CARD_TAG}
-              title="1:1 chat sends (mass sends not counted): fans sent to · fans who unlocked · unlock rate of priced sends">
-              {statsLabel(stat)}
+          {sentHere && (
+            <span
+              {...cardAction(() => onDetails({ media: m, atHistory: true }), onPreloadDetails)}
+              title="Price history"
+              className={VAULT_CARD_SENT}
+            >
+              Sent
             </span>
-          )}
-          {fanId != null && (
-            <>
-              {cap && cap.tags.length > 0 && (
-                <ul aria-label="Tags" className={VAULT_CARD_TAGS}>
-                  {cap.tags.slice(0, 3).map((t) => <li key={t} className={VAULT_CARD_TAG}>{t}</li>)}
-                </ul>
-              )}
-              {/* Notes: the relay stores none, and the AI description is not one. */}
-              <span data-testid="vault-card-notes" />
-            </>
           )}
           {m.type === "gif" && <span className={VAULT_CARD_GIF}>GIF</span>}
         </div>
-      )}
-      {status && (
-        <span
-          {...(fanId != null
-            ? { ...cardAction(() => onDetails({ media: m, atHistory: true }), onPreloadDetails), title: "Price history" }
-            : { "aria-hidden": true })}
-          className={cn(
-            "absolute top-1 left-1 max-w-[calc(100%-2rem)] truncate px-1.5 h-4 rounded-full text-[9px] font-bold leading-4 shadow",
-            STATUS_DOT_CLASS[status],
-            status === "free" ? "text-bg" : "text-white",
-            fanId != null && "cursor-pointer",
-          )}
-        >
-          {pillText(status, fanEntry, wallCents)}
-        </span>
       )}
       {fanId != null && (
         <span
@@ -345,11 +319,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
         "group/tile relative aspect-square rounded-md overflow-hidden bg-bg-elev-1 [content-visibility:auto] [contain-intrinsic-size:auto_160px]",
         sheetTile,
         "border-2 transition-colors",
-        selected
-          ? "border-accent ring-2 ring-accent/40"
-          : status
-          ? STATUS_RING_CLASS[status]
-          : "border-border hover:border-fg-dim/40",
+        selected ? "border-accent ring-2 ring-accent/40" : "border-border hover:border-fg-dim/40",
       )}
     >
       {tileButton}

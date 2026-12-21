@@ -22,7 +22,7 @@ vi.mock("@/lib/relay", async (importOriginal) => {
     relay: {
       ...mod.relay,
       get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(),
-      delete: vi.fn(), uploadFile: vi.fn(),
+      delete: vi.fn(), uploadFile: vi.fn(), uploadForm: vi.fn(),
     },
   };
 });
@@ -57,7 +57,7 @@ vi.mock("@/contexts/ChatterContext", async (importOriginal) => ({
 import VaultProPage from "@/components/growth/VaultProPage";
 import { VaultDownloadHost } from "@/components/vault/VaultDownloadHost";
 import { relay } from "@/lib/relay";
-import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
+import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { copyPlatformName, PLATFORM_KEY, resetPlatformForTests, setPlatform, type Platform } from "@/lib/platform";
 import { renderWithProviders } from "@/test-utils";
 import { DOWNLOAD_OFF, SHARE_MODE_OFF } from "@/components/vault/vaultDownloadReducer";
@@ -136,139 +136,162 @@ afterEach(() => {
   platform.current = "onlyfans";
 });
 
-/** Mount the page and wait for the rail's folders, which only render once a Creator is adopted. */
 async function mount() {
   renderWithProviders(<Page />);
   await waitFor(() => expect(within(rail()).getByText("Folder one")).toBeTruthy());
 }
 
-function extrasButton(): HTMLElement {
-  return screen.getByRole("button", { name: EXTRAS_OVERFLOW_LABEL });
-}
-
-function overflow(): HTMLElement {
-  const open = screen.queryByRole("dialog", { name: EXTRAS_OVERFLOW_LABEL });
-  if (open) return open;
-  fireEvent.click(extrasButton());
-  return screen.getByRole("dialog", { name: EXTRAS_OVERFLOW_LABEL });
-}
-
-function openOptions(combobox: HTMLElement): HTMLElement[] {
-  if (combobox.getAttribute("aria-expanded") !== "true") fireEvent.click(combobox);
-  const list = document.getElementById(combobox.getAttribute("aria-controls") ?? "") as HTMLElement;
-  return within(list).getAllByRole("option");
-}
-
-const creatorSelect = () => screen.getByRole("combobox", { name: "Creator" });
+const tools = () => screen.getByTestId("vault-tools");
+const heading = () => screen.getByRole("heading", { level: 1, name: "Vault Pro" });
+const creatorSelect = () => screen.getByRole("combobox", { name: "Creator" }) as HTMLSelectElement;
+const pickedName = () => creatorSelect().selectedOptions[0]?.textContent ?? "";
 function pickCreator(name: string) {
-  const options = openOptions(creatorSelect());
-  const match = options.find((o) => new RegExp(name).test(o.textContent ?? ""));
-  if (!match) throw new Error(`Creator option not found: ${name}`);
-  fireEvent.click(match);
+  const opt = within(creatorSelect()).getByRole("option", { name }) as HTMLOptionElement;
+  fireEvent.change(creatorSelect(), { target: { value: opt.value } });
+}
+function openTools() {
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
 }
 
 function rail(): HTMLElement {
-  const els = screen.getAllByText("All media");
-  return (els.map((el) => el.closest("[data-rail-desk]")).find(Boolean)
-    ?? els.map((el) => el.closest("aside")).find(Boolean)) as HTMLElement;
+  return screen.getAllByText("All media").map((el) => el.closest("aside")).find(Boolean) as HTMLElement;
 }
 
-describe("Vault Pro header and rail, in the capture's order", () => {
-  it("shows the header items in the capture's order, each label in the capture next to its ID", async () => {
+function railRow(name: string): HTMLElement {
+  return within(rail()).getByText(name).closest("[role=button]") as HTMLElement;
+}
+
+describe("Vault Pro header, tools and rail, grid-first", () => {
+  it("opens on the title, a Creator dropdown, Add media and Tools, then straight into the box", async () => {
     await mount();
-    const bar = screen.getByRole("heading", { level: 1, name: "Vault Pro" }).closest("header") as HTMLElement;
-    const creator = within(bar).getByRole("combobox", { name: "Creator" });
-    const header = [
-      { id: "growth-vault-pro#3", label: "Vault Pro", el: screen.getByRole("heading", { level: 1, name: "Vault Pro" }) },
-      { id: "growth-vault-pro#6", label: "creator selector", el: creator },
-      { id: "growth-vault-pro#7", label: "Learn", el: screen.getByRole("link", { name: "Learn" }) },
-      { id: "growth-vault-pro#10", label: "Add media", el: screen.getByRole("button", { name: "Add media" }) },
-    ];
-    for (const h of header) expectInCapture(h.id, h.label);
-    for (let i = 1; i < header.length; i++) expectBefore(header[i - 1].el, header[i].el);
-    expect(screen.queryByTestId("of-creator-column")).toBeNull();
-    expectBefore(bar, rail());
+    expect(pickedName()).toBe("Creator A");
+    const shell = heading().closest(".max-w-shell") as HTMLElement;
+    expect(shell.className).toContain("mx-auto");
+    const add = screen.getByRole("button", { name: "Add media" });
+    const toolsBtn = screen.getByRole("button", { name: "Tools" });
+    expect(add).toHaveAttribute("aria-expanded", "false");
+    expect(toolsBtn).toHaveAttribute("aria-expanded", "false");
+    expectBefore(heading(), creatorSelect());
+    expectBefore(creatorSelect(), add);
+    expectBefore(add, toolsBtn);
+    expectBefore(toolsBtn, rail());
+    expect(screen.queryByRole("list", { name: "Upload steps" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Collect all" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Learn" })).toBeNull();
   });
 
-  it("lays the header out as a bar with a bottom rule, with the rail and grid flush beneath it (#15, #16)", async () => {
+  it("Add media and Tools each reveal the existing card and tools above the box, and hide them again", async () => {
     await mount();
-    const header = screen.getByRole("heading", { level: 1, name: "Vault Pro" }).closest("header") as HTMLElement;
-    expect(header.className).toContain("border-b");
-    const pane = rail().closest("aside")!.parentElement as HTMLElement;
-    expect(pane.className).not.toMatch(/\brounded|\bborder\b/);
-    expectBefore(header, pane);
-    expect(document.querySelector("details")).toBeNull();
-    expect(header.contains(extrasButton())).toBe(true);
-    expectBefore(extrasButton(), screen.getByRole("button", { name: "Add media" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add media" }));
+    const steps = await screen.findByRole("list", { name: "Upload steps" });
+    expect(screen.getByRole("button", { name: "Add media" })).toHaveAttribute("aria-expanded", "true");
+    expectBefore(steps, rail());
+    openTools();
+    expect(screen.getByRole("button", { name: "Collect all" })).toBeTruthy();
+    expectBefore(tools(), rail());
+    fireEvent.click(screen.getByRole("button", { name: "Add media" }));
+    openTools();
+    expect(screen.queryByRole("list", { name: "Upload steps" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Collect all" })).toBeNull();
   });
 
-  it("drops the long description paragraph, which the capture does not have", async () => {
+  it("keeps a pending Drive-only import and its failure visible", async () => {
+    const base = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation((path: string, ctx?: unknown) =>
+      path.startsWith("/api/of/v2/vault/upload/status")
+        ? Promise.resolve({ running: false, drive_import_configured: true })
+        : base(path, ctx));
+    let fail!: (error: Error) => void;
+    (relay.uploadForm as Mock).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    await mount();
+    const add = screen.getByRole("button", { name: "Add media" });
+    fireEvent.click(add);
+    const drive = await screen.findByText(/Import from Google Drive/, { selector: "summary" });
+    fireEvent.click(drive);
+    fireEvent.change(drive.parentElement!.querySelector("textarea")!, {
+      target: { value: "https://drive.google.com/drive/folders/example" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Start import/ }));
+    await waitFor(() => expect(relay.uploadForm).toHaveBeenCalled());
+    fireEvent.click(add);
+    expect(drive).toBeVisible();
+    fail(new Error("Drive unavailable"));
+    expect(await screen.findByText(/Drive unavailable/)).toBeVisible();
+  });
+
+  it("keeps Add media open while an upload runs", async () => {
+    const base = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation((path: string, ctx?: unknown) =>
+      String(path).startsWith("/api/of/v2/vault/upload/status")
+        ? Promise.resolve({ running: true, total: 3, done: 1 })
+        : base(path, ctx));
+    await mount();
+    expect(await screen.findByRole("list", { name: "Upload steps" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add media" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("puts the rail and the grid in one bordered box of fixed height", async () => {
+    await mount();
+    const box = rail().parentElement as HTMLElement;
+    for (const c of ["rounded-xl", "border", "overflow-hidden", "h-[70vh]", "md:h-[74vh]", "md:flex-row"]) {
+      expect(box.className).toContain(c);
+    }
+    for (const c of ["md:w-56", "max-h-44", "overflow-y-auto", "hidden", "md:block"]) expect(rail().className).toContain(c);
+  });
+
+  it("drops the long description paragraph", async () => {
     await mount();
     expect(screen.queryByText(/Browse and organize/)).toBeNull();
   });
 
-  it("links Learn to the bundle's help article, in a new tab", async () => {
-    await mount();
-    const learn = screen.getByRole("link", { name: "Learn" });
-    expect(learn).toHaveAttribute("href", "https://help.infloww.com/en/articles/9346888-vault-pro");
-    expect(learn).toHaveAttribute("target", "_blank");
-  });
-
-  it("puts the rail before the grid, opening on the sort label, then All media, then the folders", async () => {
+  it("opens the rail on All media, then the Folders row with sort, search and add, then the folders", async () => {
     await mount();
     const r = rail();
+    const all = within(r).getByText("All media");
+    const label = within(r).getByText("Folders");
     const sort = within(r).getByRole("button", { name: "Default" });
     expect(sort.getAttribute("title")).toMatch(/not read back\)$/);
-    const all = within(r).getByText("All media");
     const one = within(r).getByText("Folder one");
     const two = within(r).getByText("Folder two");
-    expectInCapture("growth-vault-pro#20", "Default");
-    expectInCapture("growth-vault-pro#26", "All media");
-    expectBefore(sort, all);
-    expectBefore(all, one);
+    expectBefore(all, label);
+    expectBefore(label, sort);
+    expectBefore(sort, within(r).getByRole("button", { name: "Search" }));
+    expectBefore(within(r).getByRole("button", { name: "New category" }), one);
     expectBefore(one, two);
-    expectBefore(within(r).getByRole("button", { name: "Search" }), all);
-    expectBefore(within(r).getByRole("button", { name: "New category" }), all);
-    expectInCapture("growth-vault-pro#23", "Search");
-    expectInCapture("growth-vault-pro#36", "New category");
-    expectBefore(r, document.querySelector("section input[placeholder^='Search']") as HTMLElement);
+    expect(railRow("Folder one").textContent).toContain("📁");
+    expectBefore(r, screen.getByPlaceholderText("Search media…"));
   });
 
-  it("shows each folder's counts, or the capture's \"empty\" when it has none", async () => {
+  it("shows each folder's counts, or \"empty\" when it has none", async () => {
     await mount();
     expectInCapture("growth-vault-pro#30", "\"empty\" when all are 0");
-    const two = within(rail()).getByText("Folder two").closest("[role=button]") as HTMLElement;
-    expect(within(two).getByText("empty")).toBeTruthy();
-    const one = within(rail()).getByText("Folder one").closest("[role=button]") as HTMLElement;
-    expect(within(one).queryByText("empty")).toBeNull();
-    expect(within(one).getByText("3")).toBeTruthy();
-    expect(within(one).getByText("1")).toBeTruthy();
+    expect(within(railRow("Folder two")).getByText("empty")).toBeTruthy();
+    expect(within(railRow("Folder one")).queryByText("empty")).toBeNull();
+    expect(within(railRow("Folder one")).getByText("3 photos · 1 video")).toBeTruthy();
   });
 
-  it("draws no per-folder statistics line (#33): no read reports them, so no dash placeholders", async () => {
+  it("draws no per-folder statistics line: no read reports them, so no dash placeholders", async () => {
     await mount();
-    expectInCapture("growth-vault-pro#33", "send count");
     for (const name of ["Folder one", "Folder two"]) {
-      const row = within(rail()).getByText(name).closest("[role=button]") as HTMLElement;
+      const row = railRow(name);
       expect(within(row).queryByLabelText("Statistics")).toBeNull();
       expect(row.textContent).not.toContain("—");
     }
   });
 
-  it("shows the whole vault's per-type counts (OF's `all`) on the All media row, no line when the read has none", async () => {
+  it("shows the whole vault's per-type counts (OF's `all`) on the All media row, \"everything\" when the read has none", async () => {
     listsAll = ALL_NO_VIDEO;
     await mount();
     const all = () => within(rail()).getByText("All media").closest("button") as HTMLElement;
-    await waitFor(() => expect(within(all()).getByTitle("photo").textContent).toBe("7"));
-    expect(within(all()).getByTitle("gif").textContent).toBe("2");
-    expect(within(all()).queryByTitle("video")).toBeNull();
+    await waitFor(() => expect(all()).toHaveTextContent("7 photos · 2 GIFs"));
+    expect(all().textContent).not.toContain("video");
     cleanup();
     listsAll = undefined;
     await mount();
-    expect(all().textContent).toBe("All media");
+    expect(all().textContent).toBe("All mediaeverything");
   });
 
-  it("opens the sort popover with the capture's options, in its order", async () => {
+  it("opens the sort popover with its options, in order", async () => {
     await mount();
     fireEvent.click(within(rail()).getByRole("button", { name: "Default" }));
     const menu = screen.getByRole("menu");
@@ -278,14 +301,10 @@ describe("Vault Pro header and rail, in the capture's order", () => {
     expect(items).toEqual(labels);
   });
 
-  it("names the row menu's items as the capture does", async () => {
+  it("names the row menu's items as before", async () => {
     await mount();
-    const one = within(rail()).getByText("Folder one").closest("[role=button]") as HTMLElement;
-    const more = within(one).getByRole("button", { name: "More" });
-    expect(more.textContent).toBe("");
-    expect(more.querySelector("svg")).toHaveAttribute("width", "20");
-    fireEvent.click(more);
-    const items =within(screen.getByRole("menu")).getAllByRole("menuitem").map((el) => el.textContent);
+    fireEvent.click(within(railRow("Folder one")).getByRole("button", { name: "More" }));
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((el) => el.textContent);
     expectInCapture("growth-vault-pro#34", "Rename / Delete");
     expect(items).toEqual(["Rename", "Set price", "Delete", "Download folder"]);
     const dl = within(screen.getByRole("menu")).getByRole("menuitem", { name: "Download folder" });
@@ -298,7 +317,6 @@ describe("Vault Pro header and rail, in the capture's order", () => {
     const calls = relayGet.mock.calls.length;
     fireEvent.click(within(rail()).getByRole("button", { name: "Search" }));
     const input = within(rail()).getByPlaceholderText("Search");
-    expectInCapture("growth-vault-pro#23", "`maxLength:100`");
     expect(input).toHaveAttribute("maxLength", "100");
     fireEvent.change(input, { target: { value: "two" } });
     expect(within(rail()).queryByText("Folder one")).toBeNull();
@@ -307,22 +325,22 @@ describe("Vault Pro header and rail, in the capture's order", () => {
   });
 });
 
-describe("the Extras drawer's full download", () => {
-  const dl = () => within(overflow()).getByTestId("vault-extras-download");
+describe("the tools row's full download", () => {
+  const dl = () => within(tools()).getByTestId("vault-extras-download");
   afterEach(() => {
     delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
     delete (navigator as { canShare?: unknown }).canShare;
   });
 
-  it("is not in the header; first in the drawer, and names the vault or the selected folder", async () => {
+  it("sits inline before Collect all, and names the vault or the selected folder", async () => {
     (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = () => Promise.resolve(null);
     await mount();
-    expect(screen.queryByTestId("vault-extras-download")).toBeNull();
-    expect(screen.queryByText("Download full vault")).toBeNull();
-    expectBefore(dl(), within(overflow()).getByRole("button", { name: "Collect all" }));
+    openTools();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expectBefore(dl(), within(tools()).getByRole("button", { name: "Collect all" }));
     expect(dl()).toHaveTextContent("Download full vault");
     expect(dl()).toBeEnabled();
-    fireEvent.click(within(rail()).getByText("Folder one").closest("[role=button]") as HTMLElement);
+    fireEvent.click(railRow("Folder one"));
     await waitFor(() => expect(dl()).toHaveTextContent("Download full folder"));
     expect(dl()).toBeEnabled();
     fireEvent.click(within(rail()).getByText("All media"));
@@ -332,6 +350,7 @@ describe("the Extras drawer's full download", () => {
   it("is on a phone too, off with the desktop-only reason (share sheet only)", async () => {
     (navigator as { canShare?: unknown }).canShare = () => true;
     await mount();
+    openTools();
     expect(dl()).toBeDisabled();
     expect(dl()).toHaveAttribute("title", SHARE_MODE_OFF);
     expect(dl().closest(".hidden")).toBeNull();
@@ -339,60 +358,52 @@ describe("the Extras drawer's full download", () => {
 
   it("is off with the browser reason where nothing can save", async () => {
     await mount();
+    openTools();
     expect(dl()).toBeDisabled();
     expect(dl()).toHaveAttribute("title", DOWNLOAD_OFF);
   });
 
-  it("while the model accounts are still read, there is no drawer to open (#25)", async () => {
+  it("while the model accounts are still read, there are no tools", async () => {
     relayGet.mockImplementation(() => new Promise(() => {}));
     renderWithProviders(<Page />);
-    await waitFor(() => expect(extrasButton()).toBeDisabled());
-    expect(screen.queryByTestId("vault-extras-download")).toBeNull();
+    expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy();
+    expect(screen.queryByTestId("vault-tools")).toBeNull();
   });
 
-  it("with no Creator, there is no drawer to open", async () => {
+  it("with no Creator, there are no tools", async () => {
     roster = [];
     renderWithProviders(<Page />);
     await screen.findAllByText("No model accounts with a live session.");
-    expect(extrasButton()).toBeDisabled();
-    expect(screen.queryByTestId("vault-extras-download")).toBeNull();
+    expect(screen.queryByTestId("vault-tools")).toBeNull();
   });
 });
 
-describe("Add media", () => {
-  it("reveals the import card over the page, and the back arrow hides it again", async () => {
-    await mount();
-    expect(screen.queryByText(/Import to/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add media" }));
-    const card = await screen.findByText(/Import to/);
-    expect(card).toBeVisible();
-    expect(screen.getByRole("button", { name: "Back" }).getAttribute("title")).toMatch(new RegExp(`^${EXTRA_LABEL}\\n`));
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(card).not.toBeVisible();
-  });
-});
-
-describe("the guided tours (#12, #118, #119)", () => {
+describe("the upload guide (#118, #119)", () => {
   const seen = () => JSON.parse(window.localStorage.getItem("vaultProOnboarding") || "{}");
   const tour = () => screen.queryByRole("dialog", { name: "Guided tour" });
 
-  it("shows the Add media tour once on a first visit with a Creator, and Got it closes it", async () => {
+  it("walks its three steps to Start upload on a first visit with a Creator, once", async () => {
     window.localStorage.clear();
     await mount();
     const t = await screen.findByRole("dialog", { name: "Guided tour" });
-    expectInCapture("growth-vault-pro#12", "Click “+ Add media” to upload one or more media files to the vault");
-    expect(within(t).getByText("Click “+ Add media” to upload one or more media files to the vault")).toBeTruthy();
-    expect(seen()).toEqual({ batchUploadEntry: "1" });
+    expect(screen.getByRole("list", { name: "Upload steps" })).toBeTruthy();
+    expect(seen()).toEqual({ uploadPageStep: "1" });
+    expect(within(t).getByText("First, you’ll need to link a fan account")).toBeTruthy();
+    expect(within(t).getByText(/^Easily start uploading content by linking your fan account\./)).toBeTruthy();
+    fireEvent.click(within(t).getByRole("button", { name: "Next" }));
+    expect(within(t).getByText("Next, choose the media you want to upload")).toBeTruthy();
+    expect(within(t).getByText("You can drag and drop media file(s) here or select them from your computer")).toBeTruthy();
+    fireEvent.click(within(t).getByRole("button", { name: "Next" }));
+    expect(within(t).getByText("Then, add your media details")).toBeTruthy();
     expect(within(t).queryByRole("button", { name: "Next" })).toBeNull();
-    expect(within(t).queryByRole("button", { name: "Skip" })).toBeNull();
-    fireEvent.click(within(t).getByRole("button", { name: "Got it" }));
+    fireEvent.click(within(t).getByRole("button", { name: "Start upload" }));
     expect(tour()).toBeNull();
     cleanup();
     await mount();
     expect(tour()).toBeNull();
   });
 
-  it("shows no tour and marks nothing seen while there is no Creator, as Add media is then off", async () => {
+  it("shows no tour and marks nothing seen while there is no Creator", async () => {
     window.localStorage.clear();
     roster = [];
     renderWithProviders(<Page />);
@@ -401,38 +412,9 @@ describe("the guided tours (#12, #118, #119)", () => {
     expect(seen()).toEqual({});
   });
 
-  it("closes the Add media tour on Add media, then walks the upload guide's three steps to Start upload", async () => {
-    window.localStorage.clear();
-    await mount();
-    await screen.findByRole("dialog", { name: "Guided tour" });
-    fireEvent.click(screen.getByRole("button", { name: "Add media" }));
-    const t = await screen.findByRole("dialog", { name: "Guided tour" });
-    expect(seen()).toEqual({ batchUploadEntry: "1", uploadPageStep: "1" });
-    expectInCapture("growth-vault-pro#118", "First, you’ll need to link a fan account");
-    expect(within(t).getByText("First, you’ll need to link a fan account")).toBeTruthy();
-    expect(within(t).getByText(/^Easily start uploading content by linking your fan account\./)).toBeTruthy();
-    fireEvent.click(within(t).getByRole("button", { name: "Next" }));
-    expectInCapture("growth-vault-pro#118", "Next, choose the media you want to upload");
-    expect(within(t).getByText("Next, choose the media you want to upload")).toBeTruthy();
-    expectInCapture("growth-vault-pro#119", "You can drag and drop media file(s) here or select them from your computer");
-    expect(within(t).getByText("You can drag and drop media file(s) here or select them from your computer")).toBeTruthy();
-    fireEvent.click(within(t).getByRole("button", { name: "Next" }));
-    expectInCapture("growth-vault-pro#118", "Then, add your media details");
-    expect(within(t).getByText("Then, add your media details")).toBeTruthy();
-    expect(within(t).getByText(/^Add all necessary information to your media files/)).toBeTruthy();
-    expect(within(t).queryByRole("button", { name: "Next" })).toBeNull();
-    fireEvent.click(within(t).getByRole("button", { name: "Start upload" }));
-    expect(tour()).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add media" }));
-    expect(tour()).toBeNull();
-  });
-
-  it("lets the upload guide's step markers jump, and Skip, ours and labelled, closes it", async () => {
+  it("lets the step markers jump, and Skip, ours and labelled, closes it without a write", async () => {
     window.localStorage.setItem("vaultProOnboarding", JSON.stringify({ batchUploadEntry: "1" }));
     await mount();
-    expect(tour()).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add media" }));
     const t = await screen.findByRole("dialog", { name: "Guided tour" });
     fireEvent.click(within(t).getByRole("button", { name: "3" }));
     expect(within(t).getByText("Then, add your media details")).toBeTruthy();
@@ -446,14 +428,13 @@ describe("the guided tours (#12, #118, #119)", () => {
   });
 });
 
-describe("the Extras overflow", () => {
-  it("is a header button that opens a drawer holding every named extra, none of which renders outside it", async () => {
+describe("the on-demand tools", () => {
+  it("show every named tool above the box from Tools, outside any dialog", async () => {
     await mount();
-    expect(screen.queryByRole("button", { name: "Collect all" })).toBeNull();
-    expect(extrasButton()).toHaveAttribute("title", EXTRAS_OVERFLOW_LABEL);
-    const box = overflow();
-    expect(within(box).getByRole("heading", { name: EXTRAS_OVERFLOW_LABEL })).toHaveAttribute("title", EXTRA_LABEL);
-    const tools = [
+    expect(screen.queryByRole("button", { name: "Duplicates" })).toBeNull();
+    openTools();
+    const box = tools();
+    const named = [
       screen.getByRole("button", { name: "Collect all" }),
       screen.getByRole("button", { name: /^Describe all/ }),
       screen.getByRole("button", { name: /^Harvest OF/ }),
@@ -461,40 +442,25 @@ describe("the Extras overflow", () => {
       screen.getByRole("button", { name: "Feet pack" }),
       screen.getByRole("button", { name: "Build AI folders" }),
     ];
-    for (const t of tools) expect(box.contains(t)).toBe(true);
-    for (const t of tools) expect(t.closest(".hidden")).toBeNull();
-    fireEvent.click(within(box).getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("dialog", { name: EXTRAS_OVERFLOW_LABEL })).toBeNull();
-    overflow();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: EXTRAS_OVERFLOW_LABEL })).toBeNull();
-    fireEvent.click(extrasButton());
-    fireEvent.click(extrasButton());
-    expect(screen.queryByRole("dialog", { name: EXTRAS_OVERFLOW_LABEL })).toBeNull();
+    for (const t of named) expect(box.contains(t)).toBe(true);
+    for (const t of named) expect(t.closest(".hidden")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expectBefore(box, rail());
   });
 });
 
-describe("the Creator selector", () => {
-  it("is the header dropdown showing the picked Creator, with no left creator column (#6)", async () => {
+describe("the Creator picker", () => {
+  it("is one dropdown listing every Creator, the picked one selected, with no chips", async () => {
     await mount();
     expect(screen.queryByTestId("of-creator-column")).toBeNull();
-    const bar = screen.getByRole("heading", { level: 1, name: "Vault Pro" }).closest("header") as HTMLElement;
-    const select = within(bar).getByRole("combobox", { name: "Creator" });
-    expect(select).toHaveTextContent(/Creator A$/);
-    const options = openOptions(select);
-    expect(options).toHaveLength(2);
-    expect(options[0]).toHaveTextContent(/Creator A$/);
-    expect(options[0]).toHaveAttribute("aria-selected", "true");
-    expect(options[1]).toHaveTextContent(/Creator B$/);
-    expect(screen.queryByText("Account")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Creator A" })).toBeNull();
+    expect([...creatorSelect().options].map((o) => o.textContent)).toEqual(["Creator A", "Creator B"]);
+    expect(creatorSelect().value).toBe(A.id);
+    expect(screen.queryByRole("button", { name: "Creator B" })).toBeNull();
   });
 
   it("remounts the grid and the import card, and the next read carries the new account_id", async () => {
     await mount();
-    fireEvent.click(screen.getByRole("button", { name: "Add media" }));
     const cardBefore = (await screen.findByText(/Import to/)).closest("section");
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     fireEvent.click(within(rail()).getByRole("button", { name: "Search" }));
     expect(within(rail()).getByPlaceholderText("Search")).toBeTruthy();
     const gridBefore = rail();
@@ -502,11 +468,11 @@ describe("the Creator selector", () => {
 
     pickCreator("Creator B");
     await waitFor(() => expect(within(rail()).getByText("Folder one")).toBeTruthy());
-    expect(creatorSelect()).toHaveTextContent(/Creator B$/);
+    expect(pickedName()).toBe("Creator B");
 
     expect(rail()).not.toBe(gridBefore);
     expect(within(rail()).queryByPlaceholderText("Search")).toBeNull();
-    expect(screen.getByText(/Import to/).closest("section")).not.toBe(cardBefore);
+    expect((await screen.findByText(/Import to/)).closest("section")).not.toBe(cardBefore);
 
     await waitFor(() => {
       const calls = relayGet.mock.calls.map(([p, ctx]) => ({ p: String(p), acc: ctx?.accountId }));
@@ -521,28 +487,27 @@ describe("the Creator selector", () => {
     dlRun.calls.length = 0;
     dlRun.sink = "folder";
     await mount();
-    fireEvent.click(within(overflow()).getByTestId("vault-extras-download"));
-    expect(screen.queryByRole("dialog", { name: EXTRAS_OVERFLOW_LABEL })).toBeNull();
+    openTools();
+    fireEvent.click(within(tools()).getByTestId("vault-extras-download"));
     await waitFor(() => expect(dlRun.calls).toHaveLength(1));
     expect(dlRun.calls[0].a.accountId).toBe(A.id);
     expect(screen.getByRole("region", { name: "Vault download" })).toHaveTextContent("Creator A: whole vault");
 
     pickCreator("Creator B");
-    await waitFor(() => expect(creatorSelect()).toHaveTextContent(/Creator B$/));
+    await waitFor(() => expect(pickedName()).toBe("Creator B"));
     await waitFor(() => expect(within(rail()).getByText("Folder one")).toBeTruthy());
 
     expect(dlRun.calls[0].signal.aborted).toBe(false);
     expect(screen.getByRole("region", { name: "Vault download" })).toHaveTextContent("Creator A: whole vault");
-    const add = within(overflow()).getByTestId("vault-extras-download");
+    const add = await within(await screen.findByTestId("vault-tools")).findByTestId("vault-extras-download");
     expect(add).toHaveTextContent("Add full vault to queue");
     expect(add).toBeEnabled();
     fireEvent.click(add);
-    expect(screen.queryByRole("dialog", { name: EXTRAS_OVERFLOW_LABEL })).toBeNull();
     const card = screen.getByRole("region", { name: "Vault download" });
     await waitFor(() => expect(card).toHaveAttribute("data-queued", "1"));
     expect(card).toHaveTextContent("Creator B: whole vault");
     expect(dlRun.calls).toHaveLength(1);
-    fireEvent.click(within(overflow()).getByTestId("vault-extras-download"));
+    fireEvent.click(within(tools()).getByTestId("vault-extras-download"));
     expect(card).toHaveAttribute("data-queued", "1");
   });
 
@@ -552,54 +517,51 @@ describe("the Creator selector", () => {
     roster = [{ ...A, has_session: false }, B];
     await act(async () => { await queryClient.invalidateQueries({ queryKey: ["accounts"] }); });
     expect(await screen.findByText(/session has dropped/)).toBeTruthy();
-    expect(creatorSelect()).toHaveTextContent(/Creator A$/);
+    expect(pickedName()).toBe("Creator A");
+    expect([...creatorSelect().options].map((o) => o.textContent)).toEqual(["Creator A", "Creator B"]);
     expect(within(rail()).getByText("Folder one")).toBeTruthy();
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     for (const m of [relayPost, relayPut, relayPatch, relayDelete]) expect(m).not.toHaveBeenCalled();
   });
 
-  it("with no session at all draws the empty frame, offers no Add media and writes nothing", async () => {
+  it("with no session at all draws the empty frame, offers no import or tools and writes nothing", async () => {
     roster = [];
     renderWithProviders(<Page />);
     const line = await screen.findByText("No model accounts with a live session.");
     expect(line).toHaveAttribute("title", EXTRA_LABEL);
-    expect(line.closest("div")?.querySelector("[data-empty-art='creator']")).toBeTruthy();
     const r = rail();
-    expect(within(r).getByText("Default")).toBeTruthy();
     expect(within(r).getByText("empty")).toBeTruthy();
-    expect(within(r).getByRole("button", { name: "Search" })).toBeDisabled();
-    const search = screen.getByPlaceholderText("Search media by PPV caption");
+    expect(within(r).getByText("Folders")).toBeTruthy();
+    const search = screen.getByPlaceholderText("Search media…");
     expect(search).toBeDisabled();
     expectBefore(r, search);
     expectBefore(search, line);
-    expect(screen.getByRole("combobox", { name: "Search type" })).toBeDisabled();
-    for (const l of ["Recent", "All", "Photo", "Refresh", "Grid view", "Table view", "Select"]) {
+    expect(screen.getByRole("combobox", { name: "Sort" })).toBeDisabled();
+    for (const l of ["All", "Photo", "Refresh", "Grid view", "Table view", "Select"]) {
       expect(screen.getByRole("button", { name: l })).toBeDisabled();
     }
-    expect(screen.queryByTestId("of-creator-column")).toBeNull();
-    expect(screen.queryByRole("combobox", { name: "Creator" })).toBeNull();
-    expect(extrasButton()).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Add media" })).toBeDisabled();
+    expect(screen.queryByText(/Import to/)).toBeNull();
+    expect(screen.queryByTestId("vault-tools")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add media" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tools" })).toBeNull();
     for (const m of [relayPost, relayPut, relayPatch, relayDelete]) expect(m).not.toHaveBeenCalled();
   });
 });
 
 describe("the page's loading state", () => {
-  it("is the capture's spinner (#13), not a line of text", async () => {
+  it("is a status line while the models load", async () => {
     relayGet.mockImplementation(() => new Promise(() => {}));
     renderWithProviders(<Page />);
-    expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy();
-    expect(screen.queryByText("Loading models…")).toBeNull();
+    expect(screen.getByRole("status", { name: "Loading" })).toHaveTextContent("Loading models…");
   });
 });
 
 describe("folder writes reach the same Vault routes as before", () => {
-  it("creates a folder from the rail's add icon, through the capture's New category modal", async () => {
+  it("creates a folder from the rail's + button, through the New category modal", async () => {
     await mount();
     fireEvent.click(within(rail()).getByRole("button", { name: "New category" }));
     const dlg = screen.getByRole("dialog", { name: "New category" });
     expectInCapture("growth-vault-pro#36", "\"Enter category name\"");
-    expectInCapture("growth-vault-pro#36", "`maxLength:64`");
     const input = within(dlg).getByLabelText("Category");
     expect(input).toHaveAttribute("placeholder", "Enter category name");
     expect(input).toHaveAttribute("maxLength", "64");
@@ -612,29 +574,33 @@ describe("folder writes reach the same Vault routes as before", () => {
     ));
   });
 
-  it("on a phone the folders are one select with their counts; the picked folder gets its menu", async () => {
+  it("on a phone a Folder dropdown picks All media or a folder; Manage folders shows the rail with every row's menu", async () => {
     await mount();
-    const pick = screen.getByRole("combobox", { name: "Folder" }) as HTMLSelectElement;
-    await waitFor(() => expect([...pick.options].map((o) => o.textContent)).toEqual([
-      "All media · 7 photos · 5 videos · 1 audio · 2 GIFs", "Folder one · 3 photos · 1 video", "Folder two · empty",
-    ]));
-    // All media is no folder: nothing to rename.
-    expect(screen.queryByRole("button", { name: "Folder actions" })).toBeNull();
-    fireEvent.change(pick, { target: { value: "11" } });
-    // The rail's selected row follows the select: one selection, two views of it.
-    await waitFor(() => expect(pick.value).toBe("11"));
-    fireEvent.click(screen.getByRole("button", { name: "Folder actions" }));
+    const folder = screen.getByRole("combobox", { name: "Folder" }) as HTMLSelectElement;
+    expect(folder.closest(".md\\:hidden")).toBeTruthy();
+    expect([...folder.options].map((o) => o.textContent)).toEqual(["All media", "Folder one", "Folder two"]);
+    fireEvent.change(folder, { target: { value: "11" } });
+    await waitFor(() => expect(within(grid()).getByText("Folder one")).toBeTruthy());
+    fireEvent.change(folder, { target: { value: "" } });
+    await waitFor(() => expect(within(grid()).getByText("All media")).toBeTruthy());
+    const manage = screen.getByRole("button", { name: "Manage folders" });
+    expect(manage).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(manage);
+    expect(manage).toHaveAttribute("aria-expanded", "true");
+    expect(rail().className).not.toContain("hidden");
+    const more = within(railRow("Folder one")).getByRole("button", { name: "More" });
+    expect((more.closest("span.shrink-0") as HTMLElement).className).toContain("opacity-100 md:opacity-0");
+    for (const row of rail().querySelectorAll("div[role=button]")) expect(row.className).toContain("shrink-0");
+    fireEvent.click(more);
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
     expect(within(screen.getByRole("dialog", { name: "Rename category" })).getByLabelText("Category")).toHaveValue("Folder one");
   });
 
   it("renames a folder from its row menu, through the Rename category modal", async () => {
     await mount();
-    const one = within(rail()).getByText("Folder one").closest("[role=button]") as HTMLElement;
-    fireEvent.click(within(one).getByRole("button", { name: "More" }));
+    fireEvent.click(within(railRow("Folder one")).getByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
     const dlg = screen.getByRole("dialog", { name: "Rename category" });
-    expectInCapture("growth-vault-pro#36", "\"Rename category\"");
     const input = within(dlg).getByLabelText("Category");
     expect(input).toHaveValue("Folder one");
     expect(within(dlg).getByRole("button", { name: "Save" })).toBeDisabled();
@@ -649,8 +615,7 @@ describe("folder writes reach the same Vault routes as before", () => {
 
   it("deletes a folder from its row menu, through the Delete category modal, and never removes its media", async () => {
     await mount();
-    const one = within(rail()).getByText("Folder one").closest("[role=button]") as HTMLElement;
-    fireEvent.click(within(one).getByRole("button", { name: "More" }));
+    fireEvent.click(within(railRow("Folder one")).getByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     const dlg = screen.getByRole("dialog", { name: "Delete category" });
     expectInCapture("growth-vault-pro#37", "This will permanently remove the category from the vault.");
@@ -666,20 +631,19 @@ describe("folder writes reach the same Vault routes as before", () => {
 
   it("offers no media box for an empty folder", async () => {
     await mount();
-    const two = within(rail()).getByText("Folder two").closest("[role=button]") as HTMLElement;
-    fireEvent.click(within(two).getByRole("button", { name: "More" }));
+    fireEvent.click(within(railRow("Folder two")).getByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     const dlg = screen.getByRole("dialog", { name: "Delete category" });
     expect(within(dlg).queryByRole("checkbox")).toBeNull();
   });
 
-  it("reorders folders by drag after Customize order, writing the custom order on the check", async () => {
+  it("reorders folders by drag after Customize order, writing the custom order on Done", async () => {
     await mount();
     fireEvent.click(within(rail()).getByRole("button", { name: "Default" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Customize order" }));
-    expect(within(rail()).getByText("Customize order")).toBeTruthy();
-    const one = within(rail()).getByText("Folder one").closest("[role=button]") as HTMLElement;
-    const two = within(rail()).getByText("Folder two").closest("[role=button]") as HTMLElement;
+    expect(within(rail()).getByText("Drag folders to reorder")).toBeTruthy();
+    const one = railRow("Folder one");
+    const two = railRow("Folder two");
     fireEvent.dragStart(two);
     fireEvent.dragOver(one);
     fireEvent.drop(one);
@@ -694,12 +658,18 @@ describe("folder writes reach the same Vault routes as before", () => {
     expect(await within(rail()).findByRole("button", { name: "Custom" })).toBeTruthy();
   });
 
-  it("drops a dragged order on the Customize order close, writing nothing", async () => {
+  it("starts the same Customize order from the rail's ⇅ button", async () => {
+    await mount();
+    fireEvent.click(within(rail()).getByRole("button", { name: "⇅" }));
+    expect(within(rail()).getByText("Drag folders to reorder")).toBeTruthy();
+  });
+
+  it("drops a dragged order on Cancel, writing nothing", async () => {
     await mount();
     fireEvent.click(within(rail()).getByRole("button", { name: "Default" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Customize order" }));
-    const one = within(rail()).getByText("Folder one").closest("[role=button]") as HTMLElement;
-    const two = within(rail()).getByText("Folder two").closest("[role=button]") as HTMLElement;
+    const one = railRow("Folder one");
+    const two = railRow("Folder two");
     fireEvent.dragStart(two);
     fireEvent.dragOver(one);
     fireEvent.drop(one);
@@ -723,7 +693,7 @@ describe("folder writes reach the same Vault routes as before", () => {
 });
 
 describe("the flags review banner", () => {
-  it("appears inside the Extras overflow when a describe sweep ends with items worth a look", async () => {
+  it("appears in the tools when a describe sweep ends with items worth a look", async () => {
     let sweep: Record<string, unknown> = { running: false };
     const base = relayGet.getMockImplementation()!;
     relayGet.mockImplementation((path: string, ctx?: unknown) => {
@@ -739,27 +709,28 @@ describe("the flags review banner", () => {
     });
     const { queryClient } = renderWithProviders(<Page />);
     await waitFor(() => expect(within(rail()).getByText("Folder one")).toBeTruthy());
+    openTools();
 
-    const describe = await within(overflow()).findByRole("button", { name: /^Describe all/ });
+    const describe = await within(tools()).findByRole("button", { name: /^Describe all/ });
     await waitFor(() => expect(describe).toBeEnabled());
     fireEvent.click(describe);
     await waitFor(() => expect(relayPost).toHaveBeenCalledWith(
       "/admin/vault-ai/describe-all", expect.objectContaining({ account_id: A.id }), { accountId: A.id },
     ));
-    await within(overflow()).findByRole("button", { name: /^Describing/ });
+    await within(tools()).findByRole("button", { name: /^Describing/ });
 
     sweep = { running: false, progress: { done: 5, total: 5, needs_review: 2 } };
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: ["vault-sweep", "describe-all", A.id] });
     });
     const check = await screen.findByRole("button", { name: "Check them" });
-    expect(overflow()).toContainElement(check);
+    expect(tools()).toContainElement(check);
   });
 });
 
 
 function grid(): HTMLElement {
-  return screen.getByPlaceholderText(/^Search media by/).closest("section") as HTMLElement;
+  return screen.getByPlaceholderText("Search media…").closest("section") as HTMLElement;
 }
 
 function mediaReads(): URLSearchParams[] {
@@ -787,74 +758,49 @@ async function mountWithMedia() {
   await waitFor(() => expect(within(grid()).getAllByTitle(/^#50[12] /)).toHaveLength(2));
 }
 
-describe("the toolbar, in the capture's order", () => {
-  it("shows the search, the sort box, the media tabs and the tools in order, each label in the capture next to its ID", async () => {
+const sortSelect = () => within(grid()).getByRole("combobox", { name: "Sort" }) as HTMLSelectElement;
+
+describe("the section header", () => {
+  it("shows the folder title, the search, the sort select, the type pills and the tools in order", async () => {
     await mount();
     const g = grid();
-    const searchType = within(g).getByRole("combobox", { name: "Search type" });
-    expect(searchType).toHaveTextContent("Caption");
-    const options = openOptions(searchType).map((o) => o.textContent);
-    expect(options).toEqual(["Caption"]);
-    expectInCapture("growth-vault-pro#41", "\"Caption\"");
-    fireEvent.click(searchType);
-
-    const input = within(g).getByPlaceholderText("Search media by PPV caption");
-    expectInCapture("growth-vault-pro#43", "\"Search media by \"");
-    expectInCapture("growth-vault-pro#43", "\"PPV caption\"");
-    expectInCapture("growth-vault-pro#43", "`maxLength:100`");
+    const title = within(g).getByText("All media");
+    expect(title.className).toContain("uppercase");
+    const input = within(g).getByPlaceholderText("Search media…");
     expect(input).toHaveAttribute("maxLength", "100");
-
-    const sortBox = within(g).getByRole("button", { name: "Recent" });
-    expectInCapture("growth-vault-pro#48", "\"Recent\" at first");
-
-    const mediaLabel = within(g).getByText("Media:");
-    expectInCapture("growth-vault-pro#55", "Media:");
-    const chips = ["All", "Photo", "Video", "GIF", "Audio"].map((l) => {
-      expectInCapture("growth-vault-pro#57", `"${l}"`);
-      return within(g).getByRole("button", { name: l });
-    });
-
-    const tools = [
-      { id: "growth-vault-pro#64", label: "Refresh" },
-      { id: "growth-vault-pro#65", label: "Select all" },
-      { id: "growth-vault-pro#67", label: "Grid view" },
-      { id: "growth-vault-pro#67", label: "Table view" },
-    ].map((t) => {
-      expectInCapture(t.id, t.label);
-      return within(g).getByRole("button", { name: t.label });
-    });
-
-    const order = [searchType, input, sortBox, mediaLabel, ...chips, ...tools];
+    expect([...sortSelect().options].map((o) => o.textContent)).toEqual(["Newest", "Oldest"]);
+    const pills = ["All", "Photo", "Video", "GIF", "Audio"].map((l) => within(g).getByRole("button", { name: l }));
+    expect(pills[0]).toHaveAttribute("aria-pressed", "true");
+    const toolButtons = ["Refresh", "Select all", "Grid view", "Table view"].map((l) => within(g).getByRole("button", { name: l }));
+    const order = [title, input, sortSelect(), ...pills, ...toolButtons];
     for (let i = 1; i < order.length; i++) expectBefore(order[i - 1], order[i]);
-    expectBefore(rail(), searchType);
+    expectBefore(rail(), input);
+    expect(within(g).queryByRole("combobox", { name: "Search type" })).toBeNull();
+    expect(within(g).queryByText("Media:")).toBeNull();
   });
 
-  it("opens the sort popover with the backed options in order", async () => {
+  it("names the picked folder in the title", async () => {
     await mount();
-    fireEvent.click(within(grid()).getByRole("button", { name: "Recent" }));
-    const menu = screen.getByRole("menu");
-    const labels = [
-      ["growth-vault-pro#50", "All time"],
-      ["growth-vault-pro#51", "Recent"],
-      ["growth-vault-pro#52", "Ascending"], ["growth-vault-pro#52", "Descending"],
-    ];
-    for (const [id, l] of labels) expectInCapture(id, l);
-    const items = Array.from(menu.querySelectorAll("[role^=menuitem]")).map((el) => el.textContent);
-    expect(items).toEqual(labels.map(([, l]) => l));
-    for (const l of ["All time", "Recent", "Descending"]) {
-      expect(within(menu).getByRole("menuitemradio", { name: l })).toHaveAttribute("aria-checked", "true");
-    }
+    fireEvent.click(railRow("Folder one"));
+    await waitFor(() => expect(within(grid()).getByText("Folder one")).toBeTruthy());
   });
 
-  it("shows \"No data\" for an empty grid, as the capture does", async () => {
+  it("says \"No media here.\" for an empty grid", async () => {
     await mount();
-    expectInCapture("growth-vault-pro#71", "No data");
-    expect(await within(grid()).findByText("No data")).toBeTruthy();
+    expect(await within(grid()).findByText("No media here.")).toBeTruthy();
+  });
+
+  it("lays the grid out in 3 to 5 columns", async () => {
+    await mountWithMedia();
+    const tile = within(grid()).getAllByTitle(/^#501 /)[0];
+    const cols = tile.closest(".grid") as HTMLElement;
+    for (const c of ["grid-cols-3", "md:grid-cols-4", "lg:grid-cols-5", "gap-2"]) expect(cols.className).toContain(c);
+    expect(cols.className).not.toContain("grid-cols-2");
   });
 });
 
 describe("the wired toolbar controls call the reads they used before", () => {
-  it("each type chip calls the media read with the matching type", async () => {
+  it("each type pill calls the media read with the matching type", async () => {
     await mount();
     await waitFor(() => expect(mediaReads().length).toBeGreaterThan(0));
     expect(mediaReads()[0].get("type")).toBe("all");
@@ -867,8 +813,7 @@ describe("the wired toolbar controls call the reads they used before", () => {
 
   it("search calls the media read with its query, at 3 characters or more", async () => {
     await mount();
-    const input = within(grid()).getByPlaceholderText("Search media by PPV caption");
-    expectInCapture("growth-vault-pro#44", "`>=3`");
+    const input = within(grid()).getByPlaceholderText("Search media…");
     fireEvent.change(input, { target: { value: "ab" } });
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(mediaReads().some((q) => q.has("query"))).toBe(false);
@@ -876,19 +821,15 @@ describe("the wired toolbar controls call the reads they used before", () => {
     await waitFor(() => expect(mediaReads().at(-1)?.get("query")).toBe("abc"));
   });
 
-  it("Ascending and Descending call the media read with the direction; Recent is the read's own order", async () => {
+  it("Oldest and Newest call the media read with the direction", async () => {
     await mount();
     await waitFor(() => expect(mediaReads().length).toBeGreaterThan(0));
     expect(mediaReads()[0].get("sort")).toBe("desc");
-    fireEvent.click(within(grid()).getByRole("button", { name: "Recent" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Ascending" }));
+    fireEvent.change(sortSelect(), { target: { value: "oldest" } });
     await waitFor(() => expect(mediaReads().at(-1)?.get("sort")).toBe("asc"));
-    const box = within(grid()).getByRole("button", { name: "Recent" });
-    expect(box).toHaveAttribute("title", "Ascending");
     fireEvent.click(within(grid()).getByRole("button", { name: "Photo" }));
     await waitFor(() => expect(mediaReads().at(-1)?.toString()).toContain("type=photo&sort=asc"));
-    fireEvent.click(box);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Descending" }));
+    fireEvent.change(sortSelect(), { target: { value: "newest" } });
     await waitFor(() => expect(mediaReads().at(-1)?.toString()).toContain("type=photo&sort=desc"));
   });
 
@@ -900,10 +841,9 @@ describe("the wired toolbar controls call the reads they used before", () => {
     await waitFor(() => expect(mediaReads().length).toBeGreaterThan(n));
   });
 
-  it("disables a type chip whose count in the chosen folder is 0", async () => {
+  it("disables a type pill whose count in the chosen folder is 0", async () => {
     listsAll = ALL_NO_VIDEO;
     await mount();
-    expectInCapture("growth-vault-pro#58", "a type with no files is disabled");
     await waitFor(() => expect(within(grid()).getByRole("button", { name: "Video" })).toBeDisabled());
     expect(within(grid()).getByRole("button", { name: "Audio" })).toBeDisabled();
     expect(within(grid()).getByRole("button", { name: "Photo" })).toBeEnabled();
@@ -918,17 +858,17 @@ describe("the wired toolbar controls call the reads they used before", () => {
     expect(within(grid()).getByRole("button", { name: "GIF" })).toBeEnabled();
   });
 
-  it("Select all selects every loaded file and opens the capture's selection bar, whose move adds them to a folder", async () => {
+  it("Select all selects every loaded file and opens the selection bar above the box, whose move adds them to a folder", async () => {
     await mountWithMedia();
     fireEvent.click(within(grid()).getByRole("button", { name: "Select all" }));
-    expectInCapture("growth-vault-pro#74", "\"Selected\" and the count");
-    expectInCapture("growth-vault-pro#77", "Add to category");
-    const move = within(grid()).getByRole("button", { name: "Add to category" });
+    const move = await screen.findByRole("button", { name: "Add to category" });
     const bar = move.parentElement as HTMLElement;
-    const selected = within(bar).getByText("Selected");
-    expect(selected.nextElementSibling?.textContent).toBe("2");
-    expectBefore(selected, move);
+    expect(bar.className).toContain("border-accent/40");
+    const count = within(bar).getByTestId("selection-count");
+    expect(count).toHaveTextContent("2 selected");
+    expectBefore(count, move);
     expectBefore(move, within(bar).getByRole("button", { name: "Delete" }));
+    expectBefore(bar, rail());
     fireEvent.click(move);
     const modal = screen.getByRole("dialog", { name: "Add to category" });
     const rows = within(modal).getAllByRole("button", { name: /^Folder/ }).map((b) => b.textContent);
@@ -942,8 +882,8 @@ describe("the wired toolbar controls call the reads they used before", () => {
   });
 });
 
-describe("Not wired toolbar controls", () => {
-  it("keeps Delete disabled in the selection bar and switches cleanly to Table view", async () => {
+describe("the view switch and the selection bar's Delete", () => {
+  it("switches cleanly to Table view and removes the selection from the vault", async () => {
     await mountWithMedia();
     const g = grid();
     fireEvent.click(within(g).getByRole("button", { name: "Table view" }));
@@ -951,9 +891,8 @@ describe("Not wired toolbar controls", () => {
     fireEvent.click(within(g).getByRole("button", { name: "Grid view" }));
     expect(within(g).queryByRole("table", { name: "Vault media" })).toBeNull();
     fireEvent.click(within(g).getByRole("button", { name: "Select all" }));
-    const del = within(g).getByRole("button", { name: "Delete" });
+    const del = await screen.findByRole("button", { name: "Delete" });
     expect(del).toBeEnabled();
-    expect(del).not.toHaveAttribute("title", "not wired");
     const confirmMock = vi.fn(() => true);
     vi.stubGlobal("confirm", confirmMock);
     relayPost.mockResolvedValue({});
@@ -966,9 +905,8 @@ describe("Not wired toolbar controls", () => {
     ));
   });
 
-  it("omits the unbacked video length picker on the Video tab", async () => {
+  it("has no video length picker on the Video tab", async () => {
     await mount();
-    expect(within(grid()).queryByText("Video length:")).toBeNull();
     fireEvent.click(within(grid()).getByRole("button", { name: "Video" }));
     expect(within(grid()).queryByText("Video length:")).toBeNull();
     expect(within(grid()).queryByRole("combobox", { name: "Video length" })).toBeNull();
@@ -980,11 +918,11 @@ describe("the toolbar's Inflowwww extras", () => {
     await mountWithMedia();
     const g = grid();
     expect(within(g).getByRole("button", { name: "Select" })).toHaveAttribute("title", EXTRA_LABEL);
-    expect(within(g).getByPlaceholderText("Search media by PPV caption").getAttribute("title")).toMatch(new RegExp(`^${EXTRA_LABEL}\\n`));
+    expect(within(g).getByPlaceholderText("Search media…").getAttribute("title")).toMatch(new RegExp(`^${EXTRA_LABEL}\\n`));
     expect(within(g).getByText("2 shown")).toHaveAttribute("title", EXTRA_LABEL);
     fireEvent.click(within(g).getByRole("button", { name: "Select all" }));
-    for (const name of ["New OF folder with these", "Describe selected", "Clear"]) {
-      expect(within(g).getByRole("button", { name }).getAttribute("title")).toMatch(new RegExp(`^${EXTRA_LABEL}`));
+    for (const name of ["+ New OF folder with these", "Describe selected", "Clear"]) {
+      expect((await screen.findByRole("button", { name })).getAttribute("title")).toMatch(new RegExp(`^${EXTRA_LABEL}`));
     }
     fireEvent.click(within(rail()).getByText("Folder one"));
     const boxes = await within(grid()).findAllByPlaceholderText("#");
@@ -995,7 +933,7 @@ describe("the toolbar's Inflowwww extras", () => {
 
 describe("Vault pro on a Fansly Creator", () => {
   it.each([["onlyfans", true], ["fansly", false]] as const)(
-    "%s: Delete in the selection bar, Duplicates in Extras and Remove from vault in the viewer shown: %s",
+    "%s: Delete in the selection bar, Duplicates in the tools and Remove from vault in the viewer shown: %s",
     async (p, shown) => {
       platform.current = p;
       await mountWithMedia();
@@ -1006,9 +944,10 @@ describe("Vault pro on a Fansly Creator", () => {
       fireEvent.keyDown(document, { key: "Escape" });
 
       fireEvent.click(within(grid()).getByRole("button", { name: "Select all" }));
-      const bar = within(grid()).getByRole("button", { name: "Add to category" }).parentElement as HTMLElement;
+      const bar = (await screen.findByRole("button", { name: "Add to category" })).parentElement as HTMLElement;
       expect(!!within(bar).queryByRole("button", { name: "Delete" })).toBe(shown);
-      expect(!!within(overflow()).queryByRole("button", { name: "Duplicates" })).toBe(shown);
+      openTools();
+      expect(!!within(tools()).queryByRole("button", { name: "Duplicates" })).toBe(shown);
     },
   );
 });
@@ -1017,7 +956,6 @@ describe("Vault pro lists the picked Platform's Creators", () => {
   const vaultReads = () => relayGet.mock.calls
     .filter(([p]) => String(p).startsWith("/api/of/v2/vault/lists"))
     .map(([, ctx]) => (ctx as { accountId?: string } | undefined)?.accountId);
-  const names = () => openOptions(creatorSelect()).map((o) => o.textContent ?? "");
   afterEach(() => {
     window.localStorage.removeItem(PLATFORM_KEY);
     resetPlatformForTests();
@@ -1029,8 +967,9 @@ describe("Vault pro lists the picked Platform's Creators", () => {
     window.localStorage.setItem(PLATFORM_KEY, "fanvue");
     resetPlatformForTests();
     await mount();
-    expect(creatorSelect()).toHaveTextContent(/Fanvue Fiona$/);
-    expect(names().some((n) => /Creator A|Creator B/.test(n))).toBe(false);
+    expect(pickedName()).toBe("Fanvue Fiona");
+    expect(screen.queryByRole("option", { name: "Creator A" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Creator B" })).toBeNull();
     expect(new Set(vaultReads())).toEqual(new Set([FV.id]));
     expect(screen.queryByText(/session has dropped/)).toBeNull();
   });
@@ -1038,11 +977,11 @@ describe("Vault pro lists the picked Platform's Creators", () => {
   it("in OnlyFans mode the Fanvue Creator is not listed; switching to Fanvue re-picks it instead of calling the OnlyFans pick lost", async () => {
     roster = [A, B, FV];
     await mount();
-    expect(creatorSelect()).toHaveTextContent(/Creator A$/);
-    expect(names().some((n) => n.includes("Fanvue Fiona"))).toBe(false);
+    expect(pickedName()).toBe("Creator A");
+    expect(screen.queryByRole("option", { name: "Fanvue Fiona" })).toBeNull();
     relayGet.mockClear();
     act(() => setPlatform("fanvue"));
-    await waitFor(() => expect(creatorSelect()).toHaveTextContent(/Fanvue Fiona$/));
+    await waitFor(() => expect(pickedName()).toBe("Fanvue Fiona"));
     await waitFor(() => expect(vaultReads()).toContain(FV.id));
     expect(vaultReads()).not.toContain(A.id);
     expect(screen.queryByText(/session has dropped/)).toBeNull();
@@ -1060,8 +999,8 @@ describe("Vault pro lists the picked Platform's Creators", () => {
   });
 });
 
-describe("Vault Pro media stats strip", () => {
-  it("fetches media-stats for the active creator and renders Sent / Unlock % on tiles that have sends", async () => {
+describe("Vault Pro grid with media stats", () => {
+  it("fetches media-stats for the active creator but keeps grid tiles clean", async () => {
     vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
     const base = relayGet.getMockImplementation()!;
     relayGet.mockImplementation((path: string, ctx?: unknown) => {
@@ -1079,17 +1018,16 @@ describe("Vault Pro media stats strip", () => {
     });
     await mount();
     await waitFor(() => expect(within(grid()).getAllByTitle(/^#50[12] /)).toHaveLength(2));
-    const strip = await within(grid()).findByTestId("vault-tile-stats");
-    expect(strip).toHaveTextContent("Sent 9");
-    expect(strip).toHaveTextContent("50%");
-    expect(within(grid()).getAllByTestId("vault-tile-stats")).toHaveLength(1);
+    await waitFor(() => expect(relayGet.mock.calls.some(([p]) => String(p).startsWith("/admin/vault/media-stats"))).toBe(true));
+    expect(within(grid()).queryAllByTestId("vault-tile-stats")).toEqual([]);
+    expect(grid()).not.toHaveTextContent("Sent 9");
   });
 });
 
 describe("Vault Pro copy names the Creator's platform", () => {
   it.each<[string, (p: string) => string, Platform, string]>([
-    ["session dropped", (p) => sessionDroppedText("Ava", p), "onlyfans", "Ava's OnlyFans session has dropped — nothing on this page can load until it is re-captured. Pick another model at the top to keep working."],
-    ["session dropped", (p) => sessionDroppedText("Ava", p), "privacy", "Ava's privacy.com.br session has dropped — nothing on this page can load until it is re-captured. Pick another model at the top to keep working."],
+    ["session dropped", (p) => sessionDroppedText("Ava", p), "onlyfans", "Ava's OnlyFans session has dropped — nothing on this page can load until it is re-captured. Pick another model above to keep working."],
+    ["session dropped", (p) => sessionDroppedText("Ava", p), "privacy", "Ava's privacy.com.br session has dropped — nothing on this page can load until it is re-captured. Pick another model above to keep working."],
   ])("%s on %s", (_name, text, p, want) => {
     expect(text(copyPlatformName(p))).toBe(want);
   });
