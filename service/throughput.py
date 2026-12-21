@@ -94,8 +94,10 @@ def _add(kind: str, grp: str, status: int | None, ms: float | None) -> None:
 
 
 def inbound(path: str | None, status: int, ms: float | None) -> None:
+    import relay_leader
     try:
-        _add("in", group(path), status, ms)
+        if not relay_leader.idle():
+            _add("in", group(path), status, ms)
     except Exception:  # noqa: BLE001 — stats must never fail a request
         pass
 

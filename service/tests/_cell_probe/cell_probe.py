@@ -99,7 +99,7 @@ def startup(server):
 def registered_jobs(server) -> set[str]:
     import inspect
 
-    boot = (startup(server), server._boot_always, server._boot_recover, server._boot_leader)
+    boot = (startup(server), server._boot_always, server._boot_db, server._boot_recover, server._boot_leader)
     src = "".join(map(inspect.getsource, boot))
     direct = set(re.findall(r'name="([a-z0-9-]+)"', src)) | set(re.findall(r', "([a-z0-9-]+)"\)', src))
     observed = asyncio.run(_observe_jobs(server))

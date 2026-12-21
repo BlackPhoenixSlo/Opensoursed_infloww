@@ -135,7 +135,6 @@ def case_no_pump_or_warmer_starts_before_first_screen():
 
             try:
                 await _hook("_start_event_pumps")()
-                await _hook("_start_push")()
                 await asyncio.sleep(0.05)
 
                 assert events == [], f"background work ran before first screen: {events}"
@@ -207,12 +206,20 @@ def case_lazy_preload_starts_after_release_and_stop_cancels_it():
                 cancelled.set()
                 raise
 
+        async def noop():
+            pass
+
+        import relay_events
+        import throughput
         with patch.object(_common, "test_mode", lambda: False), \
                 patch.object(server.app, "preload_remaining", fake_preload), \
+                patch.object(push_send, "start", noop), \
+                patch.object(relay_events, "start", lambda _kind: None), \
+                patch.object(throughput, "start", lambda: None), \
                 patch.object(boot_defer, "MAX_WAIT_S", 0.05):
             boot_defer.arm()
             try:
-                await _hook("_start_lazy_router_preload")()
+                await server._start_side_loops(at_boot=True)
                 await _hook("_start_boot_clock")()
                 await asyncio.sleep(0.01)
                 assert not started.is_set()

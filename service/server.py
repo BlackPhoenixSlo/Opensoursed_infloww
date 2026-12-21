@@ -1504,9 +1504,19 @@ async def _start_event_pumps() -> None:
     import relay_leader
     b = await _boot_always()
     lock = None if b.is_test else relay_leader.lock_path(sync_database_url())
+    defer = lock is not None and relay_leader.idle_follower()
+    if not defer:
+        await _boot_db(b)
 
     async def _lead() -> None:
-        if lock is not None:
+        _start_stats_files()
+        if defer:
+            await _boot_db(b)
+            if _boot_failed:
+                log.critical("db boot failed after takeover: lock kept, no leader jobs, /readyz stays 503 until a restart")
+                return
+            _invalidate_client(None)
+        elif lock is not None:
             try:
                 b.purges = await account_purge.reload_pending()
             except Exception:
@@ -1526,12 +1536,16 @@ async def _start_event_pumps() -> None:
             _invalidate_client(None)
         await _boot_recover(b)
         await _boot_leader(b)
+        if defer and not relay_leader.stopping():
+            await _start_side_loops(at_boot=False)
 
     if lock is None:
         relay_leader.lead_now()
         await _lead()
     else:
         relay_leader.start(lock, _lead)
+    if not defer:
+        await _start_side_loops(at_boot=True)
 
 
 @app.on_event("shutdown")
@@ -1577,7 +1591,10 @@ async def _boot_always() -> _Boot:
     b.error_groups_on = not b.is_test and error_groups.install()
     if not b.is_test:
         boot_defer.arm()
+    return b
 
+
+async def _boot_db(b: _Boot) -> None:
     # Must precede pump spawn: the SSE writer inserts event_inbox rows from the first event.
     import send_ops
     try:
@@ -1709,13 +1726,14 @@ async def _boot_always() -> _Boot:
         cell_stats.instrument(importlib.import_module("db.engine")._SpillQueuePool)
 
     if b.is_test:
-        return b
+        return
 
     # Before pumps spawn, else the first event burst takes the unbounded create_task fallback in events.handle_event.
     _start_persist_worker()
     await _sse_events.attach_ring()
 
     if b.error_groups_on:
+        import error_groups
         _spawn_bg(boot_defer.after_ready(error_groups.flush_forever), "error-groups-flush")
 
     if _CELL_BOOT:
@@ -1728,7 +1746,6 @@ async def _boot_always() -> _Boot:
     import of_learned_words
     if of_learned_words.enabled():
         asyncio.create_task(boot_defer.after_ready(of_learned_words.reload_loop), name="of-learned-words")
-    return b
 
 
 async def _boot_recover(b: _Boot) -> None:
@@ -1944,30 +1961,26 @@ async def _boot_leader(b: _Boot) -> None:
                                      first_after_s=RELAY_CACHE_STATS_S), "relay-cache-stats")
 
 
-@app.on_event("startup")
-async def _start_push() -> None:
-    async def _run() -> None:
-        import push_send
-        try:
-            await push_send.start()
-        except Exception:
-            log.exception("push_send start failed; push off")
-
-    await boot_defer.run_or_defer("push-start", _run)
+async def _push_start() -> None:
+    import push_send
+    try:
+        await push_send.start()
+    except Exception:
+        log.exception("push_send start failed; push off")
 
 
-@app.on_event("startup")
-async def _start_lazy_router_preload() -> None:
-    from automations._common import test_mode
-    if test_mode():
-        return
-    boot_defer.on_ready("lazy-router-preload", app.preload_remaining)
-
-
-@app.on_event("startup")
-async def _record_relay_boot() -> None:
+async def _start_side_loops(at_boot: bool) -> None:
     import relay_events
+    import throughput
+    from automations._common import test_mode
+    if at_boot:
+        await boot_defer.run_or_defer("push-start", _push_start)
+    else:
+        boot_defer.on_ready("push-start", _push_start)
+    if not test_mode():
+        boot_defer.on_ready("lazy-router-preload", app.preload_remaining)
     relay_events.start("boot")
+    throughput.start()
 
 
 @app.on_event("startup")
@@ -1975,19 +1988,15 @@ async def _start_boot_clock() -> None:
     boot_defer.start_clock()
 
 
-@app.on_event("startup")
-async def _start_throughput() -> None:
-    import throughput
-    throughput.start()
-
-
 @app.on_event("shutdown")
 async def _record_relay_stop() -> None:
     import relay_events
+    import relay_leader
     if _term_mono is not None:
         _log_overrun("http", _time_mod.monotonic() - _term_mono,
                      float(os.environ.get("UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN") or 0))
-    await relay_events.record_stop()
+    if not relay_leader.idle():
+        await relay_events.record_stop()
 
 
 @app.on_event("shutdown")
@@ -2023,9 +2032,12 @@ async def _stop_event_pumps() -> None:
     # Before anything can raise: a clean stop is the one restart that can save the last flush interval.
     _lane_stats_flush(force=True)
     of_call_counter.flush()
+    import relay_leader
+    led = not relay_leader.idle()
     import shared_refresher
     await shared_refresher.stop()
-    await _save_chat_list_windows()
+    if led:
+        await _save_chat_list_windows()
     # Finish every run that claimed a send (a mass on its way to OF) first and start none: a restart never leaves a send half done.
     from automation_executor import drain as _drain_automations
     with contextlib.suppress(Exception):
@@ -2080,7 +2092,7 @@ async def _stop_event_pumps() -> None:
         results = await asyncio.wait_for(
             asyncio.gather(throughput.drain(), error_groups.drain(), return_exceptions=True),
             drain_cap,
-        )
+        ) if led else ()
         for name, res in zip(("throughput", "error_groups"), results):
             if isinstance(res, Exception):
                 log.warning("%s drain failed: %s", name, type(res).__name__)
@@ -2525,7 +2537,7 @@ def _lane_stats_snapshot() -> dict:
 def _lane_stats_flush(force: bool = False) -> None:
     global _lane_stats_last_flush, _lane_stats_write_error
     p = _LANE_STATS_PATH
-    if p is None:
+    if p is None or not _stats_files_on:
         return
     now = _time_mod.monotonic()
     if not force and (now - _lane_stats_last_flush) < _LANE_STATS_FLUSH_S:
@@ -2538,9 +2550,22 @@ def _lane_stats_flush(force: bool = False) -> None:
         _lane_stats_write_error = f"{type(exc).__name__}: {exc}"[:200]
 
 
-_lane_stats_load()
-of_call_counter.start(of_call_counter.stats_path())
-_lane_stats_flush(force=True)
+_stats_files_on = False
+
+
+def _start_stats_files() -> None:
+    global _stats_files_on
+    if _stats_files_on:
+        return
+    _stats_files_on = True
+    _lane_stats_load()
+    of_call_counter.start(of_call_counter.stats_path())
+    _lane_stats_flush(force=True)
+
+
+import relay_leader as _relay_leader  # noqa: E402
+if not _relay_leader.idle_follower():
+    _start_stats_files()
 
 
 def _lane_stat_rows(account_id: str) -> tuple[dict, dict]:
@@ -3089,6 +3114,9 @@ async def readyz():
     import send_ops
     ledger_broken = send_ops.ledger_on() and send_ops._path is None
     if relay_drain.draining() or send_ops.terminating() or send_ops._db_failed or _boot_failed or ledger_broken:
+        return JSONResponse({"ok": False}, status_code=503)
+    import relay_leader
+    if relay_leader.idle_follower() and not relay_leader.is_leader():
         return JSONResponse({"ok": False}, status_code=503)
     return {"ok": True}
 

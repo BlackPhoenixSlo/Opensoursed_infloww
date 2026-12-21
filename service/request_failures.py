@@ -115,6 +115,10 @@ async def _employee_id(s, actor: FailureActor | None, account_id: str | None) ->
 
 async def flush(before: datetime | None = None) -> int:
     global _last_prune, _warned_missing
+    import relay_leader
+    if relay_leader.idle():
+        _buckets.clear()
+        return 0
     cutoff = before or _now().replace(second=0, microsecond=0)
     due = [k for k in _buckets if k[0] < cutoff]
     rows = [(k, _buckets.pop(k)) for k in due]

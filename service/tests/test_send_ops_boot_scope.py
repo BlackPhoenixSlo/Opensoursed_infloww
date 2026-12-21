@@ -218,6 +218,7 @@ def test_boot_always_leaves_holds_and_plans_for_recover():
             with cells(), patch.dict(os.environ, OI_CELL_ID="c1"), \
                     patch.object(proxies, "REGISTRY_PATH", Path(tempfile.mkdtemp()) / "proxies.json"):
                 b = await server._boot_always()
+                await server._boot_db(b)
                 assert cell_hold._path is not None and send_ops._path is not None
                 assert cell_mode.data_gen() == 2
                 assert meta() == (2, 1) and restore_holds() == []

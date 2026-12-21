@@ -31,8 +31,20 @@ def enabled() -> bool:
     return os.environ.get("RELAY_LEADER_LOCK", "1") != "0"
 
 
+def idle_follower() -> bool:
+    return os.environ.get("RELAY_IDLE_FOLLOWER", "0") == "1"  ##ae_only
+
+
 def is_leader() -> bool:
     return _leader
+
+
+def idle() -> bool:
+    return idle_follower() and not _leader
+
+
+def stopping() -> bool:
+    return _stopping or send_ops.terminating()
 
 
 def is_follower() -> bool:
@@ -127,7 +139,7 @@ async def _lead(path: str, on_acquire: Callable[[], Awaitable[None]]) -> None:
     try:
         await on_acquire()
     except BaseException:
-        if _stopping or send_ops.terminating():
+        if stopping():
             raise
         log.critical("relay_leader takeover failed, exiting with the lock held %s", _who(), exc_info=True)
         for h in logging.getLogger().handlers + log.handlers:

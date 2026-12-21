@@ -55,14 +55,21 @@ import server
 async def always():
     return server._Boot(is_test=False)
 
+async def boot_db(b):
+    pass
+
 async def recover(b):
     print("recover", flush=True)
 
 async def leader(b):
     print("leader", flush=True)
 
+async def side_loops(**_k):
+    pass
+
 async def main():
-    server._boot_always, server._boot_recover, server._boot_leader = always, recover, leader
+    server._boot_always, server._boot_db, server._boot_recover, server._boot_leader = always, boot_db, recover, leader
+    server._start_side_loops = side_loops
     await server._start_event_pumps()
     print("ready", flush=True)
     await asyncio.to_thread(sys.stdin.readline)
@@ -132,6 +139,10 @@ def test_two_relays_one_leader_and_the_waiter_takes_over_within_2s(tmp_path):
                 r.p.kill()
 
 
+async def _no_side_loops(**_k) -> None:
+    pass
+
+
 @contextlib.contextmanager
 def _boot(tmp_path: Path, b: server._Boot):
     calls: list[str] = []
@@ -146,7 +157,8 @@ def _boot(tmp_path: Path, b: server._Boot):
         calls.append("leader")
 
     with patch.object(server, "_boot_always", always), patch.object(server, "_boot_recover", recover), \
-            patch.object(server, "_boot_leader", leader), \
+            patch.object(server, "_boot_leader", leader), patch.object(server, "_boot_db", lambda _b: asyncio.sleep(0)), \
+            patch.object(server, "_start_side_loops", _no_side_loops), \
             patch.object(server, "sync_database_url", lambda: f"sqlite:///{tmp_path / 'chatterly.db'}"):
         yield calls
 
@@ -453,7 +465,9 @@ def test_recovery_rereads_purges_at_acquisition(tmp_path):
             pass
 
         with patch.object(server, "_boot_always", always), patch.object(server, "_boot_leader", leader), \
+                patch.object(server, "_boot_db", lambda _b: asyncio.sleep(0)), \
                 patch.object(server, "_sync_proxy_pool", lambda: None), \
+                patch.object(server, "_start_side_loops", _no_side_loops), \
                 patch.object(relay_leader, "lock_path", lambda _url: str(tmp_path / relay_leader.FILE)), \
                 patch.object(server.account_registry, "resume_removals", resume), \
                 patch.object(proxies, "REGISTRY_PATH", tmp_path / "proxies.json"):
@@ -566,7 +580,9 @@ def test_takeover_reloads_switches_write_gate_and_resyncs_sse(tmp_path):
 
         try:
             with patch.object(server, "_boot_always", always), patch.object(server, "_boot_leader", leader), \
+                    patch.object(server, "_boot_db", lambda _b: asyncio.sleep(0)), \
                     patch.object(server, "_boot_recover", lambda _b: asyncio.sleep(0)), \
+                    patch.object(server, "_start_side_loops", _no_side_loops), \
                     patch.object(relay_leader, "lock_path", lambda _url: str(tmp_path / relay_leader.FILE)):
                 await server._start_event_pumps()
                 await asyncio.wait_for(relay_leader._task, 10)

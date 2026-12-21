@@ -11,6 +11,7 @@ import time  # noqa: E402
 import types  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import sqlalchemy as sa  # noqa: E402
 from alembic import command  # noqa: E402
@@ -20,8 +21,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import delete, select, text  # noqa: E402
 
 import deploy_notice  # noqa: E402
+import push_send  # noqa: E402
 import relay_events  # noqa: E402
 import server  # noqa: E402
+import throughput  # noqa: E402
 from db.engine import get_session, init_db  # noqa: E402
 from db.models import Base, RelayEvent  # noqa: E402
 
@@ -60,6 +63,13 @@ def _hook(hooks, name):
     return next(h for h in hooks if h.__name__ == name)
 
 
+def _boot_hook() -> None:
+    async def noop():
+        pass
+    with patch.object(push_send, "start", noop), patch.object(throughput, "start", lambda: None):
+        asyncio.run(server._start_side_loops(at_boot=True))
+
+
 def case_announce_writes_notice_row_with_deadline():
     _reset()
     before = datetime.utcnow()
@@ -80,9 +90,7 @@ def case_refused_announce_writes_nothing():
 
 def case_boot_hook_runs_after_db_init_and_writes_boot_row():
     _reset()
-    names = [h.__name__ for h in server.app.router.on_startup]
-    assert names.index("_record_relay_boot") > names.index("_start_event_pumps"), names
-    asyncio.run(_hook(server.app.router.on_startup, "_record_relay_boot")())
+    _boot_hook()
     assert [(x.kind, x.deadline_at) for x in _wait_kinds(["boot"])] == [("boot", None)]
 
 
@@ -92,7 +100,7 @@ def case_locked_db_never_holds_boot_or_drains_past_cap():
     try:
         lock.execute("BEGIN IMMEDIATE")
         t0 = time.monotonic()
-        asyncio.run(_hook(server.app.router.on_startup, "_record_relay_boot")())
+        _boot_hook()
         boot_s = time.monotonic() - t0
         t0 = time.monotonic()
         asyncio.run(_hook(server.app.router.on_shutdown, "_record_relay_stop")())
@@ -162,7 +170,7 @@ def case_thread_start_failure_never_escapes_hooks():
             raise RuntimeError("can't start new thread")
     relay_events.threading = types.SimpleNamespace(Thread=Boom)
     try:
-        asyncio.run(_hook(server.app.router.on_startup, "_record_relay_boot")())
+        _boot_hook()
         asyncio.run(_hook(server.app.router.on_shutdown, "_record_relay_stop")())
         assert LOCAL.post(deploy_notice.PATH, json={"in_s": 30}).status_code == 200
     finally:

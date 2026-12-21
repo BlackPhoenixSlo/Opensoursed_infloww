@@ -158,6 +158,7 @@ def _ticks() -> dict:
     import account_health
     import accounts
     import error_groups
+    import throughput
     import fanvue_webhook_api
     import leak_tracker
     import of_learned_words
@@ -232,6 +233,7 @@ def _ticks() -> dict:
         "push-send": push_send._prune_sent,
         "account-purge-resume": purge_resume,
         "error-groups-flush": error_groups._flush_step,
+        "throughput-flush": throughput._tick,
         "relay-cache-stats": relay_cache.log_stats,
         "fanvue-webhook-replay": lambda: fanvue_webhook_api.replay_unapplied(datetime.utcnow()),
         "leak-watch-sync": leak_tracker.sync_all,

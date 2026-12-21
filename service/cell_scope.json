@@ -1061,6 +1061,7 @@
  "shared-refresher":{"scope":"model","iterates":"db","why":"per-Creator shared fetch refresher","hint":{"kind":"task","rule":"named"}},
  "sqlite-optimize":{"scope":"cell_local","iterates":"none","why":"PRAGMA optimize on this DB","hint":{"kind":"task","rule":"named"}},
  "storyboard-evictor":{"scope":"cell_local","iterates":"none","why":"file cache eviction","hint":{"kind":"task","rule":"named"}},
+ "throughput-flush":{"scope":"cell_local","iterates":"none","why":"flushes this Relay's per-minute request counts into throughput_minutes","hint":{"kind":"task","rule":"unreviewed"}},
  "tracking-click-classify":{"scope":"cell_local","iterates":"none","why":"classifies this DB's old tracking clicks","hint":{"kind":"task","rule":"named"}},
  "tx-ingest-fast-poll":{"scope":"model","iterates":"db","why":"per-Creator purchase poll from live_account_ids","hint":{"kind":"task","rule":"named"}},
  "tx-ingest-supervisor":{"scope":"model","iterates":"db","why":"per-Creator ledger ingest","hint":{"kind":"task","rule":"named"}},
