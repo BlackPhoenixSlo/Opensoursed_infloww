@@ -162,6 +162,7 @@ def env(tmp_path):
     e = {
         "PATH": f"{bin_dir}:{os.environ.get('PATH', os.defpath)}",
         "HOME": str(tmp_path),
+        "TMPDIR": str(tmp_path),
         "CURL_LOG": str(tmp_path / "curl.log"),
         "WATCHDOG_CONFIG": str(tmp_path / "fastt" / "watchdog.env"),
         "WATCHDOG_LOG": str(tmp_path / "watchdog.log"),
