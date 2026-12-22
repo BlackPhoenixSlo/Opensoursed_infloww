@@ -5,7 +5,6 @@ import base64
 import logging
 import os
 import re
-import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -333,6 +332,7 @@ def of_referrals_chart(start: str | None = Query(None), end: str | None = Query(
 # Over-budget Creators are listed `unavailable`; their read keeps running (parked, not cancelled) and lands in the cache.
 _REFERRALS_BUDGET_S = max(1.0, float(os.environ.get("REFERRALS_BUDGET_S", "10")))
 _REFERRALS_STALE_S = max(0.0, float(os.environ.get("REFERRALS_STALE_S", "86400")))
+relay_cache.serve_stale("referrals", _REFERRALS_STALE_S)
 _referrals_running: set[asyncio.Task] = set()
 # One read per Creator at a time: another window while one runs is `unavailable`, so flipping ranges can't stack OF reads.
 _referrals_reading: set[str] = set()
@@ -349,7 +349,8 @@ async def admin_stats_referrals(
 
     No transaction carries them, so this is OF's Statements › Referrals
     chart, ONE read per Creator (`referrals_chart`), at background priority,
-    cached 5 minutes in the `payouts` namespace like the proxy above. The
+    cached 5 minutes in the `referrals` namespace (a stale view is served
+    at once and listed in `refreshing` while it re-reads in the background). The
     fan-out holds `admission.REFERRALS_READ` slots and answers within
     `_REFERRALS_BUDGET_S`. Read-only. OF buckets the days in its own time
     zone, not the report zone, so `by_day` and the window's edges can sit a
@@ -359,7 +360,8 @@ async def admin_stats_referrals(
     referrals (Fansly, no OF call), or whose read fails, runs past the
     budget, or is still reading another window is listed in `unavailable`
     rather than failing the rest. Rows `{account_id, total_cents, by_day:
-    [{day, cents}]}`; OF's amounts are dollars."""
+    [{day, cents}]}`, plus `refreshing: [account_id]` when any row is stale;
+    OF's amounts are dollars."""
     scoped, _ = await report_scope_ids(account_id)
     lacking = [a for a in scoped if platforms.Lack.REFERRALS in platforms.for_account(a).lacks]
     ids = [a for a in scoped if a not in lacking]
@@ -379,13 +381,9 @@ async def admin_stats_referrals(
                     return await asyncio.to_thread(read)
             finally:
                 _referrals_reading.discard(aid)
-        key_extras = ("referrals", start, end)
-        entry = relay_cache.peek_with_expiry("payouts", aid, key_extras)
-        now = time.monotonic()
-        was_stale = bool(_REFERRALS_STALE_S > 0 and entry is not None and entry[1] <= now < entry[1] + _REFERRALS_STALE_S)
-        data = await relay_cache.get_or_fetch(
-            "payouts", aid, key_extras, 300.0, fetch, stale_while_revalidate=_REFERRALS_STALE_S,
-        ) or {}
+        key_extras = (start, end)
+        data = await relay_cache.get_or_fetch("referrals", aid, key_extras, 300.0, fetch) or {}
+        was_stale = relay_cache.is_revalidating("referrals", aid, key_extras)
         by_day = [{"day": str(p.get("date") or "")[:10], "cents": of_promos.to_cents(p.get("count"))}
                   for p in data.get("chartAmount") or [] if p.get("date")]
         return {"account_id": aid, "total_cents": of_promos.to_cents(data.get("total")), "by_day": by_day}, was_stale

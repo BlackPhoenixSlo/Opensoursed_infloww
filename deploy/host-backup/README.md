@@ -21,7 +21,8 @@ and `service/sessions/` trees, and non-DB files up to 10 MiB directly under
 The check rejects links and unsafe paths, validates the stack and manifest,
 compares positive DB sizes, runs SQLite `integrity_check`, and verifies
 config types and SHA-256 hashes, including nested files. Older manifests
-lack `config_sha256` and can only verify top-level config paths and types.
+lack `config_sha256` and can only verify top-level config paths and types;
+their log line and stamp say `ok-limited (manifest paths only, no config_sha256)`.
 If `/etc/oi-host-backup/NAME.env` still points to a stack with `service/data/`,
 its current DB and config paths are also required. The check never writes
 to the stack or restores files into it.

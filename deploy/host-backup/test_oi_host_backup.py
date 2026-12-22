@@ -510,6 +510,15 @@ def test_restore_accepts_legacy_daily_offline(backed_up):
     _rewrite(arc, tmp / "w", lambda w: _edit_manifest(w, lambda m: m.pop("config_sha256", None)))
     r = restore(e, tmp, "--from", str(arc))
     assert r.returncode == 0, r.stdout + r.stderr
+    limited = "ok-limited (manifest paths only, no config_sha256)"
+    assert limited in r.stdout and limited in (tmp / "state/pub-restore-ok").read_text()
+
+
+def test_restore_full_proof_is_not_marked_limited(backed_up):
+    tmp, _, e = backed_up
+    r = restore(e, tmp)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "ok-limited" not in r.stdout + (tmp / "state/pub-restore-ok").read_text()
 
 
 def test_daily_hashes_the_same_config_snapshot_it_archives(env):

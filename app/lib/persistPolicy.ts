@@ -1,5 +1,6 @@
 import type { DehydrateOptions, Query } from "@tanstack/react-query";
 
+import { ANON_PRINCIPAL } from "@/lib/principalKey";
 import type { OFChatItem } from "@/lib/relay";
 
 export const PER_QUERY_MAX_IDLE_MS = 24 * 60 * 60 * 1000;
@@ -23,6 +24,7 @@ const PERSIST_KEYS: ReadonlyArray<readonly string[]> = [
 
 export function shouldPersistKey(queryKey: readonly unknown[]): boolean {
   if (!PERSIST_KEYS.some((p) => p.every((seg, i) => queryKey[i] === seg))) return false;
+  if (queryKey.includes(ANON_PRINCIPAL)) return false;
   if (queryKey[0] === "chats") {
     return queryKey[3] == null && queryKey[4] == null && !queryKey[5];
   }

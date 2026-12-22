@@ -146,9 +146,10 @@ def test_failover_hold_catches_same_day_and_overdue_sends(tmp_path):
 
 
 def test_runbook_needs_no_unshipped_tooling_and_never_two_senders():
+    for doc in DOCS:
+        for gone in ("boot fence", "`owner`", "active-here", "fence status", "Clear the fence"):
+            assert gone not in doc.read_text(), f"{doc.name}: {gone}"
     text = _doc()
-    for gone in ("boot fence", "`owner`", "active-here", "fence status", "Clear the fence"):
-        assert gone not in text, gone
     failback = text[text.index("## 7. Failback"):text.index("## 8.")]
     assert failback.index("docker compose down") < failback.index("docker compose up")
     assert "systemctl disable docker.service docker.socket" in text and "section 5" in failback

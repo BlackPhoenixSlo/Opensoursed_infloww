@@ -61,7 +61,7 @@ def _reset(**answers):
     _fakes.clear()
     for aid in (A, B, F):
         _fakes[aid] = _FakeOF(answers.get(aid))
-        relay_cache.invalidate("payouts", aid)
+        relay_cache.invalidate("referrals", aid)
 
 
 async def _call(account_id=None, f="2026-10-01", t="2026-10-02"):
@@ -232,26 +232,75 @@ def case_imported_first_fails_loudly():
     assert "must be imported by server.py" in r.stderr, r.stderr[-2000:]
 
 
+WINDOW = ("2026-10-01 00:00:00", "2026-10-02 23:59:59")
+
+
+def _expire(aid):
+    relay_cache.patch("referrals", aid, lambda _ex, v: relay_cache.Expired(v))
+
+
+async def _refresh_done(aid):
+    for _ in range(100):
+        if not relay_cache.is_revalidating("referrals", aid, WINDOW):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("background refresh never finished")
+
+
 async def case_stale_entry_returns_immediately_and_refreshes_in_background():
     _reset(**{A: _chart(4, [("2026-10-01", 4)])})
     first = await _call(account_id=A)
     assert first["rows"][0]["total_cents"] == 400 and "refreshing" not in first, first
-    key = ("payouts", A, ("referrals", "2026-10-01 00:00:00", "2026-10-02 23:59:59"))
-    val, _ = relay_cache._cache[key]
-    relay_cache._cache[key] = (val, time.monotonic() - 1.0)
+    _expire(A)
     _fakes[A].answer = _chart(9, [("2026-10-01", 9)])
     _fakes[A].delay = 0.05
     t0 = time.monotonic()
     stale = await _call(account_id=A)
     assert time.monotonic() - t0 < 0.04, "stale hit waited for OF"
     assert stale["rows"][0]["total_cents"] == 400 and stale.get("refreshing") == [A], stale
-    for _ in range(40):
-        await asyncio.sleep(0.02)
-        if key not in relay_cache._revalidating and relay_cache.peek_fresh("payouts", A, key[2]) is not None:
-            break
+    await _refresh_done(A)
     fresh = await _call(account_id=A)
     assert fresh["rows"][0]["total_cents"] == 900 and "refreshing" not in fresh, fresh
     assert len(_fakes[A].calls) == 2, _fakes[A].calls
+
+
+async def case_a_second_request_during_the_refresh_adds_no_read():
+    _reset(**{A: _chart(4, [])})
+    await _call(account_id=A)
+    _expire(A)
+    _fakes[A].delay = 0.3
+    first = await _call(account_id=A)
+    for _ in range(100):
+        if len(_fakes[A].calls) == 2:
+            break
+        await asyncio.sleep(0.01)
+    second = await _call(account_id=A)
+    assert first.get("refreshing") == [A] and second.get("refreshing") == [A], (first, second)
+    assert len(_fakes[A].calls) == 2, f"a second request stacked a refresh: {_fakes[A].calls}"
+    await _refresh_done(A)
+    assert len(_fakes[A].calls) == 2, _fakes[A].calls
+
+
+async def case_a_failed_refresh_stops_saying_refreshing():
+    _reset(**{A: _chart(4, [])})
+    await _call(account_id=A)
+    _expire(A)
+    _fakes[A].answer = None
+    stale = await _call(account_id=A)
+    assert stale.get("refreshing") == [A], stale
+    await _refresh_done(A)
+    after = await _call(account_id=A)
+    assert "refreshing" not in after and after["unavailable"] == [A], after
+    assert len(_fakes[A].calls) <= 3, f"a failed refresh kept reading OF: {_fakes[A].calls}"
+
+
+async def case_referrals_have_their_own_namespace_and_money_events_keep_them():
+    _reset(**{A: _chart(4, [])})
+    await _call(account_id=A)
+    assert relay_cache._ns_grace["payouts"] == server._HOT_FEED_GRACE_S, relay_cache._ns_grace["payouts"]
+    assert relay_cache.peek_fresh("referrals", A, WINDOW) is not None
+    relay_cache.invalidate_money_feeds(A)
+    assert relay_cache.peek_fresh("referrals", A, WINDOW) is not None, "a money event cleared referrals"
 
 
 _harness.run()

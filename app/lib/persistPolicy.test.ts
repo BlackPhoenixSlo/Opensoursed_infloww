@@ -96,4 +96,12 @@ describe("snapshotOptions", () => {
     expect(shouldPersistKey(["stats", "referrals", "u1", "2026-12-21", "2026-12-27", "111"])).toBe(false);
     expect(shouldPersistKey(["stats", "referrals", "u1", "2026-12-21", "2026-12-27", "111,221"])).toBe(false);
   });
+
+  it.each([
+    [["dashboard", "revenue-by-kind", "anon", "2026-12-21", "2026-12-27"]],
+    [["dashboard", "per-employee", "daily", "anon", "2026-12-21", "2026-12-27", "UTC"]],
+    [["stats", "referrals", "anon", "2026-12-21", "2026-12-27", null]],
+  ])("never saves a read keyed by the anon fallback principal: %j", (key) => {
+    expect(shouldPersistKey(key)).toBe(false);
+  });
 });

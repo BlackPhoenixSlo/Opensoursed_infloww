@@ -5,7 +5,9 @@ import { createContext, useCallback, useContext, useDeferredValue, useMemo, useS
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 
-import { dayIn, referralsAsRevenue, referralsGap, referralsTotal, useReferrals, type ReferralsQuery } from "@/hooks/useReferrals";
+import {
+  dayIn, referralsAsRevenue, referralsGap, referralsRefreshing, referralsTotal, useReferrals, type ReferralsQuery,
+} from "@/hooks/useReferrals";
 import type { EmployeeSalesResp } from "@/hooks/useStats";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
@@ -125,6 +127,7 @@ function ChannelTile({ k, tiles }: { k: Channel; tiles: Tiles }) {
   const read = chargebacks ? reversed : kinds ? revenue : referrals;
   const cur = kinds || chargebacks ? one.cur : "USD";
   const dash = (chargebacks && reversed.isError) || gap === "all";
+  const busy = read.isFetching || (k === "referrals" && referralsRefreshing(referrals.data));
   return (
     <div
       data-control={k}
@@ -140,8 +143,8 @@ function ChannelTile({ k, tiles }: { k: Channel; tiles: Tiles }) {
         ) : (
           <span
             data-figure
-            aria-busy={read.isFetching || undefined}
-            className={cn("text-[21px] leading-[28px] font-bold tabular-nums transition-opacity", isLoss(sum) ? "text-err" : WHITE, read.isFetching && "opacity-60")}
+            aria-busy={busy || undefined}
+            className={cn("text-[21px] leading-[28px] font-bold tabular-nums transition-opacity", isLoss(sum) ? "text-err" : WHITE, busy && "opacity-60")}
           >
             {money(sum, cur, fmtCents)}
           </span>
@@ -395,7 +398,7 @@ export default function DashboardHeader() {
             {!ready || revenue.isPending ? (
               <span className="h-[45px] flex items-center"><Shimmer what={label("total")} className="h-[34px] w-32" /></span>
             ) : (
-              <Figure text={money(totalCents, cur, fmtCents)} refreshing={revenue.isFetching}
+              <Figure text={money(totalCents, cur, fmtCents)} refreshing={revenue.isFetching || referrals.isFetching || referralsRefreshing(referrals.data)}
                 partial={referralsGap(referrals) === "none" ? undefined : TOTAL_PARTIAL} />
             )}
             <OtherCurrencies subs={others} own={null} className="mt-1" />

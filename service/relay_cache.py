@@ -373,6 +373,10 @@ def peek_with_expiry(namespace: str, account_id: str, key_extras: tuple) -> tupl
     return _cache.get((namespace, account_id, tuple(key_extras)))
 
 
+def is_revalidating(namespace: str, account_id: str, key_extras: tuple) -> bool:
+    return (namespace, account_id, tuple(key_extras)) in _revalidating
+
+
 def is_unconfirmed(namespace: str, account_id: str, key_extras: tuple) -> bool:
     return (namespace, account_id, tuple(key_extras)) in _unconfirmed
 

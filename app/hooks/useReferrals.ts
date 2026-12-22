@@ -34,10 +34,15 @@ export function useReferrals(
     },
     enabled: enabled && !!from && !!to,
     staleTime: 60_000,
-    refetchInterval: (query) => (query.state.data?.refreshing?.length ? 5_000 : false),
+    refetchInterval: (query) => referralsPollMs(query.state),
   });
   return q.isError ? { ...q, data: undefined } : q;
 }
+
+export const referralsPollMs = (s: { status: string; data?: ReferralsResp }): number | false =>
+  (s.status === "success" && referralsRefreshing(s.data) ? 5_000 : false);
+
+export const referralsRefreshing = (r: ReferralsResp | undefined): boolean => !!r?.refreshing?.length;
 
 export function referralsPerCreator(qs: URLSearchParams, ids: string[], signal?: AbortSignal): Promise<ReferralsResp> {
   return withCellRead(async () => {

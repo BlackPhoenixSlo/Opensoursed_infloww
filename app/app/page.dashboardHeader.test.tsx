@@ -114,6 +114,33 @@ describe("Referrals that could not be read", () => {
   });
 });
 
+describe("Referrals the server is still refreshing", () => {
+  it("dims Referrals and Total between polls, not only while a poll is in flight", async () => {
+    referrals = async () => jsonRes({ rows: [{ account_id: "a1", total_cents: 500, by_day: [] }], unavailable: [], refreshing: ["a1"] });
+    const { queryClient } = renderWithProviders(<HomePage />);
+    await waitFor(() => expect(figure("referrals")).toBe("$5"));
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ["stats", "referrals"] })).toBe(0));
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ["dashboard"] })).toBe(0));
+    expect(tile("referrals").querySelector("[data-figure]")).toHaveAttribute("aria-busy", "true");
+    expect(tile("total").querySelector("[data-figure]")).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("dims Total while a referrals read is in flight after the sales settled", async () => {
+    const answer = () => jsonRes({ rows: [{ account_id: "a1", total_cents: 500, by_day: [] }], unavailable: [] });
+    let release: (() => void) | null = null;
+    referrals = async () => answer();
+    const { queryClient } = renderWithProviders(<HomePage />);
+    await waitFor(() => expect(figure("total")).toBe("$15"));
+    referrals = () => new Promise<Response>((resolve) => { release = () => resolve(answer()); });
+    const refetch = queryClient.refetchQueries({ queryKey: ["stats", "referrals"] });
+    await waitFor(() => expect(release).not.toBeNull());
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ["dashboard"] })).toBe(0));
+    expect(tile("total").querySelector("[data-figure]")).toHaveAttribute("aria-busy", "true");
+    expect(figure("total")).toBe("$15");
+    await act(async () => { release!(); await refetch; });
+  });
+});
+
 describe("Employee sales' read", () => {
   const card = () => tile("employeeSales");
   const ranking = () => Array.from(card().querySelectorAll('[data-testid="sales-point"]'));
