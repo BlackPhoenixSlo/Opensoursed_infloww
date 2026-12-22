@@ -4,6 +4,7 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { cellMode } from "@/lib/cellFlag";
 import { groupByCell } from "@/lib/cellInbox";
 import { abortable, CELL_FANOUT_TIMEOUT_MS, cellPartialError, cellTimeoutSignal, loadCellMap, withCellRead } from "@/lib/cellMap";
@@ -13,7 +14,7 @@ import { relay, type RelayContext } from "@/lib/relay";
 const BG_CTX: RelayContext = { priority: "background" };
 
 export interface ReferralsRow { account_id: string; total_cents: number; by_day: { day: string; cents: number }[] }
-export interface ReferralsResp extends CellPartial { rows: ReferralsRow[]; unavailable: string[] }
+export interface ReferralsResp extends CellPartial { rows: ReferralsRow[]; unavailable: string[]; refreshing?: string[] }
 
 export type ReferralsQuery = Omit<UseQueryResult<ReferralsResp>, "data"> & { data: ReferralsResp | undefined };
 
@@ -21,8 +22,9 @@ export function useReferrals(
   from: string | null, to: string | null, accountId?: string | null, enabled = true,
 ): ReferralsQuery {
   const id = accountId === "__all__" ? null : accountId ?? null;
+  const principalId = usePrincipalId();
   const q = useQuery<ReferralsResp>({
-    queryKey: ["stats", "referrals", from, to, id],
+    queryKey: ["stats", "referrals", principalId, from, to, id],
     queryFn: ({ signal }) => {
       const qs = new URLSearchParams({ from: from!, to: to! });
       if (!id) return acrossCellsPartial<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, mergeReferrals, { ...BG_CTX, signal });
@@ -32,6 +34,7 @@ export function useReferrals(
     },
     enabled: enabled && !!from && !!to,
     staleTime: 60_000,
+    refetchInterval: (query) => (query.state.data?.refreshing?.length ? 5_000 : false),
   });
   return q.isError ? { ...q, data: undefined } : q;
 }

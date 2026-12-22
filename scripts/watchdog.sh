@@ -22,6 +22,7 @@ TG_TRIES="${TG_TRIES:-20}"
 TG_SLEEP="${TG_SLEEP:-3}"
 
 usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+refuse() { echo "REFUSING: $*; nothing installed" >&2; exit 1; }
 
 read_secret() {
   local prompt="$1" __var="$2" val=""
@@ -226,13 +227,27 @@ install() {
   local urls="" containers="" set_c=0 rc
   while [ $# -gt 0 ]; do
     case "$1" in
-      --url) urls="${urls:+$urls }${2:?--url needs a value}"; shift 2 ;;
-      --containers) containers="${2-}"; set_c=1; shift 2 ;;
+      --url) [ $# -ge 2 ] && [[ "$2" =~ [^[:space:]] ]] || refuse "--url needs a value"
+        urls="${urls:+$urls }$2"; shift 2 ;;
+      --containers) [ $# -ge 2 ] || refuse "--containers needs a value (\"\" watches none)"
+        containers="$2"; set_c=1; shift 2 ;;
       *) echo "unknown install flag: $1" >&2; exit 1 ;;
     esac
   done
   urls="${urls:-${PUBLIC_URLS:-}}"
   if [ "$set_c" -eq 0 ] && [ -n "${WATCH_CONTAINERS+x}" ]; then containers="$WATCH_CONTAINERS"; set_c=1; fi
+  local w ws
+  [[ "$urls$containers" != *[$'\n\t']* ]] || refuse "separate URLs and container names with spaces"
+  read -ra ws <<< "$urls"
+  for w in ${ws[@]+"${ws[@]}"}; do
+    [[ "$w" =~ ^https?://[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:([0-9]{1,5}))?(/[^[:space:]]*)?$ ]] &&
+      { [ -z "${BASH_REMATCH[5]}" ] || (( 10#${BASH_REMATCH[5]} >= 1 && 10#${BASH_REMATCH[5]} <= 65535 )); } ||
+      refuse "not an http(s) URL: $w"
+  done
+  read -ra ws <<< "$containers"
+  for w in ${ws[@]+"${ws[@]}"}; do
+    [[ "$w" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || refuse "not a container name: $w"
+  done
 
   copy_scripts || return 1
   remote bash -s -- "$REMOTE_DIR" "$CFG" "$LOG" <<'REMOTE' || return 1

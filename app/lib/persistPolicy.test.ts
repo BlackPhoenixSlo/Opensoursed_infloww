@@ -89,4 +89,11 @@ describe("snapshotOptions", () => {
       [undefined, undefined], [undefined, "failed"], [undefined, undefined],
     ]);
   });
+
+  it("persists dashboard employee sales and all-Creators referrals only", () => {
+    expect(shouldPersistKey(["dashboard", "per-employee", "daily", "u1", "2026-12-21", "2026-12-27", "UTC"])).toBe(true);
+    expect(shouldPersistKey(["stats", "referrals", "u1", "2026-12-21", "2026-12-27", null])).toBe(true);
+    expect(shouldPersistKey(["stats", "referrals", "u1", "2026-12-21", "2026-12-27", "111"])).toBe(false);
+    expect(shouldPersistKey(["stats", "referrals", "u1", "2026-12-21", "2026-12-27", "111,221"])).toBe(false);
+  });
 });

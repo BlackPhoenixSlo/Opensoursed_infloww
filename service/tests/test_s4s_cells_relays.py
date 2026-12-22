@@ -172,6 +172,7 @@ def _materialized(f: S4SFleet, slots: list[int]) -> None:
         _wait(lambda sid=sid, slot=slot: _local(f, sid, slot) == ("scheduled", None), 20)
 
 
+@_harness.fleet_only
 def case_cross_cell_pair_posts_once_on_each_cell() -> None:
     with _shared_fleet() as f:
         who = _signed_in(f)
@@ -256,6 +257,7 @@ def case_cross_cell_pair_posts_once_on_each_cell() -> None:
         print(f"box1: s02 + s03 each posted once (FakeOF {len(a)} + {len(b)}); Control orders posted")
 
 
+@_harness.fleet_only
 def case_cancel_before_slot_and_control_down() -> None:
     with _shared_fleet() as f:
         who = _signed_in(f)
@@ -318,6 +320,7 @@ def case_cancel_before_slot_and_control_down() -> None:
         print("box2c: Control down: request refused, due post waits (0 posts); Control back: posts once")
 
 
+@_harness.fleet_only
 def case_cut_points_never_post_twice() -> None:
     want = {"after_control_claim": 1, "before_wire": 0, "after_wire": 1}
     with _shared_fleet() as f:
@@ -364,6 +367,7 @@ def _media_on_cell(f: S4SFleet, aid: str, vault: int) -> int:
     return mid
 
 
+@_harness.fleet_only
 def case_same_cell_pair_posts_once_and_keeps_media() -> None:
     with _shared_fleet() as f:
         who = _signed_in(f)
@@ -403,6 +407,7 @@ def case_same_cell_pair_posts_once_and_keeps_media() -> None:
         print("box3: same-Cell pair on s02: 2 orders on s02, partner media maps to the Cell's own row, post once")
 
 
+@_harness.fleet_only
 def case_unexpected_media_copy_failure_propagates() -> None:
     with _shared_fleet() as f:
         who = _signed_in(f)
@@ -418,6 +423,7 @@ def case_unexpected_media_copy_failure_propagates() -> None:
         assert _local(f, "s02", slot) == ("posting", None) and not f.posts("s02")
 
 
+@_harness.fleet_only
 def case_cross_cell_media_posts_through_control() -> None:
     with _shared_fleet() as f:
         who = _signed_in(f)
@@ -444,6 +450,7 @@ def case_cross_cell_media_posts_through_control() -> None:
               " unplaced partner refused 409")
 
 
+@_harness.fleet_only
 def case_env_unset_has_no_s4s_channel() -> None:
     with _fleet("s01", cells=False) as f:
         assert _ask(f.port["s01"], "POST", "/fleet/s4s/sync", body={})[0] == 404

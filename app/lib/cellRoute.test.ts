@@ -3,27 +3,10 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ACCOUNT_PATH_RES, CELL_FIRST_PATHS, CELL_PATHS, CONTROL_PATHS, CONTROL_READS, CONTROL_WRITES, INTAKE_PATHS, RELAY_PATHS, accountOf, resetAccountPaths, routeOf,
+  CONTROL_READS, CONTROL_WRITES, accountOf, resetAccountPaths, routeOf,
 } from "@/lib/cellRoute";
 
-const FLEET = readFileSync(resolve(__dirname, "../../deploy/fleet/fleet.py"), "utf8");
-
-function pyTuple(name: string): string[] {
-  const body = new RegExp(`^${name} = \\(([\\s\\S]*?)\\)\\n`, "m").exec(FLEET)?.[1];
-  if (!body) throw new Error(`${name} not found in fleet.py`);
-  return [...body.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
-}
-
-describe("mirror of the Front door in fleet.py", () => {
-  it("control and relay paths match", () => {
-    expect([...CONTROL_PATHS]).toEqual(pyTuple("CONTROL_PATHS"));
-    expect([...RELAY_PATHS]).toEqual(pyTuple("RELAY_PATHS"));
-    expect([...CELL_PATHS]).toEqual(pyTuple("CELL_PATHS"));
-    expect([...CELL_FIRST_PATHS]).toEqual(pyTuple("CELL_FIRST_PATHS"));
-  });
-  it("onboarding paths match", () => {
-    expect([...INTAKE_PATHS]).toEqual(pyTuple("INTAKE_PATHS"));
-  });
+describe("Front door", () => {
   it("matches fleet control reads and writes by method and path", () => {
     const { routes } = JSON.parse(readFileSync(resolve(__dirname, "../../service/cell_scope.json"), "utf8"));
     const agency = Object.keys(routes).filter((key) => routes[key].scope === "agency" && !key.split(" ")[1].startsWith("/fleet/"));
@@ -65,16 +48,6 @@ describe("mirror of the Front door in fleet.py", () => {
       expect([key, routeOf(sample, h(), method)]).toEqual([key, want]);
       if (want === "account") expect([key, accountOf(sample, h())]).toEqual([key, "80000112"]);
     }
-  });
-  it("account path regexes match", () => {
-    const raw = (name: string) =>
-      [...(new RegExp(`^${name} = \\(?((?:\\s*r"[^"]*")+)\\)?\\n`, "m").exec(FLEET)?.[1] ?? "").matchAll(/r"([^"]*)"/g)]
-        .map((x) => x[1]).join("");
-    const prefixes = raw("ACCOUNT_PATH_PREFIXES");
-    const seg = raw("ACCOUNT_SEGMENT_RE");
-    expect(prefixes).not.toBe("");
-    expect([`^/admin/(?:${prefixes})/${seg}(?:/|$)`, `^/admin/ingest/transactions/${seg}/(?:pause|resume|run)(?:/|$)`])
-      .toEqual([...ACCOUNT_PATH_RES]);
   });
 });
 

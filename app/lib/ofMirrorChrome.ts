@@ -14,13 +14,32 @@ export const chatRowHref = (fanId: string | number, query = "") =>
 export const fanInfoHref = (fanId: string | number, query = "") => `${chatRowHref(fanId, query)}&${FAN_INFO_PARAM}=1`;
 
 export const OF_CHROME_CSS = `
-.l-header{position:absolute!important;pointer-events:none!important}
+.l-header{position:absolute!important;pointer-events:none!important;background:none!important}
 .l-header>nav{opacity:0!important;visibility:hidden!important}
+.main-wrapper{padding-bottom:env(safe-area-inset-bottom,0px)!important}
 #content{border-right:none!important;max-width:100%!important}
 #content:after{display:none!important}
 .l-wrapper__content{margin-left:0!important;max-width:100%}
 .container{max-width:100%!important;padding:0!important}
-.l-wrapper__sidebar{flex:1 0 300px!important;min-width:300px!important;max-width:none!important;margin-right:0!important;padding-right:16px!important}
+@media(min-width:1004px){
+  .l-wrapper__sidebar{flex:1 0 300px!important;min-width:300px!important;max-width:none!important;margin-right:0!important;padding-right:16px!important}
+}
+@media(width < 1004px){
+  #content .l-wrapper{display:block}
+  .l-wrapper__holder-content{min-height:0}
+  .l-wrapper__sidebar{position:static!important;height:auto!important;padding:16px}
+  .m-queue-page .v-calendar-weekly__head-weekday:last-child{margin-right:0}
+  #content>.l-container>.l-sidebar-column{position:relative;min-height:0;max-height:none}
+  #content>.l-container>.l-sidebar-column>:is(.g-page__header,.b-tabs__nav){position:relative;top:auto}
+  #content>.l-container>.l-sidebar-column .l-sidebar-column__scroll-section__inner{position:relative;max-height:max(180px,40vh)}
+}
+.l-main-content [data-oi-user] .b-tabs__nav__list{flex-wrap:wrap;row-gap:8px}
+@media(width < 768px){
+  .l-main-content .b-wrapper-recycle-scroller{flex-direction:column}
+  .l-main-content .b-col-recycle-scroller.m-cols-2{width:100%!important;flex:none!important}
+  .l-main-content [data-oi-user]{left:16px!important;max-width:calc(100% - 32px)!important}
+  .l-main-content .b-col-recycle-scroller .vue-recycle-scroller__item-wrapper{padding:0!important}
+}
 @media(min-width:1004px){.b-chats__conversations-list{max-width:345px!important;flex:0 0 345px!important}}
 @media(max-width:1003.98px){.b-chats__conversations-list{flex:1 1 auto!important}.b-chats__conversations-content.m-empty-chat{display:none!important}}
 .b-chats__conversations{max-width:100%!important}

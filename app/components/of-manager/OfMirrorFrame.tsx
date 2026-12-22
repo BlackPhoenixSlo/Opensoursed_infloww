@@ -136,7 +136,7 @@ function Frame({ frameKey, src, title, standIn }: { frameKey: string; src: strin
   }, [src, router, standIn, setScope]);
 
   return (
-    <div className="flex flex-col h-chat">
+    <div className="flex flex-col h-full">
       {standIn && <StandInHint accountId={standIn} />}
       {/* key: fresh frame per page, so Back stays one step per page; one tree with or without the hint, so the stand-in arriving does not remount it */}
       <iframe key={frameKey} ref={ref} src={src} title={title} className={`block w-full flex-1 min-w-0 min-h-0 border-0 ${dark ? "bg-[#161618]" : "bg-white"}`} />

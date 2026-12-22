@@ -175,16 +175,16 @@ function Chrome({ children }: { children: React.ReactNode }) {
 
   const btn = "w-6 h-6 grid place-items-center rounded text-[var(--ofm-fg)] hover:opacity-80";
   return (
-    <div className="ofm flex flex-col" data-testid="of-manager-chrome">
+    <div className="ofm mx-auto flex max-w-[100rem] flex-col [--ofm-header:48px] max-[480px]:[--ofm-header:64px]" data-testid="of-manager-chrome">
       <style>{PALETTE}</style>
-      <div className="h-12 shrink-0 flex items-center justify-between px-6 max-sm:px-3 bg-[var(--ofm-nav)] border-b border-[var(--ofm-line)] box-border">
-        <div className="flex items-center min-w-0 select-none">
-          <h1 className="text-base font-semibold text-fg truncate">{title}</h1>
+      <div className="h-[var(--ofm-header)] shrink-0 flex items-center justify-between gap-2 px-6 max-sm:px-3 bg-[var(--ofm-nav)] border-b border-[var(--ofm-line)] box-border">
+        <div className="flex items-center min-w-0 select-none max-[480px]:flex-col max-[480px]:items-start">
+          <h1 className="shrink-0 max-w-full text-base font-semibold text-fg truncate">{title}</h1>
           {accounts.length > 0 && (
-            <ScopeSelect accounts={accounts} onPicked={() => setViewKey((k) => k + 1)} className="ml-3 lg:hidden" />
+            <ScopeSelect accounts={accounts} onPicked={() => setViewKey((k) => k + 1)} className="ml-3 min-w-0 max-w-full max-[480px]:ml-0 lg:hidden" />
           )}
           {tz && (
-            <span className="mx-4 flex items-center gap-2 text-base text-fg-dim tabular-nums max-sm:hidden">
+            <span className="mx-4 flex items-center gap-2 text-base text-fg-dim tabular-nums max-md:hidden">
               {tz}
               <InfoTip text="The time zone of this computer" iconClassName="w-4 h-4" />
             </span>
@@ -227,25 +227,27 @@ function Chrome({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </div>
-      <div className="flex" style={{ ["--shell-top" as string]: "calc(var(--chrome-top) + 48px)" }}>
+      <div className="flex" style={{ ["--shell-top" as string]: "calc(var(--chrome-top) + var(--ofm-header))" }}>
         <CreatorColumn accounts={accounts} onPicked={() => setViewKey((k) => k + 1)} />
-        <div ref={viewRef} key={viewKey} className="relative flex-1 min-w-0 h-chat bg-[var(--ofm-nav)]">
-          {noCreators ? <NoCreators className="h-full" /> : sessionGone ? <SessionGone /> : children}
-          {insights && !desktop && sheet && (
-            <InflowwPalette className="contents">
-              <FanDrawer open onClose={() => setSheet(false)} onComposeWith={pick} {...insights} />
-            </InflowwPalette>
-          )}
-          {pinned && insights && (
-            <InflowwPalette className="absolute inset-y-0 right-0 flex w-70 flex-col">
-              <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-l border-b border-[var(--inf-rule,var(--color-border))]">
-                <TemplatePicker accountId={insights.accountId} onPick={pick} messagesPro />
-              </div>
-              <div className="flex-1 min-h-0 flex">
-                <FanDrawer pinned open onClose={() => showInsights(false)} onComposeWith={pick} {...insights} />
-              </div>
-            </InflowwPalette>
-          )}
+        <div ref={viewRef} key={viewKey} className="flex-1 min-w-0 h-chat bg-[var(--ofm-nav)]">
+          <div className="relative mx-auto h-full max-w-[100rem]">
+            {noCreators ? <NoCreators className="h-full" /> : sessionGone ? <SessionGone /> : children}
+            {insights && !desktop && sheet && (
+              <InflowwPalette className="contents">
+                <FanDrawer open onClose={() => setSheet(false)} onComposeWith={pick} {...insights} />
+              </InflowwPalette>
+            )}
+            {pinned && insights && (
+              <InflowwPalette className="absolute inset-y-0 right-0 flex w-70 flex-col">
+                <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-l border-b border-[var(--inf-rule,var(--color-border))]">
+                  <TemplatePicker accountId={insights.accountId} onPick={pick} messagesPro />
+                </div>
+                <div className="flex-1 min-h-0 flex">
+                  <FanDrawer pinned open onClose={() => showInsights(false)} onComposeWith={pick} {...insights} />
+                </div>
+              </InflowwPalette>
+            )}
+          </div>
         </div>
       </div>
     </div>

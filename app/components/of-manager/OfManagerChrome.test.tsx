@@ -99,7 +99,7 @@ describe("OfManagerChrome", () => {
     nav.path = "/of-manager/statistics";
     ui();
     const tz = screen.getByText(/UTC|GMT|[+-]\d\d:\d\d/, { selector: "span" });
-    expect(tz.className).toContain("max-sm:hidden");
+    expect(tz.className).toContain("max-md:hidden");
   });
 
   it("a row with unread chats shows Infloww's red unread chip beside the notification count; none at 0", async () => {
@@ -439,6 +439,22 @@ describe("OfManagerChrome", () => {
     fireEvent.click(screen.getByTitle("asdf"));
     expect(screen.getByLabelText("Fullscreen")).toBeInTheDocument();
     expect(screen.getByLabelText("Reload")).toBeInTheDocument();
+  });
+
+  it("keeps the width limit inside fullscreen and the creator switcher outside", () => {
+    accounts = [{ id: "1", nickname: "A long creator name", has_session: true }];
+    localStorage.setItem("chatterly:scope", "model:1");
+    ui();
+    const manager = screen.getByTestId("of-manager-chrome");
+    const content = screen.getByText("OF view").parentElement!;
+    const viewport = content.parentElement!;
+    const enter = vi.fn();
+    viewport.requestFullscreen = enter;
+    fireEvent.click(screen.getByLabelText("Fullscreen"));
+    expect(enter).toHaveBeenCalledOnce();
+    expect(viewport).not.toContainElement(screen.getByTestId("of-creator-column"));
+    expect(manager).toHaveClass("mx-auto", "max-w-[100rem]");
+    expect(content).toHaveClass("mx-auto", "max-w-[100rem]", "h-full");
   });
 
   it("ignores a second reload within 2s", () => {

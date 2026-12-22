@@ -59,6 +59,8 @@ export function createAppQueryClient(): QueryClient {
   qc.setQueryDefaults(["chats"], { retry: chatListRetry, gcTime: PER_QUERY_MAX_IDLE_MS });
   qc.setQueryDefaults(["messages"], { retryDelay: threadRetryDelay, gcTime: LAST_GOOD_GC_MS });
   qc.setQueryDefaults(["accounts"], { gcTime: PER_QUERY_MAX_IDLE_MS });
+  qc.setQueryDefaults(["dashboard"], { gcTime: PER_QUERY_MAX_IDLE_MS });
+  qc.setQueryDefaults(["stats", "referrals"], { gcTime: PER_QUERY_MAX_IDLE_MS });
   qc.setQueryDefaults(["of-mirror-data"], { gcTime: LAST_GOOD_GC_MS });
   qc.setQueryDefaults(["shifts", "timesheet"], { gcTime: LAST_GOOD_GC_MS });
   qc.setQueryDefaults(["shifts", "records"], { gcTime: LAST_GOOD_GC_MS });

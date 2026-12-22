@@ -129,4 +129,6 @@ server) each test their own channel during setup.
 Settings live in `/root/fastt/watchdog.env` on the server.
 
 Two boxes (a primary plus a backup/standby, with hourly backups, a daily Google
-Drive copy, a boot fence, and failover/failback steps): see [`docs/two-box.md`](../docs/two-box.md).
+Drive copy, a boot fence, and failover/failback steps): see [`docs/two-box.md`](../docs/two-box.md). To check
+a Drive copy without touching the live stack, see
+[`host-backup/README.md`](host-backup/README.md).

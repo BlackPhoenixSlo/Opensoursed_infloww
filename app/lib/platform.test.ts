@@ -28,8 +28,8 @@ describe("can", () => {
   });
 
   it("lists the expected capability and refusal totals", () => {
-    expect(CAPABILITIES).toHaveLength(38);
-    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 27], ["fanvue", 30], ["privacy", 37]]);
+    expect(CAPABILITIES).toHaveLength(37);
+    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 26], ["fanvue", 29], ["privacy", 36]]);
   });
 
   it("every row's Unproven capabilities are a subset of its lacks", () => {

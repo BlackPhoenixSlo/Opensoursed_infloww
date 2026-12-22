@@ -91,3 +91,12 @@ it("useReferrals with a comma id never sends the comma list to the front door in
   expect(urls.every((u) => !/account_id=[^&]*(,|%2C)/.test(u))).toBe(true);
   expect(result.current.data!.rows).toHaveLength(2);
 });
+
+it("merges refreshing ids across Cells without duplicates", async () => {
+  const { mergeReferrals } = await import("@/lib/cellStats");
+  expect(mergeReferrals([
+    { rows: [], unavailable: [], refreshing: ["111", "221"] },
+    { rows: [], unavailable: [], refreshing: ["221", "333"] },
+  ]).refreshing).toEqual(["111", "221", "333"]);
+  expect(mergeReferrals([{ rows: [], unavailable: [] }]).refreshing).toBeUndefined();
+});

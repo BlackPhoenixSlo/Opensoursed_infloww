@@ -17,12 +17,17 @@ const PERSIST_KEYS: ReadonlyArray<readonly string[]> = [
   ["applied-settings"],
   ["dashboard", "revenue-by-kind"],
   ["dashboard", "revenue-reversed-by-kind"],
+  ["dashboard", "per-employee"],
+  ["stats", "referrals"],
 ];
 
 export function shouldPersistKey(queryKey: readonly unknown[]): boolean {
   if (!PERSIST_KEYS.some((p) => p.every((seg, i) => queryKey[i] === seg))) return false;
   if (queryKey[0] === "chats") {
     return queryKey[3] == null && queryKey[4] == null && !queryKey[5];
+  }
+  if (queryKey[0] === "stats" && queryKey[1] === "referrals") {
+    return queryKey[5] === null;
   }
   return true;
 }

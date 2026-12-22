@@ -1,11 +1,12 @@
 import datetime as dt
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -47,7 +48,10 @@ elif cmd == "lsjson":
 elif cmd == "lsf":
     hit("lsf")
     for p in sorted(local(args[-1]).iterdir()):
-        if time.time() - p.stat().st_mtime > 7 * 86400: print(p.name)
+        if "--min-age" not in args or time.time() - p.stat().st_mtime > 7 * 86400: print(p.name)
+elif cmd == "copyto":
+    hit("copyto")
+    shutil.copy(local(args[-2]), args[-1])
 elif cmd == "deletefile":
     hit("deletefile")
     local(args[-1]).unlink()
@@ -55,7 +59,7 @@ elif cmd == "deletefile":
 
 
 def make_db(p: Path, rows: int) -> None:
-    with sqlite3.connect(p) as c:
+    with closing(sqlite3.connect(p)) as c, c:
         c.execute("PRAGMA journal_mode=wal")
         c.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER)")
         c.executemany("INSERT INTO messages VALUES (?)", [(i,) for i in range(rows)])
@@ -67,6 +71,8 @@ def env(tmp_path):
     (stack / "service" / "data").mkdir(parents=True)
     (stack / "service" / "secrets").mkdir()
     (stack / "service" / "secrets" / "k").write_text("s")
+    (stack / "service/sessions/nested").mkdir(parents=True)
+    (stack / "service/sessions/nested/user.json").write_text("{}")
     (stack / ".env").write_text("A=1\n")
     (stack / "service" / "data" / "lane_config.json").write_text("{}")
     (stack / "service" / "data" / "scenarios").mkdir()
@@ -328,3 +334,192 @@ def test_daily_fractional_tpslimit_uses_integer_burst(env):
     copy_cmd = next(c for c in calls if c[0] == "copy")
     assert copy_cmd[copy_cmd.index("--tpslimit") + 1] == "0.5"
     assert copy_cmd[copy_cmd.index("--tpslimit-burst") + 1] == "1"
+
+
+def snapshot(d: Path) -> dict:
+    return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in sorted(d.rglob("*")) if p.is_file()}
+
+
+def restore(e, tmp, *args):
+    return run({**e, "TMPDIR": str(tmp / "rt")}, "restore-test", "pub", *args)
+
+
+def drive_arc(tmp) -> Path:
+    return max((tmp / "drive" / "Inflowwww-backups" / "pub").glob("pub-*.tar.zst"))
+
+
+@pytest.fixture
+def backed_up(env):
+    tmp, stack, e = env
+    assert run(e, "daily", "pub").returncode == 0
+    (tmp / "rt").mkdir()
+    return tmp, stack, e
+
+
+def test_restore_test_downloads_newest_and_leaves_stack_and_temp_untouched(backed_up):
+    tmp, stack, e = backed_up
+    drive = tmp / "drive" / "Inflowwww-backups" / "pub"
+    (drive / "pub-20200101T000000Z.tar.zst").write_text("old junk")
+    before = snapshot(stack)
+    log_file = tmp / "rclone.log"
+    r = restore({**e, "FAKE_RCLONE_LOG": str(log_file)}, tmp)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert snapshot(stack) == before
+    assert list((tmp / "rt").iterdir()) == []
+    assert drive_arc(tmp).name in (tmp / "state" / "pub-restore-ok").read_text()
+    assert not (tmp / "state" / "pub-restore-fail").exists()
+    assert not any(c[0] in ("copy", "deletefile") for c in map(json.loads, log_file.read_text().splitlines()))
+
+
+def _rewrite(arc: Path, work: Path, mutate) -> None:
+    work.mkdir()
+    subprocess.run(["sh", "-c", f'zstd -dc "{arc}" | tar -xf - -C "{work}"'], check=True)
+    mutate(work)
+    arc.unlink()
+    subprocess.run(["sh", "-c", f'COPYFILE_DISABLE=1 tar -cf - -C "{work}" . | zstd -q -o "{arc}"'], check=True)
+
+
+def _corrupt_db(w):
+    db = w / "chatterly.db"
+    b = bytearray(db.read_bytes())
+    b[4096 + 8:4096 + 200] = b"\xff" * 192
+    db.write_bytes(bytes(b))
+
+
+def _wrong_stack(w):
+    m = json.loads((w / "manifest.json").read_text())
+    m["stack"] = "other"
+    (w / "manifest.json").write_text(json.dumps(m))
+
+
+@pytest.mark.parametrize("damage", ["truncated", "garbage", "bad_db", "no_db", "no_config", "wrong_stack", "symlink"])
+def test_restore_test_rejects_bad_copy_with_fail_stamp(backed_up, damage):
+    tmp, stack, e = backed_up
+    arc = drive_arc(tmp)
+    if damage == "truncated":
+        arc.write_bytes(arc.read_bytes()[: arc.stat().st_size // 2])
+    elif damage == "garbage":
+        arc.write_bytes(b"\x28\xb5\x2f\xfd" + os.urandom(4000))
+    else:
+        _rewrite(arc, tmp / "w", {
+            "bad_db": _corrupt_db,
+            "no_db": lambda w: (w / "chatterly.perf_events.db").unlink(),
+            "no_config": lambda w: (w / ".env").unlink(),
+            "wrong_stack": _wrong_stack,
+            "symlink": lambda w: (w / "evil").symlink_to("/etc/passwd"),
+        }[damage])
+    before = snapshot(stack)
+    r = restore(e, tmp)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "FAIL pub restore-test" in r.stdout
+    assert (tmp / "state" / "pub-restore-fail").read_text().strip()
+    assert not (tmp / "state" / "pub-restore-ok").exists()
+    assert snapshot(stack) == before
+    assert list((tmp / "rt").iterdir()) == []
+
+
+def test_restore_test_from_local_file_never_calls_rclone(backed_up):
+    tmp, stack, e = backed_up
+    stack.rename(tmp / "lost")
+    local = tmp / "copy.tar.zst"
+    local.write_bytes(drive_arc(tmp).read_bytes())
+    rc = tmp / "bin" / "rclone"
+    rc.write_text(f"#!{sys.executable}\nimport sys, pathlib\npathlib.Path({str(tmp / 'called')!r}).write_text('1')\nsys.exit(9)\n")
+    r = restore(e, tmp, "--from", str(local))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (tmp / "called").exists()
+    assert "copy.tar.zst" in (tmp / "state" / "pub-restore-ok").read_text()
+
+
+def test_restore_test_usage_and_no_drive_copy(backed_up):
+    tmp, _, e = backed_up
+    assert restore(e, tmp, "--from").returncode == 2
+    assert restore(e, tmp, "--bogus", "x").returncode == 2
+    assert run(e, "restore-test").returncode == 2
+    drive_arc(tmp).unlink()
+    r = restore(e, tmp)
+    assert r.returncode == 1 and (tmp / "state" / "pub-restore-fail").exists()
+
+
+def _edit_manifest(w, edit):
+    path = w / "manifest.json"
+    man = json.loads(path.read_text())
+    edit(man)
+    path.write_text(json.dumps(man))
+
+
+def _omit_lane_config(w):
+    lane = "service/data/lane_config.json"
+    (w / lane).unlink()
+    _edit_manifest(w, lambda m: (m["config"].remove(lane), m.get("config_sha256", {}).pop(lane, None)))
+
+
+def _replace_db(w, data):
+    (w / "chatterly.db").write_bytes(data)
+    _edit_manifest(w, lambda m: m["dbs"]["chatterly.db"].update(bytes=len(data)))
+
+
+@pytest.mark.parametrize("damage", {
+    "empty": lambda w: _replace_db(w, b""),
+    "non_sqlite": lambda w: _replace_db(w, b"x"),
+    "wrong_size": lambda w: _edit_manifest(w, lambda m: m["dbs"]["chatterly.db"].update(bytes=1)),
+    "list": lambda w: (w / "manifest.json").write_text("[]"),
+    "dbs": lambda w: _edit_manifest(w, lambda m: m.update(dbs=list(m["dbs"]))),
+    "db_meta": lambda w: _edit_manifest(w, lambda m: m["dbs"].update({"chatterly.db": None})),
+    "config": lambda w: _edit_manifest(w, lambda m: m.update(config=[{}])),
+    "inventory": lambda w: _edit_manifest(w, lambda m: m.update(config_sha256=None)),
+    "missing_live_config": _omit_lane_config,
+    "file_as_dir": lambda w: ((w / ".env").unlink(), (w / ".env").mkdir()),
+    "dir_as_file": lambda w: ((w / "service/secrets/k").unlink(), (w / "service/secrets").rmdir(),
+                              (w / "service/secrets").touch()),
+}.items(), ids=lambda item: item[0])
+def test_restore_rejects_bad_manifest_or_contents(backed_up, damage):
+    tmp, stack, e = backed_up
+    _rewrite(drive_arc(tmp), tmp / "w", damage[1])
+    before = snapshot(stack)
+    r = restore(e, tmp)
+    assert r.returncode == 1 and "FAIL pub restore-test" in r.stdout, r.stdout + r.stderr
+    assert (tmp / "state/pub-restore-fail").read_text().strip()
+    assert snapshot(stack) == before and not list((tmp / "rt").iterdir())
+
+
+@pytest.mark.parametrize("rel", ["service/secrets/k", "service/sessions/nested/user.json"])
+@pytest.mark.parametrize("remove", [True, False])
+def test_restore_rejects_missing_or_changed_nested_file_offline(backed_up, rel, remove):
+    tmp, _, e = backed_up
+    (tmp / "conf/pub.env").unlink()
+    arc = drive_arc(tmp)
+
+    def damage(w):
+        p = w / rel
+        if remove:
+            p.unlink()
+        else:
+            p.write_text("!" * p.stat().st_size)
+
+    _rewrite(arc, tmp / "w", damage)
+    r = restore(e, tmp, "--from", str(arc))
+    assert r.returncode == 1 and "FAIL pub restore-test" in r.stdout, r.stdout + r.stderr
+    assert (tmp / "state/pub-restore-fail").read_text().strip()
+
+
+def test_restore_accepts_legacy_daily_offline(backed_up):
+    tmp, _, e = backed_up
+    (tmp / "conf/pub.env").unlink()
+    arc = drive_arc(tmp)
+    _rewrite(arc, tmp / "w", lambda w: _edit_manifest(w, lambda m: m.pop("config_sha256", None)))
+    r = restore(e, tmp, "--from", str(arc))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_daily_hashes_the_same_config_snapshot_it_archives(env):
+    tmp, stack, e = env
+    live = stack / "service/sessions/nested/user.json"
+    tar = tmp / "bin/tar"
+    tar.write_text(f'#!/bin/sh\necho changed > "{live}"\nexec "{shutil.which("tar")}" "$@"\n')
+    tar.chmod(0o755)
+    r = run({**e, "PATH": f"{tar.parent}:{e['PATH']}"}, "daily", "pub")
+    assert r.returncode == 0 and live.read_text() == "changed\n", r.stdout + r.stderr
+    (tmp / "rt").mkdir()
+    r = restore(e, tmp)
+    assert r.returncode == 0, r.stdout + r.stderr

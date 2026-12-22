@@ -83,7 +83,12 @@ export function revenueSubtotals(parts: { subtotals?: RevenueSubtotal[] }[]): { 
 }
 
 export function mergeReferrals(parts: ReferralsResp[]): ReferralsResp {
-  return { rows: parts.flatMap((p) => p.rows ?? []), unavailable: parts.flatMap((p) => p.unavailable ?? []) };
+  const refreshing = [...new Set(parts.flatMap((p) => p.refreshing ?? []))];
+  return {
+    rows: parts.flatMap((p) => p.rows ?? []),
+    unavailable: parts.flatMap((p) => p.unavailable ?? []),
+    ...(refreshing.length ? { refreshing } : {}),
+  };
 }
 
 type EmployeeParts = PerEmployeeResp & { series?: EmployeeSalesPoint[] };

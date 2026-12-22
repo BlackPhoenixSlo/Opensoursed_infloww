@@ -13,16 +13,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import _harness
+from slop.lib.of_wire import FakeOF
+
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = ROOT / "service"
-FLEET_TESTS = ROOT / "deploy/fleet/tests"
-for p in (ROOT, FLEET_TESTS):
-    if str(p) not in sys.path:
-        sys.path.insert(0, str(p))
-
-import _harness  # noqa: E402
-from cells_read_only import LoopProxy, _port, bind_proxy, relay_env, seed_session, wait_http  # noqa: E402
-from slop.lib.of_wire import FakeOF  # noqa: E402
 
 AID = "900539700124344801"
 FAN = 77001
@@ -115,6 +110,8 @@ def _q(db: Path, sql: str, args: tuple = ()) -> list[tuple]:
 
 @contextlib.contextmanager
 def _relay(fake: FakeOF, *, cells: bool):
+    from deploy.fleet.tests.cells_read_only import LoopProxy, _port, bind_proxy, relay_env, seed_session, wait_http
+
     with tempfile.TemporaryDirectory(prefix="oi142-relay-") as td:
         work = Path(td)
         state = work / "state"
@@ -206,6 +203,7 @@ def _upload_and_wait(port: int, filename: str, data: bytes, *, fan_id: str = "",
     raise AssertionError(f"vault upload did not finish: {status}")
 
 
+@_harness.fleet_only
 def case_cell_manual_post_story_auto_story_and_carrier_on_fakeof():
     with FakeOF(latency_s=0.0) as fake:
         _install_cdn(fake)
@@ -313,6 +311,7 @@ def case_cell_manual_post_story_auto_story_and_carrier_on_fakeof():
             assert carrier_states == ["sent", "uncertain"], carrier_states
 
 
+@_harness.fleet_only
 def case_env_unset_box_mode_unchanged_on_fakeof():
     with FakeOF(latency_s=0.0) as fake:
         _install_cdn(fake)

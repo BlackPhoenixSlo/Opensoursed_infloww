@@ -387,6 +387,7 @@ def _actor(root: Path, owner: str) -> dict:
     return {"Cookie": f"{actor_token.COOKIE}={token}"}
 
 
+@_harness.fleet_only
 def case_shift_sale_on_data_cell_credits_clocked_in_chatter() -> None:
     with _fleet() as (root, ports, logs):
         ctl, cell = ports["s01"], ports["s02"]

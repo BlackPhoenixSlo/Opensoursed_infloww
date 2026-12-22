@@ -1,7 +1,6 @@
 import _harness
 
 import contextlib  # noqa: E402
-import importlib.util  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import socket  # noqa: E402
@@ -13,10 +12,8 @@ import urllib.request  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import cell_mode  # noqa: E402
-import platforms  # noqa: E402
 
 SERVICE = Path(__file__).resolve().parents[1]
-FLEET_PY = SERVICE.parent / "deploy/fleet/fleet.py"
 CELL_ENV = ("OI_CELL_MAP", "OI_CELL_ID", "OI_CELL_ROLE", "OI_ACCOUNTS")
 
 
@@ -56,17 +53,6 @@ def _refused(needle: str) -> None:
         assert e.code != 0 and needle in str(e.code), e.code
         return
     raise AssertionError(f"boot_check passed; expected a refusal naming {needle!r}")
-
-
-def case_fleet_platforms_pinned_to_service_platforms():
-    spec = importlib.util.spec_from_file_location("fleet_pin", FLEET_PY)
-    fleet = importlib.util.module_from_spec(spec)
-    sys.modules["fleet_pin"] = fleet
-    try:
-        spec.loader.exec_module(fleet)
-    finally:
-        sys.modules.pop("fleet_pin", None)
-    assert fleet.PLATFORMS == platforms.KEYS, (fleet.PLATFORMS, platforms.KEYS)
 
 
 def case_good_map_passes():

@@ -148,11 +148,13 @@ def _drain(port: int) -> dict:
     return json.loads(raw)
 
 
+@_harness.fleet_only
 def case_box_tool_ddl_is_the_store_ddl():
     import cell_hold
     assert _load_tool().DDL == cell_hold.DDL
 
 
+@_harness.fleet_only
 def case_relay_held_across_restart_then_cleared_while_stopped():
     with tempfile.TemporaryDirectory() as t:
         work = Path(t)

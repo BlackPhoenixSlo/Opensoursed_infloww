@@ -36,7 +36,6 @@ import httpx  # noqa: E402
 import boot_defer  # noqa: E402
 import relay_leader  # noqa: E402
 import server  # noqa: E402
-from deploy.fleet.fleet import CADDY_HEALTH_S  # noqa: E402
 from slop.lib.browserbase import signing  # noqa: E402
 
 
@@ -770,6 +769,7 @@ def test_zero_io_idle_follower_holds_no_db_lock_and_calls_no_of(proof_db, pytest
 
 
 @needs_proc
+@pytest.mark.skipif(not os.path.isdir(_harness.FLEET), reason="LB bound reads deploy/fleet")
 def test_sigkill_takeover_on_real_size_db(proof_db, pytestconfig):
     root, db = proof_db
     a = _Relay(root, db, "leader")
@@ -797,6 +797,8 @@ def test_sigkill_takeover_on_real_size_db(proof_db, pytestconfig):
             assert "Cells: agency copy control triggers" not in log[:before]
             assert "Cells: agency copy control triggers" in log[before:]
         follow_first = b.wait_calls(60)
+        from deploy.fleet.fleet import CADDY_HEALTH_S
+
         lb = took + CADDY_HEALTH_S
         _report(pytestconfig, f"idle-proof takeover (SIGKILL -> /readyz 200) {took:.2f}s; LB-visible "
                               f"(+CADDY_HEALTH_S={CADDY_HEALTH_S}s) {lb:.2f}s; DB {db.stat().st_size / 2**20:.0f} MiB; "

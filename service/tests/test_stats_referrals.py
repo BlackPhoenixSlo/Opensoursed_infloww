@@ -232,4 +232,26 @@ def case_imported_first_fails_loudly():
     assert "must be imported by server.py" in r.stderr, r.stderr[-2000:]
 
 
+async def case_stale_entry_returns_immediately_and_refreshes_in_background():
+    _reset(**{A: _chart(4, [("2026-10-01", 4)])})
+    first = await _call(account_id=A)
+    assert first["rows"][0]["total_cents"] == 400 and "refreshing" not in first, first
+    key = ("payouts", A, ("referrals", "2026-10-01 00:00:00", "2026-10-02 23:59:59"))
+    val, _ = relay_cache._cache[key]
+    relay_cache._cache[key] = (val, time.monotonic() - 1.0)
+    _fakes[A].answer = _chart(9, [("2026-10-01", 9)])
+    _fakes[A].delay = 0.05
+    t0 = time.monotonic()
+    stale = await _call(account_id=A)
+    assert time.monotonic() - t0 < 0.04, "stale hit waited for OF"
+    assert stale["rows"][0]["total_cents"] == 400 and stale.get("refreshing") == [A], stale
+    for _ in range(40):
+        await asyncio.sleep(0.02)
+        if key not in relay_cache._revalidating and relay_cache.peek_fresh("payouts", A, key[2]) is not None:
+            break
+    fresh = await _call(account_id=A)
+    assert fresh["rows"][0]["total_cents"] == 900 and "refreshing" not in fresh, fresh
+    assert len(_fakes[A].calls) == 2, _fakes[A].calls
+
+
 _harness.run()

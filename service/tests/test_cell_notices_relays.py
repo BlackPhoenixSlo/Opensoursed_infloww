@@ -349,6 +349,7 @@ def _save(name: str, doc: object) -> None:
         (Path(EVIDENCE) / name).write_text(json.dumps(doc, indent=2, default=str))
 
 
+@_harness.fleet_only
 def case_data_cell_notices_reach_control_bell() -> None:
     with _shared_fleet() as f:
         ctl, s02, s03 = f.port["s01"], f.port["s02"], f.port["s03"]
@@ -432,6 +433,7 @@ def case_data_cell_notices_reach_control_bell() -> None:
         sse.close()
 
 
+@_harness.fleet_only
 def case_control_refuses_strangers_and_foreign_creators() -> None:
     with _shared_fleet() as f:
         ctl = f.port["s01"]
@@ -451,6 +453,7 @@ def case_control_refuses_strangers_and_foreign_creators() -> None:
         assert _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)]
 
 
+@_harness.fleet_only
 def case_control_checks_current_notice_recipient_grants() -> None:
     with _shared_fleet() as f:
         ctl, db = f.port["s01"], f.db["s01"]
@@ -466,6 +469,7 @@ def case_control_checks_current_notice_recipient_grants() -> None:
         assert _q(db, "SELECT COUNT(*) FROM agency_notifications") == [(0,)]
 
 
+@_harness.fleet_only
 def case_notice_retries_when_control_placement_lags() -> None:
     with _shared_fleet() as f:
         data = f.port["s02"]
@@ -489,6 +493,7 @@ def case_notice_retries_when_control_placement_lags() -> None:
         _wait(lambda: _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)], 3 * TICK_S)
 
 
+@_harness.fleet_only
 def case_permanent_placement_lag_releases_later_batch() -> None:
     with _fleet("s01") as f:
         owner, _ = _owner(f.port["s01"], f.db["s01"])
@@ -598,6 +603,7 @@ async def case_placement_unavailable_keeps_notice_cursor() -> None:
     assert (responses, cursors) == ([(503, None)] * 3, [0, 0, 0]), (responses, cursors)
 
 
+@_harness.fleet_only
 def case_accountless_notice_stays_on_cell() -> None:
     with _shared_fleet() as f:
         owner, _ = _ensure_owner(f)
@@ -653,6 +659,7 @@ async def case_outbox_replays_anchor_reused_during_batch_read() -> None:
         path.unlink()
 
 
+@_harness.fleet_only
 def case_notice_replay_after_carve_dedupes() -> None:
     with _shared_fleet() as f:
         ctl, db = f.port["s01"], f.db["s01"]
@@ -669,6 +676,7 @@ def case_notice_replay_after_carve_dedupes() -> None:
         assert _q(db, "SELECT COUNT(*) FROM agency_notifications") == [(1,)]
 
 
+@_harness.fleet_only
 def case_env_unset_bell_stays_local() -> None:
     with _fleet("s01", cells=False) as f:
         port = f.port["s01"]

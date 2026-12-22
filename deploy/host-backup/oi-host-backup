@@ -13,6 +13,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from contextlib import closing, contextmanager
@@ -68,25 +69,33 @@ def stamp() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def stack_dir(name: str) -> Path:
+def configured_stack(name: str) -> Path:
     if not NAME_RE.fullmatch(name):
         raise ValueError(f"bad name {name!r}")
     env = dict(line.split("=", 1) for line in (CONF / f"{name}.env").read_text().splitlines()
                if "=" in line and not line.lstrip().startswith("#"))
     d = Path(env.get("STACK_DIR", "").strip())
-    if not d.is_absolute() or not (d / "service" / "data").is_dir():
+    if not d.is_absolute():
+        raise ValueError(f"{name}: invalid STACK_DIR")
+    return d
+
+
+def stack_dir(name: str) -> Path:
+    d = configured_stack(name)
+    if not (d / "service" / "data").is_dir():
         raise ValueError(f"{name}: STACK_DIR has no service/data")
     return d
 
 
+def is_sqlite(p: Path) -> bool:
+    if p.is_symlink() or not p.is_file():
+        return False
+    with p.open("rb") as f:
+        return f.read(16) == b"SQLite format 3\x00"
+
+
 def live_dbs(d: Path) -> list[Path]:
-    out = []
-    for p in sorted((d / "service" / "data").glob("*.db")):
-        if p.is_file() and not p.is_symlink() and p.stat().st_size > 0:
-            with p.open("rb") as f:
-                if f.read(16) == b"SQLite format 3\x00":
-                    out.append(p)
-    return out
+    return [p for p in sorted((d / "service/data").glob("*.db")) if is_sqlite(p)]
 
 
 def check(db: Path) -> str:
@@ -173,12 +182,34 @@ def config_paths(d: Path) -> list[str]:
     return rels
 
 
-def md5(p: Path) -> str:
-    h = hashlib.md5()
+def digest(p: Path, algorithm: str) -> str:
+    h = hashlib.new(algorithm)
     with p.open("rb") as f:
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
     return h.hexdigest()
+
+
+def config_inventory(root: Path, paths: list[str]) -> dict[str, str | None]:
+    entries = {}
+    for rel in paths:
+        path = root / rel
+        for p in (path, *path.rglob("*")):
+            if p.is_symlink() or not (p.is_file() or p.is_dir()):
+                raise ValueError(f"unsupported config entry {p.relative_to(root)}")
+            entries[p.relative_to(root).as_posix()] = digest(p, "sha256") if p.is_file() else None
+    return entries
+
+
+def stage_config(d: Path, stage: Path, paths: list[str]) -> dict[str, str | None]:
+    for rel in paths:
+        src, dst = d / rel, stage / rel
+        if rel in CONFIG_DIRS and not src.is_symlink():
+            shutil.copytree(src, dst, symlinks=True)
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst, follow_symlinks=False)
+    return config_inventory(stage, paths)
 
 
 def rclone(*args: str, **kw) -> subprocess.CompletedProcess:
@@ -239,10 +270,12 @@ def daily(name: str) -> bool:
             arc_name = f"{name}-{s}.tar.zst"
             man = {"stamp": s, "stack": name, "dbs": {p.name: {"bytes": p.stat().st_size, "integrity_check": "ok"}
                                                       for p in copies}, "config": config_paths(d)}
+            man["config_sha256"] = stage_config(d, Path(tmp), man["config"])
             (Path(tmp) / "manifest.json").write_text(json.dumps(man, indent=1, sort_keys=True))
             arc = Path(tmp) / arc_name
             tar = subprocess.Popen(["tar", "-cf", "-", "-C", tmp, "manifest.json", "-C", str(OUT / name),
-                                    *[p.name for p in copies], "-C", str(d), *man["config"]], stdout=subprocess.PIPE)
+                                    *[p.name for p in copies], "-C", tmp, *man["config"]],
+                                   stdout=subprocess.PIPE, env={**os.environ, "COPYFILE_DISABLE": "1"})
             subprocess.run(["zstd", "-q", "-T2", "-3", "-o", str(arc)], stdin=tar.stdout, check=True)
             if tar.wait() != 0:
                 raise subprocess.CalledProcessError(tar.returncode, "tar")
@@ -253,7 +286,7 @@ def daily(name: str) -> bool:
                "--bwlimit", BWLIMIT, str(arc), dest)
         remote = json.loads(rclone("lsjson", "--stat", "--hash", f"{dest}/{arc_name}", capture_output=True).stdout)
         hashes = {k.lower(): v for k, v in ((remote or {}).get("Hashes") or {}).items()}
-        if remote.get("Size") != arc.stat().st_size or hashes.get("md5") != md5(arc):
+        if remote.get("Size") != arc.stat().st_size or hashes.get("md5") != digest(arc, "md5"):
             log(f"FAIL {name}: could not verify {arc_name} on Drive")
             return False
         size = arc.stat().st_size
@@ -265,9 +298,103 @@ def daily(name: str) -> bool:
     return True
 
 
+def verify_archive(name: str, arc: Path, out: Path) -> str | None:
+    if not arc.is_file():
+        return "missing archive file"
+    with subprocess.Popen(["zstd", "-dcq", "--", str(arc)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as z:
+        try:
+            with tarfile.open(fileobj=z.stdout, mode="r|") as tf:
+                for m in tf:
+                    parts = Path(m.name).parts
+                    if not (m.isreg() or m.isdir()) or Path(m.name).is_absolute() or ".." in parts:
+                        return f"unsafe entry {m.name!r}"
+                    if m.isreg() and (out / m.name).exists():
+                        return f"duplicate entry {m.name!r}"
+                    tf.extract(m, out, set_attrs=False, filter="data")
+            while z.stdout.read(1 << 20):
+                pass
+        except tarfile.TarError as e:
+            z.kill()
+            return f"bad archive: {e}"
+    if z.returncode != 0:
+        return f"bad archive: zstd rc={z.returncode}"
+    try:
+        man = json.loads((out / "manifest.json").read_text())
+    except (OSError, ValueError):
+        return "no readable manifest.json"
+    if not isinstance(man, dict) or man.get("stack") != name:
+        return "invalid manifest or wrong stack"
+    dbs, conf = man.get("dbs"), man.get("config")
+    if not isinstance(man.get("stamp"), str) or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", man["stamp"]):
+        return "invalid manifest stamp"
+    if not isinstance(dbs, dict) or not dbs or not isinstance(conf, list):
+        return "invalid manifest dbs or config"
+    if {p.name for p in out.glob("*.db")} != dbs.keys():
+        return "DB inventory mismatch"
+    for rel in conf:
+        if not isinstance(rel, str) or Path(rel).as_posix() != rel or ".." in Path(rel).parts:
+            return "invalid config path"
+        if rel in CONFIG_DIRS:
+            if not (out / rel).is_dir():
+                return f"missing config directory {rel}"
+        elif (rel not in CONFIG_FILES and Path(rel).parent != Path("service/data")) or not (out / rel).is_file():
+            return f"missing or invalid config file {rel}"
+    if "config_sha256" in man and man["config_sha256"] != config_inventory(out, conf):
+        return "config inventory or checksum mismatch"
+    if (CONF / f"{name}.env").exists():
+        d = configured_stack(name)
+        if (d / "service/data").is_dir():
+            missing = {p.name for p in live_dbs(d)} - dbs.keys()
+            missing.update(set(config_paths(d)) - set(conf))
+            if missing:
+                return f"missing {' '.join(sorted(missing)[:5])}"
+    for db, meta in dbs.items():
+        if (Path(db).name != db or not db.endswith(".db") or not isinstance(meta, dict)
+                or type(meta.get("bytes")) is not int or meta["bytes"] <= 0 or meta.get("integrity_check") != "ok"):
+            return f"invalid DB manifest entry {db!r}"
+        p = out / db
+        if not is_sqlite(p) or p.stat().st_size != meta["bytes"]:
+            return f"missing or invalid SQLite DB or size mismatch {db}"
+        ok = check(p)
+        if ok != "ok":
+            return f"{db} integrity_check: {ok[:120]}"
+    return None
+
+
+def restore_test(name: str, src: str | None) -> bool:
+    arc_name, err = src or "?", None
+    with tempfile.TemporaryDirectory(prefix="oi-hb-restore-") as tmp:
+        try:
+            if src is not None:
+                arc = Path(src)
+            else:
+                dest = f"{DRIVE}/{name}"
+                pat = re.compile(rf"{re.escape(name)}-[0-9]{{8}}T[0-9]{{6}}Z\.tar\.zst")
+                found = sorted(f for f in rclone("lsf", "--files-only", "--max-depth", "1", f"{dest}/",
+                                                 capture_output=True).stdout.split() if pat.fullmatch(f))
+                if not found:
+                    raise ValueError(f"no {name} archive in {dest}")
+                arc_name, arc = found[-1], Path(tmp) / found[-1]
+                rclone("copyto", f"{dest}/{arc_name}", str(arc))
+            err = verify_archive(name, arc, Path(tmp) / "x")
+        except (OSError, ValueError, RecursionError, sqlite3.Error, subprocess.CalledProcessError) as e:
+            err = str(e)[:200]
+    if err:
+        write_stamp(STATE / f"{name}-restore-fail", f"{stamp()} {Path(arc_name).name} {err}\n")
+        log(f"FAIL {name} restore-test {Path(arc_name).name}: {err}")
+        return False
+    write_stamp(STATE / f"{name}-restore-ok", f"{stamp()} {Path(arc_name).name}\n")
+    log(f"ok {name} restore-test {Path(arc_name).name}")
+    return True
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) >= 3 and argv[1] == "restore-test" and (len(argv) == 3 or len(argv) == 5 and argv[3] == "--from"):
+        if not NAME_RE.fullmatch(argv[2]):
+            raise ValueError(f"bad name {argv[2]!r}")
+        return 0 if restore_test(argv[2], argv[4] if len(argv) == 5 else None) else 1
     if len(argv) != 3 or argv[1] not in ("hourly", "daily"):
-        print("usage: oi-host-backup hourly|daily NAME", file=sys.stderr)
+        print("usage: oi-host-backup hourly|daily NAME | restore-test NAME [--from FILE]", file=sys.stderr)
         return 2
     name = argv[2]
     if not NAME_RE.fullmatch(name):

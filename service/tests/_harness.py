@@ -553,6 +553,14 @@ def of_promo_view(p: dict) -> dict:
     return v
 
 
+FLEET = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "deploy", "fleet")
+
+
+def fleet_only(fn):
+    fn._fleet_only = True
+    return fn
+
+
 def xfail(reason: str, strict: bool = True):
     def deco(fn):
         fn._xfail_reason = reason
@@ -598,6 +606,11 @@ def run(*cases) -> None:
                 print(f"    - {name}")
             print("Add them, or call run() with no arguments to collect them automatically.")
             sys.exit(1)
+    if not os.path.isdir(FLEET):
+        for c in cases:
+            if getattr(c, "_fleet_only", False):
+                print(f"[fleet-only] {c.__name__}: no deploy/fleet in this tree")
+        cases = tuple(c for c in cases if not getattr(c, "_fleet_only", False))
 
     async def _run_async(coro):
         try:

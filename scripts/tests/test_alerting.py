@@ -648,6 +648,41 @@ def test_install_distinguishes_failed_delivery_from_unconfigured(env, configured
         assert "❌ not delivered" not in r.stdout
 
 
+@pytest.mark.parametrize("args,extra,why", [
+    (["--url"], {}, "--url needs a value"),
+    (["--url", ""], {}, "--url needs a value"),
+    (["--containers"], {}, "--containers needs a value"),
+    (["--url", "ftp://site.invalid/"], {}, "not an http(s) URL: ftp://site.invalid/"),
+    (["--url", "site.invalid"], {}, "not an http(s) URL: site.invalid"),
+    (["--url", "https://a.invalid/ https://"], {}, "not an http(s) URL: https://"),
+    (["--url", "https://a.invalid/\nPUBLIC_URLS=x"], {}, "separate URLs"),
+    (["--url", "  "], {}, "--url needs a value"),
+    (["--url", "http://..."], {}, "not an http(s) URL: http://..."),
+    (["--url", "http://a..b/"], {}, "not an http(s) URL: http://a..b/"),
+    (["--url", "http://-a.invalid/"], {}, "not an http(s) URL: http://-a.invalid/"),
+    (["--url", "http://a.invalid:65536/"], {}, "not an http(s) URL: http://a.invalid:65536/"),
+    (["--url", "http://a.invalid:0/"], {}, "not an http(s) URL: http://a.invalid:0/"),
+    ([], {"PUBLIC_URLS": "https://ok.invalid/ javascript:x"}, "not an http(s) URL: javascript:x"),
+    (["--containers", "web $(id)"], {}, "not a container name: $(id)"),
+    (["--containers", "-rm"], {}, "not a container name: -rm"),
+    ([], {"WATCH_CONTAINERS": "web\tworker"}, "separate URLs"),
+])
+def test_install_refuses_bad_probe_inputs_before_touching_the_box(env, args, extra, why):
+    e, tmp = env
+    r = run_installer(e, ["root@h", "install", *args], **extra)
+    assert r.returncode == 1 and why in r.stderr and "nothing installed" in r.stderr
+    assert ssh_calls(tmp) == [] and not (tmp / "ssh.scp").exists()
+
+
+@pytest.mark.parametrize("args", [["--url", "https://a.invalid:8443/x?y=1 http://b.invalid http://127.0.0.1:65535", "--containers", "relay app_1 x.y-z"],
+                                  ["--containers", ""]])
+def test_install_accepts_good_probe_inputs(env, args):
+    e, tmp = env
+    r = run_installer(e, ["root@h", "install", *args])
+    assert r.returncode == 0, r.stderr
+    assert (tmp / "ssh.scp").exists()
+
+
 def test_install_rejects_unknown_flag(env):
     e, tmp = env
     r = run_installer(e, ["root@h", "install", "--urls", "x"])
@@ -704,182 +739,33 @@ def test_watchdog_logs_missing_probe_configuration_once_per_run(env, config):
     assert log(tmp).count("no site/containers configured — not probed") == (0 if config else 1)
 
 
-NOW = 1_800_000_000
-SH = "s01"
-SLEEP_STUB = r"""#!/usr/bin/env bash
-echo "$1" >> "$SLEEP_LOG"
-exit 0
-"""
-LAG_STUB = r"""#!/usr/bin/env bash
-echo "$* LITESTREAM_ACCESS_KEY_ID=${LITESTREAM_ACCESS_KEY_ID:-}" >> "$LAG_LOG"
-v="$(head -1 "$LAG_SEQ")"; [ "$(wc -l < "$LAG_SEQ")" -gt 1 ] && sed -i.bak 1d "$LAG_SEQ"
-[ "$v" = fail ] && { echo "bucket down" >&2; exit 3; }
-echo "$v"
-"""
-
-
-def age(path, seconds):
-    os.utime(path, (NOW - seconds, NOW - seconds))
-
-
-@pytest.fixture
-def cell(env):
+def test_standalone_watchdog_fires_and_recovers_without_fleet(env):
     e, tmp = env
-    root, st = tmp / "oi", tmp / "oistate"
-    shard = root / "shards" / SH
-    shard.mkdir(parents=True)
-    (shard / "litestream.env").write_text("LITESTREAM_ACCESS_KEY_ID=k1\n")
-    st.mkdir()
-    paths = {"restic": st / f"{SH}.restic-ok", "media": st / f"{SH}.media-ok", "drill": st / f"{SH}.drill-ok",
-             "seen": st / f"{SH}.seen", "lag": tmp / "lag.seq"}
-    for p in paths.values():
-        p.write_text("")
-        age(p, 0)
-    paths["lag"].write_text("0\n")
-    paths["seen"].write_text(f"{NOW}\n")
-    paths["shard"] = shard
-    stub = tmp / "bin" / "oi-shard-stat"
-    stub.write_text(LAG_STUB)
-    stub.chmod(0o755)
-    e = {**e, "OI_ROOT": str(root), "OI_STATE": str(st), "NOW": str(NOW), "LS_RECHECK_S": "0",
-         "OI_CELL_MODE": "1", "SLEEP_LOG": str(tmp / "sleep.log"), "OI_SHARD_STAT": str(stub),
-         "LAG_SEQ": str(paths["lag"]), "LAG_LOG": str(tmp / "lag.log")}
-    return e, tmp, paths
+    tree = tmp / "public" / "scripts"
+    tree.mkdir(parents=True)
+    (tree / WATCHDOG.name).write_text(WATCHDOG.read_text().replace("/proc/", f"{tmp}/"))
+    (tree / NOTIFY.name).write_text(NOTIFY.read_text())
+    for f in tree.iterdir():
+        f.chmod(0o755)
+    assert not (tmp / "public" / "deploy").exists()
+    cfg = tmp / "fastt" / "watchdog.env"
 
+    def run(disk_warn):
+        cfg.write_text(CHANNELS["telegram"] + f"DISK_WARN={disk_warn}\nWATCH_CONTAINERS=web\n")
+        r = subprocess.run(["bash", str(tree / WATCHDOG.name)], env=e, capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr
 
-def lags(p, *vals):
-    p["lag"].write_text("".join(f"{v}\n" for v in vals))
+    def key(name):
+        return (tmp / "state" / name).read_text().strip()
 
-
-def checks(e, code=200, **extra):
-    r = subprocess.run(["bash", "-c", f'. "{WATCHDOG}"; backup_age_checks {SH} {NOW}'],
-                       env={**e, "STUB_HTTP_CODE": str(code), **extra},
-                       capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0, r.stderr
-    return r
-
-
-def bad_keys(tmp):
-    return {f.name for f in (tmp / "state").iterdir() if f.read_text().strip() == "bad"}
+    run(0)
+    assert key("disk") == "bad" and "[warn] Disk filling root at" in log(tmp)
+    assert "delivered=telegram" in log(tmp) and "sendMessage" in (tmp / "curl.log.stdin").read_text()
+    run(101)
+    assert key("disk") == "ok" and "[ok] RECOVERED: Disk filling" in log(tmp)
+    assert "Backup checks" not in log(tmp) and not (tmp / "state" / "backup-checks").exists()
 
 
 def log(tmp):
     f = tmp / "watchdog.log"
     return f.read_text() if f.exists() else ""
-
-
-def test_cell_all_fresh_pages_nothing(cell):
-    e, tmp, _ = cell
-    checks(e)
-    assert bad_keys(tmp) == set()
-    assert {f.name for f in (tmp / "state").iterdir()} == {
-        f"litestream-lag-warn-{SH}", f"litestream-lag-crit-{SH}", f"files-warn-{SH}",
-        f"files-crit-{SH}", f"media-{SH}", f"drill-age-{SH}"}
-    assert log(tmp) == ""
-    assert f"lag {tmp}/oi/shards/{SH} LITESTREAM_ACCESS_KEY_ID=k1" in (tmp / "lag.log").read_text()
-
-
-@pytest.mark.parametrize("lag,bad", [
-    (9, set()),
-    (10, {"litestream-lag-warn"}),
-    (59, {"litestream-lag-warn"}),
-    (60, {"litestream-lag-warn", "litestream-lag-crit"}),
-])
-def test_litestream_lag_thresholds(cell, lag, bad):
-    e, tmp, p = cell
-    lags(p, lag)
-    checks(e)
-    assert bad_keys(tmp) == {f"{k}-{SH}" for k in bad}
-    if "litestream-lag-warn" in bad:
-        assert f"[warn] Shard {SH} Litestream lag over 10 s the replica lacks local LTX writes from {lag}s ago" in log(tmp)
-    if "litestream-lag-crit" in bad:
-        assert f"[crit] Shard {SH} Litestream lag over 60 s" in log(tmp)
-
-
-def test_litestream_unreadable_replica_pages_crit(cell):
-    e, tmp, p = cell
-    lags(p, "fail")
-    checks(e)
-    assert bad_keys(tmp) == {f"litestream-lag-warn-{SH}", f"litestream-lag-crit-{SH}"}
-    assert "replica position of s01 could not be read" in log(tmp)
-
-
-def test_litestream_recheck_clears_first_write_after_idle(cell):
-    e, tmp, p = cell
-    (tmp / "bin" / "sleep").write_text(SLEEP_STUB)
-    (tmp / "bin" / "sleep").chmod(0o755)
-    lags(p, 3600, 0)
-    checks(e, LS_RECHECK_S="2")
-    assert (tmp / "sleep.log").read_text().split() == ["2"]
-    assert bad_keys(tmp) == set()
-    assert log(tmp) == ""
-
-
-def test_litestream_no_recheck_under_warn(cell):
-    e, tmp, p = cell
-    (tmp / "bin" / "sleep").write_text(SLEEP_STUB)
-    (tmp / "bin" / "sleep").chmod(0o755)
-    lags(p, 9)
-    checks(e)
-    assert not (tmp / "sleep.log").exists()
-
-
-@pytest.mark.parametrize("name,secs,bad", [
-    ("restic", 900, set()),
-    ("restic", 901, {("files-warn", "warn", "small-file backup over 15 min old")}),
-    ("restic", 3600, {("files-warn", "warn", "small-file backup over 15 min old")}),
-    ("restic", 3601, {("files-warn", "warn", "small-file backup over 15 min old"),
-                      ("files-crit", "crit", "small-file backup over 60 min old")}),
-    ("media", 10800, set()),
-    ("media", 10801, {("media", "warn", "media backup over 3 h old")}),
-    ("drill", 691200, set()),
-    ("drill", 691201, {("drill-age", "crit", "restore drill over 8 days old")}),
-])
-def test_cell_age_thresholds(cell, name, secs, bad):
-    e, tmp, p = cell
-    age(p[name], secs)
-    checks(e)
-    assert bad_keys(tmp) == {f"{k}-{SH}" for k, _, _ in bad}
-    for _, sev, title in bad:
-        assert f"[{sev}] Shard {SH} {title}" in log(tmp)
-        assert f"{SH}.{name}-ok" in log(tmp)
-
-
-def test_missing_ok_files_fall_back_to_first_seen_not_shard_dir(cell):
-    e, tmp, p = cell
-    for k in ("restic", "media", "drill", "seen"):
-        p[k].unlink()
-    age(p["shard"], 0)
-    checks(e)
-    assert bad_keys(tmp) == set() and p["seen"].read_text().strip() == str(NOW)
-    p["seen"].write_text(f"{NOW - 9 * 86400}\n")
-    checks(e)
-    assert bad_keys(tmp) == {f"{k}-{SH}" for k in ("files-warn", "files-crit", "media", "drill-age")}
-
-
-@pytest.mark.parametrize("mode", [None, "0"])
-def test_cell_mode_off_keeps_two_hour_rule(cell, mode):
-    e, tmp, p = cell
-    e = {k: v for k, v in e.items() if k != "OI_CELL_MODE"}
-    if mode is not None:
-        e["OI_CELL_MODE"] = mode
-    lags(p, 3600)
-    age(p["media"], 86400)
-    age(p["drill"], 30 * 86400)
-    age(p["restic"], 7200)
-    checks(e)
-    assert {f.name for f in (tmp / "state").iterdir()} == {f"restic-{SH}"}
-    assert bad_keys(tmp) == set()
-    age(p["restic"], 7201)
-    checks(e)
-    assert bad_keys(tmp) == {f"restic-{SH}"}
-    assert f"[warn] Shard {SH} file backup stale no good restic backup for 120 min (oi-backup {SH}, /var/log/oi-backup.log)." in log(tmp)
-
-
-def test_corrupt_backup_baseline_is_reset_and_alerted_once(cell):
-    e, tmp, p = cell
-    p["seen"].write_text("broken\n")
-    checks(e)
-    assert p["seen"].read_text().strip() == str(NOW)
-    checks(e)
-    assert log(tmp).count(f"[warn] Shard {SH} backup age baseline unreadable") == 1

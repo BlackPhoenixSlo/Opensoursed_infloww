@@ -639,7 +639,7 @@ describe("the saved Total: Total earnings' read and the Applied settings ride th
   const never = () => new Promise<Response>(() => {});
   const lastVisit = { updatedAt: new Date(WEDNESDAY).getTime() - 60 * 60_000 };
 
-  it("saves those reads (Total, Chargebacks, Applied settings) under the signed-in principal, and nothing else the page reads", async () => {
+  it("saves those reads (Total, Chargebacks, Employee sales, Referrals, Applied settings) under the signed-in principal, and nothing else the page reads", async () => {
     const { queryClient } = renderWithProviders(<HomePage />);
     await shows(TOTAL_NET);
     const keys = queryClient.getQueryCache().getAll().map((q) => q.queryKey);
@@ -648,11 +648,16 @@ describe("the saved Total: Total earnings' read and the Applied settings ride th
       ["applied-settings", "owner-1", null],
       ["dashboard", "revenue-by-kind", "owner-1", ...WEEK],
       ["dashboard", "revenue-reversed-by-kind", "owner-1", ...WEEK],
+      expect.arrayContaining(["dashboard", "per-employee", "daily", "owner-1", ...WEEK]),
+      expect.arrayContaining(["stats", "referrals", "owner-1"]),
     ]));
-    const persisted = ["revenue-by-kind", "revenue-reversed-by-kind"];
-    expect(saved.every((k) => k[0] === "applied-settings" || persisted.includes(k[1] as string))).toBe(true);
-    expect(keys.some((k) => k[0] === "dashboard" && k[1] === "per-employee")).toBe(true);
-    expect(keys.filter((k) => k[0] === "stats" || (k[0] === "dashboard" && !persisted.includes(k[1] as string)))
+    const persisted = ["revenue-by-kind", "revenue-reversed-by-kind", "per-employee"];
+    expect(saved.every((k) =>
+      k[0] === "applied-settings"
+      || (k[0] === "dashboard" && persisted.includes(k[1] as string))
+      || (k[0] === "stats" && k[1] === "referrals" && k[5] === null)
+    )).toBe(true);
+    expect(keys.filter((k) => (k[0] === "stats" && k[1] !== "referrals") || (k[0] === "dashboard" && !persisted.includes(k[1] as string)))
       .some((k) => shouldPersistKey(k))).toBe(false);
   });
 

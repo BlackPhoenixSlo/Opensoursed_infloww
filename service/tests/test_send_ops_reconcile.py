@@ -349,6 +349,7 @@ def _oi_restore_lossy(since: datetime) -> None:
     restore_lossy(_harness.DB_PATH, gen, since.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 
+@_harness.fleet_only
 async def case_fansly_creator_restored_by_oi_restore_stays_held_until_release():
     failed = report(await _send_kill_fansly_hold.held_until_release("9007199254740993", _oi_restore_lossy))
     assert not failed, f"Fansly restore hold checks red: {failed}"

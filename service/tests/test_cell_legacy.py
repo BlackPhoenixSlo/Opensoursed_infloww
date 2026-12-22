@@ -202,6 +202,7 @@ def _recent(port: int, account: str | None, headers: dict):
     return st, (_err(raw) if st != 200 else json.loads(raw))
 
 
+@_harness.fleet_only
 def case_old_relay_answers_as_legacy_cell_only_through_the_front_door() -> None:
     with _pair() as (port, root, seed, fake):
         old, ctl = port["s00"], port["s01"]
@@ -363,6 +364,7 @@ def case_old_relay_answers_as_legacy_cell_only_through_the_front_door() -> None:
         assert time.time() >= expires
 
 
+@_harness.fleet_only
 def case_removed_chatter_loses_a_legacy_cell_within_the_short_pass() -> None:
     with _pair() as (port, root, seed, fake):
         old, ctl = port["s00"], port["s01"]

@@ -138,7 +138,11 @@ function ChannelTile({ k, tiles }: { k: Channel; tiles: Tiles }) {
         ) : dash ? (
           <span data-figure className={cn("text-[21px] leading-[28px] font-bold", WHITE)}>-</span>
         ) : (
-          <span data-figure className={cn("text-[21px] leading-[28px] font-bold tabular-nums", isLoss(sum) ? "text-err" : WHITE)}>
+          <span
+            data-figure
+            aria-busy={read.isFetching || undefined}
+            className={cn("text-[21px] leading-[28px] font-bold tabular-nums transition-opacity", isLoss(sum) ? "text-err" : WHITE, read.isFetching && "opacity-60")}
+          >
             {money(sum, cur, fmtCents)}
           </span>
         )}
@@ -208,7 +212,11 @@ function EmployeeSales({ sales, ready, tz }: { sales: UseQueryResult<EmployeeSal
   }
   const points = sales.data.series;
   if (points.length === 0) return <EmptyAxes />;
-  return <EmployeeSalesChart points={points} today={todayISO(tz)} />;
+  return (
+    <div aria-busy={sales.isFetching || undefined} className={cn("transition-opacity", sales.isFetching && "opacity-60")}>
+      <EmployeeSalesChart points={points} today={todayISO(tz)} />
+    </div>
+  );
 }
 
 interface DashboardPeriod {
@@ -275,9 +283,10 @@ export function DashboardPeriodTabs() {
 
 export function EmployeeSalesCard() {
   const { from, to, ready, reportTz } = useDashboardPeriod();
+  const principalId = usePrincipalId();
   const tz = reportTz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const sales = useQuery<EmployeeSalesResp>({
-    queryKey: ["dashboard", "per-employee", "daily", from, to, tz],
+    queryKey: ["dashboard", "per-employee", "daily", principalId, from, to, tz],
     queryFn: async () => {
       const qs = new URLSearchParams({ from, to, include_series: "true", tz });
       const res = await acrossCellsPartial<EmployeeSalesResp>(`/admin/stats/per-employee?${qs.toString()}`, mergePerEmployee);

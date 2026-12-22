@@ -1,4 +1,4 @@
-// Must equal the Front door in deploy/fleet/fleet.py; cellRoute.test.ts fails on drift.
+// Must equal the Front door in deploy/fleet/fleet.py; deploy/fleet/tests/test_cell_route_mirror.py fails on drift.
 export const CONTROL_PATHS = [
   "/auth/*", "/chatter/*", "/livez", "/fleet/*", "/webhooks/fanvue", "/admin/chatters", "/admin/chatters/*",
   "/admin/employees", "/admin/employees/*", "/admin/employee-groups", "/admin/employee-groups/*",

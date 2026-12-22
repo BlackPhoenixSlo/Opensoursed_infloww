@@ -221,6 +221,7 @@ def _roles(db: str) -> dict:
     return dict(_q(db, "SELECT account_id, role FROM cell_creator_roles"))
 
 
+@_harness.fleet_only
 def case_names_and_watcher_reach_control() -> None:
     with _fleet() as (root, ports, proxy, procs, logs):
         ctl, cdb = ports["s01"], str(root / "s01" / "relay.db")
