@@ -3,13 +3,11 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
-import sys
 import time
 from typing import Any, Callable, Coroutine, NamedTuple
 
 from sqlalchemy import or_, select
 
-import db.engine  # noqa: F401
 import read_cache
 
 MAX_ENTRIES = 200_000
@@ -27,11 +25,11 @@ class FanNames(NamedTuple):
 class _Entry(NamedTuple):
     val: FanNames | None
     ver: int
+    at: float
 
 
 class _State:
     __slots__ = (
-        "url",
         "cache",
         "dirty",
         "key_gen",
@@ -43,6 +41,7 @@ class _State:
         "drop_complete_seq",
         "complete",
         "complete_ver",
+        "complete_at",
         "need_warm",
         "last_warm_at",
         "warm_waiters",
@@ -50,8 +49,7 @@ class _State:
         "warm_slot",
     )
 
-    def __init__(self, url: Any) -> None:
-        self.url = url
+    def __init__(self) -> None:
         self.cache: collections.OrderedDict[tuple[str, int], _Entry] = collections.OrderedDict()
         self.dirty: set[tuple[str, int]] = set()
         self.key_gen: dict[tuple[str, int], int] = {}
@@ -63,6 +61,7 @@ class _State:
         self.drop_complete_seq = 0
         self.complete = False
         self.complete_ver = -1
+        self.complete_at = 0.0
         self.need_warm = False
         self.last_warm_at = 0.0
         self.warm_waiters: list[set[tuple[str, int]]] = []
@@ -70,28 +69,11 @@ class _State:
         self.warm_slot: dict[tuple[Any, ...], asyncio.Task[int]] = {}
 
 
-_s = _State(None)
+_s = _State()
 
 
-def _db_url() -> Any:
-    return sys.modules["db.engine"].engine.url
-
-
-def _replace_state(url: Any) -> _State:
-    global _s
-    _s = _State(url)
-    return _s
-
-
-def _sync_url() -> _State:
-    url = _db_url()
-    if _s.url != url:
-        return _replace_state(url)
-    return _s
-
-
-def _live(st: _State, url0: Any = None) -> bool:
-    return _s is st and _db_url() == (st.url if url0 is None else url0)
+def _live(st: _State) -> bool:
+    return _s is st
 
 
 def _task_live(task: asyncio.Task[Any] | None, loop: asyncio.AbstractEventLoop) -> bool:
@@ -106,18 +88,22 @@ def _record_warm_waiter(st: _State, key: tuple[str, int]) -> None:
             waiter.add(key)
 
 
-def _put(st: _State, key: tuple[str, int], val: FanNames | None, ver: int) -> None:
-    if val is None and st.complete and ver == st.complete_ver:
+def _fresh(at: float) -> bool:
+    return time.monotonic() - at < read_cache.TTL_S
+
+
+def _put(st: _State, key: tuple[str, int], val: FanNames | None, ver: int, at: float) -> None:
+    if val is None and st.complete and ver == st.complete_ver and _fresh(st.complete_at):
         st.cache.pop(key, None)
         return
     if key in st.cache:
-        st.cache[key] = _Entry(val, ver)
+        st.cache[key] = _Entry(val, ver, at)
         st.cache.move_to_end(key)
         return
     if len(st.cache) >= MAX_ENTRIES:
         st.cache.popitem(last=False)
         st.complete = False
-    st.cache[key] = _Entry(val, ver)
+    st.cache[key] = _Entry(val, ver, at)
 
 
 def _bump_map(st: _State, m: dict[tuple[str, int], int], key: tuple[str, int], *, reset_all: bool = False) -> None:
@@ -231,7 +217,6 @@ def dm_write_token(account_id: str, fan_id: int) -> tuple[Any, ...]:
     key = (str(account_id), int(fan_id))
     return (
         st,
-        st.url,
         st.hard_ver,
         st.soft_ver,
         st.nick_gen.get(key, 0),
@@ -252,18 +237,15 @@ def observe_of_names(
     if not (of_display_name or of_username):
         return
     st = _s
-    if not _live(st):
-        return
     key = (str(account_id), int(fan_id))
     _record_warm_waiter(st, key)
     entry = st.cache.get(key)
     can_clear_dirty = False
     if token is not None:
-        t_st, t_url, hard0, soft0, nick0, drop0, id0, was_dirty = token
+        t_st, hard0, soft0, nick0, drop0, id0, was_dirty = token
         can_clear_dirty = (
             not was_dirty
             and t_st is st
-            and _live(st, t_url)
             and st.hard_ver == hard0
             and st.soft_ver == soft0
             and st.nick_gen.get(key, 0) == nick0
@@ -278,13 +260,9 @@ def observe_of_names(
     un = of_username or old.of_username
     new_val = FanNames(old.custom_nickname, dn, un)
     if new_val != old:
-        _put(st, key, new_val, entry.ver)
+        _put(st, key, new_val, entry.ver, entry.at)
     if can_clear_dirty:
         st.dirty.discard(key)
-
-
-def mark_needs_warm() -> None:
-    _s.need_warm = True
 
 
 def _cached(st: _State, key: tuple[str, int]) -> tuple[bool, FanNames | None]:
@@ -292,11 +270,11 @@ def _cached(st: _State, key: tuple[str, int]) -> tuple[bool, FanNames | None]:
         return False, None
     entry = st.cache.get(key)
     if entry is not None:
-        if entry.ver == st.soft_ver:
+        if entry.ver == st.soft_ver and _fresh(entry.at):
             st.cache.move_to_end(key)
             return True, entry.val
         return False, None
-    if st.complete and st.soft_ver == st.complete_ver:
+    if st.complete and st.soft_ver == st.complete_ver and _fresh(st.complete_at):
         return True, None
     return False, None
 
@@ -333,11 +311,11 @@ def _dedup_task(
 async def warm(session) -> int:
     from db.models import Fan
 
-    st = _sync_url()
-    url0 = st.url
+    st = _s
     del0 = st.del_seq
     soft0 = st.soft_ver
     drop0 = st.drop_complete_seq
+    at0 = time.monotonic()
     my_dirty: set[tuple[str, int]] = set()
     st.warm_waiters.append(my_dirty)
     try:
@@ -346,18 +324,18 @@ async def warm(session) -> int:
             .where(or_(Fan.custom_nickname.is_not(None), Fan.of_display_name.is_not(None), Fan.of_username.is_not(None)))
             .limit(MAX_ENTRIES + 1)
         )).all()
-        if not _live(st, url0):
+        if not _live(st):
             return 0
         complete = len(rows) <= MAX_ENTRIES
         capped = rows[:MAX_ENTRIES]
         new_cache: collections.OrderedDict[tuple[str, int], _Entry] = collections.OrderedDict()
         for idx, (aid, fid, cn, dn, un) in enumerate(capped):
-            new_cache[(str(aid), int(fid))] = _Entry(FanNames(cn, dn, un), soft0)
+            new_cache[(str(aid), int(fid))] = _Entry(FanNames(cn, dn, un), soft0, at0)
             if idx + 1 < len(capped) and (idx + 1) % WARM_CHUNK == 0:
                 await asyncio.sleep(0)
-                if not _live(st, url0):
+                if not _live(st):
                     return 0
-        if not _live(st, url0):
+        if not _live(st):
             return 0
         if st.del_seq != del0:
             _clear_entries(st)
@@ -370,6 +348,7 @@ async def warm(session) -> int:
         st.id_gen.clear()
         st.complete = complete and st.drop_complete_seq == drop0
         st.complete_ver = soft0
+        st.complete_at = at0
         st.need_warm = False
         st.last_warm_at = time.monotonic()
         for k in my_dirty:
@@ -393,7 +372,7 @@ async def _run_warm() -> int:
 
 
 def start_warm() -> asyncio.Task[int]:
-    st = _sync_url()
+    st = _s
     loop = asyncio.get_running_loop()
     if not _task_live(st.warm_slot.get(("warm",)), loop):
         st.last_warm_at = time.monotonic()
@@ -404,7 +383,6 @@ async def _fetch_one(
     account_id: str,
     fan_id: int,
     st: _State,
-    url0: Any,
     hard0: int,
     soft0: int,
     kg0: int,
@@ -412,6 +390,7 @@ async def _fetch_one(
     from db.engine import get_session
     from db.models import Fan
 
+    at0 = time.monotonic()
     async with get_session() as s:
         row = (await s.execute(
             select(Fan.custom_nickname, Fan.of_display_name, Fan.of_username)
@@ -420,12 +399,12 @@ async def _fetch_one(
     val = FanNames(row[0], row[1], row[2]) if (row is not None and (row[0] or row[1] or row[2])) else None
     key = (account_id, fan_id)
     if (
-        _live(st, url0)
+        _live(st)
         and st.hard_ver == hard0
         and st.soft_ver == soft0
         and st.key_gen.get(key, 0) == kg0
     ):
-        _put(st, key, val, soft0)
+        _put(st, key, val, soft0, at0)
         st.dirty.discard(key)
         return val, True
     return val, False
@@ -436,7 +415,7 @@ def peek(account_id: str, fan_id: int) -> FanNames | None:
 
 
 def size() -> int:
-    return len(_s.cache) if _live(_s) else 0
+    return len(_s.cache)
 
 
 async def lookup(account_id: str, fan_id: int, *, timeout_s: float) -> tuple[FanNames | None, bool]:
@@ -444,7 +423,7 @@ async def lookup(account_id: str, fan_id: int, *, timeout_s: float) -> tuple[Fan
     key = (account_id, fan_id)
     loop = asyncio.get_running_loop()
     for attempt in range(2):
-        st = _sync_url()
+        st = _s
         hit, val = _cached(st, key)
         if hit:
             return val, False
@@ -453,7 +432,6 @@ async def lookup(account_id: str, fan_id: int, *, timeout_s: float) -> tuple[Fan
                 st.last_warm_at == 0.0 or time.monotonic() - st.last_warm_at >= REWARM_COOLDOWN_S
             ):
                 start_warm()
-        url0 = st.url
         hard0 = st.hard_ver
         soft0 = st.soft_ver
         kg0 = st.key_gen.get(key, 0)
@@ -463,7 +441,7 @@ async def lookup(account_id: str, fan_id: int, *, timeout_s: float) -> tuple[Fan
         task = _dedup_task(
             st.inflight,
             fkey,
-            lambda: _fetch_one(account_id, fan_id, st, url0, hard0, soft0, kg0),
+            lambda: _fetch_one(account_id, fan_id, st, hard0, soft0, kg0),
         )
         rem = deadline - time.monotonic()
         if rem <= 0:
@@ -472,7 +450,7 @@ async def lookup(account_id: str, fan_id: int, *, timeout_s: float) -> tuple[Fan
             got, fresh = await asyncio.wait_for(asyncio.shield(task), timeout=rem)
         except TimeoutError:
             return _peek_val(key, st), True
-        if not _live(st, url0):
+        if not _live(st):
             return None, False
         same_key = st.hard_ver == hard0 and st.key_gen.get(key, 0) == kg0
         if fresh and same_key and st.soft_ver == soft0:
@@ -486,10 +464,11 @@ async def lookup(account_id: str, fan_id: int, *, timeout_s: float) -> tuple[Fan
 
 
 async def reset() -> None:
+    global _s
     st = _s
     loop = asyncio.get_running_loop()
     tasks: list[asyncio.Task[Any]] = [*st.inflight.values(), *st.warm_slot.values()]
-    _replace_state(None)
+    _s = _State()
     for t in tasks:
         if t.get_loop() is loop:
             t.cancel()

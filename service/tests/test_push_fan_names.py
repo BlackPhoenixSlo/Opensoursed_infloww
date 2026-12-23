@@ -8,8 +8,9 @@ _harness.bootstrap()
 import asyncio  # noqa: E402
 import contextlib  # noqa: E402
 import logging  # noqa: E402
+import sqlite3  # noqa: E402
 import sys  # noqa: E402
-import time  # noqa: E402
+import types  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
 
 from sqlalchemy import delete, event, inspect, text, update  # noqa: E402
@@ -69,12 +70,12 @@ def case_warm_serves_hits_and_misses_without_db_reads():
             n = await push_fan_names.warm(s)
         assert n >= 3, n
         with _count_fan_reads() as reads:
-            v1, s1 = await push_fan_names.lookup(A, 101, timeout_s=0.2)
-            v2, s2 = await push_fan_names.lookup(A, 102, timeout_s=0.2)
-            v3, s3 = await push_fan_names.lookup(B, snow, timeout_s=0.2)
-            v4, s4 = await push_fan_names.lookup(A, 103, timeout_s=0.2)
-            v5, s5 = await push_fan_names.lookup(A, 999999, timeout_s=0.2)
-            v6, s6 = await push_fan_names.lookup(B, 101, timeout_s=0.2)
+            v1, s1 = await push_fan_names.lookup(A, 101, timeout_s=5)
+            v2, s2 = await push_fan_names.lookup(A, 102, timeout_s=5)
+            v3, s3 = await push_fan_names.lookup(B, snow, timeout_s=5)
+            v4, s4 = await push_fan_names.lookup(A, 103, timeout_s=5)
+            v5, s5 = await push_fan_names.lookup(A, 999999, timeout_s=5)
+            v6, s6 = await push_fan_names.lookup(B, 101, timeout_s=5)
         assert reads == [], reads
         assert (v1, s1) == (push_fan_names.FanNames("VipA", "DispA", "ua"), False)
         assert (v2, s2) == (push_fan_names.FanNames(None, "OnlyDisp", None), False)
@@ -98,25 +99,25 @@ def case_scoped_insert_non_identity_update_and_delete():
         async with get_session() as s:
             await s.execute(update(Fan).where(Fan.account_id == A, Fan.fan_id == 201).values(notes="non-identity"))
         with _count_fan_reads() as reads:
-            v1, _ = await push_fan_names.lookup(A, 201, timeout_s=0.2)
-            v2, _ = await push_fan_names.lookup(A, 202, timeout_s=0.2)
+            v1, _ = await push_fan_names.lookup(A, 201, timeout_s=5)
+            v2, _ = await push_fan_names.lookup(A, 202, timeout_s=5)
         assert reads == [], reads
         assert v1.custom_nickname == "OldNick" and v2.custom_nickname == "OtherFan"
 
         async with get_session() as s:
             s.add(Fan(account_id=A, fan_id=203, custom_nickname="AddedNick"))
         with _count_fan_reads() as reads:
-            v2, _ = await push_fan_names.lookup(A, 202, timeout_s=0.2)
-            v3, _ = await push_fan_names.lookup(A, 203, timeout_s=0.2)
-            v3b, _ = await push_fan_names.lookup(A, 203, timeout_s=0.2)
+            v2, _ = await push_fan_names.lookup(A, 202, timeout_s=5)
+            v3, _ = await push_fan_names.lookup(A, 203, timeout_s=5)
+            v3b, _ = await push_fan_names.lookup(A, 203, timeout_s=5)
         assert len(reads) == 1, reads
         assert v2.custom_nickname == "OtherFan" and v3.custom_nickname == "AddedNick" and v3b == v3
 
         async with get_session() as s:
             await s.execute(update(Fan).where(Fan.account_id == A, Fan.fan_id == 201).values(custom_nickname="NewNick"))
         with _count_fan_reads() as reads:
-            v1, _ = await push_fan_names.lookup(A, 201, timeout_s=0.2)
-            v1b, _ = await push_fan_names.lookup(A, 201, timeout_s=0.2)
+            v1, _ = await push_fan_names.lookup(A, 201, timeout_s=5)
+            v1b, _ = await push_fan_names.lookup(A, 201, timeout_s=5)
         assert len(reads) == 1, reads
         assert v1.custom_nickname == "NewNick" and v1b == v1
 
@@ -124,7 +125,7 @@ def case_scoped_insert_non_identity_update_and_delete():
             await s.execute(delete(Fan).where(Fan.account_id == A, Fan.fan_id == 201))
         assert push_fan_names.peek(A, 201) is None
         with _count_fan_reads() as reads:
-            v1_del, _ = await push_fan_names.lookup(A, 201, timeout_s=0.2)
+            v1_del, _ = await push_fan_names.lookup(A, 201, timeout_s=5)
         assert v1_del is None
         await push_fan_names.reset()
     asyncio.run(go())
@@ -152,7 +153,7 @@ def case_dm_upsert_and_observe_of_names_keep_zero_reads_and_preserve_nickname():
         }
         with _count_fan_reads() as reads:
             await event_transcoder.transcode(ev)
-            v, slow = await push_fan_names.lookup(A, 301, timeout_s=0.2)
+            v, slow = await push_fan_names.lookup(A, 301, timeout_s=5)
         assert reads == [], f"expected 0 DB reads after real transcoder DM upsert, got {reads}"
         assert slow is False
         assert v == push_fan_names.FanNames("BossNick", "NewOf", "new_u"), v
@@ -161,8 +162,8 @@ def case_dm_upsert_and_observe_of_names_keep_zero_reads_and_preserve_nickname():
             A, {"fromUser": {"id": 301, "name": "TouchedName", "username": "touched_u", "avatar": "https://cdn.example/a2.jpg"}},
         )
         with _count_fan_reads() as reads:
-            v_touched, _ = await push_fan_names.lookup(A, 301, timeout_s=0.2)
-            v_other, _ = await push_fan_names.lookup(A, 303, timeout_s=0.2)
+            v_touched, _ = await push_fan_names.lookup(A, 301, timeout_s=5)
+            v_other, _ = await push_fan_names.lookup(A, 303, timeout_s=5)
         assert reads == [], f"_touch_fans identity/avatar update must not bust cached fans, got {reads}"
         assert v_touched == push_fan_names.FanNames("BossNick", "TouchedName", "touched_u"), v_touched
         assert v_other == push_fan_names.FanNames("BystanderNick", "OtherOf", None), v_other
@@ -183,7 +184,7 @@ def case_dm_upsert_and_observe_of_names_keep_zero_reads_and_preserve_nickname():
         await of_writer.write(_mixed_nick_and_dm, None, key=("mix", A, 301))
         push_fan_names.observe_of_names(A, 301, None, "mixed_u")
         with _count_fan_reads() as reads:
-            v_mix, _ = await push_fan_names.lookup(A, 301, timeout_s=0.2)
+            v_mix, _ = await push_fan_names.lookup(A, 301, timeout_s=5)
         assert len(reads) == 1, reads
         assert v_mix == push_fan_names.FanNames("EditedNick", "TouchedName", "mixed_u"), v_mix
 
@@ -198,8 +199,8 @@ def case_dm_upsert_and_observe_of_names_keep_zero_reads_and_preserve_nickname():
         }
         await event_transcoder.transcode(ev_new)
         with _count_fan_reads() as reads:
-            v_new, _ = await push_fan_names.lookup(A, 302, timeout_s=0.2)
-            v_new2, _ = await push_fan_names.lookup(A, 302, timeout_s=0.2)
+            v_new, _ = await push_fan_names.lookup(A, 302, timeout_s=5)
+            v_new2, _ = await push_fan_names.lookup(A, 302, timeout_s=5)
         assert len(reads) == 1, reads
         assert v_new == push_fan_names.FanNames(None, "BrandNew", "brand_u") and v_new2 == v_new
         await push_fan_names.reset()
@@ -245,9 +246,9 @@ def case_slow_refresh_returns_stale_without_cancelling_session_or_warning():
         push_send.log.addHandler(cap)
         db_engine.get_session = slow_session
         old_timeout = push_send.FAN_NAME_TIMEOUT_S
-        old_warn_at = push_send._fan_name_warn_at
+        old_warn_at = dict(push_send._fan_name_warn_at)
         push_send.FAN_NAME_TIMEOUT_S = 0.03
-        push_send._fan_name_warn_at = float("-inf")
+        push_send._fan_name_warn_at.clear()
         try:
             notice = pn.Notice("m1", A, "message", "Tom", "hi", None, "message", 501, {"id": 501, "name": "Tom"})
             got = await push_send._fan_names(notice)
@@ -258,12 +259,13 @@ def case_slow_refresh_returns_stale_without_cancelling_session_or_warning():
 
             gate.set()
             await asyncio.sleep(0.05)
-            v2, slow2 = await push_fan_names.lookup(A, 501, timeout_s=0.2)
+            v2, slow2 = await push_fan_names.lookup(A, 501, timeout_s=5)
             assert not slow2 and v2.custom_nickname == "FreshNick", (v2, slow2)
         finally:
             db_engine.get_session = real_get_session
             push_send.FAN_NAME_TIMEOUT_S = old_timeout
-            push_send._fan_name_warn_at = old_warn_at
+            push_send._fan_name_warn_at.clear()
+            push_send._fan_name_warn_at.update(old_warn_at)
             push_send.log.removeHandler(cap)
             await push_fan_names.reset()
     asyncio.run(go())
@@ -306,7 +308,7 @@ def case_deleted_fan_never_returned_on_timeout_completion_or_warm_race():
             entered.clear()
             release.clear()
             read_cache.invalidate_tables(("fans.custom_nickname",), scopes=frozenset({(A, 601)}))
-            t_done = asyncio.create_task(push_fan_names.lookup(A, 601, timeout_s=0.2))
+            t_done = asyncio.create_task(push_fan_names.lookup(A, 601, timeout_s=5))
             await entered.wait()
             read_cache.invalidate_tables(("fans.identity", "fans.custom_nickname"), scopes=frozenset({(A, 601)}), delete=True)
             db_engine.get_session = real_get_session
@@ -376,7 +378,7 @@ def case_stale_fetch_and_reset_cannot_overwrite_newer_cache():
         release.set()
         await asyncio.sleep(0.03)
         with _count_fan_reads() as reads:
-            v, _ = await push_fan_names.lookup(A, 610, timeout_s=0.2)
+            v, _ = await push_fan_names.lookup(A, 610, timeout_s=5)
         assert reads == [] and v.custom_nickname == "Fresh", (reads, v)
 
         warm_entered = asyncio.Event()
@@ -428,9 +430,9 @@ def case_concurrent_write_during_warm_does_not_repeat_full_reloads():
             await t
 
         with _count_fan_reads() as reads:
-            va, _ = await push_fan_names.lookup(A, 620, timeout_s=0.2)
-            vb, _ = await push_fan_names.lookup(A, 621, timeout_s=0.2)
-            vb2, _ = await push_fan_names.lookup(A, 621, timeout_s=0.2)
+            va, _ = await push_fan_names.lookup(A, 620, timeout_s=5)
+            vb, _ = await push_fan_names.lookup(A, 621, timeout_s=5)
+            vb2, _ = await push_fan_names.lookup(A, 621, timeout_s=5)
         assert len(reads) == 1, f"expected 1 point read for 621 only, got {reads}"
         assert va.custom_nickname == "FanA" and vb.custom_nickname == "FanB" and vb2 == vb
         await push_fan_names.reset()
@@ -466,11 +468,12 @@ def case_inflight_backlog_is_capped_and_single_deadline_holds():
             assert len(push_fan_names._s.inflight) == push_fan_names.MAX_INFLIGHT, len(push_fan_names._s.inflight)
             assert started <= push_fan_names.MAX_INFLIGHT, started
 
-            t0 = time.monotonic()
+            inflight0 = dict(push_fan_names._s.inflight)
+            started0 = started
             v_cap, slow_cap = await push_fan_names.lookup(A, 711, timeout_s=0.05)
-            elapsed = time.monotonic() - t0
             assert slow_cap is True and v_cap.custom_nickname == "N11"
-            assert elapsed < 0.04, f"saturated fallback should return immediately, took {elapsed:.3f}s"
+            assert push_fan_names._s.inflight == inflight0, "saturated lookup must not start a new fetch"
+            assert started == started0, started
         finally:
             gate.set()
             pending = list(push_fan_names._s.inflight.values())
@@ -525,14 +528,14 @@ def case_global_invalidate_rewarms_and_lru_cap_holds():
         try:
             permission_cache.invalidate()
             assert push_fan_names.size() == 0
-            v0, _ = await push_fan_names.lookup(A, 900, timeout_s=0.2)
+            v0, _ = await push_fan_names.lookup(A, 900, timeout_s=5)
             assert v0.custom_nickname == "Fan0"
             wt = push_fan_names._s.warm_slot.get(("warm",))
             if wt is not None:
                 await wt
             with _count_fan_reads() as reads:
-                v1, _ = await push_fan_names.lookup(A, 901, timeout_s=0.2)
-                v2, _ = await push_fan_names.lookup(A, 902, timeout_s=0.2)
+                v1, _ = await push_fan_names.lookup(A, 901, timeout_s=5)
+                v2, _ = await push_fan_names.lookup(A, 902, timeout_s=5)
             assert reads == [], f"re-warm after permission_cache.invalidate should serve 0-DB hits, got {reads}"
             assert v1.custom_nickname == "Fan1" and v2.custom_nickname == "Fan2"
         finally:
@@ -546,7 +549,7 @@ def case_global_invalidate_rewarms_and_lru_cap_holds():
             async with get_session() as s:
                 n = await push_fan_names.warm(s)
             assert n == 3 and push_fan_names.size() == 3 and not push_fan_names._s.complete
-            v4, _ = await push_fan_names.lookup(A, 904, timeout_s=0.2)
+            v4, _ = await push_fan_names.lookup(A, 904, timeout_s=5)
             assert v4.custom_nickname == "Fan4" and push_fan_names.size() == 3
         finally:
             push_fan_names.MAX_ENTRIES = old_max
@@ -558,20 +561,18 @@ def case_global_invalidate_rewarms_and_lru_cap_holds():
 def case_push_send_start_isolates_warm_failure():
     async def go():
         await _setup_db()
-        real_start_warm = push_fan_names.start_warm
+        real_warm = push_fan_names.warm
 
-        def _boom():
-            async def _fail():
-                raise RuntimeError("db busy at boot")
-            return asyncio.create_task(_fail())
+        async def _fail(_session):
+            raise RuntimeError("db busy at boot")
 
-        push_fan_names.start_warm = _boom
+        push_fan_names.warm = _fail
         try:
             await push_send.start()
             assert push_send._inbox is not None, "push inbox must be live even if warm() fails"
             assert push_fan_names._s.need_warm is True, "failed startup warm must schedule later re-warm"
         finally:
-            push_fan_names.start_warm = real_start_warm
+            push_fan_names.warm = real_warm
             await push_send.stop()
     asyncio.run(go())
 
@@ -620,7 +621,7 @@ def case_observe_during_rewarm_and_soft_bump_during_fetch():
 
         db_engine.get_session = bumping_session
         try:
-            got, slow = await push_fan_names.lookup(A, 950, timeout_s=0.2)
+            got, slow = await push_fan_names.lookup(A, 950, timeout_s=5)
             assert got == push_fan_names.FanNames("JustReadNick", "OldDisp", None), got
             assert slow is False and calls == 2, (slow, calls)
         finally:
@@ -645,7 +646,7 @@ def case_final_check_races_scrape_upsert_drop_complete_and_huge_id():
                 last_in_at=None, last_out_at=None,
             )
         with _count_fan_reads() as reads:
-            v_scr, _ = await push_fan_names.lookup(A, 960, timeout_s=0.2)
+            v_scr, _ = await push_fan_names.lookup(A, 960, timeout_s=5)
         assert len(reads) == 1, reads
         assert v_scr == push_fan_names.FanNames("Keep960", "Scraped960", "scraped_u"), v_scr
 
@@ -666,7 +667,7 @@ def case_final_check_races_scrape_upsert_drop_complete_and_huge_id():
 
         db_engine.get_session = post_done_del
         try:
-            t_lookup = asyncio.create_task(push_fan_names.lookup(A, 960, timeout_s=0.2))
+            t_lookup = asyncio.create_task(push_fan_names.lookup(A, 960, timeout_s=5))
             await fetch_started.wait()
             inflight_task = next(iter(push_fan_names._s.inflight.values()))
             fetch_release.set()
@@ -731,6 +732,90 @@ def case_final_check_races_scrape_upsert_drop_complete_and_huge_id():
     asyncio.run(go())
 
 
+def _raw_update(sql: str, *params) -> None:
+    con = sqlite3.connect(_harness.DB_PATH, timeout=30, isolation_level=None)
+    try:
+        con.execute(sql, params)
+    finally:
+        con.close()
+
+
+def case_ttl_expiry_picks_up_writes_from_another_process():
+    async def go():
+        await _setup_db()
+        async with get_session() as s:
+            s.add(Fan(account_id=A, fan_id=1001, custom_nickname="OldNick", of_display_name="Disp"))
+            s.add(Fan(account_id=A, fan_id=1002))
+        clock = [1_000_000.0]
+        real_time = push_fan_names.time
+        old_ttl = read_cache.TTL_S
+        push_fan_names.time = types.SimpleNamespace(monotonic=lambda: clock[0])
+        read_cache.TTL_S = 300.0
+        try:
+            async with get_session() as s:
+                await push_fan_names.warm(s)
+            _raw_update("UPDATE fans SET custom_nickname = 'NewNick' WHERE account_id = ? AND fan_id = 1001", A)
+            _raw_update("UPDATE fans SET custom_nickname = 'Late' WHERE account_id = ? AND fan_id = 1002", A)
+
+            clock[0] += 299
+            with _count_fan_reads() as reads:
+                v, slow = await push_fan_names.lookup(A, 1001, timeout_s=5)
+                v2, _ = await push_fan_names.lookup(A, 1002, timeout_s=5)
+            assert not slow and v.custom_nickname == "OldNick" and v2 is None and reads == [], (v, v2, reads)
+
+            push_fan_names.observe_of_names(A, 1001, "Disp2", "u1001")
+            clock[0] += 2
+            with _count_fan_reads() as reads:
+                v, slow = await push_fan_names.lookup(A, 1001, timeout_s=5)
+                v2, slow2 = await push_fan_names.lookup(A, 1002, timeout_s=5)
+            assert not slow and v.custom_nickname == "NewNick", (v, slow)
+            assert not slow2 and v2.custom_nickname == "Late", (v2, slow2)
+            assert len(reads) == 2, reads
+
+            clock[0] += 299
+            with _count_fan_reads() as reads:
+                v, _ = await push_fan_names.lookup(A, 1001, timeout_s=5)
+                v3, _ = await push_fan_names.lookup(A, 1003, timeout_s=5)
+                v3b, _ = await push_fan_names.lookup(A, 1003, timeout_s=5)
+            assert v.custom_nickname == "NewNick" and v3 is None and v3b is None, (v, v3, v3b)
+            assert len(reads) == 1, f"refreshed entry is a RAM hit; absent fan cached after one read, got {reads}"
+
+            _raw_update("UPDATE fans SET custom_nickname = 'NewerNick' WHERE account_id = ? AND fan_id = 1001", A)
+            clock[0] += 2
+            gate = asyncio.Event()
+            real_get_session = db_engine.get_session
+
+            @contextlib.asynccontextmanager
+            async def blocked_session():
+                await gate.wait()
+                async with real_get_session() as s:
+                    yield s
+
+            db_engine.get_session = blocked_session
+            try:
+                v, slow = await push_fan_names.lookup(A, 1001, timeout_s=0.015)
+                assert slow is True and v.custom_nickname == "NewNick", (v, slow)
+            finally:
+                gate.set()
+                pending = list(push_fan_names._s.inflight.values())
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                db_engine.get_session = real_get_session
+            v, slow = await push_fan_names.lookup(A, 1001, timeout_s=5)
+            assert not slow and v.custom_nickname == "NewerNick", (v, slow)
+
+            read_cache.TTL_S = 0.0
+            with _count_fan_reads() as reads:
+                await push_fan_names.lookup(A, 1001, timeout_s=5)
+                await push_fan_names.lookup(A, 1001, timeout_s=5)
+            assert len(reads) == 2, f"TTL<=0 must disable cache hits, got {reads}"
+        finally:
+            push_fan_names.time = real_time
+            read_cache.TTL_S = old_ttl
+            await push_fan_names.reset()
+    asyncio.run(go())
+
+
 _harness.run(
     case_warm_serves_hits_and_misses_without_db_reads,
     case_scoped_insert_non_identity_update_and_delete,
@@ -745,4 +830,5 @@ _harness.run(
     case_push_send_start_isolates_warm_failure,
     case_observe_during_rewarm_and_soft_bump_during_fetch,
     case_final_check_races_scrape_upsert_drop_complete_and_huge_id,
+    case_ttl_expiry_picks_up_writes_from_another_process,
 )

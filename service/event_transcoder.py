@@ -15,6 +15,7 @@ from db.models import CHAT_REV_BUMP, Chat, Fan, Message, Transaction, is_paid_ra
 from automations._common import source_self_heal_set
 import chat_window
 import event_transcode_decide as td
+import push_fan_names
 import unread_total_decide as utd
 from events_decide import InboxRowUnpatched, PriorInboxRow, can_stub_chat_view
 import relay_cache
@@ -145,7 +146,6 @@ async def _touch_fan_from_event(account_id: Any, payload: Any) -> None:
         return
     await of_writer.write(_touch_fans, (aid, fan_id, fields), key=("touch", aid, fan_id))
     if "of_display_name" in fields or "of_username" in fields:
-        import push_fan_names
         push_fan_names.observe_of_names(
             aid, fan_id, fields.get("of_display_name") or None, fields.get("of_username") or None,
         )
@@ -208,7 +208,6 @@ async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorI
         return False
 
     aid_s, fan_id, message_id = plan.msg["account_id"], plan.msg["fan_id"], plan.msg["message_id"]
-    import push_fan_names
     pfn_tok = push_fan_names.dm_write_token(aid_s, fan_id)
     is_new = await of_writer.write(_write_dms, (plan, slim_frame(m, inbound=True)), key=(aid_s, fan_id))
     push_fan_names.observe_of_names(

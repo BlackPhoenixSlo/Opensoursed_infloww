@@ -69,7 +69,7 @@ _retries: set[asyncio.Task] = set()
 _client: Any = None
 _start_lock: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 _db_warned = False
-_fan_name_warn_at = float("-inf")
+_fan_name_warn_at: dict[int, float] = {}
 _disabled: str | None = None
 _platforms: dict[str, tuple[float, str]] = {}
 _marks: tuple[float, dict[str, str]] | None = None
@@ -198,10 +198,9 @@ def _in_group(sub: Sub, n: pn.Notice) -> bool:
 
 
 def _log_fan_name(level: int, msg: str, *args: Any, exc_info: bool = False) -> None:
-    global _fan_name_warn_at
     now = time.monotonic()
-    if now - _fan_name_warn_at >= FAN_NAME_WARN_S:
-        _fan_name_warn_at = now
+    if now - _fan_name_warn_at.get(level, float("-inf")) >= FAN_NAME_WARN_S:
+        _fan_name_warn_at[level] = now
         log.log(level, msg, *args, exc_info=exc_info)
 
 
@@ -711,7 +710,6 @@ async def start() -> None:
         except TimeoutError:
             log.info("push fan names warm exceeded %.1fs; continuing in background", WARM_START_TIMEOUT_S)
         except Exception:
-            push_fan_names.mark_needs_warm()
             log.warning("push fan names warm failed; push stays active with on-demand lookups", exc_info=True)
         log.info("push started subs=%d sent_tags=%d fans=%d", len(_subs), len(sent), n_fans)
 

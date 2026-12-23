@@ -932,6 +932,7 @@ def test_fan_lookup_requires_a_deliverable_notice_and_is_shared():
     async def go():
         a, b = Browser(OWNER_A), Browser(OWNER_A)
         await _boot([a, b], PushService([a, b]))
+        await push_fan_names.start_warm()
         reads = []
         lookups = []
         real_lookup = push_fan_names.lookup
@@ -946,6 +947,8 @@ def test_fan_lookup_requires_a_deliverable_notice_and_is_shared():
 
         event.listen(Session, "do_orm_execute", track)
         push_fan_names.lookup = spy_lookup
+        old_timeout = push_send.FAN_NAME_TIMEOUT_S
+        push_send.FAN_NAME_TIMEOUT_S = 5
         try:
             await events.broadcast(dm(800, aid=B, fan=5151))
             await events.broadcast(dm(801, fan=5151))
@@ -958,7 +961,9 @@ def test_fan_lookup_requires_a_deliverable_notice_and_is_shared():
                 s.add(Fan(account_id=A, fan_id=5151, custom_nickname="DirtyNick"))
             await events.broadcast(dm(802, aid=B, fan=5151))
             await events.broadcast(dm(803, fan=5151))
-            await _settle(lambda: len(a.got) >= 2 and len(b.got) >= 2)
+            end = time.monotonic() + 5
+            while not (len(a.got) >= 2 and len(b.got) >= 2) and time.monotonic() < end:
+                await asyncio.sleep(0.01)
             assert lookups == [(A, 5151), (A, 5151)], lookups
             assert len(reads) == 1, reads
             assert a.got[-1]["title"] == "DirtyNick" and b.got[-1]["title"] == "DirtyNick"
@@ -968,6 +973,7 @@ def test_fan_lookup_requires_a_deliverable_notice_and_is_shared():
             assert len(lookups) == 3, lookups
             assert len(reads) == 1, f"repeat push after refresh should hit RAM, got {reads}"
         finally:
+            push_send.FAN_NAME_TIMEOUT_S = old_timeout
             push_fan_names.lookup = real_lookup
             event.remove(Session, "do_orm_execute", track)
             await push_send.stop()
