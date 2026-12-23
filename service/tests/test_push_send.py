@@ -926,25 +926,49 @@ def test_vapid_raw_env_key_and_jwt_refresh():
 
 
 def test_fan_lookup_requires_a_deliverable_notice_and_is_shared():
+    from db.models import Fan
+    import push_fan_names
+
     async def go():
         a, b = Browser(OWNER_A), Browser(OWNER_A)
         await _boot([a, b], PushService([a, b]))
         reads = []
-
-        from db.models import Fan
+        lookups = []
+        real_lookup = push_fan_names.lookup
 
         def track(state):
-            if inspect(Fan) in state.all_mappers:
+            if state.is_select and inspect(Fan) in state.all_mappers:
                 reads.append(state.parameters)
 
+        async def spy_lookup(account_id: str, fan_id: int, *, timeout_s: float):
+            lookups.append((account_id, fan_id))
+            return await real_lookup(account_id, fan_id, timeout_s=timeout_s)
+
         event.listen(Session, "do_orm_execute", track)
+        push_fan_names.lookup = spy_lookup
         try:
             await events.broadcast(dm(800, aid=B, fan=5151))
             await events.broadcast(dm(801, fan=5151))
             await _settle(lambda: bool(a.got and b.got))
             assert [p["tag"] for p in a.got] == [f"{A}:m801"]
+            assert lookups == [(A, 5151)], f"expected 1 shared lookup for deliverable A only, got {lookups}"
+            assert len(reads) == 0, f"warm cache should need 0 DB reads, got {reads}"
+
+            async with get_session() as s:
+                s.add(Fan(account_id=A, fan_id=5151, custom_nickname="DirtyNick"))
+            await events.broadcast(dm(802, aid=B, fan=5151))
+            await events.broadcast(dm(803, fan=5151))
+            await _settle(lambda: len(a.got) >= 2 and len(b.got) >= 2)
+            assert lookups == [(A, 5151), (A, 5151)], lookups
             assert len(reads) == 1, reads
+            assert a.got[-1]["title"] == "DirtyNick" and b.got[-1]["title"] == "DirtyNick"
+
+            await events.broadcast(dm(804, fan=5151))
+            await _settle(lambda: len(a.got) >= 3 and len(b.got) >= 3)
+            assert len(lookups) == 3, lookups
+            assert len(reads) == 1, f"repeat push after refresh should hit RAM, got {reads}"
         finally:
+            push_fan_names.lookup = real_lookup
             event.remove(Session, "do_orm_execute", track)
             await push_send.stop()
     asyncio.run(go())

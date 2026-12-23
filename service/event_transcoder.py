@@ -144,6 +144,11 @@ async def _touch_fan_from_event(account_id: Any, payload: Any) -> None:
     if row is None or all(v == cur for v, cur in zip(fields.values(), row)):
         return
     await of_writer.write(_touch_fans, (aid, fan_id, fields), key=("touch", aid, fan_id))
+    if "of_display_name" in fields or "of_username" in fields:
+        import push_fan_names
+        push_fan_names.observe_of_names(
+            aid, fan_id, fields.get("of_display_name") or None, fields.get("of_username") or None,
+        )
 
 
 async def _touch_fans(conn, items: list) -> list:
@@ -203,7 +208,12 @@ async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorI
         return False
 
     aid_s, fan_id, message_id = plan.msg["account_id"], plan.msg["fan_id"], plan.msg["message_id"]
+    import push_fan_names
+    pfn_tok = push_fan_names.dm_write_token(aid_s, fan_id)
     is_new = await of_writer.write(_write_dms, (plan, slim_frame(m, inbound=True)), key=(aid_s, fan_id))
+    push_fan_names.observe_of_names(
+        aid_s, fan_id, plan.from_user.get("name") or None, plan.from_user.get("username") or None, token=pfn_tok,
+    )
 
     log.info(
         "chat_message persisted: account=%s fan=%s msg=%s direction=in price=%s tip=%s",

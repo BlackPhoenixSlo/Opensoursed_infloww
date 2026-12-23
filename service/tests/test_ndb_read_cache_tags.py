@@ -16,6 +16,7 @@ from sqlalchemy.sql import visitors  # noqa: E402
 
 import fans  # noqa: E402
 import msg_stats  # noqa: E402
+import push_fan_names  # noqa: E402
 import read_cache  # noqa: E402
 import transactions  # noqa: E402
 import tx_rollup  # noqa: E402
@@ -53,6 +54,8 @@ def case_chatter_send_tag_covers_msg_stats_predicate():
 
 def case_identity_and_mass_tags_cover_their_readers():
     assert _src_cols(fans.load_fan_identities, "Fan") <= read_cache._FAN_ID_COLS
+    assert _src_cols(push_fan_names.warm, "Fan") <= read_cache._FAN_ID_COLS
+    assert _src_cols(push_fan_names._fetch_one, "Fan") <= read_cache._FAN_ID_COLS
     assert _src_cols(transactions.top_tippers, "Fan") <= read_cache._FAN_ID_COLS
     assert _src_cols(vault.vault_media_stats, "Message") <= read_cache._MSG_MASS_COLS
 
@@ -83,6 +86,7 @@ INSERTS = [
 ]
 UPDATES = [
     (Fan, {"of_username": "u"}),
+    (Fan, {"custom_nickname": "n"}),
     (Fan, {"notes": "x"}),
     (Fan, {"subscribed_at": AT}),
     (Fan, {"customs_owed_at": AT}),

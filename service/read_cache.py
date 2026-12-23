@@ -26,6 +26,7 @@ _SCOPED_TABLES = frozenset({
     "messages.chatter_send",
     "messages.unsent",
     "fans",
+    "fans.custom_nickname",
     "fans.identity",
     "fans.subscription",
     "vault_sends",
@@ -36,7 +37,7 @@ _TRIGGER_DEPS: dict[str, tuple[str, ...]] = {
     "of_learned_words": ("of_learned_word_agencies",),
 }
 _VIRTUAL_ALL: dict[str, tuple[str, ...]] = {
-    "fans": ("fans.customs_owed_at", "fans.identity", "fans.subscription"),
+    "fans": ("fans.customs_owed_at", "fans.custom_nickname", "fans.identity", "fans.subscription"),
     "messages": ("messages.mass", "messages.chatter_send", "messages.tx_credit", "messages.unsent"),
     "clock_events": ("clock_events.lifecycle",),
 }
@@ -44,6 +45,7 @@ _DELETE_TARGETS: dict[str, tuple[str, ...]] = {
     parent: tuple(dict.fromkeys(d for v in (child, *_VIRTUAL_ALL[child]) for d in (v, *_TRIGGER_DEPS.get(v, ()))))
     for parent, child in (("mass_runs", "messages"), ("shifts", "clock_events"))
 }
+_FAN_NICK_COLS = frozenset({"custom_nickname", "account_id", "fan_id"})
 _FAN_ID_COLS = frozenset({"of_username", "of_display_name", "avatar_url", "custom_nickname", "account_id", "fan_id"})
 _FAN_ID_VAL_COLS = ("of_username", "of_display_name", "avatar_url", "custom_nickname")
 _FAN_SUB_COLS = frozenset({"subscription_expires_at", "subscribed_at", "account_id"})
@@ -68,10 +70,17 @@ _pair_mut_gen: dict[tuple[str, str, int], int] = {}
 _conn_info: dict[int, dict[str, Any]] = {}
 _global_gen = 0
 _delete_listeners: dict[str, list[Any]] = {}
+_invalidation_listeners: dict[str, list[Any]] = {}
 
 
 def register_delete_listener(table: str, fn: Any) -> None:
     bucket = _delete_listeners.setdefault(table.lower(), [])
+    if fn not in bucket:
+        bucket.append(fn)
+
+
+def register_invalidation_listener(table: str, fn: Any) -> None:
+    bucket = _invalidation_listeners.setdefault(table.lower(), [])
     if fn not in bucket:
         bucket.append(fn)
 
@@ -84,6 +93,21 @@ def _fire_delete_listeners(table: str | None = None) -> None:
         return
     for fn in _delete_listeners.get(table.lower(), ()):
         fn()
+
+
+def _fire_invalidation_listeners(
+    table: str | None = None,
+    scopes: frozenset[tuple[str, int | None]] | None = None,
+    *,
+    delete: bool = False,
+) -> None:
+    if table is None:
+        for bucket in _invalidation_listeners.values():
+            for fn in bucket:
+                fn(None, delete=delete)
+        return
+    for fn in _invalidation_listeners.get(table.lower(), ()):
+        fn(scopes, delete=delete)
 
 
 def _cinfo(conn) -> dict[str, Any]:
@@ -125,7 +149,7 @@ _SET_LHS_RE = re.compile(r'^\s*["`\[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s*=')
 _DO_UPDATE_RE = re.compile(r"\bDO\s+UPDATE\b", re.IGNORECASE)
 
 
-def invalidate_all() -> None:
+def _reset_state() -> None:
     global _global_gen
     _global_gen += 1
     _entries.clear()
@@ -133,13 +157,18 @@ def invalidate_all() -> None:
     _acct_any_mut_gen.clear()
     _pair_gen.clear()
     _pair_mut_gen.clear()
-    _fire_delete_listeners(None)
     permission_cache.invalidate_local()
+
+
+def invalidate_all() -> None:
+    _reset_state()
+    _fire_delete_listeners(None)
+    _fire_invalidation_listeners(None, None, delete=True)
 
 
 def _bump_scoped(d: dict, key: Any) -> bool:
     if key not in d and len(d) >= MAX_ENTRIES:
-        invalidate_all()
+        _reset_state()
         return False
     d[key] = d.get(key, 0) + 1
     return True
@@ -160,19 +189,19 @@ def invalidate_tables(
             return
         if delete:
             _fire_delete_listeners(t)
+        _fire_invalidation_listeners(t, scopes if t in _SCOPED_TABLES else None, delete=delete)
         if t in _SCOPED_TABLES and scopes:
             _any_gen[t] = _any_gen.get(t, 0) + 1
             if mutation:
                 _any_mut_gen[t] = _any_mut_gen.get(t, 0) + 1
             for aid, fid in scopes:
-                if not _bump_scoped(_acct_any_gen, (t, aid)):
-                    return
-                if mutation and not _bump_scoped(_acct_any_mut_gen, (t, aid)):
-                    return
-                if not _bump_scoped(_pair_gen, (t, aid, fid)):
-                    return
-                if mutation and not _bump_scoped(_pair_mut_gen, (t, aid, fid)):
-                    return
+                if (
+                    not _bump_scoped(_acct_any_gen, (t, aid))
+                    or (mutation and not _bump_scoped(_acct_any_mut_gen, (t, aid)))
+                    or not _bump_scoped(_pair_gen, (t, aid, fid))
+                    or (mutation and not _bump_scoped(_pair_mut_gen, (t, aid, fid)))
+                ):
+                    break
         else:
             _table_gen[t] = _table_gen.get(t, 0) + 1
             _any_gen[t] = _any_gen.get(t, 0) + 1
@@ -184,6 +213,7 @@ def invalidate_tables(
             if delete:
                 extra.extend(_DELETE_TARGETS.get(t, ()))
             for dep in extra:
+                _fire_invalidation_listeners(dep, None, delete=delete)
                 _table_gen[dep] = _table_gen.get(dep, 0) + 1
                 _any_gen[dep] = _any_gen.get(dep, 0) + 1
                 if mutation:
@@ -562,6 +592,8 @@ def _virtual_tags_for_insert_rows(
     if table == "fans":
         if _col_non_null("customs_owed_at", col_set, rows):
             extra.append("fans.customs_owed_at")
+        if _col_non_null("custom_nickname", col_set, rows):
+            extra.append("fans.custom_nickname")
         if any(_col_non_null(c, col_set, rows) for c in _FAN_ID_VAL_COLS):
             extra.append("fans.identity")
         if _col_non_null("subscription_expires_at", col_set, rows):
@@ -596,6 +628,8 @@ def _virtual_tags_for_update_cols(table: str, cols: set[str] | None) -> list[str
     if table == "fans":
         if "customs_owed_at" in cols:
             extra.append("fans.customs_owed_at")
+        if cols & _FAN_NICK_COLS:
+            extra.append("fans.custom_nickname")
         if cols & _FAN_ID_COLS:
             extra.append("fans.identity")
         if cols & _FAN_SUB_COLS:

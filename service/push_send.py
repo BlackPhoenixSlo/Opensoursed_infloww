@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import events_decide as ed
 import push_decide as pd
+import push_fan_names
 import push_native
 import push_notice as pn
 import push_scope
@@ -34,6 +35,7 @@ PLATFORM_TTL_S = 60.0
 SENT_PRUNE_S = 3600
 FAN_NAME_TIMEOUT_S = 0.2
 FAN_NAME_WARN_S = 60
+WARM_START_TIMEOUT_S = 2.0
 RESCOPE = frozenset({"assignment_changed", "sessions_revoked"})
 _DEFAULT_KEY = Path(__file__).resolve().parent / "secrets" / "vapid_private.pem"
 
@@ -195,20 +197,31 @@ def _in_group(sub: Sub, n: pn.Notice) -> bool:
         sub.principal_id, n.account_id, n.fan_id)
 
 
-async def _fan_names(notice: pn.Notice) -> pn.FanNames | None:
-    from db.engine import get_session
-    from db.models import Fan
-
+def _log_fan_name(level: int, msg: str, *args: Any, exc_info: bool = False) -> None:
     global _fan_name_warn_at
-    try:
-        async with asyncio.timeout(FAN_NAME_TIMEOUT_S), get_session() as s:
-            return await s.get(Fan, (notice.account_id, int(notice.fan_id)))
-    except Exception:
-        now = time.monotonic()
-        if now - _fan_name_warn_at >= FAN_NAME_WARN_S:
-            _fan_name_warn_at = now
-            log.warning("push fan name read failed", exc_info=True)
+    now = time.monotonic()
+    if now - _fan_name_warn_at >= FAN_NAME_WARN_S:
+        _fan_name_warn_at = now
+        log.log(level, msg, *args, exc_info=exc_info)
+
+
+async def _fan_names(notice: pn.Notice) -> pn.FanNames | None:
+    if not pn.is_fan_id(notice.fan_id):
         return None
+    try:
+        fid = int(notice.fan_id)
+    except ValueError:
+        return None
+    try:
+        fan, slow = await push_fan_names.lookup(notice.account_id, fid, timeout_s=FAN_NAME_TIMEOUT_S)
+        if slow:
+            _n["fan_name_slow"] += 1
+            _log_fan_name(logging.INFO, "push fan name refresh exceeded %.2fs; using cached/fallback name",
+                          FAN_NAME_TIMEOUT_S)
+        return fan
+    except Exception:
+        _log_fan_name(logging.WARNING, "push fan name read failed", exc_info=True)
+        return push_fan_names.peek(notice.account_id, fid)
 
 
 async def _dispatch() -> None:
@@ -251,7 +264,7 @@ async def _dispatch() -> None:
                 for i, n in mine:
                     if pd.should_push(sub, n, accounts, plat[n.account_id], sub.seen, now):
                         if n.sender is not None:
-                            fan = await _fan_names(n)
+                            fan = None if n.sender.get("displayName") else await _fan_names(n)
                             n = pn.resolve_sender(n, fan)
                             notices[i] = n
                             if _current(sub.id, bound) is None:
@@ -692,7 +705,15 @@ async def start() -> None:
         _spawn(_prune_sent_loop(), _tasks)
         for q in _workers:
             _spawn(_work(q), _tasks)
-        log.info("push started subs=%d sent_tags=%d", len(_subs), len(sent))
+        n_fans = 0
+        try:
+            n_fans = await asyncio.wait_for(asyncio.shield(push_fan_names.start_warm()), timeout=WARM_START_TIMEOUT_S)
+        except TimeoutError:
+            log.info("push fan names warm exceeded %.1fs; continuing in background", WARM_START_TIMEOUT_S)
+        except Exception:
+            push_fan_names.mark_needs_warm()
+            log.warning("push fan names warm failed; push stays active with on-demand lookups", exc_info=True)
+        log.info("push started subs=%d sent_tags=%d fans=%d", len(_subs), len(sent), n_fans)
 
 
 async def stop() -> None:
@@ -707,6 +728,7 @@ async def stop() -> None:
     _retries.clear()
     _workers.clear()
     _dead.clear()
+    await push_fan_names.reset()
     if _client is not None:
         with contextlib.suppress(Exception):
             await _client.aclose()
@@ -718,7 +740,8 @@ def stats() -> dict:
     lat = sorted(_lat_ms)
     return {"disabled": _disabled, "subs": len(_subs),
             **{k: _n[k] for k in ("sent", "pruned", "dropped", "failed", "forbidden", "retries", "skipped",
-                                  "off_hosts", "off_native", "stale", "no_platform")},
+                                  "off_hosts", "off_native", "stale", "no_platform", "fan_name_slow")},
+            "fan_names_cached": push_fan_names.size(),
             "native": {p: {k: _n[f"{p}:{k}"] for k in ("sent", "failed", "pruned")} for p in push_native.PROVIDERS},
             "inbox": _inbox.qsize() if _inbox is not None else 0,
             "queued": sum(q.qsize() for q in _workers), "retry_pending": len(_retries),
