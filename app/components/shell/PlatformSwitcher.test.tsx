@@ -44,7 +44,7 @@ import { relay } from "@/lib/relay";
 
 const relayGet = relay.get as unknown as Mock;
 
-type Acct = { id: string; nickname?: string; platform?: "onlyfans" | "fansly" | "fanvue" | "privacy" | null; has_session?: boolean; session_dead_at?: string };
+type Acct = { id: string; nickname?: string; platform?: "onlyfans" | "fansly" | "fanvue" | "privacy" | "newsite" | null; has_session?: boolean; session_dead_at?: string };
 let accounts: Acct[];
 let client: QueryClient;
 
@@ -540,7 +540,7 @@ describe("Sidebar per platform", () => {
   });
 
   it("a build without the Fansly mirror has no Fansly Manager group", () => {
-    vi.stubEnv("NEXT_PUBLIC_FANSLY_MIRROR_ABSENT", "1");
+    vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", "privacy");
     try {
       window.localStorage.setItem(PLATFORM_KEY, "fansly");
       render(<Providers><Sidebar /></Providers>);
@@ -670,7 +670,7 @@ describe("Sidebar per platform", () => {
 
 describe.each(["/growth/auto-mass"])("PlatformSync on %s opened for a Creator", (page) => {
   beforeEach(() => {
-    accounts = [...accounts, { id: "fv-a", platform: "fanvue", has_session: true }];
+    accounts = [...accounts, { id: "fv-a", platform: "fanvue", has_session: true }, { id: "new-1", platform: "newsite", has_session: true }];
     window.localStorage.setItem(PLATFORM_KEY, "fansly");
     window.localStorage.setItem("chatterly:scope", "model:fy-1");
     pathname = page;
@@ -680,8 +680,8 @@ describe.each(["/growth/auto-mass"])("PlatformSync on %s opened for a Creator", 
     await act(async () => { await client.refetchQueries({ queryKey: ["accounts"] }); });
   };
 
-  it("from Fansly with a scoped Creator, a Fanvue ?creator= keeps the Platform and the scope", async () => {
-    search = "creator=fv-a";
+  it.each([["Fanvue", "fv-a"], ["Fansly", "fy-1"], ["unregistered platform's", "new-1"]])("from Fansly with a scoped Creator, a %s ?creator= keeps the Platform and the scope", async (_, id) => {
+    search = `creator=${id}`;
     render(<Providers><PlatformSync /><Probe /></Providers>);
     await settle();
     expect(probe()).toBe("fansly fy-1");
@@ -692,7 +692,6 @@ describe.each(["/growth/auto-mass"])("PlatformSync on %s opened for a Creator", 
   it.each([
     ["no ?creator=", ""],
     ["an OnlyFans ?creator=", "creator=of-1"],
-    ["a Fansly ?creator=", "creator=fy-1"],
     ["an unknown ?creator=", "creator=nobody"],
   ])("with %s the page still switches to OnlyFans", async (_, q) => {
     search = q;
@@ -709,6 +708,17 @@ describe.each(["/growth/auto-mass"])("PlatformSync on %s opened for a Creator", 
     rerender(<Providers><PlatformSync /><Probe /></Providers>);
     await waitFor(() => expect(probe()).toBe("onlyfans all"));
   });
+});
+
+it("PlatformSync keeps privacy.com.br on /growth/auto-mass opened for a privacy.com.br Creator", async () => {
+  accounts = [...accounts, { id: "pv-a", platform: "privacy", has_session: true }];
+  window.localStorage.setItem(PLATFORM_KEY, "privacy");
+  pathname = "/growth/auto-mass";
+  search = "creator=pv-a";
+  render(<Providers><PlatformSync /><Probe /></Providers>);
+  await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/accounts"));
+  await act(async () => { await client.refetchQueries({ queryKey: ["accounts"] }); });
+  expect(probe()).toBe("privacy all");
 });
 
 describe("PlatformGate", () => {

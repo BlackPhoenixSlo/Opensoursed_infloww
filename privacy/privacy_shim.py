@@ -183,6 +183,13 @@ class PrivacyShimClient(PrivacyClient):
     def me(self) -> dict:
         return of_user(self.get_profile())
 
+    def _request(self, *args: Any, **kw: Any) -> Any:
+        try:
+            return super()._request(*args, **kw)
+        except PrivacyAPIError as e:
+            e.of_client = self
+            raise
+
     def _remember(self, m: Any) -> None:
         if isinstance(m, dict) and m.get("_id") and m.get("sentAt"):
             key = _id(m["_id"])

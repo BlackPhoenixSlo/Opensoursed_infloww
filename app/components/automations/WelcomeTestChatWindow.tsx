@@ -20,6 +20,7 @@ import { MediaStrip } from "@/components/settings/MediaStrip";
 import { IfButton, IfTextArea } from "@/components/ui/infloww";
 import { DescribeVaultButton } from "@/components/vault/DescribeVaultButton";
 import { JsonBlock } from "@/components/ui/JsonBlock";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { MEDIA_PLACEHOLDER } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { giphyUrl } from "@/lib/ofMedia";
@@ -334,6 +335,7 @@ function ChatBubble({ bubble, onUnsend }: { bubble: Bubble; onUnsend?: () => voi
 }
 
 function ClosingBubble({ ppv, accountId, media }: { ppv: ClosingPpv; accountId: string; media: VaultMedia[] }) {
+  const platform = usePricePlatform(accountId);
   const strip = ppv.media_ids.map((id) => media.find((m) => m.id === id) ?? { id });
   return (
     <div className="flex justify-end">
@@ -341,7 +343,7 @@ function ClosingBubble({ ppv, accountId, media }: { ppv: ClosingPpv; accountId: 
         PPV_BORDER, PPV_FILL)}>
         <OfRichText raw={ppv.text} className={MP.messageList.ppvTitle} />
         <MediaStrip media={strip} accountId={accountId} placeholder={MEDIA_PLACEHOLDER} />
-        <div className={MP.messageList.paidTag}>{ppvPriceLabel(ppv.price_cents / 100)}</div>
+        <div className={MP.messageList.paidTag}>{ppvPriceLabel(ppv.price_cents / 100, platform)}</div>
       </div>
     </div>
   );

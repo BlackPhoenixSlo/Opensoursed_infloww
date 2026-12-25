@@ -473,8 +473,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     outcome = sent.outcome
     if outcome is None:
         return {**done, "skipped": "not_sent"}
-    if outcome.error_class == "session_dead":
-        await account_health.mark_session_dead(account_id, account_health.is_session_dead_error(sent.error))
+    if outcome.error_class == "session_dead" and (reason := account_health.is_session_dead_error(sent.error)):
+        await account_health.mark_session_dead(account_id, reason, current=account_health.still_current(sent.error))
     if outcome.state != "created":
         out = {**done, "errors": int(outcome.state == "failed"), "create": outcome.state,
                "error_class": outcome.error_class}

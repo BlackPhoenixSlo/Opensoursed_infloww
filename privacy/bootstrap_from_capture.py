@@ -33,10 +33,15 @@ def _bearer(headers: Any) -> str | None:
 
 
 def newest_token(capture: Path) -> str:
-    try:
-        lines = (capture / "http.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError as e:
-        raise BootstrapError(f"cannot read http.jsonl ({type(e).__name__})") from None
+    lines: list[str] = []
+    errors = []
+    for name in ("credentials.jsonl", "http.jsonl"):
+        try:
+            lines += (capture / name).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as e:
+            errors.append(f"{name} ({type(e).__name__})")
+    if len(errors) == 2:
+        raise BootstrapError(f"cannot read {' or '.join(errors)}")
     found: list[tuple[float, int, str]] = []
     for i, line in enumerate(lines):
         try:

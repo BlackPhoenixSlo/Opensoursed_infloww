@@ -8,6 +8,8 @@ import type { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import { errText } from "@/lib/errText";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { shortPlatformName, type AccountPlatform } from "@/lib/platform";
+import { platformRow } from "@/lib/platformTable";
 import type { OFMessage } from "@/lib/relay";
 
 const dialogMod = lazyModule(() => import("./UnsendChoiceDialog"));
@@ -15,7 +17,9 @@ const dialogMod = lazyModule(() => import("./UnsendChoiceDialog"));
 export type UnsendScope = "chat" | "all";
 type Unsender = Pick<ReturnType<typeof useUnsendMessage>, "unsendOne" | "unsendQueue">;
 
-export function useUnsendChoice(unsender: Unsender): { onUnsend: ((msg: OFMessage) => void) | undefined; dialog: ReactNode } {
+export function useUnsendChoice(unsender: Unsender, platform: AccountPlatform): { onUnsend: ((msg: OFMessage) => void) | undefined; dialog: ReactNode } {
+  const site = shortPlatformName(platform);
+  const dayLimit = platformRow(platform)?.unsendWithinDay ?? false;
   const allowed = useActionAllowed("unsend");
   const queueAllowed = useActionAllowed("mass-message");
   const promptedQueuesRef = useRef<Set<number>>(new Set());
@@ -35,13 +39,13 @@ export function useUnsendChoice(unsender: Unsender): { onUnsend: ((msg: OFMessag
     if (scope === "chat" || !queueAllowed) return;
     const queue = resp?.queue;
     if (!queue?.id) {
-      if (scope === "all") await ifAlert("Unsent from this conversation only: OF returned no mass send to unsend for all recipients.");
+      if (scope === "all") await ifAlert(`Unsent from this conversation only: ${site} returned no mass send to unsend for all recipients.`);
       return;
     }
     const open = !queue.isCanceled && queue.canUnsend !== false;
     if (scope === "all") {
       if (!open) {
-        await ifAlert("Unsent from this conversation only: OF no longer lets this mass send be unsent for all recipients.");
+        await ifAlert(`Unsent from this conversation only: ${site} no longer lets this mass send be unsent for all recipients.`);
         return;
       }
     } else {
@@ -61,7 +65,7 @@ export function useUnsendChoice(unsender: Unsender): { onUnsend: ((msg: OFMessag
       const reason = errText(err);
       await ifAlert(`Mass-unsend failed: ${reason}`);
     }
-  }, [unsender, queueAllowed]);
+  }, [unsender, queueAllowed, site]);
 
   const onUnsend = useCallback(async (msg: OFMessage) => {
     const id = Number(msg.id);
@@ -70,13 +74,14 @@ export function useUnsendChoice(unsender: Unsender): { onUnsend: ((msg: OFMessag
       setAsk(msg);
       return;
     }
-    if (!(await ifConfirm("Unsend this message from this chat? OF allows this within ~24h.", { danger: true }))) return;
+    if (!(await ifConfirm(`Unsend this message from this chat?${dayLimit ? " OF allows this within ~24h." : ""}`, { danger: true }))) return;
     void run(msg, null);
-  }, [run, queueAllowed]);
+  }, [run, queueAllowed, dayLimit]);
 
   const cancel = useCallback(() => setAsk(null), []);
   const dialog = ask && mod && (
     <mod.UnsendChoiceDialog
+      dayLimit={dayLimit}
       onChoose={(scope) => {
         setAsk(null);
         void run(ask, scope);

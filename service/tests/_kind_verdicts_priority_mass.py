@@ -8,7 +8,7 @@ from db.models import PriorityMassRun
 VERDICTS = {
     "fansly": {
         "priority_mass": {"list": "same",
-                          "fans": "gated:platform_lacks:priority_mass",
+                          "fans": "gated:not_built:priority_mass",
                           "following": "gated:platform_lacks:following"},
     },
     "onlyfans": {
@@ -16,10 +16,10 @@ VERDICTS = {
     },
     "fanvue": {
         "priority_mass": {"list": "same",
-                          "fans": "gated:platform_lacks:priority_mass",
+                          "fans": "gated:not_built:priority_mass",
                           "following": "gated:platform_lacks:following"},
     },
-    "privacy": {"priority_mass": {"list": "gated:platform_lacks:priority_mass", "fans": "gated:platform_lacks:priority_mass",
+    "privacy": {"priority_mass": {"list": "gated:not_built:priority_mass", "fans": "gated:not_built:priority_mass",
                                   "following": "gated:platform_lacks:following"}},
 }
 

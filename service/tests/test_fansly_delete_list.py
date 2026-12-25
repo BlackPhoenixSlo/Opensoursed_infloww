@@ -43,7 +43,7 @@ OF_AID = "8803602"
 LIST = "900000000000000301"
 PROOF = "900000000000000002"
 REAL = "900000000000000777"
-REASON = "platform_lacks:delete_list"
+LACKS, HELD = "platform_lacks:delete_list", "not_built:delete_list"
 REMOVE = ("POST", "/lists/remove", {"listId": LIST})
 READ = (("GET", "/lists/account", {"itemId": ""}),
         ("GET", "/lists/itemsnew", {"listId": LIST, "limit": "50", "sortMode": "3"}))
@@ -158,7 +158,7 @@ def case_lifted_route_deletes_with_or_without_a_grant_in_one_remove_and_no_membe
 
 
 def case_lifted_route_refuses_builtin_and_unknown_list_ids():
-    for list_id, detail, calls in (("fans", REASON, []), (REAL, f"list {REAL} is not on Fansly", [READ[0]])):
+    for list_id, detail, calls in (("fans", LACKS, []), (REAL, f"list {REAL} is not on Fansly", [READ[0]])):
         shim = _Shim()
         with _grant(None), _clients(shim):
             r = _route(FANSLY_AID, list_id)
@@ -172,7 +172,7 @@ def case_marked_route_without_a_grant_answers_501_before_any_client_or_request()
         with _marked(), _grant(grant), _clients(shim) as made, _refusals() as seen:
             r = _route(FANSLY_AID)
         assert r.status_code == 501 and r.json()["detail"] == "delete list: not on this platform", (grant, r.text)
-        assert seen == [REASON], (grant, seen)
+        assert seen == [HELD], (grant, seen)
         assert made == [] and shim.calls == [], (grant, made, shim.calls)
 
 
@@ -188,7 +188,7 @@ def case_marked_route_with_a_grant_reads_members_and_refuses_a_real_fan_or_an_un
         with _marked(), _grant(grant), _clients(shim), _refusals() as seen:
             r = _route(FANSLY_AID)
         assert r.status_code == 501, (label, r.text)
-        assert seen == [REASON], (label, seen)
+        assert seen == [HELD], (label, seen)
         assert shim.calls == list(READ), (label, shim.calls)
 
 
@@ -196,7 +196,7 @@ def case_marked_route_with_a_grant_on_a_list_gone_from_fansly_refuses_after_the_
     shim = _Shim([PROOF], lists=())
     with _marked(), _grant(PROOF_GRANT), _clients(shim), _refusals() as seen:
         r = _route(FANSLY_AID)
-    assert r.status_code == 501 and seen == [REASON], (r.text, seen)
+    assert r.status_code == 501 and seen == [LACKS], (r.text, seen)
     assert shim.calls == [READ[0]], shim.calls
 
 
@@ -266,7 +266,7 @@ def case_marked_smart_list_delete_without_a_grant_answers_501_before_the_tombsto
     with _marked(), _grant(None), _refusals() as seen:
         r = _delete_smart(lid)
     assert r.status_code == 501 and r.json()["detail"] == "delete list: not on this platform", r.text
-    assert seen == [REASON], seen
+    assert seen == [HELD], seen
     assert asyncio.run(_state(lid)) is None
 
 
@@ -318,7 +318,7 @@ def case_lifted_tombstone_finishes_unknown_fansly_list():
 def case_marked_tombstone_without_a_grant_is_held_with_no_client_or_request():
     shim = _Shim()
     lid, out, made = _tombstone_run(shim, None)
-    assert out == {"status": "skipped", "reason": REASON}, out
+    assert out == {"status": "skipped", "reason": HELD}, out
     assert made == [] and shim.calls == [], (made, shim.calls)
     assert asyncio.run(_state(lid)) == smart_lists_api.DELETING
 
@@ -328,7 +328,7 @@ def case_marked_tombstone_with_a_grant_keeps_a_list_holding_a_real_fan_or_an_unr
         shim = _Shim(members)
         lid, out, _made = _tombstone_run(shim, PROOF_GRANT)
         assert (out["status"], out["reason"], out["deleted"], out["writes"], out["held_tombstones"]) == (
-            "skipped", REASON, 0, 0, [lid]), (label, out)
+            "skipped", HELD, 0, 0, [lid]), (label, out)
         assert shim.calls == list(READ), (label, shim.calls)
         assert asyncio.run(_state(lid)) == smart_lists_api.DELETING, label
 
@@ -374,11 +374,11 @@ def case_marked_tombstone_refuses_membership_change_while_waiting_for_write():
     with _marked(), _grant(PROOF_GRANT), _clients(shim), patch.object(ax, "of_write_paced", changed):
         out = asyncio.run(sls.run(FANSLY_AID, {}, run_id=0))
     assert out["held_tombstones"] == [lid] and out["deleted"] == 0, out
-    assert (out["status"], out["reason"]) == ("skipped", REASON), out
+    assert (out["status"], out["reason"]) == ("skipped", HELD), out
     assert shim.calls == [*READ, *READ], shim.calls
     assert asyncio.run(_state(lid)) == smart_lists_api.DELETING
     decision = ax.run_decide.outcome("ok", None, plugin_reason=out["reason"], plugin_status=out["status"])
-    assert decision == ("skipped", "done", REASON), decision
+    assert decision == ("skipped", "done", HELD), decision
 
 
 async def case_marked_held_tombstone_with_completed_deletion_reports_partial():

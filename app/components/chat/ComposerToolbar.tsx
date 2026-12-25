@@ -33,6 +33,9 @@ export const TOOLBAR_ICON = cn(
   "grid place-items-center hover:bg-bg-elev-1 disabled:opacity-40 disabled:cursor-not-allowed",
 );
 
+const preloadPpv = () => preloadQuietly(ppvSectionMod);
+const preloadVault = () => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); };
+
 export interface ComposerButtonRowProps {
   emoji: ReactNode;
   favourites: ReactNode;
@@ -66,19 +69,20 @@ export const ComposerButtonRow = memo(function ComposerButtonRow({
         <span className="relative inline-flex">
           <button
             type="button"
-            onPointerEnter={() => preloadQuietly(ppvSectionMod)}
-            onFocus={() => preloadQuietly(ppvSectionMod)}
-            onPointerDown={() => preloadQuietly(ppvSectionMod)}
-            onClick={ppvHeld ? undefined : onTogglePpv}
             data-track="ppv"
             disabled={disabled && !ppvOffReason}
-            // aria-disabled, not disabled: hover and focus still show why.
-            aria-disabled={ppvHeld || undefined}
             aria-pressed={ppvOpen}
-            title={ppvHeld
-              ? "The PPV row stays open while it holds something; Clear empties and closes it"
-              : "Price, lock text, attachments and send time for this message"}
-            {...offTap.props}
+            {...(offTap.props ?? {
+              // aria-disabled, not disabled: hover and focus still show why.
+              "aria-disabled": ppvHeld || undefined,
+              onPointerEnter: preloadPpv,
+              onFocus: preloadPpv,
+              onPointerDown: preloadPpv,
+              onClick: ppvHeld ? undefined : onTogglePpv,
+              title: ppvHeld
+                ? "The PPV row stays open while it holds something; Clear empties and closes it"
+                : "Price, lock text, attachments and send time for this message",
+            })}
             className={cn(PILL, "text-[var(--inf-accent-text,var(--color-accent))]", ppvOpen && "bg-accent/25",
               ppvOffReason && "opacity-40 cursor-not-allowed")}
           >
@@ -137,15 +141,16 @@ export const ComposerToolbar = memo(function ComposerToolbar({
       <span className="relative inline-flex">
         <button
           type="button"
-          onPointerEnter={() => preloadQuietly(ppvSectionMod)}
-          onFocus={() => preloadQuietly(ppvSectionMod)}
-          onPointerDown={() => preloadQuietly(ppvSectionMod)}
-          onClick={() => fileRef.current?.click()}
           data-track="upload"
           disabled={vaultDisabled && !mediaOffReason}
           aria-label="Upload"
-          title="Upload from computer"
-          {...uploadTap.props}
+          {...(uploadTap.props ?? {
+            onPointerEnter: preloadPpv,
+            onFocus: preloadPpv,
+            onPointerDown: preloadPpv,
+            onClick: () => fileRef.current?.click(),
+            title: "Upload from computer",
+          })}
           className={cn(TOOLBAR_ICON, "text-fg-dim hover:text-fg", mediaOffClass)}
         >
           <Briefcase aria-hidden className={MP.composer.toolbarIcon} />
@@ -170,15 +175,16 @@ export const ComposerToolbar = memo(function ComposerToolbar({
       <span className="relative inline-flex">
         <button
           type="button"
-          onPointerEnter={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); }}
-          onFocus={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); }}
-          onPointerDown={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); onVaultPointerDown?.(); }}
-          onClick={onVault}
           data-track="vault"
           disabled={vaultDisabled && !mediaOffReason}
           aria-label="Vault"
-          title="Pick from vault"
-          {...vaultTap.props}
+          {...(vaultTap.props ?? {
+            onPointerEnter: preloadVault,
+            onFocus: preloadVault,
+            onPointerDown: () => { preloadVault(); onVaultPointerDown?.(); },
+            onClick: onVault,
+            title: "Pick from vault",
+          })}
           className={cn(TOOLBAR_ICON, vaultOn ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim hover:text-fg", mediaOffClass)}
         >
           <ImageIcon aria-hidden className={MP.composer.toolbarIcon} />

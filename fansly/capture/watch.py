@@ -101,10 +101,10 @@ class Backstop:
         sw = self.types.get(sid) == "service_worker"
         v = SW_FROZEN if sw else decide(req.get("method", ""), req.get("url", ""), p.get("resourceType", ""),
                                         self.deny_all, self.api_origin)
-        await apply_verdict(self.conn, sid, rid, req, v)
         if v.halt:
             self.deny_all = True
             self.trip_reason = self.trip_reason or f"watchdog backstop: {v.reason}"
+        await apply_verdict(self.conn, sid, rid, req, v)
         sdir = self.sdir
         if v.action == "continue" or sdir is None:
             return

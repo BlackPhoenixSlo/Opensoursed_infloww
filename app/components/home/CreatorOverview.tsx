@@ -4,6 +4,7 @@
 import type { LucideIcon } from "lucide-react";
 
 import { OnlyfansLine } from "@/components/shell/inflowwIcons";
+import { nothingCounted, UncountedSales } from "@/components/ui/UncountedSales";
 import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 import { type Gran, LineChart, fmtDollars } from "@/components/stats/chart";
 import ExportMenu, { type ExportChoice } from "@/components/stats/ExportMenu";
@@ -82,6 +83,10 @@ export default function CreatorOverview({
   const totalEarningsAcrossCreators = colTotal(TOTAL_EARNINGS_COL, visibleCreators, colCtx, own);
   const refundedGross = colTotal(REFUNDS_COL, visibleCreators, { ...colCtx, net: false }, own);
   const refundedAcrossCreators = colTotal(REFUNDS_COL, visibleCreators, colCtx, own);
+  const uncounted = visibleCreators.map((m) => m.uncounted);
+  const countedOf = (cents: number, subs: Subtotal[] = []) => cents || (subs.find((s) => s.cents !== 0)?.cents ?? 0);
+  const none = nothingCounted(uncounted, countedOf(totalCents, others.total));
+  const brief = (cents: number) => <UncountedSales brief entries={uncounted} cents={countedOf(cents, others.total)}>{fmtRev(cents)}</UncountedSales>;
   const othersOf = (col: StatCol, ctx = colCtx) => (statsView === "ready" ? colSubtotals(col, visibleCreators, ctx, own) : undefined);
   const chanSum = CHANNELS.reduce((a, c) => a + buckets[c.key], 0);
   const refsFailed = referralsGap === "all";
@@ -92,7 +97,7 @@ export default function CreatorOverview({
       const failed = t.key === "referrals" && refsFailed;
       const blank = isWait(view) || (t.key === "referrals" && !referralsShown);
       const now = growthNow[t.key];
-      const growth = !ready || blank || now === undefined ? NO_GROWTH : growthOf(now, prior?.[t.key]);
+      const growth = !ready || blank || (total && none) || now === undefined ? NO_GROWTH : growthOf(now, prior?.[t.key]);
       return {
         ...t,
         cents: t.key === "total" ? totalCents : buckets[t.key],
@@ -139,7 +144,7 @@ export default function CreatorOverview({
               negative={!t.blank && isLoss(t.cents)}
               title={t.title}
               partial={t.partial}
-              value={t.blank ? "-" : t.key === "referrals" ? fmtDollars(t.cents) : fmtRev(t.cents)}
+              value={t.blank ? "-" : t.key === "referrals" ? fmtDollars(t.cents) : t.key === "total" ? brief(t.cents) : fmtRev(t.cents)}
               others={t.blank ? undefined : t.others}
               growth={t.growth}
               growthTitle={t.growthTitle}
@@ -246,7 +251,11 @@ export default function CreatorOverview({
           value={net && !netByKind ? null : statsView === "ready" ? fmtOwn(messageEarnings) : "-"}
           others={net && !netByKind ? undefined : othersOf(MESSAGE_COL)} />
         <StatCard label="Total earnings" tip={STAT_TIPS.total}
-          value={statsView === "ready" ? fmtOwn(totalEarningsAcrossCreators) : "-"} others={othersOf(TOTAL_EARNINGS_COL)} />
+          value={statsView === "ready" ? (
+            <UncountedSales entries={uncounted} cents={countedOf(totalEarningsAcrossCreators, othersOf(TOTAL_EARNINGS_COL))}>
+              {fmtOwn(totalEarningsAcrossCreators)}
+            </UncountedSales>
+          ) : "-"} others={othersOf(TOTAL_EARNINGS_COL)} />
         <StatCard label="Refunded" tip={STAT_TIPS.refunded}
           value={statsView === "ready" ? fmtOwn(refundedAcrossCreators) : "-"} others={othersOf(REFUNDS_COL)} />
       </ul>
@@ -282,10 +291,10 @@ export default function CreatorOverview({
           >
             <span style={{ color: "var(--color-fg-dim)" }}>{name}</span>
             <span style={{ color: "var(--color-fg)" }}>
-              {name === "Gross earnings" ? (ready ? fmtRev(grossCents) : "-")
+              {name === "Gross earnings" ? (ready ? brief(grossCents) : "-")
                 : name === "Refunds" ? (statsView === "ready"
                   ? <>{fmtOwn(refundedGross)}<OtherCurrencies subs={othersOf(REFUNDS_COL, { ...colCtx, net: false })} /></> : "-")
-                : net ? (ready ? fmtRev(netLedger[name] ?? 0) : "-")
+                : net ? (!ready ? "-" : name === "Net earnings" ? brief(netLedger[name] ?? 0) : fmtRev(netLedger[name] ?? 0))
                 : (
                   <span title="Turn on Show net earnings" className="text-fg-dim">
                     -

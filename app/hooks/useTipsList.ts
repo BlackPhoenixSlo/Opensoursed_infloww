@@ -23,6 +23,7 @@ export interface TipsListRow {
   fan_id: FanId | null;
   fan: TipsListFan;
   amount_cents: number;
+  currency?: string | null;
   occurred_at: string | null;
   message_id: FanId | null;
   tip_note: string | null;

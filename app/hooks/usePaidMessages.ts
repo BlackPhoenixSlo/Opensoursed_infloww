@@ -26,6 +26,7 @@ export interface PaidMessageRow {
   body_truncated?: boolean;
   media_count: number;
   price_cents: number;
+  currency?: string | null;
   is_paid: boolean;
   direction?: "in" | "out" | "system";
   is_tip?: boolean;

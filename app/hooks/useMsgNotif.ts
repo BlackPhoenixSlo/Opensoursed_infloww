@@ -19,6 +19,7 @@ import { eventBus, type EventEnvelope } from "@/lib/events";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { INBOX_GROUP_EVENT, inboxGroupStorageKey } from "@/lib/inboxGroupPicks";
 import { platformOn } from "@/lib/notifSettings";
+import { accountPlatform } from "@/lib/platformTable";
 import { splitInboxKey } from "@/lib/splitInbox";
 import { createStoredValue, readStored, subscribeToStorage } from "@/lib/storageSync";
 
@@ -95,7 +96,7 @@ export function useMsgNotif({
         const target = resolveChatTarget(env as unknown as ChatMessageEvent);
         if (!target || target.isOutbound || target.msg.id == null || target.msg.isTip) return;
         if (!alertFresh(target.msg.createdAt)) return;
-        const a = namedArrival(qc, dmArrival(target));
+        const a = namedArrival(qc, dmArrival(target, accountPlatform(active.find((a) => a.id === target.accountId) ?? {})));
         pop({
           aid: target.accountId, messageId: String(target.msg.id), fanId: target.fanId,
           user: a.user, text: a.text, typeKey: a.typeKey ?? "message", hasText: true,
@@ -116,5 +117,5 @@ export function useMsgNotif({
       release();
       offs.forEach((off) => off());
     };
-  }, [on, qc, creatorOf, platformAllowed, picked]);
+  }, [on, qc, active, creatorOf, platformAllowed, picked]);
 }

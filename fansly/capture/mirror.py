@@ -163,17 +163,31 @@ def read_audits(root: Path) -> dict:
     return out
 
 
-def _identities(root: Path, passed: set) -> list[dict]:
+def _identity_key(field: str, value) -> str:
+    return str(value).casefold() if field == "username" else str(value)
+
+
+def _identities(root: Path, passed: set) -> tuple[list[dict], int]:
     found: dict[str, dict] = {}
+    seen: dict[str, dict[str, set]] = {}
+    pairs: dict[str, set] = {}
     for sid in sorted(passed):
         for i in read_json(root / "sessions" / sid / "identities.json") or []:
             if isinstance(i, dict) and i.get("role") in ("creator", "fan"):
                 cur = found.setdefault(i["role"], {k: "" for k in ("username", "displayName", "accountId")})
-                if any(i.get(k) and cur[k] and str(i[k]).casefold() != cur[k].casefold()
-                       for k in ("accountId", "username")):
+                vals = seen.setdefault(i["role"], {"accountId": set(), "username": set()})
+                if any(i.get(k) and cur[k] and _identity_key(k, i[k]) != _identity_key(k, cur[k]) for k in vals):
                     cur = found[i["role"]] = {k: "" for k in cur}
+                for k in vals:
+                    if i.get(k):
+                        vals[k].add(_identity_key(k, i[k]))
+                if i.get("accountId") and i.get("username"):
+                    pairs.setdefault(i["role"], set()).add(
+                        (_identity_key("accountId", i["accountId"]), _identity_key("username", i["username"])))
                 cur.update({k: str(i[k]) for k in cur if i.get(k)})
-    return [{"role": r, **found[r]} for r in ("creator", "fan") if r in found]
+    conflicts = sum(max(len(pairs.get(r, ())), *map(len, vals.values())) - 1
+                    for r, vals in seen.items() if any(vals.values()))
+    return [{"role": r, **found[r]} for r in ("creator", "fan") if r in found], conflicts
 
 
 def _shared(values):
@@ -182,7 +196,7 @@ def _shared(values):
 
 
 def passed_sessions(audits: dict) -> set:
-    return {sid for sid, a in audits.items() if a.get("passed") is True}
+    return {sid for sid, a in audits.items() if a.get("passed") is True and a.get("site") == SITE.key}
 
 
 def build_manifest(root: Path, plan: list, audits: dict) -> dict:
@@ -233,6 +247,8 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
                 invalid_skips.append(f"{s['id']}: empty reason")
             elif not tried:
                 invalid_skips.append(f"{s['id']}: no tried opener")
+            elif s.get("session") not in passed:
+                invalid_skips.append(f"{s['id']}: skipped in a session that did not pass")
             else:
                 skipped.append({"id": s["id"], "reason": reason, "tried": tried})
     skipped_ids = {s["id"] for s in skipped}
@@ -240,7 +256,7 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
               if isinstance(a, dict) and a.get("url") and a.get("session") in passed
               and str(a.get("file", "")).startswith("static/")
               and _inside(root, a["file"]) and (root / a["file"]).is_file()]
-    identities = _identities(root, passed)
+    identities, identity_conflicts = _identities(root, passed)
     creator = next((i for i in identities if i["role"] == "creator"), None)
     values = {"username": creator["username"]} if creator and creator["username"] else {}
 
@@ -258,9 +274,10 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
             uncovered.add(path)
     roles = {i["role"] for i in identities if i["username"] and i["accountId"]}
     complete = (bool(entries) and not missing and not uncovered and not invalid_skips
-                and roles == {"creator", "fan"})
+                and roles == {"creator", "fan"} and identity_conflicts == 0)
     sessions = sorted(s for s in set(audits) | savers if s and not s.startswith(SELFTEST_SESSION_PREFIX))
-    verdict = {s: "pass" if s in passed else "fail" if s in audits else "unaudited" for s in sessions}
+    verdict = {s: "pass" if s in passed else "unaudited" if s not in audits else
+               "re-audit: not audited under this site" if audits[s].get("passed") is True else "fail" for s in sessions}
     return {
         "audit": {"passed": complete,
                   "sessions": [{"id": s, "verdict": verdict[s]} for s in sessions]},
@@ -268,6 +285,7 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
         "theme": _shared(e.get("theme") for e in entries),
         "complete": complete,
         "identities": identities,
+        "identity_conflicts": identity_conflicts,
         "entries": entries,
         "skipped": skipped,
         "invalid_skips": invalid_skips,
@@ -296,6 +314,7 @@ def cmd_manifest(args, root: Path) -> int:
     print(f"manifest: complete={str(m['complete']).lower()} audit.passed={str(m['audit']['passed']).lower()} "
           f"entries {len(m['entries'])} unaudited {len(m['unaudited'])} skipped {len(m['skipped'])} "
           f"invalid skips {len(m['invalid_skips'])} "
-          f"not in plan {len(m['not_in_plan'])} assets {len(m['assets'])} identities {len(m['identities'])} missing {len(m['missing'])} "
+          f"not in plan {len(m['not_in_plan'])} assets {len(m['assets'])} identities {len(m['identities'])} "
+          f"identity conflicts {m['identity_conflicts']} missing {len(m['missing'])} "
           f"uncovered links {len(m['uncovered_links'])}")
     return 0 if m["complete"] else 1

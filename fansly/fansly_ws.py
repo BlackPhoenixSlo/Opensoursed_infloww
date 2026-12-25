@@ -12,7 +12,7 @@ from typing import Any, AsyncIterator, Callable
 import websockets
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from fansly_client import FanslyAPIError
+from fansly_client import session_refused
 from of_ws import SessionDead
 
 log = logging.getLogger("fansly-ws")
@@ -38,8 +38,10 @@ TYPING_SLOT_S = 5.0
 
 class FanslyWebSocket:
 
-    def __init__(self, client: Any, *, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, client: Any, *, clock: Callable[[], float] = time.monotonic,
+                 is_current: Callable[[], bool] | None = None):
         self.client = client
+        self._is_current = is_current
         self._clock = clock
         self._typing_lock = threading.Lock()
         self._typing_slots: dict[str, float] = {}
@@ -62,23 +64,8 @@ class FanslyWebSocket:
 
 
     async def _confirm_auth_failure(self) -> None:
-        try:
-            await asyncio.to_thread(self.client.me)
-        except FanslyAPIError as e:
-            response = e.response
-            if response is None:
-                return
-            if response.status_code == 401:
-                raise SessionDead("session_expired") from None
-            if response.status_code == 403:
-                try:
-                    payload = response.json()
-                except ValueError:
-                    return
-                if isinstance(payload, dict) and payload.get("success") is False:
-                    raise SessionDead("session_expired") from None
-        except Exception:
-            return
+        if await asyncio.to_thread(session_refused, self.client):
+            raise SessionDead("session_expired", self._is_current)
 
 
     async def send_typing(self, fan_id: int | str) -> bool:
@@ -166,6 +153,7 @@ class FanslyWebSocket:
         message_id = message.get("id")
         if not message_id:
             return None
+        self.client.forget_preview(message_id)
         sender = str(message.get("senderId") or "")
         if sender and sender != str(self.client.account_id):
             fan_id = sender

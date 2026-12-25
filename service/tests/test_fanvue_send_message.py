@@ -58,7 +58,7 @@ FAKE = FakeFanvue.seeded()
 A = _uuid(0xA, 1)
 FAN1, FAN2 = _uuid(0xF, 1), _uuid(0xF, 2)
 FAN_400, FAN_429, FAN_LOST, FAN_OK, FAN_REPLAY, FAN_TIE, FAN_ORDER = (_uuid(0xF, n) for n in range(0x40, 0x47))
-FAN_PPV, FAN_EDGE, FAN_PROC = (_uuid(0xF, n) for n in range(0x47, 0x4A))
+FAN_PPV, FAN_EDGE, FAN_PROC, FAN_BLANK = (_uuid(0xF, n) for n in range(0x47, 0x4B))
 _REDIRECT = "https://relay.example.invalid/api/fanvue/callback"
 _BASIC = "Basic " + base64.b64encode(f"{FAKE.client_id}:{FAKE.client_secret}".encode()).decode()
 _CELL = {"OI_CELL_MAP": "/nonexistent/placement.json", "OI_ACCOUNTS": f"fanvue:{A}", "OI_EPOCH": "1"}
@@ -76,7 +76,8 @@ fanvue_backend.cdn = FAKE.cdn
 CLOCK = SkippedSleep()
 fanvue_backend.clock, fanvue_backend.sleep = CLOCK.now, CLOCK.sleep
 send_ops.install(f"sqlite:///{_harness.DB_PATH}")
-for _n, _f in enumerate((FAN_400, FAN_429, FAN_LOST, FAN_OK, FAN_REPLAY, FAN_TIE, FAN_ORDER, FAN_PPV, FAN_EDGE, FAN_PROC)):
+for _n, _f in enumerate((FAN_400, FAN_429, FAN_LOST, FAN_OK, FAN_REPLAY, FAN_TIE, FAN_ORDER, FAN_PPV, FAN_EDGE, FAN_PROC,
+                         FAN_BLANK)):
     FAKE.add_fan(A, _f, f"fan_{_n}", f"Fan {_n}")
 
 
@@ -188,7 +189,7 @@ _REFUSED_BODIES = (
 _GRANTED_ONLY_BODIES = (
     ("platform_lacks:media_alias", "hi", {"media_files": [PHOTO, 987_654_321], "price": 5, "previews": [PHOTO]}),
 )
-_UNGRANTED_BODIES = tuple(("platform_lacks:send_media_message", "hi", extra) for extra in (
+_UNGRANTED_BODIES = tuple(("not_built:send_media_message", "hi", extra) for extra in (
     {"media_files": [PHOTO]}, {"media_files": [PHOTO, PHOTO2], "price": 5, "previews": [PHOTO]},
     _GRANTED_ONLY_BODIES[0][2]))
 
@@ -359,6 +360,24 @@ async def case_a_lost_response_never_sends_twice_and_holds_the_anchored_op_uncer
     assert r.status_code == 409 and _sends(start) == [], (r.status_code, r.text)
     assert _stored(FAN_LOST) == ["lost plain", "lost anchored"], _stored(FAN_LOST)
     send_ops.resolve(A, send_ops.op_id("fanvue", A, "composer", str(_fan(FAN_LOST)), op), True, "test")
+
+
+class _Blank(_Lost):
+    def request(self, method: str, url: str, **kw):
+        r = self.real.request(method, url, **kw)
+        return _Response(201, {}) if method == "POST" and url.endswith("/message") else r
+
+
+async def case_an_accepted_send_with_no_message_id_reads_may_have_sent_not_try_again():
+    client = fanvue_backend.get_client(A)
+    with patch.object(client.api, "transport", _Blank(client.api.transport)):
+        r = _send(FAN_BLANK, "accepted blank")
+    assert r.status_code == 502 and "retry-after" not in r.headers, (r.status_code, r.headers, r.text)
+    detail = r.json()["detail"]
+    assert (detail["upstream_status"], detail["upstream_body"], detail["op_state"]) == \
+        (201, "no_message_uuid", "uncertain"), detail
+    assert "try again" not in detail["message"].lower(), detail
+    assert _stored(FAN_BLANK) == ["accepted blank"], _stored(FAN_BLANK)
 
 
 def case_cell_broadcast_passes_the_cell_guard_and_still_refuses_a_fan_set_before_upstream():
@@ -599,7 +618,7 @@ async def case_a_media_send_refuses_a_fan_its_grant_does_not_name_at_the_shim_be
             try:
                 call()
             except relay_shim.LiveCheckRefused as e:
-                assert e.reason == "platform_lacks:send_media_message" and send_ops.pre_wire(e), e
+                assert e.reason == "not_built:send_media_message" and send_ops.pre_wire(e), e
             else:
                 raise AssertionError("a Fan no grant names got media")
     assert FAKE.calls[start:] == [], FAKE.calls[start:]

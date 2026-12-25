@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 
@@ -8,8 +8,10 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("./VaultPicker", async () =>
   (await import("./composerTestHarness")).vaultPickerStubModule);
 
-import { relayGet, renderComposer, resetComposerHarness, routeRelay } from "./composerTestHarness";
+import { pickSendAt, relayGet, relayPost, renderComposer, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import { resetPlatformForTests, setPlatform } from "@/lib/platform";
+import { RelayError } from "@/lib/relay";
 import type { ChatterFlatAccountDTO } from "@/contexts/ChatterContext";
 import type { PickedTemplate } from "./TemplatePicker";
 
@@ -21,9 +23,9 @@ const lockedPaid: PickedTemplate = {
   isWelcome: false, media: [{ id: 5, type: "photo" }], previews: [], taggedUsers: [],
 };
 
-function clientOn(platform: string) {
+function clientOn(platform: string, accountId = "acct-1") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "acct-1", platform } as ChatterFlatAccountDTO]);
+  client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: accountId, platform } as ChatterFlatAccountDTO]);
   return client;
 }
 
@@ -197,6 +199,28 @@ describe("Composer PPV, upload and vault by Platform", () => {
     expect(screen.queryByRole("dialog", { name: "Vault picker stub" })).not.toBeInTheDocument();
   });
 
+  const historySyncs = () => relayPost.mock.calls.filter(([p]) => p === "/admin/vault/fan-history/sync").length;
+
+  it.each([["privacy", 0], ["onlyfans", 1]])("%s: pressing Vault warms the fan's vault history %i time(s)", async (platform, want) => {
+    await renderComposer({}, clientOn(platform));
+    const vault = within(screen.getByRole("toolbar", { name: "Composer toolbar" })).getByRole("button", { name: "Vault" });
+    const before = historySyncs();
+    fireEvent.pointerDown(vault);
+    await waitFor(() => expect(historySyncs() - before).toBe(want));
+  });
+
+  it("privacy: a script with media greys Send with the reason and sends nothing", async () => {
+    const user = userEvent.setup();
+    const { api, onSend } = await renderComposer({}, clientOn("privacy"));
+    act(() => api.current!.applyTemplate({ ...lockedPaid, price: 0, lockedText: false }));
+
+    const send = await screen.findByRole("button", { name: "Send" });
+    expect(send).toBeDisabled();
+    expect(send).toHaveAttribute("title", off);
+    await user.keyboard("{Enter}");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   it.each(["onlyfans", "fansly", "fanvue"])("%s: PPV, upload and vault stay live", async (platform) => {
     const user = userEvent.setup();
     await renderComposer({}, clientOn(platform));
@@ -207,5 +231,109 @@ describe("Composer PPV, upload and vault by Platform", () => {
     }
     await user.click(ppvButton());
     expect(await screen.findByRole("group", { name: "PPV row" })).toBeInTheDocument();
+  });
+});
+
+describe("Composer sends from a template or script by Platform", () => {
+  const off = "privacy.com.br has no photo, video or PPV messages";
+  const send = () => screen.getByRole("button", { name: "Send" });
+  const message = () => screen.getByPlaceholderText(/quickly search scripts/);
+  const openTimed = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: "Timed message" }));
+    return screen.findByRole("button", { name: "Start" });
+  };
+
+  it("privacy: a paid template greys Send and the timed send, and clearing it frees both", async () => {
+    const user = userEvent.setup();
+    const { api, onSend } = await renderComposer({}, clientOn("privacy"));
+    act(() => api.current!.applyTemplate(lockedPaid));
+
+    expect(send()).toBeDisabled();
+    expect(send()).toHaveAttribute("title", off);
+    const start = await openTimed(user);
+    expect(start).toBeDisabled();
+    expect(start).toHaveAttribute("title", off);
+    await user.click(screen.getByRole("button", { name: "+5m" }));
+    await user.type(message(), "{Enter}");
+    expect(onSend).not.toHaveBeenCalled();
+
+    await user.click(await screen.findByRole("button", { name: "Clear" }));
+    expect(send()).toBeEnabled();
+    expect(await openTimed(user)).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "+5m" }));
+    await user.type(message(), "{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0][0]).toMatchObject({ text: "x", scheduledAt: expect.any(String) });
+    expect(onSend.mock.calls[0][0].price).toBeUndefined();
+    expect(onSend.mock.calls[0][0].attached ?? []).toEqual([]);
+  });
+
+  it("privacy: a script step with only a photo is freed by removing the photo", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderComposer({}, clientOn("privacy"));
+    act(() => api.current!.applyTemplate({ ...lockedPaid, price: 0, lockedText: false }));
+    expect(send()).toHaveAttribute("title", off);
+    expect(send()).toBeDisabled();
+    await user.click(await screen.findByRole("button", { name: "Remove attachment" }));
+    expect(send()).toBeEnabled();
+  });
+
+  it.each<[string, () => QueryClient]>([
+    ["onlyfans", () => clientOn("onlyfans")], ["fansly", () => clientOn("fansly")], ["fanvue", () => clientOn("fanvue")],
+    ["a roster still loading", () => new QueryClient()], ["a roster without this Creator", () => clientOn("onlyfans", "acct-2")],
+  ])("%s: a paid template with a photo sends", async (_name, client) => {
+    const user = userEvent.setup();
+    const { api, onSend } = await renderComposer({}, client());
+    act(() => api.current!.applyTemplate(lockedPaid));
+    expect(send()).toBeEnabled();
+    await user.click(send());
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0][0]).toMatchObject({ price: 9 });
+  });
+
+  it("a loading roster never blocks a paid send, whatever Platform the sidebar shows", async () => {
+    setPlatform("privacy");
+    onTestFinished(() => { window.localStorage.clear(); resetPlatformForTests(); });
+    const user = userEvent.setup();
+    const { api, onSend } = await renderComposer({}, new QueryClient());
+    expect(ppvButton()).toHaveAttribute("title", off);
+    act(() => api.current!.applyTemplate(lockedPaid));
+    expect(send()).toBeEnabled();
+    await user.click(send());
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ["privacy", "platform_lacks:price", off],
+    ["fanvue", "platform_lacks:tagged_users", "Fanvue has no tagged users"],
+    ["fansly", "not_built:schedule_message", "Not available on Fansly yet"],
+    ["onlyfans", "platform_lacks:price", "This platform has no photo, video or PPV messages"],
+  ])("a %s schedule refused with %s after a chat switch names the Creator it was sent for", async (platform, detail, want) => {
+    const user = userEvent.setup();
+    const { Composer } = await import("./Composer");
+    const { api, onSend, rerender } = await renderComposer({ fanId: 1, fanName: "Fan One" }, clientOn(platform));
+    let refuse!: (err: Error) => void;
+    onSend.mockImplementationOnce(() => new Promise<void>((_, reject) => { refuse = reject; }));
+    act(() => api.current!.applyTemplate({ ...lockedPaid, price: 0, lockedText: false, media: [] }));
+    await pickSendAt(user, 5);
+    await user.type(message(), "{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    rerender(<Composer key={2} accountId="acct-2" fanId={2} fanName="Fan 2" onSend={onSend} />);
+    await act(async () => refuse(new RelayError(501, { detail }, detail)));
+    expect(await screen.findByText(new RegExp(`Not scheduled in the chat with Fan One — ${want}: `))).toBeInTheDocument();
+  });
+
+  it("a paid schedule sent before the roster loads is refused by the Relay with the Platform's reason", async () => {
+    const user = userEvent.setup();
+    const client = new QueryClient();
+    const { api, onSend } = await renderComposer({}, client);
+    onSend.mockImplementationOnce(async () => {
+      act(() => client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "acct-1", platform: "privacy" } as ChatterFlatAccountDTO]));
+      throw new RelayError(501, { detail: "platform_lacks:price" }, "platform_lacks:price");
+    });
+    act(() => api.current!.applyTemplate(lockedPaid));
+    await pickSendAt(user, 5);
+    await user.type(message(), "{Enter}");
+    expect(await screen.findByText(`⚠ Not scheduled — ${off}`)).toBeInTheDocument();
   });
 });

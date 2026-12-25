@@ -336,11 +336,11 @@ class Sleeper:
 
 
 def make(sessions: list, *, rooms_seq: list | None = None, stop_after: int | None = None,
-         reconcile_hold_after: int | None = 1, c: Client | None = None):
+         reconcile_hold_after: int | None = 1, c: Client | None = None, **ws_kw):
     conn = FakeConnect(sessions)
     c = c or client(rooms_seq if rooms_seq is not None else [rooms(), rooms()])
     sleeper = Sleeper(conn, stop_after=stop_after, retry_hold_after=reconcile_hold_after)
-    ws = PrivacyWebSocket(c, connect=conn, sleep=sleeper)
+    ws = PrivacyWebSocket(c, connect=conn, sleep=sleeper, **ws_kw)
     sleeper.ws = ws
     return ws, conn, c, sleeper
 

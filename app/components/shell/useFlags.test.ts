@@ -26,7 +26,7 @@ describe("useFlags", () => {
     ["mirror present", { isPending: false, data: { flags: { ...OFF, fansly_manager: true } } }, "", { ...OFF, fansly_manager: true }],
   ])("%s", (_, value, absent, want) => {
     q.value = value;
-    if (absent !== undefined) vi.stubEnv("NEXT_PUBLIC_FANSLY_MIRROR_ABSENT", absent);
+    if (absent !== undefined) vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", absent ? "privacy" : "fansly,privacy");
     expect(useFlags()).toEqual(want);
   });
 
@@ -37,18 +37,21 @@ describe("useFlags", () => {
     ["both trees absent: both off", ON, "1", "1", { ...ON, privacy_manager: false, fansly_manager: false }],
   ])("%s", (_, flags, privacyAbsent, fanslyAbsent, want) => {
     q.value = { isPending: false, data: { flags } };
-    vi.stubEnv("NEXT_PUBLIC_PRIVACY_MIRROR_ABSENT", privacyAbsent);
-    vi.stubEnv("NEXT_PUBLIC_FANSLY_MIRROR_ABSENT", fanslyAbsent);
+    vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", [fanslyAbsent ? "" : "fansly", privacyAbsent ? "" : "privacy"].filter(Boolean).join(","));
     expect(useFlags()).toEqual(want);
   });
 
   it("hands back the stored flags object itself when no mirror is absent", () => {
     const flags = { ...ON };
     q.value = { isPending: false, data: { flags } };
-    vi.stubEnv("NEXT_PUBLIC_PRIVACY_MIRROR_ABSENT", "");
-    vi.stubEnv("NEXT_PUBLIC_FANSLY_MIRROR_ABSENT", "");
+    vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", "fansly,privacy");
     expect(useFlags()).toBe(flags);
   });
+});
+
+it("a manager flag an older relay leaves out reads on", () => {
+  q.value = { isPending: false, data: { flags: { fanvue_manager: false, leak_tracker: false } } };
+  expect(useFlags()).toEqual({ ...OFF, fansly_manager: true, privacy_manager: true });
 });
 
 describe("fanvue_manager reads on unless stored false", () => {

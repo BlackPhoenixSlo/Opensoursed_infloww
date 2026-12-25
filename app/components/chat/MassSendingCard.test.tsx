@@ -182,6 +182,15 @@ describe("MassSendingCards", () => {
     expect(progress.dispatch).not.toHaveBeenCalled();
   });
 
+  it("a held-back unsend reads as plain words, never as its code", async () => {
+    relayDelete.mockRejectedValue(new Error("not_built:unsend_mass_message"));
+    show([q()]);
+    fireEvent.click(screen.getByRole("button", { name: "Unsend" }));
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Unsend" })); });
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent("unsend mass message: not available on this platform yet");
+  });
+
   it("every done queue past the 3-card cap is dismissed after ~10 s", () => {
     show([1, 2, 3, 4, 5].map((n) => q({ queueId: n, done: true, doneAt: T0 + 12_000 })));
     act(() => { vi.advanceTimersByTime(10_500); });

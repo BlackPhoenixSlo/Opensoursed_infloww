@@ -16,6 +16,7 @@ import { MediaStrip } from "@/components/settings/MediaStrip";
 import { IfButton, IfSwitch, IfTabs, IfTextArea } from "@/components/ui/infloww";
 import type { FullAiTestChatApi } from "@/hooks/useFullAiTestChat";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { MP } from "@/lib/messagesPro";
 import { giphyUrl } from "@/lib/ofMedia";
 import { cn } from "@/lib/utils";
@@ -239,6 +240,7 @@ function HerPart({ part }: { part: Part }) {
 function PpvBubble({ text, offer, turn, rowId, accountId, onSettle }: {
   text: string; offer: Offer; turn: Turn; rowId: number; accountId: string; onSettle: OnSettle;
 }) {
+  const platform = usePricePlatform(accountId);
   const media = [...offer.media, ...offer.previews].map((id) => ({ id }));
   const kinds = mediaLine(offer);
   const line = ppvLine(turn);
@@ -251,8 +253,8 @@ function PpvBubble({ text, offer, turn, rowId, accountId, onSettle }: {
         <span className={MP.messageList.ppvTitle}>{text}</span>
         <MediaStrip media={media} accountId={accountId} mirror="live" />
         {kinds && <span data-testid="ppv-media" className={cn(MP.ours.FullAiTestChatWindows.ppvMedia, "text-white/80")}>{kinds}</span>}
-        {line?.kind === "settled" && <PpvStatusLine price={line.dollars} paid={line.paid} />}
-        {line?.kind === "price" && <div className={MP.messageList.paidTag}>{ppvPriceLabel(line.dollars)}</div>}
+        {line?.kind === "settled" && <PpvStatusLine price={line.dollars} paid={line.paid} platform={platform} />}
+        {line?.kind === "price" && <div className={MP.messageList.paidTag}>{ppvPriceLabel(line.dollars, platform)}</div>}
         {line?.kind === "free" && <div className={MP.messageList.paidTag}>Free</div>}
       </div>
       {(open || pending) && (

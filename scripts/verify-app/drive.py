@@ -53,8 +53,8 @@
 Every command prints one JSON object and appends it to <evidence>/log.jsonl.
 Run selection: --run <id>, else $VERIFY_APP_RUN, else the newest run.
 Nothing leaves the machine: the browser resolves only localhost, /api/of/* is answered from
-scripts/demo-shots/fixtures.py for browser traffic (--fanvue: the Fanvue Creator's reads and writes go to the relay,
-whose Fanvue fake answers them), and the relay and next have network guards.
+scripts/demo-shots/fixtures.py for browser traffic (--fanvue, --fansly, --privacy: that Creator's reads and text sends
+go to the relay, whose fake answers them), and the relay and next have network guards.
 The api command bypasses browser routing, so it refuses /api/of routes and never follows redirects.
 """
 from __future__ import annotations
@@ -163,8 +163,8 @@ def cmd_up(a):
     if a.privacy and not (PRIVACY_TREE.is_dir() and any(PRIVACY_TREE.rglob("*.html"))):
         fail(f"--privacy needs the generated tree app/public/privacy-mirror/pages ({PRIVACY_TREE} has no pages); "
              "regenerate it with scripts/privacy-mirror.mjs")
-    if a.privacy and a.fansly:
-        fail("--privacy and --fansly each seed their own fixtures; start one per run")
+    if a.privacy and (a.fansly or a.fanvue_fixtures):
+        fail("--privacy, --fansly and --fanvue-fixtures each seed their own fixtures; start one per run")
     rid = a.run or datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
     if not re.fullmatch(r"[A-Za-z0-9_-]+", rid):
         fail("run id must contain only letters, digits, underscores or hyphens")
@@ -471,6 +471,14 @@ def public_read(row: dict) -> dict:
     return {k: v for k, v in row.items() if k != "path" and not k.startswith("_")}
 
 
+def relay_answers(method: str, path: str, header: str | None, query: str | None,
+                  relay_accounts: frozenset[str], send_accounts: frozenset[str]) -> bool:
+    if method != "GET":
+        return path.startswith("api/") and header in send_accounts
+    return (path.startswith("api/") and header in relay_accounts) or (
+        path.startswith("admin/") and query in relay_accounts)
+
+
 def daemon(rid: str):
     run = RUNS / rid
     s = state(run)
@@ -496,6 +504,7 @@ def daemon(rid: str):
         import fansly_nova
         fansly_nova.add(d)
         fx = fansly_nova.FanslyFixtures(d)
+        relay_accounts |= {fansly_nova.ACCOUNT}
         save_state(run, fansly_thread=fansly_nova.THREAD)
     elif os.environ.get("VERIFY_APP_FANVUE"):
         import fanvue_creator as fanvue
@@ -506,6 +515,7 @@ def daemon(rid: str):
         import privacy_creator
         privacy_creator.add(d)
         fx = privacy_creator.PrivacyFixtures(d)
+        relay_accounts |= {privacy_creator.ACCOUNT}
         save_state(run, privacy_thread=privacy_creator.THREAD)
     else:
         fx = Fixtures(d)
@@ -545,8 +555,7 @@ def daemon(rid: str):
                               "path": "/" + path, "url": request.url.split("/", 3)[-1],
                               "account": header, "op": request.headers.get("x-op-id"),
                               "body": (request.post_data or "")[:4000]})
-        if (path.startswith("api/") and header in relay_accounts) or (
-                request.method == "GET" and path.startswith("admin/") and query in relay_accounts):
+        if relay_answers(request.method, path, header, query, relay_accounts, send_accounts):
             res = route.fetch()
             try:
                 body = res.json()
@@ -570,11 +579,11 @@ def daemon(rid: str):
     if os.environ.get("VERIFY_APP_FANVUE_FAKE"):
         now = dataset.ts(datetime.now(timezone.utc))
         with sqlite3.connect(Path(s["tmp"]) / "relay.db") as con:
-            for a in sorted(relay_accounts):
-                con.execute("INSERT OR IGNORE INTO accounts(id, nickname, color, is_active_default, created_at, "
-                            "last_used_at) VALUES (?,?,?,0,?,?)", (a, "Nova Rae (Fanvue fake)", "#14b8a6", now, now))
-                con.execute("INSERT OR IGNORE INTO user_accounts(user_id, account_id, created_at) VALUES (?,?,?)",
-                            (r.json()["user_id"], a, now))
+            a = state(run)["fanvue_creator"]
+            con.execute("INSERT OR IGNORE INTO accounts(id, nickname, color, is_active_default, created_at, "
+                        "last_used_at) VALUES (?,?,?,0,?,?)", (a, "Nova Rae (Fanvue fake)", "#14b8a6", now, now))
+            con.execute("INSERT OR IGNORE INTO user_accounts(user_id, account_id, created_at) VALUES (?,?,?)",
+                        (r.json()["user_id"], a, now))
     if os.environ.get("VERIFY_APP_FANSLY_NOW"):
         fansly_nova.seed_db(Path(s["tmp"]) / "relay.db", d, r.json()["user_id"],
                             d.employees[ROLES["chatter"]]["username"])
@@ -965,8 +974,8 @@ def main():
     platform.add_argument("--fansly", action="store_true", help="seed a 21st Creator on Fansly (Nova Reyes)")
     platform.add_argument("--fanvue-fixtures", action="store_true",
                           help="seed a 21st Creator on Fanvue answered from shared samples (fanvue_creator.py)")
-    platform.add_argument("--privacy", action="store_true",
-                          help="refuse without the generated privacy.com.br tree; print the Privacy Manager URLs")
+    p.add_argument("--privacy", action="store_true",
+                   help="refuse without the generated privacy.com.br tree; print the Privacy Manager URLs")
     p.add_argument("--fanvue", action="store_true", help="add a Fanvue Creator served by the Fanvue fake")
     sp("down", cmd_down, "stop this run's processes; evidence stays")
     sp("doctor", cmd_doctor, "read-only health check")

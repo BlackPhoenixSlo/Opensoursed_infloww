@@ -125,13 +125,14 @@ describe("ScheduledTab Cancel", () => {
     expect(within(await rowOf("fake queued")).getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
-  it("a refused cancel shows the Relay's reason", async () => {
+  it("a refused cancel reads a sentence, not the Relay's code", async () => {
     const reason = "platform_lacks:cancel_scheduled_mass_message:audience_unknown";
     net.schedules = { [NOVA.id]: NOVA_SCHEDULES };
     net.del.mockImplementation(async () => { throw new RelayError(501, { detail: reason }); });
     renderTab([{ ...NOVA, live_check: CANCEL_GRANT }]);
     await confirmCancel(await rowOf("second broadcast"));
-    expect((await screen.findByText(reason)).closest("[role=alert]")).not.toBeNull();
+    expect((await screen.findByText(/can't be cancelled here/)).closest("[role=alert]")).not.toBeNull();
+    expect(screen.queryByText(reason)).toBeNull();
   });
 
   it("a chatter's OnlyFans row whose roster entry has no platform key keeps its Cancel", async () => {

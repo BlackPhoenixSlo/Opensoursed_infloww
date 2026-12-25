@@ -201,7 +201,7 @@ class Stream {
         }
         const localized = this.cell === undefined
           ? events
-          : events.map((q) => (q[0] === "resync" ? [q[0], { ...q[1], cell: this.cell, accounts: [...this.host.accountsOf(this.cell!)] }] as Queued : q));
+          : events.map((q) => (q[0] === "resync" && !q[1].__account_id ? [q[0], { ...q[1], cell: this.cell, accounts: [...this.host.accountsOf(this.cell!)] }] as Queued : q));
         this.deliverLocal(localized);
       },
       onRemoteState: (connected, lastEventId) => {

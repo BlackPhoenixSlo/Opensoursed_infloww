@@ -425,7 +425,7 @@ async def case_priority_mass_runner_refuses_every_leg_before_client_load_or_clai
         for status in (pm.RESOLVING, pm.RUNNING):
             rid = await _pm_run(status, lists)
             result, delta, calls = await _run(pm.KIND, {"run_id": rid})
-            assert (result["status"], result.get("reason")) == ("skipped", "platform_lacks:priority_mass"), result
+            assert (result["status"], result.get("reason")) == ("skipped", "not_built:priority_mass"), result
             assert (delta, calls) == ({"automation_runs": 1}, []), (lists, status, delta, calls)
 
 
@@ -641,6 +641,29 @@ async def case_cadence_materializes_no_job_for_a_due_blocked_rule():
         await ax._materialize_due_rules()
         delta = _delta(before)
     assert "scheduled_jobs" not in delta, delta
+
+
+async def case_an_on_rule_the_platform_refuses_is_logged_once_not_every_tick():
+    import logging
+
+    async with get_session() as s:
+        rule = AutomationRule(account_id=AID, name="refused-customs", kind="customs_watch", steps_json="{}",
+                              trigger_json=json.dumps({"every_seconds": 60}), is_enabled=True)
+        s.add(rule)
+        await s.flush()
+        rid = rule.id
+    lines: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda r: lines.append(r.getMessage())
+    ax.log.addHandler(handler)
+    try:
+        with _unset():
+            for _ in range(3):
+                await ax._materialize_due_rules()
+    finally:
+        ax.log.removeHandler(handler)
+    mine = [ln for ln in lines if ln.startswith(f"automation_rule_refused rule_id={rid} ")]
+    assert len(mine) == 1 and "kind=customs_watch" in mine[0], lines
 
 
 def case_write_refusal_leaves_onlyfans_and_fansly_alone():

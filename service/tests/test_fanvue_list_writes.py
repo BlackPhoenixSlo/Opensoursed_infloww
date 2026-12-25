@@ -47,7 +47,7 @@ import server  # noqa: E402,F401
 FAKE = FakeFanvue.seeded()
 A = _uuid(0xA, 1)
 FAN_A, FAN_B = _uuid(0xF, 0x61), _uuid(0xF, 0x62)
-REASON = "platform_lacks:delete_list"
+REASON = "not_built:delete_list"
 SMART = "platform_lacks:smart_list_write"
 _REDIRECT = "https://relay.example.invalid/api/fanvue/callback"
 _BASIC = "Basic " + base64.b64encode(f"{FAKE.client_id}:{FAKE.client_secret}".encode()).decode()

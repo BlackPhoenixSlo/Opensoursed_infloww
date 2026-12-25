@@ -632,8 +632,12 @@ async def per_model(
 
 async def _attach_extras(out: dict[str, Any], first: Any, last: Any, cards: bool, refresh: bool) -> None:
     import model_card_snapshot
+    import revenue_tick
     import settings_api
 
+    for row in out.get("per_model") or []:
+        if row.get("account_id") and (entry := revenue_tick.uncounted_sales(row["account_id"])) is not None:
+            row["uncounted"] = entry
     spenders = settings_api.spenders_pct_enabled()
     snaps: dict[str, dict[str, Any]] = {}
     if cards or spenders:

@@ -132,11 +132,48 @@ def malformed_url_row_is_skipped_silently(fails):
     check("unparseable URL" in text, f"malformed URL row: fixed diagnostic, got {text!r}", fails)
 
 
+def recorder_capture_feeds_bootstrap(fails):
+    import asyncio
+    sys.path.append(str(Path(__file__).resolve().parents[1] / "fansly" / "capture"))
+    os.environ["CAPTURE_SITE"] = "privacy"
+    import record
+
+    class Cdp:
+        async def send(self, method, params=None, session_id=None, timeout=10.0):
+            return {"body": "{}", "base64Encoded": False}
+
+    d = TMP / "recorded"
+    d.mkdir()
+    rec = record.Recorder(d, verbose=False, gate_ports=TMP / "no-gate.json")
+    url = "https://service.privacy.com.br/chat/rooms?page=1"
+
+    async def go():
+        for rid, token in (("r1", OLD), ("r2", NEW)):
+            for method, params in (
+                    ("Network.requestWillBeSent", {"requestId": rid, "type": "XHR", "request": {
+                        "url": url, "method": "GET", "headers": {"Authorization": f"Bearer {token}"}}}),
+                    ("Network.responseReceived", {"requestId": rid, "type": "XHR", "response": {
+                        "status": 200, "headers": {}, "mimeType": "application/json"}, "hasExtraInfo": False}),
+                    ("Network.loadingFinished", {"requestId": rid})):
+                await record.handle(Cdp(), rec, method, params, "S1")
+    asyncio.run(go())
+    rec.close()
+    check(NEW not in (d / "http.jsonl").read_text(), "recorder: http.jsonl holds the raw Bearer", fails)
+    out = with_prior("recorded-out")
+    rc, text = run(d, out, FakeHttp({"GET /profile/Users": [profile()]}))
+    check(rc == 0 and json.loads(out.read_text()) == {"token": NEW},
+          f"recorder -> bootstrap: the newest recorded Bearer is the session: {rc} {text}", fails)
+    creds = [f for f in d.iterdir() if NEW in f.read_text()]
+    check(all(stat.S_IMODE(os.stat(f).st_mode) == 0o600 for f in creds),
+          f"recorder: the file holding the raw Bearer is 0600: {[(f.name, oct(os.stat(f).st_mode)) for f in creds]}",
+          fails)
+
+
 def main() -> int:
     fails: list[str] = []
     for case in (writes_newest_token_only_0600, wrong_identity_leaves_prior, failed_identity_call_leaves_prior,
                  failed_write_leaves_prior, no_bearer_writes_nothing, refuses_out_inside_repo,
-                 malformed_url_row_is_skipped_silently):
+                 malformed_url_row_is_skipped_silently, recorder_capture_feeds_bootstrap):
         case(fails)
     for f in fails:
         print(f"FAIL {f}")

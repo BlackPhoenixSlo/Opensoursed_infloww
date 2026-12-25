@@ -55,17 +55,14 @@ async def _health_snapshot() -> dict[str, _HealthRow]:
     return snap
 
 
-# Strict: only wrong_user (301), otp_required (101), no_session, a dead Fanvue grant or Privacy 401 flag; 429/5xx never pause one.
+# Strict: only wrong_user (301), otp_required (101), no_session or a backend's session_dead_reason flag; 429/5xx never pause one.
 # 101 = OF re-inits auth and never retries; 105 is a per-request step-up, not session death.
 def is_session_dead_error(exc: BaseException) -> str | None:
-    from fanvue_backend import FanvueAuthDead, safe_code, superseded
+    import platforms
     from of_client import OFAPIError
-    from privacy_backend import session_dead
 
-    if isinstance(exc, FanvueAuthDead):
-        return None if superseded(exc) else safe_code(exc.code) or "reauth_required"
-    if session_dead(exc):
-        return "session_expired"
+    if reason := platforms.session_dead_reason(exc):
+        return reason
     if isinstance(exc, OFAPIError) and "Wrong user" in str(exc):
         return "wrong_user"
     if isinstance(exc, OFAPIError) and _wants_otp(exc):
@@ -76,9 +73,7 @@ def is_session_dead_error(exc: BaseException) -> str | None:
 
 
 def still_current(exc: BaseException | None) -> Callable[[], bool] | None:
-    from fanvue_backend import FanvueAuthDead, superseded
-
-    return (lambda: not superseded(exc)) if isinstance(exc, FanvueAuthDead) else None
+    return (lambda: is_session_dead_error(exc) is not None) if exc is not None else None
 
 
 def _wants_otp(exc: BaseException) -> bool:

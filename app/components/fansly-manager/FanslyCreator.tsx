@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { last30Days, useFanslyRevenue } from "@/components/fansly-manager/FanslyEarnings";
+import { useFanslyRevenue } from "@/components/fansly-manager/FanslyEarnings";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { EmptyState, IfBody, IfCard } from "@/components/ui/infloww";
+import { UncountedSales } from "@/components/ui/UncountedSales";
 import { useOfSubscriberCounts } from "@/hooks/useStats";
 import { fmtCents, fmtInt } from "@/lib/format";
 import { deniedPage } from "@/lib/navData";
@@ -34,8 +34,7 @@ export function FanslyCreator({ accountId }: { accountId: string }) {
     enabled: canRoster,
     staleTime: 30_000,
   });
-  const range = useMemo(last30Days, []);
-  const revenue = useFanslyRevenue(accountId, range);
+  const revenue = useFanslyRevenue(accountId);
   const newest = (subs.data?.list ?? []).slice(0, NEWEST);
 
   return (
@@ -60,8 +59,10 @@ export function FanslyCreator({ accountId }: { accountId: string }) {
             <p className="mt-3 text-[14px] text-muted">Loading…</p>
           ) : (
             <>
-              <p className="mt-3 text-[28px] font-semibold tabular-nums text-fg" data-testid="fansly-creator-revenue">{fmtCents(revenue.total)}</p>
-              <p className="text-[12px] text-muted">{revenue.count} {revenue.count === 1 ? "purchase" : "purchases"}</p>
+              <p className="mt-3 text-[28px] font-semibold tabular-nums text-fg" data-testid="fansly-creator-revenue">
+                <UncountedSales entries={revenue.uncounted} cents={revenue.total}>{fmtCents(revenue.total)}</UncountedSales>
+              </p>
+              {!revenue.none && <p className="text-[12px] text-muted">{revenue.count} {revenue.count === 1 ? "purchase" : "purchases"}</p>}
             </>
           )}
         </IfCard>

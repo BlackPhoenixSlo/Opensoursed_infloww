@@ -6,6 +6,7 @@ import { ArrowDownLeft, ArrowUpRight, Upload } from "lucide-react";
 import { ChargebacksChart, EarningsHeatmap } from "@/components/home/CreatorPerfCharts";
 import { fmtDollars } from "@/components/stats/chart";
 import { EmptyState } from "@/components/ui/infloww";
+import { nothingCounted, UncountedSales } from "@/components/ui/UncountedSales";
 import type { ReferralsGap } from "@/hooks/useReferrals";
 import type { PerModelRow } from "@/hooks/useStats";
 import { growthOf, isLoss } from "@/lib/format";
@@ -14,9 +15,11 @@ import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { REFERRALS_FAILED } from "./netMissingNote";
 import { Donut, PerfTitle, Sparkline, TrendBars } from "./ReportsCharts";
 import {
-  type Bucket, type Chan, type Point, type View, CHANNELS, NO_CREATORS, SUMMARY_TEXT, creatorName, dailyOf, fmtIn,
+  type Bucket, type Chan, type ColCtx, type Point, type View, CHANNELS, NO_CREATORS, SUMMARY_TEXT, cellText, creatorName, dailyOf, fmtIn,
+  shownCents, statCol,
 } from "./reportsMath";
 
+const TOTAL_EARNINGS_COL = statCol("totalEarnings");
 const PERF_CHANNELS: readonly { key: Chan | "all"; label: string }[] = [
   { key: "all", label: "All" },
   { key: "subscriptions", label: "Subscriptions" },
@@ -40,7 +43,7 @@ export default function CreatorPerformance({
   ids, perModel, hideZero, setHideZero, perfAll, perfList, picked, setPickedId, exportAllowed, exportPerf,
   exportDisabled = false,
   perfChan, setPerfChan, perfView, perfRetry, perfPoints, perfBuckets, perfPrior, perfDaily, perfHeat, perfChargebacks,
-  perfChargebacksCents, perfRefsShown, perfRefsGap, cur,
+  perfChargebacksCents, perfRefsShown, perfRefsGap, cur, colCtx,
 }: {
   ids: { perfEarnings: string; perfBreakdown: string; perfHeatmap: string; perfChargebacks: string };
   perModel: { isPending: boolean; isError: boolean };
@@ -55,10 +58,13 @@ export default function CreatorPerformance({
   perfChargebacksCents: number;
   // No Referrals figure: its figures are "-", never $0.00.
   perfRefsShown: boolean; perfRefsGap: ReferralsGap;
-  cur: string;
+  cur: string; colCtx: ColCtx;
 }) {
   const fmtRev = fmtIn(cur);
   const perfReady = perfView === "ready";
+  const uncounted = [picked?.uncounted];
+  const pickedCents = picked ? shownCents(picked, colCtx.net) : 0;
+  const none = nothingCounted(uncounted, pickedCents);
   const perfFailed = (minHeight: number) => (
     <div className="flex items-center justify-center" style={{ minHeight }}>
       <EmptyState kind="error" text="Request failed" onRetry={perfRetry} />
@@ -67,7 +73,7 @@ export default function CreatorPerformance({
   const perfChanSum = CHANNELS.reduce((a, c) => a + perfBuckets[c.key], 0);
   const rows: { key: Chan | "chargebacks"; label: string; cents: number; chan: Chan | null; shown: boolean }[] = [
     ...CHANNELS.map((c) => ({ key: c.key, label: c.label, cents: perfBuckets[c.key], chan: c.key,
-      shown: perfReady && (c.key !== "referrals" || perfRefsShown) })),
+      shown: perfReady && !none && (c.key !== "referrals" || perfRefsShown) })),
     { key: "chargebacks", label: "Chargebacks", cents: perfChargebacksCents, chan: null, shown: perfReady },
   ];
   const refsChartHidden = perfChan === "referrals" && !perfRefsShown;
@@ -152,6 +158,13 @@ export default function CreatorPerformance({
               ))}
             </div>
           </div>
+          {perfReady && picked && (
+            <UncountedSales entries={uncounted} cents={pickedCents}>
+              {(picked.uncounted?.events ?? 0) > 0 && (
+                <span className="text-lg font-bold">Total earnings {cellText(TOTAL_EARNINGS_COL, picked, colCtx)}</span>
+              )}
+            </UncountedSales>
+          )}
           {perfView === "error" ? perfFailed(336) : (
             <TrendBars
               height={336}

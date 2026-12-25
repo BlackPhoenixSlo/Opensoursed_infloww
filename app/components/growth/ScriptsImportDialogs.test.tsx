@@ -16,6 +16,7 @@ vi.mock("@/lib/cellMap", () => ({
   controlCell: () => controlCell(),
   currentCellMap: () => currentCellMap(),
   refreshCellMap: (...args: unknown[]) => refreshCellMap(...args),
+  onCellMap: () => () => {},
 }));
 
 vi.mock("@/hooks/useSavedReplies", () => ({

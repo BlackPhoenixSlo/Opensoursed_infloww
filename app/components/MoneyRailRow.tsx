@@ -7,7 +7,9 @@ import { DollarSign, Tag } from "lucide-react";
 import { subscribe } from "@/lib/ageClock";
 import { notificationHref, onNotificationClick } from "@/lib/notificationLink";
 import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { fmtPrice } from "@/lib/format";
+import { priceText, signedText } from "@/lib/platformCurrency";
 import { proxyImage } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
 import type { NotifTypeKey } from "@/lib/notifSettings";
@@ -51,7 +53,9 @@ export const Row = memo(function Row({
   const user = n.user || n.fromUser || {};
   const avatar = proxyImage(user.avatar ?? null, accountId, null, 120);
   const text = renderText(n.text || n.description || "", n.replacePairs);
-  const amount = amountFrom(text);
+  const platform = usePricePlatform(accountId);
+  const amount = n.cents != null ? priceText(platform, n.cents, n) : signedText(platform, amountFrom(text) ?? "");
+  const title = signedText(platform, text);
   const kind = kindFrom(typeKey, text);
   const name = user.name || user.username || "?";
   const href = notificationHref(accountId, user, { refresh: true });
@@ -121,14 +125,14 @@ export const Row = memo(function Row({
         ref={leaseRef}
         href={href}
         className={cls}
-        title={text}
+        title={title}
         onClick={(e) => onNotificationClick(e, href)}
       >
         {body}
       </a>
     );
   }
-  return <div ref={leaseRef} className={cls} title={text}>{body}</div>;
+  return <div ref={leaseRef} className={cls} title={title}>{body}</div>;
 });
 
 // Orange dot = thread still wants a HUMAN: stays lit when only an automation answered.

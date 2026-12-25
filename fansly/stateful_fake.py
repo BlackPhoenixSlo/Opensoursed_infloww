@@ -37,7 +37,9 @@ MINTED_ROW = "INVENTED: the listing row for a freshly minted thread; the capture
 SORT_IDS = "INVENTED: sortId values; the capture names only the key"
 UNSENT_READ = "ASSUMPTION: an unsent message still reads back, with deletedAt set"
 LAST_MOVES = "ASSUMPTION: a send moves its thread's lastMessageId to the new message"
-BARE_SUBSCRIBERS = "ASSUMPTION: a GET /subscribers without limit/offset answers the captured envelope unpaged"
+BARE_SUBSCRIBERS = "ASSUMPTION: a GET /subscribers without limit/offset answers the first `subscribers_page` rows"
+SUBSCRIBER_PAGES = ("ASSUMPTION: GET /subscribers skips `offset` rows and answers at most `limit`, each page with the "
+                    "full stats; the capture saw the parameters but only one row")
 RENEWAL_OFF = ("INVENTED: renewal_off's autoRenew 0 and future endsAt; the capture has only autoRenew 1 "
                "and an endsAt already past")
 ACK_ANSWER = "ASSUMPTION: the ack's `response` field; the recipe shows only the success flag"
@@ -149,6 +151,7 @@ class StatefulFansly:
             groups["aggregationData"]["messages"] + thread["messages"])}
         self.account_media = {m["id"]: m for m in copy.deepcopy(thread["accountMedia"])}
         self.subscribers = copy.deepcopy(reads["/api/v1/subscribers"])
+        self.subscribers_page = 50
         self.profiles = {a["id"]: a for a in copy.deepcopy(reads["/api/v1/account"])}
         self.lists: dict[str, dict] = {}
         self.members: dict[str, list[str]] = {}
@@ -460,11 +463,13 @@ def _block(fake: StatefulFansly, params: dict, body: Any) -> dict:
     return {"accountId": fake.account_id, **body}
 
 
-@_route("GET", "/subscribers", SUBSCRIBERS, READS_FIXTURE, BARE_SUBSCRIBERS, RENEWAL_OFF)
+@_route("GET", "/subscribers", SUBSCRIBERS, READS_FIXTURE, BARE_SUBSCRIBERS, SUBSCRIBER_PAGES, RENEWAL_OFF)
 def _subscribers(fake: StatefulFansly, params: dict, body: Any) -> dict:
     _expect(body, None, "GET /subscribers body")
-    _expect_params(params, {}, "GET /subscribers")
-    return copy.deepcopy(fake.subscribers)
+    _expect_params(params, {"limit": TEXT, "offset": TEXT} if params else {}, "GET /subscribers")
+    offset, limit = int(params.get("offset", 0)), int(params.get("limit", fake.subscribers_page))
+    rows = fake.subscribers["subscriptions"][offset:offset + min(limit, fake.subscribers_page)]
+    return copy.deepcopy({**fake.subscribers, "subscriptions": rows})
 
 
 @_route("GET", "/account", PRESENCE, READS_FIXTURE)

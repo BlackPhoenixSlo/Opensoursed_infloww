@@ -466,6 +466,85 @@ def case_a_401_on_a_relay_read_flags_the_session_dead_and_says_reconnect():
     assert privacy_backend.http_error(busy) == (503, {"ok": False, "error": "privacy", "detail": str(busy)}, {})
 
 
+def case_a_late_401_from_the_old_token_leaves_a_relinked_session_alone():
+    import account_health
+    from db.models import Account, AccountHealth, UserAccount
+    _wipe()
+    aid = "10900002"
+    assert _post(_blob(aid), hooks=lambda a: None).status_code == 200
+
+    async def _link():
+        async with get_session() as s:
+            await s.merge(Account(id=aid))
+        async with get_session() as s:
+            await s.merge(UserAccount(user_id=OWNER_ID, account_id=aid))
+    asyncio.run(_link())
+    old = privacy_backend.get_client(aid)
+    fresh: list = []
+
+    def _relinked_mid_read(self, method, url, *a, **k):
+        if not fresh:
+            me, session = _identify_ok(_blob(aid))
+            privacy_backend.save(session, me, nickname=None, make_active=False)
+            fresh.append(privacy_backend.get_client(aid))
+        return _Unauthorized()
+
+    with _patched(_cc.Session, request=_relinked_mid_read):
+        _owner().get("/api/of/v2/users/me", headers={"X-Account-Id": aid})
+    assert fresh, "the read never reached privacy.com.br"
+    assert privacy_backend._pool.get(aid) is fresh[0], "the late 401 evicted the relinked client"
+    late = privacy_backend.PrivacyAPIError("GET /profile/Users: HTTP 401", status_code=401)
+    late.of_client = old
+    assert account_health.is_session_dead_error(late) is None and not account_health.still_current(late)()
+    from privacy_ws import PrivacySendRefused
+    on_send = PrivacySendRefused(str(late), status_code=401)
+    on_send.__cause__ = late
+    assert account_health.is_session_dead_error(on_send) is None
+
+    async def _row():
+        async with get_session() as s:
+            return await s.get(AccountHealth, aid)
+    row = asyncio.run(_row())
+    try:
+        assert row is None or row.session_dead_at is None, (row.session_dead_at, row.session_dead_reason)
+    finally:
+        asyncio.run(account_health.clear_session_dead(aid))
+
+
+def case_a_late_401_on_a_token_the_client_refreshed_since_asks_for_a_retry_not_a_reconnect():
+    import account_health
+    from db.models import Account, AccountHealth, UserAccount
+    _wipe()
+    aid = "10900003"
+    assert _post(_blob(aid), hooks=lambda a: None).status_code == 200
+
+    async def _link():
+        async with get_session() as s:
+            await s.merge(Account(id=aid))
+        async with get_session() as s:
+            await s.merge(UserAccount(user_id=OWNER_ID, account_id=aid))
+    asyncio.run(_link())
+    client = privacy_backend.get_client(aid)
+
+    def _refreshed_mid_read(self, method, url, *a, **k):
+        client.session.token += "-refreshed"
+        return _Unauthorized()
+
+    with _patched(_cc.Session, request=_refreshed_mid_read):
+        r = _owner().get("/api/of/v2/users/me", headers={"X-Account-Id": aid})
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "session_changed", r.text
+    assert privacy_backend._pool.get(aid) is client, "the late 401 evicted the refreshed client"
+
+    async def _row():
+        async with get_session() as s:
+            return await s.get(AccountHealth, aid)
+    row = asyncio.run(_row())
+    try:
+        assert row is None or row.session_dead_at is None, (row.session_dead_at, row.session_dead_reason)
+    finally:
+        asyncio.run(account_health.clear_session_dead(aid))
+
+
 def case_token_scrubbed_from_audit_logs_and_every_body():
     _wipe()
     bodies: list[str] = []

@@ -56,6 +56,27 @@ def test_up_refuses_privacy_with_fansly(tmp_path, monkeypatch, capsys):
     assert not (tmp_path / "runs").exists()
 
 
+SEND = "api/of/v2/chats/7/messages"
+
+
+@pytest.mark.parametrize("method,path,header,query,expected", [
+    ("POST", SEND, "relay-only", None, False),
+    ("DELETE", SEND, "relay-only", None, False),
+    ("POST", SEND, "sender", None, True),
+    ("GET", SEND, "relay-only", None, True),
+    ("GET", SEND, "sender", None, True),
+    ("GET", SEND, "other", None, False),
+    ("POST", SEND, "other", None, False),
+    ("POST", SEND, None, None, False),
+    ("GET", "admin/messages", None, "relay-only", True),
+    ("GET", "admin/messages", None, "other", False),
+    ("POST", "admin/messages", "sender", "sender", False),
+])
+def test_only_send_accounts_write_to_the_relay(method, path, header, query, expected):
+    relay, send = frozenset({"relay-only", "sender"}), frozenset({"sender"})
+    assert drive.relay_answers(method, path, header, query, relay, send) is expected
+
+
 def test_privacy_creator_is_answered_by_the_real_shim_and_refuses_the_unrecorded(tmp_path, monkeypatch):
     monkeypatch.setenv("DEMO_SHOTS_TMP", str(tmp_path))
     monkeypatch.syspath_prepend(str(drive.SHOTS))

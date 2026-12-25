@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Inflowwww Login Capture (OF + Fansly + privacy.com.br)",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "One-click login capture for OnlyFans (curl), Fansly and privacy.com.br (session), for the Inflowwww relay.",
   "icons": {
     "16": "icons/icon16.png",
@@ -14,7 +14,9 @@
     "https://onlyfans.com/*",
     "https://*.onlyfans.com/*",
     "https://fansly.com/*",
-    "https://*.fansly.com/*"
+    "https://*.fansly.com/*",
+    "https://privacy.com.br/*",
+    "https://*.privacy.com.br/*"
   ],
   "action": {
     "default_popup": "popup.html",

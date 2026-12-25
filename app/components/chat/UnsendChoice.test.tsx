@@ -18,7 +18,7 @@ let confirm: MockInstance<typeof window.confirm>;
 let alert: MockInstance<typeof window.alert>;
 
 function Harness({ msg }: { msg: OFMessage }) {
-  const unsend = useUnsendChoice({ unsendOne, unsendQueue });
+  const unsend = useUnsendChoice({ unsendOne, unsendQueue }, "onlyfans");
   const onUnsend = unsend.onUnsend;
   return (
     <>

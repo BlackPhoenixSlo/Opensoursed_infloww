@@ -1,6 +1,6 @@
 import type { SendSettled } from "@/hooks/useSendMessage";
 
-export type QuickReplyOutcome = { ok: true } | { ok: false; reason: string; uncertain?: true };
+export type QuickReplyOutcome = { ok: true } | { ok: false; reason: string; uncertain?: true; code?: string };
 
 export interface QuickReplyState {
   text: string;
@@ -75,5 +75,8 @@ export function outcomeOf(ended: SendEnded): QuickReplyOutcome {
     return { ok: false, reason: (ended.error instanceof Error && ended.error.message) || "Send failed." };
   }
   const failure = ended && !ended.sent ? ended.failure : undefined;
-  return { ok: false, reason: failure?.reason || "Send failed.", ...(failure?.uncertain && { uncertain: true }) };
+  return {
+    ok: false, reason: failure?.reason || "Send failed.", ...(failure?.uncertain && { uncertain: true }),
+    ...(failure?.code && { code: failure.code }),
+  };
 }

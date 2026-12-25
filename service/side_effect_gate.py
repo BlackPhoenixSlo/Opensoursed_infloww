@@ -82,6 +82,8 @@ def refusal(client: Any, name: str) -> str | None:
 
 
 def method_reason(client: Any, name: str) -> str:
+    if classify(client, name)[0] == "live_check":
+        return _held(name)
     return getattr(getattr(client, name, None), "refusal_reason", None) or _lacks(name)
 
 
@@ -116,7 +118,7 @@ def _ungranted_live_check(name: str, reason: str | None) -> Callable[..., Any]:
     from relay_shim import LiveCheckRefused
 
     def refuse(*_args: Any, **_kwargs: Any) -> Any:
-        raise LiveCheckRefused(_lacks(name))
+        raise LiveCheckRefused(_held(name))
     refuse.platform_live_check = reason
     return refuse
 
@@ -197,24 +199,28 @@ def live_check(account_id: str, method: str, audience: frozenset[str] | ListAudi
     targets = {t for m, t in grants if m == method}
     if isinstance(audience, ListAudience):
         if audience.complete is not True or not isinstance(audience.member_ids, frozenset):
-            return _lacks(method)
+            return _held(method)
         members = audience.member_ids
         if method in _LIST_ONLY_METHODS:
             fans = {t.fan_id for _, t in grants if isinstance(t, FanTarget)}
-            return None if ListTarget(audience.list_id) in targets and members <= fans else _lacks(method)
+            return None if ListTarget(audience.list_id) in targets and members <= fans else _held(method)
         if method in _LIST_TARGET_METHODS and ListTarget(audience.list_id) not in targets:
-            return _lacks(method)
+            return _held(method)
     elif isinstance(audience, frozenset) and method not in _LIST_TARGET_METHODS:
         members = audience
     else:
-        return _lacks(method)
+        return _held(method)
     if len(members) == 1 and FanTarget(next(iter(members))) in targets:
         return None
-    return _lacks(method)
+    return _held(method)
 
 
 def _lacks(method: str) -> str:
     return f"{PLATFORM_LACKS_PREFIX}{method}"
+
+
+def _held(method: str) -> str:
+    return f"{NOT_BUILT_PREFIX}{method}"
 
 
 def live_check_gated(account_id: str, method: str) -> bool:
@@ -238,7 +244,7 @@ def granted_live_checks(account_id: str) -> list[str]:
 
 def _ungranted(account_id: str, method: str, target: Target | None) -> str | None:
     targets = live_check_targets(account_id, method)
-    return None if (target in targets if target is not None else targets) else _lacks(method)
+    return None if (target in targets if target is not None else targets) else _held(method)
 
 
 def fan_target(method: str, fan_id: Any) -> FanTarget | None:
@@ -255,7 +261,7 @@ def live_check_fan(account_id: str, method: str, fan_id: int) -> str | None:
 
 def fan_refusal(account_id: str, method: str, fan_id: int | str | None) -> str | None:
     if live_check_gated(account_id, method):
-        return _lacks(method) if fan_id is None else live_check(account_id, method, frozenset({str(fan_id)}))
+        return _held(method) if fan_id is None else live_check(account_id, method, frozenset({str(fan_id)}))
     from platforms import lacks_reason
 
     return lacks_reason(account_id, method)
@@ -440,7 +446,7 @@ def mass_unsend_refusal(account_id: str, queue_id: Any) -> str | None:
     if not live_check_gated(account_id, _UNSEND_MASS):
         return None
     if (sent := send_ops.sent_mass_audience(account_id, queue_id)) is None:
-        return _lacks(_UNSEND_MASS)
+        return _held(_UNSEND_MASS)
     list_id, recipients = sent
     return live_check(account_id, _UNSEND_MASS, ListAudience(list_id, recipients, True))
 

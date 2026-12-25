@@ -40,6 +40,10 @@ export function fanIdFromParam(param: string | null | undefined): FanId | null {
   return Number.isSafeInteger(n) && String(n) === raw ? n : raw;
 }
 
+export function exactIds(raw: readonly unknown[]): FanId[] {
+  return raw.flatMap((v) => (isValidFanId(v) ? fanIdFromParam(String(v)) ?? [] : []));
+}
+
 // The relay's owe-reply badge (owed_chats.owed_filter) folds this same last-sender rule: change both.
 export function lastMessageFromFan(
   chat: { lastMessage?: { fromUser?: { id?: FanId } } | null } | null | undefined,

@@ -12,6 +12,7 @@ export interface FanChatMediaItem {
   text: string;
   // OF returns dollars as a float; 0 means free.
   price: number;
+  currency?: string | null;
   isFree: boolean;
   isOpened: boolean;
   isFromQueue: boolean;

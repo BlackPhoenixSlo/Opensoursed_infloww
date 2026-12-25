@@ -251,6 +251,7 @@ def proxy_registry(tmp_path, monkeypatch):
     monkeypatch.setattr(accounts, "ACCOUNTS_DIR", tmp_path / "accounts")
     monkeypatch.setattr(proxies, "REGISTRY_PATH", tmp_path / "proxies.json")
     monkeypatch.setattr(proxies, "CELLS", False)
+    monkeypatch.setattr(proxies, "_pending_bindings", {})
     accounts.upsert_account("3", platform="fansly")
     return proxies.REGISTRY_PATH
 
@@ -551,14 +552,11 @@ def _login_dies_after_bind(monkeypatch, aid, label):
     monkeypatch.setattr(proxies, "_pending_bindings", {})
 
 
-@pytest.mark.parametrize("data_dir", [False, True])
-def test_boot_frees_proxy_of_login_that_died_before_saving_a_session(proxy_registry, monkeypatch, data_dir):
-    if data_dir:
-        proxy_registry.with_name("data").mkdir()
+def test_boot_frees_proxy_of_login_that_died_before_saving_a_session(proxy_registry, monkeypatch):
     proxies.upsert({"label": "one", "host": "one.invalid", "port": 8000})
     _login_dies_after_bind(monkeypatch, "9", "one")
     assert proxies.get_for_account("9")["label"] == "one"
-    assert (proxy_registry.parent / ("data" if data_dir else "") / "proxies.json.pending").is_file()
+    assert (proxy_registry.parent / "data" / "proxies.json.pending").is_file()
 
     assert proxies.recover_interrupted_bindings() == 1
     assert proxies.get_for_account("9") is None
@@ -570,8 +568,13 @@ def test_boot_frees_proxy_of_login_that_died_before_saving_a_session(proxy_regis
 
 def test_boot_keeps_proxy_when_the_session_was_saved(proxy_registry, monkeypatch):
     proxies.upsert({"label": "one", "host": "one.invalid", "port": 8000})
+    import os
+    import time
+
     _login_dies_after_bind(monkeypatch, "3", "one")
-    (accounts.account_dir("3") / "fansly_session.json").write_text("{}")
+    session = accounts.account_dir("3") / "fansly_session.json"
+    session.write_text("{}")
+    os.utime(session, (time.time() + 1, time.time() + 1))
     assert proxies.recover_interrupted_bindings() == 1
     assert proxies.get_for_account("3")["label"] == "one"
     assert not proxies._pending_sidecar().exists()
@@ -590,6 +593,178 @@ def test_boot_puts_a_relogin_back_on_its_old_proxy(proxy_registry, monkeypatch):
     assert proxies.get_for_account("3")["label"] == "new"
     assert proxies.recover_interrupted_bindings() == 1
     assert proxies.get_for_account("3")["label"] == "old"
+
+
+def test_boot_rolls_back_a_relogin_whose_old_session_shares_the_bind_second(proxy_registry, monkeypatch):
+    import os
+    import time
+
+    for label in ("old", "new"):
+        proxies.upsert({"label": label, "host": f"{label}.invalid", "port": 8000})
+    proxies.assign_account("old", "3")
+    session = accounts.account_dir("3") / "fansly_session.json"
+    session.write_text("{}")
+    os.utime(session, (100.2, 100.2))
+    with monkeypatch.context() as m:
+        m.setattr(time, "time", lambda: 100.8)
+        _login_dies_after_bind(monkeypatch, "3", "new")
+    assert proxies.recover_interrupted_bindings() == 1
+    assert proxies.get_for_account("3")["label"] == "old"
+
+
+def test_one_bad_recovery_row_does_not_block_the_others(proxy_registry, monkeypatch):
+    for label in ("one", "two", "three"):
+        proxies.upsert({"label": label, "host": f"{label}.invalid", "port": 8000})
+    sidecar, rows = proxies._pending_sidecar(), {}
+    for aid, label in (("7", "one"), ("8", "two"), ("9", "three")):
+        _login_dies_after_bind(monkeypatch, aid, label)
+        rows.update(json.loads(sidecar.read_text()))
+    rows["9"]["platform"] = "nope"
+    sidecar.write_text(json.dumps(rows))
+    real = accounts.session_saved_at
+
+    def stat_fails(aid, platform):
+        if aid == "8":
+            raise PermissionError
+        return real(aid, platform)
+
+    with monkeypatch.context() as m:
+        m.setattr(accounts, "session_saved_at", stat_fails)
+        assert proxies.recover_interrupted_bindings() == 2
+    assert proxies.get_for_account("7") is None and proxies.get_for_account("9") is None
+    assert proxies.get_for_account("8")["label"] == "two"
+    assert set(proxies._pending_bindings) == {"8"} and set(json.loads(sidecar.read_text())) == {"8"}
+    with proxies.provisional_binding("7", "fansly"):
+        pass
+    assert set(json.loads(sidecar.read_text())) == {"8"}
+    assert proxies.recover_interrupted_bindings() == 1
+    assert proxies.get_for_account("8") is None and not sidecar.exists()
+
+
+def _relogin_dies(aid):
+    with pytest.raises(KeyboardInterrupt):
+        with proxies.provisional_binding(aid, "fansly"):
+            with proxies.check_intake_binding(aid):
+                pass
+            raise KeyboardInterrupt
+
+
+def _park_relogin(monkeypatch, saved_after_bind):
+    import os
+    import time
+
+    for label in ("old", "new"):
+        proxies.upsert({"label": label, "host": f"{label}.invalid", "port": 8000})
+    accounts.upsert_account("4", platform="fansly")
+    proxies.assign_account("old", "3")
+    session = accounts.account_dir("3") / "fansly_session.json"
+    session.write_text("{}")
+    os.utime(session, (1, 1))
+    _login_dies_after_bind(monkeypatch, "3", "new")
+    if saved_after_bind:
+        os.utime(session, (time.time() + 1, time.time() + 1))
+    monkeypatch.setattr(proxies, "_sync_bindings", lambda: None)
+    with monkeypatch.context() as m:
+        m.setattr(accounts, "session_saved_at", lambda *_: (_ for _ in ()).throw(PermissionError()))
+        assert proxies.recover_interrupted_bindings() == 0
+    data = proxies._load_for_write()
+    old = proxies.by_label(data, "old")
+    assert proxies.available_targets(data, [old], "4") == []
+    assert (proxies.proxy_identity(old), "fansly", "3") in proxies._binding_rows(data)
+
+
+def test_a_login_over_a_parked_recovery_waits_until_the_recovery_resolves(proxy_registry, monkeypatch):
+    _park_relogin(monkeypatch, saved_after_bind=False)
+    with monkeypatch.context() as m:
+        m.setattr(accounts, "session_saved_at", lambda *_: (_ for _ in ()).throw(PermissionError()))
+        with pytest.raises(proxies.BindingConflict):
+            with proxies.provisional_binding("3", "fansly"):
+                pass
+    assert proxies._pending_bindings["3"].parked
+    _relogin_dies("3")
+    assert proxies.get_for_account("3")["label"] == "old"
+    assert proxies._pending_bindings == {} and not proxies._pending_sidecar().exists()
+
+
+def test_a_failed_login_over_a_parked_saved_relogin_keeps_the_saved_proxy(proxy_registry, monkeypatch):
+    _park_relogin(monkeypatch, saved_after_bind=True)
+    _relogin_dies("3")
+    assert proxies.get_for_account("3")["label"] == "new"
+    assert proxies._pending_bindings == {} and not proxies._pending_sidecar().exists()
+
+
+def test_one_stuck_rollback_row_does_not_stop_the_inventory_sync(proxy_registry, monkeypatch):
+    sent = []
+    monkeypatch.setattr("proxy_binding_control.send", lambda op, *_, **__: sent.append(op) or {"revision": 1})
+    monkeypatch.setattr(proxies, "_pending_bindings", {
+        aid: proxies._PendingBinding("fansly", rollback=True) for aid in ("1", "2")})
+    real = proxies._finish_provisional_binding
+
+    def finish(aid):
+        if aid == "1":
+            raise PermissionError
+        real(aid)
+
+    monkeypatch.setattr(proxies, "_finish_provisional_binding", finish)
+    proxies._sync_bindings()
+    assert set(proxies._pending_bindings) == {"1"} and sent == ["prepare", "commit"]
+
+
+def test_corrupt_recovery_file_warns_and_boot_goes_on(proxy_registry, caplog):
+    sidecar = proxies._pending_sidecar()
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_text('{"9": {"platf')
+    assert proxies.recover_interrupted_bindings() == 0
+    assert "proxy_binding_pending_unreadable" in caplog.text
+
+
+def test_a_recovery_write_that_dies_halfway_keeps_the_previous_rows(proxy_registry, monkeypatch):
+    import pathlib
+    import atomic_json
+
+    for label in ("one", "two"):
+        proxies.upsert({"label": label, "host": f"{label}.invalid", "port": 8000})
+    _login_dies_after_bind(monkeypatch, "9", "one")
+
+    def half(obj, fh, **_):
+        text = json.dumps(obj)
+        fh.write(text[: len(text) // 2])
+        raise KeyboardInterrupt
+
+    def half_text(self, text, *a, **k):
+        with open(self, "w") as f:
+            f.write(text[: len(text) // 2])
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(atomic_json.json, "dump", half)
+        m.setattr(pathlib.Path, "write_text", half_text)
+        _login_dies_after_bind(monkeypatch, "8", "two")
+    monkeypatch.setattr(proxies, "_pending_bindings", {})
+    assert proxies.recover_interrupted_bindings() == 1
+    assert proxies.get_for_account("9") is None
+
+
+def test_crash_before_save_of_a_superseding_assignment_still_frees_the_login_proxy(proxy_registry, monkeypatch):
+    for label in ("one", "two"):
+        proxies.upsert({"label": label, "host": f"{label}.invalid", "port": 8000})
+    monkeypatch.setattr(proxies, "_pending_bindings", {})
+
+    def crash(_):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt), monkeypatch.context() as m:
+        m.setattr(proxies, "_finish_provisional_binding", lambda _: None)
+        m.setattr(proxies, "_sync_bindings", lambda: None)
+        with proxies.provisional_binding("9", "fansly"):
+            with proxies.check_intake_binding("9"):
+                proxies.assign_account("one", "9")
+            m.setattr(proxies, "save", crash)
+            proxies.assign_account("two", "9")
+    monkeypatch.setattr(proxies, "_pending_bindings", {})
+    assert proxies.get_for_account("9")["label"] == "one"
+    assert proxies.recover_interrupted_bindings() == 1
+    assert proxies.get_for_account("9") is None
 
 
 def test_registry_is_never_written_before_the_recovery_row(proxy_registry, monkeypatch):

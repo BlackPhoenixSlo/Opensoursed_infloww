@@ -7,7 +7,7 @@ from itertools import count
 from unittest.mock import patch
 
 from test_fanvue_mass_message import (  # noqa: E402
-    A, FAKE, FAN, FAN2, _GONE, _INCOMPLETE, _SEND, _alias, _digest, _grant, _harness, _ledger, _list, _listed,
+    A, FAKE, FAN, FAN2, _GONE, _INCOMPLETE, _SEND, _SEND_BRANCH, _alias, _digest, _grant, _harness, _ledger, _list, _listed,
     _no_side_effects, _post, _posts, _route, _run, _runs, _wire, _writes,
 )
 
@@ -62,7 +62,7 @@ async def case_excluding_non_renewing_and_a_dynamic_list_drops_their_members_and
     env = _grant(key, FAN)
     drops = [_alias("list", _smart("non_renewing", FAN)), _dyn_alias(dyn)]
     start, ledger = len(FAKE.requests), len(_ledger())
-    assert await _run(_listed(key, excluded_user_lists=drops), env) == ("skipped", f"{_SEND}:audience_empty")
+    assert await _run(_listed(key, excluded_user_lists=drops), env) == ("skipped", f"{_SEND_BRANCH}:audience_empty")
     nobody = mass_queue_decide.nobody_left_refusal(0, 0)
     assert _post(_route(key, require_recipients=True, excluded_user_lists=drops), env, "op-nr-all") == (422, nobody)
     assert _writes(start) == [] and [st for _op, st in _ledger()[ledger:]] == ["refused"], _ledger()[ledger:]
@@ -100,7 +100,7 @@ def case_a_smart_or_dynamic_exclude_changed_after_its_read_refuses_audience_chan
             alias = _alias("list", drop) if kind == "smart" else _dyn_alias(drop)
             got = _post(_route(key, text=f"moved {kind}", excluded_user_lists=[alias]), env,
                         f"op-moved-{kind}")
-        assert got == (501, f"{_SEND}:audience_changed"), (kind, got)
+        assert got == (501, f"{_SEND_BRANCH}:audience_changed"), (kind, got)
         assert len(calls) == 2 and _posts(start) == [] and _ledger()[-1][1] == "refused", (calls, _ledger()[-1])
     _smart("non_renewing")
 
@@ -116,7 +116,7 @@ async def case_an_incomplete_failed_or_gone_smart_or_dynamic_exclude_refuses_bef
     FAKE.creators[A].dynamic_lists[dyn]["unavailable"] = True
     got = _post(_route(key, excluded_user_lists=[_dyn_alias(dyn)]), env, "op-dyn-unavailable")
     assert got == (503, {"upstream_status": 200, "upstream_body": "dynamic_list_unavailable",
-                         "message": "Fanvue is unavailable right now, try again soon"}), got
+                         "message": "Couldn't read the whole list on Fanvue. Try again."}), got
     gone = _dynamic(FAN2)
     alias = _dyn_alias(gone)
     assert _post(_route(key, text="warm", excluded_user_lists=[alias]), env, "op-dyn-warm")[0] == 200

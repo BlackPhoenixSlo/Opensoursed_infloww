@@ -8,19 +8,26 @@ One Platform registry entry plus one Backend module covers **Relay dispatch** on
 
 These are separate edits, each owned by a step below:
 
-- capture route (`service/accounts_admin_api.py`, Fansly's is `POST /admin/session/fansly`)
+- capture route (`service/accounts_admin_api.py`, Fansly's is `POST /admin/session/fansly`); a pasted-session Platform sets `pasted_session=True` on its `service/platform_metadata.py` entry, which routes that path in Cells (Caddy intake, `cell_mode`, `cell_scope.json`), and adds it to `INTAKE_PATHS` in `app/lib/cellRoute.ts` (`deploy/fleet/tests/test_cell_route_mirror.py` fails until it does)
 - `/img` host allowlist (`service/img_api.py`)
 - login extension host matches and interceptor (`loginExtensionMulti/manifest.json`, `fansly_interceptor.js`, `fansly_bridge.js`)
 - the app Platform table (`PLATFORMS` in `app/lib/platformTable.ts`)
 - the `Dockerfile` runtime-file `COPY` list (Fansly's names five `fansly/*.py` files; never the whole folder)
+- manager flag + Mirror: the key in `MANAGER_PLATFORMS` (`service/platform_metadata.py` and `app/lib/featureFlags.ts`, kept equal by the registry test; `MIRROR_PLATFORMS` too if it ships a Mirror)
+- manager pages: the `<KEY>_PAGE_OF` map in `service/settings_schema.py` and the page tuple in `service/permissions.py`
+- app nav: `app/components/shell/nav.ts` + `navData.ts`
+- capture rig: the site's hosts in `fansly/capture/sites.py`
+
+Every other shared file that names a Platform key sits in `SHARED_MENTIONS` (`service/tests/test_platform_registry.py`) with a line cap and a reason; `case_platform_names_stay_in_their_own_modules` fails on a new file or a higher count. A Platform's own files (`<key>_*.py`, `remote_login_<key>.py`) are exempt.
 
 ## Registry contract
 
 `service/platforms.py`:
 
-- `Platform(key, label, session_file, backend, lacks, login, free_follow=False)`, frozen; `login` names the Browserbase login driver module (`"remote_login_<key>"`, the `LoginDriver` Protocol in `service/remote_login.py`), imported on first use
-- `Lack`, a `str` Enum, value == name: `REFERRALS`, `WALL_MEDIA`, `SERVER_SCHEDULE`, `NEAR_SCHEDULE_MEDIA`, `HISTORY_UNREAD_GATE`, `UNREAD_TOTAL`, `SHARED_REFRESH`
-- `ONLYFANS`, `FANSLY`; `ALL`, `KEYS`, `SESSION_FILES`
+- `Platform(key, label, session_file, backend, lacks, login, ...)`, frozen; the trailing keyword switches (about 40, each defaulting to OnlyFans behaviour) are read from the dataclass itself, not listed here; `login` names the Browserbase login driver module (`"remote_login_<key>"`, the `LoginDriver` Protocol in `service/remote_login.py`), imported on first use
+- `Lack`, a `str` Enum, value == name; members and reasons: `LACK_REASONS` in `service/tests/test_platform_registry.py`
+- `ONLYFANS`, `FANSLY`, `FANVUE`, `PRIVACY`; `ALL`, `KEYS`, `SESSION_FILES`
+- `service/platform_metadata.py` (stdlib only, symlinked into `deploy/fleet/bin`): `PlatformMetadata(key, session_file, requires_proxy, ...)` per entry, plus `PLATFORM_KEYS`, `ADMITTED_PLATFORMS`, `MANAGER_PLATFORMS`, `PASTED_SESSION_PLATFORMS`; fleet, Cell scripts and deploy checks read these
 - `get(key)` strips and lower-cases first: missing, `None` or empty → `ONLYFANS`; a registered key → its entry; any other string → `UnknownPlatform(key)` (label "Unknown platform", no Backend module, every Lack, outside `ALL`). `require(key)` / `require_account(aid)` raise `UnknownPlatformKey` (a `ValueError`) where `get` would answer Unknown; `for_account(aid)`, `backends()`
 - An Unknown platform account refuses every name with `platform_unknown:<key>` (`refusal_for_account`): client loads build nothing (`client_pool.get`, the executor's client factory, the Relay's client loader answering 501), and `run_once` finalises the claimed job skipped with that reason without calling the kind
 

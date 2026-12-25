@@ -245,7 +245,7 @@ describe("failureOf: refusals read as plain prose, code kept apart", () => {
     ["suffixed lack", bare("platform_lacks:subscribers:paid_start"), null,
       { message: "subscribers: not on this platform", code: "platform_lacks:subscribers:paid_start" }],
     ["not built", bare("not_built:subscribers_type"), "onlyfans",
-      { message: "subscribers type: not on this platform", code: "not_built:subscribers_type" }],
+      { message: "subscribers type: not available on this platform yet", code: "not_built:subscribers_type" }],
     ["unknown platform", bare("platform_unknown:myfans"), null,
       { message: "This Creator's platform isn't recognised", code: "platform_unknown:myfans" }],
     ["route prose on Fansly", bare("smart list rules: not on this platform"), "fansly",

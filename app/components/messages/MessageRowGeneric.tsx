@@ -7,7 +7,9 @@ import { ArrowDownLeft, ArrowUpRight, Clock, Eye, Megaphone, Paperclip, Shopping
 import { Badge } from "@/components/ui/primitives";
 import FanAvatar from "@/components/messages/FanAvatar";
 import { fmtDuration } from "@/lib/format";
-import { fmtCents, fmtPrice } from "@/lib/messageFormat";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
+import { fmtCents } from "@/lib/messageFormat";
+import { priceText } from "@/lib/platformCurrency";
 import { ofPreviewText } from "@/lib/ofRichText";
 import { cn, fmtRelTime } from "@/lib/utils";
 
@@ -20,6 +22,7 @@ interface Props {
 }
 
 export default function MessageRowGeneric({ row }: Props) {
+  const platform = usePricePlatform(row.account_id);
   if (row.is_mass_summary) return <MassSummaryRow row={row} />;
 
   const previewBody = ofPreviewText(row.body);
@@ -64,7 +67,7 @@ export default function MessageRowGeneric({ row }: Props) {
             <div className="ml-auto shrink-0 flex flex-col items-end md:flex-row md:items-center md:gap-2">
               {isPriced && (
                 <span className="text-sm font-semibold text-fg">
-                  {fmtPrice(row.price_cents)}
+                  {priceText(platform, row.price_cents, row)}
                 </span>
               )}
               <span className="text-xs text-fg-dim">
@@ -132,6 +135,7 @@ export default function MessageRowGeneric({ row }: Props) {
 }
 
 function MassSummaryRow({ row }: Props) {
+  const platform = usePricePlatform(row.account_id);
   const previewBody = ofPreviewText(row.body);
   const isPriced = row.price_cents > 0;
   const label = automationLabel(row.automation_kind) ?? "Mass message";
@@ -161,7 +165,7 @@ function MassSummaryRow({ row }: Props) {
           <div className="ml-auto shrink-0 flex flex-col items-end md:flex-row md:items-center md:gap-2">
             {isPriced && (
               <span className="text-sm font-semibold text-fg">
-                {fmtPrice(row.price_cents)}
+                {priceText(platform, row.price_cents, row)}
               </span>
             )}
             <span className="text-xs text-fg-dim">
@@ -189,7 +193,7 @@ function MassSummaryRow({ row }: Props) {
             <Badge color="ok" title="Purchases recorded on this broadcast's copies">
               <ShoppingBag size={12} aria-hidden />
               {/* Sales from our own rows: a floor when the blast went to a list we hold few copies of. */}
-              <span>{row.purchased_count} bought · {fmtCents(row.earnings_cents ?? 0)}</span>
+              <span>{row.purchased_count} bought · {priceText(platform, row.earnings_cents ?? 0, row, fmtCents)}</span>
             </Badge>
           )}
           {row.is_unsent && <Badge color="warn">UNSENT</Badge>}

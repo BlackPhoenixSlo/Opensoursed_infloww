@@ -19,12 +19,12 @@ function arrivals(frame: Record<string, unknown>): Arrival[] {
   const aid = typeof frame.__account_id === "string" ? frame.__account_id : null;
   if ("api2_chat_message" in frame) {
     const t = resolveChatTarget(frame as ChatMessageEvent);
-    return t && !t.isOutbound ? [dmArrival(t)] : [];
+    return t && !t.isOutbound ? [dmArrival(t, "onlyfans")] : [];
   }
   if ("purchase_notified" in frame) {
     const p = frame.purchase_notified as { notif_id?: string; fan_id?: unknown };
     return aid && p?.notif_id && isValidFanId(p.fan_id)
-      ? [purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: p.fan_id })]
+      ? [purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: p.fan_id }, "onlyfans")]
       : [];
   }
   if (aid && Array.isArray(frame.toasts)) {

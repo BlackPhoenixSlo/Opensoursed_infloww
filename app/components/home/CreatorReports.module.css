@@ -46,7 +46,7 @@
 .statisticsHeader { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .statisticsHeader h2 { margin-right: auto; }
 .overview [aria-label="Creator statistics cards"] { margin-bottom: 12px; }
-.overview [aria-label="Creator statistics cards"] [role="group"] { height: 86px; border: 1px solid var(--color-border); border-radius: 8px; background: transparent !important; flex-direction: column-reverse; gap: 4px; }
+.overview [aria-label="Creator statistics cards"] [role="group"] { border: 1px solid var(--color-border); border-radius: 8px; background: transparent !important; flex-direction: column-reverse; gap: 4px; }
 .overview [aria-label="Creator statistics cards"] [role="group"] > span:first-child { font-size: 11px; font-weight: 400; }
 .overview [aria-label="Creator statistics cards"] [role="group"] > span:last-child { font-size: 23px; line-height: 28px; font-weight: 600; }
 @media (max-width: 900px) {

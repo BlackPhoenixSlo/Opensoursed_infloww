@@ -76,6 +76,7 @@ _BOOL = re.compile(rf"\b({'|'.join(_BOOLS)}):\s*(true|false)\b")
 _PROFILE_HOST = re.compile(r'\bprofileHost:\s*(?:null\b|"([^"]*)")')
 _LOGO_PATH = re.compile(r'\{\s*d:\s*"M[^"]+",\s*fill:\s*"#[0-9A-Fa-f]{3,8}"\s*\}')
 _STR = re.compile(r'"(\w+)"')
+_OWN_CURRENCY = re.compile(r"\bpriceCurrency:\s*null\b")
 _NATIVE = re.compile(r"\bnativeTriggers:\s*\[(.*?)\]", re.S)
 
 
@@ -111,6 +112,7 @@ def _row(obj: str) -> Row | None:
     if host := _PROFILE_HOST.search(obj):
         fields["profileHost"] = host[1]
     fields["logo"] = len(_LOGO_PATH.findall(obj))
+    fields["usdLedger"] = not _OWN_CURRENCY.search(obj)
     return Row(key[1], frozenset(_STR.findall(lacks[1])), fields,
                frozenset(_STR.findall(unproven[1])) if unproven else None)
 
@@ -164,6 +166,8 @@ def _field_failures(row: Row, registered) -> list[str]:
         value = row.fields.get(name)
         if registered is not None and value is not None and value != getattr(registered, attr):
             out.append(f"{row.key}: {name} {value} but registry {attr} {getattr(registered, attr)}")
+    if registered is not None and (usd := row.fields.get("usdLedger", True)) != registered.usd_ledger:
+        out.append(f"{row.key}: priceCurrency says USD {usd} but registry usd_ledger {registered.usd_ledger}")
     return out
 
 
@@ -435,13 +439,14 @@ class _PinAllBuilt(_AllRefused):
 _HELD_PIN = {"fake": {"pin_message": "its UI Live check not run"}}
 
 
-_OF = SimpleNamespace(key="onlyfans", backend=None, bind_login_proxy=True, send_reads_chat=False, spend_from_ledger=False)
+_OF = SimpleNamespace(key="onlyfans", backend=None, bind_login_proxy=True, send_reads_chat=False, spend_from_ledger=False,
+                      usd_ledger=True)
 _ALL_CAPS = [*CAP_METHODS, *SEND_FIELDS, *APP_ONLY, *REGISTRY_CAPS]
 
 
-def _fake_platform(key, shim, lacks: frozenset = frozenset()):
+def _fake_platform(key, shim, lacks: frozenset = frozenset(), usd_ledger: bool = True):
     return SimpleNamespace(key=key, backend=SimpleNamespace(Shim=shim), bind_login_proxy=False,
-                           send_reads_chat=False, spend_from_ledger=False, lacks=lacks)
+                           send_reads_chat=False, spend_from_ledger=False, usd_ledger=usd_ledger, lacks=lacks)
 
 
 def _registry(shim, lacks: frozenset = frozenset()) -> tuple:
@@ -463,6 +468,27 @@ def _rows(lacks, unproven=(), **fake_over) -> list[Row]:
 
 def case_fake_shim_refusing_all_matches_full_lacks():
     assert failures(_ALL_CAPS, _rows(_ALL_CAPS), _registry(_AllRefused)) == []
+
+
+def _own_currency(text: str) -> dict[str, bool]:
+    return {r.key: not r.fields["usdLedger"] for r in parse(text)[1]}
+
+
+def case_the_app_and_the_ledger_agree_on_who_bills_in_usd():
+    row = 'export const PLATFORMS = [{ key: "made_up", label: "Made up", lacks: []%s }] as const'
+    assert _own_currency(row % "") == {"made_up": False}
+    assert _own_currency(row % ", priceCurrency: null") == {"made_up": True}
+    assert _own_currency(row % ", /* priceCurrency: null */") == {"made_up": False}
+    text = TABLE.read_text()
+    assert _own_currency(text) == {p.key: not p.usd_ledger for p in platforms.ALL}, _own_currency(text)
+
+    def got(usd_ledger: bool, **over) -> list[str]:
+        registry = (_OF, _fake_platform("fake", _AllRefused, usd_ledger=usd_ledger))
+        return failures(_ALL_CAPS, _rows(_ALL_CAPS, **over), registry)
+
+    assert got(True) == [] and got(False, usdLedger=False) == []
+    assert got(False) == ["fake: priceCurrency says USD True but registry usd_ledger False"], got(False)
+    assert got(True, usdLedger=False) == ["fake: priceCurrency says USD False but registry usd_ledger True"]
 
 
 def case_unparseable_table_fails():

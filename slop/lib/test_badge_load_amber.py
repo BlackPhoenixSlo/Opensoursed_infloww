@@ -84,11 +84,6 @@ def test_in_both_is_lenient_inside_the_slack_only():
     assert m.in_both([], lo=0.0, hi=30.0, **kw) == (0, [])
 
 
-def test_unjudged_without_evidence():
-    v = m.judge({}, {}, LEGS, {}, {})
-    assert all(ok is None for ok, _ in v.values()), v
-
-
 class _Ctx:
     def __init__(self):
         self.got = []

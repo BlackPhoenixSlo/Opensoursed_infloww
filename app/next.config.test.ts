@@ -8,15 +8,16 @@ import config, { mirrorEnv } from "./next.config";
 
 const ROOT = "/app";
 const built = (...trees: string[]) => (dir: string) => trees.some((t) => dir === path.join(ROOT, "public", t, "pages"));
+const ls = () => ["fansly-mirror", "privacy-mirror", "fansly-mirror.tmp", "img"];
 
 describe("next.config mirror env", () => {
   it.each([
-    ["both trees generated", built("fansly-mirror", "privacy-mirror"), "", ""],
-    ["only the Fansly tree", built("fansly-mirror"), "", "1"],
-    ["only the privacy tree", built("privacy-mirror"), "1", ""],
-    ["no tree", built(), "1", "1"],
-  ])("%s", (_, exists, fansly, privacy) => {
-    expect(mirrorEnv(exists, ROOT)).toEqual({ NEXT_PUBLIC_FANSLY_MIRROR_ABSENT: fansly, NEXT_PUBLIC_PRIVACY_MIRROR_ABSENT: privacy });
+    ["both trees generated", built("fansly-mirror", "privacy-mirror"), "fansly,privacy"],
+    ["only the Fansly tree", built("fansly-mirror"), "fansly"],
+    ["only the privacy tree", built("privacy-mirror"), "privacy"],
+    ["no tree", built(), ""],
+  ])("%s", (_, exists, present) => {
+    expect(mirrorEnv(exists, ROOT, ls)).toEqual({ NEXT_PUBLIC_MIRRORS_PRESENT: present });
   });
 
   it("a build bakes the env from this checkout's trees; next start adds none", () => {

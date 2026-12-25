@@ -222,6 +222,7 @@ describe("effectivePreviewCount / isScheduling", () => {
 
 describe("canSend / sendBlockedReason", () => {
   const SCHED = { scheduleOpen: true, scheduleAt: LATER };
+  const OFF = "privacy.com.br has no photo, video or PPV messages";
   it.each<[string, Partial<ComposerDraft>, Partial<SendCtx>, boolean, string | null]>([
     ["plain text", {}, {}, true, null],
     ["nothing to send", {}, { text: "   " }, false, null],
@@ -246,6 +247,11 @@ describe("canSend / sendBlockedReason", () => {
     ["uploading while scheduling", SCHED, { uploading: true }, false, "Wait for the upload to finish before scheduling"],
     ["failed upload while scheduling", SCHED, { uploading: true, uploadFailed: true }, false, FAILED_UPLOAD_NOTE],
     ["a past schedule sends now, upload and all", { scheduleOpen: true, scheduleAt: EARLIER }, { uploading: true }, true, null],
+    ["media off: text alone sends", {}, { mediaOff: OFF }, true, null],
+    ["media off: GIF sends", { pickedGifs: [gif("a")] }, { text: "", mediaOff: OFF }, true, null],
+    ["media off: script media", { attached: [media(1)] }, { mediaOff: OFF }, false, OFF],
+    ["media off: price on locked text", { price: "18.76", lockedText: true }, { mediaOff: OFF }, false, OFF],
+    ["media off: pending upload", {}, { uploading: true, mediaOff: OFF }, false, OFF],
   ])("%s", (_name, over, c, want, reason) => {
     expect(sendBlockedReason(draft(over), ctx(c))).toBe(reason);
     expect(canSend(draft(over), ctx(c))).toBe(want);

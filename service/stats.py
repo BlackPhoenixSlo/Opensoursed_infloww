@@ -14,6 +14,7 @@ import csv_export
 import of_stats_daily
 from db.engine import get_session
 import of_top_up
+import revenue_tick
 import stats_chat_export
 import stats_employees
 import stats_fans
@@ -197,11 +198,16 @@ async def revenue(
         "stats_revenue", scoped_ids, zone.key if zone is not None else None,
         start, end, group_by, bool(include_net), bool(by_kind), status, datetime.utcnow().date(),
     )
-    return copy.deepcopy(await read_cache_load.load(_REVENUE_TABLES, ckey, lambda: _revenue_uncached(
+    out = copy.deepcopy(await read_cache_load.load(_REVENUE_TABLES, ckey, lambda: _revenue_uncached(
         account_ids=account_ids, zone=zone, start=start, end=end,
         group_by=group_by, by_time=by_time, include_net=include_net,
         by_kind=by_kind, status=status, statuses=statuses,
     ), account_id=scope_aid))
+    if zone_id is not None:
+        entries = {aid: revenue_tick.uncounted_sales(aid) for aid in account_ids}
+        if uncounted := {aid: entry for aid, entry in entries.items() if entry is not None}:
+            out["uncounted"] = uncounted
+    return out
 
 
 async def _revenue_uncached(

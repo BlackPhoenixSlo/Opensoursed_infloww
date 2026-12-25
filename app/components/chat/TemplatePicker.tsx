@@ -28,7 +28,8 @@ import { afterPaint } from "@/hooks/useVisibleWait";
 import type { OFMessageTemplate, SavedReply, VaultMedia } from "@/lib/relay";
 import { useInflowwPalette } from "./InflowwPalette";
 import { PILL, PILL_ICON, PILL_LABEL } from "./ComposerToolbar";
-import { fmtPrice } from "@/lib/format";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
+import { priceText } from "@/lib/platformCurrency";
 import { ofPlainText } from "@/lib/ofRichText";
 import { OfRichText } from "./OfRichText";
 import { fromLocal, type PickedTemplate } from "./pickedTemplate";
@@ -121,6 +122,7 @@ export function TemplatePicker({
 }: TemplatePickerProps) {
   const hydrated = useHydrated();
   const palette = useInflowwPalette();
+  const platform = usePricePlatform(accountId);
   const initialOpen = !!externalAnchor && externalAnchor.pillClicks % 2 === 1 && slashQuery === null;
   const [raw, dispatch] = useReducer(scriptsPopoverReducer, initialOpen, (openNow) =>
     openNow ? scriptsPopoverReducer(INITIAL, { type: "open", runningSequence: null, fromHistory: false }) : INITIAL);
@@ -509,7 +511,7 @@ export function TemplatePicker({
                       </span>
                     )}
                     {t.price > 0 && (
-                      <span className="text-[10px] text-warn">🔒 {fmtPrice(Math.round(t.price * 100))}</span>
+                      <span className="text-[10px] text-warn">🔒 {priceText(platform, Math.round(t.price * 100))}</span>
                     )}
                     {t.previews.length > 0 && (
                       <span className="text-[10px] text-fg-dim" title="Free previews on apply">

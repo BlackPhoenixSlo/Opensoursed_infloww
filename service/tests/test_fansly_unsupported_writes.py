@@ -955,7 +955,7 @@ def case_fansly_priority_mass_create_to_fans_without_grant_answers_501_a_custom_
     _on("fansly")
     seen = _pm_create_all((_pm_body(), _pm_body(excluded_user_lists=[77]),
                            _pm_body(user_lists=["fans", "4242"], excluded_user_lists=[77])))
-    assert seen == ["platform_lacks:priority_mass"] * 3, seen
+    assert seen == ["not_built:priority_mass"] * 3, seen
     for n, (grant, lists) in enumerate(((True, ["fans"]), (False, ["4242"]), (False, ["4242", "4243"]))):
         runs, _, jobs = asyncio.run(_pm_rows())
         with _pm_grant(grant), patch("automation_executor.wake_supervisor"):
@@ -1015,7 +1015,7 @@ def case_fansly_priority_mass_resume_refuses_ungranted_or_off_grant_runs_admits_
             assert r.status_code == 501, (rid, r.status_code, r.text)
             assert r.json()["detail"] == "priority mass: not on this platform", r.text
             assert asyncio.run(_pm_rows()) == before, rid
-    assert seen == ["platform_lacks:priority_mass"] * 3, seen
+    assert seen == ["not_built:priority_mass"] * 3, seen
     with _pm_grant(True), patch("automation_executor.wake_supervisor"):
         r = _call("POST", f"{_PM}/{lone}/resume", _shim)
     assert r.status_code == 200 and not r.json()["stalled"], r.text

@@ -119,7 +119,7 @@ KIND_VERDICTS = {
         "scrape_chats": {"sweep": "same"},
         "scrape_fan": {"run": "same"},
         "unsend_messages": {"mass": "gated:not_built:mass_message_history",
-                            "chat": "gated:platform_lacks:unsend_message", "granted": "same"},
+                            "chat": "gated:not_built:unsend_message", "granted": "same"},
         "welcome_chatter_for_info": {"run": "same", "spanish": "same"},
     },
     "privacy": {"auto_stories": {"story": "gated:platform_lacks:post_story_from_url"},
@@ -589,11 +589,13 @@ def case_every_registered_kind_has_a_verdict_on_every_platform():
 def case_fanvue_open_kinds_are_exactly_the_kinds_with_a_row_past_unproven_and_none_is_owned():
     rows = KIND_VERDICTS["fanvue"]
     unproven = "gated:not_built:unproven_kind"
-    walled = {"gated:platform_lacks:create_post", "gated:not_built:post_story_from_url"}
+    walled = {"gated:platform_lacks:create_post", "gated:not_built:post_story_from_url",
+              "gated:platform_lacks:follow_user", "gated:not_built:get_post",
+              "gated:not_built:iter_online_subscribers"}
     past = {k for k, b in rows.items() if any(v != unproven and v not in walled for v in b.values())}
     assert past == set(platforms.FANVUE.open_kinds), past ^ set(platforms.FANVUE.open_kinds)
     assert not [(k, b) for k, bs in rows.items() for b, v in bs.items() if v.startswith("owner:")]
-    for kind in ("auto_stories", "auto_posts", "s4s_post"):
+    for kind in ("auto_stories", "auto_posts", "s4s_post", "auto_follow", "s4s_check", "nudge_online"):
         assert kind not in platforms.FANVUE.open_kinds and set(rows[kind].values()) <= {unproven, *walled}, kind
 
 
@@ -1735,7 +1737,7 @@ async def case_onlyfans_sync_adds_in_100_chunks_then_removes_with_no_49_cap():
 
 
 _OTHER = 900_000_000_000_002_222
-_PM_LACKS = "platform_lacks:priority_mass"
+_PM_HELD = "not_built:priority_mass"
 
 
 def _pm_grant(aid: str | None):
@@ -1773,9 +1775,9 @@ async def case_no_grant_refuses_every_priority_mass_to_fans_leg_with_zero_reques
         fake = StatefulFansly()
         aid, extra = await _pm_seeded("fansly", "fans", status=status, recipients=recipients)
         got, fake = await _pm_fansly(aid, extra, fake, grant=False)
-        assert got == ("skipped", _PM_LACKS, (), None), (leg, got)
+        assert got == ("skipped", _PM_HELD, (), None), (leg, got)
         assert fake.calls == [], (leg, fake.calls)
-        assert await _pm_state(extra["run_id"]) == ("error", _PM_LACKS, recipients or {}), leg
+        assert await _pm_state(extra["run_id"]) == ("error", _PM_HELD, recipients or {}), leg
 
 
 async def case_priority_mass_to_following_refuses_first_even_with_a_grant():
@@ -1827,9 +1829,9 @@ async def case_wrong_persisted_recipients_refuse_before_the_stale_claim_update()
     recipients = {int(FAN): "pending", _OTHER: "claimed"}
     aid, extra = await _pm_seeded("fansly", "fans", status="running", recipients=recipients)
     got, fake = await _pm_fansly(aid, extra)
-    assert got == ("skipped", _PM_LACKS, (), None), got
+    assert got == ("skipped", _PM_HELD, (), None), got
     assert fake.calls == [], fake.calls
-    assert await _pm_state(extra["run_id"]) == ("error", _PM_LACKS, recipients)
+    assert await _pm_state(extra["run_id"]) == ("error", _PM_HELD, recipients)
 
     aid, extra = await _pm_seeded("onlyfans", "fans", status="running", recipients=recipients)
     got, of, _aid = await _drive("onlyfans", "priority_mass", "fans", aid=aid, extra=extra)
@@ -1847,9 +1849,9 @@ async def case_a_priority_mass_to_fans_grant_revoked_after_a_leg_refuses_before_
         assert got[:2] == ("ok", None) and {m for m, _p, _b in reads} == {"GET"}, (got, fake.calls)
         assert await _pm_state(extra["run_id"]) == ("running", None, {int(FAN): "pending"})
         got, fake = await _pm_fansly(aid, extra, fake, grant=False)
-        assert got == ("skipped", _PM_LACKS, ("job:priority_mass",), None), got
+        assert got == ("skipped", _PM_HELD, ("job:priority_mass",), None), got
         assert _bodies(fake.calls) == reads, fake.calls
-        assert await _pm_state(extra["run_id"]) == ("error", _PM_LACKS, {int(FAN): "pending"})
+        assert await _pm_state(extra["run_id"]) == ("error", _PM_HELD, {int(FAN): "pending"})
     finally:
         await ax.release_fan_lease(aid, int(FAN))
 
@@ -1916,7 +1918,7 @@ async def case_cell_mode_nudge_fire_on_a_cell_that_does_not_own_the_creator_keep
         assert (job.status, await _latch(aid)) == ("pending", job.id), platform
 
 
-_SEND_LACKS = "platform_lacks:send_message"
+_SEND_HELD = "not_built:send_message"
 _MIXED_FAN = 900_000_000_000_000_011
 
 
@@ -1976,11 +1978,11 @@ def _unexpected_calls(kind: str, fake) -> set:
     return {(m, p) for m, p, _b, _q in fake.calls} - REFUSED_READS.get(kind, set())
 
 
-async def _refused_senders(gate_patch) -> None:
+async def _refused_senders(gate_patch, reason: str) -> None:
     for (kind, branch), spied in TYPING_SENDERS.items():
         with gate_patch(), _typing_spies() as seen:
             got, fake, _aid = await _drive("fansly", kind, branch)
-        assert got[:2] == ("skipped", _SEND_LACKS), (kind, got)
+        assert got[:2] == ("skipped", reason), (kind, got)
         assert (seen, _unexpected_calls(kind, fake)) == ([], set()), (kind, seen, fake.calls)
         with gate_patch(), _typing_spies() as seen:
             got, _fake, _aid = await _drive("onlyfans", kind, branch)
@@ -1988,12 +1990,12 @@ async def _refused_senders(gate_patch) -> None:
 
 
 async def case_an_ungranted_live_check_refuses_every_typing_sender_before_hold_typo_or_hop():
-    await _refused_senders(_live_send)
+    await _refused_senders(_live_send, _SEND_HELD)
 
 
 async def case_a_marked_send_message_refuses_every_typing_sender_before_hold_typo_or_hop():
     await _refused_senders(lambda: patch.object(platforms.FANSLY.backend.Shim.send_message, "platform_blocked",
-                                                "send_message is blocked", create=True))
+                                                "send_message is blocked", create=True), "platform_lacks:send_message")
 
 
 async def _seeded(platform: str, kind: str, branch: str) -> tuple[str, dict | None]:
@@ -2021,7 +2023,7 @@ async def case_a_live_check_marked_send_message_sends_to_its_granted_fan_and_ref
             want = (expected_run("fansly", "autoreply", "run"), TYPING_SENDERS[("autoreply", "run")])
             assert (got, set(seen)) == want, (got, seen)
         else:
-            assert (got[:2], seen) == (("skipped", _SEND_LACKS), []), (got, seen)
+            assert (got[:2], seen) == (("skipped", _SEND_HELD), []), (got, seen)
 
 
 async def case_a_mixed_grant_run_sends_to_the_granted_fan_and_stays_enabled():
@@ -2032,7 +2034,7 @@ async def case_a_mixed_grant_run_sends_to_the_granted_fan_and_stays_enabled():
                            direction="in", body="you there", created_at=datetime.utcnow() - timedelta(hours=1))])
     with _live_send(), patch.dict("os.environ", {gate.LIVE_CHECK_ENV: f"{aid}:send_message:fan={FAN}"}):
         got, _fake, _aid = await _drive("fansly", "autoreply", "run", aid=aid, extra=extra)
-    partial = f"partial:{_SEND_LACKS}"
+    partial = f"partial:{_SEND_HELD}"
     assert got == ("partial", partial, SAME_EFFECTS["fansly"]["autoreply"]["run"], None), got
     assert run_decide.outcome("ok", None, plugin_reason=partial) == ("ok", "done", None)
     async with get_session() as s:
@@ -2057,7 +2059,7 @@ async def case_welcome_chatter_refuses_before_cooldown_lease_and_attempt_bump_an
         return False
 
     for name, held, stat in (("fan_on_cooldown", yes, "skipped_cooldown"), ("acquire_fan_lease", no, "skipped_locked")):
-        for platform, want in (("fansly", ("skipped", _SEND_LACKS, 0)), ("onlyfans", ("ok", None, 1))):
+        for platform, want in (("fansly", ("skipped", _SEND_HELD, 0)), ("onlyfans", ("ok", None, 1))):
             asked.clear()
             aid, _extra = await _seeded(platform, "welcome_chatter_for_info", "run")
             with _live_send(), patch.object(ax, name, held):
@@ -2092,7 +2094,7 @@ async def case_an_ungranted_closing_cut_fan_gets_no_typing_ppv_or_skiplist_row()
             run = (await s.execute(select(AutomationRun).where(AutomationRun.account_id == aid))).scalar_one()
         closed = json.loads(run.stats_json).get("closing_ppvs_sent", 0)
         if platform == "fansly":
-            assert (got, closed) == (("skipped", _SEND_LACKS, (), None), 0), got
+            assert (got, closed) == (("skipped", _SEND_HELD, (), None), 0), got
             assert (seen, _unexpected_calls("welcome_chatter_for_info", fake), listed) == ([], set(), []), fake.calls
         else:
             assert (got[:2], closed, seen) == (("ok", None), 1, ["welcome_chatter_for_info.hold_with_typing"]), \
@@ -2231,7 +2233,7 @@ async def case_a_fanvue_full_ai_turn_with_only_a_sticker_reads_and_types_sends_o
     assert json.loads(rows[0].reply_json)["unsent"] == [{"kind": "gif", "reason": _UNSENT_WHY["gif"]}]
 
 
-_UNSENT_WHY = {"gif": "platform_lacks:gif_lookup", "ppv": "platform_lacks:send_media_message"}
+_UNSENT_WHY = {"gif": "platform_lacks:gif_lookup", "ppv": "not_built:send_media_message"}
 
 
 def _text_first(row: AiDecision, fake: FakeFanvue, unsent: str) -> list[dict]:
@@ -2261,7 +2263,7 @@ async def case_a_fanvue_full_ai_turn_drops_its_gif_and_sends_the_text():
 async def case_an_unbuilt_ppv_takes_its_whole_bubble_and_every_bubble_promising_it_along():
     from automations import full_ai_live
     ppv = {"ref": 711, "price_cents": 1500, "media": [711], "previews": []}
-    ungranted = "platform_lacks:send_media_message"
+    ungranted = "not_built:send_media_message"
     for platform, parts, left, why, granted, price in (
             ("fanvue", ["hi", "look"], ["hi"], ungranted, False, 1500),
             ("fanvue", ["look"], [], ungranted, False, 1500),
@@ -2334,7 +2336,7 @@ async def case_a_fanvue_full_ai_turn_whose_only_bubble_rides_a_ppv_sends_nothing
 
 
 _PHOTO = _uuid(0x3, 0x712)
-_UNGRANTED_MEDIA = "platform_lacks:send_media_message"
+_UNGRANTED_MEDIA = "not_built:send_media_message"
 
 
 def _photo_world(kind: str, photo: int):

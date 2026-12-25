@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -160,7 +161,7 @@ describe("popup core: outside close & mutual exclusion", () => {
         </>
       );
     }
-    render(<Harness />);
+    render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
     expect(screen.getByRole("menu")).toBeInTheDocument();
     fireEvent.pointerDown(screen.getByTestId("script-hover-preview"));
     expect(screen.queryByRole("menu")).toBeNull();

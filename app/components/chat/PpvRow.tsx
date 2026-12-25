@@ -6,12 +6,14 @@ import type { ReactNode } from "react";
 import { EXECUTOR_MAX_MINUTES } from "@/lib/sendLimits";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
-import { fmtPrice } from "@/lib/format";
+import { priceText, signedText } from "@/lib/platformCurrency";
+import type { AccountPlatform } from "@/lib/platformTable";
 import { IfDateInput } from "@/components/ui/ifDateInput";
 import { NotWiredNote, useGreyTap } from "./NotWired";
 import { FIELD, FIELD_BOX, toLocalInput } from "./ppvField";
 
 export interface PpvRowProps {
+  platform: AccountPlatform;
   price: string;
   onPrice: (raw: string) => void;
   lockText: boolean;
@@ -26,7 +28,7 @@ export interface PpvRowProps {
 }
 
 export function PpvRow({
-  price, onPrice, lockText, onLockText, scheduleOn, at, onAt, onClear, disabled, lockOffReason, children,
+  platform, price, onPrice, lockText, onLockText, scheduleOn, at, onAt, onClear, disabled, lockOffReason, children,
 }: PpvRowProps) {
   const paid = Number(price);
   const lockTap = useGreyTap(lockOffReason);
@@ -40,7 +42,7 @@ export function PpvRow({
       <label
         className={cn(FIELD_BOX, MP.ppvRow.price, "flex items-center")}
       >
-        <span aria-hidden>$</span>
+        <span aria-hidden>{signedText(platform, "$")}</span>
         <input
           type="text"
           inputMode="decimal"
@@ -49,7 +51,7 @@ export function PpvRow({
           disabled={disabled}
           placeholder="0.00"
           aria-label="PPV price"
-          title={paid > 0 ? `Fan pays ${fmtPrice(Math.round(paid * 100))} to read` : "Price 0 sends for free; set a price > 0 to send as paid"}
+          title={paid > 0 ? `Fan pays ${priceText(platform, Math.round(paid * 100))} to read` : "Price 0 sends for free; set a price > 0 to send as paid"}
           className="min-w-0 flex-1 focus:outline-none placeholder:text-muted"
         />
       </label>

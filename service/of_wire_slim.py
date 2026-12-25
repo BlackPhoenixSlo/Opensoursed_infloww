@@ -3,7 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 _AVATAR_THUMBS = ("c50", "c144")
-_NOTIF_KEYS = ("id", "type", "subType", "text", "description", "createdAt", "price", "amount", "isRead", "respondedBy", "replacePairs")
+_NOTIF_KEYS = ("id", "type", "subType", "text", "description", "createdAt", "price", "amount", "isRead", "respondedBy", "replacePairs",
+               "cents", "currency")
 _TX_KEYS = ("id", "amount", "net", "fee", "currency", "status", "description", "createdAt", "payoutPendingDays")
 _USER_MINI_KEYS = ("id", "name", "displayName", "username", "customNickname", "avatar", "isDeleted", "isActive")
 _USER_LIST_KEYS = (
@@ -23,7 +24,7 @@ _SUB_ON_DATA_KEYS = (
     "price", "newPrice", "regularPrice", "subscribePrice", "subscribeAt",
     "expiredAt", "renewedAt", "status", "isMuted", "unsubscribeReason",
     "duration", "tipsSumm", "subscribesSumm", "messagesSumm", "postsSumm",
-    "streamsSumm", "totalSumm", "discountPercent", "discountPeriod",
+    "streamsSumm", "totalSumm", "discountPercent", "discountPeriod", "currency",
 )
 _LIST_STATE_KEYS = ("id", "type", "name", "hasUser", "canAddUser", "cannotAddUserReason")
 _IDENTITY_ME_KEYS = (

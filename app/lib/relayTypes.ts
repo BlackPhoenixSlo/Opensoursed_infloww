@@ -139,6 +139,7 @@ export interface OFMediaFiles {
 }
 export interface OFMedia {
   id: number | string;
+  vaultMediaId?: string;
   type?: string;
   url?: string | null;
   files?: OFMediaFiles | null;
@@ -198,6 +199,7 @@ export interface OFMessage {
     mediaCount?: number;
   } | null;
   price?: number;
+  currency?: string | null;
   isTip?: boolean;
   lockedText?: boolean;
   media: OFMedia[];
@@ -213,7 +215,7 @@ export interface OFMessage {
   _uploading?: boolean;
   _failed?: boolean;
   _failedReason?: string;
-  _failedMediaIds?: number[];
+  _failedMediaIds?: FanId[];
   _failedUncertain?: boolean;
   _failedPaused?: boolean;
   _failedUpdating?: boolean;
@@ -395,8 +397,8 @@ export interface SendMessageBody {
   text: string;
   locked_text?: boolean;
   price?: number;
-  media_files?: Array<number | Record<string, unknown>>;
-  previews?: number[];
+  media_files?: Array<FanId | Record<string, unknown>>;
+  previews?: FanId[];
   is_couple_people_media?: boolean;
   is_forward?: boolean;
   reply_to_message_id?: number | string;
@@ -542,6 +544,7 @@ export interface FanSentScript {
   last_sent_at: string;
   sends: number;
   price_cents: number;
+  currency?: string | null;
   bought: boolean | null;
   bought_cents: number | null;
   match: "link" | "text";
@@ -606,6 +609,7 @@ export interface OFScheduledMessage {
   text?: string;
   scheduledDate?: string;
   price?: number;
+  currency?: string | null;
   lockedText?: boolean;
   mediaCount?: number;
   media?: Array<{

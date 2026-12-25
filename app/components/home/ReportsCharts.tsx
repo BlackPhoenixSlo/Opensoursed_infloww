@@ -45,7 +45,7 @@ export function CardTitle({ id, label, tip, className }: { id: string; label: st
 import { PartialMark } from "./PartialMark";
 
 export function SummaryTile({ label, Icon, rgb, total, value, growth, growthTitle, negative = false, title, partial, others }: {
-  label: string; Icon: LucideIcon; total: boolean; value: string | null; growth: Growth; negative?: boolean; title?: string;
+  label: string; Icon: LucideIcon; total: boolean; value: React.ReactNode; growth: Growth; negative?: boolean; title?: string;
   partial?: string;
   growthTitle?: string;
   rgb?: string;
@@ -86,7 +86,7 @@ export function SummaryTile({ label, Icon, rgb, total, value, growth, growthTitl
 }
 
 export function StatCard({ label, tip, value, valueTitle, stat, others, variant = "default" }: {
-  label: string; tip?: string; value: string | null; valueTitle?: string;
+  label: string; tip?: string; value: React.ReactNode; valueTitle?: string;
   stat?: string; others?: Subtotal[]; variant?: "default" | "link-kpi";
 }) {
   const linkKpi = variant === "link-kpi";

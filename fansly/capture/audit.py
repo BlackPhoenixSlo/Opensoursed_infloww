@@ -5,7 +5,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from policy import SAFE_METHODS, waf_allowed
+import sites
+from policy import DECISIONS, SAFE_METHODS, waf_allowed
 
 
 @dataclass
@@ -20,15 +21,25 @@ class AuditResult:
                 "warnings": self.warnings, "counts": self.counts}
 
 
-def read_jsonl(path: Path) -> list[dict]:
-    out = []
+def read_records(path: Path) -> tuple[list[dict], int]:
+    out, bad = [], 0
     if path.exists():
-        for ln in path.read_text().splitlines():
-            try:
-                out.append(json.loads(ln))
-            except ValueError:
+        for ln in path.read_text().split("\n"):
+            if not ln:
                 continue
-    return out
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                rec = None
+            if isinstance(rec, dict):
+                out.append(rec)
+            else:
+                bad += 1
+    return out, bad
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    return read_records(path)[0]
 
 
 def _next_saved_page(session: Path, after: float):
@@ -48,20 +59,32 @@ def _next_saved_page(session: Path, after: float):
     return best[1] if best else None
 
 
-def audit(session: Path, now: float) -> AuditResult:
+def audit(session: Path, now: float, site: sites.Site | None = None) -> AuditResult:
+    site = site or sites.current()
     failures, warnings = [], []
     counts = Counter()
     stopped = False
     unverified: dict[str, float] = {}
-    for ln in read_jsonl(session / "gate.jsonl"):
+    recorded_sites = set()
+    lines, counts["malformed_lines"] = read_records(session / "gate.jsonl")
+    for ln in lines:
         ev = ln.get("event")
+        if "event" in ln and ("decision" in ln or "method" in ln):
+            counts["malformed_lines"] += 1
+            continue
         if ev:
             counts[f"event_{ev}"] += 1
             stopped = stopped or ev == "stopped"
+            if ev == "site":
+                recorded_sites.add(str(ln.get("site")))
             continue
-        d = ln.get("decision", "")
+        d = ln.get("decision")
+        d = d if isinstance(d, str) else repr(d)
         counts[d] += 1
-        if d == "continued" and str(ln.get("method", "")).upper() not in SAFE_METHODS:
+        method = str(ln.get("method", "")).upper()
+        if d not in DECISIONS:
+            counts["unknown_decisions"] += 1
+        if d == "continued" and method not in SAFE_METHODS:
             counts["continued_writes"] += 1
         if d == "waf" and not waf_allowed(ln.get("method", ""), ln.get("origin", ""), ln.get("path", "")):
             counts["invalid_waf"] += 1
@@ -69,9 +92,15 @@ def audit(session: Path, now: float) -> AuditResult:
             p = ln.get("path", "")
             unverified[p] = min(unverified.get(p, ln.get("ts", 0)), ln.get("ts", 0))
     counts.setdefault("continued_writes", 0)
+    if recorded_sites - {site.key}:
+        failures.append(f"session captured under {', '.join(sorted(recorded_sites))}, audited under {site.key}")
+    if counts["malformed_lines"]:
+        failures.append(f"{counts['malformed_lines']} malformed gate log line(s)")
     counts.setdefault("waf", 0)
     if counts["invalid_waf"]:
         failures.append(f"{counts['invalid_waf']} POST(s) outside the WAF endpoint allowlist")
+    if counts["unknown_decisions"]:
+        failures.append(f"{counts['unknown_decisions']} request line(s) with an unknown decision label")
     if counts["continued_writes"]:
         failures.append(f"{counts['continued_writes']} continued request(s) outside GET/HEAD/OPTIONS")
     if counts["event_ws_frame_sent"]:
@@ -82,14 +111,16 @@ def audit(session: Path, now: float) -> AuditResult:
         failures.append(f"{counts['event_ws_handshake']} socket handshake(s) completed after arming")
     if counts["event_blank_unconfirmed"]:
         failures.append(f"{counts['event_blank_unconfirmed']} blank(s) left a target without a confirmed crash")
-    if (session / "HALT").exists() or counts["event_halt"]:
+    if (session / "HALT").exists() or counts["event_halt"] or counts["halted"]:
         failures.append("session halted")
     if (session / "WATCHDOG_TRIP").exists():
         failures.append("watchdog tripped")
     if not stopped:
         failures.append("no stopped event: session was not closed by gate.py stop")
-    obs = read_jsonl(session / "unread.jsonl")
+    obs, bad_obs = read_records(session / "unread.jsonl")
     counts["groups_observations"] = len(obs)
+    if bad_obs:
+        failures.append(f"{bad_obs} malformed /messaging/groups observation line(s)")
     if len(obs) < 2:
         failures.append(f"{len(obs)} /messaging/groups observation(s); need at least 2")
     else:

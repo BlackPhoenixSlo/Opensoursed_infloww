@@ -58,10 +58,7 @@ export function PlatformSync() {
     if (waits && !loaded) return;
     synced.current = at;
     if (!owner || owner === getPlatform()) return;
-    if (waits) {
-      const a = loaded!.find((x) => x.id === creator);
-      if (a && platformRow(accountPlatform(a))?.managerPath) return;
-    }
+    if (waits && foreignCreator(loaded, creator, owner)) return;
     setPlatform(owner);
   }, [pathname, creator, loaded]);
 

@@ -1,23 +1,23 @@
 import type { SavedReplyDraft } from "@/hooks/useSavedReplies";
 import type { FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import type { PickedTemplate } from "@/components/chat/pickedTemplate";
-import type { OFMessage } from "@/lib/relay";
+import type { OFMedia, OFMessage } from "@/lib/relay";
 import { vaultFilesFromChat } from "@/lib/vaultFiles";
 import { giphyUrl } from "@/lib/ofMedia";
 import { hasOfFormatting, ofPlainText, ofText } from "@/lib/ofRichText";
 import { fanIdFromParam } from "@/lib/fanId";
 
 export function scriptDraftFromMessage(msg: OFMessage): SavedReplyDraft {
-  const media = (msg.media ?? [])
-    .flatMap((m) => {
-      const id = fanIdFromParam(String(m.id));
-      return id == null ? [] : [{ id: id as number, type: m.type, files: vaultFilesFromChat(m.files) }];
-    });
   const price = msg.price && msg.price > 0 ? msg.price : 0;
     // free previews lead since the composer reads the first previews.length tiles as the free ones
   const previewSet = new Set((price > 0 ? msg.previews ?? [] : []).map(String));
-  const isPreview = (m: { id: number }) => previewSet.has(String(m.id));
-  const ordered = [...media.filter(isPreview), ...media.filter((m) => !isPreview(m))];
+  const isPreview = (m: OFMedia) => previewSet.has(String(m.id));
+  const toDraft = (m: OFMedia) => {
+    const id = fanIdFromParam(String(m.vaultMediaId ?? m.id));
+    return id == null ? [] : [{ id: id as number, type: m.type, files: vaultFilesFromChat(m.files) }];
+  };
+  const media = msg.media ?? [];
+  const free = media.filter(isPreview).flatMap(toDraft);
   const raw = msg.text ?? "";
   const plain = ofPlainText(raw);
   const text = hasOfFormatting(raw) ? ofText(raw) : plain;
@@ -26,8 +26,8 @@ export function scriptDraftFromMessage(msg: OFMessage): SavedReplyDraft {
     text,
     price,
     lockedText: price > 0 && !!msg.lockedText,
-    media: ordered,
-    previews: ordered.filter(isPreview).map((m) => m.id),
+    media: [...free, ...media.filter((m) => !isPreview(m)).flatMap(toDraft)],
+    previews: free.map((m) => m.id),
     gifId: msg.giphyId ?? null,
     gifUrl: msg.giphyId ? giphyUrl(msg.giphyId) : null,
   };

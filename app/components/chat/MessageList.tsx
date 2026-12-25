@@ -6,7 +6,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, use
 import * as ageClock from "@/lib/ageClock";
 
 import { describeLoadError, isRateLimited, type OFMessage } from "@/lib/relay";
-import { type FanId } from "@/lib/fanId";
+import { compareFanIds, isValidFanId, type FanId } from "@/lib/fanId";
 import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
 import { useEffectiveTranslateMode, useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
@@ -256,11 +256,10 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
   const rows = shown.map((m) => {
     const isOutgoing = resolveSide(m, ownerUserId) === "right";
     const isOptimisticOutgoing = (m._tempId ?? 0) < 0;
-    const numericId = typeof m.id === "number" ? m.id : Number(m.id);
-    const isRealOutgoing = isOutgoing && Number.isFinite(numericId) && numericId > 0;
+    const isRealOutgoing = isOutgoing && isValidFanId(m.id);
     // Optimistic and scheduled bubbles are not on OF yet: no seen tick.
     const seenByPeer =
-      isRealOutgoing && lastReadByPeerId != null && numericId <= lastReadByPeerId;
+      isRealOutgoing && lastReadByPeerId != null && compareFanIds(m.id, lastReadByPeerId) <= 0;
     const entry = isOutgoing || isOptimisticOutgoing ? attribution?.[String(m.id)] : undefined;
     const kindLabel = automationLabel(entry?.automation_kind);
     const employeeLabel = [entry?.display_name, kindLabel].filter(Boolean).join(" · ") || entry?.sender_name

@@ -470,6 +470,22 @@ describe("MessageList receipts and the read pointer", () => {
     expect(container.textContent).not.toMatch(/delivered|seen/i);
   });
 
+  it("a Fansly snowflake one past the read pointer stays Delivered", () => {
+    const { getByRole } = renderWithProviders(
+      <MessageList
+        {...baseProps}
+        messages={[
+          msg({ id: "900719925474099200", text: "read", fromUser: { id: 555 }, createdAt: "2026-06-04T12:01:00.000Z" }),
+          msg({ id: "900719925474099201", text: "newer", fromUser: { id: 555 }, createdAt: "2026-06-04T12:02:00.000Z" }),
+        ]}
+        ownerUserId={555}
+        lastReadByPeerId={900719925474099200}
+      />,
+    );
+    expect(getByRole("img", { name: "Seen" })).toBeInTheDocument();
+    expect(getByRole("img", { name: "Delivered" })).toBeInTheDocument();
+  });
+
   it("newestReadPointer returns the larger pointer, the one that is set, or null", () => {
     expect(newestReadPointer(40, 52)).toBe(52);
     expect(newestReadPointer(52, 40)).toBe(52);

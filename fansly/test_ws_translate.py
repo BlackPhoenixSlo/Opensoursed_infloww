@@ -9,8 +9,8 @@ import _service_path  # noqa: F401
 import fansly_shim as shim
 from fansly_ws import FanslyWebSocket
 
-ACCOUNT_ID = "700237824869654528"   # us, in the capture
-FAN_ID = "500251712226222080"       # the fan, in the run-20260901-2049 capture
+ACCOUNT_ID = "700237824869654528"
+FAN_ID = "500251712226222080"
 
 
 class _FakeSession:
@@ -31,6 +31,10 @@ class _FakeClient:
 
     def __init__(self):
         self._group_to_fan = {"700241627807342593": "500365665494917120"}
+        self.forgotten = []
+
+    def forget_preview(self, message_id):
+        self.forgotten.append(message_id)
 
 
 def _frame(service_id: int, event: dict) -> dict:
@@ -49,7 +53,7 @@ INBOUND = {"type": 1, "message": {
     "type": 1, "senderId": FAN_ID,
     "groupId": "900544249083420672", "id": "900544249226047488",
     "correlationId": "900544249037303808",
-    "attachments": [{"contentType": 1, "contentId": "700306063047811072",
+    "attachments": [{"contentType": 1, "contentId": "500406063047811072",
                      "messageId": "900544249226047488", "pos": 0}],
     "interactions": [{"groupId": "900544249083420672", "userId": ACCOUNT_ID,
                       "readAt": 0, "deliveredAt": 0,
@@ -295,6 +299,9 @@ def main(argv) -> int:
           "a Creator unsend in an unmapped group is dropped", fails)
     check(ws._translate(_frame(5, {"type": 10})) is None, "an unsend with no message is dropped", fails)
 
+    fan_mid, our_mid = "900544249226047511", "900528581705445378"
+    check(ws.client.forgotten == [fan_mid, our_mid, fan_mid, our_mid, "900528581705445999"],
+          f"every unsend frame forgets the preview, no-fan and replays included (got {ws.client.forgotten})", fails)
     print("unsend: type 10 becomes chat_message_deleted, deduped, unresolvable dropped")
 
     check(ws._read_token() == "SECRET-TOKEN", "token read from the session", fails)

@@ -34,7 +34,7 @@
  *   • Blob previews are a side effect and stay out of it (useBlobPreviews).
  */
 
-import type { FanId } from "@/lib/fanId";
+import { sameUserId, type FanId } from "@/lib/fanId";
 import { applyTemplate, canBeFreePreview } from "@/lib/composeDraft";
 import { isSourceScript } from "@/lib/chatSlots";
 import { hasOfFormatting, isOfHtml } from "@/lib/ofRichText";
@@ -70,7 +70,7 @@ export interface SendArgs {
   lockedText?: boolean;
   attached?: VaultMedia[];
   // Vault media ids sent UNLOCKED when price > 0; the locked/unlocked split is per media id, not by position
-  previews?: number[];
+  previews?: FanId[];
   scheduledAt?: string;
   // Picker guarantees taggable creators: OF 400s otherwise
   taggedUsers?: number[];
@@ -135,7 +135,7 @@ export type DraftAction =
   | { type: "pickVault"; picked: VaultMedia[]; text: string }
   | { type: "uploaded"; media: VaultMedia[] }
   | { type: "reorder"; attached: VaultMedia[] }
-  | { type: "removeAttachment"; id: number; text: string }
+  | { type: "removeAttachment"; id: FanId; text: string }
   | { type: "setPrice"; raw: string }
   | { type: "setPriceOpen"; open: boolean }
   | { type: "setLockText"; on: boolean }
@@ -209,7 +209,7 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
     case "reorder":
       return { ...s, attached: a.attached };
     case "removeAttachment": {
-      const attached = s.attached.filter((m) => m.id !== a.id);
+      const attached = s.attached.filter((m) => !sameUserId(m.id, a.id));
       const next = { ...s, attached, replyId: unlinked({ ...s, attached }, a.text) ? null : s.replyId };
       if (!s.priceFromPick) return next;
       const top = suggestedTopCents(attached);
@@ -314,6 +314,7 @@ export interface SendCtx {
   uploading: boolean;
   uploadFailed: boolean;
   now: number;
+  mediaOff?: string;
 }
 
 export const FAILED_UPLOAD_NOTE = "Retry or remove the failed upload first";
@@ -324,9 +325,12 @@ export function scheduleWaitReason(ctx: Pick<SendCtx, "uploading" | "uploadFaile
   return ctx.uploading ? "Wait for the upload to finish before scheduling" : null;
 }
 
-export interface SendBlock { kind: "upload" | "price" | "paid_empty"; note: string }
+export interface SendBlock { kind: "media_off" | "upload" | "price" | "paid_empty"; note: string }
 
 export function sendBlocked(d: ComposerDraft, ctx: SendCtx, { scheduling = isScheduling(d, ctx.now) } = {}): SendBlock | null {
+  if (ctx.mediaOff && (d.attached.length > 0 || ctx.uploading || ctx.uploadFailed || paidPrice(d) != null)) {
+    return { kind: "media_off", note: ctx.mediaOff };
+  }
   const upload = scheduling ? scheduleWaitReason(ctx) : ctx.uploadFailed ? FAILED_UPLOAD_NOTE : null;
   if (upload) return { kind: "upload", note: upload };
   const price = priceNote(parsePrice(d.price));
@@ -339,7 +343,7 @@ export function sendBlockedReason(d: ComposerDraft, ctx: SendCtx, opts: { schedu
   return sendBlocked(d, ctx, opts)?.note ?? null;
 }
 
-function freePreviewIds(d: ComposerDraft): number[] {
+function freePreviewIds(d: ComposerDraft): FanId[] {
   return d.attached.slice(0, effectivePreviewCount(d)).filter(canBeFreePreview).map((m) => m.id);
 }
 

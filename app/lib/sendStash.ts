@@ -1,4 +1,5 @@
 import { revokePreviews } from "@/lib/blobPreviews";
+import type { FanId } from "@/lib/fanId";
 import { registerIdentityReset } from "@/lib/identityReset";
 import type { OFMessage, VaultMedia } from "@/lib/relay";
 
@@ -9,7 +10,7 @@ export interface SendInput {
   price?: number;
   lockedText?: boolean;
   attached?: VaultMedia[];
-  previews?: number[];
+  previews?: FanId[];
   scheduledAt?: string;
   replyToMessageId?: number | string;
   replyToMessage?: OFMessage["replyToMessage"];

@@ -552,22 +552,20 @@ def main() -> int:
             check(e.reason == probe.ROSTER_INCOMPLETE, f"subs: refusal reason {e!r}", fails)
     many = [sub(str(900000000000000100 + i), 3) for i in range(5)]
     full = roster({"totalActive": 5}, *many)
-    pages = [full.subscribers(type="active", limit=2, offset=off) for off in (0, 2, 4)]
-    check([[f["id"] for f in p["list"]] for p in pages] == [[r["subscriberId"] for r in many[i:i + 2]]
-                                                            for i in (0, 2, 4)]
-          and [p["hasMore"] for p in pages] == [True, True, False],
-          f"subs: a complete roster pages by offset to its end, got {pages}", fails)
+    got = full.subscribers(type="active", limit=2)
+    check([f["id"] for f in got["list"]] == [r["subscriberId"] for r in many] and got["hasMore"] is False,
+          f"subs: a complete roster comes whole in one answer, got {got}", fails)
+    check(full.subscribers(type="active", limit=2, offset=5) == {"list": [], "hasMore": True},
+          "subs: a later offset never reads as the end of a complete roster", fails)
     aged = [{**sub(str(900000000000000200 + i), 3), "createdAt": 1788000000000 + i * 1000} for i in range(51)]
     stale_dup = {**aged[10], "status": 5, "createdAt": 1787000000000}
     big = roster({"totalActive": 51}, *aged, stale_dup)
     first = big.subscribers(type="all", limit=50)
     ids = [f["id"] for f in first["list"]]
-    check(ids == [r["subscriberId"] for r in reversed(aged)][:50] and first["hasMore"] is True,
-          f"subs: the roster is newest first by createdAt before paging, got {ids[:3]}…", fails)
-    rest = big.subscribers(type="all", limit=50, offset=50)["list"]
-    every = ids + [f["id"] for f in rest]
-    check(len(every) == len(set(every)) == 51 and next(f for f in first["list"] if f["id"] == aged[10]["subscriberId"])["subscribedBy"],
-          f"subs: one row per subscriber, the newest subscription wins, got {len(every)} rows", fails)
+    check(ids == [r["subscriberId"] for r in reversed(aged)] and first["hasMore"] is True,
+          f"subs: the roster is newest first by createdAt, got {ids[:3]}…", fails)
+    check(len(ids) == len(set(ids)) == 51 and next(f for f in first["list"] if f["id"] == aged[10]["subscriberId"])["subscribedBy"],
+          f"subs: one row per subscriber, the newest subscription wins, got {len(ids)} rows", fails)
     for label, stats in (("absent", None), ("empty", {}), ("partial", {"totalActive": 1})):
         bare = _SubProbe()
         bare._subscribers_payload = lambda stats=stats: {"subscriptions": [sub("900000000000000002", 3)],

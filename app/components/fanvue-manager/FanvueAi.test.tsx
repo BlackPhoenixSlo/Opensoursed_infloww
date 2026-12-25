@@ -105,7 +105,7 @@ const readCalls = () => Object.fromEntries(Object.entries(spied!).map(([k, m]) =
 
 async function pickCopilotLine(line: string) {
   await userEvent.click(within(thread()).getByRole("button", { name: "AI" }));
-  const copilot = within(screen.getByRole("region", { name: "AI Copilot" }));
+  const copilot = within(await screen.findByRole("region", { name: "AI Copilot" }));
   await userEvent.click(copilot.getByRole("button", { name: "Casual" }));
   await userEvent.click(await copilot.findByRole("button", { name: line }));
 }
@@ -169,7 +169,7 @@ describe("our AI in the open chat", () => {
     await waitFor(() => expect(ai.calls.filter((c) => c.key === "fanRecord")).toHaveLength(2));
 
     await userEvent.click(within(thread()).getByRole("button", { name: "AI" }));
-    const copilot = within(screen.getByRole("region", { name: "AI Copilot" }));
+    const copilot = within(await screen.findByRole("region", { name: "AI Copilot" }));
     await userEvent.click(copilot.getByRole("button", { name: "Casual" }));
     expect(await copilot.findByRole("alert")).toHaveTextContent("fan not found");
     expect(box().value).toBe("");

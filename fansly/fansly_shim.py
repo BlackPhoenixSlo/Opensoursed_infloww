@@ -74,6 +74,8 @@ _UNLOCK_NOTIF_TYPES = {2007, 2008, 32007}
 _BANKING_SET = {2007: "accountMediaPrice"}
 _UNBANKED_WATCHED = {7001, 15006, 15016, 45012} | (_UNLOCK_NOTIF_TYPES - _BANKING_SET.keys())
 _PURCHASE_TTL_S = 60
+_PREVIEW_TTL_S = 60
+_PREVIEW_MAX = 1000
 _DELETED_PAGE_WALK = 3
 _PRICE_METADATA_KEYS = ("accountMediaPrice", "price", "amount")
 
@@ -382,8 +384,10 @@ def of_media(account_media: dict) -> dict:
 
     # Id stays a string: snowflakes exceed 2^53 and collapse in JS float64, colliding MediaTile keys
     mid = str(account_media.get("id") or "")
+    vault_id = account_media.get("mediaId")
     return {
         "id": mid,
+        **({"vaultMediaId": str(vault_id)} if vault_id else {}),
         "type": of_type,
         "url": full,
         "files": {
@@ -798,6 +802,39 @@ def _observed_ignore_state(state: Any) -> bool:
                     for entry in state["ignoring"]))
 
 
+class _PreviewCache:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._rows: OrderedDict[str, tuple[float, set[str], dict]] = OrderedDict()
+        self.dropped_at = float("-inf")
+
+    def get(self, group_id: str, last_id: str) -> dict | None:
+        with self._lock:
+            row = self._rows.get(group_id)
+            if row and last_id in row[1] and time.monotonic() - row[0] < _PREVIEW_TTL_S:
+                return row[2]
+        return None
+
+    def put(self, group_id: str, asked_at: float, msgs: list[dict]) -> dict | None:
+        last = next((m for m in msgs if not m.get("deletedAt")), None)
+        with self._lock:
+            held = self._rows.get(group_id)
+            if held and held[0] > asked_at:
+                return last
+            self._rows.pop(group_id, None)
+            if last and asked_at > self.dropped_at:
+                self._rows[group_id] = (asked_at, {str(msgs[0].get("id")), str(last.get("id"))}, last)
+                if len(self._rows) > _PREVIEW_MAX:
+                    self._rows.popitem(last=False)
+        return last
+
+    def drop(self, message_id: str) -> None:
+        with self._lock:
+            self.dropped_at = time.monotonic()
+            for gid in [g for g, row in self._rows.items() if message_id in row[1]]:
+                del self._rows[gid]
+
+
 class FanslyShimClient(VaultMixin, FanslyClient):
     SEND_REFUSALS = {"tagged_users": "platform_lacks:tagged_users",
                      "locked_text": "platform_lacks:locked_text",
@@ -856,7 +893,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             if fan and grp:
                 self._fan_to_group[str(fan)] = str(grp)
                 self._group_to_fan[str(grp)] = str(fan)
-        self._backfill_last_messages(page["list"])
+        self._backfill_last_messages(page["list"], groups)
         return page
 
     def get_messages(self, chat_id: str | int, *, limit: int = 25,
@@ -870,7 +907,10 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         fan_id = self.fan_for_group(group_id)
         purchased = self._purchases_by_fan().get(str(fan_id or ""), frozenset())
         for _ in range(1 + _DELETED_PAGE_WALK):
+            asked_at = time.monotonic()
             resp = self._request("GET", "/message", params=params)
+            if "before" not in params:
+                self._previews.put(str(group_id), asked_at, resp.get("messages") or [])
             page = of_messages_page(resp, account_id=self.session.account_id, limit=limit,
                                     purchased_ids=purchased)
             if page["list"] or not page["hasMore"] or not resp.get("messages"):
@@ -962,8 +1002,9 @@ class FanslyShimClient(VaultMixin, FanslyClient):
                            account_id=self.session.account_id)
 
 
-    def _last_message_for_group(self, group_id: str | int) -> dict | None:
+    def _last_message_for_group(self, group_id: str | int, *, retry: bool = True) -> dict | None:
         # limit=1 answers an EMPTY messages array on Fansly (measured): ask a small page, take the newest
+        asked_at = time.monotonic()
         try:
             resp = self._request(
                 "GET", "/message",
@@ -971,17 +1012,25 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             )
         except Exception:
             return None
-        msgs = (resp or {}).get("messages") or []
-        last = next((msg for msg in msgs if not msg.get("deletedAt")), None)
+        last = self._previews.put(str(group_id), asked_at, (resp or {}).get("messages") or [])
+        if retry and asked_at <= self._previews.dropped_at:
+            return self._last_message_for_group(group_id, retry=False)
         return of_message(last, account_id=self.session.account_id) if last else None
 
-    def _backfill_last_messages(self, rows: list[dict], *, cap: int = 30) -> None:
-        for row in rows[:cap]:
+    def _backfill_last_messages(self, rows: list[dict], groups: dict, *, cap: int = 30) -> None:
+        deleted = {str(m.get("id")) for m in (groups.get("aggregationData") or {}).get("messages") or []
+                   if m.get("deletedAt")}
+        for row, membership in zip(rows[:cap], groups.get("data") or []):
             if row.get("lastMessage") is not None:
                 continue
             gid = row.get("id")
             if gid:
-                row["lastMessage"] = self._last_message_for_group(gid)
+                held = self._previews.get(gid, str(membership.get("lastMessageId") or ""))
+                if held and str(held.get("id")) in deleted:
+                    self.forget_preview(held["id"])
+                    held = None
+                row["lastMessage"] = (of_message(held, account_id=self.session.account_id) if held
+                                      else self._last_message_for_group(gid))
 
 
     # A vault mediaId is not sendable: mint an accountMedia grant (POST /account/media) and attach its id; the raw mediaId is accepted but delivers a dead attachment
@@ -1470,11 +1519,8 @@ class FanslyShimClient(VaultMixin, FanslyClient):
                        media=_resolve_attachments(posts[0], am_by_id, bundle_by_id))
 
 
-    def _subscribers_payload(self, *, before: str | None = None) -> dict:
-        params: dict[str, Any] = {}
-        if before:
-            params["before"] = str(before)
-        return self._request("GET", "/subscribers", params=params) or {}
+    def _subscribers_payload(self, **page: str) -> dict:
+        return self._request("GET", "/subscribers", params=page) or {}
 
     _SUB_STATUS_ACTIVE = 3
     _SUB_STATUS_EXPIRED = 5
@@ -1500,29 +1546,63 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         })
         return fan
 
+    def _subscribers_page(self, **page: str) -> tuple[list[dict] | None, dict]:
+        payload = self._subscribers_payload(**page)
+        if not isinstance(payload, dict):
+            return None, {}
+        rows, stats = payload.get("subscriptions"), payload.get("stats")
+        valid = isinstance(rows, list) and all(isinstance(r, dict) for r in rows)
+        return rows if valid else None, stats if isinstance(stats, dict) else {}
+
+    def _subscriptions(self) -> tuple[list[dict], Any, int]:
+        first, stats = self._subscribers_page()
+        rows, size = list(first or []), len(first or [])
+        total, every = stats.get("totalActive"), stats.get("total")
+
+        def short() -> bool:
+            return len({str(r.get("subscriberId")) for r in rows if r.get("status") == self._SUB_STATUS_ACTIVE}) < total
+
+        if not (rows and _count(total) and _count(every) and short()):
+            return rows, None if first is None else total, size
+        limit = max(size, 2)
+        for offset in range(size - 1, every - 1, limit - 1):
+            try:
+                page, now = self._subscribers_page(limit=str(limit), offset=str(offset))
+            except FanslyAPIError as e:
+                if getattr(e.response, "status_code", None) not in (400, 422):
+                    raise
+                log.warning("subscribers: page at offset %d refused", offset, exc_info=True)
+                return rows, None, size
+            usable = page is not None and len(page) > 1 and all(_subscriber_id(r.get("id")) for r in page)
+            list_moved = now != stats or not usable or page[0]["id"] != rows[-1].get("id")
+            if list_moved:
+                return rows, None, size
+            rows += page[1:]
+            if not short():
+                break
+        again, now = self._subscribers_page()
+        same = now == stats and [r.get("id") for r in again or []] == [r.get("id") for r in first]
+        return rows, total if same else None, size
+
     def _roster(self, type: str, online: bool) -> tuple[list[dict], bool]:
-        payload = self._subscribers_payload()
-        subscriptions = payload.get("subscriptions")
-        valid_rows = isinstance(subscriptions, list) and all(isinstance(r, dict) for r in subscriptions)
-        rows = subscriptions if valid_rows else []
+        rows, total, size = self._subscriptions()
         want = str(type or "active").lower()
         status = self._SUB_ROSTERS.get(want)
         odd = any(r.get("status") not in self._SUB_ROSTERS.values() for r in rows)
         rows = [r for r in rows if r.get("status") == status
                 or (status is None and r.get("status") in self._SUB_ROSTERS.values())]
-        total = (payload.get("stats") or {}).get("totalActive")
         ids = {str(sid) for r in rows if _subscriber_id(sid := r.get("subscriberId"))}
-        complete = (want == "active" and valid_rows and not odd and isinstance(total, int) and not isinstance(total, bool)
-                    and len(ids) == len(rows) == total)
+        complete = want == "active" and not odd and _count(total) and len(ids) == len(rows) == total
         seen: set[str] = set()
         rows = [r for r in sorted(rows, key=_created_ms, reverse=True)
                 if (sid := str(r.get("subscriberId"))) not in seen and not seen.add(sid)]
         users: dict = {}
-        if ids:
-            try:
-                users = self.list_users(sorted(ids)) or {}
-            except FanslyAPIError:
-                log.warning("subscribers: profile hydration failed", exc_info=True)
+        wanted = sorted(ids)
+        try:
+            for i in range(0, len(wanted), size or 1):
+                users.update(self.list_users(wanted[i:i + size]) or {})
+        except FanslyAPIError:
+            log.warning("subscribers: profile hydration failed", exc_info=True)
         fans = [self._of_subscriber(r, users) for r in rows]
         if online:
             complete = complete and ids <= users.keys()
@@ -1532,9 +1612,11 @@ class FanslyShimClient(VaultMixin, FanslyClient):
     def subscribers(self, *, type: str = "active", limit: int = 10,
                     offset: int = 0, online: bool = False,
                     **_ignored: Any) -> dict:
+        whole_roster_already_answered_at_offset_0 = offset > 0
+        if whole_roster_already_answered_at_offset_0:
+            return {"list": [], "hasMore": True}
         fans, incomplete = self._roster(type, online)
-        page = fans[offset:offset + limit] if limit else fans
-        return {"list": page, "hasMore": incomplete or offset + len(page) < len(fans)}
+        return {"list": fans, "hasMore": incomplete}
 
     def iter_online_subscribers(self, *, type: str = "active",
                                 page_size: int = 20, max_fans: int = 1000,
@@ -1794,6 +1876,10 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         return cache
 
     @property
+    def _previews(self) -> _PreviewCache:
+        return self.__dict__.setdefault("_preview_cache", _PreviewCache())
+
+    @property
     def _fan_to_group(self) -> dict[str, str]:
         cache = self.__dict__.get("_fan_group_map")
         if cache is None:
@@ -1891,9 +1977,15 @@ class FanslyShimClient(VaultMixin, FanslyClient):
 
     def unsend_message(self, message_id: str | int, *_a: Any,
                        **_ignored: Any) -> dict:
-        self._request("POST", "/message/delete",
-                      json_body={"messageId": str(message_id)})
+        try:
+            self._request("POST", "/message/delete",
+                          json_body={"messageId": str(message_id)})
+        finally:
+            self.forget_preview(message_id)
         return {"success": True}
+
+    def forget_preview(self, message_id: str | int) -> None:
+        self._previews.drop(str(message_id))
 
     def _main_wall_id(self) -> str | None:
         if self.__dict__.get("_wall_id"):

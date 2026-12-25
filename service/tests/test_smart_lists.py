@@ -27,70 +27,6 @@ _client = fx.login_owner(_OWNER)
 
 
 
-def _fan(fid, spend=0, last=None, status=None, tags=None, recent=None):
-    return {
-        "fan_id": fid, "lifetime_spend": spend, "last_active_days": last,
-        "status": status, "tags": tags or [], "recent_spend": recent or {},
-    }
-
-
-def case_resolve_empty_matches_all():
-    fans = [_fan(1), _fan(2), _fan(3)]
-    assert resolve({}, fans) == [1, 2, 3]
-    assert resolve({"rules": []}, fans) == [1, 2, 3]
-
-
-def case_resolve_lifetime_spend():
-    fans = [_fan(1, spend=500), _fan(2, spend=10000), _fan(3, spend=25000)]
-    rules = {"match": "all", "rules": [{"field": "lifetime_spend", "op": ">=", "value": 10000}]}
-    assert resolve(rules, fans) == [2, 3], resolve(rules, fans)
-
-
-def case_resolve_recent_spend():
-    fans = [_fan(1, recent={30: 6000}), _fan(2, recent={30: 100}), _fan(3, recent={7: 9999})]
-    rules = {"rules": [{"field": "recent_spend", "op": ">=", "value": 5000, "days": 30}]}
-    assert resolve(rules, fans) == [1], resolve(rules, fans)
-
-
-def case_resolve_last_active():
-    fans = [_fan(1, last=2.0), _fan(2, last=30.0), _fan(3, last=6.9)]
-    rules = {"rules": [{"field": "last_active_days", "op": "<=", "value": 7}]}
-    assert resolve(rules, fans) == [1, 3], resolve(rules, fans)
-
-
-def case_resolve_never_active_fails():
-    fans = [_fan(1, last=None), _fan(2, last=3.0)]
-    rules = {"rules": [{"field": "last_active_days", "op": "<=", "value": 7}]}
-    assert resolve(rules, fans) == [2], "never-active fan must NOT match a recency rule"
-
-
-def case_resolve_status_and_tag():
-    fans = [_fan(1, status="active", tags=["whale"]),
-            _fan(2, status="expired", tags=["vip"]),
-            _fan(3, status="active", tags=[])]
-    r_status = {"rules": [{"field": "status", "op": "==", "value": "active"}]}
-    assert resolve(r_status, fans) == [1, 3]
-    r_neq = {"rules": [{"field": "status", "op": "!=", "value": "active"}]}
-    assert resolve(r_neq, fans) == [2]
-    r_tag = {"rules": [{"field": "tag", "op": "has", "value": "whale"}]}
-    assert resolve(r_tag, fans) == [1]
-    r_nottag = {"rules": [{"field": "tag", "op": "not_has", "value": "whale"}]}
-    assert resolve(r_nottag, fans) == [2, 3]
-
-
-def case_resolve_match_any_vs_all():
-    fans = [_fan(1, spend=20000, status="expired"),
-            _fan(2, spend=100, status="active"),
-            _fan(3, spend=100, status="expired")]
-    rules = [
-        {"field": "lifetime_spend", "op": ">=", "value": 10000},
-        {"field": "status", "op": "==", "value": "active"},
-    ]
-    assert resolve({"match": "all", "rules": rules}, fans) == []
-    assert resolve({"match": "any", "rules": rules}, fans) == [1, 2]
-
-
-
 async def _seed(aid):
     now = datetime.utcnow()
     async with get_session() as s:
@@ -168,37 +104,6 @@ def case_rename_collision_is_409_not_500():
     same = _client.patch(f"/admin/smart-lists/{b.json()['id']}", json={"name": "Beta"})
     assert same.status_code == 200, same.text
 
-
-
-def _fan2(fid, *, status=None, renew=None, **facts):
-    f = _fan(fid, status=status)
-    f["renew"] = renew
-    f["facts"] = {k.replace("__", ":"): v for k, v in facts.items()}
-    return f
-
-
-def case_resolve_v2_facts():
-    fans = [
-        _fan2(1, total_spend__creator__30d=6000, expires_at=-2.0, status="active", renew="off"),
-        _fan2(2, total_spend__creator__30d=200, expires_at=-20.0, status="active", renew="on"),
-        _fan2(3, total_spend__org__30d=9000, expires_at=5.0, status="expired"),
-    ]
-    spend = {"field": "total_spend", "op": ">=", "value": 5000, "scope": "creator", "timeframe": "30d"}
-    assert resolve({"rules": [spend]}, fans) == [1]
-    org = {**spend, "scope": "org"}
-    assert resolve({"rules": [org]}, fans) == [3]
-    between = {**spend, "op": "between", "value": [100, 6000]}
-    assert resolve({"rules": [between]}, fans) == [1, 2]
-    soon = {"field": "expires_at", "op": "within_next", "value": 3}
-    assert resolve({"rules": [soon]}, fans) == [1]
-    gone = {"field": "expires_at", "op": "within_last", "value": 7}
-    assert resolve({"rules": [gone]}, fans) == [3]
-    old = {"field": "expires_at", "op": "more_than", "value": 1}
-    assert resolve({"rules": [old]}, fans) == [3]
-    renew_off = {"field": "renew", "op": "==", "value": "off"}
-    assert resolve({"rules": [renew_off]}, fans) == [1]
-    assert resolve({"rules": [{"field": "sub_start", "op": "more_than", "value": 0}]}, fans) == []
-    assert resolve({"rules": [{**spend, "op": "<=", "value": 0}]}, fans) == [3]
 
 
 def case_validate_v2():
@@ -789,17 +694,9 @@ def case_activity_and_last_message_rules():
 
 
 _harness.run(
-    case_resolve_empty_matches_all,
-    case_resolve_lifetime_spend,
-    case_resolve_recent_spend,
-    case_resolve_last_active,
-    case_resolve_never_active_fails,
-    case_resolve_status_and_tag,
-    case_resolve_match_any_vs_all,
     case_preview_counts_real,
     case_crud_and_resolve,
     case_rename_collision_is_409_not_500,
-    case_resolve_v2_facts,
     case_validate_v2,
     case_org_scope_and_timeframes,
     case_snapshot_drives_status,

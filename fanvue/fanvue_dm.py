@@ -32,7 +32,7 @@ class DmMixin:
                      "giphy_id": "platform_lacks:gif_lookup",
                      "accept_consent": "platform_lacks:accept_consent"}
     PART_DROPS = frozenset(FanvueUnsupported.prefix + r for r in (
-        "send_media_message", "gif_lookup", "message_price", "multiple_previews", "preview_without_price",
+        "gif_lookup", "message_price", "multiple_previews", "preview_without_price",
         "preview_not_in_media", "no_locked_media", "media_id", "media_alias"))
     TEXT_MAX = 5000
     PRICE_MIN_CENTS = 300

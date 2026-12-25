@@ -14,6 +14,7 @@ import { useCompactMedia } from "@/hooks/useCompactMedia";
 import { useFanVaultHistory, type FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import { MediaTile } from "@/components/chat/MediaTile";
 import { clipUrl, isVideoMedia, mediaCountLabel, VideoTileMarks } from "@/components/chat/MediaVideo";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MP } from "@/lib/messagesPro";
 import { fmtDuration } from "@/lib/format";
@@ -52,6 +53,7 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
   eagerMediaIds: Set<string>;
   view: MediaView;
 }) {
+  const platform = usePricePlatform(accountId);
   const items = msg.media ?? [];
   const waitEnds = mediaWaitEndsAt(msg);
   const [now, setNow] = useState(Date.now);
@@ -66,7 +68,7 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
   const paid = isPPV && !!msg.isOpened;
   const previewIds = msg.previews ?? [];
   const refusedIds = msg._failedMediaIds ?? [];
-  const priceLabel = msg.price != null ? ppvPriceLabel(msg.price) : "";
+  const priceLabel = msg.price != null ? ppvPriceLabel(msg.price, platform, msg) : "";
   const LOCKED_CAP = 2;
   const IMAGE_CAP = 3;
   const cap = locked ? LOCKED_CAP : IMAGE_CAP;

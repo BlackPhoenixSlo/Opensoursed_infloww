@@ -220,7 +220,7 @@ export default function VaultPreviewMedia({
       >
         ⤢
       </button>
-      {zoom && Number.isFinite(Number(m.id)) && (
+      {zoom && (
         <ImageLightbox
           accountId={accountId}
           mediaId={m.id}

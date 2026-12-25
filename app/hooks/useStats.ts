@@ -302,6 +302,10 @@ export interface NewSubsWindow {
 export type NssKey = "24h" | "48h" | "7d" | "30d";
 export type NewSubsSpent = { covered_since: string | null } & Record<NssKey, NewSubsWindow | null>;
 
+export interface UncountedEntry {
+  state: "read" | "not_read_yet"; as_of: string | null; events: number | null; reasons: Record<string, number>;
+}
+
 export interface PerModelRow {
   account_id: string;
   display_name: string | null;
@@ -331,6 +335,7 @@ export interface PerModelRow {
   spenders_count: number;
   of_active_fans?: number | null;
   new_subs_spent?: NewSubsSpent;
+  uncounted?: UncountedEntry;
   avg_spend_per_spender_cents: number | null;
   avg_spend_per_transaction_cents: number | null;
   of_visitors: number | null;

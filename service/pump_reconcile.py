@@ -54,3 +54,13 @@ def restart_backoff(attempts: int, ran_s: float) -> tuple[int, float]:
 def restart_due(attempts: int, started: float, exited: float, parked: bool) -> tuple[int, float]:
     n, delay = restart_backoff(0 if parked else attempts, exited - started)
     return n, exited + delay
+
+
+NORMAL_END_BASE_S = 1.0
+NORMAL_END_CAP_S = 30.0
+
+
+def normal_end_pause(last: float, ran_s: float) -> float:
+    if not last or ran_s >= HEALTHY_RUN_S:
+        return NORMAL_END_BASE_S
+    return min(NORMAL_END_CAP_S, last * 2)

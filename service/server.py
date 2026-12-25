@@ -28,6 +28,7 @@ from fastapi.exception_handlers import http_exception_handler, request_validatio
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES as _GZIP_SKIP
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
@@ -219,7 +220,7 @@ def _sync_proxy_pool() -> None:
     log.info("Inflowwww proxy pool: %d proxies, %d account(s) re-picked, %d left without one",
              r["size"], r["rebound"], r["dropped"])
 
-from js_safe_json import JsSafeJSONResponse  # noqa: E402
+from js_safe_json import JsSafeJSONResponse, js_safe_ints  # noqa: E402
 
 app = LazyFastAPI(title="OF Relay", version="0.1.0",
                   default_response_class=JsSafeJSONResponse,
@@ -303,26 +304,32 @@ app.add_exception_handler(_report_recipe.RecipeError, _report_recipe_api.refused
 # _proxy() maps only OFAPIError: a Backend's API error would otherwise be a generic 500 with its message lost.
 def _backend_api_error_handler(key: str):
     async def handle(request, exc):  # noqa: ANN001
-        if (mapped := await backend_http_error(request, exc)) is not None:
-            status, content, headers = mapped
-            return JSONResponse(status_code=status, headers=headers, content=content)
-        return JSONResponse(status_code=getattr(exc, "status_code", None) or 502,
-                            content={"ok": False, "error": key, "detail": str(exc)})
+        return await _backend_error_response(request, exc) or JSONResponse(
+            status_code=getattr(exc, "status_code", None) or 502,
+            content={"ok": False, "error": key, "detail": str(exc)})
     return handle
 
 
+async def _backend_error_response(request: Request, exc: BaseException) -> JSONResponse | None:
+    if (mapped := await backend_http_error(request, exc)) is None:
+        return None
+    status, content, headers = mapped
+    return JSONResponse(status_code=status, headers=headers, content=content)
+
+
 async def backend_http_error(request: Request, exc: BaseException) -> tuple[int, dict, dict[str, str]] | None:
-    backend = platforms.shapes_own_error(exc)
-    if backend is None:
+    mapped = platforms.http_error(exc)
+    if mapped is None:
         return None
     if account_health.is_session_dead_error(exc):
+        aid = getattr(getattr(exc, "of_client", None), "account_id", None)
         try:
-            aid = _resolve_account_id(request)
+            aid = aid or _resolve_account_id(request)
         except HTTPException:
             aid = None
         if aid:
             await flag_dead_session(aid, exc, via=request.url.path, client=None)
-    return backend.http_error(exc)
+    return mapped
 
 
 for _p in platforms.ALL:
@@ -369,11 +376,17 @@ def _leak_hidden_if_owned(path: str):
     return None
 
 
+@app.exception_handler(StarletteHTTPException)
+async def _js_safe_http_exception(request, exc):  # noqa: ANN001
+    return await http_exception_handler(
+        request, StarletteHTTPException(exc.status_code, js_safe_ints(exc.detail), getattr(exc, "headers", None)))
+
+
 @app.exception_handler(405)
 async def _leak_paths_never_answer_405(request, exc):  # noqa: ANN001
     if (hidden := _leak_hidden_if_owned(request.url.path)) is not None:
         return hidden
-    return await http_exception_handler(request, exc)
+    return await _js_safe_http_exception(request, exc)
 
 
 def _clock_deps():
@@ -1170,6 +1183,7 @@ async def _ws_pump_for_account(account_id: str) -> bool:
     if await account_health.is_deactivated(account_id):
         log.info("ws-pump[%s]: not started, the Creator is deactivated", account_id)
         return False
+    pause = 0.0
     while True:
         try:
             meta = account_registry.get_account(account_id) or {}
@@ -1191,6 +1205,7 @@ async def _ws_pump_for_account(account_id: str) -> bool:
             register_pump(account_id, ws)
             log.info("ws-pump[%s]: connecting to %s", nickname, platform.label)
             try:
+                opened = _time_mod.monotonic()
                 async for event in ws.events():
                     if isinstance(event, dict):
                         event = {
@@ -1202,7 +1217,16 @@ async def _ws_pump_for_account(account_id: str) -> bool:
                     await _broadcast_event(event)
             finally:
                 unregister_pump(account_id, ws)
+            pause = pump_reconcile.normal_end_pause(pause, _time_mod.monotonic() - opened)
+            log.info("ws-pump[%s]: the socket ended, reconnecting in %.0fs", nickname, pause)
+            await asyncio.sleep(pause)
+            if await account_health.is_deactivated(account_id):
+                log.info("ws-pump[%s]: not reconnected, the Creator is deactivated", account_id)
+                return False
         except SessionDead as e:
+            if e.current is not None and not e.current():
+                log.info("ws-pump[%s]: a replaced session was refused, restarting on the new one", account_id)
+                return True
             # OF rejected the session (e.g. 2FA): pause the account; the supervisor starts no pump while flagged, until a re-login or the recovery probe clears it.
             _invalidate_client(account_id)
             if await account_health.mark_session_dead(account_id, e.reason, current=e.current):
@@ -5538,13 +5562,14 @@ def _mass_history_upstream_error(exc: _UpstreamError) -> HTTPException:
     )
 
 
-async def _mass_history_snapshot(aid: str, days_back: int, limit: int,
-                                 exc: Exception, **extra: Any) -> dict:
+async def _mass_history_snapshot(request: Request, aid: str, days_back: int, limit: int,
+                                 exc: Exception, **extra: Any) -> dict | JSONResponse:
     import mass_broadcast_cache as cache
+    mapped = await _backend_error_response(request, exc)
     rows = await _mass_rows(aid, days_back, limit, **extra)
     if not (rows["items"] or "hasMore" in rows or await cache.has_snapshot(aid)):
-        if platforms.shapes_own_error(exc):
-            raise exc
+        if mapped is not None:
+            return mapped
         raise _mass_history_upstream_error(exc) from exc
     return {**rows, "hasMore": True, "incomplete": True}
 
@@ -5572,7 +5597,7 @@ async def admin_mass_messages_list(
             try:
                 await _walk_mass_history(aid, days_back, limit)
             except (*platforms.API_ERRORS, RequestException) as e:
-                return await _mass_history_snapshot(aid, days_back, limit, e)
+                return await _mass_history_snapshot(request, aid, days_back, limit, e)
     elif await cache.is_stale(aid):
         try:
             await _walk_mass_history(aid, days_back, limit)
@@ -5599,9 +5624,11 @@ async def admin_mass_messages_refresh(
         written = await _walk_mass_history(aid, days_back, limit)
     except (*platforms.API_ERRORS, RequestException) as e:
         if platforms.for_account(aid).mass_walk_flags_need_walk:
-            return await _mass_history_snapshot(aid, days_back, limit, e, written=0)
-        if isinstance(e, RequestException) or platforms.shapes_own_error(e):
+            return await _mass_history_snapshot(request, aid, days_back, limit, e, written=0)
+        if isinstance(e, RequestException):
             raise
+        if (mapped := await _backend_error_response(request, e)) is not None:
+            return mapped
         raise _mass_history_upstream_error(e) from e
     return await _mass_rows(aid, days_back, limit, written=written)
 

@@ -173,7 +173,17 @@ export function mapOfTypeToKey(rawType: string | undefined | null): NotifTypeKey
 }
 
 
-export interface CachedNotification {
+export interface EventAmount {
+  cents?: number;
+  currency?: string | null;
+}
+
+export const amountOf = (n: EventAmount): EventAmount => ({
+  ...(n.cents != null && { cents: n.cents }),
+  ...(n.currency && { currency: n.currency }),
+});
+
+export interface CachedNotification extends EventAmount {
   id: string;
   alsoIds?: readonly string[];
   accountId: string;

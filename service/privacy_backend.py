@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import re
@@ -15,6 +14,8 @@ from urllib.parse import urljoin, urlsplit
 import accounts as account_registry
 import cell_mode
 import proxies
+import relay_hooks
+from of_ws import stop_evicted
 from platform_metadata import PRIVACY
 from atomic_json import write_atomic
 from side_effect_gate import WRITE_REFUSED_STATUS
@@ -124,15 +125,6 @@ def get_client(account_id: str) -> PrivacyShimClient:
         return client
 
 
-def _stop_sockets_on_evicted_clients() -> None:
-    pooled = list(_pool.values())
-    for sock, loop in list(_sockets.items()):
-        if not any(sock.client is c for c in pooled):
-            _sockets.pop(sock, None)
-            with contextlib.suppress(RuntimeError):
-                loop.call_soon_threadsafe(sock.stop)
-
-
 def _current(client: PrivacyShimClient) -> bool:
     with _lock:
         loaded = _loaded_at.get(client)
@@ -151,7 +143,7 @@ def drop(account_id: str | None = None, *, only: PrivacyShimClient | None = None
             retired = [old] if old is not None else []
         for client in retired:
             client.retire_http()
-        _stop_sockets_on_evicted_clients()
+        stop_evicted(_sockets, _pool.values())
     return True
 
 
@@ -163,12 +155,21 @@ def write_refused(exc: BaseException) -> bool:
 PRE_SEND_REFUSALS = (PrivacySendRefused, PrivacyBlocked, PrivacyUnsupported)
 
 
-def session_dead(exc: BaseException) -> bool:
-    return isinstance(exc, PrivacyAPIError) and exc.status_code == 401
+def session_dead_reason(exc: BaseException) -> str | None:
+    dead = isinstance(exc, PrivacyAPIError) and exc.status_code == 401 and not superseded(exc)
+    return "session_expired" if dead else None
+
+
+def superseded(exc: BaseException) -> bool:
+    issued = exc if hasattr(exc, "of_client") else exc.__cause__
+    client = getattr(issued, "of_client", None)
+    return isinstance(client, PrivacyShimClient) and (not _current(client) or issued.token_replaced)
 
 
 def http_error(exc: Exception) -> tuple[int, dict[str, Any], dict[str, str]]:
-    if session_dead(exc):
+    if isinstance(exc, PrivacyAPIError) and exc.status_code == 401:
+        if superseded(exc):
+            return 409, {"detail": {"error": "session_changed", "message": "privacy.com.br session changed; retry"}}, {}
         return 401, {"detail": {"error": "reauth_required", "message": "Reconnect privacy.com.br"}}, {}
     return getattr(exc, "status_code", None) or 502, {"ok": False, "error": "privacy", "detail": str(exc)}, {}
 
@@ -176,10 +177,12 @@ def http_error(exc: Exception) -> tuple[int, dict[str, Any], dict[str, str]]:
 def ws(client: PrivacyShimClient) -> PrivacyWebSocket:
     if client not in _loaded_at:
         raise PrivacyAPIError("privacy.com.br client is not from the pool; no socket", status_code=503)
-    sock = PrivacyWebSocket(client, is_current=lambda: _current(client))
+    account_id = _loaded_at[client][0]
+    sock = PrivacyWebSocket(client, is_current=lambda: _current(client),
+                            on_missed=lambda: relay_hooks.fire_messages_missed(account_id))
     with _lock:
         _sockets[sock] = asyncio.get_running_loop()
-        _stop_sockets_on_evicted_clients()
+        stop_evicted(_sockets, _pool.values())
     return sock
 
 

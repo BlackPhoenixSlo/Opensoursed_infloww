@@ -12,7 +12,7 @@ import unread_total_decide
 
 log = logging.getLogger("of-relay.chat_window")
 
-_SNAPSHOT_V = 1
+_SNAPSHOT_V = 2
 _SNAPSHOT_MAX_BYTES = 32 << 20
 
 

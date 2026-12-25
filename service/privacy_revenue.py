@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, NamedTuple
@@ -44,6 +45,7 @@ _STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,7})?")
 
 _last_seen: dict[str, dict[str, int]] = {}
 _last_walk: dict[str, float] = {}
+_held: dict[str, list[tuple[datetime | None, str]]] = {}
 
 
 class Sale(NamedTuple):
@@ -152,6 +154,10 @@ def parse_sale(row: Any, currency: tuple[str | None, str | None]) -> Sale | str:
     )
 
 
+def _reversed(row: Any) -> bool:
+    return isinstance(row, dict) and (row.get("isChargeBack") is True or row.get("situation") in tuple(REVERSALS))
+
+
 def _moves(held: str, seen: str) -> bool:
     return _STATUS_RANK[seen] > _STATUS_RANK.get(held, -1)
 
@@ -183,7 +189,9 @@ async def _read(account_id: str, fn, *args):
         log.warning("privacy_revenue_feed_failed account=%s error=%s status=%s",
                     account_id, type(exc).__name__, status)
         if isinstance(exc, privacy_backend.APIError):
-            raise privacy_backend.APIError(f"status={status}", status_code=status) from None
+            bare = privacy_backend.APIError(f"status={status}", status_code=status)
+            bare.of_client = exc.of_client
+            raise bare from None
         raise privacy_backend.APIError(f"error={type(exc).__name__}") from None
 
 
@@ -236,6 +244,13 @@ def _log_seen(account_id: str, seen: dict[str, int]) -> None:
             account_id, json.dumps(seen, sort_keys=True))
 
 
+async def _mark(account_id: str, full_at: datetime | None, uncounted: list[tuple[datetime | None, str]],
+                inserted: int = 0) -> None:
+    await mark_scanned(account_id, inserted=inserted, full_at=full_at,
+                       uncounted=Counter(reason for _, reason in uncounted))
+    _held[account_id] = uncounted
+
+
 async def run_one_tick(account_id: str) -> TickResult:
     try:
         client = await asyncio.to_thread(privacy_backend.get_client, account_id)
@@ -245,7 +260,8 @@ async def run_one_tick(account_id: str) -> TickResult:
     last, last_full = await _scan_marks(account_id)
     if last is not None and 0 <= (now - last).total_seconds() < MIN_SCAN_S:
         return TickResult(rows_inserted=0)
-    full = last is None or last_full is None or not timedelta(0) <= now - last_full < FULL_EVERY
+    full = (account_id not in _held or last is None or last_full is None
+            or not timedelta(0) <= now - last_full < FULL_EVERY)
     newest = None if full else (await _newest_sale(account_id) or last)
     oldest_pending, stranded = await _pending_marks(account_id, now)
     start, end, clamped = window(now, last, oldest_pending, newest=newest)
@@ -265,6 +281,7 @@ async def run_one_tick(account_id: str) -> TickResult:
         seen["stranded_pending"] = stranded
     if clamped:
         seen["window_clamped"] = 1
+    uncounted: list[tuple[datetime | None, str]] = []
     sales: list[Sale] = []
     for row in items:
         try:
@@ -275,19 +292,31 @@ async def run_one_tick(account_id: str) -> TickResult:
             sales.append(parsed)
         else:
             seen[parsed] = seen.get(parsed, 0) + 1
+            if not _reversed(row):
+                unproven = parsed == "unproven_currency" or parsed.endswith("_not_banked")
+                charged = _utc(row.get("chargeDate")) if isinstance(row, dict) else None
+                uncounted.append((charged, "unproven_currency" if unproven else "unreadable"))
     # A second currency on one Creator would leave it out of every money sum (tx_rollup.ledger), so hold it unbanked.
     codes = await _banked_codes(account_id) if sales else set()
     kept: list[Sale] = []
     for sale in sales:
         if codes and sale.currency not in codes:
             seen["currency_conflict"] = seen.get("currency_conflict", 0) + 1
+            if sale.status not in REVERSED_STATUSES:
+                uncounted.append((sale.occurred_at, "unproven_currency"))
             continue
         codes.add(sale.currency)
         kept.append(sale)
     sales = kept
+    if not full:
+        since = _utc(start)
+        held_rows = _held[account_id]
+        undated = max(([x for x in rows if x[0] is None] for rows in (held_rows, uncounted)), key=len)
+        uncounted = [x for x in held_rows if x[0] is not None and x[0] < since] + [
+            x for x in uncounted if x[0] is not None] + undated
     if not sales:
         _log_seen(account_id, seen)
-        await mark_scanned(account_id, inserted=0, full_at=now if full else None)
+        await _mark(account_id, now if full else None, uncounted)
         return TickResult(rows_inserted=0)
 
     known = await _known(account_id, sales)
@@ -355,7 +384,7 @@ async def run_one_tick(account_id: str) -> TickResult:
                      account_id, fan_id, sale.kind, sale.amount_cents, sale.currency, sale.status, sale.provider_id)
 
     _log_seen(account_id, seen)
-    await mark_scanned(account_id, inserted=inserted, full_at=now if full else None)
+    await _mark(account_id, now if full else None, uncounted, inserted=inserted)
     await _announce(account_id, banked, reason="insert", capped=True)
     await _announce(account_id, flipped, reason="status_flip", capped=False)
     return TickResult(rows_inserted=inserted)

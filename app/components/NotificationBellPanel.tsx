@@ -36,16 +36,16 @@ import {
   type BellAction, type BellPane, type BellState, markAllControl, ofListOnScreen,
 } from "./notificationBellReducer";
 import {
-  FILTERS, FeedStatus, NOTIF_ALL_CAP, NoFeedNote, PRO_FILTERS, Row, useAccountLabelMap, useNotificationFeed,
+  FILTERS, FeedStatus, NOTIF_ALL_CAP, NoFeedNote, PRO_FILTERS, Row, useAccountLabelMap, useFeedName, useNotificationFeed,
   type Filter, type MergedItem, type NotificationItem,
 } from "./NotificationFeed";
 import type { BellAgencyTab, NotificationBellClassNames, OpenNotificationFan } from "./NotificationBell";
 
 const PRO_ICON = "size-8 shrink-0 grid place-items-center rounded-md text-fg-dim hover:text-fg";
 
-function paneTabs(agency: BellAgencyTab | undefined): (readonly [BellPane, string, number])[] {
+function paneTabs(feedName: string, agency: BellAgencyTab | undefined): (readonly [BellPane, string, number])[] {
   return [
-    ["of", "OnlyFans", 0],
+    ["of", feedName, 0],
     ...(agency ? [["agency", "Agency", agency.unread] as const] : []),
     ["settings", "Settings", 0],
   ];
@@ -92,6 +92,7 @@ export function NotificationBellPanel({
 
   const feed = useNotificationFeed(filter.type, ofListOnScreen(bell), undefined, true);
   const { accountIds, historyAccountIds } = feed;
+  const feedName = useFeedName(historyAccountIds);
 
   const allModels = pro && !accountId;
   const liveIds = useMemo(
@@ -288,7 +289,7 @@ export function NotificationBellPanel({
                       on ? "bg-accent text-white" : "bg-border text-fg hover:text-accent",
                     )}
                   >
-                    {f.label}
+                    {f.id === ALL_FILTER ? feedName : f.label}
                     {n > 0 && (
                       <span
                         aria-label={`${n} unread`}
@@ -345,7 +346,7 @@ export function NotificationBellPanel({
       )}
     >
       <div role="tablist" aria-label="Notification feeds" className="flex gap-1 border-b border-border p-2">
-        {paneTabs(agency).map(([id, label, n]) => (
+        {paneTabs(feedName, agency).map(([id, label, n]) => (
           <button
             key={id}
             type="button"

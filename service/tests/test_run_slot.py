@@ -262,16 +262,17 @@ async def case_lent_children_take_back_ahead_of_fresh_runs_once():
 async def case_a_lent_slot_past_the_budget_stops_every_child_and_the_run():
     pool = run_slot.SlotPool(1)
     sent: list[str] = []
-    hog_go = asyncio.Event()
+    hog_go, hog_in = asyncio.Event(), asyncio.Event()
 
     async def hog():
         async with run_slot.hold(pool):
+            hog_in.set()
             await hog_go.wait()
 
     async def child(name):
         async with run_slot.borrowed(budget_s=0.05):
             async with _released(5.0, budget_s=0.05):
-                await asyncio.sleep(0.01)
+                await asyncio.wait_for(hog_in.wait(), 5.0)
             sent.append(name)
     h = None
     try:

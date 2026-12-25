@@ -10,6 +10,7 @@ import { rowCan, useAccountRow } from "@/hooks/useAccountRow";
 import { useIfConfirm } from "@/hooks/useIfConfirm";
 import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { cancelMassMessage, useMassQueueProgress, type MassQueueSending } from "@/hooks/useMassMessages";
+import { errText } from "@/lib/errText";
 import { fmtAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { canAsk, dismissals, groupSummary, INITIAL_UNSEND, unsendReducer } from "./massSendingCardState";
@@ -60,7 +61,7 @@ export function MassSendingCards({ accountIds }: { accountIds: readonly string[]
       act({ type: "succeeded", queueId });
       dispatch({ type: "canceled", queueId, at: Date.now() });
     } catch (e) {
-      act({ type: "failed", queueId, message: e instanceof Error ? e.message : String(e), at: Date.now() });
+      act({ type: "failed", queueId, message: errText(e), at: Date.now() });
     }
   };
 

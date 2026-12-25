@@ -15,7 +15,7 @@ export interface Sendable {
   price?: number;
   lockedText?: boolean;
   ids?: readonly (number | string)[];
-  previews?: readonly number[];
+  previews?: readonly (number | string)[];
   uploads?: number;
   script?: { scriptId: string; scriptStep: number } | null;
 }

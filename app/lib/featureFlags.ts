@@ -1,3 +1,13 @@
-import type { FeatureFlags } from "@/lib/appliedSettings";
+export const MANAGER_PLATFORMS = ["fansly", "fanvue", "privacy"] as const;
+export const MIRROR_PLATFORMS = ["fansly", "privacy"] as const satisfies readonly ManagerPlatform[];
 
-export const NO_FLAGS: FeatureFlags = { fansly_manager: false, fanvue_manager: false, leak_tracker: false, privacy_manager: false };
+export type ManagerPlatform = (typeof MANAGER_PLATFORMS)[number];
+export type ManagerFlag = `${ManagerPlatform}_manager`;
+export type FeatureFlag = ManagerFlag | "leak_tracker";
+export type FeatureFlags = Record<FeatureFlag, boolean>;
+
+export const managerFlag = (p: ManagerPlatform): ManagerFlag => `${p}_manager`;
+export const MANAGER_FLAGS: readonly ManagerFlag[] = MANAGER_PLATFORMS.map(managerFlag);
+export const FEATURE_FLAGS: readonly FeatureFlag[] = [...MANAGER_FLAGS, "leak_tracker"];
+
+export const NO_FLAGS = Object.fromEntries(FEATURE_FLAGS.map((f) => [f, false])) as FeatureFlags;

@@ -259,16 +259,22 @@ def redact_embedded(text: str, identities) -> str:
 
 def sw_where(url: str, identities) -> dict:
     s = urllib.parse.urlsplit(url)
-    return {"host": redact_embedded(s.hostname or "", identities), "path": redact_embedded(s.path, identities)}
+    return {"host": redact_embedded(s.hostname or "", identities),
+            "path": redact_path(redact_embedded(s.path, identities), identities)}
 
 
 def redact_path(path: str, identities) -> str:
     names = _usernames(identities)
+    ids = {str(i.get("accountId") or "").casefold() for i in identities or () if isinstance(i, dict)} - {""}
     segs = []
     for seg in path.split("/"):
         plain = urllib.parse.unquote(seg)
         if plain and plain.casefold() in names:
             segs.append("{username}")
+        elif plain.casefold() in ids:
+            segs.append("{id}")
+        elif len(plain) > 1 and plain.startswith("@"):
+            segs.append("@{username}")
         elif re.fullmatch(r"\d{9,}", plain):
             segs.append("{id}")
         else:
@@ -301,8 +307,7 @@ def request_line(ts: float, session: str, target_type: str, request: dict,
         "method": str(request.get("method", "")).upper(),
         "host": (s.hostname or "") if web else s.scheme,
         "path": redact_path(s.path, identities) if web else "",
-        "query_keys": sorted({k for k, _ in urllib.parse.parse_qsl(s.query, keep_blank_values=True)})
-        if web else [],
+        "query_keys": sorted({_query_key(p, _names(identities)) for p in s.query.split("&") if p}) if web else [],
         "resource_type": resource_type, "decision": verdict.decision, "reason": verdict.reason,
     }
     if verdict.decision == "waf":
@@ -545,7 +550,7 @@ class Gate:
         self.sw_pending: set[str] = set()
         self.sw_gone: set[str] = set()
         self.sw_seen_at = 0.0
-        self.halted = False
+        self.halted = self.denying = False
         self.blank_done = asyncio.Event()
         self.armed_at: float | None = None
         self.counts = Counter()
@@ -553,6 +558,7 @@ class Gate:
         self.found: dict[str, dict] = {}
         self.identities = known_identities(root)
         self.log_f = (self.sdir / "gate.jsonl").open("a", buffering=1)
+        self.event("site", site=SITE.key)
         self.shapes_on = key_shapes_on() and any(i.get("username") for i in self.identities)
         if key_shapes_on() and not self.shapes_on:
             self.event("keyshapes_off", reason="no identities")
@@ -676,7 +682,9 @@ class Gate:
         sw = sid in self.sw_sessions
         ttype = "service_worker" if sw else self.sessions.get(sid, {}).get("type", "?")
         v = SW_FROZEN if sw else decide(req.get("method", ""), req.get("url", ""), p.get("resourceType", ""),
-                                        self.halted, self.api_origin)
+                                        self.halted or self.denying, self.api_origin)
+        if v.halt:
+            self.denying = True
         self.counts[v.decision] += 1
         ids = self.identities + list(self.found.values())
         line = request_line(time.time(), self.session, ttype, req, p.get("resourceType", ""), v, ids)
@@ -950,7 +958,8 @@ def cmd_audit(args, root: Path) -> int:
     if not sdir.is_dir():
         return _refuse(f"no session {args.session} under the root", 1)
     res = audit(sdir, time.time())
-    write_json(sdir / "audit.json", {"session": args.session, "ts": time.time(), **res.as_dict()})
+    write_json(sdir / "audit.json", {"session": args.session, "site": SITE.key, "ts": time.time(),
+                                     **res.as_dict()})
     print(f"audit {args.session}: {'PASS' if res.passed else 'FAIL'} "
           + " ".join(f"{k}={v}" for k, v in sorted(res.counts.items())))
     for f in res.failures:

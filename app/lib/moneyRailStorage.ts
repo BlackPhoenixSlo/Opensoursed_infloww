@@ -157,6 +157,8 @@ export interface NotificationItem {
   user?: NotificationUser;
   fromUser?: NotificationUser;
   replacePairs?: Record<string, string>;
+  cents?: number;
+  currency?: string | null;
   [k: string]: unknown;
 }
 

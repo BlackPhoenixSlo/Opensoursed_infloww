@@ -15,7 +15,8 @@ import { useInflowwPalette } from "./InflowwPalette";
 import { GreyMenuRow, MENU, MENU_ITEM, MENU_ROW } from "./MenuParts";
 import { NotWiredNote, useGreyTap } from "./NotWired";
 import type { BubbleTranslationView } from "./bubbleTranslationView";
-import { fmtPrice } from "@/lib/format";
+import { priceText } from "@/lib/platformCurrency";
+import { platformRow, type AccountPlatform } from "@/lib/platformTable";
 
 const ACTION = cn(MP.messageList.action, "grid place-items-center shrink-0");
 const GREY = "text-[var(--inf-action,var(--color-fg-dim))] hover:text-fg";
@@ -41,8 +42,9 @@ export function fmtSent(iso?: string): string {
 export function BubbleActions({
   msg, side, canPin, canReply, canLike, canUnsend,
   onTogglePin, pinOff, onQuoteReply, onToggleLike, likeOff, onUnsend, onSaveAsScript, details,
-  translation, onToggleTranslate, translateTo, translateMark, className,
+  translation, onToggleTranslate, translateTo, translateMark, className, platform,
 }: {
+  platform: AccountPlatform;
   msg: OFMessage;
   side: "left" | "right";
   canPin: boolean;
@@ -279,7 +281,7 @@ export function BubbleActions({
                   )}
                   {canUnsend && (
                     <button type="button" role="menuitem" className={cn(MENU_ROW, MP.ours.BubbleActions.menuItem, "text-err hover:bg-err/10")}
-                            title="Unsend (within OF's 24h window)"
+                            title={platformRow(platform)?.unsendWithinDay ? "Unsend (within OF's 24h window)" : "Unsend"}
                             onClick={() => pick(onUnsend!)}>
                       Unsend
                     </button>
@@ -303,7 +305,7 @@ export function BubbleActions({
                         ["Sent by", details.sentBy ?? "—"],
                         ["Seen", details.receipt === "seen" ? "Seen" : details.receipt ? "Not yet" : "—"],
                         ["Price", msg.price && msg.price > 0
-                          ? `${fmtPrice(Math.round(msg.price * 100))} · ${details.unlocked ? "unlocked" : "not unlocked"}`
+                          ? `${priceText(platform, Math.round(msg.price * 100), msg)} · ${details.unlocked ? "unlocked" : "not unlocked"}`
                           : "Free"],
                       ] as const).map(([label, value]) => (
                         <div key={label} className={cn(MP.ours.BubbleActions.detailsRow, "flex justify-between")}>

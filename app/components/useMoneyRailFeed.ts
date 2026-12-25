@@ -15,6 +15,7 @@ import { gateOptions } from "@/lib/ofReadGate";
 import { scheduleDeferredNotify } from "@/lib/frameNotify";
 import { BURST_IDLE, burstSettled, burstStep, burstWait } from "@/lib/burstSettle";
 import {
+  amountOf,
   mapOfTypeToKey,
   historyIds,
   readNotifHistory,
@@ -178,6 +179,7 @@ export function mergeMoneyRows(
           createdAt: c.createdAt,
           user: c.user,
           replacePairs: c.replacePairs,
+          ...amountOf(c),
         },
         accountId: aid,
         typeKey: key,
@@ -240,7 +242,7 @@ function sameNotif(a: NotificationItem, b: NotificationItem): boolean {
   return a === b || (
     a.id === b.id && a.type === b.type && a.text === b.text && a.description === b.description
     && a.createdAt === b.createdAt && sameUser(a.user, b.user) && sameUser(a.fromUser, b.fromUser)
-    && a.replacePairs === b.replacePairs
+    && a.replacePairs === b.replacePairs && a.cents === b.cents && a.currency === b.currency
   );
 }
 

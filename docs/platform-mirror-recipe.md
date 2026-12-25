@@ -61,7 +61,7 @@ Before calling a Mirror complete, check every row against the captured platform.
 | 3 | One capture sitting: body dump with overlays, network log for CSS and fonts, chunked and hash-checked | every plan row captured, or listed under not captured with a reason |
 | 4 | Generator: copy `scripts/fansly-mirror*` (scrub, kinds, assets, icons, wire) with the guard and `--check` | `--check` green; identity grep empty |
 | 5 | Control list | every control marked wired, disabled by the platform, or not yet |
-| 6 | App: route, nav entries behind a per-Platform flag, identity swap, theme | `render.py` / `navigate.py` / `dark.py` pass; desktop + phone × light + dark screenshots |
+| 6 | App: route, nav entries behind a per-Platform flag, identity swap, theme. The flag `<key>_manager` (default on, off on a build without `app/public/<key>-mirror/pages`) comes from adding `<key>` to `MANAGER_PLATFORMS` (+ `MIRROR_PLATFORMS`) in `app/lib/featureFlags.ts` and to `MANAGER_PLATFORMS` in `service/platform_metadata.py`; a test keeps the two equal | `render.py` / `navigate.py` / `dark.py` pass; desktop + phone × light + dark screenshots |
 | 7 | Read-only data: fill Mirror pages from the Platform's Shim reads (OF hook pattern) | `data.py`-style check with a mocked relay |
 | 8 | Writes, one at a time: intercepted body, owner OK, undo log | its own planning run; ADR-0005 and ADR-0070 |
 

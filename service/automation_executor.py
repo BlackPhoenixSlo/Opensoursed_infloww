@@ -150,6 +150,7 @@ _KIND_PRIORITY: dict[str, int] = {
 _DEFAULT_PRIORITY = 50
 
 _UNKNOWN_RULE_WARNED: set[tuple[int, str]] = set()
+_REFUSED_RULE_WARNED: set[tuple[int, str]] = set()
 
 
 def kind_priority(kind: str) -> int:
@@ -327,7 +328,7 @@ def _media_ids(media: list | None) -> list[int]:
         return []
     out: list[int] = []
     for m in media:
-        mid = (m or {}).get("id") if isinstance(m, dict) else None
+        mid = m.get("vaultMediaId") or m.get("id") if isinstance(m, dict) else None
         if isinstance(mid, int):
             out.append(mid)
         elif isinstance(mid, str) and mid.isdigit():
@@ -505,7 +506,13 @@ async def _materialize_due_rules(notes: _HoldNotes | None = None) -> int:
     held = _held_accounts(((r.account_id, r.kind) for r in rules), notes) if _CELLS else frozenset()
     eligible: list[tuple[Any, dispatch_plan.Trigger]] = []
     for rule in rules:
-        if str(rule.account_id) in held or platforms.sweep_refusal(str(rule.account_id), rule.kind):
+        if str(rule.account_id) in held:
+            continue
+        if refused := platforms.sweep_refusal(str(rule.account_id), rule.kind):
+            if (rule.id, refused) not in _REFUSED_RULE_WARNED:
+                _REFUSED_RULE_WARNED.add((rule.id, refused))
+                log.warning("automation_rule_refused rule_id=%s account=%s kind=%s reason=%s — rule skipped",
+                            rule.id, rule.account_id, rule.kind, refused)
             continue
         if get_automation(rule.kind) is None:
             failed = rule.kind in failed_plugins()
@@ -891,6 +898,7 @@ async def run_once(
             )
             dead_reason = account_health.is_session_dead_error(e)
             if dead_reason:
+                err = platforms.reconnect_message(e) or err
                 try:
                     if await account_health.mark_session_dead(account_id, dead_reason,
                                                               current=account_health.still_current(e)):

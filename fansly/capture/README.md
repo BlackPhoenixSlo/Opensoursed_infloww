@@ -103,6 +103,9 @@ Live run order (`R=~/Downloads/fansly-live-capture`, outside the repo):
 7. Later: the remaining plan entries, in as many gate sessions as needed, same pattern, each audited. A
    failed entry is re-run alone under a new session; a re-save replaces the earlier one.
 8. `gate.py manifest --root $R` → `"complete": true` and `audit.passed: true` before the real generator run.
+   `complete` also needs `identity_conflicts: 0` (count of creator or fan identities that disagree across
+   passed sessions; never the values), and a skip counts only when its session passed its audit.
+   A session passes only with an `audit.json` written under the current `CAPTURE_SITE` (older ones: re-audit).
 9. One CAPTURE_LOG entry per session: counts, audit verdict, new On-open writes; no identity values.
 
 Drive verbs under the gate (`PORT=9231 drive.py <verb> --root $R`): on :9231 every verb needs a fresh armed
@@ -113,8 +116,11 @@ run (`eval`, `click`, `focus`, `type`, `insert` are refused). The mirror verbs: 
 (a State needs one reset (Fansly dropdowns ignore Escape, so use `--reset-click` on the opener) plus `--reset-gone`; files are kept only once the State closed;
 after `--settled` the page must settle before the snapshot: no new resource entry over ~1 s, no visible element matching the site's `skeleton_selector`
 (open shadow roots included), composed text length + hash equal across two reads (digit runs folded, so countdowns and clocks settle); past `--settle-cap` (default 20 s) nothing is written, one
-`{id, session, reason, waited_s, at}` line goes to `unsettled.jsonl` and the save is refused; `--no-settle` is for tests and debugging only), `assets` (CSS, fonts, SVG
-from the resource tree into `static/`, never the site's user-media hosts), `skip <id> --reason <text> --tried <sel>...`
+`{id, session, reason, waited_s, at}` line goes to `unsettled.jsonl` and the save is refused; `--no-settle` is for tests and debugging only;
+a tab on a login page or one of the site's out routes, even after a same-host redirect, is refused; the document is read in ordered 1 MiB slices after an
+in-page UTF-8 length and sha256, and nothing is written unless the reassembled bytes match both), `assets` (CSS, fonts, SVG
+from the resource tree into `static/`, never the site's user-media hosts; stylesheet `url()` fonts `.woff2`, `.woff`, `.ttf`, `.otf`;
+exits 1 when any wanted asset failed), `skip <id> --reason <text> --tried <sel>...`
 (optional entries only). Every verb acts on the capture tab the gate recorded; `nav` goes to
 `https://fansly.com` only, and any `/messages/<id>` path is refused unless the gate's latest
 `/messaging/groups` observation shows that thread at zero unread.
@@ -134,7 +140,8 @@ unread, identities, audit), `pages/<id>.{html,meta.json,png}`, `static/`, `asset
 | file | what |
 |---|---|
 | `ws.jsonl` | every WS frame both directions + handshake headers |
-| `http.jsonl` | request/response pairs with bodies for the API hosts |
+| `http.jsonl` | request/response pairs with bodies for the API hosts; cookie, auth/token headers and URL-header query values masked; secret-named URL, form and JSON values, and every value kept in `credentials.jsonl`, masked in all three `.jsonl` files (again at stop) |
+| `credentials.jsonl` | 0600, raw `Authorization` request headers (for `privacy/bootstrap_from_capture.py`) and the first raw URL that carried each secret parameter |
 | `events.jsonl` | raw CDP target events, as a backstop |
 | `summary.txt` | sockets, frame counts, endpoints touched |
 

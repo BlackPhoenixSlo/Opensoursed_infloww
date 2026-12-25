@@ -227,7 +227,7 @@ class FanvueShimClient(ChatsMixin, DmMixin, EarningsMixin, MassMixin, ListsMixin
     def unsend_message(self, message_id: str | int, with_user_id: str | int | None = None) -> dict:
         path = "/v1/chats/{user_uuid}/messages/{message_uuid}"
         if with_user_id is None:
-            raise FanvueUnsupported("unsend_message")
+            raise FanvueBlocked("unsend_message")
         if not fanvue_ids.chat_holds(self._account_id, int(with_user_id), int(message_id)):
             raise FanvueNotFound("DELETE", path, 404, "message_not_in_chat")
         fan = fanvue_ids.to_uuid(self._account_id, "fan", int(with_user_id))

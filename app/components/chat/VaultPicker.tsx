@@ -253,7 +253,7 @@ export function VaultPicker(props: VaultPickerProps) {
     const id = openOpIdRef.current;
     if (!id) return;
     paintedRef.current = true;
-    perfPainted(id, "vault.open", { accountId, firstTileId: Number(el.dataset.tileId) });
+    perfPainted(id, "vault.open", { accountId });
   };
   const firstTileRef = useStableHandler((el: HTMLButtonElement | null) => {
     firstTileElRef.current = el;

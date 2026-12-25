@@ -513,7 +513,7 @@ class _Field:
             raise Exception(f"Timeout {timeout}ms exceeded waiting for {self.name}")
 
     def is_visible(self):
-        return self.visible
+        return self.visible and self.appears
 
     def click(self, timeout=None):
         self.log.append(("click", self.name))
@@ -1538,6 +1538,21 @@ def case_capture_rejects_mismatched_auth_id_cookie():
     job = _job()
     _raises(rl.LoginFormError, rl._capture_and_persist, job, _Page(), _WrongCookieCtx())
     _raises(rl.LoginFormError, rl._capture_and_persist, job, _Page(), _Ctx(), signed_uid="999")
+
+
+def case_await_form_sees_a_shown_field_when_every_wait_slice_times_out():
+    class _SlowWait(_Field):
+        def wait_for(self, state="visible", timeout=None):
+            self.log.append(("wait", self.name, timeout))
+            raise Exception(f"Timeout {timeout}ms exceeded")
+
+    log = []
+    field = _SlowWait(log, "email")
+    token = rl._CURRENT.set(_job(state=rl.STATE_TYPING))
+    try:
+        rl.await_form(_Page(), field, "OnlyFans", 5)
+    finally:
+        rl._CURRENT.reset(token)
 
 
 def case_retry_during_initial_await_form_reloads_instead_of_failing():

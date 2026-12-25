@@ -26,7 +26,7 @@ from side_effect_gate import FanTarget, ListAudience, ListTarget  # noqa: E402
 
 AID, OTHER = "acc_live", "acc_other"
 FAN, FAN2 = "fan_1", "fan_2"
-LACKS = "platform_lacks:poke_fan"
+HELD = "not_built:poke_fan"
 
 
 async def _account() -> None:
@@ -53,49 +53,49 @@ def _unset():
 
 def case_live_check_table():
     rows = [
-        ("no grant", None, "poke_fan", frozenset({FAN}), LACKS),
-        ("bare entry", f"{AID}:poke_fan", "poke_fan", frozenset({FAN}), LACKS),
-        ("target-less entry", f"{AID}:poke_fan:fan=", "poke_fan", frozenset({FAN}), LACKS),
-        ("whitespace around separators", f"{AID} : poke_fan : fan = {FAN}", "poke_fan", frozenset({FAN}), LACKS),
-        ("upper-case kind", f"{AID}:poke_fan:FAN={FAN}", "poke_fan", frozenset({FAN}), LACKS),
-        ("upper-case method", f"{AID}:Poke_Fan:fan={FAN}", "Poke_Fan", frozenset({FAN}), "platform_lacks:Poke_Fan"),
-        ("id with a colon", f"{AID}:poke_fan:fan=a:b", "poke_fan", frozenset({"a:b"}), LACKS),
-        ("id with an equals sign", f"{AID}:poke_fan:fan=a=b", "poke_fan", frozenset({"a=b"}), LACKS),
+        ("no grant", None, "poke_fan", frozenset({FAN}), HELD),
+        ("bare entry", f"{AID}:poke_fan", "poke_fan", frozenset({FAN}), HELD),
+        ("target-less entry", f"{AID}:poke_fan:fan=", "poke_fan", frozenset({FAN}), HELD),
+        ("whitespace around separators", f"{AID} : poke_fan : fan = {FAN}", "poke_fan", frozenset({FAN}), HELD),
+        ("upper-case kind", f"{AID}:poke_fan:FAN={FAN}", "poke_fan", frozenset({FAN}), HELD),
+        ("upper-case method", f"{AID}:Poke_Fan:fan={FAN}", "Poke_Fan", frozenset({FAN}), "not_built:Poke_Fan"),
+        ("id with a colon", f"{AID}:poke_fan:fan=a:b", "poke_fan", frozenset({"a:b"}), HELD),
+        ("id with an equals sign", f"{AID}:poke_fan:fan=a=b", "poke_fan", frozenset({"a=b"}), HELD),
         ("list= on a non-delete_list method", f"{AID}:poke_fan:list=L1", "poke_fan",
-         ListAudience("L1", frozenset({FAN}), True), LACKS),
-        ("another account", f"{OTHER}:poke_fan:fan={FAN}", "poke_fan", frozenset({FAN}), LACKS),
-        ("another method", f"{AID}:block_user:fan={FAN}", "poke_fan", frozenset({FAN}), LACKS),
-        ("another fan", f"{AID}:poke_fan:fan={FAN2}", "poke_fan", frozenset({FAN}), LACKS),
-        ("two fans", f"{AID}:poke_fan:fan={FAN}", "poke_fan", frozenset({FAN, FAN2}), LACKS),
-        ("empty audience", f"{AID}:poke_fan:fan={FAN}", "poke_fan", frozenset(), LACKS),
-        ("unknown audience", f"{AID}:poke_fan:fan={FAN}", "poke_fan", [FAN], LACKS),
+         ListAudience("L1", frozenset({FAN}), True), HELD),
+        ("another account", f"{OTHER}:poke_fan:fan={FAN}", "poke_fan", frozenset({FAN}), HELD),
+        ("another method", f"{AID}:block_user:fan={FAN}", "poke_fan", frozenset({FAN}), HELD),
+        ("another fan", f"{AID}:poke_fan:fan={FAN2}", "poke_fan", frozenset({FAN}), HELD),
+        ("two fans", f"{AID}:poke_fan:fan={FAN}", "poke_fan", frozenset({FAN, FAN2}), HELD),
+        ("empty audience", f"{AID}:poke_fan:fan={FAN}", "poke_fan", frozenset(), HELD),
+        ("unknown audience", f"{AID}:poke_fan:fan={FAN}", "poke_fan", [FAN], HELD),
         ("list read holds two fans", f"{AID}:poke_fan:fan={FAN}", "poke_fan",
-         ListAudience("L1", frozenset({FAN, FAN2}), True), LACKS),
+         ListAudience("L1", frozenset({FAN, FAN2}), True), HELD),
         ("list read holds only another fan", f"{AID}:poke_fan:fan={FAN}", "poke_fan",
-         ListAudience("L1", frozenset({FAN2}), True), LACKS),
+         ListAudience("L1", frozenset({FAN2}), True), HELD),
         ("incomplete list read", f"{AID}:poke_fan:fan={FAN}", "poke_fan",
-         ListAudience("L1", frozenset({FAN}), False), LACKS),
+         ListAudience("L1", frozenset({FAN}), False), HELD),
         ("truthy non-bool complete", f"{AID}:poke_fan:fan={FAN}", "poke_fan",
-         ListAudience("L1", frozenset({FAN}), "False"), LACKS),
+         ListAudience("L1", frozenset({FAN}), "False"), HELD),
         ("list read members as a list", f"{AID}:poke_fan:fan={FAN}", "poke_fan",
-         ListAudience("L1", [FAN], True), LACKS),
+         ListAudience("L1", [FAN], True), HELD),
         ("list read of exactly the fan", f" {AID}:poke_fan:fan={FAN} ", "poke_fan",
          ListAudience("L1", frozenset({FAN}), True), None),
         ("exact single fan", f"x:y:fan=z, {AID}:poke_fan:fan={FAN}", "poke_fan", frozenset({FAN}), None),
         ("list= wrong list id", f"{AID}:delete_list:list=L1,{AID}:poke_fan:fan={FAN}", "delete_list",
-         ListAudience("L2", frozenset({FAN}), True), "platform_lacks:delete_list"),
+         ListAudience("L2", frozenset({FAN}), True), "not_built:delete_list"),
         ("list= member outside granted fans", f"{AID}:delete_list:list=L1,{AID}:poke_fan:fan={FAN}",
-         "delete_list", ListAudience("L1", frozenset({FAN, FAN2}), True), "platform_lacks:delete_list"),
+         "delete_list", ListAudience("L1", frozenset({FAN, FAN2}), True), "not_built:delete_list"),
         ("list= fan granted on another account", f"{AID}:delete_list:list=L1,{OTHER}:poke_fan:fan={FAN}",
-         "delete_list", ListAudience("L1", frozenset({FAN}), True), "platform_lacks:delete_list"),
+         "delete_list", ListAudience("L1", frozenset({FAN}), True), "not_built:delete_list"),
         ("list= incomplete read", f"{AID}:delete_list:list=L1,{AID}:poke_fan:fan={FAN}", "delete_list",
-         ListAudience("L1", frozenset({FAN}), False), "platform_lacks:delete_list"),
+         ListAudience("L1", frozenset({FAN}), False), "not_built:delete_list"),
         ("list= members as a list", f"{AID}:delete_list:list=L1,{AID}:poke_fan:fan={FAN}", "delete_list",
-         ListAudience("L1", [FAN], True), "platform_lacks:delete_list"),
+         ListAudience("L1", [FAN], True), "not_built:delete_list"),
         ("list= on a fan-id audience", f"{AID}:delete_list:list=L1,{AID}:poke_fan:fan={FAN}", "delete_list",
-         frozenset({FAN}), "platform_lacks:delete_list"),
+         frozenset({FAN}), "not_built:delete_list"),
         ("fan= on delete_list", f"{AID}:delete_list:fan={FAN}", "delete_list",
-         frozenset({FAN}), "platform_lacks:delete_list"),
+         frozenset({FAN}), "not_built:delete_list"),
         ("list= members all granted", f"{AID}:delete_list:list=L1,{AID}:poke_fan:fan={FAN}", "delete_list",
          ListAudience("L1", frozenset({FAN}), True), None),
         ("list= on an empty Complete list", f"{AID}:delete_list:list=L1", "delete_list",
@@ -111,7 +111,7 @@ def case_unset_between_calls_takes_effect_without_restart():
     with _env(f"{AID}:poke_fan:fan={FAN}"):
         assert gate.live_check(AID, "poke_fan", frozenset({FAN})) is None
     with _env(None):
-        assert gate.live_check(AID, "poke_fan", frozenset({FAN})) == LACKS
+        assert gate.live_check(AID, "poke_fan", frozenset({FAN})) == HELD
         assert gate.live_check_targets(AID, "poke_fan") == frozenset()
         assert gate.live_check_methods(AID) == frozenset()
 
@@ -131,7 +131,7 @@ def case_targets_and_methods_agree_with_live_check():
                 audience = frozenset({t.fan_id}) if isinstance(t, FanTarget) else ListAudience(
                     t.list_id, frozenset({FAN}), True)
                 assert gate.live_check(AID, method, audience) is None, (method, t)
-            assert gate.live_check(AID, method, frozenset({"fan_x"})) == f"platform_lacks:{method}", method
+            assert gate.live_check(AID, method, frozenset({"fan_x"})) == f"not_built:{method}", method
 
 
 def case_an_inert_entry_warns_once():
@@ -224,14 +224,14 @@ async def _run(env: str | None) -> tuple[dict, dict[str, int], list[str]]:
 
 async def case_run_once_without_the_grant_persists_a_skipped_run_and_writes_nothing():
     result, delta, calls = await _run(f"{AID}:poke_fan:fan={FAN2}")
-    assert (result["status"], result["reason"]) == ("skipped", LACKS), result
+    assert (result["status"], result["reason"]) == ("skipped", HELD), result
     assert delta == {"automation_runs": 1}, delta
     assert REQUESTS == [] and calls == [], (REQUESTS, calls)
     with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as c:
         status, stats = c.execute("SELECT status, stats_json FROM automation_runs WHERE id=?",
                                   (result["run_id"],)).fetchone()
         job = c.execute("SELECT status FROM scheduled_jobs WHERE id=?", (result["job_id"],)).fetchone()[0]
-    assert (status, json.loads(stats)["reason"], job) == ("skipped", LACKS, "done"), (status, stats, job)
+    assert (status, json.loads(stats)["reason"], job) == ("skipped", HELD, "done"), (status, stats, job)
 
 
 async def case_run_once_with_the_exact_grant_proceeds():

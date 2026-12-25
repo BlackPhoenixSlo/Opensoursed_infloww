@@ -18,6 +18,7 @@ import { useLikeMessage } from "@/hooks/useLikeMessage";
 import { useTogglePinMessage } from "@/hooks/useTogglePinMessage";
 import { useChatPinned } from "@/hooks/useChatPinned";
 import { useAccountPlatform, useCan, useCapability } from "@/hooks/useCan";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { ofProfileQuery } from "@/hooks/useAccountAvatar";
 import { BELOW_LG, PHONE, useIsDesktop } from "@/hooks/useIsDesktop";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -38,7 +39,7 @@ import {
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { relay, shownThreadError, type OFChatItem, type OFMessage } from "@/lib/relay";
-import { fanIdFromParam, sameUserId, type FanId } from "@/lib/fanId";
+import { exactIds, fanIdFromParam, sameUserId, type FanId } from "@/lib/fanId";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { patchQueryData } from "@/lib/cacheWrite";
 import { scheduleDeferredNotify } from "@/lib/frameNotify";
@@ -255,7 +256,8 @@ export const ChatSurface = memo(function ChatSurface({
   const pinner = useTogglePinMessage(accountId, fanId);
   const unsender = useUnsendMessage(accountId, fanId);
 
-  const unsend = useUnsendChoice(unsender);
+  const platform = useAccountPlatform(accountId);
+  const unsend = useUnsendChoice(unsender, usePricePlatform(accountId));
 
   const { mutateAsync: createScript } = useCreateSavedReply(accountId);
   const handleSaveAsScript = useCallback(async (msg: OFMessage) => {
@@ -277,7 +279,7 @@ export const ChatSurface = memo(function ChatSurface({
 
     const candidates: Array<{
       message_id: string;
-      media_ids: number[];
+      media_ids: FanId[];
       price_cents: number;
       was_purchased: boolean | null;
       sent_at: string | null;
@@ -287,9 +289,7 @@ export const ChatSurface = memo(function ChatSurface({
       const mid = String(m.id ?? "");
       if (!/^\d+$/.test(mid) || /^0+$/.test(mid)) continue;
       if (!sameUserId(m.fromUser?.id, ownerUserId)) continue;
-      const mediaIds = (m.media ?? [])
-        .map((x) => (typeof x.id === "number" ? x.id : Number(x.id)))
-        .filter((n) => Number.isFinite(n) && n > 0);
+      const mediaIds = exactIds((m.media ?? []).map((x) => x.vaultMediaId ?? x.id));
       if (mediaIds.length === 0) continue;
       candidates.push({
         message_id: mid,
@@ -301,7 +301,9 @@ export const ChatSurface = memo(function ChatSurface({
       });
     }
     // Keyed by id + bought: a PPV the fan unlocks later is sent again so the backend flips its row.
-    const keyOf = (c: (typeof candidates)[number]) => `${c.message_id}:${c.was_purchased ? 1 : 0}`;
+    const vaultKeyed = new Set(messages.filter((m) => m.media?.some((x) => x.vaultMediaId)).map((m) => String(m.id)));
+    const keyOf = (c: (typeof candidates)[number]) =>
+      `${c.message_id}:${c.was_purchased ? 1 : 0}${vaultKeyed.has(c.message_id) ? ":v" : ""}`;
     const firstByKey = new Map<string, (typeof candidates)[number]>();
     for (const c of candidates) if (!firstByKey.has(keyOf(c))) firstByKey.set(keyOf(c), c);
     if (!firstByKey.size) return;
@@ -392,7 +394,7 @@ export const ChatSurface = memo(function ChatSurface({
 
   const preview = useMemo(() => chatPreview(liveChat?.lastMessage ? liveChat : chat), [liveChat, chat]);
 
-  const isOnlyFans = useAccountPlatform(accountId) === "onlyfans";
+  const isOnlyFans = platform === "onlyfans";
   const knownReadPointer = newestReadPointer(chat.lastReadMessageId, liveChat?.lastReadMessageId);
   const outgoing = useMemo(() => newestOutgoing(realMessages, ownerUserId), [realMessages, ownerUserId]);
   const lastReadByPeerId = useSeenPointerPoll(

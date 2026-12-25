@@ -77,7 +77,7 @@ def _org_filter(account_ids: frozenset[str] | None):
     return () if account_ids is None else (Transaction.account_id.in_(account_ids),)
 
 
-def _sharing_fan_ids(actor: frozenset[str] | None, platform: str | None) -> frozenset[str] | None:
+def _same_platform_accounts(actor: frozenset[str] | None, platform: str | None) -> frozenset[str] | None:
     if platform is None:
         return actor
     ids = accounts.account_ids() if actor is None else actor
@@ -362,7 +362,7 @@ async def _ppv_recent(s, account_id: str, fan_id: int, emp: int | None) -> dict[
 async def fan_insights(account_id: str, fan_id: int) -> dict[str, Any]:
     assert_account_owned(account_id)
     platform = platforms.for_account(account_id)
-    actor = _sharing_fan_ids(cell_mode.read_scope(require_actor_account_ids()), platform.key)
+    actor = _same_platform_accounts(cell_mode.read_scope(require_actor_account_ids()), platform.key)
     org = _org_filter(actor)
     emp = await automation_emp()
     async with get_session() as s:
@@ -381,7 +381,7 @@ async def fan_insights(account_id: str, fan_id: int) -> dict[str, Any]:
 @router.get("/admin/fan-insights/{fan_id}")
 async def fan_insights_part(fan_id: int, currency: str | None = None, total: int | None = None,
                             platform: str | None = None) -> dict[str, Any]:
-    actor = _sharing_fan_ids(cell_mode.read_scope(require_actor_account_ids()), platform)
+    actor = _same_platform_accounts(cell_mode.read_scope(require_actor_account_ids()), platform)
     async with get_session() as s:
         if total is not None:
             hist = (await _spend_hist(s, actor)).hist if currency == tx_rollup.USD else {}

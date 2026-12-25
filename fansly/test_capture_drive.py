@@ -268,6 +268,11 @@ def privacy_nav_table(fails):
                             ("fence open but dropped", [{**clean[0], "dropped": 1}], False)):
             got = drive.nav_refusal("https://privacy.com.br/chat/111", o)
             check((got is None) == ok, f"nav_refusal privacy chat at zero, {name}: {got!r}", fails)
+        for url, want in (("https://privacy.com.br/chat/111", "2 malformed unread.jsonl line(s): this session can't "
+                                                              "open threads; stop and start a new session"),
+                          ("https://privacy.com.br/myprivacy", None)):
+            got = drive.nav_refusal(url, [], 2)
+            check(got == want, f"nav_refusal privacy {url} with a malformed unread log: {got!r}", fails)
     print("nav_refusal: under the fail-closed site a chat at zero opens only while the click fence is open")
 
     reset_click = save_args("--reset-click", "button.close", "--reset-gone", ".cdk-overlay-pane")
@@ -342,23 +347,26 @@ def privacy_nav_table(fails):
 def reset_table(fails, obs, clear):
     rows = [
         ("reset key, tab moved under the root, one chat unread", ("--reset-key", "Escape"),
-         "https://privacy.com.br/chat/111", obs, False),
+         "https://privacy.com.br/chat/111", obs, "refused"),
         ("reset click, tab under the root, unread log turned nonzero", ("--reset-click", "button.close"),
-         "https://privacy.com.br/chat", clear + obs, False),
+         "https://privacy.com.br/chat", clear + obs, "refused"),
         ("reset key, tab under the root, no observation", ("--reset-key", "Escape"),
-         "https://privacy.com.br/chat", [], False),
+         "https://privacy.com.br/chat", [], "refused"),
         ("reset key, tab on encoded dot-dot-slash", ("--reset-key", "Escape"),
-         "https://privacy.com.br/chat/222/%2e%2e%2f%2e%2e", clear, False),
+         "https://privacy.com.br/chat/222/%2e%2e%2f%2e%2e", clear, "refused"),
         ("reset key, tab under the root, every chat at zero", ("--reset-key", "Escape"),
-         "https://privacy.com.br/chat/111", clear, True),
+         "https://privacy.com.br/chat/111", clear, None),
         ("reset click, tab under the root, every chat at zero", ("--reset-click", "button.close"),
-         "https://privacy.com.br/chat", clear, True),
+         "https://privacy.com.br/chat", clear, None),
         ("reset key, tab off the root, one chat unread", ("--reset-key", "Escape"),
-         "https://privacy.com.br/myprivacy", obs, True),
+         "https://privacy.com.br/myprivacy", obs, None),
+        ("reset key, tab under the root, newest unread line malformed", ("--reset-key", "Escape"),
+         "https://privacy.com.br/chat/111", clear + ['{"ts": 9, "groups": {"111": 3'],
+         "refused: reset 1 malformed unread.jsonl line(s): this session can't open threads; stop and start a new session"),
     ]
     for name, reset, href, o, want in rows:
         sdir = Path(tempfile.mkdtemp(dir=TMP.name))
-        (sdir / "unread.jsonl").write_text("".join(json.dumps(x) + "\n" for x in o))
+        (sdir / "unread.jsonl").write_text("".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in o))
 
         def routes(method, p, href=href):
             if method == "Runtime.evaluate":
@@ -375,9 +383,9 @@ def reset_table(fails, obs, clear):
                 contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             got = asyncio.run(drive.reset_state(ws, a, sdir))
         sent = [m["method"] for m in ws.sent if m["method"].startswith("Input.")]
-        check(got is want and bool(sent) is want, f"reset_state {name}: {got!r}, input sent {sent}", fails)
-        if not want:
-            check("refused" in err.getvalue(), f"reset_state {name}: no refusal printed {err.getvalue()!r}", fails)
+        check(got is (want is None) and bool(sent) is (want is None), f"reset_state {name}: {got!r}, input sent {sent}", fails)
+        if want:
+            check(want in err.getvalue(), f"reset_state {name}: {want!r} not printed {err.getvalue()!r}", fails)
     print("reset_state: a save's reset click or key rechecks the tab and the latest unread log right before input")
 
 
@@ -441,6 +449,9 @@ def save_table(fails):
          "chromewebdata"),
         ("redirect to another host", entry, "https://evil.example/x",
          {"url": "https://fansly.com/creator/stats/overview", "final_url": "https://evil.example/x"}, "evil.example"),
+        ("same-host redirect to an out route", entry, "https://fansly.com/explore/x",
+         {"url": "https://fansly.com/creator/stats/overview", "final_url": "https://fansly.com/explore/x"},
+         "/explore"),
     ]
     for name, e, tab, last, want in rows:
         got = drive.save_allowed(e, tab, last)
@@ -461,11 +472,26 @@ def save_table(fails):
             patch.object(drive, "load_plan", return_value=drive.load_plan(sites.FANVUE.plan_path)):
         state = drive._plan_entry("messages/thread/state-menu", make_root())
         check(drive.save_allowed(state, inbox, None) is not None, "Fanvue thread state requires a thread too", fails)
+    home = {"id": "home", "kind": "page", "url": "/home"}
+    for site in (sites.FANSLY, sites.FANVUE):
+        web = site.web_origin
+        for path, last, want in (
+                ("/login", "/login", "/login"),
+                ("/Login/", "/Login/", "/login"),
+                ("/signin", "/signin", "/signin"),
+                ("/login?next=/home", None, "/login"),
+                ("/home", "/home", None),
+                ("/home/", "/home/", None)):
+            nav = last and {"url": web + "/home", "final_url": web + last}
+            with patch.object(drive.gate, "SITE", site), patch.object(mirror, "WEB_ORIGIN", web):
+                got = drive.save_allowed(home, web + path, nav)
+            check(got is None if want is None else got is not None and want in got,
+                  f"{site.key} save of /home on {path}, last nav {last}: {got!r}", fails)
     check(drive.theme_refusal("light") is None, "light theme allowed", fails)
     for theme in ("dark", "unknown", ""):
         got = drive.theme_refusal(theme)
         check(got is not None and "light" in got, f"theme {theme!r} refused: {got!r}", fails)
-    print("save_allowed: plan id, URL template, recorded redirect, theme")
+    print("save_allowed: plan id, URL template, recorded redirect, never an out route, theme")
 
 
 def key_table(fails):
@@ -520,6 +546,15 @@ def asset_table(fails):
 
 SNAP = {"html": "<html></html>", "theme": "light", "bundle_hash": "abc", "canvases": 2, "shadow_roots": 1,
         "iframes": 3}
+
+
+def transfer_replies(snap: dict, href: str = "https://fansly.com/home") -> dict:
+    data = snap["html"].encode()
+    head = {k: v for k, v in snap.items() if k != "html"} | {"length": len(data), "href": href,
+                                                             "sha256": hashlib.sha256(data).hexdigest()}
+    return {drive.SAVE_HEAD_JS: head, drive.CLEAR_JS: True,
+            **{drive.slice_js(o): {"offset": o, "data": base64.b64encode(data[o:o + drive.SLICE_BYTES]).decode()}
+               for o in range(0, len(data), drive.SLICE_BYTES)}}
 
 
 def save_args(*extra):
@@ -613,6 +648,132 @@ FA_CSS = "https://assets.fansly.com/fonts/fontawesome-pro-plus-7.2/css/all.min.c
 FA_FONTS = "https://assets.fansly.com/fonts/fontawesome-pro-plus-7.2/webfonts/"
 
 
+def transfer_table(fails):
+    data = "<html>naïve 😀 page</html>".encode()
+    digest = hashlib.sha256(data).hexdigest()
+    head = {"length": len(data), "sha256": digest}
+
+    def sl(o, b):
+        return {"offset": o, "data": base64.b64encode(b).decode()}
+    good = [sl(0, data[:7]), sl(7, data[7:14]), sl(14, data[14:])]
+    check(drive.reassemble(head, good) == data.decode(), "ordered slices reassemble to the page's bytes", fails)
+    check(drive.reassemble({"length": 0, "sha256": hashlib.sha256(b"").hexdigest()}, []) == "", "empty", fails)
+    rows = [
+        ("short", head, good[:2], "read 14 of"),
+        ("reordered", head, [good[1], good[0], good[2]], "out of order"),
+        ("reordered, offsets relabelled", head,
+         [sl(0, data[7:14]), sl(7, data[:7]), good[2]], "sha256"),
+        ("hash mismatch", head | {"sha256": "0" * 64}, good, "sha256"),
+        ("corrupted byte", head, [good[0], sl(7, b"X" + data[8:14]), good[2]], "sha256"),
+        ("one byte over", head, [*good, sl(len(data), b"x")], "read"),
+        ("slice read failed", head, [good[0], {"error": "gone"}, good[2]], "out of order"),
+        ("slice not base64", head, [good[0], {"offset": 7, "data": "**"}, good[2]], "base64"),
+        ("no length", {"sha256": digest}, good, "length"),
+        ("bool length", {"length": True, "sha256": digest}, good, "length"),
+        ("no sha256", {"length": len(data)}, good, "sha256"),
+        ("not utf-8", {"length": 2, "sha256": hashlib.sha256(b"\xff\xfe").hexdigest()}, [sl(0, b"\xff\xfe")],
+         "UTF-8"),
+    ]
+    for name, h, slices, want in rows:
+        try:
+            drive.reassemble(h, slices)
+            got = None
+        except drive.TransferRefused as e:
+            got = str(e)
+        check(got is not None and want in got, f"reassemble {name}: {got!r} lacks {want!r}", fails)
+
+    entry = {"id": "home", "kind": "page", "url": "/home"}
+    html = "<html><body>" + "x" * 40 + "</body></html>"
+    png = base64.b64encode(b"png").decode()
+
+    def run(tamper):
+        root = make_root()
+        with patch.object(drive, "SLICE_BYTES", 16):
+            replies = transfer_replies(SNAP | {"html": html, "assets": []})
+            tamper(replies)
+
+            def routes(method, p):
+                if method == "Runtime.evaluate":
+                    e = p["expression"]
+                    value = "https://fansly.com/home" if e == "location.href" else replies.get(e, True)
+                    return {"result": {"value": value}}
+                if method == "DOM.getDocument":
+                    return {"root": {}}
+                if method == "Page.captureScreenshot":
+                    return {"data": png}
+                return {}
+            ws = FakeCDP(routes)
+            a = drive._verb_args("save", ["home", "--state", "page", "--opener", "-", "--settled", "main",
+                                          "--no-settle"])
+            err = io.StringIO()
+            with patch.object(drive, "_plan_entry", lambda i, r: entry), contextlib.redirect_stderr(err), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                rc = asyncio.run(drive.cmd_save(ws, a, root, "s1"))
+        exprs = [m["params"]["expression"] for m in ws.sent if m["method"] == "Runtime.evaluate"]
+        return rc, root, err.getvalue(), exprs
+
+    rc, root, err, exprs = run(lambda r: None)
+    slices = [e for e in exprs if e.startswith(drive.slice_js(0)[:20])]
+    check(rc == 0 and (root / "pages" / "home.html").read_text() == html and len(slices) == 5
+          and exprs.index(drive.SAVE_HEAD_JS) < exprs.index(slices[0])
+          and exprs[exprs.index(slices[-1]) + 1] == drive.CLEAR_JS
+          and slices == [drive.slice_js(o, 16) for o in range(0, 66, 16)],
+          f"sliced save writes the reassembled page: {rc} {err!r} {len(slices)}", fails)
+
+    def short(r):
+        del r[drive.slice_js(48, 16)]
+
+    def swap(r):
+        a, b = drive.slice_js(0, 16), drive.slice_js(16, 16)
+        r[a], r[b] = {**r[b], "offset": 0}, {**r[a], "offset": 16}
+
+    def wrong_hash(r):
+        r[drive.SAVE_HEAD_JS] = r[drive.SAVE_HEAD_JS] | {"sha256": "f" * 64}
+    for name, tamper in (("short", short), ("reordered", swap), ("hash mismatch", wrong_hash)):
+        rc, root, err, exprs = run(tamper)
+        check(rc == 2 and "nothing written" in err and not (root / "pages").exists() and exprs[-1] == drive.CLEAR_JS,
+              f"sliced save {name} is refused and writes nothing: {rc} {err!r}", fails)
+    print("save transfer: ordered slices after an in-page length and sha256; a short, reordered or "
+          "mismatched read writes nothing")
+
+
+def save_url_recheck(fails):
+    entry = {"id": "home", "kind": "page", "url": "/home"}
+    home, login = "https://fansly.com/home", "https://fansly.com/login"
+
+    def run(snap_href, hrefs):
+        root = make_root()
+        replies = transfer_replies(SNAP | {"assets": []}, href=snap_href)
+        seq = iter(hrefs)
+
+        def routes(method, p):
+            if method == "Runtime.evaluate":
+                e = p["expression"]
+                return {"result": {"value": next(seq) if e == "location.href" else replies.get(e, True)}}
+            if method == "DOM.getDocument":
+                return {"root": {}}
+            if method == "Page.captureScreenshot":
+                return {"data": base64.b64encode(b"png").decode()}
+            return {}
+        a = drive._verb_args("save", ["home", "--state", "page", "--opener", "-", "--settled", "main", "--no-settle"])
+        err = io.StringIO()
+        with patch.object(drive, "_plan_entry", lambda i, r: entry), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = asyncio.run(drive.cmd_save(FakeCDP(routes), a, root, "s1"))
+        return rc, root, err.getvalue()
+
+    rc, root, err = run(home, [home] * 3)
+    check(rc == 0 and (root / "pages" / "home.html").exists(), f"same URL throughout saves: {rc} {err!r}", fails)
+    for name, snap_href, hrefs in (
+            ("redirected to /login before the snapshot", login, [home, home, login]),
+            ("redirected to /login before the screenshot", home, [home, home, login]),
+            ("redirected away and back during the snapshot", login, [home, home, home])):
+        rc, root, err = run(snap_href, hrefs)
+        check(rc == 2 and "moved" in err and "nothing written" in err and not (root / "pages").exists(),
+              f"save {name} is refused and writes nothing: {rc} {err!r}", fails)
+    print("save: the URL read with the document and after the screenshot must be the checked URL")
+
+
 def font_url_table(fails):
     rows = [
         ("double quoted", 'src:url("../webfonts/a.woff2") format("woff2")', [FA_FONTS + "a.woff2"]),
@@ -622,7 +783,11 @@ def font_url_table(fails):
         ("protocol relative", "src:url(//assets.fansly.com/f/b.woff2)", ["https://assets.fansly.com/f/b.woff2"]),
         ("query kept, fragment dropped", "src:url(../webfonts/a.woff2?v=7#x)", [FA_FONTS + "a.woff2?v=7"]),
         ("upper case extension", "src:url(../webfonts/A.WOFF2)", [FA_FONTS + "A.WOFF2"]),
-        ("other formats dropped", "src:url(a.woff) format('woff'),url(a.ttf),url(a.eot?#iefix),url(a.svg#fa)", []),
+        ("woff, ttf, otf kept; eot and svg dropped",
+         "src:url(a.woff) format('woff'),url(a.ttf),url(a.eot?#iefix),url(a.svg#fa),url(b.OTF)",
+         [FA_CSS.rsplit("/", 1)[0] + "/" + f for f in ("a.woff", "a.ttf", "b.OTF")]),
+        ("root-relative ttf", "@font-face{src:url(/fonts/Inter.ttf) format('truetype')}",
+         ["https://assets.fansly.com/fonts/Inter.ttf"]),
         ("data uri ignored", "src:url(data:font/woff2;base64,AAAA) format('woff2')", []),
         ("quoted data uri ignored", 'src:url("data:font/woff2;base64,d09GMg==")', []),
         ("duplicates once", "src:url(../webfonts/a.woff2);src:url('../webfonts/a.woff2')", [FA_FONTS + "a.woff2"]),
@@ -633,7 +798,7 @@ def font_url_table(fails):
     for name, css, want in rows:
         got = drive.css_font_urls(css, FA_CSS)
         check(got == want, f"css_font_urls {name}: {got}", fails)
-    print("css_font_urls: url() refs resolved against the stylesheet, woff2 only, no data:")
+    print("css_font_urls: url() refs resolved against the stylesheet, woff2/woff/ttf/otf, no data:")
 
 
 class FakeCDP:
@@ -682,9 +847,12 @@ def assets_roundtrip(fails):
     (root / old_rel).parent.mkdir(parents=True)
     (root / old_rel).write_text("@font-face{src:url(fonts/old.woff2)}@font-face{src:url(fonts/have.woff2)}")
     have = "https://assets.fansly.com/old/fonts/have.woff2"
+    (root / drive.asset_file(have)).parent.mkdir(parents=True, exist_ok=True)
+    (root / drive.asset_file(have)).write_bytes(b"HAVE")
     for sid, passed in (("s0", True), ("sx", False)):
         (root / "sessions" / sid).mkdir(parents=True)
-        (root / "sessions" / sid / "audit.json").write_text(json.dumps({"session": sid, "passed": passed}))
+        (root / "sessions" / sid / "audit.json").write_text(
+            json.dumps({"session": sid, "site": "fansly", "passed": passed}))
     (root / drive.asset_file(FA_CSS)).parent.mkdir(parents=True, exist_ok=True)
     (root / drive.asset_file(FA_CSS)).write_text("failed-session bytes")
     (root / "assets.json").write_text(json.dumps([
@@ -701,8 +869,10 @@ def assets_roundtrip(fails):
     ]}}
     streams = {"s1": [{"data": base64.b64encode(b"wOF2").decode(), "base64Encoded": True, "eof": False},
                       {"data": "xyz", "eof": True}],
-               "s2": [{"data": base64.b64encode(b"OLD").decode(), "base64Encoded": True, "eof": True}]}
-    by_url = {FA_FONTS + "fa-solid-900.woff2": "s1", "https://assets.fansly.com/old/fonts/old.woff2": "s2"}
+               "s2": [{"data": base64.b64encode(b"OLD").decode(), "base64Encoded": True, "eof": True}],
+               "s4": [{"data": "TTF", "eof": True}]}
+    by_url = {FA_FONTS + "fa-solid-900.woff2": "s1", "https://assets.fansly.com/old/fonts/old.woff2": "s2",
+              FA_FONTS + "fa-solid-900.ttf": "s4"}
 
     def routes(method, p):
         if method == "Page.getResourceTree":
@@ -727,14 +897,14 @@ def assets_roundtrip(fails):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         rc = asyncio.run(drive.cmd_assets(ws, root, "s1"))
-    check(rc == 0, f"assets returns 0: {rc}", fails)
-    check(out.getvalue().strip() == "assets: 3 new, 6 total, 3 failed", f"assets summary: {out.getvalue()!r}", fails)
+    check(rc == 1, f"assets exits non-zero when a wanted asset failed: {rc}", fails)
+    check(out.getvalue().strip() == "assets: 4 new, 6 total, 3 failed", f"assets summary: {out.getvalue()!r}", fails)
     rows = json.loads((root / "assets.json").read_text())
     urls = [r["url"] for r in rows]
-    check(urls == [old_css, have, FA_CSS, FA_CSS, "https://assets.fansly.com/old/fonts/old.woff2",
-                   FA_FONTS + "fa-solid-900.woff2"], f"assets rows: {urls}", fails)
-    check(all(r["session"] == "s1" and r["file"] == drive.asset_file(r["url"]) for r in rows[3:]),
-          f"new rows carry session and file: {rows[3:]}", fails)
+    check(urls == [old_css, have, FA_CSS, "https://assets.fansly.com/old/fonts/old.woff2",
+                   FA_FONTS + "fa-solid-900.woff2", FA_FONTS + "fa-solid-900.ttf"], f"assets rows: {urls}", fails)
+    check(all(r["session"] == "s1" and r["file"] == drive.asset_file(r["url"]) for r in rows[2:]),
+          f"new rows carry session and file: {rows[2:]}", fails)
     check((root / drive.asset_file(FA_CSS)).read_text() == fa,
           "a stylesheet first seen in a failed session is re-recorded and its bytes replaced", fails)
     check((root / drive.asset_file(FA_FONTS + "fa-solid-900.woff2")).read_bytes() == b"wOF2xyz",
@@ -743,17 +913,193 @@ def assets_roundtrip(fails):
           "font of a stylesheet already on disk fetched", fails)
     loads = [m["params"] for m in ws.sent if m["method"] == "Network.loadNetworkResource"]
     check([x["url"] for x in loads] == ["https://assets.fansly.com/old/fonts/old.woff2",
-                                        FA_FONTS + "fa-solid-900.woff2", FA_FONTS + "fa-gone.woff2",
-                                        FA_FONTS + "fa-404.woff2"],
-          f"fonts fetched: woff2 only, no user media, none already saved: {[x['url'] for x in loads]}", fails)
+                                        FA_FONTS + "fa-solid-900.woff2", FA_FONTS + "fa-solid-900.ttf",
+                                        FA_FONTS + "fa-gone.woff2", FA_FONTS + "fa-404.woff2"],
+          f"fonts fetched: no user media, none already saved: {[x['url'] for x in loads]}", fails)
     check(all(x["frameId"] == "F1" and x["options"] == {"disableCache": False, "includeCredentials": False}
               for x in loads), f"loadNetworkResource on the main frame without credentials: {loads}", fails)
     closed = [m["params"]["handle"] for m in ws.sent if m["method"] == "IO.close"]
-    check(closed == ["s2", "s1", "s3"], f"every stream closed: {closed}", fails)
+    check(closed == ["s2", "s1", "s4", "s3"], f"every stream closed: {closed}", fails)
     lines = err.getvalue().splitlines()
     check(len(lines) == 3 and "broken.css" in lines[0] and "ERR_FILE_NOT_FOUND" in lines[1] and "404" in lines[2],
           f"each failure printed: {lines}", fails)
-    print("assets: stylesheet fonts fetched over the network, failures counted")
+    clean = Path(tempfile.mkdtemp(dir=TMP.name))
+    one = {"frameTree": {"frame": {"id": "F1"}, "resources": [
+        {"url": "https://assets.fansly.com/ok.css", "type": "Stylesheet", "mimeType": "text/css"}]}}
+    ws = FakeCDP(lambda method, p: one if method == "Page.getResourceTree" else {"content": "a{}"})
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc = asyncio.run(drive.cmd_assets(ws, clean, "s1"))
+    check(rc == 0, f"assets with no failure exits 0: {rc}", fails)
+    late = Path(tempfile.mkdtemp(dir=TMP.name))
+    font = FA_FONTS + "late.woff2"
+    two = {"frameTree": {"frame": {"id": "F1"}, "resources": [
+        {"url": font, "type": "Font", "mimeType": "font/woff2"},
+        {"url": FA_CSS, "type": "Stylesheet", "mimeType": "text/css"}]}}
+
+    def late_routes(method, p):
+        if method == "Page.getResourceTree":
+            return two
+        if method == "Page.getResourceContent":
+            return ({"content": "@font-face{src:url(../webfonts/late.woff2)}"} if p["url"] == FA_CSS else
+                    {"error": {"code": -32000, "message": "No resource with given URL found"}})
+        if method == "Network.loadNetworkResource":
+            return {"resource": {"success": True, "httpStatusCode": 200, "stream": "l"}}
+        return {"data": "LATE", "eof": True} if method == "IO.read" else {}
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = asyncio.run(drive.cmd_assets(FakeCDP(late_routes), late, "s1"))
+    check(rc == 0 and out.getvalue().strip() == "assets: 2 new, 2 total, 0 failed" and not err.getvalue()
+          and (late / drive.asset_file(font)).read_bytes() == b"LATE",
+          f"a font the tree could not give but its stylesheet's fetch did is no failure: {rc} {out.getvalue()!r}",
+          fails)
+    print("assets: stylesheet fonts fetched over the network, failures counted and exit non-zero")
+
+
+def assets_failures(fails):
+    root = make_root()
+    base = "https://assets.fansly.com/f/"
+    secret, sig = "test-only-1234567890abcdef", "sigvalue0123456789abcdef"
+    css = "https://assets.fansly.com/f/site.css"
+    gone = base + "gone.woff2"
+    (root / "sessions" / "s1" / "audit.json").write_text(json.dumps({"session": "s1", "site": "fansly", "passed": True}))
+    (root / "assets.json").write_text(json.dumps([{"url": gone, "file": drive.asset_file(gone), "session": "s1"}]))
+    sheet = (f"@font-face{{src:url(gone.woff2)}}@font-face{{src:url(empty.woff2)}}"
+             f"@font-face{{src:url(tok.ttf?token={secret}&sig={sig})}}")
+    tree = {"frameTree": {"frame": {"id": "F1"}, "resources": [
+        {"url": css, "type": "Stylesheet", "mimeType": "text/css"},
+        {"url": base + "failed.ttf", "type": "Font", "mimeType": "font/ttf", "failed": True},
+        {"url": base + "canceled.woff2", "type": "Font", "mimeType": "font/woff2", "canceled": True},
+        {"url": base + "zero.otf", "type": "Font", "mimeType": "font/otf"},
+        {"url": base + f"err.woff?sig={sig}", "type": "Font", "mimeType": "font/woff"},
+    ]}}
+    streams = {"g": [{"data": "GONE", "eof": True}], "e": [{"data": "", "eof": True}]}
+
+    def routes(method, p):
+        if method == "Page.getResourceTree":
+            return tree
+        if method == "Page.getResourceContent":
+            if p["url"] == css:
+                return {"content": sheet}
+            if p["url"].startswith(base + "err.woff"):
+                return {"error": {"code": -32000, "message": f"failed {p['url']} Bearer {secret}"}}
+            return {"content": "", "base64Encoded": True}
+        if method == "Network.loadNetworkResource":
+            if p["url"] == gone:
+                return {"resource": {"success": True, "httpStatusCode": 200, "stream": "g"}}
+            if p["url"] == base + "empty.woff2":
+                return {"resource": {"success": True, "httpStatusCode": 200, "stream": "e"}}
+            return {"resource": {"success": True, "httpStatusCode": 403}}
+        if method == "IO.read":
+            return streams[p["handle"]].pop(0)
+        return {}
+
+    ws = FakeCDP(routes)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = asyncio.run(drive.cmd_assets(ws, root, "s1"))
+    rows = [r["url"] for r in json.loads((root / "assets.json").read_text())]
+    check(rc == 1 and out.getvalue().strip() == "assets: 2 new, 2 total, 6 failed",
+          f"failed, canceled, empty and erroring fonts fail the step: {rc} {out.getvalue()!r}", fails)
+    check(rows == [css, gone] and (root / drive.asset_file(gone)).read_bytes() == b"GONE",
+          f"an indexed font missing on disk is fetched again, its stale row replaced; no empty font kept: {rows}",
+          fails)
+    for name in ("failed.ttf", "canceled.woff2", "zero.otf", "empty.woff2"):
+        check(not (root / drive.asset_file(base + name)).exists(), f"{name} not written", fails)
+    asked = [m["params"]["url"] for m in ws.sent if m["method"] == "Page.getResourceContent"]
+    check(base + "failed.ttf" not in asked and base + "canceled.woff2" not in asked,
+          f"a failed or canceled resource is not read: {asked}", fails)
+    log = err.getvalue()
+    check(len(log.splitlines()) == 6 and secret not in log and sig not in log and "tok.ttf" in log
+          and "err.woff" in log, f"failure lines name the file, never a query value or token: {log!r}", fails)
+    check(drive.log_url(f"https://u:pw@a.example/x.ttf?token={secret}#f") == "https://a.example/x.ttf?{query}",
+          f"log_url drops credentials, query and fragment: {drive.log_url('https://u:pw@a.example/x.ttf?q=1')}", fails)
+    print("assets: failed, canceled or empty fonts fail; a missing indexed file is refetched; logs carry no query")
+
+
+def assets_stale_and_cached(fails):
+    root = make_root()
+    base = "https://assets.fansly.com/f/"
+    a, c, z, e = base + "a.woff2", base + "c.woff2", base + "z.woff2", base + "e.css"
+    (root / "sessions" / "s0").mkdir()
+    (root / "sessions" / "s0" / "audit.json").write_text(json.dumps({"session": "s0", "site": "fansly", "passed": True}))
+    for url, data in ((c, b"CACHED"), (z, b"")):
+        (root / drive.asset_file(url)).parent.mkdir(parents=True, exist_ok=True)
+        (root / drive.asset_file(url)).write_bytes(data)
+    (root / "assets.json").write_text(json.dumps([{"url": u, "file": drive.asset_file(u), "session": "s0"}
+                                                  for u in (a, c, z)]))
+    tree = {"frameTree": {"frame": {"id": "F1"}, "resources": [
+        {"url": a, "type": "Font", "mimeType": "font/woff2"},
+        {"url": c, "type": "Font", "mimeType": "font/woff2", "failed": True},
+        {"url": z, "type": "Font", "mimeType": "font/woff2"},
+        {"url": e, "type": "Stylesheet", "mimeType": "text/css"}]}}
+    content = {a: "A", z: "Z", e: ""}
+
+    def routes(method, p):
+        return tree if method == "Page.getResourceTree" else {"content": content[p["url"]]}
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = asyncio.run(drive.cmd_assets(FakeCDP(routes), root, "s2"))
+    rows = [(r["url"], r["session"]) for r in json.loads((root / "assets.json").read_text())]
+    check(rc == 1 and out.getvalue().strip() == "assets: 2 new, 3 total, 1 failed" and "c.woff2" not in err.getvalue()
+          and "e.css" in err.getvalue(),
+          f"an empty stylesheet fails the step; a cached font cancelled in this page does not: {rc} "
+          f"{out.getvalue()!r} {err.getvalue()!r}", fails)
+    check(rows == [(c, "s0"), (a, "s2"), (z, "s2")] and (root / drive.asset_file(z)).read_bytes() == b"Z"
+          and not (root / drive.asset_file(e)).exists(),
+          f"a refetched or zero-byte cached asset replaces its stale row; no empty stylesheet kept: {rows}", fails)
+    (root / "sessions" / "s2").mkdir(exist_ok=True)
+    (root / "sessions" / "s2" / "audit.json").write_text(
+        json.dumps({"session": "s2", "site": "fansly", "passed": False}))
+    got = [x["url"] for x in mirror.build_manifest(root, GOOD_PLAN, mirror.read_audits(root))["assets"]]
+    check(got == [c], f"bytes refetched in a failed session never pass as a passed session's asset: {got}", fails)
+    print("assets: refetch replaces stale provenance; cached failed, zero-byte or empty assets never pass")
+
+
+def log_redaction_table(fails):
+    handle, uuid = "testcreator", "3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b"
+    ids = [{"role": "creator", "username": handle, "displayName": "T", "accountId": uuid.upper()}]
+    fv = sites.FANVUE.web_origin
+    for name, url, want in (
+            ("bare encoded query key", fv + "/home?%40testcreator%0aevil%3dvalue", fv + "/home?{other:23}=*"),
+            ("known username as query key", fv + "/home?testcreator=1&tab=x", fv + "/home?tab=*&{username}=*"),
+            ("known UUID account id in the path", fv + f"/messages/creator/{uuid}", fv + "/messages/creator/{id}"),
+            ("/@handle and userinfo", fv.replace("://", "://u:pw@") + "/@testcreator", fv + "/@{username}"),
+            ("not a web url", "about:blank", "about:blank")):
+        got = drive.nav_line(url, ids)
+        check(got == want and "\n" not in got, f"nav_line {name}: {got!r} != {want!r}", fails)
+    for url, want in (("https://static.fanvue.com/@testcreator/logo.svg?sig=abc", "https://static.fanvue.com/@{username}/logo.svg?{query}"),
+                      (f"https://static.fanvue.com/u/{uuid}/a.css", "https://static.fanvue.com/u/{id}/a.css"),
+                      ("https://static.fanvue.com/testcreator/a.css", "https://static.fanvue.com/{username}/a.css")):
+        got = drive.log_url(url, ids)
+        check(got == want, f"log_url {url}: {got!r} != {want!r}", fails)
+    err = drive.log_error(RuntimeError("failed https://static.fanvue.com/@testcreator/x.woff2?sig=1"), ids)
+    check(handle not in err and "sig=1" not in err, f"log_error redacts embedded URLs: {err!r}", fails)
+
+    root = make_root()
+    (root / "sessions" / "s1" / "identities.json").write_text(json.dumps(ids))
+    plan = [{"id": "profile", "kind": "page", "url": "/@{username}"}]
+    with patch.object(drive.gate, "SITE", sites.FANVUE), patch.object(mirror, "WEB_ORIGIN", fv), \
+            patch.object(drive, "load_plan", return_value=plan):
+        entry = drive._plan_entry("profile", root)
+        for name, tab in (("redirected to /login", fv + "/login"),
+                          ("wrong page under the handle", fv + "/@testcreator/posts"),
+                          ("wrong page at a known id", fv + f"/messages/{uuid}"),
+                          ("other origin with userinfo", "https://u:secretpw@evil.example/@testcreator")):
+            got = drive.save_allowed(entry, tab, None, ids) or ""
+            check(got and handle not in got.lower() and uuid not in got.lower() and "secretpw" not in got
+                  and "/@{username}" in got, f"save refusal {name} names no identity: {got!r}", fails)
+        got = drive.nav_refusal("https://u:secretpw@evil.example/home", [])
+        check(got and "secretpw" not in got and "evil.example" in got, f"nav refusal drops userinfo: {got!r}", fails)
+
+        targets = [{"title": "testcreator | Fanvue", "url": fv + "/@testcreator?token=abc&u=testcreator"}]
+        out = io.StringIO()
+        with patch.object(drive, "page_targets", return_value=targets), patch.dict(os.environ, {"PORT": "9999"}), \
+                patch.object(sys, "argv", ["drive.py", "list", "--root", str(make_root(ports=False))]), \
+                patch.object(drive.store, "known_identities", return_value=ids), contextlib.redirect_stdout(out):
+            rc = asyncio.run(drive.main())
+        check(rc == 0 and handle not in out.getvalue() and "abc" not in out.getvalue() and "@{username}" in out.getvalue(),
+              f"list prints titles and URLs redacted: {rc} {out.getvalue()!r}", fails)
+    print("rig logs: nav, list, save refusals and asset errors print no handle, known id, query value or userinfo")
 
 
 CREATOR_HTML = ('<html><body><a href="/home">h</a><a href="https://fansly.com/settings/account">s</a>'
@@ -771,7 +1117,7 @@ class ManifestRoot:
             d = self.root / "sessions" / sid
             d.mkdir(parents=True)
             if passed is not None:
-                (d / "audit.json").write_text(json.dumps({"session": sid, "passed": passed}))
+                (d / "audit.json").write_text(json.dumps({"session": sid, "site": "fansly", "passed": passed}))
         ids = idents if idents is not None else [
             {"role": "creator", "username": USERNAME, "displayName": "Planted Creator", "accountId": 900000000000000001},
             {"role": "fan", "username": "plantedfan", "displayName": "Fan", "accountId": "123456789012345678"}]
@@ -785,8 +1131,9 @@ class ManifestRoot:
                 self.save(pid, st, url, html, "s1")
         if skipped:
             (self.root / "skipped.json").write_text(json.dumps([
-                {"id": "creator/coperformers/detail", "reason": "none on the account", "tried": ["a.coperf"]},
-                {"id": "home", "reason": "not optional", "tried": ["x"]}]))
+                {"id": "creator/coperformers/detail", "reason": "none on the account", "tried": ["a.coperf"],
+                 "session": "s1"},
+                {"id": "home", "reason": "not optional", "tried": ["x"], "session": "s1"}]))
         (self.root / "static" / "assets.fansly.com").mkdir(parents=True)
         (self.root / "static" / "assets.fansly.com" / "a.css").write_text("body{}")
         (self.root / "assets.json").write_text(json.dumps([
@@ -849,7 +1196,8 @@ def manifest_table(fails):
     check([a["url"] for a in m["assets"]] == ["https://assets.fansly.com/a.css"],
           f"a stylesheet seen only in a failed, unaudited or unnamed session is not an asset: {m['assets']}", fails)
 
-    good_skip = {"id": "creator/coperformers/detail", "reason": "none on the account", "tried": ["a.coperf"]}
+    good_skip = {"id": "creator/coperformers/detail", "reason": "none on the account", "tried": ["a.coperf"],
+                 "session": "s1"}
     for name, bad, error in (("empty reason", {"reason": ""}, "empty reason"),
                              ("blank reason", {"reason": "  "}, "empty reason"),
                              ("no reason key", {"reason": None}, "empty reason"),
@@ -870,6 +1218,14 @@ def manifest_table(fails):
               f"invalid_skips={m.get('invalid_skips')} missing={m['missing']}", fails)
     m = ManifestRoot().build()
     check(m["invalid_skips"] == [], f"a reasoned skip with a tried opener is not an error: {m['invalid_skips']}", fails)
+    for name, sid in (("a failed session", "s2"), ("an unaudited session", "s3"), ("no session", None)):
+        r = ManifestRoot(sessions={"s1": True, "s2": False, "s3": None})
+        (r.root / "skipped.json").write_text(json.dumps([{**good_skip, "session": sid}]))
+        m = r.build()
+        check(m["complete"] is False and m["skipped"] == [] and "creator/coperformers/detail" in m["missing"]
+              and m["invalid_skips"] == ["creator/coperformers/detail: skipped in a session that did not pass"],
+              f"a skip from {name} does not count: complete={m['complete']} skipped={m['skipped']} "
+              f"invalid={m['invalid_skips']}", fails)
 
     r = ManifestRoot()
     r.save("not-a-plan-id", "page", "https://fansly.com/x", "<html></html>", "s1")
@@ -940,6 +1296,51 @@ def manifest_table(fails):
     m = r.build()
     check(m["complete"] is False and m["identities"][0]["accountId"] == "",
           f"a different username replaces the identity instead of keeping the old id: {m['identities']}", fails)
+    check(m["identity_conflicts"] == 1, f"a different username is a conflict: {m['identity_conflicts']}", fails)
+    check(ManifestRoot().build()["identity_conflicts"] == 0, "one identity per role: no conflict", fails)
+    first = ManifestRoot()
+    idents = json.loads((first.root / "sessions" / "s1" / "identities.json").read_text())
+    for name, s2, want in (
+            ("two disagreeing creator identities",
+             [{"role": "creator", "username": "othercreator", "displayName": "O", "accountId": "777"}], 1),
+            ("two disagreeing fan identities",
+             [{"role": "fan", "username": "otherfan", "displayName": "F", "accountId": "778"}], 1),
+            ("both roles disagree",
+             [{"role": "creator", "username": "othercreator", "displayName": "O", "accountId": "777"},
+              {"role": "fan", "username": "otherfan", "displayName": "F", "accountId": "778"}], 2),
+            ("same creator, other display name, username case",
+             [{**idents[0], "displayName": "Renamed", "username": USERNAME.upper()}], 0),
+            ("same creator again", idents, 0)):
+        r = ManifestRoot(sessions={"s1": True, "s2": True})
+        (r.root / "sessions" / "s2" / "identities.json").write_text(json.dumps(s2))
+        m = r.build()
+        check(m["identity_conflicts"] == want and m["complete"] is (want == 0) and m["audit"]["passed"] is (want == 0),
+              f"{name}: identity_conflicts={m['identity_conflicts']} complete={m['complete']}", fails)
+    r = ManifestRoot(sessions={"s1": True, "s2": False})
+    (r.root / "sessions" / "s2" / "identities.json").write_text(json.dumps(
+        [{"role": "creator", "username": "othercreator", "displayName": "O", "accountId": "777"}]))
+    m = r.build()
+    check(m["identity_conflicts"] == 0 and m["complete"] is True,
+          f"a failed session's identity is no conflict: {m['identity_conflicts']}", fails)
+    a = {"role": "creator", "username": "creatora", "displayName": "A", "accountId": "abc"}
+    b = {"role": "creator", "username": "creatorb", "displayName": "B", "accountId": "777"}
+    fan = idents[1]
+    for name, seq, want in (
+            ("account ids differing only in case", [a, {**a, "accountId": "ABC"}], 1),
+            ("username case only", [a, {**a, "username": "CreatorA"}], 0),
+            ("A, B, A", [a, b, a], 1),
+            ("A, A, B", [a, a, b], 1),
+            ("A, B, C", [a, b, {**b, "username": "creatorc", "accountId": "778"}], 2),
+            ("(1,a), (1,b), (2,b): three distinct pairs", [{**a, "accountId": "1"}, {**b, "accountId": "1"},
+                                                          {**b, "accountId": "2"}], 2)):
+        r = ManifestRoot(sessions={f"s{n + 1}": True for n in range(len(seq))}, idents=[seq[0], fan])
+        for n, ident in enumerate(seq[1:], 2):
+            (r.root / "sessions" / f"s{n}" / "identities.json").write_text(json.dumps([ident]))
+        got = r.build()["identity_conflicts"]
+        check(got == want, f"{name}: identity_conflicts={got} != {want}", fails)
+    check(set(m) == {"audit", "bundle_hash", "theme", "complete", "identities", "identity_conflicts", "entries",
+                     "skipped", "invalid_skips", "unaudited", "not_in_plan", "assets", "missing", "uncovered_links"}
+          and isinstance(m["identity_conflicts"], int), f"identity_conflicts is additive: {sorted(m)}", fails)
     r = ManifestRoot()
     r.save("settings/account", "page", "https://fansly.com/settings/account", "<html></html>", "s1", bundle="def")
     check(r.build()["bundle_hash"] is None, "mixed bundle hashes leave bundle_hash null", fails)
@@ -951,6 +1352,12 @@ def manifest_table(fails):
     out = json.loads((r.root / "manifest.json").read_text()) if (r.root / "manifest.json").exists() else {}
     check(p.returncode == 0 and out.get("complete") is True and USERNAME not in p.stdout + p.stderr,
           f"gate.py manifest writes a complete manifest, prints no identity: {p.returncode} {p.stdout[-300:]}", fails)
+    for name, extra in (("no site", {}), ("other site", {"site": "fanvue"})):
+        r = ManifestRoot()
+        (r.root / "sessions" / "s1" / "audit.json").write_text(json.dumps({"session": "s1", "passed": True, **extra}))
+        m = r.build()
+        check(m["complete"] is False and not m["entries"] and m["audit"]["sessions"] == [{"id": "s1", "verdict": "re-audit: not audited under this site"}],
+              f"a passed audit.json with {name} never counts as passed: {m['complete']} {m['audit']}", fails)
     print("build_manifest: audited saves only, completeness rule, shape")
 
 
@@ -1036,12 +1443,13 @@ def settle_save(fails):
     def run(reads, *extra):
         root = make_root()
         seq = list(reads)
+        replies = transfer_replies(SNAP | {"assets": []})
 
         def routes(method, p):
             if method == "Runtime.evaluate":
                 e = p["expression"]
                 value = ("https://fansly.com/home" if e == "location.href" else True if e == drive.wait_js("main") else seq.pop(0) if e == drive.settle_js(sites.FANSLY.skeleton_selector) else
-                         SNAP | {"assets": []} if e == drive.SNAPSHOT_JS else None)
+                         replies.get(e))
                 return {"result": {"value": value}}
             if method == "DOM.getDocument":
                 return {"root": {}}
@@ -1057,7 +1465,7 @@ def settle_save(fails):
             rc = asyncio.run(drive.cmd_save(ws, a, root, "s1"))
             settle = drive.settle_js(sites.FANSLY.skeleton_selector)
         exprs = [m["params"]["expression"] for m in ws.sent if m["method"] == "Runtime.evaluate"]
-        return rc, root, err.getvalue(), exprs.count(settle), drive.SNAPSHOT_JS in exprs
+        return rc, root, err.getvalue(), exprs.count(settle), drive.SAVE_HEAD_JS in exprs
 
     quiet = {"net": 0, "skeletons": 0, "text_len": 4, "text_hash": 1}
     busy = {"net": 2, "skeletons": 0, "text_len": 4, "text_hash": 1}
@@ -1093,8 +1501,13 @@ def main(argv) -> int:
     asset_table(fails)
     save_roundtrip(fails)
     save_after_navigation(fails)
+    transfer_table(fails)
+    save_url_recheck(fails)
     font_url_table(fails)
     assets_roundtrip(fails)
+    assets_failures(fails)
+    assets_stale_and_cached(fails)
+    log_redaction_table(fails)
     manifest_table(fails)
     settle_table(fails)
     settle_save(fails)

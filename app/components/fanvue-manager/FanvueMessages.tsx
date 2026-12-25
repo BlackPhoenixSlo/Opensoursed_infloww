@@ -489,7 +489,7 @@ function Composer({ accountId, fanId, replyAt, me }: { accountId: string; fanId:
         </div>
       )}
       {outcome?.ok && <p role="status" className="text-[12px] text-ok">Sent</p>}
-      {outcome && !outcome.ok && <p role="alert" className="text-[12px] text-err">{sendRefusal(outcome.reason)}</p>}
+      {outcome && !outcome.ok && <p role="alert" className="text-[12px] text-err">{sendRefusal(outcome)}</p>}
       <div className="flex flex-wrap items-center gap-1.5">
         {copilot && <CopilotPicker accountId={accountId} fanId={fanId} onPick={setDraft} control={COPILOT} />}
         {suggest && StepAction && (

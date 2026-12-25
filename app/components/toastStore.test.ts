@@ -362,7 +362,7 @@ describe("dmArrival", () => {
     ["media only", { text: "", mediaCount: 2 }, "Sent you media", "Sent you media"],
     ["empty", {}, "Sent you a message", "Sent you a message"],
   ] as const)("%s", (_l, msg, text, historyText) => {
-    const a = dmArrival(target(msg), 9_000);
+    const a = dmArrival(target(msg), "onlyfans", 9_000);
     const user = { id: 5, name: "", username: "jim", avatar: "a.jpg" };
     expect(a).toEqual({
       id: "m100", accountId: "acc", typeKey: "message", rawType: "message",
@@ -383,7 +383,7 @@ describe("dmArrival: a tip", () => {
     ["no tipAmount: price", { price: 3 }, "Tipped you $3"],
     ["no amount", {}, "Sent you a tip"],
   ] as const)("%s", (_l, msg, text) => {
-    const a = dmArrival(target(msg), 9_000);
+    const a = dmArrival(target(msg), "onlyfans", 9_000);
     expect(a).toMatchObject({ id: "m100", typeKey: "tip", rawType: "tip", text, historyText: text });
     expect(a.href).toBe(notificationHref("acc", { id: 5, name: "Jim" }, { refresh: true }));
   });
@@ -401,7 +401,7 @@ describe("namedArrival: the name the chat list shows", () => {
   ] as const)("%s", (_l, cached, want) => {
     const qc = new QueryClient();
     if (cached) qc.setQueryData(ofUserNameKey("acc", 5), cached);
-    const a = namedArrival(qc, dmArrival(target, 9_000));
+    const a = namedArrival(qc, dmArrival(target, "onlyfans", 9_000));
     expect(a.user.name).toBe(want);
     expect(a.href).toBe(notificationHref("acc", { id: 5, name: want }));
   });
@@ -413,7 +413,7 @@ describe("namedArrival: the name the chat list shows", () => {
   ] as const)("ranks DM frame and cached fields consistently with Web Push (%s, %s)", (cached, fromUser, want) => {
     const qc = new QueryClient();
     qc.setQueryData(ofUserNameKey("acc", 5), { id: 5, ...cached });
-    const arrival = namedArrival(qc, dmArrival({ ...target, msg: { ...target.msg, fromUser } }));
+    const arrival = namedArrival(qc, dmArrival({ ...target, msg: { ...target.msg, fromUser } }, "onlyfans"));
     expect(arrival.user.name).toBe(want);
     expect(arrival.href).toBe(notificationHref("acc", { id: 5, name: want }));
   });
@@ -441,7 +441,7 @@ describe("cold Fansly / Privacy names come from the exact account's rows", () =>
   it("Fansly snowflake: the chat-list row's name, id kept as a string", () => {
     const qc = new QueryClient();
     qc.setQueryData(["chats", "all", "fansly-a"], chats([{ aid: "fansly-a", id: SNOW, name: "Snow Fan" }]));
-    const a = namedArrival(qc, dmArrival(dmFrom("fansly-a", SNOW), 9_000));
+    const a = namedArrival(qc, dmArrival(dmFrom("fansly-a", SNOW), "fansly", 9_000));
     expect(a.user).toMatchObject({ id: SNOW, name: "Snow Fan" });
     expect(a.href).toContain(`/${SNOW}?`);
   });
@@ -449,7 +449,7 @@ describe("cold Fansly / Privacy names come from the exact account's rows", () =>
   it("Privacy: the fan row merged under the numeric id names the string-id frame", () => {
     const qc = new QueryClient();
     qc.setQueryData(ofUserNameKey("priv-a", 10000001), { id: 10000001, name: "Joao" });
-    expect(namedArrival(qc, dmArrival(dmFrom("priv-a", "10000001"), 9_000)).user.name).toBe("Joao");
+    expect(namedArrival(qc, dmArrival(dmFrom("priv-a", "10000001"), "privacy", 9_000)).user.name).toBe("Joao");
   });
 
   it("same fan id on two accounts: each gets its own name", () => {
@@ -458,10 +458,10 @@ describe("cold Fansly / Privacy names come from the exact account's rows", () =>
       { aid: "a", id: SNOW, name: "On A" }, { aid: "b", id: SNOW, name: "On B" },
     ]));
     qc.setQueryData(ofUserNameKey("b", 10000001), { id: 10000001, name: "Priv B" });
-    expect(namedArrival(qc, dmArrival(dmFrom("a", SNOW))).user.name).toBe("On A");
-    expect(namedArrival(qc, dmArrival(dmFrom("b", SNOW))).user.name).toBe("On B");
-    expect(namedArrival(qc, dmArrival(dmFrom("a", "10000001"))).user.name).toBeUndefined();
-    expect(namedArrival(qc, dmArrival(dmFrom("b", "10000001"))).user.name).toBe("Priv B");
+    expect(namedArrival(qc, dmArrival(dmFrom("a", SNOW), "fansly")).user.name).toBe("On A");
+    expect(namedArrival(qc, dmArrival(dmFrom("b", SNOW), "fansly")).user.name).toBe("On B");
+    expect(namedArrival(qc, dmArrival(dmFrom("a", "10000001"), "fansly")).user.name).toBeUndefined();
+    expect(namedArrival(qc, dmArrival(dmFrom("b", "10000001"), "fansly")).user.name).toBe("Priv B");
   });
 
   it("a fan row landing after the toast names that account's card only", async () => {
@@ -469,7 +469,7 @@ describe("cold Fansly / Privacy names come from the exact account's rows", () =>
     const off = nameLateToasts(qc);
     const now = Date.now();
     for (const aid of ["priv-a", "priv-b"]) {
-      const a = namedArrival(qc, dmArrival(dmFrom(aid, "10000001"), now));
+      const a = namedArrival(qc, dmArrival(dmFrom(aid, "10000001"), "privacy", now));
       pushToast(toast(aid, a.id, { user: a.user, href: a.href, expiresAt: now + TOAST_TTL_MS }));
     }
     const { result } = renderHook(() => useToastStack());
@@ -488,7 +488,7 @@ describe("cold Fansly / Privacy names come from the exact account's rows", () =>
 describe("purchaseArrival", () => {
   it("uses the buyer's event name before cached OF names but after Creator labels", () => {
     const qc = new QueryClient();
-    const a = purchaseArrival("acc", { notif_id: "777", fan_id: 9, name: "Fresh name" }, 1);
+    const a = purchaseArrival("acc", { notif_id: "777", fan_id: 9, name: "Fresh name" }, "onlyfans", 1);
     qc.setQueryData(ofUserNameKey("acc", 9), { id: 9, name: "Stale name" });
     expect(namedArrival(qc, a).user.name).toBe("Fresh name");
     qc.setQueryData(ofUserNameKey("acc", 9), { id: 9, name: "Stale name", customNickname: "CRM" });
@@ -504,7 +504,7 @@ describe("purchaseArrival", () => {
   ] as const)("%s", (_l, extra, cached, name, text) => {
     const qc = new QueryClient();
     if (cached) qc.setQueryData(ofUserNameKey("acc", 9), cached);
-    const a = namedArrival(qc, purchaseArrival("acc", { notif_id: "777", fan_id: 9, created_at: "2026-10-31T00:00:00+00:00", ...extra }, 1));
+    const a = namedArrival(qc, purchaseArrival("acc", { notif_id: "777", fan_id: 9, created_at: "2026-10-31T00:00:00+00:00", ...extra }, "onlyfans", 1));
     expect(a).toMatchObject({
       id: "777", accountId: "acc", typeKey: "purchases", rawType: "purchases", text,
       user: { id: 9, name, username: cached?.username }, createdMs: Date.parse("2026-10-31T00:00:00Z"),
@@ -519,7 +519,7 @@ describe("arrival clock: relay time, not the PC's", () => {
 
   it.each([
     ["toast, no createdAt", () => toastArrival("acc", { id: 1, type: "purchases", text: "t" })!],
-    ["sale, no created_at", () => purchaseArrival("acc", { notif_id: "7", fan_id: 9 })],
+    ["sale, no created_at", () => purchaseArrival("acc", { notif_id: "7", fan_id: 9 }, "onlyfans")],
   ] as const)("PC clock 10 min fast, %s: the sale sound still plays", (_l, make) => {
     setRelayOffset(10 * 60_000);
     const a = make();
@@ -621,7 +621,7 @@ describe("windows on one stream, only the focused one also fed the Web Push", ()
   const T = Date.parse("2026-12-12T10:00:00Z");
   const fresh = async (): Promise<Store> => { vi.resetModules(); return import("./toastStore"); };
   const chatFrame = (s: Store) => s.dmArrival({ accountId: "w", fanId: 5, fromId: 5,
-    msg: { id: 5700, isTip: true, price: 0, tipAmount: 10, createdAt: new Date(T).toISOString(), fromUser: { id: 5, name: "Jim" } } });
+    msg: { id: 5700, isTip: true, price: 0, tipAmount: 10, createdAt: new Date(T).toISOString(), fromUser: { id: 5, name: "Jim" } } }, "onlyfans");
   const toastFrame = (s: Store) => s.toastArrival("w", { id: 8700, type: "tip", text: 'sent you a <a href="https://onlyfans.com/my/chats/chat/5/">$10.00 tip</a>', data: { relatedUser: { id: 5, name: "Jim" } } }, T)!;
   const pushRaw = { v: 1, tag: "w:8700", title: "Jim", body: "Tipped you $10", type: "tip", account_id: "w", href: "/messages-pro/w/5?refresh=media&fanTab=Jim" };
   type Step = "chat" | "toasts" | "push";

@@ -23,9 +23,17 @@ function setTheme(doc: Document, dark: boolean) {
   for (const r of shadowRoots(doc)) for (const el of new Set([...r.children, ...r.querySelectorAll(APP_WC)])) el.classList.toggle(DARK, dark);
 }
 
+function endChatSkeleton(doc: Document) {
+  for (const r of shadowRoots(doc)) for (const el of r.querySelectorAll(".vac-rooms-container > .skeleton-wrapper")) {
+    el.className = "vac-list-empty";
+    el.textContent = "Chats are in Messages Pro.";
+  }
+}
+
 export function preparePrivacyDoc(doc: Document, args: MirrorDocArgs<Pick<OfMe, "username" | "name">>): void {
   if (!doc.documentElement) return;
   setTheme(doc, args.dark);
+  endChatSkeleton(doc);
   const username = args.me && str(args.me.username);
   const name = args.me && str(args.me.name);
   swapMirrorText(doc, [doc, ...shadowRoots(doc)], (t) => t.replace(PH_RE, (m, u?: string) => (u ? username : name) ?? m));

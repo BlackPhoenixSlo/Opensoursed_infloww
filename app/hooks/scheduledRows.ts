@@ -34,6 +34,7 @@ export function scheduledRows(resp: SchedulesResp, accountId: string): { rows: O
       text: typeof e.text === "string" ? e.text : "",
       scheduledDate: it.publishDateTime || (e.scheduledDate as string) || undefined,
       price: typeof e.price === "number" ? e.price : 0,
+      ...(typeof e.currency === "string" && { currency: e.currency }),
       lockedText: !!e.lockedText,
       mediaCount: typeof e.mediaCount === "number" ? e.mediaCount : 0,
       media: (e.media as OFScheduledMessage["media"]) ?? [],

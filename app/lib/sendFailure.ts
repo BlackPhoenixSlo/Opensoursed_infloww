@@ -1,10 +1,14 @@
+import { capForRefusal, lacksCapReason } from "@/lib/capabilityPresentation";
+import { exactIds, type FanId } from "@/lib/fanId";
+
 export interface SendFailure {
   reason?: string;
-  refusedMediaIds?: number[];
+  refusedMediaIds?: FanId[];
   uncertain?: true;
   paused?: true;
   updating?: true;
   consent?: true;
+  code?: string;
 }
 
 export const UNCERTAIN_REASON = "May have sent — check the chat before sending again";
@@ -17,16 +21,36 @@ export const notYetReason = (platform = "this platform") => `Not available on ${
 export const lacksReason = (platform = "This platform") => `${platform} doesn't support this`;
 export const NOT_YET_REASON = notYetReason();
 export const cellModeReason = (platform = "This platform") => `${platform} mass messages are off on this server for now. Ask the owner.`;
-export const isCellMode = (text: string | undefined): boolean => /(?:^|: )platform_lacks:[^:]+:cell_mode$/.test(text ?? "");
 export const UNREACHABLE_REASON = "Can't reach the platform right now.";
 export const TIMED_OUT_REASON = "The platform timed out.";
 const TRANSPORT_REASON = new Map<unknown, string>([
   ["network", UNREACHABLE_REASON], ["proxy_unreachable", UNREACHABLE_REASON], ["timeout", TIMED_OUT_REASON],
 ]);
 
+const SUFFIX_REFUSAL = /(?:^|: )platform_lacks:[^:]+:(cell_mode|list_gone|list_incomplete|audience_empty|audience_changed|audience_unknown|contact_guard:(\d+))$/;
+const SUFFIX_TEXT: Record<string, (platform?: string) => string> = {
+  cell_mode: (platform) => cellModeReason(platform),
+  list_gone: () => "That list no longer exists.",
+  list_incomplete: () => "Couldn't read the whole list. Nothing was sent. Try again.",
+  audience_empty: () => "No one is left on this list to send to. Nothing was sent.",
+  audience_changed: () => "The list changed while sending. Nothing went out. Try again.",
+  audience_unknown: () => "Can't tell who this scheduled mass reaches, so it can't be cancelled here.",
+};
+
+export function suffixReason(text: string | undefined, platform?: string): string | undefined {
+  const m = SUFFIX_REFUSAL.exec(text ?? "");
+  if (!m) return undefined;
+  if (!m[2]) return SUFFIX_TEXT[m[1]](platform);
+  const fans = m[2] === "1" ? "1 fan on this list" : `${m[2]} fans on this list`;
+  return `${fans} must be left out and ${platform ?? "this platform"} can't skip them. Nothing was sent.`;
+}
+
 export function plainReason(reason: string | undefined, status?: number, platform?: string): string | undefined {
-  if (isCellMode(reason)) return cellModeReason(platform);
-  if (reason?.startsWith("platform_lacks:")) return lacksReason(platform);
+  const suffix = suffixReason(reason, platform);
+  if (suffix) return suffix;
+  if (reason?.startsWith("platform_lacks:")) {
+    return capForRefusal(reason) === "media_files" ? lacksCapReason(platform ?? "This platform", "media_files") : lacksReason(platform);
+  }
   if (reason?.startsWith("not_built:") || (!reason && status === 501)) return notYetReason(platform);
   return reason ?? (status ? `HTTP ${status}` : undefined);
 }
@@ -47,13 +71,14 @@ export function parseSendFailure(body: unknown): SendFailure {
   }
   // `_proxy` truncates upstream_body at 2000 chars, so a very long OF error parses to nothing.
   const own = detail?.message;
+  const raw = detail?.upstream_body;
+  const code = typeof raw === "string" && /^[a-z][a-z0-9_]*$/.test(raw) ? { code: raw } : {};
   if (typeof own === "string" && own) {
-    return { reason: own, refusedMediaIds: numericIds(detail?.owned_media) };
+    return { reason: own, refusedMediaIds: mediaIds(detail?.owned_media), ...code };
   }
 
   const transport = TRANSPORT_REASON.get(detail?.upstream_status);
   if (transport) return { reason: transport };
-  const raw = detail?.upstream_body;
   if (typeof raw !== "string") return {};
   if (detail?.upstream_status === "send_window_expired") return { reason: raw };
   let parsed: unknown;
@@ -61,14 +86,14 @@ export function parseSendFailure(body: unknown): SendFailure {
     parsed = JSON.parse(raw);
   } catch {
     const text = raw.trim();
-    return typeof detail?.upstream_status === "number" && text && !/^[<{[]/.test(text) ? { reason: text } : {};
+    return typeof detail?.upstream_status === "number" && text && !/^[<{[]/.test(text) ? { reason: text, ...code } : {};
   }
   const error = (parsed as {
     error?: { message?: unknown; payload?: { removeFromInputMediaIds?: unknown } };
   })?.error;
   return {
     reason: typeof error?.message === "string" ? error.message : undefined,
-    refusedMediaIds: numericIds(error?.payload?.removeFromInputMediaIds),
+    refusedMediaIds: mediaIds(error?.payload?.removeFromInputMediaIds),
   };
 }
 
@@ -88,9 +113,9 @@ export function sendFailureMessage(error: unknown, surface: SendSurface = "chat"
   return parsed.reason ?? null;
 }
 
-function numericIds(raw: unknown): number[] | undefined {
+function mediaIds(raw: unknown): FanId[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  const ids = raw.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  const ids = exactIds(raw);
   return ids.length ? ids : undefined;
 }
 

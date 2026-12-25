@@ -26,9 +26,10 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -75,6 +76,9 @@ DELIVERIES = frozenset({"/message", "/message/broadcast", "/post"})
 class FanslyAPIError(Exception):
     """Non-2xx, or a 200 whose envelope says success:false."""
 
+    of_client: Any = None
+    session_refused = False
+
     def __init__(self, message: str, response: requests.Response | None = None) -> None:
         super().__init__(message)
         self.response = response
@@ -91,6 +95,42 @@ class _FanslyHTTPSession(requests.Session):
     def close(self) -> None:
         self._retired = True
         super().close()
+
+
+class _Confirm:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.thread: int | None = None
+        self.done_at = float("-inf")
+        self.refused = False
+
+
+def session_refused(client: Any, sent_at: float | None = None) -> bool:
+    state = vars(client).setdefault("_confirm", _Confirm())
+    if state.thread == threading.get_ident():
+        return False
+    with state.lock:
+        if sent_at is not None and state.done_at >= sent_at:
+            return state.refused
+        state.thread = threading.get_ident()
+        try:
+            client.me()
+            state.refused = False
+        except Exception as e:
+            state.refused = isinstance(e, FanslyAPIError) and _auth_refused(e.response)
+        finally:
+            state.thread, state.done_at = None, time.monotonic()
+        return state.refused
+
+
+def _auth_refused(response: requests.Response | None) -> bool:
+    if response is None or response.status_code != 403:
+        return response is not None and response.status_code == 401
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    return isinstance(payload, dict) and payload.get("success") is False
 
 
 class FanslySession:
@@ -158,6 +198,7 @@ class FanslySession:
 class FanslyClient:
     proxy_label: str | None = None
     proxy_url: str | None = None
+    is_current: Callable[[], bool] | None = None
 
     def __init__(
         self,
@@ -229,6 +270,13 @@ class FanslyClient:
         return headers
 
 
+    def _error(self, message: str, response: requests.Response, sent_at: float) -> FanslyAPIError:
+        exc = FanslyAPIError(message, response)
+        exc.of_client = self
+        if response.status_code == 401 and self.is_current is not None and self.is_current():
+            exc.session_refused = session_refused(self, sent_at)
+        return exc
+
     def _request(
         self,
         method: str,
@@ -257,6 +305,7 @@ class FanslyClient:
                 headers=self._headers(api_path, signed=signed, body=json_body is not None),
                 timeout=self.timeout,
             )
+        sent_at = time.monotonic()
         delivery = method == "POST" and path in DELIVERIES
         if method != "GET" and (delivery or os.environ.get("OI_CELL_MAP")):
             try:
@@ -273,18 +322,18 @@ class FanslyClient:
         try:
             payload = response.json()
         except ValueError:
-            raise FanslyAPIError(
+            raise self._error(
                 f"{method} {path} -> {response.status_code}, non-JSON body: "
                 f"{response.text[:200]}",
-                response,
+                response, sent_at,
             ) from None
 
         if not payload.get("success"):
             error = payload.get("error") or {}
-            raise FanslyAPIError(
+            raise self._error(
                 f"{method} {path} -> {response.status_code} "
                 f"code={error.get('code')} {error.get('details')!r}",
-                response,
+                response, sent_at,
             )
 
         return payload.get("response")

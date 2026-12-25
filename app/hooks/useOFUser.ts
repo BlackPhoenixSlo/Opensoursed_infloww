@@ -15,6 +15,7 @@ export const OF_USER_STALE_MS = 5 * 60_000;
 
 export interface OFSubscribedOnData {
   price?: number;
+  currency?: string | null;
   newPrice?: number;
   regularPrice?: number;
   subscribePrice?: number;

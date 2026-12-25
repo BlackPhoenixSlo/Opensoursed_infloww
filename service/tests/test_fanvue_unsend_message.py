@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fanvue"))
 import fanvue_ids  # noqa: E402
 import fanvue_shim  # noqa: E402
 from fake_fanvue import FakeFanvue, _uuid  # noqa: E402
-from fanvue_client import FanvueUnsupported  # noqa: E402
+from fanvue_client import FanvueBlocked  # noqa: E402
 from fanvue_grant import GrantStore  # noqa: E402
 
 _http = _harness.make_client()
@@ -143,7 +143,7 @@ async def case_ungranted_the_route_refuses_before_any_request_and_leaves_the_row
         with patch.dict(os.environ, {gate.LIVE_CHECK_ENV: env}):
             start = len(FAKE.calls)
             r = _unsend(alias, FAN_A)
-            assert (r.status_code, r.json()) == (501, {"detail": "platform_lacks:unsend_message"}), (env, r.text)
+            assert (r.status_code, r.json()) == (501, {"detail": "not_built:unsend_message"}), (env, r.text)
             assert FAKE.calls[start:] == [], FAKE.calls[start:]
     await _untouched(alias, FAN_A, m_uuid)
 
@@ -164,10 +164,10 @@ async def case_a_fan_a_grant_unsends_once_tombstones_and_flips_the_row_and_never
 
         start = len(FAKE.calls)
         r = _unsend(alias_b, FAN_B)
-        assert (r.status_code, r.json()) == (501, {"detail": "platform_lacks:unsend_message"}), r.text
+        assert (r.status_code, r.json()) == (501, {"detail": "not_built:unsend_message"}), r.text
         assert FAKE.calls[start:] == []
         r = _unsend(alias_b, None)
-        assert (r.status_code, r.json()) == (501, {"detail": "platform_lacks:unsend_message"}), r.text
+        assert (r.status_code, r.json()) == (501, {"detail": "not_built:unsend_message"}), r.text
         assert FAKE.calls[start:] == []
     await _untouched(alias_b, FAN_B, uuid_b)
 
@@ -199,8 +199,8 @@ def case_the_shim_refuses_an_unsend_with_no_fan_before_any_request():
     start = len(FAKE.calls)
     try:
         FAKE.client(A).unsend_message(1)
-    except FanvueUnsupported as e:
-        assert e.reason == "platform_lacks:unsend_message"
+    except FanvueBlocked as e:
+        assert e.reason == "not_built:unsend_message"
     else:
         raise AssertionError("no refusal")
     assert FAKE.calls[start:] == []
@@ -224,14 +224,14 @@ async def case_the_automation_checks_each_chat_targets_fan_grant_and_unsends_onl
     with patch.dict(os.environ, {gate.LIVE_CHECK_ENV: ""}):
         start, actions = len(FAKE.calls), await _actions()
         got = await _run(targets)
-        assert (got["status"], got["reason"]) == ("skipped", "platform_lacks:unsend_message"), got
+        assert (got["status"], got["reason"]) == ("skipped", "not_built:unsend_message"), got
         assert FAKE.calls[start:] == [] and await _actions() == actions
     await _untouched(alias_a, FAN_A, uuid_a)
     with _grant(FAN_A):
         start, actions = len(FAKE.calls), await _actions()
         got = await _run(targets)
         assert (got["unsent"], got["failed"], got["target_skips"]) == (
-            1, 0, {"chat": "platform_lacks:unsend_message"}), got
+            1, 0, {"chat": "not_built:unsend_message"}), got
         assert "status" not in got, got
         assert [p for _m, p, _b, _q in _deletes(start)] == [f"/v1/chats/{FAN_A}/messages/{uuid_a}"]
         assert await _actions() == actions + 1
@@ -258,10 +258,10 @@ async def case_a_blocked_unsend_hard_refuses_the_automation_and_the_route_even_w
 async def case_a_grant_never_matches_a_missing_fan_on_the_route_or_the_gate():
     alias, m_uuid = await _own(FAN_A)
     with patch.dict(os.environ, {gate.LIVE_CHECK_ENV: f"{A}:unsend_message:fan=None"}):
-        assert gate.fan_refusal(A, "unsend_message", None) == "platform_lacks:unsend_message"
+        assert gate.fan_refusal(A, "unsend_message", None) == "not_built:unsend_message"
         start = len(FAKE.calls)
         r = _unsend(alias, None)
-        assert (r.status_code, r.json()) == (501, {"detail": "platform_lacks:unsend_message"}), r.text
+        assert (r.status_code, r.json()) == (501, {"detail": "not_built:unsend_message"}), r.text
         assert FAKE.calls[start:] == []
     await _untouched(alias, FAN_A, m_uuid)
 
@@ -301,7 +301,7 @@ async def case_a_noncanonical_fan_grant_matches_no_target_and_no_swept_row():
                 patch.object(ax, "_make_client", FAKE.client):
             start = len(FAKE.calls)
             got = await _run([{"message_id": alias, "fan_id": _fan(FAN_A)}])
-            assert (got["status"], got["reason"]) == ("skipped", "platform_lacks:unsend_message"), (fan, got)
+            assert (got["status"], got["reason"]) == ("skipped", "not_built:unsend_message"), (fan, got)
             await unsend_messages.run(A, {"policy": {"text_hours": 1}}, run_id=0)
             assert _unsend(alias, FAN_A).status_code == 501
             assert _deletes(start) == [], (fan, FAKE.calls[start:])

@@ -141,7 +141,9 @@ class _PendingBinding:
     previous: dict[str, Any] | None = None
     previous_platform: str | None = None
     target: dict[str, Any] | None = None
-    bound_at: int = 0
+    bound_at: float = 0
+    previous_saved_at: float | None = None
+    parked: bool = False
 
 
 _pending_bindings: dict[str, _PendingBinding] = {}
@@ -163,6 +165,9 @@ def check_intake_binding(aid: str):
 @contextlib.contextmanager
 def provisional_binding(aid: str, platform: str):
     with _lock:
+        if aid in _pending_bindings and _pending_bindings[aid].parked:
+            with lock_registry():
+                _retry_parked(aid)
         if aid in _pending_bindings:
             raise BindingConflict("proxy binding already pending")
         _pending_bindings[aid] = _PendingBinding(platform)
@@ -197,28 +202,33 @@ def _same_binding(a: dict | None, b: dict | None) -> bool:
 
 
 def _pending_sidecar() -> Path:
-    kept_on_recreate = REGISTRY_PATH.with_name("data")
-    return (kept_on_recreate if kept_on_recreate.is_dir() else REGISTRY_PATH.parent) / f"{REGISTRY_PATH.name}.pending"
+    return REGISTRY_PATH.with_name("data") / f"{REGISTRY_PATH.name}.pending"
 
 
 def _write_pending_sidecar(pending: Mapping[str, _PendingBinding]) -> None:
+    from atomic_json import write_atomic
+
     path = _pending_sidecar()
     rows = {aid: {"platform": b.platform, "checked": b.checked, "previous": b.previous,
-                  "previous_platform": b.previous_platform, "target": b.target, "bound_at": b.bound_at}
+                  "previous_platform": b.previous_platform, "target": b.target, "bound_at": b.bound_at,
+                  "previous_saved_at": b.previous_saved_at}
             for aid, b in pending.items() if b.checked}
     if not rows:
         path.unlink(missing_ok=True)
         return
-    path.touch(mode=0o600)
-    path.write_text(json.dumps(rows))
+    write_atomic(path, rows, compact=True)
 
 
 def _read_pending_sidecar() -> dict[str, _PendingBinding]:
     try:
         raw = json.loads(_pending_sidecar().read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        log.warning("proxy_binding_pending_unreadable (%s)", type(exc).__name__)
         return {}
     if not isinstance(raw, dict):
+        log.warning("proxy_binding_pending_unreadable (not an object)")
         return {}
     out = {}
     for aid, row in raw.items():
@@ -228,7 +238,9 @@ def _read_pending_sidecar() -> dict[str, _PendingBinding]:
                 previous=row.get("previous") if isinstance(row.get("previous"), dict) else None,
                 previous_platform=row.get("previous_platform") if isinstance(row.get("previous_platform"), str) else None,
                 target=row.get("target") if isinstance(row.get("target"), dict) else None,
-                bound_at=row["bound_at"] if isinstance(row.get("bound_at"), int) else 0,
+                bound_at=float(row["bound_at"]) if isinstance(row.get("bound_at"), (int, float)) else 0,
+                previous_saved_at=(float(row["previous_saved_at"])
+                                   if isinstance(row.get("previous_saved_at"), (int, float)) else None),
             )
     return out
 
@@ -251,17 +263,30 @@ def _finish_provisional_binding(aid: str) -> None:
     _write_pending_sidecar(_pending_bindings)
 
 
-def recover_interrupted_bindings() -> int:
+def _retry_parked(only: str | None = None) -> None:
     import accounts
 
-    with _lock, lock_registry():
-        left = {aid: b for aid, b in _read_pending_sidecar().items() if aid not in _pending_bindings}
-        for aid, binding in left.items():
+    for aid, binding in _pending_bindings.copy().items():
+        if not binding.parked or only not in (None, aid):
+            continue
+        try:
             saved_at = accounts.session_saved_at(aid, binding.platform)
-            _pending_bindings[aid] = replace(binding, rollback=saved_at is None or saved_at < binding.bound_at)
-        for aid in left:
+            saved = (saved_at is not None and saved_at != binding.previous_saved_at
+                     and saved_at >= binding.bound_at)
+            _pending_bindings[aid] = replace(binding, rollback=not saved)
             _finish_provisional_binding(aid)
-    return len(left)
+        except Exception as exc:
+            _pending_bindings[aid] = binding
+            log.warning("proxy_binding_recovery_failed account=%s (%s)", aid, type(exc).__name__)
+
+
+def recover_interrupted_bindings() -> int:
+    with _lock, lock_registry():
+        left = {aid: replace(b, parked=True) for aid, b in _read_pending_sidecar().items()
+                if aid not in _pending_bindings or _pending_bindings[aid].parked}
+        _pending_bindings.update(left)
+        _retry_parked()
+        return sum(aid not in _pending_bindings for aid in left)
 
 
 def egress(reg: Registry, account_id: str, session_filename: str | None = None, *,
@@ -356,9 +381,13 @@ def _sync_bindings() -> None:
     from proxy_binding_control import send
 
     with _lock, lock_registry():
+        _retry_parked()
         for aid, binding in _pending_bindings.copy().items():
             if binding.rollback:
-                _finish_provisional_binding(aid)
+                try:
+                    _finish_provisional_binding(aid)
+                except Exception as exc:
+                    log.warning("proxy_binding_rollback_failed account=%s (%s)", aid, type(exc).__name__)
         current = _binding_rows(_load_for_write())
         revision = send("prepare", current)["revision"]
         send("commit", current, revision=revision)
@@ -380,6 +409,7 @@ async def sync_bindings_forever() -> None:
 
 def _save_checked(data: dict[str, Any], *, unavailable: set[tuple[str, str]] | None = None,
                   assignment: str | None = None) -> bool:
+    import accounts
     import cell_mode
 
     before = _load_for_write()
@@ -396,11 +426,10 @@ def _save_checked(data: dict[str, Any], *, unavailable: set[tuple[str, str]] | N
                 raise BindingConflict("proxy endpoint is invalid")
             current.discard((identity, binding.platform, aid))
             placed = cell_mode._owned_platforms() if CELLS else {}
-            previous = _account_entry(before, aid)
-            previous_platform = _platform_for_binding(aid, placed, pending)
-            pending[aid] = replace(binding, checked=True, previous=previous,
-                                   previous_platform=previous_platform, target=target.copy(),
-                                   bound_at=int(time.time()))
+            pending[aid] = replace(binding, checked=True, previous=_account_entry(before, aid),
+                                   previous_platform=_platform_for_binding(aid, placed, pending),
+                                   target=target.copy(), bound_at=time.time(),
+                                   previous_saved_at=accounts.session_saved_at(aid, binding.platform))
         elif binding.target is not None and (aid == assignment or not _same_binding(target, binding.target)):
             pending[aid] = replace(binding, previous=None, previous_platform=None, target=None)
     wanted = _binding_rows(data, pending)
@@ -428,10 +457,11 @@ def _save_checked(data: dict[str, Any], *, unavailable: set[tuple[str, str]] | N
         unavailable.update(conflicts)
         return False
     if own_pending:
-        _write_pending_sidecar({**_pending_bindings, **pending})
+        _write_pending_sidecar({**_pending_bindings, **{a: b for a, b in pending.items() if b.target is not None}})
     save(data)
     if own_pending:
         _pending_bindings.update(pending)
+        _write_pending_sidecar(_pending_bindings)
     if revision is not None:
         try:
             send("commit", wanted, revision=revision)

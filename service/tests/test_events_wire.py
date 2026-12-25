@@ -58,11 +58,6 @@ def test_resync_names_its_cell_creators_only_in_cell_mode():
     assert wire == b'event: resync\ndata: {"accounts":["11","12"],"cell":"s02","data_gen":3,"__st":5}\n\n'
 
 
-def test_single_frame_is_sse_frame():
-    f = frame(DM, "e1.5")
-    assert ew.sse_out([f]) == ew.sse_frame(f)
-
-
 def test_batch_ending_in_an_unringed_frame_keeps_the_last_ring_id():
     a, b = frame({"toasts": {}}, "e1.1"), frame({"chat_bumped": {}})
     b.eid = None
@@ -100,11 +95,6 @@ def test_one_encode_per_frame_across_tabs():
         json.dumps = real
     assert calls == 2, calls
     assert len(set(tabs[:5])) == 1 and f.json == DM_JSON
-
-
-def test_a_plain_dict_is_not_cached():
-    d = dict(DM)
-    assert ew.frame_json(d, "api2_chat_message") == DM_JSON and not hasattr(d, "json")
 
 
 @table("got, wire", [

@@ -33,12 +33,14 @@ const streamListeners = new Set<StreamFn>();
 let cells = false;
 let extraPlaced: { platform: string; account_id: string; cell: string }[] = [];
 let mapLoaded = true;
+let control: string | undefined;
 const refresh = vi.fn();
 vi.mock("@/lib/cellFlag", () => ({ cellMode: () => cells }));
 vi.mock("@/lib/cellMap", async (orig) => ({
   ...(await orig<object>()),
   refreshCellMap: () => refresh(),
   currentCellMap: () => (cells && mapLoaded ? {
+    control,
     accounts: [{ platform: "onlyfans", account_id: "10", cell: "s01" }, { platform: "onlyfans", account_id: "20", cell: "s02" },
       ...extraPlaced],
   } : null),
@@ -58,6 +60,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => ({
 
 import { resetInline, seedInline, takeInline } from "@/lib/inlineBoot";
 import { makeTestQueryClient } from "@/test-utils";
+import { rosterKey } from "@/hooks/useAccountRow";
 import { useAccounts } from "@/hooks/useAccounts";
 import { relay } from "@/lib/relay";
 import { resyncPending } from "@/lib/resyncMark";
@@ -87,7 +90,7 @@ function mount(qc = makeTestQueryClient()) {
 
 describe("useAccountStateEvents", () => {
   beforeEach(() => {
-    vi.useFakeTimers(); handlers.clear(); stateListeners.clear(); streamListeners.clear(); paused = false; cells = false; extraPlaced = []; mapLoaded = true;
+    vi.useFakeTimers(); handlers.clear(); stateListeners.clear(); streamListeners.clear(); paused = false; cells = false; extraPlaced = []; mapLoaded = true; control = undefined;
   });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -486,6 +489,42 @@ describe("useAccountStateEvents", () => {
       emit("resync", { accounts: ["10"], cell: "s01" });
       expect(money(keys)).toEqual([["notif-list", "10"], ["notif-list", "30"]]);
       expect(hit(qc, spy)).toEqual([["chat-messages", "10", "5"], ["scheduled-sends", "10"]]);
+    });
+
+    it("a resync stamped with one Creator touches only that Creator, on control's own Cell too", () => {
+      extraPlaced = [{ platform: "onlyfans", account_id: "30", cell: "s01" }];
+      control = "s01";
+      const qc = seeded();
+      const { spy, keys } = mount(qc);
+      emit("resync", { accounts: ["10"], cell: "s01", __account_id: "10" });
+      expect(money(keys)).toEqual([["notif-list", "10"]]);
+      expect(hit(qc, spy)).toEqual([["chat-messages", "10", "5"], ["scheduled-sends", "10"]]);
+    });
+
+    it.each([[true, []], [false, [["chat-messages", "20", "5"], ["scheduled-sends", "20"]]]])(
+      "no Cell map, Cells on = %s: which chats a resync refetches", (on, want) => {
+        mapLoaded = false;
+        refresh.mockResolvedValue(undefined);
+        const qc = seeded();
+        cells = on;
+        qc.setQueryData(rosterKey({ kind: "chatter" }), [{ account_id: "10" }, { account_id: "20" }]);
+        const { spy } = mount(qc);
+        emit("resync", { accounts: ["20"], __account_id: "20" });
+        expect(hit(qc, spy)).toEqual(want);
+      });
+
+    it("only an unstamped resync refetches reads that name no Creator it knows", () => {
+      const qc = seeded();
+      for (const k of [["of-profile", "10"], ["of-profile", "20"]]) qc.setQueryData(k, 1);
+      const { spy } = mount(qc);
+      const profiles = () => hit(qc, spy).filter((k) => k[0] === "of-profile");
+      emit("resync", { accounts: ["20"], cell: "s02", __account_id: "20" });
+      expect(profiles()).toEqual([["of-profile", "20"]]);
+      spy.mockClear();
+      emit("resync", { accounts: ["20"], cell: "s02", __account_id: "20" });
+      emit("resync", { accounts: ["20"], cell: "s02" });
+      act(() => { vi.advanceTimersByTime(RESYNC_MIN_MS); });
+      expect(profiles()).toEqual([["of-profile", "10"], ["of-profile", "20"]]);
     });
 
     it("with the Cell map not loaded, a Cell's resync refreshes only the Creators it names, never the bare money prefix", () => {

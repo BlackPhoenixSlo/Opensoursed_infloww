@@ -217,6 +217,8 @@ describe("resyncAction", () => {
     ["control resync leaves Cell data", ["chat-messages", "10", "5"], [], "skip"],
     ["unknown family falls back to invalidation", ["unknown", "10", { accountId: "20" }], ["20"], "invalidate"],
     ["numeric account in key", ["vault", 20], ["20"], "invalidate"],
+    ["one account of the merged inbox", ["chats", "all", "10,20"], ["20"], "splice"],
+    ["a named account nothing places", ["messages", "30", "5"], ["30"], "skip"],
   ])("%s", (_n, key, accounts, want) => expect(resyncAction(key, new Set(accounts), placed)).toBe(want));
 });
 
@@ -244,6 +246,28 @@ it.each<[
   [{ phase: "waiting", delay: 5_000 }, { type: "failed", load: 1 }, { phase: "waiting", delay: 5_000 }],
 ])("map load %j + %s becomes %j", (state, action, expected) => {
   expect(mapLoadReducer(state, action)).toEqual(expected);
+});
+
+describe("resyncAction without Cells", () => {
+  it.each<[string, unknown[], string]>([
+    ["the named account's thread", ["messages", "30", "5"], "invalidate"],
+    ["another account's thread", ["messages", "10", "5"], "skip"],
+    ["merged inbox", ["chats", "all", "10,30"], "splice"],
+  ])("%s", (_n, key, want) => expect(resyncAction(key, new Set(["30"]), null)).toBe(want));
+});
+
+describe("resyncAction for one stamped account", () => {
+  it.each<[string, unknown[], string]>([
+    ["its own profile", ["of-profile", "20"], "invalidate"],
+    ["another account's profile", ["of-profile", "10"], "skip"],
+    ["its own gallery", ["fan-chat-media", "20", 5], "invalidate"],
+    ["another account's gallery", ["fan-chat-media", "10", 5], "skip"],
+    ["named inside an object", ["unknown", { ids: ["10", "20"] }], "invalidate"],
+    ["named in a joined list", ["unknown", "10,20"], "invalidate"],
+    ["an agency stat", ["stats", "per-model"], "skip"],
+    ["its own thread", ["chat-messages", "20", "5"], "invalidate"],
+  ])("%s", (_n, key, want) =>
+    expect(resyncAction(key, new Set(["20"]), new Set(["10", "20"]), false, true)).toBe(want));
 });
 
 it("retries a missing tail before invalidating a fully affected inbox", () => {

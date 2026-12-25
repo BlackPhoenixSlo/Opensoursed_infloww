@@ -54,7 +54,7 @@ import gate
 import sites
 import store
 from secret_mask import mask_text
-from audit import read_jsonl
+from audit import read_records
 from mirror import WEB_ORIGIN, fill, load_plan, passed_sessions, read_audits, url_matches
 
 MIRROR_VERBS = frozenset({"tclick", "key", "wait", "save", "assets", "skip"})
@@ -104,6 +104,17 @@ def guard(port, verb: str, root: Path, now: float):
     return f"no armed gate on :{port} (session {ports.get('session')}): {why}", None
 
 
+def read_unread(path: Path) -> tuple[list, int]:
+    obs, bad = read_records(path)
+    return ([] if bad else obs), bad
+
+
+def unread_refusal(bad: int, why: str) -> str:
+    if bad:
+        return f"{bad} malformed unread.jsonl line(s): this session can't open threads; stop and start a new session"
+    return why
+
+
 def thread_allowed(group_id: str, unread_obs: list) -> bool:
     if not unread_obs:
         return False
@@ -125,11 +136,11 @@ def thread_refused(group_id: str, unread_obs: list) -> bool:
     return not thread_allowed(group_id, unread_obs) or (fail_closed() and not fence_open(unread_obs))
 
 
-def nav_refusal(url: str, unread_obs: list):
+def nav_refusal(url: str, unread_obs: list, bad: int = 0):
     s = urllib.parse.urlsplit((url or "").strip())
     site = gate.SITE
     if f"{s.scheme}://{s.netloc}".lower() != site.web_origin:
-        return f"nav under the gate goes to {site.web_origin} only, not {s.scheme}://{s.netloc}"
+        return f"nav under the gate goes to {site.web_origin} only, not {s.scheme}://{s.netloc.rpartition('@')[2]}"
     if gate.hidden_path(s.path):
         return f"nav refused: {HIDDEN_PATH}"
     segs = gate.plain_path(s.path).split("/")[1:]
@@ -144,14 +155,14 @@ def nav_refusal(url: str, unread_obs: list):
         if chats and not site.thread_verifiable:
             return f"{site.name} chat navigation is refused until zero unread can be verified"
         if any(thread_refused(c, unread_obs) for c in chats):
-            return ("that chat is not at zero unread in the gate's latest unread observation; "
-                    f"nav /{root} first")
+            return unread_refusal(bad, "that chat is not at zero unread in the gate's latest unread observation; "
+                                  f"nav /{root} first")
     elif not site.thread_query and len(segs) > len(prefix):
         if not site.thread_verifiable:
             return f"{site.name} chat navigation is refused until zero unread can be verified"
         if thread_refused(segs[len(prefix)], unread_obs):
-            return ("that thread is not at zero unread in the gate's latest unread observation; "
-                    f"nav /{root} first")
+            return unread_refusal(bad, "that thread is not at zero unread in the gate's latest unread observation; "
+                                  f"nav /{root} first")
     return None
 
 
@@ -176,7 +187,7 @@ def click_verb(cmd: str, a):
     return None
 
 
-def click_refusal(verb: str, tab_url, unread_obs: list):
+def click_refusal(verb: str, tab_url, unread_obs: list, bad: int = 0):
     if not isinstance(tab_url, str):
         return f"{verb} refused: the tab url could not be read"
     path = urllib.parse.urlsplit(tab_url).path
@@ -187,8 +198,8 @@ def click_refusal(verb: str, tab_url, unread_obs: list):
         return None
     if fence_open(unread_obs):
         return None
-    return (f"{verb} under the thread root /{'/'.join(prefix)} needs every chat at zero unread in the gate's "
-            "latest unread observation")
+    return unread_refusal(bad, f"{verb} under the thread root /{'/'.join(prefix)} needs every chat at zero unread "
+                               "in the gate's latest unread observation")
 
 
 def _redirected(tab_url: str, last_nav) -> bool:
@@ -198,21 +209,33 @@ def _redirected(tab_url: str, last_nav) -> bool:
     return to.scheme == "https" and bool(to.hostname) and to.hostname == frm.hostname
 
 
-def save_allowed(entry, tab_url: str, last_nav):
+LOGIN_ROUTES = ("/login", "/signin", "/sign-in")
+
+
+def out_route(path: str):
+    low = gate.plain_path(path).lower()
+    return next((r for r in (*gate.SITE.out_routes, *LOGIN_ROUTES) if low == r.lower() or low.startswith(r.lower() + "/")),
+                None)
+
+
+def save_allowed(entry, tab_url: str, last_nav, identities=()):
     if entry is None:
         return "not a mirror plan entry"
     query = plan_thread_query(entry)
     s = urllib.parse.urlsplit(tab_url or "")
+    want = f"{entry['id']}'s {entry.get('template', entry['url'])}"
+    if route := out_route(s.path):
+        return f"the tab is on {gate.SITE.name}'s out route {route}, not {want}"
     if query and not any(value.strip() for value in urllib.parse.parse_qs(s.query).get(query, ())):
         return f"{entry['id']} needs a settled thread URL with ?{query}=<id>"
     if url_matches(entry["url"], tab_url):
         return None
     if _redirected(tab_url, last_nav) and url_matches(entry["url"], last_nav.get("url", "")):
         return None
-    where = f"{s.netloc}{s.path}"
+    where = f"{s.netloc.rpartition('@')[2]}{gate.redact_path(s.path, identities)}"
     if token_kinds(where.encode()):
         where = "a path holding a token"
-    return f"the tab is on {where}, not {entry['id']}'s {entry['url']}"
+    return f"the tab is on {where}, not {want}"
 
 
 def theme_refusal(theme: str):
@@ -245,6 +268,7 @@ def asset_file(url: str) -> str:
     return "/".join(["static", host, *segs])
 
 
+FONT_EXTS = (".woff2", ".woff", ".ttf", ".otf")
 _CSS_URL = re.compile(r"""url\(\s*(['"]?)(.*?)\1\s*\)""", re.S)
 
 
@@ -253,7 +277,7 @@ def css_font_urls(css: str, base: str) -> list[str]:
     for _, ref in _CSS_URL.findall(css):
         url = urllib.parse.urldefrag(urllib.parse.urljoin(base, ref.strip()))[0]
         s = urllib.parse.urlsplit(url)
-        if s.scheme in ("http", "https") and s.path.lower().endswith(".woff2") and url not in out:
+        if s.scheme in ("http", "https") and s.path.lower().endswith(FONT_EXTS) and url not in out:
             out.append(url)
     return out
 
@@ -276,7 +300,7 @@ def save_meta(entry, a, tab_url: str, last_nav, snap: dict, session: str, now: f
 
 TOKEN_PLACEHOLDER = "capture-token-removed"
 _Q = r"""(?:\\*["'`]|\\*u0022|&quot;|&#34;)"""
-_NAME = r"(?:(?:access|auth|session|id|refresh)_?token|x-auth-token|data-token|token|authorization)"
+_NAME = r"(?:(?:access|auth|session|id|refresh)_?token|x-auth-token|data-token|token|jwt|authorization)"
 _KEY = rf"(?:(?<!\\){_Q}{_NAME}{_Q}\s*:|(?<![\w-]){_NAME}\s*=)\s*"
 _JS_KEY = rf"(?<![\w\\-]){_NAME}\s*:\s*"
 _QSECRET = r"(?:(?:bearer|basic)\s+[A-Za-z0-9_\-+/=~%.]{16,}|[A-Za-z0-9_-][A-Za-z0-9_\-+/=~%.]{15,})"
@@ -287,7 +311,10 @@ _KEYED = re.compile(rf"(?P<k>{_KEY}|{_JS_KEY})(?P<q>{_Q})(?P<v>{_QSECRET})(?P=q)
 _KEY_ANY_QUOTES = re.compile(rf"(?:{_KEY}|{_JS_KEY})(?:{_Q})+(?P<v>{_QSECRET}){_Q}|{_KEY}(?P<u>{_USECRET})", re.I)
 _HEADER = re.compile(r"(?P<k>(?<![\w-])authorization\s*:\s*(?:bearer|basic)\s+)(?P<v>[A-Za-z0-9_\-+/=~%.]{16,})",
                      re.I)
-_QUERY = re.compile(rf"(?P<k>(?:[?&]|&amp;|\\u0026){_NAME}=)(?P<v>[A-Za-z0-9_\-+/=~%.]{{16,}})", re.I)
+_LINK_NAME = rf"(?:{_NAME}|password|passwd)"
+_QUERY = re.compile(rf"(?P<k>(?:[?&]|&amp;|\\u0026){_LINK_NAME}=)(?P<v>[A-Za-z0-9_\-+/=~%.]+)", re.I)
+_ENC = r"%(?:25)*"
+_NESTED = re.compile(rf"(?P<k>{_ENC}(?:3F|26){_LINK_NAME}%(?P<d>(?:25)*)3D)(?P<v>(?:(?!%(?P=d)(?:26|23))[A-Za-z0-9_\-+/=~%.])+)", re.I)
 _DIGIT = re.compile(r"\d")
 _SCHEME = re.compile(r"^(?:bearer|basic)\s+", re.I)
 _FLIGHT = re.compile(r'self\.__next_f\.push\(\[\s*1\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\)')
@@ -306,7 +333,7 @@ def strip_tokens(text: str) -> str:
         if m.group("uk") is not None:
             return m.group("uk") + TOKEN_PLACEHOLDER if _secret_shaped(m) else m.group(0)
         return m.group("k") + m.group("q") + TOKEN_PLACEHOLDER + m.group("q")
-    for pat in (_HEADER, _QUERY):
+    for pat in (_HEADER, _NESTED, _QUERY):
         text = pat.sub(lambda m: m.group("k") + TOKEN_PLACEHOLDER, text)
     return _JWT.sub(TOKEN_PLACEHOLDER, _KEYED.sub(keyed, text))
 
@@ -325,7 +352,7 @@ def _text_kinds(text: str) -> list[str]:
     kinds = ["jwt"] if _LOOSE_JWT.search(text) else []
     values = [m.group("v") or m.group("u") for m in _KEY_ANY_QUOTES.finditer(text)
               if m.group("v") or _secret_shaped(m)]
-    values += [m.group("v") for pat in (_HEADER, _QUERY) for m in pat.finditer(text)]
+    values += [m.group("v") for pat in (_HEADER, _NESTED, _QUERY) for m in pat.finditer(text)]
     if any(_SCHEME.sub("", v) != TOKEN_PLACEHOLDER for v in values):
         kinds.append("token value")
     return kinds
@@ -465,6 +492,65 @@ SNAPSHOT_JS = """(() => {
 })()"""
 
 
+SLICE_BYTES = 1 << 20
+_SAVE_BYTES = "globalThis.__captureSaveBytes"
+SAVE_HEAD_JS = (f"(async () => {{const s = {SNAPSHOT_JS}; s.href = location.href;"
+                "const b = new TextEncoder().encode(s.html); delete s.html;"
+                f"{_SAVE_BYTES} = b; const d = new Uint8Array(await crypto.subtle.digest('SHA-256', b));"
+                "return {...s, length: b.length, sha256: [...d].map(x => x.toString(16).padStart(2, '0')).join('')};"
+                "})()")
+CLEAR_JS = f"delete {_SAVE_BYTES}, true"
+
+
+def slice_js(offset: int, size: int | None = None) -> str:
+    size = size or SLICE_BYTES
+    return (f"(() => {{const b = {_SAVE_BYTES}.subarray({offset}, {offset + size}); let s = '';"
+            "for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));"
+            f"return {{offset: {offset}, data: btoa(s)}};}})()")
+
+
+class TransferRefused(Exception):
+    pass
+
+
+def transfer_length(head) -> int:
+    n = head.get("length") if isinstance(head, dict) else None
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise TransferRefused(f"snapshot failed, no in-page length {strip_tokens(str(head))[:200]}")
+    return n
+
+
+def reassemble(head: dict, slices: list) -> str:
+    n = transfer_length(head)
+    if not isinstance(head.get("sha256"), str):
+        raise TransferRefused("snapshot failed, no in-page sha256")
+    buf = bytearray()
+    for sl in slices:
+        if not isinstance(sl, dict) or sl.get("offset") != len(buf) or not isinstance(sl.get("data"), str):
+            raise TransferRefused(f"the slice at byte {len(buf)} is missing or out of order")
+        try:
+            buf += base64.b64decode(sl["data"], validate=True)
+        except ValueError:
+            raise TransferRefused(f"the slice at byte {sl['offset']} is not base64") from None
+    if len(buf) != n:
+        raise TransferRefused(f"read {len(buf)} of {n} bytes")
+    if hashlib.sha256(buf).hexdigest() != head["sha256"].lower():
+        raise TransferRefused("the read bytes' sha256 differs from the page's")
+    try:
+        return buf.decode("utf-8")
+    except UnicodeDecodeError:
+        raise TransferRefused("the read bytes are not UTF-8") from None
+
+
+async def read_snapshot(ws) -> dict:
+    try:
+        head = await evaluate(ws, 51, SAVE_HEAD_JS)
+        slices = [await evaluate(ws, 56, slice_js(o)) for o in range(0, transfer_length(head), SLICE_BYTES)]
+    finally:
+        await evaluate(ws, 57, CLEAR_JS)
+    return {**head, "html": reassemble(head, slices)}
+
+
 def closed_shadow_hosts(tree: dict) -> list[str]:
     out, stack = [], [tree]
     while stack:
@@ -527,7 +613,8 @@ def _plan_entry(entry_id: str, root: Path):
     if entry is None:
         return None
     creator = next((i for i in store.known_identities(root) if i.get("role") == "creator"), {})
-    return {**entry, "url": fill(entry["url"], {"username": creator.get("username")} if creator else {})}
+    return {**entry, "template": entry["url"],
+            "url": fill(entry["url"], {"username": creator.get("username")} if creator else {})}
 
 
 def cmd_skip(a, root: Path, session: str) -> int:
@@ -699,7 +786,7 @@ async def reset_state(ws, a, sdir: Path) -> bool:
     verb = click_verb("save", a)
 
     async def refusal():
-        return verb and click_refusal(verb, await evaluate(ws, 53, "location.href"), read_jsonl(sdir / "unread.jsonl"))
+        return verb and click_refusal(verb, await evaluate(ws, 53, "location.href"), *read_unread(sdir / "unread.jsonl"))
     if r := await refusal():
         print(f"refused: reset {r}", file=sys.stderr)
         return False
@@ -723,7 +810,8 @@ async def cmd_save(ws, a, root: Path, session: str) -> int:
     sdir = store.session_dir(root, session)
     tab_url = await evaluate(ws, 50, "location.href")
     last_nav = store.read_json(sdir / "last_nav.json")
-    if r := save_allowed(entry, tab_url, last_nav):
+    ids = store.known_identities(root)
+    if r := save_allowed(entry, tab_url, last_nav, ids):
         return _refuse(f"save {sid}: {strip_tokens(r)}")
     if r := save_args_refusal(entry, a):
         return _refuse(r)
@@ -736,16 +824,21 @@ async def cmd_save(ws, a, root: Path, session: str) -> int:
                 f.write(json.dumps(unsettled_row(a.id, session, reason, waited, time.time())) + "\n")
             return _refuse(f"save {sid}: unsettled ({reason}) after {waited:.1f}s")
     tab_url = await evaluate(ws, 50, "location.href")
-    if r := save_allowed(entry, tab_url, last_nav):
+    if r := save_allowed(entry, tab_url, last_nav, ids):
         return _refuse(f"save {sid}: {strip_tokens(r)}")
-    snap = await evaluate(ws, 51, SNAPSHOT_JS)
-    if not isinstance(snap, dict) or "html" not in snap:
-        return _refuse(f"save {sid}: snapshot failed {strip_tokens(str(snap))[:200]}")
+    try:
+        snap = await read_snapshot(ws)
+    except TransferRefused as e:
+        return _refuse(f"save {sid}: {e}; nothing written")
+    if snap.pop("href", None) != tab_url:
+        return _refuse(f"save {sid}: the tab moved while its document was read; nothing written")
     snap["bundle_hash"] = bundle_hash(snap.pop("assets"))
     if r := theme_refusal(snap["theme"]):
         return _refuse(f"save {sid}: {r}")
     closed = closed_shadow_hosts((await call(ws, 54, "DOM.getDocument", {"depth": -1, "pierce": True}))["root"])
     png = base64.b64decode((await call(ws, 52, "Page.captureScreenshot", {"format": "png"}))["data"])
+    if await evaluate(ws, 58, "location.href") != tab_url:
+        return _refuse(f"save {sid}: the tab moved before its screenshot was kept; nothing written")
     meta = save_meta(entry, a, tab_url, last_nav, snap, session, time.time())
 
     try:
@@ -787,10 +880,34 @@ async def fetch_resource(ws, frame_id: str, url: str) -> bytes:
     return b"".join(chunks)
 
 
+_URL_IN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
+
+
+def log_url(url: str, identities=()) -> str:
+    s = urllib.parse.urlsplit(url)
+    return strip_tokens(urllib.parse.urlunsplit((s.scheme, s.netloc.rpartition("@")[2],
+                                                 gate.redact_path(s.path, identities),
+                                                 "{query}" if s.query else "", "")))
+
+
+def log_error(e: Exception, identities=()) -> str:
+    return mask_text(strip_tokens(_URL_IN_TEXT.sub(lambda m: log_url(m[0], identities), str(e))))
+
+
+def nav_line(url: str, identities) -> str:
+    s = urllib.parse.urlsplit(url)
+    names = gate._names(identities)
+    keys = sorted({gate._query_key(p, names) for p in s.query.split("&") if p})
+    return strip_tokens(urllib.parse.urlunsplit((s.scheme, s.netloc.rpartition("@")[2],
+                                                 gate.redact_path(s.path, identities),
+                                                 "&".join(f"{k}=*" for k in keys), "")))
+
+
 def _keep(root: Path, rows: list, have: set, url: str, data: bytes, session: str) -> None:
     rel = asset_file(url)
     (root / rel).parent.mkdir(parents=True, exist_ok=True)
     (root / rel).write_bytes(data)
+    rows[:] = [r for r in rows if r.get("url") != url and r.get("file") != rel]
     rows.append({"url": url, "file": rel, "session": session})
     have.add(url)
 
@@ -800,22 +917,41 @@ async def cmd_assets(ws, root: Path, session: str) -> int:
     path = root / "assets.json"
     rows = store.read_json(path) or []
     kept = passed_sessions(read_audits(root)) | {session}
-    have = {r.get("url") for r in rows if r.get("session") in kept}
-    start, failed = len(rows), 0
+    have = {r.get("url") for r in rows if r.get("session") in kept and isinstance(r.get("file"), str)
+            and r["file"].startswith("static/") and (root / r["file"]).is_file()
+            and (root / r["file"]).stat().st_size > 0}
+    ids = store.known_identities(root)
+    new, failed = 0, {}
+
+    def fail(url: str, why) -> None:
+        failed[url] = why
+
+    def keep(url: str, data: bytes) -> None:
+        nonlocal new
+        new += 1
+        failed.pop(url, None)
+        _keep(root, rows, have, url, data, session)
     for fr in _frames(tree):
         fid = fr["frame"]["id"]
         for res in fr.get("resources") or ():
-            url = res.get("url", "")
-            if url in have or not asset_wanted(url, res.get("type", ""), res.get("mimeType", "")):
+            url, rtype = res.get("url", ""), res.get("type", "")
+            if not asset_wanted(url, rtype, res.get("mimeType", "")):
+                continue
+            if url in have:
+                continue
+            if res.get("failed") or res.get("canceled"):
+                fail(url, "canceled" if res.get("canceled") else "load failed")
                 continue
             try:
                 c = await call(ws, 61, "Page.getResourceContent", {"frameId": fid, "url": url})
             except RuntimeError as e:
-                failed += 1
-                print(f"assets: failed {url}: {e}", file=sys.stderr)
+                fail(url, log_error(e, ids))
                 continue
             data = base64.b64decode(c["content"]) if c.get("base64Encoded") else c["content"].encode()
-            _keep(root, rows, have, url, data, session)
+            if not data:
+                fail(url, "empty body")
+                continue
+            keep(url, data)
     for row in [r for r in rows if r.get("session") in kept]:
         url, css = row.get("url") or "", root / (row.get("file") or "")
         if not urllib.parse.urlsplit(url).path.lower().endswith(".css") or not css.is_file():
@@ -826,13 +962,17 @@ async def cmd_assets(ws, root: Path, session: str) -> int:
             try:
                 data = await fetch_resource(ws, tree["frame"]["id"], font)
             except RuntimeError as e:
-                failed += 1
-                print(f"assets: failed {font}: {e}", file=sys.stderr)
+                fail(font, log_error(e, ids))
                 continue
-            _keep(root, rows, have, font, data, session)
+            if not data:
+                fail(font, "empty body")
+                continue
+            keep(font, data)
     store.write_json(path, rows)
-    print(f"assets: {len(rows) - start} new, {len(rows)} total, {failed} failed")
-    return 0
+    for url, why in failed.items():
+        print(f"assets: failed {log_url(url, ids)}: {why}", file=sys.stderr)
+    print(f"assets: {new} new, {len(rows)} total, {len(failed)} failed")
+    return 1 if failed else 0
 
 
 async def main() -> int:
@@ -859,8 +999,10 @@ async def main() -> int:
         return 2
 
     if cmd == "list":
+        ids = store.known_identities(root)
         for i, t in enumerate(targets):
-            print(f"[{i}] {t.get('title','')[:60]!r}\n     {t.get('url','')[:140]}")
+            print(f"[{i}] {gate.redact_embedded(t.get('title', ''), ids)[:60]!r}\n"
+                  f"     {nav_line(t.get('url', ''), ids)[:140]}")
         return 0
 
     if ports:
@@ -873,8 +1015,8 @@ async def main() -> int:
     if cmd == "nav" and arg.startswith("/"):
         arg = gate.SITE.web_origin + arg
     if cmd == "nav" and (ports or not gate.SITE.thread_verifiable or not gate.SITE.thread_prefix):
-        unread = read_jsonl(store.session_dir(root, session) / "unread.jsonl") if ports else []
-        if r := nav_refusal(arg, unread):
+        unread, bad = read_unread(store.session_dir(root, session) / "unread.jsonl") if ports else ([], 0)
+        if r := nav_refusal(arg, unread, bad):
             return _refuse(r)
 
     async with websockets.connect(tgt["webSocketDebuggerUrl"],
@@ -886,7 +1028,7 @@ async def main() -> int:
 
         async def refusal():
             return verb and click_refusal(verb, await evaluate(ws, 3, "location.href"),
-                                          read_jsonl(store.session_dir(root, session) / "unread.jsonl"))
+                                          *read_unread(store.session_dir(root, session) / "unread.jsonl"))
         if r := await refusal():
             return _refuse(r)
 
@@ -899,7 +1041,7 @@ async def main() -> int:
                 return _refuse(f"nav: {' and '.join(kinds)} left in the url; last_nav.json not written")
             if ports:
                 store.write_json(store.session_dir(root, session) / "last_nav.json", nav)
-            print(nav["final_url"])
+            print(nav_line(final, store.known_identities(root)))
 
         elif cmd == "tclick":
             try:
@@ -980,11 +1122,11 @@ async def main() -> int:
                 await call(ws, mid, "Input.insertText", {"text": ch})
                 await asyncio.sleep(0.15)
             print("value now:", await evaluate(ws, 99,
-                f"document.querySelector({json.dumps(sel)}).value"))
+                f"(e=>e.type==='password'?'***':e.value)(document.querySelector({json.dumps(sel)}))"))
 
         elif cmd == "links":
             for it in (await evaluate(ws, 1, LINKS_JS)) or []:
-                print(f"  {it['tag'] + ('~' if it.get('s') else ''):8s} {it['t'][:45]:45s} {it['h'][:60]}")
+                print(f"  {it['tag'] + ('~' if it.get('s') else ''):8s} {strip_tokens(it['t'])[:45]:45s} {strip_tokens(it['h'])[:60]}")
 
         elif cmd == "text":
             print(await evaluate(ws, 1, text_js(arg)))

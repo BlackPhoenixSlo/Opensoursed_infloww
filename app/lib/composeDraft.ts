@@ -1,5 +1,6 @@
 import type { PickedGif } from "@/components/chat/GifPicker";
 import { templateMediaToVault, type PickedTemplate } from "@/components/chat/pickedTemplate";
+import { isValidFanId, type FanId } from "@/lib/fanId";
 import type { TaggedCreatorChoice, VaultMedia } from "@/lib/relay";
 import { hasOfFormatting } from "@/lib/ofRichText";
 import { richMode, type RichMode } from "@/lib/ofRichMode";
@@ -56,14 +57,14 @@ export function applyTemplate<D extends ComposeDraft>(draft: D, t: PickedTemplat
 
 export function canBeFreePreview(m: Pick<VaultMedia, "id" | "_claim">): boolean {
   // A fresh upload (_claim) has no vault id yet: it can't be referenced in previews, so OF would lock it.
-  return !m._claim && Number.isFinite(m.id) && m.id > 0;
+  return !m._claim && isValidFanId(m.id);
 }
 
-export function wireMedia(m: VaultMedia): number | Record<string, unknown> {
+export function wireMedia(m: VaultMedia): FanId | Record<string, unknown> {
   return m._claim ?? m.id;
 }
 
-export function previewIdsFor(media: readonly VaultMedia[], count: number, price: number): number[] {
+export function previewIdsFor(media: readonly VaultMedia[], count: number, price: number): FanId[] {
   if (!(price > 0) || count <= 0) return [];
   return media.slice(0, count).filter(canBeFreePreview).map((m) => m.id);
 }

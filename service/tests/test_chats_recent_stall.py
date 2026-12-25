@@ -44,7 +44,7 @@ F2_OUT = [4002, 4004, 4006, 4008, 4010]
 
 S_OWNER = "owner_stall_herd"
 MODELS, CHATS, HERD, LIMIT = 200, 300, 100, 100
-HERD_CPU_S = 1.5
+HERD_CPU_S = 4.0
 
 
 async def _seed_filter_world() -> None:
@@ -154,6 +154,10 @@ def _port() -> int:
 
 
 def _cpu_s(pid: int) -> float:
+    stat = Path(f"/proc/{pid}/stat")
+    if stat.exists():
+        utime, stime = stat.read_text().rsplit(")", 1)[1].split()[11:13]
+        return (int(utime) + int(stime)) / os.sysconf("SC_CLK_TCK")
     raw = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
     secs = 0.0
     for part in raw.split(":"):

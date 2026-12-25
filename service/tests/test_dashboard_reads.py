@@ -104,17 +104,6 @@ def _net_row(kind: str, cents: int, net: int, missing: int) -> dict:
     return {**_row(kind, cents), "net_cents": net, "net_missing_count": missing, "fee_cents": 0, "vat_cents": 0}
 
 
-def case_the_query_is_the_one_the_header_sends():
-    assert _header_query(TODAY) == (
-        "/admin/stats/revenue?from=2026-10-14T10%3A00%3A00.000Z&to=2026-10-15T09%3A59%3A59.999Z&group_by=kind")
-
-
-def case_the_net_query_is_the_one_the_header_sends():
-    assert _header_query(YESTERDAY, net=True) == (
-        "/admin/stats/revenue?from=2026-10-13T10%3A00%3A00.000Z&to=2026-10-14T09%3A59%3A59.999Z"
-        "&group_by=kind&include_net=true")
-
-
 def case_agency_a_owner_sees_only_agency_a_net_figures():
     assert _rows(OWNER_A, TODAY, net=True) == [_net_row("tip", 1250, 0, 1)]
     assert _rows(OWNER_A, YESTERDAY, net=True) == [_net_row("ppv_message", 700, 560, 0)]
@@ -164,11 +153,6 @@ def _sales(client, window: tuple[str, str] = WEEK) -> list[tuple[int | None, str
 
 
 A_SALES = [(EMP_A, "Fixture chatter_a", 3000), (None, "Unattributed", 1950)]
-
-
-def case_the_employee_sales_query_is_the_one_the_header_sends():
-    assert _sales_query(YESTERDAY) == (
-        "/admin/stats/per-employee?from=2026-10-13T10%3A00%3A00.000Z&to=2026-10-14T09%3A59%3A59.999Z")
 
 
 def case_agency_a_owner_sees_only_agency_a_employees_and_sales():

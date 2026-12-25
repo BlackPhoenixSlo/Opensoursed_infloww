@@ -5,11 +5,11 @@ import logging
 import weakref
 from collections import defaultdict
 from datetime import datetime, timedelta
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from curl_cffi import requests as curl_requests
 from fastapi import APIRouter, Body, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 import of_pacing
 import platforms
@@ -20,17 +20,24 @@ from auth import assert_account_owned
 from of_coerce import cents_or_zero
 from of_client import OFAPIError
 from relay_host import load_client as _load_client
+from relay_shim import vault_id
 from side_effect_gate import refuse_if_platform_lacks
 
 log = logging.getLogger("of-relay.vault_sends")
 router = APIRouter()
 
 
+def _only_ids(raw: Any) -> Any:
+    return [i for x in raw if (i := vault_id(x))] if isinstance(raw, list) else raw
+
+
+_MediaIds = Annotated[list[int], BeforeValidator(_only_ids)]
+
 
 class _VaultSendBody(BaseModel):
     account_id: str
     fan_id: int
-    media_ids: list[int] = Field(default_factory=list)
+    media_ids: _MediaIds = Field(default_factory=list)
     message_id: int | None = None
     price_cents: int = Field(0, ge=0, description="PPV price in cents (0 = free send)")
 
@@ -45,11 +52,10 @@ async def admin_vault_sends_create(body: _VaultSendBody = Body(...)) -> dict[str
         return {"ok": True, "inserted": inserted}
     from db.engine import get_session
     from db.models import VaultSend
-    real_ids = [mid for mid in body.media_ids if isinstance(mid, int) and mid > 0]
-    if not real_ids:
+    if not body.media_ids:
         return {"ok": True, "inserted": 0}
     async with get_session() as s:
-        for mid in real_ids:
+        for mid in body.media_ids:
             s.add(VaultSend(
                 account_id=body.account_id,
                 fan_id=body.fan_id,
@@ -57,12 +63,12 @@ async def admin_vault_sends_create(body: _VaultSendBody = Body(...)) -> dict[str
                 price_cents=body.price_cents,
             ))
         await s.commit()
-    return {"ok": True, "inserted": len(real_ids)}
+    return {"ok": True, "inserted": len(body.media_ids)}
 
 
 class _VaultBackfillItem(BaseModel):
     message_id: int
-    media_ids: list[int] = Field(default_factory=list)
+    media_ids: _MediaIds = Field(default_factory=list)
     price_cents: int = Field(0, ge=0)
     was_purchased: bool | None = None
     sent_at: str | None = Field(None, description="OF's createdAt (ISO); the row's sent_at when inserted.")
@@ -99,9 +105,8 @@ def _plan_sends(items: list[_VaultBackfillItem], existing) -> tuple[dict[tuple[i
     pending: dict[tuple[int, int], dict[str, Any]] = {}
     updated = skipped = 0
     for item in items:
-        real_ids = [mid for mid in item.media_ids if isinstance(mid, int) and mid > 0]
         sent_at = _parse_of_iso(item.sent_at)
-        for mid in real_ids:
+        for mid in item.media_ids:
             key = (mid, item.message_id)
             if key in pending:
                 if item.was_purchased:
@@ -173,7 +178,6 @@ async def admin_vault_sends_backfill(body: _VaultBackfillBody = Body(...)) -> di
         (mid, item.message_id, bool(item.was_purchased))
         for item in body.items
         for mid in item.media_ids
-        if isinstance(mid, int) and mid > 0
     ]
     if not pairs:
         return {"ok": True, "inserted": 0, "updated": 0, "skipped": 0}
@@ -618,14 +622,10 @@ def _sync_item(m: Any, creator_id: str) -> _VaultBackfillItem | None:
     sender = m.get("fromUser")
     if isinstance(sender, dict) and sender.get("id") is not None and str(sender["id"]) != creator_id:
         return None
-    msg_id = m.get("id")
-    if isinstance(msg_id, str) and msg_id.isdigit():
-        msg_id = int(msg_id)
-    if not isinstance(msg_id, int) or isinstance(msg_id, bool) or msg_id <= 0:
-        return None
-    media_ids = [x.get("id") for x in (m.get("media") or []) if isinstance(x, dict)]
-    media_ids = [i for i in media_ids if isinstance(i, int) and not isinstance(i, bool) and i > 0]
-    if not media_ids:
+    msg_id = vault_id(m)
+    media_ids = [i for x in (m.get("media") or [])
+                 if isinstance(x, dict) and (i := vault_id(x.get("vaultMediaId")) or vault_id(x))]
+    if msg_id is None or not media_ids:
         return None
     price = max(cents_or_zero(m.get("price")), 0)
     return _VaultBackfillItem(

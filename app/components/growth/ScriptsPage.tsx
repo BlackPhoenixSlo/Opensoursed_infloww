@@ -658,6 +658,7 @@ export default function ScriptsPage() {
         ) : (
           <div className="flex flex-1 min-h-0 flex-col md:flex-row">
             <Sidebar
+              accountId={accountId}
               kind={sideKind}
               items={shownEntries[sideKind]}
               selected={sideKind === "tag" ? activeTag : activeSeq}

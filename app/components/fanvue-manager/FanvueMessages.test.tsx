@@ -633,6 +633,9 @@ describe("send", () => {
   it.each([
     ["422 pydantic", 422, { detail: [{ type: "int_parsing", loc: ["path", "chat_id"], msg: "Input should be a valid integer, unable to parse string as an integer" }] }, GENERIC_REFUSAL],
     ["404 unknown_alias", 404, { detail: { upstream_status: 404, upstream_body: "unknown_alias" } }, UNKNOWN_CHAT],
+    ["404 unknown_alias with the relay's sentence", 404, { detail: {
+      upstream_status: 404, upstream_body: "unknown_alias", message: "This isn't on this creator's Fanvue anymore. Refresh the page.",
+    } }, UNKNOWN_CHAT],
   ])("a %s send refusal shows plain wording, never the status or the validator text", async (_n, status, body, shown) => {
     grants.pages = new Set(["/fanvue-manager/messages", "/of-manager/messages"]);
     sendRefused = { status, body };

@@ -37,16 +37,17 @@ def _platforms(by_aid: dict[str, str]):
 
 def case_platform_fields() -> None:
     got = {p.key: (p.lang, p.of_word_list, p.prompt_label) for p in platforms.ALL}
-    assert got == {"onlyfans": ("en", True, "OnlyFans"), "fansly": ("en", True, "OnlyFans"),
-                   "fanvue": ("en", True, "OnlyFans"), "privacy": ("pt", False, "privacy.com.br")}, got
+    assert got == {"onlyfans": ("en", True, "OnlyFans"), "fansly": ("en", True, "Fansly"),
+                   "fanvue": ("en", True, "Fanvue"), "privacy": ("pt", False, "privacy.com.br")}, got
 
 
 def case_guardrail_named_by_platform() -> None:
     assert ONPLATFORM_GUARDRAIL == onplatform_guardrail("ONLYFANS")
     assert ONPLATFORM_GUARDRAIL.startswith("STAY ON ONLYFANS (hard rule"), ONPLATFORM_GUARDRAIL
-    with _platforms({PRIV: "privacy", "fy": "fansly"}):
+    with _platforms({PRIV: "privacy", "fy": "fansly", "fv": "fanvue"}):
         assert account_guardrail(OF) == ONPLATFORM_GUARDRAIL
-        assert account_guardrail("fy") == ONPLATFORM_GUARDRAIL
+        for aid, name in (("fy", "FANSLY"), ("fv", "FANVUE")):
+            assert account_guardrail(aid) == ONPLATFORM_GUARDRAIL.replace("ONLYFANS", name), aid
         priv = account_guardrail(PRIV)
     assert priv.startswith("STAY ON PRIVACY.COM.BR (hard rule") and "onlyfans" not in priv.lower(), priv
     assert priv.replace("PRIVACY.COM.BR", "ONLYFANS") == ONPLATFORM_GUARDRAIL
@@ -78,9 +79,12 @@ async def _creator_prompts(aid: str) -> dict[str, str]:
 
 
 async def case_prompts_name_the_creators_platform() -> None:
-    with _platforms({"fy": "fansly", PRIV: "privacy"}):
-        of, fy, priv = [await _creator_prompts(a) for a in (OF, "fy", PRIV)]
-    assert of == fy, [k for k in of if of[k] != fy[k]]
+    with _platforms({"fy": "fansly", "fv": "fanvue", PRIV: "privacy"}):
+        of, fy, fv, priv = [await _creator_prompts(a) for a in (OF, "fy", "fv", PRIV)]
+    for got, name in ((fy, "Fansly"), (fv, "Fanvue")):
+        want = {k: v.replace("an OnlyFans", f"a {name}").replace("OnlyFans", name).replace("ONLYFANS", name.upper())
+                for k, v in of.items()}
+        assert got == want, (name, [k for k in want if want[k] != got[k]])
     for k, want in OF_TEXT.items():
         assert want in of[k] and "privacy" not in of[k].lower(), (k, of[k][:120])
         assert "onlyfans" not in priv[k].lower() and "privacy.com.br" in priv[k], (k, priv[k][:120])

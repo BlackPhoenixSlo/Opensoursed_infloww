@@ -8,6 +8,8 @@ describe("connectRefusal", () => {
     ["a code with no message", { detail: { error: "no_proxy_refused", account_id: "1" } }, "This Creator has no proxy. Add one first, then try again."],
     ["a bare code string", { detail: "proxy_binding_conflict" }, "Another Creator just took that proxy. Try again."],
     ["prose stays", { detail: "proxy binding changed during login; retry" }, "proxy binding changed during login; retry"],
+    ["a lack code string reads as a sentence", { detail: "platform_lacks:remote_login" }, "remote login: not on this platform"],
+    ["an unknown bare code string is named in a sentence", { detail: "new_thing" }, "The server refused this (new_thing). Ask the owner."],
     ["an unknown code is named in a sentence", { detail: { error: "new_thing" } }, "The server refused this (new_thing). Ask the owner."],
     ["no detail", null, null],
     ["a proxy's HTML page", "<html>", null],

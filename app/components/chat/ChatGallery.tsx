@@ -7,11 +7,12 @@ import { createPortal } from "react-dom";
 import { useModalFocus } from "@/components/ui/ifModal";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { cn } from "@/lib/utils";
-import { fmtPrice } from "@/lib/format";
+import { priceText } from "@/lib/platformCurrency";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { describeLoadError } from "@/lib/relay";
 import { platformRow } from "@/lib/platformTable";
 import { useAccountPlatform } from "@/hooks/useCan";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { MP } from "@/lib/messagesPro";
 import type { FanId } from "@/lib/fanId";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
@@ -29,6 +30,7 @@ interface GalleryTile {
   mediaId: number;
   url: string;
   price: number;
+  item: FanChatMediaItem;
   audio: boolean;
 }
 
@@ -38,7 +40,7 @@ function toTiles(items: FanChatMediaItem[]): GalleryTile[] {
       const f = m.files;
       const audio = m.type === "audio";
       const url = audio ? voiceUrl(m) : (f?.thumb ?? f?.squarePreview ?? f?.preview ?? f?.full)?.url;
-      return url ? [{ key: `${item.id}-${m.id}`, mediaId: m.id, url, price: item.price, audio }] : [];
+      return url ? [{ key: `${item.id}-${m.id}`, mediaId: m.id, url, price: item.price, item, audio }] : [];
     }),
   );
 }
@@ -50,6 +52,7 @@ export function ChatGallery({ accountId, fanId, onClose }: {
 }) {
   const palette = useInflowwPalette();
   const platform = useAccountPlatform(accountId);
+  const pricePlatform = usePricePlatform(accountId);
   const q = useFanChatMedia(accountId, fanId, { purchased: false, creatorOnly: false, limit: 30 });
   const tiles = toTiles(q.data?.pages.flatMap((p) => p.list) ?? []);
   const refresh = () => { void q.refetch(); };
@@ -132,7 +135,7 @@ export function ChatGallery({ accountId, fanId, onClose }: {
                   )}
                   {t.price > 0 && (
                     <span className={cn(S.tileTag, "absolute bg-black/70 text-white")}>
-                      {fmtPrice(Math.round(t.price * 100))}
+                      {priceText(pricePlatform, Math.round(t.price * 100), t.item)}
                     </span>
                   )}
                 </li>

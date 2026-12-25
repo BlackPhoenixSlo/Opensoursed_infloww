@@ -249,7 +249,7 @@ async def case_a_paid_follow_up_refuses_before_its_claim_as_the_burst_gate_gives
     assert (got["sent"], got["reason"]) == (0, "platform_lacks:tagged_users"), got
     with alone:
         got = await _follow_up()
-    assert (got["sent"], got["reason"]) == (0, "platform_lacks:send_media_message"), got
+    assert (got["sent"], got["reason"]) == (0, "not_built:send_media_message"), got
     assert (_posts(start), (_fan(PAID_MEDIA_FAN), alias) in await _claims()) == ([], False)
     with alone, _granted("send_media_message", PAID_MEDIA_FAN):
         got = await _follow_up()

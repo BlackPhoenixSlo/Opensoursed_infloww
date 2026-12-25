@@ -140,10 +140,10 @@ describe("sentBadge", () => {
     ["seconds", { last_sent_at: "2026-12-06T11:59:40Z" }, "Sent 20s ago", "dim"],
     ["a clock ahead reads 0s ago", { last_sent_at: "2026-12-06T12:05:00Z" }, "Sent 0s ago", "dim"],
   ])("%s", (_name, over, text, tone) => {
-    expect(sentBadge(sentRow(over), NOW)).toMatchObject({ text, tone });
+    expect(sentBadge(sentRow(over), NOW, "onlyfans")).toMatchObject({ text, tone });
   });
   it.each<[number, string]>([[1, "once"], [3, "3 times"]])("title counts %i sends", (sends, times) => {
-    expect(sentBadge(sentRow({ sends }), NOW).title).toMatch(new RegExp(`^Sent to this fan ${times}, last \\S`));
+    expect(sentBadge(sentRow({ sends }), NOW, "onlyfans").title).toMatch(new RegExp(`^Sent to this fan ${times}, last \\S`));
   });
 });
 

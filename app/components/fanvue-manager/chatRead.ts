@@ -47,9 +47,9 @@ export const UNKNOWN_CHAT = "This chat isn't in this creator's inbox.";
 export const isChatAlias = (id: string): boolean => /^[1-9]\d*$/.test(id);
 
 const BARE_STATUS = /^HTTP (\d{3})$/;
-export function sendRefusal(reason: string): string {
+export function sendRefusal({ reason, code }: { reason: string; code?: string }): string {
   const status = BARE_STATUS.exec(reason)?.[1];
-  if (status === "404" || reason.includes("unknown_alias")) return UNKNOWN_CHAT;
+  if (status === "404" || code === "unknown_alias") return UNKNOWN_CHAT;
   if (status || /^Input should be /.test(reason)) return GENERIC_REFUSAL;
   return reason;
 }

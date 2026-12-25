@@ -33,7 +33,7 @@ export const CAP_NOUN = {
   reply_to_message_id: "message replies", media_files: "photo, video or PPV messages",
 } as const satisfies Readonly<Record<Exclude<Capability, "native_welcome">, string>>;
 
-const lacksReason = (label: string, cap: Capability) =>
+export const lacksCapReason = (label: string, cap: Capability) =>
   cap === "native_welcome" ? `This app can't read ${label}'s welcome settings` : `${label} has no ${CAP_NOUN[cap]}`;
 
 export const UNKNOWN_PLATFORM_REASON = "This Creator's platform isn't recognised";
@@ -72,7 +72,7 @@ function gap(platform: AccountPlatform, cap: Capability): { kind: CapKind; reaso
   const unproven: readonly Capability[] = row.unproven;
   return unproven.includes(cap)
     ? { kind: "unproven", reason: UNPROVEN_REASON[`${platform}:${cap}`] ?? `Not yet checked on ${row.label}` }
-    : { kind: "lacks", reason: LACKS_REASON[`${platform}:${cap}`] ?? lacksReason(row.label, cap) };
+    : { kind: "lacks", reason: LACKS_REASON[`${platform}:${cap}`] ?? lacksCapReason(row.label, cap) };
 }
 
 export function capabilityPresentation(platform: AccountPlatform, cap: Capability): Presentation {
@@ -141,7 +141,7 @@ const REFUSAL_CAP = new Map(
     const required = MAPPED.filter(([cap, names]) => (CAP_REQUIRED_METHODS[cap] ?? names).includes(name));
     return [name, (required.length ? required : MAPPED.filter(([, names]) => names.includes(name)))[0][0]];
   }),
-);
+).set("price", "media_files").set("previews", "media_files");
 
 const REFUSAL = /^(?:platform_lacks|not_built):([^:]+)/;
 

@@ -578,6 +578,25 @@ describe("NotificationBell (OF mark-read)", () => {
     await userEvent.click(screen.getByRole("tab", { name: "OnlyFans" }));
     expect(posts()).toHaveLength(1);
   });
+
+  it.each([
+    [["fansly"], "Fansly"], [["fanvue"], "Fanvue"], [["privacy"], "privacy.com.br"], [["onlyfans"], "OnlyFans"], [["onlyfans", "fansly"], "Fans"],
+  ])("Creators on %j: the top bar tab and the Messages Pro pill say %s", async (platforms, name) => {
+    scope.accountId = null;
+    scope.accounts = platforms.map((platform, i) => ({ id: `acc-${i}`, nickname: `C${i}`, platform }));
+    relayGet.mockResolvedValue({ list: [] });
+    appendNotifHistory({
+      id: "h", accountId: "acc-0", type: "message", typeKey: "message",
+      user: { id: 7, name: "Ann" }, text: "hi", createdAt: new Date().toISOString(),
+    });
+    const { unmount } = renderBell(<NotificationBell agency={{ unread: 0, settings: null, panel: <p>Agency feed</p> }} />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByRole("tab", { name })).toBeInTheDocument();
+    unmount();
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByRole("button", { name })).toBeInTheDocument();
+  });
 });
 
 describe("NotificationBell (Messages Pro, All Models)", () => {
@@ -732,7 +751,7 @@ describe("NotificationBell (has responded)", () => {
       : <NotificationBell />);
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
 
-    if (variant === "messages-pro") await userEvent.click(screen.getByRole("button", { name: "OnlyFans" }));
+    if (variant === "messages-pro") await userEvent.click(screen.getByRole("button", { name: "privacy.com.br" }));
     expect(await screen.findByText("Mirrored message")).toBeInTheDocument();
     if (variant === "messages-pro") {
       expect(screen.getByRole("textbox", { name: "Reply to Ann" })).toBeInTheDocument();
@@ -1026,7 +1045,7 @@ describe("NotificationBell (OS notifications: Web Push)", () => {
 
 describe("NotificationBell (each Creator's box is its own)", () => {
   const TWO: Acc[] = [{ id: "acc-1", nickname: "Creator One" }, { id: "acc-2", nickname: "Creator Two" }];
-  const sale = (aid: string, id: string) => purchaseArrival(aid, { notif_id: id, fan_id: 42, amount_cents: 1000, name: "Fan X" });
+  const sale = (aid: string, id: string) => purchaseArrival(aid, { notif_id: id, fan_id: 42, amount_cents: 1000, name: "Fan X" }, "onlyfans");
   const ping = (aid: string, id: string) => {
     const a = sale(aid, id);
     act(() => { mirrorNotification(a); pingNotification(DEFAULT_NOTIF_SETTINGS, a); });

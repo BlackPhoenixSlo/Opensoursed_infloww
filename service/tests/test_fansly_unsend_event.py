@@ -72,6 +72,9 @@ class _ShimFake:
     def __init__(self):
         self.calls: list[tuple] = []
 
+    def forget_preview(self, message_id):
+        pass
+
     def get_messages(self, chat_id, *, limit, order, before_id=None, peek=False):
         self.calls.append((str(chat_id), before_id))
         return {"list": [{"id": (before_id or 10**18) - 1, "text": "x"}], "hasMore": True}

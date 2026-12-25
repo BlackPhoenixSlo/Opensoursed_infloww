@@ -153,7 +153,7 @@ async def case_with_no_grant_both_routes_enqueue_text_while_a_paid_schedule_refu
             for op in (None, f"op-{uuid.uuid4().hex}"):
                 paid, jobs, claims, calls = await _schedule_effects(route, FAN1, op=op, paid=True)
                 assert (paid.status_code, paid.json(), jobs, claims, calls) == (
-                    501, {"detail": "platform_lacks:send_media_message"}, 0, 0, []), (route, op, paid.text)
+                    501, {"detail": "not_built:send_media_message"}, 0, 0, []), (route, op, paid.text)
     async with get_session() as s:
         await s.execute(delete(ScheduledJob).where(ScheduledJob.id.in_(queued)))
 
@@ -221,7 +221,7 @@ async def case_a_composer_ppv_scheduled_near_or_far_fires_in_cents_once_granted_
         with patch.dict(os.environ, {gate.LIVE_CHECK_ENV: ""}):
             skipped, _run = await _fire(job.json()["job_id"])
         assert (skipped["status"], skipped["reason"], _writes(start)) == (
-            "skipped", "platform_lacks:send_media_message", []), (minutes, skipped)
+            "skipped", "not_built:send_media_message", []), (minutes, skipped)
     assert routes == {2: "/api/of/v2/scheduled-sends", 60: f"/api/of/v2/chats/{_fan(FAN2)}/messages/scheduled"}, routes
 
 

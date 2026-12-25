@@ -1,11 +1,12 @@
 import { capabilityPresentation, capForRefusal, UNKNOWN_PLATFORM_REASON } from "@/lib/capabilityPresentation";
 import { DEFAULT_PLATFORM, platformRow, type AccountPlatform } from "@/lib/platformTable";
-import { cellModeReason, isCellMode } from "@/lib/sendFailure";
+import { notYetReason, suffixReason } from "@/lib/sendFailure";
 
 export const WHOLE_VAULT = "Ask the owner: this needs access to the whole vault.";
 
 const ROUTE_PROSE = /^(.+): not on this platform$/;
 const LACKS = /^platform_lacks:([^:]+)/;
+const NAMED = /^(?:platform_lacks|not_built):[^:]/;
 const CODE = /(?:^|: )(platform_lacks|not_built|platform_unknown):([^:]+)/;
 
 const LACK_NOUN: Readonly<Record<string, string>> = {
@@ -27,7 +28,11 @@ function detailOf(err: unknown): unknown {
 
 export function namesLack(err: unknown): boolean {
   const detail = detailOf(err);
-  return typeof detail === "string" && LACKS.test(detail);
+  return typeof detail === "string" && NAMED.test(detail);
+}
+
+export function refusesMedia(err: unknown): boolean {
+  return namesLack(err) && capForRefusal(detailOf(err) as string) === "media_files";
 }
 
 export function isPlatformLacks(err: unknown): boolean {
@@ -40,13 +45,15 @@ export function namesPlatform(platform: AccountPlatform | null | undefined): pla
 
 export function platformRefusalText(detail: string, platform: AccountPlatform | null | undefined): string {
   const row = namesPlatform(platform) ? platformRow(platform) : undefined;
-  if (isCellMode(detail)) return cellModeReason(row?.label);
+  const suffix = suffixReason(detail, row?.label);
+  if (suffix) return suffix;
   if (!row) return detail;
   const prose = ROUTE_PROSE.exec(detail)?.[1];
   if (prose) return `${prose}: not on ${row.label}`;
   const cap = capForRefusal(detail);
   const shown = cap ? capabilityPresentation(row.key, cap) : null;
   if (shown && shown.mode !== "show") return shown.reason;
+  if (detail.startsWith("not_built:")) return notYetReason(row.label);
   const lacked = LACKS.exec(detail)?.[1];
   return lacked ? `${lackNoun(lacked)}: not on ${row.label}` : detail;
 }
@@ -71,8 +78,10 @@ export function plainRefusal(err: unknown, platform?: AccountPlatform | null): {
 }
 
 export function codeText(text: string): string | null {
-  if (isCellMode(text)) return cellModeReason();
+  const suffix = suffixReason(text);
+  if (suffix) return suffix;
   const raw = CODE.exec(text);
   if (!raw) return null;
-  return raw[1] === "platform_unknown" ? UNKNOWN_PLATFORM_REASON : `${lackNoun(raw[2])}: not on this platform`;
+  if (raw[1] === "platform_unknown") return UNKNOWN_PLATFORM_REASON;
+  return `${lackNoun(raw[2])}: ${raw[1] === "not_built" ? "not available on this platform yet" : "not on this platform"}`;
 }

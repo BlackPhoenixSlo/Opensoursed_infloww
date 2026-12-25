@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import copy
 import json
 import os
 import sqlite3
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
+
+from websockets.protocol import State
 
 _PRIVACY = Path(__file__).resolve().parents[2] / "privacy"
 if str(_PRIVACY) not in sys.path:
@@ -25,6 +29,9 @@ ACCOUNT = "10000001"
 FAN = "10000002"
 NAME = RESPONSES["GET /profile/Users"][0]["name"]
 THREAD = {"route": f"/messages-pro/{ACCOUNT}/{FAN}", "creator": NAME}
+ROOMS_READ = "GET /chat/rooms?page=1&filter=all&sort=newest&online=false"
+THREAD_READ = next(k for k in RESPONSES if k.startswith("GET /chat/messages?") and "&minorSentAt=" not in k)
+CURRENCY = RESPONSES["GET /profile/users/me/context"][0]["currencyCode"]
 LLM_KEY_PROVIDERS = ("deepseek", "nanogpt", "openrouter", "typesafe", "deepinfra")
 
 
@@ -50,21 +57,70 @@ class _Resp:
 class ReplayHttp:
     def __init__(self, process: str):
         self.process = process
+        self.replies = {k: copy.deepcopy(v[0]) for k, v in RESPONSES.items()}
+
+    def deliver(self, body: dict[str, Any]) -> dict[str, Any]:
+        message = body["message"]
+        sent = {"saved": True, "type": "default", "_id": message["_id"], "content": message["content"],
+                "roomId": body["roomId"], "senderId": message["senderId"],
+                "sentAt": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                "price": None, "currencyCode": None, "isLocked": False, "files": [], "sellerBaseAmount": None, "seen": False}
+        self.replies[THREAD_READ].append(sent)
+        self.replies[ROOMS_READ]["rooms"][0]["lastMessage"] = sent
+        return {"usersId": body["usersId"], "roomId": body["roomId"], "unread": False, "message": sent}
 
     def request(self, method: str, url: str, **_: Any) -> _Resp:
         key = f"{method} {url[len(API_BASE):]}" if url.startswith(API_BASE + "/") else f"{method} {url}"
-        if method == "GET" and RESPONSES.get(key):
-            return _Resp(200, copy.deepcopy(RESPONSES[key][0]))
+        read, _, before = key.partition("&minorSentAt=")
+        if read == THREAD_READ:
+            rows = [m for m in self.replies[read] if not before or m["sentAt"] < unquote(before)]
+            return _Resp(200, copy.deepcopy(rows[-PrivacyShimClient.MESSAGE_PAGE:]))
+        if key in self.replies:
+            return _Resp(200, copy.deepcopy(self.replies[key]))
         with open(Path(os.environ["DEMO_SHOTS_TMP"]) / "server-offhost.jsonl", "a") as f:
             f.write(json.dumps({"process": self.process, "via": "privacy_stub", "target": key, "refused": True}) + "\n")
         return _Resp(404, {"detail": "demo-shots: privacy.com.br stub refused"})
 
 
-def shim(process: str) -> PrivacyShimClient:
-    def refuse_send() -> None:
-        raise PrivacyAPIError("demo-shots: privacy.com.br stub refused", status_code=503)
+class _Socket:
+    state = State.OPEN
 
-    return PrivacyShimClient(PrivacySession(dict(SESSION)), http=ReplayHttp(process), check_send_route=refuse_send)
+    def __init__(self, http: ReplayHttp):
+        self.http, self.frames = http, asyncio.Queue()
+
+    async def __aenter__(self) -> _Socket:
+        self.frames.put_nowait('0{"sid":"demo-shots"}')
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        pass
+
+    async def recv(self) -> str:
+        return await self.frames.get()
+
+    def _event(self, name: str, data: dict[str, Any]) -> None:
+        self.frames.put_nowait("42" + json.dumps([name, data]))
+
+    async def send(self, raw: str) -> None:
+        if raw.startswith("40"):
+            self.frames.put_nowait('40{"sid":"demo-shots"}')
+        elif raw == '42["join"]':
+            self._event("joined", {"userId": int(ACCOUNT), "name": NAME, "currencyCode": CURRENCY})
+        elif raw.startswith('42["message",'):
+            self._event("message", self.http.deliver(json.loads(raw[2:])[1]))
+
+
+def _refuse_send() -> None:
+    raise PrivacyAPIError("demo-shots: privacy.com.br stub refused", status_code=503)
+
+
+class _RelayShim(PrivacyShimClient):
+    def send_mass_message(self, **_: Any) -> dict:
+        return _refuse_send()
+
+
+def shim(process: str) -> PrivacyShimClient:
+    return PrivacyShimClient(PrivacySession(dict(SESSION)), http=ReplayHttp(process), check_send_route=_refuse_send)
 
 
 def add(d: Dataset) -> None:
@@ -115,10 +171,18 @@ def seed_db(db: Path, d: Dataset, user_id: str, chatter_username: str) -> None:
 
 def install_relay() -> None:
     import privacy_backend
+    from privacy_ws import PrivacyWebSocket
 
-    client = shim("relay")
-    real = privacy_backend.get_client
-    privacy_backend.get_client = lambda aid: client if aid == ACCOUNT else real(aid)
+    client = _RelayShim(PrivacySession(dict(SESSION)), http=ReplayHttp("relay"), check_send_route=lambda: None)
+    real, real_open = privacy_backend.get_client, PrivacyWebSocket._open
+    privacy_backend._loaded_at[client] = (ACCOUNT, 0)
+
+    def get_client(aid: str) -> PrivacyShimClient:
+        return privacy_backend._pool.setdefault(ACCOUNT, client) if aid == ACCOUNT else real(aid)
+
+    privacy_backend.get_client = get_client
+    PrivacyWebSocket._open = lambda self, proxy_url: (
+        _Socket(client.http) if self.client is client else real_open(self, proxy_url))
 
 
 class PrivacyFixtures(Fixtures):

@@ -316,6 +316,8 @@ UNREACHABLE = {"error": "fanvue_unreachable", "message": "Can't reach Fanvue rig
 
 
 _BUSY_MEDIA = "Fanvue is still processing this media, try again in a minute"
+_PARTIAL_LIST = "Couldn't read the whole list on Fanvue. Try again."
+_NOT_PREPARED = "Couldn't prepare this message. Nothing was sent."
 _MESSAGES = {
     "rate_limited": "Fanvue is busy, try again in a minute",
     "unavailable": "Fanvue is unavailable right now, try again soon",
@@ -323,10 +325,20 @@ _MESSAGES = {
     "media_created": _BUSY_MEDIA,
     "media_processing": _BUSY_MEDIA,
     "media_error": "Fanvue couldn't process this media",
-    "unknown_alias": "Fan not found on Fanvue",
+    "unknown_alias": "This isn't on this creator's Fanvue anymore. Refresh the page.",
     "not_found": "Not found on Fanvue",
     "upstream_error": "Fanvue returned an error",
+    "no_message_uuid": "Fanvue may have sent this. Check the chat before sending again.",
+    "no_mass_uuid": "Fanvue may have sent this. Check sent mass messages before sending again.",
+    "dynamic_list_unavailable": _PARTIAL_LIST,
+    "subscriber_page_incomplete": _PARTIAL_LIST,
+    "subscriber_without_uuid": _PARTIAL_LIST,
+    "walk_cursor_cycle": "Couldn't read all of it from Fanvue. Try again.",
+    "walk_page_cap": "This is too much to read from Fanvue in one go.",
+    "preparation_failed": _NOT_PREPARED,
+    "op_body_mismatch": _NOT_PREPARED,
 }
+_ACCEPTED_NO_ID = frozenset({"no_message_uuid", "no_mass_uuid"})
 
 
 def _upstream(status: int | None, code: str | None, fallback: str) -> dict[str, Any]:
@@ -353,6 +365,8 @@ def http_error(exc: Exception) -> tuple[int, dict[str, Any], dict[str, str]]:
     if isinstance(exc, FanvueUnreachable):
         return 502, {"detail": UNREACHABLE}, {}
     code = safe_code(getattr(exc, "code", None))
+    if isinstance(exc, FanvueUnavailable) and code in _ACCEPTED_NO_ID:
+        return 502, {"detail": {**_upstream(exc.status, code, "unavailable"), "op_state": "uncertain"}}, {}
     if isinstance(exc, (FanvueRateLimited, FanvueUnavailable)):
         fallback = "rate_limited" if isinstance(exc, FanvueRateLimited) else "unavailable"
         return 503, {"detail": _upstream(exc.status, code, fallback)}, \
@@ -443,6 +457,12 @@ async def save_history(account_id: str, fan_id: int, rows: list[dict]) -> None:
     from automations.scrape_chats import save_thread_page
 
     await save_thread_page(account_id, fan_id, account_id, rows)
+
+
+def session_dead_reason(exc: BaseException) -> str | None:
+    if not isinstance(exc, FanvueAuthDead) or superseded(exc):
+        return None
+    return safe_code(exc.code) or "reauth_required"
 
 
 def _session_dead(exc: BaseException) -> BaseException | None:

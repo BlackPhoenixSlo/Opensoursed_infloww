@@ -4,13 +4,14 @@
 import { type CSSProperties, type ReactNode, useMemo, useRef, useState } from "react";
 
 import { EmptyState } from "@/components/ui/infloww";
+import { UncountedSales } from "@/components/ui/UncountedSales";
 import type { PerModelRow } from "@/hooks/useStats";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 
 import { UtcChip } from "./ReportsControls";
 import {
-  type ColCtx, type CreatorSort, type StatCol, type View, CREATOR_SORT, cellText, creatorName, readOf, sortCreators, sortKeyOf,
+  type ColCtx, type CreatorSort, type StatCol, type View, CREATOR_SORT, cellText, creatorName, readOf, shownCents, sortCreators, sortKeyOf,
 } from "./reportsMath";
 
 function SortHeader({ sort, onSort, className, style, title, children }: {
@@ -134,7 +135,9 @@ export function CreatorTable({ creators, cols, ctx, view }: {
                   <td key={c.key} role="cell" className={cell} title={c.tip?.(m, ctx) || undefined}>
                     {c.v && !readOf(c, ctx)
                       ? <span title="Gross earnings only" className="text-fg-dim">-</span>
-                      : cellText(c, m, ctx)}
+                      : c.key === "totalEarnings"
+                        ? <UncountedSales entries={[m.uncounted]} cents={shownCents(m, ctx.net)}>{cellText(c, m, ctx)}</UncountedSales>
+                        : cellText(c, m, ctx)}
                   </td>
                 ))}
               </tr>

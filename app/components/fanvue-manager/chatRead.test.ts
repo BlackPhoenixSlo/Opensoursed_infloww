@@ -1,8 +1,10 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { outcomeOf } from "@/components/quickReply";
 import { relay } from "@/lib/relay";
 import { GENERIC_REFUSAL } from "@/lib/refusalText";
+import { parseSendFailure } from "@/lib/sendFailure";
 
 import {
   fanReadDenied, isChatAlias, MARK_DENIED, markAllFanvueChats, markDenied, markFanvueChat, rowCircle, SEND_DENIED, sendDenied, sendRefusal,
@@ -131,13 +133,28 @@ describe("sendRefusal", () => {
   it.each<[string, string, string]>([
     ["bare 422", "HTTP 422", GENERIC_REFUSAL],
     ["bare 404 is the unknown alias", "HTTP 404", UNKNOWN_CHAT],
-    ["unknown_alias code", "upstream 404: unknown_alias", UNKNOWN_CHAT],
     ["pydantic message", "Input should be a valid integer, unable to parse string as an integer", GENERIC_REFUSAL],
     ["other bare status", "HTTP 500", GENERIC_REFUSAL],
     ["plain reason kept", "Your role can't send messages.", "Your role can't send messages."],
   ])("%s", (_n, reason, shown) => {
-    const out = sendRefusal(reason);
+    const out = sendRefusal({ reason });
     expect(out).toBe(shown);
     expect(out).not.toMatch(/HTTP \d|Input should be/);
+  });
+
+  it("an unknown fan alias from the relay reads as a chat not in this inbox", () => {
+    const body = { detail: {
+      upstream_status: 404, upstream_body: "unknown_alias",
+      message: "This isn't on this creator's Fanvue anymore. Refresh the page.",
+    } };
+    const outcome = outcomeOf({ sent: false, failure: parseSendFailure(body) });
+    expect(!outcome.ok && sendRefusal(outcome)).toBe(UNKNOWN_CHAT);
+  });
+
+  it("another relay code keeps the relay's sentence", () => {
+    const body = { detail: { upstream_status: 404, upstream_body: "not_found", message: "This post is gone." } };
+    const outcome = outcomeOf({ sent: false, failure: parseSendFailure(body) });
+    expect(!outcome.ok && outcome.code).toBe("not_found");
+    expect(!outcome.ok && sendRefusal(outcome)).toBe("This post is gone.");
   });
 });

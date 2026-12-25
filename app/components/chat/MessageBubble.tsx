@@ -19,6 +19,7 @@ import { PPV_BORDER, PPV_FILL, PPV_TEXT, PpvStatusLine } from "@/components/chat
 import { MP } from "@/lib/messagesPro";
 import { ofPlainText } from "@/lib/ofRichText";
 import { useAccountPlatform } from "@/hooks/useCan";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { copyPlatformName } from "@/lib/platform";
 import { ChatGif } from "./ChatGif";
 import { MediaStrip, type MediaView } from "./MessageMedia";
@@ -75,6 +76,7 @@ export const Bubble = memo(function Bubble({
   preview?: boolean;
   mediaView: MediaView;
 }) {
+  const pricePlatform = usePricePlatform(accountId);
   const side = isOutgoing || isOptimisticOutgoing ? "right" : "left";
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const [ownTranslate, setOwnTranslate] = useState<boolean | null>(null);
@@ -137,7 +139,7 @@ export const Bubble = memo(function Bubble({
 
   const actions = !provisional && !pending && !failed && !scheduled && (
     <BubbleActions
-      msg={msg} side={side}
+      msg={msg} side={side} platform={pricePlatform}
       canPin={canPin} canReply={canReply} canLike={canLike} canUnsend={canUnsend}
       onTogglePin={onTogglePin} pinOff={pinOff} onQuoteReply={onQuoteReply} onToggleLike={onToggleLike} likeOff={likeOff}
       onUnsend={onUnsend}
@@ -234,7 +236,7 @@ export const Bubble = memo(function Bubble({
             />
           )}
           {msg.media?.length ? <MediaStrip msg={msg} locked={locked} accountId={accountId} isOutgoing={ours} eagerMediaIds={eagerMediaIds} view={mediaView} /> : null}
-          {isPPV && <PpvStatusLine price={msg.price!} paid={unlocked} />}
+          {isPPV && <PpvStatusLine price={msg.price!} paid={unlocked} platform={pricePlatform} row={msg} />}
           {/* Render what OF STORED (releaseForms), never what we asked for: userTags silently disagreed. */}
           {msg.releaseForms?.length ? <ReleaseFormTags forms={msg.releaseForms} accountId={accountId} /> : null}
           {msg.giphyId ? (

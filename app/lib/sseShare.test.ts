@@ -935,4 +935,48 @@ describe("eventBus multi-window shared SSE leader", () => {
       cellFlag.resetCellFlagForTests();
     }
   });
+
+  it("Cell mode: a second tab keeps the one account a resync names and widens an unnamed one", async () => {
+    vi.resetModules();
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.appendChild(meta);
+    const map = {
+      actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02"], control: "s01",
+      accounts: [{ platform: "privacy", account_id: "10", cell: "s02" }, { platform: "privacy", account_id: "11", cell: "s02" }],
+    };
+    const spies: { mockRestore(): void }[] = [];
+    const openCellTab = async () => {
+      vi.resetModules();
+      (await import("./cellFlag")).resetCellFlagForTests();
+      spies.push(vi.spyOn((await import("./relay")).relay, "get").mockResolvedValue(map));
+      const identity = await import("./perfIdentity");
+      const reset = await import("./identityReset");
+      const events = await import("./events");
+      opened.push({ events, identity, reset });
+      identity.setPerfIdentity("user", "u1", null);
+      events.eventBus.setScope("all");
+      await tick(80);
+      return events.eventBus;
+    };
+    try {
+      await openCellTab();
+      const second = await openCellTab();
+      const got: unknown[] = [];
+      second.on("resync", (e) => got.push(e.accounts));
+      const cell = live().filter((s) => s.url.includes("s02"));
+      expect(cell).toHaveLength(1);
+      cell[0].onopen?.();
+      await tick(80);
+      got.length = 0;
+      cell[0].emit("resync", "e1.2", JSON.stringify({ resync: {}, accounts: ["10"], __account_id: "10", cell: "s02", data_gen: 1 }));
+      await tick(80);
+      cell[0].emit("resync", "e1.3", JSON.stringify({ resync: {}, cell: "s02", data_gen: 1 }));
+      await tick(80);
+      expect(got).toEqual([["10"], ["10", "11"]]);
+    } finally {
+      for (const s of spies) s.mockRestore();
+      meta.remove();
+    }
+  });
 });

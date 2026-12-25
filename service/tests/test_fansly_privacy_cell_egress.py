@@ -889,6 +889,42 @@ def test_outside_cells_uses_optional_proxy(creator, monkeypatch, bound):
         assert creator.requests[-1][1] == {}
 
 
+def test_repaste_after_a_first_login_died_before_its_session_still_takes_intake(creator, monkeypatch, binding_control):
+    _install_intake_pool(monkeypatch)
+    assert accounts.is_account(AID) and proxies.get_for_account(AID) is None
+    response = _paste(creator)
+    assert response.status_code == 200, response.text
+    assert proxies.get_for_account(AID) is not None
+    assert creator.backend.session_path(AID).exists()
+
+
+def test_of_repaste_after_a_first_login_died_before_its_session_still_takes_intake(creator, monkeypatch):
+    import session_bootstrap
+
+    of_aid = "4242"
+    accounts.account_dir(of_aid).mkdir(parents=True)
+    _install_intake_pool(monkeypatch)
+    accounts_admin_api.post_bootstrap_hooks.return_value = SimpleNamespace(user_id=of_aid, x_of_rev="rev1")
+    monkeypatch.setattr(session_bootstrap, "from_request", lambda *_, **__: (
+        proxies.require_proxy(of_aid, "fixture"), accounts.account_dir(of_aid) / "session_1.json")[1])
+    curl = (f"curl 'https://onlyfans.com/api2/v2/users/me' -H 'user-id: {of_aid}' -H 'x-bc: bc1' "
+            f"-H 'x-of-rev: rev1' -H 'sign: 1:abc:ff:2' -H 'time: 1700000000000' -H 'user-agent: UA/1' "
+            f"-b 'sess=s1; auth_id={of_aid}'")
+    response = creator.api.post("/admin/session/bootstrap", json={"mode": "paste-curl", "curl": curl,
+                                                                   "make_active": False})
+    assert response.status_code == 200, response.text
+    creator_reservations.admit.assert_called_once_with(of_aid, "onlyfans")
+    assert proxies.get_for_account(of_aid) is not None
+
+
+def test_paste_of_another_platforms_creator_id_never_takes_intake(creator, monkeypatch):
+    _install_intake_pool(monkeypatch)
+    accounts.upsert_account(AID, platform="onlyfans")
+    assert _paste(creator).status_code != 200
+    creator_reservations.admit.assert_not_called()
+    assert proxies.get_for_account(AID) is None
+
+
 @pytest.mark.parametrize("proof_ok", [True, False], ids=["ok", "bad-proof"])
 def test_fresh_intake_paste_provisions_binding_and_rolls_back_on_bad_proof(creator, monkeypatch, binding_control, proof_ok):
     path, _ = binding_control

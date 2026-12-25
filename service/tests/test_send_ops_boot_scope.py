@@ -99,10 +99,25 @@ def _ledger(tmp: Path):
         send_ops._path = keep
 
 
-def test_ddl_alone_carries_the_boot_scope_columns():
-    with contextlib.closing(sqlite3.connect(":memory:")) as db:
-        db.execute(send_ops.DDL)
-        assert {"boot_id", "claimed_at"} <= {c[1] for c in db.execute("PRAGMA table_info(send_ops)")}
+def _cols(db: Path) -> set[str]:
+    with contextlib.closing(sqlite3.connect(db)) as c:
+        return {r[1] for r in c.execute("PRAGMA table_info(send_ops)")}
+
+
+def test_install_migrates_a_legacy_table_to_exactly_the_ddl_columns(tmp_path):
+    fresh, legacy = tmp_path / "fresh.db", tmp_path / "legacy" / "chatterly.db"
+    legacy.parent.mkdir()
+    with contextlib.closing(sqlite3.connect(fresh)) as c:
+        c.execute(send_ops.DDL)
+    with contextlib.closing(sqlite3.connect(legacy)) as c:
+        c.execute("CREATE TABLE send_ops (account TEXT NOT NULL, op_id TEXT NOT NULL, kind TEXT NOT NULL,"
+                  " target TEXT NOT NULL, digest TEXT NOT NULL, epoch INTEGER, data_gen INTEGER, state TEXT NOT NULL,"
+                  " upstream_id TEXT, result TEXT, attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,"
+                  " updated_at TEXT NOT NULL, resolved_by TEXT, resolved_at TEXT, PRIMARY KEY (account, op_id))")
+    with _ledger(legacy.parent):
+        pass
+    assert {"boot_id", "claimed_at"} <= _cols(fresh)
+    assert _cols(legacy) == _cols(fresh)
 
 
 def test_a_live_siblings_claim_stays_claimed_and_lands(tmp_path):

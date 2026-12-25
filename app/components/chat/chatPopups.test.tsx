@@ -187,6 +187,7 @@ describe("chat popups: placement, Escape, mutual exclusion, disabled close", () 
       renderWithProviders(
         <div className="h-chat">
           <BubbleActions
+            platform="onlyfans"
             msg={MSG}
             side="right"
             canPin
@@ -242,6 +243,7 @@ describe("chat popups: placement, Escape, mutual exclusion, disabled close", () 
       renderWithProviders(
         <div className="h-chat">
           <BubbleActions
+            platform="onlyfans"
             msg={MSG}
             side="right"
             canPin={false}

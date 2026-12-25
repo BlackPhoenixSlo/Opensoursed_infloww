@@ -1,9 +1,10 @@
 import { type Gran, fmtDollars } from "@/components/stats/chart";
+import { nothingCounted } from "@/components/ui/UncountedSales";
 import { referralsGap, type ReferralsResp } from "@/hooks/useReferrals";
-import type { PerModelRow } from "@/hooks/useStats";
+import type { PerModelRow, UncountedEntry } from "@/hooks/useStats";
 import type { CellPartial } from "@/lib/cellStats";
 import { presetRange, todayISO } from "@/lib/dateRange";
-import { codeOf, fmtPrice, fmtReplyTime, mergeSubtotals, money, plainAmount, type Subtotal } from "@/lib/format";
+import { codeOf, fmtPrice, fmtReplyTime, mergeSubtotals, money, parseUtc, plainAmount, type Subtotal } from "@/lib/format";
 import { type Cell, mapLimit, usd } from "@/lib/reportExport";
 
 import { nssKeyFor, nssText, nssTip } from "./newSubsSpent";
@@ -82,12 +83,18 @@ export const creatorName = (m: PerModelRow): string => m.display_name || m.accou
 export const revCurrency = (qs: readonly { data?: RevResp }[]): string => qs[0]?.data?.currency ?? "USD";
 export const fmtIn = (cur: string | null) => (c: number): string => money(c, cur, (x) => fmtDollars(x ?? 0));
 const isUsd = (m: PerModelRow) => m.currency === "USD";
+export const shownCents = (m: PerModelRow, net: boolean): number => (net ? m.total_net_revenue_cents : m.total_revenue_cents);
+const noneCounted = (m: PerModelRow, net: boolean): boolean => nothingCounted([m.uncounted], shownCents(m, net));
 export const agencyCentsOf = (rows: readonly PerModelRow[], net: boolean): number =>
-  rows.filter(isUsd).reduce((a, m) => a + (net ? m.total_net_revenue_cents : m.total_revenue_cents), 0);
+  rows.filter(isUsd).reduce((a, m) => a + shownCents(m, net), 0);
 
 
 export interface ColCtx { hours: number; agencyCents: number; net: boolean; endsNow: boolean }
 export const rangeEndsNow = (toIso: string | null, now = Date.now()): boolean => !toIso || Date.parse(toIso) >= now;
+export const uncountedIn = (e: UncountedEntry | undefined, fromIso: string | null, toIso: string | null): UncountedEntry | undefined =>
+  (e && rangeEndsNow(toIso) && !(fromIso && Date.parse(fromIso) > (parseUtc(e.as_of)?.getTime() ?? Date.now())) ? e : undefined);
+export const withUncountedIn = (rows: PerModelRow[], fromIso: string | null, toIso: string | null): PerModelRow[] =>
+  rows.map((m) => (m.uncounted ? { ...m, uncounted: uncountedIn(m.uncounted, fromIso, toIso) } : m));
 const NSS_PAST_TIP = "Rolling windows ending now; pick a range ending today";
 type ColRead = (m: PerModelRow, c: ColCtx) => number | null;
 interface StatColBase {
@@ -215,9 +222,13 @@ export function colSubtotals(col: StatCol, rows: readonly PerModelRow[], ctx: Co
   return mergeSubtotals(rows.filter((m) => m.currency != null && m.currency !== cur)
     .map((m) => [{ currency: m.currency!, cents: read?.(m, ctx) ?? 0 }]));
 }
+function cellRead(col: StatCol, m: PerModelRow, ctx: ColCtx): number | null {
+  if ((col.avg || col.key === "totalEarnings") && noneCounted(m, ctx.net)) return null;
+  return readOf(col, ctx)?.(m, ctx) ?? null;
+}
 export function cellText(col: StatCol, m: PerModelRow, ctx: ColCtx): string {
   if (col.text) return col.text(m, ctx);
-  const n = readOf(col, ctx)?.(m, ctx) ?? null;
+  const n = cellRead(col, m, ctx);
   if (n === null) return "-";
   if (col.fmt === "usd") return money(n, m.currency, (c) => (col.avg ? fmtPrice(c) : fmtDollars(c ?? 0)));
   if (col.fmt === "pct") return `${n.toFixed(2)}%`;
@@ -228,7 +239,7 @@ const csvMoney = (n: number, cur: string | null | undefined): Cell =>
   cur === "USD" ? usd(n) : cur == null ? "" : `${plainAmount(Math.round(n), cur)} ${cur}`;
 export function cellCsv(col: StatCol, m: PerModelRow, ctx: ColCtx): Cell {
   if (col.text) return col.text(m, ctx);
-  const n = readOf(col, ctx)?.(m, ctx) ?? null;
+  const n = cellRead(col, m, ctx);
   if (n === null) return "";
   if (col.fmt === "usd") return csvMoney(n, m.currency);
   if (col.fmt === "pct") return Math.round(n * 100) / 100;
@@ -384,7 +395,8 @@ export async function creatorDayRows(creators: PerModelRow[], days: string[], ne
     const byChan = chans.map((c) => d.byChan(c.key));
     const cb = dailyOf([{ data: reads[i].reversed }], days, money).total.map((v) => 0 - v);
     const [cur, cbCur] = [codeOf(reads[i].earned), codeOf(reads[i].reversed)];
-    days.forEach((day, j) => rows.push([creatorName(m), day, csvMoney(d.total[j], cur), ...byChan.map((v) => csvMoney(v[j], cur)),
+    const none = noneCounted(m, net);
+    days.forEach((day, j) => rows.push([creatorName(m), day, ...[d.total, ...byChan].map((v) => (none ? "" : csvMoney(v[j], cur))),
       csvMoney(cb[j], cbCur)]));
   });
   return rows;

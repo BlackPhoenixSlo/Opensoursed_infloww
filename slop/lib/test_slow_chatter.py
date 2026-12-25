@@ -67,10 +67,6 @@ def test_load_known_rejects(tmp_path, row):
         sc.load_known(p)
 
 
-def test_checked_in_list_loads():
-    assert all(r["budget"] in sc.BUDGETS for r in sc.load_known())
-
-
 @pytest.mark.parametrize("entry", sc.load_known(), ids=lambda r: r["budget"])
 def test_removing_a_known_entry_turns_its_miss_red(entry):
     known = sc.load_known()

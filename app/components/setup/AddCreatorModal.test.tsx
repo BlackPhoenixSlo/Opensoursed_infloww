@@ -87,7 +87,7 @@ describe("AddCreatorModal Fanvue", () => {
   it("a failed retry after a failed return, then Back and Next, shows an idle card, never the old link", async () => {
     const get = (relay.get as unknown as Mock).mockImplementation((path: string) =>
       path.startsWith("/admin/fanvue/link/") ? Promise.reject(new RelayError(404, { detail: "gone" })) : Promise.resolve({}));
-    (relay.post as unknown as Mock).mockReset().mockRejectedValue(new RelayError(500, { detail: "start_broke" }, "start_broke"));
+    (relay.post as unknown as Mock).mockReset().mockRejectedValue(new RelayError(500, { detail: "boom" }, "start_broke"));
     vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, opener: null, closed: false, close: vi.fn() } as unknown as Window);
     renderWithProviders(
       <AddCreatorModal
@@ -99,7 +99,7 @@ describe("AddCreatorModal Fanvue", () => {
     expect(await within(dialog).findByText("The Fanvue link expired. Try again.", undefined, { timeout: 3000 })).toBeInTheDocument();
     const oldPolls = get.mock.calls.filter(([p]) => p === "/admin/fanvue/link/L1").length;
     fireEvent.click(within(dialog).getByRole("button", { name: "Connect with Fanvue" }));
-    expect(await within(dialog).findByText("Fanvue link failed (start_broke).")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Fanvue link failed (boom).")).toBeInTheDocument();
     fireEvent.click(await within(dialog).findByRole("button", { name: "Back" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(within(dialog).getByRole("button", { name: "Connect with Fanvue" })).toBeEnabled();

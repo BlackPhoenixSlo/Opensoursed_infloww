@@ -1319,6 +1319,19 @@ async def _offset_walk(account_id: str, client: OFClient, w: transaction_backfil
         await asyncio.sleep(_PAGE_SLEEP_S)
 
 
+async def backend_tick(backend: Any, account_id: str) -> Any:
+    try:
+        return await backend.revenue_tick(account_id)
+    except Exception as e:
+        if reason := account_health.is_session_dead_error(e):
+            try:
+                if await account_health.mark_session_dead(account_id, reason, current=account_health.still_current(e)):
+                    log.warning("ingest_tx_session_dead account=%s reason=%s", account_id, reason)
+            except Exception:
+                log.warning("ingest_tx_mark_dead_failed account=%s", account_id, exc_info=True)
+        raise
+
+
 async def run_one_tick(account_id: str, *, mode: str = "refresh") -> dict:
     """One supervisor tick for one account.
 
@@ -1358,7 +1371,7 @@ async def run_one_tick(account_id: str, *, mode: str = "refresh") -> dict:
         # IntegrityError mid-tick, not as clean dedup.) This is the same
         # reasoning run_fast_tick documents for the OF lane.
         async with _tick_locks[account_id]:
-            r = await backend.revenue_tick(account_id)
+            r = await backend_tick(backend, account_id)
         # The seam is where the translation to OF's tick dict belongs: `pages`
         # is an OF-ledger concept no Backend lane has an honest value for, and
         # the clock is held here.

@@ -4,7 +4,9 @@ import {
 import { NO_STEP, sequenceSteps } from "@/lib/sequenceSteps";
 import type { ScriptSourceSlot } from "@/lib/chatSlots";
 import { filterByQuery as filterBy, lowerFieldsCache, needleOf, rankByQuery as rankBy, scriptName } from "@/lib/scriptSearch";
-import { fmtAgo, fmtDateTime, fmtPrice } from "@/lib/format";
+import { priceText } from "@/lib/platformCurrency";
+import type { AccountPlatform } from "@/lib/platformTable";
+import { fmtAgo, fmtDateTime } from "@/lib/format";
 import type { FanSentScript, SavedReply, SavedReplySequenceMeta, VaultMedia } from "@/lib/relay";
 import type { PickedTemplate } from "./TemplatePicker";
 
@@ -142,12 +144,12 @@ export interface SentBadge {
   title: string;
 }
 
-export function sentBadge(row: FanSentScript, now: number): SentBadge {
+export function sentBadge(row: FanSentScript, now: number, platform: AccountPlatform): SentBadge {
   const times = row.sends === 1 ? "once" : `${row.sends} times`;
   const title = `Sent to this fan ${times}, last ${fmtDateTime(row.last_sent_at)}`;
   const age = fmtAgo(row.last_sent_at, Math.max(now, Date.parse(row.last_sent_at)));
   return row.bought
-    ? { text: `Bought ${fmtPrice(row.bought_cents ?? row.price_cents)}`, tone: "ok", title }
+    ? { text: `Bought ${priceText(platform, row.bought_cents ?? row.price_cents, row)}`, tone: "ok", title }
     : { text: `Sent ${age ?? "at an unknown time"}`, tone: "dim", title };
 }
 

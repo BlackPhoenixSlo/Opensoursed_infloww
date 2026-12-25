@@ -462,12 +462,8 @@ _SCREEN_HELD_KINDS = frozenset({"mass_premade", *platforms.WALL_KIND_NEEDS})
 
 
 def _refuse_platform_lack(account_id: str, kind: str) -> None:
-    if platforms.for_account(account_id).allowlists_kinds:
-        reason = platforms.sweep_refusal(account_id, kind)
-    else:
-        lack = platforms.SWEEP_LACKS.get(canonical_kind(kind))
-        reason = lack and platforms.lack_refusal(account_id, lack)
-    if reason:
+    job = platforms.job_refusal(account_id, kind) if platforms.for_account(account_id).allowlists_kinds else None
+    if reason := job or platforms.sweep_lack_refusal(account_id, kind):
         raise HTTPException(501, reason)
 
 

@@ -135,13 +135,24 @@ def redact_table(fails):
         ("/12345678", "/12345678"),
         ("/123456789", "/{id}"),
         ("/", "/"),
+        (f"/@{USERNAME}", "/@{username}"),
+        (f"/@{USERNAME.upper()}/posts", "/@{username}/posts"),
+        (f"/%40{USERNAME}", "/@{username}"),
+        ("/@someoneelse", "/@{username}"),
+        ("/@", "/@"),
+        ("/a@b", "/a@b"),
     ]
     for path, want in rows:
         got = gate.redact_path(path, IDS)
         check(got == want, f"redact_path {path!r} -> {got!r} != {want!r}", fails)
     check(gate.redact_path(f"/{USERNAME}", []) == f"/{USERNAME}",
           "redact_path with no identities leaves names", fails)
-    print("redact_path: username and 9+ digit ids")
+    check(gate.redact_path(f"/@{USERNAME}", []) == "/@{username}",
+          "redact_path takes any /@ segment as a username, identities read or not", fails)
+    uuid_ids = [{"role": "creator", "username": "u", "accountId": "3F2B8C1E-9A4D-4E6F-8B7A-1C2D3E4F5A6B"}]
+    got = gate.redact_path("/api/creator/3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b/posts", uuid_ids)
+    check(got == "/api/creator/{id}/posts", f"redact_path redacts a known UUID account id: {got!r}", fails)
+    print("redact_path: username, /@username, known account ids and 9+ digit ids")
 
 
 def stale_table(fails):
@@ -510,6 +521,12 @@ def log_line_table(fails):
     check(sorted(line["query_keys"]) == ["limit", "token"], f"line query keys {line['query_keys']}", fails)
     check(line["decision"] == "continued" and line["host"] == "apiv3.fansly.com",
           "line decision/host", fails)
+    bare = {"url": f"https://apiv3.fansly.com/api/v1/x?%40{USERNAME}%0aevil%3dvalue&{USERNAME}=1&limit=2",
+            "method": "GET"}
+    line = gate.request_line(1.0, "s1", "page", bare, "XHR", v, IDS)
+    text = json.dumps(line)
+    check(USERNAME not in text and "evil" not in text and "limit" in line["query_keys"],
+          f"gate.jsonl query keys: a bare or encoded key holds no handle, injects nothing: {line['query_keys']}", fails)
     print("gate.jsonl line: no header, token, body or username")
 
 
@@ -786,7 +803,7 @@ def _sw_gate(conn):
     g.sessions, g.by_tid, g.by_target, g.sw_sessions = {}, {}, {}, set()
     g.sw_pending, g.sw_gone, g.sw_seen_at = set(), set(), 0.0
     g.counts, g.found, g.poll_starts, g.tasks = gate.Counter(), {}, {}, set()
-    g.session, g.api_origin = "s", API
+    g.session, g.api_origin, g.denying = "s", API, False
     g.events, g.halts, g.logged = [], [], []
     g.event = lambda name, **kw: g.events.append((name, kw))
     g.log = g.logged.append
@@ -998,6 +1015,37 @@ class _Boom(Exception):
     pass
 
 
+class _HoldConn(FakeConn):
+    async def send(self, method, params=None, session_id=None, timeout=10.0):
+        if method == "Fetch.failRequest" and params.get("requestId") == "r1":
+            await self.release.wait()
+        return await super().send(method, params, session_id, timeout)
+
+
+def halt_race_table(fails):
+    first = {"requestId": "r1", "request": {"method": "POST", "url": API + "/api/v1/message"}, "resourceType": "Fetch"}
+    second = {"requestId": "r2", "request": {"method": "GET", "url": "https://fansly.com/home"},
+              "resourceType": "Document"}
+
+    async def race(make):
+        conn = _HoldConn([])
+        conn.release = asyncio.Event()
+        obj = make(conn)
+        t = asyncio.create_task(obj.paused("p", first))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        await obj.paused("p", second)
+        conn.release.set()
+        await t
+        return [(m, prm["requestId"]) for m, prm in conn.sent if m.startswith("Fetch.")]
+
+    for name, make in (("gate", _sw_gate), ("watchdog", lambda c: _sw_backstop(c)[0])):
+        sent = asyncio.run(race(make))
+        check(("Fetch.failRequest", "r2") in sent and ("Fetch.continueRequest", "r2") not in sent,
+              f"{name}: a GET paused while a halt's failRequest is pending is denied: {sent}", fails)
+    print("halt race: the deny flag is set before the halting request's CDP reply")
+
+
 def _sw_more_rows(fails):
     c = _sw_conn(fail=("Debugger.pause",), peer={"Debugger.pause": ("detached", "s-a")})
     g = _sw_gate(c)
@@ -1103,10 +1151,11 @@ def _sw_more_rows(fails):
         blob = json.dumps(rows)
         check(len(rows) == 2 and not any(x in blob for x in leaks),
               f"SW redaction catches username across labels, display name, 8+ digit id: {url} {rows}", fails)
-    check(gate.redact_path("/Jane%20Doe/12345678", jane) == "/Jane%20Doe/12345678"
+    check(gate.redact_path("/Jane%20Doe/12345678", jane) == "/Jane%20Doe/{id}"
           and gate.request_line(0, "s", "page", {"method": "GET", "url": "https://jane.doe.example/a?b=1"},
                                 "Fetch", gate.Verdict("fail", "x"), jane)["host"] == "jane.doe.example",
-          "default redaction for other callers unchanged", fails)
+          "default redaction for other callers: no embedded or display-name matching, a known id segment redacted",
+          fails)
 
     c = _sw_conn()
     g = _sw_gate(c)
@@ -1261,6 +1310,9 @@ def _sw_round_rows(fails):
           f"a SW whose session detach was read before the freeze started is gone, not failed: {g.halts} {g.events}",
           fails)
 
+    got = gate.sw_where(f"https://cdn.example/@{USERNAME}/sw.js", [])
+    check(USERNAME not in json.dumps(got) and got["path"] == "/@{username}/sw.js",
+          f"a SW under /@handle is redacted before identities are read: {got}", fails)
     got = gate.sw_where("https://cdn.example/u/12345678/sw.js", [{"role": "creator", "accountId": "1234"}])
     check(got["path"] == "/u/{id}/sw.js",
           f"an 8+ digit run is redacted whole before a shorter identity can split it: {got}", fails)
@@ -1358,14 +1410,77 @@ def audit_table(fails):
                                STOPPED], UNREAD, (), False),
         ("unverified fake", [ARMED, req("POST", "faked", ts=20.0, path="/api/v1/it/pis",
                                         provenance="unverified"), STOPPED], UNREAD, (), True),
+        ("every known label", [ARMED, *(req("GET", d) for d in ("continued", "denied", "refused", "faked")),
+                               STOPPED], UNREAD, (), True),
+        ("halted request, no halt marker yet", [ARMED, req("POST", "halted"), STOPPED], UNREAD, (), False),
+        ("unknown label", [ARMED, req("GET", "reviewed"), STOPPED], UNREAD, (), False),
+        ("no label", [ARMED, {k: v for k, v in req("GET", "").items() if k != "decision"}, STOPPED],
+         UNREAD, (), False),
+        ("empty label", [ARMED, req("GET", ""), STOPPED], UNREAD, (), False),
+        ("odd label", [ARMED, req("GET", ["continued"]), STOPPED], UNREAD, (), False),
     ]
     results = {}
-    for name, lines, unread, files, want in cases:
-        sid = name.replace(" ", "-")
-        d = r.session(sid, lines, unread, files)
-        res = gate.audit(d, 100.0)
-        results[name] = res
-        check(res.passed is want, f"audit {name}: passed={res.passed} failures={res.failures}", fails)
+    for site in sites.SITES.values():
+        for name, lines, unread, files, want in cases:
+            d = r.session(f"{site.key}-{name.replace(' ', '-')}", lines, unread, files)
+            res = gate.audit(d, 100.0, site)
+            results.setdefault(name, res)
+            check(res.passed is want, f"audit {site.key} {name}: passed={res.passed} failures={res.failures}", fails)
+    check(gate.audit(r.session("default-site", cases[0][1], UNREAD), 100.0).passed, "audit defaults to the site", fails)
+    for name, lines, want in (
+            ("event on unknown label", [ARMED, {**req("GET", "reviewed"), "event": "request"}, STOPPED], False),
+            ("event on continued read", [ARMED, {**req("GET", "continued"), "event": "request"}, STOPPED], False),
+            ("event with method", [ARMED, {"ts": 2.0, "event": "x", "method": "POST"}, STOPPED], False),
+            ("site marker matches", [{"ts": 0.5, "event": "site", "site": "{site}"}, ARMED, STOPPED], True),
+            ("site marker foreign", [{"ts": 0.5, "event": "site", "site": "{other}"}, ARMED, STOPPED], False)):
+        for site in sites.SITES.values():
+            other = "fanvue" if site.key != "fanvue" else "fansly"
+            rows = [{**ln, "site": ln["site"].format(site=site.key, other=other)} if "site" in ln else ln
+                    for ln in lines]
+            res = gate.audit(r.session(f"{site.key}-{name.replace(' ', '-')}", rows, UNREAD), 100.0, site)
+            check(res.passed is want, f"audit {site.key} {name}: passed={res.passed} failures={res.failures}", fails)
+    write_line = {"session": "x", **req("POST", "continued", path="/api/v1/x", query_keys=["\u2028"])}
+    read_line = {"session": "x", **req("GET", "continued", path="/api/v1/x", query_keys=["\u2028"])}
+    raw_cases = [
+        ("U+2028 in a continued write", json.dumps(write_line, ensure_ascii=False), "", sites.FANSLY, False),
+        ("U+2028 in a read", json.dumps(read_line, ensure_ascii=False), "", sites.FANSLY, True),
+        ("truncated gate line", '{"ts": 5.0, "decision": "contin', "", sites.FANSLY, False),
+        ("non-object gate line", "[]", "", sites.FANSLY, False),
+        ("truncated unread line", "", '{"ts": 12, "groups": {"g1"', sites.FANSLY, False),
+    ]
+    for name, gate_raw, unread_raw, site, want in raw_cases:
+        d = r.session("raw-" + name.replace(" ", "-"), [ARMED], UNREAD)
+        with (d / "gate.jsonl").open("a", encoding="utf-8") as f:
+            f.write((gate_raw + "\n" if gate_raw else "") + json.dumps({"session": "x", **STOPPED}) + "\n")
+        if unread_raw:
+            with (d / "unread.jsonl").open("a") as f:
+                f.write(unread_raw + "\n")
+        try:
+            res = gate.audit(d, 100.0, site)
+            passed, why = res.passed, res.failures
+        except Exception as e:
+            passed, why = None, type(e).__name__
+        check(passed is want, f"audit {site.key} {name}: passed={passed} failures={why}", fails)
+    fanvue_run = r.session("fanvue-run-audited-as-fansly", [{"ts": 0.5, "event": "site", "site": "fanvue"}, ARMED,
+                                                             req("GET", "continued"), STOPPED], UNREAD)
+    res = gate.audit(fanvue_run, 100.0, sites.FANSLY)
+    check(not res.passed and any("captured under fanvue" in f for f in res.failures),
+          f"a Fanvue session audited under Fansly rules fails: {res.failures}", fails)
+    with contextlib.redirect_stdout(io.StringIO()):
+        code = gate.main(["audit", "--session", fanvue_run.name, "--root", str(r.root)])
+    check(code == 1, f"CAPTURE_SITE unset + explicit Fanvue root: gate.py audit exits 1, got {code}", fails)
+    clean = r.session("audit-json-site", [ARMED, req("GET", "continued"), STOPPED], UNREAD)
+    with contextlib.redirect_stdout(io.StringIO()):
+        gate.main(["audit", "--session", clean.name, "--root", str(r.root)])
+    written = json.loads((clean / "audit.json").read_text())
+    check(written.get("site") == "fansly" and written.get("passed") is True,
+          f"audit.json records the site it was audited under: {written}", fails)
+    with patch.object(gate, "SITE", sites.FANVUE):
+        g = gate.Gate(type("A", (), {"fan_account_id": None})(), r.root, "marker", "b", sites.FANVUE.api_origin)
+        g.log_f.close()
+    first = gate.read_jsonl(g.sdir / "gate.jsonl")[0]
+    check((first.get("event"), first.get("site")) == ("site", "fanvue"), f"the gate records its site first: {first}",
+          fails)
     check(results["waf POST"].counts.get("waf") == 1 and results["waf POST"].counts.get("continued_writes") == 0,
           f"audit counts WAF apart: {results['waf POST'].counts}", fails)
     check(any("rose" in w for w in results["unread rise"].warnings),
@@ -1526,7 +1641,7 @@ def shapes_gate_table(fails):
                 asyncio.run(g.read_response("S", "R", url, "GET", json_ct, 200))
                 asyncio.run(g.read_response("S", "R2", url, "GET", [{"name": "content-type", "value": "text/plain"}], 200))
                 g.log_f.close()
-                events = [ln.get("event") for ln in gate.read_jsonl(g.sdir / "gate.jsonl")]
+                events = [ln.get("event") for ln in gate.read_jsonl(g.sdir / "gate.jsonl")][1:]
                 lines = gate.read_jsonl(g.sdir / "keyshapes.jsonl")
                 shape_patterns = [p for p in g.patterns if p.get("resourceType")]
                 if seed is None:
@@ -1541,7 +1656,9 @@ def shapes_gate_table(fails):
     with tempfile.TemporaryDirectory() as tmp:
         g = gate.Gate(type("A", (), {"fan_account_id": None})(), Path(tmp), "s1", "b", API)
         g.log_f.close()
-        check(not gate.read_jsonl(g.sdir / "gate.jsonl") and not [p for p in g.patterns if p.get("resourceType")],
+        logged = [{k: v for k, v in ln.items() if k != "ts"} for ln in gate.read_jsonl(g.sdir / "gate.jsonl")]
+        check(logged == [{"session": "s1", "event": "site", "site": "fansly"}]
+              and not [p for p in g.patterns if p.get("resourceType")],
               "Fansly gate: no key-shape event, no extra response patterns", fails)
     print("gate key shapes: off without identities, on and redacted with root-seeded ones")
 
@@ -2335,6 +2452,7 @@ def main(argv) -> int:
     log_line_table(fails)
     blank_table(fails)
     service_worker_table(fails)
+    halt_race_table(fails)
     stop_table(fails)
     with patch.object(policy, "WAF_ENDPOINTS", {(WAF_ORIGIN, WAF_PATH)}):
         audit_table(fails)

@@ -15,14 +15,17 @@ import { fanSources, pickFanName } from "@/lib/fanName";
 import { FAN_TAB_PARAM, fanTabOf, notificationHref } from "@/lib/notificationLink";
 import { osNotify, type OsNotifyPayload } from "@/lib/osNotify";
 import { isPushLive, type PushPayload } from "@/lib/webPush";
-import { fmtPrice } from "@/lib/format";
+import { priceText } from "@/lib/platformCurrency";
+import type { AccountPlatform } from "@/lib/platformTable";
 import { isMoney, renderText } from "@/lib/notifText";
 import { BRAND_NAME } from "@/lib/brand";
 import { isChatId, lookTip, seeTip, tipCents, type TipEntry } from "@/lib/tipIdentity";
 import {
+  amountOf,
   appendNotifHistory,
   dispatchNotifArrived,
   mapOfTypeToKey,
+  type EventAmount,
   type NotifSettings,
   type NotifTypeKey,
 } from "@/lib/notifSettings";
@@ -63,7 +66,7 @@ const linksChat = (a: Arrival): boolean | undefined => {
 export const absorbed = (a: Arrival) => !!a.ownIds && a.id !== a.ownIds[0];
 
 const tipSeen = (a: Arrival, st?: number) =>
-  ({ aid: a.accountId, fan: String(a.user.id), cents: tipCents(a.text), at: st, ids: idsOf(a), chatLink: linksChat(a) });
+  ({ aid: a.accountId, fan: String(a.user.id), cents: a.cents ?? tipCents(a.text), at: st, ids: idsOf(a), chatLink: linksChat(a) });
 
 export function readTip(a: Arrival, at?: number): Arrival {
   if (!isTipOf(a)) return a;
@@ -314,7 +317,7 @@ export async function resolveUsernameId(
   return p;
 }
 
-export interface Arrival {
+export interface Arrival extends EventAmount {
   id: string;
   accountId: string;
   typeKey: NotifTypeKey | null;
@@ -364,6 +367,7 @@ export function mirrorNotification(n: Arrival): void {
     },
     text: n.historyText ?? n.text,
     replacePairs: n.replacePairs,
+    ...amountOf(n),
     createdAt: new Date(n.createdMs).toISOString(),
   });
 }
@@ -494,7 +498,7 @@ export const chatMessageNotifId = (messageId: string | number) => `m${messageId}
 
 type DmSource = Pick<ChatTarget, "accountId" | "fanId" | "fromId"> & { msg: Omit<ChatTarget["msg"], "id"> & { id: number | string } };
 
-export function dmArrival(target: DmSource, now = Date.now()): Arrival {
+export function dmArrival(target: DmSource, platform: AccountPlatform, now = Date.now()): Arrival {
   const { accountId: aid, fanId, msg, fromId } = target;
   const fromUser = msg.fromUser;
   const user = {
@@ -508,7 +512,7 @@ export function dmArrival(target: DmSource, now = Date.now()): Arrival {
   const tip = !!msg.isTip;
   const cents = tip ? Math.round((Number(msg.tipAmount) || Number(msg.price) || 0) * 100) : 0;
   const text = tip
-    ? (cents > 0 ? `Tipped you ${fmtPrice(cents)}` : "Sent you a tip")
+    ? (cents > 0 ? `Tipped you ${priceText(platform, cents, msg)}` : "Sent you a tip")
     : renderText(rawText) || ((msg.mediaCount ?? 0) > 0 ? "Sent you media" : "Sent you a message");
   return {
     id: chatMessageNotifId(msg.id),
@@ -518,6 +522,7 @@ export function dmArrival(target: DmSource, now = Date.now()): Arrival {
     user,
     text,
     historyText: tip ? text : rawText || text,
+    ...(cents > 0 && amountOf({ cents, currency: msg.currency })),
     createdMs: arrivedMs(msg.createdAt, now),
     href: notificationHref(aid, { ...user, id: fanId }, { refresh: tip }),
   };
@@ -546,6 +551,7 @@ export interface PurchaseNotified {
   notif_id: string;
   fan_id: FanId;
   amount_cents?: number;
+  currency?: string | null;
   created_at?: string | null;
   name?: string | null;
   displayName?: string | null;
@@ -555,19 +561,19 @@ export interface PurchaseNotified {
 
 // The id is OF's own, unprefixed: it MUST equal the feed's id for this purchase or rail/bell dedupe fails.
 export function purchaseArrival(
-  aid: string, p: PurchaseNotified, now = relayNow(),
+  aid: string, p: PurchaseNotified, platform: AccountPlatform, now = relayNow(),
 ): Arrival {
   const user = { id: p.fan_id, name: p.name || undefined, displayName: p.displayName };
   const cents = Number(p.amount_cents);
+  const known = Number.isFinite(cents) && cents > 0;
   return {
     id: String(p.notif_id),
     accountId: aid,
     typeKey: "purchases",
     rawType: "purchases",
     user,
-    text: Number.isFinite(cents) && cents > 0
-      ? `Unlocked your PPV — ${fmtPrice(cents)}`
-      : "Unlocked your PPV",
+    text: known ? `Unlocked your PPV — ${priceText(platform, cents, p)}` : "Unlocked your PPV",
+    ...(known && amountOf({ cents, currency: p.currency })),
     createdMs: arrivedMs(p.created_at, now),
     href: notificationHref(aid, user, { refresh: true }),
   };

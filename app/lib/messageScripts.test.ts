@@ -46,6 +46,20 @@ describe("scriptDraftFromMessage (Save as script, roadmap W4 4.2)", () => {
     expect(d.previews).toEqual(["900715634200489991"]);
   });
 
+  it("saves the vault id where a row carries one, its free preview still found by the row's own id", () => {
+    const d = scriptDraftFromMessage(sent({
+      price: 10, previews: ["900000000000000502" as unknown as number],
+      media: [
+        { id: "900000000000000501", vaultMediaId: "900000000000000601", type: "photo" },
+        { id: "900000000000000502", vaultMediaId: "900000000000000602", type: "video" },
+      ],
+    }));
+    expect(d.media!.map((m) => m.id)).toEqual(["900000000000000602", "900000000000000601"]);
+    expect(d.previews).toEqual(["900000000000000602"]);
+    expect(scriptPickWarning(tpl({ media: d.media as PickedTemplate["media"] }), { "900000000000000601": bought(true) }))
+      .toContain("already bought 1 of the 2 media");
+  });
+
   it("a free message saves free: no price, no locked text, no previews; a GIF rides along", () => {
     const d = scriptDraftFromMessage(sent({ text: "hey", lockedText: true, previews: [5], giphyId: "abc" }));
     expect(d).toMatchObject({ price: 0, lockedText: false, previews: [], gifId: "abc" });

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   cellModeReason, lacksReason, NOT_YET_REASON, PAUSED_REASON, parseSendFailure, plainReason, TIMED_OUT_REASON, UNCERTAIN_REASON, UNREACHABLE_REASON,
 } from "./sendFailure";
+import { codeText, platformRefusalText } from "./refusalDetail";
 
 function relayBody(upstream: unknown) {
   return { detail: { upstream_status: 400, upstream_body: JSON.stringify(upstream) } };
@@ -95,6 +96,10 @@ describe("parseSendFailure", () => {
     ["the relay lost the outcome", { detail: { upstream_status: 504, op_state: "uncertain" } }],
     ["a resubmit of an unknown op", { detail: { error: "op_uncertain", op_id: "a" } }],
     ["a resubmit while the first is in flight", { detail: { error: "op_pending", op_id: "a" } }],
+    ["a Fanvue 201 with no message id", { detail: {
+      upstream_status: 201, upstream_body: "no_message_uuid", op_state: "uncertain",
+      message: "Fanvue may have sent this. Check the chat before sending again.",
+    } }],
   ])("marks %s as uncertain", (_label, body) => {
     expect(parseSendFailure(body)).toEqual({ reason: UNCERTAIN_REASON, uncertain: true });
   });
@@ -119,6 +124,14 @@ describe("plainReason", () => {
     ["platform_lacks:schedule_mass_message", 501, "Fanvue", "Fanvue doesn't support this"],
     ["platform_lacks:send_mass_message:cell_mode", 503, "Privacy", cellModeReason("Privacy")],
     ["send_mass_message: platform_lacks:send_mass_message:cell_mode", 503, "Fansly", cellModeReason("Fansly")],
+    ["platform_lacks:send_mass_message:list_gone", 501, "Fanvue", "That list no longer exists."],
+    ["platform_lacks:send_mass_message:list_incomplete", 501, "Fanvue", "Couldn't read the whole list. Nothing was sent. Try again."],
+    ["platform_lacks:send_mass_message:audience_empty", 501, "Fanvue", "No one is left on this list to send to. Nothing was sent."],
+    ["platform_lacks:send_mass_message:contact_guard:3", 501, "Fanvue", "3 fans on this list must be left out and Fanvue can't skip them. Nothing was sent."],
+    ["platform_lacks:schedule_mass_message:contact_guard:1", 501, undefined, "1 fan on this list must be left out and this platform can't skip them. Nothing was sent."],
+    ["send_mass_message: platform_lacks:send_mass_message:audience_changed", 501, "Fanvue", "The list changed while sending. Nothing went out. Try again."],
+    ["platform_lacks:cancel_scheduled_mass_message:audience_unknown", 501, "Fanvue", "Can't tell who this scheduled mass reaches, so it can't be cancelled here."],
+    ["platform_lacks:x", 501, "Fanvue", "Fanvue doesn't support this"],
     [undefined, 502, "Fanvue", "HTTP 502"],
     ["Fan blocked you", 400, undefined, "Fan blocked you"],
     [undefined, undefined, undefined, undefined],
@@ -133,5 +146,28 @@ describe("plainReason", () => {
 
   it("any other string detail keeps the old fallthrough", () => {
     expect(parseSendFailure({ detail: "Not Found" })).toEqual({});
+  });
+});
+
+describe("a platform_lacks suffix reads one sentence in every translator", () => {
+  const fans = (n: string, platform: string) => `${n} fans on this list must be left out and ${platform} can't skip them. Nothing was sent.`;
+  it.each<[string, string, string]>([
+    ["platform_lacks:send_mass_message:cell_mode", cellModeReason(), cellModeReason("Fanvue")],
+    ["send_mass_message: platform_lacks:send_mass_message:cell_mode", cellModeReason(), cellModeReason("Fanvue")],
+    ["platform_lacks:send_mass_message:list_gone", "That list no longer exists.", "That list no longer exists."],
+    ["platform_lacks:send_mass_message:list_incomplete", "Couldn't read the whole list. Nothing was sent. Try again.", "Couldn't read the whole list. Nothing was sent. Try again."],
+    ["platform_lacks:send_mass_message:audience_empty", "No one is left on this list to send to. Nothing was sent.", "No one is left on this list to send to. Nothing was sent."],
+    ["platform_lacks:send_mass_message:contact_guard:3", fans("3", "this platform"), fans("3", "Fanvue")],
+    ["send_mass_message: platform_lacks:send_mass_message:audience_changed", "The list changed while sending. Nothing went out. Try again.", "The list changed while sending. Nothing went out. Try again."],
+    ["platform_lacks:cancel_scheduled_mass_message:audience_unknown", "Can't tell who this scheduled mass reaches, so it can't be cancelled here.", "Can't tell who this scheduled mass reaches, so it can't be cancelled here."],
+  ])("%s", (code, bare, onFanvue) => {
+    expect([plainReason(code), codeText(code), platformRefusalText(code, null)]).toEqual([bare, bare, bare]);
+    expect([plainReason(code, 501, "Fanvue"), platformRefusalText(code, "fanvue")]).toEqual([onFanvue, onFanvue]);
+  });
+
+  it("a plain platform_lacks code keeps each translator's own sentence", () => {
+    const code = "platform_lacks:x";
+    expect([plainReason(code), plainReason(code, 501, "Fanvue"), codeText(code), platformRefusalText(code, "fanvue")])
+      .toEqual([lacksReason(), lacksReason("Fanvue"), "x: not on this platform", "x: not on Fanvue"]);
   });
 });

@@ -80,6 +80,7 @@ LIST, FAN, OTHER_FAN = "900000000000000777", "900000000000000002", "900000000000
 _LISTED = {"text": "hey all", "user_lists": [LIST], "exclude_replied_hours": 0, "exclude_inbound_hours": 0}
 _ROUTE = {"text": "hey all", "user_lists": [LIST]}
 _SEND = "platform_lacks:send_mass_message"
+_SEND_HELD = "not_built:send_mass_message"
 _MEMBERSHIP = [("GET", "/lists/account"), ("GET", "/lists/itemsnew")]
 _CALLERS = count(8_806_001)
 _REAL_PACED = ax.of_write_paced
@@ -704,7 +705,7 @@ async def case_delete_read_still_turns_a_typed_member_gap_into_an_incomplete_aud
     _on(fake, "GET", "/lists/itemsnew", refuse)
     audience = side_effect_gate._delete_read(fake.client(), aid, LIST)
     assert audience.complete is False, audience
-    assert side_effect_gate.live_check(aid, "delete_list", audience) == "platform_lacks:delete_list"
+    assert side_effect_gate.live_check(aid, "delete_list", audience) == "not_built:delete_list"
     assert all(m == "GET" for m, _p in _wire(fake)), fake.calls
 
 
@@ -926,13 +927,13 @@ async def case_marked_send_with_a_member_added_after_authorization_refuses_at_th
     with patch.object(fansly_backend, "Shim", _MarkedSendShim):
         aid, fake = await _creator(), _fake(FAN)
         _grows_after_first_read(fake)
-        assert await _run(aid, _LISTED, fake.client, _list_grant(aid)) == ("skipped", _SEND, [aid])
+        assert await _run(aid, _LISTED, fake.client, _list_grant(aid)) == ("skipped", _SEND_HELD, [aid])
         assert _wire(fake) == _MEMBERSHIP * 2, fake.calls
         assert await _mass_runs(aid) == [] and _ledger(aid) == ["refused"]
 
         aid, fake = await _creator(), _fake(FAN)
         _grows_after_first_read(fake)
-        assert (await _post(aid, _ROUTE, fake.client, _list_grant(aid), {"x-op-id": "op-88-4a"}))[:2] == (501, _SEND)
+        assert (await _post(aid, _ROUTE, fake.client, _list_grant(aid), {"x-op-id": "op-88-4a"}))[:2] == (501, _SEND_HELD)
         assert _wire(fake) == _MEMBERSHIP * 2, fake.calls
         assert await _mass_runs(aid) == [] and _ledger(aid) == ["refused"]
         assert mass_queue_api._send_keys == {}
@@ -943,13 +944,13 @@ async def case_marked_send_with_a_member_added_in_the_group_answer_refuses_at_be
         want = [*_MEMBERSHIP, *_MEMBERSHIP, _GROUP, *_MEMBERSHIP]
         aid, fake = await _creator(), _fake(FAN)
         _on(fake, "POST", "/group", _then(fake, lambda: fake.members[LIST].append(OTHER_FAN)))
-        assert await _run(aid, _LISTED, fake.client, _list_grant(aid)) == ("skipped", _SEND, [aid])
+        assert await _run(aid, _LISTED, fake.client, _list_grant(aid)) == ("skipped", _SEND_HELD, [aid])
         assert _wire(fake) == want, fake.calls
         assert await _mass_runs(aid) == [(MASS_RUN_FAILED, None)] and _ledger(aid) == ["refused"]
 
         aid, fake = await _creator(), _fake(FAN)
         _on(fake, "POST", "/group", _then(fake, lambda: fake.members[LIST].append(OTHER_FAN)))
-        assert (await _post(aid, _ROUTE, fake.client, _list_grant(aid), {"x-op-id": "op-88-4b"}))[:2] == (501, _SEND)
+        assert (await _post(aid, _ROUTE, fake.client, _list_grant(aid), {"x-op-id": "op-88-4b"}))[:2] == (501, _SEND_HELD)
         assert _wire(fake) == want, fake.calls
         assert await _mass_runs(aid) == [(MASS_RUN_FAILED, None)] and _ledger(aid) == ["refused"]
         assert mass_queue_api._send_keys == {}

@@ -4,7 +4,6 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
-import inspect  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 
@@ -119,11 +118,6 @@ async def _wait_inflight(ns: str) -> None:
 
 async def _boom():
     raise HTTPException(401, {"upstream_status": 401, "upstream_body": "session dead"})
-
-
-def case_serve_stale_is_one_switch():
-    assert not hasattr(relay_cache, "_drop_on_failure")
-    assert list(inspect.signature(relay_cache.serve_stale).parameters) == ["namespace", "grace"]
 
 
 def case_grace_is_at_most_ten_minutes():

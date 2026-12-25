@@ -41,6 +41,14 @@ describe("scheduledRows", () => {
     });
   });
 
+  it("keeps the currency a row carries, and adds none", () => {
+    const at = (currency?: string) => ({
+      type: "chat", publishDateTime: WHEN, entity: { id: 78, text: "eur", userIds: [5], price: 3, ...(currency && { currency }) },
+    });
+    expect(scheduledRows({ list: [at("EUR")] }, "acc-p").rows[0].currency).toBe("EUR");
+    expect(scheduledRows({ list: [at()] }, "acc-p").rows[0]).not.toHaveProperty("currency");
+  });
+
   it.each([
     ["absent", {}, false],
     ["true", { incomplete: true }, true],

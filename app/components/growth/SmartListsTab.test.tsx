@@ -290,7 +290,7 @@ describe("SmartListsTab", () => {
     it.each<[string, string, boolean, string]>([
       ["renewal lack on Fanvue", RENEWAL, true, "Subscription renewal: not on Fanvue"],
       ["renewal lack, platform unknown", RENEWAL, false, "Subscription renewal: not on this platform"],
-      ["not built", "not_built:subscribers_type", false, "subscribers type: not on this platform"],
+      ["not built", "not_built:subscribers_type", false, "subscribers type: not available on this platform yet"],
     ])("Preview count: %s reads as prose, the code rides in data-oi-reason", async (_n, code, fanvue, text) => {
       if (fanvue) client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "a1", platform: "fanvue" }]);
       refuse(code);

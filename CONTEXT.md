@@ -1532,7 +1532,7 @@ _Avoid_: proof bar (the tests a PR must show), threshold, gate
 
 **Stateful fake**:
 The in-memory, no-network Fansly stand-in that answers the captured requests and keeps state, so a test can compare exact request bodies, read back, repeat and undo. It is the only offline proof a write accepts.
-_Avoid_: mock, recorder (the gate tests' send override), Nova (the demo FixtureShim, which raises on every non-GET)
+_Avoid_: mock, recorder (the gate tests' send override), Nova (the demo FixtureShim, which answers plain text sends and raises on every other non-GET)
 
 **Platform marker**:
 One of the Shim's neutral decorators, `platform_unsupported`, `platform_blocked` or `platform_live_check`, that make a method Unsupported, Blocked or a Live-check method (ADR-0068). No marker carries a Platform's name.

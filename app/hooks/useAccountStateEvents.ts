@@ -347,15 +347,19 @@ export function useAccountStateEvents(): void {
     const resync = throttle(() => resyncInvalidate(qc), RESYNC_MIN_MS);
     let cellResynced = new Set<string>();
     let controlResynced = false;
+    let unstamped = false;
     const cellResync = throttle(() => {
-      const placed = placedAccounts();
+      const mapped = placedAccounts();
+      const placed = cellMode() ? mapped : null;
       const accounts = cellResynced;
       const control = controlResynced;
+      const namedOnly = !unstamped;
       cellResynced = new Set();
       controlResynced = false;
-      const hit = (q: Query) => (control && resyncAction(q.queryKey, new Set(), placed) === "invalidate")
+      unstamped = false;
+      const hit = (q: Query) => (control && resyncAction(q.queryKey, new Set(), mapped) === "invalidate")
         || (accounts.size > 0 && !(q.queryKey[0] === "chats" && q.queryKey[1] === "all") && q.queryKey[0] !== "notif-list"
-          && resyncAction(q.queryKey, accounts, placed) === "invalidate");
+          && resyncAction(q.queryKey, accounts, placed, false, namedOnly) === "invalidate");
       resyncInvalidate(qc, { predicate: hit });
       if (accounts.size) void import("@/hooks/useChatList").then((m) => m.spliceCellHeads(qc, roster, accounts, placed)).catch(() => {});
     }, RESYNC_MIN_MS);
@@ -372,7 +376,7 @@ export function useAccountStateEvents(): void {
     };
     offs.push(eventBus.on("resync", (e: EventEnvelope) => {
       const named = Array.isArray(e.accounts) ? e.accounts.map(String) : null;
-      dispatchRosterBumps(qc, { type: "reset", accountIds: named?.length ? named : null });
+      if (!e.__account_id) dispatchRosterBumps(qc, { type: "reset", accountIds: named?.length ? named : null });
       // A badges stream carries no chat frames: its gap can only have missed badge moves and money frames.
       if (typeof e.cell === "string" && eventBus.badgesOnly(e.cell)) {
         void qc.invalidateQueries({ queryKey: ["roster-counts"] });
@@ -383,10 +387,11 @@ export function useAccountStateEvents(): void {
       if (cellMode() && e.accounts.some((id) => !placedAccounts().has(String(id)))) {
         void refreshCellMap().then(() => invalidate([["accounts"]]), () => {});
       }
-      if (!e.accounts.length || e.cell === currentCellMap()?.control) controlResynced = true;
+      if (!e.accounts.length || (!e.__account_id && e.cell === currentCellMap()?.control)) controlResynced = true;
+      if (!e.__account_id) unstamped = true;
       for (const id of e.accounts) cellResynced.add(String(id));
       cellResync.call();
-      resyncMoney(e.cell, named ?? []);
+      resyncMoney(e.__account_id ? undefined : e.cell, named ?? []);
     }), resync.cancel, cellResync.cancel, moneyResync.cancel);
 
     const sale = throttle(

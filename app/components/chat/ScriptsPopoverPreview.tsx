@@ -7,8 +7,9 @@ import { ChevronLeft, ChevronRight, StickyNote, X } from "lucide-react";
 import { OfRichText } from "@/components/chat/OfRichText";
 import { useInflowwPalette } from "@/components/chat/InflowwPalette";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { useStillLadder } from "@/hooks/useStillLadder";
-import { fmtPrice } from "@/lib/format";
+import { priceText } from "@/lib/platformCurrency";
 import { mirrorFullSrc, mirrorThumbSrc, proxyImage, proxyMediaThumb } from "@/lib/mediaUrl";
 import type { FanSentScript, VaultMedia } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -77,6 +78,7 @@ export function ScriptHoverPreview({
   onOpenMedia: (media: readonly VaultMedia[], index: number) => void;
 }) {
   const palette = useInflowwPalette();
+  const platform = usePricePlatform(accountId);
   const [blur] = useBlurMode();
   const blurClass = blurImageClass(blur);
   const [coords, setCoords] = useState(() =>
@@ -94,7 +96,7 @@ export function ScriptHoverPreview({
   }, [preview, previewRef]);
 
   const { pick: t, reply: r, label } = preview.row;
-  const sent = fanSent ? sentBadge(fanSent, now) : null;
+  const sent = fanSent ? sentBadge(fanSent, now, platform) : null;
   const title = t.title || (label ? `Step ${label}` : null);
   return createPortal(
     <div
@@ -116,7 +118,7 @@ export function ScriptHoverPreview({
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
           {t.price > 0 && (
             <span aria-label="Price" className="px-1.5 py-0.5 rounded bg-warn/15 text-warn font-medium">
-              {fmtPrice(Math.round(t.price * 100))}
+              {priceText(platform, Math.round(t.price * 100))}
             </span>
           )}
           {sent && (

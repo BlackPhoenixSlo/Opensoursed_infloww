@@ -4,12 +4,14 @@ from __future__ import annotations
 import _harness  # noqa: F401 — MUST be first (binds temp DB)
 
 import ast  # noqa: E402
+import re  # noqa: E402
 import tempfile  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import accounts  # noqa: E402
 import fansly_backend  # noqa: E402
 import fanvue_backend  # noqa: E402
+import platform_metadata  # noqa: E402
 import platforms  # noqa: E402
 import privacy_backend  # noqa: E402
 
@@ -177,4 +179,130 @@ def case_scan_passes_on_todays_tree():
          *(f"{rel}:{ln}  {text}" for (rel, text), lns in found.items() for ln in lns)])
 
 
+_ROOT = _SERVICE.parent
+_HOME = {"service/platforms.py", "service/platform_metadata.py"}
+SHARED_MENTIONS = {
+    "deploy/fleet/fleet.py": (29, "Fanvue OAuth app keyring + webhook route; pasted-session intake paths"),
+    "service/accounts_admin_api.py": (21, "per-platform session-paste routes + Fanvue unlink hook; derive: one /admin/session/{platform}"),
+    "service/audit_log.py": (2, "Fanvue webhook + OAuth bodies kept out of the audit log"),
+    "service/automations/_outbound_guard.py": (1, "competitor-name content filter, not a platform switch"),
+    "service/automations/mass_premade.py": (4, "local named fansly holds broadcast_gated()"),
+    "service/automations/scrape_chats.py": (3, "Fanvue request-priority token"),
+    "service/automations/send_mass_message.py": (11, "local named fansly holds broadcast_gated()"),
+    "service/cell_mode.py": (1, "signed Fanvue webhook passes the Cell route guard"),
+    "service/chatters.py": (1, "chatters blocked from the Fanvue OAuth admin"),
+    "service/db/models.py": (7, "Fanvue-only tables"),
+    "service/db_retention.py": (2, "Fanvue webhook retention window"),
+    "service/img_api.py": (18, "CDN host allowlist + Privacy media branch; derive: per-platform cdn_hosts"),
+    "service/of_restricted_words.py": (1, "word in OnlyFans' banned-word list"),
+    "service/of_stats_api.py": (3, "Fanvue-only stats endpoints"),
+    "service/of_tracking_api.py": (4, "Fanvue backend errors caught"),
+    "service/own_data.py": (4, "export of Fanvue/Privacy-only tables"),
+    "service/permissions.py": (40, "per-manager page tables; derive: one page map per MANAGER_PLATFORMS entry"),
+    "service/remote_login_api.py": (1, "proxy-choice help text"),
+    "service/secrets_store.py": (13, "Fanvue OAuth app secrets"),
+    "service/send_ops.py": (15, "Privacy daily mass quota"),
+    "service/server.py": (27, "Fanvue OAuth/webhook routes; one-off role-widening migrations"),
+    "service/settings_api.py": (14, "one-off role-widening migrations; manager-flag docs"),
+    "service/settings_schema.py": (42, "per-manager *_PAGE_OF tables; derive with permissions.py"),
+}
+
+
+def _home(rel: str, keys: tuple[str, ...]) -> bool:
+    name = rel.rsplit("/", 1)[-1]
+    return rel in _HOME or any(name.startswith((f"{k}_", f"remote_login_{k}")) for k in keys)
+
+
+def _docstrings(tree: ast.AST) -> set[int]:
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.body:
+            b = n.body[0]
+            if isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant) and isinstance(b.value.value, str):
+                out.add(id(b.value))
+    return out
+
+
+def _texts(n: ast.AST) -> list[str]:
+    if isinstance(n, ast.Constant) and isinstance(n.value, str):
+        return [n.value]
+    if isinstance(n, ast.Name):
+        return [n.id]
+    if isinstance(n, ast.Attribute):
+        return [n.attr]
+    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [n.name]
+    if isinstance(n, ast.arg):
+        return [n.arg]
+    if isinstance(n, ast.alias):
+        return [n.name, n.asname or ""]
+    if isinstance(n, ast.ImportFrom):
+        return [n.module or ""]
+    if isinstance(n, ast.keyword):
+        return [n.arg or ""]
+    return []
+
+
+def mention_lines(source: str, keys: tuple[str, ...]) -> set[int]:
+    word = re.compile(r"(?<![a-z])(%s)(?![a-z])" % "|".join(map(re.escape, keys)))
+    tree = ast.parse(source)
+    skip = _docstrings(tree)
+    return {n.lineno for n in ast.walk(tree)
+            if id(n) not in skip and any(word.search(t.lower()) for t in _texts(n))}
+
+
+def shared_mentions(root: Path = _ROOT, keys: tuple[str, ...] = ()) -> dict[str, int]:
+    keys = keys or tuple(k for k in platforms.KEYS if k != platforms.ONLYFANS.key)
+    found = {}
+    for base in ("service", "deploy/fleet"):
+        for path in sorted((root / base).rglob("*.py")):
+            rel = path.relative_to(root).as_posix()
+            if path.is_symlink() or "/tests/" in rel or "/migrations/" in rel or _home(rel, keys):
+                continue
+            n = len(mention_lines(path.read_text(encoding="utf-8"), keys))
+            if n:
+                found[rel] = n
+    return found
+
+
+def mention_problems(found: dict[str, int], allowed: dict[str, tuple[int, str]]) -> list[str]:
+    out = [f"{rel}: {n} line(s) name a platform; derive from the registry or add an entry with a reason"
+           for rel, n in found.items() if rel not in allowed]
+    out += [f"{rel}: {found[rel]} > {cap} lines naming a platform; derive it, or raise the cap with a reason"
+            for rel, (cap, _) in allowed.items() if found.get(rel, 0) > cap]
+    out += [f"{rel}: no platform names left; drop its entry" for rel in allowed if rel not in found]
+    return out
+
+
+def case_platform_names_stay_in_their_own_modules():
+    present = {rel: v for rel, v in SHARED_MENTIONS.items() if (_ROOT / rel).exists()}
+    problems = mention_problems(shared_mentions(), present)
+    assert not problems, "\n  ".join(["Platform names in shared code (docs/platform-recipe.md):", *problems])
+
+
+def case_platform_mention_guard_catches_a_new_key():
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "service").mkdir()
+        (root / "deploy/fleet").mkdir(parents=True)
+        (root / "service/mym_backend.py").write_text('SESSION = "mym"\n')
+        (root / "service/server.py").write_text(
+            '"""mym is a platform."""\n# mym\nif key == "mym":\n    route = "/admin/mym_link"\n')
+        found = shared_mentions(root, ("mym",))
+        assert found == {"service/server.py": 2}, found
+        assert mention_problems(found, {}) == [
+            "service/server.py: 2 line(s) name a platform; derive from the registry or add an entry with a reason"]
+        assert mention_problems(found, {"service/server.py": (2, "r")}) == []
+        assert mention_problems(found, {"service/server.py": (1, "r")})[0].startswith("service/server.py: 2 > 1")
+        assert mention_problems({}, {"service/server.py": (2, "r")}) == [
+            "service/server.py: no platform names left; drop its entry"]
+
+
 _harness.run()
+
+
+def test_app_manager_platforms_match_the_registry():
+    src = (Path(__file__).resolve().parents[2] / "app/lib/featureFlags.ts").read_text()
+    listed = re.search(r"MANAGER_PLATFORMS = \[([^\]]*)\]", src)
+    assert listed, "app/lib/featureFlags.ts lost MANAGER_PLATFORMS"
+    assert tuple(re.findall(r'"([a-z0-9_]+)"', listed.group(1))) == platform_metadata.MANAGER_PLATFORMS

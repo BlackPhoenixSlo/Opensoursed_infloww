@@ -476,9 +476,9 @@
       "mass_message": {
         "kind": "unproven",
         "relay": [
-          "platform_lacks:send_mass_message",
+          "not_built:send_mass_message",
           "not_built:mass_message_history",
-          "platform_lacks:unsend_mass_message"
+          "not_built:unsend_mass_message"
         ]
       },
       "media_files": {

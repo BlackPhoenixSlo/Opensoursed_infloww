@@ -20,9 +20,11 @@ import {
   chipsOf, visibleEntries, type EntryKind, type SidebarItem, type SortOrder,
 } from "@/components/growth/scriptsPageState";
 import { fmtConv, fmtRevenue, showsSales, type ScriptStat } from "@/components/growth/scriptStats";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { useRenderCap } from "@/hooks/useRenderCap";
-import { fmtPrice } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
+import { priceText, signedText } from "@/lib/platformCurrency";
+import type { AccountPlatform } from "@/lib/platformTable";
 import type { AccountMeta, SavedReply } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
@@ -166,15 +168,17 @@ export interface EntryMenu {
 }
 
 export function EntryList({
-  kind, items, selected, onSelect, statsRow, menu,
+  kind, items, selected, onSelect, statsRow, menu, accountId,
 }: {
   kind: EntryKind;
+  accountId: string | null;
   items: readonly SidebarItem[];
   selected: string | null;
   onSelect: (id: string) => void;
   statsRow: boolean;
   menu?: EntryMenu;
 }) {
+  const platform = usePricePlatform(accountId);
   return (
     <ul aria-label={kind === "tag" ? "Tag list" : "Sequence list"} className="space-y-0.5">
       {items.map((i) => (
@@ -210,8 +214,8 @@ export function EntryList({
                       <Percent size={11} aria-hidden />{fmtConv(i.stats.convPct)}
                     </span>
                     <span aria-hidden>·</span>
-                    <span aria-label={`Script revenue ${fmtRevenue(i.stats.revenueCents, { dollar: true })}`} className="inline-flex items-center gap-0.5">
-                      <Coins size={11} aria-hidden />{fmtRevenue(i.stats.revenueCents, { dollar: true })}
+                    <span aria-label={`Script revenue ${signedText(platform, fmtRevenue(i.stats.revenueCents, { dollar: true }))}`} className="inline-flex items-center gap-0.5">
+                      <Coins size={11} aria-hidden />{signedText(platform, fmtRevenue(i.stats.revenueCents, { dollar: true }))}
                     </span>
                   </>
                 )}
@@ -280,9 +284,10 @@ export function SortPopover<B extends string>({
 }
 
 export function Sidebar({
-  kind, items, selected, onSelect, menu, pickerMenu, sort,
+  kind, items, selected, onSelect, menu, pickerMenu, sort, accountId,
 }: {
   kind: EntryKind;
+  accountId: string | null;
   items: SidebarItem[];
   selected: string | null;
   onSelect: (id: string) => void;
@@ -349,7 +354,7 @@ export function Sidebar({
       </div>
       {shown.length === 0 && <div className="hidden md:block"><EmptyState size="sm" text="No data" /></div>}
       <div className="hidden md:block md:flex-1 md:min-h-0 overflow-y-auto">
-        <EntryList kind={kind} items={visible.rows} selected={selected} onSelect={onSelect} statsRow menu={menu} />
+        <EntryList kind={kind} items={visible.rows} selected={selected} onSelect={onSelect} statsRow menu={menu} accountId={accountId} />
         {visible.left > 0 && (
           <div ref={sentinel}>
             <ShowMore left={visible.left} onClick={more} />
@@ -476,13 +481,14 @@ export function StepConnector() {
 }
 
 export function ScriptCard({
-  lead, leadWidth = "sm:w-[118px]", raw, media, price, notes, connector, clampText, showMedia, mediaSummary, chips, stats, onToggleClamp,
+  lead, leadWidth = "sm:w-[118px]", raw, media, price, platform, notes, connector, clampText, showMedia, mediaSummary, chips, stats, onToggleClamp,
 }: {
   lead: ReactNode;
   leadWidth?: string;
   raw: string;
   media: ReactNode;
   price: number;
+  platform: AccountPlatform;
   notes?: string | null;
   connector?: ReactNode;
   clampText: boolean;
@@ -507,7 +513,7 @@ export function ScriptCard({
         <div className="mt-1 flex items-end gap-3">
           <div className="flex-1 min-w-0 flex flex-wrap items-center gap-3 text-xs">
             {showMedia ? media : mediaSummary}
-            {price > 0 && <span aria-label="Price" className="text-warn">{fmtPrice(Math.round(price * 100))}</span>}
+            {price > 0 && <span aria-label="Price" className="text-warn">{priceText(platform, Math.round(price * 100))}</span>}
           </div>
           {stats && <div className="shrink-0">{stats}</div>}
         </div>
@@ -561,6 +567,7 @@ export function ScriptRow({
 }) {
   const media = r.media ?? [];
   const tagged = r.tagged_users?.length ?? 0;
+  const platform = usePricePlatform(accountId);
   const [open, setOpen] = useState(expanded);
   const { defer: deferClick, cancel: cancelClick } = useDeferredClick();
   const inSequence = stepLabel != null;
@@ -607,6 +614,7 @@ export function ScriptRow({
             <MediaStrip media={media} accountId={accountId} mirror="stored" />
           )}
           price={r.price}
+          platform={platform}
           notes={r.notes}
           connector={inSequence && !last && <StepConnector />}
           clampText={!open}

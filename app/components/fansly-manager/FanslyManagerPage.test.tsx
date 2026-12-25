@@ -182,7 +182,7 @@ describe("FanslyManagerPage", () => {
     granted = only;
     renderWithProviders(<FanslyManagerPage link={findNavLink(href)!} />);
     expect(await screen.findByText(shown)).toBeInTheDocument();
-    const grants = pageGrants(href);
+    const grants = [...pageGrants(href), "/admin/settings/applied"];
     const paths = [...new Set(fetchMock.mock.calls.map(([u]) => String(u).split("?")[0]))];
     expect(paths.length).toBeGreaterThan(0);
     expect(paths.filter((p) => !grants.some((g) => (g.endsWith("/") ? p.startsWith(g) && p.length > g.length : p === g || p.startsWith(`${g}/`))))).toEqual([]);

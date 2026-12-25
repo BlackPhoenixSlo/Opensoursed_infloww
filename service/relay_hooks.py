@@ -24,6 +24,7 @@ send_failed: list[Callable[[str, int, HTTPException], None]] = []
 mute: list[Callable[[str, int, bool], None]] = []
 socket_reconnected: list[Callable[[str], None]] = []
 socket_replaced: list[Callable[[str], None]] = []
+messages_missed: list[Callable[[str], None]] = []
 background_loops: list[Callable[[], None]] = []
 blast_scrape_gates: list[Callable[["AsyncSession", str], Awaitable[bool]]] = []
 fan_row_fields: list[Callable[["Fan"], dict[str, Any]]] = []
@@ -94,6 +95,10 @@ def fire_socket_reconnected(account_id: str) -> None:
 
 def fire_socket_replaced(account_id: str) -> None:
     _fire_each(socket_replaced, account_id)
+
+
+def fire_messages_missed(account_id: str) -> None:
+    _fire_each(messages_missed, account_id)
 
 
 def _fire_each(hooks: list[Callable[[str], None]], account_id: str) -> None:

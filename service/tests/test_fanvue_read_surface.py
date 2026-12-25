@@ -234,7 +234,10 @@ def case_every_read_answers_200_and_matches_the_golden_fixture():
               for route, body in SURFACE.items()}
     if WRITE:
         GOLDEN.write_text(json.dumps(stable, indent=2, sort_keys=True) + "\n")
-    assert json.loads(GOLDEN.read_text()) == json.loads(json.dumps(stable)), "regen: --write-golden"
+    golden, live = json.loads(GOLDEN.read_text()), json.loads(json.dumps(stable))
+    changed = {route: (golden.get(route), live.get(route)) for route in golden | live
+               if golden.get(route) != live.get(route)}
+    assert not changed, f"regen: --write-golden; changed: {changed}"
 
 
 def case_me_reads_the_price_from_the_creator_account_and_the_route_cache_holds_both_reads():
@@ -793,7 +796,7 @@ def case_deleting_a_queued_mass_refuses_by_name_before_any_upstream_read():
     queue_id = QUEUE["list"][0]["id"]
     n = len(FAKE.requests)
     r = HTTP_A.delete(f"/api/of/v2/messages/queue/{queue_id}", headers={"X-Account-Id": A})
-    assert (r.status_code, r.json()["detail"]) == (501, "platform_lacks:unsend_mass_message"), (r.status_code, r.text)
+    assert (r.status_code, r.json()["detail"]) == (501, "not_built:unsend_mass_message"), (r.status_code, r.text)
     assert FAKE.requests[n:] == [], FAKE.requests[n:]
     r = HTTP_A.delete(f"/api/of/v2/messages/queue/{queue_id}", params={"type": "chat"}, headers={"X-Account-Id": A})
     assert (r.status_code, r.json()["detail"]) == (501, "not_built:cancel_scheduled_mass_message"), (r.status_code, r.text)
@@ -1049,8 +1052,8 @@ def case_a_forbidden_dynamic_list_answers_501_platform_lacks_dynamic_lists():
         FAKE.creators[A].dynamic_lists[dyn]["unavailable"] = False
     assert (r.status_code, r.json()) == (503, {"detail": {"upstream_status": 200,
                                                           "upstream_body": "dynamic_list_unavailable",
-                                                          "message": "Fanvue is unavailable right now, "
-                                                                     "try again soon"}}), r.text
+                                                          "message": "Couldn't read the whole list on Fanvue. "
+                                                                     "Try again."}}), r.text
     assert r.headers["Retry-After"] == "1", r.headers
 
 

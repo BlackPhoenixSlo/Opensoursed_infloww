@@ -12,7 +12,8 @@ import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 
 import { CHAT_EXTRA_ROW, ExtraMenuRow } from "./ExtraMenuRow";
-import { fmtPrice } from "@/lib/format";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
+import { priceText } from "@/lib/platformCurrency";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 
 export function ScheduledForChat({
@@ -20,6 +21,7 @@ export function ScheduledForChat({
 }: { accountId: string; fanId: FanId }) {
   const { rows, queries, isLoading, error } = useScheduledMessages([accountId]);
   const [blurMode] = useBlurMode();
+  const platform = usePricePlatform(accountId);
   const cancelM = useCancelScheduled();
   const [open, setOpen] = useState(false);
 
@@ -70,7 +72,7 @@ export function ScheduledForChat({
                         <span className="text-fg-dim">📎 {m.mediaCount}</span>
                       )}
                       {m.price && m.price > 0 && (
-                        <span className="text-warn">🔒 {fmtPrice(Math.round(m.price * 100))}</span>
+                        <span className="text-warn">🔒 {priceText(platform, Math.round(m.price * 100), m)}</span>
                       )}
                     </div>
                   </div>

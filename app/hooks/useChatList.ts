@@ -584,7 +584,7 @@ export async function followUpCellPage(
 }
 
 export async function spliceCellHeads(
-  qc: QueryClient, roster: RosterSourceLike, accounts: ReadonlySet<string>, placed: ReadonlySet<string>,
+  qc: QueryClient, roster: RosterSourceLike, accounts: ReadonlySet<string>, placed: ReadonlySet<string> | null,
 ): Promise<void> {
   await Promise.allSettled(qc.getQueryCache().findAll({ queryKey: ["chats", "all"] }).map(async (query) => {
     const k = decodeChatsKey(query.queryKey);
@@ -596,11 +596,11 @@ export async function spliceCellHeads(
     const tail = data && data.pages.length > 1 ? data.pages.at(-1) : undefined;
     const missing = tail?.missing?.filter((id) => accounts.has(id) && !unknown.has(id) && tail.cellCursors?.[id] !== undefined) ?? [];
     const action = resyncAction(query.queryKey, accounts, placed, missing.length > 0);
-    if (action === "invalidate" || !k.unfiltered || !query.getObserversCount() || !data?.pages.length) {
+    if ((placed && action === "invalidate") || !k.unfiltered || !query.getObserversCount() || !data?.pages.length) {
       return invalidateVaultQueries(qc, { queryKey: query.queryKey, exact: true });
     }
     const head = fetchPage({ kind: "all" }, ids, 0, null, null, null, k.limit, qc,
-      { roster, priority: "background", order: k.order, caller: "warmup", queryKey: query.queryKey }).then((page) =>
+      { roster, priority: "background", order: k.order, caller: "warmup", intent: placed ? undefined : "explicit", queryKey: query.queryKey }).then((page) =>
       qc.setQueryData<InfiniteData<StampedPage>>(query.queryKey, spliceInto(ids, page, k.order)));
     if (action === "retryTail" && tail) {
       await Promise.allSettled([head, repairPage(qc, roster, query, data.pages.length - 1, accounts, "explicit")]);

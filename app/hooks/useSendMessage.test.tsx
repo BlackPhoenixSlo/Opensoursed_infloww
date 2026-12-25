@@ -600,6 +600,26 @@ it.each([false, true])("holds a scheduled step through its enqueue (uncertain: %
   expect(relay.post).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  ["privacy", "platform_lacks:price", false],
+  [null, "platform_lacks:media_files", false],
+  ["fanvue", "platform_lacks:tagged_users", false],
+  ["fanvue", "not_built:send_media_message", false],
+  ["fansly", "platform_lacks:locked_text", true],
+  ["onlyfans", "platform_lacks:tagged_users", true],
+] as const)("a schedule refused on a %s Creator with %s holds its script step: %s", async (platform, detail, held) => {
+  if (platform) client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: ACCT, platform }]);
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  const script = { scriptId: `refused ${platform}`, scriptStep: 1 };
+  const error = new RelayError(501, { detail });
+  vi.mocked(relay.post).mockRejectedValueOnce(error);
+  await act(async () => {
+    await expect(result.current.send({ text: "later", scheduledAt: new Date(Date.now() + 60_000).toISOString(), script }))
+      .rejects.toBe(error);
+  });
+  expect(scriptSendBlock(ACCT, FAN, script)?.uncertain ?? false).toBe(held);
+});
+
 describe("useSendMessage chat-list cache scoping", () => {
   it("lifts the row to the top of the UNFILTERED cache but patches filtered caches in place", async () => {
     client.setQueryData(KEY_UNFILTERED, infinite([chatRow(OTHER), chatRow(FAN)]));
@@ -889,9 +909,11 @@ describe("useSendMessage sends one X-Op-Id per action", () => {
   });
 
   it.each([
-    ["platform_lacks:tagged_users", "Fanvue has no tagged users"],
-  ] as const)("a 501 on a Fanvue Creator's send reads %s as %s", async (detail, want) => {
-    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: ACCT, platform: "fanvue" }]);
+    ["fanvue", "platform_lacks:tagged_users", "Fanvue has no tagged users"],
+    ["fanvue", "not_built:send_media_message", "Not available on Fanvue yet"],
+    ["privacy", "platform_lacks:price", "privacy.com.br has no photo, video or PPV messages"],
+  ] as const)("a 501 on a %s Creator's send reads %s as %s", async (platform, detail, want) => {
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: ACCT, platform }]);
     const handle = stubHandle();
     const result = render(handle);
     vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(501, { detail }));
@@ -901,13 +923,17 @@ describe("useSendMessage sends one X-Op-Id per action", () => {
 
   it.each([
     ["fanvue", "platform_lacks:tagged_users", false],
+    ["fanvue", "not_built:send_media_message", false],
     ["fanvue", undefined, true],
     ["fanvue", "locked text: not on this platform", true],
     ["onlyfans", undefined, true],
     ["onlyfans", "platform_lacks:tagged_users", true],
     ["fansly", "platform_lacks:locked_text", true],
     ["fansly", "locked text: not on this platform", true],
+    ["privacy", "platform_lacks:price", false],
+    ["privacy", "platform_lacks:tagged_users", true],
     [null, "platform_lacks:x", true],
+    [null, "platform_lacks:price", false],
   ] as const)("a 501 on a %s Creator's send with %s settles uncertain=%s and Retry follows it", async (platform, detail, uncertain) => {
     if (platform) client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: ACCT, platform }]);
     const roster = vi.spyOn(globalThis, "fetch").mockResolvedValue(

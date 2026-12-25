@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
 from contextvars import copy_context
-from typing import AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable, Collection, MutableMapping
 
 import websockets
 
@@ -214,6 +215,14 @@ def forget_account(account_id: str) -> None:
 
 # Lets the automation layer reach the open socket (typing indicator) without a second WS.
 _LIVE_PUMPS: dict[str, "OFWebSocket"] = {}
+
+
+def stop_evicted(sockets: MutableMapping[Any, asyncio.AbstractEventLoop], pooled: Collection[object]) -> None:
+    for sock, loop in list(sockets.items()):
+        if not any(sock.client is c for c in pooled):
+            sockets.pop(sock, None)
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(sock.stop)
 
 
 def register_pump(account_id: str, ws: "OFWebSocket") -> None:

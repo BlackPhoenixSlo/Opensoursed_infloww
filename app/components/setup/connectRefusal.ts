@@ -1,4 +1,4 @@
-import { detailText } from "@/lib/refusalDetail";
+import { plainRefusal } from "@/lib/refusalDetail";
 
 const TAKEN_ID = "Another Creator on a different platform already uses this account id. Ask the owner.";
 const NO_PROXY = "This Creator has no proxy. Add one first, then try again.";
@@ -14,7 +14,6 @@ const CODE_TEXT = new Map<string, string>([
   ["PlatformCollision", TAKEN_ID],
   ["platform_collision", TAKEN_ID],
   ["purge_running", DELETING],
-  ["no_proxy", NO_PROXY],
   ["no_proxy_refused", NO_PROXY],
   ["proxy_binding_conflict", "Another Creator just took that proxy. Try again."],
   ["proxy_binding_inventory_pending", RETRY_SOON],
@@ -28,12 +27,17 @@ const CODE_TEXT = new Map<string, string>([
 
 export const refusalCodeText = (code: string): string | null => CODE_TEXT.get(code) ?? null;
 
+const refusedCode = (code: string) => `The server refused this (${code}). Ask the owner.`;
+
 export function connectRefusal(status: number, body: unknown): string | null {
-  const said = detailText({ status, body });
-  if (said !== null) return refusalCodeText(said) ?? said;
+  const said = plainRefusal({ status, body })?.text;
+  if (said !== undefined) {
+    const bare = typeof (body as { detail?: unknown } | null)?.detail === "string" && /^[A-Za-z0-9_:]+$/.test(said);
+    return refusalCodeText(said) ?? (bare ? refusedCode(said) : said);
+  }
   const code = (body as { detail?: { error?: unknown } | null } | null)?.detail?.error;
   if (typeof code !== "string" || !code) return null;
-  return refusalCodeText(code) ?? `The server refused this (${code}). Ask the owner.`;
+  return refusalCodeText(code) ?? refusedCode(code);
 }
 
 export const refusalOrRaw = (status: number, body: unknown): string =>

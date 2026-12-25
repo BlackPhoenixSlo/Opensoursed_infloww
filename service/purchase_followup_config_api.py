@@ -84,7 +84,7 @@ async def put_purchase_followup_config(body: _ConfigBody = Body(...)) -> dict[st
         merged = {**_public(rules), **clean}
         extras.check(merged)
         if merged["enabled"]:
-            if refusal := platforms.lack_refusal(body.account_id, platforms.Lack.PURCHASE_LINKAGE):
+            if not was_on and (refusal := platforms.sweep_lack_refusal(body.account_id, KIND)):
                 raise HTTPException(501, refusal)
             assert_owner()
             # Switching on takes the text in the same request: never a stored text edited while off.

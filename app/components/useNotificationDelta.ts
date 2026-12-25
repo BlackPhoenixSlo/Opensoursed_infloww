@@ -25,12 +25,14 @@ import { groupIncludes } from "@/lib/modelGroups";
 import { noteAlert, purchaseSeen, purchaseShown, purchaseShownAsNoted, watchTabAlerts } from "@/lib/alertTelemetry";
 import { alertInScope, alertShows, fanInPickedSplit, gateWhy, isCardAlert, whenAllowed, whenDenied, type AlertCtx } from "@/lib/moneyAlertGate";
 import { notificationHref } from "@/lib/notificationLink";
+import { accountPlatform } from "@/lib/platform";
 import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
 import { arbitrateMsgNotif, eventCards } from "@/components/chat/msgNotif";
 import { readSettings as readRailSettings, railVisibleOn, surfaceOf, type NotificationItem, type NotificationUser } from "@/lib/moneyRailStorage";
 import { MONEY_ROWS_CAP, isMoney, moneyListKey, noteMoneyArrival } from "@/lib/notifText";
 import {
+  amountOf,
   markNotifHistoryResponded,
   patchNotifHistoryUser,
   platformOn,
@@ -118,6 +120,7 @@ function seedMoneyList(qc: QueryClient, n: Arrival): void {
     createdAt: new Date(n.createdMs).toISOString(),
     user: n.user,
     replacePairs: n.replacePairs,
+    ...amountOf(n),
   };
   if (batching) {
     if (!moneyFlushBound) {
@@ -166,11 +169,11 @@ export function useNotificationDelta(): void {
   const currentTargets = useRef(targetIds);
   useEffect(() => { currentTargets.current = targetIds; }, [targetIds]);
   const activeIds = useMemo(() => new Set(active.map((a) => a.id)), [active]);
+  const accountOf = useMemo(() => new Map(active.map((a) => [a.id, a])), [active]);
   const settingsFor = useMemo(() => {
-    const accountOf = new Map(active.map((a) => [a.id, a]));
     const off = { ...settings, enabled: false };
     return (aid: string) => (platformOn(settings, accountOf.get(aid)) ? settings : off);
-  }, [active, settings]);
+  }, [accountOf, settings]);
   const groupIds = useActiveModelGroupIds();
   const employeeKey = useEmployeeKey();
   const alertCtx = useMemo(() => {
@@ -234,7 +237,7 @@ export function useNotificationDelta(): void {
     const off = eventBus.on("toasts", (env: EventEnvelope) => take(env.__account_id, (env as { toasts?: unknown }).toasts, stOf(env)));
     const offResync = eventBus.on("resync", (env: EventEnvelope) => {
       const named = Array.isArray(env.accounts) ? env.accounts.map(String) : [];
-      const placed = typeof env.cell === "string" ? currentCellMap()?.accounts.filter((a) => a.cell === env.cell).map((a) => a.account_id) ?? [] : [];
+      const placed = typeof env.cell === "string" && !env.__account_id ? currentCellMap()?.accounts.filter((a) => a.cell === env.cell).map((a) => a.account_id) ?? [] : [];
       const now = Date.now();
       const ctx = alertCtx();
       for (const aid of catchupDue(caughtUp, [...named, ...placed].filter((id) => activeIds.has(id) && ctx.inGroup(id)), now)) {
@@ -260,7 +263,7 @@ export function useNotificationDelta(): void {
       if (isOutbound) return;
       if (tip ? !activeIds.has(aid) : !targetIds.includes(aid)) return;
 
-      const frame = dmArrival(target);
+      const frame = dmArrival(target, accountPlatform(accountOf.get(aid) ?? {}));
       if (frame.user.id != null) seedName(qc, aid, frame.user.id, frame.user);
       const s = settingsFor(aid);
       const deliver = (arrival: Arrival) => {
@@ -281,7 +284,7 @@ export function useNotificationDelta(): void {
       deliver(tip ? oneTip(namedArrival(qc, frame), stOf(env), deliver) : namedArrival(qc, frame));
     });
     return off;
-  }, [qc, settingsFor, targetIds, activeIds, alertCtx]);
+  }, [qc, accountOf, settingsFor, targetIds, activeIds, alertCtx]);
 
   useEffect(() => {
     return eventBus.on("chat_bumped", (env: EventEnvelope) => {
@@ -289,10 +292,10 @@ export function useNotificationDelta(): void {
       if (!b?.isTip) return;
       const card = eventCards();
       const { accountId: aid, fanId, messageId, createdAt } = b;
-      const tip = readTip(namedArrival(qc, dmArrival({ accountId: aid, fanId, fromId: fanId, msg: { id: messageId, isTip: true, createdAt } })));
+      const tip = readTip(namedArrival(qc, dmArrival({ accountId: aid, fanId, fromId: fanId, msg: { id: messageId, isTip: true, createdAt } }, accountPlatform(accountOf.get(aid) ?? {}))));
       whenAllowed(alertShows(alertCtx(), { aid, money: true, fanId }), () => card(tip, createdAt, true));
     });
-  }, [qc, alertCtx]);
+  }, [qc, accountOf, alertCtx]);
 
   useEffect(() => eventBus.on("chat_responded", (env: EventEnvelope) => {
     const r = env.chat_responded as { fan_id?: FanId; by?: string; at?: number } | undefined;
@@ -313,7 +316,7 @@ export function useNotificationDelta(): void {
       const seen = purchaseSeen(aid, p, stOf(env), eventBus.isPaused());
 
       // notif_id is OF's real id: the rail and bell dedupe on it, so this ping and the feed row collapse into one.
-      const arrival = namedArrival(qc, purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }));
+      const arrival = namedArrival(qc, purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }, accountPlatform(accountOf.get(aid) ?? {})));
       mirrorNotification(arrival);
       const card = eventCards();
       const ctx = alertCtx();
@@ -332,7 +335,7 @@ export function useNotificationDelta(): void {
       seedMoneyList(qc, arrival);
     });
     return off;
-  }, [qc, settingsFor, activeIds, alertCtx]);
+  }, [qc, accountOf, settingsFor, activeIds, alertCtx]);
 
   useEffect(() => {
     return listenPushNotices((raw) =>

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 import type { NextConfig } from "next";
@@ -107,9 +107,18 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
 };
 
-export function mirrorEnv(exists: (dir: string) => boolean, appRoot: string): Record<string, string> {
-  const absent = (tree: string) => (exists(path.join(appRoot, "public", tree, "pages")) ? "" : "1");
-  return { NEXT_PUBLIC_FANSLY_MIRROR_ABSENT: absent("fansly-mirror"), NEXT_PUBLIC_PRIVACY_MIRROR_ABSENT: absent("privacy-mirror") };
+export function mirrorEnv(exists: (dir: string) => boolean, appRoot: string, list: (dir: string) => string[] = listDir): Record<string, string> {
+  const pub = path.join(appRoot, "public");
+  const built = list(pub).filter((d) => d.endsWith("-mirror") && exists(path.join(pub, d, "pages")));
+  return { NEXT_PUBLIC_MIRRORS_PRESENT: built.map((d) => d.slice(0, -"-mirror".length)).sort().join(",") };
+}
+
+function listDir(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
 
 export default function config(phase: string): NextConfig {

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Literal, NamedTuple
@@ -28,6 +29,9 @@ _last_seen: dict[str, dict[str, int]] = {}
 
 
 _KIND = "ppv_message"
+_UNCOUNTED = {"2007_unpriced": "unknown_amount", "2007_malformed": "unreadable", "2008": "unknown_amount",
+              "7001": "unknown_amount", "15006": "unknown_amount", "32007": "unknown_amount",
+              "45012": "unknown_amount"}
 
 
 def _cents(price_usd: Any) -> int | None:
@@ -114,7 +118,9 @@ async def run_one_tick(account_id: str) -> TickResult:
         status = getattr(exc.response, "status_code", None)
         log.warning("fansly_revenue_feed_failed account=%s error=%s status=%s",
                     account_id, type(exc).__name__, status)
-        raise FanslyAPIError(f"status={status}") from None
+        bare = FanslyAPIError(f"status={status}")
+        bare.of_client, bare.session_refused = exc.of_client, exc.session_refused
+        raise bare from None
     except Exception:
         # Raise, don't swallow: the supervisor's own except records the failure, so recording here would double-count and trip the 3-strike pause after 2.
         log.warning("fansly_revenue_feed_failed account=%s", account_id, exc_info=True)
@@ -137,8 +143,12 @@ async def run_one_tick(account_id: str) -> TickResult:
         level = logging.WARNING if dropped else logging.INFO
         log.log(level, "fansly_revenue_unbanked_seen account=%s counts=%s",
                 account_id, json.dumps(seen, sort_keys=True))
+    uncounted: Counter[str] = Counter()
+    for key, n in seen.items():
+        if key in _UNCOUNTED:
+            uncounted[_UNCOUNTED[key]] += n
     if not sales:
-        await mark_scanned(account_id, inserted=0)
+        await mark_scanned(account_id, inserted=0, uncounted=uncounted)
         return TickResult(rows_inserted=0)
 
     banked: list[Sale] = []
@@ -177,7 +187,7 @@ async def run_one_tick(account_id: str) -> TickResult:
             log.info("fansly_revenue_banked account=%s fan=%s cents=%d notif=%s",
                      account_id, sale.fan_id, sale.amount_cents, sale.provider_id)
 
-    await mark_scanned(account_id, inserted=inserted)
+    await mark_scanned(account_id, inserted=inserted, uncounted=uncounted)
     await _announce(account_id, banked)
     return TickResult(rows_inserted=inserted)
 

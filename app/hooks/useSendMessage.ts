@@ -5,7 +5,7 @@ import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type RelayContext, type SendMessageBody, type VaultMedia } from "@/lib/relay";
-import { type FanId } from "@/lib/fanId";
+import { exactIds, type FanId } from "@/lib/fanId";
 import { relayNow } from "@/lib/ageClock";
 import { cellMode } from "@/lib/cellFlag";
 import { cellIsDown, cellQuietLeftMs, cellQuietWait, currentCellMap, noteAccountRead } from "@/lib/cellMap";
@@ -15,8 +15,8 @@ import { registerIdentityReset } from "@/lib/identityReset";
 import { perfPrincipal } from "@/lib/perfIdentity";
 import { bumpAfterSend, patchChatCaches, setQueuedRow, settleSentRow, type SentMessage } from "@/lib/chatsCache";
 import { parseSendFailure, plainReason, UNCERTAIN, type SendFailure } from "@/lib/sendFailure";
-import { detailText, isPlatformLacks, namesLack, namesPlatform } from "@/lib/refusalDetail";
-import { accountPlatform } from "@/lib/platformTable";
+import { detailText, isPlatformLacks, namesLack, namesPlatform, refusesMedia } from "@/lib/refusalDetail";
+import { accountPlatform, type AccountPlatform } from "@/lib/platformTable";
 import { cachedAccountRow, useRosterRef } from "@/hooks/useAccountRow";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
@@ -118,6 +118,8 @@ async function trackScriptSend<T extends SendSettled>(
   }
 }
 
+const isDefiniteLack = (err: unknown, platform: AccountPlatform | null): boolean =>
+  refusesMedia(err) || (platform === "fanvue" && namesLack(err));
 
 function placeholderMedia(file: File, previewUrl: string | null): VaultMedia {
   return {
@@ -344,7 +346,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         const transport = sendTransportOutcome(err);
         const { outcome, status } = classifySendError(err, isGatewayDown(err, { includeBare500: true }));
         let failure: SendFailure;
-        let fanvueLacks = false;
+        let definiteLack = false;
         if (err instanceof RelayError) {
           console.warn("[send] failed", { status: err.status, body: err.body, message: err.message });
           const parsed = parseSendFailure(err.body);
@@ -352,7 +354,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           if (isPlatformLacks(err)) {
             const row = cachedAccountRow(qc, roster(), capturedAccountId);
             const platform = row ? accountPlatform(row) : null;
-            fanvueLacks = platform === "fanvue" && namesLack(err);
+            definiteLack = isDefiniteLack(err, platform);
             reason = namesPlatform(platform) ? detailText(err, platform) ?? reason
               : parsed.reason ?? detailText(err) ?? reason;
           }
@@ -361,7 +363,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           console.warn("[send] failed", err);
           failure = { reason: (err as Error)?.message };
         }
-        if (transport && !fanvueLacks) failure = { ...UNCERTAIN };
+        if (transport && !definiteLack) failure = { ...UNCERTAIN };
         if (cellMode() && cellIsDown(err)) noteAccountRead(capturedAccountId, err, false, platform);
         sendPerfFailed(perf, outcome, status, { rid: ctx.rid, uncertain: !!failure.uncertain });
         if (transport === "updating") {
@@ -548,7 +550,9 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           if (cellMode() && cellIsDown(err)) noteAccountRead(accountId, err, false, platform);
           if (sendTransportOutcome(err) === "updating") episodeSendRefused(input, 0, accountId, fanId);
           const failure = err instanceof RelayError ? parseSendFailure(err.body) : UNCERTAIN;
-          return { sent: false, error: err, failure: sendTransportOutcome(err) ? UNCERTAIN : failure } as const;
+          const row = cachedAccountRow(qc, roster(), accountId);
+          const unsure = sendTransportOutcome(err) && !isDefiniteLack(err, row ? accountPlatform(row) : null);
+          return { sent: false, error: err, failure: unsure ? UNCERTAIN : failure } as const;
         }
         if (isLocal) qc.invalidateQueries({ queryKey: scheduledSendsKey(accountId, fanId) });
         return { sent: true } as const;
@@ -647,17 +651,14 @@ function recordVaultSends(
   priceDollars: number,
 ): void {
   // Ids from OF's reply, not the body: a fresh claim has no id until OF assigns one, and an upload may collapse onto an existing item.
-  const mediaIds = (server.media ?? [])
-    .map((m) => (typeof m.id === "number" ? m.id : Number(m.id)))
-    .filter((n) => Number.isFinite(n) && n > 0);
+  const mediaIds = exactIds((server.media ?? []).map((m) => m.id));
   if (mediaIds.length === 0) return;
-  const msgId = typeof server.id === "number" ? server.id : Number(server.id);
   relay
     .post("/admin/vault/sends", {
       account_id: accountId,
       fan_id: fanId,
       media_ids: mediaIds,
-      message_id: Number.isFinite(msgId) && msgId > 0 ? msgId : null,
+      message_id: exactIds([server.id])[0] ?? null,
       price_cents: Math.max(0, Math.round((priceDollars || 0) * 100)),
     }, { cellAccountId: accountId })
     .then(() => {

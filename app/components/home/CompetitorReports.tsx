@@ -46,9 +46,10 @@ import {
   type Chan, type ColCtx, type Money, type RevResp, type Tab, CHANNELS,
   LEDGER_ROWS, STAT_COLS, TABS, agencyCentsOf, creatorDayRows, creatorName, creatorRows, dailyOf, datePresets, daysFrom, grossOf, hoursOf,
   chargebacksCents, forGrowth, isTab, oneCurrency, netOf, readOf, referralsUnavailableNote, revCurrency, rollUp, sumKinds, totalGrowthOf, totalOf,
-  rangeEndsNow, viewOf, wholeHistory,
+  rangeEndsNow, viewOf, wholeHistory, withUncountedIn,
 } from "./reportsMath";
 import { InfoTip } from "@/components/ui/InfoTip";
+import { nothingCounted } from "@/components/ui/UncountedSales";
 
 export { bucketOf } from "./reportsMath";
 
@@ -207,7 +208,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const dayDates = useMemo(() => daysFrom(from, to), [from, to]);
 
   const perModel = usePerModel(fromIso, toIso, { engagement: true });
-  const allModels = perModel.data?.per_model ?? EMPTY_MODELS;
+  const allModels = useMemo(() => withUncountedIn(perModel.data?.per_model ?? EMPTY_MODELS, fromIso, toIso), [perModel.data, fromIso, toIso]);
   const filterModels = useMemo(() => allModels.map((m) => ({ id: m.account_id, name: creatorName(m) })), [allModels]);
 
   const isAll = selectedIds === null;
@@ -318,7 +319,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const orderedCols = useMemo(() => colsOf(colKeys), [colKeys]);
 
   const perfAll = visibleCreators;
-  const perfList = hideZero ? perfAll.filter((m) => m.total_revenue_cents > 0) : perfAll;
+  const perfList = hideZero ? perfAll.filter((m) => m.total_revenue_cents > 0 || nothingCounted([m.uncounted], m.total_revenue_cents)) : perfAll;
   const picked = perfList.find((m) => m.account_id === pickedId) ?? perfList[0] ?? null;
   const perfOn = tab === "performance";
   const perfIds = perfOn && picked ? [picked.account_id] : [];
@@ -568,7 +569,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           perfChan={perfChan} setPerfChan={setPerfChan} perfView={perfView} perfRetry={perfRetry} perfPoints={perfPoints}
           perfBuckets={perfBuckets} perfPrior={perfPrior} perfDaily={perfDaily} perfHeat={perfHeat}
           perfChargebacks={perfChargebacks} perfChargebacksCents={perfChargebacksCents}
-          perfRefsShown={referralsShown(perfRefs)} perfRefsGap={referralsGap(perfRefs)} cur={perfOne.cur}
+          perfRefsShown={referralsShown(perfRefs)} perfRefsGap={referralsGap(perfRefs)} cur={perfOne.cur} colCtx={colCtx}
         />
       )}
 

@@ -12,6 +12,9 @@ import { afterPaint } from "@/hooks/useVisibleWait";
 import { PHONE } from "@/hooks/useIsDesktop";
 import { MP } from "@/lib/messagesPro";
 import { type VaultMedia } from "@/lib/relay";
+import { accountPlatform } from "@/lib/platformTable";
+import { shortPlatformName } from "@/lib/platform";
+import { detailText, namesPlatform } from "@/lib/refusalDetail";
 import { plainReason } from "@/lib/sendFailure";
 import { type FanId } from "@/lib/fanId";
 import { isImeComposing } from "@/lib/ime";
@@ -35,8 +38,10 @@ import type { PickedTemplate } from "./pickedTemplate";
 import { fillName, fillNameText, hasScriptPlaceholder } from "./fillName";
 import { isOfHtml, ofPreviewText } from "@/lib/ofRichText";
 import { PLAIN_MODE, richMode } from "@/lib/ofRichMode";
+import { cachedAccountRow, useRosterRef } from "@/hooks/useAccountRow";
 import { useCanOrFallback, useCapability } from "@/hooks/useCan";
-import { refusalOf, type Presentation } from "@/lib/capabilityPresentation";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
+import { capsPending, refusalOf, type Presentation } from "@/lib/capabilityPresentation";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
 import {
   EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, canBeFreePreview, canSend, composerDraft, draftRestorable, isEmptyDraft,
@@ -121,12 +126,15 @@ export const Composer = memo(function Composer({
   composerApiRef, onAdvance, onHoldChange, enterAdvances, afterSend, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
   priorSend,
 }: ComposerProps) {
+  const site = shortPlatformName(usePricePlatform(accountId));
   const allowRich = useCanOrFallback(accountId, "rich_text");
   const lockCap = useCapability(accountId, "locked_text", { fallback: true });
   const tagCap = useCapability(accountId, "tagged_users", { fallback: true });
   const gifCap = useCapability(accountId, "gif_search", { fallback: true });
   const offReason = (p: Presentation) => refusalOf(p) ?? undefined;
   const mediaOff = offReason(useCapability(accountId, "media_files", { fallback: true }));
+  const sendMediaCap = useCapability(accountId, "media_files");
+  const sendMediaOff = capsPending(sendMediaCap) ? undefined : offReason(sendMediaCap);
   const [draft, act] = useReducer(composerDraft, null, () => {
     const rich = allowRich ? readChatRich(accountId, fanId) : null;
     return { ...EMPTY_DRAFT, rich, mode: richMode(PLAIN_MODE, { type: "loaded", formatted: !!rich, allowed: allowRich }) };
@@ -173,7 +181,7 @@ export const Composer = memo(function Composer({
   const view = composerView(draft, {
     text: signal.hasTrimmed ? "x" : "",
     disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
-    uploadChips: uploads.chips.length,
+    uploadChips: uploads.chips.length, mediaOff: sendMediaOff,
   });
   const ppvLoad = useLazyModuleState(ppvSectionMod, view.ppvRowOpen, false);
   useEffect(() => enqueueIdleChunks([ppvSectionMod], 2), []);
@@ -190,6 +198,7 @@ export const Composer = memo(function Composer({
   const gifStripMod = useLazyModule(gifPickerStripMod, gifPickerOpen);
   const outbound = useOutboundTranslation(accountId, fanId, draftChannel, detected);
   const qc = useQueryClient();
+  const roster = useRosterRef();
   const [sendTranslated] = useSendTranslated(accountId);
   const onSendAllowed = useTranslateOnSend(accountId);
   const automatic = autoTarget({
@@ -207,6 +216,7 @@ export const Composer = memo(function Composer({
     const curText = draftChannel.get();
     const curSendCtx = {
       text: curText, disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
+      mediaOff: sendMediaOff,
     };
     const curIntent = sendIntent(draft, {
       text: curText, allowRich, accountId, fanId, quoteId: quoted?.messageId, target,
@@ -329,7 +339,7 @@ export const Composer = memo(function Composer({
     const now = Date.now();
     if (!canSend(draft, { ...sendCtx, text: body, now })) {
       const why = sendBlocked(draft, { ...sendCtx, text: body, now });
-      if (why) episodeComposerRefused(why.kind, accountId, fanId);
+      if (why && why.kind !== "media_off") episodeComposerRefused(why.kind, accountId, fanId);
       return false;
     }
     const plan = sendPlan({
@@ -487,7 +497,10 @@ export const Composer = memo(function Composer({
     } catch (err) {
       // An immediate send carries its failure on the red bubble (with retry); only scheduled paths reject here.
       if (!args.scheduledAt) throw err;
-      const why = plainReason(err instanceof Error && err.message ? err.message : undefined) ?? "unknown error";
+      const row = accountId ? cachedAccountRow(qc, roster(), accountId) : null;
+      const platform = row ? accountPlatform(row) : null;
+      const detail = namesPlatform(platform) ? detailText(err, platform) : null;
+      const why = plainReason(detail ?? (err instanceof Error && err.message ? err.message : undefined)) ?? "unknown error";
       const curLive = liveRef.current?.() ?? null;
       if (!away && afterRefusedSchedule(curLive?.fullDraft ?? null) === "restore") {
         putBack(refused);
@@ -582,7 +595,7 @@ export const Composer = memo(function Composer({
     act({ type: "pickVault", picked, text: draftChannel.get() });
   }
 
-  function removeAttachment(id: number) {
+  function removeAttachment(id: FanId) {
     act({ type: "removeAttachment", id, text: draftChannel.get() });
   }
 
@@ -803,7 +816,7 @@ export const Composer = memo(function Composer({
           {blocked && (
             <div className={cn(MP.ours.Composer.notice, "bg-err/10 border-err/30 text-err")}>
               ⚠ Sending disabled
-              {cannotSendReason ? ` — ${cannotSendReason}` : " — OF blocked this chat."}
+              {cannotSendReason ? ` — ${cannotSendReason}` : ` — ${site} blocked this chat.`}
             </div>
           )}
           {refusedOffers.map((offer) => (

@@ -606,7 +606,12 @@ def latest_session_path(account_id: str) -> Path | None:
 
 def session_saved_at(account_id: str, platform: str) -> float | None:
     import platforms
-    path = _account_path(account_id, platforms.require(platform).session_file)
+    known = platforms.get(platform)
+    if isinstance(known, platforms.UnknownPlatform):
+        return None
+    path = _account_path(account_id, known.session_file)
+    if known is platforms.ONLYFANS and latest_session_path(account_id) is None:
+        return None
     try:
         return path.stat().st_mtime if path is not None else None
     except FileNotFoundError:

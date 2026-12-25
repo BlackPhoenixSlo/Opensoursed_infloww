@@ -1133,7 +1133,7 @@ async def _pull_whole_history(account_id: str, fan_id: int, *, budget_s: float =
     from automation_executor import _make_client, _scrape_one_chat, _SCRAPE_MAX_PAGES, _SCRAPE_PAGE_SIZE  # noqa: PLC0415
     import of_pacing  # noqa: PLC0415
 
-    from account_health import is_session_dead_error  # noqa: PLC0415
+    from account_health import is_session_dead_error, mark_session_dead, still_current  # noqa: PLC0415
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + budget_s
@@ -1167,7 +1167,11 @@ async def _pull_whole_history(account_id: str, fan_id: int, *, budget_s: float =
             status = of_pacing.upstream(exc)[0]
             if status == 429:
                 return PullResult(inserted, seen, False, rate_limited=True)
-            if status in (401, "session_retired") or is_session_dead_error(exc):
+            dead = is_session_dead_error(exc)
+            has_verdict = hasattr(platforms.for_account(account_id).backend, "session_dead_reason")
+            if dead and has_verdict:
+                await mark_session_dead(account_id, dead, current=still_current(exc))
+            if dead or (status in (401, "session_retired") and not has_verdict):
                 return PullResult(inserted, seen, False, session_expired=True)
             raise
         return PullResult(inserted, seen, False)

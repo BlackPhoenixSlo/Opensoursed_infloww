@@ -31,6 +31,7 @@ FIRST_NOTIFICATION = 900539700124344720
 FIRST_BROADCAST = 900539700124344800
 BROADCAST_GROUP = "900539700124344790"
 SCHEDULED_BROADCAST = "900539700124344902"
+FIRST_SENT = 900539700124345000
 NAME = "Nova Reyes"
 THREAD = {"route": f"/messages-pro/{ACCOUNT}/{FAN}", "creator": NAME}
 SESSION = {"token": "demo-shots-throwaway", "user_agent": "demo-shots", "device_id": "demo-shots",
@@ -136,8 +137,22 @@ class FixtureShim(FanslyShimClient):
                                 "refused": True}) + "\n")
         raise FanslyAPIError(f"demo-shots: Fansly stub refused {method} {path}")
 
-    def _request(self, method: str, path: str, *, params: dict[str, Any] | None = None, **_: Any) -> Any:
+    def _deliver(self, body: dict[str, Any]) -> dict[str, Any]:
+        raw = self.raw
+        thread = raw["messages"]["messages"]
+        sent = {"id": str(FIRST_SENT + len(thread)), "type": 1, "groupId": GROUP, "senderId": ACCOUNT,
+                "content": body["content"], "attachments": [], "createdAt": int(body["createdAt"])}
+        thread.insert(0, sent)
+        raw["groups"]["data"][0]["lastMessageId"] = sent["id"]
+        raw["groups"]["aggregationData"]["messages"] = [sent]
+        raw["group"]["lastMessage"] = sent
+        return sent
+
+    def _request(self, method: str, path: str, *, params: dict[str, Any] | None = None,
+                 json_body: Any = None, **_: Any) -> Any:
         p, raw = params or {}, self.raw
+        if (method, path) == ("POST", "/message") and json_body["groupId"] == GROUP and not json_body["attachments"]:
+            return self._deliver(json_body)
         if method != "GET":
             return self._refuse(method, path)
         if path == "/account/me":

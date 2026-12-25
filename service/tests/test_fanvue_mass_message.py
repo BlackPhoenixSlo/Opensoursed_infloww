@@ -70,12 +70,13 @@ FAN, FAN2 = _uuid(0xF, 0x51), _uuid(0xF, 0x52)
 MASS_PATH = "/v1/chats/mass-messages"
 _REDIRECT = "https://relay.example.invalid/api/fanvue/callback"
 _BASIC = "Basic " + base64.b64encode(f"{FAKE.client_id}:{FAKE.client_secret}".encode()).decode()
-_SEND = "platform_lacks:send_mass_message"
+_SEND = "not_built:send_mass_message"
+_SEND_BRANCH = "platform_lacks:send_mass_message"
 _LIST_KIND = "not_built:send_mass_message:list_kind"
 _INCOMPLETE = "platform_lacks:send_mass_message:list_incomplete"
 _GONE = "platform_lacks:send_mass_message:list_gone"
 _MEMBERS = "/v1/chats/lists/custom/{list_uuid}"
-_UNSEND = "platform_lacks:unsend_mass_message"
+_UNSEND = "not_built:unsend_mass_message"
 
 if _CHILD:
     FAKE._access[_CHILD["access"]] = A
@@ -326,9 +327,9 @@ async def case_an_empty_or_two_member_list_refuses_by_name_before_any_write_even
 async def case_granted_other_audiences_refuse_by_name_before_any_write():
     key = _list(FAN)
     env, start, ledger = _grant(key, FAN), len(FAKE.requests), len(_ledger())
-    branches = (({"user_lists": ["fans"]}, f"{_SEND}:audience_lists"),
-                ({"online_only": True}, f"{_SEND}:filters"),
-                ({"giphy_id": "g1"}, f"{_SEND}:extras"))
+    branches = (({"user_lists": ["fans"]}, f"{_SEND_BRANCH}:audience_lists"),
+                ({"online_only": True}, f"{_SEND_BRANCH}:filters"),
+                ({"giphy_id": "g1"}, f"{_SEND_BRANCH}:extras"))
     for extra, reason in branches:
         assert await _run(_listed(key, **extra), env) == ("skipped", reason), extra
         assert _post(_route(key, **extra), env, f"op-branch-{reason}") == (501, reason), extra
@@ -503,7 +504,7 @@ def case_a_member_added_while_exclusions_refresh_is_seen_by_the_final_member_rea
             members.append(FAN2)
         return await real(aid, body)
     with patch.object(mass_queue_api, "_resolve_audience", resolve):
-        assert _post(_route(key, text="refreshed"), env, "op-refreshed") == (501, f"{_SEND}:audience_changed")
+        assert _post(_route(key, text="refreshed"), env, "op-refreshed") == (501, f"{_SEND_BRANCH}:audience_changed")
     assert len(calls) == 2 and _posts(start) == [] and _deliveries("refreshed") == 0, calls
     assert _ledger()[-1][1] == "refused", _ledger()[-1]
 
@@ -746,8 +747,8 @@ async def case_an_unknown_list_alias_answers_404_on_the_route_and_fails_the_runn
     key = _list(FAN)
     env, start, ledger = _grant(key, FAN), len(FAKE.requests), len(_ledger())
     status, detail = _post({"text": "hey all", "user_lists": ["999999"]}, env, "op-unknown-alias")
-    assert (status, detail) == (404, {"upstream_status": 404, "upstream_body": "unknown_alias",
-                                        "message": "Fan not found on Fanvue"}), (status, detail)
+    assert (status, detail) == (404, {"upstream_status": 404, "upstream_body": "unknown_alias", "message":
+                                      "This isn't on this creator's Fanvue anymore. Refresh the page."}), (status, detail)
     _no_side_effects(start, ledger)
     outcome = await _run({**_listed(key), "user_lists": ["999999"]}, env)
     assert outcome == ("error", None), outcome

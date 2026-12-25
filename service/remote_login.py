@@ -630,6 +630,8 @@ def await_form(page, field, site: str, wait_s: float) -> None:
     remaining = float(wait_s)
     while remaining > 0:
         interrupt_point()
+        if visible(page, lambda _p: field):
+            return
         slice_s = min(POLL_S, remaining)
         t0 = time.monotonic()
         try:

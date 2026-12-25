@@ -13,6 +13,8 @@ import { useAccounts } from "@/hooks/useAccounts";
 import type { AccountMeta } from "@/lib/relay";
 import { accountPlatform } from "@/lib/platform";
 import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivity";
+import { withUncountedIn } from "@/components/home/reportsMath";
+import { nothingCounted, UncountedSales } from "@/components/ui/UncountedSales";
 import { NSS_KEYS, nssPct, nssTip } from "@/components/home/newSubsSpent";
 import {
   fetchPerModelCardsRefresh,
@@ -75,7 +77,7 @@ function PerModelKpiGrid({ from, to }: Props) {
   );
 
   const data: PerModelResp | undefined = q.data;
-  const models = data?.per_model ?? [];
+  const models = useMemo(() => withUncountedIn(data?.per_model ?? [], from, to), [data, from, to]);
   const anyRefreshing = models.some((m) => m.card?.refreshing);
 
   useEffect(() => {
@@ -341,11 +343,13 @@ function ModelCardView({
 }) {
   const kinds = m.revenue_by_kind;
   const pending = m.pending_by_kind;
+  const uncounted = [m.uncounted];
+  const none = nothingCounted(uncounted, m.total_revenue_cents);
   const ltvDenom = paid === true ? m.new_subs_count : newFans;
   const ltvCents =
-    ltvDenom && ltvDenom > 0 ? Math.round(m.total_revenue_cents / ltvDenom) : null;
+    !none && ltvDenom && ltvDenom > 0 ? Math.round(m.total_revenue_cents / ltvDenom) : null;
   const arpuCents =
-    totalFans && totalFans > 0 ? Math.round(m.total_revenue_cents / totalFans) : null;
+    !none && totalFans && totalFans > 0 ? Math.round(m.total_revenue_cents / totalFans) : null;
   const headline = p?.name || p?.username || m.display_name || m.account_id;
   const handle = p?.username ? `@${p.username}` : null;
 
@@ -393,7 +397,7 @@ function ModelCardView({
 
       <div>
         <div className="text-2xl font-semibold tabular-nums text-fg">
-          {money(m.total_revenue_cents, m.currency, fmtCents)}
+          <UncountedSales entries={uncounted} cents={m.total_revenue_cents}>{money(m.total_revenue_cents, m.currency, fmtCents)}</UncountedSales>
         </div>
         {m.pending_revenue_cents > 0 && (
           <div className="text-xs text-fg-dim mt-0.5 tabular-nums">

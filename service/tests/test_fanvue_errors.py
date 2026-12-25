@@ -234,9 +234,9 @@ def case_not_found_answers_404():
 def case_an_unknown_alias_and_a_known_alias_of_another_kind_answer_404():
     before = fanvue_backend.get_client(A)
     r = _messages(fan=123456789012345)
+    gone = "This isn't on this creator's Fanvue anymore. Refresh the page."
     assert (r.status_code, r.json()) == (404, {"detail": {"upstream_status": 404, "upstream_body": "unknown_alias",
-                                                          "message": "Fan not found on Fanvue"}}), \
-        (r.status_code, r.text)
+                                                          "message": gone}}), (r.status_code, r.text)
     mass = _get("/api/of/v2/schedules").json()["list"][0]["id"]
     r = _messages(fan=mass)
     assert r.status_code == 404, (r.status_code, r.text)
@@ -270,9 +270,26 @@ def case_every_upstream_code_carries_a_plain_message():
                        "Fanvue is still processing this media, try again in a minute"),
                       (fanvue_backend.FanvueUnavailable("GET", "/v1/users/me", 503, None),
                        "Fanvue is unavailable right now, try again soon"),
-                      (fanvue_backend.FanvueUnavailable("GET", "/v1/users/me", 503, "dynamic_list_unavailable"),
-                       "Fanvue is unavailable right now, try again soon")):
+                      *((fanvue_backend.FanvueUnavailable("GET", "/v1/chats/lists/custom", 200, code), want)
+                        for code, want in (
+                            ("dynamic_list_unavailable", "Couldn't read the whole list on Fanvue. Try again."),
+                            ("subscriber_page_incomplete", "Couldn't read the whole list on Fanvue. Try again."),
+                            ("subscriber_without_uuid", "Couldn't read the whole list on Fanvue. Try again."),
+                            ("walk_cursor_cycle", "Couldn't read all of it from Fanvue. Try again."),
+                            ("walk_page_cap", "This is too much to read from Fanvue in one go."))),
+                      *((fanvue_backend.APIError("POST", "/v1/chats/mass-messages", None, code),
+                         "Couldn't prepare this message. Nothing was sent.")
+                        for code in ("preparation_failed", "op_body_mismatch"))):
         assert fanvue_backend.http_error(exc)[1]["detail"]["message"] == want, (exc, want)
+
+
+def case_an_accepted_post_with_no_id_answers_502_uncertain_with_no_retry_after():
+    for path, code in (("/v1/chats/{user_uuid}/message", "no_message_uuid"), ("/v1/chats/mass-messages", "no_mass_uuid")):
+        status, body, headers = fanvue_backend.http_error(fanvue_backend.FanvueUnavailable("POST", path, 201, code))
+        detail = body["detail"]
+        assert (status, headers, detail["upstream_status"], detail["upstream_body"], detail["op_state"]) == \
+            (502, {}, 201, code, "uncertain"), (code, status, body, headers)
+        assert "may have sent" in detail["message"] and "try again" not in detail["message"].lower(), detail
 
 
 def case_a_transport_error_answers_502_fanvue_unreachable_and_flags_nothing():

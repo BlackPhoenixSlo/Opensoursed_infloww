@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE / "capture"))
 os.environ.pop("CAPTURE_SITE", None)
 
 import drive  # noqa: E402
-from test_capture_drive import NOW, PORT, TMP, FakeCDP, check, make_root  # noqa: E402
+from test_capture_drive import NOW, PORT, TMP, FakeCDP, check, make_root, transfer_replies  # noqa: E402
 
 JSDOM = HERE.parent / "app" / "node_modules" / "jsdom"
 
@@ -84,6 +84,56 @@ def snapshot_js_table(fails):
     check(snap["shadow_roots"] == 2, f"open roots counted through nesting: {snap['shadow_roots']}", fails)
     check(out["upgraded"] == 0, f"serialising runs no custom element constructor: {out['upgraded']}", fails)
     print("snapshot: open shadow roots as nested declarative templates, light DOM in place, closed never read")
+
+
+TRANSFER_HARNESS = r"""
+const [head, slices, clear] = [process.argv[2], JSON.parse(process.argv[3]), process.argv[4]];
+(async () => {
+  globalThis.location = {href: 'https://fansly.com/home'};
+  const pending = eval(head);
+  location.href = 'https://fansly.com/login';
+  const h = await pending;
+  const out = slices.map(js => eval(js));
+  const cleared = eval(clear);
+  console.log(JSON.stringify({head: h, slices: out, cleared, left: typeof globalThis.__captureSaveBytes}));
+})();
+"""
+
+
+def save_transfer_js_table(fails):
+    node = shutil.which("node")
+    if not node:
+        fails.append("save transfer: node missing, so SAVE_HEAD_JS and slice_js went untested")
+        return
+    html = "<!DOCTYPE html>\n<html>" + "naïve 😀 " * 9 + "</html>"
+    page = json.dumps({"html": html, "theme": "light", "assets": ["a.js"], "canvases": 2})
+    head_js = drive.SAVE_HEAD_JS.replace(drive.SNAPSHOT_JS, f"({page})")
+    check(head_js != drive.SAVE_HEAD_JS, "SAVE_HEAD_JS wraps SNAPSHOT_JS", fails)
+    data = html.encode()
+    size = 16
+    offsets = list(range(0, len(data), size))
+    with tempfile.NamedTemporaryFile("w", suffix=".cjs", dir=TMP.name, delete=False) as f:
+        f.write(TRANSFER_HARNESS)
+    p = subprocess.run([node, f.name, head_js, json.dumps([drive.slice_js(o, size) for o in offsets]), drive.CLEAR_JS],
+                       capture_output=True, text=True, timeout=60)
+    if p.returncode != 0:
+        fails.append(f"save transfer harness failed: {p.stderr[-400:]}")
+        return
+    out = json.loads(p.stdout)
+    head = out["head"]
+    check(head.get("length") == len(data) and head.get("sha256") == hashlib.sha256(data).hexdigest()
+          and "html" not in head and head.get("theme") == "light" and head.get("canvases") == 2,
+          f"the head carries the UTF-8 length and sha256, never the html: {head}", fails)
+    check(head.get("href") == "https://fansly.com/home",
+          f"the head's href is read with the document, before any await: {head.get('href')}", fails)
+    check([s["offset"] for s in out["slices"]] == offsets, f"slices echo their offsets: {out['slices']}", fails)
+    try:
+        got = drive.reassemble(head, out["slices"])
+    except drive.TransferRefused as e:
+        got = f"refused: {e}"
+    check(got == html, f"in-page slices reassemble to the page, multi-byte chars split across slices: {got!r}", fails)
+    check(out["cleared"] is True and out["left"] == "undefined", f"CLEAR_JS drops the page copy: {out}", fails)
+    print("save transfer: in-page UTF-8 length + sha256, base64 slices by offset, page copy cleared")
 
 
 DEEP_HARNESS = r"""
@@ -251,10 +301,12 @@ def token_page(jwts: list[str], opaque: list[str]) -> str:
 
 
 def token_cdp(snap: dict, tab_url: str, png: bytes, tree: dict):
+    replies = transfer_replies(snap, href=tab_url)
+
     def routes(method, params):
         if method == "Runtime.evaluate":
             expr = params["expression"]
-            value = tab_url if expr == "location.href" else dict(snap) if expr == drive.SNAPSHOT_JS else True
+            value = tab_url if expr == "location.href" else replies.get(expr, True)
             return {"result": {"value": value}}
         if method == "Page.captureScreenshot":
             return {"data": base64.b64encode(png).decode()}
@@ -410,6 +462,10 @@ def token_forms_table(fails):
          ["Ab12Cd34Ef56Gh78Ij90"]),
         ("a token= string in script JSON", '<script type="application/json">{"c":"token=Ab12Cd34Ef56Gh78Ij90; path=/"}</script>',
          ["Ab12Cd34Ef56Gh78Ij90"]),
+        ("a jwt query of any length", '<a href="/in?lang=en&amp;jwt=k7Qz-9">a</a>', ["k7Qz-9"]),
+        ("a jwt inside an encoded link", '<a href="/auto?url=https%3A%2F%2Fx.test%2Fin%3Fjwt%3Dk7Qz%252F9%2526m4Rs%26next%3Dhome">a</a>',
+         ["k7Qz", "252F9", "m4Rs"]),
+        ("a password query", '<a href="/in?password=k7Qz-9">a</a>', ["k7Qz-9"]),
         ("a digit-bearing JS identifier", "<script>let token=defaultAccessTokenV2;</script>", ["defaultAccessTokenV2"]),
     ]
     for name, body, plants in stripped:
@@ -455,8 +511,10 @@ def token_forms_table(fails):
     print("save: every token form is stripped or refused; an ordinary Next page saves unchanged")
 
 
-def run_nav(url: str, final: str):
+def run_nav(url: str, final: str, identities=None):
     root = make_root()
+    if identities is not None:
+        (root / "sessions" / "s1" / "identities.json").write_text(json.dumps(identities))
     before = frozenset(root.rglob("*"))
     sent = []
 
@@ -498,7 +556,17 @@ def nav_strip_table(fails):
     check(rc != 0 and not (root / "sessions" / "s1" / "last_nav.json").exists() and "jwt" in out
           and not leaked(root, needles([odd]), out, before),
           f"a token the strip misses refuses the nav record, nothing written or printed: {rc} {out!r}", fails)
-    print("nav: last_nav.json and the printed url carry no token; a survivor refuses the record")
+    ids = [{"role": "creator", "username": "plantedcreator", "displayName": "P", "accountId": "900000000000000001"}]
+    for final, want in (
+            ("https://fansly.com/@plantedcreator/posts?fan=900000000000000001&tab=1",
+             "https://fansly.com/@{username}/posts?fan=*&tab=*"),
+            ("https://fansly.com/PlantedCreator", "https://fansly.com/{username}"),
+            ("https://fansly.com/messages/900000000000000001", "https://fansly.com/messages/{id}"),
+            ("https://fansly.com/home", "https://fansly.com/home")):
+        rc, root, before, out, sent = run_nav("https://fansly.com/home", final, ids)
+        check(rc == 0 and out.strip() == want and "plantedcreator" not in out.lower()
+              and "900000000000000001" not in out, f"nav prints {final!r} redacted: {out!r}", fails)
+    print("nav: last_nav.json and the printed url carry no token or identity; a survivor refuses the record")
 
 
 def mask_stream_table(fails):
@@ -513,6 +581,7 @@ def mask_stream_table(fails):
 def main(argv) -> int:
     fails: list[str] = []
     snapshot_js_table(fails)
+    save_transfer_js_table(fails)
     deep_query_table(fails)
     closed_roots_table(fails)
     token_save_table(fails)

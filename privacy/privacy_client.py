@@ -26,6 +26,7 @@ REFRESH_RETRY_S = 300
 
 class PrivacyAPIError(Exception):
     status_code = 502
+    token_replaced = False
 
     def __init__(self, message: str, *, status_code: int | None = None, response: Any = None) -> None:
         super().__init__(message)
@@ -156,13 +157,16 @@ class PrivacyClient:
     def _request(self, method: str, path: str, params: Any = None, *, exact: bool = False) -> Any:
         self.refresh_if_due()
         url = API_BASE + path + (f"?{urlencode(params)}" if params else "")
+        token = self.session.token
         try:
-            resp = self.http.request(method, url, headers={"Authorization": f"Bearer {self.session.token}"},
+            resp = self.http.request(method, url, headers={"Authorization": f"Bearer {token}"},
                                      timeout=self.timeout)
         except OSError as e:
             raise PrivacyAPIError(f"{method} {path}: {type(e).__name__}") from None
         if not 200 <= resp.status_code < 300:
-            raise PrivacyAPIError(f"{method} {path}: HTTP {resp.status_code}", response=resp)
+            error = PrivacyAPIError(f"{method} {path}: HTTP {resp.status_code}", response=resp)
+            error.token_replaced = token != self.session.token
+            raise error
         try:
             return json.loads(resp.text, parse_float=Decimal) if exact else resp.json()
         except ValueError:

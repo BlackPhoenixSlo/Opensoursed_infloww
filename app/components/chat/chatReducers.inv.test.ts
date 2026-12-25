@@ -88,7 +88,7 @@ describe("chat reducers invariants (fast-check)", () => {
             expect(Number.isFinite(args.price)).toBe(true);
           }
           if (args.previews) {
-            const attachedIds = new Set((args.attached ?? []).map((m) => m.id));
+            const attachedIds = new Set<number | string>((args.attached ?? []).map((m) => m.id));
             for (const pid of args.previews) expect(attachedIds.has(pid)).toBe(true);
           }
         }

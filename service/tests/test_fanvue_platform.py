@@ -111,7 +111,7 @@ def case_anchored_composer_paid_send_refuses_with_the_media_send_method():
     with patch.dict(os.environ, cell):
         r = _http.post(f"/api/of/v2/chats/{FAN}/messages", headers={"X-Account-Id": _FANVUE, "X-Op-Id": "op-1"},
                        json=_PAID)
-    _refused(r, "platform_lacks:send_media_message")
+    _refused(r, "not_built:send_media_message")
     assert _FAKE.calls == [], _FAKE.calls
 
 

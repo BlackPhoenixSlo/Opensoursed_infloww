@@ -15,6 +15,7 @@ import { useFanActivity } from "@/hooks/useLastPurchases";
 import { useFanPpvHistory } from "@/hooks/useFanPpvHistory";
 import { useFanChatMedia } from "@/hooks/useFanChatMedia";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { useSplitInboxConfig } from "@/hooks/useSplitInbox";
 import { errorCode } from "@/lib/refusalText";
 import { useDefaultFanNote } from "@/lib/appliedSettings";
@@ -28,6 +29,7 @@ import { findFanChatRow } from "@/hooks/useInboxRealtime";
 import { decodeChatsKey, keyHoldsAccount } from "@/lib/chatsCache";
 import { scheduleStoreNotify } from "@/lib/frameNotify";
 import { currencySign, fmtPrice, minorDigits, money } from "@/lib/format";
+import { priceText } from "@/lib/platformCurrency";
 import { relay, SALARY_FREQUENCIES, type OFChatItem } from "@/lib/relay";
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type FanId } from "@/lib/fanId";
@@ -176,6 +178,7 @@ export const FanDrawer = memo(function FanDrawer({
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
   const { open: addOpen, setOpen: setAddOpen, ref: addRef } = useOutsideClose();
   const platform = useAccountPlatform(accountId);
+  const pricePlatform = usePricePlatform(accountId);
   const site = PLATFORM_NAME[platform ?? DEFAULT_PLATFORM];
   const spendFromLedger = platformRow(platform)?.spendFromLedger ?? false;
   const ledgerEntry = useFanSpendEntry(accountId, fanId, open && spendFromLedger).data;
@@ -398,7 +401,7 @@ export const FanDrawer = memo(function FanDrawer({
         />
         <InsightsRow
           term="Cost"
-          value={typeof sub?.price === "number" ? (sub.price ? `${fmtPrice(Math.round(sub.price * 100))}/month` : "free") : "—"}
+          value={typeof sub?.price === "number" ? (sub.price ? `${priceText(pricePlatform, Math.round(sub.price * 100), sub)}/month` : "free") : "—"}
         />
         <InsightsRow term="Duration" value={sub?.duration || "—"} />
         <InsightsRow term="Auto-renewal" value={autoRenewal(subStatus)} />

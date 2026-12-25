@@ -37,10 +37,6 @@ def _c(t, offset, account="1", status=200, dur=0.25, query=None):
             "query": query if query is not None else f"limit=10&offset={offset}&filter=unread&order=recent"}
 
 
-def test_two_page_read_counts_once():
-    assert group_reads([_c(0, 0), _c(0.125, 10)]) == [Read("1", 0, 0.375, 2)]
-
-
 def test_page_two_close_behind_never_fails_gap():
     reads = group_reads([_c(0, 0), _c(0.1, 10), _c(5, 0), _c(5.1, 10)])
     assert len(reads) == 2

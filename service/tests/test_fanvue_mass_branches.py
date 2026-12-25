@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from test_fanvue_mass_message import (  # noqa: E402
-    _http, A, FAKE, FAN, FAN2, MASS_PATH, _GONE, _INCOMPLETE, _SEND, _UNSEND, _alias, _digest, _grant, _harness, _ledger,
+    _http, A, FAKE, FAN, FAN2, MASS_PATH, _GONE, _INCOMPLETE, _SEND, _SEND_BRANCH, _UNSEND, _alias, _digest, _grant, _harness, _ledger,
     _list, _listed, _media, _member_pages, _no_side_effects, _post, _posts, _route, _run, _unpaced, _wire, _writes,
 )
 
@@ -75,7 +75,7 @@ async def case_a_granted_exclude_list_reaches_the_fake_and_drops_its_members_fro
     env = _grant(key, FAN)
     start, ledger = len(FAKE.requests), len(_ledger())
     extra = {"text": "hey drop runner", "excluded_user_lists": [_alias("list", dropped)]}
-    assert await _run(_listed(key, **extra), env) == ("skipped", f"{_SEND}:audience_empty")
+    assert await _run(_listed(key, **extra), env) == ("skipped", f"{_SEND_BRANCH}:audience_empty")
     assert _writes(start) == [] and [st for _op, st in _ledger()[ledger:]] == ["refused"], _ledger()[ledger:]
     ledger += 1
     nobody = mass_queue_decide.nobody_left_refusal(0, 0)
@@ -113,7 +113,7 @@ def case_an_excluded_list_changed_after_its_read_refuses_audience_changed_before
     with patch.object(mass_queue_api, "_resolve_audience", resolve):
         got = _post(_route(key, text="dropped moved", excluded_user_lists=[_alias("list", dropped)]), env,
                     "op-dropped-moved")
-    assert got == (501, f"{_SEND}:audience_changed"), got
+    assert got == (501, f"{_SEND_BRANCH}:audience_changed"), got
     assert len(calls) == 2 and _posts(start) == [] and _ledger()[-1][1] == "refused", (calls, _ledger()[-1])
 
 
@@ -150,14 +150,15 @@ async def case_granted_paid_media_reaches_the_fake_and_media_not_ready_refuses_b
     status, _out = _post(_route(key, text="hey raw", price=5, media_files=[_alias("media", raw)]), env, "op-raw")
     assert (got, status, _out) == (("error", None), 502, {"upstream_status": None,
                                                           "upstream_body": "preparation_failed",
-                                                          "message": "Fanvue returned an error"}), (got, status, _out)
+                                                          "message": "Couldn't prepare this message. Nothing was sent."}), \
+        (got, status, _out)
     assert _posts(start) == [] and [st for _op, st in _ledger()[-2:]] == ["refused", "refused"]
 
 
 async def case_a_media_folder_or_a_preview_outside_the_media_refuses_by_name_with_zero_writes():
     key, shown, locked = _list(FAN), _media(), _media()
     env, start, ledger = _grant(key, FAN), len(FAKE.requests), len(_ledger())
-    assert await _run(_listed(key, price=5, media_folder_id=7), env) == ("skipped", f"{_SEND}:media")
+    assert await _run(_listed(key, price=5, media_folder_id=7), env) == ("skipped", f"{_SEND_BRANCH}:media")
     assert FAKE.requests[start:] == []
     outside = FanvueUnsupported("preview_not_in_media").reason
     paid = {"price": 5, "media_files": [_alias("media", locked)], "previews": [_alias("media", shown)]}

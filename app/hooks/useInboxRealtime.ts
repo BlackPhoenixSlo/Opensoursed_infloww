@@ -50,6 +50,7 @@ interface ChatMessagePayload {
   isFree?: boolean;
   isTip?: boolean;
   tipAmount?: number;
+  currency?: string | null;
   isOpened?: boolean;
 }
 

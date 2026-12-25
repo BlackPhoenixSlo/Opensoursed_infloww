@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sys
 import threading
+import weakref
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import accounts as account_registry
 import cell_mode
 import proxies
 from atomic_json import write_atomic
+from of_ws import stop_evicted
 from platform_metadata import FANSLY
 from side_effect_gate import WRITE_REFUSED_STATUS
 
@@ -37,6 +40,9 @@ SESSION_FILENAME = FANSLY.session_file
 
 _lock = threading.Lock()
 _pool: dict[str, FanslyShimClient] = {}
+_saves: dict[str, int] = {}
+_loaded_at: weakref.WeakKeyDictionary[FanslyShimClient, tuple[str, int]] = weakref.WeakKeyDictionary()
+_sockets: weakref.WeakKeyDictionary[FanslyWebSocket, asyncio.AbstractEventLoop] = weakref.WeakKeyDictionary()
 
 
 def session_path(account_id: str) -> Path:
@@ -64,8 +70,15 @@ def get_client(account_id: str) -> FanslyShimClient:
         client = FanslyShimClient(session, **proxy)
         if not session.device_id:
             client.ensure_device_id()
+        _loaded_at[client] = (account_id, _saves.get(account_id, 0))
+        client.is_current = lambda: _current(client) and _pool.get(account_id) in (None, client)
         _pool[account_id] = client
         return client
+
+
+def _current(client: FanslyShimClient) -> bool:
+    loaded = _loaded_at.get(client)
+    return loaded is None or _saves.get(loaded[0], 0) == loaded[1]
 
 
 def identify(session: dict) -> tuple[dict, dict]:
@@ -141,6 +154,7 @@ def save(session: dict, me: dict, *, nickname: str | None, make_active: bool) ->
         nickname=nickname or name or f"Fansly {account_id}",
     ):
         write_atomic(session_file, session)
+        _saves[account_id] = _saves.get(account_id, 0) + 1
     if make_active:
         account_registry.set_active_account_id(account_id)
     return session_file
@@ -162,6 +176,7 @@ def drop(account_id: str | None = None, *, only: FanslyShimClient | None = None)
             retired = [old] if old is not None else []
         for client in retired:
             client.retire_http()
+        stop_evicted(_sockets, _pool.values())
     return True
 
 
@@ -186,8 +201,24 @@ def write_refused(exc: BaseException) -> bool:
     return status in WRITE_REFUSED_STATUS or (isinstance(status, int) and status < 300 and _json_body(exc.response))
 
 
+def session_dead_reason(exc: BaseException) -> str | None:
+    dead = isinstance(exc, APIError) and exc.session_refused and _current(exc.of_client)
+    return "session_expired" if dead else None
+
+
+def http_error(exc: Exception) -> tuple[int, dict[str, Any], dict[str, str]] | None:
+    if session_dead_reason(exc):
+        return 401, {"detail": {"error": "reauth_required", "message": "Reconnect Fansly"}}, {}
+    return None
+
+
 def ws(client: FanslyShimClient) -> FanslyWebSocket:
-    return FanslyWebSocket(client)
+    sock = FanslyWebSocket(client, is_current=lambda: _current(client))
+    if client in _loaded_at:
+        with _lock:
+            _sockets[sock] = asyncio.get_running_loop()
+            stop_evicted(_sockets, _pool.values())
+    return sock
 
 
 async def revenue_tick(account_id: str) -> TickResult:

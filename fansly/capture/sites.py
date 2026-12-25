@@ -34,6 +34,7 @@ class Site:
     thread_verifiable: bool
     blocked_gets: frozenset[tuple[str, str]] = frozenset()
     session_paths: tuple[str, ...] = ()
+    secret_names: tuple[str, ...] = ()
     skeleton_selector: str = SKELETON_SELECTOR
 
     @property

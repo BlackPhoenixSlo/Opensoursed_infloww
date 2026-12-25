@@ -11,9 +11,9 @@ import { useScope } from "@/contexts/ScopeContext";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { zoneOffsetNow } from "@/lib/creatorClock";
 import { browserTimeZone, type WeekStart } from "@/lib/shiftsClock";
+import type { FeatureFlags, ManagerFlag } from "@/lib/featureFlags";
 
-export type FeatureFlag = "fansly_manager" | "fanvue_manager" | "leak_tracker" | "privacy_manager";
-export type FeatureFlags = Record<FeatureFlag, boolean>;
+export type { FeatureFlag, FeatureFlags } from "@/lib/featureFlags";
 
 export interface AppliedSettings {
   /** `null` zones mean "use the browser's". `hide_trial_popup`: Settings › Preferences "Disable free trial popup". */
@@ -26,7 +26,7 @@ export interface AppliedSettings {
     enforced: boolean; pages: string[] | null; scope: "all" | "self"; opt_in?: string[]; denied_actions?: string[];
     denied_cards?: string[];
   };
-  flags: Omit<FeatureFlags, "fanvue_manager"> & { fanvue_manager?: boolean };
+  flags: Omit<FeatureFlags, ManagerFlag> & Partial<Record<ManagerFlag, boolean>>;
   vault?: { fresh_filter?: boolean };
   scripts?: { sequences_only?: boolean };
   sales_archive?: boolean;

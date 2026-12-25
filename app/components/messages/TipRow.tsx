@@ -5,7 +5,8 @@ import Link from "next/link";
 
 import { Badge } from "@/components/ui/primitives";
 import FanAvatar from "@/components/messages/FanAvatar";
-import { fmtPrice } from "@/lib/messageFormat";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
+import { priceText } from "@/lib/platformCurrency";
 import { ofPreviewText } from "@/lib/ofRichText";
 import { fmtRelTime } from "@/lib/utils";
 
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export default function TipRow({ row }: Props) {
+  const platform = usePricePlatform(row.account_id);
   const note = row.tip_note ? ofPreviewText(row.tip_note) : "";
   const credited = row.attribution_source === "tip_message";
 
@@ -50,7 +52,7 @@ export default function TipRow({ row }: Props) {
           </Badge>
           <div className="ml-auto flex items-center gap-2 shrink-0">
             <span className="text-sm font-semibold text-fg">
-              {fmtPrice(row.amount_cents)}
+              {priceText(platform, row.amount_cents, row)}
             </span>
             <span className="text-xs text-fg-dim">
               {fmtRelTime(row.occurred_at)}

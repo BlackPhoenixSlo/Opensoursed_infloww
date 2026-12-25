@@ -269,8 +269,8 @@ def case_every_write_route_has_a_read_surface_row_naming_its_refusal():
 
 PINNED = {
     ("POST", "/api/of/v2/messages/{message_id}/like"): "platform_lacks:like_message",
-    ("DELETE", "/api/of/v2/lists/{list_id}"): "platform_lacks:delete_list",
-    ("POST", "/api/of/v2/chats/{chat_id}/messages"): "platform_lacks:send_media_message",
+    ("DELETE", "/api/of/v2/lists/{list_id}"): "not_built:delete_list",
+    ("POST", "/api/of/v2/chats/{chat_id}/messages"): "not_built:send_media_message",
     ("PUT", "/api/of/v2/schedules/{schedule_id}/publish"): "not_built:publish_schedule",
     ("POST", "/api/of/v2/messages/queue"): "platform_lacks:send_mass_message:audience_lists",
     ("POST", "/api/of/v2/messages/queue/later"): "platform_lacks:schedule_mass_message",
@@ -297,8 +297,8 @@ async def case_mass_send_to_one_numeric_list_refuses_before_the_grant_loads():
         _FAKE.calls.clear()
         with patch.dict(os.environ, {"PLATFORM_LIVE_CHECK": ""}):
             r = _http.post("/api/of/v2/messages/queue", headers={"X-Account-Id": UNGRANTED}, json=body)
-        assert r.status_code == 501 and r.json()["detail"].startswith("platform_lacks:"), r.text
-        assert r.json()["detail"] in ("platform_lacks:send_mass_message", "platform_lacks:schedule_mass_message"), r.text
+        assert r.status_code == 501, r.text
+        assert r.json()["detail"] in ("not_built:send_mass_message", "platform_lacks:schedule_mass_message"), r.text
         assert _FAKE.calls == [], _FAKE.calls
 
 

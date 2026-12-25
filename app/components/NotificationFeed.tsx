@@ -10,7 +10,7 @@ import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { useOfReadGate } from "@/hooks/useOfReadGate";
 import { gateOptions, onScreenGate } from "@/lib/ofReadGate";
 import { relay } from "@/lib/relay";
-import { accountPlatform, canAccount, PLATFORM_NAME } from "@/lib/platform";
+import { accountPlatform, canAccount, copyPlatformName, PLATFORM_NAME, useFallbackPlatform } from "@/lib/platform";
 import { proxyImage } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -47,8 +47,15 @@ export const PRO_FILTERS: Filter[] = [
   { id: "subscribed", label: "Subscriptions", type: "subscribed" },
   { id: "tip",        label: "Tips",          type: "tip"        },
   { id: "purchases",  label: "Purchases",     type: "purchases"  },
-  { id: ALL_FILTER,   label: "OnlyFans",      type: null         },
+  { id: ALL_FILTER,   label: "All",           type: null         },
 ];
+
+export function useFeedName(accountIds: readonly string[]): string {
+  const accounts = useActiveAccounts();
+  const fallback = useFallbackPlatform();
+  const platforms = new Set(accounts.filter((a) => accountIds.includes(a.id)).map(accountPlatform));
+  return platforms.size > 1 ? "Fans" : copyPlatformName([...platforms][0] ?? fallback);
+}
 
 export interface NotificationItem {
   id?: number | string;

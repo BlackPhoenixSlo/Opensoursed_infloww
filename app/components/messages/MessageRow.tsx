@@ -6,7 +6,8 @@ import { Paperclip } from "lucide-react";
 
 import { Badge } from "@/components/ui/primitives";
 import FanAvatar from "@/components/messages/FanAvatar";
-import { fmtPrice } from "@/lib/messageFormat";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
+import { priceText } from "@/lib/platformCurrency";
 import { ofPreviewText } from "@/lib/ofRichText";
 import { fmtRelTime } from "@/lib/utils";
 
@@ -34,6 +35,7 @@ function fmtUnlockDelta(sentIso: string | null, purchasedIso: string | null): st
 }
 
 export default function MessageRow({ row }: Props) {
+  const platform = usePricePlatform(row.account_id);
   const previewBody = ofPreviewText(row.body);
   const isPaid = row.is_paid;
   // purchased_at can be null: the WS pump sometimes writes the unlock flag first; show "just paid", never substitute sent_at/now().
@@ -64,7 +66,7 @@ export default function MessageRow({ row }: Props) {
               </span>
             )}
             <span className="ml-auto text-sm font-semibold text-fg">
-              {fmtPrice(row.price_cents)}
+              {priceText(platform, row.price_cents, row)}
             </span>
             <span className="text-xs text-fg-dim">
               sent {fmtRelTime(row.sent_at)}

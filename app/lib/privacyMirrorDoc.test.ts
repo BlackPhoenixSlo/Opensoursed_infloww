@@ -235,6 +235,47 @@ describe("the generated head boot script (real tree, home)", () => {
   });
 });
 
+function realPage(path: string) {
+  const doc = new DOMParser().parseFromString(readFileSync(resolve(__dirname, "../public/privacy-mirror/pages", path), "utf8"), "text/html");
+  const roots: ShadowRoot[] = [];
+  const attach = (root: ParentNode) => {
+    for (const t of root.querySelectorAll<HTMLTemplateElement>("template[shadowrootmode]")) {
+      const shadow = t.parentElement!.attachShadow({ mode: "open" });
+      shadow.append(t.content);
+      t.remove();
+      roots.push(shadow);
+      attach(shadow);
+    }
+  };
+  attach(doc);
+  return { doc, roots, html: () => [doc.documentElement.outerHTML, ...roots.map((r) => r.innerHTML)] };
+}
+
+const skeletons = ({ doc, roots }: ReturnType<typeof realPage>, shown: boolean) =>
+  [doc, ...roots].flatMap((r) => [...r.querySelectorAll('[class*="skeleton"]')])
+    .filter((el) => !el.closest('[style*="display: none"]') === shown);
+
+describe("the captured chat list (real tree)", () => {
+  it.each(["chat/index.html", "chat/state-filters.html"])("%s ends in an empty state, not in loading rows, and stays so on a re-run", (path) => {
+    const page = realPage(path);
+    expect(skeletons(page, true).length).toBeGreaterThan(0);
+    const hidden = skeletons(page, false).length;
+    preparePrivacyDoc(page.doc, { me: null, accountId: null, dark: false });
+    preparePrivacyDoc(page.doc, { me: A, accountId: "pa", dark: true });
+    expect(skeletons(page, true).length).toBe(0);
+    expect(skeletons(page, false).length).toBe(hidden);
+    expect(page.roots.flatMap((r) => [...r.querySelectorAll(".vac-list-empty")]).map((e) => e.textContent)).toEqual(["Chats are in Messages Pro."]);
+  });
+
+  it.each(["home/index.html", "settings/index.html", "chat/state-new-message.html"])("%s keeps every byte but the theme key", (path) => {
+    const page = realPage(path);
+    const raw = realPage(path);
+    preparePrivacyDoc(page.doc, { me: null, accountId: null, dark: false });
+    raw.doc.documentElement.setAttribute("data-theme", "light");
+    expect(page.html().map((h, i) => h === raw.html()[i])).toEqual(raw.html().map(() => true));
+  });
+});
+
 describe("privacy frame per picked Creator", () => {
   const acct = (id: string): AccountMeta =>
     ({ id, nickname: id, is_active: true, has_session: true, session_dead_at: null }) as AccountMeta;

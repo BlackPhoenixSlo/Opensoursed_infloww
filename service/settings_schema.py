@@ -11,6 +11,7 @@ from sqlalchemy import select
 from db.engine import get_session
 from db.models import VERSIONED_SETTINGS_TABS, SettingsVersion, UserSetting
 import permission_cache
+from platform_metadata import MANAGER_PLATFORMS
 from tx_rollup import CONVERTERS_WINDOW_MAX_S, CONVERTERS_WINDOW_MIN_S
 
 Error = tuple[str, str]
@@ -303,8 +304,9 @@ def _roles(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
     return out
 
 
-FLAGS = ("fansly_manager", "fanvue_manager", "leak_tracker", "privacy_manager")
-DEFAULT_ON_FLAGS = frozenset({"fansly_manager", "fanvue_manager", "privacy_manager"})
+MANAGER_FLAGS = tuple(f"{key}_manager" for key in MANAGER_PLATFORMS)
+FLAGS = (*MANAGER_FLAGS, "leak_tracker")
+DEFAULT_ON_FLAGS = frozenset(MANAGER_FLAGS)
 
 
 def _flags(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:

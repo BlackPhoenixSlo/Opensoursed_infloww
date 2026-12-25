@@ -10,6 +10,7 @@ import { EntryList, ScriptCard, ShowMore, StepBadge, StepConnector } from "@/com
 import { EmptyState } from "@/components/ui/EmptyState";
 import { IfButton, IfNativeSelect } from "@/components/ui/ifControls";
 import { IfModal } from "@/components/ui/ifModal";
+import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { useRenderCap } from "@/hooks/useRenderCap";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { useAppliedSettings, useScriptsSequencesOnly } from "@/lib/appliedSettings";
@@ -114,6 +115,7 @@ const ScriptCardRow = memo(function ScriptCardRow({
   onOpenMedia?: (media: readonly VaultMedia[], index: number) => void;
 }) {
   const { pick: t, reply: r, label, sequence } = row;
+  const platform = usePricePlatform(accountId);
   const name = label == null ? undefined : cardName(t);
   const body = (
     <ScriptCard
@@ -145,11 +147,12 @@ const ScriptCardRow = memo(function ScriptCardRow({
         )
       )}
       price={t.price}
+      platform={platform}
       notes={r?.notes}
       clampText
       showMedia={expanded}
       mediaSummary={<MediaSummary media={t.media} />}
-      chips={<CardChips t={t} sent={fanSent ? sentBadge(fanSent, now) : null} />}
+      chips={<CardChips t={t} sent={fanSent ? sentBadge(fanSent, now, platform) : null} />}
     />
   );
   return (
@@ -245,7 +248,8 @@ function Pane({ rows, cap, hasMore, more, sentinel, loading, error, children }: 
   );
 }
 
-function EntryPicker({ phone, tab, entries, entry, expanded, onSelect, beside }: {
+function EntryPicker({ phone, tab, entries, entry, expanded, onSelect, beside, accountId }: {
+  accountId: string | null;
   phone: boolean;
   tab: PopoverTab;
   entries: PopoverEntries;
@@ -257,7 +261,7 @@ function EntryPicker({ phone, tab, entries, entry, expanded, onSelect, beside }:
   if (!phone) {
     return (
       <div className="shrink-0 w-[248px] overflow-y-auto p-2 border-r border-border">
-        <EntryList kind={tab} items={entries[tab]} selected={entry} onSelect={onSelect} statsRow={expanded} />
+        <EntryList kind={tab} items={entries[tab]} selected={entry} onSelect={onSelect} statsRow={expanded} accountId={accountId} />
       </div>
     );
   }
@@ -426,6 +430,7 @@ export function ScriptsPopover({
       <div className={cn("flex-1 min-h-0 flex", phone ? "flex-col" : "flex-row")}>
         {!slashMode && (
           <EntryPicker
+            accountId={accountId}
             phone={phone}
             tab={state.tab}
             entries={entries}
@@ -542,6 +547,7 @@ export function ManageScripts({ items, metas, phone, accountId, loading, error, 
         </div>
         <div className={cn("flex-1 min-h-0 flex", phone ? "flex-col" : "flex-row")}>
           <EntryPicker
+            accountId={accountId}
             phone={phone}
             tab={state.tab}
             entries={entries}

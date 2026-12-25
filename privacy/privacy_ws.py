@@ -59,20 +59,33 @@ async def _cancel(*tasks: asyncio.Future | None) -> None:
     await asyncio.gather(*live, return_exceptions=True)
 
 
+Heads = dict[str, tuple[str, frozenset[str]]]
+_NO_HEAD: tuple[str, frozenset[str]] = ("", frozenset())
+
+
+def _is_new(heads: Heads, fan: str, of_msg: dict) -> bool:
+    at, ids = heads.get(fan, _NO_HEAD)
+    sent = of_msg["createdAt"] or ""
+    return sent > at or (sent == at and of_msg["id"] not in ids)
+
+
 class PrivacyWebSocket:
 
     def __init__(self, client: PrivacyShimClient, *, connect: Callable[..., Any] = websockets.connect,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-                 is_current: Callable[[], bool] = lambda: True):
+                 is_current: Callable[[], bool] = lambda: True, on_missed: Callable[[], None] = lambda: None):
         self.client = client
         self._is_current = is_current
+        self._on_missed = on_missed
         self._connect = connect
         self._sleep = sleep
         self._stop = asyncio.Event()
         self._seen: set[str] = set()
         self._seen_order: deque[str] = deque()
-        self._heads: dict[str, str] = {}
+        self._heads: Heads = {}
         self._based = False
+        self._before_gap: Heads | None = None
+        self._blind = False
         self._auth_fails = 0
         self._backoff = RECONNECT_MIN_S
 
@@ -188,7 +201,10 @@ class PrivacyWebSocket:
         return True
 
     def _advance(self, fan: str, of_msg: dict) -> None:
-        self._heads[fan] = max(self._heads.get(fan, ""), of_msg["createdAt"] or "")
+        at, ids = self._heads.get(fan, _NO_HEAD)
+        sent = of_msg["createdAt"] or ""
+        if sent >= at:
+            self._heads[fan] = (sent, (ids if sent == at else frozenset()) | {of_msg["id"]})
 
     def _valid(self, fan: str, of_msg: dict) -> bool:
         if fan.isascii() and fan.isdigit() and of_msg["fromUser"]["id"] in (fan, str(self.client.account_id)):
@@ -220,27 +236,31 @@ class PrivacyWebSocket:
             log.info("privacy-ws message frame id=%s", event["api2_chat_message"]["id"])
         return event
 
-    async def _reconcile(self) -> list[dict]:
+    async def _reconcile(self) -> tuple[list[dict], bool]:
         chats = await asyncio.to_thread(self.client.list_chats, limit=RECONCILE_ROOMS)
         rows = chats["list"]
-        heads = {r["id"]: r["lastMessage"] for r in rows if r["lastMessage"]}
+        heads = {r["id"]: r["lastMessage"] for r in rows if r["lastMessage"] and self._valid(r["id"], r["lastMessage"])}
+        before, self._before_gap = self._before_gap or {}, None
+        blind, self._blind = self._blind, False
         if not self._based:
+            live_until = max((at for at, _ in before.values()), default=None)
             for fan, last in heads.items():
-                if self._valid(fan, last):
+                if fan not in before and (live_until is None or (last["createdAt"] or "") <= live_until):
                     self._advance(fan, last)
+                    before[fan] = self._heads[fan]
             self._based = True
             log.info("privacy-ws baseline rooms=%d", len(heads))
-            return []
         out = [event for fan, last in heads.items()
-               if (fan not in self._heads or (last["createdAt"] or "") > self._heads[fan])
-               and (event := self._emit(fan, last)) is not None]
+               if _is_new(self._heads, fan, last) and (event := self._emit(fan, last)) is not None]
         out.sort(key=lambda e: e["api2_chat_message"].get("createdAt") or "")
         hidden = sum(1 for r in rows if r["unreadMessagesCount"] > 1)
+        missed = blind or any(r["unreadMessagesCount"] > 1 and r["id"] in heads
+                              and _is_new(before, r["id"], heads[r["id"]]) for r in rows)
         log.info("privacy-ws reconcile rooms=%d emitted=%d unread_gt1_rooms=%d ids=%s", len(heads), len(out),
                  hidden, [e["api2_chat_message"]["id"] for e in out])
-        return out
+        return out, missed
 
-    async def _reconcile_later(self, delay: float) -> list[dict]:
+    async def _reconcile_later(self, delay: float) -> tuple[list[dict], bool]:
         await self._sleep(delay)
         return await self._reconcile()
 
@@ -268,7 +288,7 @@ class PrivacyWebSocket:
                 if reconciler is not None and reconciler in done:
                     finished, reconciler = reconciler, None
                     try:
-                        batch = finished.result()
+                        batch, missed = finished.result()
                     except Exception as e:
                         status = getattr(e, "status_code", None)
                         if status == 401:
@@ -285,11 +305,16 @@ class PrivacyWebSocket:
                             if self._stop.is_set():
                                 return
                             yield event
+                        if missed:
+                            self._on_missed()
                 if recv_task not in done or self._stop.is_set():
                     continue
                 raw, recv_task = recv_task.result(), None
                 name, data = await self._handle_frame(ws, raw)
                 if name == "joined" and reconciler is None:
+                    self._blind |= self._before_gap is not None and not (self._based or self._heads)
+                    if self._before_gap is None or not (self._based or self._before_gap):
+                        self._before_gap = dict(self._heads)
                     reconciler = asyncio.create_task(self._reconcile())
                 elif name == "message" and data is not None and (event := self._translate_message(data)) is not None:
                     yield event
@@ -308,7 +333,7 @@ class PrivacyWebSocket:
     async def events(self) -> AsyncIterator[dict]:
         while not self._stop.is_set():
             if not self.client.session.token:
-                raise SessionDead("no_token")
+                raise SessionDead("no_token", self._is_current)
             try:
                 await asyncio.to_thread(self.client.refresh_if_due)
                 if self._stop.is_set():
@@ -328,7 +353,7 @@ class PrivacyWebSocket:
                             log.info("privacy-ws auth refused on a superseded session — ending for a rebuild")
                             return
                         log.warning("privacy-ws auth refused %d times — session expired", self._auth_fails)
-                        raise SessionDead("session_expired") from None
+                        raise SessionDead("session_expired", self._is_current) from None
                 delay = _jittered(self._backoff)
                 log.warning("privacy-ws %s%s (auth fails %d) — reconnecting in %.1fs", type(e).__name__,
                             f" {status}" if status else "", self._auth_fails, delay)

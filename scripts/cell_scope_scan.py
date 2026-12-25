@@ -20,6 +20,7 @@ PROBE = TESTS / "fixtures" / "agency_write_probe" / "inventory.json"
 
 sys.path[:0] = [str(TESTS / "_cell_probe"), str(SERVICE)]
 import cell_probe  # noqa: E402
+from platform_metadata import PASTED_SESSION_PLATFORMS  # noqa: E402
 
 ROUTE_SCOPES = ("model", "model_obj", "agency", "fanin", "cell_local", "public", "closed")
 ROUTE_KEYS = ("header", "path", "query", "body", "object", "slug", "host", "share", "none")
@@ -56,8 +57,7 @@ EXPLICIT_TARGET = {
     "DELETE /admin/proxies/{label}": "removes a proxy from the explicitly selected Relay",
 }
 NAMED = {
-    "POST /admin/session/fansly": ("model", "body", "names one Creator in accountId; owner or intake"),
-    "POST /admin/session/privacy": ("model", "body", "names one Creator in accountId; owner or intake"),
+    **{route: ("model", "body", "names one Creator in accountId; owner or intake") for route in PASTED_SESSION_PLATFORMS},
     "POST /admin/fanvue/link/start": ("cell_local", "header", "starts consent on the named Creator's Cell or intake"),
     "GET /admin/fanvue/oauth/callback": ("cell_local", "query", "state routes consent to its initiating Cell"),
     "GET /admin/fanvue/link/{link_id}": ("cell_local", "path", "link ID routes status to its initiating Cell"),

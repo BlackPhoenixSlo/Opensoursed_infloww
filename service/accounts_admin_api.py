@@ -131,7 +131,7 @@ def bootstrap_session(request: Request, body: _BootstrapBody = Body(...)) -> dic
                 bool(uid)
                 and bool(os.environ.get("OI_CELL_MAP"))
                 and cell_mode.is_intake()
-                and not account_registry.is_account(uid)
+                and _first_login(uid, "onlyfans")
                 and (proxy_registry.get_for_account(uid) is not None or bool(proxy_registry.pool_entries()))
             )
             if intake_of:
@@ -255,6 +255,12 @@ def _assert_paste_allowed(account_id: str | None, *, platform: str = "onlyfans")
         raise HTTPException(status_code=403, detail="not your account")
 
 
+def _first_login(account_id: str, platform_key: str) -> bool:
+    return not account_registry.is_account(account_id) or (
+        account_registry.get_platform(account_id) == platform_key
+        and account_registry.session_saved_at(account_id, platform_key) is None)
+
+
 def _link_pasted(platform_key: str, backend, session: dict, account_id: str, *, nickname: str | None,
                  make_active: bool) -> dict[str, Any]:
     import creator_reservations
@@ -265,7 +271,7 @@ def _link_pasted(platform_key: str, backend, session: dict, account_id: str, *, 
     intake_bind = (
         bool(os.environ.get("OI_CELL_MAP"))
         and cell_mode.is_intake()
-        and not account_registry.is_account(account_id)
+        and _first_login(account_id, platform_key)
         and (proxy_registry.get_for_account(account_id) is not None or bool(proxy_registry.pool_entries()))
     )
     if not intake_bind and cell_mode.cells_on():

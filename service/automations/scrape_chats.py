@@ -8,7 +8,7 @@ import os
 import time
 from collections import OrderedDict
 from datetime import datetime
-from typing import Any, Callable, Literal, NamedTuple
+from typing import Any, Callable, Iterable, Literal, NamedTuple
 
 from curl_cffi import requests as _cc
 from sqlalchemy import case, delete, func, select, update
@@ -112,6 +112,7 @@ def _systemic_failure(e: BaseException) -> bool:
 
 
 _UPSERT_MSG_CHUNK = 45
+_STALE_IDS = "stale_media_ids"
 
 
 def _message_row(account_id: str, fan_id: int, own_user_id: str, m: dict, *, queue_flag: bool) -> dict[str, Any] | None:
@@ -123,7 +124,10 @@ def _message_row(account_id: str, fan_id: int, own_user_id: str, m: dict, *, que
     direction = "out" if str(from_id) == str(own_user_id) else "in"
     created_at = _parse_iso(m.get("createdAt")) or datetime.utcnow()
     price_cents = _to_cents(m.get("price"))
-    media_ids = _media_ids(m.get("media"))
+    media = m.get("media")
+    media_ids = json.dumps(_media_ids(media))
+    own_ids = json.dumps(_media_ids([{"id": x.get("id")} for x in media if isinstance(x, dict)]
+                                    if isinstance(media, list) else None))
     paid = m.get("isOpened") if price_cents > 0 else None
     sender_name = (from_user.get("name") or from_user.get("username") or "")[:255]
     body = m.get("text") or ""
@@ -135,7 +139,8 @@ def _message_row(account_id: str, fan_id: int, own_user_id: str, m: dict, *, que
         "direction": direction,
         "sender_name": sender_name,
         "body": body,
-        "media_ids": json.dumps(media_ids),
+        "media_ids": media_ids,
+        _STALE_IDS: own_ids if own_ids != media_ids else None,
         "media_count": int(m.get("mediaCount") or 0),
         "price_cents": price_cents,
         "is_paid": paid,
@@ -147,7 +152,7 @@ def _message_row(account_id: str, fan_id: int, own_user_id: str, m: dict, *, que
     }
 
 
-def _merged_values(new: Callable[[str], Any]) -> dict[str, Any]:
+def _merged_values(new: Callable[[str], Any], stale_ids: Iterable[str | None] = ()) -> dict[str, Any]:
     return {
         "body": new("body"),
         # True never reverts: writing is_paid straight through erased real sales once a purchase aged off the feed.
@@ -157,7 +162,8 @@ def _merged_values(new: Callable[[str], Any]) -> dict[str, Any]:
         "media_count": new("media_count"),
         "price_cents": case((func.coalesce(Message.price_cents, 0) == 0, new("price_cents")),
                             else_=Message.price_cents),
-        "media_ids": case((Message.media_ids == "[]", new("media_ids")), else_=Message.media_ids),
+        "media_ids": case((Message.media_ids.in_(["[]", *filter(None, stale_ids)]), new("media_ids")),
+                          else_=Message.media_ids),
         "raw_json": raw_json_merge(new("raw_json")),
     }
 
@@ -177,11 +183,11 @@ _MERGED_MATCHES: dict[str, Callable[[Any, Any], bool]] = {
 async def _upsert_message_rows(s, rows: list[dict[str, Any]]) -> None:
     for i in range(0, len(rows), _UPSERT_MSG_CHUNK):
         chunk = rows[i : i + _UPSERT_MSG_CHUNK]
-        ins = sqlite_insert(Message).values(chunk)
+        ins = sqlite_insert(Message).values([{c: v for c, v in r.items() if c != _STALE_IDS} for r in chunk])
         ex = ins.excluded
         stmt = ins.on_conflict_do_update(
             index_elements=["account_id", "fan_id", "message_id"],
-            set_=_merged_values(lambda c: getattr(ex, c)),
+            set_=_merged_values(lambda c: getattr(ex, c), [r[_STALE_IDS] for r in chunk]),
         )
         await s.execute(stmt)
 
@@ -190,7 +196,7 @@ async def _update_peek_message(s, row: dict[str, Any]) -> bool:
     res = await s.execute(update(Message).where(
         Message.account_id == row["account_id"], Message.fan_id == row["fan_id"],
         Message.message_id == row["message_id"],
-    ).values(**_merged_values(row.__getitem__)))
+    ).values(**_merged_values(row.__getitem__, [row[_STALE_IDS]])))
     return bool(res.rowcount)
 
 
@@ -243,7 +249,8 @@ async def _upsert_page(conn, items: list) -> list:
 
 
 def _page_row_matches_db(row: dict[str, Any], ex: Any) -> bool:
-    return all(match(getattr(ex, c), row[c]) for c, match in _MERGED_MATCHES.items())
+    return ex.media_ids != row[_STALE_IDS] and all(
+        match(getattr(ex, c), row[c]) for c, match in _MERGED_MATCHES.items())
 
 
 async def _filter_unchanged_page_rows(

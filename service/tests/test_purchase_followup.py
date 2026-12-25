@@ -1442,6 +1442,22 @@ def case_a_platform_without_purchase_linkage_refuses_switching_it_on():
     _sandboxed(go)
 
 
+def case_a_rule_already_on_where_the_platform_lacks_linkage_still_saves_an_edit():
+    from unittest.mock import patch
+    import accounts
+
+    async def go():
+        aid = "pf_lacks_already_on"
+        await _seed_account(aid)
+        await _save(aid, {"text": TEXT})
+        await _set_enabled(aid, True)
+        await _patch_steps(aid, enabled=True, enabled_at=datetime.utcnow().isoformat())
+        with patch.object(accounts, "get_platform", lambda _aid: "fansly"):
+            out = await _save(aid, {"text": "edited"})
+        assert (out["config"]["enabled"], out["config"]["text"]) == (True, "edited"), out
+    _sandboxed(go)
+
+
 def case_every_rule_of_the_kind_is_switched_and_written():
     async def go():
         aid = "pf_multi"
@@ -1516,6 +1532,7 @@ _harness.run(
     case_the_effective_and_expiry_dates_bound_what_is_sent,
     case_only_an_owner_can_switch_it_on_a_chatter_can_switch_it_off,
     case_a_platform_without_purchase_linkage_refuses_switching_it_on,
+    case_a_rule_already_on_where_the_platform_lacks_linkage_still_saves_an_edit,
     case_every_rule_of_the_kind_is_switched_and_written,
     case_each_skipped_fan_logs_one_reason_line_once_and_a_dry_run_logs_none,
 )

@@ -141,8 +141,8 @@ async def case_an_ungranted_tombstone_stays_with_zero_deletes():
         stats, writes = await _sync()
         assert [w for w in writes if w[0] == "DELETE"] == [], writes
         assert key in FAKE.creators[A].custom_lists
-        want = {"status": "partial", "reason": "partial:platform_lacks:delete_list", "held_tombstones": [tomb]} \
-            if active else {"status": "skipped", "reason": "platform_lacks:delete_list"}
+        want = {"status": "partial", "reason": "partial:not_built:delete_list", "held_tombstones": [tomb]} \
+            if active else {"status": "skipped", "reason": "not_built:delete_list"}
         assert {k: stats.get(k) for k in want} == want, stats
         async with get_session() as s:
             assert (await s.get(SmartList, tomb)).sync_state == "deleting"

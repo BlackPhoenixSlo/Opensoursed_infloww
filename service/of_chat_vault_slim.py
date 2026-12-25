@@ -7,7 +7,7 @@ import vault_cache
 _AVATAR_THUMBS = ("c50", "c144")
 _MEDIA_SCALAR_KEYS = (
     "id", "type", "canView", "isReady", "hasError", "duration", "url",
-    "width", "height", "createdAt", "hasPosts",
+    "width", "height", "createdAt", "hasPosts", "vaultMediaId",
 )
 _LIST_STATE_KEYS = ("id", "type", "name", "hasMedia")
 _MSG_SCALAR_KEYS = (
@@ -17,7 +17,7 @@ _MSG_SCALAR_KEYS = (
     "isMediaReady", "giphyId", "isFromQueue", "queueId",
     "canUnsendQueue", "cancelSeconds", "unsendSecondsQueue", "lockedText",
     "canPurchase", "canPurchaseReason", "chatUserId", "chat", "previews",
-    "releaseForms", "replyToMessageId",
+    "releaseForms", "replyToMessageId", "currency",
 )
 _CHAT_ROW_KEYS = (
     "id", "hasUnread", "hasUnreadMessages", "unreadMessagesCount", "lastReadMessageId",

@@ -135,13 +135,18 @@ function keyAccounts(key: QueryKey): string[] | null {
   return typeof account === "string" || typeof account === "number" ? [String(account)] : [];
 }
 
+function names(part: unknown, accounts: ReadonlySet<string>): boolean {
+  if (part && typeof part === "object") return Object.values(part).some((p) => names(p, accounts));
+  return (typeof part === "string" || typeof part === "number") && String(part).split(",").some((id) => accounts.has(id));
+}
+
 // accounts empty = control's resync: refetch what names no placed Creator (agency reads), leave every Cell's alone.
 export function resyncAction(
-  key: QueryKey, accounts: ReadonlySet<string>, placed: ReadonlySet<string>, retryTail = false,
+  key: QueryKey, accounts: ReadonlySet<string>, placed: ReadonlySet<string> | null, retryTail = false, namedOnly = false,
 ): ResyncAction {
   const ids = keyAccounts(key);
-  if (ids === null) return "invalidate";
-  const named = ids.filter((id) => placed.has(id));
+  if (ids === null) return namedOnly && !names(key, accounts) ? "skip" : "invalidate";
+  const named = placed ? ids.filter((id) => placed.has(id)) : ids;
   if (!accounts.size) return named.length ? "skip" : "invalidate";
   const hit = named.filter((id) => accounts.has(id));
   if (!hit.length) return "skip";

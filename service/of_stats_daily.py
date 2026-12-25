@@ -270,7 +270,7 @@ async def tick(*, now: datetime | None = None, pause_s: float = _CALL_PAUSE_S) -
             raise
         except Exception as e:
             if reason := account_health.is_session_dead_error(e):
-                await account_health.mark_session_dead(aid, reason)
+                await account_health.mark_session_dead(aid, reason, current=account_health.still_current(e))
                 log.warning("of_stats_daily: session dead account=%s (%s); skipped until it is back", aid, reason)
             else:
                 log.warning("of_stats_daily: fetch failed account=%s; at most %d tries a day, %ds apart",
